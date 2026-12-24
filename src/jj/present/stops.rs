@@ -118,6 +118,7 @@ pub(in crate::jj) struct ReplayStop<'a> {
     pub(in crate::jj) at: &'a Pick,
     pub(in crate::jj) todo: &'a [Step],
     pub(in crate::jj) keeps_emptied: bool,
+    pub(in crate::jj) signs: bool,
     pub(in crate::jj) message: &'a str,
     /// Name, email and `<seconds> <zone>` of the commit stopped at.
     pub(in crate::jj) author: [String; 3],
@@ -293,6 +294,9 @@ pub(in crate::jj) fn write_replay(git_dir: &Path, stop: &ReplayStop<'_>) -> Resu
     ];
     for (name, text) in files {
         std::fs::write(dir.join(name), text).or_failed("write the stop")?;
+    }
+    if stop.signs {
+        std::fs::write(dir.join("gpg_sign_opt"), "-S\n").or_failed("write the stop")?;
     }
     stop.recorded.write(git_dir, stop.start, stop.onto)?;
     std::fs::write(git_dir.join("REBASE_HEAD"), format!("{}\n", stop.at.commit))

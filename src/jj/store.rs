@@ -5,7 +5,7 @@ use super::change::{CheckoutChange, Edits, Stand, Stop, StoreChange};
 use super::engine::{home_unless_bare, linked_workspace_name, workspace_name, Session};
 use super::history::JjHistory;
 use super::present::head::{self, RefMove, HEADS};
-use super::present::{config, hooks, stops};
+use super::present::{blobs, config, hooks, stops, unconverted};
 use super::write::Said;
 use super::{by_git, commit_id, failed, gix_at, integrate, recording, records, refit, OrFailed};
 use crate::git::shared::{
@@ -15,9 +15,10 @@ use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     BackupSource, BackupWitness, BranchFacts, BranchMove, CommitId, DestroyProof, Effect, Expect,
-    History, Kept, MoveWarrant, Named, On, OtherKind, OtherRef, Publish, RawRefName, Registered,
-    RemoteFacts, RemoteHandle, RemoteRoles, RestorePointMark, SavepointDrop, SavepointFiling, Site,
-    Store, StoreId, StoreOps, StoreView, Unclaimed, Upstream, VcsError, Why,
+    History, Kept, ListedCommit, MoveWarrant, Named, On, OtherKind, OtherRef, Publish, Range,
+    RawRefName, Registered, RemoteFacts, RemoteHandle, RemoteRoles, RestorePointMark,
+    SavepointDrop, SavepointFiling, Site, Store, StoreId, StoreOps, StoreView, Unclaimed, Upstream,
+    VcsError, Why,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -35,16 +36,21 @@ pub(super) struct JjStore {
 }
 
 pub(super) fn of(repo: &gix::Repository) -> Result<Store, VcsError> {
-    let common_dir = repo.common_dir().to_path_buf();
-    let common_dir = std::fs::canonicalize(&common_dir).unwrap_or(common_dir);
     if !crate::engine::only_reads() {
         super::pending::recover(repo)?;
     }
+    Ok(std::sync::Arc::new(as_it_stands(repo)?))
+}
+
+/// [`of`], where a write a kill cut short stays as it is.
+pub(super) fn as_it_stands(repo: &gix::Repository) -> Result<JjStore, VcsError> {
+    let common_dir = repo.common_dir().to_path_buf();
+    let common_dir = std::fs::canonicalize(&common_dir).unwrap_or(common_dir);
     let opened_at = match home_unless_bare(repo)? {
         Some(home) if home.join(".git").is_file() => home,
         _ => common_dir.clone(),
     };
-    Ok(std::sync::Arc::new(JjStore {
+    Ok(JjStore {
         id: StoreId::of(&common_dir)?,
         history: JjHistory {
             opened_at: opened_at.clone(),
@@ -52,14 +58,18 @@ pub(super) fn of(repo: &gix::Repository) -> Result<Store, VcsError> {
         opened_at,
         nested: std::sync::OnceLock::new(),
         common_dir,
-    }))
+    })
 }
 
 pub(super) fn open(at: &Path) -> Result<Store, VcsError> {
     if !at.exists() {
         return Err(VcsError::not_a_checkout(at));
     }
-    of(&gix_at(at)?)
+    let repo = gix_at(at)?;
+    match config::marked_bare(&repo).is_some() && repo.git_dir() == repo.common_dir() {
+        true => Err(VcsError::marked_bare(at)),
+        false => of(&repo),
+    }
 }
 
 fn start_of<'a>(on: &'a crate::vcs::Birth<'_>) -> &'a crate::vcs::ResolvedRevisionId {
@@ -612,6 +622,10 @@ impl StoreOps for JjStore {
         self.read()
     }
 
+    fn listed_beyond(&self, held: &[CommitId]) -> Result<Vec<ListedCommit>, VcsError> {
+        super::listed::beyond(&self.repo()?, &self.history, held)
+    }
+
     fn move_branch(&self, m: BranchMove) -> Result<Effect, VcsError> {
         let (branch, expect, to, warrant) = match m {
             BranchMove::Gone(proof) => return self.delete(&proof),
@@ -773,6 +787,14 @@ impl StoreOps for JjStore {
         by_git::fetch(&self.run_in()?, claim, only, superseded)
     }
 
+    fn take_tags(
+        &self,
+        claim: &crate::fetch_claim::FetchClaim,
+        tags: &[crate::vcs::MovedTag],
+    ) -> Result<Effect, VcsError> {
+        by_git::take_tags(&self.run_in()?, claim, tags)
+    }
+
     fn take_from(&self, from: &dyn StoreOps, tips: &[CommitId]) -> Result<(), VcsError> {
         match from.id() == &self.id || tips.is_empty() {
             true => Ok(()),
@@ -893,6 +915,10 @@ impl StoreOps for JjStore {
         super::restore::restore(self, plan)
     }
 
+    fn refuse_unconverted(&self, range: &Range) -> Result<(), VcsError> {
+        unconverted::refuse(&self.repo()?, &self.history().commits(range)?)
+    }
+
     fn write_commit(&self, commit: crate::vcs::NewCommit<'_>) -> Result<CommitId, VcsError> {
         integrate::write_commit(&self.session()?, commit)
     }
@@ -916,6 +942,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         _key: Option<&crate::vcs::RecordKey>,
     ) -> Result<crate::vcs::Born, VcsError> {
         use crate::vcs::{Birth, CheckoutFiles, On, Placed, RefOrigin};
+        blobs::before_a_move(&self.repo()?, None, start_of(&on).id(), std::iter::empty())?;
         let mut session = self.session()?;
         let at = start_of(&on).id().clone();
         let said = recording::makes_checkout(&self.common_dir, dir, &at)?;

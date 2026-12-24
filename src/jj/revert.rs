@@ -12,7 +12,9 @@ use super::present::head::{self, RefMove, HEADS};
 use super::present::{index, stops};
 use super::store::registered;
 use super::write::{self, Said};
-use super::{commit_id, failed, gix_at, integrate, log_ref, oid, pending, records, OrFailed};
+use super::{
+    commit_id, failed, gix_at, integrate, log_ref, oid, pending, reach, records, OrFailed,
+};
 use crate::oplog::Change;
 use crate::vcs::{
     BusyBy, CommitId, Held, HeldWhy, On, RawRefName, Registered, StoreOps, VcsError, Why,
@@ -21,7 +23,6 @@ use jj_lib::commit::Commit;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::Repo as _;
-use pollster::FutureExt as _;
 pub(super) use recorded::{commits_of, ways_of};
 use recorded::{put_record_back, records_to_put_back, Recorded, Recordings, States};
 pub(super) use refused::{NotReverted, Refused};
@@ -221,11 +222,8 @@ pub(super) fn between(
     let Some(from) = from else {
         return Ok(Vec::new());
     };
-    git.rev_walk([oid(from)])
-        .with_hidden(but.iter().map(oid))
-        .all()
-        .or_failed("walk history")?
-        .map(|info| Ok(commit_id(info.or_failed("walk history")?.id)))
+    reach::beyond(git, [oid(from)], but.iter().map(oid), reach::Parents::All)?
+        .map(|info| Ok(commit_id(info?.id)))
         .collect()
 }
 
@@ -496,7 +494,11 @@ fn files_brought(home: &Session, b: &Bring) -> Result<MergedTree, NotReverted> {
     for path in writes.iter().filter(|path| gains.contains_key(*path)) {
         converter.refuse_unhonoured(path)?;
     }
-    let in_the_way = engine::in_the_way(&git, &state, &left, gains)?;
+    let have = match b.stopped {
+        true => index::still_indexed(left.clone(), &state),
+        false => left.clone(),
+    };
+    let in_the_way = engine::in_the_way(&git, &state, &have, &gains)?;
     if !in_the_way.is_empty() {
         return Err(refused(in_the_way));
     }
@@ -557,11 +559,7 @@ fn files_of(home: &Session, session: &Session) -> Result<Commit, VcsError> {
 }
 
 fn reload(home: &mut Session) -> Result<(), VcsError> {
-    home.repo = home
-        .repo
-        .reload_at_head(None)
-        .block_on()
-        .or_failed("open jj's store")?;
+    home.repo = super::other_versions::load_at_head(home.repo.loader(), None, home.dir())?;
     Ok(())
 }
 
@@ -903,6 +901,7 @@ mod tests {
         inverse, Ends, Head, How, OpenEntry, Rewrite, Round, Stands, State, Who, VERSION,
     };
     use crate::records as branch_records;
+    use pollster::FutureExt as _;
     use recorded::{branch_name, from_to};
     use std::cell::Cell;
     use std::collections::BTreeMap;
@@ -1810,6 +1809,84 @@ mod tests {
     }
 
     #[test]
+    fn a_file_put_where_the_stopped_merge_deleted_one_refuses_until_it_is_moved_away() {
+        for (ignored, why) in [(true, HeldWhy::IgnoredInTheWay), (false, HeldWhy::InTheWay)] {
+            let f = Fixture::new();
+            let seat = f.checkout("seat");
+            git(&f.home, &["checkout", "-q", "source"]);
+            git(&f.home, &["rm", "-q", "kept"]);
+            git(&f.home, &["commit", "-q", "-m", "gone"]);
+            git(&f.home, &["checkout", "-q", "main"]);
+            write(&seat, "moved", &lines("mine", "end"));
+            git(&seat, &["commit", "-q", "-a", "-m", "mine"]);
+            let mine = id(&seat, "HEAD");
+            let entry = f.entry(vec![checkout_change(
+                "seat",
+                Some("seat"),
+                Some(&mine),
+                Some(&mine),
+            )]);
+            let merge = crate::test_env::command("git")
+                .args(["merge", "-q", "source"])
+                .current_dir(&seat)
+                .output()
+                .unwrap();
+            assert!(!merge.status.success());
+            assert!(!seat.join("kept").exists());
+            if ignored {
+                write(&f.home, ".git/info/exclude", "kept\n");
+            }
+            write(&seat, "kept", "the user's\n");
+            let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+            let put = std::fs::File::options().write(true).open(seat.join("kept"));
+            put.unwrap().set_modified(hour_ago).unwrap();
+            let by = f.undoing(&entry);
+            let undone = || {
+                let undo = Undo {
+                    unfinished: true,
+                    ..undo(&entry, &by)
+                };
+                revert(&*f.store(), &by.id, undo)
+            };
+            let refused = match undone() {
+                Err(NotReverted::Refused(mut why)) if why.len() == 1 => why.remove(0),
+                other => panic!(
+                    "ignored: {ignored}; {other:?}; the file holds {:?}, git says {:?}",
+                    read(&seat, "kept"),
+                    git(&seat, &["status", "--porcelain"])
+                ),
+            };
+            let held = vec![Held {
+                path: "kept".to_owned(),
+                why,
+            }];
+            let dir = seat.clone();
+            assert_eq!(refused, Refused::EditsHeld { dir, held });
+            assert_eq!(read(&seat, "kept"), "the user's\n");
+            assert!(gix_at(&seat).unwrap().git_dir().join("MERGE_HEAD").exists());
+            std::fs::rename(seat.join("kept"), seat.with_file_name("away")).unwrap();
+            undone().unwrap_or_else(|e| panic!("{e:#}"));
+            stands(&seat, "seat", &mine, "");
+            assert_eq!(read(&seat, "kept"), "kept\n");
+        }
+    }
+
+    #[test]
+    fn a_directory_put_in_place_of_a_file_the_undo_writes_refuses() {
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        let entry = f.advance(&seat, "seat", &f.next);
+        std::fs::remove_file(seat.join("moved")).unwrap();
+        std::fs::create_dir(seat.join("moved")).unwrap();
+        write(&seat, "moved/own", "mine\n");
+        let held = vec![Held {
+            path: "moved".to_owned(),
+            why: HeldWhy::EditedAndMoved,
+        }];
+        assert_eq!(f.refusal(&entry), Refused::EditsHeld { dir: seat, held });
+    }
+
+    #[test]
     fn a_stopped_entry_is_taken_back_by_an_abort_of_its_own() {
         let f = Fixture::new();
         let log = crate::oplog::Log::at(f.home.with_file_name("log"));
@@ -1872,7 +1949,7 @@ mod tests {
             };
             let why = match rules.is_empty() {
                 true => HeldWhy::InTheWay,
-                false => HeldWhy::InTheWayIgnored,
+                false => HeldWhy::IgnoredInTheWay,
             };
             assert_eq!((held[0].path.as_str(), held[0].why), ("added", why));
             assert_eq!(read(&seat, "added"), "the user's\n");

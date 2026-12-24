@@ -6,9 +6,9 @@ use super::moved_elsewhere::conflicts_of;
 use super::present::head::{self, RefMove};
 use super::present::merges::{self, Left, Merged, Merger, Stop};
 use super::present::stops::{self, CopySequence, CopyStop, Pick, Recorded, ReplayStop, Step};
-use super::present::{config, index, unsupported};
+use super::present::{blobs, config, index, unsupported};
 use super::write::Said;
-use super::{change, failed, oid, records, OrFailed};
+use super::{change, failed, oid, reach, records, OrFailed};
 use crate::git::shared::restore_backup::checkouts;
 use crate::git::shared::{
     replay as replay_record, with_trailers, with_trailers_replaced, COPIED_FROM,
@@ -26,7 +26,8 @@ use jj_lib::conflict_labels::ConflictLabels;
 use jj_lib::merge::{Merge, SameChange};
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
-use jj_lib::repo::{MutableRepo, Repo};
+use jj_lib::repo::Repo;
+use jj_lib::settings::SignBehavior;
 use pollster::FutureExt as _;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -361,14 +362,25 @@ pub(super) struct Fresh {
     pub(super) author: Option<CommitId>,
 }
 
-/// Write `fresh`, seen by nothing until a branch takes it.
+/// Write `fresh`, seen by nothing until a branch takes it, and signed where
+/// git signs the commits made here.
 pub(super) fn write(session: &Session, fresh: Fresh) -> Result<CommitId, VcsError> {
-    let mut tx = session.transaction();
-    let made = write_in(session, tx.repo_mut(), fresh)?;
-    Ok(rwv_id(made.id()))
+    write_signed(session, fresh, config::signing_key(&session.git)?)
 }
 
-fn write_in(session: &Session, repo: &mut MutableRepo, fresh: Fresh) -> Result<Commit, VcsError> {
+/// [`write`], for a commit of rwv's own bookkeeping: it costs nobody a use of
+/// their key.
+pub(super) fn write_unsigned(session: &Session, fresh: Fresh) -> Result<CommitId, VcsError> {
+    write_signed(session, fresh, None)
+}
+
+fn write_signed(
+    session: &Session,
+    fresh: Fresh,
+    key: Option<String>,
+) -> Result<CommitId, VcsError> {
+    let mut tx = session.transaction();
+    let repo = tx.repo_mut();
     let parents = match fresh.parents.is_empty() {
         true => vec![repo.store().root_commit_id().clone()],
         false => fresh.parents.iter().map(jj_id).collect(),
@@ -387,10 +399,16 @@ fn write_in(session: &Session, repo: &mut MutableRepo, fresh: Fresh) -> Result<C
         builder.set_change_id(like.change_id().clone());
         builder.set_predecessors(vec![like.id().clone()]);
     }
-    builder
-        .write_hidden()
-        .block_on()
-        .or_failed("write a commit")
+    let what = match key {
+        Some(key) => {
+            builder.set_sign_behavior(SignBehavior::Force);
+            builder.set_sign_key_override(key);
+            "write a signed commit"
+        }
+        None => "write a commit",
+    };
+    let made = builder.write_hidden().block_on().or_failed(what)?;
+    Ok(rwv_id(made.id()))
 }
 
 pub(super) fn paths_with_driver(
@@ -662,13 +680,8 @@ pub(super) fn merged_tree(
     let merged = jj_lib::rewrite::merge_commit_trees(repo, &[a.clone(), b.clone()])
         .block_on()
         .or_failed("merge")?;
-    let base = session
-        .git
-        .merge_base(oid(ours), oid(theirs))
-        .or_failed("find a merge base")?
-        .map(|id| super::commit_id(id.detach()));
-    let base = match base {
-        Some(base) => session.commit(&base)?.tree(),
+    let base = match reach::merge_bases(&session.git, ours, theirs)?.first() {
+        Some(base) => session.commit(base)?.tree(),
         None => repo.store().empty_merged_tree(),
     };
     resolve_derived(
@@ -758,6 +771,7 @@ pub(super) fn integrate(
     for commit in incoming {
         unsupported::names_in(&git, commit)?;
     }
+    blobs::before_integrating(&git, &start, &how)?;
     let session = at.open(seen)?;
     let key = how.key().clone();
     match how {
@@ -1119,12 +1133,9 @@ fn dropped_derived(
     start: &CommitId,
     tip: &CommitId,
 ) -> Result<Vec<String>, VcsError> {
-    let base = git
-        .merge_base(oid(from), oid(start))
-        .or_failed("find a merge base")?
-        .map_or(from.clone(), |id| super::commit_id(id.detach()));
+    let bases = reach::merge_bases(git, from, start)?;
     let (base, start, now) = (
-        index::entries_of(git, &base)?,
+        index::entries_of(git, bases.first().unwrap_or(from))?,
         index::entries_of(git, start)?,
         index::entries_of(git, tip)?,
     );
@@ -1157,6 +1168,7 @@ fn stop_replay(
         unreachable!("a replay stops at a commit");
     };
     let old = session.commit(&stopped.commit)?;
+    let signs = config::signs(&session.git)?;
     let mut tx = session.transaction();
     let conflicted = tx
         .repo_mut()
@@ -1186,6 +1198,7 @@ fn stop_replay(
                 at: stopped,
                 todo: &left[n + 1..],
                 keeps_emptied: keeps_emptied(derived),
+                signs,
                 message: old.description(),
                 author: author_of(&old),
                 recorded: &recorded,
@@ -1253,15 +1266,7 @@ fn merge(
     else {
         unreachable!("a merge's state is one");
     };
-    let holds = {
-        let mut walk = session
-            .git
-            .rev_walk([oid(with)])
-            .with_hidden([oid(start)])
-            .all()
-            .or_failed("walk history")?;
-        walk.next().is_none()
-    };
+    let holds = !records::none_reaches(&session.git, with, vec![oid(start)])?;
     if holds && *order == MergeOrder::HeadFirst {
         records::write_record(
             at.common_dir,
@@ -1912,10 +1917,8 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
     let what = || format!("continue the {} jj moved the checkout off", state.label());
     let mut session = at.open(seen)?;
     let mut taken = beyond(&session, &stood.tip, &tip)?;
-    let above = session
-        .git
-        .merge_base(oid(&stood.tip), oid(&tip))
-        .is_ok_and(|base| base.is_some_and(|base| base.detach() == oid(&stood.tip)));
+    let above = reach::merge_bases(&session.git, &stood.tip, &tip)
+        .is_ok_and(|bases| bases.first() == Some(&stood.tip));
     if taken.is_empty() || !above {
         let said = format!(
             "HEAD is at {}, which holds no resolution of the stop; `rwv abort` puts the \
@@ -1990,6 +1993,13 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
         let unnamed = std::mem::replace(&mut tip, made);
         stand_clean(&mut session, &tip, vec![unnamed])?;
         taken = vec![tip.clone()];
+    } else if !matches!(state.what, What::Merge { .. }) && config::signs(&session.git)? {
+        taken = signed(&session, taken)?;
+        let last = taken.last().expect("a resolution was taken").clone();
+        if last != tip {
+            let unsigned = std::mem::replace(&mut tip, last);
+            stand_clean(&mut session, &tip, vec![unsigned])?;
+        }
     }
     let start = state.start.clone();
     let done = match &mut state.what {
@@ -2035,6 +2045,36 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
         }
     };
     Ok(Resumed::Integration(done))
+}
+
+/// `taken`, commits a `jj` command wrote, oldest first: from the first that
+/// has no signature on, each written again with one.
+fn signed(session: &Session, taken: Vec<CommitId>) -> Result<Vec<CommitId>, VcsError> {
+    let mut now: BTreeMap<CommitId, CommitId> = BTreeMap::new();
+    let mut out = Vec::new();
+    for id in taken {
+        let commit = session.commit(&id)?;
+        let was: Vec<CommitId> = commit.parent_ids().iter().map(rwv_id).collect();
+        let stands = |parent: &CommitId| now.get(parent).unwrap_or(parent).clone();
+        let parents: Vec<CommitId> = was.iter().map(stands).collect();
+        if commit.is_signed() && parents == was {
+            out.push(id);
+            continue;
+        }
+        let made = write(
+            session,
+            Fresh {
+                tree: commit.tree(),
+                parents,
+                message: commit.description().to_owned(),
+                like: Some(id.clone()),
+                author: Some(id.clone()),
+            },
+        )?;
+        out.push(made.clone());
+        now.insert(id, made);
+    }
+    Ok(out)
 }
 
 fn beyond(session: &Session, from: &CommitId, to: &CommitId) -> Result<Vec<CommitId>, VcsError> {
@@ -2195,6 +2235,8 @@ pub(super) fn changed_tree(
 mod beside_git_tests;
 #[cfg(test)]
 mod replay_tests;
+#[cfg(all(test, unix))]
+mod signing_tests;
 #[cfg(test)]
 mod stops_beside_git_tests;
 #[cfg(test)]

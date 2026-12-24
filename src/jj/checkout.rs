@@ -5,9 +5,10 @@ use super::engine::{self, Session, Settle};
 use super::integrate::{self, At, Fresh};
 use super::present::filters::Converter;
 use super::present::head::RefMove;
-use super::present::{head, hooks, index, sparse, status, stops, unsupported};
+use super::present::names::{self, Names};
+use super::present::{blobs, config, head, hooks, index, sparse, status, stops, unsupported};
 use super::write::{Recording, Said};
-use super::{gix_at, hold, moved_elsewhere, records, OrFailed};
+use super::{gix_at, hold, moved_elsewhere, other_versions, records, set_aside, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
 use crate::vcs::{
     Annotation, BackupName, BackupRead, BackupReading, BackupRestore, BackupWitness, BringPlan,
@@ -33,6 +34,7 @@ struct JjCheckout {
     pointer: Option<String>,
     store: Store,
     is_home: bool,
+    store_waits: Option<String>,
 }
 
 fn pointer(dir: &Path) -> Option<String> {
@@ -45,13 +47,23 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
     }
     let repo = gix_at(dir)?;
     if repo.workdir().is_none() {
-        return Err(super::not_opened(dir));
+        return Err(match config::marked_bare(&repo) {
+            Some(_) => VcsError::marked_bare(dir),
+            None => super::not_opened(dir),
+        });
     }
     unsupported::at_open(&repo, dir)?;
     let private_dir = repo.git_dir().to_path_buf();
+    let mut store_waits = None;
     if crate::engine::only_reads() {
-        engine::refuse_a_store_ahead_of_git(&repo)?;
+        store_waits = match engine::read_store(&repo)? {
+            None => set_aside::store_to_make(dir)?,
+            named => named,
+        };
     } else {
+        if let Some(home) = engine::home_unless_bare(&repo)? {
+            other_versions::refuse_a_newer(&home)?;
+        }
         super::pending::recover(&repo)?;
         sparse::mark_left_out(&repo)?;
     }
@@ -62,6 +74,7 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
         pointer: pointer(dir),
         store: super::store::of(&repo)?,
         is_home,
+        store_waits,
     }))
 }
 
@@ -270,6 +283,7 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
         stopped,
         interrupted,
         waits,
+        store_waits: None,
         busy: busy(repo.common_dir(), git_dir),
         behind,
         left: head::left(git_dir),
@@ -332,6 +346,7 @@ fn path_standings(
             .map(|e| e.path.clone()),
     );
     let top = repo.workdir().expect("a checkout has files");
+    let names = Names::new(top, staged.keys());
     paths
         .into_iter()
         .map(|path| {
@@ -344,32 +359,22 @@ fn path_standings(
                     Holds::Other
                 }
             };
-            let file = index::stored(repo, &state, &path)?;
+            let shadowed = names.is_shadowed(&path);
+            let file = match shadowed {
+                true => staged.get(&path).copied(),
+                false => index::stored(repo, &state, &path)?,
+            };
             Ok(PathStanding {
                 moved: moved.contains(&path),
                 index: holds(staged.get(&path)),
                 file: holds(file.as_ref()),
-                compared: staged.contains_key(&path) || top.join(&path).symlink_metadata().is_err(),
+                compared: shadowed
+                    || staged.contains_key(&path)
+                    || top.join(&path).symlink_metadata().is_err(),
                 path,
             })
         })
         .collect()
-}
-
-/// Whether anything that does not go by `goes` stands at `path`, or as a file
-/// where one of its directories would be.
-fn occupied(dir: &Path, path: &str, goes: impl Fn(&String) -> bool) -> bool {
-    let parts: Vec<&str> = path.split('/').collect();
-    (1..=parts.len()).any(|n| {
-        let at = parts[..n].join("/");
-        match dir.join(&at).symlink_metadata() {
-            Err(_) => false,
-            Ok(meta) if n == parts.len() => {
-                !meta.is_dir() || !index::files_under(dir, &at).iter().all(&goes)
-            }
-            Ok(meta) => !meta.is_dir() && !goes(&at),
-        }
-    })
 }
 
 impl JjCheckout {
@@ -398,7 +403,7 @@ impl JjCheckout {
         seen: &CheckoutView,
         start: &index::Entries,
         writes: &[String],
-    ) -> Vec<Held> {
+    ) -> Result<Vec<Held>, VcsError> {
         let had = |e: &Edit| e.kind != EditKind::Removed || start.contains_key(&e.path);
         let mut held: Vec<Held> = seen
             .edits
@@ -413,18 +418,19 @@ impl JjCheckout {
                 },
             })
             .collect();
-        for path in writes.iter().filter(|p| !start.contains_key(*p)) {
-            let goes = |at: &String| start.contains_key(at) && writes.contains(at);
-            if occupied(&self.dir, path, goes) {
-                held.push(Held {
-                    path: path.clone(),
-                    why: HeldWhy::InTheWay,
-                });
-            }
+        let added = |p: &&String| !start.contains_key(*p) && names::occupied(&self.dir, p);
+        let added: Vec<&String> = writes.iter().filter(added).collect();
+        if !added.is_empty() {
+            let names = Names::new(&self.dir, start.keys());
+            let in_the_way = added.into_iter().flat_map(|path| names.in_the_way(path));
+            held.extend(in_the_way.map(|path| Held {
+                path,
+                why: HeldWhy::InTheWay,
+            }));
         }
         held.sort_by(|a, b| a.path.cmp(&b.path));
         held.dedup_by(|a, b| a.path == b.path);
-        held
+        status::telling_ignored(&gix_at(&self.dir)?, held)
     }
 
     fn planned(
@@ -440,7 +446,7 @@ impl JjCheckout {
             None => index::Entries::new(),
         };
         let writes = index::differing(&start, &index::entries_of(&repo, target)?);
-        let held = self.blocking(seen, &start, &writes);
+        let held = self.blocking(seen, &start, &writes)?;
         Ok(BringPlan {
             seen: seen.clone(),
             to,
@@ -519,7 +525,7 @@ impl JjCheckout {
             target: Some(tip.clone()),
             set_back: None,
             writes,
-            held,
+            held: status::telling_ignored(&gix_at(&self.dir)?, held)?,
         })
     }
 
@@ -800,13 +806,17 @@ impl CheckoutOps for JjCheckout {
 
     fn view(&self) -> Result<CheckoutView, VcsError> {
         self.private_dir()?;
-        read(&self.dir)
+        Ok(CheckoutView {
+            store_waits: self.store_waits.clone(),
+            ..read(&self.dir)?
+        })
     }
 
     fn at_rest(&self) -> Result<Option<On>, VcsError> {
         let git_dir = self.private_dir()?;
         let repo = gix_at(&self.dir)?;
-        if stops::kind(git_dir).is_some()
+        if self.store_waits.is_some()
+            || stops::kind(git_dir).is_some()
             || busy(repo.common_dir(), git_dir).is_some()
             || checkout_record::read(git_dir)?.is_some()
         {
@@ -955,7 +965,10 @@ impl CheckoutOps for JjCheckout {
             });
         }
         if plan.target != plan.from {
-            unsupported::names_in(&gix_at(&self.dir)?, &target)?;
+            let git = gix_at(&self.dir)?;
+            unsupported::names_in(&git, &target)?;
+            let edited = plan.seen.edits.iter().map(|e| e.path.as_str());
+            blobs::before_a_move(&git, plan.from.as_ref(), &target, edited)?;
         }
         match &plan.to {
             BringTo::BranchTip {
@@ -1183,7 +1196,6 @@ impl CheckoutOps for JjCheckout {
                     Mode::COMMIT => TrackedFileKind::NestedRepository,
                     mode => TrackedFileKind::File {
                         executable: mode == Mode::FILE_EXECUTABLE,
-                        identity: None,
                     },
                 },
             })

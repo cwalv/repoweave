@@ -141,7 +141,7 @@ Under `--json`, output is the envelope:
 The `$schema` URL points to the committed schema artifact. Each element of
 `repos` is a `RepoStatus` record: `path` (manifest-relative), `absolute_path`
 (fully resolved), `branch`, `tip`, `lock_sha`, `relation`
-(`ok`/`ahead`/`behind`/`diverged`/`no-lock`/`unknown`/`missing`/`unreachable`),
+(`ok`/`ahead`/`behind`/`diverged`/`no-lock`/`unknown`/`missing`/`unreachable`/`no-working-copy`),
 `mid_op` (`mid-rebase`/`mid-merge`/`mid-cherry-pick`/`mid-revert`/`mid-bisect`,
 or `null`), `edits`, `role`, `url`, `project`, and in a workweave `parent`: the
 recorded parent workspace's `path` and this repo's `tip` there.
@@ -175,7 +175,7 @@ in `repos`. The table prints a warning for each instead, and the exit code is
 
 `unread` lists each read status set out to make and could not: its `subject`
 (the project, or the member's path), the `reading` (`branch-records`,
-`workspace-alignment`, `record-change`, `member-alignment`, `member-branches` or
+`workspace-alignment`, `record-change`, `member-alignment`, `member-edits`, `member-branches` or
 `member-pin`) and the
 `error`. The table prints `rwv status: ... could not ...` for each instead.
 Empty, not absent, when every read succeeded.

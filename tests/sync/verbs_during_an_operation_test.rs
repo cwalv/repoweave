@@ -58,6 +58,7 @@ fn sample(spelling: &str) -> Option<Vec<&'static str>> {
         "push" => vec!["push"],
         "switch" => vec!["switch", "main"],
         "sync" => vec!["sync"],
+        "undo" => vec!["undo"],
         "update" => vec!["update"],
         "workweave" => vec!["workweave", "--hook-mode"],
         "workweave create" => vec!["workweave", "create", "x2"],

@@ -2,12 +2,15 @@
 //! against staged, untracked files, unmerged paths and why.
 
 use super::filters::Converter;
-use super::{index, sparse};
+use super::names::Names;
+use super::{blobs, index, sparse};
 use crate::jj::{failed, OrFailed};
-use crate::vcs::{CommitId, ConflictKind, Edit, EditKind, NotCompared, UncomparedPaths, VcsError};
+use crate::vcs::{
+    CommitId, ConflictKind, Edit, EditKind, Held, HeldWhy, NotCompared, UncomparedPaths, VcsError,
+};
 use gix::bstr::ByteSlice;
 use gix::index::entry::{Flags, Mode, Stage};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default, Clone, Copy)]
 struct Differs {
@@ -56,9 +59,17 @@ pub(in crate::jj) fn edits(
         }
     }
     let mut untracked = Vec::new();
-    for (path, way) in files_against_index(repo, &state)? {
+    let against_index = files_against_index(repo, &state)?;
+    let top = repo.workdir().expect("a checkout has files");
+    let names = against_index
+        .iter()
+        .any(|(_, way)| way.is_some())
+        .then(|| Names::new(top, staged.keys()));
+    let shadowed = |path: &str| names.as_ref().is_some_and(|names| names.is_shadowed(path));
+    for (path, way) in against_index {
         match way {
             None => untracked.push(path),
+            Some(_) if shadowed(&path) => {}
             Some(way) if !unmerged.contains_key(&path) => {
                 let file = &mut found.entry(path).or_default().file;
                 *file = file.or(Some(way));
@@ -233,16 +244,17 @@ pub(in crate::jj) fn marker_lines(
     };
     let top = repo.workdir().expect("a checkout has files");
     let mut converter = Converter::of_checkout(repo)?;
+    let never_fetched = |id: gix::ObjectId| !repo.has_object(id) && blobs::is_partial(repo);
     for edit in edits.iter_mut().filter(|e| e.next_commit) {
         let Some((mode, id)) = staged.get(&edit.path) else {
             continue;
         };
-        if *mode == Mode::COMMIT {
+        if *mode == Mode::COMMIT || never_fetched(*id) {
             continue;
         }
         let before = match committed.get(&edit.path) {
-            Some((_, id)) => index::text(repo, *id)?,
-            None => Vec::new(),
+            Some((_, id)) if !never_fetched(*id) => index::text(repo, *id)?,
+            _ => Vec::new(),
         };
         let had: std::collections::BTreeSet<&[u8]> = before.lines().collect();
         // What a filter stores need not hold the lines the operator wrote.
@@ -294,6 +306,35 @@ pub(in crate::jj) fn ignored(repo: &gix::Repository) -> Result<Vec<String>, VcsE
     }
     found.sort();
     Ok(found)
+}
+
+/// `held`, with what is in the way told apart where the ignore rules hide it.
+pub(in crate::jj) fn telling_ignored(
+    repo: &gix::Repository,
+    mut held: Vec<Held>,
+) -> Result<Vec<Held>, VcsError> {
+    let top = repo.workdir().expect("a checkout has files");
+    // A rule may match directories alone, and what lies in one it matches.
+    let asked = |path: &String| match top.join(path).join(".git").symlink_metadata() {
+        Ok(_) => format!("{path}/.git"),
+        Err(_) => path.clone(),
+    };
+    let in_the_way = held.iter_mut().filter(|h| h.why == HeldWhy::InTheWay);
+    let mut in_the_way: Vec<(String, &mut Held)> =
+        in_the_way.map(|h| (asked(&h.path), h)).collect();
+    if in_the_way.is_empty() {
+        return Ok(held);
+    }
+    let paths: Vec<String> = in_the_way.iter().map(|(path, _)| path.clone()).collect();
+    // Rules that cannot be read hide nothing.
+    let hidden = uncompared(repo, &paths).map(|uncompared| uncompared.ignored);
+    let ignored: BTreeSet<String> = hidden.unwrap_or_default().into_iter().collect();
+    for (path, held) in &mut in_the_way {
+        if ignored.contains(path) {
+            held.why = HeldWhy::IgnoredInTheWay;
+        }
+    }
+    Ok(held)
 }
 
 pub(in crate::jj) fn uncompared(

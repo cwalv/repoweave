@@ -52,8 +52,8 @@ pub use integrate::{
     Resumed, Rewrites, TreeFrom, VcsStop,
 };
 pub use reach::{
-    held_by_no_remote, listed_backups, reached_by_no_branch, reached_by_remote,
-    refs_unreachable_from, stray_commits, summaries, unpushed_on, unpushed_on_each,
+    held_by_no_remote, listed_backups, reached_by_no_branch, reached_by_remote, stray_commits,
+    summaries, unpushed_on, unpushed_on_each, unreachable_from,
 };
 pub(crate) use restore::RestoreStep;
 pub use restore::{
@@ -655,6 +655,20 @@ pub enum ToolReadiness {
     },
 }
 
+/// A tool on `PATH` that people run beside rwv on the same stores, of a
+/// release that harms what they hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutdatedTool {
+    pub tool: &'static str,
+    /// The file the lookup on `PATH` found.
+    pub path: PathBuf,
+    pub installed: String,
+    /// The oldest release that harms nothing.
+    pub minimum: String,
+    /// What an older one does, as a clause.
+    pub harm: &'static str,
+}
+
 /// Refuse unless every backend this binary can resolve has a tool it runs on.
 ///
 /// Every backend, not only the ones a weave's manifests name: the project
@@ -816,7 +830,7 @@ impl VcsError {
                 ..
             } => VcsErrorKind::NotACheckout,
             Self::Open {
-                failure: OpenFailure::Unreadable { .. },
+                failure: OpenFailure::Unreadable { .. } | OpenFailure::MarkedBare,
                 ..
             } => VcsErrorKind::CheckoutUnreadable,
             Self::NotInStore { .. } => VcsErrorKind::NotInStore,
@@ -902,6 +916,13 @@ impl From<&VcsError> for VcsErrorOutput {
                 repo: crate::path_spelling::WirePath::of(repo),
                 detail: detail.clone(),
             },
+            VcsError::Open {
+                repo,
+                failure: OpenFailure::MarkedBare,
+            } => Self::CheckoutUnreadable {
+                repo: crate::path_spelling::WirePath::of(repo),
+                detail: marked_bare_message(repo),
+            },
             VcsError::NotInStore { repo, id } => Self::NotInStore {
                 repo: crate::path_spelling::WirePath::of(repo),
                 id: id.clone(),
@@ -917,7 +938,12 @@ impl From<&VcsError> for VcsErrorOutput {
             VcsError::Refused { repo, .. } if e.in_the_way().is_some() => {
                 Self::UntrackedCollision {
                     repo: crate::path_spelling::WirePath::of(repo),
-                    paths: e.in_the_way_paths().unwrap_or_default(),
+                    paths: e
+                        .held_in_the_way()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|h| h.path.clone())
+                        .collect(),
                 }
             }
             VcsError::Refused { repo, refusal } => Self::Refused {
@@ -940,6 +966,19 @@ pub enum OpenFailure {
     /// A checkout is meant to be there and its records do not read: the VCS
     /// answers for an enclosing checkout, or cannot read the one here.
     Unreadable { detail: String },
+    /// The checkout holds a working copy, and the VCS's own record of it says
+    /// the repository has none, so the VCS refuses every command that needs
+    /// one.
+    MarkedBare,
+}
+
+/// What a checkout marked as having no working copy says to an operator.
+pub fn marked_bare_message(repo: &Path) -> String {
+    format!(
+        "{} holds a working copy and its repository is recorded as having none, so no \
+         command that needs one runs there; `rwv doctor --fix` repairs the record",
+        repo.display()
+    )
 }
 
 impl VcsError {
@@ -978,6 +1017,24 @@ impl VcsError {
             repo: repo.into(),
             failure: OpenFailure::NotACheckout,
         }
+    }
+
+    pub fn marked_bare(repo: impl Into<PathBuf>) -> Self {
+        Self::Open {
+            repo: repo.into(),
+            failure: OpenFailure::MarkedBare,
+        }
+    }
+
+    /// Whether this is [`OpenFailure::MarkedBare`].
+    pub fn is_marked_bare(&self) -> bool {
+        matches!(
+            self,
+            Self::Open {
+                failure: OpenFailure::MarkedBare,
+                ..
+            }
+        )
     }
 
     pub fn unreadable(repo: impl Into<PathBuf>, detail: impl Into<String>) -> Self {
@@ -1021,42 +1078,19 @@ impl VcsError {
         }
     }
 
-    /// The untracked files in the way, as plain paths, where this write
-    /// refused for those alone.
-    pub fn in_the_way_paths(&self) -> Option<Vec<String>> {
-        match self.why()? {
-            Why::EditsHeld(held)
-                if !held.is_empty()
-                    && held
-                        .iter()
-                        .all(|h| matches!(h.why, HeldWhy::InTheWay | HeldWhy::InTheWayIgnored)) =>
-            {
-                Some(held.iter().map(|h| h.path.clone()).collect())
-            }
-            _ => None,
-        }
+    /// The untracked files in the way, where this write refused for those
+    /// alone, each as a refusal lists it.
+    pub fn in_the_way(&self) -> Option<Vec<String>> {
+        let held = self.held_in_the_way()?;
+        Some(held.iter().map(Held::to_string).collect())
     }
 
-    /// The same files as words for a person: a path that an ignore rule
-    /// hides says so, since `git status` does not list it. Never for a
-    /// script, which reads [`Self::in_the_way_paths`].
-    pub fn in_the_way(&self) -> Option<Vec<String>> {
-        let paths = self.in_the_way_paths()?;
-        let Why::EditsHeld(held) = self.why()? else {
-            return None;
-        };
-        Some(
-            paths
-                .into_iter()
-                .zip(held)
-                .map(|(path, h)| match h.why {
-                    HeldWhy::InTheWayIgnored => {
-                        format!("{path} (ignored, so `git status` does not list it)")
-                    }
-                    _ => path,
-                })
-                .collect(),
-        )
+    fn held_in_the_way(&self) -> Option<&[Held]> {
+        let in_the_way = |h: &Held| matches!(h.why, HeldWhy::InTheWay | HeldWhy::IgnoredInTheWay);
+        match self.why()? {
+            Why::EditsHeld(held) if !held.is_empty() && held.iter().all(in_the_way) => Some(held),
+            _ => None,
+        }
     }
 
     /// Why a write refused, where this is a refusal.
@@ -1083,6 +1117,10 @@ impl fmt::Display for VcsError {
                 "{} is meant to be a checkout and its records do not read: {detail}",
                 repo.display()
             ),
+            Self::Open {
+                repo,
+                failure: OpenFailure::MarkedBare,
+            } => write!(f, "{}", marked_bare_message(repo)),
             Self::NotInStore { repo, id } => {
                 write!(f, "{} holds no object {id}", repo.display())
             }
@@ -1480,7 +1518,29 @@ pub enum HeldKind {
     CheckedOut,
     /// A ref in rwv's namespace that no key or restore point names.
     Unclaimed,
+    /// A commit no ref holds, which the VCS lists to its user all the same.
+    Listed,
     Other,
+}
+
+/// A commit the VCS lists to its user though no ref holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedCommit {
+    pub id: CommitId,
+    /// The name the VCS lists it by, beside its id.
+    pub listed_as: String,
+    pub subject: String,
+}
+
+impl fmt::Display for ListedCommit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let subject = match self.subject.is_empty() {
+            true => "no description",
+            false => &self.subject,
+        };
+        let (id, listed_as) = (self.id.short(), &self.listed_as);
+        write!(f, "{id} on no branch ({listed_as}: {subject})")
+    }
 }
 
 impl fmt::Display for HeldAlone {
@@ -1494,6 +1554,7 @@ impl fmt::Display for HeldAlone {
             HeldKind::SetAsideEdits => f.write_str("edits set aside"),
             HeldKind::Savepoint => write!(f, "an operation's starting state {name}"),
             HeldKind::CheckedOut => write!(f, "the checked-out commit {name}"),
+            HeldKind::Listed => write!(f, "commit {name}"),
             HeldKind::Unclaimed | HeldKind::Other => f.write_str(name),
         }
     }
@@ -2051,6 +2112,19 @@ pub struct PruningFetch {
     /// The remotes the fetch could not complete. The others are fetched and
     /// pruned all the same.
     pub unconfirmed: Vec<UnconfirmedRemote>,
+    /// The tags a remote moved to a different commit than the repo holds,
+    /// which the fetch left where they were.
+    pub moved_tags: Vec<MovedTag>,
+}
+
+/// A tag a remote moved, as the repo still holds it and as the remote now
+/// has it; `from` and `to` are the commits each reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedTag {
+    pub remote: RemoteHandle,
+    pub tag: String,
+    pub from: String,
+    pub to: String,
 }
 
 /// Whether a pruning fetch keeps the tip a remote rewrote a branch off.
@@ -2373,73 +2447,6 @@ impl SetBack {
             branch: stopped.moves_when_done.as_ref()?.as_str().to_owned(),
         })
     }
-}
-
-/// Whether a carry holds the checkout at `dir` off its branch: set back, or
-/// cut short part-way.
-pub fn carry_holds(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> bool {
-    views
-        .checkout(vcs, dir)
-        .is_ok_and(|view| SetBack::of(&view).is_some() || carry_cut_short(&view))
-}
-
-/// Whether a carry stopped on a hold its `resume` carries on from: the
-/// branch moved again with conflicts standing, gone, or checked out
-/// elsewhere.
-pub fn carry_held(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> bool {
-    views.checkout(vcs, dir).is_ok_and(|view| {
-        view.stopped.as_ref().is_some_and(|s| {
-            s.kind == StoppedKind::Carry && !matches!(s.hold, None | Some(Hold::SetBack))
-        })
-    })
-}
-
-/// Whether a carry's write in the checkout at `dir` was cut short.
-pub fn carry_interrupted(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> bool {
-    views
-        .checkout(vcs, dir)
-        .is_ok_and(|view| carry_cut_short(&view))
-}
-
-fn carry_cut_short(view: &CheckoutView) -> bool {
-    view.interrupted
-        .as_ref()
-        .is_some_and(|i| i.operation == Operation::Carry)
-}
-
-/// The restore point an interrupted carry in the checkout at `dir` names.
-pub fn carry_backup_in(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-) -> Result<Option<BackupName>, VcsError> {
-    let store = views.store_handle(vcs, dir)?;
-    let names: Vec<BackupName> = views
-        .store(vcs, dir)?
-        .kept
-        .backups
-        .iter()
-        .map(|b| b.name.clone())
-        .collect();
-    let here = crate::path_spelling::CanonicalPath::of(dir);
-    Ok(store
-        .guard_backups(&names)?
-        .into_iter()
-        .find(|g| {
-            g.held.as_ref().is_some_and(|h| {
-                h.state == HeldState::Interrupted(Operation::Carry) && here.same_directory(&h.by)
-            })
-        })
-        .map(|g| g.name))
-}
-
-/// Where the held view shows the checkout at `dir` set back.
-pub fn set_back_in(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-) -> Result<Option<SetBack>, VcsError> {
-    views.checkout(vcs, dir).map(|view| SetBack::of(&view))
 }
 
 /// What a VCS command did that the VCS may refuse: its result, or its own
@@ -3085,27 +3092,25 @@ pub struct TrackedFile {
     pub kind: TrackedFileKind,
 }
 
-impl TrackedFile {
-    pub fn identity(&self) -> Option<&ContentIdentity> {
-        match &self.kind {
-            TrackedFileKind::File { identity, .. } => identity.as_ref(),
-            TrackedFileKind::Symlink | TrackedFileKind::NestedRepository => None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrackedFileKind {
-    /// `identity` is `None` when no file placed here from elsewhere can be
-    /// verified to hold what the checkout writes, so nothing may be.
     File {
         executable: bool,
-        identity: Option<ContentIdentity>,
     },
     Symlink,
     /// Another repository's checkout, which this one records only a
     /// placeholder for.
     NestedRepository,
+}
+
+/// A tracked regular file a file placed from elsewhere can be verified to
+/// hold: what the checkout writes at `path` is what `identity` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareableFile {
+    /// Relative to the workspace root, `/`-separated.
+    pub path: String,
+    pub executable: bool,
+    pub identity: ContentIdentity,
 }
 
 /// The bytes a checkout writes for a file, opaque outside the backend that
@@ -3227,6 +3232,12 @@ pub trait Vcs: Send + Sync {
     /// reaches it, read once per process.
     fn identity(&self) -> &Identity;
 
+    /// The tool people run on this backend's stores beside rwv, where the one
+    /// on `PATH` harms them; `None` where there is none, or it says no version.
+    fn outdated_tool(&self) -> Option<OutdatedTool> {
+        None
+    }
+
     /// The checkout at `dir`, resolved once: its directory, the directory its
     /// VCS keeps its own state in, and its store.
     ///
@@ -3234,6 +3245,14 @@ pub trait Vcs: Send + Sync {
     /// own, though it sits inside another's; [`OpenFailure::Unreadable`]
     /// where a checkout is meant to be at `dir` and its records do not read.
     fn open(&self, dir: &Path) -> Result<Checkout, VcsError>;
+
+    /// Put right a checkout at `dir` whose open fails as
+    /// [`OpenFailure::MarkedBare`]: the repository's record of having no
+    /// working copy is replaced by one that it has. A checkout that opens, or
+    /// fails otherwise, is left as it is.
+    ///
+    /// For git: `core.bare` in the clone's own config set to `false`.
+    fn mend_marked_bare(&self, dir: &Path) -> Result<(), VcsError>;
 
     /// The store at `at`: a store with no checkout of its own, or the
     /// directory a checkout keeps it in. Every open of one store in a process

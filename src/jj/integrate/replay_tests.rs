@@ -409,7 +409,7 @@ fn a_replay_aborted_with_git_has_no_outcome_and_its_release_leaves_no_record() {
 }
 
 #[test]
-fn a_verb_that_only_reads_names_what_git_made_of_a_replay_and_writes_nothing() {
+fn reading_the_record_of_a_replay_git_ended_writes_nothing() {
     for finished in [true, false] {
         let replaying = Replaying::stopped(&JjVcs);
         match finished {

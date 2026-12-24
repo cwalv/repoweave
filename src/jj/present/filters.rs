@@ -3,6 +3,7 @@
 
 use super::encoding::Utf;
 use super::index;
+use super::modes;
 use crate::jj::{failed, OrFailed};
 use crate::vcs::VcsError;
 use futures::StreamExt as _;
@@ -81,8 +82,29 @@ impl<'r> Converter<'r> {
         let says = |path: &str| path.rsplit('/').next() == Some(".gitattributes");
         let files = to.iter().filter(|(path, _)| says(path));
         let one_goes = from.keys().any(|path| says(path) && !to.contains_key(path));
+        let source = match one_goes {
+            true => Source::IdMapping,
+            false => Source::IdMappingThenWorktree,
+        };
+        Self::over(git, files, source)
+    }
+
+    /// By the attribute files among `held` alone, whose other files stand in
+    /// for what is staged.
+    pub(in crate::jj) fn of_commit(
+        git: &gix::Repository,
+        held: &index::Entries,
+    ) -> Result<Self, VcsError> {
+        Self::over(git, held.iter(), Source::IdMapping)
+    }
+
+    fn over<'e>(
+        git: &gix::Repository,
+        held: impl Iterator<Item = (&'e String, &'e (Mode, gix::ObjectId))>,
+        source: Source,
+    ) -> Result<Self, VcsError> {
         let mut state = gix::index::State::new(git.object_hash());
-        for (path, (mode, id)) in files {
+        for (path, (mode, id)) in held {
             state.dangerously_push_entry(
                 Stat::default(),
                 *id,
@@ -92,10 +114,6 @@ impl<'r> Converter<'r> {
             );
         }
         state.sort_entries();
-        let source = match one_goes {
-            true => Source::IdMapping,
-            false => Source::IdMappingThenWorktree,
-        };
         Self::new(
             git,
             Cow::Owned(gix::index::File::from_state(state, git.index_path())),
@@ -194,6 +212,45 @@ impl<'r> Converter<'r> {
             || attributes.ident
             || attributes.driver.is_some()
             || line_end == Some(eol::Mode::CrLf))
+    }
+
+    /// Whether git may store the file `path` otherwise than it stands.
+    pub(in crate::jj) fn stores_otherwise(&mut self, path: &str) -> Result<bool, VcsError> {
+        let attributes = self.attributes_of(path)?;
+        Ok(attributes.encoded
+            || attributes.ident
+            || attributes.driver.is_some()
+            || attributes.line_ends != eol::AttributesDigest::Binary)
+    }
+
+    /// Whether `held` is a file's content that git would have converted before
+    /// it stored it. No for any content git might have stored: a filter that
+    /// changes its own output again tells nothing, nor does one that fails.
+    pub(in crate::jj) fn is_unconverted(
+        &mut self,
+        path: &str,
+        held: &[u8],
+    ) -> Result<bool, VcsError> {
+        let Ok(converted) = self.to_git(path, &mut &held[..]) else {
+            return Ok(false);
+        };
+        if converted == held {
+            return Ok(false);
+        }
+        // UTF-16 of plain text is UTF-8 too, of the same letters with a NUL beside each.
+        let reads_as_utf16 = self.attributes_of(path)?.utf.is_some() && held.contains(&0);
+        if !reads_as_utf16 && self.comes_back(path, held) {
+            return Ok(false);
+        }
+        let again = self.to_git(path, &mut &converted[..]);
+        Ok(again.is_ok_and(|again| again == converted) || self.comes_back(path, &converted))
+    }
+
+    /// Whether git stores `stored` again for the file it writes of it.
+    fn comes_back(&mut self, path: &str, stored: &[u8]) -> bool {
+        self.to_file(path, stored)
+            .and_then(|file| self.to_git(path, &mut &file[..]))
+            .is_ok_and(|again| again == stored)
     }
 
     pub(in crate::jj) fn runs_a_program(&mut self, path: &str) -> Result<bool, VcsError> {
@@ -404,7 +461,7 @@ impl<'r> Converter<'r> {
             return Ok(None);
         }
         let was_executable = entry.mode == Mode::FILE_EXECUTABLE;
-        if executable(&self.git, &meta).is_some_and(|now| now != was_executable) {
+        if modes::on_disk(&self.git, &meta).is_some_and(|now| now != was_executable) {
             return Ok(Some(false));
         }
         let mut file = std::fs::File::open(&at).or_failed(&format!("read {path}"))?;
@@ -481,18 +538,6 @@ fn line_ends(
 pub(in crate::jj) fn stat_of(at: &Path) -> Option<Stat> {
     let meta = gix::index::fs::Metadata::from_path_no_follow(at).ok()?;
     Stat::from_fs(&meta).ok()
-}
-
-#[cfg(unix)]
-fn executable(git: &gix::Repository, meta: &std::fs::Metadata) -> Option<bool> {
-    use std::os::unix::fs::PermissionsExt as _;
-    (git.config_snapshot().boolean("core.fileMode") != Some(false))
-        .then(|| meta.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn executable(_: &gix::Repository, _: &std::fs::Metadata) -> Option<bool> {
-    None
 }
 
 fn is_file(mode: Mode) -> bool {

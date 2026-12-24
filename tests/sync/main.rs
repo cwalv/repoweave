@@ -24,8 +24,14 @@ mod e2e_two_workweaves_test;
 mod engine_choice_test;
 mod fetch_test;
 mod generated_file_tracked_by_target_test;
+#[cfg(feature = "jj-engine")]
+mod ignored_in_the_way_test;
+#[cfg(feature = "jj-engine")]
+mod jj_commit_on_no_branch_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]
 mod jj_killed_restore_test;
+#[cfg(all(feature = "jj-engine", unix))]
+mod jj_signing_test;
 mod keyless_recovery_test;
 mod land_abort_abandon_test;
 mod land_continue_moved_test;
@@ -43,6 +49,7 @@ mod lock_merge_driver_test;
 mod lock_test;
 mod lock_writers_test;
 mod log_test;
+mod member_in_an_operation_test;
 mod newer_lock_history_test;
 mod newer_lock_test;
 mod phase_reentry_test;
@@ -67,6 +74,7 @@ mod sync_prune_direction_test;
 mod sync_starting_state_test;
 mod unmatched_selector_test;
 mod unreadable_status_repair_test;
+mod unreadable_status_take_in_test;
 mod update_remote_branch_model_test;
 mod update_remote_commit_order_test;
 mod update_remote_json_test;

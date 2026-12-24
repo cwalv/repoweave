@@ -17,7 +17,8 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+
+use super::test_home::TestHome;
 
 pub const PASSED_THROUGH: &[&str] = &[
     "TMPDIR",
@@ -41,66 +42,37 @@ pub const TEST_IDENTITY: (&str, &str) = ("rwv test", "test@rwv.invalid");
 
 /// The home the current thread's commands share: a directory under the
 /// suite's temp root whose global git config holds [`TEST_IDENTITY`] and `core.fsync = none`,
-/// nothing else. The test that runs on this thread owns it; it is removed when
-/// the thread ends, a panic included.
+/// nothing else. The test that runs on this thread owns it.
 pub fn fresh_home() -> PathBuf {
     thread_local! {
         static HOME: ThreadHome = ThreadHome::create();
     }
-    HOME.with(|home| home.path.clone())
+    HOME.with(|home| match home {
+        ThreadHome::Inherited(path) => path.clone(),
+        ThreadHome::Owned(home) => home.path().to_owned(),
+    })
 }
 
 fn homes_dir() -> PathBuf {
     super::temp_root().join("rwv-tests-home")
 }
 
-struct ThreadHome {
-    path: PathBuf,
-    owned: bool,
+enum ThreadHome {
+    Inherited(PathBuf),
+    Owned(TestHome),
 }
 
 impl ThreadHome {
     fn create() -> Self {
-        if let Some(inherited) = inherited_home() {
-            return ThreadHome {
-                path: inherited,
-                owned: false,
-            };
-        }
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let home = homes_dir().join(format!(
-            "{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&home).expect("create a test home");
-        std::fs::write(
-            home.join(".gitconfig"),
-            format!(
-                "[user]\n\tname = {}\n\temail = {}\n[core]\n\tfsync = none\n",
-                TEST_IDENTITY.0, TEST_IDENTITY.1
-            ),
-        )
-        .expect("write the test home's git config");
-        ThreadHome {
-            path: home,
-            owned: true,
-        }
-    }
-}
-
-impl Drop for ThreadHome {
-    fn drop(&mut self) {
-        if self.owned {
-            let _ = std::fs::remove_dir_all(&self.path);
+        match inherited_home() {
+            Some(inherited) => ThreadHome::Inherited(inherited),
+            None => ThreadHome::Owned(TestHome::create(&homes_dir(), TEST_IDENTITY)),
         }
     }
 }
 
 /// The home of the test that spawned this process, when it did so through
-/// [`cleared`]. The spawning test removes it; a process that made its own
-/// would leave it behind whenever its one test ran on the main thread, whose
-/// thread-locals are not dropped at exit.
+/// [`cleared`]. The spawning test removes it, so this process must not.
 fn inherited_home() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
     (home.parent() == Some(homes_dir().as_path()) && home.is_dir()).then_some(home)

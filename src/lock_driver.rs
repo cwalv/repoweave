@@ -155,14 +155,14 @@ pub(crate) fn set_up(
     let declaring = setup.declaration == what.standing && what.declaring;
     let defining = setup.definition == what.standing;
     if declaring {
-        views.finish_own_in(vcs, dir, crate::vcs::Operation::Commit)?;
+        let seen = views.finish_own_in(vcs, dir, crate::vcs::Operation::Commit)?;
         crate::test_pause::point("migrate:lock-driver:declaration");
         let head = views.head(vcs, dir).ok();
         let rewritten = match &head {
             Some(head) => driver.declare(&checkout, DeclareIn::Commit(head.id()))?,
             None => None,
         };
-        match (&rewritten, views.mid_operation(vcs, dir)) {
+        match (&rewritten, seen.mid_operation()) {
             (Some(_), Some(op)) => {
                 migrated.withheld = Some(format!(
                     "a {} is in progress in the project repo; finish or abort it first",

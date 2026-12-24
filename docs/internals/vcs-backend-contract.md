@@ -50,7 +50,7 @@ its answer from the others.
 | Observation | `CheckoutOps::resolve`, `StoreOps::view` (`StoreView`: `tip`, `named_branches`, `branch_tips`) | read refs; no observation moves anything. `resolve` takes a `Spelled` revision, reads it where the checkout stands, and refuses a spelling two refs answer to with different commits |
 | History | `StoreOps::history`: `relation` (same, ahead *n*, behind *n*, diverged, unrelated), `merge_bases`, `commits` of a `Range`, `file_in_each` (one path in many trees), `held`, `files`, `changed_paths`, `patch_equivalents`, `diff` | facts about commit ids, true in any store that holds them: the backend may keep each answer for the life of the store; an id the store lacks is `NotInStore`, never kept; the patch-equivalence fact is advice and never settles anything; `diff` is text for the operator, never judged |
 | Roles of remotes | `StoreOps::url_remote`, `StoreOps::add_remote`, `ProjectStore::record_url_remote`; the `StoreView`'s `roles` and `push_target`, `upstream_tip`, `copy`, `project_url_remote`, `home_remote`, `branch_push_targets`, `takes_in_from`, `copies_of`, `recorded_urls` | resolve each role from the url and the VCS's own configuration; the project repo's url remote is recorded by the verb that created it |
-| Relation to refs | `vcs::reach::reached_by_remote`, `held_by_no_remote`: functions over a store and its `StoreView`, not seam methods; `History::commits` of a `Range` whose `excluding` the view supplies | ancestry against what refs hold |
+| Relation to refs | `vcs::reach::reached_by_remote`, `held_by_no_remote`: functions over a store and its `StoreView`, not seam methods; `History::commits` of a `Range` whose `excluding` the view supplies; `StoreOps::listed_beyond`, the commits the VCS lists to its user that no ref reaches (git: none) | ancestry against what refs hold, and what is work to the VCS though no ref holds it |
 | Fetching | `StoreOps::fetch` (takes a `&FetchClaim`, returns the `Effect`) | a pruning fetch that reports what it could not complete and keeps superseded tips |
 | Ref writes with proof | `CheckoutOps::bring` (`BringTo::Advance` with a `MoveWarrant`, `Detach`, `Switch`), `StoreOps::move_branch` (compare-and-swap; `BranchMove::Gone` takes a `DestroyProof`), `StoreOps::set_takes_in_from`, `StoreOps::rename_branch`, `StoreOps::push` (`Publish::Tip` with a `Replace`, `Publish::Gone` with a `DestroyProof`); each returns the `Effect` it made true | the kinds in [`branch-model.md`](./branch-model.md); a ref moved without a checkout moves by compare-and-swap against the tip read |
 | Project store (optional: `Vcs::project_store`, required of the project repo's backend) | `ProjectStore::records_branch`, `records_tip`, `write_records`, `advance_records` (returns the `Effect`), `publish_records`, `record_url_remote`, `merge_driver` | build a commit from file contents and parents, and move a ref to it conditionally; the records branch needs nothing else ([`records-branch.md`](./records-branch.md)). A member's backend need not have one; core refuses `Refused { Why::Unsupported }` where a project repo's lacks it |
@@ -72,16 +72,21 @@ Designed: `identity`, `open`, `open_store`, `project_store`, `advice`.
 - `init_repo`: the designed init, for a repository with a checkout of its own.
 - `init_bare_repo`: the designed init, for a repository with no checkout of its own.
 - `clone_repo`: the designed clone, by the name it was built under.
+- `mend_marked_bare`: the repair of a clone `open` refuses as marked bare, which no handle exists to make.
 - `has_commit_identity`: the VCS's settings, read before the repository a verb commits in exists, where no view can hold them.
+- `outdated_tool`: the tool people run beside rwv on the same stores, asked by doctor alone and of the whole host, which no view covers.
 
 ### `StoreOps` (`src/vcs/handle.rs`)
 
 Designed: `id`, `view`, `history`, `display_names`, `move_branch`, `set_takes_in_from`, `rename_branch`, `file_savepoints`, `plan_restore`, `restore`, `drop_savepoints`, `keep`, `drop_backup`, `guard_backups`, `record`, `release`, `fetch`, `take_from`, `push`, `add_remote`, `drop_unclaimed`, `linked`.
 
+- `take_tags`: the tag half of a fetch: moves the tags core judged no live lock pins.
+- `listed_beyond`: the commits the VCS lists to its user that no ref holds, read only where a store is judged for removal, so no view pays for it.
 - `url_remote`: the remote a url names, read from the view, named by the VCS when absent.
 - `repoint_remote`: a remote pointed at the url its repository moved to, as a moved weave needs.
 - `nested`: checkouts nested in the store's checkouts, a capability as linked ones are.
 - `shared_dir`: where rwv's own files live beside a store, which is the backend's to know.
+- `refuse_unconverted`: the commits of a landing that hold a file otherwise than the VCS stores it, which only a backend another tool writes beside can have.
 - `write_commit`: a commit written with no ref moved, for a branch to take by a move.
 - `compose_rewrites`: an operation record's rewrites composed with core's own, kept whole.
 

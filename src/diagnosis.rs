@@ -594,6 +594,7 @@ pub enum State {
     PinUnpinned,
     PinDiverged,
     PinOffLineage,
+    PinTakenForOneRun,
     PinOffRemote,
     PinBackwards,
     PinUnmerged,
@@ -882,7 +883,7 @@ pub fn refusals_table(verb: &str) -> Option<String> {
 }
 
 impl State {
-    pub const ALL: [State; 90] = [
+    pub const ALL: [State; 91] = [
         Self::EditsDirty,
         Self::EditsDriftLeftInPlace,
         Self::EditsMovedAndEdited,
@@ -910,6 +911,7 @@ impl State {
         Self::PinNone,
         Self::PinDiverged,
         Self::PinOffLineage,
+        Self::PinTakenForOneRun,
         Self::PinNotOnDeclaredBranch,
         Self::PinUnreachable,
         Self::PinOffRemote,
@@ -1041,7 +1043,8 @@ impl State {
                         nothing it holds is judged an edit and the one choice sets aside every \
                         difference; where only the record is missing, recording the files as \
                         standing on the tip is the other, for a checkout where no difference is \
-                        the move reversed. Where the checkout is stopped in a merge or copy, nothing \
+                        the move reversed. Setting every difference aside is the choice too for a \
+                        checkout no manifest lists, which `rwv doctor --fix` does not refresh. Where the checkout is stopped in a merge or copy, nothing \
                         is refreshed, since concluding it would record the move's reverse, and \
                         the one choice abandons the operation",
                 refused_by: &[
@@ -2239,9 +2242,10 @@ impl State {
                     ),
                     When(
                         "land",
-                        "for a receiving branch that does not reach the target's pin, or a \
+                        "for a receiving branch that does not reach the target's pin, a \
                          `dependency` or `reference` member's branch that does not reach the \
-                         feature's pin",
+                         feature's pin, or a receiving branch that does not fast-forward to the \
+                         pin of a member the feature adds and put back behind its checkout",
                     ),
                     Meets(&["update", "status"], "report it"),
                 ],
@@ -2314,7 +2318,9 @@ impl State {
                         lacks: its base, the newest commit of its first-parent chain that a \
                         lock in the target's history pins or built on, or the commit its \
                         workspace recorded taking in from the target where the target was \
-                        rewritten since, listed with the receiving branch",
+                        rewritten since, or one its branch took in of another branch, or \
+                        landed into it, for one run, where that branch has landed in the \
+                        target rewritten since, listed with the receiving branch",
                 refused_by: &[
                     When(
                         "sync",
@@ -2337,6 +2343,41 @@ impl State {
                     ("update", Form::C27),
                     ("pull", Form::C3Pull),
                     ("pull", Form::C27),
+                ],
+            },
+            Self::PinTakenForOneRun => &StateRow {
+                axis: Axis::Pin,
+                name: "taken for one run",
+                means: "the repo's branch holds commits it took in for one run from another \
+                        weave branch, `<b>`, by `rwv sync --target <b>`, which the branch it \
+                        would move into lacks, and `<b>` has not landed there: moved onto that \
+                        branch, they would become this branch's own, and once `<b>` lands they \
+                        would be old copies of its work. The commits are listed. Once `<b>` \
+                        has landed, `rwv sync` carries only this branch's own commits, those \
+                        beyond what it took in, onto the branch it lands into. rwv knows a \
+                        landing of `<b>` that `rwv land` made in this weave, and no other: where \
+                        `<b>` was squashed or rebase-merged on a host, or landed from another \
+                        machine, or was abandoned, say which is true. `rwv sync --taken-landed \
+                        <b>` states that it landed there, and `--taken-own <b>`, on `rwv sync` \
+                        or `rwv land`, that what this branch took in of it is this branch's own",
+                refused_by: &[
+                    When(
+                        "sync",
+                        "for a repo it would replay onto the branch it takes in, which holds no \
+                         landing of the take's branch",
+                    ),
+                    When(
+                        "land",
+                        "for a repo it would move into its target, which holds no landing of the \
+                         take's branch",
+                    ),
+                ],
+                offers: &[Form::LandTakenFirst, Form::TakenLanded, Form::C22],
+                verb_offers: &[
+                    ("sync", Form::TakenOwnSync),
+                    ("land", Form::TakenOwnLand),
+                    ("sync", Form::TakeInAgain),
+                    ("sync", Form::MergeTargetIn),
                 ],
             },
             Self::PinOffRemote => &StateRow {
@@ -2968,6 +3009,10 @@ pub enum ChoiceId {
     WorkInFeature,
     MergeTargetIn,
     RetargetDependent,
+    LandTakenFirst,
+    TakeInAgain,
+    TakenOwn,
+    TakenLanded,
 }
 
 /// A choice's id, as `--json` and the page print it (none for a choice the
@@ -3409,6 +3454,32 @@ impl ChoiceId {
                 phrase: "record `<dep>` as landing into `<T>` instead",
                 keeps_work: "records only, and refuses where `<dep>` holds work `<T>` lacks",
             },
+            Self::LandTakenFirst => &ChoiceRow {
+                id: None,
+                phrase: "land `<b>` into `<T>` first, then rerun: what this branch took in \
+                         of it is then on `<T>`, and only its own commits are carried",
+                keeps_work: "nothing changes",
+            },
+            Self::TakeInAgain => &ChoiceRow {
+                id: None,
+                phrase: "keep building on `<b>` until it lands: take its new work in again for \
+                         one run",
+                keeps_work: "by the target's setting; `rwv abort` undoes it",
+            },
+            Self::TakenOwn => &ChoiceRow {
+                id: None,
+                phrase: "what this branch took in of `<b>` is its own now: let the take go, and \
+                         move those commits as this branch's own",
+                keeps_work: "every commit moves with the branch; `rwv abort` puts the take back",
+            },
+            Self::TakenLanded => &ChoiceRow {
+                id: None,
+                phrase: "`<b>` has landed in `<T>` by a way rwv did not see (squashed or \
+                         rebase-merged on a host, or landed from another machine): carry only \
+                         this branch's own commits onto `<T>`",
+                keeps_work: "what this branch held of `<b>` is kept in a restore point, which \
+                             the output names; `rwv abort` undoes it",
+            },
             Self::FollowSubmodule => &ChoiceRow {
                 id: None,
                 phrase: "move each listed submodule to the commit its member records",
@@ -3722,6 +3793,11 @@ pub enum Form {
     WorkInFeature,
     MergeTargetIn,
     RetargetDependent,
+    LandTakenFirst,
+    TakeInAgain,
+    TakenOwnSync,
+    TakenOwnLand,
+    TakenLanded,
 }
 
 /// A form's choice, steps and Where, and whether its verb has shipped.
@@ -3749,7 +3825,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 139] = [
+    pub const ALL: [Form; 144] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3883,6 +3959,11 @@ impl Form {
         Self::WorkInFeature,
         Self::MergeTargetIn,
         Self::RetargetDependent,
+        Self::LandTakenFirst,
+        Self::TakeInAgain,
+        Self::TakenOwnSync,
+        Self::TakenOwnLand,
+        Self::TakenLanded,
         Self::StashUnreadDrift,
         Self::UnmarkThenStashUnreadDrift,
         Self::TakeFilesAsEdits,
@@ -4447,7 +4528,7 @@ impl Form {
             },
             Self::C36 => &FormRow {
                 choice: C::C36,
-                steps: &[Rwv("rwv sync")],
+                steps: &[Step::Recorded("<syncing>")],
                 at: W::WithFeature,
                 shipped: true,
             },
@@ -4643,6 +4724,36 @@ impl Form {
             Self::MergeTargetIn => &FormRow {
                 choice: C::MergeTargetIn,
                 steps: &[Rwv("rwv sync --from <T>")],
+                at: W::Here,
+                shipped: true,
+            },
+            Self::LandTakenFirst => &FormRow {
+                choice: C::LandTakenFirst,
+                steps: &[],
+                at: W::Nowhere,
+                shipped: true,
+            },
+            Self::TakeInAgain => &FormRow {
+                choice: C::TakeInAgain,
+                steps: &[Rwv("rwv sync --target <b>")],
+                at: W::Here,
+                shipped: true,
+            },
+            Self::TakenOwnSync => &FormRow {
+                choice: C::TakenOwn,
+                steps: &[Step::Recorded("<syncing> --taken-own <b>")],
+                at: W::Here,
+                shipped: true,
+            },
+            Self::TakenOwnLand => &FormRow {
+                choice: C::TakenOwn,
+                steps: &[Step::Recorded("<landing> --taken-own <b>")],
+                at: W::Here,
+                shipped: true,
+            },
+            Self::TakenLanded => &FormRow {
+                choice: C::TakenLanded,
+                steps: &[Step::Recorded("<syncing> --taken-landed <b>")],
                 at: W::Here,
                 shipped: true,
             },
@@ -5055,6 +5166,16 @@ impl Judging {
         self
     }
 
+    pub fn reference_files(mut self, reference: bool) -> Self {
+        self.reference = reference;
+        self
+    }
+
+    pub fn untracked_files(mut self, untracked: bool) -> Self {
+        self.untracked = untracked;
+        self
+    }
+
     /// The repo is a member: the forms spelled for the project repo alone are
     /// left out.
     pub fn member(mut self) -> Self {
@@ -5140,6 +5261,22 @@ impl Judging {
             .join(EACH);
         self.command_paths.remove(placeholder);
         self.bindings.insert(placeholder, joined);
+        self
+    }
+
+    /// [`Judging::bind_each`] in the commands alone: a phrase keeps the value
+    /// [`Judging::bind`] gave it, which is bound first.
+    pub fn bind_command_each<V: fmt::Display>(
+        mut self,
+        placeholder: &'static str,
+        values: impl IntoIterator<Item = V>,
+    ) -> Self {
+        let joined = values
+            .into_iter()
+            .map(|v| v.to_string())
+            .collect::<Vec<_>>()
+            .join(EACH);
+        self.command_paths.insert(placeholder, joined);
         self
     }
 
@@ -5697,9 +5834,6 @@ impl Judged {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
     lines: Vec<Judged>,
-    /// Each checkout that did not read, and why: it is judged on no axis, and
-    /// the verb refuses with it.
-    unread: Vec<String>,
     notes: Vec<String>,
     /// Lines a joining choice's command carries beyond those its judged
     /// repos offer: the flags the refused run was already given.
@@ -5733,22 +5867,7 @@ impl Report {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.lines.is_empty() && self.unread.is_empty()
-    }
-
-    /// Refuse over the checkout of `repo`, in the workspace `elsewhere` where
-    /// that is not the one the verb runs in, which did not read for `why`.
-    pub fn add_unread(
-        &mut self,
-        repo: impl fmt::Display,
-        elsewhere: Option<&Path>,
-        why: impl fmt::Display,
-    ) {
-        let at = elsewhere.map_or_else(String::new, |at| format!(" in {}", at.display()));
-        let line = format!("{repo}{at}: its checkout could not be read: {why:#}");
-        if !self.unread.contains(&line) {
-            self.unread.push(line);
-        }
+        self.lines.is_empty()
     }
 
     /// Every line as a fact alone: where a stopped operation holds the
@@ -5771,7 +5890,6 @@ impl Report {
                 .into_iter()
                 .map(|line| line.for_project(project))
                 .collect(),
-            unread: self.unread,
             notes: self.notes,
             joined_also: self.joined_also,
         }
@@ -5844,7 +5962,6 @@ impl Report {
                 for judged in report.lines {
                     self.add(judged);
                 }
-                self.unread.extend(report.unread);
                 self.notes.extend(report.notes);
                 for line in report.joined_also {
                     self.join_also(line);
@@ -5853,6 +5970,19 @@ impl Report {
             }
             Err(err) => Err(err),
         }
+    }
+
+    /// [`Report::into_result`] where judging some of it failed with `rest`:
+    /// the judged lines lead and the failure is noted beside them, or is the
+    /// whole refusal where nothing else was judged.
+    pub fn into_result_beside(mut self, rest: anyhow::Result<()>) -> anyhow::Result<()> {
+        if let Err(e) = rest {
+            if self.is_empty() {
+                return Err(e);
+            }
+            self.note(format!("{e:#}"));
+        }
+        self.into_result()
     }
 
     /// `Ok` when nothing was judged, else the refusal carrying every line.
@@ -5874,15 +6004,6 @@ impl Report {
             }
         }
         kinds
-    }
-
-    /// What `rwv explain` serves for this report: each axis judged, then the
-    /// refusal of what did not read.
-    pub fn routes(&self) -> Vec<String> {
-        let unread = (!self.unread.is_empty())
-            .then(|| crate::refusal::RefusalKind::UnreadableStatus.token());
-        let judged = self.kinds().into_iter().map(|kind| kind.token());
-        judged.chain(unread).collect()
     }
 
     /// Lines grouped by repo in the order repos were judged, each repo's
@@ -5945,9 +6066,6 @@ impl Report {
                 out.push_str(&format!("    {detail}\n"));
             }
         }
-        for unread in &self.unread {
-            out.push_str(&format!("{prefix}{unread}\n"));
-        }
         for note in &self.notes {
             out.push_str(&format!("{note}\n"));
         }
@@ -5984,8 +6102,8 @@ impl Report {
         };
         let mut out = self.body(&prefix);
         out.push('\n');
-        for route in self.routes() {
-            out.push_str(&format!("rwv explain {route}\n"));
+        for kind in self.kinds() {
+            out.push_str(&format!("rwv explain {}\n", kind.token()));
         }
         out
     }
@@ -6000,8 +6118,8 @@ impl Report {
         };
         let mut out = self.body_listing(&prefix, false);
         out.push('\n');
-        for route in self.routes() {
-            out.push_str(&format!("rwv explain {route}\n"));
+        for kind in self.kinds() {
+            out.push_str(&format!("rwv explain {}\n", kind.token()));
         }
         out
     }
@@ -6102,740 +6220,6 @@ pub fn choices(
             }
         })
         .collect()
-}
-
-/// `dir`'s edits, judged: an operation in progress is the state whether or
-/// not it left files dirty, since only its own continue or abort ends it;
-/// otherwise `dirty`'s files, when there are any. `elsewhere` is the
-/// workspace `dir` is in when the verb runs in another.
-pub fn judge_edits(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: impl fmt::Display,
-    dir: &Path,
-    dirty: Vec<String>,
-    elsewhere: Option<&Path>,
-) -> Option<Judged> {
-    judge_edits_settling(vcs, views, repo, dir, dirty, elsewhere, true)
-}
-
-/// [`judge_edits`], with any drift judged as the dirt it looks like and
-/// nothing refreshed, for a landing that settles drift itself.
-pub fn judge_edits_as_found(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: impl fmt::Display,
-    dir: &Path,
-    dirty: Vec<String>,
-    elsewhere: Option<&Path>,
-) -> Option<Judged> {
-    judge_edits_settling(vcs, views, repo, dir, dirty, elsewhere, false)
-}
-
-fn judge_edits_settling(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: impl fmt::Display,
-    dir: &Path,
-    dirty: Vec<String>,
-    elsewhere: Option<&Path>,
-    settle: bool,
-) -> Option<Judged> {
-    let mut judging = match views.mid_operation(vcs, dir) {
-        Some(op) => {
-            let said = views.checkout(vcs, dir).ok().and_then(|view| {
-                view.stopped
-                    .as_ref()
-                    .and_then(|s| crate::vcs::said_beside(&s.vcs_said))
-            });
-            State::EditsMidOperation.of(repo).subject(match said {
-                Some(said) => format!("{}; the VCS said: {said}", op.operation()),
-                None => op.operation().to_string(),
-            })
-        }
-        None if crate::vcs::carry_interrupted(vcs, views, dir) => {
-            interrupted_carry(vcs, views, repo, dir)
-        }
-        None => match crate::vcs::set_back_in(vcs, views, dir) {
-            Ok(Some(back)) => set_back(vcs, views, repo, dir, &back, None, None),
-            _ if dirty.is_empty() => return None,
-            _ if settle => dirty_beside_drift(vcs, views, repo, dir, dirty)?,
-            _ => self::dirty(vcs, views, repo, dir, dirty),
-        },
-    };
-    if let Some(workspace) = elsewhere {
-        judging = judging.elsewhere(workspace);
-    }
-    Some(judging.checkout(dir).judge(vcs))
-}
-
-/// `dir`'s uncommitted `files`, judged by what else the checkout holds,
-/// since no commit clears any of these: a merge of edits onto a moved tip
-/// left set back, conflicted files, or files both a move of its branch
-/// under it and an edit here changed. Otherwise `dirty`, listing `files`.
-pub fn dirty(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: impl fmt::Display,
-    dir: &Path,
-    files: Vec<String>,
-) -> Judging {
-    if crate::vcs::carry_interrupted(vcs, views, dir) {
-        return interrupted_carry(vcs, views, repo, dir);
-    }
-    if let Ok(Some(back)) = crate::vcs::set_back_in(vcs, views, dir) {
-        return set_back(vcs, views, repo, dir, &back, None, None);
-    }
-    if let Ok(conflicted) = views.checkout(vcs, dir).map(|view| view.unresolved_paths()) {
-        if !conflicted.is_empty() {
-            return unresolved(repo, conflicted);
-        }
-    }
-    if let Ok(reading) = crate::check::read_drift(vcs, views, dir) {
-        if !reading.moved_and_edited().is_empty() {
-            return held(vcs, views, repo, dir, &reading);
-        }
-    }
-    let behind = submodules_behind(vcs, views, dir);
-    if !files.is_empty() && files.iter().all(|file| behind.contains(file)) {
-        return State::EditsSubmoduleBehind
-            .of(repo)
-            .bind_list("<paths>", &files)
-            .listing(files);
-    }
-    let tracked = views
-        .checkout(vcs, dir)
-        .map(|view| view.tracked_paths())
-        .unwrap_or_default();
-    let reference = crate::settle::Listing::of(dir).is_reference();
-    let mut judging = State::EditsDirty.of(&repo);
-    if reference {
-        judging = judging.bind("<m>", &repo);
-    }
-    judging.reference = reference;
-    judging.untracked = files.iter().any(|file| !tracked.contains(file));
-    judging.listing(files)
-}
-
-/// The paths of `dir`'s submodules whose checkout stands at a commit other
-/// than the one `dir` records and holds no edits of its own.
-fn submodules_behind(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> Vec<String> {
-    let Ok(store) = views.store_handle(vcs, dir) else {
-        return Vec::new();
-    };
-    let Some(nested) = store.nested() else {
-        return Vec::new();
-    };
-    nested
-        .recorded(dir)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|submodule| {
-            let checkout = dir.join(&submodule.path);
-            views.handle(vcs, &checkout).is_ok()
-                && views
-                    .head(vcs, &checkout)
-                    .is_ok_and(|head| *head.id() != submodule.commit)
-                && views
-                    .checkout(vcs, &checkout)
-                    .map(|view| view.reported_paths())
-                    .is_ok_and(|edits| edits.is_empty())
-        })
-        .map(|submodule| submodule.path)
-        .collect()
-}
-
-/// What a checkout holds beside the drift its branch's move left there.
-enum BesideDrift {
-    Refreshable(crate::check::DriftReading),
-    Judged(Option<Judging>),
-}
-
-fn beside_drift(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: &str,
-    dir: &Path,
-    files: &[String],
-) -> BesideDrift {
-    let held = crate::vcs::carry_holds(vcs, views, dir)
-        || views
-            .checkout(vcs, dir)
-            .map(|view| view.unresolved_paths())
-            .is_ok_and(|u| !u.is_empty());
-    let judged = || Some(dirty(vcs, views, repo, dir, files.to_vec()));
-    BesideDrift::Judged(match crate::check::read_drift(vcs, views, dir) {
-        Ok(reading) if !held && reading.moved_and_edited().is_empty() => {
-            if reading.is_refreshable() {
-                return BesideDrift::Refreshable(reading);
-            }
-            (!files.is_empty()).then(judged).flatten()
-        }
-        Err(e) if !held && views.handle(vcs, dir).is_ok() => {
-            Some(drift_unread(vcs, views, repo, dir, &e))
-        }
-        _ => judged(),
-    })
-}
-
-/// [`dirty`] for a verb about to refuse on or write to `dir`: drift its
-/// branch's move left there is refreshed first, replacing only what still
-/// holds the old tip's content, and what is left of `files` is judged; none
-/// when nothing is. A refresh left in place is judged as that, whose one
-/// choice reads the checkout afresh.
-pub fn dirty_beside_drift(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: impl fmt::Display,
-    dir: &Path,
-    files: Vec<String>,
-) -> Option<Judging> {
-    let repo = repo.to_string();
-    let reading = match beside_drift(vcs, views, &repo, dir, &files) {
-        BesideDrift::Refreshable(reading) => reading,
-        BesideDrift::Judged(judged) => return judged,
-    };
-    let outcome = match crate::check::refresh_drift(vcs, views, dir, &reading) {
-        Ok(outcome) => outcome,
-        Err(e) => crate::check::DriftRefresh {
-            left_in_place: Some(crate::check::LeftInPlace {
-                paths: reading
-                    .stale_files()
-                    .into_iter()
-                    .chain(reading.stale_records())
-                    .collect(),
-                why: crate::check::LeftWhy::Failed(format!("{e:#}")),
-            }),
-            ..crate::check::DriftRefresh::default()
-        },
-    };
-    if let Some(refreshed) = &outcome.refreshed {
-        eprintln!("rwv: {repo}: {}", refreshed.describe());
-    }
-    if let Some(unrecorded) = outcome.describe_unrecorded() {
-        eprintln!("warning: rwv: {repo}: {unrecorded}");
-    }
-    if let Some(left) = &outcome.left_in_place {
-        return Some(
-            State::EditsDriftLeftInPlace
-                .of(repo)
-                .subject(left.describe(dir))
-                .listing(&left.paths)
-                .only_forms(&[Form::DriftRefreshAgain]),
-        );
-    }
-    if !outcome.held.is_empty() {
-        return Some(dirty(vcs, views, repo, dir, files));
-    }
-    let left: Vec<String> = files
-        .into_iter()
-        .filter(|file| {
-            !outcome
-                .refreshed
-                .as_ref()
-                .is_some_and(|refreshed| refreshed.replaced(file))
-        })
-        .collect();
-    (!left.is_empty()).then(|| dirty(vcs, views, repo, dir, left))
-}
-
-/// `dir` given [`dirty_beside_drift`]'s judgment before a verb reads, stages,
-/// commits or moves anything there: drift its branch's move left is refreshed,
-/// and the checkout is held where that move's content cannot be told from what
-/// the verb would carry or commit, or where a file is conflicted. Edits of the
-/// operator's own are the verb's to handle.
-pub fn drift_held(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: impl fmt::Display,
-    dir: &Path,
-) -> Option<Judging> {
-    let files = tracked_where_read(vcs, views, dir)?;
-    dirty_beside_drift(vcs, views, repo, dir, files).filter(holds_every_write)
-}
-
-fn tracked_where_read(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-) -> Option<Vec<String>> {
-    if !views.handle(vcs, dir).is_ok() || views.head(vcs, dir).is_err() {
-        return None;
-    }
-    let view = views.checkout(vcs, dir);
-    Some(view.map(|view| view.tracked_paths()).unwrap_or_default())
-}
-
-fn holds_every_write(judging: &Judging) -> bool {
-    matches!(
-        judging.judged_state(),
-        State::EditsMovedAndEdited
-            | State::EditsDriftLeftInPlace
-            | State::EditsSetBack
-            | State::EditsUnresolved
-    )
-}
-
-/// The drift of a checkout, to a verb that writes nothing there.
-pub enum DriftAsFound {
-    /// It holds every verb that writes there, as [`drift_held`] judges it.
-    Held(Judging),
-    /// The next verb that writes there refreshes it.
-    Refreshable(crate::check::DriftReading),
-}
-
-pub fn drift_as_found(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: impl fmt::Display,
-    dir: &Path,
-) -> Option<DriftAsFound> {
-    let files = tracked_where_read(vcs, views, dir)?;
-    match beside_drift(vcs, views, &repo.to_string(), dir, &files) {
-        BesideDrift::Refreshable(reading) => Some(DriftAsFound::Refreshable(reading)),
-        BesideDrift::Judged(judged) => judged.filter(holds_every_write).map(DriftAsFound::Held),
-    }
-}
-
-/// [`drift_held`] for the project repo at `dir`, refused.
-pub fn settle_project_drift(
-    views: &crate::views::Views,
-    project: &crate::manifest::ProjectName,
-    dir: &Path,
-) -> anyhow::Result<()> {
-    let vcs = crate::vcs::project_vcs();
-    let repo = crate::workspace::project_rel_path(project);
-    let Some(judging) = drift_held(vcs.as_ref(), views, &repo, dir) else {
-        return Ok(());
-    };
-    let mut report = Report::default();
-    report.add(judging.project_repo().checkout(dir).judge(vcs.as_ref()));
-    report.into_result()
-}
-
-/// A checkout whose drift could not be read: nothing it holds is judged an
-/// edit, since any of it may be the move's reverse, so the one choice is a
-/// set-aside, which keeps every difference without recording any. The VCS
-/// refuses to set aside a path marked to be added with no content, so those
-/// are unmarked first.
-pub fn drift_unread(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: impl fmt::Display,
-    dir: &Path,
-    e: &crate::cause::Cause,
-) -> Judging {
-    let judging = State::EditsDriftLeftInPlace
-        .of(repo)
-        .subject(format!("its drift could not be read: {e:#}"));
-    let take = matches!(e, crate::cause::Cause::Unrecorded { .. });
-    let marked = marked_to_add(vcs, views, dir);
-    if marked.is_empty() {
-        return match take {
-            true => judging.only_forms(&[Form::StashUnreadDrift, Form::TakeFilesAsEdits]),
-            false => judging.only_forms(&[Form::StashUnreadDrift]),
-        };
-    }
-    let judging = judging.listing(&marked).bind_list("<paths>", &marked);
-    match take {
-        true => judging.only_forms(&[Form::UnmarkThenStashUnreadDrift, Form::TakeFilesAsEdits]),
-        false => judging.only_forms(&[Form::UnmarkThenStashUnreadDrift]),
-    }
-}
-
-/// The paths `dir`'s index marks to be added with no content recorded.
-pub fn marked_to_add(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> Vec<String> {
-    views
-        .checkout(vcs, dir)
-        .map(|view| view.marked_to_add())
-        .unwrap_or_default()
-}
-
-/// Edits beside drift a verb refuses before refreshing: each listed, with
-/// the refresh as the one choice, after which they are judged as edits.
-pub fn edits_beside_unrefreshed_drift(
-    repo: impl fmt::Display,
-    reading: &crate::check::DriftReading,
-    edits: &[String],
-) -> Judging {
-    State::EditsDriftLeftInPlace
-        .of(repo)
-        .subject(format!(
-            "{}; it is not refreshed before this refusal, so these edits beside it get no \
-             choice of their own until it is",
-            reading.moved()
-        ))
-        .listing(edits)
-        .only_forms(&[Form::DriftRefreshAgain])
-}
-
-fn unresolved(repo: impl fmt::Display, conflicted: Vec<String>) -> Judging {
-    State::EditsUnresolved
-        .of(repo)
-        .bind_list("<paths>", &conflicted)
-        .listing(conflicted)
-}
-
-/// The project repo's `rwv.toml`, judged `unresolved` while a check's stop
-/// at it stands in the operation record.
-pub fn judge_settle_stop(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path) -> Judged {
-    unresolved(repo, vec![crate::manifest::Manifest::FILE_NAME.to_owned()])
-        .checkout(dir)
-        .judge(vcs)
-}
-
-/// `dir`'s conflicted files, judged `unresolved` whatever else it holds.
-pub fn judge_unresolved(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: impl fmt::Display,
-    dir: &Path,
-    elsewhere: Option<&Path>,
-) -> Judged {
-    let mut judging = unresolved(
-        repo,
-        views
-            .checkout(vcs, dir)
-            .map(|view| view.unresolved_paths())
-            .unwrap_or_default(),
-    );
-    if let Some(workspace) = elsewhere {
-        judging = judging.elsewhere(workspace);
-    }
-    judging.checkout(dir).judge(vcs)
-}
-
-/// A checkout holding files both its branch's move and an edit changed,
-/// listed, whose merge is not refused by what stands above them.
-pub fn moved_and_edited(repo: impl fmt::Display) -> Judging {
-    State::EditsMovedAndEdited.of(repo).without(&[
-        ChoiceId::ReplaceThenMerge,
-        ChoiceId::CompareMarked,
-        ChoiceId::CompareSkipped,
-        ChoiceId::ClearRefusalThenMerge,
-    ])
-}
-
-/// `dir`'s files both moved and edited, as `reading` found them, judged.
-/// Where the VCS does not compare some of them, so no restore point would keep
-/// them, the choices are those that have it compare them.
-pub fn held(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: impl fmt::Display,
-    dir: &Path,
-    reading: &crate::check::DriftReading,
-) -> Judging {
-    let held = reading.moved_and_edited();
-    let judging = State::EditsMovedAndEdited
-        .of(repo)
-        .subject(reading.moved())
-        .listing(&held);
-    if !reading.in_the_way(dir).is_empty() {
-        return judging.only_forms(&[Form::ReplaceThenMerge]);
-    }
-    let uncompared = match views.uncompared(vcs, dir, &held) {
-        Ok(uncompared) => uncompared,
-        Err(e) => {
-            return judging
-                .subject(format!(
-                    "{}; the files the VCS does not compare could not be listed, so no \
-                     restore point is known to keep them: {e:#}",
-                    reading.moved()
-                ))
-                .only_forms(&[Form::ClearRefusalThenMerge])
-        }
-    };
-    if uncompared.is_empty() {
-        return judging.without(&[
-            ChoiceId::ReplaceThenMerge,
-            ChoiceId::CompareMarked,
-            ChoiceId::CompareSkipped,
-            ChoiceId::ClearRefusalThenMerge,
-        ]);
-    }
-    let mut forms = Vec::new();
-    let mut judging = judging;
-    if !uncompared.ignored.is_empty() {
-        judging = judging.subject(format!(
-            "{}; ignored files no restore point keeps stand where the moved tip puts its own: {}",
-            reading.moved(),
-            uncompared.ignored.join(", ")
-        ));
-        forms.push(Form::ReplaceThenMerge);
-    }
-    if !uncompared.assumed.is_empty() {
-        forms.push(Form::CompareMarked);
-    }
-    if !uncompared.skipped.is_empty() {
-        forms.push(Form::CompareSkipped);
-    }
-    judging
-        .bind_list("<assumed>", &uncompared.assumed)
-        .bind_list("<skipped>", &uncompared.skipped)
-        .only_forms(&forms)
-}
-
-/// A restore point kept before a merge of edits, and its tip.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeptBackup {
-    pub name: String,
-    pub tip: String,
-}
-
-/// A checkout the merge or set-aside of edits left set back, judged: its
-/// edits listed, and the choices that carry them on from what stands there.
-/// `refused` is the VCS's own account of the step it refused.
-/// An interrupted carry in `dir`, named by its restore point and the step that
-/// failed, if one did.
-pub fn interrupted_carry(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: impl fmt::Display,
-    dir: &Path,
-) -> Judging {
-    let backup = crate::vcs::carry_backup_in(vcs, views, dir)
-        .ok()
-        .flatten()
-        .map(|b| b.as_str().to_owned())
-        .unwrap_or_default();
-    let failed = views
-        .checkout(vcs, dir)
-        .ok()
-        .and_then(|view| view.interrupted.clone())
-        .and_then(|i| i.failed);
-    let mut subject = format!("the carry's restore point is {backup}");
-    if let Some(failed) = failed {
-        let said: Vec<&str> = failed
-            .vcs_said
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .collect();
-        subject.push_str(&format!(
-            "; a step failed, the VCS said: {}",
-            said.join(" ")
-        ));
-    }
-    let repo = repo.to_string();
-    State::EditsCarryInterrupted
-        .of(&repo)
-        .subject(subject)
-        .bind("<m>", &repo)
-        .bind("<restore-point>", &backup)
-}
-
-pub fn set_back(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: impl fmt::Display,
-    dir: &Path,
-    back: &crate::vcs::SetBack,
-    refused: Option<&str>,
-    backup: Option<&KeptBackup>,
-) -> Judging {
-    let repo_name = repo.to_string();
-    let mut subject = format!(
-        "pointed at {}, the tip its files hold, off branch {}",
-        back.at.short(),
-        back.branch
-    );
-    if let Some(backup) = backup {
-        subject.push_str(&format!(
-            "; the edits are kept as {}",
-            crate::check::backup_named(Some(&backup.name))
-        ));
-    }
-    if let Some(said) = refused {
-        let said: Vec<&str> = said
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .collect();
-        subject.push_str(&format!("; the VCS refused: {}", said.join(" ")));
-    }
-    let gone = !views
-        .store(vcs, dir)
-        .map(|view| view.resolved_tip(&crate::vcs::RawRefName::new(back.branch.clone())))
-        .is_ok_and(|tip| tip.is_some());
-    let elsewhere: Vec<PathBuf> = views
-        .store(vcs, dir)
-        .map(|view| view.holders(&crate::vcs::RawRefName::new(back.branch.clone())))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|other| {
-            crate::path_spelling::CanonicalPath::of(other)
-                != crate::path_spelling::CanonicalPath::of(dir)
-        })
-        .collect();
-    if gone {
-        subject.push_str(&format!("; branch {} no longer exists", back.branch));
-    }
-    if let Some(other) = elsewhere.first() {
-        subject.push_str(&format!(
-            "; branch {} is checked out at {}",
-            back.branch,
-            other.display()
-        ));
-    }
-    let lock = views
-        .checkout(vcs, dir)
-        .ok()
-        .and_then(|view| view.busy.as_ref()?.mark.clone());
-    if let Some(lock) = &lock {
-        if refused.is_none() {
-            subject.push_str(&format!(
-                "; the VCS's record of the checkout is locked by {}",
-                lock.display()
-            ));
-        }
-    }
-    let mut edits: Vec<String> = views
-        .checkout(vcs, dir)
-        .map(|view| view.tracked_paths())
-        .unwrap_or_default();
-    edits.sort();
-    edits.dedup();
-    let staged = views
-        .checkout(vcs, dir)
-        .map(|view| view.marked_for_next_commit())
-        .unwrap_or_default();
-    let all_kept = set_asides_against(vcs, views, dir, back).unwrap_or_default();
-    if !all_kept.is_empty() {
-        subject.push_str(&format!(
-            "; edits set aside here are kept as {}",
-            all_kept
-                .iter()
-                .map(|b| b.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
-    let kept = all_kept.last();
-    let carried = match gone {
-        true => Ok(crate::vcs::UncomparedPaths::default()),
-        false => carried_over(vcs, views, dir, back, &edits),
-    };
-    if let Ok(uncompared) = &carried {
-        if !uncompared.ignored.is_empty() {
-            subject.push_str(&format!(
-                "; ignored files no restore point keeps stand where the branch's tip puts its own: {}",
-                uncompared.ignored.join(", ")
-            ));
-        }
-    }
-    if let Err(e) = &carried {
-        subject.push_str(&format!(
-            "; the files the VCS does not compare could not be listed, so no restore point is known \
-             to keep them: {e:#}"
-        ));
-    }
-    let judging = State::EditsSetBack
-        .of(&repo_name)
-        .subject(subject)
-        .listing(&edits)
-        .bind("<m>", &repo_name)
-        .bind("<set-aside>", kept.map(|b| b.as_str()).unwrap_or_default());
-    let forms = |first: &[Form]| -> Vec<Form> {
-        first
-            .iter()
-            .copied()
-            .chain(kept.map(|_| Form::TakeBackSetAside))
-            .collect()
-    };
-    if lock.is_some() {
-        return judging.only_forms(&forms(&[Form::RemoveLockThenMerge]));
-    }
-    if !staged.is_empty() {
-        return judging
-            .bind_list("<paths>", &staged)
-            .only_forms(&forms(&[Form::UnstageThenMerge]));
-    }
-    match carried {
-        Err(_) => return judging.only_forms(&forms(&[Form::ClearRefusalThenMerge])),
-        Ok(uncompared) if !uncompared.is_empty() => {
-            let mut held = Vec::new();
-            if !uncompared.ignored.is_empty() {
-                held.push(Form::ReplaceThenMerge);
-            }
-            if !uncompared.assumed.is_empty() {
-                held.push(Form::CompareMarked);
-            }
-            if !uncompared.skipped.is_empty() {
-                held.push(Form::CompareSkipped);
-            }
-            return judging
-                .listing(uncompared.ignored.iter().filter(|p| !edits.contains(p)))
-                .bind_list("<assumed>", &uncompared.assumed)
-                .bind_list("<skipped>", &uncompared.skipped)
-                .only_forms(&forms(&held));
-        }
-        Ok(_) => {}
-    }
-    if gone {
-        return judging.only_forms(&forms(&[Form::RecreateBranchThenMerge]));
-    }
-    if !elsewhere.is_empty() {
-        return judging.only_forms(&forms(&[Form::FreeBranchThenMerge]));
-    }
-    match refused {
-        Some(_) => judging.only_forms(&forms(&[Form::ClearRefusalThenMerge])),
-        None => judging.only_forms(&forms(&[Form::MergeEditedDrift, Form::SetEditsAside])),
-    }
-}
-
-/// The set-aside restore points of `back`'s branch made against the tip its files
-/// hold, oldest first.
-fn set_asides_against(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    back: &crate::vcs::SetBack,
-) -> Result<Vec<crate::vcs::BackupName>, crate::vcs::VcsError> {
-    let store = views.store_handle(vcs, dir)?;
-    let history = store.history();
-    let mut kept = Vec::new();
-    for backup in views.store(vcs, dir)?.kept.backups.iter().cloned() {
-        let ours = backup.mark == Some(crate::vcs::RestorePointMark::SetAside)
-            && backup.source
-                == crate::vcs::BackupSource::Branch(crate::vcs::RawRefName::new(
-                    back.branch.clone(),
-                ));
-        if !ours {
-            continue;
-        }
-        let made_on = history
-            .commit(backup.tip.id())?
-            .and_then(|c| c.parents.first().cloned());
-        if made_on.as_ref() == Some(&back.at) {
-            kept.push(backup.name);
-        }
-    }
-    Ok(kept)
-}
-
-/// Of the paths a rerun from `back` writes, those the VCS does not compare
-/// with what it records, so no restore point would keep them: each the branch's
-/// tip changes from the tip the files hold, and each edit standing there.
-pub fn carried_over(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    back: &crate::vcs::SetBack,
-    edits: &[String],
-) -> anyhow::Result<crate::vcs::UncomparedPaths> {
-    let tip = views
-        .store(vcs, dir)
-        .map(|view| view.resolved_tip(&crate::vcs::RawRefName::new(back.branch.clone())))?
-        .ok_or_else(|| crate::refusal::revision_not_found(dir, &back.branch))?;
-    let mut paths = views
-        .store_handle(vcs, dir)?
-        .history()
-        .changed_paths(&back.at, tip.id())?;
-    paths.extend(edits.iter().cloned());
-    paths.sort();
-    paths.dedup();
-    Ok(views.uncompared(vcs, dir, &paths)?)
 }
 
 /// The error a [`Report`] refuses with.
@@ -7282,6 +6666,9 @@ fn spelled(form: Form, vcs: &dyn Vcs, vcs_name: &str) -> String {
                         "`rwv land` with the flags it was run with, and `{}`",
                         &line["<landing> ".len()..]
                     ),
+                    None if line.starts_with("<syncing>") => {
+                        format!("`{}`", line.replace("<syncing>", "rwv sync"))
+                    }
                     None => format!(
                         "`{}`, against the stopped operation's workspace",
                         line.replace("<abort>", "rwv abort")

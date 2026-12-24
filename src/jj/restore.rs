@@ -5,6 +5,7 @@ use super::change::{Edits, Stop};
 use super::engine::{Session, Settle};
 use super::present::head::{self, RefMove};
 use super::present::index;
+use super::present::names::Names;
 use super::store::{holders, JjStore};
 use super::write::Said;
 use super::{gix_at, integrate, records};
@@ -16,6 +17,7 @@ use crate::vcs::{
     RestorePointMark, RestoreStep, RestoreTarget, RestoreWhat, Restored, SavepointEntry, StoreOps,
     VcsError,
 };
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 fn saved_checkout(repo: &gix::Repository, key: &SavepointKey) -> Result<Option<On>, VcsError> {
@@ -246,41 +248,26 @@ pub(super) fn plan(store: &JjStore, targets: Vec<RestoreTarget>) -> Result<Resto
     Ok(RestorePlan { lines, steps })
 }
 
-/// The files `to` has and `from` lacks that something untracked stands in
-/// place of, ignored or not.
+/// The files `to` has, and `from` or the index lacks, that something
+/// untracked stands in place of, ignored or not.
 fn in_the_way(
     git: &gix::Repository,
     from: Option<&CommitId>,
     to: &CommitId,
 ) -> Result<Vec<String>, VcsError> {
-    let have = match from {
+    let head = match from {
         Some(from) => index::entries_of(git, from)?,
         None => index::Entries::new(),
     };
+    let have = index::still_indexed(head, &index::open(git)?);
     let top = git.workdir().expect("a checkout has files");
-    let mut found = Vec::new();
-    for path in index::entries_of(git, to)?.into_keys() {
-        if have.contains_key(&path) {
-            continue;
-        }
-        let parts: Vec<&str> = path.split('/').collect();
-        for n in 1..=parts.len() {
-            let at = parts[..n].join("/");
-            let stands = match top.join(&at).symlink_metadata() {
-                Err(_) => break,
-                Ok(meta) if meta.is_dir() && n < parts.len() => continue,
-                Ok(meta) if meta.is_dir() => index::files_under(top, &at),
-                Ok(_) => vec![at],
-            };
-            for at in stands {
-                if !have.contains_key(&at) && !found.contains(&at) {
-                    found.push(at);
-                }
-            }
-            break;
-        }
-    }
-    Ok(found)
+    let names = Names::new(top, have.keys());
+    let added = index::entries_of(git, to)?.into_keys();
+    let found: BTreeSet<String> = added
+        .filter(|path| !have.contains_key(path))
+        .flat_map(|path| names.strangers(&path))
+        .collect();
+    Ok(found.into_iter().collect())
 }
 
 /// Put one checkout back in one jj operation, keeping first the edits and the
