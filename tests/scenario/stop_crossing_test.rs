@@ -199,11 +199,12 @@ fn every_line_of_the_known_failures_list_is_read_by_its_group() {
         common::scenario_content::known_losses().len(),
         of("content")
     );
-    assert_eq!(
-        rows.len(),
-        of("stops") + of("content"),
-        "a group no module reads, or a line for another system"
-    );
+    let unread: Vec<&str> = rows
+        .iter()
+        .map(|row| row.group.as_str())
+        .filter(|group| !["stops", "content"].contains(group))
+        .collect();
+    assert!(unread.is_empty(), "a group no module reads: {unread:?}");
 }
 
 #[test]

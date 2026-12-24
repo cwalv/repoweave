@@ -209,13 +209,14 @@ fn refusal_of(f: &Fixture, args: &[&str], dir: &Path, repo: &Path) -> String {
         args.join(" ")
     );
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    for want in [
-        "config user.name",
-        "config user.email",
-        &repo.display().to_string(),
-    ] {
+    for want in ["config user.name", "config user.email"] {
         assert!(stderr.contains(want), "no `{want}` in:\n{said}");
     }
+    assert!(
+        common::names_path(&stderr, repo),
+        "no `{}` in:\n{said}",
+        repo.display()
+    );
     assert!(
         !stderr.contains("interrupted"),
         "blames an interruption:\n{said}"
@@ -246,10 +247,7 @@ fn sync_refuses_naming_the_repos_it_replays_in() {
     commit_file(&seat.join(LIB), "seat.txt");
     commit_file(&f.root().join(LIB), "primary.txt");
     let said = refusal_of(&f, &["sync"], &seat, &seat.join(LIB));
-    assert!(
-        said.contains(&project_of(&seat).display().to_string()),
-        "{said}"
-    );
+    assert!(common::names_path(&said, &project_of(&seat)), "{said}");
 }
 
 #[test]
