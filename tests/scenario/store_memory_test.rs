@@ -54,10 +54,12 @@ fn a_new_object_and_no_ref_moved_is_answered_from_memory() {
     snapshot(&sandbox);
     sandbox.git_with_stdin(&dir, &["hash-object", "-w", "--stdin"], b"new\n");
     let asked = store_memory::asked();
+    let remembered = store_memory::answered_from_memory();
 
     snapshot(&sandbox);
 
     assert_eq!(store_memory::asked(), asked);
+    assert!(store_memory::answered_from_memory() > remembered);
 }
 
 #[test]
@@ -223,9 +225,11 @@ fn an_unchanged_checkout_is_answered_from_memory() {
     std::fs::write(checkout.join("notes.txt"), "first\n").unwrap();
     let before = contents(&sandbox);
     let asked = store_memory::asked();
+    let remembered = store_memory::answered_from_memory();
 
     let after = contents(&sandbox);
 
     assert_eq!(store_memory::asked(), asked);
+    assert!(store_memory::answered_from_memory() > remembered);
     assert_eq!(before, after);
 }
