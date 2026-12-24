@@ -156,17 +156,22 @@ says which: one profile per kind, named `kind-<kind>`, whose `default-filter`
 selects its tests.
 
 - `unit`: the library, binary and example targets and the `source` binary,
-  in-process tests and structural pins.
+  in-process tests and structural pins, but for the library tests that take
+  seconds and cannot be made cheaper. The pre-push hook runs this kind on
+  every push, so a unit test stays well under three seconds.
 - `contract`: one verb against a fixture, the other area binaries (`docs`,
   `doctor`, `integrations`, `process`, `sync`, `test_pause_build`, `vcs`,
-  `weave`) but for their `e2e_` modules.
+  `weave`) but for their `e2e_` modules, and the slow library tests `unit`
+  leaves out, each named in both kinds' filters.
 - `e2e`: a workflow of several verbs, or the docs' recipes run verbatim, the
   `scenario`, `kill_matrix` and `tool_matrix` binaries and every module whose
   name starts `e2e_`.
 
-A kind selects by binary and by module prefix, never by a list of tests: a
-new file in an area binary takes the area's kind, and a file that runs a
-workflow end to end takes the `e2e_` prefix. `cargo nextest run --profile
+A kind selects by binary and by module prefix, and by a list of tests only
+for the slow library tests: a new file in an area binary takes the area's
+kind, and a file that runs a workflow end to end takes the `e2e_` prefix. A
+test that waits a fixed budget or bound is given a test-sized one through the
+knob it reads before it is moved out of `unit`. `cargo nextest run --profile
 kind-contract` runs one kind, and `scripts/test-kinds.sh --filter
 unit,contract` prints the filterset of several, for `-E`. The full gate's
 `test-kinds` stage runs `scripts/test-kinds.sh --check` over the suite's

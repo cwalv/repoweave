@@ -27,10 +27,10 @@ run-wrapper = 'test-env'
 # the one form that script reads.
 
 [profile.kind-unit]
-default-filter = 'kind(lib) | kind(bin) | kind(example) | binary(source)'
+default-filter = '(kind(lib) | kind(bin) | kind(example) | binary(source)) & not (kind(lib) & (test(=git::conflict_markers::tests::the_picks_are_the_regions_git_left_in_setter_shaped_manifests) | test(=git::population_tests::an_identity_is_only_given_where_git_checks_out_the_blob_unchanged) | test(=durable_file::tests::a_name_that_stands_through_the_budget_is_refused_by_name_never_spun_on) | test(=owned_state::tests::a_release_that_keeps_failing_is_reported_with_the_file_left_behind) | test(=workweave_index::tests::a_release_that_keeps_failing_is_reported_with_the_file_left_behind)))'
 
 [profile.kind-contract]
-default-filter = '(binary(docs) | binary(doctor) | binary(integrations) | binary(process) | binary(sync) | binary(test_pause_build) | binary(vcs) | binary(weave)) & not test(/^e2e_/)'
+default-filter = '((binary(docs) | binary(doctor) | binary(integrations) | binary(process) | binary(sync) | binary(test_pause_build) | binary(vcs) | binary(weave)) & not test(/^e2e_/)) | (kind(lib) & (test(=git::conflict_markers::tests::the_picks_are_the_regions_git_left_in_setter_shaped_manifests) | test(=git::population_tests::an_identity_is_only_given_where_git_checks_out_the_blob_unchanged) | test(=durable_file::tests::a_name_that_stands_through_the_budget_is_refused_by_name_never_spun_on) | test(=owned_state::tests::a_release_that_keeps_failing_is_reported_with_the_file_left_behind) | test(=workweave_index::tests::a_release_that_keeps_failing_is_reported_with_the_file_left_behind)))'
 
 [profile.kind-e2e]
 default-filter = 'binary(scenario) | binary(kill_matrix) | binary(tool_matrix) | (kind(test) & test(/^e2e_/))'
