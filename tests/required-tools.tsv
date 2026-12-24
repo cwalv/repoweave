@@ -22,6 +22,7 @@ kill	suite	unix
 id	suite	unix
 ps	suite	unix
 mkfifo	suite	unix
+perl	suite	unix
 go	tool_matrix	any
 node	tool_matrix	any
 npm	tool_matrix	any
