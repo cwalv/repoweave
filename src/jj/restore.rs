@@ -76,11 +76,13 @@ fn checkout_line(
     let now = stands.commit();
     let back = |at: Option<&CommitId>| match at {
         Some(at) if at == to => RestoreLine::Untouched,
-        Some(at) if target.wrote.contains(at) => RestoreLine::MoveBack {
-            from: at.clone(),
+        Some(at) if !target.wrote.contains(at) => RestoreLine::Foreign {
+            at: Some(at.clone()),
+        },
+        written_or_gone => RestoreLine::MoveBack {
+            from: written_or_gone.cloned(),
             to: to.clone(),
         },
-        at => RestoreLine::Foreign { at: at.cloned() },
     };
     let line = if here == attached(saved) {
         back(now)
@@ -226,10 +228,16 @@ pub(super) fn plan(store: &JjStore, targets: Vec<RestoreTarget>) -> Result<Resto
                         branch: branch.clone(),
                         held_at,
                     },
-                    (Some(to), Some(from)) => RestoreLine::MoveBack { from, to },
+                    (Some(to), Some(from)) => RestoreLine::MoveBack {
+                        from: Some(from),
+                        to,
+                    },
                 };
                 let step = match &line {
-                    RestoreLine::MoveBack { from, to } => RestoreStep::Branch(
+                    RestoreLine::MoveBack {
+                        from: Some(from),
+                        to,
+                    } => RestoreStep::Branch(
                         target.key.clone(),
                         RefSavepoint {
                             branch: branch.clone(),
@@ -326,15 +334,14 @@ fn put_back(
     }
     let moved = saved
         .branch()
-        .map(|name| -> Result<Option<(RefMove, CommitId)>, VcsError> {
+        .map(|name| -> Result<Option<RefMove>, VcsError> {
             let tip = head::tip(&git, &format!("{}{name}", head::HEADS))?;
-            Ok(tip
-                .filter(|tip| *tip != to)
-                .map(|tip| (RefMove::branch(name, Some(&tip), Some(&to)), tip)))
+            Ok((tip.as_ref() != Some(&to)).then(|| RefMove::branch(name, tip.as_ref(), Some(&to))))
         })
         .transpose()?
         .flatten();
-    if let (Some((_, tip)), Some(name)) = (&moved, saved.branch()) {
+    let left = moved.as_ref().and_then(|moved| moved.from.clone());
+    if let (Some(tip), Some(name)) = (&left, saved.branch()) {
         let mark = Some(RestorePointMark::Aborted);
         let source = BackupSource::Branch(name.clone());
         let own = format!("{}{name}", head::HEADS);
@@ -348,12 +355,8 @@ fn put_back(
     };
     session.settle(
         Settle {
-            leaves: moved
-                .iter()
-                .map(|(_, tip)| tip.clone())
-                .chain(stopped_on)
-                .collect(),
-            moves: moved.into_iter().map(|(m, _)| m).collect(),
+            leaves: left.into_iter().chain(stopped_on).collect(),
+            moves: moved.into_iter().collect(),
             message: Some(format!("reset: moving to {to}")),
             edits: Edits::Dropped,
             clears,

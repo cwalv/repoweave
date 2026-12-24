@@ -517,6 +517,104 @@ fn abort_takes_back_the_copies_a_stop_left_on_the_branch() {
     clean(d);
 }
 
+/// Abort an operation that found the checkout on `main` and did `began`, once
+/// `meanwhile` is done by hand: the line planned for the checkout.
+fn abort_after(
+    f: &Fixture,
+    began: impl FnOnce(&RecordKey) -> Option<RecordKey>,
+    meanwhile: impl FnOnce(&Path),
+) -> crate::vcs::RestoreLine {
+    use crate::op_state::SavepointKey;
+    use crate::vcs::{RestoreConsent, RestoreTarget, RestoreWhat, SavepointFiling};
+    let checkout = f.open();
+    let seen = checkout.view().unwrap();
+    let op = OpId::new_now();
+    let saved: SavepointKey = op.to_string().parse().unwrap();
+    let filing = SavepointFiling::checkout(f.dir(), &seen);
+    checkout.store().file_savepoints(&saved, &[filing]).unwrap();
+    let own_stop = began(&RecordKey::Op { op, n: 1 });
+    let wrote = vec![id(f.dir(), "main")];
+    meanwhile(f.dir());
+    let checkout = f.open();
+    let target = RestoreTarget {
+        what: RestoreWhat::Checkout {
+            seen: Box::new(checkout.view().unwrap()),
+            checkout: checkout.clone(),
+            left: None,
+        },
+        key: saved,
+        wrote,
+        own_stop,
+    };
+    let plan = checkout.store().plan_restore(vec![target]).unwrap();
+    let line = plan.lines[0].1.clone();
+    checkout
+        .store()
+        .restore(plan, &RestoreConsent::default())
+        .unwrap();
+    line
+}
+
+#[test]
+fn abort_makes_a_branch_that_is_gone_again() {
+    use crate::vcs::RestoreLine;
+    let gone = |d: &Path| drop(git(d, &["update-ref", "-d", "refs/heads/main"]));
+    for stops in [true, false] {
+        let f = Fixture::new();
+        let line = abort_after(
+            &f,
+            |k| {
+                if stops {
+                    stopped(&f, k);
+                    return Some(k.clone());
+                }
+                f.copy(&[&f.apart], Conclude::ByVcs, k);
+                None
+            },
+            gone,
+        );
+        let line = match line {
+            RestoreLine::Cancel { then, .. } if stops => *then,
+            line => line,
+        };
+        assert_eq!(
+            line,
+            RestoreLine::MoveBack {
+                from: None,
+                to: f.start.clone()
+            },
+            "stops: {stops}"
+        );
+        assert_eq!(id(f.dir(), "main"), f.start, "stops: {stops}");
+        assert_eq!(git(f.dir(), &["symbolic-ref", "HEAD"]), "refs/heads/main");
+        clean(f.dir());
+    }
+}
+
+#[test]
+fn abort_leaves_a_branch_made_again_elsewhere() {
+    use crate::vcs::RestoreLine;
+    let f = Fixture::new();
+    let line = abort_after(
+        &f,
+        |k| {
+            stopped(&f, k);
+            Some(k.clone())
+        },
+        |d| {
+            git(d, &["update-ref", "-d", "refs/heads/main"]);
+            git(d, &["update-ref", "refs/heads/main", f.last.as_str()]);
+        },
+    );
+    let RestoreLine::Cancel { then, .. } = line else {
+        panic!("{line:?}")
+    };
+    let at = Some(f.last.clone());
+    assert_eq!(*then, RestoreLine::Foreign { at });
+    assert_eq!(id(f.dir(), "main"), f.last);
+    clean(f.dir());
+}
+
 #[test]
 fn a_copy_whose_merge_driver_fails_stops_as_a_conflict() {
     let f = Fixture::new();

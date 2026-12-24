@@ -29315,6 +29315,41 @@ pub fn sync_continue_names_abort_for_a_branch_deleted_under_its_rebase() -> Scen
     )
 }
 
+/// The branch a stopped rebase moves is deleted, then made again at a commit
+/// the operation did not write: abort cancels the rebase and leaves the
+/// branch there, saying so.
+pub fn abort_leaves_a_branch_made_again_under_its_rebase() -> Scenario {
+    let mut steps = sync_stopped_on_app_resolved("linear");
+    steps.extend([
+        Step::git(&a(), Repo::App, &["update-ref", "-d", "refs/heads/proj--w"]),
+        Step::git(&a(), Repo::App, &["branch", "proj--w", "main"]),
+        Step::hand_commit(&a(), Repo::App, "proj--w", &[("again.txt", "again\n")]),
+        left_where_it_stands(
+            Step::rwv(&ww("w"), &["abort"])
+                .expect(Exit::Succeeds)
+                .may_strand(&[Repo::App])
+                .may_rewind(&[Repo::App, Repo::Lib, Repo::Proj])
+                .may_restore(&[Repo::App, Repo::Lib, Repo::Proj])
+                .claim(Claim::OutputContains(
+                    "local/remotes/app: canceled the rebase in progress",
+                )),
+            "left at ",
+        )
+        .claim(Claim::OnBranch {
+            at: ww("w"),
+            repo: Repo::App,
+            branch: "proj--w",
+        }),
+        Step::git(
+            &ww("w"),
+            Repo::App,
+            &["log", "--format=%s", "-1", "proj--w"],
+        )
+        .claim(Claim::OutputLine("hand commit")),
+    ]);
+    scenario("abort leaves a branch made again under its rebase", steps)
+}
+
 /// How a dependent that moved as its carry was moving it is taken up.
 #[derive(Debug, Clone, Copy)]
 pub enum MovedAsCarried {
