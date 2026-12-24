@@ -63,6 +63,8 @@ pub enum Action {
     StopTakingIn(Arg),
     /// Record who authors commits made here.
     SetIdentity,
+    /// Record who authors commits made in the one checkout, and no other.
+    SetCheckoutIdentity,
     /// Put the nested checkouts at the paths where the commit records them.
     FollowNested(Args),
     /// The word an rwv command takes for the commit the checkout stands on.
@@ -168,6 +170,7 @@ impl Action {
             Action::AddRemote { .. } => "add the remote",
             Action::StopTakingIn(_) => "stop the branch taking in from its remote branch",
             Action::SetIdentity => "record who authors commits",
+            Action::SetCheckoutIdentity => "record who authors commits made in the checkout",
             Action::FollowNested(_) => "put the nested checkouts where the commit records them",
             Action::NameCurrentCommit => "the id of the commit the checkout stands on",
             Action::UnlockCheckout(_) => "unlock the store's record of the linked checkout",

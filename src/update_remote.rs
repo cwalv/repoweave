@@ -510,6 +510,21 @@ fn update_for_project(
         moved_as_refs.insert(item.repo_path.clone(), (before.clone(), tip));
     }
 
+    if commit.is_some() && state.resumed.is_none() {
+        let moves = !moved_as_refs.is_empty()
+            || work_items.iter().zip(&fetched).any(|(item, fetched)| {
+                !selection.branch_only(&item.repo_path, item.entry.role)
+                    && matches!(fetched, Ok(Some(resolved)) if Some(resolved) != item.old.as_ref())
+            });
+        if moves {
+            let vcs = crate::vcs::project_vcs();
+            crate::commit_identity::require(
+                "update --remote",
+                [(vcs.as_ref(), project_dir.as_path())],
+            )?;
+        }
+    }
+
     let outcomes: Vec<RepoOutcome> = run_in_parallel(&work_items, jobs, |idx, item| {
         if let Some((before, tip)) = moved_as_refs.get(&item.repo_path) {
             return follow_detached(views, item, before.as_ref(), tip);

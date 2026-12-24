@@ -124,6 +124,32 @@ pub struct Plan {
     pub as_own: BTreeSet<String>,
 }
 
+impl Plan {
+    /// The repos the landing commits in: each it composes by a rebase or a
+    /// merge, and the project repo when it records a pin there.
+    pub fn commits_in(&self) -> BTreeSet<RepoKey> {
+        let following = |key: &RepoKey| match key {
+            RepoKey::Member(path) => self
+                .receiving
+                .get(path)
+                .is_some_and(|r| matches!(r.moves, crate::op_state::Moves::Follows { .. })),
+            RepoKey::Project => false,
+        };
+        let mut repos: BTreeSet<RepoKey> = self
+            .rewritten
+            .iter()
+            .map(|(key, _)| key)
+            .filter(|key| !following(key))
+            .cloned()
+            .collect();
+        repos.extend(self.merged.iter().cloned());
+        if !self.relocked.is_empty() {
+            repos.insert(RepoKey::Project);
+        }
+        repos
+    }
+}
+
 /// A receiving branch `U`, its tip as the landing read it (the newer of it
 /// and its upstream; for a branch the landing creates, where it starts), and
 /// how the landing moves it: to the member's composed checkout, or to `pinned`

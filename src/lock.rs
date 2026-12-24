@@ -437,6 +437,29 @@ fn commit_lock_file(
     report_left_edits(vcs, views, &pending.project_name, project_dir, authored)
 }
 
+/// Whether committing `new` as the lock of the project at `project_dir` makes
+/// a commit: it differs from the lock HEAD holds, or `rwv.toml` has edits that
+/// commit carries.
+fn commit_pending(
+    views: &crate::views::Views,
+    project_dir: &Path,
+    new: &LockFile,
+) -> anyhow::Result<bool> {
+    let vcs = project_vcs();
+    let committed = committed_lock(vcs.as_ref(), views, project_dir)
+        .map(|lock| render(&lock))
+        .transpose()?;
+    if committed.as_deref() != Some(render(new)?.as_str()) {
+        return Ok(true);
+    }
+    Ok(views
+        .checkout(vcs.as_ref(), project_dir)
+        .map(|view| view.reported_paths())
+        .context("failed to read project repo status")?
+        .iter()
+        .any(|path| path == Manifest::FILE_NAME))
+}
+
 fn committed_lock(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -1122,6 +1145,10 @@ pub(crate) fn relock(
         recorded.iter().map(|one| (&one.path, &one.to)),
     );
     let held = lock_path.read_to_string().ok();
+    if commit.is_some() && commit_pending(views, &project_dir, &new)? {
+        let vcs = project_vcs();
+        crate::commit_identity::require(relocking.verb, [(vcs.as_ref(), project_dir.as_path())])?;
+    }
     if held.as_deref() == Some(render(&new)?.as_str()) {
         eprintln!("{lock_path} is unchanged");
     } else {

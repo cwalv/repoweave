@@ -2861,6 +2861,10 @@ impl Vcs for GitVcs {
                 "git config --global user.name <name> && git config --global user.email <email>"
                     .to_owned(),
             )),
+            Action::SetCheckoutIdentity => return Some(Spelling(
+                "git -C <checkout> config user.name <name>\n  git -C <checkout> config user.email <email>"
+                    .to_owned(),
+            )),
             Action::FollowNested(paths) => {
                 format!("submodule update --checkout -- {}", words(paths))
             }

@@ -4895,6 +4895,27 @@ fn run_preconditions_after_acquire(
         &mut report,
     )?);
     report.into_result_beside(unjudged.map_or(Ok(()), Err))?;
+    {
+        let repos: Vec<(Box<dyn Vcs>, PathBuf)> = plan
+            .commits_in()
+            .into_iter()
+            .filter_map(|key| match key {
+                RepoKey::Project => {
+                    Some((crate::vcs::project_vcs(), cwd_project_dir.to_path_buf()))
+                }
+                RepoKey::Member(path) => cwd_project.manifest.get_entry(&path).map(|entry| {
+                    (
+                        vcs_for(entry.vcs_type),
+                        cwd_workspace_dir.join(path.as_path()),
+                    )
+                }),
+            })
+            .collect();
+        crate::commit_identity::require(
+            "land",
+            repos.iter().map(|(vcs, dir)| (vcs.as_ref(), dir.as_path())),
+        )?;
+    }
     if let Some((project_dir, workspace)) = dest {
         if let Ok(manifest) = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME)) {
             let mut checkouts: Vec<(PathBuf, Box<dyn Vcs>)> =

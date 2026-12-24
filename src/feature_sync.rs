@@ -633,6 +633,22 @@ fn fresh(
         );
         return Ok(());
     }
+    {
+        let commits = |act: &Act| matches!(act, Act::Rebase(_) | Act::Carry { .. } | Act::Merge(_));
+        let members_commit = planned.members.iter().any(|m| commits(&m.act));
+        let mut repos: Vec<(&dyn Vcs, &Path)> = Vec::new();
+        if members_commit || commits(&planned.project) {
+            repos.push((sync.vcs.as_ref(), sync.dir.as_path()));
+        }
+        repos.extend(
+            planned
+                .members
+                .iter()
+                .filter(|m| commits(&m.act))
+                .map(|m| (m.vcs.as_ref(), m.dir.as_path())),
+        );
+        crate::commit_identity::require("sync", repos)?;
+    }
     let repos = savepoint_repos(&sync, &take_in);
     let op = Op::begin(
         views,
