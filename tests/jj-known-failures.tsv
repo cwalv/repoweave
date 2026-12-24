@@ -5,9 +5,6 @@
 # end by another way on jj, and nothing is to be mended.
 
 # rwv says or does something wrong; each has its issue.
-scenario scenario_harness_test::sync_continue_names_abort_for_a_branch_deleted_under_its_rebase	rwv-1obc0.41: abort does not make a branch again that was deleted at the stop, and says all is back
-weave add_remove_test::adopt_of_a_clone_whose_remote_renamed_its_default_names_the_new_one	rwv-1obc0.42: a remote's recorded default is taken though the branch is gone; on the Mac the test's own setup fails, on the git engine too
-scenario scenario_harness_test::a_store_removal_asks_a_submodule_store_a_commit_removed	rwv-1obc0.43: git is started in a submodule's directory that is gone, and the remote is blamed
 sync land_drift_test::an_untracked_file_where_the_move_puts_a_directory_is_kept_in_the_target	rwv-1obc0.44: an untracked file in the way in the target is told as a target that moved
 sync land_drift_test::an_untracked_file_where_the_move_puts_a_directory_is_kept_in_the_source	rwv-1obc0.45: doctor --fix says fixed and changes nothing where an untracked file is in the way
 sync land_drift_test::untracked_content_where_the_move_adds_a_path_holds_the_checkout_until_moved_aside	rwv-1obc0.45: doctor --fix says fixed and changes nothing where an untracked file is in the way
@@ -35,6 +32,7 @@ integrations hardlink_reference_members_test::leaving_reference_gives_a_seat_pri
 process workweave_index_concurrency_test::two_concurrent_creates_list_both_workweaves	rwv-x9bpl.20: two creates at once in one clone; fails now and then
 
 # The test is wrong on one system.
+weave add_remove_test::adopt_of_a_clone_whose_remote_renamed_its_default_names_the_new_one	the test's own setup fails: that git's fetch moves origin/HEAD to the renamed branch itself; Mac only, on the git engine too
 lib jj::converting_tests::a_conflict_is_shown_in_each_files_own_form_and_stays_one	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian; Linux only
 lib jj::converting_tests::a_file_is_written_by_the_attributes_of_the_commit_moved_to	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian; Linux only
 lib jj::converting_tests::a_filter_that_fails_stops_a_move_before_anything_moves	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian; Linux only
