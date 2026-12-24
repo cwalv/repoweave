@@ -51,7 +51,6 @@ fn delete_does_not_take_a_bool_for_discarding_uncommitted_work() {
         "discarding uncommitted work takes a DiscardUncommittedConsent, not true",
         r#"
         use repoweave::deletion::RemoteDeletes;
-        use repoweave::deletion::RemoteDeletes;
         use repoweave::manifest::{ProjectName, WorkweaveName};
         use repoweave::workweave::delete_workweave;
         use std::path::Path;
