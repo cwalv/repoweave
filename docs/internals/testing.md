@@ -562,7 +562,9 @@ sets for itself (`PATH`, `TMPDIR`, `RUSTUP_TOOLCHAIN`, `CARGO_TARGET_DIR`) is in
 the allowlist and passes. It ends by judging its log with `scripts/jj-judge.py`: a
 failure `tests/jj-known-failures.tsv` does not list for that engine and system is
 red, and so is a listed one that passed. The head of that script says what else
-is red and what a line of the list holds.
+is red and what a line of the list holds. `jj-suite.sh all` runs the parts cheapest
+first, and once one is red it does not start `kill_matrix` and `scenario`, and names
+them as not run; `--keep-going` runs every part whatever happens.
 
 `scripts/ci-local.sh --test-shard=K/N` runs the K-th of N shares of the suite in
 every stage that runs it (`test`, `test-ambient-autocrlf`, `git-floor`), for a

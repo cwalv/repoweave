@@ -3,8 +3,12 @@
 # hand. A failure tests/jj-known-failures.tsv does not list for this engine and system is new
 # and stops a landing, and so does a listed one that passed.
 #
-# usage: jj-suite.sh [--engine jj|git] [--threads N] [--write-left-out] <nextest args, e.g. --test sync>
-#        jj-suite.sh [...] all          every part, one after the other
+# usage: jj-suite.sh [--engine jj|git] [--threads N] [--write-left-out] [--keep-going] <parts> [<nextest args>]
+#
+# The parts are --lib and --test <binary>, or `all`; without one, it is a single nextest run. They
+# run cheapest first, and the costly two, kill_matrix and scenario, are not started once a part
+# before them is red: they are named as NOT RUN, and the exit is that of a red. --keep-going runs
+# every part whatever happens, for a whole picture.
 #
 # Runs on Linux and macOS, from the gate's cleared environment (scripts/stage-env.sh) with a
 # fresh HOME holding the gate's identity; what this script sets for itself passes. Logs go to
@@ -13,16 +17,17 @@
 # itself. --write-left-out writes the names of those into tests/jj-left-out.tsv.
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"
-engine=jj threads= judge=()
+engine=jj threads= keep_going= judge=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --engine) engine=$2; shift 2 ;;
     --threads) threads=$2; shift 2 ;;
+    --keep-going) keep_going=1; shift ;;
     --write-left-out) judge+=(--write-left-out); shift ;;
     *) break ;;
   esac
 done
-[ $# -gt 0 ] || { sed -n '2,14p' "$0"; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,18p' "$0"; exit 2; }
 case "$(uname -s)" in
   Darwin) system=macos ;;
   Linux) system=linux ;;
@@ -49,16 +54,60 @@ features=test-pause; [ "$engine" = jj ] && features=jj-engine,test-pause
 . "$repo/scripts/stage-env.sh"
 stage_env "$tmp"
 cd "$repo" || exit 1
+parts=0 red=0 ran= not_run=()
 run() {
-  local log; log=$out/suite-$engine-$(date +%H%M%S).log
+  local log; log=$out/suite-$engine-$(date +%H%M%S)-$((parts += 1)).log
   nice -n 10 "${stage_cleared[@]}" cargo nextest run --config-file .config/nextest.toml --release --features "$features" \
     --no-fail-fast --status-level all --final-status-level fail ${threads:+--test-threads "$threads"} "$@" > "$log" 2>&1
   python3 -I "$repo/scripts/jj-judge.py" "${judge[@]}" "$log"
+  case $? in
+    0) ran=1 ;;
+    3) ;; # its filter names tests of other parts only
+    *) ran=1 red=1 ;;
+  esac
 }
-if [ "$1" = all ]; then
-  run --test sync --test doctor --test vcs --test scenario; a=$?
-  run --test docs --test integrations --test process --test weave --test kill_matrix; b=$?
-  run --lib --test source; c=$?
-  exit $((a | b | c))
+named=" " rest=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    all) named=" lib source vcs doctor sync docs integrations process weave kill_matrix scenario "; shift ;;
+    --lib) named+="lib "; shift ;;
+    --test) named+="$2 "; shift 2 ;;
+    --test=*) named+="${1#--test=} "; shift ;;
+    --) rest+=("$@"); break ;;
+    *) rest+=("$1"); shift ;;
+  esac
+done
+part() { # <binary>...: those of them that were named, as one run
+  local args=() name
+  for name in "$@"; do
+    case "$named" in *" $name "*) ;; *) continue ;; esac
+    named=${named// $name / }
+    if [ "$name" = lib ]; then args+=(--lib); else args+=(--test "$name"); fi
+  done
+  [ ${#args[@]} -gt 0 ] || return 0
+  case "$1" in kill_matrix | scenario)
+    if [ $red = 1 ] && [ -z "$keep_going" ]; then not_run+=("$1"); return 0; fi ;;
+  esac
+  run "${args[@]}" ${rest[@]+"${rest[@]}"}
+}
+if [ "$named" = " " ]; then
+  run ${rest[@]+"${rest[@]}"}
+else
+  others=()
+  for name in $named; do
+    case "$name" in
+      lib | source | vcs | doctor | sync | docs | integrations | process | weave | kill_matrix | scenario) ;;
+      *) others+=("$name") ;;
+    esac
+  done
+  part lib source
+  part vcs doctor sync ${others[@]+"${others[@]}"}
+  part docs integrations process weave
+  part kill_matrix
+  part scenario
 fi
-run "$@"
+if [ ${#not_run[@]} -gt 0 ]; then
+  echo "NOT RUN, since a part before is red: ${not_run[*]} (--keep-going runs them all the same)"
+fi
+[ -n "$ran" ] || { echo "NOTHING RAN: the arguments name no test"; exit 1; }
+exit $red

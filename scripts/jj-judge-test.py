@@ -139,13 +139,18 @@ class Judge(unittest.TestCase):
         for text, said in (
             ("error: could not compile `repoweave`\n", "NO SUMMARY"),
             (log(ALL, meant=9), "CUT SHORT: 6 of 9"),
-            (log({"weave a_test::good": "SKIP"}), "NOTHING RAN"),
             (log(ALL, ran=7), "NOT ALL NAMED: the log names 6 of the 7"),
             (log(ALL, skipped=4), "NOT ALL NAMED"),
             (log(ALL) + "\nNO SUMMARY: the build or the run failed\n", "NO SUMMARY"),
         ):
             self.assertEqual(self.judge(text), 1, self.said)
             self.assertIn(said, self.said)
+
+    def test_arguments_that_name_no_test_are_told_from_a_failure(self):
+        nothing = log({"weave a_test::good": "SKIP"})
+        self.assertEqual(self.judge(nothing), 3, self.said)
+        self.assertIn("NOTHING RAN", self.said)
+        self.assertEqual(self.judge(nothing + log(ALL)), 1, self.said)
 
     def test_one_more_left_out_is_red(self):
         for status in ("WAITS", "COUNTS"):

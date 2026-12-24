@@ -11,7 +11,8 @@ The log is one `cargo nextest run --status-level all` wrote; scripts/jj-suite.sh
 judges its own runs with this, and a saved log can be judged again with no build. A
 log of several runs is judged run by run.
 
-Exits 0 where nothing below was found, 1 with each named, 2 where a list does not read:
+Exits 0 where nothing below was found, 1 with each named, 2 where a list does not read,
+3 where the one thing found is that the arguments name no test:
   a failure not listed for this engine and system;
   a test listed as failing always that passed (one that did not run is neither);
   a listed name the binaries that ran no longer have;
@@ -47,6 +48,7 @@ STATUS = re.compile(
 SUMMARY = re.compile(
     r"^\s+Summary\s+(?:\[[^\]]*\]\s+)?(\d+)(?:/(\d+))? tests? run:.*?(?:, (\d+) skipped)?\s*$", re.M
 )
+NOTHING_RAN = "NOTHING RAN: the arguments name no test"
 START = re.compile(r"^\s+Starting \d+ tests? across ", re.M)
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
@@ -161,7 +163,7 @@ class Run:
         if ran < meant:
             self.trouble.append(f"CUT SHORT: {ran} of {meant} tests ran")
         elif ran == 0:
-            self.trouble.append("NOTHING RAN: the arguments name no test")
+            self.trouble.append(NOTHING_RAN)
         if (len(self.status), len(self.skipped)) != (ran, skipped):
             self.trouble.append(
                 f"NOT ALL NAMED: the log names {len(self.status)} of the {ran} tests that ran"
@@ -242,7 +244,8 @@ def main():
             for _, run in runs:
                 left_out = kept_after(run, known, left_out, options)
             write_left_out(options.left_out, left_out)
-    sys.exit(any([judge(run, log, known, left_out, options) for log, run in runs]))
+    red = any([judge(run, log, known, left_out, options) for log, run in runs])
+    sys.exit(3 if all(run.trouble == [NOTHING_RAN] for _, run in runs) else red)
 
 
 if __name__ == "__main__":
