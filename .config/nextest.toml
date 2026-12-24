@@ -6,7 +6,7 @@ fail-fast = false
 # 100s; a run is ended at twenty periods, twelve times that.
 slow-timeout = { period = "60s", terminate-after = 20 }
 status-level = "slow"
-final-status-level = "slow"
+final-status-level = "pass"
 
 # Every test is in exactly one kind, a profile named kind-<kind> whose
 # default-filter is the kind's selector; scripts/test-kinds.sh --check fails
