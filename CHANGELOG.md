@@ -25,9 +25,10 @@ own tools a hook calls, such as `cc` and `make`, set them for themselves.
 When a rebase `rwv sync` ran stopped because git could not write a commit (a
 signer that fails, for example) and the rebase was then left with `git rebase
 --quit`, git kept the pick it was making as a cherry-pick in progress. `rwv
-abort` refused it as a cherry-pick the operation had not started, and nothing
-ended the operation. `rwv abort` now cancels that pick as the rebase's own and
-puts everything back.
+abort` refused it as a cherry-pick the operation had not started, `rwv sync
+--continue` refused without naming a way out, and nothing ended the
+operation. `rwv abort` now cancels that pick as the rebase's own and puts
+everything back, and the refusal of `--continue` names `rwv abort`.
 
 ### Fixed: a commit left out after `git reset --hard` or `git rebase --skip` is no longer called "already on" the target
 

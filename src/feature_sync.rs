@@ -2509,7 +2509,8 @@ fn take_member(
         None => {
             return Err(crate::untokened!(
                 EnvironmentPassthrough,
-                "{path}: left its branch during the sync"
+                "{path}: left its branch during the sync; `{}` puts everything back as it was",
+                crate::op_state::abort_command_at(sync.ctx.active_path())
             ))
         }
     };
