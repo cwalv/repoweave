@@ -4019,3 +4019,89 @@ fn a_kind_cut_off_at_the_bound_and_the_kinds_after_it_are_unrun() {
         "{stdout}"
     );
 }
+
+/// The kinds the script declares, in its `KINDS=(...)` line.
+fn kinds_declared() -> Vec<String> {
+    let script = std::fs::read_to_string(ci_local_sh()).unwrap();
+    script
+        .lines()
+        .find_map(|line| line.strip_prefix("KINDS=(")?.strip_suffix(')'))
+        .expect("ci-local.sh declares KINDS=(...) on one line")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The commands a stub-driven run reached, sorted, with the three suite
+/// kinds' profile runs folded into the one whole-suite run they partition.
+fn commands_reached(stdout: &str) -> Vec<String> {
+    let mut commands = Vec::new();
+    let mut folded = Vec::new();
+    for line in stdout.lines() {
+        if !(line.starts_with("STUB_CARGO: ") || line.starts_with("STUB_TEST_KINDS: ")) {
+            continue;
+        }
+        match line.split_once(" --profile kind-") {
+            Some((before, rest)) => {
+                let (kind, after) = rest.split_once(' ').unwrap_or((rest, ""));
+                folded.push((kind.to_owned(), format!("{before} {after}")));
+            }
+            None => commands.push(line.to_owned()),
+        }
+    }
+    let mut kinds: Vec<&str> = folded.iter().map(|(kind, _)| kind.as_str()).collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["contract", "e2e", "unit"], "{stdout}");
+    assert!(
+        folded.windows(2).all(|pair| pair[0].1 == pair[1].1),
+        "the suite kinds ran with different arguments: {folded:?}"
+    );
+    commands.push(folded[0].1.clone());
+    commands.sort();
+    commands
+}
+
+/// The no-argument gate runs exactly what `--kinds` over every kind runs but
+/// the kill matrix, which only the release tier and its own stage reach: a
+/// stage the gate runs in no kind, or a kind reaching a command the gate does
+/// not run, fails here.
+#[test]
+fn the_no_argument_gate_runs_exactly_the_union_of_the_kinds() {
+    let kinds = kinds_declared();
+    assert!(kinds.iter().any(|kind| kind == "kill-matrix"), "{kinds:?}");
+    let gate_kinds: Vec<&str> = kinds
+        .iter()
+        .map(String::as_str)
+        .filter(|kind| *kind != "kill-matrix")
+        .collect();
+    let stub = stub_bin_dir();
+
+    let fixture = fixture_repo();
+    let gate = run_ci_local(fixture.path(), stub.path(), &[], &[]);
+    assert!(gate.status.success(), "{}", stderr_of(&gate));
+    let gate_stdout = stdout_of(&gate);
+    assert!(!gate_stdout.contains(KILL_MATRIX_HEADER), "{gate_stdout}");
+
+    let fixture = fixture_repo();
+    let union = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &[&format!("--kinds={}", gate_kinds.join(","))],
+        &[],
+    );
+    assert!(union.status.success(), "{}", stderr_of(&union));
+    let union_stdout = stdout_of(&union);
+
+    let mut from_gate: Vec<String> = gate_stdout
+        .lines()
+        .filter(|line| line.starts_with("STUB_CARGO: ") || line.starts_with("STUB_TEST_KINDS: "))
+        .map(str::to_owned)
+        .collect();
+    from_gate.sort();
+    assert_eq!(
+        commands_reached(&union_stdout),
+        from_gate,
+        "--kinds={}:\n{union_stdout}",
+        gate_kinds.join(",")
+    );
+}
