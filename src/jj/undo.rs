@@ -297,6 +297,7 @@ fn run(
                 }
             }
         }
+        remove_emptied(&begun);
         Ok(used)
     })
 }
@@ -313,6 +314,34 @@ fn hold_parts(primary: &Path, entry: &Entry) -> Result<(), VcsError> {
 fn weave_of(repo: &str, dir: &Path) -> Option<PathBuf> {
     let depth = Path::new(repo).components().count();
     dir.ancestors().nth(depth).map(Path::to_path_buf)
+}
+
+/// Remove each directory that `changes` left empty by removing the checkout in
+/// it, up to the root of its workspace.
+fn remove_emptied(changes: &[Change]) {
+    for change in changes {
+        let Change::Checkout {
+            repo,
+            dir: Some(dir),
+            new: None,
+            ..
+        } = change
+        else {
+            continue;
+        };
+        let dir = Path::new(dir);
+        if !dir.ends_with(repo) {
+            continue;
+        }
+        let mut above = dir
+            .ancestors()
+            .skip(1)
+            .take(Path::new(repo).components().count());
+        while above
+            .next()
+            .is_some_and(|up| std::fs::remove_dir(up).is_ok())
+        {}
+    }
 }
 
 /// Each workspace a checkout stands in that `changes` move.
@@ -460,9 +489,10 @@ pub(super) fn take_back(
         .iter()
         .for_each(|line| eprintln!("rwv: {line}"));
     let steps = plan.steps()?;
-    let who = Who::this_process(&entry.head.workspaces[0]);
+    let who = Who::this_process(&entry.who.workspace);
     let mut by = begin(primary, ("abort", Vec::new()), who, entry, &steps)?;
     let used = run(primary, by.entry(), steps).map_err(|(e, _)| e)?;
+    files::unmark(changes)?;
     end(primary, &mut by)?;
     Ok(used)
 }

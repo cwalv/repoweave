@@ -69,6 +69,9 @@ struct Own {
     verb: Verb,
     /// The workspace its operation is recorded in, or would be.
     owner: PathBuf,
+    /// The one workspace it writes in, where that is not the one it was typed
+    /// in.
+    elsewhere: Option<PathBuf>,
     writing: Option<Writing>,
     /// The checkouts it left stopped.
     stopped: BTreeSet<String>,
@@ -134,10 +137,19 @@ pub(crate) fn writes(verb: Verb) {
     *running() = Running::Writes(Box::new(Own {
         verb,
         owner,
+        elsewhere: None,
         writing: None,
         stopped: BTreeSet::new(),
         found_free: Vec::new(),
     }));
+}
+
+/// Have the running verb hold `workspace` and not the one it was typed in, where
+/// others may write meanwhile.
+pub(crate) fn writes_only_in(workspace: &Path) {
+    if let Running::Writes(own) = &mut *running() {
+        own.elsewhere = Some(workspace.to_path_buf());
+    }
 }
 
 /// Refuse where another verb's entry holds a workspace of the running one. An
@@ -210,7 +222,9 @@ pub(crate) fn record(changes: Vec<Change>) -> anyhow::Result<Option<Entry>> {
         Running::Writes(own) => {
             let writing = own.open()?;
             writing.record(changes)?;
-            return Ok(Some(writing.entry().clone()));
+            let entry = writing.entry().clone();
+            at_a_change(&entry, 0);
+            return Ok(Some(entry));
         }
         Running::Settles { .. } | Running::Unlogged | Running::NotUndone(_) => return Ok(None),
         Running::Reads(verb) => format!("`rwv {verb}` only reads"),
@@ -225,6 +239,13 @@ pub(crate) fn record(changes: Vec<Change>) -> anyhow::Result<Option<Entry>> {
         )),
         false => Ok(None),
     }
+}
+
+/// Where a test holds the verb before the last change `entry` says, or
+/// `beyond` it: its number among all of them narrows the point.
+fn at_a_change(entry: &Entry, beyond: usize) {
+    let number = entry.changes().len() + beyond;
+    crate::test_pause::point_in("log-at-a-change", Path::new(&number.to_string()));
 }
 
 /// Record that `write` is to leave `new` at `file`, or nothing, and do it.
@@ -295,6 +316,9 @@ impl Own {
     /// The workspaces held for the verb: the one its operation is recorded in
     /// first, and each that leases.
     fn workspaces(&mut self) -> Vec<String> {
+        if let Some(elsewhere) = &self.elsewhere {
+            return vec![spelled(elsewhere)];
+        }
         let op = op_state::resolve_to_owner(&self.owner);
         let Ok(Some(op)) = op else {
             return vec![spelled(&self.owner)];
@@ -391,10 +415,14 @@ impl Own {
             }
             None => None,
         };
+        let ran_in = match self.elsewhere {
+            Some(_) => &self.verb.workspace,
+            None => &self.owner,
+        };
         let new = New {
             verb: self.verb.name.to_owned(),
             args: args_typed(),
-            who: Who::this_process(&workspaces[0]),
+            who: Who::this_process(&spelled(ran_in)),
             workspaces,
             takes_back,
             seen: (self.verb.tips)(),
@@ -404,7 +432,7 @@ impl Own {
 
     fn end(mut self, failed: Option<&anyhow::Error>) -> anyhow::Result<Option<Entry>> {
         let held = self.workspaces();
-        let stands = has_op(&self.owner);
+        let stands = self.elsewhere.is_none() && has_op(&self.owner);
         if self.writing.is_none() {
             let log = Log::in_primary(&self.verb.primary);
             let ended_it =
@@ -417,6 +445,7 @@ impl Own {
         let Some(mut writing) = self.writing else {
             return Ok(None);
         };
+        at_a_change(writing.entry(), 1);
         if !stands {
             writing.end_round(Ends::Whole)?;
         } else if self.verb.goes != Goes::TakesBack {

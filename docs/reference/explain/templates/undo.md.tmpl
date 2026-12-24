@@ -20,15 +20,18 @@ back, which does the verb again.
 ### What it needs
 
 `rwv undo` works from the operation log, `.rwv/log/` in the primary. Only an rwv
-built with the `jj-engine` feature writes one, for the verbs it runs itself:
-`lock`, `land`, `sync`, `cherry-pick`, `pull` and `update --remote`. Any other
-rwv refuses (`no-operation-log`). Entries are kept for 30 days.
+built with the `jj-engine` feature writes one, for the verbs it runs itself. Any
+other rwv refuses (`no-operation-log`). Entries are kept for 30 days.
 
-Every other verb that changes the weave is not undone, and has an entry that says
-so and why: one that moves branches or checkouts, commits to the project, or
-makes, moves or removes a clone or a workweave. These leave no entry, and an undo
-takes no notice of them: `fetch`, `push`, `activate`, `materialize`, `setup
-claude` and `restore-point`.
+- **Undone:** `lock`, `land`, `sync`, `cherry-pick`, `pull`, `update`, `switch`,
+  `branch`, `integration`, `workweave create` and `workweave set-*`, and `member
+  move`, `pin`, `set-*`, `split-branch` and `remove`.
+- **Not undone**, with an entry that says so and why: `clone`, `init`, `adopt`,
+  `leave`, `member add`, `member place` and `member remove --delete`, which make,
+  move or remove a whole clone; `workweave delete`; `activate --update`, where
+  that moves a checkout; `doctor --fix` and `doctor --migrate`.
+- **No entry**, and an undo takes no notice of them: `fetch`, `push`, a plain
+  `activate`, `materialize`, `setup claude` and `restore-point`.
 
 ### Which entry
 
@@ -67,6 +70,9 @@ The commits taken off a branch stay in the repo for as long as the entry does.
   materialize` brings it up to date.
 - **Ignored files, and files at the root, of a workweave made again.** They went
   with it. `rwv materialize`, run there, makes again those rwv writes.
+- **Files at the root of a workweave the verb made.** They keep its directory
+  there. The undo names them: they are to go before a workweave is made there
+  again.
 - **A record that was in conflict before the verb.** It stays as it is.
 - What a remote has. A push is not undone, and a fetch has no entry.
 - **Commits a landing took in from the target's upstream.** They go off the

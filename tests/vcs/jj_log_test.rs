@@ -554,9 +554,14 @@ fn a_landing_stopped_in_its_retire_keeps_only_its_own_workspace() {
     git(&other.join(APP), &["commit", "-qm", "other"]);
     let mine = l.seat.join("mine.txt");
     std::fs::write(&mine, "nothing declares it\n").unwrap();
+    let landings = || {
+        let mut own = stopped.entries();
+        own.retain(|entry| entry["verb"] == "land");
+        own
+    };
     let out = run(l, &["land", "--retire"]);
     assert!(!out.status.success(), "{}", common::cli::describe(&out));
-    let left = stopped.entries();
+    let left = landings();
     assert_eq!(left.len(), 1);
     assert_eq!(stands(&left[0]), "stopped");
     let seat = repoweave::path_spelling::resolve(&l.seat).unwrap();
@@ -567,11 +572,11 @@ fn a_landing_stopped_in_its_retire_keeps_only_its_own_workspace() {
 
     let mut land = l.rwv(&["land"]);
     ok(&land.current_dir(&other).output().unwrap());
-    assert_eq!(stands(&stopped.entries()[1]), "ended");
+    assert_eq!(stands(&landings()[1]), "ended");
 
     std::fs::remove_file(&mine).unwrap();
     run_ok(l, &["land", "--continue"]);
-    let all = stopped.entries();
+    let all = landings();
     assert_eq!(all.len(), 2);
     assert_eq!(all[0]["head"]["id"], left[0]["head"]["id"]);
     assert_eq!(stands(&all[0]), "ended");

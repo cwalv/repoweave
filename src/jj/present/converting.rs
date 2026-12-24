@@ -55,11 +55,12 @@ const HEAL: &str = "take in what jj did";
 /// millisecond than every file written so far. jj reads a file again that is
 /// no older, in milliseconds, than its record of the files, and the `jj`
 /// command would then store it unconverted. A filesystem's clock may step by
-/// more than a millisecond, so it is asked.
+/// more than a millisecond, so it is asked. Windows leaves the date of a file
+/// alone where nothing is written to it.
 fn let_the_clock_step(dir: &Path) -> std::io::Result<()> {
     let probe = dir.join(".jj").join("rwv-clock");
     let now = || -> std::io::Result<u128> {
-        std::fs::write(&probe, "")?;
+        std::fs::write(&probe, "x")?;
         let written = std::fs::metadata(&probe)?.modified()?;
         let since = written.duration_since(SystemTime::UNIX_EPOCH);
         Ok(since.unwrap_or_default().as_millis())

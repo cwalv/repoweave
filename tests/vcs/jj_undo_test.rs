@@ -510,7 +510,7 @@ fn an_edit_made_since_is_never_overwritten() {
 }
 
 #[test]
-fn a_verb_without_an_entry_in_between_is_not_run_over() {
+fn a_branch_made_in_between_is_not_run_over() {
     let l = Landing::new();
     let seat = l.seat.join("projects/proj");
     let feature = git(&seat, &["branch", "--show-current"]);
@@ -520,9 +520,15 @@ fn a_verb_without_an_entry_in_between_is_not_run_over() {
     let other = git(&seat, &["branch", "--show-current"]);
     assert_ne!(other, feature);
     let stood = all(&l);
-    refused(&run(&l, &["undo"]), "not-undone");
     let undo = ["undo", &landed];
     let text = refused(&run(&l, &undo), "undo-blocked");
+    let (_, since) = text.split_once("may be of one of these").expect(&text);
+    assert!(since.contains("`rwv branch create other`"), "{text}");
+    let takes_it_back = format!("`rwv undo {}`", id(&last(&l)));
+    assert!(since.contains(&takes_it_back), "{text}");
+    let bare = run(&l, &["undo", "--dry-run"]);
+    ok(&bare);
+    assert!(!said(&bare).contains("taken off"), "{}", said(&bare));
     assert!(
         text.contains("put it back on the branch it was on"),
         "{text}"
@@ -1365,6 +1371,7 @@ fn an_undo_killed_after_its_first_repo_is_ended_before_the_landing_that_comes_ne
     let l = Landing::new();
     run_ok(&l, &["land"]);
     let landed = id(&last(&l));
+    let other = another(&l, "other");
     let at = |dir: &Path| git(dir, &["rev-parse", "main"]);
     let stood = (at(&l.app), at(&project(&l)));
     let mut cmd = l.rwv(&["undo", &landed]);
@@ -1378,7 +1385,6 @@ fn an_undo_killed_after_its_first_repo_is_ended_before_the_landing_that_comes_ne
         (now.0 != stood.0) != (now.1 != stood.1),
         "one of the two repos was to be undone: {stood:?} {now:?}"
     );
-    let other = another(&l, "other");
     let synced = in_seat(&l, &other, &["sync"]);
     ok(&synced);
     assert!(

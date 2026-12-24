@@ -5,13 +5,13 @@
 # conclusion of ci.yml's run by workflow file name, and this one must stay out of
 # their reach. It starts on pushes to jj-line and on nothing else.
 #
-# A leg is red when a test failed that tests/jj-known-failures.tsv lacks. That list
+# A leg is red when a test failed that tests/known-failures.tsv lacks. That list
 # was taken on Linux and macOS, so a Windows leg is red until the ones that only
 # fail there are known. Every leg names its new failures in the run's summary and
 # keeps its whole log as an artifact.
 #
 # Linux runs every part on the git engine too: a test that fails on both is not the
-# jj engine's. A push whose newest commit says `Linux only` leaves Windows out, which
+# jj engine's. A push whose newest commit says `Linux only` leaves the suite on Windows out (that it compiles is always checked), which
 # takes hours where Linux takes a quarter of one.
 name: jj engine (advisory)
 
@@ -46,6 +46,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      # The branch's own workflows are no part of the commit under test, and main's source tests read this folder.
+      - run: git rm -q --ignore-unmatch .github/workflows/jj-line.yml .github/workflows/replay.yml
       - name: Install Rust (pinned by rust-toolchain.toml)
         run: rustup show
       - uses: astral-sh/setup-uv@v5
@@ -83,13 +85,14 @@ jobs:
 
   windows-check:
     name: jj compiles on Windows
-    if: ${{ !contains(github.event.head_commit.message, 'Linux only') && !contains(github.event.head_commit.message, '[replay]') }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      # The branch's own workflows are no part of the commit under test, and main's source tests read this folder.
+      - run: git rm -q --ignore-unmatch .github/workflows/jj-line.yml .github/workflows/replay.yml
       - name: Install Rust (pinned by rust-toolchain.toml)
         run: rustup show
       - uses: Swatinem/rust-cache@v2
@@ -98,6 +101,7 @@ jobs:
       - run: cargo check --locked --all-targets --features jj-engine,test-pause
 
   windows:
+    if: ${{ !contains(github.event.head_commit.message, 'Linux only') && !contains(github.event.head_commit.message, '[replay]') }}
     name: jj on Windows, ${{ matrix.part }}
     needs: windows-check
     runs-on: windows-latest
@@ -123,9 +127,13 @@ jobs:
           - part: scenario 3/3
             args: --test scenario --partition hash:3/3
     steps:
+      # Git for Windows sets autocrlf, and the unit tests' fixtures don't pin it yet.
+      - run: git config --system core.autocrlf false
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      # The branch's own workflows are no part of the commit under test, and main's source tests read this folder.
+      - run: git rm -q --ignore-unmatch .github/workflows/jj-line.yml .github/workflows/replay.yml
       - name: Install Rust (pinned by rust-toolchain.toml)
         run: rustup show
       - uses: Swatinem/rust-cache@v2
@@ -163,7 +171,7 @@ jobs:
           # to the known list's `sync a::b` and `lib a::b`.
           sed -nE 's/^ +(FAIL|TIMEOUT|ABORT|SIG[A-Z]+|EXEC-FAIL)[^]]*\]( +\([^)]*\))? +repoweave(::([^ ]+))? +([^ ]+)\r?$/\4 \5/p' "$log" \
             | sed 's/^ /lib /' | sort -u > failed.txt
-          grep -v '^#' tests/jj-known-failures.tsv | cut -f1 | tr -d '\r' | sort -u > known.txt
+          grep -vE '^(#|stops |content )' tests/known-failures.tsv | cut -f1 | tr -d '\r' | sort -u > known.txt
           comm -23 failed.txt known.txt > new.txt
           { echo; echo "Failed: $(wc -l < failed.txt), not on the known list: $(wc -l < new.txt)"; echo '```'; cat new.txt; echo '```'; } \
             | tee -a "$GITHUB_STEP_SUMMARY"

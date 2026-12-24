@@ -965,31 +965,81 @@ fn access(command: Option<&Commands>) -> crate::engine::Access {
     }
 }
 
-/// Why the verb of `command` is not undone, where it changes the weave and no
-/// log entry says what.
+/// The name of `command` in the log and how it stands to an open entry, where
+/// the whole of it is recorded. A verb that asks for its context first calls
+/// [`logged`] itself.
+fn logs(command: &Commands) -> Option<(&'static str, Logs)> {
+    let verb = match command {
+        Commands::Branch { action } => match action {
+            BranchAction::Create { .. } => "branch create",
+            BranchAction::Delete { .. } => "branch delete",
+            BranchAction::Rename { .. } => "branch rename",
+            BranchAction::SetHistory { .. } => "branch set-history",
+            BranchAction::SetMode { .. } => "branch set-mode",
+            BranchAction::List { .. } => return None,
+        },
+        Commands::Workweave { action, .. } => match action {
+            Some(WorkweaveAction::Create { .. }) => "workweave create",
+            Some(WorkweaveAction::SetDefaultCreateBasedir { .. }) => {
+                "workweave set-default-create-basedir"
+            }
+            Some(WorkweaveAction::SetLink { .. }) => "workweave set-link",
+            Some(WorkweaveAction::SetCopy { .. }) => "workweave set-copy",
+            Some(WorkweaveAction::SetDisposable { .. }) => "workweave set-disposable",
+            None | Some(WorkweaveAction::Delete { .. } | WorkweaveAction::List { .. }) => {
+                return None
+            }
+        },
+        Commands::Member { action } => match action {
+            MemberAction::Move { do_continue, .. } => {
+                return Some(("member move", Logs::of_run(*do_continue)))
+            }
+            MemberAction::Remove { delete: false, .. } => "member remove",
+            MemberAction::Pin { .. } => "member pin",
+            MemberAction::SetRole { .. } => "member set-role",
+            MemberAction::SetUrl { .. } => "member set-url",
+            MemberAction::SetBranch { .. } => "member set-branch",
+            MemberAction::SplitBranch { .. } => "member split-branch",
+            MemberAction::SetRecurseSubmodules { .. } => "member set-recurse-submodules",
+            MemberAction::Remove { delete: true, .. }
+            | MemberAction::Add { .. }
+            | MemberAction::Place { .. } => return None,
+        },
+        Commands::Integration { action } => match action {
+            IntegrationAction::Set { .. } => "integration set",
+            IntegrationAction::SetEnabled { .. } => "integration set-enabled",
+            IntegrationAction::Swap { .. } => "integration swap",
+        },
+        Commands::Switch { .. } => "switch",
+        Commands::Update { remote: false, .. } => "update",
+        _ => return None,
+    };
+    Some((verb, Logs::Fresh))
+}
+
+/// Why the verb of `command` is not undone, where it changes the weave and is
+/// not recorded whole.
 fn not_undone_because(command: &Commands) -> Option<&'static str> {
-    const UNSAID: &str = "the log does not keep what it changed";
     match command {
         Commands::Clone { .. } | Commands::Init { .. } => Some("it makes a project repo"),
         Commands::Adopt { .. } => Some("it moves whole repos here from another weave"),
         Commands::Leave { .. } => Some("it takes a repo out of rwv"),
-        Commands::Member { action } => Some(match action {
-            MemberAction::Add { .. } => "it makes or takes in a clone",
-            MemberAction::Remove { delete: true, .. } => "it deletes a clone",
-            MemberAction::Place { .. } => "it moves a clone",
-            _ => UNSAID,
-        }),
-        Commands::Branch { action } => match action {
-            BranchAction::List { .. } => None,
-            _ => Some(UNSAID),
+        Commands::Member { action } => match action {
+            MemberAction::Add { .. } => Some("it makes or takes in a clone"),
+            MemberAction::Remove { delete: true, .. } => Some("it deletes a clone"),
+            MemberAction::Place { .. } => Some("it moves a clone"),
+            _ => None,
         },
-        Commands::Workweave { action, .. } => match action {
-            Some(WorkweaveAction::List { .. }) => None,
-            _ => Some(UNSAID),
-        },
-        Commands::Doctor { fix, migrate, .. } => (*fix || *migrate).then_some(UNSAID),
-        Commands::Update { remote, .. } => (!remote).then_some(UNSAID),
-        Commands::Integration { .. } | Commands::Switch { .. } => Some(UNSAID),
+        Commands::Workweave {
+            action: None | Some(WorkweaveAction::Delete { .. }),
+            ..
+        } => Some("the log does not keep what it changed"),
+        Commands::Activate { update: true, .. } => {
+            Some("the log does not keep which project was active")
+        }
+        Commands::Doctor { fix, migrate, .. } => {
+            (*fix || *migrate).then_some("the log does not keep what it repairs")
+        }
         _ => None,
     }
 }
@@ -1005,6 +1055,7 @@ fn say_not_undone(command: Option<&Commands>, dir: &Path) {
         _ => dir.to_path_buf(),
     };
     let migrates = matches!(command, Some(Commands::Doctor { migrate: true, .. }));
+    let is_of_the_primary = matches!(command, Some(Commands::Adopt { .. }));
     unlogged();
     crate::undo::not_undone(invocation().0, why, move || {
         if migrates {
@@ -1012,10 +1063,11 @@ fn say_not_undone(command: Option<&Commands>, dir: &Path) {
             return Some((crate::migrate::primary_of(&dir).ok()?, workspace));
         }
         let ctx = WorkspaceContext::resolve_unbound(&dir).ok()?;
-        Some((
-            ctx.primary_path().to_path_buf(),
-            ctx.active_path().to_path_buf(),
-        ))
+        let workspace = match is_of_the_primary {
+            true => ctx.primary_path(),
+            false => ctx.active_path(),
+        };
+        Some((ctx.primary_path().to_path_buf(), workspace.to_path_buf()))
     });
 }
 
@@ -1414,7 +1466,39 @@ pub fn run() -> anyhow::Result<()> {
         crate::staged_markers::refuse_staged_markers(&ctx, verb, allowed)?;
     }
 
-    match cli.command {
+    let logs = cli.command.as_ref().and_then(logs);
+    let in_weave = WorkspaceContext::resolve_unbound(origin_dir);
+    let typed = Typed {
+        views,
+        invocation: &invocation,
+        binding,
+        is_placed: cwd_overridden || use_workweave_flag,
+    };
+    match (logs, in_weave) {
+        (Some((verb, logs)), Ok(ctx)) => logged(&ctx, verb, logs, || carry_out(cli.command, typed)),
+        _ => carry_out(cli.command, typed),
+    }
+}
+
+/// What a verb is carried out with beside its own arguments.
+#[derive(Clone, Copy)]
+struct Typed<'a> {
+    views: &'a crate::views::Views,
+    invocation: &'a InvocationDir,
+    binding: Binding,
+    /// Whether `-C` or `-w` says where it runs.
+    is_placed: bool,
+}
+
+fn carry_out(command: Option<Commands>, typed: Typed<'_>) -> anyhow::Result<()> {
+    let Typed {
+        views,
+        invocation,
+        binding,
+        is_placed,
+    } = typed;
+    let origin_dir = invocation.as_path();
+    match command {
         None => {
             let ctx = WorkspaceContext::resolve_invocation(origin_dir, None)?;
             outln!("{}", ctx.display());
@@ -1601,11 +1685,11 @@ pub fn run() -> anyhow::Result<()> {
                     let mut request =
                         add_remove::CreationRequest::parse(&url, &params, params_json.as_deref())?;
                     request.locate_path_params(|raw| {
-                        Operand::from(std::ffi::OsString::from(raw)).locate(&invocation)
+                        Operand::from(std::ffi::OsString::from(raw)).locate(invocation)
                     })?;
                     add_remove::run_add_new(request, settings, &ctx, activation)?;
                 } else if adopt {
-                    let path = Operand::from(std::ffi::OsString::from(url)).locate(&invocation);
+                    let path = Operand::from(std::ffi::OsString::from(url)).locate(invocation);
                     add_remove::run_add_adopt(&path, settings, &ctx, activation)?;
                 } else {
                     add_remove::run_add(&url, settings, &ctx, activation)?;
@@ -1924,10 +2008,10 @@ pub fn run() -> anyhow::Result<()> {
                         let source_root = ctx.active_path().to_path_buf();
                         let placement = match (dir, basedir) {
                             (Some(dir), _) => {
-                                crate::workweave::Placement::Dir(dir.locate(&invocation))
+                                crate::workweave::Placement::Dir(dir.locate(invocation))
                             }
                             (None, Some(basedir)) => {
-                                crate::workweave::Placement::Basedir(basedir.locate(&invocation))
+                                crate::workweave::Placement::Basedir(basedir.locate(invocation))
                             }
                             (None, None) => crate::workweave::Placement::DefaultBasedir,
                         };
@@ -1980,7 +2064,7 @@ pub fn run() -> anyhow::Result<()> {
                         let recorded = crate::workweave_index::set_basedir(
                             ctx.primary_path(),
                             project,
-                            CanonicalPath::of(&path.locate(&invocation)),
+                            CanonicalPath::of(&path.locate(invocation)),
                         )?;
                         eprintln!(
                             "recorded the default workweave directory for project `{}`: {}",
@@ -2046,7 +2130,7 @@ pub fn run() -> anyhow::Result<()> {
             let located = |operands: Vec<Operand>| -> Vec<std::path::PathBuf> {
                 operands
                     .into_iter()
-                    .map(|operand| operand.locate(&invocation))
+                    .map(|operand| operand.locate(invocation))
                     .collect()
             };
             let abandon_lost_pins =
@@ -2099,7 +2183,7 @@ pub fn run() -> anyhow::Result<()> {
                 check::forget_gone_workspace(
                     &crate::views::Views::new(),
                     ctx.primary_path(),
-                    &gone.locate(&invocation),
+                    &gone.locate(invocation),
                 )?;
             }
             let scope = check::Scope::from_all_flag(all);
@@ -2854,7 +2938,7 @@ pub fn run() -> anyhow::Result<()> {
             // In both cases we attempt resolution so the envelope is set
             // on the child. On success, the full envelope is injected;
             // on soft-fallthrough failure, only `RWV_VERSION` is set.
-            let resolution = if cwd_overridden || workweave_flag_project.is_some() {
+            let resolution = if is_placed {
                 // Explicit address: failure is an rwv error before exec.
                 let ctx =
                     WorkspaceContext::resolve_invocation(origin_dir, None).with_context(|| {

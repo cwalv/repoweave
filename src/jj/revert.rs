@@ -547,6 +547,13 @@ fn moves(
     Ok((found, left))
 }
 
+/// The branches that go back to where they were. One that goes takes no commit
+/// off what others hold.
+fn brought_back(moves: &[Move]) -> impl Iterator<Item = &Moved> {
+    let moved = moves.iter().map(|m| &m.moved);
+    moved.filter(|moved| moved.to.is_some())
+}
+
 /// The undone commits each checkout of `staying` holds.
 fn still_held(
     git: &gix::Repository,
@@ -557,7 +564,7 @@ fn still_held(
     for (dir, on) in staying {
         let Some(at) = on.commit() else { continue };
         let mut commits = Vec::new();
-        for Move { moved, .. } in moves {
+        for moved in brought_back(moves) {
             let here = between(git, &Some(at.clone()), &moved.to)?;
             for commit in &moved.out {
                 if here.contains(commit) && !commits.contains(commit) {
@@ -594,7 +601,7 @@ fn still_on(
             continue;
         }
         let mut commits = Vec::new();
-        for Move { moved, .. } in moves {
+        for moved in brought_back(moves) {
             let here = between(git, &Some(at.clone()), &moved.to)?;
             for commit in &moved.out {
                 if here.contains(commit) && !commits.contains(commit) {

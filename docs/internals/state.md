@@ -77,8 +77,8 @@ or `Ends` does not raise it: a release that does not know the kind reads the hea
 of the entry and no more, so it counts as unreadable, by name.
 
 A change is recorded at one of three places: the start of a store's write
-(`src/jj/pending.rs`), the publish of a state file an undo puts back
-(`StatePath`), and the making or removal of a checkout. A write refused before
+(`src/jj/pending.rs`), the publish of a file an undo puts back (`StatePath`, and
+`Manifest::edit_file` for `rwv.toml`), and the making or removal of a checkout. A write refused before
 it began is not recorded. One put back in the same run is followed by its
 reverse. One a kill cut short is put back or finished by the store's next open,
 and the next verb that writes adds the reverse of what was put back.

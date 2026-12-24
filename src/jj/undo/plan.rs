@@ -160,6 +160,23 @@ impl Obstacle {
         }
     }
 
+    /// Whether `entry` changed the repo, the file or the checkout it is of.
+    pub(crate) fn is_of_what_changed_in(&self, entry: &Entry) -> bool {
+        let is_it = |a: &Path, b: &str| CanonicalPath::of(a) == CanonicalPath::of(Path::new(b));
+        entry.changes().iter().any(|change| match self {
+            Self::InRepo { repo, .. } | Self::RepoGone { repo } | Self::RepoLeft { repo } => {
+                change.repo() == Some(repo)
+            }
+            Self::FileChanged { path: file } => {
+                matches!(change, Change::File { path, .. } if is_it(file, path))
+            }
+            Self::DirTaken { dir: taken } => {
+                matches!(change, Change::Checkout { dir: Some(dir), .. } if is_it(taken, dir))
+            }
+            Self::Nested { .. } => false,
+        })
+    }
+
     /// What clears it.
     pub(crate) fn way(&self) -> Option<String> {
         match self {

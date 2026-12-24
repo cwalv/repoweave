@@ -1,5 +1,6 @@
 //! Every consent token is minted inside `cli::dispatch::run`, which takes no
-//! arguments, so only argv reaches a mint.
+//! arguments, or inside `carry_out`, which only `run` calls, with the command
+//! it parsed; so only argv reaches a mint.
 //!
 //! The compiler holds the mint to the `cli` module tree (each mint is
 //! `pub(in crate::cli)`), and every visibility narrower than `pub` looks alike
@@ -49,7 +50,7 @@ fn site_key(line: &SourceLine) -> (String, usize) {
 }
 
 #[test]
-fn every_consent_mint_sits_in_the_argument_less_run() {
+fn every_consent_mint_sits_where_only_argv_reaches() {
     let lines = src_scan::production_lines();
 
     let mints = mints(&lines);
@@ -81,6 +82,32 @@ fn every_consent_mint_sits_in_the_argument_less_run() {
         .map(site_key)
         .collect();
 
+    let calls: Vec<&SourceLine> = lines
+        .iter()
+        .filter(|l| {
+            l.file == DISPATCH_FILE
+                && l.text.contains("carry_out(")
+                && !l.text.starts_with("fn carry_out(")
+        })
+        .collect();
+    assert!(
+        !calls.is_empty(),
+        "nothing calls carry_out; the scan is blind"
+    );
+    for call in calls {
+        assert!(
+            run_body.contains(&site_key(call)) && call.text.contains("carry_out(cli.command, "),
+            "carry_out is given a command that run did not parse, at {}: {}",
+            call.site(),
+            call.text.trim()
+        );
+    }
+    let carried_out = src_scan::body_of(&lines, DISPATCH_FILE, "carry_out");
+    let reached: std::collections::BTreeSet<_> = run_body
+        .into_iter()
+        .chain(carried_out.iter().map(site_key))
+        .collect();
+
     for (token, mint) in &mints {
         let needle = format!("{token}::{mint}(");
         let sites: Vec<&SourceLine> = lines
@@ -93,8 +120,8 @@ fn every_consent_mint_sits_in_the_argument_less_run() {
         );
         for site in sites {
             assert!(
-                run_body.contains(&site_key(site)),
-                "{token} is minted outside cli::dispatch::run at {}: {}",
+                reached.contains(&site_key(site)),
+                "{token} is minted outside cli::dispatch::run and carry_out at {}: {}",
                 site.site(),
                 site.text.trim()
             );

@@ -341,12 +341,17 @@ impl Log {
         Ok(())
     }
 
-    /// Take back that `verb` ran at `since_ms` or later and is not undone: an
-    /// abort has put back all it did.
-    pub(crate) fn drop_not_undone(&self, verb: &str, since_ms: u64) -> anyhow::Result<()> {
+    /// Take back that `verb` ran in `workspace`, at `since_ms` or later, and is
+    /// not undone: an abort has put back all it did.
+    pub(crate) fn drop_not_undone(
+        &self,
+        (verb, workspace): (&str, &str),
+        since_ms: u64,
+    ) -> anyhow::Result<()> {
         let (entries, _) = self.entries()?;
         let of_it = |e: &&Entry| {
-            e.not_undone().is_some() && e.verb == verb && e.head.created_ms >= since_ms
+            let ran_there = e.verb == verb && e.who.workspace == workspace;
+            e.not_undone().is_some() && ran_there && e.head.created_ms >= since_ms
         };
         for entry in entries.iter().filter(of_it) {
             let file = self.file_of(&entry.head.id);

@@ -1,10 +1,12 @@
 //! What an undo does, as a person reads it.
 
 use super::plan::Plan;
+use super::Slot;
 use crate::jj::present::head::HEADS;
 use crate::jj::revert::{Moved, REMOTES};
+use crate::state_file::StateFile;
 use crate::workspace::{enclosing_weaves, rwv_line, WeaveSearch};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 fn count(n: usize) -> String {
@@ -47,6 +49,23 @@ fn weave_of(dir: &Path) -> PathBuf {
 fn root_of(dir: &Path, below: &str) -> PathBuf {
     let depth = Path::new(below).components().count();
     dir.ancestors().nth(depth).unwrap_or(dir).to_path_buf()
+}
+
+/// What stands at `root` beside the checkouts below it that `leaving` holds and
+/// rwv's marker.
+fn others_at(root: &Path, leaving: &[Slot]) -> Vec<String> {
+    let of_a_checkout = |name: &str| {
+        let mut here = leaving.iter().filter(|s| root_of(&s.dir, &s.repo) == root);
+        here.any(|s| s.repo.split('/').next() == Some(name))
+    };
+    let entries = std::fs::read_dir(root).into_iter().flatten().flatten();
+    let names = entries.map(|entry| entry.file_name().to_string_lossy().into_owned());
+    let marker = StateFile::WorkweaveMarker.file_name();
+    let mut found: Vec<_> = names
+        .filter(|name| name != marker && !of_a_checkout(name))
+        .collect();
+    found.sort();
+    found
 }
 
 impl Plan {
@@ -165,6 +184,17 @@ impl Plan {
                  up to date"
                     .to_owned(),
             );
+        }
+        let left = self.leaving.iter().map(|s| root_of(&s.dir, &s.repo));
+        for root in left.collect::<BTreeSet<_>>() {
+            let others = others_at(&root, &self.leaving);
+            if !others.is_empty() {
+                lines.push(format!(
+                    "{} stands on with {} in it; it is to go before a workweave is made there again",
+                    root.display(),
+                    others.join(", ")
+                ));
+            }
         }
         let mut roots: Vec<PathBuf> = Vec::new();
         for slot in &self.coming {

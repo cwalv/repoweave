@@ -82,6 +82,8 @@ fn a_repository_that_is_left_keeps_its_edits_and_worktrees_and_loses_rwvs_log() 
     let (home, seat) = (weave.at(APP), common::under(&weave.seat, APP));
     let alone = logged(&home);
     logged(&weave.at(LIB));
+    let others = refs(&weave.at(LIB), "refs/rwv/log");
+    assert!(others.ends_with("refs/rwv/log/e1\nrefs/rwv/log/e2"));
     std::fs::write(seat.join("README"), "edited\n").unwrap();
     let branches = refs(&home, "refs/heads");
 
@@ -97,8 +99,7 @@ fn a_repository_that_is_left_keeps_its_edits_and_worktrees_and_loses_rwvs_log() 
     common::git_in(&home, &["merge-base", "--is-ancestor", &alone, &kept]);
     assert!(said.contains("restore points stay: "), "{said}");
     assert!(said.contains(&format!("{APP}: 2 checkouts")), "{said}");
-    let others = refs(&weave.at(LIB), "refs/rwv/log");
-    assert_eq!(others, "refs/rwv/log/e1\nrefs/rwv/log/e2");
+    assert_eq!(refs(&weave.at(LIB), "refs/rwv/log"), others);
     assert_ne!(setting(&weave.at(PROJECT), "merge.rwv-lock"), "");
 }
 
@@ -345,6 +346,7 @@ mod on_jj {
         assert!(home.join(".jj").exists() && seat.join(".jj").exists());
         let made = jj_commit(&home, "made");
         logged(&home);
+        let old = refs(&home, "refs/rwv/log");
         std::fs::write(home.join("README"), "edited\n").unwrap();
 
         let said = stdout(&succeed(&["leave", "--all"], weave.root()));
@@ -375,7 +377,11 @@ mod on_jj {
         let create = ["workweave", "create", "--project", "proj", "other"];
         succeed(&create, weave.root());
         assert!(home.join(".jj").exists());
-        assert_eq!(refs(&home, "refs/rwv/log"), "", "an old entry is back");
+        let new = refs(&home, "refs/rwv/log");
+        assert!(
+            old.lines().all(|entry| !new.contains(entry)),
+            "an old entry is back: {old}\n{new}"
+        );
         assert_eq!(
             common::git_in(&home, &["status", "--porcelain"]),
             "M README"

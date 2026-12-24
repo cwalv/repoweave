@@ -7,7 +7,7 @@ use crate::oplog::entry::Bytes;
 use crate::oplog::Change;
 use crate::path_spelling::{weave_relative, CanonicalPath};
 use crate::state_file::StateFile;
-use crate::vcs::{CommitId, VcsError};
+use crate::vcs::{CommitId, Staging, VcsError};
 use serde_json::{Map, Value};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -99,6 +99,27 @@ fn is_committed(path: &Path) -> Result<bool, VcsError> {
     let committed = crate::jj::engine::index_entries(&git, on.commit())?;
     let stands = index::stored(&git, &index::open(&git)?, &below)?;
     Ok(stands.is_some() && stands.as_ref() == committed.get(&below))
+}
+
+/// Take what a killed verb had marked for its next commit back out, of each
+/// file `changes` name that is again as the commit under it has it.
+pub(super) fn unmark(changes: &[Change]) -> Result<(), VcsError> {
+    for change in changes {
+        let Change::File { path, .. } = change else {
+            continue;
+        };
+        let path = Path::new(path);
+        let Some((git, below)) = in_checkout(path) else {
+            continue;
+        };
+        let on = crate::jj::present::head::on(&git)?;
+        let committed = crate::jj::engine::index_entries(&git, on.commit())?;
+        let marked = index::staged(&index::open(&git)?).get(&below).copied();
+        if marked != committed.get(&below).copied() && is_committed(path)? {
+            index::stage(&git, on.commit(), Staging::Unstage(&[&below]))?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether one of `changes` moves the checkout the file at `path` is in between

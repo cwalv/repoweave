@@ -52,6 +52,31 @@ pub(crate) fn changes_something() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Make `write`, which leaves `new` at `path`, said to the running verb's log
+/// entry first.
+pub(crate) fn file_changes(
+    path: &std::path::Path,
+    new: &[u8],
+    write: impl FnOnce() -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    #[cfg(feature = "jj-engine")]
+    return crate::oplog::running::file(path, Some(new), write);
+    #[cfg(not(feature = "jj-engine"))]
+    {
+        let _ = (path, new);
+        write()
+    }
+}
+
+/// Have the running verb hold `workweave` in the log, which it makes, and not
+/// the workspace it was typed in.
+pub(crate) fn writes_only_in(workweave: &std::path::Path) {
+    #[cfg(feature = "jj-engine")]
+    crate::oplog::running::writes_only_in(workweave);
+    #[cfg(not(feature = "jj-engine"))]
+    let _ = workweave;
+}
+
 /// Have the log not say of the operation of `op`, which `rwv abort` put back
 /// whole, that it is not undone.
 pub(crate) fn aborted(op: &crate::op_state::ResolvedOwner) -> anyhow::Result<()> {
@@ -61,7 +86,10 @@ pub(crate) fn aborted(op: &crate::op_state::ResolvedOwner) -> anyhow::Result<()>
         WorkspaceContext::resolve_unbound(op.owner_workspace.as_path()),
     ) {
         crate::oplog::Log::in_primary(owner.primary_path()).drop_not_undone(
-            &crate::op_state::verb_words(op.record.verb),
+            (
+                &crate::op_state::verb_words(op.record.verb),
+                &crate::oplog::running::spelled(op.owner_workspace.as_path()),
+            ),
             began.seconds.unsigned_abs() * 1000,
         )?;
     }
@@ -413,11 +441,24 @@ mod logged {
         }
         let since = seen.entries.iter();
         let since = since.take_while(|e| e.head.id != entry.head.id);
-        let since: Vec<&Entry> = since.filter(|e| e.not_undone().is_some()).collect();
-        if !since.is_empty() && obstacles.iter().any(Obstacle::is_of_a_later_verb) {
+        let of_a_verb: Vec<_> = obstacles
+            .iter()
+            .filter(|o| o.is_of_a_later_verb())
+            .collect();
+        let mut lines = Vec::new();
+        for later in since {
+            let stands = seen.states.get(&later.head.id) == Some(&State::Ended);
+            if later.not_undone().is_some() {
+                lines.push(not_undone(later));
+            } else if stands && of_a_verb.iter().any(|o| o.is_of_what_changed_in(later)) {
+                let id = &later.head.id;
+                lines.push(format!("{}. `rwv undo {id}` undoes it", described(later)));
+            }
+        }
+        if !lines.is_empty() && !of_a_verb.is_empty() {
             text.push_str("\nWhat stands in the way may be of one of these, run since:");
-            for later in since {
-                text.push_str(&format!("\n- {}", not_undone(later)));
+            for line in lines {
+                text.push_str(&format!("\n- {line}"));
             }
         }
         if entry.verb == "land" && obstacles.iter().any(Obstacle::is_others_work) {

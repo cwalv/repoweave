@@ -2489,7 +2489,8 @@ impl Manifest {
             format!("failed to parse {} at {}", Self::FILE_NAME, path.display())
         })?;
         if edited != text {
-            crate::durable_file::replace(path, edited.as_bytes())
+            let write = || crate::durable_file::replace(path, edited.as_bytes());
+            crate::undo::file_changes(path, edited.as_bytes(), write)
                 .with_context(|| format!("failed to write {}", path.display()))?;
         }
         Ok(after)

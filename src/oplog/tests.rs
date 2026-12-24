@@ -940,3 +940,29 @@ fn an_entry_that_holds_a_kind_this_release_does_not_know_is_not_read_without_it(
         }
     }
 }
+
+#[test]
+fn an_abort_takes_away_only_the_entry_of_its_own_verb_and_workspace() {
+    let tmp = crate::tempdir().unwrap();
+    let log = Log::at(tmp.path().join("log"));
+    for (verb, workspace) in [("adopt", "here"), ("adopt", "there"), ("clone", "here")] {
+        let of_it = New {
+            who: Who::this_process(workspace),
+            ..new(verb)
+        };
+        log.add_not_undone(of_it, "why").unwrap();
+    }
+    let left = || {
+        let entries = entries(&log).into_iter();
+        let mut left: Vec<_> = entries.map(|e| (e.verb, e.who.workspace)).collect();
+        left.sort();
+        left
+    };
+    let pair = |verb: &str, workspace: &str| (verb.to_owned(), workspace.to_owned());
+
+    log.drop_not_undone(("adopt", "here"), now_ms() + DAY)
+        .unwrap();
+    assert_eq!(left().len(), 3, "each is older than the operation");
+    log.drop_not_undone(("adopt", "here"), 0).unwrap();
+    assert_eq!(left(), [pair("adopt", "there"), pair("clone", "here")]);
+}

@@ -152,6 +152,7 @@ fn stopped_by_a_hook(f: &Fixture, args: &[&str]) {
     let hooks = root(&f.l).join("hooks");
     std::fs::create_dir_all(&hooks).unwrap();
     common::write_executable(&hooks.join("pre-commit"), "#!/bin/sh\nexit 1\n");
+    let before = world(f);
     let project = project(&f.l);
     git(
         &project,
@@ -159,6 +160,7 @@ fn stopped_by_a_hook(f: &Fixture, args: &[&str]) {
     );
     stopped(f, &f.primary(), args);
     git(&project, &["config", "--unset", "core.hooksPath"]);
+    f.began.replace(Some(before));
 }
 
 fn killed(f: &Fixture, at: &Path, args: &[&str], point: &str) {
@@ -263,17 +265,25 @@ fn another_weave() -> (Fixture, String) {
 }
 
 /// Each run of the verb `spelling`, or none where no case is written for it.
-fn cases(spelling: &str) -> Vec<Box<dyn FnOnce() -> Case + Send>> {
+fn cases(spelling: &str) -> Vec<Make> {
     macro_rules! each {
-        ($($case:expr),+ $(,)?) => { vec![$(Box::new(move || $case)),+] };
+        ($($case:expr),+ $(,)?) => { vec![$((|| $case) as Make),+] };
     }
     match spelling {
         "" => each![in_seat(Fixture::new(), &[])],
         "abort" => each![in_seat(at_a_stop(), &["abort"])],
-        "activate" => each![{
-            let (f, _) = two_projects();
-            in_primary(f, &["activate", "tools"])
-        }],
+        "activate" => each![
+            {
+                let (f, _) = two_projects();
+                in_primary(f, &["activate", "tools"])
+            },
+            {
+                let (f, _) = two_projects();
+                f.at_primary(&["activate", "tools"]);
+                git(&f.l.app, &["checkout", "-q", "--detach"]);
+                in_primary(f, &["activate", "proj", "--update"])
+            },
+        ],
         "adopt" => each![{
             let (f, from) = another_weave();
             in_primary(f, &["adopt", &from])
@@ -811,9 +821,8 @@ fn kind_of(thing: &str, new: &Option<String>) -> Option<&'static str> {
             ".rwv-workweave" => "workweave marker",
             ".rwv-active" => "active project",
             "settings.json" => "settings of claude",
-            "rwv-settled" | "rwv-jj-integration" | "rwv-jj-records" | "rwv-landings" => {
-                return None
-            }
+            "rwv-settled" | "rwv-jj-integration" | "rwv-jj-records" | "rwv-landings"
+            | "rwv-store-old" => return None,
             ".rwv-op" | ".rwv-op-lease" | ".rwv-op.running" => return None,
             _ if file.starts_with("rwv-replayed-") => return None,
             // An integration makes it again.
@@ -859,6 +868,20 @@ fn is_held(entries: &[Value], (_, new): &(Option<String>, Option<String>)) -> bo
     let rounds = entries.iter().flat_map(|e| e["rounds"].as_array().unwrap());
     let mut changes = rounds.flat_map(|r| r["changes"].as_array().unwrap());
     new.is_none() && changes.any(|c| c["kind"] == "working-copy")
+}
+
+/// Whether `entries`, which say `says`, hold that `thing` went from the one of
+/// `states` to the other.
+fn is_in(
+    entries: &[Value],
+    says: &Moves,
+    thing: &str,
+    states: &(Option<String>, Option<String>),
+) -> bool {
+    match says.get(thing) {
+        None => is_committed(thing, &states.0, &states.1) || is_held(entries, states),
+        Some(said) => said == states || is_as_said(thing, said),
+    }
 }
 
 fn is_as_said(thing: &str, said: &(Option<String>, Option<String>)) -> bool {
@@ -937,10 +960,7 @@ fn judged(case: &Case) -> Judged {
     let mut lacks = changed.clone();
     if !own.is_empty() {
         let says = said(&own);
-        lacks.retain(|thing, states| match says.get(thing) {
-            None => !is_committed(thing, &states.0, &states.1) && !is_held(&own, states),
-            Some(said) => said != states && !is_as_said(thing, said),
-        });
+        lacks.retain(|thing, states| !is_in(&own, &says, thing, states));
         let mut untrue = says;
         untrue.retain(|thing, said| !changed.contains_key(thing) && !is_as_said(thing, said));
         assert!(untrue.is_empty(), "{:?} says: {untrue:#?}", case.args);
@@ -970,6 +990,10 @@ fn judged(case: &Case) -> Judged {
         let left = moved(&began, &world(&case.f));
         kinds_lacking.extend(kinds(&left));
         text += &format!("   undone, it leaves:\n{}", lines(&left, l));
+        if !is_of_an_operation(&case.args.join(" ")) {
+            let again = case.command().output().unwrap();
+            assert!(again.status.success(), "again: {}", describe(&again));
+        }
     }
     Judged {
         lacks: kinds_lacking,
@@ -981,68 +1005,22 @@ fn judged(case: &Case) -> Judged {
 
 /// The verbs whose entry says that they are not undone, with what they change.
 const NOT_UNDONE: &[(&str, &[&str])] = &[
+    (
+        "activate --update",
+        &["active project", "checkout", "workspace state"],
+    ),
     ("adopt", &["active project", "repository"]),
     ("adopt --continue", &["repository"]),
-    (
-        "branch create",
-        &["branch", "checkout", "record", "workspace state"],
-    ),
-    ("branch delete", &["branch", "record"]),
-    (
-        "branch rename",
-        &["branch", "checkout", "record", "workspace state"],
-    ),
-    ("branch set-history", &["branch", "checkout"]),
-    (
-        "branch set-mode",
-        &["checkout", "record", "workspace state"],
-    ),
     ("clone", &["repository"]),
     ("doctor --fix", &["workspace state", "workweave index"]),
     ("doctor --migrate", &["record"]),
     ("init --history", &["repository"]),
-    ("integration set", &["branch", "checkout"]),
-    ("integration set-enabled", &["branch", "checkout"]),
-    ("integration swap", &["branch", "checkout"]),
     ("leave", &["config"]),
     ("member add", &["branch", "checkout", "repository"]),
-    ("member move --continue", &["branch", "checkout"]),
-    ("member move --to", &["branch", "checkout"]),
-    ("member pin --commit", &["branch", "checkout"]),
     ("member place", &["branch", "checkout", "repository"]),
-    ("member remove", &["branch", "checkout"]),
     (
         "member remove --delete",
         &["branch", "checkout", "repository"],
-    ),
-    ("member set-branch --new", &["branch", "checkout"]),
-    ("member set-recurse-submodules", &["branch", "checkout"]),
-    ("member set-role", &["branch", "checkout"]),
-    ("member set-url", &["branch", "checkout"]),
-    ("member split-branch", &["branch", "checkout"]),
-    ("switch", &["checkout", "workspace state"]),
-    ("update", &["checkout"]),
-    (
-        "workweave --hook-mode",
-        &[
-            "branch",
-            "checkout",
-            "record",
-            "workspace state",
-            "workweave index",
-            "workweave marker",
-        ],
-    ),
-    (
-        "workweave create",
-        &[
-            "branch",
-            "checkout",
-            "record",
-            "workspace state",
-            "workweave index",
-            "workweave marker",
-        ],
     ),
     (
         "workweave delete",
@@ -1055,10 +1033,6 @@ const NOT_UNDONE: &[(&str, &[&str])] = &[
             "workweave marker",
         ],
     ),
-    ("workweave set-copy", &["branch", "checkout"]),
-    ("workweave set-default-create-basedir", &["workweave index"]),
-    ("workweave set-disposable", &["branch", "checkout"]),
-    ("workweave set-link", &["branch", "checkout"]),
 ];
 
 /// The verbs an undo goes past: they leave no entry, and take none away but
@@ -1074,9 +1048,14 @@ const NO_ENTRY: &[(&str, &[&str])] = &[
     ("setup claude", &["settings of claude"]),
 ];
 
-#[test]
-fn every_verb_says_in_its_entry_all_it_changed_and_its_undo_brings_it_back() {
-    let mut todo: Vec<_> = decided()
+type Make = fn() -> Case;
+
+/// What `run` gives of every case of every verb, or the verb it panicked at
+/// with why.
+fn each_case<T: Send>(
+    run: impl Fn(&'static str, Make) -> T + Sync,
+) -> Vec<Result<T, (&'static str, Option<String>)>> {
+    let mut todo: Vec<(&str, Make)> = decided()
         .flat_map(|(spelling, _)| cases(spelling).into_iter().map(move |c| (spelling, c)))
         .collect();
     todo.reverse();
@@ -1087,19 +1066,25 @@ fn every_verb_says_in_its_entry_all_it_changed_and_its_undo_brings_it_back() {
                 let Some((spelling, case)) = todo.lock().unwrap().pop() else {
                     return;
                 };
-                let run = std::panic::AssertUnwindSafe(|| {
-                    let case = case();
-                    (name_of(spelling, &case.args), judged(&case))
-                });
-                let run = std::panic::catch_unwind(run)
+                let one = std::panic::AssertUnwindSafe(|| run(spelling, case));
+                let one = std::panic::catch_unwind(one)
                     .map_err(|why| (spelling, why.downcast_ref::<String>().cloned()));
-                done.lock().unwrap().push(run);
+                done.lock().unwrap().push(one);
             });
         }
     });
+    done.into_inner().unwrap()
+}
+
+#[test]
+fn every_verb_says_in_its_entry_all_it_changed_and_its_undo_brings_it_back() {
+    let run = |spelling: &str, case: Make| {
+        let case = case();
+        (name_of(spelling, &case.args), judged(&case))
+    };
     let mut wrong = Vec::new();
     let mut seen = BTreeSet::new();
-    for run in done.into_inner().unwrap() {
+    for run in each_case(run) {
         let (name, judged) = match run {
             Ok(run) => run,
             Err((spelling, why)) => {
@@ -1175,19 +1160,13 @@ fn an_undo_names_every_verb_it_does_not_go_past() {
     let said = listed.matches("done; cannot be undone: ").count();
     assert_eq!(said, not_undone, "{listed}");
 
-    let primary = f.primary().display().to_string();
-    let first = entries.iter().find(|e| e["verb"] == "lock").unwrap();
-    assert_eq!(first["who"]["workspace"], primary.as_str());
-    let first = first["head"]["id"].as_str().unwrap();
-    for (undone, before) in [(id(3), first), (first, "No verb run here before that")] {
-        let (code, said) = undo(&f, &[undone]);
-        assert_eq!(code, Some(0), "{said}");
-        let (code, said) = undo(&f, &[]);
-        assert_eq!(code, Some(1), "{said}");
-        for part in ["init more", "init tools", "workweave create", before] {
-            assert!(said.contains(part), "no {part}: {said}");
-        }
-    }
+    let made = entries.iter().find(|e| e["verb"] == "workweave create");
+    let made = made.unwrap()["head"]["id"].as_str().unwrap();
+    let (code, said) = undo(&f, &[id(3)]);
+    assert_eq!(code, Some(0), "{said}");
+    let (code, said) = undo(&f, &[]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains(&format!("\n  rwv undo {made}")), "{said}");
 }
 
 #[test]
@@ -1224,4 +1203,136 @@ fn a_verb_that_changed_nothing_or_was_aborted_is_not_in_the_way_of_an_undo() {
     assert_eq!(entries_of(&f.l), stood, "aborted");
     let (code, said) = undo(&f, &[]);
     assert_eq!(code, Some(0), "{said}");
+}
+
+#[test]
+fn an_undo_of_a_workweave_made_names_what_keeps_its_directory_there() {
+    let f = Fixture::new();
+    f.at_primary(&["workweave", "create", "second"]);
+    let made = f.seat().with_file_name("proj--second");
+    std::fs::write(made.join("notes"), "mine\n").unwrap();
+    let (code, said) = undo(&f, &[]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("stands on with notes in it"), "{said}");
+    let left = std::fs::read_dir(&made).unwrap();
+    let left: Vec<_> = left.map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left, ["notes"]);
+
+    std::fs::remove_file(made.join("notes")).unwrap();
+    std::fs::remove_dir(&made).unwrap();
+    f.at_primary(&["workweave", "create", "second"]);
+}
+
+const AT_A_CHANGE: &str = "log-at-a-change";
+
+/// The numbers of the changes the case's verb is held at, in order.
+fn changes_passed(case: &Case) -> Vec<String> {
+    let trace = root(&case.f.l).join("trace");
+    let mut cmd = case.command();
+    let out = cmd.env("RWV_TEST_PAUSE_TRACE", &trace).output().unwrap();
+    assert!(out.status.success(), "{:?}: {}", case.args, describe(&out));
+    let passed = std::fs::read_to_string(&trace).unwrap_or_default();
+    let number = |line: &str| {
+        Some(
+            line.strip_prefix(AT_A_CHANGE)?
+                .strip_prefix('@')?
+                .to_owned(),
+        )
+    };
+    passed.lines().filter_map(number).collect()
+}
+
+/// The verb of `case`, killed at the change `number`, is finished or taken back
+/// by the next rwv, which says so.
+fn assert_settled(case: &Case, number: &str) {
+    let l = &case.f.l;
+    let before = world(&case.f);
+    let earlier = entries_of(l);
+    let mut cmd = case.command();
+    cmd.env("RWV_TEST_PAUSE_IN", number);
+    let hold = root(l).join("held");
+    let held = Paused::spawn(cmd, AT_A_CHANGE, &hold);
+    held.unwrap_or_else(|e| panic!("{e}")).kill();
+    std::fs::remove_dir_all(&hold).unwrap();
+    let id = since(&earlier, entries_of(l))[0]["head"]["id"].clone();
+    let id = id.as_str().unwrap();
+
+    let run = |args: &[&str]| l.rwv(args).current_dir(&case.at).output().unwrap();
+    let out = run(&["undo"]);
+    let said = describe(&out);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains(id) && said.contains("cut short"), "{said}");
+    let own = since(&earlier, entries_of(l));
+    let is_whole = |e: &Value| {
+        let is_of_it = e["head"]["id"] == id || e["head"]["takes_back"] == id;
+        is_of_it && e["head"]["stands"] == "ended"
+    };
+    assert!(own.iter().any(is_whole), "{own:#?}\nafter: {said}");
+
+    let changed = moved(&before, &world(&case.f));
+    if kinds(&changed).is_empty() {
+        let again = case.command().output().unwrap();
+        let again = (again.status.success(), describe(&again));
+        assert!(again.0, "run again: {}\nafter: {said}", again.1);
+        return;
+    }
+    let says = self::said(&own);
+    let mut lacks = changed;
+    lacks.retain(|thing, states| !is_in(&own, &says, thing, states));
+    let lacking = lines(&lacks, l);
+    assert!(kinds(&lacks).is_empty(), "lacks:\n{lacking}after: {said}");
+    let out = run(&["undo", id]);
+    let undone = describe(&out);
+    assert!(out.status.success(), "undone: {undone}\nafter: {said}");
+    let left = moved(&before, &world(&case.f));
+    let leaves = lines(&left, l);
+    assert!(
+        kinds(&left).is_empty(),
+        "undone, it leaves:\n{leaves}after: {said}"
+    );
+}
+
+/// Whether the verb records an operation, which `--continue` or `abort` ends
+/// after a kill, or ends one.
+fn is_of_an_operation(name: &str) -> bool {
+    let of_one = ["abort", "undo", "sync", "land", "pull", "cherry-pick"];
+    let first = name.split(' ').next().unwrap();
+    of_one.contains(&first) || name.starts_with("member move") || name.contains("--remote")
+}
+
+/// Once after its first change and once before its last.
+#[test]
+fn a_verb_killed_part_way_is_finished_or_taken_back_by_the_next_rwv() {
+    let ran = each_case(|spelling, make| {
+        let first = make();
+        let name = name_of(spelling, &first.args);
+        let mut wrong = Vec::new();
+        if is_of_an_operation(&name) {
+            return wrong;
+        }
+        let passed = changes_passed(&first);
+        let mut at: Vec<&String> = passed.get(1).into_iter().collect();
+        at.extend(passed.iter().rev().nth(1));
+        at.dedup();
+        for number in at {
+            let one = std::panic::AssertUnwindSafe(|| assert_settled(&make(), number));
+            if let Err(why) = std::panic::catch_unwind(one) {
+                let why = why.downcast_ref::<String>().cloned().unwrap_or_default();
+                let all = passed.join(" ");
+                wrong.push(format!("`rwv {name}` killed at {number} of {all}: {why}"));
+            }
+        }
+        wrong
+    });
+    let mut wrong: Vec<String> = Vec::new();
+    for one in ran {
+        match one {
+            Ok(of_it) => wrong.extend(of_it),
+            Err((spelling, why)) => {
+                wrong.push(format!("`rwv {spelling}`: {}", why.unwrap_or_default()));
+            }
+        }
+    }
+    wrong.sort();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

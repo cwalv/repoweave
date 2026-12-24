@@ -19,6 +19,8 @@
 //!
 //! `RWV_TEST_PAUSE_IN=<checkout>` narrows the points a verb passes once for each
 //! checkout it writes to that one; the trace says `<point>@<checkout>` for them.
+//! `log-at-a-change`, passed at each change a verb records, is narrowed by the
+//! number of that change in the same way.
 //!
 //! `RWV_TEST_GIT_TRACE=<file>` makes every git the process starts append the
 //! program it starts from, the directory it runs in and its arguments,
