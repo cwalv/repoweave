@@ -25531,6 +25531,11 @@ pub fn vcs_continue_mid_rebase(stop: MidRebase, then: AfterHandContinue) -> Scen
             Step::rwv(&ww("w"), &["land", "--continue"])
                 .expect(Exit::Succeeds)
                 .may_strand(&[Repo::App, Repo::Proj])
+                .claim(Claim::LeftOutInReflogs {
+                    at: ww("w"),
+                    repo: Repo::App,
+                    reflogs: &["proj--w", "HEAD"],
+                })
                 .claim(Claim::PinsReplayed {
                     at: a(),
                     rev: "main",
@@ -25557,6 +25562,11 @@ pub fn vcs_continue_mid_rebase(stop: MidRebase, then: AfterHandContinue) -> Scen
             Step::rwv(&ww("w"), &["land", "--continue"])
                 .expect(Exit::Succeeds)
                 .may_strand(&[Repo::App, Repo::Proj])
+                .claim(Claim::LeftOutInReflogs {
+                    at: ww("w"),
+                    repo: Repo::Proj,
+                    reflogs: &["proj--w", "HEAD"],
+                })
                 .claim(Claim::PinsReplayed {
                     at: a(),
                     rev: "main",
@@ -34809,12 +34819,13 @@ pub fn a_commit_made_after_a_delete_judged_the_clone_keeps_it() -> Scenario {
 }
 
 
-/// [`a_carry_stop`] finished by hand, then `rwv sync --continue`: `w2` is
+/// `rwv sync --continue` at [`a_carry_stop`] finished by hand: `w2` is
 /// carried to the commit the operator's own continue made, which keeps
-/// `w2`'s side of the conflict, and its project branch pins it.
-pub fn a_carry_finished_by_hand_then_continued_carries_its_resolution() -> Scenario {
-    let mut steps = a_carry_stop(BeforeTheCarry::FinishedByHand);
-    steps.extend([
+/// `w2`'s side of the conflict, and its project branch pins it; the commit
+/// that resolution replaced stays in the reflogs git's own rebase leaves it
+/// in.
+fn continued_carrying_the_resolution() -> Vec<Step> {
+    vec![
         Step::rwv(&ww("w1"), &["sync", "--continue"])
             .expect(Exit::Succeeds)
             .resolved_by_hand(&[Repo::App])
@@ -34831,6 +34842,11 @@ pub fn a_carry_finished_by_hand_then_continued_carries_its_resolution() -> Scena
                 member: Repo::App,
                 subject: "w2-app",
                 reached_from: "w2",
+            })
+            .claim(Claim::LeftOutInReflogs {
+                at: ww("w1"),
+                repo: Repo::App,
+                reflogs: &["w2", "HEAD"],
             }),
         Step::git(&ww("w1"), Repo::App, &["show", "w2:README"])
             .expect(Exit::Succeeds)
@@ -34841,9 +34857,39 @@ pub fn a_carry_finished_by_hand_then_continued_carries_its_resolution() -> Scena
             &["merge-base", "--is-ancestor", "main", "w2"],
         )
         .expect(Exit::Succeeds),
-    ]);
+    ]
+}
+
+pub fn a_carry_finished_by_hand_then_continued_carries_its_resolution() -> Scenario {
+    let mut steps = a_carry_stop(BeforeTheCarry::FinishedByHand);
+    steps.extend(continued_carrying_the_resolution());
     scenario(
         "stack: a carry finished by hand, then continued, carries its resolution",
+        steps,
+    )
+}
+
+/// The first `--continue` killed as it is about to put `app` back on `w1`'s
+/// branch from the commit the operator's continue made, the carry's record
+/// already written: the next `--continue` ends as an unkilled one does.
+pub fn a_carry_finished_by_hand_continued_again_after_a_kill_carries_its_resolution() -> Scenario {
+    let mut steps = a_carry_stop(BeforeTheCarry::FinishedByHand);
+    steps.extend([
+        Step::rwv_paused(
+            &ww("w1"),
+            &["sync", "--continue"],
+            "switch-marked",
+            "continued",
+        ),
+        Step::git(&ww("w1"), Repo::App, &["show", "HEAD:README"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLine("beta")),
+        Step::git(&ww("w1"), Repo::App, &["symbolic-ref", "-q", "HEAD"]).expect(Exit::Code(1)),
+        Step::kill("continued"),
+    ]);
+    steps.extend(continued_carrying_the_resolution());
+    scenario(
+        "stack: a carry finished by hand, continued again after a kill, carries its resolution",
         steps,
     )
 }

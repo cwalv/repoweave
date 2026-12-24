@@ -1498,6 +1498,7 @@ every_scenario!(
     a_dependent_moved_as_its_carry_moves(scenarios::MovedAsCarried::CarryAgainLanding),
     abort_after_a_carry_stop(scenarios::BeforeTheCarry::FinishedByHand),
     a_carry_finished_by_hand_then_continued_carries_its_resolution,
+    a_carry_finished_by_hand_continued_again_after_a_kill_carries_its_resolution,
     stack_at_the_tip_under_update_refs,
     stack_carry_stopped_under_update_refs,
     a_landing_into_a_dependent_waits_on_its_stopped_carry(scenarios::StoppedCarryEnds::Abort),
@@ -8001,6 +8002,16 @@ fn an_abort_after_a_carry_finished_by_hand_reads_its_tip_as_its_own() {
 fn a_carry_finished_by_hand_then_continued_carries_its_resolution() {
     runner::run(scenarios::a_carry_finished_by_hand_then_continued_carries_its_resolution())
         .assert_fully_decided_green();
+}
+
+/// The same, with the first `--continue` killed once the carry's record is
+/// written and before the checkout moves off its tip.
+#[test]
+fn a_carry_finished_by_hand_continued_again_after_a_kill_carries_its_resolution() {
+    runner::run(
+        scenarios::a_carry_finished_by_hand_continued_again_after_a_kill_carries_its_resolution(),
+    )
+    .assert_fully_decided_green();
 }
 
 #[test]

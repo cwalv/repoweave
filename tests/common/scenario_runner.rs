@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
 
@@ -651,6 +651,16 @@ pub enum Claim {
     /// [`Claim::TipsAsCaptured`] without each repo's HEAD, working-tree
     /// state, files and tree: the branches only.
     BranchesAsCaptured(&'static str),
+    /// The step left at least one commit of `repo` that a ref reached before
+    /// it out of every ref, with no patch-equivalent reachable, and each such
+    /// commit is reached from an entry of one of `reflogs`, read in the
+    /// checkout of `repo` at `at` (`HEAD` is that checkout's own), as git's
+    /// own rebase leaves the commit a resolution replaced.
+    LeftOutInReflogs {
+        at: Place,
+        repo: Repo,
+        reflogs: &'static [&'static str],
+    },
     /// The checkout of `repo` at `at` is on `branch`.
     OnBranch {
         at: Place,
@@ -1673,7 +1683,7 @@ fn run_steps(sandbox: &Sandbox, name: &'static str, steps: impl Iterator<Item = 
             }
         }
         for claim in &step.expect.claims {
-            if let Err(why) = run.holds(claim, &after, &output, &unmoved) {
+            if let Err(why) = run.holds(claim, &before, &after, &output, &unmoved) {
                 report.unmet.push((step.label.clone(), why));
             }
         }
@@ -2901,6 +2911,7 @@ impl Run<'_> {
     fn holds(
         &self,
         claim: &Claim,
+        before: &Snapshot,
         after: &Snapshot,
         output: &str,
         unmoved: &[(Captured, Place, String)],
@@ -3395,6 +3406,48 @@ impl Run<'_> {
                     Err(format!(
                         "restore points not as captured as {name}:\n{}",
                         off.join("\n")
+                    ))
+                }
+            }
+            Claim::LeftOutInReflogs { at, repo, reflogs } => {
+                let dir = sb.checkout(at, *repo);
+                let lines = |args: &[&str]| -> Vec<String> {
+                    String::from_utf8_lossy(&sb.git(&dir, args).stdout)
+                        .lines()
+                        .map(str::to_owned)
+                        .collect()
+                };
+                let mut entries = Vec::new();
+                for reflog in *reflogs {
+                    entries.extend(lines(&["log", "-g", "--format=%H", reflog]));
+                }
+                let mut rev_list = vec!["rev-list"];
+                rev_list.extend(entries.iter().map(String::as_str));
+                let kept: BTreeSet<String> = if entries.is_empty() {
+                    BTreeSet::new()
+                } else {
+                    lines(&rev_list).into_iter().collect()
+                };
+                let left_out: Vec<String> =
+                    scenario_invariants::stranded(sb, before, after, &[])
+                        .into_iter()
+                        .filter_map(|violation| match violation {
+                            Violation::Stranded { repo: of, commit } if of == *repo => {
+                                Some(commit)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                let unkept: Vec<&String> =
+                    left_out.iter().filter(|c| !kept.contains(*c)).collect();
+                if left_out.is_empty() {
+                    Err(format!("the step left no commit of {} out", repo.name()))
+                } else if unkept.is_empty() {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "{}: no entry of {reflogs:?} reaches {unkept:?}, left out by the step",
+                        repo.name()
                     ))
                 }
             }
