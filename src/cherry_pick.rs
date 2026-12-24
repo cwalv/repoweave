@@ -71,6 +71,9 @@ pub struct CherryPickJsonOutput {
     /// Each `owned` or `fork` member whose range starts past commits this
     /// branch holds no copy of, which the port does not bring.
     pub base_not_held: Vec<BaseNotHeldOutput>,
+    /// The files a rename placed without a stop, where the other side renamed,
+    /// deleted or moved more, by repo. Empty, not absent, when there are none.
+    pub renamed: Vec<crate::renamed_files::RenamedInOutput>,
     /// The project commit the port made; absent where it made none.
     pub commit: Option<String>,
     /// True iff the port ran to its end and cleared its op-state.
@@ -1895,7 +1898,10 @@ fn act(
     let repos = savepoint_repos(here, &record);
     let run = run?;
     run.tail?;
-    op.finish(views, &repos);
+    reported.renamed = op.finish(views, &repos);
+    for line in crate::renamed_files::lines(&reported.renamed) {
+        say(output, &line);
+    }
     match made {
         Some(commit) => say(
             output,

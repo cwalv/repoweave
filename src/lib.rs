@@ -224,6 +224,7 @@ pub mod records;
 pub mod refusal;
 pub mod registry;
 pub(crate) mod remap;
+pub mod renamed_files;
 pub mod repin;
 pub mod root_write;
 mod schema_url;

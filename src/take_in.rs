@@ -129,10 +129,12 @@ pub(crate) fn integrated(
             tip,
             rewrites,
             derived_resolved,
+            renamed,
         }) => Some(Recorded {
             tip,
             rewrites,
             derived_resolved,
+            renamed,
         }),
         _ => None,
     })
@@ -157,6 +159,7 @@ pub(crate) struct Recorded {
     pub(crate) tip: crate::vcs::CommitId,
     pub(crate) rewrites: crate::vcs::Rewrites,
     pub(crate) derived_resolved: Vec<String>,
+    pub(crate) renamed: Vec<crate::vcs::Renamed>,
 }
 
 /// [`integrated`]'s rewrites.

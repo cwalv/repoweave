@@ -32,6 +32,7 @@ pub(super) struct LandOutcome {
     resumed: Option<crate::op_state::TakeInPhase>,
     placements: Vec<PlacementOutput>,
     members: Vec<MemberOutput>,
+    renamed: Vec<crate::renamed_files::RenamedInOutput>,
     left_behind: Vec<LeftBehindOutput>,
     reports: Vec<LandingReportOutput>,
     complete: bool,
@@ -78,6 +79,7 @@ impl LandOutcome {
             outcomes,
             placements: self.placements,
             members: self.members,
+            renamed: self.renamed,
             complete: self.complete,
             refused,
             project_repo_advance: self.project_repo_advance,
@@ -175,5 +177,9 @@ impl OutputHandler for LandRecorder {
 
     fn record_landing_report(&self, report: LandingReportOutput) {
         self.with(|o| o.reports.push(report));
+    }
+
+    fn record_renamed(&self, renamed: Vec<crate::renamed_files::RenamedInOutput>) {
+        self.with(|o| o.renamed = renamed);
     }
 }

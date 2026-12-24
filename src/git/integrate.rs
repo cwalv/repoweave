@@ -670,6 +670,7 @@ fn finished_outcome(dir: &Path, state: &State, tip: &CommitId) -> Result<Outcome
         tip: tip.clone(),
         rewrites,
         derived_resolved,
+        renamed: Vec::new(),
     })
 }
 
@@ -1023,6 +1024,7 @@ pub(super) fn conclude(
                 complete: true,
             },
             derived_resolved: Vec::new(),
+            renamed: Vec::new(),
         };
         super::bring::write_record(dir, &state.key, &outcome)?;
         remove_state(dir, at.private_dir)?;
@@ -1429,6 +1431,7 @@ pub(super) fn compose_rewrites(
             tip: tip.clone(),
             rewrites: held,
             derived_resolved,
+            renamed: Vec::new(),
         },
     )?;
     Ok(Effect::Record {

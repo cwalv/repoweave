@@ -1735,6 +1735,7 @@ every_scenario!(
     check_a_text_merge(scenarios::TextMerge::SettingMovedByHand),
     check_a_text_merge(scenarios::TextMerge::SettingMovedConcludedOutside),
     check_a_text_merge(scenarios::TextMerge::SettingMovedKeptAsText),
+    check_a_text_merge(scenarios::TextMerge::SettingMovedEditedThenKeptAsText),
     check_a_text_merge(scenarios::TextMerge::SettingMovedKeepsAComment),
     check_a_text_merge(scenarios::TextMerge::SettingMovedBesideAListBothChanged),
     check_a_text_merge(scenarios::TextMerge::SettingMovedBothSidesSetIt),
@@ -7755,6 +7756,9 @@ fn cherry_pick_two_tables_stop() {
     runner::run(scenarios::cherry_pick_two_tables_stop()).assert_fully_decided_green();
 }
 
+/// The jj engine merges `rwv.toml` by meaning and has no stop to abort:
+/// `cherry_pick_two_tables_stop` holds what it writes.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn cherry_pick_two_tables_stop_aborts() {
     runner::run(scenarios::cherry_pick_two_tables_stop_aborts()).assert_fully_decided_green();
@@ -7771,6 +7775,9 @@ fn cherry_pick_a_key_the_text_merge_moved_stops() {
         .assert_fully_decided_green();
 }
 
+/// The jj engine merges `rwv.toml` by meaning and has no stop to abort:
+/// `cherry_pick_a_key_the_text_merge_moved_stops` holds what it writes.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn cherry_pick_a_key_the_text_merge_moved_aborts() {
     runner::run(scenarios::cherry_pick_a_key_the_text_merge_moved_aborts())
@@ -9324,6 +9331,10 @@ fn a_removed_rwv_toml_stops_as_unparseable() {
     }
 }
 
+/// The jj engine merges `rwv.toml` by meaning, so no merge is held back over a
+/// text that does not parse, and it takes a file that holds what the merge adds:
+/// `a_merge_takes_an_untracked_file_that_holds_what_it_adds` in `src/jj` holds that.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_untracked_file_in_the_way_of_the_merge_is_named() {
     runner::run(scenarios::an_untracked_file_in_the_way_of_the_merge_is_named())
@@ -9407,6 +9418,9 @@ fn text_merge_setting_moved_pull() {
     .assert_fully_decided_green();
 }
 
+/// The jj engine merges `rwv.toml` by meaning and does not stop here:
+/// `text_merge_setting_moved` holds what it writes.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn text_merge_setting_moved_by_hand() {
     runner::run(scenarios::check_a_text_merge(
@@ -9415,6 +9429,9 @@ fn text_merge_setting_moved_by_hand() {
     .assert_fully_decided_green();
 }
 
+/// The jj engine merges `rwv.toml` by meaning and does not stop here:
+/// `text_merge_setting_moved` holds what it writes.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn text_merge_setting_moved_concluded_outside() {
     runner::run(scenarios::check_a_text_merge(
@@ -9507,6 +9524,9 @@ fn replayed_tip_killed_then_aborted() {
     }
 }
 
+/// The jj engine merges `rwv.toml` by meaning and does not stop here:
+/// `text_merge_setting_moved` holds what it writes.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn text_merge_setting_moved_kept_as_text() {
     runner::run(scenarios::check_a_text_merge(
@@ -9523,6 +9543,9 @@ fn text_merge_setting_moved_kept_as_text_converted() {
     .assert_fully_decided_green();
 }
 
+/// The jj engine merges `rwv.toml` by meaning and does not stop here:
+/// `text_merge_setting_moved` holds what it writes.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn text_merge_setting_moved_edited_then_kept_as_text() {
     runner::run(scenarios::check_a_text_merge(
@@ -9720,6 +9743,14 @@ fn manifest_stop_region_across_members_merge() {
 fn manifest_stop_region_across_members_linear() {
     runner::run(scenarios::settle_a_manifest_stop(
         scenarios::ManifestSettle::RegionAcrossMembers(scenarios::ManifestStopHistory::Linear),
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn manifest_stop_region_across_members_kept() {
+    runner::run(scenarios::settle_a_manifest_stop(
+        scenarios::ManifestSettle::RegionAcrossMembersKept,
     ))
     .assert_fully_decided_green();
 }

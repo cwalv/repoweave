@@ -1,4 +1,4 @@
-use super::{ask, First};
+use super::{ask, manifest, Decides, First, Merged};
 use crate::jj::engine::Session;
 use crate::jj::integrate::Side;
 use crate::manifest::{LockFile, Manifest, RepoPath};
@@ -79,6 +79,12 @@ impl Weave {
         self.on("main");
         Session::open(self.dir()).unwrap()
     }
+
+    /// A session whose merges ask about every path.
+    fn asking(&self, first: First) -> Session {
+        self.on("main");
+        Session::deciding(self.dir(), Decides::Every(first)).unwrap()
+    }
 }
 
 fn first() -> First {
@@ -86,10 +92,6 @@ fn first() -> First {
         side_kept: Box::new(|driver| (driver == "rwv-ours").then_some(Side::Ours)),
         members: None,
     }
-}
-
-fn asking(session: &Session) {
-    ask(session.repo.store(), &session.git, first()).unwrap();
 }
 
 /// The last `count` commits of `topic`, oldest first.
@@ -149,10 +151,10 @@ fn merged(session: &Session, commit: &Commit, path: &str) -> Option<String> {
 /// alone.
 fn assert_left_as_jj_has_it(weave: &Weave) {
     let [alone, asked] = [false, true].map(|ask| {
-        let session = weave.session();
-        if ask {
-            asking(&session);
-        }
+        let session = match ask {
+            true => weave.asking(first()),
+            false => weave.session(),
+        };
         let mut tx = session.repo.start_transaction();
         rebase(&session, tx.repo_mut(), "main", 1).remove(0).tree()
     });
@@ -178,8 +180,7 @@ fn jjs_own_rebase_of_the_commits_above_follows_a_rename() {
         assert!(commit.has_conflict());
     }
 
-    let session = weave.session();
-    asking(&session);
+    let session = weave.asking(first());
     let mut tx = session.repo.start_transaction();
     let moved = rebase(&session, tx.repo_mut(), "main", 3);
     let found: Vec<_> = moved.iter().map(conflicts).collect();
@@ -221,8 +222,7 @@ fn assert_only_f_clashes(session: &Session, commit: &Commit, changed: &[usize]) 
 #[test]
 fn a_rename_is_followed_beside_a_true_conflict_and_again_on_a_newer_base() {
     let weave = clash_and_rename(false);
-    let session = weave.session();
-    asking(&session);
+    let session = weave.asking(first());
     let mut tx = session.repo.start_transaction();
     let moved = rebase(&session, tx.repo_mut(), "main", 1);
     assert_only_f_clashes(&session, &moved[0], &[1]);
@@ -236,8 +236,7 @@ fn a_rename_is_followed_beside_a_true_conflict_and_again_on_a_newer_base() {
 #[test]
 fn a_rename_is_followed_in_a_commit_above_a_conflicted_one() {
     let weave = clash_and_rename(true);
-    let session = weave.session();
-    asking(&session);
+    let session = weave.asking(first());
     let mut tx = session.repo.start_transaction();
     let moved = rebase(&session, tx.repo_mut(), "main", 2);
     assert_eq!(conflicts(&moved[0]), ["f"]);
@@ -249,12 +248,17 @@ fn a_rename_is_followed_in_a_commit_above_a_conflicted_one() {
 #[test]
 fn a_rename_stored_as_a_conflict_stays_one() {
     let weave = clash_and_rename(false);
-    let session = weave.session();
+    let alone = weave.session();
+    let mut tx = alone.repo.start_transaction();
+    let stored = rebase(&alone, tx.repo_mut(), "main", 1).remove(0);
+
+    let session = weave.asking(first());
     let mut tx = session.repo.start_transaction();
-    rebase(&session, tx.repo_mut(), "main", 1);
-    asking(&session);
-    let again = rebase(&session, tx.repo_mut(), "later", 1);
-    assert_eq!(conflicts(&again[0]), ["f", "old"]);
+    let stored = session.repo.store().get_commit(stored.id()).unwrap();
+    let onto = CommitId::parse(&git(weave.dir(), &["rev-parse", "later"])).unwrap();
+    let onto = vec![crate::jj::engine::jj_id(&onto)];
+    let again = rebase_commit(tx.repo_mut(), stored, onto).block_on();
+    assert_eq!(conflicts(&again.unwrap()), ["f", "old"]);
 }
 
 #[test]
@@ -273,8 +277,7 @@ fn a_line_both_sides_changed_stays_in_conflict_in_a_renamed_file() {
     weave.on("topic").renamed("old", "new");
     weave.commit(&[("new", &changed("topic"))]);
     weave.on("main").commit(&[("old", &changed("main"))]);
-    let session = weave.session();
-    asking(&session);
+    let session = weave.asking(first());
     let mut tx = session.repo.start_transaction();
     let moved = rebase(&session, tx.repo_mut(), "main", 1);
     assert_eq!(conflicts(&moved[0]), ["new"]);
@@ -305,8 +308,7 @@ fn a_path_goes_as_its_merge_attribute_says() {
     weave.on("topic").commit(&all("topic\n"));
     weave.on("main").commit(&all("main\n"));
 
-    let session = weave.session();
-    asking(&session);
+    let session = weave.asking(first());
     let mut tx = session.repo.start_transaction();
     let moved = rebase(&session, tx.repo_mut(), "main", 1);
     assert_eq!(conflicts(&moved[0]), ["lock"]);
@@ -342,8 +344,7 @@ fn a_merge_attribute_is_not_asked_about_a_path_one_side_changed() {
     weave.on("main");
     weave.commit(&[("f", "main\n"), ("old", &lines(&[1]))]);
 
-    let session = weave.session();
-    asking(&session);
+    let session = weave.asking(first());
     let mut tx = session.repo.start_transaction();
     let moved = rebase(&session, tx.repo_mut(), "main", 1);
     assert_only_f_clashes(&session, &moved[0], &[1]);
@@ -409,8 +410,7 @@ fn a_merge_attribute_holds_in_a_commit_above_a_conflicted_one() {
     weave.on("topic").commit(&[("f", "topic\n")]);
     weave.commit(&[("u", "topic\n")]);
     weave.on("main").commit(&[("f", "main\n"), ("u", "main\n")]);
-    let session = weave.session();
-    asking(&session);
+    let session = weave.asking(first());
     let mut tx = session.repo.start_transaction();
     let moved = rebase(&session, tx.repo_mut(), "main", 2);
     assert_eq!(conflicts(&moved[1]), ["f"]);
@@ -425,8 +425,7 @@ fn a_driver_that_fails_leaves_the_conflict() {
     git(weave.dir(), &config);
     weave.on("topic").commit(&[("f", "topic\n")]);
     weave.on("main").commit(&[("f", "main\n")]);
-    let session = weave.session();
-    asking(&session);
+    let session = weave.asking(first());
     let mut tx = session.repo.start_transaction();
     let moved = rebase(&session, tx.repo_mut(), "main", 1);
     assert_eq!(conflicts(&moved[0]), ["f"]);
@@ -445,8 +444,13 @@ fn a_store_that_is_not_gits_asks_nobody() {
             same_change: jj_lib::merge::SameChange::Accept,
         },
     );
-    ask(&store, &gix::open(weave.dir()).unwrap(), first()).unwrap();
-    assert!(store.set_second_opinion(Box::new(|_, _| Ok(None))).is_ok());
+    let git = gix::open(weave.dir()).unwrap();
+    ask(&store, &git, Decides::Every(first())).unwrap();
+    let nobody = jj_lib::store::SecondOpinion {
+        leaves: Box::new(|_, _| Ok(false)),
+        about: Box::new(|_, _| Ok(None)),
+    };
+    assert!(store.set_second_opinion(nobody).is_ok());
 }
 
 /// A commit holds each whose digits, zeros at the end aside, its own start with.
@@ -459,6 +463,11 @@ impl Reach for Digits {
                 .starts_with(ancestor.as_str().trim_end_matches('0')),
         )
     }
+}
+
+fn by_meaning() -> First {
+    let members: Option<Box<dyn Reach + Send + Sync>> = Some(Box::new(Digits));
+    First { members, ..first() }
 }
 
 fn lock_at(pin: &str) -> String {
@@ -481,10 +490,7 @@ fn lock_merged(main: &str, topic: &str) -> Vec<Option<String>> {
     ]);
     weave.on("topic").commit(&[(lock, &lock_at(topic))]);
     weave.on("main").commit(&[(lock, &lock_at(main))]);
-    let session = weave.session();
-    let members: Option<Box<dyn Reach + Send + Sync>> = Some(Box::new(Digits));
-    let by_meaning = First { members, ..first() };
-    ask(session.repo.store(), &session.git, by_meaning).unwrap();
+    let session = weave.asking(by_meaning());
     let mut tx = session.repo.start_transaction();
     let moved = rebase(&session, tx.repo_mut(), "main", 1);
     versions(&session, &moved[0], lock)
@@ -499,4 +505,345 @@ fn a_projects_lock_merges_by_meaning() {
 fn a_lock_a_person_must_decide_stays_in_conflict_with_each_version_whole() {
     let each = ["12", "1", "13"].map(|pin| Some(lock_at(pin)));
     assert_eq!(lock_merged("12", "13"), each);
+}
+
+/// An `rwv.toml` of `members`, each with its role and, after a space, its
+/// history.
+fn manifest_of(members: &[(&str, &str)]) -> String {
+    let entry = |(name, role): &(&str, &str)| {
+        let role = role.replace(' ', "\"\nhistory = \"");
+        format!(
+            "\n[repositories.\"github/x/{name}\"]\ntype = \"git\"\n\
+             url = \"https://x.org/{name}.git\"\nbranch = \"main\"\nrole = \"{role}\"\n"
+        )
+    };
+    let entries: String = members.iter().map(entry).collect();
+    format!("history = \"linear\"\n{entries}")
+}
+
+/// An `rwv.lock` of `members`, each with its pin.
+fn lock_of(members: &[(&str, &str)]) -> String {
+    let entry = |(name, pin): &(&str, &str)| {
+        format!(
+            "    \"github/x/{name}\": {{\n      \"type\": \"git\",\n      \
+             \"url\": \"https://x.org/{name}.git\",\n      \"version\": \"{pin:0<40}\"\n    }}"
+        )
+    };
+    let entries: Vec<String> = members.iter().map(entry).collect();
+    let entries = entries.join(",\n");
+    format!("{{\n  \"repositories\": {{\n{entries}\n  }}\n}}\n")
+}
+
+const APP_AND_DOCS: [(&str, &str); 2] = [("app", "owned"), ("docs", "owned")];
+const APP_A_FORK: [(&str, &str); 2] = [("app", "fork"), ("docs", "owned")];
+const DOCS_AND_LIB: [(&str, &str); 2] = [("docs", "owned"), ("lib", "owned")];
+
+/// `topic` changes `app` and then removes `docs`; `main` has `lib` for `app`.
+fn members_that_read_alike() -> Weave {
+    let toml = Manifest::FILE_NAME;
+    let weave = Weave::new(&[(toml, &manifest_of(&APP_AND_DOCS))]);
+    weave.on("topic");
+    weave.commit(&[(toml, &manifest_of(&APP_A_FORK))]);
+    weave.commit(&[(toml, &manifest_of(&APP_A_FORK[..1]))]);
+    weave.on("main");
+    weave.commit(&[(toml, &manifest_of(&DOCS_AND_LIB))]);
+    weave
+}
+
+/// The checkout at `dir` as a person's own jj opens it, asking nobody.
+fn stock(dir: &Path) -> std::sync::Arc<jj_lib::repo::ReadonlyRepo> {
+    let settings = crate::jj::engine::settings(&gix::open(dir).unwrap()).unwrap();
+    let ws = crate::jj::engine::load_asking_nobody(&settings, dir).unwrap();
+    ws.repo_loader().load_at_head(None).block_on().unwrap()
+}
+
+fn onto_main(repo: &mut MutableRepo, dir: &Path, commit: &Commit) -> Commit {
+    let main = CommitId::parse(&git(dir, &["rev-parse", "main"])).unwrap();
+    let main = vec![crate::jj::engine::jj_id(&main)];
+    rebase_commit(repo, commit.clone(), main)
+        .block_on()
+        .unwrap()
+}
+
+#[test]
+fn a_change_of_one_member_is_not_put_on_another_that_reads_alike() {
+    let toml = Manifest::FILE_NAME;
+    let weave = members_that_read_alike();
+    let whole = [&DOCS_AND_LIB, &APP_AND_DOCS, &APP_A_FORK].map(|of| Some(manifest_of(of)));
+    for session in [weave.session(), weave.asking(by_meaning())] {
+        let mut tx = session.repo.start_transaction();
+        let moved = rebase(&session, tx.repo_mut(), "main", 2);
+        assert_eq!(versions(&session, &moved[0], toml), whole);
+        assert_eq!(conflicts(&moved[1]), [toml]);
+        let above = [&DOCS_AND_LIB[..], &APP_AND_DOCS, &APP_A_FORK[..1]];
+        assert_eq!(
+            versions(&session, &moved[1], toml),
+            above.map(|of| Some(manifest_of(of)))
+        );
+    }
+}
+
+/// `main` gives `app` a history. `topic` gives it a role, `history` and
+/// `docs` after it, whose lines take the place `app`'s had.
+fn a_member_added_after(history: &str) -> [String; 3] {
+    [
+        manifest_of(&[("app", "owned")]),
+        manifest_of(&[("app", "owned merge")]),
+        manifest_of(&[("app", &format!("fork{history}")), ("docs", "owned")]),
+    ]
+}
+
+fn weave_of(path: &str, [base, main, topic]: &[String; 3]) -> Weave {
+    let weave = Weave::new(&[(path, base)]);
+    weave.on("topic").commit(&[(path, topic)]);
+    weave.on("main").commit(&[(path, main)]);
+    weave
+}
+
+/// What a person's own jj makes of `path` once `topic` is put onto `main`.
+fn by_stock_jj(weave: &Weave, path: &str) -> Option<String> {
+    let repo = stock(weave.dir());
+    let mut tx = repo.start_transaction();
+    let topic = topic(tx.repo_mut(), 1).remove(0);
+    let text = onto_main(tx.repo_mut(), weave.dir(), &topic);
+    merged(&weave.session(), &text, path)
+}
+
+#[test]
+fn what_each_side_changed_of_a_member_is_merged_into_that_member() {
+    let toml = Manifest::FILE_NAME;
+    let weave = weave_of(toml, &a_member_added_after(""));
+    for session in [weave.session(), weave.asking(by_meaning())] {
+        let mut tx = session.repo.start_transaction();
+        let moved = rebase(&session, tx.repo_mut(), "main", 1);
+        let right = manifest_of(&[("app", "fork merge"), ("docs", "owned")]);
+        assert_eq!(merged(&session, &moved[0], toml), Some(right));
+    }
+    let wrong = manifest_of(&[("app", "fork"), ("docs", "owned merge")]);
+    assert_eq!(by_stock_jj(&weave, toml), Some(wrong));
+}
+
+/// A person's own jj has the text to go by and nobody to ask. A conflict rwv
+/// left whole is still one to it, and is gone once it rebases, `main`'s change
+/// of `app` put on `docs`.
+#[test]
+fn a_stock_jj_merges_an_rwv_toml_left_in_conflict_as_text() {
+    let toml = Manifest::FILE_NAME;
+    let [base, main, topic] = a_member_added_after(" ff-only");
+    let weave = weave_of(toml, &[base.clone(), main.clone(), topic.clone()]);
+    let session = weave.session();
+    let mut tx = session.repo.start_transaction();
+    let left = rebase(&session, tx.repo_mut(), "main", 1).remove(0);
+    assert_eq!(
+        versions(&session, &left, toml),
+        [main, base, topic].map(Some)
+    );
+
+    weave.commit(&[("beside", "beside\n")]);
+    let repo = stock(weave.dir());
+    let left = repo.store().get_commit(left.id()).unwrap();
+    assert_eq!(conflicts(&left), [toml]);
+    let mut tx = repo.start_transaction();
+    let moved = onto_main(tx.repo_mut(), weave.dir(), &left);
+    let wrong = manifest_of(&[("app", "fork ff-only"), ("docs", "owned merge")]);
+    assert_eq!(merged(&session, &moved, toml), Some(wrong));
+}
+
+#[test]
+fn an_rwv_toml_that_is_no_manifest_merges_as_text() {
+    let toml = Manifest::FILE_NAME;
+    let weave = Weave::new(&[(toml, &lines(&[])), ("f", "base\n")]);
+    weave.on("topic");
+    weave.commit(&[(toml, &lines(&[10])), ("f", "topic\n")]);
+    weave.on("main");
+    weave.commit(&[(toml, &lines(&[1])), ("f", "main\n")]);
+    for session in [weave.session(), weave.asking(by_meaning())] {
+        let mut tx = session.repo.start_transaction();
+        let moved = rebase(&session, tx.repo_mut(), "main", 1);
+        assert_eq!(merged(&session, &moved[0], toml), Some(lines(&[1, 10])));
+        assert_eq!(conflicts(&moved[0]), ["f"]);
+    }
+}
+
+/// `text` names git's merge of lines, and so does a driver nobody configured.
+#[test]
+fn a_file_declared_to_merge_as_text_merges_as_jj_merges_it() {
+    for driver in ["text", "nobody"] {
+        let declared = format!("t merge={driver}\n");
+        let weave = Weave::new(&[(".gitattributes", &declared), ("t", &lines(&[]))]);
+        weave.on("topic");
+        weave.commit(&[("t", &lines(&[10]))]);
+        weave.on("main");
+        weave.commit(&[("t", &lines(&[1]))]);
+        let session = weave.asking(first());
+        let mut tx = session.repo.start_transaction();
+        let moved = rebase(&session, tx.repo_mut(), "main", 1);
+        assert_eq!(merged(&session, &moved[0], "t"), Some(lines(&[1, 10])));
+    }
+}
+
+/// `main` and `topic` each add `lib`, at pins of their own and in lines apart.
+#[test]
+fn a_lock_whose_text_merges_is_asked_about_all_the_same() {
+    let (toml, lock) = (Manifest::FILE_NAME, LockFile::FILE_NAME);
+    let at = |pins: &[(&str, &str)]| {
+        let roles: Vec<_> = pins.iter().map(|(name, _)| (*name, "owned")).collect();
+        (manifest_of(&roles), lock_of(pins))
+    };
+    let base = at(&[("app", "1")]);
+    let main = at(&[("app", "12"), ("docs", "1"), ("lib", "1")]);
+    let topic = at(&[("app", "1"), ("lib", "2")]);
+    let weave = Weave::new(&[(toml, &base.0), (lock, &base.1)]);
+    for (branch, of) in [("topic", &topic), ("main", &main)] {
+        weave.on(branch).commit(&[(toml, &of.0), (lock, &of.1)]);
+    }
+
+    let session = weave.asking(by_meaning());
+    let mut tx = session.repo.start_transaction();
+    let moved = rebase(&session, tx.repo_mut(), "main", 1).remove(0);
+    let whole = [&main, &base, &topic].map(|(_, pins)| Some(pins.clone()));
+    assert_eq!(versions(&session, &moved, lock), whole);
+
+    let text = by_stock_jj(&weave, lock).expect("the text merges");
+    assert_eq!(text.matches("github/x/lib").count(), 2, "{text}");
+}
+
+#[test]
+fn an_rwv_toml_merges_by_meaning_beside_a_lock_that_does_not_read() {
+    let (toml, lock) = (Manifest::FILE_NAME, LockFile::FILE_NAME);
+    let [base, main, topic] = a_member_added_after("");
+    let weave = Weave::new(&[(toml, &base), (lock, "{\n")]);
+    weave.on("topic").commit(&[(toml, &topic)]);
+    weave.on("main").commit(&[(toml, &main)]);
+    let session = weave.asking(by_meaning());
+    let mut tx = session.repo.start_transaction();
+    let moved = rebase(&session, tx.repo_mut(), "main", 1);
+    let right = manifest_of(&[("app", "fork merge"), ("docs", "owned")]);
+    assert_eq!(merged(&session, &moved[0], toml), Some(right));
+}
+
+/// Pins only a person can settle are asked for in the lock, and leave the rest
+/// of `rwv.toml` merged.
+#[test]
+fn a_question_of_pins_alone_leaves_rwv_toml_merged() {
+    let (toml, lock) = (Manifest::FILE_NAME, LockFile::FILE_NAME);
+    let weave = Weave::new(&[
+        (toml, &manifest_of(&APP_AND_DOCS)),
+        (lock, &lock_of(&[("app", "1"), ("docs", "2")])),
+    ]);
+    weave.on("topic").commit(&[
+        (toml, &manifest_of(&[("app", "owned"), ("docs", "fork")])),
+        (lock, &lock_of(&[("app", "12"), ("docs", "2")])),
+    ]);
+    weave.on("main").commit(&[
+        (toml, &manifest_of(&APP_A_FORK)),
+        (lock, &lock_of(&[("app", "13"), ("docs", "2")])),
+    ]);
+    let session = weave.asking(by_meaning());
+    let mut tx = session.repo.start_transaction();
+    let moved = rebase(&session, tx.repo_mut(), "main", 1);
+    assert_eq!(conflicts(&moved[0]), [lock]);
+    let both = manifest_of(&[("app", "fork"), ("docs", "fork")]);
+    assert_eq!(merged(&session, &moved[0], toml), Some(both));
+}
+
+/// `kept` and `apart` are changed by `main` and `topic` in lines apart, and
+/// `main` alone declares how they merge.
+#[test]
+fn a_merge_attribute_holds_where_the_text_would_merge() {
+    let paths = ["apart", "kept", "plain"];
+    let of = |changed: &[usize]| paths.map(|path| (path, lines(changed)));
+    let commit = |weave: &Weave, changed: &[usize]| {
+        let files = of(changed);
+        weave.commit(&files.each_ref().map(|(path, text)| (*path, text.as_str())));
+    };
+    let base = of(&[]);
+    let weave = Weave::new(&base.each_ref().map(|(path, text)| (*path, text.as_str())));
+    commit(weave.on("topic"), &[10]);
+    weave.commit(&[("above", "above\n")]);
+    weave.on("main");
+    weave.commit(&[(".gitattributes", "apart -merge\nkept merge=rwv-ours\n")]);
+    commit(&weave, &[1]);
+
+    let session = weave.asking(first());
+    let mut tx = session.repo.start_transaction();
+    let moved = rebase(&session, tx.repo_mut(), "main", 2);
+    for commit in &moved {
+        let whole = [lines(&[1]), lines(&[]), lines(&[10])].map(Some);
+        assert_eq!(versions(&session, commit, "apart"), whole);
+        assert_eq!(merged(&session, commit, "kept"), Some(lines(&[1])));
+        assert_eq!(merged(&session, commit, "plain"), Some(lines(&[1, 10])));
+    }
+}
+
+/// An edit not committed yet is moved along by a merge too.
+#[test]
+fn an_edit_of_one_member_is_not_carried_onto_another_that_reads_alike() {
+    let toml = Manifest::FILE_NAME;
+    let weave = weave_of(toml, &a_member_added_after(" ff-only"));
+    let session = weave.session();
+    let mut tx = session.repo.start_transaction();
+    let edited = topic(tx.repo_mut(), 1).remove(0);
+    let from = edited.parents().block_on().unwrap().remove(0);
+    let onto = CommitId::parse(&git(weave.dir(), &["rev-parse", "main"])).unwrap();
+    let onto = session.commit(&onto).unwrap();
+    let carried = crate::jj::engine::carry(&edited.tree(), &from.tree(), &onto.tree()).unwrap();
+    assert!(carried.is_none());
+    assert!(by_stock_jj(&weave, toml).is_some(), "the text merges");
+}
+
+/// What `manifest` leaves of the texts of a base and two sides.
+fn left_of(texts: [&str; 3]) -> String {
+    let tmp = crate::tempdir().unwrap();
+    git(tmp.path(), &["init", "-q", "-b", "main"]);
+    let repo = gix::open(tmp.path()).unwrap();
+    let blob = |text: &str| {
+        let id = repo.write_blob(text).unwrap().detach();
+        Some((gix::index::entry::Mode::FILE, id))
+    };
+    let made = manifest(&repo, texts.map(blob), ["HEAD", "theirs"]).unwrap();
+    let id = match made.expect("each side reads") {
+        Merged::Clean((_, id)) => id,
+        Merged::Stopped(left) => left.file.unwrap().1,
+    };
+    String::from_utf8(super::index::text(&repo, id).unwrap()).unwrap()
+}
+
+#[test]
+fn a_stop_at_rwv_toml_marks_only_what_is_asked() {
+    let base = manifest_of(&APP_AND_DOCS);
+    let left = left_of([
+        &base,
+        &manifest_of(&[("app", "dependency"), ("docs", "owned"), ("lib", "owned")]),
+        &manifest_of(&APP_A_FORK).replace("history = \"linear\"", "history = \"merge\""),
+    ]);
+    let both = manifest_of(&[("app", "ROLE"), ("docs", "owned"), ("lib", "owned")])
+        .replace("history = \"linear\"", "history = \"merge\"")
+        .replace(
+            "role = \"ROLE\"\n",
+            "<<<<<<< HEAD\nrole = \"dependency\"\n=======\nrole = \"fork\"\n>>>>>>> theirs\n",
+        );
+    assert_eq!(left, both);
+
+    let removed = [
+        &base,
+        &manifest_of(&DOCS_AND_LIB),
+        &manifest_of(&APP_A_FORK),
+    ];
+    let left = left_of(removed.map(String::as_str));
+    let halves = crate::git::shared::halves(&left, crate::git::shared::DEFAULT_SIZE, false);
+    let [ours, theirs] = halves.expect("the member is between markers").map(|half| {
+        let half = Manifest::from_toml_str(&half).unwrap();
+        let members = half.iter_entries();
+        members
+            .map(|(path, entry)| format!("{path} {}", entry.role))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(ours, ["github/x/docs owned", "github/x/lib owned"]);
+    let kept = [
+        "github/x/app fork",
+        "github/x/docs owned",
+        "github/x/lib owned",
+    ];
+    assert_eq!(theirs, kept);
 }

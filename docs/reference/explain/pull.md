@@ -107,6 +107,7 @@ Under `--json`, `pull` emits a single envelope when every step is done:
   "$schema": "<url>",
   "fetched":  [ { "path": "...", "status": "fetched", "moved": [ ... ] }, ... ],
   "project":  { "path": "projects/<name>", "branch": "main", "result": "advanced", ... },
+  "renamed": [ { "path": "...", "renamed": [ { "kind": "...", "path": "...", "message": "...", ... } ] }, ... ],
   "outcomes": [ { "path": "...", "status": "ok" }, ... ],
   "placements": [ ... ],
   "skipped": [ ... ]
@@ -120,6 +121,9 @@ Under `--json`, `pull` emits a single envelope when every step is done:
 `reset`), `from` and `to` for `advanced`, `merged` and `reset`, `restore_point`
 for `reset`, naming the restore point that holds the tip it left, `re_pinned`
 (`path`, `from`, `to`) and `member_changes` (`path`, `change`, `fields`).
+`renamed` lists the files a rename placed where the other side renamed, deleted
+or moved more and the merge went through, as `rwv sync --json` has them; each is
+told in one line of text too.
 `judged` lists each member the update left where it was, with that state's
 choices.
 

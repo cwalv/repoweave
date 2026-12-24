@@ -372,6 +372,7 @@ pub(super) enum Stored {
         superseded: Vec<CommitId>,
         complete: bool,
         derived_resolved: Vec<String>,
+        renamed: Vec<crate::vcs::Renamed>,
     },
     Stopped {
         kind: StoredKind,
@@ -438,6 +439,7 @@ pub(super) fn stored(outcome: &Outcome) -> Stored {
             tip,
             rewrites,
             derived_resolved,
+            renamed,
         } => Stored::Integrated {
             tip,
             map: rewrites.map,
@@ -445,6 +447,7 @@ pub(super) fn stored(outcome: &Outcome) -> Stored {
             superseded: rewrites.superseded,
             complete: rewrites.complete,
             derived_resolved,
+            renamed,
         },
     }
 }
@@ -498,6 +501,7 @@ pub(super) fn record(common_dir: &Path, key: &RecordKey) -> Result<Option<OpReco
             superseded,
             complete,
             derived_resolved,
+            renamed,
         } => Outcome::Integrated {
             tip,
             rewrites: Rewrites {
@@ -507,6 +511,7 @@ pub(super) fn record(common_dir: &Path, key: &RecordKey) -> Result<Option<OpReco
                 complete,
             },
             derived_resolved,
+            renamed,
         },
         Stored::Stopped { kind, dir } => {
             if let Some(done) = super::integrate::finished_outside(&dir)? {
@@ -649,6 +654,7 @@ pub(super) fn compose(
     let Some(Outcome::Integrated {
         rewrites: mut held,
         derived_resolved,
+        renamed,
         ..
     }) = record(common_dir, key)?.and_then(|r| r.done)
     else {
@@ -679,6 +685,7 @@ pub(super) fn compose(
         tip: tip.clone(),
         rewrites: held,
         derived_resolved,
+        renamed,
     };
     write_record(common_dir, key, &outcome)?;
     Ok(Effect::Record {

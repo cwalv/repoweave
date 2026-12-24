@@ -634,6 +634,40 @@ edited and marked resolved is taken as before. `--keep yours` and
 `--keep working` refuse at any other. A cherry-pick's check stop takes
 `--keep text-merge` and `--keep working` the same way.
 
+**On the jj engine** neither jj nor gix merges the text of an `rwv.toml` that
+reads as a manifest on every side: each merge jj-lib makes in a store rwv opened
+leaves the path to rwv (`src/jj/present/second_opinion.rs`, asked through the
+`SecondOpinion` of `vendor/jj-core`), and `verbs::meaning` merges it. So a merge
+or a copied commit stops there only where both sides decided something about one
+entry, at the commit that did, and the working file is the merge with that alone
+between markers. A path with a `merge` attribute, and `rwv.lock` where the
+members' histories are given, are left to rwv the same way. Two entries that read
+alike are why: a merge of lines, git's, gix's or jj's, can put a change of one
+member on another and call itself clean.
+
+The text of any other file is merged by jj alone, and so are the trees. gix runs
+merge drivers, merges what git merges by no line, and finds the files a side
+renamed: where jj finds a conflict, a file renamed on one side is merged with
+the one changed on the other (`src/jj/present/merges.rs`). git merges some texts
+jj stops on and stops on some jj merges, since each has its own way to pair
+lines that read alike; no setting of git's changes what jj does.
+
+Three shapes git stops on go through on the jj engine, alone or beside a
+conflict: a file each side renamed to another name stands under both; a file one
+side renamed and the other deleted stands under its new name; a file one side
+added to a directory the other moved stays where it was added. No file is lost,
+and a person may look for one elsewhere, so the integration's record holds each
+(`Outcome::Integrated`) and `src/renamed_files.rs` reads them from the op's
+steps: a resumed op tells what its earlier runs placed. What a later commit of
+the same integration moved on is not told.
+
+A person's own `jj` asks nobody. A `jj rebase` typed there merges `rwv.toml` as
+text, a conflict rwv left in it included: `jj st` shows the conflict, and the
+rebase can end it with the change on the wrong member. Within a stopped
+operation the check of the replayed tip finds that, since it compares the tip
+with the branch as it was before the replay. Of a branch rebased so outside an
+operation nothing tells rwv that the change was another member's.
+
 A text that does not parse stops as `unparseable-project` `mid-operation`
 before any comparison. The journal is what lets a continue tell a stop rwv
 entered from a conflict it finds already in the checkout: a continue with no
