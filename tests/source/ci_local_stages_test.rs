@@ -3742,3 +3742,280 @@ fn every_docs_reader_names_a_seat_tier_binary() {
     }
     assert!(lines > 0, "the readers list is empty");
 }
+
+/// The lines a `--kinds` run accounts for its kinds with, in the order printed.
+fn kind_lines(stdout: &str) -> Vec<&str> {
+    stdout
+        .lines()
+        .filter(|line| {
+            ["passed-kind: ", "failed-kind: ", "unrun-kind: "]
+                .iter()
+                .any(|prefix| line.starts_with(prefix))
+        })
+        .collect()
+}
+
+#[test]
+fn kinds_run_each_named_kind_once_and_name_each_on_a_line_of_its_own() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds=drift,fmt,fmt"], &[]);
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        ["passed-kind: drift", "passed-kind: fmt"],
+        "{stdout}"
+    );
+    assert_eq!(
+        stdout.matches("STUB_CARGO: fmt --all -- --check").count(),
+        1,
+        "{stdout}"
+    );
+    assert_eq!(
+        stdout
+            .matches("STUB_CARGO: run --release --features test-pause --quiet --example generate-explain")
+            .count(),
+        1,
+        "{stdout}"
+    );
+    assert_eq!(stdout.matches("All checks passed").count(), 1, "{stdout}");
+    assert_eq!(
+        stdout.trim_end().lines().last().unwrap_or(""),
+        "All checks passed (kinds: drift,fmt).",
+        "{stdout}"
+    );
+}
+
+#[test]
+fn the_suite_kinds_run_the_suite_through_their_profiles_and_stages() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &["--kinds=e2e,unit,contract,autocrlf,doctest,no-test-pause"],
+        &[],
+    );
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    let suite_runs: Vec<&str> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("STUB_CARGO: nextest run "))
+        .collect();
+    assert_eq!(
+        suite_runs,
+        [
+            "--config-file .config/nextest.toml --profile kind-unit --release --no-fail-fast --features test-pause",
+            "--config-file .config/nextest.toml --profile kind-contract --release --no-fail-fast --features test-pause",
+            "--config-file .config/nextest.toml --profile kind-e2e --release --no-fail-fast --features test-pause",
+            "--config-file .config/nextest.toml --release --no-fail-fast --features test-pause",
+            "--config-file .config/nextest.toml --no-fail-fast --test test_pause_build --run-ignored all",
+        ],
+        "{stdout}"
+    );
+    assert_eq!(
+        stdout
+            .matches("STUB_CARGO: test --release --no-fail-fast --features test-pause --doc")
+            .count(),
+        1,
+        "{stdout}"
+    );
+    assert!(stdout.contains(AMBIENT_AUTOCRLF_HEADER), "{stdout}");
+    assert!(stdout.contains(NO_TEST_PAUSE_HEADER), "{stdout}");
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "passed-kind: e2e",
+            "passed-kind: unit",
+            "passed-kind: contract",
+            "passed-kind: autocrlf",
+            "passed-kind: doctest",
+            "passed-kind: no-test-pause"
+        ],
+        "{stdout}"
+    );
+}
+
+/// Each kind is a profile `.config/nextest.toml` declares.
+#[test]
+fn every_suite_kind_is_a_nextest_profile() {
+    let config = std::fs::read_to_string(repo_root().join(".config/nextest.toml")).unwrap();
+    for kind in ["unit", "contract", "e2e"] {
+        assert!(
+            config.contains(&format!("\n[profile.kind-{kind}]\n")),
+            "no kind-{kind} profile"
+        );
+    }
+}
+
+#[test]
+fn a_red_kind_is_a_failed_kind_line_and_the_kinds_after_it_still_run() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    write_cargo_stub(
+        stub.path(),
+        "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\n[ \"$1\" = fmt ] && exit 1\nexit 0\n",
+    );
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds=fmt,drift"], &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", stdout_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        ["failed-kind: fmt", "passed-kind: drift"],
+        "{stdout}"
+    );
+    assert!(!stdout.contains("All checks passed"), "{stdout}");
+}
+
+/// A target the host lacks is the gate's own fault, not a red: no check ran.
+#[test]
+fn a_cross_check_whose_target_is_missing_is_an_unrun_kind() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &["--kinds=windows,apple"],
+        &[
+            ("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "0"),
+            ("CI_LOCAL_TEST_APPLE_TARGET_INSTALLED", "1"),
+        ],
+    );
+    assert!(!out.status.success(), "{}", stdout_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "unrun-kind: windows x86_64-pc-windows-msvc not installed — rustup target add x86_64-pc-windows-msvc",
+            "passed-kind: apple",
+        ],
+        "{stdout}"
+    );
+    assert!(!stdout.contains("All checks passed"), "{stdout}");
+}
+
+#[test]
+fn a_suite_kind_with_no_cargo_nextest_is_an_unrun_kind() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let (scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+    common::write_executable(
+        &scripts.path().join("scripts/nextest-pinned.sh"),
+        "#!/bin/sh\necho 'no cargo-nextest here' >&2\nexit 1\n",
+    );
+    let out = run_script(
+        &ci_local,
+        fixture.path(),
+        stub.path(),
+        &["--kinds=fmt,unit"],
+        &[],
+    );
+    assert!(!out.status.success(), "{}", stdout_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "passed-kind: fmt",
+            "unrun-kind: unit scripts/nextest-pinned.sh provided no cargo-nextest"
+        ],
+        "{stdout}"
+    );
+}
+
+#[test]
+fn kinds_with_tier_or_stages_is_refused_naming_both_and_runs_nothing() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    for args in [
+        ["--kinds=fmt", "--tier=seat"],
+        ["--tier=seat", "--kinds=fmt"],
+        ["--stages=fmt", "--kinds=fmt"],
+        ["--kinds=fmt", "--stages=fmt"],
+    ] {
+        let out = run_ci_local(fixture.path(), stub.path(), &args, &[]);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let stderr = stderr_of(&out);
+        assert!(
+            stderr.contains(&format!(
+                "conflicting stage selectors: {} and {} (pass one --tier, one --stages or one --kinds)",
+                args[0], args[1]
+            )),
+            "{args:?}: {stderr}"
+        );
+        let stdout = stdout_of(&out);
+        assert!(!stdout.contains("STUB_CARGO:"), "{args:?}: {stdout}");
+        assert_eq!(
+            kind_lines(&stdout),
+            ["unrun-kind: fmt the run was refused before any kind ran"],
+            "{args:?}: {stdout}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_kind_or_an_empty_list_is_refused_before_any_kind_runs() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds=fmt,bogus"], &[]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr_of(&out).contains(
+            "unknown kind: bogus (valid: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,unit,contract,e2e,doctest,autocrlf,no-test-pause,kill-matrix)"
+        ),
+        "{}",
+        stderr_of(&out)
+    );
+    let stdout = stdout_of(&out);
+    assert!(!stdout.contains("STUB_CARGO:"), "{stdout}");
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "unrun-kind: fmt the run was refused before any kind ran",
+            "unrun-kind: bogus is not a kind of this gate (kinds: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,unit,contract,e2e,doctest,autocrlf,no-test-pause,kill-matrix)",
+        ],
+        "{stdout}"
+    );
+
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds="], &[]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr_of(&out).contains("--kinds names no kind"),
+        "{}",
+        stderr_of(&out)
+    );
+    assert!(
+        !stdout_of(&out).contains("STUB_CARGO:"),
+        "{}",
+        stdout_of(&out)
+    );
+}
+
+/// A kind the bound cuts off did not finish, and the kinds after it never
+/// began: neither is a red.
+#[test]
+fn a_kind_cut_off_at_the_bound_and_the_kinds_after_it_are_unrun() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    write_cargo_stub(
+        stub.path(),
+        "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\ncase \"$*\" in *kind-unit*) sleep 600 & wait ;; esac\nexit 0\n",
+    );
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &["--kinds=fmt,unit,e2e"],
+        &[("RWV_GATE_TIMEOUT_SECS", "15")],
+    );
+    assert_eq!(out.status.code(), Some(124), "{}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "passed-kind: fmt",
+            "unrun-kind: unit the run was stopped by a signal or its bound before this kind finished",
+            "unrun-kind: e2e never reached: the run was stopped by a signal or its bound",
+        ],
+        "{stdout}"
+    );
+}

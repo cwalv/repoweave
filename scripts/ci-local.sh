@@ -4,7 +4,7 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,unit,contract,e2e,kill-matrix,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,unit,contract,e2e,doctest,kill-matrix,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI, the release gate and the pre-push hook invoke.
@@ -103,7 +103,8 @@
 #
 # The unit, contract and e2e stages run only when named: each runs the suite
 # through the kind-<kind> profile of .config/nextest.toml, the tests of that
-# kind alone.
+# kind alone. The doctest stage, also only when named, runs the doctests the
+# test stage runs after the suite.
 #
 # --kinds=<kind>,... runs the named kinds, each as its own run of this script
 # with --stages naming that kind's stage, in the order KINDS gives, past a red.
@@ -406,7 +407,7 @@ fi
 export RUST_TEST_THREADS
 
 ALL_STAGES=(fmt clippy model-build doc drift windows apple test-kinds test test-ambient-autocrlf no-test-pause)
-OPT_IN_STAGES=(test-inner test-docs unit contract e2e kill-matrix tool-matrix scale-matrix windows-wine git-floor model-check book dist docs-readers)
+OPT_IN_STAGES=(test-inner test-docs unit contract e2e doctest kill-matrix tool-matrix scale-matrix windows-wine git-floor model-check book dist docs-readers)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
 SEAT_STAGES=(fmt clippy model-build doc drift no-test-pause test-inner)
 TIERS=(fixup docs seat release)
@@ -414,7 +415,7 @@ FIXUP_STAGES=(fmt clippy model-build doc drift)
 DOCS_STAGES=(drift test-docs)
 DOCS_TIER_PATHS=(docs/)
 TEST_INNER_EXCLUDED_BINARIES=(scenario kill_matrix tool_matrix)
-KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract e2e autocrlf kill-matrix)
+KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract e2e doctest autocrlf no-test-pause kill-matrix)
 
 join_by_comma() {
     local IFS=,
@@ -1214,6 +1215,11 @@ for kind_stage in unit contract e2e; do
         with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" --profile "kind-$kind_stage" "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"}
     fi
 done
+
+if run_stage doctest; then
+    header "cargo test ${SUITE_ARGS[*]} --doc"
+    with_symlinked_tmpdir cargo test "${SUITE_ARGS[@]}" --doc
+fi
 
 if run_stage kill-matrix; then
     header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]} --test kill_matrix (every cell)"

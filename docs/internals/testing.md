@@ -525,6 +525,20 @@ what catch it. A tier run's terminal line names the tier and its stages, so
 its log never reads as a full gate's. `--tier` and `--stages` are refused
 together.
 
+`scripts/ci-local.sh --kinds=<kind>,...` runs the named kinds: `fmt`,
+`clippy`, `model-build`, `doc`, `drift`, `windows`, `apple`, `test-kinds`,
+`unit`, `contract`, `e2e`, `doctest`, `autocrlf`, `no-test-pause` and
+`kill-matrix`. `unit`, `contract` and `e2e` are the suite through the
+`kind-<kind>` profiles of `.config/nextest.toml`; `autocrlf` is the
+`test-ambient-autocrlf` stage; every other kind is the stage of its name. Each
+kind runs as its own run of the script, and a red does not stop the kinds
+after it. The run ends with one line per kind it was given: `passed-kind:
+<kind>`, `failed-kind: <kind>`, or `unrun-kind: <kind> <reason>` where the
+kind did not run or did not finish (a target not installed, no cargo-nextest,
+a run cut off by its bound or a signal, a refused run, a name that is no
+kind). It exits 0 only when every kind passed. `--kinds` is refused with
+`--tier` or `--stages`.
+
 Every run is bounded by `RWV_GATE_TIMEOUT_SECS`, default 10800 seconds. On
 expiry the script stops its own process group, prints the stage that was
 running and exits 124, a status no stage produces. It needs no `timeout`
