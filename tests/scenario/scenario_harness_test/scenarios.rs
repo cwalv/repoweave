@@ -1427,6 +1427,57 @@ pub fn workweave_delete_refuses_edits_in_an_ignored_submodule() -> Scenario {
     )
 }
 
+/// A submodule's checkout whose branch moved forward without its files holds
+/// only what a commit of that branch has, so the delete that removes it goes
+/// on; an edit beside that drift refuses it, offered a choice that runs in the
+/// submodule, which `rwv doctor --fix` does not refresh.
+pub fn workweave_delete_over_a_submodule_holding_drift(edited: bool) -> Scenario {
+    let mut steps = app_gains_a_submodule();
+    let in_sub = |args: &[&str]| {
+        let args: Vec<&str> = [&["-C", "sub"], args].concat();
+        Step::git(&ww("w"), Repo::App, &args)
+    };
+    steps.extend([
+        create("w"),
+        in_sub(&["switch", "-q", "-c", "work"]),
+        Step::hand_edit(&ww("w"), Repo::App, "sub/README", "lib", "moved"),
+        in_sub(&["commit", "-qam", "moved"]),
+        in_sub(&["push", "-q", "origin", "work"]).pushes(Remote::origin(Repo::Lib), "work"),
+        in_sub(&["branch", "ahead"]),
+        in_sub(&["reset", "-q", "--hard", "HEAD~1"]),
+        in_sub(&["update-ref", "refs/heads/work", "refs/heads/ahead"]),
+        Step::git(
+            &ww("w"),
+            Repo::App,
+            &["config", "submodule.sub.ignore", "all"],
+        ),
+    ]);
+    if edited {
+        steps.extend([
+            in_sub(&["status", "--porcelain"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("README")),
+            Step::write_untracked(&ww("w"), Repo::App, "sub/mine.txt", "hours of work"),
+        ]);
+    }
+    let delete = Step::rwv(&a(), &["workweave", "delete", "w"]);
+    steps.push(match edited {
+        false => delete
+            .expect(Exit::Succeeds)
+            .claim(Claim::WorkweaveGone(ww("w"))),
+        true => delete
+            .expect(Exit::refuses(Repo::App, State::EditsDriftLeftInPlace))
+            .claim(Claim::OutputContains("mine.txt"))
+            .claim(Claim::OutputContains("stash push"))
+            .claim(Claim::OutputLacks("rwv doctor --fix"))
+            .claim(Claim::DirStands(
+                Machine::A,
+                ".workweaves/proj--w/local/remotes/app",
+            )),
+    });
+    scenario("a workweave delete over a submodule holding drift", steps)
+}
+
 /// Where a commit only another checkout of a submodule's store holds is made.
 #[derive(Debug, Clone, Copy)]
 pub enum DetachedWorktreeOf {
@@ -2934,6 +2985,7 @@ pub fn cherry_pick_onto_stable() -> Scenario {
     steps.extend(stable_lines());
     steps.extend([
         Step::rwv(&a(), &["member", "add", "url:origin:docs"]).expect(Exit::Succeeds),
+        Step::commit(&a(), Repo::Docs, "docs-base"),
         Step::commit(&a(), Repo::Docs, "docs-fix"),
         Step::git(&a(), Repo::Docs, &["push", "origin", "main"])
             .pushes(Remote::origin(Repo::Docs), "main"),
@@ -2956,6 +3008,11 @@ pub fn cherry_pick_onto_stable() -> Scenario {
         .expect(Exit::Succeeds),
         Step::rwv(&ww("p"), &["land"])
             .expect(Exit::Succeeds)
+            .claim(Claim::PinAt {
+                site: LockSite::Checkout(a(), Repo::Proj, "stable".to_owned()),
+                member: Repo::Docs,
+                mark: "docs-base",
+            })
             .claim(Claim::Lacks {
                 at: a(),
                 repo: Repo::Docs,
@@ -28868,7 +28925,7 @@ pub fn continue_refuses_a_stopped_repo_moved(which: StoppedMidMerge) -> Scenario
     steps.extend([
         Step::rwv(&at, resume)
             .expect(Exit::refuses(repo, State::EditsDriftLeftInPlace))
-            .claim(Claim::OutputContains("outside this checkout while the"))
+            .claim(Claim::OutputContains("without its files while the"))
             .claim(Claim::LocalStateUnchanged(at.clone())),
         Step::rwv_printed_exactly(&at, "rwv abort")
             .expect(Exit::Succeeds)
@@ -34588,11 +34645,14 @@ pub enum MadeMeanwhile {
     ABranch,
     ACommitInAWorkweave,
     AnEditInAWorkweave,
+    /// An edit, and a setting under which the clone's status no longer reads.
+    AnEditThatNoLongerReads,
 }
 
 /// An edit, a branch or a commit made in a clone or a workweave's member
 /// checkout a removal judged, before it reaches it, refuses the removal:
-/// nothing of it is removed and the change stays.
+/// nothing of it is removed and the change stays. So does an edit the second
+/// reading cannot see because the status no longer reads.
 pub fn a_change_made_after_a_delete_judged_keeps_it(what: MadeMeanwhile) -> Scenario {
     use MadeMeanwhile as M;
     let in_a_workweave = matches!(what, M::ACommitInAWorkweave | M::AnEditInAWorkweave);
@@ -34601,27 +34661,43 @@ pub fn a_change_made_after_a_delete_judged_keeps_it(what: MadeMeanwhile) -> Scen
     if in_a_workweave {
         steps.push(create("w"));
     }
-    steps.extend([
-        Step::rwv_paused(
-            &at,
-            &["member", "remove", DOCS, "--delete"],
-            "commit-made",
-            "held",
+    let (refuses, says) = match what {
+        M::AnEditThatNoLongerReads => (RefusalKind::UnreadableStatus, "could not be read again"),
+        _ => (
+            RefusalKind::ChangedSinceJudged,
+            "changed after it was judged",
         ),
+    };
+    steps.push(Step::rwv_paused(
+        &at,
+        &["member", "remove", DOCS, "--delete"],
+        "commit-made",
+        "held",
+    ));
+    if matches!(what, M::AnEditThatNoLongerReads) {
+        steps.push(Step::git(
+            &at,
+            Repo::Docs,
+            &["config", "status.showUntrackedFiles", "no-such-setting"],
+        ));
+    }
+    steps.extend([
         match what {
-            M::AnEdit | M::AnEditInAWorkweave => {
+            M::AnEdit | M::AnEditInAWorkweave | M::AnEditThatNoLongerReads => {
                 Step::hand_edit(&at, Repo::Docs, "README", "docs", "edited meanwhile")
             }
             M::ABranch => Step::git(&at, Repo::Docs, &["branch", "meanwhile"]),
             M::ACommitInAWorkweave => Step::commit(&at, Repo::Docs, "made-meanwhile"),
         },
         Step::release("held")
-            .expect(Exit::refuses_kind(RefusalKind::ChangedSinceJudged))
-            .claim(Claim::OutputContains("changed after it was judged")),
+            .expect(Exit::refuses_kind(refuses))
+            .claim(Claim::OutputContains(says)),
         match what {
-            M::AnEdit | M::AnEditInAWorkweave => Step::git(&at, Repo::Docs, &["diff", "--stat"])
-                .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains("README")),
+            M::AnEdit | M::AnEditInAWorkweave | M::AnEditThatNoLongerReads => {
+                Step::git(&at, Repo::Docs, &["diff", "--stat"])
+                    .expect(Exit::Succeeds)
+                    .claim(Claim::OutputContains("README"))
+            }
             M::ABranch => Step::git(&at, Repo::Docs, &["branch", "--list", "meanwhile"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("meanwhile")),
@@ -34639,6 +34715,9 @@ pub fn a_change_made_after_a_delete_judged_keeps_it(what: MadeMeanwhile) -> Scen
             }
             M::AnEditInAWorkweave => {
                 "an edit made after a delete judged a workweave's checkout keeps it"
+            }
+            M::AnEditThatNoLongerReads => {
+                "an edit whose status no longer reads after a delete judged the clone keeps it"
             }
         },
         steps,

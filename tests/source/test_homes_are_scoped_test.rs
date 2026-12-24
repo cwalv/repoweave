@@ -52,6 +52,43 @@ fn the_home_a_spawned_command_gets_is_removed_when_its_thread_ends() {
 }
 
 #[test]
+fn a_home_whose_thread_is_still_alive_is_removed_as_the_process_exits() {
+    const CHILD: &str = "RWV_TEST_PARK_A_HOME";
+    const SAYS: &str = "parked home: ";
+    if std::env::var_os(CHILD).is_some() {
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            send.send(cleared_env::fresh_home()).unwrap();
+            loop {
+                std::thread::park();
+            }
+        });
+        println!("\n{SAYS}{}", receive.recv().unwrap().display());
+        return;
+    }
+    let this =
+        common::test_name(a_home_whose_thread_is_still_alive_is_removed_as_the_process_exits);
+    let not_inherited = common::tempdir().unwrap();
+    let out = cleared_env::command(std::env::current_exe().unwrap())
+        .args(this.selector())
+        .arg("--nocapture")
+        .env("HOME", not_inherited.path())
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let home = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix(SAYS))
+        .unwrap_or_else(|| panic!("the child named no home: {out:?}"));
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        !std::path::Path::new(home).exists(),
+        "{home} outlived the process that made it"
+    );
+}
+
+#[test]
 fn a_temp_root_inside_a_weave_is_refused() {
     let weave = common::tempdir().unwrap();
     std::fs::create_dir_all(weave.path().join("projects")).unwrap();

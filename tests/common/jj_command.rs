@@ -3,10 +3,13 @@
 
 use jj_lib::commit::Commit;
 use jj_lib::config::StackedConfig;
+use jj_lib::content_hash::blake2b_hash;
 use jj_lib::default_backend_factories::{
     default_backend_factories, default_working_copy_factories,
 };
 use jj_lib::git::{self, GitImportOptions};
+use jj_lib::object_id::ObjectId as _;
+use jj_lib::op_store::{Operation, OperationId, View, ViewId};
 use jj_lib::ref_name::WorkspaceName;
 use jj_lib::repo::MutableRepo;
 use jj_lib::rewrite::rebase_commit;
@@ -92,4 +95,61 @@ pub fn rebase(dir: &Path, commit: &str, onto: &str) {
 pub fn commit_at(repo: &dyn jj_lib::repo::Repo, id: &str) -> Commit {
     let id = jj_lib::backend::CommitId::try_from_hex(id).unwrap();
     repo.store().get_commit(&id).unwrap()
+}
+
+/// An operation on the latest one of the store in `dir`, as a jj of another
+/// release writes it: the bytes of `view` with `in_view` after them, and its
+/// own with `in_operation`, each filed under a name that is not our jj's hash.
+pub fn written_by_another_jj(
+    dir: &Path,
+    view: &View,
+    in_view: &[u8],
+    in_operation: &[u8],
+) -> OperationId {
+    let ws = jj_workspace(dir);
+    let (operations, heads) = (
+        ws.repo_loader().op_store(),
+        ws.repo_loader().op_heads_store(),
+    );
+    let before = heads.get_op_heads().block_on().unwrap();
+    let last = operations.read_operation(&before[0]).block_on().unwrap();
+    let store = dir.join(".jj/repo/op_store");
+    let file_as_another = |kind: &str, ours: String, more: &[u8]| {
+        let mut bytes = std::fs::read(store.join(kind).join(ours)).unwrap();
+        bytes.extend(more);
+        let name = blake2b_hash(&bytes).to_vec();
+        let file = store.join(kind).join(ViewId::new(name.clone()).hex());
+        std::fs::write(file, bytes).unwrap();
+        name
+    };
+    let ours = operations.write_view(view).block_on().unwrap();
+    let mut operation = Operation {
+        view_id: ViewId::new(file_as_another("views", ours.hex(), in_view)),
+        parents: before[..1].to_vec(),
+        metadata: last.metadata,
+        commit_predecessors: None,
+    };
+    operation.metadata.description = "a jj of another release".to_owned();
+    let ours = operations.write_operation(&operation).block_on().unwrap();
+    let made = OperationId::new(file_as_another("operations", ours.hex(), in_operation));
+    heads
+        .update_op_heads(&before[..1], &made)
+        .block_on()
+        .unwrap();
+    made
+}
+
+/// What a jj before 0.45 leaves in the store of the checkout at `dir`: of
+/// git's HEADs its views hold the primary's alone, in a field of its own.
+pub fn write_as_a_jj_before_0_45(dir: &Path) {
+    let repo = jj_workspace(dir).load_at_head().block_on().unwrap();
+    let mut view = repo.view().store_view().clone();
+    let heads = std::mem::take(&mut view.git_heads);
+    let head = heads[WorkspaceName::DEFAULT].as_normal().unwrap();
+    let mut field = head.to_bytes();
+    for tag in [0x0a, 0x12, 0x1a, 0x4a] {
+        field.insert(0, u8::try_from(field.len()).unwrap());
+        field.insert(0, tag);
+    }
+    written_by_another_jj(dir, &view, &field, &[]);
 }

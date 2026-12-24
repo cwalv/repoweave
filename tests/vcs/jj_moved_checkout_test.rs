@@ -71,7 +71,7 @@ impl Moved {
             &["rev-parse", &format!("refs/heads/{}", self.branch)],
         );
         format!(
-            "its branch moved from {} to {} outside this checkout",
+            "its branch moved without its files from {}, where they stand, to {}",
             &self.from[..12],
             &to[..12]
         )

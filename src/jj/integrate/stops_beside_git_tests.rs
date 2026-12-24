@@ -1,7 +1,10 @@
 //! A stop of the engine's beside git's own stop on the same repository.
 
 use super::tests::{git, git_out, id, key};
-use crate::jj::moved_elsewhere_tests::jj_command::{commit_at, jj, jj_workspace};
+use crate::jj::moved_elsewhere_tests::jj_command::{
+    commit_at, jj, jj_workspace, written_by_another_jj,
+};
+use crate::jj::other_versions_tests::unchanged;
 use crate::op_state::{OpId, SavepointKey};
 use crate::vcs::{
     BringTo, Checkout, Conclude, DerivedContentPolicy, Integrated, Integration, MergeOrder,
@@ -354,6 +357,54 @@ const KINDS: &[(&str, Change, Change, Change)] = &[
         },
     ),
     (
+        "a name changed only in case by them, changed by both",
+        |d| put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n"),
+        |d| put(d, "f", "ours\n2\n3\n4\n5\n6\n7\n8\n"),
+        |d| {
+            git(d, &["mv", "f", "F"]);
+            put(d, "F", "theirs\n2\n3\n4\n5\n6\n7\n8\n");
+        },
+    ),
+    (
+        "a name changed only in case by us, changed by both",
+        |d| put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n"),
+        |d| {
+            git(d, &["mv", "f", "F"]);
+            put(d, "F", "ours\n2\n3\n4\n5\n6\n7\n8\n");
+        },
+        |d| put(d, "f", "theirs\n2\n3\n4\n5\n6\n7\n8\n"),
+    ),
+    (
+        "renamed two ways, only in case by us, beside a conflict",
+        |d| {
+            put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "base\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "F"]);
+            put(d, "z", "ours\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "h"]);
+            put(d, "z", "theirs\n");
+        },
+    ),
+    (
+        "renamed two ways, only in case by them, beside a conflict",
+        |d| {
+            put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "base\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "h"]);
+            put(d, "z", "ours\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "F"]);
+            put(d, "z", "theirs\n");
+        },
+    ),
+    (
         "a line like a marker",
         |d| put(d, "f", "==========\nbase\n"),
         |d| put(d, "f", "==========\nours\n"),
@@ -389,6 +440,174 @@ fn a_merge_stops_on_each_kind_of_conflict_as_git_does() {
 #[test]
 fn a_copy_stops_on_each_kind_of_conflict_as_git_does() {
     assert_stops_alike(Twins::copy);
+}
+
+/// `n/a` is added by theirs, where `n` is an ignored file of the operator's.
+fn holds_for_an_ignored_file(ours: Change, how: fn(&Twins) -> Result<Integrated, VcsError>) {
+    let twins = Twins::new(
+        |d| {
+            put(d, ".gitignore", "n\n");
+            put(d, "f", "base\n");
+        },
+        ours,
+        |d| {
+            put(d, "f", "theirs\n");
+            put(d, "n/a", "added\n");
+            git(d, &["add", "-f", "n/a"]);
+        },
+    );
+    let dir = &twins.by_jj;
+    put(dir, "n", "mine\n");
+    let before = (id(dir, "main"), id(dir, "HEAD"), stands(dir));
+    let refused = how(&twins).unwrap_err();
+    assert_eq!(refused.in_the_way().unwrap(), ["n (ignored)"]);
+    assert_eq!((id(dir, "main"), id(dir, "HEAD"), stands(dir)), before);
+    assert_eq!(std::fs::read_to_string(dir.join("n")).unwrap(), "mine\n");
+    std::fs::rename(dir.join("n"), dir.with_file_name("away")).unwrap();
+    how(&twins).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("n/a")).unwrap(), "added\n");
+}
+
+/// The commits of theirs replayed over ours, HEAD on ours.
+fn copy_theirs(twins: &Twins) -> Result<Integrated, VcsError> {
+    twins.integrate(Integration::Copy {
+        commits: vec![id(&twins.by_jj, "topic~1")],
+        mainline: None,
+        conclude: Conclude::ByVcs,
+        key: key(),
+    })
+}
+
+#[test]
+fn a_merge_and_a_copy_hold_for_an_ignored_file_until_it_is_moved_away() {
+    let in_conflict: Change = |d| put(d, "f", "ours\n");
+    let clean: Change = |d| put(d, "kept", "ours\n");
+    for ours in [clean, in_conflict] {
+        holds_for_an_ignored_file(ours, |twins| twins.merge_with(key()));
+        holds_for_an_ignored_file(ours, copy_theirs);
+    }
+}
+
+#[test]
+fn an_ignored_file_at_the_path_in_conflict_holds_the_merge_that_would_stop_there() {
+    let (_, base, ours, theirs) = DELETED_BY_US;
+    let renamed: [Change; 3] = [
+        |d| {
+            put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "base\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "g"]);
+            put(d, "z", "ours\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "h"]);
+            put(d, "z", "theirs\n");
+        },
+    ];
+    let merge = |t: &Twins| t.merge_with(key());
+    for (how, [base, ours, theirs], left) in [
+        (
+            merge as fn(&Twins) -> _,
+            [base, ours, theirs],
+            Some("theirs\n"),
+        ),
+        (copy_theirs, [base, ours, theirs], Some("theirs\n")),
+        (merge, renamed, None),
+        (copy_theirs, renamed, None),
+    ] {
+        let twins = Twins::new(base, ours, theirs);
+        let dir = &twins.by_jj;
+        std::fs::write(dir.join(".git/info/exclude"), "f\n").unwrap();
+        put(dir, "f", "mine\n");
+        let before = (id(dir, "main"), stands(dir));
+        let refused = how(&twins).unwrap_err();
+        assert_eq!(refused.in_the_way().unwrap(), ["f (ignored)"]);
+        assert_eq!((id(dir, "main"), stands(dir)), before);
+        std::fs::rename(dir.join("f"), dir.with_file_name("away")).unwrap();
+        let made = how(&twins).unwrap();
+        assert!(matches!(made, Integrated::Stopped { .. }), "{made:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("f")).ok().as_deref(), left);
+    }
+}
+
+#[test]
+fn a_replay_holds_for_an_ignored_file_until_it_is_moved_away() {
+    for ours in ["base\n", "ours\n"] {
+        let twins = Twins::new(
+            |d| {
+                put(d, ".gitignore", "n\n");
+                put(d, "f", "base\n");
+            },
+            match ours {
+                "ours\n" => |d| {
+                    put(d, "f", "ours\n");
+                    put(d, "n", "added\n");
+                    git(d, &["add", "-f", "n"]);
+                },
+                _ => |d| {
+                    put(d, "n", "added\n");
+                    git(d, &["add", "-f", "n"]);
+                },
+            },
+            |d| put(d, "f", "theirs\n"),
+        );
+        let dir = &twins.by_jj;
+        git(dir, &["switch", "-q", "topic"]);
+        put(dir, "n", "mine\n");
+        let before = (id(dir, "topic"), stands(dir));
+        let replay = || {
+            twins.integrate(Integration::Replay {
+                onto: id(dir, "main"),
+                from: id(dir, "topic~2"),
+                derived: DerivedContentPolicy::vcs_default(),
+                key: key(),
+            })
+        };
+        let refused = replay().unwrap_err();
+        assert_eq!(refused.in_the_way().unwrap(), ["n (ignored)"], "{ours}");
+        assert_eq!((id(dir, "topic"), stands(dir)), before, "{ours}");
+        std::fs::rename(dir.join("n"), dir.with_file_name("away")).unwrap();
+        let made = replay().unwrap();
+        let stopped = matches!(made, Integrated::Stopped { .. });
+        assert_eq!(stopped, ours == "ours\n", "{made:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("n")).unwrap(), "added\n");
+    }
+}
+
+#[test]
+fn a_file_in_conflict_that_the_disk_spells_otherwise_stays_so_until_it_is_added() {
+    let twins = two_texts();
+    twins.merge();
+    let dir = &twins.by_jj;
+    if !dir.join("KEPT").exists() {
+        crate::report_skip("this disk tells the spellings apart");
+        return;
+    }
+    let unmerged = git(dir, &["ls-files", "-u"]);
+    std::fs::rename(dir.join("f"), dir.join("F")).unwrap();
+    put(dir, "kept", "edited\n");
+    for _ in 0..2 {
+        drop(crate::jj::engine::Session::open(dir).unwrap());
+        assert!(in_jj(dir).1, "jj lost the conflict");
+        assert_eq!(git(dir, &["ls-files", "-u"]), unmerged);
+    }
+    std::fs::write(dir.join("F"), "both\n").unwrap();
+    git(dir, &["add", "f"]);
+    let done = twins.resume().unwrap();
+    assert!(matches!(done, Integrated::Done { .. }), "{done:?}");
+    assert_eq!(git(dir, &["show", "main:f"]), "both");
+    assert_eq!(git(dir, &["status", "--porcelain"]), "M kept");
+}
+
+#[test]
+fn a_merge_takes_an_untracked_file_that_holds_what_it_adds() {
+    let twins = Twins::new(none, |d| put(d, "f", "ours\n"), |d| put(d, "n", "added\n"));
+    put(&twins.by_jj, "n", "added\n");
+    let made = twins.merge_with(key()).unwrap();
+    assert!(matches!(made, Integrated::Done { .. }), "{made:?}");
+    assert_eq!(git(&twins.by_jj, &["status", "--porcelain"]), "");
+    assert_eq!(git(&twins.by_jj, &["show", "main:n"]), "added");
 }
 
 fn two_texts() -> Twins {
@@ -530,8 +749,7 @@ fn git_cancels_a_stop_that_no_git_command_has_looked_at() {
 
 /// `jj new` at a stop, where `path` was brought to `resolved` first if it was,
 /// as jj's own snapshot leaves the copy it stands on.
-fn jj_new(twins: &Twins, path: &str, resolved: Option<&str>) {
-    let dir = &twins.by_jj;
+pub(super) fn jj_new(dir: &Path, path: &str, resolved: Option<&str>) {
     let name = jj_workspace(dir).workspace_name().to_owned();
     let tree = resolved.map(|text| {
         put(dir, path, text);
@@ -589,7 +807,7 @@ fn a_stop_jj_took_the_files_of_goes_on_with_the_commit_jj_made() {
         put(&twins.by_git, "f", "both\n");
         git(&twins.by_git, &["add", "f"]);
         git(&twins.by_git, goes_on);
-        jj_new(&twins, "f", Some("both\n"));
+        jj_new(&twins.by_jj, "f", Some("both\n"));
         for left in ["MERGE_HEAD", "rebase-merge", "CHERRY_PICK_HEAD"] {
             assert!(!twins.by_jj.join(".git").join(left).exists(), "{left}");
         }
@@ -619,7 +837,7 @@ fn a_stop_jj_left_in_conflict_refuses_to_go_on_naming_jj_squash() {
         stop(&twins);
         let branches = |dir: &Path| git(dir, &["for-each-ref", "refs/heads"]);
         let before = branches(&twins.by_jj);
-        jj_new(&twins, "f", None);
+        jj_new(&twins.by_jj, "f", None);
         let refused = twins.resume().unwrap_err().to_string();
         assert!(refused.contains("jj squash"), "{what}: {refused}");
         assert_eq!(branches(&twins.by_jj), before, "{what}");
@@ -631,7 +849,7 @@ fn no_verb_puts_a_commit_jj_holds_in_conflict_on_a_branch() {
     let twins = two_texts();
     let dir = &twins.by_jj;
     twins.merge();
-    jj_new(&twins, "f", None);
+    jj_new(&twins.by_jj, "f", None);
     let conflicted = id(dir, "HEAD");
     git(dir, &["symbolic-ref", "HEAD", "refs/heads/main"]);
     git(dir, &["reset", "-q", "--hard"]);
@@ -687,7 +905,7 @@ fn an_abort_puts_back_a_stop_jj_took_the_files_of() {
                 git(dir, &["switch", "-q", "main"]);
             }
             stop(&twins);
-            jj_new(&twins, "f", resolved);
+            jj_new(&twins.by_jj, "f", resolved);
 
             let checkout = twins.open();
             let seen = checkout.view().unwrap();
@@ -719,7 +937,7 @@ fn an_abort_puts_back_a_stop_jj_took_the_files_of() {
 fn a_side_jj_would_drop_unseen_is_asked_for_once() {
     let twins = Twins::new(DELETED_BY_US.1, DELETED_BY_US.2, DELETED_BY_US.3);
     twins.merge();
-    jj_new(&twins, "f", Some("theirs\n"));
+    jj_new(&twins.by_jj, "f", Some("theirs\n"));
     let asked = twins.resume().unwrap();
     assert!(matches!(asked, Integrated::Stopped { .. }), "{asked:?}");
     git(&twins.by_jj, &["add", "f"]);
@@ -758,7 +976,7 @@ fn a_replay_git_went_on_with_goes_on_from_where_jj_ended_it() {
     }
     git(&twins.by_git, &["rebase", "--continue"]);
     drop(crate::jj::engine::Session::open(&twins.by_jj).unwrap());
-    jj_new(&twins, "last", Some("both\n"));
+    jj_new(&twins.by_jj, "last", Some("both\n"));
     assert!(!twins.by_jj.join(".git/rebase-merge").exists());
     let done = twins.resume().unwrap();
     assert!(matches!(done, Integrated::Done { .. }), "{done:?}");
@@ -771,6 +989,43 @@ fn a_replay_git_went_on_with_goes_on_from_where_jj_ended_it() {
     let news = ["topic~1", "topic"].map(|rev| Some(id(&twins.by_jj, rev)));
     assert_eq!(rewrites.map, Vec::from_iter(olds.into_iter().zip(news)));
     assert!(rewrites.complete);
+}
+
+#[test]
+fn a_stop_git_finished_is_read_alike_by_a_verb_that_only_reads_which_writes_nothing() {
+    for newer in [false, true] {
+        for (what, stop, goes_on) in STOPS {
+            let twins = two_texts();
+            let dir = &twins.by_jj;
+            stop(&twins);
+            let stopped = twins.open().view().unwrap().stopped.unwrap();
+            put(dir, "f", "both\n");
+            git(dir, &["add", "f"]);
+            git(dir, goes_on);
+            if newer {
+                let repo = jj_workspace(dir).load_at_head().block_on().unwrap();
+                let field_14 = [14 << 3 | 2, 1, b'x'];
+                written_by_another_jj(dir, repo.view().store_view(), &field_14, &[]);
+            }
+            let read = || {
+                let store = crate::jj::JjVcs.open_store(dir).unwrap();
+                store.record(stopped.record.as_ref().unwrap()).unwrap()
+            };
+            let before = unchanged::everything(dir);
+
+            crate::engine::set_access(crate::engine::Access::Reads);
+            let by_a_read = read();
+            crate::engine::set_access(crate::engine::Access::Writes);
+
+            unchanged::assert_unchanged(&before, dir, what);
+            let done = by_a_read.as_ref().and_then(|record| record.done.as_ref());
+            let Some(Outcome::Integrated { tip, .. }) = done else {
+                panic!("{what}: {by_a_read:?}")
+            };
+            assert_eq!(*tip, id(dir, "HEAD"), "{what}");
+            assert_eq!(by_a_read, read(), "{what}");
+        }
+    }
 }
 
 #[test]
@@ -838,7 +1093,7 @@ fn a_replay_on_no_branch_that_jj_ended_has_no_outcome_until_every_commit_is_repl
     let key = key();
     git(&twins.by_jj, &["switch", "-q", "--detach", "topic"]);
     twins.replay_in_jj(key.clone());
-    jj_new(&twins, "f", Some("both\n"));
+    jj_new(&twins.by_jj, "f", Some("both\n"));
     let recorded = || twins.open().store().record(&key).unwrap().unwrap().done;
 
     assert_eq!(recorded(), None);

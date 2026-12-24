@@ -767,6 +767,7 @@ fn materialize_workweave_members(
                 dir: slot.clone(),
                 kind: crate::op_state::LinkedKind::Create,
                 done: false,
+                kept: Vec::new(),
             },
         )?;
         let materialized = crate::workweave::materialize_member(
@@ -786,7 +787,7 @@ fn materialize_workweave_members(
         match materialized {
             Ok(born) => {
                 if let Some(step) = &step {
-                    crate::op_state::linked_done(ctx.active_path(), step)?;
+                    crate::op_state::linked_done(ctx.active_path(), step, &[])?;
                 }
                 created = true;
                 let line = format!(

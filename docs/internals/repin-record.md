@@ -108,6 +108,17 @@ left unmerged. The merge's own commit is read like any other. A record whose
 pins disagree with the lock change waives nothing and is listed under
 `pin` `unmerged`; a value that does not parse is ignored.
 
+## The landing's reader
+
+`repin::moved_off` lists the pins `rwv member pin` moved a member off, one
+after another, to reach the pin the feature commits, from the records of the
+commits the feature holds beyond the target. For an `owned` or `fork` member
+the target does not pin, a checkout one of those pins reaches was locked and
+then put back, so `land` keeps the committed pin; any other checkout ahead of
+its pin is work the lock never held, and `land` records it. A record another
+verb wrote does not count: `rwv member set-branch` names a branch, not the pin
+it moves to.
+
 ## The lineage reader
 
 `lineage::PinHistory::of` reads one lock per commit `rev-list --full-history

@@ -26,12 +26,12 @@ moved without updating that workspace's record and working tree.
 
 For git, the porcelain refuses to do that: `git push`, `git fetch` and
 `git branch -f` each refuse to move a branch that another worktree has
-checked out. Plumbing does not refuse — `git update-ref` moves it — and
-neither does a branch two worktrees share after a forced attach
-(`git worktree add -f`, `git checkout --ignore-other-worktrees`), where a
-commit in one moves the ref under the other. rwv takes none of these paths.
-What else produces this drift has not been traced, so this page names no
-cause; it defines what rwv detects and repairs, whatever moved the ref.
+checked out. Plumbing does not refuse — `git update-ref` moves it, run from
+another worktree or from the checkout itself — and neither does a branch two
+worktrees share after a forced attach (`git worktree add -f`,
+`git checkout --ignore-other-worktrees`), where a commit in one moves the ref
+under the other. rwv takes none of these paths. This page defines what rwv
+detects and repairs, whatever moved the ref.
 
 Picture a workspace whose checked-out branch `main` is moved underneath
 it, by a `git update-ref` run from another worktree of the same repo:
@@ -130,8 +130,13 @@ refreshes only what both answer:
   makes itself — a commit, a reset, a rebase, a revert, a stash, a ref
   update run in it — is recorded in that checkout's own history of moves.
   A move made from another worktree is not. (For git, that history is the
-  checkout's `HEAD` reflog.) So a checkout whose newest reflog
-  entry is a commit other than HEAD, and an ancestor of it, had its
+  checkout's `HEAD` reflog.) A ref update run in the checkout with no
+  message, as `git update-ref` and `git symbolic-ref` write one without
+  `-m`, is recorded but writes no file, and every git command that moves the
+  checkout's files writes a message; so rwv passes such an entry over, and
+  reads the files as standing at the commit it moved from. So a checkout
+  whose newest reflog entry, past those, is a commit other than HEAD, and an
+  ancestor of it, had its
   branch moved forward from that commit (the *moved-from tip*) by
   something else. A checkout whose newest entry is a commit HEAD does not
   contain had its branch moved backward or sideways by something else: rwv
@@ -309,8 +314,10 @@ moved-from tip in index and file: that path may be drift a refresh never
 wrote or a return you staged, and the hold lists it.
 
 Where nothing shows that the branch moved under the checkout — the move went
-unrecorded, or the checkout already took part of it and holds no path at the
-old tip — a checkout holding an old commit's content reads as edits, and
+unrecorded, a ref update run in the checkout carried a message
+(`git update-ref -m`), or the checkout already took part of it and holds no
+path at the old tip — a checkout holding an old commit's content reads as
+edits, and
 rwv refreshes none of it: `rwv land` refuses it as `edits` `dirty`, and
 `rwv doctor` reports it `live-recorded` and `live-edits`. If those differences
 are not your work, stash them (`git stash push` in the checkout, the second

@@ -1178,6 +1178,16 @@ fn a_workweave_delete_refuses_edits_in_an_ignored_submodule() {
 }
 
 #[test]
+fn a_workweave_delete_goes_on_over_a_submodule_holding_only_drift() {
+    for edited in [false, true] {
+        runner::run(scenarios::workweave_delete_over_a_submodule_holding_drift(
+            edited,
+        ))
+        .assert_fully_decided_green();
+    }
+}
+
+#[test]
 fn a_sync_follows_a_submodule_its_member_moved() {
     runner::run(scenarios::a_moved_submodule_is_followed_by_the_alignment(
         scenarios::FollowedBy::Sync,
@@ -1414,6 +1424,7 @@ every_scenario!(
     a_change_made_after_a_delete_judged_keeps_it(scenarios::MadeMeanwhile::ABranch),
     a_change_made_after_a_delete_judged_keeps_it(scenarios::MadeMeanwhile::ACommitInAWorkweave),
     a_change_made_after_a_delete_judged_keeps_it(scenarios::MadeMeanwhile::AnEditInAWorkweave),
+    a_change_made_after_a_delete_judged_keeps_it(scenarios::MadeMeanwhile::AnEditThatNoLongerReads),
     j01_two_repo_change,
     j02_pick_up_a_colleagues_landing,
     j03_a_landing_stops_on_a_conflict_and_is_finished,
@@ -2326,6 +2337,8 @@ every_scenario!(
         scenarios::SubmoduleKept::CommitHeldNowhereHere
     ),
     workweave_delete_refuses_edits_in_an_ignored_submodule,
+    workweave_delete_over_a_submodule_holding_drift(false),
+    workweave_delete_over_a_submodule_holding_drift(true),
     removal_counts_a_commit_only_a_detached_worktree_of_a_submodule_holds(
         scenarios::DetachedWorktreeOf::Workweave
     ),
@@ -10187,6 +10200,7 @@ fn a_change_made_after_a_delete_judged_keeps_it() {
         scenarios::MadeMeanwhile::ABranch,
         scenarios::MadeMeanwhile::ACommitInAWorkweave,
         scenarios::MadeMeanwhile::AnEditInAWorkweave,
+        scenarios::MadeMeanwhile::AnEditThatNoLongerReads,
     ] {
         runner::run(scenarios::a_change_made_after_a_delete_judged_keeps_it(
             what,

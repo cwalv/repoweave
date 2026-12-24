@@ -165,7 +165,7 @@ fn a_checkout_that_fits_its_store_is_not_rewritten_however_the_link_is_spelled()
 /// The store put back from a backup without its `.jj`, whose operations then
 /// name commits git no longer holds.
 #[test]
-fn a_store_restored_under_a_newer_jj_opens_or_says_what_to_remove() {
+fn a_store_restored_under_a_newer_jj_opens_once_jjs_is_moved_where_it_says() {
     let at = two_checkouts();
     let backup = at.home.with_file_name("backup");
     copy_dir(&at.home.join(".git"), &backup);
@@ -174,17 +174,18 @@ fn a_store_restored_under_a_newer_jj_opens_or_says_what_to_remove() {
     drop(Session::open(&at.side).unwrap());
     std::fs::remove_dir_all(at.home.join(".git")).unwrap();
     std::fs::rename(&backup, at.home.join(".git")).unwrap();
+    let (jjs, aside) = (at.home.join(".jj"), at.home.join(".jj-set-aside-1"));
 
     for dir in [&at.side, &at.home] {
         let said = match Session::open(dir) {
             Ok(_) => panic!("{} opened", dir.display()),
             Err(e) => format!("{e:#}"),
         };
-        let jj = at.home.join(".jj");
-        assert!(said.contains(&format!("remove {}", jj.display())), "{said}");
+        let moved = format!("mv {} {}\n", jjs.display(), aside.display());
+        assert!(said.contains(&moved), "{said}");
     }
 
-    std::fs::remove_dir_all(at.home.join(".jj")).unwrap();
+    std::fs::rename(&jjs, &aside).unwrap();
     drop(Session::open(&at.home).unwrap());
     drop(Session::open(&at.side).unwrap());
     git(&at.home, &["fsck", "--no-dangling"]);

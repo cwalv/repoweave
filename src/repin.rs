@@ -9,6 +9,9 @@ use std::path::Path;
 
 pub(crate) const KEY: &str = "Rwv-Repin";
 
+/// The verb a record of `rwv member pin` names.
+pub(crate) const MEMBER_PIN: &str = "member pin";
+
 const NO_PIN: &str = "none";
 
 /// Whether a lock commit re-pins members by name.
@@ -360,6 +363,34 @@ pub(crate) fn recorded(
         .collect())
 }
 
+/// The pins `rwv member pin` moved `member` off, one after another, to reach
+/// `pin`, newest first, as the commits of `range` record them.
+pub(crate) fn moved_off(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    range: &Range,
+    member: &RepoPath,
+    pin: &CommitId,
+) -> Result<Vec<CommitId>, VcsError> {
+    let mut reached = pin.clone();
+    let mut off = Vec::new();
+    for commit in views.store_handle(vcs, dir)?.history().commits(range)? {
+        let from = commit
+            .annotation_values(KEY)
+            .filter_map(Repin::parse)
+            .find(|repin| {
+                repin.member == *member && repin.to == reached && repin.verb == MEMBER_PIN
+            })
+            .and_then(|repin| repin.from);
+        if let Some(from) = from {
+            reached = from.clone();
+            off.push(from);
+        }
+    }
+    Ok(off)
+}
+
 /// A copy of the replayed `commit` on `parent` whose `rwv.lock` is `lock`,
 /// and whose `rwv.toml` is `manifest` where that is given, its message kept,
 /// each re-pin it records taken through `map` as its lock's pins were; a
@@ -522,6 +553,57 @@ mod tests {
         )
         .unwrap();
         recorded(vcs.as_ref(), &crate::views::Views::new(), dir, &copy).unwrap()
+    }
+
+    /// What [`moved_off`] reads for `m` at pin `d`, where each of `records`
+    /// is a commit's, oldest first.
+    fn moved_off_to_d(records: &[&str]) -> Vec<CommitId> {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        for record in records {
+            let message = format!("lock\n\n{KEY}: {record}");
+            git(dir, &["commit", "-q", "--allow-empty", "-m", &message]);
+        }
+        let tip = CommitId::parse(&git(dir, &["rev-parse", "HEAD"])).unwrap();
+        moved_off(
+            crate::git::git_vcs().as_ref(),
+            &crate::views::Views::new(),
+            dir,
+            &Range::reached_by(&tip),
+            &RepoPath::new("m").unwrap(),
+            &id('d'),
+        )
+        .unwrap()
+    }
+
+    fn record(member: &str, from: char, to: char, verb: &str) -> String {
+        format!(
+            "\"{member}\" {} {} {verb}",
+            id(from).as_str(),
+            id(to).as_str()
+        )
+    }
+
+    #[test]
+    fn the_pins_a_member_was_moved_off_are_followed_back_from_the_pin_it_has() {
+        let (first, second) = (
+            record("m", 'f', 'e', MEMBER_PIN),
+            record("m", 'e', 'd', MEMBER_PIN),
+        );
+        assert_eq!(moved_off_to_d(&[&first, &second]), vec![id('e'), id('f')]);
+        assert_eq!(moved_off_to_d(&[&second, &first]), vec![id('e')]);
+    }
+
+    #[test]
+    fn a_re_pin_of_another_member_by_another_verb_or_to_another_pin_moves_the_member_off_nothing() {
+        for other in [
+            record("n", 'f', 'd', MEMBER_PIN),
+            record("m", 'f', 'd', "member set-branch"),
+            record("m", 'f', 'e', MEMBER_PIN),
+        ] {
+            assert_eq!(moved_off_to_d(&[&other]), Vec::new(), "{other}");
+        }
     }
 
     #[test]

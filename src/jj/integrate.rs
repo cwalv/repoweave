@@ -6,8 +6,8 @@ use super::moved_elsewhere::conflicts_of;
 use super::present::head::{self, RefMove};
 use super::present::merges::{self, Left, Merged, Merger, Stop};
 use super::present::stops::{self, CopySequence, CopyStop, Pick, Recorded, ReplayStop, Step};
-use super::present::{config, index, unsupported};
-use super::{oid, records, OrFailed};
+use super::present::{blobs, config, index, unsupported};
+use super::{oid, reach, records, OrFailed};
 use crate::git::shared::restore_backup::checkouts;
 use crate::git::shared::{
     replay as replay_record, with_trailers, with_trailers_replaced, COPIED_FROM,
@@ -19,12 +19,14 @@ use crate::vcs::{
     Integration, MergeOrder, MessageFrom, NewCommit, On, Outcome, RawRefName, RecordKey, Resumed,
     Rewrites, StoppedKind, TreeFrom, VcsError, Why,
 };
+use gix::bstr::ByteSlice as _;
 use jj_lib::commit::Commit;
 use jj_lib::conflict_labels::ConflictLabels;
 use jj_lib::merge::{Merge, SameChange};
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
-use jj_lib::repo::{MutableRepo, Repo};
+use jj_lib::repo::Repo;
+use jj_lib::settings::SignBehavior;
 use pollster::FutureExt as _;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -335,14 +337,25 @@ pub(super) struct Fresh {
     pub(super) author: Option<CommitId>,
 }
 
-/// Write `fresh`, seen by nothing until a branch takes it.
+/// Write `fresh`, seen by nothing until a branch takes it, and signed where
+/// git signs the commits made here.
 pub(super) fn write(session: &Session, fresh: Fresh) -> Result<CommitId, VcsError> {
-    let mut tx = session.transaction();
-    let made = write_in(session, tx.repo_mut(), fresh)?;
-    Ok(rwv_id(made.id()))
+    write_signed(session, fresh, config::signing_key(&session.git)?)
 }
 
-fn write_in(session: &Session, repo: &mut MutableRepo, fresh: Fresh) -> Result<Commit, VcsError> {
+/// [`write`], for a commit of rwv's own bookkeeping: it costs nobody a use of
+/// their key.
+pub(super) fn write_unsigned(session: &Session, fresh: Fresh) -> Result<CommitId, VcsError> {
+    write_signed(session, fresh, None)
+}
+
+fn write_signed(
+    session: &Session,
+    fresh: Fresh,
+    key: Option<String>,
+) -> Result<CommitId, VcsError> {
+    let mut tx = session.transaction();
+    let repo = tx.repo_mut();
     let parents = match fresh.parents.is_empty() {
         true => vec![repo.store().root_commit_id().clone()],
         false => fresh.parents.iter().map(jj_id).collect(),
@@ -361,21 +374,27 @@ fn write_in(session: &Session, repo: &mut MutableRepo, fresh: Fresh) -> Result<C
         builder.set_change_id(like.change_id().clone());
         builder.set_predecessors(vec![like.id().clone()]);
     }
-    builder
-        .write_hidden()
-        .block_on()
-        .or_failed("write a commit")
+    let what = match key {
+        Some(key) => {
+            builder.set_sign_behavior(SignBehavior::Force);
+            builder.set_sign_key_override(key);
+            "write a signed commit"
+        }
+        None => "write a commit",
+    };
+    let made = builder.write_hidden().block_on().or_failed(what)?;
+    Ok(rwv_id(made.id()))
 }
 
 pub(super) fn paths_with_driver(
-    session: &Session,
+    git: &gix::Repository,
     declared_in: &CommitId,
     paths: Vec<String>,
 ) -> Result<Vec<(String, String)>, VcsError> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    let mut stack = merges::attributes_of(&session.git, declared_in)?;
+    let mut stack = merges::attributes_of(git, declared_in)?;
     let mut found = stack.selected_attribute_matches(["merge"]);
     let mut out = Vec::new();
     for path in paths {
@@ -458,7 +477,7 @@ pub(super) fn resolve_derived(
     if both.is_empty() && !merged.has_conflict() {
         return as_jj(session, merged, String::new());
     }
-    let kept: BTreeMap<String, Side> = paths_with_driver(session, declared_in, both.clone())?
+    let kept: BTreeMap<String, Side> = paths_with_driver(&session.git, declared_in, both.clone())?
         .into_iter()
         .filter_map(|(path, driver)| Some((path, side_kept(&driver)?)))
         .collect();
@@ -636,13 +655,8 @@ pub(super) fn merged_tree(
     let merged = jj_lib::rewrite::merge_commit_trees(repo, &[a.clone(), b.clone()])
         .block_on()
         .or_failed("merge")?;
-    let base = session
-        .git
-        .merge_base(oid(ours), oid(theirs))
-        .or_failed("find a merge base")?
-        .map(|id| super::commit_id(id.detach()));
-    let base = match base {
-        Some(base) => session.commit(&base)?.tree(),
+    let base = match reach::merge_bases(&session.git, ours, theirs)?.first() {
+        Some(base) => session.commit(base)?.tree(),
         None => repo.store().empty_merged_tree(),
     };
     resolve_derived(
@@ -732,6 +746,7 @@ pub(super) fn integrate(
     for commit in incoming {
         unsupported::names_in(&git, commit)?;
     }
+    blobs::before_integrating(&git, &start, &how)?;
     let session = Session::open(at.dir)?;
     let key = how.key().clone();
     match how {
@@ -745,7 +760,7 @@ pub(super) fn integrate(
                 return Err(at.refused(Why::Unsupported, seen));
             }
             let mut left = Vec::new();
-            for id in commits_between(&session, &from, &start)? {
+            for id in commits_between(&session.git, &from, &start)? {
                 let commit = session.commit(&id)?;
                 if commit.tree_ids() != below(&commit)?.tree_ids() {
                     left.extend([Step::Pick(pick(&session, &id)?), Step::Record]);
@@ -832,11 +847,11 @@ pub(super) fn integrate(
 
 /// The commits of `from..to` that are no merge, oldest first.
 fn commits_between(
-    session: &Session,
+    git: &gix::Repository,
     from: &CommitId,
     to: &CommitId,
 ) -> Result<Vec<CommitId>, VcsError> {
-    Ok(between(session, from, to)?
+    Ok(between(git, from, to)?
         .into_iter()
         .filter(|c| c.parents.len() <= 1)
         .map(|c| c.id)
@@ -844,10 +859,14 @@ fn commits_between(
 }
 
 /// The commits of `from..to`, oldest first.
-fn between(session: &Session, from: &CommitId, to: &CommitId) -> Result<Vec<CommitInfo>, VcsError> {
+fn between(
+    git: &gix::Repository,
+    from: &CommitId,
+    to: &CommitId,
+) -> Result<Vec<CommitInfo>, VcsError> {
     use crate::vcs::History as _;
     let history = super::history::JjHistory {
-        opened_at: session.git.common_dir().to_path_buf(),
+        opened_at: git.common_dir().to_path_buf(),
     };
     let mut found = history.commits(&crate::vcs::Range::beyond(to, from))?;
     found.reverse();
@@ -962,7 +981,7 @@ fn replay(
         )?;
     }
     let rewritten = recorded.rewritten(onto);
-    let outcome = replayed(&session, &state, &tip, &recorded)?;
+    let outcome = replayed(&session.git, &state, &tip, &recorded)?;
     let record = Some((state.key.clone(), records::stored(&outcome)));
     let tx = session.transaction();
     session.settle(
@@ -1000,7 +1019,7 @@ fn keeps_emptied(derived: &DerivedContentPolicy) -> bool {
 /// What the replay `state` is of made of each commit, as `recorded` tells it:
 /// no commit's image where that does not account for every commit.
 fn replayed(
-    session: &Session,
+    git: &gix::Repository,
     state: &State,
     tip: &CommitId,
     recorded: &Recorded,
@@ -1009,7 +1028,7 @@ fn replayed(
         unreachable!("a replay's state is one");
     };
     let ids = |from, to| -> Result<Vec<CommitId>, VcsError> {
-        let found = between(session, from, to)?;
+        let found = between(git, from, to)?;
         Ok(found.into_iter().map(|c| c.id).collect())
     };
     let written = ids(onto, tip)?;
@@ -1028,7 +1047,7 @@ fn replayed(
             written,
             superseded: Vec::new(),
         },
-        derived_resolved: dropped_derived(session, from, &state.start, tip)?,
+        derived_resolved: dropped_derived(git, from, &state.start, tip)?,
     })
 }
 
@@ -1051,22 +1070,21 @@ pub(super) fn finished_outside(dir: &Path) -> Result<Option<Outcome>, VcsError> 
     if ended_by_jj(&git)?.is_some() {
         return Ok(None);
     }
-    let session = Session::open(dir)?;
     if let What::Copy { .. } = &state.what {
-        return copied(&session, &state, &tip).map(Some);
+        return copied(&git, &state, &tip).map(Some);
     }
     if let What::Replay { onto, .. } = &state.what {
         let recorded = Recorded::read(&private_dir, &state.start, onto)?;
-        return replayed(&session, &state, &tip, &recorded).map(Some);
+        return replayed(&git, &state, &tip, &recorded).map(Some);
     }
     let What::Merge { with, order, .. } = &state.what else {
         unreachable!("a stop is a replay, a merge or a copy");
     };
-    let parents: Vec<CommitId> = session
-        .commit(&tip)?
+    let parents: Vec<CommitId> = git
+        .find_commit(oid(&tip))
+        .or_failed("read a commit")?
         .parent_ids()
-        .iter()
-        .map(rwv_id)
+        .map(|id| super::commit_id(id.detach()))
         .collect();
     let expected = match order {
         MergeOrder::HeadFirst => [state.start.clone(), with.clone()],
@@ -1081,18 +1099,14 @@ pub(super) fn finished_outside(dir: &Path) -> Result<Option<Outcome>, VcsError> 
 
 /// The derived paths `from..start` changed whose version `tip` does not hold.
 fn dropped_derived(
-    session: &Session,
+    git: &gix::Repository,
     from: &CommitId,
     start: &CommitId,
     tip: &CommitId,
 ) -> Result<Vec<String>, VcsError> {
-    let git = &session.git;
-    let base = git
-        .merge_base(oid(from), oid(start))
-        .or_failed("find a merge base")?
-        .map_or(from.clone(), |id| super::commit_id(id.detach()));
+    let bases = reach::merge_bases(git, from, start)?;
     let (base, start, now) = (
-        index::entries_of(git, &base)?,
+        index::entries_of(git, bases.first().unwrap_or(from))?,
         index::entries_of(git, start)?,
         index::entries_of(git, tip)?,
     );
@@ -1100,7 +1114,7 @@ fn dropped_derived(
         .into_iter()
         .filter(|path| start.get(path) != now.get(path))
         .collect();
-    Ok(paths_with_driver(session, tip, candidates)?
+    Ok(paths_with_driver(git, tip, candidates)?
         .into_iter()
         .filter(|(_, driver)| {
             driver == DERIVED_CONTENT_DRIVER_NAME || driver == RWV_MERGE_DRIVER_NAME
@@ -1125,6 +1139,7 @@ fn stop_replay(
         unreachable!("a replay stops at a commit");
     };
     let old = session.commit(&stopped.commit)?;
+    let signs = config::signs(&session.git)?;
     let mut tx = session.transaction();
     let repo = tx.repo_mut();
     let conflicted = repo
@@ -1159,6 +1174,7 @@ fn stop_replay(
             at: stopped,
             todo: &left[n + 1..],
             keeps_emptied: keeps_emptied(derived),
+            signs,
             message: old.description(),
             author: author_of(&old),
             recorded: &recorded,
@@ -1215,15 +1231,7 @@ fn merge(
     else {
         unreachable!("a merge's state is one");
     };
-    let holds = {
-        let mut walk = session
-            .git
-            .rev_walk([oid(with)])
-            .with_hidden([oid(start)])
-            .all()
-            .or_failed("walk history")?;
-        walk.next().is_none()
-    };
+    let holds = !records::none_reaches(&session.git, with, vec![oid(start)])?;
     if holds && *order == MergeOrder::HeadFirst {
         records::write_record(
             at.common_dir,
@@ -1490,7 +1498,7 @@ fn finish_copy(
     stood: &CommitId,
     tip: &CommitId,
 ) -> Result<Integrated, VcsError> {
-    let outcome = copied(session, state, tip)?;
+    let outcome = copied(&session.git, state, tip)?;
     settle_copy(session, state, (stood, tip), Some(&outcome))?;
     end_stop(&at, state, &outcome)?;
     Ok(Integrated::Done {
@@ -1541,14 +1549,18 @@ fn end_stop(at: &At<'_>, state: &State, outcome: &Outcome) -> Result<(), VcsErro
 /// What each commit of the copy `state` is of became on the branch now at
 /// `tip`, by the line `git cherry-pick -x` leaves in a copy's message, so that
 /// one the operator's own git finished reads the same.
-fn copied(session: &Session, state: &State, tip: &CommitId) -> Result<Outcome, VcsError> {
+fn copied(git: &gix::Repository, state: &State, tip: &CommitId) -> Result<Outcome, VcsError> {
     let What::Copy { commits, .. } = &state.what else {
         unreachable!("a copy's state is one");
     };
-    let written = commits_between(session, &state.start, tip)?;
+    let written = commits_between(git, &state.start, tip)?;
     let mut sources = Vec::new();
     for made in &written {
-        let text = session.commit(made)?.description().to_owned();
+        let commit = git.find_commit(oid(made)).or_failed("read a commit")?;
+        let text = commit
+            .message_raw()
+            .or_failed("read a commit")?
+            .to_str_lossy();
         let source = text.lines().rev().find_map(|line| {
             CommitId::parse(line.trim().strip_prefix(COPIED_FROM)?.strip_suffix(')')?).ok()
         });
@@ -1858,10 +1870,8 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
     let what = || format!("continue the {} jj moved the checkout off", state.label());
     let mut session = Session::open(at.dir)?;
     let mut taken = beyond(&session, &stood.tip, &tip)?;
-    let above = session
-        .git
-        .merge_base(oid(&stood.tip), oid(&tip))
-        .is_ok_and(|base| base.is_some_and(|base| base.detach() == oid(&stood.tip)));
+    let above = reach::merge_bases(&session.git, &stood.tip, &tip)
+        .is_ok_and(|bases| bases.first() == Some(&stood.tip));
     if taken.is_empty() || !above {
         let said = format!(
             "HEAD is at {}, which holds no resolution of the stop; `rwv abort` puts the \
@@ -1936,6 +1946,13 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
         let unnamed = std::mem::replace(&mut tip, made);
         stand_clean(&mut session, &tip, vec![unnamed])?;
         taken = vec![tip.clone()];
+    } else if !matches!(state.what, What::Merge { .. }) && config::signs(&session.git)? {
+        taken = signed(&session, taken)?;
+        let last = taken.last().expect("a resolution was taken").clone();
+        if last != tip {
+            let unsigned = std::mem::replace(&mut tip, last);
+            stand_clean(&mut session, &tip, vec![unsigned])?;
+        }
     }
     let start = state.start.clone();
     let done = match &mut state.what {
@@ -1978,6 +1995,36 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
         }
     };
     Ok(Resumed::Integration(done))
+}
+
+/// `taken`, commits a `jj` command wrote, oldest first: from the first that
+/// has no signature on, each written again with one.
+fn signed(session: &Session, taken: Vec<CommitId>) -> Result<Vec<CommitId>, VcsError> {
+    let mut now: BTreeMap<CommitId, CommitId> = BTreeMap::new();
+    let mut out = Vec::new();
+    for id in taken {
+        let commit = session.commit(&id)?;
+        let was: Vec<CommitId> = commit.parent_ids().iter().map(rwv_id).collect();
+        let stands = |parent: &CommitId| now.get(parent).unwrap_or(parent).clone();
+        let parents: Vec<CommitId> = was.iter().map(stands).collect();
+        if commit.is_signed() && parents == was {
+            out.push(id);
+            continue;
+        }
+        let made = write(
+            session,
+            Fresh {
+                tree: commit.tree(),
+                parents,
+                message: commit.description().to_owned(),
+                like: Some(id.clone()),
+                author: Some(id.clone()),
+            },
+        )?;
+        out.push(made.clone());
+        now.insert(id, made);
+    }
+    Ok(out)
 }
 
 fn beyond(session: &Session, from: &CommitId, to: &CommitId) -> Result<Vec<CommitId>, VcsError> {
@@ -2141,6 +2188,8 @@ pub(super) fn changed_tree(
 mod beside_git_tests;
 #[cfg(test)]
 mod replay_tests;
+#[cfg(all(test, unix))]
+mod signing_tests;
 #[cfg(test)]
 mod stops_beside_git_tests;
 #[cfg(test)]

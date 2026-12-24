@@ -48,7 +48,10 @@ the caller read, and says what happened.
   say to; git: `fetch.pruneTags`); no local branch and no checkout moves. Its
   effect names each remote copy and each tag it wrote or pruned. A copy whose new
   tip does not descend from its old one keeps the old tip as a backup marked
-  `Superseded`.
+  `Superseded`. A tag a remote moved to another commit is left where it is and
+  returned with both commits, not counted a failure of the remote; **`take_tags`**,
+  under the same claim, moves the ones core judged no live lock pins, and its
+  effect names each tag it wrote.
 - **`write_commit`** writes one commit and moves no ref. A branch takes it by
   `move_branch` or by a bring. `compose_rewrites` folds core's own rewrite of an
   integration's result into that integration's record, refusing a commit the
@@ -250,7 +253,8 @@ Every operation and recovery rule reads each record in one form:
 - a carry's phase from its marker only;
 - the branch a set-back left from its checkout record, never a log message;
 - set-aside edits from backups of the set-aside mark only, never the VCS's stash;
-- standing from the newest `HEAD` log entry's commit only.
+- standing from the `HEAD` log's commits, and whether an entry has a message,
+  only.
 
 A ref in rwv's namespace that no key, backup or record names (a key-only savepoint
 name an earlier release wrote, a namespace a later release added) is read as

@@ -2,7 +2,7 @@
 //! staged is lost when a checkout moves. jj-lib's own index writers are
 //! private, rebuild it from a tree, and list new files as intent-to-add.
 
-use super::filters;
+use super::{filters, modes};
 use crate::jj::{failed, oid, OrFailed};
 use crate::vcs::{CommitId, VcsError};
 use gix::bstr::{BStr, ByteSlice};
@@ -20,7 +20,10 @@ pub(in crate::jj) fn open(repo: &gix::Repository) -> Result<File, VcsError> {
             repo.index_path(),
         ));
     }
-    let mut index = repo.open_index().or_failed("read the index")?;
+    let mut index = repo.open_index().or_failed(&format!(
+        "read the index of {}",
+        repo.workdir().unwrap_or(repo.git_dir()).display()
+    ))?;
     open_out(repo, &mut index)?;
     if crate::engine::only_reads() {
         super::sparse::mark_in(repo, &mut index)?;
@@ -139,17 +142,25 @@ pub(in crate::jj) fn entries_of(
         .tree_id()
         .or_failed("read a commit's tree")?
         .detach();
-    entries_of_tree(repo, tree)
+    entries_in(repo, tree, &format!("read the files of commit {commit}"))
 }
 
 pub(in crate::jj) fn entries_of_tree(
     repo: &gix::Repository,
     tree: gix::ObjectId,
 ) -> Result<Entries, VcsError> {
+    entries_in(repo, tree, "read a tree")
+}
+
+fn entries_in(
+    repo: &gix::Repository,
+    tree: gix::ObjectId,
+    what: &str,
+) -> Result<Entries, VcsError> {
     if tree == gix::ObjectId::empty_tree(repo.object_hash()) {
         return Ok(Entries::new());
     }
-    let state = repo.index_from_tree(&tree).or_failed("read a tree")?;
+    let state = repo.index_from_tree(&tree).or_failed(what)?;
     Ok(state
         .entries()
         .iter()
@@ -224,6 +235,13 @@ pub(in crate::jj) fn bring(
 /// Rebuild the index as `to`, dropping whatever was staged.
 pub(in crate::jj) fn reset(repo: &gix::Repository, to: &Entries) -> Result<(), VcsError> {
     reset_unmerged(repo, to, &BTreeMap::new())
+}
+
+/// The files of `head` that `index` has too. A merge that stopped took what it
+/// deletes out of the index and the checkout, and HEAD still has it.
+pub(in crate::jj) fn still_indexed(mut head: Entries, index: &File) -> Entries {
+    head.retain(|path, _| index.entry_range(path.as_str().into()).is_some());
+    head
 }
 
 /// Rebuild the index as `to`, each of `conflicts` unmerged.
@@ -397,7 +415,31 @@ pub(in crate::jj) fn write_tree(
         tree.upsert(path.as_str(), kind_of(path, *mode)?, *id)
             .or_failed("write a tree")?;
     }
-    Ok(tree.write().or_failed("write a tree")?.detach())
+    written(repo, tree)
+}
+
+/// `tree`, written. gix requires each file it holds to be in the store, which
+/// in a partial clone those outside a sparse set never were.
+fn written(
+    repo: &gix::Repository,
+    mut tree: gix::object::tree::Editor<'_>,
+) -> Result<gix::ObjectId, VcsError> {
+    use gix::validate::path::component;
+    if !super::blobs::is_partial(repo) {
+        return Ok(tree.write().or_failed("write a tree")?.detach());
+    }
+    let protects = component::Options {
+        protect_windows: cfg!(windows),
+        ..Default::default()
+    };
+    tree.detach().write(|tree| {
+        for entry in &tree.entries {
+            let link = entry.mode.is_link().then_some(component::Mode::Symlink);
+            gix::validate::path::component(entry.filename.as_ref(), link, protects)
+                .or_failed("write a tree")?;
+        }
+        Ok(repo.write_object(tree).or_failed("write a tree")?.detach())
+    })
 }
 
 /// What each path is to hold; `None` for nothing.
@@ -426,7 +468,7 @@ pub(in crate::jj) fn changed_tree(
                 .or_failed("write a tree")?;
         }
     }
-    Ok(tree.write().or_failed("write a tree")?.detach())
+    written(repo, tree)
 }
 
 pub(in crate::jj) fn is_directory(
@@ -458,6 +500,15 @@ pub(in crate::jj) fn cut_off_by<'a>(top: &Path, path: &'a str) -> Option<&'a str
             let stands = top.join(above).symlink_metadata();
             stands.is_ok_and(|meta| !meta.is_dir())
         })
+}
+
+/// The mode `index` has for `path`, in a conflict that of HEAD's side first, as
+/// git takes it.
+fn held_mode(index: &File, path: &str) -> Option<Mode> {
+    [Stage::Unconflicted, Stage::Ours, Stage::Base, Stage::Theirs]
+        .into_iter()
+        .find_map(|stage| index.entry_by_path_and_stage(path.into(), stage))
+        .map(|entry| entry.mode)
 }
 
 /// The blob git would store for the file at `path`, line endings converted
@@ -494,23 +545,8 @@ pub(in crate::jj) fn stored(
     let mut file = std::fs::File::open(&at).or_failed("read a file")?;
     let content = filters::Converter::beside(repo, index)?.to_git(path, &mut file)?;
     let id = repo.write_blob(content).or_failed("store a file")?.detach();
-    let mode = match executable(repo, &meta) {
-        true => Mode::FILE_EXECUTABLE,
-        false => Mode::FILE,
-    };
+    let mode = modes::of_file(repo, &meta, held_mode(index, path));
     Ok(Some((mode, id)))
-}
-
-#[cfg(unix)]
-fn executable(repo: &gix::Repository, meta: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    repo.config_snapshot().boolean("core.fileMode") != Some(false)
-        && meta.permissions().mode() & 0o111 != 0
-}
-
-#[cfg(not(unix))]
-fn executable(_: &gix::Repository, _: &std::fs::Metadata) -> bool {
-    false
 }
 
 /// [`Staging`](crate::vcs::Staging), on git's index.

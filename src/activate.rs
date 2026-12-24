@@ -1166,10 +1166,8 @@ fn author_and_surface(
         }
         ActivationMode::Materialize(consent) => {
             let views = &crate::views::Views::new();
-            let dirty_before: BTreeSet<String> = views
-                .checkout(project_vcs, ctx_base.output_dir())
-                .map(|view| view.reported_paths().into_iter().collect())
-                .unwrap_or_default();
+            let dirty_before =
+                changed_tracked(project_vcs, views, ctx_base.output_dir())?.unwrap_or_default();
             let stripped = strip_disabled_integrations(root, integrations, manifest, ctx_base)?;
             commit_rwv_writes(
                 project_vcs,

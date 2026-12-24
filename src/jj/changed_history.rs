@@ -4,12 +4,13 @@
 //! short, by a replace ref. And a store put back from a backup lacks commits
 //! that jj's own operations name.
 
-use super::{commit_id, failed, OrFailed};
+use super::{commit_id, failed, set_aside, OrFailed};
 use crate::vcs::VcsError;
 use gix::bstr::ByteSlice as _;
 use jj_lib::default_index::DefaultIndexStore;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::RepoLoader;
+use jj_lib::view::View;
 use pollster::FutureExt as _;
 use std::path::Path;
 
@@ -55,6 +56,19 @@ pub(super) fn renew_index(git: &gix::Repository, home: &Path) -> Result<(), VcsE
     crate::durable_file::replace(&note, &altered).or_failed("index the history again")
 }
 
+/// A commit `view` names that git does not hold.
+pub(super) fn lacked_by(
+    git: &gix::Repository,
+    jj: &RepoLoader,
+    view: &View,
+) -> Option<gix::ObjectId> {
+    view.heads()
+        .iter()
+        .filter(|head| *head != jj.store().root_commit_id())
+        .map(|head| gix::ObjectId::from_bytes_or_panic(head.as_bytes()))
+        .find(|head| !git.has_object(*head))
+}
+
 /// Refuse a jj store whose latest operation names a commit git does not hold.
 pub(super) fn refuse_commits_git_lacks(
     jj: &RepoLoader,
@@ -66,23 +80,14 @@ pub(super) fn refuse_commits_git_lacks(
     for operation in latest.or_failed(what)? {
         let operation = jj.load_operation(&operation).block_on().or_failed(what)?;
         let view = operation.view().block_on().or_failed(what)?;
-        let lacks = view
-            .heads()
-            .iter()
-            .filter(|head| *head != jj.store().root_commit_id())
-            .map(|head| gix::ObjectId::from_bytes_or_panic(head.as_bytes()))
-            .find(|head| !git.has_object(*head));
-        if let Some(head) = lacks {
-            let store = home.join(".jj");
+        if let Some(head) = lacked_by(git, jj, &view) {
             return Err(failed(
                 format!("open jj's store in {}", home.display()),
                 format!(
-                    "it names commit {}, which the git repository does not hold, as after \
-                     the repository alone was restored from a backup; remove {}, which holds \
-                     jj's own log of operations and none of your files, and rwv makes it \
-                     again from the repository",
+                    "it names commit {}, which the git repository does not hold, as after the \
+                     repository alone was restored from a backup.\n{}",
                     commit_id(head).short(),
-                    store.display()
+                    set_aside::way_out(jj, git, home)
                 ),
             ));
         }

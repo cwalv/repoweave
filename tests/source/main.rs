@@ -49,6 +49,7 @@ mod integration_context_seal_test;
 mod integrations_no_container_kind_probe_test;
 mod issue_source_compile_fail_test;
 mod jj_engine_names_what_git_does_test;
+mod jj_history_walks_leave_out_in_one_place_test;
 mod legacy_workweave_marker_one_reader_test;
 mod lock_write_route_census_test;
 mod managed_write_route_test;
