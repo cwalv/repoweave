@@ -1,6 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod content_check_test;
 mod dependent_choices_test;
 mod finished_with_git_test;
 mod git_spawns_test;

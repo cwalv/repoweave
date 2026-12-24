@@ -11,6 +11,7 @@ pub mod pause;
 pub mod records;
 pub mod refusal_census;
 pub mod savepoint;
+pub mod scenario_content;
 pub mod scenario_doc;
 pub mod scenario_invariants;
 pub mod scenario_runner;

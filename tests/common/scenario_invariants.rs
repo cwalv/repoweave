@@ -46,6 +46,9 @@
 //!   its new tip is the landing's merge onto such a branch: that branch's tip
 //!   is its first parent. With no landing standing, a merge of a branch into
 //!   its target that way round breaks the chain.
+//! - **content lost**: what a checkout held that no commit holds is gone,
+//!   stated with its canaries and its collision run in
+//!   `tests/common/scenario_content.rs`.
 //! - **replay record left**: a record of what a replay made, kept in a
 //!   checkout's git dir, in a place that holds no operation's record or
 //!   lease, so nothing will read it again.
@@ -72,6 +75,7 @@ use std::path::{Path, PathBuf};
 
 use repoweave::manifest::Role;
 
+use super::scenario_content::Lost;
 use super::scenario_sandbox::{Place, Remote, RemoteKind, Repo, Sandbox, Store, RECORDS_BRANCH};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -106,6 +110,7 @@ pub enum Invariant {
     DeclaredBranchesMoveForward,
     TargetsKeepFirstParents,
     NoReplayRecordOutlivesItsOp,
+    NoContentLost,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,6 +155,7 @@ pub enum Violation {
         repo: Repo,
         record: String,
     },
+    ContentLost(Lost),
 }
 
 impl Violation {
@@ -162,6 +168,7 @@ impl Violation {
             Violation::DeclaredMovedBack { .. } => Invariant::DeclaredBranchesMoveForward,
             Violation::FirstParentsBroken { .. } => Invariant::TargetsKeepFirstParents,
             Violation::ReplayRecordLeft { .. } => Invariant::NoReplayRecordOutlivesItsOp,
+            Violation::ContentLost(_) => Invariant::NoContentLost,
         }
     }
 }
@@ -229,6 +236,7 @@ impl fmt::Display for Violation {
                 "{place:?} {}: replay record {record} is left with no operation to read it",
                 repo.name()
             ),
+            Violation::ContentLost(lost) => write!(f, "{lost}"),
         }
     }
 }
@@ -251,6 +259,8 @@ pub struct Allowance {
     /// member, or a clone of one.
     pub may_leave_unresolved: Vec<Repo>,
     pub writes: Vec<RemoteWrite>,
+    /// Paths, relative to a checkout, whose content the step may drop.
+    pub may_drop: Vec<String>,
 }
 
 /// A remote write a step is attributed with.
@@ -346,7 +356,7 @@ pub enum Record {
 /// A records branch's entries, keyed by the weave branch each describes.
 pub type Records = BTreeMap<String, Record>;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
     reachable: BTreeMap<Repo, BTreeSet<String>>,
     reachable_in_store: BTreeMap<PathBuf, BTreeSet<String>>,
