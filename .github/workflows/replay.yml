@@ -1,0 +1,98 @@
+# Replays past landings: each kind of test on each commit a shared line landed, so that
+# it can be said which kind would have caught what. Started by a push to jj-line whose
+# newest commit says [replay]; judges nothing, keeps every log.
+name: replay of past landings (advisory)
+
+on:
+  push:
+    branches: [jj-line]
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: stable
+
+jobs:
+  replay:
+    name: ${{ matrix.kind }} at ${{ matrix.at }}
+    if: ${{ contains(github.event.head_commit.message, '[replay]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      max-parallel: 14
+      matrix:
+        kind: [unit, contract, e2e]
+        at:
+          - 78a0fd42682fddfc463e9d9db92b10a988320422
+          - 20b7f3a79ccca85bd4b9716e0860f7f1cfd99e19
+          - 1e8de2651f0932251f65081a389d08a965f305b7
+          - faf44bbb61c72d77c8981d487e58589af4b0abb0
+          - 5abdaa98a6fafd032ad2a8134aadb93587d7ef53
+          - 8a87c166fb7cb5087e8030bb41640403e86f3d6c
+          - 1b054c352d44bc439f5801163d74e6bc2fece1f1
+          - 81ef71c2c989e700270b195249f3e2c14609d5f1
+          - 49967b909b55942c5833b749c9303c0ee8d9d05f
+          - 8a639d2ad5371715b2a2f2ea97209188ad6788aa
+          - da396fa586b59ec157880c99a20384c6f3dca0e4
+          - 2a01a8e3d1067515fecba65dc093081e28fbc0ee
+          - 2329074a829ca6a246314acf4955f50a668bd4a4
+          - 97713240d1a3053e7b3f2bfb7d2dd9e1b7f480f7
+          - cd02ebeedc6694772ed944cd80b86017c6d67f4b
+          - f4455ae04a8f056bc719d06d5294df1305c01359
+          - 790a22b9b28e810825b3be4919c11eb9cc959382
+          - e4f47bf7ea0f7f8b4779db4e7d3aa0b805922cea
+          - 94456cb083d013da4c15089b72005729ec799b33
+          - bab5ec2e9b900e9eaa7487cf7ad3cb43aa13416c
+          - e190b4eb7a6df606619098756e288fcdcdd3c52f
+          - 5791be2509b78db47442910790bf92d8325fd20a
+          - 878bf53f85590170496e8c59836d30b9e173ca73
+          - 094ed205e467576eb45bb97e7ca8d362fb1338ed
+          - 4591ce0a48215c0f2ebb0b27db7ad7c6a1d3b4f7
+          - 178212a30c4163a48bebad13c22e296cef54fce2
+          - 7d4bd5f20d9d8b4022b13b88509ce7f620d52065
+          - d0038af2ea87a096c45221e57b763b4c9ea4719c
+          - 06912a7ba2aefb1db0bdd2ccaa42de7aa30e47b8
+          - 9336785dfb70b94555f6892a196018e8d0d81c00
+          - 3fc81cc3337ae52aea49e0e2820e01d985c29984
+          - 4a77cc7cf9d6d46f37a4cc748fcddb55e6ec7720
+          - 7aa908e2922e4e74b2b6f74bafd0328e467b3b03
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.at }}
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+      - name: Cache the pinned cargo-nextest
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/rwv/nextest
+          key: nextest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.config/nextest.toml', 'scripts/nextest-pinned.sh') }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: jj-replay
+          save-if: ${{ matrix.kind == 'unit' }}
+      - name: Run this kind
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          dir="$(scripts/nextest-pinned.sh)"; [ -z "$dir" ] || PATH="$dir:$PATH"
+          cargo nextest run --config-file .config/nextest.toml --release --features jj-engine,test-pause --no-run 2>&1 | tail -2
+          mkdir -p "$RUNNER_TEMP/t"; export TMPDIR="$RUNNER_TEMP/t"
+          cargo nextest run --config-file .config/nextest.toml --profile "kind-$KIND" --release --features jj-engine,test-pause \
+            --no-fail-fast --retries 1 --status-level all --final-status-level fail --color never >"$RUNNER_TEMP/replay.log" 2>&1 || true
+          grep -E '^ +Summary ' "$RUNNER_TEMP/replay.log" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: replay-${{ matrix.at }}-${{ matrix.kind }}
+          path: ${{ runner.temp }}/replay.log
