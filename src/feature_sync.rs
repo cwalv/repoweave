@@ -2507,10 +2507,13 @@ fn take_member(
     let attached = match views.on(vcs, dir)?.attached() {
         Some(attached) => attached.clone(),
         None => {
-            return Err(crate::untokened!(
-                EnvironmentPassthrough,
-                "{path}: left its branch during the sync; `{}` puts everything back as it was",
-                crate::op_state::abort_command_at(sync.ctx.active_path())
+            return Err(crate::refusal::refusal(
+                RefusalKind::OpParked,
+                format!(
+                    "rwv sync: {path} left its branch during the sync; `{}` puts everything back \
+                     as it was",
+                    crate::op_state::abort_command_at(sync.ctx.active_path())
+                ),
             ))
         }
     };

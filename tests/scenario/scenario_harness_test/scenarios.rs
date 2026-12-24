@@ -29897,7 +29897,9 @@ pub fn a_rebase_left_by_a_quit_where_it_failed_to_commit_is_aborted(
     ]);
     if let AfterTheQuit::Continue = then {
         steps.push(
-            Step::rwv(&ww("w1"), &["sync", "--continue"]).claim(Claim::OutputContains("rwv abort")),
+            Step::rwv(&ww("w1"), &["sync", "--continue"])
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .claim(Claim::OutputContains("rwv abort")),
         );
     }
     steps.extend([
