@@ -327,8 +327,8 @@ defect it guards:
 
 `scripts/mutants-on-diff.py --base <rev> [--rev <rev>]` writes a fault into
 each source line the diff changed, one build per fault, and runs the unit
-tests of the touched modules. It is called by a choreographer on the machine
-that builds fast, not by CI or `scripts/ci-local.sh`. The cargo-mutants
+tests of the touched modules. It is run by hand on the machine that builds
+fast before a change lands, not by CI or `scripts/ci-local.sh`. The cargo-mutants
 release is `.config/mutants-version`, installed by `scripts/mutants-pinned.sh`
 as nextest's is. The fault is in the source, never behind an environment
 variable: many tests start rwv with a cleared environment, so a variable does
@@ -337,9 +337,9 @@ not arrive and the run would say that nothing catches the guard.
 A missed mutant is reported as one of two results. *Never run*: no line of
 its span ran under the chosen tests, so the test is missing or not chosen
 (`--also` names more tests). *Ran, no test failed*: the line ran and every
-test passed with the fault in. A mutant in code that refuses, keeps or restores
-stops the landing until it has a test or a written reason; elsewhere it is a
-note. A build killed by signal 9 is no result and is run again.
+test passed with the fault in. A survivor in code that refuses, keeps or
+restores needs a test or a written reason before the change lands; elsewhere it
+is a note. A build killed by signal 9 is no result and is run again.
 
 cargo-mutants makes no fault of an `if` condition or of a closure's result,
 only of operators, match guards, function results and struct fields; a guard
