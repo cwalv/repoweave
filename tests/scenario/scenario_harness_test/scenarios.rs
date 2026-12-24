@@ -16166,6 +16166,52 @@ pub fn cherry_pick_a_manifest_conflict_stops() -> Scenario {
     scenario("cherry-pick a manifest conflict stops", steps)
 }
 
+/// The side a hand resolution of `rwv.toml` starts from.
+#[derive(Clone, Copy)]
+pub enum ResolvedFrom {
+    ThisBranch,
+    ThePickedCommit,
+}
+
+/// [`PortedText::TablesChangedAtTheSameKey`], resolved to one side whole with
+/// a comment added: the port's commit and the working copy both hold the
+/// comment, beside this branch's member entries.
+pub fn cherry_pick_a_comment_in_the_manifest_resolution_is_kept(from: ResolvedFrom) -> Scenario {
+    let (side, resolved, commented) = match from {
+        ResolvedFrom::ThisBranch => (
+            "--ours",
+            "copy = [\"b3\"]",
+            "# settled by hand\ncopy = [\"b3\"]",
+        ),
+        ResolvedFrom::ThePickedCommit => (
+            "--theirs",
+            "copy = [\"b2\"]",
+            "# settled by hand\ncopy = [\"b2\"]",
+        ),
+    };
+    let mut steps = text_merged_port(PortedText::TablesChangedAtTheSameKey);
+    steps.extend([
+        Step::rwv(&ww("p"), &["cherry-pick", "main"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked)),
+        Step::git(&ww("p"), Repo::Proj, &["checkout", side, "rwv.toml"]),
+        Step::hand_edit(&ww("p"), Repo::Proj, "rwv.toml", resolved, commented),
+        Step::rwv_printed_holding(&ww("p"), "git -C", "add").expect(Exit::Succeeds),
+        Step::rwv_printed_exactly(&ww("p"), "rwv cherry-pick --continue")
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("ported")),
+        Step::git(&ww("p"), Repo::Proj, &["show", "HEAD:rwv.toml"])
+            .claim(Claim::OutputContains(commented))
+            .claim(Claim::OutputContains("branch = \"stable-app\"")),
+        Step::git(
+            &ww("p"),
+            Repo::Proj,
+            &["diff", "--exit-code", "HEAD", "--", "rwv.toml"],
+        )
+        .expect(Exit::Succeeds),
+    ]);
+    scenario("cherry-pick a comment in the manifest resolution", steps)
+}
+
 /// [`cherry_pick_a_key_the_text_merge_moved_stops`], abandoned.
 pub fn cherry_pick_a_key_the_text_merge_moved_aborts() -> Scenario {
     let mut steps = text_merged_port(PortedText::KeyMovedUnderANewTable);
@@ -20529,6 +20575,41 @@ pub fn cherry_pick_project_conflict() -> Scenario {
             .claim(Claim::OutputLacks("rwv.")),
     ]);
     scenario("cherry-pick project conflict continued", steps)
+}
+
+/// `cherry-pick-conflict` in the project repo, where the operator also
+/// comments `rwv.toml`, which is in no conflict: `--continue` commits the
+/// comment and leaves it in the working copy.
+pub fn cherry_pick_project_conflict_keeps_a_manifest_comment() -> Scenario {
+    let commented = "# settled by hand\n[integrations.vscode-workspace]";
+    let mut steps = project_conflicting_port();
+    steps.extend([
+        Step::git(&ww("p"), Repo::Proj, &["checkout", "--theirs", "notes.txt"]),
+        Step::hand_edit(
+            &ww("p"),
+            Repo::Proj,
+            "rwv.toml",
+            "[integrations.vscode-workspace]",
+            commented,
+        ),
+        Step::git(&ww("p"), Repo::Proj, &["add", "notes.txt", "rwv.toml"]),
+        Step::rwv(&ww("p"), &["cherry-pick", "--continue"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("ported")),
+        Step::git(&ww("p"), Repo::Proj, &["show", "HEAD:rwv.toml"])
+            .claim(Claim::OutputContains(commented))
+            .claim(Claim::OutputLacks("recurse-submodules")),
+        Step::git(
+            &ww("p"),
+            Repo::Proj,
+            &["diff", "--exit-code", "HEAD", "--", "rwv.toml"],
+        )
+        .expect(Exit::Succeeds),
+    ]);
+    scenario(
+        "cherry-pick project conflict with a manifest comment",
+        steps,
+    )
 }
 
 /// `cherry-pick-conflict` in the project repo, which the operator resolves

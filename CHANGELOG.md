@@ -173,6 +173,16 @@ stands in the working copy and leaves it alone. At every `rwv.toml` stop (sync,
 land, pull, cherry-pick), `--keep working` refuses, naming the line, when the
 file does not parse, and changes nothing.
 
+### Fixed: `rwv cherry-pick --continue` keeps what you wrote into `rwv.toml` at the stop
+
+A cherry-pick stopped on a conflict in `rwv.toml`. You resolved it to your
+branch's side, added a comment, marked it resolved and continued: rwv said
+"ported" and put your branch's old file back, so the comment was in no commit
+and no file. The same happened to any edit of `rwv.toml` made while the
+cherry-pick was stopped on another project file. The continue now edits only
+what a cherry-pick never ports, the member entries and `history`, back to your
+branch's, and leaves every other line as you wrote it.
+
 ### `rwv --version` from a `cargo build` in a checkout names no commit
 
 A binary built with `cargo build` or `cargo install --path` inside a checkout

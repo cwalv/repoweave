@@ -2085,6 +2085,7 @@ fn commit_project(
         }
     };
     conflicted.retain(|p| p != LockFile::FILE_NAME);
+    let settled_by_hand = !applied && !conflicted.iter().any(|p| p == Manifest::FILE_NAME);
 
     let manifest_path = dir.join(Manifest::FILE_NAME);
     let ours_text = views
@@ -2114,9 +2115,11 @@ fn commit_project(
     }
     if ported.conflicted.is_empty() {
         conflicted.retain(|p| p != Manifest::FILE_NAME);
-        let settled = with_tables(ours, &theirs, &ported.taken);
-        let (settled_text, _) = Manifest::edit_text(&ours_text, |m| *m = settled)?;
-        crate::durable_file::replace(&manifest_path, settled_text.as_bytes())?;
+        if !settled_by_hand {
+            let settled = with_tables(ours, &theirs, &ported.taken);
+            let (settled_text, _) = Manifest::edit_text(&ours_text, |m| *m = settled)?;
+            crate::durable_file::replace(&manifest_path, settled_text.as_bytes())?;
+        }
     } else if applied && differs.is_empty() && conflicted.iter().any(|p| p == Manifest::FILE_NAME) {
         crate::durable_file::replace(&manifest_path, ours_text.as_bytes())?;
     }
@@ -2140,11 +2143,12 @@ fn commit_project(
     }
     let lock = crate::lock::with_pins(ours, held_lock.as_ref(), pins.iter().map(|(p, c)| (p, c)));
     crate::lock::write_lock_in(views, &lock, dir)?;
-    let settled_files: Vec<&str> = if conflicted.iter().any(|p| p == Manifest::FILE_NAME) {
-        vec![LockFile::FILE_NAME]
-    } else {
-        vec![Manifest::FILE_NAME, LockFile::FILE_NAME]
-    };
+    let settled_files: Vec<&str> =
+        if settled_by_hand || conflicted.iter().any(|p| p == Manifest::FILE_NAME) {
+            vec![LockFile::FILE_NAME]
+        } else {
+            vec![Manifest::FILE_NAME, LockFile::FILE_NAME]
+        };
     views.stage(vcs, dir, crate::vcs::Staging::Add(&settled_files))?;
 
     if !conflicted.is_empty() {
@@ -2203,33 +2207,24 @@ fn commit_project(
         ));
     }
 
-    if !ported.conflicted.is_empty() {
-        let mut resolved = match Manifest::from_path(&manifest_path) {
-            Ok(resolved) => resolved,
-            Err(error) => {
-                return Err(crate::project_merge::unparseable_result(
-                    vcs,
-                    &label,
-                    dir,
-                    (
-                        &crate::op_state::resume_command(OpVerb::CherryPick),
-                        crate::project_merge::Produced::ResolvedCopy,
-                    ),
-                    &error,
-                ))
-            }
-        };
+    if settled_by_hand || !ported.conflicted.is_empty() {
+        if let Err(error) = Manifest::from_path(&manifest_path) {
+            return Err(crate::project_merge::unparseable_result(
+                vcs,
+                &label,
+                dir,
+                (
+                    &crate::op_state::resume_command(OpVerb::CherryPick),
+                    crate::project_merge::Produced::ResolvedCopy,
+                ),
+                &error,
+            ));
+        }
         if !crate::op_state::manifest_kept_working(&op.workspace) {
-            resolved.history = ours.history;
-            resolved.keep_repositories_of(ours);
-            if resolved.declares_same(ours) {
-                crate::durable_file::replace(&manifest_path, ours_text.as_bytes())?;
-            } else {
-                Manifest::edit_file(&manifest_path, |m| {
-                    m.history = ours.history;
-                    m.keep_repositories_of(ours);
-                })?;
-            }
+            Manifest::edit_file(&manifest_path, |m| {
+                m.history = ours.history;
+                m.keep_repositories_of(ours);
+            })?;
         }
         views.stage(vcs, dir, crate::vcs::Staging::Add(&[Manifest::FILE_NAME]))?;
     }

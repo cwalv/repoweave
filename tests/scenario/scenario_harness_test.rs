@@ -2382,6 +2382,10 @@ every_scenario!(
     abort_over_a_half_made_member_checkout,
     cherry_pick_a_table_both_sides_changed_takes_the_text_merge,
     cherry_pick_a_manifest_conflict_stops,
+    cherry_pick_a_comment_in_the_manifest_resolution_is_kept(scenarios::ResolvedFrom::ThisBranch),
+    cherry_pick_a_comment_in_the_manifest_resolution_is_kept(
+        scenarios::ResolvedFrom::ThePickedCommit
+    ),
     cherry_pick_a_key_the_text_merge_moved_stops,
     cherry_pick_a_key_the_text_merge_moved_aborts,
     cherry_pick_text_merge_matching_the_values_passes(false),
@@ -2395,6 +2399,7 @@ every_scenario!(
     cherry_pick_op_start_killed,
     cherry_pick_continue_rechecks_members,
     cherry_pick_project_conflict,
+    cherry_pick_project_conflict_keeps_a_manifest_comment,
     cherry_pick_project_conflict_aborts,
     cherry_pick_killed_after_each_move,
     pr_closed_unmerged,
@@ -7689,6 +7694,32 @@ fn cherry_pick_two_tables_stop_aborts() {
 #[test]
 fn cherry_pick_a_manifest_conflict_stops() {
     runner::run(scenarios::cherry_pick_a_manifest_conflict_stops()).assert_fully_decided_green();
+}
+
+#[test]
+fn cherry_pick_a_comment_in_a_resolution_to_this_branchs_manifest_is_kept() {
+    runner::run(
+        scenarios::cherry_pick_a_comment_in_the_manifest_resolution_is_kept(
+            scenarios::ResolvedFrom::ThisBranch,
+        ),
+    )
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn cherry_pick_a_comment_in_a_resolution_to_the_picked_manifest_is_kept() {
+    runner::run(
+        scenarios::cherry_pick_a_comment_in_the_manifest_resolution_is_kept(
+            scenarios::ResolvedFrom::ThePickedCommit,
+        ),
+    )
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn cherry_pick_a_manifest_comment_made_at_another_files_stop_is_kept() {
+    runner::run(scenarios::cherry_pick_project_conflict_keeps_a_manifest_comment())
+        .assert_fully_decided_green();
 }
 
 #[test]
