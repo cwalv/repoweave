@@ -64,9 +64,20 @@ fn the_git_config_a_test_reads_is_the_wrappers_not_the_callers() {
     ] {
         let seen = through_the_wrapper(
             home.path(),
-            &["sh", "-c", &format!("git config --get-all {key} || true")],
+            &[
+                "sh",
+                "-c",
+                &format!("git config --show-scope --get-all {key} || true"),
+            ],
         );
-        assert_eq!(seen.trim(), expected, "git config {key}");
+        // An installed git may bring a file of its own, whose scope it calls system or unknown.
+        let seen: Vec<&str> = seen
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .filter(|(scope, _)| matches!(*scope, "global" | "local" | "worktree" | "command"))
+            .map(|(_, value)| value)
+            .collect();
+        assert_eq!(seen.join("\n"), expected, "git config {key}");
     }
 }
 
