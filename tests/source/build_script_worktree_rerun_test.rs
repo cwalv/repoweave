@@ -256,14 +256,14 @@ fn describe_off_in_the_config_watches_nothing_in_git() {
     assert!(
         after_commit.status.success()
             && after_commit_log.contains("Fresh buildrs-worktree-probe")
-            && !after_commit_log.contains("build-script-build`"),
+            && !ran_the_build_script(&after_commit_log),
         "with RWV_DESCRIBE off, a commit re-ran the build script:\n{after_commit_log}"
     );
 
     let on = cargo_build_verbose_with(&own, &target_dir, &[("RWV_DESCRIBE", "on")]);
     let on_log = String::from_utf8_lossy(&on.stderr);
     assert!(
-        on.status.success() && on_log.contains("build-script-build`"),
+        on.status.success() && ran_the_build_script(&on_log),
         "RWV_DESCRIBE=on in the environment did not override the config:\n{on_log}"
     );
 
