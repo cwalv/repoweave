@@ -551,7 +551,27 @@ fn a_merge_and_a_copy_hold_for_an_ignored_file_until_it_is_moved_away() {
 #[test]
 fn an_ignored_file_at_the_path_in_conflict_holds_the_merge_that_would_stop_there() {
     let (_, base, ours, theirs) = DELETED_BY_US;
-    let renamed: [Change; 3] = [
+    let merge = |t: &Twins| t.merge_with(key());
+    for how in [merge as fn(&Twins) -> _, copy_theirs] {
+        let twins = Twins::new(base, ours, theirs);
+        let dir = &twins.by_jj;
+        std::fs::write(dir.join(".git/info/exclude"), "f\n").unwrap();
+        put(dir, "f", "mine\n");
+        let before = (id(dir, "main"), stands(dir));
+        let refused = how(&twins).unwrap_err();
+        assert_eq!(refused.in_the_way().unwrap(), ["f (ignored)"]);
+        assert_eq!((id(dir, "main"), stands(dir)), before);
+        std::fs::rename(dir.join("f"), dir.with_file_name("away")).unwrap();
+        let made = how(&twins).unwrap();
+        assert!(matches!(made, Integrated::Stopped { .. }), "{made:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("f")).unwrap(), "theirs\n");
+    }
+}
+
+/// Nothing is written at the old name of a file both sides renamed.
+#[test]
+fn an_ignored_file_at_the_old_name_of_a_renamed_file_is_left_alone() {
+    let [base, ours, theirs]: [Change; 3] = [
         |d| {
             put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
             put(d, "z", "base\n");
@@ -566,28 +586,14 @@ fn an_ignored_file_at_the_path_in_conflict_holds_the_merge_that_would_stop_there
         },
     ];
     let merge = |t: &Twins| t.merge_with(key());
-    for (how, [base, ours, theirs], left) in [
-        (
-            merge as fn(&Twins) -> _,
-            [base, ours, theirs],
-            Some("theirs\n"),
-        ),
-        (copy_theirs, [base, ours, theirs], Some("theirs\n")),
-        (merge, renamed, None),
-        (copy_theirs, renamed, None),
-    ] {
+    for how in [merge as fn(&Twins) -> _, copy_theirs] {
         let twins = Twins::new(base, ours, theirs);
         let dir = &twins.by_jj;
         std::fs::write(dir.join(".git/info/exclude"), "f\n").unwrap();
         put(dir, "f", "mine\n");
-        let before = (id(dir, "main"), stands(dir));
-        let refused = how(&twins).unwrap_err();
-        assert_eq!(refused.in_the_way().unwrap(), ["f (ignored)"]);
-        assert_eq!((id(dir, "main"), stands(dir)), before);
-        std::fs::rename(dir.join("f"), dir.with_file_name("away")).unwrap();
         let made = how(&twins).unwrap();
         assert!(matches!(made, Integrated::Stopped { .. }), "{made:?}");
-        assert_eq!(std::fs::read_to_string(dir.join("f")).ok().as_deref(), left);
+        assert_eq!(std::fs::read_to_string(dir.join("f")).unwrap(), "mine\n");
     }
 }
 

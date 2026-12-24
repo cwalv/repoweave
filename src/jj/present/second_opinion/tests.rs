@@ -665,6 +665,23 @@ fn an_rwv_toml_that_is_no_manifest_merges_as_text() {
     }
 }
 
+/// `text` names git's merge of lines, and so does a driver nobody configured.
+#[test]
+fn a_file_declared_to_merge_as_text_merges_as_jj_merges_it() {
+    for driver in ["text", "nobody"] {
+        let declared = format!("t merge={driver}\n");
+        let weave = Weave::new(&[(".gitattributes", &declared), ("t", &lines(&[]))]);
+        weave.on("topic");
+        weave.commit(&[("t", &lines(&[10]))]);
+        weave.on("main");
+        weave.commit(&[("t", &lines(&[1]))]);
+        let session = weave.asking(first());
+        let mut tx = session.repo.start_transaction();
+        let moved = rebase(&session, tx.repo_mut(), "main", 1);
+        assert_eq!(merged(&session, &moved[0], "t"), Some(lines(&[1, 10])));
+    }
+}
+
 /// `main` and `topic` each add `lib`, at pins of their own and in lines apart.
 #[test]
 fn a_lock_whose_text_merges_is_asked_about_all_the_same() {

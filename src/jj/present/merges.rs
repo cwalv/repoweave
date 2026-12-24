@@ -4,6 +4,7 @@
 //! a text is always jj's to merge, and so are the trees.
 
 use super::index::{self, Stages, Version};
+use crate::git::shared::RWV_MERGE_DRIVER_PREFIX;
 use crate::jj::{oid, OrFailed};
 use crate::vcs::{CommitId, IntegratedSide, Renamed, VcsError};
 use gix::attrs::StateRef;
@@ -137,18 +138,25 @@ pub(in crate::jj) fn driver_of(
     })
 }
 
-/// Whether `stack` assigns `path` a driver, or `-merge`; `found` selects
-/// `merge` alone.
+/// Whether `stack` assigns `path` a merge other than that of its lines; `found`
+/// selects `merge` alone. A driver nobody configured is none.
 pub(in crate::jj) fn has_merge_of_its_own(
+    git: &gix::Repository,
     stack: &mut gix::AttributeStack<'_>,
     found: &mut gix::attrs::search::Outcome,
     path: &str,
 ) -> Result<bool, VcsError> {
-    let assigned = assigned(stack, found, path)?;
-    Ok(matches!(
-        assigned,
-        Some(StateRef::Value(_) | StateRef::Unset)
-    ))
+    Ok(match assigned(stack, found, path)? {
+        Some(StateRef::Unset) => true,
+        Some(StateRef::Value(name)) => {
+            let name = name.as_bstr().to_string();
+            let driver = format!("merge.{name}.driver");
+            matches!(&*name, "union" | "binary")
+                || name.starts_with(RWV_MERGE_DRIVER_PREFIX)
+                || git.config_snapshot().string(driver.as_str()).is_some()
+        }
+        _ => false,
+    })
 }
 
 fn assigned<'f>(
@@ -313,6 +321,16 @@ impl<'r> Merger<'r> {
         Ok(Renames {
             by_ours: self.renames_of(base, ours)?,
             by_theirs: self.renames_of(base, theirs)?,
+        })
+    }
+
+    /// [`Self::renames`], or none, and why, where it needs content the store
+    /// lacks: a partial clone.
+    pub(in crate::jj) fn renames_or_say(&mut self, trees: [gix::ObjectId; 3]) -> Renames {
+        self.renames(trees).unwrap_or_else(|e| {
+            let said = format!("a renamed file is not looked for: {e:#}\n");
+            self.said.push_str(&said);
+            Renames::default()
         })
     }
 

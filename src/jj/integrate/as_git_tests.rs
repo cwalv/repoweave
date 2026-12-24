@@ -7,6 +7,7 @@ use crate::git::git_command_in_test;
 use crate::jj::engine::Session;
 use crate::vcs::IntegratedSide;
 use gix::objs::Write as _;
+use std::collections::BTreeSet;
 use std::io::Write as _;
 
 const SEED: u64 = 0x9E37_79B9_7F4A_7C15;

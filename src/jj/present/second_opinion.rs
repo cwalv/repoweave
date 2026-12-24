@@ -2,6 +2,7 @@
 //! each path as its merge attribute says, and the rest as jj does, with gix
 //! there to say which file was renamed on one side.
 
+use super::blobs;
 use super::index::{self, Changes, Entries, Stages, Version};
 use super::merges::{self, Left, Merged, Merger};
 use crate::git::shared::RWV_MERGE_DRIVER_PREFIX;
@@ -94,16 +95,24 @@ fn leaves(
     merge: &Merge<TreeId>,
     path: &str,
 ) -> Result<bool, VcsError> {
+    let git = git.to_thread_local();
+    let trees: Vec<_> = merge
+        .iter()
+        .map(|id| gix::ObjectId::from_bytes_or_panic(id.as_bytes()))
+        .collect();
+    let read = |with_lock| {
+        let sides = sides(&git, &trees, with_lock)?;
+        Ok::<_, VcsError>(sides.is_some_and(|sides| meaning::reads(&sides)))
+    };
     if path == Manifest::FILE_NAME {
-        return Ok(true);
+        return read(false);
     }
     let Decides::Every(first) = decides else {
         return Ok(false);
     };
-    if path == LockFile::FILE_NAME && first.members.is_some() {
+    if path == LockFile::FILE_NAME && first.members.is_some() && read(true)? {
         return Ok(true);
     }
-    let git = git.to_thread_local();
     let tree = gix::ObjectId::from_bytes_or_panic(merge.first().as_bytes());
     let mut declared = declared.lock().unwrap_or_else(PoisonError::into_inner);
     let mut attributes = match declared.take() {
@@ -111,7 +120,7 @@ fn leaves(
         _ => merges::attributes_in(&git, tree)?,
     };
     let mut found = attributes.selected_attribute_matches(["merge"]);
-    let leaves = merges::has_merge_of_its_own(&mut attributes, &mut found, path)?;
+    let leaves = merges::has_merge_of_its_own(&git, &mut attributes, &mut found, path)?;
     *declared = Some((tree, attributes.detach()));
     Ok(leaves)
 }
@@ -385,26 +394,11 @@ fn by_meaning(
         Some(_) => by_meaning(git, terms, differing, None),
         None => Ok(made),
     };
-    let (mut sides, mut bases) = (Vec::new(), Vec::new());
-    for (n, term) in terms.iter().enumerate() {
-        let text = |path: &str| text_of(git, term.entries.get(path).copied());
-        let lock = match members {
-            Some(_) => text(lock)?,
-            None => Some(NO_PINS.to_owned()),
-        };
-        let (Some(manifest), Some(lock)) = (text(manifest)?, lock) else {
-            return unread(made);
-        };
-        let side = meaning::Side {
-            manifest: Some(manifest),
-            lock,
-        };
-        match n % 2 {
-            0 => sides.push(side),
-            _ => bases.push(side),
-        }
-    }
-    let Ok(merged) = meaning::merge(&Terms::new(sides, bases), members.unwrap_or(&Nowhere)) else {
+    let trees: Vec<_> = terms.iter().map(|term| term.tree).collect();
+    let Some(sides) = sides(git, &trees, members.is_some())? else {
+        return unread(made);
+    };
+    let Ok(merged) = meaning::merge(&sides, members.unwrap_or(&Nowhere)) else {
         return unread(made);
     };
     let of_pins = |why| matches!(why, Why::TakenBack | Why::Apart | Why::Unseen);
@@ -429,6 +423,35 @@ fn by_meaning(
         }
     }
     Ok(made)
+}
+
+/// The two files in each tree of a merge, the lock as one that pins nothing
+/// where it is not asked for; `None` where a tree lacks one.
+fn sides(
+    git: &gix::Repository,
+    trees: &[gix::ObjectId],
+    with_lock: bool,
+) -> Result<Option<Terms<meaning::Side>>, VcsError> {
+    let (mut sides, mut bases) = (Vec::new(), Vec::new());
+    for (n, tree) in trees.iter().enumerate() {
+        let text = |path| text_of(git, blobs::version_at(git, Some(*tree), path)?);
+        let lock = match with_lock {
+            true => text(LockFile::FILE_NAME)?,
+            false => Some(NO_PINS.to_owned()),
+        };
+        let (Some(manifest), Some(lock)) = (text(Manifest::FILE_NAME)?, lock) else {
+            return Ok(None);
+        };
+        let side = meaning::Side {
+            manifest: Some(manifest),
+            lock,
+        };
+        match n % 2 {
+            0 => sides.push(side),
+            _ => bases.push(side),
+        }
+    }
+    Ok(Some(Terms::new(sides, bases)))
 }
 
 /// The history of no member.

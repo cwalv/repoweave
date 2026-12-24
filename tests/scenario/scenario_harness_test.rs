@@ -1735,6 +1735,7 @@ every_scenario!(
     check_a_text_merge(scenarios::TextMerge::SettingMovedByHand),
     check_a_text_merge(scenarios::TextMerge::SettingMovedConcludedOutside),
     check_a_text_merge(scenarios::TextMerge::SettingMovedKeptAsText),
+    check_a_text_merge(scenarios::TextMerge::SettingMovedEditedThenKeptAsText),
     check_a_text_merge(scenarios::TextMerge::SettingMovedKeepsAComment),
     check_a_text_merge(scenarios::TextMerge::SettingMovedBesideAListBothChanged),
     check_a_text_merge(scenarios::TextMerge::SettingMovedBothSidesSetIt),

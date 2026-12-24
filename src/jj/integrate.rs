@@ -31,7 +31,7 @@ use jj_lib::repo::Repo;
 use jj_lib::settings::SignBehavior;
 use pollster::FutureExt as _;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// What an integration standing stopped in the checkout is.
@@ -519,7 +519,7 @@ pub(super) fn resolve_derived(
     let mut stopped: BTreeMap<String, index::Stages> = BTreeMap::new();
     let mut left = BTreeMap::new();
     let renames = match conflict || merges::may_meet_a_rename(sides) {
-        true => merger.renames([base_id, ours_id, theirs_id])?,
+        true => merger.renames_or_say([base_id, ours_id, theirs_id]),
         false => merges::Renames::default(),
     };
     let renamed = renames.placed(sides);

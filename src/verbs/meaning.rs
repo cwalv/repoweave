@@ -413,6 +413,11 @@ fn read(sides: &Terms<Side>) -> Result<Terms<Term>, Vec<Unread>> {
     }
 }
 
+/// Whether [`merge`] merges `sides`: every file of them reads.
+pub fn reads(sides: &Terms<Side>) -> bool {
+    read(sides).is_ok()
+}
+
 /// Merge the two files of every side. Comments and the way each side writes
 /// its file are kept; what the sides decided differently is asked.
 pub fn merge(sides: &Terms<Side>, reach: &dyn Reach) -> Result<Merged, Vec<Unread>> {
