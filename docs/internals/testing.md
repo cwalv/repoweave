@@ -613,7 +613,10 @@ the stage's temp dir holding a fixed git identity (`rwv test
 <test@rwv.invalid>`), with `XDG_CONFIG_HOME` beneath it. A git, XDG or
 identity variable set where the gate was started does not reach the suite,
 and an opt-in switch such as `RWV_E2E_INSTALL` does not either: opt-in tests
-run outside the gate. Where the namespace cannot be made (not Linux, no
+run outside the gate. One switch passes: `RWV_SCENARIO_MEMO_CHECK`, which
+changes no outcome, only makes the scenario harness ask every store and
+checkout again where it would answer from memory and fail where the two
+answers differ. Where the namespace cannot be made (not Linux, no
 `unshare` with `--map-user`, unprivileged user namespaces refused) the run
 prints one `NOTICE: gate isolation is off` line naming why and runs the suite
 without it.

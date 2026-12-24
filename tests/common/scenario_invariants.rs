@@ -77,6 +77,7 @@ use repoweave::manifest::Role;
 
 use super::scenario_content::Lost;
 use super::scenario_sandbox::{Place, Remote, RemoteKind, Repo, Sandbox, Store, RECORDS_BRANCH};
+use super::store_memory;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LockSite {
@@ -378,6 +379,32 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Takes in what `other` read of one store.
+    fn absorb(&mut self, other: Snapshot) {
+        let Snapshot {
+            reachable: _,
+            reachable_in_store,
+            pins,
+            pin_urls,
+            declares,
+            branches,
+            kept_by_rwv,
+            remote_refs,
+            records,
+            default_branch: _,
+            replay_records_left: _,
+            standing_landings: _,
+        } = other;
+        self.reachable_in_store.extend(reachable_in_store);
+        self.pins.extend(pins);
+        self.pin_urls.extend(pin_urls);
+        self.declares.extend(declares);
+        self.branches.extend(branches);
+        self.kept_by_rwv.extend(kept_by_rwv);
+        self.remote_refs.extend(remote_refs);
+        self.records.extend(records);
+    }
+
     pub fn reachable_from(&self, repo: Repo) -> usize {
         self.reachable.get(&repo).map_or(0, BTreeSet::len)
     }
@@ -473,38 +500,10 @@ pub fn snapshot(sandbox: &Sandbox) -> Snapshot {
         let mut commits = BTreeSet::new();
         for store in sandbox.stores(repo) {
             let dir = sandbox.store_dir(repo, store);
-            let listed: BTreeSet<String> = sandbox
-                .git_ok(&dir, &["rev-list", RECORDS_EXCLUDED, "--all"])
-                .lines()
-                .map(str::to_owned)
-                .collect();
-            commits.extend(listed.iter().cloned());
-            snap.reachable_in_store.insert(dir.clone(), listed);
-            let heads: BTreeMap<String, String> = tips(sandbox, &dir, "refs/heads/")
-                .into_iter()
-                .map(|(name, oid)| (name["refs/heads/".len()..].to_owned(), oid))
-                .collect();
-            if repo.is_project() {
-                for (branch, oid) in &heads {
-                    read_branch_site(sandbox, &mut snap, &dir, store, repo, branch, oid);
-                }
-                if let Some(records) = read_records(sandbox, &dir) {
-                    snap.records.insert((repo, store), records);
-                }
-            }
-            snap.kept_by_rwv.insert(
-                (repo, store),
-                tips(sandbox, &dir, "refs/rwv/pre-op/")
-                    .into_iter()
-                    .chain(tips(sandbox, &dir, "refs/rwv/backup/"))
-                    .map(|(_, oid)| oid)
-                    .collect(),
-            );
-            snap.branches.insert((repo, store), heads);
-            if let Store::Remote(kind) = store {
-                snap.remote_refs
-                    .insert(Remote { repo, kind }, tips(sandbox, &dir, "refs/"));
-            }
+            let facts =
+                store_memory::of_store(&dir, &[], || read_store(sandbox, repo, store, &dir));
+            commits.extend(facts.reachable_in_store[&dir].iter().cloned());
+            snap.absorb(facts);
         }
         snap.reachable.insert(repo, commits);
         if repo.is_project() {
@@ -524,27 +523,80 @@ pub fn snapshot(sandbox: &Sandbox) -> Snapshot {
     for place in sandbox.live_places() {
         for project in [Repo::Proj, Repo::Proj2] {
             let checkout = sandbox.checkout(&place, project);
-            if let Ok(text) = std::fs::read_to_string(checkout.join("rwv.lock")) {
-                let unmerged = sandbox.git(&checkout, &["ls-files", "-u", "--", "rwv.lock"]);
-                let earlier =
-                    repoweave::migrate::recognize(repoweave::migrate::Subject::Lock(&text));
-                if !unmerged.stdout.is_empty() || earlier.is_some() {
-                    continue;
-                }
-                let out = sandbox.git(&checkout, &["symbolic-ref", "--short", "-q", "HEAD"]);
-                let branch = if out.status.success() {
-                    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-                } else {
-                    DETACHED.to_owned()
-                };
-                let site = LockSite::Checkout(place.clone(), project, branch);
-                let (pins, urls) = parse_pins(&site, &text);
+            let read = store_memory::of_checkout(&checkout, || {
+                read_working_lock(sandbox, &place, project, &checkout)
+            });
+            if let Some((site, pins, urls)) = read {
                 snap.pins.insert(site.clone(), pins);
                 snap.pin_urls.insert(site, urls);
             }
         }
     }
     snap
+}
+
+/// What one store holds that a snapshot reads: a snapshot of its own, to be
+/// taken in with [`Snapshot::absorb`].
+fn read_store(sandbox: &Sandbox, repo: Repo, store: Store, dir: &Path) -> Snapshot {
+    let mut snap = Snapshot::default();
+    let listed: BTreeSet<String> = sandbox
+        .git_ok(dir, &["rev-list", RECORDS_EXCLUDED, "--all"])
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    snap.reachable_in_store.insert(dir.to_path_buf(), listed);
+    let heads: BTreeMap<String, String> = tips(sandbox, dir, "refs/heads/")
+        .into_iter()
+        .map(|(name, oid)| (name["refs/heads/".len()..].to_owned(), oid))
+        .collect();
+    if repo.is_project() {
+        for (branch, oid) in &heads {
+            read_branch_site(sandbox, &mut snap, dir, store, repo, branch, oid);
+        }
+        if let Some(records) = read_records(sandbox, dir) {
+            snap.records.insert((repo, store), records);
+        }
+    }
+    snap.kept_by_rwv.insert(
+        (repo, store),
+        tips(sandbox, dir, "refs/rwv/pre-op/")
+            .into_iter()
+            .chain(tips(sandbox, dir, "refs/rwv/backup/"))
+            .map(|(_, oid)| oid)
+            .collect(),
+    );
+    snap.branches.insert((repo, store), heads);
+    if let Store::Remote(kind) = store {
+        snap.remote_refs
+            .insert(Remote { repo, kind }, tips(sandbox, dir, "refs/"));
+    }
+    snap
+}
+
+/// The pins in the committed-or-not `rwv.lock` of `project`'s `checkout` at
+/// `place`, and the site they are keyed by; `None` where there is no lock to
+/// read, it is unmerged, or an earlier version of rwv wrote it.
+fn read_working_lock(
+    sandbox: &Sandbox,
+    place: &Place,
+    project: Repo,
+    checkout: &Path,
+) -> Option<(LockSite, Pins, BTreeMap<Repo, String>)> {
+    let text = std::fs::read_to_string(checkout.join("rwv.lock")).ok()?;
+    let unmerged = sandbox.git(checkout, &["ls-files", "-u", "--", "rwv.lock"]);
+    let earlier = repoweave::migrate::recognize(repoweave::migrate::Subject::Lock(&text));
+    if !unmerged.stdout.is_empty() || earlier.is_some() {
+        return None;
+    }
+    let out = sandbox.git(checkout, &["symbolic-ref", "--short", "-q", "HEAD"]);
+    let branch = if out.status.success() {
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    } else {
+        DETACHED.to_owned()
+    };
+    let site = LockSite::Checkout(place.clone(), project, branch);
+    let (pins, urls) = parse_pins(&site, &text);
+    Some((site, pins, urls))
 }
 
 fn file_at(sandbox: &Sandbox, dir: &Path, oid: &str, path: &str) -> Option<String> {
