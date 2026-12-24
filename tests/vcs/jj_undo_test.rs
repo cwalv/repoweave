@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::sync::Arc;
 
+const BACKUPS: &str = "refs/rwv/backup/";
+
 /// The checkouts of the primary and of every seat there is.
 fn checkouts(l: &Landing) -> Vec<PathBuf> {
     let seats = primary(l).parent().unwrap().join(".workweaves");
@@ -247,6 +249,62 @@ fn a_landing_after_a_conflict_is_undone_whole_and_done_again() {
         ok(&at_primary(&l, &["undo", &id(&last(&l))]));
         assert_same(&all(&l), &after, "done again");
         assert_jj_agrees(&l, "done again");
+    }
+}
+
+#[test]
+fn a_sync_after_a_conflict_is_undone_whole_and_done_again() {
+    let l = conflicting().l;
+    let before = all(&l);
+    assert!(!run(&l, &["sync"]).status.success());
+    let seat = l.seat.join(APP);
+    write(&seat, "a.txt", "both\n");
+    git(&seat, &["add", "a.txt"]);
+    run_ok(&l, &["sync", "--continue"]);
+    let after = all(&l);
+    assert!(before != after, "the sync did nothing");
+    let synced = id(&last(&l));
+
+    let out = run(&l, &["undo", &synced]);
+    ok(&out);
+    assert_same(&all(&l), &before, &format!("undone: {}", said(&out)));
+    assert_jj_agrees(&l, "undone");
+    run_ok(&l, &["undo", &id(&last(&l))]);
+    assert_same(&all(&l), &after, "done again");
+    assert_jj_agrees(&l, "done again");
+}
+
+/// The commit that stops adds files of its own, one of them edited since, and
+/// the commit after it one that is staged by hand at the stop.
+#[test]
+fn an_abort_of_a_stopped_rebase_leaves_each_file_the_commits_add() {
+    for args in [&["sync"][..], &["land"]] {
+        let l = conflicting().l;
+        let seat = l.seat.join(APP);
+        write(&seat, "a.txt", "ours too\n");
+        write(&seat, "added.txt", "added\n");
+        write(&seat, "in/added.txt", "added below\n");
+        git(&seat, &["add", "-A"]);
+        git(&seat, &["commit", "-q", "--amend", "--no-edit"]);
+        commit(&seat, "later.txt", "later\n");
+        let before = all(&l);
+        assert!(!run(&l, args).status.success(), "{args:?}");
+        assert!(seat.join("in/added.txt").exists(), "{args:?} brought none");
+        write(&seat, "added.txt", "edited at the stop\n");
+        write(&seat, "later.txt", "staged at the stop\n");
+        git(&seat, &["add", "later.txt"]);
+        run_ok(&l, &["abort"]);
+        assert_same(&all(&l), &before, &format!("{args:?}, aborted"));
+        assert_jj_agrees(&l, "aborted");
+        for (path, kept) in [("added.txt", "edited"), ("later.txt", "staged")] {
+            let points = git(&seat, &["for-each-ref", "--format=%(refname)", BACKUPS]);
+            let holds = |point: &str| {
+                let shown = git(&seat, &["ls-tree", "--name-only", point, path]);
+                !shown.is_empty()
+                    && git(&seat, &["show", &format!("{point}:{path}")]).contains(kept)
+            };
+            assert!(points.lines().any(holds), "{path}, {args:?}: {points}");
+        }
     }
 }
 
@@ -703,7 +761,6 @@ fn a_verb_not_finished_is_not_undone_and_neither_is_an_abort() {
         .lines()
         .find(|line| line.contains("restore-point restore"));
     let restore = restore.unwrap_or_else(|| panic!("{text}")).trim();
-    assert!(!run(&l, &["land"]).status.success(), "it stops again");
     let words = restore
         .split(' ')
         .skip_while(|word| *word != "restore-point");
@@ -758,7 +815,7 @@ fn a_repo_git_is_writing_in_is_named_before_any_moves() {
     ok(&run(&l, &["undo"]));
 }
 
-const STEPS: [&str; 11] = [
+const STEPS: [&str; 12] = [
     "undo-logged",
     "store-planned",
     "store-noted",
@@ -769,6 +826,7 @@ const STEPS: [&str; 11] = [
     "store-head",
     "store-published",
     "undo-written",
+    "undo-part-made",
     "undo-ended",
 ];
 

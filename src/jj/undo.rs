@@ -245,6 +245,39 @@ fn hold_parts(primary: &Path, entry: &Entry) -> Result<(), VcsError> {
     Ok(())
 }
 
+/// The workspace the checkout at `dir` of the store called `repo` is in.
+fn weave_of(repo: &str, dir: &Path) -> Option<PathBuf> {
+    let depth = Path::new(repo).components().count();
+    dir.ancestors().nth(depth).map(Path::to_path_buf)
+}
+
+/// Each workspace a checkout stands in that `changes` move.
+fn weaves_of(primary: &Path, changes: &[Change]) -> Result<Vec<String>, VcsError> {
+    let mut found = Vec::new();
+    for change in changes {
+        let Change::Checkout {
+            repo,
+            checkout,
+            dir,
+            ..
+        } = change
+        else {
+            continue;
+        };
+        let dir = match dir {
+            Some(dir) => Some(PathBuf::from(dir)),
+            None => {
+                let git = gix_at(&recording::store_of(primary, repo)?)?;
+                recording::checkout_called(&git, checkout)?
+            }
+        };
+        if let Some(weave) = dir.and_then(|dir| weave_of(repo, &dir)) {
+            found.push(running::spelled(&weave));
+        }
+    }
+    Ok(found)
+}
+
 fn begin(
     primary: &Path,
     verb: (&str, Vec<String>),
@@ -253,7 +286,10 @@ fn begin(
     steps: &[Step],
 ) -> anyhow::Result<Writing> {
     let mut workspaces = vec![who.workspace.clone()];
-    for workspace in std::iter::once(&of.who.workspace).chain(&of.head.workspaces) {
+    let changes: Vec<_> = steps.iter().flat_map(|s| s.changes.clone()).collect();
+    let moves_in = weaves_of(primary, &changes)?;
+    let of_entry = std::iter::once(&of.who.workspace).chain(&of.head.workspaces);
+    for workspace in of_entry.chain(&moves_in) {
         if !workspaces.contains(workspace) {
             workspaces.push(workspace.clone());
         }
@@ -266,8 +302,7 @@ fn begin(
         takes_back: Some(of.head.id.clone()),
         seen: Vec::new(),
     };
-    let changes = steps.iter().flat_map(|step| step.changes.clone());
-    let writing = Log::in_primary(primary).begin_planned(new, changes.collect())?;
+    let writing = Log::in_primary(primary).begin_planned(new, changes)?;
     if let Err(e) = hold_parts(primary, writing.entry()) {
         writing.withdraw()?;
         return Err(e.into());
@@ -372,10 +407,9 @@ pub(crate) fn kept_by(primary: &Path, abort: &Entry) -> anyhow::Result<Vec<KeptA
         let points = super::records::own_refs(&git, &root)?;
         let point = points.into_iter().find(|(_, tip)| *tip == commit);
         let dir = recording::checkout_called(&git, &checkout)?;
-        let depth = Path::new(&repo).components().count();
-        let weave = dir.as_deref().and_then(|dir| dir.ancestors().nth(depth));
+        let weave = dir.as_deref().and_then(|dir| weave_of(&repo, dir));
         found.push(KeptAtAStop {
-            weave: weave.unwrap_or(primary).to_path_buf(),
+            weave: weave.unwrap_or_else(|| primary.to_path_buf()),
             restore_point: point.map(|(name, _)| name[root.len()..].to_owned()),
             repo,
             commit,

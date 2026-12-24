@@ -626,6 +626,20 @@ impl Session {
         self.commit_by(self.repo.as_ref(), id)
     }
 
+    /// Those of `paths` that are no file in jj's record of the checkout.
+    pub(super) fn has_no_record_of(&self, paths: &[String]) -> Result<Vec<String>, VcsError> {
+        const WHAT: &str = "read jj's record of the files";
+        let tree = self.wc()?.tree();
+        let mut none = Vec::new();
+        for path in paths {
+            let at = RepoPathBuf::from_internal_string(path.as_str()).or_failed(WHAT)?;
+            if tree.path_value(&at).block_on().or_failed(WHAT)?.is_absent() {
+                none.push(path.clone());
+            }
+        }
+        Ok(none)
+    }
+
     pub(super) fn transaction(&self) -> Transaction {
         let mut tx = self.repo.start_transaction();
         tx.set_workspace_name(self.ws.workspace_name());

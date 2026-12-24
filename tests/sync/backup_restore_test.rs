@@ -460,7 +460,9 @@ fn a_file_changed_during_the_restore_is_left_and_named() {
 /// keep-first restore point, inside the index's lock.
 ///
 /// Writing every record in `locked_write` without `classify`'s compare
-/// reddens this test.
+/// reddens this test. The jj engine holds the index from before its first file
+/// to its last step, so there git refuses to stage meanwhile.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_version_staged_during_the_restore_is_left_and_named() {
     let weave = Weave::new();
@@ -475,6 +477,24 @@ fn a_version_staged_during_the_restore_is_left_and_named() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("left a.txt"), "{stdout}");
     assert_eq!(weave.staged("a.txt"), "staged by the operator");
+}
+
+/// While the restore writes, git refuses to stage, as it does beside a git that
+/// writes; once it is done nothing is left in git's way.
+#[cfg(feature = "jj-engine")]
+#[test]
+fn git_stages_nothing_during_the_restore_and_does_after_it() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q", "--hard"]);
+    let held = weave.spawn_restore(&[&kept, "--whole"], "restorebackup-files");
+    assert!(!git_status(&weave.alpha(), &["add", "a.txt"]));
+    let out = held.release();
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(weave.staged("a.txt"), "staged");
+    assert_eq!(weave.read("a.txt"), "working\n");
+    weave.git(&["add", "a.txt"]);
+    assert_eq!(weave.staged("a.txt"), "working");
 }
 
 /// A drop of a restore point a killed restore names is refused as cut short, or

@@ -204,8 +204,10 @@ landing.
 `landing_claim` serializes landings into one target. The claim is held from
 before the operation reads `T`'s tips until it releases `T` at its retire, ends
 or is aborted; a landing stopped on a conflict or a lost race still holds it, so
-no other landing builds on what it moved. The claim names its op and the
-workspace holding that op's record, which is written before the claim and
+no other landing builds on what it moved. The claim goes last: before it the
+target's workspace loses its lease and, on the jj engine, leaves the landing's
+log entry, so the landing let in next meets neither. The claim names its op and
+the workspace holding that op's record, which is written before the claim and
 removed after it is released. A claim whose recorded workspace is here and
 holds no such op is dead and the next landing takes it over; a claim whose
 op is recorded is never taken from it; a claim whose workspace cannot be read
