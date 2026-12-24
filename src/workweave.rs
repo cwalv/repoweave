@@ -5950,13 +5950,18 @@ fn delete_workweave_inner_at(
         );
     }
     if let Some(record) = &lost_operation {
-        for leased in record.target.iter().map(CanonicalPath::as_path).chain(
-            record
-                .take_in
-                .iter()
-                .flat_map(crate::op_state::TakeInRecord::in_place_workspaces),
-        ) {
-            crate::op_state::clear_lease_owned_by(leased, &workweave_dir);
+        for leased in record
+            .target
+            .iter()
+            .map(|t| t.as_path().to_path_buf())
+            .chain(
+                record
+                    .take_in
+                    .iter()
+                    .flat_map(crate::op_state::TakeInRecord::in_place_workspaces),
+            )
+        {
+            crate::op_state::clear_lease_owned_by(&leased, &workweave_dir);
         }
     }
     views.waited();
