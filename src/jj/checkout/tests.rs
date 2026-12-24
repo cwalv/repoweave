@@ -389,7 +389,9 @@ fn a_carried_conflict_stands_in_git_as_an_unmerged_path() {
 #[test]
 fn untracked_files_are_listed_by_name_whatever_order_the_disk_gives() {
     let f = Fixture::new();
-    let mut names: Vec<String> = (10..40).rev().map(|n| format!("untracked-{n}")).collect();
+    let mut names: Vec<String> = (0..30)
+        .map(|n| format!("untracked-{}", 10 + n * 7 % 30))
+        .collect();
     for name in &names {
         put_file(&f.seat, name, "new\n");
     }
