@@ -641,10 +641,12 @@ fn a_checkout_whose_branch_moved_without_its_files_takes_its_edits_along() {
     let between = f.commit_on(&f.from, "b", "elsewhere\n");
     f.git(&["update-ref", "refs/heads/topic", between.as_str()]);
 
-    assert_eq!(moves(&f.dir, &between, &f.to).unwrap(), [""; 0]);
+    let next = f.commit_on(&between, "f", &lines(&[(1, "in")]));
+    assert_eq!(moves(&f.dir, &between, &next).unwrap(), [""; 0]);
 
-    f.moved();
+    assert_eq!(id(&f.dir, "HEAD"), next);
     assert_eq!(f.status(), " M s");
+    assert_eq!(f.read("b"), "elsewhere\n");
     assert_eq!(f.read("f"), lines(&[(1, "in")]));
     f.agrees();
 }

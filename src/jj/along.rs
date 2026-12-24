@@ -5,13 +5,11 @@
 
 use super::change::Edits;
 use super::engine::{self, index_entries, Session, Settle};
-use super::moved_elsewhere::conflicts_of;
 use super::present::head::RefMove;
 use super::present::index;
 use super::write::{unresolved, Said};
 use super::{checkout, VcsError};
 use crate::vcs::{CheckoutView, CommitId, On, RawRefName, Standing, Why};
-use std::collections::BTreeSet;
 
 /// A branch, and the tip it goes to: no commit that brings is in conflict.
 pub(super) struct Moved<'a> {
@@ -65,12 +63,9 @@ impl Session {
         self.unresolved_edits()
     }
 
-    /// The paths whose edits hold a conflict, by the index or by jj: whoever
-    /// ends one tells the first, and takes the markers out for the second.
     fn unresolved_edits(&self) -> Result<Vec<String>, VcsError> {
-        let mut found: BTreeSet<String> = conflicts_of(&self.wc()?.tree()).into_iter().collect();
-        found.extend(index::unmerged(&*index::open(&self.git)?).into_keys());
-        Ok(found.into_iter().collect())
+        let state = index::open(&self.git)?;
+        Ok(index::unmerged(&state).into_keys().collect())
     }
 
     /// The commit all this checkout holds is kept as, where what comes in
