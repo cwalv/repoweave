@@ -1512,7 +1512,8 @@ impl Report {
     pub fn assert_green(&self) {
         assert!(
             self.violations.is_empty() && self.unmet.is_empty(),
-            "expected a green run:\n{self}"
+            "expected a green run:\n{self}{}",
+            scenario_content::repeat_line().unwrap_or_default()
         );
         assert!(!self.ran.is_empty(), "a green run ran no steps:\n{self}");
         self.announce_unchecked();
@@ -1620,6 +1621,13 @@ pub fn run(mut scenario: Scenario) -> Report {
     seeded(&mut scenario);
     let steps = || std::iter::once(Step::new_machine(Machine::A)).chain(scenario.steps.clone());
     let collisions = scenario_content::collisions_wanted();
+    if !scenario_content::content_wanted() {
+        let sandbox = Sandbox::new(scenario.seed.clone());
+        return match run_watched(&sandbox, scenario.name, steps(), Watch::off(&sandbox)) {
+            Ran::Through(report, _) => report,
+            Ran::StartOver(_) => unreachable!("a watch that is off never starts over"),
+        };
+    }
     let through = |withheld: &mut BTreeSet<usize>, watch: &dyn Fn(&Sandbox, BTreeSet<usize>) -> Watch<'_>| loop {
         let sandbox = Sandbox::new(scenario.seed.clone());
         match run_watched(&sandbox, scenario.name, steps(), watch(&sandbox, withheld.clone())) {
@@ -1683,7 +1691,12 @@ pub fn check_in(sandbox: &Sandbox, name: &'static str, steps: Vec<Step>) -> Repo
 }
 
 fn run_steps(sandbox: &Sandbox, name: &'static str, steps: impl Iterator<Item = Step>) -> Report {
-    match run_watched(sandbox, name, steps, Watch::plain(sandbox)) {
+    let watch = if scenario_content::content_wanted() {
+        Watch::plain(sandbox)
+    } else {
+        Watch::off(sandbox)
+    };
+    match run_watched(sandbox, name, steps, watch) {
         Ran::Through(report, _) => known_losses_labelled(report),
         Ran::StartOver(_) => unreachable!("a watch over a sandbox the caller built never starts over"),
     }
@@ -1833,8 +1846,12 @@ fn run_watched(
         ));
     }
     let pass = watch.pass();
-    for (label, why) in scenario_content::known(scenario_content::KNOWN_LOSSES, name, pass, &mut losses) {
-        report.unmet.push((format!("{KNOWN_LOSS_LABEL}{label}"), why));
+    if watch.is_on() {
+        for (label, why) in
+            scenario_content::known(scenario_content::KNOWN_LOSSES, name, pass, &mut losses)
+        {
+            report.unmet.push((format!("{KNOWN_LOSS_LABEL}{label}"), why));
+        }
     }
     report.violations.extend(
         losses

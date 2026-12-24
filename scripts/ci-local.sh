@@ -4,7 +4,7 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,unit,contract,e2e,doctest,kill-matrix,scenario-collisions,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,unit,contract,e2e,e2e-content,doctest,kill-matrix,scenario-collisions,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI and the release gate invoke. .githooks/pre-push runs
@@ -109,7 +109,9 @@
 #
 # The unit, contract and e2e stages run only when named: each runs the suite
 # through the kind-<kind> profile of .config/nextest.toml, the tests of that
-# kind alone. The doctest stage, also only when named, runs the doctests the
+# kind alone. e2e-content, also only when named or by --tier=release, runs the
+# e2e kind with RWV_SCENARIO_CONTENT set: the same scenarios with the check that
+# no step loses what a checkout holds uncommitted, and its canary, on. The doctest stage, also only when named, runs the doctests the
 # test stage runs after the suite.
 #
 # --kinds=<kind>,... runs the named kinds, each as its own run of this script
@@ -413,7 +415,7 @@ fi
 export RUST_TEST_THREADS
 
 ALL_STAGES=(fmt clippy model-build doc drift windows apple test-kinds test test-ambient-autocrlf no-test-pause)
-OPT_IN_STAGES=(test-inner test-docs unit contract e2e doctest kill-matrix scenario-collisions tool-matrix scale-matrix windows-wine git-floor model-check book dist docs-readers)
+OPT_IN_STAGES=(test-inner test-docs unit contract e2e e2e-content doctest kill-matrix scenario-collisions tool-matrix scale-matrix windows-wine git-floor model-check book dist docs-readers)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
 SEAT_STAGES=(fmt clippy model-build doc drift no-test-pause test-inner)
 TIERS=(fixup docs seat release)
@@ -421,9 +423,9 @@ FIXUP_STAGES=(fmt clippy model-build doc drift)
 DOCS_STAGES=(drift test-docs)
 DOCS_TIER_PATHS=(docs/)
 TEST_INNER_EXCLUDED_BINARIES=(scenario kill_matrix tool_matrix)
-KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract e2e doctest autocrlf no-test-pause kill-matrix scenario-collisions)
+KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract e2e e2e-content doctest autocrlf no-test-pause kill-matrix scenario-collisions)
 CHEAP_KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract)
-HELD_BACK_KINDS=(e2e autocrlf)
+HELD_BACK_KINDS=(e2e e2e-content autocrlf)
 
 join_by_comma() {
     local IFS=,
@@ -498,7 +500,7 @@ kinds_stopped() {
     exit "$1"
 }
 
-RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix scenario-collisions tool-matrix scale-matrix git-floor model-check book dist docs-readers)
+RELEASE_STAGES=("${ALL_STAGES[@]}" e2e-content kill-matrix scenario-collisions tool-matrix scale-matrix git-floor model-check book dist docs-readers)
 
 valid_shard() {
     case "$1" in
@@ -710,7 +712,7 @@ header() {
     printf '\n==> %s\n' "$1"
 }
 
-for suite_stage in test-kinds test test-ambient-autocrlf no-test-pause test-inner test-docs unit contract e2e kill-matrix scenario-collisions tool-matrix git-floor; do
+for suite_stage in test-kinds test test-ambient-autocrlf no-test-pause test-inner test-docs unit contract e2e e2e-content kill-matrix scenario-collisions tool-matrix git-floor; do
     if run_stage "$suite_stage"; then
         nextest_dir="$("$(dirname "$0")/nextest-pinned.sh")" || {
             note_unrun "scripts/nextest-pinned.sh provided no cargo-nextest"
@@ -1237,6 +1239,11 @@ for kind_stage in unit contract e2e; do
         with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" --profile "kind-$kind_stage" "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"}
     fi
 done
+
+if run_stage e2e-content; then
+    header "cargo nextest run ${NEXTEST_CONFIG[*]} --profile kind-e2e ${SUITE_ARGS[*]}${shard_args[*]:+ ${shard_args[*]}} (with the content check on)"
+    with_symlinked_tmpdir env RWV_SCENARIO_CONTENT=1 NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" --profile kind-e2e "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"}
+fi
 
 if run_stage doctest; then
     header "cargo test ${SUITE_ARGS[*]} --doc"

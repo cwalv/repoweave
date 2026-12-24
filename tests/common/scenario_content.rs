@@ -1,4 +1,6 @@
-//! The check every step rwv runs is held to for what the working trees hold.
+//! The check every step rwv runs is held to for what the working trees hold,
+//! on where [`CONTENT_VAR`] or [`COLLISIONS_VAR`] is set and off by default,
+//! so a plain run of the scenarios costs what it did before it.
 //!
 //! - **content lost**: a file a checkout held before the step whose content
 //!   no commit there holds (an edit to a tracked file, a staged change or an
@@ -75,12 +77,39 @@ use super::scenario_sandbox::{Place, Repo, Sandbox};
 
 pub const CANARY_UNTRACKED: &str = "sandbox-canary.untracked";
 
-/// Set to any value, every scenario [`super::scenario_runner::run`] runs
-/// also runs its collision run.
+/// Set to any value, the check and its canary are on.
+pub const CONTENT_VAR: &str = "RWV_SCENARIO_CONTENT";
+
+/// Set to any value, the check is on and every scenario
+/// [`super::scenario_runner::run`] runs also runs its collision run.
 pub const COLLISIONS_VAR: &str = "RWV_SCENARIO_COLLISIONS";
 
 pub fn collisions_wanted() -> bool {
     std::env::var_os(COLLISIONS_VAR).is_some()
+}
+
+pub fn content_wanted() -> bool {
+    std::env::var_os(CONTENT_VAR).is_some() || collisions_wanted()
+}
+
+/// What a failed run with the check on adds to its message: how to repeat
+/// the one test with it on.
+pub fn repeat_line() -> Option<String> {
+    if !content_wanted() {
+        return None;
+    }
+    let test = std::thread::current()
+        .name()
+        .unwrap_or("<test>")
+        .to_owned();
+    let switch = if collisions_wanted() {
+        COLLISIONS_VAR
+    } else {
+        CONTENT_VAR
+    };
+    Some(format!(
+        "this ran with {switch} set; to repeat it alone: {switch}=1 cargo nextest run --release --features test-pause --test scenario -E 'test(={test})'"
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -466,6 +495,7 @@ pub struct FirstRun {
 }
 
 enum Mode {
+    Off,
     Plain,
     Recording(FirstRun),
     Colliding(FirstRun),
@@ -503,6 +533,15 @@ pub struct Watch<'a> {
 }
 
 impl<'a> Watch<'a> {
+    /// A watch that reads nothing, plants nothing and finds nothing.
+    pub fn off(sandbox: &'a Sandbox) -> Watch<'a> {
+        Watch::with(sandbox, Mode::Off, false, BTreeSet::new())
+    }
+
+    pub fn is_on(&self) -> bool {
+        !matches!(self.mode, Mode::Off)
+    }
+
     /// A watch over a sandbox the caller built and reads after, where
     /// nothing is planted.
     pub fn plain(sandbox: &'a Sandbox) -> Watch<'a> {
@@ -607,6 +646,9 @@ impl<'a> Watch<'a> {
     /// only before a step that starts rwv: a step that writes a file itself
     /// would write over its own collision.
     pub fn before_step(&mut self, index: usize, label: &str, starts_rwv: bool, nothing_held: bool) {
+        if !self.is_on() {
+            return;
+        }
         self.planted.clear();
         if self.fresh && nothing_held {
             if self.withheld.contains(&index) {
@@ -710,6 +752,9 @@ impl<'a> Watch<'a> {
         by_hand: bool,
         may_drop: &[String],
     ) -> Vec<Lost> {
+        if !self.is_on() {
+            return Vec::new();
+        }
         let after = contents(self.sandbox);
         if let Mode::Recording(first) = &mut self.mode {
             let added = added_paths(self.sandbox, &self.before, &after);
