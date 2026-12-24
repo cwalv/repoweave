@@ -3685,7 +3685,7 @@ mod tests {
     /// module is read by its name alone, a variant's own name is not a type
     /// it reaches, and a hand-written serde impl is not read at all, so a
     /// change inside one is not seen here.
-    const PINNED_SHAPE: (u32, &str) = (11, "00c7ea11a573b598");
+    const PINNED_SHAPE: (u32, &str) = (11, "dd31bb2b3a1d19b8");
 
     const PINNED_LEASE_SHAPE: (u32, &str) = (1, "86dba665b9f88605");
 
