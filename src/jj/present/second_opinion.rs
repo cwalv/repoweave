@@ -1,21 +1,24 @@
-//! What rwv makes of a merge jj leaves in conflict: a project's two files by
-//! meaning, each path as its merge attribute says, and the rest as gix merges
-//! it, which follows a file renamed on one side.
+//! What rwv makes of a merge where jj asks: a project's two files by meaning,
+//! each path as its merge attribute says, and what jj leaves in conflict as gix
+//! merges it, which follows a file renamed on one side.
 
 use super::index::{self, Changes, Entries, Stages, Version};
-use super::merges::{self, Merged, Merger, OfTrees};
+use super::merges::{self, Left, Merged, Merger, OfTrees};
 use crate::git::shared::RWV_MERGE_DRIVER_PREFIX;
 use crate::jj::integrate::Side;
 use crate::jj::{failed, OrFailed};
-use crate::manifest::{LockFile, Manifest};
-use crate::vcs::VcsError;
-use crate::verbs::meaning::{self, Reach, Terms};
+use crate::manifest::{LockFile, Manifest, RepoPath};
+use crate::vcs::{CommitId, VcsError};
+use crate::verbs::meaning::{self, Reach, Terms, Why};
+use gix::bstr::ByteSlice as _;
 use jj_lib::backend::{BackendError, TreeId};
+use jj_lib::diff::{ContentDiff, DiffHunkKind};
 use jj_lib::git_backend::GitBackend;
 use jj_lib::merge::{Merge, SameChange};
 use jj_lib::object_id::ObjectId as _;
-use jj_lib::store::Store;
+use jj_lib::store::{SecondOpinion, Store};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, PoisonError};
 
 const WHAT: &str = "ask about a merge in conflict";
 
@@ -30,24 +33,81 @@ pub(in crate::jj) struct First {
     pub(in crate::jj) members: Option<Box<dyn Reach + Send + Sync>>,
 }
 
+/// What rwv decides of the merges made in a store.
+pub(in crate::jj) enum Decides {
+    /// `rwv.toml` alone, where whoever merges sees to the other paths.
+    Manifest,
+    #[cfg_attr(not(test), expect(dead_code, reason = "no verb merges so yet"))]
+    Every(First),
+}
+
 /// From here on every merge made in `store`, those of jj's own rebases too,
-/// asks where jj finds a conflict, if it is `git`'s store. A file jj merges
-/// without one is not asked about, whatever its attributes say.
+/// asks, if it is `git`'s store. Of a file both sides changed that merges by
+/// meaning or as its attribute says, jj merges nothing itself.
 pub(in crate::jj) fn ask(
     store: &Store,
     git: &gix::Repository,
-    first: First,
+    decides: Decides,
 ) -> Result<(), VcsError> {
     if store.backend_impl::<GitBackend>().is_none() {
         return Ok(());
     }
-    let git = git.clone().into_sync();
-    store
-        .set_second_opinion(Box::new(move |_, merge| {
-            opinion(&git.to_thread_local(), merge, &first)
+    let whose = std::sync::Arc::new((git.clone().into_sync(), decides));
+    let asked = whose.clone();
+    let declared = Mutex::new(None);
+    let opinion = SecondOpinion {
+        leaves: Box::new(move |merge, path| {
+            let (git, decides) = &*whose;
+            leaves(
+                git,
+                decides,
+                &declared,
+                merge,
+                path.as_internal_file_string(),
+            )
+            .map_err(|e| BackendError::Other(e.into()))
+        }),
+        about: Box::new(move |_, merge| {
+            let (git, decides) = &*asked;
+            opinion(&git.to_thread_local(), merge, decides)
                 .map_err(|e| BackendError::Other(e.into()))
-        }))
+        }),
+    };
+    store
+        .set_second_opinion(opinion)
         .map_err(|_| failed(WHAT, "the store asks already"))
+}
+
+/// The attributes a tree declares, kept for the next path of the same merge.
+type Declared = Mutex<Option<(gix::ObjectId, gix::worktree::Stack)>>;
+
+fn leaves(
+    git: &gix::ThreadSafeRepository,
+    decides: &Decides,
+    declared: &Declared,
+    merge: &Merge<TreeId>,
+    path: &str,
+) -> Result<bool, VcsError> {
+    if path == Manifest::FILE_NAME {
+        return Ok(true);
+    }
+    let Decides::Every(first) = decides else {
+        return Ok(false);
+    };
+    if path == LockFile::FILE_NAME && first.members.is_some() {
+        return Ok(true);
+    }
+    let git = git.to_thread_local();
+    let tree = gix::ObjectId::from_bytes_or_panic(merge.first().as_bytes());
+    let mut declared = declared.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut attributes = match declared.take() {
+        Some((of, stack)) if of == tree => gix::AttributeStack::new(stack, &git),
+        _ => merges::attributes_in(&git, tree)?,
+    };
+    let mut found = attributes.selected_attribute_matches(["merge"]);
+    let leaves = merges::has_merge_of_its_own(&mut attributes, &mut found, path)?;
+    *declared = Some((tree, attributes.detach()));
+    Ok(leaves)
 }
 
 struct Term {
@@ -95,26 +155,33 @@ impl Term {
 fn opinion(
     git: &gix::Repository,
     merge: &Merge<TreeId>,
-    first: &First,
+    decides: &Decides,
 ) -> Result<Option<Merge<TreeId>>, VcsError> {
     let terms = merge
         .iter()
         .map(|id| Term::read(git, gix::ObjectId::from_bytes_or_panic(id.as_bytes())))
         .collect::<Result<Vec<_>, _>>()?;
     let differing = differing(&terms);
-    let mut settled = match &first.members {
-        Some(members) => by_meaning(git, &terms, &differing, members.as_ref())?,
-        None => Changes::new(),
+    let members = match decides {
+        Decides::Every(first) => first.members.as_deref(),
+        Decides::Manifest => None,
     };
+    let (mut settled, mut held) = by_meaning(git, &terms, &differing, members)?;
     let mut merger = Merger::by_attributes_in(git, terms[0].tree)?;
-    let mut held = by_attribute(
-        git,
-        &mut merger,
-        &differing,
-        first,
-        &mut settled,
-        terms[0].tree,
-    )?;
+    match decides {
+        Decides::Every(first) => by_attribute(
+            git,
+            &mut merger,
+            &differing,
+            first,
+            (&mut settled, &mut held),
+            terms[0].tree,
+        )?,
+        Decides::Manifest => {
+            let others = differing.keys().filter(|path| *path != Manifest::FILE_NAME);
+            held.extend(others.cloned());
+        }
+    }
     let open = |path: &String| !settled.contains_key(path) && !held.contains(path);
     let (three, mut apart) = three_way(&differing, terms.len(), &open);
     apart.append(&mut held);
@@ -147,21 +214,20 @@ fn opinion(
     Ok(Some(Merge::from_vec(answer)))
 }
 
-/// Settle each path in conflict that merges by a driver, rwv's or another,
-/// and give those that stay in conflict for it.
+/// Settle each path in conflict that merges by a driver, rwv's or another, or
+/// hold it as it is.
 fn by_attribute(
     git: &gix::Repository,
     merger: &mut Merger<'_>,
     differing: &Differing,
     first: &First,
-    settled: &mut Changes,
+    (settled, held): (&mut Changes, &mut BTreeSet<String>),
     declared_in: gix::ObjectId,
-) -> Result<BTreeSet<String>, VcsError> {
+) -> Result<(), VcsError> {
     let mut attributes = merges::attributes_in(git, declared_in)?;
     let mut found = attributes.selected_attribute_matches(["merge"]);
-    let mut held = BTreeSet::new();
     for (path, versions) in differing {
-        if settled.contains_key(path) || !contested(versions) {
+        if settled.contains_key(path) || held.contains(path) || !contested(versions) {
             continue;
         }
         let left = Merge::from_vec(versions.clone()).simplify();
@@ -188,7 +254,7 @@ fn by_attribute(
             None => drop(held.insert(path.clone())),
         }
     }
-    Ok(held)
+    Ok(())
 }
 
 /// gix's merge of the terms `three` names with the paths of `alike` the same
@@ -316,29 +382,40 @@ fn rest_cancels(versions: &[Version], three: ThreeWay) -> bool {
     rest(0) == rest(1)
 }
 
-/// A project's two files as they merge by meaning, but for one a person must
-/// be asked about.
+/// A lock that pins nothing.
+const NO_PINS: &str = "{\"repositories\": {}}";
+
+/// A project's two files as they merge by meaning, and those of them a person
+/// must be asked about; neither where a side has none that reads. `rwv.toml`
+/// alone where the members' histories are not at hand, or a side's lock does
+/// not read.
 fn by_meaning(
     git: &gix::Repository,
     terms: &[Term],
     differing: &Differing,
-    members: &dyn Reach,
-) -> Result<Changes, VcsError> {
-    let contested = |path: &str| differing.get(path).is_some_and(|v| contested(v));
+    members: Option<&(dyn Reach + Send + Sync)>,
+) -> Result<(Changes, BTreeSet<String>), VcsError> {
+    let mut made = (Changes::new(), BTreeSet::new());
     let (manifest, lock) = (Manifest::FILE_NAME, LockFile::FILE_NAME);
-    if !contested(manifest) && !contested(lock) {
-        return Ok(Changes::new());
+    let contested = |path: &&str| differing.get(*path).is_some_and(|v| contested(v));
+    let ours = [Some(manifest), members.map(|_| lock)];
+    let ours: Vec<&str> = ours.into_iter().flatten().filter(contested).collect();
+    if ours.is_empty() {
+        return Ok(made);
     }
+    let unread = |made| match members {
+        Some(_) => by_meaning(git, terms, differing, None),
+        None => Ok(made),
+    };
     let (mut sides, mut bases) = (Vec::new(), Vec::new());
     for (n, term) in terms.iter().enumerate() {
-        let text = |path: &str| -> Result<Option<String>, VcsError> {
-            let Some((_, id)) = term.entries.get(path) else {
-                return Ok(None);
-            };
-            Ok(String::from_utf8(index::text(git, *id)?).ok())
+        let text = |path: &str| text_of(git, term.entries.get(path).copied());
+        let lock = match members {
+            Some(_) => text(lock)?,
+            None => Some(NO_PINS.to_owned()),
         };
-        let (Some(manifest), Some(lock)) = (text(manifest)?, text(lock)?) else {
-            return Ok(Changes::new());
+        let (Some(manifest), Some(lock)) = (text(manifest)?, lock) else {
+            return unread(made);
         };
         let side = meaning::Side {
             manifest: Some(manifest),
@@ -349,21 +426,112 @@ fn by_meaning(
             _ => bases.push(side),
         }
     }
-    let Ok(merged) = meaning::merge(&Terms::new(sides, bases), members) else {
-        return Ok(Changes::new());
+    let Ok(merged) = meaning::merge(&Terms::new(sides, bases), members.unwrap_or(&Nowhere)) else {
+        return unread(made);
     };
-    let asks_of_members = merged.questions.iter().any(|q| q.member().is_some());
-    let new_manifest = merged.manifest.filter(|_| merged.questions.is_empty());
-    let new_lock = Some(merged.lock).filter(|_| !asks_of_members);
-    let mut settled = Changes::new();
-    for (path, text) in [(manifest, new_manifest), (lock, new_lock)] {
-        if let Some(text) = text.filter(|_| contested(path)) {
-            let blob = git.write_blob(text).or_failed(WHAT)?.detach();
-            let mode = terms[0].entries[path].0;
-            settled.insert(path.to_owned(), Some((mode, blob)));
+    let of_pins = |why| matches!(why, Why::TakenBack | Why::Apart | Why::Unseen);
+    for path in ours {
+        let (text, asks) = match path == manifest {
+            true => (
+                merged.manifest.clone(),
+                merged.questions.iter().any(|q| !of_pins(q.why)),
+            ),
+            false => (
+                Some(merged.lock.clone()),
+                merged.questions.iter().any(|q| q.member().is_some()),
+            ),
+        };
+        match text.filter(|_| !asks) {
+            Some(text) => {
+                let blob = git.write_blob(text).or_failed(WHAT)?.detach();
+                let mode = terms[0].entries[path].0;
+                made.0.insert(path.to_owned(), Some((mode, blob)));
+            }
+            None => drop(made.1.insert(path.to_owned())),
         }
     }
-    Ok(settled)
+    Ok(made)
+}
+
+/// The history of no member.
+struct Nowhere;
+
+impl Reach for Nowhere {
+    fn reaches(&self, _: &RepoPath, _: &CommitId, _: &CommitId) -> Option<bool> {
+        None
+    }
+}
+
+fn text_of(git: &gix::Repository, version: Version) -> Result<Option<String>, VcsError> {
+    let Some((_, id)) = version else {
+        return Ok(None);
+    };
+    Ok(String::from_utf8(index::text(git, id)?).ok())
+}
+
+/// The merge by meaning of an `rwv.toml` both sides changed; `None` where a
+/// side has none that reads. Where a person must be asked, what is left there
+/// is that merge with only what is asked between markers.
+pub(in crate::jj) fn manifest(
+    git: &gix::Repository,
+    [base, ours, theirs]: Stages,
+    [our_label, their_label]: [&str; 2],
+) -> Result<Option<Merged>, VcsError> {
+    let mut sides = Vec::new();
+    for version in [base, ours, theirs] {
+        let Some(manifest) = text_of(git, version)? else {
+            return Ok(None);
+        };
+        sides.push(meaning::Side {
+            manifest: Some(manifest),
+            lock: NO_PINS.to_owned(),
+        });
+    }
+    let sides: [_; 3] = sides.try_into().expect("three versions were read");
+    let [base, our_side, their_side] = sides;
+    let terms = Terms::three_way(base, our_side, their_side);
+    let Ok(merged) = meaning::merge(&terms, &Nowhere) else {
+        return Ok(None);
+    };
+    let (Some((mode, _)), Some(text)) = (ours, merged.manifest) else {
+        return Ok(None);
+    };
+    let entry = |text: String| -> Result<_, VcsError> {
+        Ok((mode, git.write_blob(text).or_failed(WHAT)?.detach()))
+    };
+    Ok(Some(match merged.answered.as_slice() {
+        [ours, theirs] => Merged::Stopped(Left {
+            file: Some(entry(marked([(our_label, ours), (their_label, theirs)]))?),
+            kind: "contents",
+        }),
+        _ => Merged::Clean(entry(text)?),
+    }))
+}
+
+/// The two texts as one, with git's markers where they differ.
+fn marked([(our_label, ours), (their_label, theirs)]: [(&str, &str); 2]) -> String {
+    let mut out = String::new();
+    let mut put = |text: &str| {
+        out.push_str(text);
+        if !text.is_empty() && !text.ends_with('\n') {
+            out.push('\n');
+        }
+    };
+    for hunk in ContentDiff::by_line([ours, theirs]).hunks() {
+        let texts = hunk.contents.iter().map(|text| text.to_str_lossy());
+        let texts: Vec<_> = texts.collect();
+        match hunk.kind {
+            DiffHunkKind::Matching => put(&texts[0]),
+            DiffHunkKind::Different => {
+                put(&format!("<<<<<<< {our_label}"));
+                put(&texts[0]);
+                put("=======");
+                put(&texts[1]);
+                put(&format!(">>>>>>> {their_label}"));
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@
 use super::change::{CheckoutChange, Edits, Shown, Stand, Stop, StoreChange};
 use super::hold::Hold;
 use super::present::names::{self, Names};
+use super::present::second_opinion::{self, Decides};
 use super::present::{
     config, converting, dotjj, head, index, merges, modes, sparse, status, stops, unsupported,
 };
@@ -225,8 +226,13 @@ impl Session {
     /// Open the checkout at `dir`, making it a jj workspace where it is none,
     /// and take in what git did since jj last looked.
     pub(super) fn open(dir: &Path) -> Result<Self, VcsError> {
+        Self::deciding(dir, Decides::Manifest)
+    }
+
+    /// [`Session::open`], whose merges ask rwv what `decides` says.
+    pub(super) fn deciding(dir: &Path, decides: Decides) -> Result<Self, VcsError> {
         unsupported::at_open(&gix_at(dir)?, dir)?;
-        let mut session = Self::held(dir)?;
+        let mut session = Self::held(dir, decides)?;
         session.wait_for_jj_files()?;
         refit::renew_unheld_record(&mut session.ws, &session.repo, &session.git)?;
         session.stood = Some(head::on(&session.git)?);
@@ -255,7 +261,7 @@ impl Session {
     /// Open the store of the checkout `home` alone, for what moves no checkout:
     /// git's refs are taken in, and no checkout's HEAD or files are looked at.
     pub(super) fn of_store(home: &Path) -> Result<Self, VcsError> {
-        let mut session = Self::held(home)?;
+        let mut session = Self::held(home, Decides::Manifest)?;
         session.import_refs()?;
         Ok(session)
     }
@@ -301,7 +307,7 @@ impl Session {
 
     /// The workspace at `dir`, the store's locks taken first: from here to the
     /// load, this may write to `.jj`.
-    fn held(dir: &Path) -> Result<Self, VcsError> {
+    fn held(dir: &Path, decides: Decides) -> Result<Self, VcsError> {
         let hold = pending::enter(&gix_at(dir)?)?;
         let git = gix_at(dir)?;
         unsupported::at_open(&git, dir)?;
@@ -344,7 +350,7 @@ impl Session {
         } else {
             refit::link_to_store(dir, &home)?;
         }
-        let ws = load(&settings, dir)?;
+        let ws = load_deciding(&settings, dir, decides)?;
         refit::record_place(ws.repo_loader(), &name, dir)?;
         let repo = latest(&ws, &git, &home)?;
         let repo = other_versions::put_heads_back(repo, &git)?;
@@ -974,6 +980,24 @@ fn forget_gone(
 }
 
 pub(super) fn load(settings: &UserSettings, dir: &Path) -> Result<Workspace, VcsError> {
+    load_deciding(settings, dir, Decides::Manifest)
+}
+
+fn load_deciding(
+    settings: &UserSettings,
+    dir: &Path,
+    decides: Decides,
+) -> Result<Workspace, VcsError> {
+    let ws = load_asking_nobody(settings, dir)?;
+    second_opinion::ask(ws.repo_loader().store(), &gix_at(dir)?, decides)?;
+    Ok(ws)
+}
+
+/// The workspace at `dir` as a person's own jj opens it.
+pub(super) fn load_asking_nobody(
+    settings: &UserSettings,
+    dir: &Path,
+) -> Result<Workspace, VcsError> {
     let mut working_copies = default_working_copy_factories();
     working_copies.insert("local".to_owned(), Box::new(converting::Factory));
     DefaultWorkspaceLoaderFactory

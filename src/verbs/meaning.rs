@@ -165,6 +165,9 @@ pub struct Merged {
     pub manifest: Option<String>,
     pub lock: String,
     pub questions: Vec<Question>,
+    /// `manifest` with each question answered as one side holds it, a side
+    /// each; empty where nothing is asked or `manifest` is not known.
+    pub answered: Vec<String>,
 }
 
 /// A side's file that does not read, a field this release does not know
@@ -465,9 +468,14 @@ pub fn merge(sides: &Terms<Side>, reach: &dyn Reach) -> Result<Merged, Vec<Unrea
             lock.insert_entry(member.clone(), entry);
         }
     }
+    let mut answered = Vec::new();
     let manifest = merging.map(|merging| {
         questions.extend(merging.questions.iter().cloned());
-        merging.written()
+        if !questions.is_empty() {
+            let sides = 0..terms.sides.len();
+            answered.extend(sides.map(|side| merging.answered(&questions, side)));
+        }
+        merging.written(merging.out.clone())
     });
     let mut lock = serde_json::to_string_pretty(&lock).expect("a lock is plain data");
     lock.push('\n');
@@ -475,6 +483,7 @@ pub fn merge(sides: &Terms<Side>, reach: &dyn Reach) -> Result<Merged, Vec<Unrea
         manifest,
         lock,
         questions,
+        answered,
     })
 }
 
@@ -554,10 +563,18 @@ impl<'a> Merging<'a> {
         }
     }
 
-    fn written(self) -> String {
+    fn answered(&self, questions: &[Question], side: usize) -> String {
+        let mut out = self.out.clone();
+        for question in questions {
+            answer(&mut out, Some(&self.terms.sides[side].table), &question.at);
+        }
+        self.written(out)
+    }
+
+    fn written(&self, out: Table) -> String {
         let header = both_texts(&self.terms.map(|term| term.header.clone()));
         let trailing = both_texts(&self.terms.map(|term| term.trailing.clone()));
-        let body = printed(self.out, &trailing);
+        let body = printed(out, &trailing);
         crate::manifest::in_the_form_of(
             &self.terms.sides[self.onto].text,
             header + body.strip_prefix('\n').unwrap_or(&body),
@@ -624,6 +641,29 @@ fn unplaced(item: Item) -> Item {
         }
     }
     Item::Table(table)
+}
+
+/// Hold at the key `at` leads to what `from` holds there.
+fn answer(out: &mut dyn TableLike, from: Option<&dyn TableLike>, at: &[String]) {
+    let Some((key, below)) = at.split_first() else {
+        return;
+    };
+    let item = from.and_then(|from| from.get(key));
+    match (out.get_mut(key), item) {
+        (Some(there), _) if !below.is_empty() => {
+            if let Some(there) = there.as_table_like_mut() {
+                answer(there, item.and_then(Item::as_table_like), below);
+            }
+        }
+        (Some(there), Some(item)) => *there = unplaced(item.clone()),
+        (None, Some(item)) if below.is_empty() => {
+            out.insert(key, unplaced(item.clone()));
+        }
+        (_, None) => {
+            out.remove(key);
+        }
+        (None, Some(_)) => {}
+    }
 }
 
 fn take(out: &mut Table, key: &str, from: Option<&Table>) {
@@ -1771,6 +1811,25 @@ disposable = [
                     .map(|question| question.at[1].clone())
                     .collect();
                 assert_eq!(questions, to_ask, "seed {seed}: {edits:?}");
+                assert_eq!(merged.answered.is_empty(), questions.is_empty());
+                for (side, text) in [one, two].into_iter().zip(&merged.answered) {
+                    let answered = Manifest::from_toml_str(text).unwrap();
+                    for question in &merged.questions {
+                        let name = &question.at[1];
+                        let entry = answered
+                            .iter_entries()
+                            .find(|(path, _)| path.as_str() == name);
+                        let entry = entry.map(|(_, entry)| entry);
+                        let held = side.get(name);
+                        assert_eq!(entry.is_some(), held.is_some(), "seed {seed}: {text}");
+                        if let (Some(entry), Some(held)) = (entry, held) {
+                            let (branch, role) = (entry.branch.local_counterpart(), entry.role);
+                            let is = |key| question.at.get(2).is_none_or(|of| of == key);
+                            assert!(!is("branch") || branch.as_str() == held.branch, "{text}");
+                            assert!(!is("role") || role.to_string() == held.role, "{text}");
+                        }
+                    }
+                }
                 let settled = |project: Project| -> Project {
                     project
                         .into_iter()

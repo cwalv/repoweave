@@ -6,7 +6,7 @@ use super::moved_elsewhere::conflicts_of;
 use super::present::head::{self, RefMove};
 use super::present::merges::{self, Left, Merged, Merger, Stop};
 use super::present::stops::{self, CopySequence, CopyStop, Pick, Recorded, ReplayStop, Step};
-use super::present::{blobs, config, index, unsupported};
+use super::present::{blobs, config, index, second_opinion, unsupported};
 use super::write::Said;
 use super::{change, failed, oid, reach, records, OrFailed};
 use crate::git::shared::restore_backup::checkouts;
@@ -14,6 +14,7 @@ use crate::git::shared::{
     replay as replay_record, with_trailers, with_trailers_replaced, COPIED_FROM,
     DERIVED_CONTENT_DRIVER_NAME, RWV_MERGE_DRIVER_NAME,
 };
+use crate::manifest::Manifest;
 use crate::state_file::StateFile;
 use crate::vcs::{
     Annotation, Authorship, CheckoutView, CommitId, CommitInfo, Committed, Conclude, Conflict,
@@ -512,10 +513,14 @@ pub(super) fn resolve_derived(
     let mut left = BTreeMap::new();
     for path in both {
         let stages = [&b, &o, &t].map(|side| side.get(&path).copied());
-        let to = match kept.get(&path) {
-            Some(Side::Ours) => stages[1],
-            Some(Side::Theirs) => stages[2],
-            None => match merger.file(&path, stages)? {
+        let by_meaning = match path == Manifest::FILE_NAME {
+            true => second_opinion::manifest(git, stages, [our_label, their_label])?,
+            false => None,
+        };
+        let to = match (&by_meaning, kept.get(&path)) {
+            (None, Some(Side::Ours)) => stages[1],
+            (None, Some(Side::Theirs)) => stages[2],
+            _ => match by_meaning.map_or_else(|| merger.file(&path, stages), |m| Ok(Some(m)))? {
                 None => continue,
                 Some(Merged::Clean(file)) => Some(file),
                 Some(Merged::Stopped(leaves)) => {

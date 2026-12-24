@@ -634,6 +634,31 @@ edited and marked resolved is taken as before. `--keep yours` and
 `--keep working` refuse at any other. A cherry-pick's check stop takes
 `--keep text-merge` and `--keep working` the same way.
 
+**On the jj engine** neither jj nor gix merges the text of an `rwv.toml` that
+reads as a manifest on every side: each merge jj-lib makes in a store rwv opened
+leaves the path to rwv (`src/jj/present/second_opinion.rs`, asked through the
+`SecondOpinion` of `vendor/jj-core`), and `verbs::meaning` merges it. So a merge
+or a copied commit stops there only where both sides decided something about one
+entry, at the commit that did, and the working file is the merge with that alone
+between markers. A path with a `merge` attribute, and `rwv.lock` where the
+members' histories are given, are left to rwv the same way. Two entries that read
+alike are why: a merge of lines, git's, gix's or jj's, can put a change of one
+member on another and call itself clean.
+
+Any other file both sides changed is merged by jj, and by gix where jj finds a
+conflict, with the histogram diff unless git's config names another in
+`diff.algorithm`, as `git` does. Where a change could stand at any of some lines
+alike, `git` moves it as far down as it goes before it looks whether two changes
+meet; gix and jj do not, so such a merge can be clean where `git` stops
+(`src/jj/integrate/as_git_tests.rs` holds how often).
+
+A person's own `jj` asks nobody. A `jj rebase` typed there merges `rwv.toml` as
+text, a conflict rwv left in it included: `jj st` shows the conflict, and the
+rebase can end it with the change on the wrong member. Within a stopped
+operation the check of the replayed tip finds that, since it compares the tip
+with the branch as it was before the replay. Of a branch rebased so outside an
+operation nothing tells rwv that the change was another member's.
+
 A text that does not parse stops as `unparseable-project` `mid-operation`
 before any comparison. The journal is what lets a continue tell a stop rwv
 entered from a conflict it finds already in the checkout: a continue with no

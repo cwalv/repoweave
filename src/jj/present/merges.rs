@@ -5,6 +5,7 @@
 use super::index::{self, Stages};
 use crate::jj::{oid, OrFailed};
 use crate::vcs::{CommitId, VcsError};
+use gix::attrs::StateRef;
 use gix::index::entry::Mode;
 use gix::merge::blob::builtin_driver::text::Labels;
 use gix::merge::blob::platform::{builtin_merge::Pick, DriverChoice, ResourceRef};
@@ -130,15 +131,37 @@ pub(in crate::jj) fn driver_of(
     found: &mut gix::attrs::search::Outcome,
     path: &str,
 ) -> Result<Option<String>, VcsError> {
+    Ok(match assigned(stack, found, path)? {
+        Some(StateRef::Value(v)) => Some(v.as_bstr().to_string()),
+        _ => None,
+    })
+}
+
+/// Whether `stack` assigns `path` a driver, or `-merge`; `found` selects
+/// `merge` alone.
+pub(in crate::jj) fn has_merge_of_its_own(
+    stack: &mut gix::AttributeStack<'_>,
+    found: &mut gix::attrs::search::Outcome,
+    path: &str,
+) -> Result<bool, VcsError> {
+    let assigned = assigned(stack, found, path)?;
+    Ok(matches!(
+        assigned,
+        Some(StateRef::Value(_) | StateRef::Unset)
+    ))
+}
+
+fn assigned<'f>(
+    stack: &mut gix::AttributeStack<'_>,
+    found: &'f mut gix::attrs::search::Outcome,
+    path: &str,
+) -> Result<Option<StateRef<'f>>, VcsError> {
     let at = stack.at_entry(path, None).or_failed("read attributes")?;
     if !at.matching_attributes(found) {
         return Ok(None);
     }
-    let assigned = found.iter_selected().next().map(|m| m.assignment.state);
-    Ok(match assigned {
-        Some(gix::attrs::StateRef::Value(v)) => Some(v.as_bstr().to_string()),
-        _ => None,
-    })
+    let first = found.iter_selected().next();
+    Ok(first.map(|m| m.assignment.state))
 }
 
 pub(in crate::jj) fn is_regular(mode: Mode) -> bool {

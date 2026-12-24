@@ -52,18 +52,25 @@ use crate::tree::Tree;
 pub(crate) const COMMIT_CACHE_CAPACITY: NonZeroUsize = NonZeroUsize::new(100).unwrap();
 const TREE_CACHE_CAPACITY: NonZeroUsize = NonZeroUsize::new(1000).unwrap();
 
-/// Asked by [`MergedTree::resolve()`] about a merge it can't resolve. It gets
-/// the terms of the merge as they came, before anything in them was merged.
-///
-/// `None` leaves the conflict as it is. Any other answer is either resolved or
-/// has as many terms as the merge it was asked about, each in the place of the
-/// term it stands for, so that the conflict labels stay with their sides.
-///
-/// It must not call `MergedTree::resolve()` on the same store, which would ask
-/// it again.
-pub type SecondOpinion = Box<
-    dyn Fn(&Arc<Store>, &Merge<TreeId>) -> BackendResult<Option<Merge<TreeId>>> + Send + Sync,
->;
+/// Who [`MergedTree::resolve()`] asks about a merge of trees. Both functions
+/// get the terms of the merge as they came, before anything in them was merged.
+pub struct SecondOpinion {
+    /// Whether the file at a path, changed on more than one side, is not to be
+    /// merged by its content. It stays a conflict, for `about` to be asked.
+    pub leaves: Box<dyn Fn(&Merge<TreeId>, &RepoPath) -> BackendResult<bool> + Send + Sync>,
+    /// Asked about a merge that can't be resolved.
+    ///
+    /// `None` leaves the conflict as it is. Any other answer is either resolved
+    /// or has as many terms as the merge it was asked about, each in the place
+    /// of the term it stands for, so that the conflict labels stay with their
+    /// sides.
+    ///
+    /// It must not call `MergedTree::resolve()` on the same store, which would
+    /// ask it again.
+    pub about: Box<
+        dyn Fn(&Arc<Store>, &Merge<TreeId>) -> BackendResult<Option<Merge<TreeId>>> + Send + Sync,
+    >,
+}
 
 /// Wraps the low-level backend and makes it return more convenient types. Also
 /// adds caching.
@@ -128,14 +135,21 @@ impl Store {
         self.second_opinion.set(ask)
     }
 
+    pub(crate) fn leaves(&self, merge: &Merge<TreeId>, path: &RepoPath) -> BackendResult<bool> {
+        match self.second_opinion.get() {
+            Some(asked) => (asked.leaves)(merge, path),
+            None => Ok(false),
+        }
+    }
+
     pub(crate) fn second_opinion(
         self: &Arc<Self>,
         merge: &Merge<TreeId>,
     ) -> BackendResult<Option<Merge<TreeId>>> {
-        let Some(ask) = self.second_opinion.get() else {
+        let Some(asked) = self.second_opinion.get() else {
             return Ok(None);
         };
-        let answer = ask(self, merge)?;
+        let answer = (asked.about)(self, merge)?;
         if let Some(answer) = &answer
             && !answer.is_resolved()
         {
