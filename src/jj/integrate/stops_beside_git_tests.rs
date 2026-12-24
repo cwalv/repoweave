@@ -474,6 +474,35 @@ fn a_file_renamed_two_ways_has_both_names_beside_a_conflict() {
     }
 }
 
+/// The record outlasts the stop, whoever ends it.
+#[test]
+fn a_replay_that_stopped_tells_what_a_rename_placed_once_it_is_done() {
+    let (_, base, ours, theirs) = RENAMED_TWO_WAYS[0];
+    for with_git in [false, true] {
+        let twins = Twins::new(base, ours, theirs);
+        let key = key();
+        let made = twins.replay_with(key.clone());
+        assert!(matches!(made, Integrated::Stopped { .. }), "{made:?}");
+        put(&twins.by_jj, "z", "both\n");
+        git(&twins.by_jj, &["add", "z"]);
+        let goes_on = ["-c", "core.editor=true", "rebase", "--continue"];
+        match with_git {
+            true => drop(git(&twins.by_jj, &goes_on)),
+            false => drop(twins.resume().unwrap()),
+        }
+        let record = twins.open().store().record(&key).unwrap().unwrap();
+        let Some(crate::vcs::Outcome::Integrated { renamed, .. }) = record.done else {
+            panic!("the replay is not done");
+        };
+        let expected = crate::vcs::Renamed::TwoWays {
+            path: "f".to_owned(),
+            here: "h".to_owned(),
+            incoming: "g".to_owned(),
+        };
+        assert_eq!(renamed, [expected], "with git: {with_git}");
+    }
+}
+
 fn holds_for_an_ignored_file(ours: Change, how: fn(&Twins) -> Result<Integrated, VcsError>) {
     let twins = Twins::new(
         |d| {

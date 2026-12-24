@@ -173,6 +173,7 @@ fn build_workspace(project_name: &str, repos: &[(&str, &str)]) -> UpdateWorkspac
 #[test]
 fn update_json_envelope_round_trips() {
     let envelope = UpdateRemoteJsonOutput {
+        renamed: Vec::new(),
         schema_url: UPDATE_REMOTE_SCHEMA_URL.to_string(),
         repos: vec![
             RepoUpdateRecord {

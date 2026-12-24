@@ -19,8 +19,8 @@ use crate::state_file::StateFile;
 use crate::vcs::{
     Annotation, Authorship, CheckoutView, CommitId, CommitInfo, Committed, Conclude, Conflict,
     DerivedContentPolicy, DerivedContentResolution, EditKind, Effect, Held, HeldWhy, Integrated,
-    Integration, MergeOrder, MessageFrom, NewCommit, On, Outcome, RawRefName, RecordKey, Resumed,
-    Rewrites, StoppedKind, TreeFrom, VcsError, Why,
+    Integration, MergeOrder, MessageFrom, NewCommit, On, Outcome, RawRefName, RecordKey, Renamed,
+    Resumed, Rewrites, StoppedKind, TreeFrom, VcsError, Why,
 };
 use jj_lib::commit::Commit;
 use jj_lib::conflict_labels::ConflictLabels;
@@ -44,6 +44,8 @@ pub(super) struct State {
     what: What,
     pub(super) said: String,
     pub(super) stood: Option<Stood>,
+    /// What the commits made so far placed by a rename they met.
+    renamed: Vec<Renamed>,
 }
 
 /// What a stop is gone on from where a `jj` command removed git's files of it,
@@ -459,6 +461,8 @@ pub(super) struct AsGit {
     /// git stops on, a file renamed two ways, so `tree` does not tell.
     pub(super) stop: Option<Stop>,
     pub(super) said: String,
+    /// The files a rename placed, `ours` being here.
+    pub(super) renamed: Vec<Renamed>,
 }
 
 fn picked_name(session: &Session, commit: &Commit) -> Result<String, VcsError> {
@@ -500,7 +504,9 @@ pub(super) fn resolve_derived(
         .into_iter()
         .filter(|path| t.get(path) != b.get(path) && t.get(path) != o.get(path))
         .collect();
-    if both.is_empty() && !merged.has_conflict() {
+    let sides = [&b, &o, &t];
+    let conflict = merged.has_conflict();
+    if both.is_empty() && !conflict && !merges::may_meet_a_rename(sides) {
         return as_jj(session, merged, labels);
     }
     let manifest = Manifest::FILE_NAME;
@@ -512,7 +518,12 @@ pub(super) fn resolve_derived(
     let mut settled: index::Changes = BTreeMap::new();
     let mut stopped: BTreeMap<String, index::Stages> = BTreeMap::new();
     let mut left = BTreeMap::new();
-    if merged.has_conflict() {
+    let renames = match conflict || merges::may_meet_a_rename(sides) {
+        true => merger.renames([base_id, ours_id, theirs_id])?,
+        false => merges::Renames::default(),
+    };
+    let renamed = renames.placed(sides);
+    if conflict {
         // jj merged from every base there is, and `base` is only one of them.
         if !both.iter().any(|path| path == manifest) && conflicted(manifest)? {
             both.push(manifest.to_owned());
@@ -525,7 +536,7 @@ pub(super) fn resolve_derived(
                 settled.insert(path.clone(), None);
             }
         }
-        for pair in merger.pairs([base_id, ours_id, theirs_id], [&b, &o, &t])? {
+        for pair in renames.pairs(sides) {
             if !conflicted(&pair.from)? && !conflicted(&pair.to)? {
                 continue;
             }
@@ -572,9 +583,14 @@ pub(super) fn resolve_derived(
     let tree = with_paths(session, merged, labels.clone(), &settled, &stopped)?;
     if !tree.has_conflict() {
         let stop = None;
-        return Ok(AsGit { tree, stop, said });
+        return Ok(AsGit {
+            tree,
+            stop,
+            said,
+            renamed,
+        });
     }
-    let (held, stages) = engine::split(git, &tree, session.repo.as_ref())?;
+    let (held, stages) = engine::split(git, &tree)?;
     let made = merges::apart(git, held, stages, [&o, &t], [our_label, their_label])?;
     let named = [our_label, base_label, their_label];
     for (path, leaves) in files_left(session, made.tree, &made.stages, named)? {
@@ -592,13 +608,22 @@ pub(super) fn resolve_derived(
         stages: made.stages,
         left,
     });
-    Ok(AsGit { tree, stop, said })
+    Ok(AsGit {
+        tree,
+        stop,
+        said,
+        renamed,
+    })
 }
 
 fn as_jj(session: &Session, tree: MergedTree, labels: [&str; 3]) -> Result<AsGit, VcsError> {
-    let said = String::new();
     let stop = conflict_shown(session, &tree, labels)?;
-    Ok(AsGit { tree, stop, said })
+    Ok(AsGit {
+        tree,
+        stop,
+        said: String::new(),
+        renamed: Vec::new(),
+    })
 }
 
 /// What git is shown of `tree` as jj merged it; `None` where nothing in it is
@@ -853,6 +878,7 @@ pub(super) fn integrate(
                 },
                 said: String::new(),
                 stood: None,
+                renamed: Vec::new(),
             };
             refuse_conflicted(&session, &state, &state.start, &progress.tip)?;
             replay(at, session, state, progress)
@@ -878,6 +904,7 @@ pub(super) fn integrate(
                 },
                 said: String::new(),
                 stood: None,
+                renamed: Vec::new(),
             };
             refuse_conflicted(&session, &state, &start, &with)?;
             merge(at, session, state, &start, &with, &derived)
@@ -903,6 +930,7 @@ pub(super) fn integrate(
                 },
                 said: String::new(),
                 stood: None,
+                renamed: Vec::new(),
             };
             copy(at, session, state, start, commits)
         }
@@ -983,7 +1011,7 @@ struct Progress {
 fn replay(
     at: At<'_>,
     mut session: Session,
-    state: State,
+    mut state: State,
     progress: Progress,
 ) -> Result<Integrated, VcsError> {
     let What::Replay { onto, derived, .. } = &state.what else {
@@ -1025,6 +1053,8 @@ fn replay(
             &tip,
             |driver| kept_side(derived, id, driver),
         )?;
+        let renamed = merged.renamed.iter().cloned().map(Renamed::turned);
+        state.renamed.extend(renamed);
         if merged.stop.is_some() {
             return stop_replay(at, session, state, (tip, recorded), &left, n, merged);
         }
@@ -1118,6 +1148,7 @@ fn replayed(
             superseded: Vec::new(),
         },
         derived_resolved: dropped_derived(git, from, &state.start, tip)?,
+        renamed: still_placed(git, state, tip)?,
     })
 }
 
@@ -1162,7 +1193,23 @@ pub(super) fn finished_outside(dir: &Path) -> Result<Option<Outcome>, VcsError> 
         &tip,
         vec![tip.clone()],
         parents == expected,
+        still_placed(&git, &state, &tip)?,
     )))
+}
+
+/// What `state` holds as placed that `tip` still has there: a later commit or
+/// the operator may have moved it on.
+fn still_placed(
+    git: &gix::Repository,
+    state: &State,
+    tip: &CommitId,
+) -> Result<Vec<Renamed>, VcsError> {
+    if state.renamed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let held = index::entries_of(git, tip)?;
+    let stands = |file: &&Renamed| file.stands().iter().all(|path| held.contains_key(*path));
+    Ok(state.renamed.iter().filter(stands).cloned().collect())
 }
 
 /// The derived paths `from..start` changed whose version `tip` does not hold.
@@ -1201,7 +1248,9 @@ fn stop_replay(
     (tip, recorded): (CommitId, Recorded),
     left: &[Step],
     n: usize,
-    AsGit { tree, stop, said }: AsGit,
+    AsGit {
+        tree, stop, said, ..
+    }: AsGit,
 ) -> Result<Integrated, VcsError> {
     let (What::Replay { onto, derived, .. }, Step::Pick(stopped)) = (&state.what, &left[n]) else {
         unreachable!("a replay stops at a commit");
@@ -1291,7 +1340,7 @@ fn stopped_now(at: At<'_>, effect: Effect) -> Result<Integrated, VcsError> {
 fn merge(
     at: At<'_>,
     mut session: Session,
-    state: State,
+    mut state: State,
     start: &CommitId,
     with: &CommitId,
     derived: &DerivedContentPolicy,
@@ -1310,14 +1359,20 @@ fn merge(
         records::write_record(
             at.common_dir,
             &state.key,
-            &merged_outcome(start, Vec::new(), true),
+            &merged_outcome(start, Vec::new(), true, Vec::new()),
         )?;
         return Ok(Integrated::Done {
             view: at.view()?,
             effect: Effect::none(),
         });
     }
-    let AsGit { tree, stop, said } = merged_tree(&session, start, with, derived)?;
+    let AsGit {
+        tree,
+        stop,
+        said,
+        renamed,
+    } = merged_tree(&session, start, with, derived)?;
+    state.renamed.extend(renamed);
     let clean = stop.is_none();
     if clean && *conclude == Conclude::ByVcs {
         let message = message.clone();
@@ -1460,6 +1515,7 @@ fn copy(
             &tip,
             |driver| (held && driver == RWV_MERGE_DRIVER_NAME).then_some(Side::Ours),
         )?;
+        state.renamed.extend(merged.renamed.iter().cloned());
         if merged.stop.is_some() || held {
             return stop_copy(at, session, state, (&stood, &tip), &todo[n..], merged);
         }
@@ -1491,7 +1547,9 @@ fn stop_copy(
     state: State,
     (stood, tip): (&CommitId, &CommitId),
     todo: &[CommitId],
-    AsGit { tree, stop, said }: AsGit,
+    AsGit {
+        tree, stop, said, ..
+    }: AsGit,
 ) -> Result<Integrated, VcsError> {
     let What::Copy {
         commits, mainline, ..
@@ -1651,7 +1709,8 @@ fn copied(git: &gix::Repository, state: &State, tip: &CommitId) -> Result<Outcom
         })
         .collect();
     let complete = map.iter().filter(|(_, now)| now.is_some()).count() == written.len();
-    Ok(copied_outcome(tip, map, written, complete))
+    let renamed = still_placed(git, state, tip)?;
+    Ok(copied_outcome(tip, map, written, complete, renamed))
 }
 
 fn copied_outcome(
@@ -1659,6 +1718,7 @@ fn copied_outcome(
     map: Vec<(CommitId, Option<CommitId>)>,
     written: Vec<CommitId>,
     complete: bool,
+    renamed: Vec<Renamed>,
 ) -> Outcome {
     Outcome::Integrated {
         tip: tip.clone(),
@@ -1669,6 +1729,7 @@ fn copied_outcome(
             complete,
         },
         derived_resolved: Vec::new(),
+        renamed,
     }
 }
 
@@ -1762,7 +1823,9 @@ fn conclude_copy(
     };
     let tip = made.as_ref().unwrap_or(&state.start);
     let map = commits.iter().map(|was| (was.clone(), made.clone()));
-    let outcome = copied_outcome(tip, map.collect(), made.iter().cloned().collect(), true);
+    let renamed = still_placed(&session.git, state, tip)?;
+    let written = made.iter().cloned().collect();
+    let outcome = copied_outcome(tip, map.collect(), written, true, renamed);
     settle_copy(
         session,
         state,
@@ -1772,7 +1835,12 @@ fn conclude_copy(
     Ok(made)
 }
 
-fn merged_outcome(tip: &CommitId, written: Vec<CommitId>, complete: bool) -> Outcome {
+fn merged_outcome(
+    tip: &CommitId,
+    written: Vec<CommitId>,
+    complete: bool,
+    renamed: Vec<Renamed>,
+) -> Outcome {
     Outcome::Integrated {
         tip: tip.clone(),
         rewrites: Rewrites {
@@ -1782,6 +1850,7 @@ fn merged_outcome(tip: &CommitId, written: Vec<CommitId>, complete: bool) -> Out
             complete,
         },
         derived_resolved: Vec::new(),
+        renamed,
     }
 }
 
@@ -1809,7 +1878,8 @@ fn conclude_merge(
             author: None,
         },
     )?;
-    let outcome = merged_outcome(&tip, vec![tip.clone()], true);
+    let renamed = still_placed(&session.git, state, &tip)?;
+    let outcome = merged_outcome(&tip, vec![tip.clone()], true, renamed);
     session.settle(
         Settle {
             moves: branch_move(state, &tip),

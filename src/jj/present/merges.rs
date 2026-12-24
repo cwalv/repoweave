@@ -5,7 +5,7 @@
 
 use super::index::{self, Stages, Version};
 use crate::jj::{oid, OrFailed};
-use crate::vcs::{CommitId, VcsError};
+use crate::vcs::{CommitId, IntegratedSide, Renamed, VcsError};
 use gix::attrs::StateRef;
 use gix::index::entry::Mode;
 use gix::merge::blob::builtin_driver::text::Labels;
@@ -305,36 +305,19 @@ impl<'r> Merger<'r> {
         }))
     }
 
-    /// The files one side gave another name and the other changed, or that both
-    /// gave the same: each has three versions to merge, at its new name.
-    pub(in crate::jj) fn pairs(
+    /// What each side gave another name.
+    pub(in crate::jj) fn renames(
         &self,
         [base, ours, theirs]: [gix::ObjectId; 3],
-        [was, our, their]: [&index::Entries; 3],
-    ) -> Result<Vec<Pair>, VcsError> {
-        let by_ours = self.renames(base, ours)?;
-        let by_theirs = self.renames(base, theirs)?;
-        let pair = |(from, &base): (&String, &Entry)| {
-            let (to, ours, theirs) = match (by_ours.get(from), by_theirs.get(from)) {
-                (Some(to), Some(other)) if to == other => (to, our[to], their[to]),
-                (Some(to), None) if is_free(their, to) => (to, our[to], *their.get(from)?),
-                (None, Some(to)) if is_free(our, to) => (to, *our.get(from)?, their[to]),
-                _ => return None,
-            };
-            let texts = [base, ours, theirs]
-                .iter()
-                .all(|(mode, _)| is_regular(*mode));
-            (texts || base == ours || base == theirs).then(|| Pair {
-                from: from.clone(),
-                to: to.clone(),
-                versions: [base, ours, theirs],
-            })
-        };
-        Ok(was.iter().filter_map(pair).collect())
+    ) -> Result<Renames, VcsError> {
+        Ok(Renames {
+            by_ours: self.renames_of(base, ours)?,
+            by_theirs: self.renames_of(base, theirs)?,
+        })
     }
 
     /// The files of `base` that `side` holds under another name, with that name.
-    fn renames(
+    fn renames_of(
         &self,
         base: gix::ObjectId,
         side: gix::ObjectId,
@@ -380,6 +363,156 @@ impl<'r> Merger<'r> {
         };
         let id = self.git.write_blob(text).or_failed(WHAT)?.detach();
         Ok(Some(Merged::Clean((merged_mode(versions).0, id))))
+    }
+}
+
+/// The files of the base each side holds under another name, with that name.
+#[derive(Debug, Default)]
+pub(in crate::jj) struct Renames {
+    by_ours: BTreeMap<String, String>,
+    by_theirs: BTreeMap<String, String>,
+}
+
+impl Renames {
+    /// The files one side gave another name and the other changed, or that both
+    /// gave the same: each has three versions to merge, at its new name.
+    pub(in crate::jj) fn pairs(&self, [was, our, their]: [&index::Entries; 3]) -> Vec<Pair> {
+        let pair = |(from, &base): (&String, &Entry)| {
+            let (to, ours, theirs) = match (self.by_ours.get(from), self.by_theirs.get(from)) {
+                (Some(to), Some(other)) if to == other => (to, our[to], their[to]),
+                (Some(to), None) if is_free(their, to) => (to, our[to], *their.get(from)?),
+                (None, Some(to)) if is_free(our, to) => (to, *our.get(from)?, their[to]),
+                _ => return None,
+            };
+            let texts = [base, ours, theirs]
+                .iter()
+                .all(|(mode, _)| is_regular(*mode));
+            (texts || base == ours || base == theirs).then(|| Pair {
+                from: from.clone(),
+                to: to.clone(),
+                versions: [base, ours, theirs],
+            })
+        };
+        was.iter().filter_map(pair).collect()
+    }
+
+    /// The files that stand, though git stops on them, where one side's rename
+    /// met more than a change; `ours` is here.
+    pub(in crate::jj) fn placed(&self, [was, our, their]: [&index::Entries; 3]) -> Vec<Renamed> {
+        let mut placed = Vec::new();
+        for path in was.keys() {
+            let named = (self.by_ours.get(path), self.by_theirs.get(path));
+            let deleted_by = |side| match side {
+                IntegratedSide::Here => !our.contains_key(path),
+                IntegratedSide::Incoming => !their.contains_key(path),
+            };
+            let (to, deleted) = match named {
+                (Some(here), Some(incoming)) if here != incoming => {
+                    placed.push(Renamed::TwoWays {
+                        path: path.clone(),
+                        here: here.clone(),
+                        incoming: incoming.clone(),
+                    });
+                    continue;
+                }
+                (Some(to), None) => (to, IntegratedSide::Incoming),
+                (None, Some(to)) => (to, IntegratedSide::Here),
+                _ => continue,
+            };
+            if deleted_by(deleted) {
+                placed.push(Renamed::Deleted {
+                    path: path.clone(),
+                    to: to.clone(),
+                    deleted,
+                });
+            }
+        }
+        for (added, by_other, other, moved) in [
+            (our, &self.by_theirs, their, IntegratedSide::Incoming),
+            (their, &self.by_ours, our, IntegratedSide::Here),
+        ] {
+            for (path, dir) in left_behind(was, added, other) {
+                if let Some(moved_to) = moved_to(dir, by_other) {
+                    placed.push(Renamed::LeftBehind {
+                        path: path.clone(),
+                        dir: dir.to_owned(),
+                        moved_to,
+                        moved,
+                    });
+                }
+            }
+        }
+        placed
+    }
+}
+
+/// Whether [`Renames::placed`] can find anything, told from the paths alone.
+pub(in crate::jj) fn may_meet_a_rename([was, our, their]: [&index::Entries; 3]) -> bool {
+    let gone = |path: &String| !our.contains_key(path) && !their.contains_key(path);
+    was.keys().any(gone)
+        || left_behind(was, our, their).next().is_some()
+        || left_behind(was, their, our).next().is_some()
+}
+
+/// Each path `side` added below a directory nothing is left of in `other`, with
+/// that directory, the nearest.
+fn left_behind<'e>(
+    was: &'e index::Entries,
+    side: &'e index::Entries,
+    other: &'e index::Entries,
+) -> impl Iterator<Item = (&'e String, &'e str)> {
+    let added = side
+        .keys()
+        .filter(|p| !was.contains_key(*p) && !other.contains_key(*p));
+    added.filter_map(|path| {
+        let mut above = path.rmatch_indices('/').map(|(at, _)| &path[..at]);
+        let dir = above.find(|dir| below(was, dir).next().is_some())?;
+        below(other, dir).next().is_none().then_some((path, dir))
+    })
+}
+
+/// The directory most files of `dir` were renamed into; `None` where no one
+/// has the most.
+fn moved_to(dir: &str, renames: &BTreeMap<String, String>) -> Option<String> {
+    let mut into: BTreeMap<&str, usize> = BTreeMap::new();
+    for (from, to) in renames {
+        let (Some((mut old, _)), mut new) = (from.rsplit_once('/'), parent(to)) else {
+            continue;
+        };
+        while old != dir && old.len() > dir.len() {
+            let (Some((up, name)), Some((new_up, same))) = (old.rsplit_once('/'), split(new))
+            else {
+                break;
+            };
+            if name != same {
+                break;
+            }
+            (old, new) = (up, new_up);
+        }
+        if old == dir {
+            *into.entry(new).or_default() += 1;
+        }
+    }
+    let most = into.values().max()?;
+    let mut with_most = into.iter().filter(|(_, count)| *count == most);
+    match (with_most.next(), with_most.next()) {
+        (Some((to, _)), None) => Some(match to.is_empty() {
+            true => ".".to_owned(),
+            false => (*to).to_owned(),
+        }),
+        _ => None,
+    }
+}
+
+/// The directory of `path`, empty at the top.
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+fn split(dir: &str) -> Option<(&str, &str)> {
+    match dir {
+        "" => None,
+        _ => Some(dir.rsplit_once('/').unwrap_or(("", dir))),
     }
 }
 

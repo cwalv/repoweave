@@ -13,6 +13,7 @@ use crate::lock_merge::{merge_pins, Held, MergedPins, Parent, PinFinding, PinMer
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
 use crate::op_state::{self, RefMove};
 use crate::refusal::RefusalKind;
+use crate::renamed_files::RenamedInOutput;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::DerivedContentPolicy;
 use crate::vcs::{project_vcs, vcs_for, CommitId, RawRefName, ResolvedRevisionId, Vcs, VcsError};
@@ -148,13 +149,16 @@ pub(crate) enum Joined {
     Nothing,
     Moved(CommitId),
     Merged(CommitId),
+    /// Merged on a branch no checkout holds, which leaves no record: the files
+    /// the merge placed by a rename, the branch's own work being here.
+    MergedAsRefs(CommitId, Vec<crate::vcs::Renamed>),
 }
 
 impl Joined {
     pub(crate) fn tip(&self) -> Option<&CommitId> {
         match self {
             Self::Nothing => None,
-            Self::Moved(tip) | Self::Merged(tip) => Some(tip),
+            Self::Moved(tip) | Self::Merged(tip) | Self::MergedAsRefs(tip, _) => Some(tip),
         }
     }
 }
@@ -437,7 +441,15 @@ pub(crate) fn merge_branch_as_refs(
         authorship: crate::vcs::Authorship::Now,
     })?;
     moved(&commit)?;
-    Ok(Joined::Merged(commit))
+    let renamed = match order {
+        Order::SourceFirst => merged
+            .renamed
+            .into_iter()
+            .map(|file| file.turned())
+            .collect(),
+        Order::HeadFirst | Order::HeadFirstAlwaysMerge => merged.renamed,
+    };
+    Ok(Joined::MergedAsRefs(commit, renamed))
 }
 
 /// The refusal that stops an operation on a conflict: what conflicted where,
@@ -656,6 +668,7 @@ impl ProjectMerge<'_> {
         &self,
         views: &crate::views::Views,
         sides: &Sides,
+        renamed: &mut Vec<RenamedInOutput>,
     ) -> anyhow::Result<(CommitId, Vec<crate::sync::MemberOutput>)> {
         let dir = project_dir(self.ctx.active_path(), self.project);
         let vcs = project_vcs();
@@ -736,7 +749,7 @@ impl ProjectMerge<'_> {
                     )?;
                     report.into_result()?;
                 }
-                self.merge_members(vcs, views, &dir, &merging, sides)?
+                self.merge_members(vcs, views, &dir, &merging, sides, renamed)?
             }
             MemberMerging::Done(tips) => tips.clone(),
         };
@@ -995,6 +1008,7 @@ impl ProjectMerge<'_> {
         dir: &Path,
         merging: &[MemberMerge],
         sides: &Sides,
+        renamed: &mut Vec<RenamedInOutput>,
     ) -> anyhow::Result<BTreeMap<RepoPath, CommitId>> {
         let mut merged = BTreeMap::new();
         for MemberMerge {
@@ -1022,6 +1036,16 @@ impl ProjectMerge<'_> {
             ) {
                 Ok(Joined::Merged(tip)) => {
                     merged.insert(path.clone(), tip);
+                }
+                Ok(Joined::MergedAsRefs(tip, files)) => {
+                    merged.insert(path.clone(), tip);
+                    crate::renamed_files::say_merged_as_refs(
+                        renamed,
+                        self.verb,
+                        path,
+                        files,
+                        crate::renamed_files::UPSTREAM,
+                    );
                 }
                 Ok(Joined::Nothing) if self.began_merging(path, theirs)? => {
                     let vcs = vcs_for(entry.vcs_type);

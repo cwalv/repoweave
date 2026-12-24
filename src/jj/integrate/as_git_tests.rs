@@ -5,6 +5,7 @@ use super::tests::git;
 use super::*;
 use crate::git::git_command_in_test;
 use crate::jj::engine::Session;
+use crate::vcs::IntegratedSide;
 use gix::objs::Write as _;
 use std::io::Write as _;
 
@@ -133,8 +134,7 @@ impl Compared {
         }
     }
 
-    /// The versions of the paths in conflict, if any, and the tree beside them.
-    fn made(&self, trees: [gix::ObjectId; 3]) -> (Made, gix::ObjectId) {
+    fn merged(&self, trees: [gix::ObjectId; 3]) -> AsGit {
         let session = &self.session;
         let [base, ours, theirs] = trees.map(|id| engine::tree_at(session, id));
         let labelled = [&ours, &base, &theirs].map(|tree| (tree.clone(), String::new()));
@@ -143,8 +143,12 @@ impl Compared {
         let declared_in = crate::jj::commit_id(session.git.head_id().unwrap().detach());
         let labels = ["ours", "base", "theirs"];
         let sides = (&base, &ours, &theirs);
-        let made = resolve_derived(session, merged, sides, labels, &declared_in, |_| None);
-        let made = made.unwrap();
+        resolve_derived(session, merged, sides, labels, &declared_in, |_| None).unwrap()
+    }
+
+    /// The versions of the paths in conflict, if any, and the tree beside them.
+    fn made(&self, trees: [gix::ObjectId; 3]) -> (Made, gix::ObjectId) {
+        let made = self.merged(trees);
         let Some(stop) = made.stop else {
             let tree = engine::tree_id(&made.tree).unwrap();
             return (Made::Stopped(BTreeSet::new()), tree);
@@ -394,6 +398,82 @@ fn a_file_one_side_deleted_and_nobody_renamed_stays_deleted() {
             standing(&compared, &case),
             [expected.clone(), expected.clone()]
         );
+    }
+}
+
+/// What is told of `case`, the same with a conflict elsewhere as without.
+fn placed(compared: &Compared, case: &Case) -> Vec<Renamed> {
+    let told = |case: &Case| {
+        let trees = case.each_ref().map(|files| compared.tree(files));
+        compared.merged(trees).renamed
+    };
+    let alone = told(case);
+    assert_eq!(told(&beside_a_clash(case)), alone, "{case:#?}");
+    alone
+}
+
+#[test]
+fn a_rename_that_met_more_than_a_change_is_told() {
+    let compared = Compared::new();
+    let of = |names: &[(&str, &str)]| -> Files {
+        let named = names.iter().map(|(at, what)| (*at, lines_of(what, 20, 20)));
+        files(&named.collect::<Vec<_>>())
+    };
+    let own = str::to_owned;
+    let moved = of(&[("e/a", "a"), ("e/s/b", "b")]);
+    let grown = of(&[("d/a", "a"), ("d/s/b", "b"), ("d/s/new", "new")]);
+    let of_two = of(&[("d/a", "a"), ("d/s/b", "b")]);
+    for (case, expected) in [
+        (
+            [of(&[("f", "x")]), of(&[("a", "x")]), of(&[("b", "x")])],
+            Renamed::TwoWays {
+                path: own("f"),
+                here: own("a"),
+                incoming: own("b"),
+            },
+        ),
+        (
+            [of(&[("f", "x")]), of(&[("a", "x")]), of(&[])],
+            Renamed::Deleted {
+                path: own("f"),
+                to: own("a"),
+                deleted: IntegratedSide::Incoming,
+            },
+        ),
+        (
+            [of_two, grown, moved],
+            Renamed::LeftBehind {
+                path: own("d/s/new"),
+                dir: own("d/s"),
+                moved_to: own("e/s"),
+                moved: IntegratedSide::Incoming,
+            },
+        ),
+    ] {
+        assert_eq!(placed(&compared, &case), [expected.clone()]);
+        let [base, ours, theirs] = case;
+        assert_eq!(
+            placed(&compared, &[base, theirs, ours]),
+            [expected.turned()]
+        );
+    }
+}
+
+#[test]
+fn a_rename_that_met_a_change_or_nothing_is_not_told() {
+    let compared = Compared::new();
+    let x = lines_of("x", 20, 20);
+    let at = |path: &str, text: &str| files(&[(path, text.to_owned())]);
+    let changed = format!("first\n{x}");
+    let none: Vec<Renamed> = Vec::new();
+    for case in [
+        [at("f", &x), at("f", &changed), at("g", &x)],
+        [at("f", &x), at("g", &changed), at("g", &x)],
+        [at("f", &x), at("f", &x), at("g", &x)],
+        [at("d/f", &x), at("d/f", &changed), at("e/f", &x)],
+        [at("f", &x), files(&[]), files(&[])],
+    ] {
+        assert_eq!(placed(&compared, &case), none, "{case:#?}");
     }
 }
 

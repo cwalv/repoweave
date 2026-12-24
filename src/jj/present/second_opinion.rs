@@ -193,7 +193,9 @@ fn opinion(
     let (three, apart) = three_way(&differing, terms.len(), &open);
     let trees = [three.base, three.ours, three.theirs].map(|n| &terms[n]);
     let pairs = match decides {
-        Decides::Every(_) => merger.pairs(trees.map(|t| t.tree), trees.map(|t| &t.entries)),
+        Decides::Every(_) => merger
+            .renames(trees.map(|t| t.tree))
+            .map(|renames| renames.pairs(trees.map(|t| &t.entries))),
         Decides::Manifest => Ok(Vec::new()),
     };
     let mut pairs = pairs.unwrap_or_default();

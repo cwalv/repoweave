@@ -231,6 +231,7 @@ fn rev(commit: &CommitId) -> ResolvedRevisionId {
 #[derive(Default)]
 struct Reported {
     members: Vec<crate::sync::MemberOutput>,
+    renamed: Vec<crate::renamed_files::RenamedInOutput>,
     placements: Vec<crate::placement::PlacementOutput>,
     advisories: Vec<crate::workspace::AdvisoryOutput>,
     reports: Vec<crate::op_state::LandingReport>,
@@ -312,6 +313,7 @@ pub fn run_sync(ctx: &WorkspaceContext, run: Run, output: OutputMode) -> anyhow:
     let result = take(views, ctx, run, output, &mut reported);
     let Reported {
         members,
+        renamed,
         placements,
         advisories,
         reports,
@@ -322,6 +324,7 @@ pub fn run_sync(ctx: &WorkspaceContext, run: Run, output: OutputMode) -> anyhow:
             outcomes: Vec::new(),
             placements,
             members: members.clone(),
+            renamed,
             complete: result.is_ok(),
             refused: result
                 .as_ref()
@@ -2194,6 +2197,7 @@ fn act(
                     first: head.clone(),
                     second: source.clone(),
                 },
+                &mut reported.renamed,
             )?;
             for line in pruning
                 .iter()
@@ -2337,7 +2341,11 @@ fn act(
         &sync.dir,
         &op.id,
     )?;
-    op.finish(views, &repos);
+    let renamed = op.finish(views, &repos);
+    for line in crate::renamed_files::lines(&renamed) {
+        say(output, &line);
+    }
+    reported.renamed.extend(renamed);
     crate::backup::drop_rebased(
         views,
         sync.ctx.primary_path(),
@@ -2650,6 +2658,15 @@ fn take_member(
         ) {
             Ok(joined) => {
                 let tip = joined.tip().cloned().unwrap_or_else(|| head.id().clone());
+                if let crate::project_merge::Joined::MergedAsRefs(_, files) = joined {
+                    crate::renamed_files::say_merged_as_refs(
+                        &mut reported.renamed,
+                        "sync",
+                        path,
+                        files,
+                        &format!("in {}", sync.source_name()),
+                    );
+                }
                 say(output, &format!("{path}: merged {}", source.short()));
                 Ok(tip)
             }
