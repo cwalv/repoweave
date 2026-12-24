@@ -1,4 +1,5 @@
 nextest-version = "0.9.154"
+experimental = ["wrapper-scripts"]
 
 [profile.default]
 fail-fast = false
