@@ -6,6 +6,7 @@ pub mod compile_probe;
 pub mod contract;
 pub mod doctor_corpus;
 pub mod job;
+pub mod known_failures;
 pub mod json_schema;
 pub mod pause;
 pub mod records;

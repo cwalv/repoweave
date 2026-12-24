@@ -143,14 +143,14 @@ fn a_listed_loss_is_not_counted_and_a_listed_loss_that_kept_fails_the_run() {
     let listed = [
         KnownLoss {
             scenario: "s",
-            step: "rwv sync",
+            step: "rwv_sync",
             path: "gen.lock",
             pass: Pass::Collision,
             bug: "a rebase writes over an ignored file",
         },
         KnownLoss {
             scenario: "s",
-            step: "rwv land",
+            step: "rwv_land",
             path: "other",
             pass: Pass::Collision,
             bug: "another",
@@ -171,7 +171,7 @@ fn a_listed_loss_is_not_counted_and_a_listed_loss_that_kept_fails_the_run() {
     let stale = known(&listed, "s", Pass::Collision, &mut losses);
     assert_eq!(losses, vec![loss("rwv sync", "new")]);
     assert_eq!(stale.len(), 1, "{stale:?}");
-    assert_eq!(stale[0].0, "rwv land");
+    assert_eq!(stale[0].0, "rwv_land");
     let mut plain = vec![loss("rwv sync", "gen.lock")];
     assert!(known(&listed, "s", Pass::Plain, &mut plain).is_empty());
     assert_eq!(

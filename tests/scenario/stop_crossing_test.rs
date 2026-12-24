@@ -164,3 +164,33 @@ fn a_way_on_is_read_from_a_line_that_is_one_or_from_backticks() {
         rwv("-C /w/a abort")
     );
 }
+
+#[test]
+fn every_line_of_the_known_failures_list_is_read_by_its_group() {
+    let rows = common::known_failures::parse(include_str!("../known-failures.tsv"))
+        .unwrap_or_else(|why| panic!("{why}"));
+    let of = |group: &str| {
+        rows.iter()
+            .filter(|row| row.group == group && row.applies_here())
+            .count()
+    };
+    assert_eq!(stops::listed_known_failures(), of("stops"));
+    assert_eq!(
+        common::scenario_content::known_losses().len(),
+        of("content")
+    );
+    assert_eq!(
+        rows.len(),
+        of("stops") + of("content"),
+        "a group no module reads, or a line for another system"
+    );
+}
+
+#[test]
+fn a_list_line_that_does_not_read_is_refused_and_a_line_is_not_listed_twice() {
+    let line = |cause: &str| format!("stops a/b\tgit\tboth\talways\t{cause}\n");
+    assert!(common::known_failures::parse(&line("rwv-ab1.2: x")).is_ok());
+    assert!(common::known_failures::parse(&line("no id here")).is_err());
+    assert!(common::known_failures::parse(&line("rwv-ab1.2: x").repeat(2)).is_err());
+    assert!(common::known_failures::parse("stops a/b\tgit\tboth\talways\n").is_err());
+}

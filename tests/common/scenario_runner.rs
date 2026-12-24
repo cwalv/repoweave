@@ -1871,7 +1871,7 @@ fn run_watched(
     let pass = watch.pass();
     if watch.is_on() {
         for (label, why) in
-            scenario_content::known(scenario_content::KNOWN_LOSSES, name, pass, &mut losses)
+            scenario_content::known(scenario_content::known_losses(), name, pass, &mut losses)
         {
             report
                 .unmet

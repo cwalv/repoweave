@@ -70,7 +70,7 @@
 //! crossed there.
 //!
 //! A crossing that fails for a fault of rwv's own is listed in
-//! [`KNOWN_FAILURES`], by kind, action and way on, and by scenario where the
+//! the `stops` entries of `tests/known-failures.tsv`, by kind, action and way on, and by scenario where the
 //! fault shows in some scenarios of a kind and not others: it is announced
 //! and not counted, and a listed crossing that passes fails the run, so an
 //! entry goes with its fix.
@@ -80,6 +80,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Mutex;
 
+use crate::common::known_failures as known;
 use crate::common::scenario_content;
 use crate::common::scenario_invariants::{self, Allowance, Record, Snapshot, Violation};
 use crate::common::scenario_sandbox::{Place, Repo, Sandbox};
@@ -179,590 +180,88 @@ impl fmt::Display for Way {
 /// counted, and counted when it no longer fails, so the entry goes with the
 /// fix.
 struct KnownFailure {
-    /// The scenario it holds in, or every scenario.
-    scenario: Option<&'static str>,
-    verb: &'static str,
-    replay: &'static str,
-    repo: &'static str,
-    phase: &'static str,
+    scenario: Option<String>,
+    kind: [String; 4],
     act: Act,
     way: Way,
+    always: bool,
     fault: &'static str,
 }
 
-const PROJECT_CHECKOUT_GONE: &str =
-    "with the project's checkout deleted at a stop, no rwv command ends the operation";
+impl Act {
+    fn token(self) -> &'static str {
+        match self {
+            Act::ResetHard => "reset-hard",
+            Act::RebaseSkip => "rebase-skip",
+            Act::RebaseAbort => "rebase-abort",
+            Act::RebaseQuit => "rebase-quit",
+            Act::RebaseContinue => "rebase-continue",
+            Act::MergeAbort => "merge-abort",
+            Act::CommitByHand => "commit-by-hand",
+            Act::CheckoutOther => "checkout-other",
+            Act::CheckoutDeleted => "checkout-deleted",
+            Act::OneSideTaken => "one-side-taken",
+            Act::FinishedWithGit => "finished-with-git",
+            Act::Nothing => "nothing",
+        }
+    }
+}
 
-const ABORT_FAILS_AT_ADVANCE: &str = "an abort at a landing's advance-target phase fails on the \
-     target's rwv.lock, and nothing ends the operation";
+impl Way {
+    fn token(self) -> &'static str {
+        match self {
+            Way::Continue => "continue",
+            Way::Abort => "abort",
+        }
+    }
+}
 
-const ABORT_LEAVES_UNREACHABLE_PIN: &str = "an abort of a landing killed at advance-target leaves \
-     the target's lock pinning a commit no ref reaches";
+pub fn listed_known_failures() -> usize {
+    known_failures().len()
+}
 
-const QUIT_BEFORE_A_CARRY: &str = "after git rebase --quit at a stop with a carry still to come, \
-     nothing ends the operation";
-
-const FINISHED_WITH_GIT: &str = "a stop resolved or finished by hand with git, then a continue, \
-     strands a commit or leaves a pin no ref reaches";
-
-const REPLAY_FILES_LEFT: &str = "a replay record is left in the git directory after its \
-     operation ends";
-
-const KNOWN_FAILURES: &[KnownFailure] = &[
-    KnownFailure {
-        scenario: None,
-        verb: "cherry-pick",
-        replay: "cherry-pick",
-        repo: "project",
-        phase: "replay",
-        act: Act::CheckoutDeleted,
-        way: Way::Abort,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: None,
-        verb: "cherry-pick",
-        replay: "cherry-pick",
-        repo: "project",
-        phase: "replay",
-        act: Act::CheckoutDeleted,
-        way: Way::Continue,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: None,
-        verb: "land",
-        replay: "carry",
-        repo: "project",
-        phase: "relock",
-        act: Act::CheckoutDeleted,
-        way: Way::Abort,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: None,
-        verb: "land",
-        replay: "carry",
-        repo: "project",
-        phase: "relock",
-        act: Act::CheckoutDeleted,
-        way: Way::Continue,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: Some("land --continue composes a merge the stop left"),
-        verb: "land",
-        replay: "merge",
-        repo: "member",
-        phase: "replay",
-        act: Act::Nothing,
-        way: Way::Abort,
-        fault: REPLAY_FILES_LEFT,
-    },
-    KnownFailure {
-        scenario: Some("land --continue composes a merge the stop left"),
-        verb: "land",
-        replay: "merge",
-        repo: "member",
-        phase: "replay",
-        act: Act::Nothing,
-        way: Way::Continue,
-        fault: REPLAY_FILES_LEFT,
-    },
-    KnownFailure {
-        scenario: Some("land --continue composes a merge the stop left"),
-        verb: "land",
-        replay: "merge",
-        repo: "member",
-        phase: "replay",
-        act: Act::OneSideTaken,
-        way: Way::Abort,
-        fault: REPLAY_FILES_LEFT,
-    },
-    KnownFailure {
-        scenario: Some("land --continue composes a merge the stop left"),
-        verb: "land",
-        replay: "merge",
-        repo: "member",
-        phase: "replay",
-        act: Act::OneSideTaken,
-        way: Way::Continue,
-        fault: REPLAY_FILES_LEFT,
-    },
-    KnownFailure {
-        scenario: None,
-        verb: "land",
-        replay: "merge",
-        repo: "project",
-        phase: "relock",
-        act: Act::CheckoutDeleted,
-        way: Way::Abort,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: None,
-        verb: "land",
-        replay: "merge",
-        repo: "project",
-        phase: "relock",
-        act: Act::CheckoutDeleted,
-        way: Way::Continue,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: None,
-        verb: "land",
-        replay: "merge",
-        repo: "project",
-        phase: "replay",
-        act: Act::CheckoutDeleted,
-        way: Way::Abort,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: None,
-        verb: "land",
-        replay: "merge",
-        repo: "project",
-        phase: "replay",
-        act: Act::CheckoutDeleted,
-        way: Way::Continue,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: Some("continue keeps the consent it was given"),
-        verb: "land",
-        replay: "none",
-        repo: "none",
-        phase: "advance-target",
-        act: Act::CheckoutDeleted,
-        way: Way::Abort,
-        fault: ABORT_LEAVES_UNREACHABLE_PIN,
-    },
-    KnownFailure {
-        scenario: Some("landing stops where the landed lock does not read"),
-        verb: "land",
-        replay: "none",
-        repo: "none",
-        phase: "advance-target",
-        act: Act::CheckoutDeleted,
-        way: Way::Abort,
-        fault: ABORT_FAILS_AT_ADVANCE,
-    },
-    KnownFailure {
-        scenario: Some("landing stops where the landed lock does not read"),
-        verb: "land",
-        replay: "none",
-        repo: "none",
-        phase: "advance-target",
-        act: Act::CheckoutDeleted,
-        way: Way::Continue,
-        fault: ABORT_FAILS_AT_ADVANCE,
-    },
-    KnownFailure {
-        scenario: Some("continue keeps the consent it was given"),
-        verb: "land",
-        replay: "none",
-        repo: "none",
-        phase: "advance-target",
-        act: Act::CheckoutOther,
-        way: Way::Abort,
-        fault: ABORT_LEAVES_UNREACHABLE_PIN,
-    },
-    KnownFailure {
-        scenario: Some("landing stops where the landed lock does not read"),
-        verb: "land",
-        replay: "none",
-        repo: "none",
-        phase: "advance-target",
-        act: Act::CheckoutOther,
-        way: Way::Abort,
-        fault: ABORT_FAILS_AT_ADVANCE,
-    },
-    KnownFailure {
-        scenario: Some("landing stops where the landed lock does not read"),
-        verb: "land",
-        replay: "none",
-        repo: "none",
-        phase: "advance-target",
-        act: Act::CheckoutOther,
-        way: Way::Continue,
-        fault: ABORT_FAILS_AT_ADVANCE,
-    },
-    KnownFailure {
-        scenario: Some("continue keeps the consent it was given"),
-        verb: "land",
-        replay: "none",
-        repo: "none",
-        phase: "advance-target",
-        act: Act::Nothing,
-        way: Way::Abort,
-        fault: ABORT_LEAVES_UNREACHABLE_PIN,
-    },
-    KnownFailure {
-        scenario: Some("landing stops where the landed lock does not read"),
-        verb: "land",
-        replay: "none",
-        repo: "none",
-        phase: "advance-target",
-        act: Act::Nothing,
-        way: Way::Abort,
-        fault: ABORT_FAILS_AT_ADVANCE,
-    },
-    KnownFailure {
-        scenario: Some("landing stops where the landed lock does not read"),
-        verb: "land",
-        replay: "none",
-        repo: "none",
-        phase: "advance-target",
-        act: Act::Nothing,
-        way: Way::Continue,
-        fault: ABORT_FAILS_AT_ADVANCE,
-    },
-    KnownFailure {
-        scenario: Some("continue keeps the consent it was given"),
-        verb: "land",
-        replay: "none",
-        repo: "none",
-        phase: "advance-target",
-        act: Act::ResetHard,
-        way: Way::Abort,
-        fault: ABORT_LEAVES_UNREACHABLE_PIN,
-    },
-    KnownFailure {
-        scenario: Some("landing stops where the landed lock does not read"),
-        verb: "land",
-        replay: "none",
-        repo: "none",
-        phase: "advance-target",
-        act: Act::ResetHard,
-        way: Way::Abort,
-        fault: ABORT_FAILS_AT_ADVANCE,
-    },
-    KnownFailure {
-        scenario: Some("landing stops where the landed lock does not read"),
-        verb: "land",
-        replay: "none",
-        repo: "none",
-        phase: "advance-target",
-        act: Act::ResetHard,
-        way: Way::Continue,
-        fault: ABORT_FAILS_AT_ADVANCE,
-    },
-    KnownFailure {
-        scenario: Some("a landing finished mid-rebase by hand, then an own commit, aborted"),
-        verb: "land",
-        replay: "none",
-        repo: "none",
-        phase: "replay",
-        act: Act::Nothing,
-        way: Way::Continue,
-        fault: FINISHED_WITH_GIT,
-    },
-    KnownFailure {
-        scenario: Some("a landing killed in a record line is taken as finished"),
-        verb: "land",
-        replay: "rebase",
-        repo: "member",
-        phase: "replay",
-        act: Act::RebaseQuit,
-        way: Way::Abort,
-        fault: REPLAY_FILES_LEFT,
-    },
-    KnownFailure {
-        scenario: Some("a landing whose member replay is killed names the interrupted write"),
-        verb: "land",
-        replay: "rebase",
-        repo: "member",
-        phase: "replay",
-        act: Act::RebaseQuit,
-        way: Way::Abort,
-        fault: REPLAY_FILES_LEFT,
-    },
-    KnownFailure {
-        scenario: Some("a landing killed in a record line is taken as finished"),
-        verb: "land",
-        replay: "rebase",
-        repo: "member",
-        phase: "replay",
-        act: Act::RebaseQuit,
-        way: Way::Continue,
-        fault: REPLAY_FILES_LEFT,
-    },
-    KnownFailure {
-        scenario: Some("a landing whose member replay is killed names the interrupted write"),
-        verb: "land",
-        replay: "rebase",
-        repo: "member",
-        phase: "replay",
-        act: Act::RebaseQuit,
-        way: Way::Continue,
-        fault: REPLAY_FILES_LEFT,
-    },
-    KnownFailure {
-        scenario: None,
-        verb: "land",
-        replay: "rebase",
-        repo: "project",
-        phase: "replay",
-        act: Act::CheckoutDeleted,
-        way: Way::Abort,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: None,
-        verb: "land",
-        replay: "rebase",
-        repo: "project",
-        phase: "replay",
-        act: Act::CheckoutDeleted,
-        way: Way::Continue,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: Some("continue refused on its resolution aborts"),
-        verb: "land",
-        replay: "rebase",
-        repo: "project",
-        phase: "replay",
-        act: Act::Nothing,
-        way: Way::Continue,
-        fault: FINISHED_WITH_GIT,
-    },
-    KnownFailure {
-        scenario: Some(
-            "a landing whose project replay is killed in a record line names the interrupted write",
-        ),
-        verb: "land",
-        replay: "rebase",
-        repo: "project",
-        phase: "replay",
-        act: Act::RebaseQuit,
-        way: Way::Abort,
-        fault: REPLAY_FILES_LEFT,
-    },
-    KnownFailure {
-        scenario: Some("a landing whose project replay is killed names the interrupted write"),
-        verb: "land",
-        replay: "rebase",
-        repo: "project",
-        phase: "replay",
-        act: Act::RebaseQuit,
-        way: Way::Abort,
-        fault: REPLAY_FILES_LEFT,
-    },
-    KnownFailure {
-        scenario: Some(
-            "a landing whose project replay is killed in a record line names the interrupted write",
-        ),
-        verb: "land",
-        replay: "rebase",
-        repo: "project",
-        phase: "replay",
-        act: Act::RebaseQuit,
-        way: Way::Continue,
-        fault: REPLAY_FILES_LEFT,
-    },
-    KnownFailure {
-        scenario: Some("a landing whose project replay is killed names the interrupted write"),
-        verb: "land",
-        replay: "rebase",
-        repo: "project",
-        phase: "replay",
-        act: Act::RebaseQuit,
-        way: Way::Continue,
-        fault: REPLAY_FILES_LEFT,
-    },
-    KnownFailure {
-        scenario: None,
-        verb: "sync",
-        replay: "carry",
-        repo: "project",
-        phase: "replay",
-        act: Act::CheckoutDeleted,
-        way: Way::Abort,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: None,
-        verb: "sync",
-        replay: "carry",
-        repo: "project",
-        phase: "replay",
-        act: Act::CheckoutDeleted,
-        way: Way::Continue,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: None,
-        verb: "sync",
-        replay: "merge",
-        repo: "project",
-        phase: "replay",
-        act: Act::CheckoutDeleted,
-        way: Way::Abort,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: None,
-        verb: "sync",
-        replay: "merge",
-        repo: "project",
-        phase: "replay",
-        act: Act::CheckoutDeleted,
-        way: Way::Continue,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: Some("a left child's sync killed then aborted"),
-        verb: "sync",
-        replay: "none",
-        repo: "none",
-        phase: "replay",
-        act: Act::CheckoutOther,
-        way: Way::Abort,
-        fault: REPLAY_FILES_LEFT,
-    },
-    KnownFailure {
-        scenario: Some("a left child's sync killed then aborted"),
-        verb: "sync",
-        replay: "none",
-        repo: "none",
-        phase: "replay",
-        act: Act::CheckoutOther,
-        way: Way::Continue,
-        fault: REPLAY_FILES_LEFT,
-    },
-    KnownFailure {
-        scenario: Some("stack: an abort after a carry stopped"),
-        verb: "sync",
-        replay: "none",
-        repo: "none",
-        phase: "replay",
-        act: Act::Nothing,
-        way: Way::Continue,
-        fault: FINISHED_WITH_GIT,
-    },
-    KnownFailure {
-        scenario: None,
-        verb: "sync",
-        replay: "rebase",
-        repo: "project",
-        phase: "replay",
-        act: Act::CheckoutDeleted,
-        way: Way::Abort,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: None,
-        verb: "sync",
-        replay: "rebase",
-        repo: "project",
-        phase: "replay",
-        act: Act::CheckoutDeleted,
-        way: Way::Continue,
-        fault: PROJECT_CHECKOUT_GONE,
-    },
-    KnownFailure {
-        scenario: Some(
-            "stack: a sync continued after its project tip moved recomposes the project carry",
-        ),
-        verb: "sync",
-        replay: "rebase-then-carry",
-        repo: "member",
-        phase: "replay",
-        act: Act::FinishedWithGit,
-        way: Way::Continue,
-        fault: FINISHED_WITH_GIT,
-    },
-    KnownFailure {
-        scenario: Some("stack: a sync continued after its relock keeps it"),
-        verb: "sync",
-        replay: "rebase-then-carry",
-        repo: "member",
-        phase: "replay",
-        act: Act::FinishedWithGit,
-        way: Way::Continue,
-        fault: FINISHED_WITH_GIT,
-    },
-    KnownFailure {
-        scenario: Some(
-            "stack: under updateRefs, a stopped carry moves no dependent and aborts clean",
-        ),
-        verb: "sync",
-        replay: "rebase-then-carry",
-        repo: "member",
-        phase: "replay",
-        act: Act::FinishedWithGit,
-        way: Way::Continue,
-        fault: FINISHED_WITH_GIT,
-    },
-    KnownFailure {
-        scenario: Some(
-            "stack: a sync continued after its project tip moved recomposes the project carry",
-        ),
-        verb: "sync",
-        replay: "rebase-then-carry",
-        repo: "member",
-        phase: "replay",
-        act: Act::RebaseAbort,
-        way: Way::Continue,
-        fault: FINISHED_WITH_GIT,
-    },
-    KnownFailure {
-        scenario: Some("stack: a sync continued after its relock keeps it"),
-        verb: "sync",
-        replay: "rebase-then-carry",
-        repo: "member",
-        phase: "replay",
-        act: Act::RebaseAbort,
-        way: Way::Continue,
-        fault: FINISHED_WITH_GIT,
-    },
-    KnownFailure {
-        scenario: Some(
-            "stack: under updateRefs, a stopped carry moves no dependent and aborts clean",
-        ),
-        verb: "sync",
-        replay: "rebase-then-carry",
-        repo: "member",
-        phase: "replay",
-        act: Act::RebaseAbort,
-        way: Way::Continue,
-        fault: FINISHED_WITH_GIT,
-    },
-    KnownFailure {
-        scenario: Some("stack: a rebase that stops without a conflict is not reported as one"),
-        verb: "sync",
-        replay: "rebase-then-carry",
-        repo: "member",
-        phase: "replay",
-        act: Act::RebaseQuit,
-        way: Way::Abort,
-        fault: QUIT_BEFORE_A_CARRY,
-    },
-    KnownFailure {
-        scenario: Some("stack: a rebase that stops without a conflict is not reported as one"),
-        verb: "sync",
-        replay: "rebase-then-carry",
-        repo: "member",
-        phase: "replay",
-        act: Act::RebaseQuit,
-        way: Way::Continue,
-        fault: QUIT_BEFORE_A_CARRY,
-    },
-];
+fn known_failures() -> &'static [KnownFailure] {
+    static LISTED: std::sync::OnceLock<Vec<KnownFailure>> = std::sync::OnceLock::new();
+    LISTED.get_or_init(|| {
+        known::here("stops")
+            .into_iter()
+            .map(|row| {
+                let mut parts = row.key.splitn(7, '/');
+                let mut next = || parts.next().unwrap_or_default().to_owned();
+                let kind = [next(), next(), next(), next()];
+                let (act, way) = (next(), next());
+                let scenario = parts.next().map(str::to_owned);
+                KnownFailure {
+                    scenario,
+                    kind,
+                    act: ACTS
+                        .into_iter()
+                        .find(|a| a.token() == act)
+                        .unwrap_or_else(|| panic!("tests/known-failures.tsv: {act} is no act")),
+                    way: [Way::Continue, Way::Abort]
+                        .into_iter()
+                        .find(|w| w.token() == way)
+                        .unwrap_or_else(|| panic!("tests/known-failures.tsv: {way} is no way")),
+                    always: row.always,
+                    fault: &row.cause,
+                }
+            })
+            .collect()
+    })
+}
 
 impl KnownFailure {
     fn covers(&self, scenario: &str, kind: &Kind, act: Act, way: Way) -> bool {
-        self.scenario.is_none_or(|named| named == scenario)
-            && (self.verb, self.replay, self.repo, self.phase)
-                == (
-                    kind.verb.as_str(),
-                    kind.replay,
-                    kind.repo,
-                    kind.phase.as_str(),
-                )
+        self.scenario
+            .as_deref()
+            .is_none_or(|named| named == known::slug(scenario))
+            && self.kind
+                == [
+                    kind.verb.clone(),
+                    kind.replay.to_owned(),
+                    kind.repo.to_owned(),
+                    kind.phase.clone(),
+                ]
             && self.act == act
             && self.way == way
     }
@@ -874,10 +373,11 @@ pub fn cross(
         chosen_here(kind) && first_in_this_sandbox(&sandbox.root, kind)
     });
     for trial in ran {
-        let known = KNOWN_FAILURES
+        let known = known_failures()
             .iter()
             .find(|known| known.covers(scenario, &trial.kind, trial.act, trial.way));
         match (known, trial.failed()) {
+            (Some(known), false) if !known.always => {}
             (Some(known), true) => {
                 let mut said = format!("KNOWN FAILURE: {}: {}\n", trial.label, known.fault);
                 for (at, violation) in &trial.violations {

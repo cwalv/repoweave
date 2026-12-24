@@ -830,9 +830,15 @@ only where `RWV_STOP_CROSSING` asks:
   drift stage does, so a scenario that reaches a new kind fails the release
   tier until the file it left is committed.
 
-A crossing that fails for a fault filed of its own is listed in
-`KNOWN_FAILURES`, by kind, action and way on, and by scenario where needed;
-one that passes fails the run, so the entry goes with the fix.
+A crossing, or a content loss the content check finds, that fails for a fault
+filed of its own is a line of `tests/known-failures.tsv`: one list for the
+scenario harness, in the columns of the jj engine's list (group and key, engine,
+system, when it fails, cause), each cause beginning with the tracker id of the
+fault. An `always` line whose test passes fails the run, so the line goes with
+the fix; a line for another engine or system than the run's is ignored. The
+`stops` keys are read by `tests/common/scenario_stops.rs`, the `content` keys by
+`tests/common/scenario_content.rs`, and `tests/common/known_failures.rs` holds
+the format.
 
 ### The kill matrix
 

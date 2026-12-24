@@ -40,7 +40,7 @@
 //!   one run in a sandbox its caller built and reads afterwards gets no
 //!   canary and no collision.
 //!
-//! - **known losses**: a loss [`KNOWN_LOSSES`] lists, by scenario, step and
+//! - **known losses**: a loss the `content` entries of `tests/known-failures.tsv` list, by scenario, step and
 //!   path, is announced on stderr and not counted; a listed loss that does
 //!   not happen when its scenario runs fails that run, so the list cannot go
 //!   stale. A loss counts only where plain git would have kept the file.
@@ -163,22 +163,35 @@ pub struct KnownLoss {
     pub bug: &'static str,
 }
 
-pub const KNOWN_LOSSES: &[KnownLoss] = &[
-    KnownLoss {
-        scenario: "cherry-pick two tables stop",
-        step: "the printed `rwv ...--keep working...`",
-        path: "rwv.toml",
-        pass: Pass::Plain,
-        bug: "a cherry-pick's `--keep working` writes over an edit to rwv.toml it does not take",
-    },
-    KnownLoss {
-        scenario: "cherry-pick two tables stop",
-        step: "the printed `rwv ...--keep working...`",
-        path: "rwv.toml",
-        pass: Pass::Collision,
-        bug: "a cherry-pick's `--keep working` writes over an edit to rwv.toml it does not take",
-    },
-];
+pub fn known_losses() -> &'static [KnownLoss] {
+    static LISTED: std::sync::OnceLock<Vec<KnownLoss>> = std::sync::OnceLock::new();
+    LISTED.get_or_init(|| {
+        let leak = |text: &str| -> &'static str { Box::leak(text.to_owned().into_boxed_str()) };
+        super::known_failures::here("content")
+            .into_iter()
+            .map(|row| {
+                let mut parts = row.key.splitn(4, '/');
+                let (scenario, pass, step, path) = (
+                    parts.next().unwrap_or_default(),
+                    parts.next().unwrap_or_default(),
+                    parts.next().unwrap_or_default(),
+                    parts.next().unwrap_or_default(),
+                );
+                KnownLoss {
+                    scenario: leak(scenario),
+                    step: leak(step),
+                    path: leak(path),
+                    pass: match pass {
+                        "plain" => Pass::Plain,
+                        "collision" => Pass::Collision,
+                        other => panic!("tests/known-failures.tsv: {} names no pass: {other}", row.key),
+                    },
+                    bug: leak(&row.cause),
+                }
+            })
+            .collect()
+    })
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Content {
@@ -834,10 +847,12 @@ pub fn known(
     let mut stale = Vec::new();
     for entry in listed
         .iter()
-        .filter(|k| k.scenario == name && k.pass == pass)
+        .filter(|k| k.scenario == super::known_failures::slug(name) && k.pass == pass)
     {
         let before = losses.len();
-        losses.retain(|(label, lost)| !(label == entry.step && lost.path == entry.path));
+        losses.retain(|(label, lost)| {
+            !(super::known_failures::slug(label) == entry.step && lost.path == entry.path)
+        });
         if losses.len() == before {
             stale.push((
                 entry.step.to_owned(),
