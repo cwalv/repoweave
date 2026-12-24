@@ -2590,6 +2590,11 @@ every_scenario!(
     abort_at_a_stop_with_a_conflicted_lock,
     abort_keeps_the_project_tip_a_stopped_landing_rebased,
     abort_leaves_a_commit_on_a_rebased_repo_beside_the_stop,
+    a_pin_taken_back_and_moved_on_asks(scenarios::TakenBack::InTheFeature, &["land"]),
+    a_pin_taken_back_and_moved_on_asks(scenarios::TakenBack::InTheTarget, &["land"]),
+    a_pin_taken_back_is_kept_once_the_others_is_taken_in,
+    a_pull_merging_a_pin_taken_back_here_asks,
+    a_member_the_target_removed_and_the_feature_moved_asks,
 );
 
 /// The `pub fn` constructors of `scenarios.rs`, read from its source, less
