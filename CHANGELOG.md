@@ -6,6 +6,21 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Fixed: a landing asks before it changes a member's entry where the histories crossed
+
+Where your workweave and its target had each merged the other's work before,
+so that they share more than one merge base, `rwv land` judged what you changed
+against only one of those bases. A setting the target had changed and you set
+back, such as a member's role, could land on the target with no
+`target member changes` refusal and no `--allow-member-change` asked for. rwv
+now merges those bases first, by their values, as git does before it merges
+the two sides, and judges your changes against that. Where the bases
+themselves set an entry differently, any difference you would land there is
+asked about. The same base is used for the lock's pins, for the check of a
+landing stopped on a conflict, and for the check of an `rwv.toml` that git
+merged with no conflict, which with more than one merge base was not checked
+at all and now is.
+
 ### Faster on a Mac whose `git` is Apple's `/usr/bin/git`
 
 On a Mac with Apple's command line tools, `/usr/bin/git` is a stand-in that
