@@ -3,6 +3,7 @@ use super::moved_elsewhere_tests::{
     git,
     jj_command::{commit_at, jj, jj_workspace},
 };
+use super::write_tests::{everything, killed_at, meanwhile, part, STEPS};
 use super::JjVcs;
 use crate::alignment::Departure;
 use crate::op_state::{OpId, SavepointKey};
@@ -328,9 +329,10 @@ fn assert_no_edit_left_out(s: &Sparse) {
 
 #[test]
 fn a_verb_that_only_reads_sees_no_file_deleted_and_leaves_the_index_without_flags() {
-    crate::engine::set_access(crate::engine::Access::Reads);
     for rules in [CONE, COLLAPSED, PATTERNS] {
+        crate::engine::set_access(crate::engine::Access::Writes);
         let s = without_flags(rules);
+        crate::engine::set_access(crate::engine::Access::Reads);
         let index = std::fs::read(s.dir.join(".git/index")).unwrap();
 
         assert_no_edit_left_out(&s);
@@ -501,4 +503,123 @@ fn a_merge_given_up_leaves_a_sparse_checkout_as_it_was() {
     let consent = RestoreConsent::default();
     checkout.store().restore(plan, &consent).unwrap();
     assert_eq!(face(&s.dir), before);
+}
+
+/// The paths jj's record of the checkout says it holds files for.
+fn held_by_jj(dir: &Path) -> Vec<RepoPathBuf> {
+    let ws = jj_workspace(dir);
+    ws.working_copy().sparse_patterns().unwrap().to_vec()
+}
+
+/// `dir2` left out, and a commit on `main` whose merge with `other` conflicts
+/// there: the checkout comes to hold a file for the conflict.
+fn clashing_outside() -> Sparse {
+    let s = Sparse::new(CONE);
+    git(&s.dir, &["sparse-checkout", "disable"]);
+    commit(&s.dir, "clashes", &[("dir2/d", "three\n")]);
+    git(&s.dir, &["sparse-checkout", "set", "--cone", "dir"]);
+    drop(Session::open(&s.dir).unwrap());
+    s
+}
+
+fn merge_other(dir: &Path) -> Result<Integrated, VcsError> {
+    let checkout = JjVcs.open(dir).unwrap();
+    checkout.integrate(&checkout.view().unwrap(), merge(id(dir, "other"), key()))
+}
+
+#[test]
+fn a_write_killed_at_any_step_leaves_jj_the_file_set_that_goes_with_the_files() {
+    if let Some(part) = part() {
+        let _ = merge_other(Path::new(part.as_str().unwrap()));
+        return;
+    }
+    let test = "a_write_killed_at_any_step_leaves_jj_the_file_set_that_goes_with_the_files";
+    let test = format!("jj::sparse_tests::{test}");
+    for (step, finished) in STEPS {
+        let s = clashing_outside();
+        let (before, held) = (face(&s.dir), held_by_jj(&s.dir));
+        killed_at(step, &test, &serde_json::json!(s.dir));
+        assert_eq!(held_by_jj(&s.dir), held, "killed at {step}");
+
+        let view = JjVcs.open(&s.dir).unwrap().view().unwrap();
+        assert_eq!(view.stopped.is_some(), finished, "{step}");
+        assert_eq!(s.dir.join("dir2/d").exists(), finished, "{step}");
+        assert_eq!(held_by_jj(&s.dir) != held, finished, "{step}");
+        assert!(!s.dir.join("dir2/e").exists(), "{step}");
+        if !finished {
+            assert_eq!(face(&s.dir), before, "{step}");
+            s.assert_jj_sees_no_edit(step);
+        }
+    }
+}
+
+#[test]
+fn a_write_that_fails_at_any_step_leaves_jj_the_file_set_it_had() {
+    for (step, _) in STEPS
+        .into_iter()
+        .filter(|(step, _)| *step != "store-published")
+    {
+        let s = clashing_outside();
+        let (before, held) = (face(&s.dir), held_by_jj(&s.dir));
+        meanwhile(step, || Err(super::failed("write", "a test fails it")));
+        merge_other(&s.dir).unwrap_err();
+        assert_eq!(face(&s.dir), before, "{step}");
+        assert_eq!(held_by_jj(&s.dir), held, "{step}");
+        assert!(!s.dir.join("dir2/d").exists(), "{step}");
+        s.assert_jj_sees_no_edit(step);
+    }
+}
+
+/// Every file of the checkout and what git and rwv keep of it, less the
+/// objects, which nothing names, and jj's pins of its own.
+fn all_but_objects(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = everything(dir);
+    found.retain(|path, _| {
+        let own = [".git/objects", ".git/refs/jj/keep", ".jj"];
+        !own.iter().any(|within| path.starts_with(dir.join(within)))
+    });
+    found
+}
+
+#[test]
+fn a_filter_that_fails_leaves_refs_index_files_records_and_file_set_as_they_were() {
+    refuses_whole("dir/c");
+}
+
+#[test]
+fn a_filter_that_fails_on_a_conflict_leaves_all_as_it_was() {
+    refuses_whole("dir2/d");
+}
+
+/// A merge whose filter fails on `path`, and that is made once it does not.
+fn refuses_whole(path: &str) {
+    let s = clashing_outside();
+    let declared = format!("{path} filter=odd\n");
+    std::fs::write(s.dir.join(".git/info/attributes"), declared).unwrap();
+    for (key, value) in [
+        ("filter.odd.smudge", "exit 1"),
+        ("filter.odd.clean", "cat"),
+        ("filter.odd.required", "true"),
+    ] {
+        git(&s.dir, &["config", key, value]);
+    }
+    drop(Session::open(&s.dir).unwrap());
+    let (before, held) = (all_but_objects(&s.dir), held_by_jj(&s.dir));
+
+    let said = format!("{:#}", merge_other(&s.dir).unwrap_err());
+
+    assert!(said.contains(path), "{said}");
+    let after = all_but_objects(&s.dir);
+    let changed: Vec<_> = before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| before.get(*path) != after.get(*path))
+        .collect();
+    assert!(changed.is_empty(), "{changed:?}");
+    assert_eq!(held_by_jj(&s.dir), held);
+    assert!(!s.dir.join(".jj/rwv-converted").exists());
+
+    git(&s.dir, &["config", "filter.odd.smudge", "cat"]);
+    let stopped = merge_other(&s.dir).unwrap();
+    assert!(matches!(stopped, Integrated::Stopped { .. }), "{stopped:?}");
 }

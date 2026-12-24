@@ -7,19 +7,20 @@ use super::present::head::{self, RefMove};
 use super::present::merges::{self, Left, Merged, Merger, Stop};
 use super::present::stops::{self, CopySequence, CopyStop, Pick, Recorded, ReplayStop, Step};
 use super::present::{blobs, config, index, unsupported};
-use super::{oid, reach, records, OrFailed};
+use super::write::Said;
+use super::{change, failed, oid, reach, records, OrFailed};
 use crate::git::shared::restore_backup::checkouts;
 use crate::git::shared::{
     replay as replay_record, with_trailers, with_trailers_replaced, COPIED_FROM,
     DERIVED_CONTENT_DRIVER_NAME, RWV_MERGE_DRIVER_NAME,
 };
+use crate::state_file::StateFile;
 use crate::vcs::{
     Annotation, Authorship, CheckoutView, CommitId, CommitInfo, Committed, Conclude, Conflict,
     DerivedContentPolicy, DerivedContentResolution, EditKind, Effect, Held, HeldWhy, Integrated,
     Integration, MergeOrder, MessageFrom, NewCommit, On, Outcome, RawRefName, RecordKey, Resumed,
     Rewrites, StoppedKind, TreeFrom, VcsError, Why,
 };
-use gix::bstr::ByteSlice as _;
 use jj_lib::commit::Commit;
 use jj_lib::conflict_labels::ConflictLabels;
 use jj_lib::merge::{Merge, SameChange};
@@ -31,8 +32,6 @@ use pollster::FutureExt as _;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-
-const STATE_FILE: &str = "rwv-jj-integration";
 
 /// What an integration standing stopped in the checkout is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,17 +138,34 @@ enum What {
     },
 }
 
-pub(super) fn read_state(private_dir: &Path) -> Option<State> {
-    serde_json::from_slice(&std::fs::read(private_dir.join(STATE_FILE)).ok()?).ok()
+/// What stopped in the checkout whose private directory is `private_dir`; an
+/// error where its record is there and does not read.
+pub(super) fn read_state(private_dir: &Path) -> Result<Option<State>, VcsError> {
+    let at = StateFile::JjIntegration.in_dir(private_dir);
+    let what = format!("read {at}, which says what stopped here");
+    let bytes = match at.read() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        bytes => bytes.or_failed(&what)?,
+    };
+    let state = serde_json::from_slice(&bytes);
+    state.map(Some).map_err(|e| {
+        failed(
+            what,
+            format!("{e:#}. Finish what stopped, or abort it, with git"),
+        )
+    })
 }
 
 fn write_state(private_dir: &Path, state: &State) -> Result<(), VcsError> {
     let bytes = serde_json::to_vec(state).expect("a state serializes");
-    std::fs::write(private_dir.join(STATE_FILE), bytes).or_failed("record the stop")
+    StateFile::JjIntegration
+        .in_dir(private_dir)
+        .publish(&bytes)
+        .or_failed("record the stop")
 }
 
 pub(super) fn forget_state(private_dir: &Path) {
-    let _ = std::fs::remove_file(private_dir.join(STATE_FILE));
+    let _ = StateFile::JjIntegration.in_dir(private_dir).remove();
     let _ = replay_record::remove_records_in(private_dir);
 }
 
@@ -157,7 +173,7 @@ pub(super) fn forget_state(private_dir: &Path) {
 /// `common_dir` once its record is released, but for one still stopped there.
 pub(super) fn forget_released(common_dir: &Path, key: &RecordKey) {
     for (_, private_dir) in checkouts(common_dir) {
-        let ours = read_state(&private_dir).is_some_and(|state| state.key == *key);
+        let ours = matches!(read_state(&private_dir), Ok(Some(state)) if state.key == *key);
         if ours && stops::kind(&private_dir).is_none() {
             forget_state(&private_dir);
         }
@@ -172,7 +188,7 @@ pub(super) fn ended_by_jj(git: &gix::Repository) -> Result<Option<State>, VcsErr
     if stops::kind(private_dir).is_some() {
         return Ok(None);
     }
-    let Some(state) = read_state(private_dir) else {
+    let Ok(Some(state)) = read_state(private_dir) else {
         return Ok(None);
     };
     let (Some(stood), On::Detached { at }) = (state.stands_at(git)?, head::on(git)?) else {
@@ -312,6 +328,15 @@ impl At<'_> {
                 now: Some(crate::vcs::Now::Checkout(Box::new(seen.clone()))),
                 effect: None,
             }),
+        }
+    }
+
+    /// A session on the checkout, where it still stands as `seen`.
+    fn open(&self, seen: &CheckoutView) -> Result<Session, VcsError> {
+        let session = Session::open(self.dir)?;
+        match session.stood_on(&seen.on) {
+            true => Ok(session),
+            false => Err(self.refused(Why::Moved, &self.view()?)),
         }
     }
 
@@ -477,7 +502,7 @@ pub(super) fn resolve_derived(
     if both.is_empty() && !merged.has_conflict() {
         return as_jj(session, merged, String::new());
     }
-    let kept: BTreeMap<String, Side> = paths_with_driver(&session.git, declared_in, both.clone())?
+    let kept: BTreeMap<String, Side> = paths_with_driver(git, declared_in, both.clone())?
         .into_iter()
         .filter_map(|(path, driver)| Some((path, side_kept(&driver)?)))
         .collect();
@@ -553,7 +578,7 @@ fn as_jj(session: &Session, tree: MergedTree, said: String) -> Result<AsGit, Vcs
         let stop = None;
         return Ok(AsGit { tree, stop, said });
     }
-    let (files, stages) = engine::split(&session.git, &tree, session.repo.as_ref())?;
+    let (files, stages) = engine::split(&session.git, &tree)?;
     let mut held = files;
     for (path, [_, ours, theirs]) in &stages {
         index::set(&mut held, path, ours.or(*theirs));
@@ -747,7 +772,7 @@ pub(super) fn integrate(
         unsupported::names_in(&git, commit)?;
     }
     blobs::before_integrating(&git, &start, &how)?;
-    let session = Session::open(at.dir)?;
+    let session = at.open(seen)?;
     let key = how.key().clone();
     match how {
         Integration::Replay {
@@ -982,11 +1007,7 @@ fn replay(
     }
     let rewritten = recorded.rewritten(onto);
     let outcome = replayed(&session.git, &state, &tip, &recorded)?;
-    let record = Some((state.key.clone(), records::stored(&outcome)));
-    let tx = session.transaction();
     session.settle(
-        tx,
-        "rwv: replay",
         Settle {
             moves: branch_move(&state, &tip),
             message: Some(format!(
@@ -994,15 +1015,18 @@ fn replay(
                 state.branch.as_ref().map_or("", |b| b.as_str())
             )),
             leaves: vec![state.start.clone()],
+            copies: map_of(&outcome),
+            stop: change::Stop::Ends,
             ..Settle::at(standing(&state, &tip))
         },
-        record,
+        Said {
+            key: Some(&state.key),
+            outcome: Some(records::stored(&outcome)),
+            ..Said::of("rwv: replay")
+        },
     )?;
-    stops::clear(at.private_dir)?;
-    super::present::hooks::after_replay(&session.git, at.dir, &rewritten);
-    records::write_record(at.common_dir, &state.key, &outcome)?;
-    forget_state(at.private_dir);
-    super::pending::end(at.private_dir);
+    drop(session);
+    super::present::hooks::after_replay(&super::gix_at(at.dir)?, at.dir, &rewritten);
     Ok(Integrated::Done {
         view: at.view()?,
         effect: effect(&state, &tip),
@@ -1014,6 +1038,13 @@ fn keeps_emptied(derived: &DerivedContentPolicy) -> bool {
         derived.resolution(),
         DerivedContentResolution::KeepTargetSideKeepingEmpty
     )
+}
+
+fn map_of(outcome: &Outcome) -> Vec<(CommitId, Option<CommitId>)> {
+    match outcome {
+        Outcome::Integrated { rewrites, .. } => rewrites.map.clone(),
+        _ => Vec::new(),
+    }
 }
 
 /// What the replay `state` is of made of each commit, as `recorded` tells it:
@@ -1052,12 +1083,15 @@ fn replayed(
 }
 
 /// What a stop came to that the operator ended with git's own command: its
-/// branch moved and none of git's stop files left.
+/// branch moved and none of git's stop files left. It is read of git alone,
+/// which jj may not know of yet.
 pub(super) fn finished_outside(dir: &Path) -> Result<Option<Outcome>, VcsError> {
     let git = super::gix_at(dir)?;
     let private_dir = git.git_dir().to_path_buf();
-    let Some(state) = read_state(&private_dir).filter(|_| stops::kind(&private_dir).is_none())
-    else {
+    if stops::kind(&private_dir).is_some() {
+        return Ok(None);
+    }
+    let Some(state) = read_state(&private_dir)? else {
         return Ok(None);
     };
     let tip = match &state.branch {
@@ -1080,12 +1114,7 @@ pub(super) fn finished_outside(dir: &Path) -> Result<Option<Outcome>, VcsError> 
     let What::Merge { with, order, .. } = &state.what else {
         unreachable!("a stop is a replay, a merge or a copy");
     };
-    let parents: Vec<CommitId> = git
-        .find_commit(oid(&tip))
-        .or_failed("read a commit")?
-        .parent_ids()
-        .map(|id| super::commit_id(id.detach()))
-        .collect();
+    let parents = super::history::info(&git, &tip)?.parents;
     let expected = match order {
         MergeOrder::HeadFirst => [state.start.clone(), with.clone()],
         MergeOrder::IncomingFirst => [with.clone(), state.start.clone()],
@@ -1141,8 +1170,8 @@ fn stop_replay(
     let old = session.commit(&stopped.commit)?;
     let signs = config::signs(&session.git)?;
     let mut tx = session.transaction();
-    let repo = tx.repo_mut();
-    let conflicted = repo
+    let conflicted = tx
+        .repo_mut()
         .new_commit(vec![jj_id(&tip)], tree)
         .set_change_id(old.change_id().clone())
         .set_predecessors(vec![old.id().clone()])
@@ -1152,42 +1181,48 @@ fn stop_replay(
         .write_hidden()
         .block_on()
         .or_failed("record the conflict")?;
-    let stood = Stood::new(&conflicted, &tip, &stopped.commit, &[], &stop);
+    let stands = State {
+        said,
+        stood: Some(Stood::new(&conflicted, &tip, &stopped.commit, &[], &stop)),
+        ..state.clone()
+    };
+    let copies = recorded.rewritten(onto).into_iter();
+    let record_stop = |_: &Session| {
+        stops::write_replay(
+            at.private_dir,
+            &ReplayStop {
+                branch: state.branch.as_ref(),
+                start: &state.start,
+                onto,
+                done: &left[..n],
+                at: stopped,
+                todo: &left[n + 1..],
+                keeps_emptied: keeps_emptied(derived),
+                signs,
+                message: old.description(),
+                author: author_of(&old),
+                recorded: &recorded,
+            },
+        )?;
+        write_state(at.private_dir, &stands)?;
+        records::write_stop(at.common_dir, &state.key, StoppedKind::Replay, at.dir)
+    };
     session.settle(
-        tx,
-        "rwv: replay, stopped on a conflict",
         Settle {
             message: Some(stopped_message(&tip)),
-            files: Some(conflicted),
-            stop,
-            ..Settle::at(On::Detached { at: tip })
+            files: Some(rwv_id(conflicted.id())),
+            shows: stop,
+            copies: copies.map(|(was, now)| (was, Some(now))).collect(),
+            stop: change::Stop::Begins,
+            ..Settle::at(On::Detached { at: tip.clone() })
         },
-        None,
-    )?;
-    stops::write_replay(
-        at.private_dir,
-        &ReplayStop {
-            branch: state.branch.as_ref(),
-            start: &state.start,
-            onto,
-            done: &left[..n],
-            at: stopped,
-            todo: &left[n + 1..],
-            keeps_emptied: keeps_emptied(derived),
-            signs,
-            message: old.description(),
-            author: author_of(&old),
-            recorded: &recorded,
+        Said {
+            key: Some(&state.key),
+            then: Some(Box::new(record_stop)),
+            ..Said::of("rwv: replay, stopped on a conflict")
         },
     )?;
-    let state = State {
-        said,
-        stood: Some(stood),
-        ..state
-    };
-    write_state(at.private_dir, &state)?;
-    records::write_stop(at.common_dir, &state.key, StoppedKind::Replay, at.dir)?;
-    super::pending::end(at.private_dir);
+    drop(session);
     stopped_now(at, Effect::none())
 }
 
@@ -1247,7 +1282,7 @@ fn merge(
     let clean = stop.is_none();
     if clean && *conclude == Conclude::ByVcs {
         let message = message.clone();
-        let tip = conclude_merge(&at, &mut session, &state, tree, message)?;
+        let tip = conclude_merge(&mut session, &state, tree, message)?;
         return Ok(Integrated::Done {
             view: at.view()?,
             effect: effect(&state, &tip),
@@ -1264,25 +1299,30 @@ fn merge(
         .block_on()
         .or_failed("record the merge")?;
     let stood = Stood::new(&standing_merge, start, with, &[], &stop);
-    session.settle(
-        tx,
-        "rwv: merge, stopped before its commit",
-        Settle {
-            files: Some(standing_merge),
-            stop,
-            ..Settle::at(standing(&state, start))
-        },
-        None,
-    )?;
-    stops::write_merge(at.private_dir, start, with, message, &conflicts)?;
-    let state = State {
+    let stopped = State {
         said,
         stood: Some(stood),
-        ..state
+        ..state.clone()
     };
-    write_state(at.private_dir, &state)?;
-    records::write_stop(at.common_dir, &state.key, StoppedKind::Merge, at.dir)?;
-    super::pending::end(at.private_dir);
+    let record_stop = |_: &Session| {
+        stops::write_merge(at.private_dir, start, with, message, &conflicts)?;
+        write_state(at.private_dir, &stopped)?;
+        records::write_stop(at.common_dir, &state.key, StoppedKind::Merge, at.dir)
+    };
+    session.settle(
+        Settle {
+            files: Some(rwv_id(standing_merge.id())),
+            shows: stop,
+            stop: change::Stop::Begins,
+            ..Settle::at(standing(&state, start))
+        },
+        Said {
+            key: Some(&state.key),
+            then: Some(Box::new(record_stop)),
+            ..Said::of("rwv: merge, stopped before its commit")
+        },
+    )?;
+    drop(session);
     match clean {
         true => Ok(Integrated::Composed {
             view: at.view()?,
@@ -1434,47 +1474,52 @@ fn stop_copy(
         .write_hidden()
         .block_on()
         .or_failed("record the copy")?;
-    let copy_stood = Stood::new(&standing_copy, tip, &todo[0], &todo[1..], &stop);
+    let stopped = State {
+        said,
+        stood: Some(Stood::new(&standing_copy, tip, &todo[0], &todo[1..], &stop)),
+        ..state.clone()
+    };
+    let logged = (stood != tip)
+        .then(|| logged_copy(&session, tip))
+        .transpose()?;
+    let record_stop = |session: &Session| {
+        let picks = todo
+            .iter()
+            .map(|id| pick(session, id))
+            .collect::<Result<Vec<_>, _>>()?;
+        stops::write_copy(
+            at.private_dir,
+            &CopyStop {
+                at: &todo[0],
+                message: &message,
+                conflicts: &conflicts,
+                sequence: (commits.len() > 1).then_some(CopySequence {
+                    start: &state.start,
+                    tip,
+                    todo: &picks,
+                    mainline: *mainline,
+                }),
+            },
+        )?;
+        write_state(at.private_dir, &stopped)?;
+        records::write_stop(at.common_dir, &state.key, StoppedKind::Copy, at.dir)
+    };
     session.settle(
-        tx,
-        "rwv: copy, stopped before its commit",
         Settle {
             moves: branch_move_from(&state, stood, tip),
-            message: (stood != tip)
-                .then(|| logged_copy(&session, tip))
-                .transpose()?,
-            files: Some(standing_copy),
-            stop,
+            message: logged,
+            files: Some(rwv_id(standing_copy.id())),
+            shows: stop,
+            stop: change::Stop::Begins,
             ..Settle::at(standing(&state, tip))
         },
-        None,
-    )?;
-    let picks = todo
-        .iter()
-        .map(|id| pick(&session, id))
-        .collect::<Result<Vec<_>, _>>()?;
-    stops::write_copy(
-        at.private_dir,
-        &CopyStop {
-            at: &todo[0],
-            message: &message,
-            conflicts: &conflicts,
-            sequence: (commits.len() > 1).then_some(CopySequence {
-                start: &state.start,
-                tip,
-                todo: &picks,
-                mainline: *mainline,
-            }),
+        Said {
+            key: Some(&state.key),
+            then: Some(Box::new(record_stop)),
+            ..Said::of("rwv: copy, stopped before its commit")
         },
     )?;
-    let state = State {
-        said,
-        stood: Some(copy_stood),
-        ..state
-    };
-    write_state(at.private_dir, &state)?;
-    records::write_stop(at.common_dir, &state.key, StoppedKind::Copy, at.dir)?;
-    super::pending::end(at.private_dir);
+    drop(session);
     let effect = moved(&state, stood, tip);
     match conflicted {
         true => stopped_now(at, effect),
@@ -1499,34 +1544,40 @@ fn finish_copy(
     tip: &CommitId,
 ) -> Result<Integrated, VcsError> {
     let outcome = copied(&session.git, state, tip)?;
-    settle_copy(session, state, (stood, tip), Some(&outcome))?;
-    end_stop(&at, state, &outcome)?;
+    settle_copy(session, state, (stood, tip), copy_done(state, &outcome))?;
     Ok(Integrated::Done {
         view: at.view()?,
         effect: moved(state, stood, tip),
     })
 }
 
+fn copy_done<'a>(state: &'a State, outcome: &Outcome) -> (change::Stop, Said<'a>) {
+    let said = Said {
+        key: Some(&state.key),
+        outcome: Some(records::stored(outcome)),
+        ..Said::of("rwv: copy")
+    };
+    (change::Stop::Ends, said)
+}
+
 fn settle_copy(
     session: &mut Session,
     state: &State,
     (stood, tip): (&CommitId, &CommitId),
-    outcome: Option<&Outcome>,
+    (stop, said): (change::Stop, Said<'_>),
 ) -> Result<(), VcsError> {
-    let tx = session.transaction();
     let message = (stood != tip)
         .then(|| logged_copy(session, tip))
         .transpose()?;
     session.settle(
-        tx,
-        "rwv: copy",
         Settle {
             moves: branch_move_from(state, stood, tip),
             message,
             leaves: off_branch(&session.git, state)?,
+            stop,
             ..Settle::at(standing(state, tip))
         },
-        outcome.map(|outcome| (state.key.clone(), records::stored(outcome))),
+        said,
     )
 }
 
@@ -1538,14 +1589,6 @@ fn off_branch(git: &gix::Repository, state: &State) -> Result<Vec<CommitId>, Vcs
     })
 }
 
-fn end_stop(at: &At<'_>, state: &State, outcome: &Outcome) -> Result<(), VcsError> {
-    stops::clear(at.private_dir)?;
-    forget_state(at.private_dir);
-    records::write_record(at.common_dir, &state.key, outcome)?;
-    super::pending::end(at.private_dir);
-    Ok(())
-}
-
 /// What each commit of the copy `state` is of became on the branch now at
 /// `tip`, by the line `git cherry-pick -x` leaves in a copy's message, so that
 /// one the operator's own git finished reads the same.
@@ -1553,26 +1596,18 @@ fn copied(git: &gix::Repository, state: &State, tip: &CommitId) -> Result<Outcom
     let What::Copy { commits, .. } = &state.what else {
         unreachable!("a copy's state is one");
     };
-    let written = commits_between(git, &state.start, tip)?;
-    let mut sources = Vec::new();
-    for made in &written {
-        let commit = git.find_commit(oid(made)).or_failed("read a commit")?;
-        let text = commit
-            .message_raw()
-            .or_failed("read a commit")?
-            .to_str_lossy();
-        let source = text.lines().rev().find_map(|line| {
-            CommitId::parse(line.trim().strip_prefix(COPIED_FROM)?.strip_suffix(')')?).ok()
-        });
-        sources.push((source, made.clone()));
-    }
+    let made: Vec<_> = between(git, &state.start, tip)?
+        .into_iter()
+        .filter(|made| made.parents.len() <= 1)
+        .collect();
+    let written: Vec<CommitId> = made.iter().map(|made| made.id.clone()).collect();
     let map: Vec<(CommitId, Option<CommitId>)> = commits
         .iter()
         .map(|was| {
-            let now = sources
+            let now = made
                 .iter()
-                .find(|(source, _)| source.as_ref() == Some(was))
-                .map(|(_, now)| now.clone());
+                .find(|made| made.copied_from.as_ref() == Some(was))
+                .map(|made| made.id.clone());
             (was.clone(), now)
         })
         .collect();
@@ -1611,7 +1646,7 @@ fn resume_copy(
         .commit()
         .cloned()
         .expect("a stopped copy stands on a commit");
-    let mut session = Session::open(at.dir)?;
+    let mut session = at.open(seen)?;
     let mut tip = stood.clone();
     if let Some(id) = seen.stopped.as_ref().and_then(|s| s.at.clone()) {
         let tree = staged_tree(&session)?;
@@ -1642,20 +1677,29 @@ fn resume_copy(
     if left.is_empty() {
         return finish_copy(at, &mut session, &state, &stood, &tip);
     }
-    settle_copy(&mut session, &state, (&stood, &tip), None)?;
-    stops::copied_one(at.private_dir, &tip)?;
     if let What::Copy { made, .. } = &mut state.what {
         made.extend((tip != stood).then(|| tip.clone()));
     }
-    write_state(at.private_dir, &state)?;
-    super::pending::end(at.private_dir);
+    let record_one = |_: &Session| {
+        stops::copied_one(at.private_dir, &tip)?;
+        write_state(at.private_dir, &state)
+    };
+    let said = Said {
+        then: Some(Box::new(record_one)),
+        ..Said::of("rwv: copy")
+    };
+    settle_copy(
+        &mut session,
+        &state,
+        (&stood, &tip),
+        (change::Stop::Stays, said),
+    )?;
     copy(at, session, state, tip, left)
 }
 
 /// Commit what stands staged as the copy core concludes; `None` where it
 /// holds no change.
 fn conclude_copy(
-    at: &At<'_>,
     session: &mut Session,
     state: &State,
     message: String,
@@ -1680,8 +1724,12 @@ fn conclude_copy(
     let tip = made.as_ref().unwrap_or(&state.start);
     let map = commits.iter().map(|was| (was.clone(), made.clone()));
     let outcome = copied_outcome(tip, map.collect(), made.iter().cloned().collect(), true);
-    settle_copy(session, state, (&state.start, tip), Some(&outcome))?;
-    end_stop(at, state, &outcome)?;
+    settle_copy(
+        session,
+        state,
+        (&state.start, tip),
+        copy_done(state, &outcome),
+    )?;
     Ok(made)
 }
 
@@ -1700,7 +1748,6 @@ fn merged_outcome(tip: &CommitId, written: Vec<CommitId>, complete: bool) -> Out
 
 /// Make the merge commit `state` is of, holding `tree`, and settle on it.
 fn conclude_merge(
-    at: &At<'_>,
     session: &mut Session,
     state: &State,
     tree: MergedTree,
@@ -1724,20 +1771,20 @@ fn conclude_merge(
         },
     )?;
     let outcome = merged_outcome(&tip, vec![tip.clone()], true);
-    let record = Some((state.key.clone(), records::stored(&outcome)));
-    let tx = session.transaction();
     session.settle(
-        tx,
-        "rwv: merge",
         Settle {
             moves: branch_move(state, &tip),
             message: Some("commit (merge): rwv".to_owned()),
             leaves: off_branch(&session.git, state)?,
+            stop: change::Stop::Ends,
             ..Settle::at(standing(state, &tip))
         },
-        record,
+        Said {
+            key: Some(&state.key),
+            outcome: Some(records::stored(&outcome)),
+            ..Said::of("rwv: merge")
+        },
     )?;
-    end_stop(at, state, &outcome)?;
     Ok(tip)
 }
 
@@ -1761,7 +1808,7 @@ pub(super) fn resume(
     if let Some(busy) = &seen.busy {
         return Err(at.refused(Why::Busy(busy.by.clone()), seen));
     }
-    let Some(state) = read_state(at.private_dir).filter(|_| stopped.record.is_some()) else {
+    let Some(state) = read_state(at.private_dir)?.filter(|_| stopped.record.is_some()) else {
         return Err(at.refused(Why::Unsupported, seen));
     };
     if stops::kind(at.private_dir).is_none() {
@@ -1789,9 +1836,9 @@ pub(super) fn resume(
         unreachable!("only a merge is left");
     };
     let message = message.clone();
-    let mut session = Session::open(at.dir)?;
+    let mut session = at.open(seen)?;
     let tree = staged_tree(&session)?;
-    let tip = conclude_merge(&at, &mut session, &state, tree, message)?;
+    let tip = conclude_merge(&mut session, &state, tree, message)?;
     Ok(Resumed::Integration(Integrated::Done {
         view: at.view()?,
         effect: effect(&state, &tip),
@@ -1817,7 +1864,7 @@ fn resume_replay(
         .commit()
         .cloned()
         .expect("a stopped replay stands on a commit");
-    let mut session = Session::open(at.dir)?;
+    let mut session = at.open(seen)?;
     if let Some(at_commit) = seen.stopped.as_ref().and_then(|s| s.at.clone()) {
         let tree = staged_tree(&session)?;
         if tree.tree_ids() == session.commit(&tip)?.tree_ids() {
@@ -1868,7 +1915,7 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
     let mut stood = state.stood.clone().expect("a stop jj ended had stood");
     let mut tip = seen.on.commit().cloned().expect("HEAD is detached there");
     let what = || format!("continue the {} jj moved the checkout off", state.label());
-    let mut session = Session::open(at.dir)?;
+    let mut session = at.open(seen)?;
     let mut taken = beyond(&session, &stood.tip, &tip)?;
     let above = reach::merge_bases(&session.git, &stood.tip, &tip)
         .is_ok_and(|bases| bases.first() == Some(&stood.tip));
@@ -1913,8 +1960,8 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
     if !stood.shown_again && !unsure.is_empty() {
         stood.shown_again = true;
         state.stood = Some(stood);
-        write_state(at.private_dir, &state)?;
         index::mark_unmerged(&session.git, &unsure)?;
+        write_state(at.private_dir, &state)?;
         return stopped_now(at, Effect::none()).map(Resumed::Integration);
     }
     if state.composed() {
@@ -1961,7 +2008,7 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
                 "" => message.clone(),
                 said => said.to_owned(),
             };
-            let made = conclude_merge(&at, &mut session, &state, resolved.tree(), message)?;
+            let made = conclude_merge(&mut session, &state, resolved.tree(), message)?;
             Integrated::Done {
                 view: at.view()?,
                 effect: moved(&state, &start, &made),
@@ -1987,10 +2034,13 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
         }
         What::Copy { made, .. } => {
             made.extend(taken);
-            settle_copy(&mut session, &state, (&stood.tip, &tip), None)?;
             state.stood = None;
-            write_state(at.private_dir, &state)?;
-            super::pending::end(at.private_dir);
+            let said = Said {
+                then: Some(Box::new(|_| write_state(at.private_dir, &state))),
+                ..Said::of("rwv: copy")
+            };
+            let stays = change::Stop::Stays;
+            settle_copy(&mut session, &state, (&stood.tip, &tip), (stays, said))?;
             copy(at, session, state, tip, stood.todo)?
         }
     };
@@ -2047,18 +2097,15 @@ fn stand_clean(
     tip: &CommitId,
     leaves: Vec<CommitId>,
 ) -> Result<(), VcsError> {
-    let resolved = session.commit(tip)?;
-    let tx = session.transaction();
     let stands = On::Detached { at: tip.clone() };
-    session.write_files(
-        tx,
-        "rwv: take in the resolution",
+    session.settle(
         Settle {
             message: Some("rebase (continue)".to_owned()),
-            files: Some(resolved),
+            files: Some(tip.clone()),
             leaves,
             ..Settle::at(stands)
         },
+        Said::of("rwv: take in the resolution"),
     )
 }
 
@@ -2070,15 +2117,15 @@ pub(super) fn conclude(
     notes: &[Annotation],
     key: Option<&RecordKey>,
 ) -> Result<Committed, VcsError> {
-    let state = read_state(at.private_dir)
+    let state = read_state(at.private_dir)?
         .filter(|s| s.composed() && Some(&s.key) == key && seen.stopped.is_some());
     let Some(state) = state else {
         return Err(at.refused(Why::Stopped, seen));
     };
-    let mut session = Session::open(at.dir)?;
+    let mut session = at.open(seen)?;
     let message = with_trailers(message, notes);
     if let What::Copy { .. } = &state.what {
-        let id = conclude_copy(&at, &mut session, &state, message)?;
+        let id = conclude_copy(&mut session, &state, message)?;
         return Ok(Committed {
             effect: effect(&state, id.as_ref().unwrap_or(&state.start)),
             view: at.view()?,
@@ -2086,7 +2133,7 @@ pub(super) fn conclude(
         });
     }
     let tree = staged_tree(&session)?;
-    let tip = conclude_merge(&at, &mut session, &state, tree, message)?;
+    let tip = conclude_merge(&mut session, &state, tree, message)?;
     Ok(Committed {
         id: Some(tip.clone()),
         view: at.view()?,

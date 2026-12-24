@@ -155,7 +155,7 @@ fn annotations(body: &str) -> Vec<Annotation> {
     found
 }
 
-fn info(repo: &gix::Repository, id: &CommitId) -> Result<CommitInfo, VcsError> {
+pub(super) fn info(repo: &gix::Repository, id: &CommitId) -> Result<CommitInfo, VcsError> {
     let commit = repo.find_commit(oid(id)).or_failed("read a commit")?;
     let body = commit
         .message_raw()
@@ -560,7 +560,7 @@ impl History for JjHistory {
     ) -> Result<Merged, VcsError> {
         let git = self.repo()?;
         blobs::before_a_merge(&git, ours, theirs)?;
-        let session = Session::open(&engine::home_of(&git)?)?;
+        let session = Session::to_read(&git)?;
         let made = integrate::merged_tree(&session, ours, theirs, derived)?;
         let (tree, stages) = match made.stop {
             Some(stop) => (stop.tree, stop.stages),

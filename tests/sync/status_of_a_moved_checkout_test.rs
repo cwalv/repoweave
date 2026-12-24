@@ -113,6 +113,18 @@ fn status_counts_the_operators_edits_apart_from_a_moves_files() {
     row(&text, "moved ");
 }
 
+/// Every file of the weave, the checkout's index as what it says of each path:
+/// where a file is as young as the index, reading its status writes the same
+/// entries again, as `git status` does.
+#[cfg(not(feature = "jj-engine"))]
+fn standing(m: &Moved) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut all = everything(&m.weave.workspace);
+    let says = common::git_in(&m.lib, &["ls-files", "--stage", "-v"]);
+    let index = all.insert(m.lib.join(".git/index"), says.into_bytes());
+    assert!(index.is_some());
+    all
+}
+
 /// `rwv lock`'s refresh of the moved checkout, killed at `point`, a step of
 /// the git engine's: status says a write was cut short and leaves it, and the
 /// lock run again finishes it.
@@ -125,12 +137,12 @@ fn killed_at(point: &str) {
     common::pause::Paused::spawn(cmd, point, &handshake)
         .unwrap_or_else(|e| panic!("rwv lock reaches {point}: {e}"))
         .kill();
-    let before = everything(&m.weave.workspace);
+    let before = standing(&m);
 
     let out = common::cli::succeed(&["status"], &m.weave.workspace);
 
     let said = common::cli::describe(&out);
-    assert_unchanged(&before, &m.weave.workspace, &said);
+    assert!(standing(&m) == before, "{said}");
     let text = stdout(&out);
     assert!(row(&text, "interrupted ").contains("cut short"), "{said}");
     assert!(!row(&text, LIB).contains("[edits"), "{said}");

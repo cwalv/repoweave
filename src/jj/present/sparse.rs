@@ -3,7 +3,7 @@
 //! sparse patterns, so that it neither writes one nor reads it as deleted.
 
 use super::index::{self, Entries, Stages};
-use crate::jj::{by_git, failed, OrFailed};
+use crate::jj::{by_git, failed, pending, OrFailed};
 use crate::vcs::VcsError;
 use gix::bstr::ByteSlice as _;
 use gix::index::entry::{Flags, Mode, Stage};
@@ -34,6 +34,16 @@ pub(in crate::jj) fn outside<'a>(
     index: &gix::index::File,
     gains: impl IntoIterator<Item = &'a String>,
 ) -> Result<BTreeSet<String>, VcsError> {
+    outside_once(repo, index, gains, &BTreeSet::new())
+}
+
+/// [`outside`], once the files at `cleared` are gone.
+fn outside_once<'a>(
+    repo: &gix::Repository,
+    index: &gix::index::File,
+    gains: impl IntoIterator<Item = &'a String>,
+    cleared: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, VcsError> {
     let mut outside = index::skipped(index);
     if has_rules(repo) {
         let top = repo.workdir().expect("a checkout has files");
@@ -42,7 +52,7 @@ pub(in crate::jj) fn outside<'a>(
             .map(String::as_str)
             .filter(|path| {
                 let held = index.entry_by_path_and_stage((*path).into(), Stage::Unconflicted);
-                held.is_none() && !stands(top, path)
+                held.is_none() && (cleared.contains(*path) || !stands(top, path))
             })
             .collect();
         outside.extend(by_git::left_out_by_sparse_rules(top, &new)?);
@@ -50,14 +60,14 @@ pub(in crate::jj) fn outside<'a>(
     Ok(outside)
 }
 
-/// Remove the files of `unresolved` paths the sparse rules leave out: git
-/// writes such a file for as long as its conflict lasts.
-pub(in crate::jj) fn clear_left_out<'a>(
+/// The files of `unresolved` paths the sparse rules leave out: git writes such
+/// a file for as long as its conflict lasts.
+pub(in crate::jj) fn standing_left_out<'a>(
     repo: &gix::Repository,
     unresolved: impl Iterator<Item = &'a String>,
-) -> Result<(), VcsError> {
+) -> Result<BTreeSet<String>, VcsError> {
     if !has_rules(repo) {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
     let top = repo.workdir().expect("a checkout has files");
     let is_file = |path: &str| {
@@ -68,19 +78,20 @@ pub(in crate::jj) fn clear_left_out<'a>(
         .map(String::as_str)
         .filter(|path| is_file(path))
         .collect();
-    for path in by_git::left_out_by_sparse_rules(top, &written)? {
-        std::fs::remove_file(top.join(path)).or_failed("remove a file")?;
-    }
-    Ok(())
+    by_git::left_out_by_sparse_rules(top, &written)
 }
 
 /// Mark skip-worktree what the sparse rules leave out and no file stands for.
 /// A `jj` command writes the index without that mark, and git then reads
 /// each such path as deleted.
 pub(in crate::jj) fn mark_left_out(repo: &gix::Repository) -> Result<(), VcsError> {
-    if !has_rules(repo) || repo.git_dir().join("index.lock").exists() {
+    if !has_rules(repo) || !mark_in(repo, &mut index::open(repo)?)? {
         return Ok(());
     }
+    let hold = pending::enter(repo)?;
+    let Some(_lock) = hold.lock(&repo.index_path())? else {
+        return Ok(());
+    };
     let mut index = index::open(repo)?;
     match mark_in(repo, &mut index)? {
         true => index::write(repo, &mut index),
@@ -129,16 +140,17 @@ pub(in crate::jj) struct FileSet {
 
 impl FileSet {
     /// Of the checkout `index` is of once it has `gains` and is left with
-    /// `conflicts`. git writes an unresolved file wherever it lies, and
-    /// leaves a submodule's directory as it stands.
+    /// `conflicts`, the files at `cleared` gone. git writes an unresolved file
+    /// wherever it lies, and leaves a submodule's directory as it stands.
     pub(in crate::jj) fn of(
         repo: &gix::Repository,
         index: &gix::index::File,
         gains: &Entries,
         conflicts: &BTreeMap<String, Stages>,
+        cleared: &BTreeSet<String>,
     ) -> Result<Self, VcsError> {
         let gained = || gains.keys().chain(conflicts.keys());
-        let mut outside = outside(repo, index, gained())?;
+        let mut outside = outside_once(repo, index, gained(), cleared)?;
         for (path, stages) in conflicts {
             match is_pointer(stages) {
                 true => outside.insert(path.clone()),

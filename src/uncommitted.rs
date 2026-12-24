@@ -261,10 +261,19 @@ fn waiting(view: &CheckoutView, to: &crate::vcs::On) -> Result<DriftReading, Vcs
 pub(crate) fn what_waits(dir: &Path, view: &CheckoutView) -> Option<String> {
     let to = view.waits.as_ref()?;
     Some(match &view.interrupted {
-        Some(_) => format!(
-            "{}: an rwv write was cut short there; the next verb that writes there finishes it first",
-            dir.display()
-        ),
+        Some(left) => {
+            let restore = left.restoring.as_ref();
+            let restore = restore.map(|name| format!(" (a restore of restore point {name})"));
+            format!(
+                "{}: an rwv write{} was cut short there; {}",
+                dir.display(),
+                restore.unwrap_or_default(),
+                match left.put_back {
+                    true => "the next verb that writes there puts it back first",
+                    false => "the next verb that writes there finishes it first",
+                }
+            )
+        }
         None => waiting(view, to).unwrap_or_default().waits_in(dir),
     })
 }

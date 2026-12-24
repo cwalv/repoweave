@@ -445,28 +445,39 @@ impl IndexClaim {
         let Some(store) = store_dir(primary_root, project) else {
             return Err(no_store(primary_root, project, "claim the workweave index"));
         };
-        let path = claim_path(&store);
-        match path.claim() {
-            Ok(file) => Ok(Self {
-                primary_root: primary_root.to_path_buf(),
-                project: project.clone(),
-                store,
-                file,
-            }),
-            Err(crate::durable_file::ClaimError::Held(held_by)) => {
-                crate::refuse!(
-                    RefusalKind::StateClaimHeld,
-                    "another rwv still holds the workweave index of project \
-                     {project} at {root} ({held_by}). {advice}",
-                    root = primary_root.display(),
-                    advice = crate::durable_file::held_advice(&path.reported()),
-                );
-            }
-            Err(crate::durable_file::ClaimError::Refused(e)) => Err(e),
-            Err(crate::durable_file::ClaimError::Io(e)) => Err(anyhow::Error::new(e)
-                .context(format!("failed to claim the workweave index at {path}"))),
+        let whose = format!("of project {project} at {}", primary_root.display());
+        let file = claimed(&store, &whose)?;
+        Ok(Self {
+            primary_root: primary_root.to_path_buf(),
+            project: project.clone(),
+            store,
+            file,
+        })
+    }
+}
+
+fn claimed(store: &Path, whose: &str) -> anyhow::Result<crate::durable_file::ClaimFile> {
+    let path = claim_path(store);
+    match path.claim() {
+        Ok(file) => Ok(file),
+        Err(crate::durable_file::ClaimError::Held(held_by)) => crate::refuse!(
+            RefusalKind::StateClaimHeld,
+            "another rwv still holds the workweave index {whose} ({held_by}). {advice}",
+            advice = crate::durable_file::held_advice(&path.reported()),
+        ),
+        Err(crate::durable_file::ClaimError::Refused(e)) => Err(e),
+        Err(crate::durable_file::ClaimError::Io(e)) => {
+            Err(anyhow::Error::new(e)
+                .context(format!("failed to claim the workweave index at {path}")))
         }
     }
+}
+
+/// The claim on the index kept in `store`, for an undo that puts back what a
+/// verb wrote into it.
+#[cfg(feature = "jj-engine")]
+pub(crate) fn claim_in(store: &Path) -> anyhow::Result<crate::durable_file::ClaimFile> {
+    claimed(store, &format!("in {}", store.display()))
 }
 
 /// The default basedir for a primary workspace: `<parent-of-root>/.workweaves`.

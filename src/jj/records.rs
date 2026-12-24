@@ -73,6 +73,7 @@ pub(super) fn file_savepoints(
     key: &SavepointKey,
     filing: &[SavepointFiling],
 ) -> Result<Effect, VcsError> {
+    crate::oplog::running::refuse_beside().or_failed("begin beside another verb")?;
     let repo = gix_at(common_dir)?;
     let before = savepoints(&repo, key)?;
     let mut moves: Vec<RefMove> = Vec::new();
@@ -388,7 +389,7 @@ pub(super) enum StoredKind {
 
 const RECORDS_DIR: &str = "rwv-jj-records";
 
-fn record_file(common_dir: &Path, key: &RecordKey) -> Option<PathBuf> {
+pub(super) fn record_file(common_dir: &Path, key: &RecordKey) -> Option<PathBuf> {
     match key {
         RecordKey::Op { op, n } => {
             Some(common_dir.join(RECORDS_DIR).join(format!("{op}-{n}.json")))

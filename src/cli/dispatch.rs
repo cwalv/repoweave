@@ -668,6 +668,23 @@ fn continued(command: Option<&Commands>) -> Option<(crate::op_state::OpVerb, Opt
     }
 }
 
+/// Whether `command` was typed with `--abandon-interrupted`.
+fn abandons(command: Option<&Commands>) -> bool {
+    match command {
+        Some(
+            Commands::Doctor {
+                abandon_interrupted,
+                ..
+            }
+            | Commands::Abort {
+                abandon_interrupted,
+                ..
+            },
+        ) => *abandon_interrupted,
+        _ => continued(command).is_some_and(|(_, _, abandon)| abandon),
+    }
+}
+
 fn continued_with_consent(
     command: Option<&Commands>,
 ) -> Option<(crate::op_state::OpVerb, &[String])> {
@@ -886,7 +903,8 @@ fn access(command: Option<&Commands>) -> crate::engine::Access {
             (false, true) => Reads,
             (false, false) => Reports,
         },
-        Commands::Log { .. }
+        Commands::Undo { list: true, .. }
+        | Commands::Log { .. }
         | Commands::Prime { .. }
         | Commands::Explain { .. }
         | Commands::Resolve
@@ -931,6 +949,7 @@ fn access(command: Option<&Commands>) -> crate::engine::Access {
         | Commands::Lock { .. }
         | Commands::Push { .. }
         | Commands::Abort { .. }
+        | Commands::Undo { .. }
         | Commands::Member { .. }
         | Commands::Integration { .. }
         | Commands::Activate { .. }
@@ -964,6 +983,39 @@ fn destroys_workweave(command: Option<&Commands>) -> bool {
                 ..
             })
     )
+}
+
+#[cfg(feature = "jj-engine")]
+use crate::jj::{logged, unlogged, Logs};
+
+#[cfg(not(feature = "jj-engine"))]
+enum Logs {
+    Nothing,
+    Fresh,
+    GoesOn,
+    TakesBack,
+}
+
+#[cfg(not(feature = "jj-engine"))]
+fn unlogged() {}
+
+#[cfg(not(feature = "jj-engine"))]
+fn logged<T>(
+    _: &WorkspaceContext,
+    _: &'static str,
+    _: Logs,
+    verb: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    verb()
+}
+
+impl Logs {
+    fn of_run(continues: bool) -> Self {
+        match continues {
+            true => Self::GoesOn,
+            false => Self::Fresh,
+        }
+    }
 }
 
 /// Run the requested verb and render whatever it declined with.
@@ -1060,6 +1112,7 @@ fn drives_repositories(command: Option<&Commands>) -> bool {
             | Commands::Status { .. }
             | Commands::Log { .. }
             | Commands::Abort { .. }
+            | Commands::Undo { .. }
             | Commands::RestorePoint { .. }
             | Commands::Sync { .. }
             | Commands::Land { .. }
@@ -1198,6 +1251,13 @@ pub fn run() -> anyhow::Result<()> {
         None => cwd,
         Some(operand) => resolve_cwd_override(operand, &cwd)?,
     };
+    if access(cli.command.as_ref()) == crate::engine::Access::Writes {
+        unlogged();
+    }
+    let abandons = abandons(cli.command.as_ref());
+    if let Some(consent) = consent::AbandonInterruptedConsent::from_flag(abandons) {
+        crate::engine::give_up_what_is_stuck(consent);
+    }
     if cli.workweave_flag.is_none() {
         choose_engine(cli.command.as_ref(), workspace_origin.as_path())?;
     }
@@ -2018,7 +2078,9 @@ pub fn run() -> anyhow::Result<()> {
             let commit = commit.then(|| lock::CommitMessage::from_flag(message));
             let acting = crate::selector::RepoFilter::parse(&[], &repos)?;
             crate::member_selection::require_selector_names_a_repo(&ctx, &acting)?;
-            lock::lock(&ctx, &acting, dirty, commit)?;
+            logged(&ctx, "lock", Logs::Fresh, || {
+                lock::lock(&ctx, &acting, dirty, commit)
+            })?;
         }
         Some(Commands::Status {
             json,
@@ -2033,7 +2095,9 @@ pub fn run() -> anyhow::Result<()> {
             )?;
             let filter = selector.parse_filter()?;
             crate::member_selection::require_selector_names_a_repo(&ctx, &filter)?;
-            status::run_status(&ctx, OutputMode::from_flag(json), &filter)?;
+            logged(&ctx, "status", Logs::Nothing, || {
+                status::run_status(&ctx, OutputMode::from_flag(json), &filter)
+            })?;
         }
         Some(Commands::Log {
             range,
@@ -2065,16 +2129,31 @@ pub fn run() -> anyhow::Result<()> {
             if discard_unreadable_record {
                 sync::run_discard_unreadable_record(&ctx, output)?;
             } else {
-                crate::op_own_writes::finish_on_abort(
-                    views,
-                    &ctx,
-                    consent::AbandonInterruptedConsent::from_flag(abandon_interrupted),
-                )?;
-                let removed = crate::workweave::remake_own_removed(views, &ctx, "abort")?;
-                sync::run_abort(&ctx, leave_target, output)?;
-                views.waited();
-                crate::workweave::remake_removed(views, &ctx, &removed)?;
+                logged(&ctx, "abort", Logs::TakesBack, || {
+                    crate::op_own_writes::finish_on_abort(
+                        views,
+                        &ctx,
+                        consent::AbandonInterruptedConsent::from_flag(abandon_interrupted),
+                    )?;
+                    let removed = crate::workweave::remake_own_removed(views, &ctx, "abort")?;
+                    sync::run_abort(&ctx, leave_target, output)?;
+                    views.waited();
+                    crate::workweave::remake_removed(views, &ctx, &removed)
+                })?;
             }
+        }
+        Some(Commands::Undo {
+            entry,
+            list,
+            dry_run,
+        }) => {
+            let ctx = WorkspaceContext::resolve_unbound(origin_dir)?;
+            let request = crate::undo::Request {
+                entry,
+                list,
+                dry_run,
+            };
+            crate::undo::run(&ctx, &request)?;
         }
         Some(Commands::Branch { action }) => match action {
             BranchAction::List { json, project } => {
@@ -2338,7 +2417,9 @@ pub fn run() -> anyhow::Result<()> {
                     jobs: jobs.map_or(1, |n| crate::parallel::resolve_jobs(Some(n))),
                 })
             };
-            crate::feature_sync::run_sync(&ctx, run, OutputMode::from_flag(json))?;
+            logged(&ctx, "sync", Logs::of_run(do_continue), || {
+                crate::feature_sync::run_sync(&ctx, run, OutputMode::from_flag(json))
+            })?;
         }
         Some(Commands::CherryPick {
             rev,
@@ -2360,7 +2441,9 @@ pub fn run() -> anyhow::Result<()> {
                 }),
                 _ => crate::cherry_pick::Run::Continue,
             };
-            crate::cherry_pick::run_cherry_pick(&ctx, run, OutputMode::from_flag(json))?;
+            logged(&ctx, "cherry-pick", Logs::of_run(do_continue), || {
+                crate::cherry_pick::run_cherry_pick(&ctx, run, OutputMode::from_flag(json))
+            })?;
         }
         Some(Commands::Land {
             keep: _,
@@ -2426,7 +2509,9 @@ pub fn run() -> anyhow::Result<()> {
                     jobs: jobs.map_or(1, |n| crate::parallel::resolve_jobs(Some(n))),
                 }
             };
-            sync::run_land(&ctx, request, OutputMode::from_flag(json))?;
+            logged(&ctx, "land", Logs::of_run(do_continue), || {
+                sync::run_land(&ctx, request, OutputMode::from_flag(json))
+            })?;
         }
         Some(Commands::Push {
             project,
@@ -2496,24 +2581,27 @@ pub fn run() -> anyhow::Result<()> {
             let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
             let selection = MemberSelection::new(selector.parse_filter()?);
             crate::member_selection::require_selector_names_a_repo(&ctx, selection.filter())?;
-            pull::run_pull(
-                &ctx,
-                &selection,
-                crate::parallel::resolve_jobs(jobs),
-                OutputMode::from_flag(json),
-                activate::ActivateOptions {
-                    no_materialize,
-                    ..Default::default()
-                },
-                if do_continue {
-                    pull::Take::Continue
-                } else {
-                    pull::Take::Fresh {
-                        merge_upstream,
-                        reset_to_upstream,
-                    }
-                },
-            )?;
+            let take = if do_continue {
+                pull::Take::Continue
+            } else {
+                pull::Take::Fresh {
+                    merge_upstream,
+                    reset_to_upstream,
+                }
+            };
+            logged(&ctx, "pull", Logs::of_run(do_continue), || {
+                pull::run_pull(
+                    &ctx,
+                    &selection,
+                    crate::parallel::resolve_jobs(jobs),
+                    OutputMode::from_flag(json),
+                    activate::ActivateOptions {
+                        no_materialize,
+                        ..Default::default()
+                    },
+                    take,
+                )
+            })?;
         }
         Some(Commands::Update {
             remote,
@@ -2565,30 +2653,33 @@ pub fn run() -> anyhow::Result<()> {
             };
             if let Some(remote_selection) = &remote_selection {
                 let commit = commit.then(|| lock::CommitMessage::from_flag(message));
-                update_remote::run_update_remote(
-                    &ctx,
-                    dirty,
-                    commit,
-                    output,
-                    remote_selection,
-                    jobs,
-                    opts,
-                    if do_continue {
-                        update_remote::Take::Continue
-                    } else {
-                        update_remote::Take::Fresh(
-                            crate::merge_upstream::Flags {
-                                merge_upstream,
-                                reset_to_upstream,
-                            },
-                            update_remote::Wire {
-                                roles: selector.roles.clone(),
-                                repos: selector.repos.clone(),
-                                no_materialize,
-                            },
-                        )
-                    },
-                )?;
+                let take = if do_continue {
+                    update_remote::Take::Continue
+                } else {
+                    update_remote::Take::Fresh(
+                        crate::merge_upstream::Flags {
+                            merge_upstream,
+                            reset_to_upstream,
+                        },
+                        update_remote::Wire {
+                            roles: selector.roles.clone(),
+                            repos: selector.repos.clone(),
+                            no_materialize,
+                        },
+                    )
+                };
+                logged(&ctx, "update", Logs::of_run(do_continue), || {
+                    update_remote::run_update_remote(
+                        &ctx,
+                        dirty,
+                        commit,
+                        output,
+                        remote_selection,
+                        jobs,
+                        opts,
+                        take,
+                    )
+                })?;
             } else {
                 update::run_update(
                     &ctx,
@@ -2822,6 +2913,7 @@ mod tests {
             false,
         ),
         ("restore-point prune", &["restore-point", "prune"], false),
+        ("undo", &["undo"], false),
         ("sync", &["sync"], true),
         ("land", &["land"], true),
         ("cherry-pick", &["cherry-pick", "c"], true),

@@ -11,7 +11,6 @@ use crate::vcs::{
     Integration, MergeOrder, MessageFrom, NewCommit, ProjectStore as _, Resumed, TreeFrom,
     Vcs as _, VcsError,
 };
-use jj_lib::object_id::ObjectId as _;
 use pollster::FutureExt as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};

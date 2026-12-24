@@ -1,12 +1,13 @@
 //! A store: its refs, remotes, checkouts and settings read from git's files,
 //! its branches moved as jj operations.
 
-use super::capture::LOG_REF_ROOT;
-use super::engine::{home_of, home_unless_bare, linked_workspace_name, workspace_name, Session};
+use super::change::{CheckoutChange, Edits, Stand, Stop, StoreChange};
+use super::engine::{home_unless_bare, linked_workspace_name, workspace_name, Session};
 use super::history::JjHistory;
 use super::present::head::{self, RefMove, HEADS};
 use super::present::{blobs, config, hooks, stops, unconverted};
-use super::{by_git, commit_id, failed, gix_at, integrate, records, refit, OrFailed};
+use super::write::Said;
+use super::{by_git, commit_id, failed, gix_at, integrate, recording, records, refit, OrFailed};
 use crate::git::shared::{
     self, split_remote, RwvRef, EARLIER_PRE_ABORT_PREFIX, PROJECT_URL_REMOTE_KEY, RWV_REF_ROOT,
 };
@@ -35,10 +36,8 @@ pub(super) struct JjStore {
 }
 
 pub(super) fn of(repo: &gix::Repository) -> Result<Store, VcsError> {
-    let common_dir = repo.common_dir().to_path_buf();
-    let common_dir = std::fs::canonicalize(&common_dir).unwrap_or(common_dir);
     if !crate::engine::only_reads() {
-        super::pending::recover(&common_dir, &common_dir.join("rwv-jj-refs"), &common_dir)?;
+        super::pending::recover(repo)?;
     }
     Ok(std::sync::Arc::new(as_it_stands(repo)?))
 }
@@ -323,8 +322,6 @@ impl JjStore {
                 remotes[at]
                     .copies
                     .insert(RawRefName::new(branch), commit_id(id));
-            } else if name.starts_with(&format!("{LOG_REF_ROOT}/")) {
-                continue;
             } else if name.starts_with(&format!("{RWV_REF_ROOT}/")) {
                 self.keep_ref(&repo, &mut kept, &name, id);
             } else if name.starts_with("refs/jj/") {
@@ -371,7 +368,8 @@ impl JjStore {
             kept.backups.push(shared::backup_named(below, tip.clone()));
             return;
         }
-        if name.starts_with(&RwvRef::Records.prefix()) {
+        let held = [RwvRef::Records, RwvRef::Log];
+        if held.iter().any(|ns| name.starts_with(&ns.prefix())) {
             return;
         }
         let below = name.strip_prefix(&RwvRef::PreOp.prefix());
@@ -396,7 +394,7 @@ impl JjStore {
     }
 
     pub(super) fn session(&self) -> Result<Session, VcsError> {
-        Session::open(&home_of(&self.repo()?)?)
+        Session::of_store(&super::engine::home_of(&self.repo()?)?)
     }
 
     /// The checkout the store lives in; the store's own directory where it is bare.
@@ -434,10 +432,23 @@ impl JjStore {
             .into_iter()
             .filter(|reg| !reg.gone && reg.holds.as_ref() == Some(from))
             .collect();
-        for reg in &held {
-            let private = reg.private_dir.as_deref().unwrap_or(&self.common_dir);
-            super::pending::begin(private, Some((&was, &now)), &moves, false, None)?;
-        }
+        let change = StoreChange {
+            refs: moves.to_vec(),
+            checkouts: held
+                .iter()
+                .map(|reg| CheckoutChange {
+                    dir: reg.dir.clone(),
+                    from: Stand::of(&was),
+                    to: Stand::of(&now),
+                    edits: Edits::Stay,
+                    stop: Stop::Stays,
+                    clears: Vec::new(),
+                    shows: None,
+                    takes: None,
+                })
+                .collect(),
+            ..StoreChange::default()
+        };
         let logs = self.common_dir.join("logs");
         let (old_log, new_log) = (
             logs.join(format!("{HEADS}{from}")),
@@ -450,26 +461,20 @@ impl JjStore {
             }
             std::fs::write(&new_log, log).or_failed("carry the reflog")?;
         }
-        let end = || {
-            for reg in &held {
-                super::pending::end(reg.private_dir.as_deref().unwrap_or(&self.common_dir));
-            }
+        let said = Said {
+            log: Some(message.clone()),
+            ..Said::of(&message)
         };
         let moved = self
             .session()
-            .and_then(|mut session| session.move_refs(&message, &moves, &[]));
-        if let Err(cause) = moved {
-            if carried_log.is_some() && head::tip(repo, &format!("{HEADS}{to}"))?.is_none() {
-                let _ = std::fs::remove_file(&new_log);
-            }
-            end();
-            return Err(cause);
+            .and_then(|mut session| session.write(&change, said).map_err(VcsError::from));
+        if moved.is_err()
+            && carried_log.is_some()
+            && head::tip(repo, &format!("{HEADS}{to}"))?.is_none()
+        {
+            let _ = std::fs::remove_file(&new_log);
         }
-        for reg in &held {
-            head::attach(&gix_at(&reg.dir)?, &was, &now, Some(&message))?;
-        }
-        end();
-        Ok(())
+        moved
     }
 
     fn drop_gone(&self, checkout: &Path) -> Result<crate::vcs::Repaired, VcsError> {
@@ -938,7 +943,16 @@ impl crate::vcs::LinkedCheckouts for JjStore {
     ) -> Result<crate::vcs::Born, VcsError> {
         use crate::vcs::{Birth, CheckoutFiles, On, Placed, RefOrigin};
         blobs::before_a_move(&self.repo()?, None, start_of(&on).id(), std::iter::empty())?;
-        by_git::register_a_checkout(&self.common_dir, dir, start_of(&on))?;
+        let mut session = self.session()?;
+        let at = start_of(&on).id().clone();
+        let said = recording::makes_checkout(&self.common_dir, dir, &at)?;
+        let made = by_git::register_a_checkout(&self.common_dir, dir, start_of(&on));
+        let known_as = match &made {
+            Ok(()) => Some(super::revert::checkout_name(dir)?),
+            Err(_) => None,
+        };
+        recording::made_instead(&self.common_dir, dir, &said, &at, known_as.as_deref())?;
+        made?;
         let (to, moves, origin) = match on {
             Birth::Detached(at) => (
                 On::Detached {
@@ -972,8 +986,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
                 from: None,
                 to: m.to.clone(),
             });
-        self.session()?
-            .move_refs("rwv: make a branch", &moves, &[])?;
+        session.move_refs("rwv: make a branch", &moves, &[])?;
         Session::born(dir, &to)?;
         if let Some(at) = to.commit() {
             hooks::after_birth(&gix_at(dir)?, dir, at)?;
@@ -1011,8 +1024,12 @@ impl crate::vcs::LinkedCheckouts for JjStore {
             .is_none()
             .then(|| seen.on.commit())
             .flatten();
+        let mut takes = None;
         let kept = match records::keep_files(&self.id, &dir, seen, None, &[])? {
-            Some((kept, _)) => Some(kept),
+            Some((kept, _)) => {
+                takes = Some(kept.backup().tip.id().clone());
+                Some(kept)
+            }
             None => match detached {
                 Some(at) if records::unreached(&gix_at(&dir)?, at)? => {
                     Some(self.keep(&BackupSource::DetachedHead, at, None)?.0)
@@ -1020,11 +1037,13 @@ impl crate::vcs::LinkedCheckouts for JjStore {
                 _ => None,
             },
         };
-        if dir.join(".jj").exists() {
-            Session::open(&dir)?.forget_workspace()?;
-        }
-        std::fs::remove_dir_all(&dir).or_failed("remove a checkout")?;
-        std::fs::remove_dir_all(&private).or_failed("remove a checkout")?;
+        recording::removes_checkout(&self.common_dir, (&dir, &private), takes.as_ref(), || {
+            if dir.join(".jj").exists() {
+                Session::open(&dir)?.forget_workspace()?;
+            }
+            crate::trash::move_out_and_delete(&dir).or_failed("remove a checkout")?;
+            std::fs::remove_dir_all(&private).or_failed("remove a checkout")
+        })?;
         let kept = kept.map(|k| k.backup().clone());
         let mut effects = vec![Effect::Checkouts(registered(&self.repo()?)?)];
         effects.extend(kept.iter().map(|entry| Effect::Backup {
