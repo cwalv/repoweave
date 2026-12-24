@@ -212,7 +212,10 @@ Refuses, before it changes anything, if:
   `mid-operation`). No discard flag lifts it: the operation's own continue, or
   `rwv abort`, ends it. An operation whose project checkout directory is gone
   is ended by this delete, since abort cannot restore it; a member stopped in
-  its own rebase still refuses.
+  its own rebase still refuses. After a stopped `rwv land`, the next landing
+  into that branch waits, then refuses as `claim-owner-unreachable`, and
+  prints the `rwv doctor --fix --forget-gone-workspace <dir>` line that
+  releases the landing's claim.
 - A store nested in a checkout (a submodule's) **holds what no remote is
   confirmed to have** (`dropped-repo-has-unique-commits`), or a remote does not
   answer (`remotes-unconfirmed`). Push it, or pass `--discard-unpublished`.

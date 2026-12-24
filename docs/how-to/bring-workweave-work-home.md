@@ -140,6 +140,25 @@ rwv sync --history linear
 
 A workweave opened with `rwv workweave create <name> --branch <existing>` records nothing it took in, since its own work may lie below its tip. A rebase of its parent refuses for it as `target` `dependent checked out elsewhere`, and the refusal's first choice is the child's own `rwv sync`, addressed to it with `-C`. That sync records what the child took in, even where it has nothing to take, and the parent's rebase then leaves the child where it stands.
 
+## Building on another workweave's unlanded branch
+
+To build on work another workweave has not landed, take its branch in for one run, from the workweave that builds on it:
+
+```bash
+rwv sync --target <b>
+```
+
+`<b>` is the other workweave's branch. Your branch's own record is unchanged. Rwv records what you took in, so that when `<b>` lands later, rewritten by a rebase that settled conflicts, your branch does not carry the old copies as its own.
+
+Until `<b>` has landed in the branch yours lands into, a plain `rwv sync` that would replay those commits refuses as `pin` `taken for one run`, and so does `rwv land`. The refusal lists the commits and the ways on: land `<b>` first, take it in again with `rwv sync --target <b>`, merge the target in with `rwv sync --from <T>`, or put the branch on the target with `--reset-to-target`. Once `<b>` has landed there, a plain `rwv sync` carries only your own commits.
+
+rwv sees only the landings its own verbs make in this weave. Where `<b>` landed some other way, say which:
+
+- `rwv sync --taken-landed <b>`: `<b>` landed in the target by a way rwv did not see (squashed or rebase-merged on a host, or landed from another machine). The sync carries only your own commits and keeps the tip that held the rest in a restore point the output names.
+- `rwv sync --taken-own <b>`, or `rwv land --taken-own <b>`: `<b>` was abandoned, or its work is yours now. What your branch shares with `<b>` becomes your branch's own work.
+
+`rwv land --target <b>` lands into another weave branch for one run and is recorded the same way: once `<b>` has landed in your target, `rwv sync` carries only what you made since, and `rwv land` refuses as `pin` `off lineage` until it has.
+
 ## Saying how the target accepts landings
 
 How a landing composes ww2's work onto a target that moved is the target's `history` setting, recorded in its own `rwv.toml`. Record it once, in a workspace on the target:

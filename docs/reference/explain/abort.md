@@ -63,8 +63,9 @@ own replayed commits. A commit two branches reset by one abort both hold is
 kept once, in the slot of the branch reset last, and named on that line.
 
 Abort never discards a commit or an edit without keeping it first. Each repo
-it keeps something for is one line, naming the slots and the command that
-shows what they hold.
+it keeps something for has a line naming the slots and the command that
+shows what they hold; where a working copy's edits were kept, a second line
+gives the `rwv restore-point restore` command that brings them back.
 
 The op-state file (`.rwv-op`) is removed from all involved workspaces once
 every repo is restored.
@@ -264,7 +265,8 @@ ends the write, and the refusal above follows.
 
 - `0` — all repos restored successfully (or had no starting state, i.e., nothing
   to restore); op-state cleared.
-- non-zero — no operation in progress, a blocked plan (`foreign-tip`, op-state
+- non-zero — no operation in progress, a process still running it
+  (`op-in-progress`), a blocked plan (`foreign-tip`, op-state
   retained), or one or more repos failed to restore.
 
 ## Examples
@@ -300,6 +302,9 @@ rwv abort
 - *`foreign-tip`* — the plan is blocked: a branch is gone or checked out
   elsewhere, or a landing's target moved since. The refusal moves and writes nothing, names what clears each, and
   op-state is retained so `rwv abort` reruns.
+- *`op-in-progress`* — a process still runs the operation. Abort refuses and
+  changes nothing, naming the verb, the workspace and the process;
+  `--continue` refuses the same way. Wait for the verb to finish.
 - *abort completed with failures* — a write the plan named could not be made
   (the repo moved after abort judged it, or a restore point could not be written, in
   which case abort did not reset: information-preservation is the first

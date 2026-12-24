@@ -109,7 +109,7 @@ left anywhere in the weave.
 
 **Why it changed.** An operation record is read only by the release that wrote its schema: this release can neither resume an earlier one nor roll it back, so what it holds is released by discarding it.
 
-**What `--migrate` does.** Prints the line that discards the record, `rwv -C <workspace> abort --discard-unreadable-record`, and runs nothing: the discard moves nothing back, so it is the operator's to choose. The line is printed once the workspace's `rwv.toml` is migrated, so the discard names every member it leaves. `starting-state-refs` waits until no such record stands anywhere.
+**What `--migrate` does.** Says that the release that wrote the record can still end the operation whole, with `--continue` or `rwv abort`. Prints the line that discards the record, `rwv -C <workspace> abort --discard-unreadable-record`, for where that release cannot be had, and runs nothing: the discard moves nothing back, so it is the operator's to choose. The line is printed once the workspace's `rwv.toml` is migrated, so the discard names every member it leaves. `starting-state-refs` waits until no such record stands anywhere.
 
 **Refused by** every verb that finds the workspace held by the operation, and `rwv abort`.
 
