@@ -1979,8 +1979,6 @@ dependencies = [
 [[package]]
 name = "jj-core"
 version = "0.48.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89c475d90634b7de9227bcf69e17f046f99b6baed9d310c6fbd8684656b64de1"
 dependencies = [
  "async-trait",
  "blake2",
