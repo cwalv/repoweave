@@ -11,7 +11,9 @@ categories = ["development-tools", "command-line-utilities"]
 # generate-explain regenerates this repo's committed docs; it is a maintainer
 # tool, left out of the published crate so the published package carries
 # what every release channel ships: rwv and its bundled plugins.
-exclude = ["src/bin/generate-explain.rs"]
+# .cargo/config.toml is for builds in this repository only: an unpacked crate
+# that carried it would print a checkout build's version and name no commit.
+exclude = ["src/bin/generate-explain.rs", ".cargo/config.toml"]
 # Every binary is declared below. Auto-discovery would make generate-explain a
 # [[bin]], which `cargo install` installs.
 autobins = false
