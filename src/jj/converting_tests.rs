@@ -1,4 +1,6 @@
 use super::engine::{jj_id, rwv_id, Session, Settle};
+use super::write::Said;
+use super::write_tests::meanwhile;
 use crate::vcs::{CommitId, On, VcsError};
 use futures::StreamExt as _;
 use jj_lib::config::{ConfigLayer, ConfigSource, StackedConfig};
@@ -15,7 +17,7 @@ use jj_lib::working_copy::SnapshotOptions;
 use jj_lib::workspace::{DefaultWorkspaceLoaderFactory, Workspace, WorkspaceLoaderFactory as _};
 use pollster::FutureExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = crate::git::git_command_in_test()
@@ -33,11 +35,33 @@ pub(super) fn commit_all(dir: &Path, message: &str) -> CommitId {
     CommitId::parse(&git(dir, &["rev-parse", "HEAD"])).unwrap()
 }
 
+/// `text` as git writes it where the attribute is `UTF-16`, which names no byte
+/// order: git takes the one its iconv does, and that is not the same everywhere.
 fn utf16(text: &str) -> Vec<u8> {
-    [0xFE, 0xFF]
-        .into_iter()
-        .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
-        .collect()
+    static BIG_ENDIAN: OnceLock<bool> = OnceLock::new();
+    let big_endian = *BIG_ENDIAN.get_or_init(|| {
+        let tmp = crate::tempdir().unwrap();
+        git(tmp.path(), &["init", "-q"]);
+        let attributes = "a text working-tree-encoding=UTF-16\n";
+        std::fs::write(tmp.path().join(".gitattributes"), attributes).unwrap();
+        std::fs::write(tmp.path().join("plain"), "a").unwrap();
+        let blob = git(tmp.path(), &["hash-object", "-w", "plain"]);
+        let entry = format!("100644,{blob},a");
+        git(
+            tmp.path(),
+            &["update-index", "--add", "--cacheinfo", &entry],
+        );
+        git(tmp.path(), &["checkout-index", "a"]);
+        let written = std::fs::read(tmp.path().join("a")).unwrap();
+        assert!(matches!(written[..2], [0xFE, 0xFF] | [0xFF, 0xFE]));
+        written[0] == 0xFE
+    });
+    let order = match big_endian {
+        true => u16::to_be_bytes,
+        false => u16::to_le_bytes,
+    };
+    let marked = format!("\u{feff}{text}");
+    marked.encode_utf16().flat_map(order).collect()
 }
 
 /// Git LFS in small: `clean` keeps the content aside and gives a pointer to
@@ -103,11 +127,8 @@ impl Repo {
 
     fn try_go(&self, to: &CommitId) -> Result<(), VcsError> {
         let mut session = Session::open(&self.dir)?;
-        let tx = session.transaction();
         let settle = Settle::at(On::Detached { at: to.clone() });
-        session.settle(tx, "test", settle, None)?;
-        super::pending::end(&self.dir.join(".git"));
-        Ok(())
+        session.settle(settle, Said::of("test"))
     }
 
     fn go(&self, to: &CommitId) {
@@ -439,13 +460,12 @@ fn a_conflict_is_shown_in_each_files_own_form_and_stays_one() {
         .unwrap();
         let mut tx = session.transaction();
         let made = tx.repo_mut().new_commit(vec![jj_id(&other)], tree);
-        let made = made.write().block_on().unwrap();
+        let made = made.detach().write_hidden().block_on().unwrap();
         let settle = Settle {
-            files: Some(made.clone()),
+            files: Some(rwv_id(made.id())),
             ..Settle::at(On::Detached { at: other.clone() })
         };
-        session.settle(tx, "test", settle, None).unwrap();
-        super::pending::end(&repo.dir.join(".git"));
+        session.settle(settle, Said::of("test")).unwrap();
         rwv_id(made.id())
     };
     repo.assert_settled();
@@ -610,6 +630,11 @@ impl Opening {
     }
 }
 
+fn note_of(repo: &Repo) -> crate::state_file::StatePath {
+    let git = super::gix_at(&repo.dir).unwrap();
+    crate::state_file::StateFile::StoreNote.in_dir(git.common_dir())
+}
+
 #[cfg(feature = "test-pause")]
 #[test]
 fn a_repair_killed_at_any_point_is_finished_by_the_next_open() {
@@ -617,7 +642,7 @@ fn a_repair_killed_at_any_point_is_finished_by_the_next_open() {
         return;
     }
     for point in [
-        "repair-file-staged",
+        "repair-file-converted",
         "repair-file-replaced",
         "repair-index-told",
     ] {
@@ -627,6 +652,8 @@ fn a_repair_killed_at_any_point_is_finished_by_the_next_open() {
         assert_eq!(repo.git_status(), "", "{point}");
         let name = "a_repair_killed_at_any_point_is_finished_by_the_next_open";
         Opening::held_at(point, &repo, name).kill();
+        let note = note_of(&repo);
+        assert!(note.exists(), "{point}");
         assert_eq!(
             repo.read("f.lfs").starts_with(b"pointer "),
             point != "repair-index-told"
@@ -634,9 +661,65 @@ fn a_repair_killed_at_any_point_is_finished_by_the_next_open() {
 
         Session::open(&repo.dir).unwrap();
 
+        assert!(!note.exists(), "{point}");
+        assert!(!repo.dir.join(".jj/rwv-repaired").exists(), "{point}");
         repo.assert_holds("two");
         assert_eq!(repo.users_jj().st(), [""; 0], "{point}");
     }
+}
+
+#[test]
+fn a_repair_whose_filter_or_write_fails_changes_nothing_and_is_made_by_the_next_open() {
+    for fails_at in ["filter", "repair-file-replaced", "repair-index-told"] {
+        let repo = Repo::new(&[], ATTRIBUTES);
+        repo.go(&repo.one);
+        repo.users_jj().new_on(&repo.two);
+        let stands = || {
+            let mut all: Vec<Vec<u8>> = files("").iter().map(|(name, _)| repo.read(name)).collect();
+            all.push(repo.read(".git/index"));
+            all.push(repo.read(".jj/working_copy/tree_state"));
+            all.push(git(&repo.dir, &["for-each-ref"]).into_bytes());
+            all
+        };
+        let before = stands();
+        match fails_at {
+            "filter" => repo.break_the_filter(true),
+            step => meanwhile(step, || Err(super::failed("repair", "a test fails it"))),
+        }
+
+        assert!(Session::open(&repo.dir).is_err(), "{fails_at}");
+
+        assert!(stands() == before, "{fails_at} left something written");
+        assert!(!note_of(&repo).exists());
+        if fails_at == "filter" {
+            repo.break_the_filter(false);
+        }
+        Session::open(&repo.dir).unwrap();
+        repo.assert_holds("two");
+        assert_eq!(repo.users_jj().st(), [""; 0], "{fails_at}");
+    }
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn an_edit_made_before_a_file_is_repaired_is_not_written_over() {
+    if Opening::is_this_process() {
+        return;
+    }
+    let repo = Repo::new(&[], ATTRIBUTES);
+    repo.go(&repo.one);
+    repo.users_jj().new_on(&repo.two);
+
+    let name = "an_edit_made_before_a_file_is_repaired_is_not_written_over";
+    let repairing = Opening::held_at("repair-file-converted", &repo, name);
+    assert_eq!(repo.read("f.crlf"), b"first\ntwo\n");
+    std::fs::write(repo.dir.join("f.crlf"), "first\r\nTWO\r\n").unwrap();
+    // git reads a file again that is dated in the second its index is.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    repairing.go_on();
+
+    assert_eq!(repo.read("f.crlf"), b"first\r\nTWO\r\n");
+    assert_eq!(repo.git_status(), " M f.crlf");
 }
 
 #[cfg(feature = "test-pause")]

@@ -48,6 +48,8 @@ mod spelling;
 pub(in crate::jj) const OPERATOR: &str = "rwv";
 
 const READY: &str = "rwv-converted";
+const REPAIRED: &str = "rwv-repaired";
+const HEAL: &str = "take in what jj did";
 
 /// Wait until what is written next in the checkout `dir` is dated a later
 /// millisecond than every file written so far. jj reads a file again that is
@@ -815,21 +817,28 @@ impl LockedWorkingCopy for LockedCopy {
     }
 }
 
-fn below(ws: &Workspace) -> Result<&Below, VcsError> {
-    let copy: Option<&Copy> = ws.working_copy().downcast_ref();
-    copy.map(|copy| &copy.below)
-        .ok_or_else(|| failed("convert the files", "the working copy is not rwv's"))
+fn not_ours() -> VcsError {
+    failed("convert the files", "the working copy is not rwv's")
 }
 
-/// Convert what a move of `ws` from one tree to another will write, refusing
+fn below(ws: &Workspace) -> Result<&Below, VcsError> {
+    let copy: Option<&Copy> = ws.working_copy().downcast_ref();
+    copy.map(|copy| &copy.below).ok_or_else(not_ours)
+}
+
+/// Convert what a move of `files` from one tree to another will write, refusing
 /// what cannot be converted. Called before the move writes anything, so that a
-/// filter program that fails leaves the checkout as it was.
+/// filter program that fails leaves the checkout as it was. The paths
+/// `fileless` of `from` have no file of their own.
 pub(in crate::jj) fn prepare(
-    ws: &Workspace,
+    files: &dyn LockedWorkingCopy,
     from: &MergedTree,
     to: &MergedTree,
+    fileless: BTreeSet<String>,
 ) -> Result<(), VcsError> {
-    let below = below(ws)?;
+    let copy: Option<&LockedCopy> = files.downcast_ref();
+    let below = &copy.ok_or_else(not_ours)?.below;
+    *lock(&below.shadowed) = fileless;
     let git = below.git()?;
     let dir = below.dir.join(".jj").join(READY);
     let mut ready = lock(&below.ready);
@@ -838,8 +847,8 @@ pub(in crate::jj) fn prepare(
         std::fs::remove_dir_all(&dir).or_failed("drop what a killed move left")?;
     }
     let mut converter = Converter::of_tree(&git, from, to)?;
-    let held = ws.working_copy().sparse_patterns();
-    let held = PrefixMatcher::new(held.or_failed("convert the files")?);
+    let held = files.sparse_patterns().or_failed("convert the files")?;
+    let held = PrefixMatcher::new(held);
     let mut moved = from.diff(to, &held);
     while let Some(entry) = moved.next().block_on() {
         let path = entry.path.as_internal_file_string().to_owned();
@@ -867,28 +876,56 @@ pub(in crate::jj) fn prepare(
     Ok(())
 }
 
-/// Undo what another program's jj, which converts nothing, left in the files
-/// of `ws`: one it wrote as git stores it is written as git writes it, and
-/// every file is read again by the next snapshot, which stores anew what it
-/// stored unconverted. Whether there was anything to undo.
-pub(in crate::jj) fn heal(ws: &mut Workspace, dir: &Path) -> Result<bool, VcsError> {
-    const WHAT: &str = "take in what jj did";
-    let last = ws.working_copy().operation_id().clone();
+/// A file another program's jj, which converts nothing, left as git stores it.
+pub(in crate::jj) struct Repair {
+    pub(in crate::jj) path: String,
+    pub(in crate::jj) mode: Mode,
+    /// What git stores for it.
+    pub(in crate::jj) id: gix::ObjectId,
+    seen: Option<Stat>,
+    /// The file as git writes it; `None` where a repair cut short wrote it and
+    /// the index was not told.
+    whole: Option<PathBuf>,
+}
+
+impl Repair {
+    pub(in crate::jj) fn writes(&self) -> bool {
+        self.whole.is_some()
+    }
+}
+
+/// The repairs of one checkout, converted; what no rename has put in place goes
+/// with them.
+pub(in crate::jj) struct Repairs {
+    dir: PathBuf,
+    pub(in crate::jj) files: Vec<Repair>,
+    _ready: Ready,
+}
+
+/// Whether the operation that last wrote the files of `ws` was not rwv's.
+pub(in crate::jj) fn left_by_another(ws: &Workspace) -> Result<bool, VcsError> {
     let operation = ws
         .repo_loader()
-        .load_operation(&last)
+        .load_operation(ws.working_copy().operation_id())
         .block_on()
-        .or_failed(WHAT)?;
-    if operation.metadata().username == OPERATOR {
-        return Ok(false);
-    }
+        .or_failed(HEAL)?;
+    Ok(operation.metadata().username != OPERATOR)
+}
+
+/// What is to be undone of what another program's jj left in the files of `ws`:
+/// one it wrote as git stores it is to be written as git writes it.
+pub(in crate::jj) fn repairs(ws: &Workspace, dir: &Path) -> Result<Repairs, VcsError> {
     let git = crate::jj::gix_at(dir)?;
     let index = index::open(&git)?;
     let mut converter = Converter::beside(&git, &index)?;
-    let tree = ws.working_copy().tree().or_failed(WHAT)?.clone();
-    let holding = below(ws)?.holding(&tree);
-    let mut rewritten = Vec::new();
-    for (path, (_, id)) in filters::files_of(&git, &tree)? {
+    let tree = ws.working_copy().tree().or_failed(HEAL)?;
+    let staged = dir.join(".jj").join(REPAIRED);
+    if staged.exists() {
+        std::fs::remove_dir_all(&staged).or_failed("drop what a killed repair left")?;
+    }
+    let mut ready = Ready::default();
+    let mut found = Vec::new();
+    for (path, (mode, id)) in filters::files_of(&git, tree)? {
         let at = dir.join(&path);
         if !stands_in(dir, &path) || !converter.rewrites(&path)? {
             continue;
@@ -898,7 +935,6 @@ pub(in crate::jj) fn heal(ws: &mut Workspace, dir: &Path) -> Result<bool, VcsErr
         let file = std::fs::read(&at).or_failed(&what)?;
         let stored = index::text(&git, id)?;
         if file != stored {
-            // A repair killed before the index was told leaves such an entry.
             let of_another_size = index
                 .entry_by_path(BStr::new(&path))
                 .is_some_and(|entry| seen.is_some_and(|seen| seen.size != entry.stat.size));
@@ -907,61 +943,117 @@ pub(in crate::jj) fn heal(ws: &mut Workspace, dir: &Path) -> Result<bool, VcsErr
                     .to_git(&path, &mut &file[..])
                     .is_ok_and(|now| now == stored)
             {
-                let stands = filters::stat_of(&at).filter(|now| seen == Some(*now));
-                rewritten.push((path, id, stands.unwrap_or_default()));
+                found.push(Repair {
+                    path,
+                    mode,
+                    id,
+                    seen,
+                    whole: None,
+                });
             }
             continue;
         }
         let is_what_git_stores = converter
             .to_git(&path, &mut &file[..])
             .map_or(true, |stored| stored == file);
-        if is_what_git_stores {
-            let converted = converter.to_file(&path, &file)?;
-            if converted != file {
-                let whole = dir.join(".jj").join("rwv-repaired");
-                std::fs::write(&whole, converted).or_failed(&what)?;
-                let mode = std::fs::metadata(&at).or_failed(&what)?.permissions();
-                std::fs::set_permissions(&whole, mode).or_failed(&what)?;
-                let wrote = filters::stat_of(&whole);
-                crate::test_pause::point("repair-file-staged");
-                std::fs::rename(&whole, &at).or_failed(&what)?;
-                crate::test_pause::point("repair-file-replaced");
-                let stands = filters::stat_of(&at).filter(|now| {
-                    wrote.is_some_and(|wrote| {
-                        (wrote.mtime, wrote.size, wrote.ino) == (now.mtime, now.size, now.ino)
-                    })
-                });
-                rewritten.push((path, id, stands.unwrap_or_default()));
-            }
+        if !is_what_git_stores {
+            continue;
         }
+        let converted = converter.to_file(&path, &file)?;
+        if converted == file {
+            continue;
+        }
+        if ready.dir.is_none() {
+            std::fs::create_dir(&staged).or_failed(&what)?;
+            ready.dir = Some(staged.clone());
+        }
+        let whole = staged.join(found.len().to_string());
+        std::fs::write(&whole, converted).or_failed(&what)?;
+        let permissions = std::fs::metadata(&at).or_failed(&what)?.permissions();
+        std::fs::set_permissions(&whole, permissions).or_failed(&what)?;
+        found.push(Repair {
+            path,
+            mode,
+            id,
+            seen,
+            whole: Some(whole),
+        });
     }
-    tell_the_index(&git, &rewritten)?;
-    crate::test_pause::point("repair-index-told");
+    Ok(Repairs {
+        dir: dir.to_path_buf(),
+        files: found,
+        _ready: ready,
+    })
+}
+
+/// Whether the file is the one it was, whatever other names it was given or
+/// moved to since.
+fn unwritten_since(was: Option<Stat>, now: Option<Stat>) -> bool {
+    let content = |stat: Stat| (stat.mtime, stat.size, stat.ino);
+    was.is_some() && was.map(content) == now.map(content)
+}
+
+impl Repairs {
+    /// Put each file in place, but one written to since it was read, and tell
+    /// the index of them.
+    pub(in crate::jj) fn make(
+        &self,
+        step: impl Fn(&str) -> Result<(), VcsError>,
+    ) -> Result<(), VcsError> {
+        let mut rewritten = Vec::new();
+        for repair in &self.files {
+            let at = self.dir.join(&repair.path);
+            step("repair-file-converted")?;
+            if !unwritten_since(repair.seen, filters::stat_of(&at)) {
+                continue;
+            }
+            let Some(whole) = &repair.whole else {
+                rewritten.push((repair.path.clone(), repair.id, repair.seen));
+                continue;
+            };
+            let what = format!("write {} as git does", repair.path);
+            let wrote = filters::stat_of(whole);
+            std::fs::rename(whole, &at).or_failed(&what)?;
+            step("repair-file-replaced")?;
+            let stands = filters::stat_of(&at).filter(|now| unwritten_since(wrote, Some(*now)));
+            rewritten.push((repair.path.clone(), repair.id, stands));
+        }
+        tell_the_index(&crate::jj::gix_at(&self.dir)?, &rewritten)?;
+        step("repair-index-told")
+    }
+}
+
+/// Have the next snapshot read every file of `ws` again: it stores anew what
+/// another program's jj stored unconverted.
+pub(in crate::jj) fn read_again(ws: &mut Workspace) -> Result<(), VcsError> {
+    let last = ws.working_copy().operation_id().clone();
+    let tree = ws.working_copy().tree().or_failed(HEAL)?.clone();
+    let holding = below(ws)?.holding(&tree);
     let mut locked = ws
         .start_working_copy_mutation()
         .block_on()
-        .or_failed(WHAT)?;
-    let jj = locked.locked_wc();
-    jj.recover(&holding).block_on().or_failed(WHAT)?;
-    locked.finish(last).block_on().or_failed(WHAT)?;
-    Ok(true)
+        .or_failed(HEAL)?;
+    let files = locked.locked_wc();
+    files.recover(&holding).block_on().or_failed(HEAL)?;
+    locked.finish(last).block_on().or_failed(HEAL)
 }
 
 /// Git calls a file of another size than its entry records edited without
 /// reading it, so the entries of files written anew take their stat data.
 fn tell_the_index(
     git: &gix::Repository,
-    rewritten: &[(String, gix::ObjectId, Stat)],
+    rewritten: &[(String, gix::ObjectId, Option<Stat>)],
 ) -> Result<(), VcsError> {
     if rewritten.is_empty() {
         return Ok(());
     }
+    let _lock = index::lock(git)?;
     let mut state = index::open(git)?;
     for (path, id, stat) in rewritten {
         let at = state.entry_index_by_path_and_stage(BStr::new(path), Stage::Unconflicted);
         let entry = at.map(|n| &mut state.entries_mut()[n]);
         if let Some(entry) = entry.filter(|entry| entry.id == *id) {
-            entry.stat = *stat;
+            entry.stat = stat.unwrap_or_default();
         }
     }
     index::write(git, &mut state)

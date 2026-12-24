@@ -38,7 +38,7 @@ impl ProjectStore for JjVcs {
         changes: &[FileChange],
         message: &str,
     ) -> Result<CommitId, VcsError> {
-        let session = super::engine::Session::open(&super::store::home(s.as_ref())?)?;
+        let session = super::engine::Session::of_store(&super::store::home(s.as_ref())?)?;
         let tree = integrate::changed_tree(&session.git, parents.first(), changes)?;
         integrate::write_unsigned(
             &session,
@@ -59,7 +59,7 @@ impl ProjectStore for JjVcs {
         to: &CommitId,
     ) -> Result<(RecordsAdvance, Effect), VcsError> {
         let name = RawRefName::new(RECORDS_BRANCH);
-        let mut session = super::engine::Session::open(&super::store::home(s.as_ref())?)?;
+        let mut session = super::engine::Session::of_store(&super::store::home(s.as_ref())?)?;
         let moved = session.move_refs(
             "rwv: records",
             &[head::RefMove::branch(&name, expected, Some(to))],

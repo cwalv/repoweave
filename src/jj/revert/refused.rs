@@ -102,7 +102,7 @@ impl std::fmt::Display for Refused {
             ),
             Self::CommitGone { commit } => write!(f, "commit {commit} is not here any more"),
             Self::CaptureGone { entry } => {
-                write!(f, "the files that entry {entry} kept are not here any more")
+                write!(f, "what entry {entry} kept is not here any more")
             }
             Self::AlreadyUndone => f.write_str("it is undone already"),
         }

@@ -69,6 +69,15 @@ pub enum StateFile {
     /// Replaced, in a checkout's private state, by the settle that brings the
     /// checkout's files to their role's permissions, and read by the next.
     Settled,
+    /// Created on first use in a store's own directory and never removed: held
+    /// by whoever writes the store, who names in it each lock file it makes.
+    StoreLock,
+    /// Replaced, in a store's own directory, by a write to the store as it
+    /// advances, and removed when the write is done or put back.
+    StoreNote,
+    /// Replaced, in a checkout's private directory, by an integration jj made
+    /// that stops there, and removed when it ends.
+    JjIntegration,
     /// Replaced, by a writer holding [`StateFile::OneRunTakesClaim`], and
     /// removed with its last take.
     OneRunTakes,
@@ -76,13 +85,17 @@ pub enum StateFile {
     OneRunTakesClaim,
 }
 
+const STORE_LOCK_FILE: &str = "rwv-store.lock";
+const STORE_NOTE_FILE: &str = "rwv-store-writing";
+const JJ_INTEGRATION_FILE: &str = "rwv-jj-integration";
+
 /// Files in rwv's namespace that rwv reads and rewrites but does not own: an
 /// operator authors them and may hold the only copy of what they mean. They
 /// are not state rwv attests, so they have no [`StateFile`].
 pub const OPERATOR_AUTHORED: [&str; 1] = [crate::manifest::Manifest::FILE_NAME];
 
 impl StateFile {
-    pub const ALL: [StateFile; 21] = [
+    pub const ALL: [StateFile; 24] = [
         StateFile::OwnedDigests,
         StateFile::ActiveProject,
         StateFile::WorkweaveMarker,
@@ -102,6 +115,9 @@ impl StateFile {
         StateFile::CheckoutRecord,
         StateFile::Integration,
         StateFile::Settled,
+        StateFile::StoreLock,
+        StateFile::StoreNote,
+        StateFile::JjIntegration,
         StateFile::OneRunTakes,
         StateFile::OneRunTakesClaim,
     ];
@@ -127,6 +143,9 @@ impl StateFile {
             StateFile::CheckoutRecord => crate::git::RECORD_FILE,
             StateFile::Integration => crate::git::INTEGRATION_FILE,
             StateFile::Settled => crate::settle::SETTLED_FILE,
+            StateFile::StoreLock => STORE_LOCK_FILE,
+            StateFile::StoreNote => STORE_NOTE_FILE,
+            StateFile::JjIntegration => JJ_INTEGRATION_FILE,
             StateFile::OneRunTakes => crate::one_run_take::TAKES_FILE,
             StateFile::OneRunTakesClaim => crate::one_run_take::TAKES_CLAIM_FILE,
         }
@@ -171,14 +190,56 @@ impl StatePath {
     /// Publish `bytes` as the whole file, atomically and durably, replacing
     /// whatever is there.
     pub fn publish(&self, bytes: &[u8]) -> anyhow::Result<()> {
-        crate::durable_file::replace(&self.located(), bytes)
+        self.logged(Some(bytes), || {
+            crate::durable_file::replace(&self.located(), bytes)
+        })
     }
 
     /// Publish `bytes` over a file whose present content is a valid state and
     /// which the new bytes only refine: atomically, with the bytes on disk
     /// before the name changes, but without forcing the name's change to disk.
     pub(crate) fn publish_refinement(&self, bytes: &[u8]) -> anyhow::Result<()> {
-        crate::durable_file::replace_refining(&self.located(), bytes)
+        self.logged(Some(bytes), || {
+            crate::durable_file::replace_refining(&self.located(), bytes)
+        })
+    }
+
+    /// Run `remove`, which removes the directory the file is in.
+    pub(crate) fn goes_with(
+        &self,
+        remove: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.logged(None, remove)
+    }
+
+    /// Make `write`, which leaves `new` here, said to the running verb's log
+    /// entry first where the file is one an undo puts back.
+    #[cfg(feature = "jj-engine")]
+    fn logged(
+        &self,
+        new: Option<&[u8]>,
+        write: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let goes_back = matches!(
+            self.file,
+            StateFile::WorkspaceState
+                | StateFile::WorkweaveIndex
+                | StateFile::WorkweaveMarker
+                | StateFile::ProjectLock
+        );
+        match goes_back {
+            true => crate::oplog::running::file(&self.located(), new, write),
+            false => write(),
+        }
+    }
+
+    #[cfg(not(feature = "jj-engine"))]
+    fn logged(
+        &self,
+        _: Option<&[u8]>,
+        write: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        write()
     }
 
     /// Publish `bytes` only if nothing is there.
@@ -223,6 +284,12 @@ impl StatePath {
 
     pub fn remove(&self) -> std::io::Result<()> {
         std::fs::remove_file(self.located())
+    }
+
+    /// Move the file, as it is, into the directory `dir` of the same disk.
+    #[cfg(feature = "jj-engine")]
+    pub(crate) fn move_into(&self, dir: &Path) -> std::io::Result<()> {
+        std::fs::rename(self.located(), dir.join(self.file.file_name()))
     }
 
     pub fn wire(&self) -> WirePath {

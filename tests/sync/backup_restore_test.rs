@@ -10,8 +10,9 @@
 //! - a conflicted path is written only under `--resolve`;
 //! - `--whole` stands the checkout detached where the restore point was taken, with
 //!   a set-back record naming its branch;
-//! - a restore killed part-way is finished by the same command run again,
-//!   and while it stands interrupted, its restore points are not dropped;
+//! - a restore killed part-way is done once the same command is run again,
+//!   whatever other command came between, and until it is finished or put back
+//!   its restore points are not dropped, from any checkout of the store;
 //! - a restore that takes back every edit a set-aside holds renames it taken
 //!   back, after which it is no longer the only home of what it holds.
 
@@ -19,13 +20,13 @@ use std::path::{Path, PathBuf};
 
 use crate::common;
 
-const ALPHA: &str = "local/origin/alpha";
+pub(crate) const ALPHA: &str = "local/origin/alpha";
 
-fn run(args: &[&str], dir: &Path) -> std::process::Output {
+pub(crate) fn run(args: &[&str], dir: &Path) -> std::process::Output {
     common::rwv().args(args).current_dir(dir).output().unwrap()
 }
 
-fn describe(out: &std::process::Output) -> String {
+pub(crate) fn describe(out: &std::process::Output) -> String {
     format!(
         "stdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
@@ -33,7 +34,7 @@ fn describe(out: &std::process::Output) -> String {
     )
 }
 
-fn succeed(args: &[&str], dir: &Path) -> String {
+pub(crate) fn succeed(args: &[&str], dir: &Path) -> String {
     let out = run(args, dir);
     assert!(
         out.status.success(),
@@ -83,13 +84,13 @@ fn origin(tmp: &Path) -> String {
     common::file_url(&bare)
 }
 
-struct Weave {
-    tmp: tempfile::TempDir,
-    ws: PathBuf,
+pub(crate) struct Weave {
+    pub(crate) tmp: tempfile::TempDir,
+    pub(crate) ws: PathBuf,
 }
 
 impl Weave {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let tmp = common::tempdir().unwrap();
         let ws = tmp.path().join("ws");
         std::fs::create_dir_all(ws.join("projects")).unwrap();
@@ -102,15 +103,15 @@ impl Weave {
         Weave { tmp, ws }
     }
 
-    fn alpha(&self) -> PathBuf {
+    pub(crate) fn alpha(&self) -> PathBuf {
         common::under(&self.ws, ALPHA)
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    pub(crate) fn git(&self, args: &[&str]) -> String {
         common::git_in(self.alpha(), args)
     }
 
-    fn read(&self, path: &str) -> String {
+    pub(crate) fn read(&self, path: &str) -> String {
         std::fs::read_to_string(self.alpha().join(path))
             .unwrap_or_default()
             .replace("\r\n", "\n")
@@ -128,7 +129,7 @@ impl Weave {
     /// `working`, `b.txt` edited. It is the keep-first restore point of a restore of
     /// HEAD's own tip, kept as a restore point the way rwv names one, which leaves
     /// both files as HEAD has them and the next-commit record as it stood.
-    fn backup_of_edits(&self) -> String {
+    pub(crate) fn backup_of_edits(&self) -> String {
         self.write("a.txt", "staged\n");
         self.git(&["add", "a.txt"]);
         self.write("a.txt", "working\n");
@@ -143,7 +144,7 @@ impl Weave {
     /// A set-aside of `b.txt` edited, as a bring sets one aside: the edits
     /// kept as a whole state, named with the set-aside mark. The checkout is
     /// left clean.
-    fn set_aside(&self) -> String {
+    pub(crate) fn set_aside(&self) -> String {
         self.write("b.txt", "one edited\ntwo\nthree\nfour\nfive\n");
         let head = self.git(&["rev-parse", "HEAD"]);
         let tip = format!("main/{}", &head[..12]);
@@ -161,7 +162,7 @@ impl Weave {
         name
     }
 
-    fn backup_names(&self) -> Vec<String> {
+    pub(crate) fn backup_names(&self) -> Vec<String> {
         self.git(&["for-each-ref", "--format=%(refname)", "refs/rwv/backup/"])
             .lines()
             .filter_map(|r| r.strip_prefix("refs/rwv/backup/"))
@@ -175,7 +176,18 @@ impl Weave {
         succeed(&all, &self.ws)
     }
 
-    fn spawn_restore(&self, args: &[&str], point: &str) -> common::pause::Paused {
+    fn here(&self) -> PathBuf {
+        self.ws.clone()
+    }
+
+    /// Another workweave of the same store, made now.
+    fn seat(&self) -> PathBuf {
+        let make = ["workweave", "create", "--project", "demo", "wip"];
+        succeed(&[&make[..], &["--no-materialize"]].concat(), &self.ws);
+        self.tmp.path().join(".workweaves").join("demo--wip")
+    }
+
+    pub(crate) fn spawn_restore(&self, args: &[&str], point: &str) -> common::pause::Paused {
         let mut cmd = common::rwv_std();
         cmd.args(["restore-point", "restore", ALPHA])
             .args(args)
@@ -184,6 +196,8 @@ impl Weave {
             .expect("the restore is held at its point")
     }
 }
+
+type Place = fn(&Weave) -> PathBuf;
 
 /// Whether git succeeds in `dir`.
 fn git_status(dir: &Path, args: &[&str]) -> bool {
@@ -463,8 +477,9 @@ fn a_version_staged_during_the_restore_is_left_and_named() {
     assert_eq!(weave.staged("a.txt"), "staged by the operator");
 }
 
-/// Killed between its writes, the restore reads interrupted, its restore points
-/// are not dropped, and the same command run again finishes it.
+/// A drop of a restore point a killed restore names is refused as cut short, or
+/// comes after the restore is finished or put back, whole; and the same restore
+/// run again is done.
 #[test]
 fn a_killed_restore_is_finished_by_the_same_command_and_holds_its_backups_meanwhile() {
     for point in [
@@ -472,25 +487,50 @@ fn a_killed_restore_is_finished_by_the_same_command_and_holds_its_backups_meanwh
         "restorebackup-files",
         "restorebackup-index",
         "restorebackup-head",
+        #[cfg(feature = "jj-engine")]
+        "restorebackup-renamed",
     ] {
-        let weave = Weave::new();
-        let kept = weave.backup_of_edits();
-        weave.git(&["reset", "-q", "--hard"]);
-        let killed = weave.spawn_restore(&[&kept, "--whole"], point).kill();
-        assert!(!killed.status.success());
-        let refusal = refused(&["restore-point", "drop", ALPHA, &kept], &weave.ws);
-        assert!(refusal.contains("cut short"), "{point}: {refusal}");
-        weave.restore(&[&kept, "--whole"]);
-        assert_eq!(weave.read("a.txt"), "working\n", "{point}");
-        assert_eq!(weave.staged("a.txt"), "staged", "{point}");
-        assert!(
-            !git_status(&weave.alpha(), &["symbolic-ref", "-q", "HEAD"]),
-            "{point}"
-        );
-        assert!(
-            !weave.alpha().join(".git").join("rwv-marker").exists(),
-            "{point}"
-        );
+        for dropped_from in [None, Some(Weave::here as Place), Some(Weave::seat)] {
+            let weave = Weave::new();
+            let kept = weave.backup_of_edits();
+            weave.git(&["reset", "-q", "--hard"]);
+            let taken_at = weave.git(&["rev-parse", "main"]);
+            weave.git(&["commit", "-q", "--allow-empty", "-m", "since"]);
+            let main = weave.git(&["rev-parse", "main"]);
+            let from = dropped_from.map(|place| place(&weave));
+            let killed = weave.spawn_restore(&[&kept, "--whole"], point).kill();
+            assert!(!killed.status.success());
+            let stands = |weave: &Weave| {
+                let detached = !git_status(&weave.alpha(), &["symbolic-ref", "-q", "HEAD"]);
+                (weave.read("a.txt"), weave.staged("a.txt"), detached)
+            };
+            let state =
+                |file: &str, staged: &str, detached| (file.to_owned(), staged.to_owned(), detached);
+            let restored = state("working\n", "staged", true);
+            if let Some(from) = from {
+                let out = run(&["restore-point", "drop", ALPHA, &kept], &from);
+                let said = format!("{point}: {}", describe(&out));
+                if out.status.success() {
+                    let now = stands(&weave);
+                    assert!(now == restored || now == state("a\n", "a", false), "{said}");
+                    continue;
+                }
+                assert!(said.contains("cut short"), "{said}");
+            }
+            weave.restore(&[&kept, "--whole"]);
+            assert_eq!(stands(&weave), restored, "{point}");
+            let edited = "one edited\ntwo\nthree\nfour\nfive\n";
+            assert_eq!(weave.read("b.txt"), edited, "{point}");
+            assert_eq!(weave.git(&["status", "--porcelain"]), "MM a.txt\n M b.txt");
+            assert_eq!(
+                weave.git(&["rev-parse", "HEAD", "main"]),
+                format!("{taken_at}\n{main}")
+            );
+            assert!(
+                !weave.alpha().join(".git").join("rwv-marker").exists(),
+                "{point}"
+            );
+        }
     }
 }
 
@@ -706,7 +746,7 @@ fn a_killed_restore_names_its_backup_in_doctor_and_status_json() {
     assert_eq!(held[0]["restoring"], restoring, "{status:#}");
 }
 
-fn taken_back(set_aside: &str) -> String {
+pub(crate) fn taken_back(set_aside: &str) -> String {
     set_aside.replace("/set-aside-", "/set-aside-taken-back-")
 }
 
@@ -746,53 +786,115 @@ fn a_take_back_of_some_paths_keeps_the_set_aside_marked() {
     assert!(refusal.contains("--dropping-kept-versions"), "{refusal}");
 }
 
-/// A restore killed between taking the edits back and renaming the
-/// set-aside, or after the rename, is finished by the same command run
-/// again: the rename happens once, and only after the edits are back.
+/// A take-back killed before its files are recorded, or after the rename, is
+/// done once the same command is run again, though another command finished it
+/// or put it back meanwhile. The rename happens once, and only after the edits
+/// are back: until then the set-aside is the only home of its edits.
 #[test]
 fn a_take_back_killed_before_or_after_its_rename_is_finished_by_running_it_again() {
     for point in ["restorebackup-index", "restorebackup-renamed"] {
-        let weave = Weave::new();
-        let name = weave.set_aside();
-        let killed = weave.spawn_restore(&[&name, "--merge"], point).kill();
-        assert!(!killed.status.success());
-        let renamed = taken_back(&name);
-        let names = weave.backup_names();
-        match point {
-            "restorebackup-index" => {
+        for dropped_from in [None, Some(Weave::here as Place), Some(Weave::seat)] {
+            let weave = Weave::new();
+            let name = weave.set_aside();
+            let tip = weave.git(&["rev-parse", "HEAD"]);
+            let from = dropped_from.map(|place| place(&weave));
+            let killed = weave.spawn_restore(&[&name, "--merge"], point).kill();
+            assert!(!killed.status.success());
+            let renamed = taken_back(&name);
+            let names = weave.backup_names();
+            let (stands, gone) = match point {
+                "restorebackup-index" => (&name, &renamed),
+                _ => (&renamed, &name),
+            };
+            assert!(
+                names.contains(stands) && !names.contains(gone),
+                "{point}: {names:?}"
+            );
+            let doctor = describe(&run(&["doctor"], &weave.ws));
+            assert!(
+                !doctor.contains("unanchored-restore-point"),
+                "{point}: {doctor}"
+            );
+            let edited = "one edited\ntwo\nthree\nfour\nfive\n";
+            if let Some(from) = from {
+                let out = run(&["restore-point", "drop", ALPHA, stands], &from);
+                let said = format!("{point}: {}", describe(&out));
+                if out.status.success() {
+                    assert_eq!(stands, &renamed, "{said}");
+                    assert_eq!(weave.read("b.txt"), edited, "{said}");
+                    continue;
+                }
+                let put_back = said.contains("--dropping-kept-versions")
+                    && weave.read("b.txt") == "one\ntwo\nthree\nfour\nfive\n";
                 assert!(
-                    names.contains(&name) && !names.contains(&renamed),
-                    "{point}: {names:?}"
-                )
-            }
-            _ => {
-                assert!(
-                    names.contains(&renamed) && !names.contains(&name),
-                    "{point}: {names:?}"
+                    put_back || said.contains("a restore of restore point"),
+                    "{said}"
                 );
-                let refusal = refused(&["restore-point", "drop", ALPHA, &renamed], &weave.ws);
-                assert!(refusal.contains("cut short"), "{point}: {refusal}");
+                assert!(weave.backup_names().contains(stands), "{said}");
             }
+            weave.restore(&[&name, "--merge"]);
+            assert_eq!(weave.read("b.txt"), edited, "{point}");
+            assert_eq!(weave.git(&["diff", "--name-only"]), "b.txt", "{point}");
+            assert_eq!(
+                weave.git(&["diff", "--cached", "--name-only"]),
+                "",
+                "{point}"
+            );
+            assert_eq!(weave.git(&["branch", "--show-current"]), "main", "{point}");
+            assert_eq!(weave.git(&["rev-parse", "main"]), tip, "{point}");
+            let names = weave.backup_names();
+            assert!(
+                names.contains(&renamed) && !names.contains(&name),
+                "{point}: {names:?}"
+            );
+            assert!(
+                !weave.alpha().join(".git").join("rwv-marker").exists(),
+                "{point}"
+            );
         }
-        let doctor = describe(&run(&["doctor"], &weave.ws));
-        assert!(
-            !doctor.contains("unanchored-restore-point"),
-            "{point}: {doctor}"
+    }
+}
+
+/// The name a set-aside had leads to the one it has: the same restore, run
+/// again once done, changes nothing where the edits are there and brings them
+/// back where they were thrown away since. A name no restore point had refuses.
+#[test]
+fn a_set_aside_taken_back_is_restored_again_by_the_name_it_had() {
+    let weave = Weave::new();
+    let name = weave.set_aside();
+    weave.restore(&[&name, "--merge"]);
+    let renamed = taken_back(&name);
+    let edited = "one edited\ntwo\nthree\nfour\nfive\n";
+    for throw_away in [false, true] {
+        if throw_away {
+            weave.git(&["checkout", "-q", "--", "."]);
+        }
+        let out = run(
+            &["restore-point", "restore", ALPHA, &name, "--merge"],
+            &weave.ws,
         );
-        weave.restore(&[&name, "--merge"]);
-        assert_eq!(
-            weave.read("b.txt"),
-            "one edited\ntwo\nthree\nfour\nfive\n",
-            "{point}"
-        );
-        let names = weave.backup_names();
+        let said = describe(&out);
+        assert!(out.status.success(), "{said}");
+        assert_eq!(weave.read("b.txt"), edited, "{said}");
+        assert_eq!(said.contains("restored b.txt"), throw_away, "{said}");
         assert!(
-            names.contains(&renamed) && !names.contains(&name),
-            "{point}: {names:?}"
-        );
-        assert!(
-            !weave.alpha().join(".git").join("rwv-marker").exists(),
-            "{point}"
+            said.contains(&format!("{name} is now called {renamed}")),
+            "{said}"
         );
     }
+    let doc = json_of(
+        &["restore-point", "restore", ALPHA, &name, "--json"],
+        &weave.ws,
+        "restore-point-restore",
+    );
+    assert_eq!(doc["restore_point"], renamed.as_str());
+
+    for never in ["main/set-aside-0123456789ab", "main/nope"] {
+        let said = refused(&["restore-point", "restore", ALPHA, never], &weave.ws);
+        assert!(
+            said.contains(never) && !said.contains("now called"),
+            "{said}"
+        );
+    }
+    assert_eq!(weave.read("b.txt"), edited);
 }

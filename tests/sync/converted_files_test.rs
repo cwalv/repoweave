@@ -8,6 +8,7 @@
 use crate::common;
 use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::sync::OnceLock;
 
 const LIB: &str = "github/acme/lib";
 const PROJECT: &str = "app";
@@ -60,14 +61,39 @@ struct Weave {
     ww_lib: PathBuf,
 }
 
+/// Whether git writes a file of `UTF-16`, which names no byte order, big-endian:
+/// its iconv chooses, and not the same everywhere.
+fn is_big_endian() -> bool {
+    static BIG_ENDIAN: OnceLock<bool> = OnceLock::new();
+    *BIG_ENDIAN.get_or_init(|| {
+        let tmp = common::tempdir().unwrap();
+        init(tmp.path());
+        std::fs::write(tmp.path().join(".gitattributes"), ATTRIBUTES).unwrap();
+        std::fs::write(tmp.path().join("plain"), "a").unwrap();
+        let blob = common::git_in(tmp.path(), &["hash-object", "-w", "plain"]);
+        let entry = format!("100644,{blob},a.u16");
+        common::git_in(
+            tmp.path(),
+            &["update-index", "--add", "--cacheinfo", &entry],
+        );
+        common::git_in(tmp.path(), &["checkout-index", "a.u16"]);
+        let written = std::fs::read(tmp.path().join("a.u16")).unwrap();
+        assert!(matches!(written[..2], [0xFE, 0xFF] | [0xFF, 0xFE]));
+        written[0] == 0xFE
+    })
+}
+
 fn files(text: &str) -> Vec<(&'static str, Vec<u8>)> {
-    let wide = format!("h\u{e9} \u{d8}\n{text}\nlast\n");
-    let wide = wide.encode_utf16().flat_map(u16::to_be_bytes);
+    let wide = format!("\u{feff}h\u{e9} \u{d8}\n{text}\nlast\n");
+    let order = match is_big_endian() {
+        true => u16::to_be_bytes,
+        false => u16::to_le_bytes,
+    };
     vec![
         ("f.lfs", format!("large\n{text}\nlast\n").into_bytes()),
         ("f.proc", format!("larger\n{text}\nlast\n").into_bytes()),
         ("f.crlf", format!("one\r\n{text}\r\nlast\r\n").into_bytes()),
-        ("f.u16", [0xFE, 0xFF].into_iter().chain(wide).collect()),
+        ("f.u16", wide.encode_utf16().flat_map(order).collect()),
         ("f.txt", format!("one\n{text}\nlast\n").into_bytes()),
     ]
 }
@@ -231,9 +257,13 @@ fn stopped_on_a_conflict(w: &Weave) {
     let crlf = String::from_utf8(read("f.crlf")).unwrap();
     assert!(crlf.contains("\r\n<<<<<<< "), "{crlf:?}");
     assert!(!crlf.replace("\r\n", "").contains('\n'), "{crlf:?}");
+    let order = match is_big_endian() {
+        true => u16::from_be_bytes,
+        false => u16::from_le_bytes,
+    };
     let wide: Vec<u16> = read("f.u16")
         .chunks_exact(2)
-        .map(|unit| u16::from_be_bytes([unit[0], unit[1]]))
+        .map(|unit| order([unit[0], unit[1]]))
         .collect();
     let wide = String::from_utf16(&wide).unwrap();
     assert!(wide.contains("\n<<<<<<< "), "{wide:?}");

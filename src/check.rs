@@ -1820,7 +1820,7 @@ pub(crate) fn finishing_verbs(
 fn with_abandon(by: &str, checkout: &Path) -> String {
     format!(
         "{by}; `{}` ends it instead, leaving the checkout as it stands and keeping what it \
-         held as a restore point",
+         held",
         crate::workspace::rwv_line_for(checkout, "doctor --fix --abandon-interrupted")
     )
 }
