@@ -496,12 +496,17 @@ pub(super) fn resolve_derived(
     let b = index::entries_of_tree(git, base_id)?;
     let mut o = index::entries_of_tree(git, ours_id)?;
     let mut t = index::entries_of_tree(git, theirs_id)?;
-    let both: Vec<String> = index::differing(&b, &o)
+    let mut both: Vec<String> = index::differing(&b, &o)
         .into_iter()
         .filter(|path| t.get(path) != b.get(path) && t.get(path) != o.get(path))
         .collect();
     if both.is_empty() && !merged.has_conflict() {
         return as_jj(session, merged, String::new());
+    }
+    let manifest = Manifest::FILE_NAME;
+    let given = both.iter().any(|path| path == manifest);
+    if merged.has_conflict() && !given && o.get(manifest) != t.get(manifest) {
+        both.push(manifest.to_owned());
     }
     let kept: BTreeMap<String, Side> = paths_with_driver(git, declared_in, both.clone())?
         .into_iter()
@@ -513,8 +518,8 @@ pub(super) fn resolve_derived(
     let mut left = BTreeMap::new();
     for path in both {
         let stages = [&b, &o, &t].map(|side| side.get(&path).copied());
-        let by_meaning = match path == Manifest::FILE_NAME {
-            true => second_opinion::manifest(git, stages, [our_label, their_label])?,
+        let by_meaning = match path == manifest {
+            true => second_opinion::manifest_in(git, &merged, stages, [our_label, their_label])?,
             false => None,
         };
         let to = match (&by_meaning, kept.get(&path)) {

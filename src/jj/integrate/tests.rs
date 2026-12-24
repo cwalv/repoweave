@@ -676,6 +676,54 @@ fn a_change_of_an_entry_main_took_out_stops_where_gits_own_merge_does() {
     }
 }
 
+/// `side` and `main` each took the other's first commit in, so they have two
+/// merge bases, and only one of them holds the setting `main` took back.
+#[test]
+fn a_member_setting_taken_back_after_both_had_it_stays_out_beside_a_conflict() {
+    let tmp = crate::tempdir().unwrap();
+    let d = tmp.path();
+    let entry = |name: &str, more: &str| {
+        format!(
+            "\n[repositories.\"x/{name}\"]\ntype = \"git\"\nurl = \"https://x.org/{name}.git\"\n\
+             branch = \"main\"\nrole = \"owned\"\n{more}"
+        )
+    };
+    let of = |app: &str, lib: &str| {
+        let head = "history = \"linear\"\n\n[repositories]\n".to_owned();
+        head + &entry("app", app) + &entry("docs", "") + &entry("lib", lib)
+    };
+    let (set, merge) = ("recurse-submodules = false\n", "history = \"merge\"\n");
+    let toml = "rwv.toml";
+    git(d, &["init", "-q", "-b", "main"]);
+    commit(d, toml, &of("", ""), "base");
+    git(d, &["switch", "-q", "-c", "side"]);
+    let theirs = commit(d, toml, &of("", set), "set");
+    git(d, &["switch", "-q", "main"]);
+    let ours = commit(d, toml, &of(merge, ""), "app");
+    git(d, &["merge", "-q", "--no-edit", theirs.as_str()]);
+    commit(d, toml, &of(merge, ""), "take it back");
+    commit(d, "f", "main\n", "f");
+    git(d, &["switch", "-q", "side"]);
+    git(d, &["merge", "-q", "--no-edit", ours.as_str()]);
+    commit(d, "f", "side\n", "f");
+    assert_eq!(
+        git(d, &["merge-base", "--all", "main", "side"])
+            .lines()
+            .count(),
+        2
+    );
+
+    let session = crate::jj::engine::Session::open(d).unwrap();
+    let derived = DerivedContentPolicy::vcs_default();
+    for (onto, from) in [("main", "side"), ("side", "main")] {
+        let made = super::merged_tree(&session, &id(d, onto), &id(d, from), &derived).unwrap();
+        let stop = made.stop.unwrap();
+        assert_eq!(stop.stages.keys().collect::<Vec<_>>(), ["f"]);
+        let held = git(d, &["show", &format!("{}:{toml}", stop.tree)]);
+        assert_eq!(held, of(merge, "").trim(), "{from} into {onto}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn an_abort_removes_nothing_through_a_link_the_operation_put_for_a_directory() {

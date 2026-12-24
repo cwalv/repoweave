@@ -90,6 +90,113 @@ impl Compared {
             .join("\n")
     }
 
+    /// The changes from `base` to `side` as git finds them by `algorithm`;
+    /// its own merge goes by `histogram`.
+    fn hunks(&self, algorithm: &str, base: &str, side: &str) -> Vec<Hunk> {
+        let git_repo = &self.session.git;
+        let blob = |text: &str| git_repo.write_blob(text).unwrap().to_string();
+        let said = git(
+            self.dir.path(),
+            &[
+                "diff",
+                "--text",
+                "--no-ext-diff",
+                "--no-indent-heuristic",
+                &format!("--diff-algorithm={algorithm}"),
+                "-U0",
+                &blob(base),
+                &blob(side),
+            ],
+        );
+        let range = |range: &str| {
+            let (at, count) = range[1..].split_once(',').unwrap_or((&range[1..], "1"));
+            let (at, count): (usize, usize) = (at.parse().unwrap(), count.parse().unwrap());
+            (at - usize::from(count > 0), count)
+        };
+        let heads = said.lines().filter_map(|line| line.strip_prefix("@@ "));
+        heads
+            .map(|head| {
+                let mut ranges = head.split(' ');
+                let (at, out) = range(ranges.next().unwrap());
+                let (to, put) = range(ranges.next().unwrap());
+                (at, out, to, put)
+            })
+            .collect()
+    }
+
+    /// [`Compared::hunks`] by histogram of what is left of the texts without
+    /// the lines both begin with and both end with. gix sets those aside
+    /// first; git does not, and can take some of them for changed.
+    fn hunks_within(&self, base: &str, side: &str) -> Vec<Hunk> {
+        let (from, to) = (lines(base), lines(side));
+        let alike = |(a, b): &(&&str, &&str)| a == b;
+        let head = from.iter().zip(&to).take_while(alike).count();
+        let ends = from[head..].iter().rev().zip(to[head..].iter().rev());
+        let tail = ends.take_while(alike).count();
+        let within = |of: &[&str]| of[head..of.len() - tail].concat();
+        let hunks = self.hunks("histogram", &within(&from), &within(&to));
+        let shifted = |(at, out, to, put): Hunk| (at + head, out, to + head, put);
+        hunks.into_iter().map(shifted).collect()
+    }
+
+    /// What is wrong with the texts of `case` as the reason why `ours` is not
+    /// `gits`. Some change must be able to stand at more than one place among
+    /// lines alike, or be taken for more lines than it needs. Of gix's merge,
+    /// whose diff is git's, more must hold: it is what git's changes come to
+    /// with each at one of its places, and where git stops, no other text is.
+    fn has_no_cause(&self, case: &Case, (ours, by): (&Made, By), gits: &Made) -> Option<String> {
+        let texts = case.each_ref().map(|files| files.get("f"));
+        let [Some(base), Some(our_side), Some(their_side)] = texts else {
+            return Some("more than a text differs".to_owned());
+        };
+        let base_lines = lines(base);
+        let [our_places, their_places] = [our_side, their_side].map(|side| {
+            let mut found = vec![
+                self.hunks("histogram", base, side),
+                self.hunks_within(base, side),
+            ];
+            if by == By::Jj {
+                found.push(self.hunks("minimal", base, side));
+            }
+            let places = |hunks| placed(hunks, &base_lines, &lines(side));
+            found.into_iter().flat_map(places).collect::<BTreeSet<_>>()
+        });
+        if by == By::Jj {
+            let one = our_places.len() == 1 && their_places.len() == 1;
+            return one.then(|| "each change has one place".to_owned());
+        }
+        let (our_lines, their_lines) = (lines(our_side), lines(their_side));
+        let mut texts = BTreeSet::new();
+        for ours in &our_places {
+            for theirs in &their_places {
+                texts.insert(merged(
+                    &base_lines,
+                    [(ours, &our_lines), (theirs, &their_lines)],
+                ));
+            }
+        }
+        if ![ours, gits]
+            .iter()
+            .all(|made| texts.contains(&self.text(made)))
+        {
+            return Some(format!(
+                "no places of the changes come to it, but to {texts:#?}"
+            ));
+        }
+        let guessed = matches!(gits, Made::Stopped(_)) && texts.iter().flatten().count() > 1;
+        guessed.then(|| format!("the changes can come to more than one text: {texts:#?}"))
+    }
+
+    /// The one file of a clean merge.
+    fn text(&self, made: &Made) -> Option<String> {
+        let Made::Clean(tree) = made else {
+            return None;
+        };
+        let tree = self.session.git.find_tree(*tree).unwrap();
+        let file = tree.lookup_entry_by_path("f").unwrap().unwrap();
+        Some(String::from_utf8(file.object().unwrap().data.clone()).unwrap())
+    }
+
     /// What git makes of each case, all in one process.
     fn gits(&self, cases: &[[gix::ObjectId; 3]]) -> Vec<Made> {
         let mut asked = String::new();
@@ -183,13 +290,82 @@ fn differs(ours: &Made, gits: &Made) -> Option<Differs> {
     }
 }
 
+/// A change git's diff finds: the lines it takes out of the base, by where they
+/// begin and how many, and those it puts there, by the same of the side's.
+type Hunk = (usize, usize, usize, usize);
+
+fn lines(text: &str) -> Vec<&str> {
+    text.split_inclusive('\n').collect()
+}
+
+/// `hunks` with each at every place it can stand among lines alike. One that
+/// puts lines for others stands at one place.
+fn placed(hunks: Vec<Hunk>, base: &[&str], side: &[&str]) -> BTreeSet<Vec<Hunk>> {
+    let mut found = BTreeSet::new();
+    let mut open = vec![hunks];
+    while let Some(hunks) = open.pop() {
+        if !found.insert(hunks.clone()) {
+            continue;
+        }
+        for (n, &(at, out, to, put)) in hunks.iter().enumerate() {
+            let (moved, from, count) = match (out, put) {
+                (_, 0) => (base, at, out),
+                (0, _) => (side, to, put),
+                _ => continue,
+            };
+            let least = n.checked_sub(1).map_or(0, |n| hunks[n].0 + hunks[n].1);
+            let most = hunks.get(n + 1).map_or(base.len(), |next| next.0);
+            let mut stand = |at, to| {
+                let mut hunks = hunks.clone();
+                hunks[n] = (at, out, to, put);
+                open.push(hunks);
+            };
+            if at > least && moved[from - 1] == moved[from + count - 1] {
+                stand(at - 1, to - 1);
+            }
+            if at + out < most && moved[from] == moved[from + count] {
+                stand(at + 1, to + 1);
+            }
+        }
+    }
+    found
+}
+
+/// The merge of two sets of changes to `base`; `None` where two of them meet.
+fn merged(base: &[&str], sides: [(&[Hunk], &[&str]); 2]) -> Option<String> {
+    let mut changes: Vec<(usize, usize, &[&str], usize)> = Vec::new();
+    for (n, (hunks, side)) in sides.into_iter().enumerate() {
+        let change = |&(at, out, to, put): &Hunk| (at, at + out, &side[to..to + put], n);
+        changes.extend(hunks.iter().map(change));
+    }
+    changes.sort_by_key(|(at, end, ..)| (*at, *end));
+    let (mut text, mut done) = (String::new(), 0);
+    let mut last: Option<(usize, usize, &[&str], usize)> = None;
+    for change in changes {
+        let (at, end, put, side) = change;
+        if let Some((last_at, last_end, last_put, _)) = last.filter(|last| last.3 != side) {
+            if (last_at, last_end, last_put) == (at, end, put) {
+                continue;
+            }
+            if at <= last_end {
+                return None;
+            }
+        }
+        text.extend(base[done..at].iter().chain(put).copied());
+        (done, last) = (end, Some(change));
+    }
+    text.extend(base[done..].iter().copied());
+    Some(text)
+}
+
 /// The cases of `cases` that differ, by how and by whose merge, the smallest
-/// first.
+/// first. One the texts give no reason for fails.
 fn compare(cases: &[Case]) -> BTreeMap<(Differs, By), Vec<String>> {
     let compared = Compared::new();
     let trees = |case: &Case| case.each_ref().map(|files| compared.tree(files));
     let trees: Vec<_> = cases.iter().map(trees).collect();
     let mut found: BTreeMap<(Differs, By), Vec<String>> = BTreeMap::new();
+    let mut uncaused = Vec::new();
     for (n, gits) in compared.gits(&trees).iter().enumerate() {
         let (ours, by) = compared.ours(trees[n]);
         let Some(how) = differs(&ours, gits) else {
@@ -201,8 +377,12 @@ fn compare(cases: &[Case]) -> BTreeMap<(Differs, By), Vec<String>> {
             compared.shown(&ours),
             compared.shown(gits),
         );
+        if let Some(why) = compared.has_no_cause(&cases[n], (&ours, by), gits) {
+            uncaused.push(format!("{how:?} by {by:?}, {why}\n{said}"));
+        }
         found.entry((how, by)).or_default().push(said);
     }
+    assert!(uncaused.is_empty(), "{}", uncaused.join("\n"));
     for said in found.values_mut() {
         said.sort_by_key(String::len);
     }
@@ -266,8 +446,8 @@ fn one_file(texts: [String; 3]) -> Case {
     texts.map(|text| Files::from([("f".to_owned(), text)]))
 }
 
-/// The known differences are of changes that can stand at more than one of
-/// some lines alike. Git moves each as far down as it goes before it looks
+/// The known differences are of changes among lines alike, which can stand at
+/// more than one of them. git moves each as far down as it goes before it looks
 /// whether two meet; gix leaves them where its diff found them, and jj has a
 /// diff of its own.
 #[test]
@@ -301,6 +481,36 @@ fn a_text_both_sides_changed_merges_as_git_merges_it_but_for_the_known_cases() {
     let count = |(kind, said): (&_, &Vec<String>)| (*kind, said.len());
     let counts: BTreeMap<_, _> = found.iter().map(count).collect();
     assert_eq!(counts, known);
+}
+
+/// How the merge of one file's `texts` differs from git's, and whose it is.
+fn differ(texts: [&str; 3]) -> Vec<(Differs, By)> {
+    let found = compare(&[one_file(texts.map(str::to_owned))]);
+    found.into_keys().collect()
+}
+
+/// git moves the `b` taken out down to the second, where it meets the change
+/// below; gix leaves it at the first.
+#[test]
+fn gix_merges_a_line_taken_out_that_git_moves_on_to_the_next_change() {
+    let texts = ["a\na\n\nb\nb\na\n", "a\na\n\nb\na\n", "a\n\nb\nb\na \n"];
+    assert_eq!(differ(texts), [(Differs::CleanWhereGitStops, By::Gix)]);
+}
+
+/// jj finds one `b` added; git's histogram takes the `c` below it for changed
+/// too, and there the other side took a line out.
+#[test]
+fn jj_merges_a_line_added_that_git_takes_for_a_change_up_to_the_next_one() {
+    let texts = ["c\nc\nb\n", "c\nb\nc\nb\n", "c\nc\n"];
+    assert_eq!(differ(texts), [(Differs::CleanWhereGitStops, By::Jj)]);
+}
+
+/// The blank line added and the `m` added with one can each stand at more than
+/// one of the lines alike, and jj takes another than git.
+#[test]
+fn jj_puts_a_line_added_at_another_of_the_lines_alike_than_git() {
+    let texts = ["m\n\nm\n\nm\n", "m\n\n\nm\n\nm\n", "\nm\n\nm\na\n\nm\n"];
+    assert_eq!(differ(texts), [(Differs::CleanWithOtherText, By::Jj)]);
 }
 
 fn files(of: &[(&str, String)]) -> Files {

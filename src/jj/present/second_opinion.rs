@@ -5,6 +5,7 @@
 use super::index::{self, Changes, Entries, Stages, Version};
 use super::merges::{self, Left, Merged, Merger, OfTrees};
 use crate::git::shared::RWV_MERGE_DRIVER_PREFIX;
+use crate::jj::engine::index_entry;
 use crate::jj::integrate::Side;
 use crate::jj::{failed, OrFailed};
 use crate::manifest::{LockFile, Manifest, RepoPath};
@@ -15,8 +16,11 @@ use jj_lib::backend::{BackendError, TreeId};
 use jj_lib::diff::{ContentDiff, DiffHunkKind};
 use jj_lib::git_backend::GitBackend;
 use jj_lib::merge::{Merge, SameChange};
+use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
+use jj_lib::repo_path::RepoPath as JjPath;
 use jj_lib::store::{SecondOpinion, Store};
+use pollster::FutureExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
@@ -467,6 +471,28 @@ fn text_of(git: &gix::Repository, version: Version) -> Result<Option<String>, Vc
         return Ok(None);
     };
     Ok(String::from_utf8(index::text(git, id)?).ok())
+}
+
+/// [`manifest`] of a merge jj has made. jj merges from every base where the
+/// sides have more than one, and `stages` hold only one of them.
+pub(in crate::jj) fn manifest_in(
+    git: &gix::Repository,
+    merged: &MergedTree,
+    stages: Stages,
+    labels: [&str; 2],
+) -> Result<Option<Merged>, VcsError> {
+    let path = JjPath::from_internal_string(Manifest::FILE_NAME).or_failed(WHAT)?;
+    let held = merged.path_value(path).block_on().or_failed(WHAT)?;
+    let held = held.simplify().map(|v| v.as_ref().and_then(index_entry));
+    let stages = match held.as_slice() {
+        [ours, base, theirs] => [*base, *ours, *theirs],
+        _ => stages,
+    };
+    let made = manifest(git, stages, labels)?;
+    Ok(match held.as_resolved() {
+        Some(Some(merged)) => made.map(|_| Merged::Clean(*merged)),
+        _ => made,
+    })
 }
 
 /// The merge by meaning of an `rwv.toml` both sides changed; `None` where a
