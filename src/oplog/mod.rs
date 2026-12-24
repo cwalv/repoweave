@@ -197,10 +197,6 @@ impl Log {
     /// Delete each file that cannot be read and counts as open in `workspace`,
     /// and give their names. What such an abort was taking back is looked at
     /// in its turn.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the verbs that read the log")
-    )]
     pub(crate) fn discard_unreadable(&self, workspace: &str) -> anyhow::Result<Vec<PathBuf>> {
         let mut discarded = Vec::new();
         loop {
@@ -285,7 +281,8 @@ impl Log {
             if let Some(Entry { verb, head, .. }) = open {
                 crate::refuse!(
                     RefusalKind::UnfinishedVerb,
-                    "`rwv {verb}` is not finished in {workspace} (log entry {})",
+                    "`rwv {verb}` is not finished in {workspace} (log entry {}). If it still \
+                     runs, wait for it, then run this again.",
                     head.id
                 );
             }

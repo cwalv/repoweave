@@ -244,7 +244,7 @@ fn end(common_dir: &Path, note: &Note) {
     note.drop_aside();
 }
 
-fn remove_tree(at: &Path) -> Result<(), VcsError> {
+fn remove_own_tree(at: &Path) -> Result<(), VcsError> {
     match std::fs::remove_dir_all(at) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             Err(e).or_failed(&format!("remove {}", at.display()))
@@ -315,7 +315,7 @@ impl Was {
     fn set_aside(&self) -> Result<(), VcsError> {
         let aside = self.aside();
         let private = aside.join("private");
-        remove_tree(&aside)?;
+        remove_own_tree(&aside)?;
         std::fs::create_dir_all(&private).or_failed("set the old files aside")?;
         for (n, file) in self.files.iter().enumerate().filter(|(_, f)| f.had) {
             let at = self.dir.join(&file.path);
@@ -929,7 +929,7 @@ impl Note {
 
     fn drop_aside(&self) {
         for was in &self.checkouts {
-            let _ = remove_tree(&was.aside());
+            let _ = remove_own_tree(&was.aside());
         }
     }
 
@@ -984,6 +984,6 @@ pub(super) fn unmake_half_made(_: &Hold, checkout: &Path, git_dir: &Path) -> Res
         return Ok(());
     }
     let mark = git_dir.join(MAKING);
-    remove_tree(&checkout.join(".jj"))?;
+    remove_own_tree(&checkout.join(".jj"))?;
     std::fs::remove_file(&mark).or_failed("remove a half-made .jj")
 }

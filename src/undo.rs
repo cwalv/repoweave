@@ -26,6 +26,33 @@ pub fn run(ctx: &WorkspaceContext, request: &Request) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Drop each log entry this release cannot read that counts as open here, and
+/// say whether there was one.
+pub fn discard_unreadable_entries(
+    ctx: &WorkspaceContext,
+    output: crate::parallel::OutputMode,
+) -> anyhow::Result<bool> {
+    #[cfg(not(feature = "jj-engine"))]
+    let _ = ctx;
+    let dropped: Vec<String> = match crate::engine::running() {
+        #[cfg(feature = "jj-engine")]
+        crate::engine::Engine::Jj => {
+            crate::jj::undo::discard_unreadable(ctx.primary_path(), ctx.active_path())?
+        }
+        _ => Vec::new(),
+    };
+    dropped.iter().for_each(|line| eprintln!("{line}"));
+    if output.is_json() && !dropped.is_empty() {
+        let said = crate::sync::AbortJsonOutput {
+            schema_url: crate::sync::ABORT_SCHEMA_URL.to_owned(),
+            how: crate::sync::AbortHow::DiscardedUnreadableRecord,
+            operation: None,
+        };
+        outln!("{}", serde_json::to_string_pretty(&said)?);
+    }
+    Ok(!dropped.is_empty())
+}
+
 #[cfg(feature = "jj-engine")]
 mod logged {
     use super::Request;
@@ -277,7 +304,12 @@ mod logged {
         )
     }
 
-    fn blocked(entry: &Entry, obstacles: &[Obstacle], newest: bool) -> anyhow::Error {
+    fn blocked(
+        primary: &Path,
+        entry: &Entry,
+        obstacles: &[Obstacle],
+        newest: bool,
+    ) -> anyhow::Result<anyhow::Error> {
         let mut text = format!(
             "log entry {} is not undone, and nothing was changed:",
             entry.head.id
@@ -287,6 +319,9 @@ mod logged {
             if let Some(way) = obstacle.way() {
                 text.push_str(&format!("\n  to clear it, {way}"));
             }
+        }
+        if entry.verb == "land" && obstacles.iter().any(Obstacle::is_others_work) {
+            text.push_str(&undo::by_hand(primary, entry)?);
         }
         if newest
             && obstacles
@@ -298,7 +333,7 @@ mod logged {
                  lists the others, and `rwv undo <id>` takes back the one named",
             );
         }
-        crate::refusal::refusal(RefusalKind::UndoBlocked, text)
+        Ok(crate::refusal::refusal(RefusalKind::UndoBlocked, text))
     }
 
     fn take_back(
@@ -309,7 +344,10 @@ mod logged {
         newest: bool,
     ) -> anyhow::Result<()> {
         outln!("{}", described(of));
-        let plan = undo::ended(primary, of, !dry_run)?.map_err(|all| blocked(of, &all, newest))?;
+        let plan = match undo::ended(primary, of, !dry_run)? {
+            Ok(plan) => plan,
+            Err(all) => return Err(blocked(primary, of, &all, newest)?),
+        };
         let (lines, left) = (plan.lines(), plan.left(Path::new(&of.who.workspace)));
         if plan.is_empty() {
             crate::refuse!(

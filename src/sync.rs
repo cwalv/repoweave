@@ -5570,6 +5570,9 @@ fn guard_and_mark<'a>(
             delete_savepoint(vcs.as_ref(), views, dir, id);
         }
         release_start(&acquired);
+        if let Some(own) = crate::refusal::unfinished_beside(e.as_ref()) {
+            return Err(own);
+        }
         crate::refuse!(
             RefusalKind::StartingStateUnfiled,
             "the landing could not file its starting states, so it did not start: {e:#}"
@@ -6770,7 +6773,7 @@ impl LockClassification {
 /// `unresolvable` less the entries of the checkouts under `root` that did not
 /// open, whose pins were not looked for, and those checkouts.
 #[allow(clippy::type_complexity)]
-fn apart_from_unopened(
+pub(crate) fn apart_from_unopened(
     views: &crate::views::Views,
     root: &Path,
     unresolvable: Vec<(RepoPath, CommitId, crate::manifest::VcsType)>,

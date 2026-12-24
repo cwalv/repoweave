@@ -9,7 +9,7 @@ use crate::jj::recording::{name_for, store_of};
 use crate::jj::revert::{self, checkout_name, NotReverted, Prepared, Published, Refused, Undo};
 use crate::jj::store::registered;
 use crate::jj::{checkout, failed, gix_at, JjVcs, OrFailed};
-use crate::oplog::entry::Entry;
+use crate::oplog::entry::{Entry, Seen};
 use crate::oplog::Change;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{CommitId, On, RawRefName, Registered, VcsError};
@@ -24,6 +24,7 @@ pub(crate) enum Judged {
         workspace: PathBuf,
         /// What it moved came from a remote.
         fetched: bool,
+        seen: Vec<Seen>,
     },
     /// It never ended, and any of it may be made or not.
     Unfinished,
@@ -142,6 +143,14 @@ impl std::fmt::Display for Obstacle {
 }
 
 impl Obstacle {
+    /// Whether others have what the entry made, or built on it.
+    pub(crate) fn is_others_work(&self) -> bool {
+        let Self::InRepo { why, .. } = self else {
+            return false;
+        };
+        matches!(why, Refused::Published { .. } | Refused::BuiltOn { .. })
+    }
+
     /// What clears it.
     pub(crate) fn way(&self) -> Option<String> {
         match self {
@@ -516,6 +525,14 @@ pub(super) fn plan(
             }
             _ => Vec::new(),
         };
+        let mut upstream = Vec::new();
+        if let Judged::Ended { seen, .. } = judged {
+            for seen in seen.iter().filter(|seen| seen.repo == repo) {
+                for (remote, at) in &seen.upstream {
+                    upstream.push((remote.clone(), commit(at)?));
+                }
+            }
+        }
         own.iter_mut().for_each(|c| rename(c, &slots.renamed));
         let mut rewritten = own.clone();
         rewritten.retain(|c| matches!(c, Change::Rewritten { .. }));
@@ -534,6 +551,7 @@ pub(super) fn plan(
                 Judged::Ended { fetched: false, .. } => Published::RefusesBut(&own_refs),
                 _ => Published::Moves,
             },
+            upstream: &upstream,
         };
         match revert::survey(store.as_ref(), undo) {
             Ok(survey) => plan.repos.push(RepoPlan {
@@ -577,6 +595,7 @@ pub(crate) fn ended(
     let judged = Judged::Ended {
         workspace: PathBuf::from(&of.who.workspace),
         fetched: matches!(of.verb.as_str(), "pull" | "update"),
+        seen: of.seen.clone(),
     };
     plan(primary, &of.head.id, &of.inverse(), &judged, is_made)
 }

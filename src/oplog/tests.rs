@@ -17,7 +17,9 @@ fn new(verb: &str) -> New {
         takes_back: None,
         seen: vec![Seen {
             repo: "a".into(),
+            branch: Some("b".into()),
             tip: "t0".into(),
+            upstream: BTreeMap::from([("refs/remotes/r/b".into(), "t1".into())]),
         }],
     }
 }
@@ -182,13 +184,7 @@ fn every_kind_of_change_round_trips_through_the_file_in_its_rounds() {
     let read = log.entry(&id).unwrap();
     assert_eq!(changes(&read), [kinds[..4].to_vec(), kinds[4..].to_vec()]);
     assert_eq!(read.changes(), kinds);
-    assert_eq!(
-        read.seen,
-        vec![Seen {
-            repo: "a".into(),
-            tip: "t0".into()
-        }]
-    );
+    assert_eq!(read.seen, new("land").seen);
     assert_eq!(read.notes.len(), 1);
     assert_eq!((read.written, read.reads()), (1, Stands::Open));
 }
@@ -575,7 +571,7 @@ fn torn_files(log: &Log) {
     }
 }
 
-/// An entry of version 5 in `workspace`, whose rest this release cannot read.
+/// An entry of version 6 in `workspace`, whose rest this release cannot read.
 fn of_a_later_version(
     log: &Log,
     at: u64,
@@ -586,7 +582,7 @@ fn of_a_later_version(
     std::fs::create_dir_all(&log.dir).unwrap();
     let id = format!("{at:013}-later");
     let head = Head {
-        version: 5,
+        version: 6,
         release: "9.9.9".to_owned(),
         id: id.clone(),
         created_ms: at,
@@ -693,8 +689,8 @@ fn an_ended_entry_of_another_version_blocks_nothing_and_goes_with_age() {
     ];
     for why in refusals {
         let why = why.unwrap_err().to_string();
-        assert!(why.contains("rwv 9.9.9 wrote it, in version 5"), "{why}");
-        assert!(!why.contains("counts as open"), "{why}");
+        assert!(why.contains("rwv 9.9.9 wrote it, in version 6"), "{why}");
+        assert!(!why.contains("not finished"), "{why}");
     }
     assert!(log.discard_unreadable("land").unwrap().is_empty());
     let stays = log.prune_at(60 * DAY, &|head| head.id != undone).unwrap();
@@ -712,7 +708,7 @@ fn an_open_entry_of_another_version_blocks_its_own_workspaces_only() {
         finished(&log, new("another"));
         for new in [new("ww"), new("beside"), undo_of("abort", &other)] {
             let why = log.begin(new, &keep_all).map(drop).unwrap_err().to_string();
-            assert!(why.contains("rwv 9.9.9 wrote it, in version 5"), "{why}");
+            assert!(why.contains("rwv 9.9.9 wrote it, in version 6"), "{why}");
             assert!(why.contains("abort --discard-unreadable-record"), "{why}");
         }
         assert_eq!(log.open_entries().unwrap().len(), 2);
@@ -760,7 +756,7 @@ fn a_part_of_another_version_is_named_with_its_release_and_not_written() {
     let again = log.write_again(&[(id.clone(), text)]).unwrap();
     assert!(again.ids.is_empty());
     let why = &again.not[&id];
-    assert!(why.contains("rwv 9.9.9 wrote it, in version 5"), "{why}");
+    assert!(why.contains("rwv 9.9.9 wrote it, in version 6"), "{why}");
 }
 
 #[test]
@@ -891,4 +887,41 @@ fn an_undo_goes_only_with_or_after_the_entry_it_takes_back() {
     let removed = log.prune_at(200 * DAY, &keep_all).unwrap();
     assert_eq!(removed.len(), 2);
     assert!(entries(&log).is_empty());
+}
+
+/// A later release adds kinds of change and of end without another version.
+#[test]
+fn an_entry_that_holds_a_kind_this_release_does_not_know_is_not_read_without_it() {
+    let known = ["\"kind\": \"whole\"", "\"kind\": \"rewritten\""];
+    for (known, stands) in known.into_iter().flat_map(|k| [(k, "ended"), (k, "open")]) {
+        let tmp = crate::tempdir().unwrap();
+        let log = log_in(tmp.path());
+        let mut writing = begin(&log, new("land"));
+        writing.record(every_kind()).unwrap();
+        writing.end_round(Ends::Whole).unwrap();
+        let id = writing.entry().head.id.clone();
+        drop(writing);
+        let file = log.file_of(&id);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains(known), "{text}");
+        let text = text.replacen(known, "\"kind\": \"made-up\"", 1);
+        let text = text.replacen(
+            "\"stands\": \"ended\"",
+            &format!("\"stands\": \"{stands}\""),
+            1,
+        );
+        std::fs::write(&file, text).unwrap();
+
+        let why = log.entry(&id).unwrap_err().to_string();
+        assert!(why.contains(&id) && why.contains("made-up"), "{why}");
+        assert!(!why.contains("not whole"), "{why}");
+        let begun = log.begin(new("land"), &keep_all).map(drop);
+        match stands {
+            "ended" => begun.unwrap(),
+            _ => {
+                let why = begun.unwrap_err().to_string();
+                assert!(why.contains(&id) && why.contains("not finished"), "{why}");
+            }
+        }
+    }
 }

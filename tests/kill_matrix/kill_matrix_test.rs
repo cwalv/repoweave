@@ -3041,7 +3041,7 @@ fn traced(shape: &Shape, phase: Phase) -> std::collections::BTreeSet<String> {
     let sandbox = Sandbox::new((shape.seed)());
     scenario_runner::run_in(&sandbox, scenario_of(shape, "trace", steps));
     let passed = std::fs::read_to_string(sandbox.point_trace()).unwrap_or_default();
-    let declared = declared_points();
+    let declared = common::src_scan::pause_points();
     passed
         .lines()
         .filter(|point| declared.contains(*point))
@@ -3703,6 +3703,48 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "as landing-claim-dead-seen.",
     },
     Row {
+        point: "leave-held",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "reached only by `rwv leave`, which records no operation: there is nothing to continue or abort, and run again it takes what is left.",
+    },
+    Row {
+        point: "leave-jj-aside",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: true,
+        elsewhere: "passed only where the jj engine takes its store out of a repository `rwv leave` leaves; as leave-held.",
+    },
+    Row {
+        point: "leave-judged",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "as leave-held.",
+    },
+    Row {
+        point: "leave-released",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "as leave-held.",
+    },
+    Row {
+        point: "leave-store-gone",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: true,
+        elsewhere: "as leave-jj-aside.",
+    },
+    Row {
+        point: "leave-taken-in",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: true,
+        elsewhere: "as leave-jj-aside.",
+    },
+    Row {
         point: "leased-in-place",
         cells: &[("land_linear_leaving_a_child", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_adding_a_member", Start), ("land_putting_a_pin_back", Start)],
         same_as: &["land_taken_own", "land_for_one_run", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_waiting", "land_merge_own_stop"],
@@ -4043,6 +4085,20 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "every verb that rebases or merges takes a scratch checkout; one shape of each verb and history stands for the rest.",
     },
     Row {
+        point: "store-looked-at",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: true,
+        elsewhere: "passed only where the jj engine opens a repository in which a kill cut a write short, before it takes the store; tests/weave/leave_test.rs stops there.",
+    },
+    Row {
+        point: "store-waited-for",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: true,
+        elsewhere: "passed only by a verb of the jj engine that waits for a store another process holds; tests/weave/leave_test.rs stops there.",
+    },
+    Row {
         point: "sync-member-followed",
         cells: &[("sync_left_child_following", Start), ("sync_linear_following", Start)],
         same_as: &[],
@@ -4274,43 +4330,6 @@ fn every_cell_of_every_shape() {
     }
     let failed: Vec<String> = in_parallel(jobs).into_iter().flatten().collect();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-}
-
-/// Every pause point the source declares, in the order its files hold them.
-fn declared_points() -> std::collections::BTreeSet<String> {
-    fn walk(dir: &std::path::Path, found: &mut std::collections::BTreeSet<String>) {
-        for entry in std::fs::read_dir(dir).unwrap().map(Result::unwrap) {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, found);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                let text = std::fs::read_to_string(&path).unwrap();
-                for piece in text.split("test_pause::point(\"").skip(1) {
-                    found.insert(piece.split('"').next().unwrap().to_owned());
-                }
-            }
-        }
-    }
-    let mut found = std::collections::BTreeSet::new();
-    walk(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        &mut found,
-    );
-    found
-}
-
-#[test]
-fn the_enumeration_holds_every_pause_point_the_source_declares_and_no_other() {
-    let declared = declared_points();
-    assert!(declared.len() > 20, "{declared:?}");
-    let listed: std::collections::BTreeSet<String> =
-        POINTS.iter().map(|row| row.point.to_owned()).collect();
-    let missing: Vec<_> = declared.difference(&listed).collect();
-    let gone: Vec<_> = listed.difference(&declared).collect();
-    assert!(
-        missing.is_empty() && gone.is_empty(),
-        "declared in src and not enumerated: {missing:?}; enumerated and not in src: {gone:?}"
-    );
 }
 
 #[test]

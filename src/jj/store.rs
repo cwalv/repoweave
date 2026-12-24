@@ -491,7 +491,7 @@ impl JjStore {
         moved
     }
 
-    fn drop_gone(&self, checkout: &Path) -> Result<crate::vcs::Repaired, VcsError> {
+    fn drop_gone_registration(&self, checkout: &Path) -> Result<crate::vcs::Repaired, VcsError> {
         use crate::vcs::{RegistrationPrune, Repaired};
         let found = registered(&self.repo()?)?
             .into_iter()
@@ -1088,7 +1088,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
     ) -> Result<(crate::vcs::Repaired, Effect), VcsError> {
         use crate::vcs::{RegistrationRepair, Repaired};
         let repaired = match repair {
-            RegistrationRepair::DropGone { checkout } => self.drop_gone(checkout)?,
+            RegistrationRepair::DropGone { checkout } => self.drop_gone_registration(checkout)?,
             _ => {
                 let repaired = by_git::repair_a_registration(&self.run_in()?, repair)?;
                 if repaired == Repaired::Done {

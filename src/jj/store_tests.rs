@@ -247,7 +247,7 @@ fn a_rename_carries_the_branch_its_settings_its_reflog_and_the_checkout_holding_
     assert!(git_fails(&home, &["config", "branch.new.merge"]));
     assert!(git_fails(&home, &["config", "branch.new.remote"]));
     assert!(git_fails(&home, &["config", "branch.side.description"]));
-    let reflog = git(&home, &["reflog", "show", "new"]);
+    let reflog = git(&home, &["log", "-g", "--format=%gs", "new"]);
     assert!(reflog.contains("Created from"), "{reflog}");
     assert!(
         reflog.contains("renamed refs/heads/side to refs/heads/new"),

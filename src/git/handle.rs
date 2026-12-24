@@ -535,6 +535,10 @@ impl CheckoutOps for GitCheckout {
         super::restore_backup::keep_edits(self.at()?, seen)
     }
 
+    fn refuse_unstorable_edits(&self, _seen: &CheckoutView) -> Result<(), VcsError> {
+        Ok(())
+    }
+
     fn uncompared(
         &self,
         _seen: &CheckoutView,

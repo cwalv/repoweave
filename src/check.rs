@@ -6777,11 +6777,33 @@ fn scan_role_disagreements(
         .collect()
 }
 
+/// Whether the clone at `dir`, which nothing lists, does not read, which
+/// `unjudged` then says: no verb registers or removes one.
+fn told_unreadable(views: &crate::views::Views, dir: &Path, unjudged: &mut Vec<String>) -> bool {
+    let read = match crate::manifest::VcsType::opening(dir) {
+        Ok(None) => return false,
+        Ok(Some(vcs_type)) => match views.on(&*crate::vcs::vcs_for(vcs_type), dir) {
+            Err(e) if !e.is_marked_bare() => Err(e.into()),
+            _ => Ok(()),
+        },
+        Err(e) => Err(e),
+    };
+    if let Err(e) = &read {
+        unjudged.push(format!(
+            "{}: a clone no rwv.toml here lists, and it does not read, so no verb registers or \
+             removes it: {e:#}; mend it, or move or delete the directory",
+            dir.display()
+        ));
+    }
+    read.is_err()
+}
+
 /// An `orphaned-clone` finding for each clone in a workweave that the
 /// workweave's own project does not list.
 fn scan_workweave_orphans(
     views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
+    unjudged: &mut Vec<String>,
 ) -> Vec<CheckViolation> {
     let mut found = Vec::new();
     for (id, dir) in crate::workweave::list_workweave_dirs(views, ctx.primary_path()) {
@@ -6792,7 +6814,9 @@ fn scan_workweave_orphans(
         };
         let listed: BTreeSet<&RepoPath> = project.manifest.iter_repo_paths().collect();
         for repo in crate::workspace::scan_repos_on_disk(&dir) {
-            if !listed.contains(&repo) {
+            if !listed.contains(&repo)
+                && !told_unreadable(views, &dir.join(repo.as_path()), unjudged)
+            {
                 found.push(CheckViolation::OrphanedClone {
                     path: repo,
                     workweave: Some(id.clone()),
@@ -10590,6 +10614,14 @@ pub fn run_check_locked(ctx: &crate::workspace::WorkspaceContext) -> anyhow::Res
 
             let actual = match views.head(&*vcs, &repo_abs) {
                 Ok(rev) => rev,
+                Err(e)
+                    if e.kind() != crate::vcs::VcsErrorKind::NotACheckout
+                        && !crate::workweave::is_dangling_link(&repo_abs) =>
+                {
+                    outln!("{repo_path}: the checkout's commit does not read ({e:#})");
+                    any_drift = true;
+                    continue;
+                }
                 Err(_) => {
                     outln!(
                         "{repo_path}: missing on disk (lock pins {}); run `rwv update` to \
@@ -13964,13 +13996,11 @@ fn load_doctor_world(
                 // `head_revisions` entry, which reads as healthy.
                 if let Some(raw_lock) = project.lock.clone() {
                     let (resolved, failures) = raw_lock.resolve_versions(views, &workspace_dir);
-                    for (unresolved, _raw_rev, _) in failures {
-                        if !crate::workweave::is_dangling_link(
-                            &workspace_dir.join(unresolved.as_path()),
-                        ) {
-                            lock_resolve_failures.push((project.name.clone(), unresolved));
-                        }
-                    }
+                    let (failures, _) =
+                        crate::sync::apart_from_unopened(views, &workspace_dir, failures);
+                    let unresolved = failures.into_iter().map(|(repo, _, _)| repo);
+                    lock_resolve_failures
+                        .extend(unresolved.map(|repo| (project.name.clone(), repo)));
                     resolved_locks.insert(project.name.clone(), resolved);
                 }
 
@@ -14340,12 +14370,20 @@ fn collect_doctor_violations(
         }),
         _ => true,
     });
+    let mut unjudged: Vec<String> = Vec::new();
+    violations.retain(|v| match v {
+        CheckViolation::OrphanedClone { path, .. }
+        | CheckViolation::UnknownSegmentClone { path } => {
+            let dir = world.workspace_dir.join(path.as_path());
+            !told_unreadable(views, &dir, &mut unjudged)
+        }
+        _ => true,
+    });
     violations.extend(leftovers);
     if *reach == Reach::Weave {
-        violations.extend(scan_workweave_orphans(views, ctx));
+        violations.extend(scan_workweave_orphans(views, ctx, &mut unjudged));
     }
     violations.extend(scan_ignored_manifest_keys(&input.projects));
-    let mut unjudged: Vec<String> = Vec::new();
     let mut unrecorded: Vec<UnrecordedCheckout> = Vec::new();
     let accounting = crate::alignment::Accounting::scan(views, ctx.primary_path());
     violations.extend(scan_history_disagreements(

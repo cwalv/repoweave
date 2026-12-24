@@ -382,6 +382,23 @@ impl std::error::Error for Refusal {
     }
 }
 
+/// The refusal that an unfinished verb beside the running one is, where `err`
+/// carries one from a write: a caller that wraps a failure in a refusal of its
+/// own returns this as it is.
+pub fn unfinished_beside(err: &(dyn std::error::Error + 'static)) -> Option<anyhow::Error> {
+    std::iter::successors(Some(err), |link| link.source()).find_map(|link| {
+        match link.downcast_ref::<crate::vcs::VcsError>()? {
+            crate::vcs::VcsError::Refused { refusal: held, .. } => match &held.why {
+                crate::vcs::Why::UnfinishedBeside(said) => {
+                    Some(refusal(RefusalKind::UnfinishedVerb, said))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    })
+}
+
 /// Tag `err` as a refusal of `kind`, changing nothing about what it renders.
 pub fn refusing(kind: RefusalKind, err: anyhow::Error) -> anyhow::Error {
     anyhow::Error::new(Refusal { kind, inner: err })
@@ -547,6 +564,12 @@ pub fn kind_of(err: &anyhow::Error) -> Option<RefusalKind> {
 fn kind_of_link(link: &(dyn std::error::Error + 'static)) -> Option<RefusalKind> {
     if let Some(refusal) = link.downcast_ref::<Refusal>() {
         return Some(refusal.kind);
+    }
+    if let Some(crate::vcs::VcsError::Refused { refusal, .. }) =
+        link.downcast_ref::<crate::vcs::VcsError>()
+    {
+        return matches!(refusal.why, crate::vcs::Why::UnfinishedBeside(_))
+            .then_some(RefusalKind::UnfinishedVerb);
     }
     if let Some(e) = link.downcast_ref::<crate::naming::WorkweaveNameError>() {
         return workweave_name_kind(e);

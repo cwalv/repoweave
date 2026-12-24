@@ -751,7 +751,7 @@ pub enum Commands {
         /// End a landing whose target something else has moved since (another landing built on it, a commit, a branch deleted or checked out): its source is restored and its whole target left as it stands, each tip the landing wrote there first kept as a restore point where no branch reaches it, its starting states dropped. Refused where abort can restore the target.
         #[arg(long = "leave-target")]
         leave_target: bool,
-        /// End the operation whose record this rwv cannot read: remove the record, the leases it holds on other workspaces and its landing claims, and move nothing back. Lists the repos it leaves stopped in a VCS operation and the starting states it leaves for `rwv doctor` to keep or drop. Refused where the record reads, which plain `rwv abort` restores from.
+        /// End the operation whose record this rwv cannot read: remove the record, the leases it holds on other workspaces and its landing claims, and move nothing back. Lists the repos it leaves stopped in a VCS operation and the starting states it leaves for `rwv doctor` to keep or drop. Refused where the record reads, which plain `rwv abort` restores from. An unfinished entry of the operation log that this rwv cannot read is dropped instead, and the operation is left.
         #[arg(long = "discard-unreadable-record", conflicts_with = "leave_target")]
         discard_unreadable_record: bool,
         /// End each write this operation began that a kill or a failed step

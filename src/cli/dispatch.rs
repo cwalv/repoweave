@@ -2142,7 +2142,9 @@ pub fn run() -> anyhow::Result<()> {
             let ctx = WorkspaceContext::resolve_unbound(origin_dir)?;
             let output = OutputMode::from_flag(json);
             if discard_unreadable_record {
-                sync::run_discard_unreadable_record(&ctx, output)?;
+                if !crate::undo::discard_unreadable_entries(&ctx, output)? {
+                    sync::run_discard_unreadable_record(&ctx, output)?;
+                }
             } else {
                 logged(&ctx, "abort", Logs::TakesBack, || {
                     crate::op_own_writes::finish_on_abort(

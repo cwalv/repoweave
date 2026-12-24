@@ -77,7 +77,8 @@ rwv doctor --migrate
 - `--locked` exits zero iff every repo's tip matches its `rwv.lock`
   entry. Prints one line per repo to stdout: `<repo>: ok`, `<repo>: tip <sha> ≠
   lock <sha>`, `<repo>: missing on disk (lock pins <sha>); run `rwv update` to
-  materialize it`, or `<repo>: lock pins unknown revision <sha>`. A feature
+  materialize it`, `<repo>: the checkout's commit does not read (<why>)`, or
+  `<repo>: lock pins unknown revision <sha>`. A feature
   checkout holding commits beyond its pins is the ordinary state a landing
   records itself, and `--locked` exits non-zero for it, so it is not a
   precondition for work in progress. Mutually exclusive with `--fix` and

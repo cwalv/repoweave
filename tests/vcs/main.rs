@@ -16,6 +16,8 @@ mod jj_landed_content_test;
 mod jj_landings_at_once_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]
 mod jj_log_test;
+#[cfg(all(feature = "jj-engine", feature = "test-pause"))]
+mod jj_log_unreadable_test;
 #[cfg(feature = "jj-engine")]
 mod jj_moved_checkout_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]
@@ -27,9 +29,15 @@ mod jj_restored_repository_test;
 #[cfg(feature = "jj-engine")]
 mod jj_stop_ended_by_git_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]
+mod jj_undo_protections_test;
+#[cfg(all(feature = "jj-engine", feature = "test-pause"))]
 mod jj_undo_test;
+#[cfg(all(feature = "jj-engine", feature = "test-pause"))]
+mod jj_undo_upstream_test;
 #[cfg(feature = "jj-engine")]
 mod jj_unopened_checkout_test;
+#[cfg(all(feature = "jj-engine", unix))]
+mod jj_unstorable_edit_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]
 mod jj_write_race_test;
 mod porcelain_columns_test;

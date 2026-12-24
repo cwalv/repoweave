@@ -34,7 +34,7 @@ pub(super) use refused::{NotReverted, Refused};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-const REMOTES: &str = "refs/remotes/";
+pub(super) const REMOTES: &str = "refs/remotes/";
 
 /// What to take back in one store.
 #[derive(Debug, Clone, Copy)]
@@ -54,6 +54,8 @@ pub(super) struct Undo<'a> {
     /// The refs a later commit on which goes along, rewritten or not.
     pub(super) own: &'a [String],
     pub(super) published: Published<'a>,
+    /// Where remotes' copies of branches here stood when `of` began.
+    pub(super) upstream: &'a [(String, CommitId)],
 }
 
 /// Whether a commit a remote has is moved off a branch.
@@ -98,6 +100,9 @@ pub(super) struct Moved {
     /// the ones carried.
     pub(super) out: Vec<CommitId>,
     pub(super) back: Vec<CommitId>,
+    /// The copies of it on remotes that had some of `out` before the entry
+    /// did, and how many.
+    pub(super) behind: Vec<(String, usize)>,
 }
 
 /// A checkout the entry removed.
@@ -257,6 +262,31 @@ pub(super) fn between(
         .collect()
 }
 
+/// The branch here that the remote-tracking ref `remote` is a copy of.
+pub(super) fn copied_branch(remote: &str) -> Option<String> {
+    let (_, branch) = remote.strip_prefix(REMOTES)?.split_once('/')?;
+    Some(format!("{HEADS}{branch}"))
+}
+
+/// Whether `commit` is `of` or below it.
+pub(super) fn holds(
+    git: &gix::Repository,
+    of: &CommitId,
+    commit: &CommitId,
+) -> Result<bool, VcsError> {
+    Ok(between(git, &Some(commit.clone()), &Some(of.clone()))?.is_empty())
+}
+
+/// `commits` with the subject of each.
+pub(super) fn named(git: &gix::Repository, commits: &[CommitId]) -> Result<Vec<String>, VcsError> {
+    let one = |id: &CommitId| {
+        let commit = git.find_commit(oid(id)).or_failed("read a commit")?;
+        let message = commit.message().or_failed("read a commit")?;
+        Ok(format!("{} {}", id.short(), message.summary()))
+    };
+    commits.iter().map(one).collect()
+}
+
 /// A ref below one of `prefixes` that reaches one of `commits`, none of which
 /// `to` reaches, and which. A ref that names another one is not asked, and
 /// `but` gives the others that are not.
@@ -360,6 +390,12 @@ fn one_move(
     };
     let Some(carries) = later else {
         let name = name.clone();
+        if let (Some(at), Some(left), false) = (&from, states.left(), undo.unfinished) {
+            if holds(git, at, left)? {
+                let commits = named(git, &between(git, &from, states.left())?)?;
+                return Err(Refused::BuiltOn { name, commits }.into());
+            }
+        }
         return Err(Refused::RefMoved { name, at: from }.into());
     };
     if let Some((by, commit)) = reached_by(git, &[HEADS], &carries, to, |other| other == name)? {
@@ -368,19 +404,23 @@ fn one_move(
     }
     let mut out = between(git, &from, to)?;
     let back = between(git, to, &from)?;
+    let (mut its, mut behind) = (out.clone(), Vec::new());
+    for (remote, at) in undo.upstream {
+        if copied_branch(remote).as_ref() == Some(name) {
+            let had = between(git, &Some(at.clone()), to)?;
+            its.retain(|commit| !had.contains(commit));
+            let had = out.iter().filter(|commit| had.contains(commit)).count();
+            behind.extend((had > 0).then(|| (remote.clone(), had)));
+        }
+    }
     if let (Published::RefusesBut(own), Some(_)) = (undo.published, to) {
-        let copy_of = |remote: &str| {
-            let below = remote.strip_prefix(REMOTES)?;
-            let (_, branch) = below.split_once('/')?;
-            Some(format!("{HEADS}{branch}"))
-        };
         let itself_own = own.contains(name);
-        let not_asked = |remote: &str| match copy_of(remote) {
+        let not_asked = |remote: &str| match copied_branch(remote) {
             Some(copy) if copy == *name => false,
             Some(copy) => itself_own || own.contains(&copy),
             None => true,
         };
-        if let Some((remote, commit)) = reached_by(git, &[REMOTES], &out, to, not_asked)? {
+        if let Some((remote, commit)) = reached_by(git, &[REMOTES], &its, to, not_asked)? {
             let name = name.clone();
             return Err(Refused::Published {
                 name,
@@ -402,6 +442,7 @@ fn one_move(
         carries,
         out,
         back,
+        behind,
     };
     Ok(Some(Move { moved, trees }))
 }
@@ -1427,6 +1468,7 @@ mod tests {
             apart: &[],
             own: &[],
             published: Published::Moves,
+            upstream: &[],
         }
     }
 
@@ -1716,9 +1758,12 @@ mod tests {
         let second = f.checkout("second");
         let one = f.advance(&first, "first", &f.next);
         let two = f.advance(&second, "second", &f.next);
-        let at = Some(commit(&second, "later"));
+        let commits = vec![format!("{} later", commit(&second, "later").short())];
         let name = "refs/heads/second".to_owned();
-        assert_eq!(f.refusal(&one.and(&two)), Refused::RefMoved { name, at });
+        assert_eq!(
+            f.refusal(&one.and(&two)),
+            Refused::BuiltOn { name, commits }
+        );
     }
 
     #[test]
@@ -2126,6 +2171,7 @@ mod tests {
             apart: &[],
             own: &[],
             published: Published::Moves,
+            upstream: &[],
         };
         revert(&*f.store(), &by, undo).unwrap_or_else(|e| panic!("{e:#}"));
         abort.end_round(Ends::Whole).unwrap();
@@ -2824,6 +2870,7 @@ mod tests {
             apart: &[],
             own: &[],
             published: Published::Moves,
+            upstream: &[],
         };
         let store = crate::jj::store::open(Path::new(text("home"))).unwrap();
         revert(&*store, text("by"), undo).unwrap_or_else(|e| panic!("{e:#}"));

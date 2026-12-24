@@ -672,6 +672,27 @@ impl Session {
         self.stands()
     }
 
+    /// Bring HEAD of the checkout at `dir`, which stands `on`, to where `settle`
+    /// says. Its files are not read: it stands on the same commit before and
+    /// after.
+    pub(super) fn settle_head(
+        dir: &Path,
+        on: &On,
+        settle: Settle,
+        said: Said<'_>,
+    ) -> Result<(), VcsError> {
+        let settle = Settle {
+            edits: Edits::Stay,
+            ..settle
+        };
+        let said = Said {
+            log: settle.message.clone(),
+            ..said
+        };
+        let change = settle.of(dir, on, false);
+        Ok(Self::of_store(&home_of(&gix_at(dir)?)?)?.write(&change, said)?)
+    }
+
     /// Fill the empty checkout just made at `dir`, standing `on`: what `fill` can
     /// place, and the rest written.
     pub(super) fn born(dir: &Path, on: &On, fill: Option<Fill<'_>>) -> Result<(), VcsError> {

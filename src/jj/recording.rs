@@ -4,16 +4,19 @@
 use super::change::{CheckoutChange, Edits, Stand, Stop, StoreChange};
 use super::engine::home_of;
 use super::present::head::{self, RefMove, HEADS};
+use super::records::own_refs;
 use super::revert::checkout_name;
+use super::revert::{copied_branch, REMOTES};
 use super::store::registered;
 use super::undo::{self, Settled};
 use super::{gix_at, log_ref, oid, pending, JjVcs, OrFailed};
 use crate::git::shared::RWV_REF_ROOT;
 use crate::manifest::LockFile;
-use crate::oplog::entry::{inverse, Bytes, Ends, Entry, OpenEntry, Rewrite, Seen};
+use crate::oplog::entry::{self, inverse, Bytes, Ends, Entry, OpenEntry, Rewrite, Seen, Stands};
 use crate::oplog::running::{self, Goes, Verb};
 use crate::oplog::{Change, Log, Writing};
 use crate::path_spelling::CanonicalPath;
+use crate::refusal::RefusalKind;
 use crate::vcs::{CommitId, On, ProjectStore as _, RawRefName, VcsError};
 use crate::workspace::WorkspaceContext;
 use anyhow::Context as _;
@@ -497,8 +500,39 @@ fn say_brought_back(primary: &Path, entry: &Entry) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Where each repo of the workspace at `at` stands.
-fn tips(primary: &Path, at: &Path, project: Option<&crate::manifest::ProjectName>) -> Vec<Seen> {
+/// Drop each entry this release cannot read that counts as open in `workspace`,
+/// and have the repos let go of it. What was dropped is said, and each restore
+/// point made of what nothing else reached.
+pub(crate) fn discard_unreadable(primary: &Path, workspace: &Path) -> anyhow::Result<Vec<String>> {
+    let log = Log::in_primary(primary);
+    let dropped = log.discard_unreadable(&running::spelled(workspace))?;
+    let said = |file: &PathBuf| {
+        let file = file.display();
+        format!("dropped the log entry {file}; what its verb had done stands")
+    };
+    let mut lines: Vec<String> = dropped.iter().map(said).collect();
+    if lines.is_empty() {
+        return Ok(lines);
+    }
+    let in_log = || log.ids().or_failed("read the log");
+    for project in crate::workspace::discover_projects(primary) {
+        for dir in dirs_of(primary, Some(&project)) {
+            let Ok(git) = gix_at(&dir) else { continue };
+            let store = super::store::open(git.common_dir())?;
+            for kept in log_ref::let_go(store.as_ref(), &in_log)? {
+                lines.push(format!(
+                    "{}: what only that entry held is restore point {}",
+                    repo_name(primary, git.common_dir())?,
+                    kept.name
+                ));
+            }
+        }
+    }
+    Ok(lines)
+}
+
+/// The project's checkout in the workspace at `at`, and its members'.
+fn dirs_of(at: &Path, project: Option<&crate::manifest::ProjectName>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(project) = project {
         let dir = crate::workspace::project_dir(at, project);
@@ -508,14 +542,29 @@ fn tips(primary: &Path, at: &Path, project: Option<&crate::manifest::ProjectName
         }
         dirs.push(dir);
     }
+    dirs
+}
+
+/// Where each repo of the workspace at `at` stands.
+fn tips(primary: &Path, at: &Path, project: Option<&crate::manifest::ProjectName>) -> Vec<Seen> {
     let seen = |dir: PathBuf| {
         let git = gix_at(&dir).ok()?;
+        let on = head::on(&git).ok()?;
+        let mut upstream = BTreeMap::new();
+        for (remote, at) in own_refs(&git, REMOTES).ok()? {
+            let branch = copied_branch(&remote).and_then(|name| head::tip(&git, &name).ok()?);
+            if branch.is_some_and(|tip| tip != at) {
+                upstream.insert(remote, at.to_string());
+            }
+        }
         Some(Seen {
             repo: repo_name(primary, git.common_dir()).ok()?,
-            tip: head::on(&git).ok()?.commit()?.to_string(),
+            branch: on.branch().map(ToString::to_string),
+            tip: on.commit()?.to_string(),
+            upstream,
         })
     };
-    dirs.into_iter().filter_map(seen).collect()
+    dirs_of(at, project).into_iter().filter_map(seen).collect()
 }
 
 /// The store an entry calls `repo`.
@@ -733,6 +782,23 @@ pub(super) fn left_open(log: &Log) -> anyhow::Result<Vec<(Entry, bool)>> {
     Ok(left)
 }
 
+/// Refuse where a killed verb left an entry this release cannot read, and so
+/// cannot settle.
+fn refuse_unsettled(log: &Log) -> anyhow::Result<()> {
+    for open in log.open_entries()? {
+        let OpenEntry::Unreadable(left) = open else {
+            continue;
+        };
+        let killed = |head: &entry::Head| {
+            head.stands == Stands::Open && log.runs(&head.id) == crate::liveness::Runs::No
+        };
+        if left.why.head.as_ref().is_none_or(killed) {
+            crate::refuse!(RefusalKind::UnreadableLogEntry, "{left}");
+        }
+    }
+    Ok(())
+}
+
 /// Settle what a kill left half-written in each store `changes` are of, so
 /// that what stands there is what was made.
 fn recover_stores(primary: &Path, changes: &[Change]) -> anyhow::Result<()> {
@@ -803,6 +869,7 @@ fn stands_elsewhere(primary: &Path, changes: &[Change]) -> Result<bool, VcsError
 /// and is taken back where not. One that was planned whole is finished.
 pub(crate) fn settle_killed(primary: &Path) -> anyhow::Result<Vec<Entry>> {
     let log = Log::in_primary(primary);
+    refuse_unsettled(&log)?;
     let mut done = Vec::new();
     for (entry, has_op) in left_open(&log)? {
         let recover = || recover_stores(primary, &entry.changes());

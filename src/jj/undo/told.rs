@@ -2,7 +2,7 @@
 
 use super::plan::Plan;
 use crate::jj::present::head::HEADS;
-use crate::jj::revert::Moved;
+use crate::jj::revert::{Moved, REMOTES};
 use crate::workspace::{enclosing_weaves, rwv_line, WeaveSearch};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -95,6 +95,18 @@ impl Plan {
         let mut holding: BTreeMap<PathBuf, usize> = BTreeMap::new();
         for repo in &self.repos {
             let changes = &repo.changes;
+            for m in &changes.moved {
+                let name = m.name.strip_prefix(HEADS).unwrap_or(&m.name);
+                for (remote, commits) in &m.behind {
+                    let remote = remote.strip_prefix(REMOTES).unwrap_or(remote);
+                    lines.push(format!(
+                        "{name} of {} is behind {remote} again, as before: {} had come from there, \
+                         and {remote} keeps them",
+                        repo.name,
+                        count(*commits)
+                    ));
+                }
+            }
             for held in &changes.still_held {
                 *holding.entry(weave_of(&held.dir)).or_default() += held.commits.len();
             }

@@ -4,7 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-pub(crate) const VERSION: u32 = 4;
+/// It goes up where what an entry already says comes to mean something else, or
+/// a struct in it gets another field. A kind of change or of end is added
+/// without that: a release that does not know the kind cannot read an entry
+/// that holds one, and says so.
+pub(crate) const VERSION: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,7 +88,12 @@ pub(crate) struct Who {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Seen {
     pub(crate) repo: String,
+    /// The branch it is on, where it is on one.
+    pub(crate) branch: Option<String>,
     pub(crate) tip: String,
+    /// Each remote's copy of a branch here, as last fetched, that stands at
+    /// another commit than the branch, by its ref.
+    pub(crate) upstream: BTreeMap<String, String>,
 }
 
 /// For a person reading the log; nothing reads it to decide.
@@ -451,7 +460,8 @@ impl std::fmt::Display for Why {
                 "in version {}, and this release cannot read that",
                 head.version
             ),
-            _ => write!(f, "and it is not whole: {}", self.detail),
+            Some(_) => write!(f, "and it holds what this one cannot read: {}", self.detail),
+            None => write!(f, "and it is not whole: {}", self.detail),
         }
     }
 }
@@ -463,10 +473,19 @@ impl std::fmt::Display for Unreadable {
             Some(head) if head.stands == Stands::Ended => {
                 f.write_str("Only a release that reads it can take it back")
             }
-            _ => f.write_str(
-                "It counts as open. The rwv that wrote it finishes or aborts it; `rwv abort \
-                 --discard-unreadable-record` ends it",
-            ),
+            head => {
+                f.write_str(
+                    "The verb it is of is not finished, and has to be ended with the rwv that \
+                     wrote it: `rwv abort`, or the verb's own `--continue`. Where that rwv is \
+                     gone, this drops the entry, and leaves everything as that verb left it:\n  ",
+                )?;
+                let head = head.iter();
+                let mut workspaces = head.flat_map(|h| &h.workspaces).map(Path::new);
+                f.write_str(&match workspaces.find(|w| w.is_dir()) {
+                    Some(at) => crate::op_state::discard_unreadable_record_at(at),
+                    None => "rwv abort --discard-unreadable-record".to_owned(),
+                })
+            }
         }
     }
 }

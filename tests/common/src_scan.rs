@@ -53,6 +53,19 @@ pub fn production_lines() -> Vec<SourceLine> {
     out
 }
 
+/// The name of every pause point `src/` declares.
+pub fn pause_points() -> std::collections::BTreeSet<String> {
+    let declared = |line: SourceLine| {
+        let (_, named) = line.text.split_once("test_pause::point(\"")?;
+        named.split('"').next().map(str::to_owned)
+    };
+    production_lines()
+        .into_iter()
+        .chain(test_region_lines())
+        .filter_map(declared)
+        .collect()
+}
+
 /// Every line under `src/` inside a `#[cfg(test)]`-gated item: the lines
 /// [`production_lines`] leaves out, comments included.
 pub fn test_region_lines() -> Vec<SourceLine> {

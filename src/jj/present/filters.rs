@@ -2,7 +2,7 @@
 //! and settings in force: filter programs, line endings, encodings.
 
 use super::encoding::Utf;
-use super::gits_encodings::{Encoder, Encoding};
+use super::gits_encodings::{not_in_its_encoding, Encoder, Encoding};
 use super::index;
 use super::modes;
 use crate::jj::{failed, file_reads, OrFailed};
@@ -116,7 +116,7 @@ struct Attributes {
     encoding: Option<Encoding>,
     /// An attribute no conversion here is git's for.
     unhonoured: Option<String>,
-    encoded: bool,
+    encoded: Option<String>,
     driver: Option<gix::filter::plumbing::Driver>,
     line_ends: eol::AttributesDigest,
     ident: bool,
@@ -256,12 +256,12 @@ impl<'r> Converter<'r> {
         let [filter, line_end, encoding, text, crlf, ident] = self.states(path)?;
         let filter = named(filter);
         let line_ends = line_ends([crlf, text], named(line_end).as_deref(), eol_config);
-        let encoded = encoding != StateRef::Unspecified;
+        let encoded = named(encoding);
         let ident = ident == StateRef::Set;
         let (encoding, unhonoured) = match (encoding, named(encoding)) {
             (StateRef::Unspecified, _) => (None, None),
             (_, Some(name)) => match Utf::named(&name) {
-                Some(utf) => (Some(Encoding::Utf(utf)), None),
+                Some(utf) => (Some(Encoding::Utf(utf, name)), None),
                 None if gix_encodes(&name) => (None, None),
                 None => (Some(Encoding::Gits(name)), None),
             },
@@ -357,7 +357,7 @@ impl<'r> Converter<'r> {
     pub(in crate::jj) fn rewrites(&mut self, path: &str) -> Result<bool, VcsError> {
         let attributes = self.honoured(path)?;
         let line_end = attributes.line_ends.to_eol(self.options.eol_config);
-        Ok(attributes.encoded
+        Ok(attributes.encoded.is_some()
             || attributes.ident
             || attributes.driver.is_some()
             || line_end == Some(eol::Mode::CrLf))
@@ -366,7 +366,8 @@ impl<'r> Converter<'r> {
     /// Whether git may store the file `path` otherwise than it stands.
     pub(in crate::jj) fn stores_otherwise(&mut self, path: &str) -> Result<bool, VcsError> {
         let attributes = self.attributes_of(path)?;
-        Ok(attributes.encoded
+        Ok(attributes.encoded.is_some()
+            || attributes.unhonoured.is_some()
             || attributes.ident
             || attributes.driver.is_some()
             || attributes.line_ends != eol::AttributesDigest::Binary)
@@ -387,7 +388,7 @@ impl<'r> Converter<'r> {
             return Ok(false);
         }
         // UTF-16 of plain text is UTF-8 too, of the same letters with a NUL beside each.
-        let reads_as_utf16 = matches!(self.attributes_of(path)?.encoding, Some(Encoding::Utf(_)))
+        let reads_as_utf16 = matches!(self.attributes_of(path)?.encoding, Some(Encoding::Utf(..)))
             && held.contains(&0);
         if !reads_as_utf16 && self.comes_back(path, held) {
             return Ok(false);
@@ -473,7 +474,10 @@ impl<'r> Converter<'r> {
                 },
                 &mut in_the_index,
             )
-            .or_failed(&what)?
+            .map_err(|e| match (&attributes.encoded, &attributes.driver) {
+                (Some(name), None) => not_in_its_encoding(path, name, e),
+                _ => failed(&what, format!("{:#}", anyhow::Error::from(e))),
+            })?
             .read_to_end(&mut out)
             .or_failed(&what)?;
         Ok(out)

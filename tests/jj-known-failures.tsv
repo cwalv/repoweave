@@ -63,8 +63,6 @@ source backslash_respelling_has_one_home_test::a_backslash_is_respelled_only_whe
 source commit_id_short_width_test::no_commit_id_is_abbreviated_outside_commit_id_short	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
 source common_helper_census_test::every_common_pub_item_has_a_consumer	both	both	always	rwv-1obc0.26: the scan does not know that tests/common/jj_command.rs is only for the jj engine
 source core_remote_name_literal_test::core_does_not_spell_a_remote_name	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
-source destructive_ops_audit_test::destructive_call_sites_match_audited_allowlist	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
-source destructive_ops_audit_test::enumerated_wrapper_callers_match_audited_counts	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
 source error_alternate_flag_test::errors_are_printed_with_the_alternate_flag	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
 source manifest_edit_advice_test::no_advice_sends_the_operator_to_edit_rwv_toml	both	both	always	rwv-1obc0.26: the rule takes "respell" in a test of names for advice to edit rwv.toml
 source reftable_is_made_through_the_gate_test::every_file_that_makes_a_repository_on_a_named_ref_format_names_its_gate	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet

@@ -325,6 +325,10 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// [`RecoverHow::Abandon`] leave the checkout as it stands.
     fn recover(&self, seen: &CheckoutView, how: RecoverHow) -> Result<Recovered, VcsError>;
 
+    /// Refuse the first edit `seen` shows that this backend has to store to
+    /// move the checkout to another commit, and cannot.
+    fn refuse_unstorable_edits(&self, seen: &CheckoutView) -> Result<(), VcsError>;
+
     /// Keep the checkout's whole state as a restore point before a destructive verb:
     /// every file, untracked ones included and ignored ones not, and every
     /// next-commit version. `None` where nothing differs from the commit

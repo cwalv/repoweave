@@ -130,7 +130,7 @@ pub fn run_adopt(
     for path in &plan.left {
         let incoming = plan.source.join(path.as_path());
         if incoming.exists() {
-            remove_tree(&incoming)?;
+            remove_adopted_dir(&incoming)?;
             prune(&incoming, &plan.source);
         }
     }
@@ -780,14 +780,14 @@ fn move_whole(from: &Path, to: &Path, root: &Path, copied: fn()) -> anyhow::Resu
                     crate::op_state::resume_command(OpVerb::Adopt)
                 );
             }
-            remove_tree(from)?;
+            remove_adopted_dir(from)?;
             prune(from, root);
             return Ok(());
         }
         (true, false) => {}
     }
     if staging.symlink_metadata().is_ok() {
-        remove_tree(&staging)?;
+        remove_adopted_dir(&staging)?;
     }
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)
@@ -823,7 +823,7 @@ fn move_whole(from: &Path, to: &Path, root: &Path, copied: fn()) -> anyhow::Resu
                 format!("failed to move {} to {}", staging.display(), to.display())
             })?;
             copied();
-            remove_tree(from)?;
+            remove_adopted_dir(from)?;
         }
         Err(e) => {
             return Err(crate::untokened!(
@@ -883,7 +883,7 @@ fn entries(root: &Path) -> anyhow::Result<BTreeMap<PathBuf, std::fs::Metadata>> 
 
 /// Remove the tree at `dir`, read-only files included: a reference member's
 /// files are read-only, which Windows will not unlink.
-fn remove_tree(dir: &Path) -> anyhow::Result<()> {
+fn remove_adopted_dir(dir: &Path) -> anyhow::Result<()> {
     if std::fs::remove_dir_all(dir).is_ok() {
         return Ok(());
     }

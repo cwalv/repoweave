@@ -50,7 +50,7 @@ fn files_below(top: &Path, dir: &Path, all: &mut World) {
 }
 
 /// Every ref, HEAD, record, workspace state, index entry and file.
-fn all(l: &Landing) -> World {
+pub(super) fn all(l: &Landing) -> World {
     let mut all = world(l);
     for dir in checkouts(l) {
         let index = git(&dir, &["ls-files", "--stage"]);
@@ -62,7 +62,7 @@ fn all(l: &Landing) -> World {
     all
 }
 
-fn assert_same(is: &World, was: &World, when: &str) {
+pub(super) fn assert_same(is: &World, was: &World, when: &str) {
     let differs: Vec<_> = was
         .keys()
         .chain(is.keys())
@@ -78,34 +78,34 @@ fn assert_same(is: &World, was: &World, when: &str) {
     assert!(differs.is_empty(), "{when}:\n{}", differs.join("\n"));
 }
 
-fn id(entry: &Value) -> String {
+pub(super) fn id(entry: &Value) -> String {
     entry["head"]["id"].as_str().unwrap().to_owned()
 }
 
-fn last(l: &Landing) -> Value {
+pub(super) fn last(l: &Landing) -> Value {
     entries_of(l).pop().unwrap()
 }
 
 /// `rwv <args>` in the primary.
-fn at_primary(l: &Landing, args: &[&str]) -> Output {
+pub(super) fn at_primary(l: &Landing, args: &[&str]) -> Output {
     let mut cmd = l.rwv(args);
     cmd.current_dir(primary(l)).output().unwrap()
 }
 
-fn commit(dir: &Path, path: &str, text: &str) -> String {
+pub(super) fn commit(dir: &Path, path: &str, text: &str) -> String {
     write(dir, path, text);
     git(dir, &["add", "."]);
     git(dir, &["commit", "-qm", path]);
     git(dir, &["rev-parse", "HEAD"])
 }
 
-fn said(out: &Output) -> String {
+pub(super) fn said(out: &Output) -> String {
     describe(out)
 }
 
 /// `rwv <args>`, refused with `token`, and all it said.
 #[track_caller]
-fn refused(out: &Output, token: &str) -> String {
+pub(super) fn refused(out: &Output, token: &str) -> String {
     let said = said(out);
     assert!(!out.status.success(), "{said}");
     assert!(said.contains(token), "{said}");
@@ -195,7 +195,7 @@ fn there_and_back_in(l: &Landing, at: &Path, args: &[&str]) {
     assert_jj_agrees(l, "done again");
 }
 
-fn there_and_back(l: &Landing, args: &[&str]) {
+pub(super) fn there_and_back(l: &Landing, args: &[&str]) {
     there_and_back_in(l, &l.seat, args);
 }
 
@@ -309,13 +309,13 @@ fn an_abort_of_a_stopped_rebase_leaves_each_file_the_commits_add() {
 }
 
 /// A second seat, `name`, with a commit of its own.
-fn another(l: &Landing, name: &str) -> PathBuf {
+pub(super) fn another(l: &Landing, name: &str) -> PathBuf {
     let seat = seat_of(&l.w, name);
     commit(&seat.join(APP), &format!("{name}.txt"), "its own\n");
     seat
 }
 
-fn in_seat(l: &Landing, seat: &Path, args: &[&str]) -> Output {
+pub(super) fn in_seat(l: &Landing, seat: &Path, args: &[&str]) -> Output {
     let mut cmd = l.rwv(args);
     cmd.current_dir(seat).output().unwrap()
 }
@@ -329,7 +329,12 @@ fn a_cherry_pick_is_undone_and_done_again() {
 }
 
 /// A clone of `bare` beside the weave with one commit more, of `path`, pushed.
-fn pushed(l: &Landing, bare: &Path, path: &str, edit: impl Fn(&str) -> String) -> String {
+pub(super) fn pushed(
+    l: &Landing,
+    bare: &Path,
+    path: &str,
+    edit: impl Fn(&str) -> String,
+) -> String {
     let name = bare.file_stem().unwrap().to_str().unwrap();
     let clone = primary(l)
         .parent()

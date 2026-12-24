@@ -175,6 +175,37 @@ fn a_file_in_an_encoding_git_does_not_know_stops_nothing_until_it_is_edited() {
 }
 
 #[test]
+fn a_file_its_encoding_does_not_read_is_named_with_what_to_do_and_git_refuses_it_too() {
+    let bad: [(&str, &[u8]); 4] = [
+        ("UTF-16", b"m\0i\0\n\0"),
+        ("Shift_JIS", b"\x82\n"),
+        ("US-ASCII", b"h\xe9\n"),
+        ("NONSENSE", b"h\n"),
+    ];
+    for (name, bytes) in bad {
+        let repo = Repo::new(&[], &format!("f working-tree-encoding={name}\n"));
+        std::fs::write(repo.dir.join("f"), bytes).unwrap();
+        let by_git = crate::git::git_command_in_test()
+            .args(["add", "f"])
+            .current_dir(&repo.dir)
+            .output()
+            .unwrap();
+        assert!(!by_git.status.success(), "{name}: {by_git:?}");
+
+        let opened = gix::open(&repo.dir).unwrap();
+        let mut converter = Converter::of_checkout(&opened).unwrap();
+        let refused = format!("{:#}", converter.to_git("f", &mut &bytes[..]).unwrap_err());
+        for part in [
+            "store f as git does: git cannot store it either",
+            &format!("working-tree-encoding={name}: "),
+            "Save it in that encoding or correct the attribute, then run the command again",
+        ] {
+            assert!(refused.contains(part), "{part}: {refused}");
+        }
+    }
+}
+
+#[test]
 fn what_a_users_own_jj_wrote_as_git_stores_it_is_left_and_git_can_write_it_anew() {
     let e = Encoded::new();
     drop(Session::open(&e.repo.dir).unwrap());

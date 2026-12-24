@@ -1423,12 +1423,19 @@ anything is left.
 
 | In the way | What to do |
 |---|---|
-| a branch, a checkout, a branch record or a file changed since | undo what changed it first: `rwv undo --list` names each verb that has an entry. A checkout on another branch can also be put back on its own. A commit of your own in a landing's target is moved to a branch of its own first |
+| commits made since on top of what the entry left, each named, or a branch, a checkout, a branch record or a file changed since | undo what changed it first: `rwv undo --list` names each verb that has an entry. A checkout on another branch can also be put back on its own. A commit of your own in a landing's target is moved to a branch of its own first |
 | the undo would write over an edit, or remove a checkout that holds one | commit it or move it away |
 | a remote has a commit the undo takes out | take it out with a new commit instead, and push that (git: `git revert`) |
 | a checkout is on a branch the undo deletes | switch it to another branch |
 | an operation is stopped in a checkout | finish it or abort it |
 | a commit or a clone is gone | the entry cannot be undone |
+
+For a landing that a remote has, or that has commits on top, the message also
+lists the landing's own commits in each repo, without merges and without those it
+took in from the target's upstream. To take them out by hand, make the workweave it prints, run
+`git revert` on them there, and land it. Where `git revert` stops on `rwv.lock`,
+because a later commit moved the same pin, keep the target's `rwv.lock`: the
+landing writes the pins anew.
 
 ### `undo-failed`
 
@@ -1611,17 +1618,24 @@ half changed, and there is no finished work in it to undo.
 ### `unreadable-log-entry`
 
 **Condition.** A file in `.rwv/log/` of the primary cannot be read as an entry.
-Another release of rwv wrote it in a form this one does not know, or the file is
-damaged.
+Another release of rwv wrote it in a form this one does not know or with a kind
+of change it does not know, or the file is damaged.
 
 **Why.** What an entry says decides what `rwv undo` and `rwv abort` move, so
 nothing is moved on a guess. An entry that had ended is in nobody's way. One that
-had not blocks the workspaces it names, and one whose first lines cannot be read
-either blocks every workspace.
+had not blocks the workspaces it names. Where its verb was killed, or its first lines
+cannot be read either, it blocks every verb that writes in the weave: nothing
+else would settle it.
 
 **Exits.** The message names the file, and the release that wrote it where the
 file says so. Run that release to finish, abort or undo the entry. An entry that
 had ended can also be left: it goes after 30 days.
+
+Where that release is gone, the message prints
+`rwv -C <workspace> abort --discard-unreadable-record`. It drops the entry and
+moves nothing back. A commit that only the entry held is kept as a restore point,
+which it names. If the operation still has a record, end that next, with
+`rwv abort` or `--continue`.
 
 ### `unreadable-op-lease`
 

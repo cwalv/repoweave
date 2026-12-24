@@ -681,18 +681,24 @@ impl VcsType {
     pub const ALL: [Self; 1] = [Self::Git];
 
     /// The backend whose checkout `dir` is, for a directory nothing
-    /// declares, a checkout marked bare included: `None` where no backend opens it, and a refusal where more
-    /// than one does, since picking one would guess.
+    /// declares, a checkout marked bare included: `None` where it is a checkout
+    /// of no backend, why it does not open where it is one that does not, and
+    /// a refusal where more than one opens it, since picking one would guess.
     pub fn opening(dir: &std::path::Path) -> anyhow::Result<Option<Self>> {
-        let opened: Vec<Self> = Self::ALL
-            .into_iter()
-            .filter(|vcs_type| {
-                crate::vcs::vcs_for(*vcs_type)
-                    .open(dir)
-                    .map_or_else(|e| e.is_marked_bare(), |_| true)
-            })
-            .collect();
-        Self::the_one(dir, &opened)
+        let mut opened = Vec::new();
+        let mut unopened = None;
+        for vcs_type in Self::ALL {
+            match crate::vcs::vcs_for(vcs_type).open(dir) {
+                Ok(_) => opened.push(vcs_type),
+                Err(e) if e.is_marked_bare() => opened.push(vcs_type),
+                Err(e) if e.kind() == crate::vcs::VcsErrorKind::NotACheckout => {}
+                Err(e) => unopened = Some(e),
+            }
+        }
+        match unopened {
+            Some(e) if opened.is_empty() => Err(e.into()),
+            _ => Self::the_one(dir, &opened),
+        }
     }
 
     fn the_one(dir: &std::path::Path, opened: &[Self]) -> anyhow::Result<Option<Self>> {

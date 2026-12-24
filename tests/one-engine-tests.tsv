@@ -44,13 +44,17 @@ vcs jj_encoded_file_test	jj	none: on the git engine git converts every file itse
 vcs jj_landed_content_test	jj	none: a commit made by git is converted by git as it is made; only a tool that converts nothing makes a commit holding a file as it stood on disk
 vcs jj_landings_at_once_test	jj	none: each verb's entry in the operation log holds a workspace while it runs, and only the jj engine writes that log
 vcs jj_log_test	jj	none: what an entry of the operation log says, and only the jj engine writes that log
+vcs jj_log_unreadable_test	jj	none: an entry of the operation log that this release cannot read, and only the jj engine writes that log
 vcs jj_moved_checkout_test	jj	holds: sync status_of_a_moved_checkout_test::status_names_a_move_made_elsewhere_and_the_next_writing_verb_brings_it
 vcs jj_no_file_locks_test	jj	none: only the jj engine holds a file lock on a store; the git engine writes through git, whose lock files need none
 vcs jj_other_versions_test	jj	none: a store that a jj of another release wrote to exists only on the jj engine; the oldest git rwv supports is held by vcs_tool_floor_test
 vcs jj_restored_repository_test	jj	none: a jj store naming commits that a repository put back from an older copy lacks exists only on the jj engine
 vcs jj_stop_ended_by_git_test	jj	none: the test is that a verb which only reads opens no jj session over a stop git ended, and the git engine has no session to open
+vcs jj_undo_upstream_test	jj	none: what an undo takes off a branch that had come from its upstream, and the way by hand its refusal gives; the git engine undoes nothing
+vcs jj_undo_protections_test	jj	none: what an undo of a logged verb refuses, and what it holds before it changes a repo; the git engine undoes nothing
 vcs jj_undo_test	jj	holds: vcs undo_on_git_test (the refusal of an undo after a landing; not the undo itself, which the git engine has no log to do)
 vcs jj_unopened_checkout_test	jj	holds: doctor unreadable_status_test::workweave_create_says_a_parent_checkout_did_not_read (a checkout the engine cannot read, named by its verbs; not each of land, sync and lock)
+vcs jj_unstorable_edit_test	jj	none: only jj's commit of the files stores an edit no one committed; the git engine leaves it in its file
 vcs jj_write_race_test	jj	holds: sync crash_matrix_test (the kill at each step; not a git commit, an editor's save or a jj command beside the write)
 vcs undo_on_git_test	git	holds: vcs jj_undo_test (the undo of a landing the log holds; the git build keeps no log, so this test is the refusal)
 weave leave_test::a_write_cut_short_in_a_checkout_refuses_until_it_is_finished	git	holds: lib jj::leave_tests::a_write_cut_short_is_ended_before_the_store_goes (the write is ended and nothing is lost; the jj engine ends it itself, so nothing refuses)

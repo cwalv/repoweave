@@ -620,8 +620,13 @@ impl JjCheckout {
         if now.stopped.is_some() && plan.set_back.is_none() {
             return Err(self.refused(Why::Moved, &now));
         }
-        let mut session = Session::open(&self.dir)?;
-        if !session.stood_on(&plan.seen.on) {
+        let moves_head_alone = plan.from == plan.target
+            && matches!(plan.to, BringTo::Switch { .. } | BringTo::Detach { .. });
+        let mut session = match moves_head_alone {
+            true => None,
+            false => Some(Session::open(&self.dir)?),
+        };
+        if session.as_ref().is_some_and(|s| !s.stood_on(&plan.seen.on)) {
             return Err(self.refused(Why::Moved, &self.view()?));
         }
         let repo = gix_at(&self.dir)?;
@@ -652,7 +657,10 @@ impl JjCheckout {
             }),
             ..Said::of(what)
         };
-        session.settle(settle, said)?;
+        match &mut session {
+            Some(session) => session.settle(settle, said)?,
+            None => Session::settle_head(&self.dir, &plan.seen.on, settle, said)?,
+        }
         drop(session);
         hooks::after_move(&repo, &self.dir, &plan.to, plan.seen.on.commit(), &target);
         let view = self.view()?;
@@ -1133,6 +1141,19 @@ impl CheckoutOps for JjCheckout {
 
     fn keep_edits(&self, seen: &CheckoutView) -> Result<Option<(BackupWitness, Effect)>, VcsError> {
         records::keep_files(self.store.id(), &self.dir, seen, None, &[])
+    }
+
+    fn refuse_unstorable_edits(&self, seen: &CheckoutView) -> Result<(), VcsError> {
+        let repo = gix_at(&self.dir)?;
+        let state = index::open(&repo)?;
+        let mut converter = Converter::beside(&repo, &state)?;
+        let mut files = index::Files::of(&repo, &state)?;
+        for edit in seen.edits.iter().filter(|edit| edit.is_tracked()) {
+            if converter.held_already(&edit.path)?.is_none() {
+                files.entry(&edit.path)?;
+            }
+        }
+        Ok(())
     }
 
     fn uncompared(

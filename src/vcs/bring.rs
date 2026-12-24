@@ -311,6 +311,9 @@ pub enum Why {
     /// The write is done, and a step after it failed: what the VCS said. The
     /// refusal's effect is what the write did.
     Unfinished(String),
+    /// Another verb's log entry is not finished in a workspace this write is
+    /// of: what the refusal says.
+    UnfinishedBeside(String),
     /// The spelling names different commits by different meanings.
     Ambiguous {
         spelled: Spelled,
@@ -369,6 +372,7 @@ impl std::fmt::Display for Why {
             Self::Unfinished(said) => {
                 write!(f, "it was written, and a step after it failed: {said}")
             }
+            Self::UnfinishedBeside(said) => f.write_str(said),
             Self::Unsupported => f.write_str("the VCS has no such move"),
             Self::Ambiguous { spelled, meanings } => write!(
                 f,

@@ -1650,12 +1650,30 @@ impl Aligner {
         if let Some(Err(e)) = written.into_inner() {
             return Err(e);
         }
-        if edits.is_none() && self.may_leave(m, &off) {
-            return Ok(Vec::new());
+        if edits.is_none() {
+            Self::refuse_unstorable_edits(views, m, plan).with_context(|| repo.to_string())?;
+            if self.may_leave(m, &off) {
+                return Ok(Vec::new());
+            }
         }
         let mut judged = vec![self.judge_off(views, m, &off, repo, &facts)];
         judged.extend(edits.map(|edits| edits.judge(m.vcs)));
         Ok(judged)
+    }
+
+    /// Refuse an edit that the move to the plan's commit cannot carry because
+    /// the backend cannot store it.
+    fn refuse_unstorable_edits(
+        views: &crate::views::Views,
+        m: &Member<'_>,
+        plan: &Plan,
+    ) -> anyhow::Result<()> {
+        let to = Self::destination(views, m, plan)?;
+        if to.is_some_and(|to| views.head(m.vcs, m.dir).is_ok_and(|from| from != to)) {
+            let seen = views.checkout(m.vcs, m.dir)?;
+            views.handle(m.vcs, m.dir)?.refuse_unstorable_edits(&seen)?;
+        }
+        Ok(())
     }
 
     /// The commit the plan leaves the member's checkout at, where it has one.

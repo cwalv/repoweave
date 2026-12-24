@@ -37,7 +37,8 @@ judge+=(--engine "$engine" --system "$system")
 python3 -I "$repo/scripts/jj-judge-test.py" || exit 1
 seat="$(cd "$repo/../../.." && pwd -P)"; out=$seat/.seat; mkdir -p "$out"
 [ -d /opt/homebrew/opt/rustup/bin ] && PATH=/opt/homebrew/opt/rustup/bin:$PATH
-export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=$out/target-$engine # jj-lib needs a newer rustc than the pin
+unset RUSTUP_TOOLCHAIN # rust-toolchain.toml says which rustc
+export CARGO_TARGET_DIR=$out/target-$engine
 nextest="$("$repo/scripts/nextest-pinned.sh")" || exit 1
 [ -n "$nextest" ] && PATH=$nextest:$PATH
 # macOS's /usr/bin/git is a launcher that finds the real git each time: 34 ms a start

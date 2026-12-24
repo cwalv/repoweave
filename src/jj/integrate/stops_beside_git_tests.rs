@@ -597,6 +597,84 @@ fn an_ignored_file_at_the_old_name_of_a_renamed_file_is_left_alone() {
     }
 }
 
+/// What a merge, a copy and a replay leave of a file of the operator's, plain
+/// or ignored, at a path both sides renamed away and nothing holds.
+#[test]
+fn a_file_at_a_path_both_sides_renamed_away_is_left_where_it_stands() {
+    let renamed: [Change; 3] = [
+        |d| {
+            put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "base\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "g"]);
+            put(d, "z", "ours\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "h"]);
+            put(d, "z", "theirs\n");
+        },
+    ];
+    let mut said = Vec::new();
+    for ignored in [false, true] {
+        for how in ["merge", "copy", "replay"] {
+            let twins = Twins::new(renamed[0], renamed[1], renamed[2]);
+            for dir in [&twins.by_git, &twins.by_jj] {
+                if ignored {
+                    std::fs::write(dir.join(".git/info/exclude"), "f\n").unwrap();
+                }
+            }
+            if how == "replay" {
+                for dir in [&twins.by_git, &twins.by_jj] {
+                    git(dir, &["switch", "-q", "topic"]);
+                }
+            }
+            for dir in [&twins.by_git, &twins.by_jj] {
+                put(dir, "f", "mine\n");
+            }
+            let git_args: &[&str] = match how {
+                "merge" => &["merge", "-q", "--no-ff", "-m", "m", "topic"],
+                "copy" => &["cherry-pick", "-x", "topic~2..topic"],
+                _ => &["rebase", "-q", "main"],
+            };
+            let by_git = crate::test_env::command("git")
+                .args(git_args)
+                .current_dir(&twins.by_git)
+                .output()
+                .unwrap();
+            let by_jj = match how {
+                "merge" => twins.merge_with(key()),
+                "copy" => twins.integrate(Integration::Copy {
+                    commits: vec![id(&twins.by_jj, "topic~1"), id(&twins.by_jj, "topic")],
+                    mainline: None,
+                    conclude: Conclude::ByVcs,
+                    key: key(),
+                }),
+                _ => twins.integrate(Integration::Replay {
+                    onto: id(&twins.by_jj, "main"),
+                    from: id(&twins.by_jj, "topic~2"),
+                    derived: DerivedContentPolicy::vcs_default(),
+                    key: key(),
+                }),
+            };
+            let read = |dir: &Path| std::fs::read_to_string(dir.join("f")).ok();
+            let (git_f, jj_f) = (read(&twins.by_git), read(&twins.by_jj));
+            let line = format!(
+                "{how}, ignored {ignored}: git ok {} f {git_f:?}; jj {} f {jj_f:?}",
+                by_git.status.success(),
+                match &by_jj {
+                    Ok(made) => format!("{made:?}").chars().take(30).collect::<String>(),
+                    Err(e) => format!("refused {e}"),
+                },
+            );
+            if jj_f.as_deref() != Some("mine\n") {
+                said.push(line);
+            }
+        }
+    }
+    assert!(said.is_empty(), "{}", said.join("\n"));
+}
+
 #[test]
 fn a_replay_holds_for_an_ignored_file_until_it_is_moved_away() {
     for ours in ["base\n", "ours\n"] {

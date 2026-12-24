@@ -347,3 +347,28 @@ fn locked_reports_an_absent_lock_entry_the_pipeline_stays_quiet_about() {
          so the silence above is about this lock and not a dead check; got:\n{doc}"
     );
 }
+
+#[test]
+fn a_checkout_that_is_there_and_does_not_open_is_neither_missing_nor_at_an_unknown_revision() {
+    let tmp = common::tempdir().unwrap();
+    let (root, project_dir) = make_workspace(tmp.path());
+    let [server, clean] = [SERVER, CLEAN].map(|repo| init_repo(&root.join(repo)));
+    write_manifest(&project_dir, &[(SERVER, "owned"), (CLEAN, "owned")]);
+    write_lock(&project_dir, &[(SERVER, &server), (CLEAN, &clean)]);
+    seal_project_repo(&project_dir);
+    std::fs::write(root.join(SERVER).join(".git/HEAD"), "no head\n").unwrap();
+    std::fs::write(root.join(CLEAN).join(".git/config"), "[no config\n").unwrap();
+
+    let (stdout, ok) = run_locked(&root);
+    assert!(!ok, "{stdout}");
+    let doc = run_doctor_json(&root);
+    for repo in [SERVER, CLEAN] {
+        let line = locked_line(&stdout, repo);
+        assert!(line.contains("does not read ("), "{line}");
+        assert_eq!(
+            kinds(&violations_for(&doc, repo)),
+            ["head-unreadable"],
+            "{doc}"
+        );
+    }
+}

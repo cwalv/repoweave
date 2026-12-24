@@ -203,6 +203,13 @@ const SEAM: &[Trait] = &[
                 Extra("the paths the VCS does not compare, asked of any path, which a view does not list"),
             ),
             (
+                "refuse_unstorable_edits",
+                Extra(
+                    "whether every edit can go along to another commit, asked before anything \
+                     moves, since a view names an edit its backend cannot store like any other",
+                ),
+            ),
+            (
                 "tracked",
                 Extra("what a checkout writes for each tracked file, which settling and placing read"),
             ),

@@ -128,8 +128,18 @@ fn a_store_made_shallow_since_and_collected_opens_and_merges() {
     assert_eq!(merged(&dir), ["a", "o1", "o2"]);
     let base = git(&dir, &["rev-parse", "main~1"]);
     git(&dir, &["fetch", "-q", "--depth=1", "origin"]);
-    git(&dir, &["reflog", "expire", "--expire=now", "--all"]);
-    git(&dir, &["gc", "-q", "--prune=now"]);
+    git(
+        &dir,
+        &[
+            "-c",
+            "gc.reflogExpire=now",
+            "-c",
+            "gc.reflogExpireUnreachable=now",
+            "gc",
+            "-q",
+            "--prune=now",
+        ],
+    );
     let held = git(&dir, &["cat-file", "--batch-all-objects", "--batch-check"]);
     assert!(!held.contains(&base), "fixture: the base was collected");
     assert_eq!(merged(&dir), ["a", "k", "o1", "o2"]);

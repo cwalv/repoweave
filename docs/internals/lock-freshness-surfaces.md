@@ -16,7 +16,7 @@ reading would weaken the cheapest of them.
 
 | Site | Question | Walks | Vocabulary |
 | --- | --- | --- | --- |
-| `run_check_locked` (`src/check.rs`) | Does the lock describe this workspace? | the **raw** lock | `ok` / `tip ≠ lock` / `missing on disk` / `lock pins unknown revision`, plus an exit code |
+| `run_check_locked` (`src/check.rs`) | Does the lock describe this workspace? | the **raw** lock | `ok` / `tip ≠ lock` / `missing on disk` / `the checkout's commit does not read` / `lock pins unknown revision`, plus an exit code |
 | `scan_pins` (`src/check.rs`) | Do the conventions hold? | the **resolved** lock, and the **raw** lock for coverage | `CheckViolation::Pin`, rendered as text or as the `pin` `kind` on the wire |
 | `classify_lock_relations` (`src/sync.rs`) → `compute_relation` (`src/status.rs`) | Which way, and by how much? | the manifest, syncable checkouts only | `LockRelation` (`ok`/`ahead`/`behind`/`diverged`/…), shared with `rwv status` |
 

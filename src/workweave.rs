@@ -3741,8 +3741,13 @@ fn member_depth_checkouts(
         .into_iter()
         .filter(|repo_path| !manifest.contains_repo(repo_path))
     {
-        let Some(vcs_type) =
-            crate::manifest::VcsType::opening(&workweave_dir.join(repo_path.as_path()))?
+        let opened = crate::manifest::VcsType::opening(&workweave_dir.join(repo_path.as_path()));
+        let Some(vcs_type) = opened.with_context(|| {
+            format!(
+                "{repo_path} is a checkout the manifest does not name, and it does not open: \
+                 mend it, move it out of the workweave or remove it first"
+            )
+        })?
         else {
             continue;
         };

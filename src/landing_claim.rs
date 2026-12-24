@@ -1470,11 +1470,11 @@ mod tests {
         let path = claim_in(tmp.path());
         let held = take_within(path.clone(), &p(), "t", &op(1), &owner, Duration::ZERO).unwrap();
         let budget = Duration::from_millis(200);
+        let started = Instant::now();
         let holder = std::thread::spawn(move || {
             std::thread::sleep(budget * 3);
             held.release().unwrap();
         });
-        let started = Instant::now();
         let taken = take_within(path, &p(), "t", &op(2), tmp.path(), budget);
         holder.join().unwrap();
         assert!(taken.is_ok(), "{:#}", taken.unwrap_err());

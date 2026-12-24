@@ -241,7 +241,9 @@ it only once it sits at that path; anywhere else it makes a second clone and
 leaves this one standing. Or remove it with `rwv member remove <path> --delete`,
 which refuses while it holds what no remote has or its remote does not answer;
 `rwv member remove <path> --delete --discard-unpublished` removes it with what no
-remote is confirmed to hold, listing it first. Note that without
+remote is confirmed to hold, listing it first. No verb takes a clone that does
+not read, so one is reported by its reason and not as this finding: mend it, or
+move or delete the directory. Note that without
 `--all`, orphan detection is skipped entirely — a repo missing from the active
 project may belong to another one, and reporting it would be a false positive.
 
@@ -539,13 +541,13 @@ the entry.
 
 ### `head-unreadable`
 
-**Error. Report-only.** A repo present under a registry directory whose HEAD
-could not be read. Every freshness comparison for that repo — pin,
+**Error. Report-only.** A repo present on disk that does not open, or whose
+HEAD could not be read. Every freshness comparison for that repo — pin,
 drift, provenance — is unevaluated, and reporting the read failure is what
 keeps the repo from looking clean.
 
-**What to do:** the `error` field carries what git said. A directory that is
-not a git repo, a corrupt `.git`, and a permissions problem all land here.
+**What to do:** the `error` field says why. A corrupt `.git`, a permissions
+problem, and a move of a `jj` command that could not be taken in all land here.
 
 **Also a sync failure kind.** One condition, one name, so `rwv land --json`
 reports a repo whose HEAD it could not read under this same kind, as a per-repo `failure.kind` rather than a `rwv doctor` violation.

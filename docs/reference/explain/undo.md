@@ -61,6 +61,9 @@ The commits taken off a branch stay in the repo for as long as the entry does.
   with it. `rwv materialize`, run there, makes again those rwv writes.
 - **A record that was in conflict before the verb.** It stays as it is.
 - What a remote has. A push is not undone, and a fetch has no entry.
+- **Commits a landing took in from the target's upstream.** They go off the
+  target with the rest, and the remote keeps them. The undo says that the target
+  is behind its upstream again, by how many commits.
 
 ### When it refuses
 
@@ -69,20 +72,26 @@ whole undo (`undo-blocked`), and the refusal names every repo that has one, with
 what clears it:
 
 - a branch holds something newer than the verb left there: a later landing, or a
-  commit in the target. Undo a later verb first.
+  commit in the target. Each such commit is named. Undo a later verb first.
 - a file the undo changes holds an edit;
 - a commit it would take off a branch is on a remote's copy of a branch: others
   may have it, and the next pull would bring it back. The remote's copy of the
   workspace's own branch does not count. Undoing a `pull` or an `update
   --remote` is not held up by this: what those brought is the remote's, and the
-  next one brings it again;
+  next one brings it again. Nor is a landing, by the commits it took in from the
+  target's upstream;
 - another checkout is on a branch the undo deletes, or stopped in a rebase or
   merge;
 - a file rwv keeps, or `rwv.lock`, was changed since.
 
+For a landing that others have, or that has commits on top, the refusal lists the
+landing's own commits in each repo, and how to take them out by hand: revert them
+in a new workweave and land that.
+
 An entry that is not finished refuses (`unfinished-verb`): `rwv abort` or the
 verb's own `--continue` ends it. An entry taken back already refuses
-(`already-undone`), naming the entry that did it. An abort is not undone
+(`already-undone`), naming the entry that did it. One that another release wrote
+and this one cannot read refuses too (`unreadable-log-entry`). An abort is not undone
 (`undo-of-an-abort`): run the verb again, and where it stops, the restore point
 the refusal names brings your files back.
 

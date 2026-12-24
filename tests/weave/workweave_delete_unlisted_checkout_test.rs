@@ -337,6 +337,72 @@ fn delete_refuses_over_a_commit_in_a_clone_no_baseline_holds() {
     }
 }
 
+#[test]
+fn delete_names_an_unlisted_clone_that_does_not_open_and_goes_once_it_is_moved_out() {
+    let weave = weave();
+    let s1 = weave.seat("s1");
+    let stray = common::under(&s1, "local/owner/stray");
+    common::git_in(
+        &s1,
+        &["clone", &weave.url("added"), &stray.to_string_lossy()],
+    );
+    std::fs::write(stray.join(".git/HEAD"), "no head\n").unwrap();
+
+    let out = delete(&weave, &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    for part in [
+        "local/owner/stray is a checkout the manifest does not name, and it does not open",
+        "move it out of the workweave",
+    ] {
+        assert!(stderr.contains(part), "{part}:\n{stderr}");
+    }
+    assert!(stray.join("README.md").is_file(), "{stderr}");
+
+    let out_of_the_way = weave.root.parent().unwrap().join("moved-out");
+    std::fs::rename(&stray, &out_of_the_way).unwrap();
+    let out = delete(&weave, &[]);
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
+    assert!(out_of_the_way.join("README.md").is_file());
+}
+
+#[test]
+fn doctor_offers_no_verb_for_an_unlisted_clone_that_does_not_read_until_it_does() {
+    let weave = weave();
+    let s1 = weave.seat("s1");
+    let strays = [
+        common::under(&weave.root, "local/owner/stray"),
+        common::under(&weave.root, "elsewhere/owner/stray"),
+        common::under(&s1, "local/owner/stray"),
+    ];
+    for stray in &strays {
+        let at = stray.to_string_lossy();
+        common::git_in(&s1, &["clone", &weave.url("added"), &at]);
+        std::fs::write(stray.join(".git/HEAD"), "no head\n").unwrap();
+    }
+    let doctor = || cli::describe(&run(&weave.root, &["doctor", "--all"]));
+    let offers = |told: &str| told.matches("/stray --delete`").count();
+
+    let told = doctor();
+    for stray in &strays {
+        let named = format!("{}: a clone no rwv.toml here lists", stray.display());
+        assert!(told.contains(&named), "{named}:\n{told}");
+    }
+    assert_eq!(offers(&told), 0, "{told}");
+
+    for stray in &strays {
+        std::fs::write(stray.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    }
+    let told = doctor();
+    assert_eq!(offers(&told), strays.len(), "{told}");
+    succeed(
+        &weave.root,
+        &["member", "remove", "local/owner/stray", "--delete"],
+    );
+    assert!(!strays[0].exists());
+}
+
 /// Control: what is outside the manifest and holds nothing does not block.
 #[test]
 fn a_clean_unlisted_checkout_does_not_block_delete() {

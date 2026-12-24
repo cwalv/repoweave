@@ -102,6 +102,7 @@ Designed: `dir`, `store`, `is_store_home`, `resolve`, `view`, `plan_bring`, `bri
 - `files_stand_at_head`: whether a checkout at rest has its files at the commit it stands on, by its own record of its moves and without the edits a view lists, since judging that a member needs no drift refresh would otherwise cost every member a status.
 - `picks`: a version of a conflicted path read region by region as the VCS marks them.
 - `uncompared`: the paths the VCS does not compare, asked of any path, which a view does not list.
+- `refuse_unstorable_edits`: whether every edit can go along to another commit, asked before anything moves, since a view names an edit its backend cannot store like any other.
 - `tracked`: what a checkout writes for each tracked file, which settling and placing read.
 - `place`: files placed over an existing checkout's own, verified and repaired.
 - `release_unreachable`: a hold whose holder this host cannot check, taken over.

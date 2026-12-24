@@ -358,7 +358,8 @@ recorded honestly raises nothing here, however unwise it was.
 
 The full calibration, including how to judge a new concern against it, is
 [`docs/internals/concurrency.md`](docs/internals/concurrency.md); the boundaries
-above are pinned by `tests/process/concurrency_boundaries_test.rs`.
+above are pinned by `tests/process/concurrency_boundaries_test.rs` and
+`tests/source/verbs_that_exclude_and_advise_are_listed_test.rs`.
 
 ## 5. The sync phase machine
 

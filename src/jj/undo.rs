@@ -3,12 +3,13 @@
 //! written into the log, then made; a plan that is made is made whole or
 //! taken back.
 
+mod by_hand;
 mod files;
 mod plan;
 mod told;
 
 use super::log_ref;
-pub(crate) use super::recording::settle_killed;
+pub(crate) use super::recording::{discard_unreadable, settle_killed};
 use super::revert::Prepared;
 use super::store::registered;
 use super::{failed, gix_at, recording, write, JjVcs, OrFailed};
@@ -19,6 +20,7 @@ use crate::vcs::{
     Birth, CheckoutFiles, CommitId, FoundBranch, On, RegistrationRepair, ResolvedRevisionId,
     VcsError,
 };
+pub(crate) use by_hand::by_hand;
 use files::FileGoes;
 use plan::plan;
 use plan::Judged;

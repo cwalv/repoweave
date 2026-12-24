@@ -234,7 +234,7 @@ fn an_undo_of_a_landing_keeps_other_verbs_out_of_the_target() {
     let stood = tips();
     let out = two.run(seat, LAND);
     let said = describe(&out);
-    assert!(!out.status.success(), "{said}");
+    crate::common::cli::refused(&out, repoweave::refusal::RefusalKind::UnfinishedVerb);
     assert!(said.contains("`rwv undo` is not finished in"), "{said}");
     assert!(!said.contains("land --continue"), "{said}");
     assert_eq!(tips(), stood, "{said}");
@@ -243,6 +243,46 @@ fn an_undo_of_a_landing_keeps_other_verbs_out_of_the_target() {
     ok(&held.release());
     ok(&two.run(&two.seats[1], LAND));
     assert!(!two.landed(0) && two.landed(1));
+}
+
+/// A landing that finds another verb's entry unfinished in its target says so
+/// as an unfinished verb, names the way on, and leaves no claim and no
+/// starting state of its own; once the verb it names is killed, the same
+/// landing runs.
+#[test]
+fn a_landing_beside_an_unfinished_verb_names_the_way_on_and_leaves_nothing_behind() {
+    let two = Two::new();
+    ok(&two.run(&two.seats[0], LAND));
+    let landed = landed_entry(&two);
+    let mut undo = two.l.rwv(&["undo", &landed]);
+    undo.env("RWV_TEST_PAUSE_IN", primary(&two.l));
+    let dir = primary(&two.l).parent().unwrap().join("hold-ways");
+    let held = Paused::spawn(undo, "undo-logged", &dir).unwrap_or_else(|e| panic!("{e}"));
+    let project = primary(&two.l).join("projects/proj");
+    let standing = || {
+        [
+            git(&two.l.app, &["for-each-ref", "refs/rwv"]),
+            git(&project, &["for-each-ref", "refs/rwv"]),
+            std::fs::read_dir(project.join(".git/rwv-landings"))
+                .map(|all| all.flatten().count().to_string())
+                .unwrap_or_default(),
+        ]
+    };
+    let stood = standing();
+
+    let out = two.run(&two.seats[1], LAND);
+
+    let said = describe(&out);
+    crate::common::cli::refused(&out, repoweave::refusal::RefusalKind::UnfinishedVerb);
+    assert!(said.contains("`rwv undo` is not finished in"), "{said}");
+    assert!(said.contains("wait for it, then run this again"), "{said}");
+    assert!(
+        !said.contains("abort") && !said.contains("--continue"),
+        "{said}"
+    );
+    assert_eq!(standing(), stood, "{said}");
+    held.kill();
+    ok(&two.run(&two.seats[1], LAND));
 }
 
 /// An undo `entry`, held after its plan is made and before its entry begins.

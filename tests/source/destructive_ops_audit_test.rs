@@ -173,8 +173,8 @@ const ALLOWLIST: &[Allowed] = &[
         file: "adopt.rs",
         pattern: "remove_dir_all",
         count: 2,
-        callers: &[("remove_tree", 4)],
-        justification: "remove_tree, its one caller of remove_dir_all, \
+        callers: &[("remove_adopted_dir", 4)],
+        justification: "remove_adopted_dir, its one caller of remove_dir_all, \
             tried once and again after making read-only files writable, so a \
             reference member's tree goes on Windows too. Its callers: \
             (1) move_whole, where both the old and the new place of a clone \
@@ -1281,13 +1281,28 @@ const ALLOWLIST: &[Allowed] = &[
         file: "jj/pending.rs",
         pattern: "remove_dir_all",
         count: 2,
-        callers: &[],
-        justification: "(1) rwv's own: the directory beside an index where a write \
-            keeps what it replaces, once its note is gone, and a .jj a \
-            killed call left half made, which its mark names and the \
-            store's lock says no other call is making. (2) git's stop \
-            directories in a checkout's git dir, put back from the copy \
-            the note's write kept of them.",
+        callers: &[("remove_own_tree", 3)],
+        justification: "(1) remove_own_tree, rwv's own, which has three callers. \
+            (a) set_aside: the directory beside a checkout's index where \
+            an earlier write kept what it replaced, before this write sets \
+            its own aside; no note stands for the earlier one, since a note \
+            is settled before any write under the store's lock, and a \
+            settle that cannot be done refuses the write. (b) drop_aside: \
+            the same directory once its note is gone, or when setting it \
+            aside failed; a failure is ignored and leaves the directory, \
+            which holds only copies of what a write that has ended \
+            replaced, and the next write at that checkout removes it first \
+            and reports a failure. (c) unmake_half_made: the .jj of a \
+            checkout that a killed call was making, which its mark names \
+            and the store's lock says no other call is making; a .jj holds \
+            jj's own state, never a file of a person's, and the mark goes \
+            only once it is whole. Known and left: the mark is written \
+            before the .jj is there, so where a kill falls between the two \
+            and a person runs `jj git init --colocate` there before the \
+            next rwv, that .jj is theirs, and the next rwv removes it; the \
+            commits' objects stay in git. (2) git's stop directories in a \
+            checkout's git dir, put back from the copy the note's write \
+            kept of them.",
     },
     Allowed {
         file: "jj/pending.rs",
@@ -1466,25 +1481,36 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "jj/checkout/whole.rs",
         pattern: "remove_file",
-        count: 5,
+        count: 6,
         callers: &[],
         justification: "a checkout's file, under the store's lock and after the note \
-            that says what each file held. (1) to (3) one deletion, its \
-            wrapper and that wrapper's only caller: a path the write \
-            leaves without a file, never a directory and never through a \
-            link. (4) and (5) a link, or what stands where a link goes, \
-            about to be written again with what the write gives it.",
+            that says what each file held. (1) to (4) one deletion, its \
+            wrapper and the wrapper's two callers, never a directory and \
+            never through a link: write_files, for a path the write leaves \
+            without a file; and leave, for a path where git's merge stops \
+            and leaves none, which holds only what jj's check_out wrote \
+            there a moment before, every side of it kept in the index \
+            stages and the commits. An untracked or ignored file of a \
+            person's at such a path refuses the write before any file is \
+            written, as the test a_file_at_a_path_both_sides_renamed_away_\
+            is_left_where_it_stands holds for a merge, a copy and a replay; \
+            which line does it is not named here, since taking out the \
+            unmerged paths of Write::in_the_way and the skipped-files check \
+            after check_out, alone and together, left that test green. (5) and (6) a link, or what stands where a link \
+            goes, about to be written again with what the write gives it.",
     },
     Allowed {
         file: "jj/present/converting.rs",
         pattern: "remove_dir_all",
-        count: 3,
+        count: 4,
         callers: &[],
         justification: "a directory of rwv's own inside `.jj`, holding files it \
             converted before the write that puts them in place, never a \
-            file of the user's: (1) once that write is done; (2) and (3) \
-            what a killed move or a killed repair left there, before \
-            the next converts its own.",
+            file of the user's: (1) once that write is done; (2), (3) \
+            and (4) what a killed move, a killed repair or a killed \
+            create left there, before the next makes its own ready. \
+            Repairs::ready_in, the fourth, takes the directory's name, \
+            which its callers give as a constant of rwv's.",
     },
     Allowed {
         file: "jj/present/stops.rs",
@@ -1506,6 +1532,545 @@ const ALLOWLIST: &[Allowed] = &[
             CHERRY_PICK_HEAD and MERGE_MSG once the stopped commit is \
             copied, as git's commit does; (2) each of the names git keeps \
             a stopped operation under, as for the directories above.",
+    },
+    Allowed {
+        file: "jj/store.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "rename_refs: the reflog file this same call copied to the new \
+            branch's name a few lines before, and only where the move that \
+            follows failed and the new name has no tip. The old branch's \
+            log is read and never removed, and rename_branch has refused a \
+            new name that already holds a tip before it calls this, so no \
+            existing branch's log is the one removed.",
+    },
+    Allowed {
+        file: "jj/store.rs",
+        pattern: "remove_dir_all",
+        count: 2,
+        callers: &[("drop_gone_registration", 1)],
+        justification: "(1) drop_gone_registration, called only by the repair of a \
+            gone registration: the registration directory of a linked checkout \
+            whose working directory is gone, never the store's own and \
+            never one a `locked` file marks; what stands in it is the \
+            registration (HEAD, index, rwv's records), the files of the \
+            checkout went with its directory, and git's worktree remove \
+            drops the same for the same callers. (2) remove_checkout: the \
+            private git directory of a checkout whose working directory \
+            already went to the trash, refused where it is the store's \
+            own, where its registration is not that checkout's and where \
+            it is locked; what the checkout held that no branch does, its \
+            edits and an unreached detached HEAD, was kept as a restore \
+            point first, whose tip the logged removal carries.",
+    },
+    Allowed {
+        file: "jj/records.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "release: one op record file, rwv's own note of what a step \
+            did. Asked to keep what is unreached, it first keeps as a \
+            restore point each commit the record names that no branch or \
+            remote-tracking branch reaches; the commits themselves are \
+            never removed, only the note that names them.",
+    },
+    Allowed {
+        file: "jj/present/converting.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "let_the_clock_step: `.jj/rwv-clock`, the empty probe file the \
+            same call wrote a few lines before; nothing of a person's is \
+            at that name.",
+    },
+    Allowed {
+        file: "jj/present/converting/spelling.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "make_way: an untracked file that stands where the target tree \
+            writes the same file under another spelling, only where the \
+            file as git would store it is the blob the target holds for \
+            that path, so the write puts the same bytes back at once; any \
+            other file in the way is left and the write reports it, and \
+            the file's bytes are in the store before it goes.",
+    },
+    Allowed {
+        file: "jj/blobs_tests.rs",
+        pattern: "remove_file",
+        count: 2,
+        callers: &[],
+        justification: "test-only: removes a file of the fixture checkout, and a \
+            stored object of the fixture to make a missing one, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/checkout/tests.rs",
+        pattern: "\"--hard\"",
+        count: 2,
+        callers: &[],
+        justification: "test-only: resets the fixture checkout, in a repository the \
+            test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/checkout/tests.rs",
+        pattern: "\"checkout\"",
+        count: 3,
+        callers: &[],
+        justification: "test-only: switches or restores files of the fixture checkout. \
+            in a repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/checkout/tests.rs",
+        pattern: "\"update-ref\"",
+        count: 5,
+        callers: &[],
+        justification: "test-only: moves and deletes branch refs of the fixture, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/checkout/tests.rs",
+        pattern: "remove_dir_all",
+        count: 2,
+        callers: &[],
+        justification: "test-only: removes directories of the fixture checkouts, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/checkout/tests.rs",
+        pattern: "remove_file",
+        count: 8,
+        callers: &[],
+        justification: "test-only: removes files of the fixture checkouts, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/converting_tests.rs",
+        pattern: "\"checkout\"",
+        count: 2,
+        callers: &[],
+        justification: "test-only: detaches the fixture checkout, in a repository the \
+            test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/converting_tests.rs",
+        pattern: "\"clean\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: names git's setting filter.<name>.clean in the \
+            fixture's config; no git clean is run, in a repository the \
+            test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/converting_tests.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "test-only: removes a mark file the test wrote, in a repository \
+            the test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/integrate/beside_git_tests.rs",
+        pattern: "\"checkout\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: takes one side of a conflict in the fixture, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/integrate/replay_tests.rs",
+        pattern: "\"--hard\"",
+        count: 2,
+        callers: &[],
+        justification: "test-only: resets the fixture checkout, in a repository the \
+            test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/integrate/replay_tests.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "test-only: removes a file of the fixture checkout, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/integrate/stops_beside_git_tests.rs",
+        pattern: "\"--hard\"",
+        count: 3,
+        callers: &[],
+        justification: "test-only: cancels a stop of the fixture or resets it, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/integrate/stops_beside_git_tests.rs",
+        pattern: "remove_file",
+        count: 4,
+        callers: &[],
+        justification: "test-only: removes files of the fixture checkouts and a mark \
+            the test names, in a repository the test made in its own \
+            temporary directory; nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/integrate/tests.rs",
+        pattern: "\"update-ref\"",
+        count: 5,
+        callers: &[],
+        justification: "test-only: moves and deletes the fixture's main, and makes the \
+            main and side of a fixture whose merges have two bases, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/integrate/tests.rs",
+        pattern: "\"--hard\"",
+        count: 2,
+        callers: &[],
+        justification: "test-only: resets the fixture between two runs of the move \
+            it judges, and checks out the files of the merges the criss-cross \
+            fixture made, in a repository the test made in its own temporary \
+            directory; nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/integrate/tests.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "test-only: removes a file of the criss-cross fixture while it \
+            builds the commits the test judges, where a file that is not \
+            there is no error, in a repository the test made in its own \
+            temporary directory; nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/integrate/several_bases_tests.rs",
+        pattern: "\"--hard\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: checks a commit out in a fresh repository the test \
+            made in its own temporary directory, which borrows the objects of \
+            another by alternates and holds no file of anyone's before; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/integrate/tests.rs",
+        pattern: "remove_dir_all",
+        count: 1,
+        callers: &[],
+        justification: "test-only: removes a directory of the fixture checkout, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/listed_tests.rs",
+        pattern: "\"--hard\"",
+        count: 2,
+        callers: &[],
+        justification: "test-only: resets the fixture, in a repository the test made \
+            in its own temporary directory; nothing of a person's can \
+            stand there.",
+    },
+    Allowed {
+        file: "jj/listed_tests.rs",
+        pattern: "\"-D\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: deletes a branch of the fixture, in a repository \
+            the test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/listed_tests.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: makes a log ref in the fixture, in a repository the \
+            test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/listed_tests.rs",
+        pattern: "remove_dir_all",
+        count: 2,
+        callers: &[],
+        justification: "test-only: removes the fixture's `.jj` and a second checkout \
+            the test made, in a repository the test made in its own \
+            temporary directory; nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/moved_elsewhere_tests.rs",
+        pattern: "\"checkout\"",
+        count: 2,
+        callers: &[],
+        justification: "test-only: detaches a fixture checkout, in a repository the \
+            test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/moved_elsewhere_tests.rs",
+        pattern: "\"stash\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: stashes edits the test made in the fixture, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/names_tests.rs",
+        pattern: "\"checkout\"",
+        count: 3,
+        callers: &[],
+        justification: "test-only: switches branches of the fixture, in a repository \
+            the test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/names_tests.rs",
+        pattern: "\"update-ref\"",
+        count: 2,
+        callers: &[],
+        justification: "test-only: moves branch refs of the fixture, in a repository \
+            the test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/names_tests.rs",
+        pattern: "remove_dir_all",
+        count: 1,
+        callers: &[],
+        justification: "test-only: removes a probe directory the test made, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/names_tests.rs",
+        pattern: "remove_file",
+        count: 3,
+        callers: &[],
+        justification: "test-only: removes files of the fixture checkout, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/other_versions_tests.rs",
+        pattern: "\"-D\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: deletes a branch of the fixture, in a repository \
+            the test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/other_versions_tests.rs",
+        pattern: "\"checkout\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: detaches the fixture checkout, in a repository the \
+            test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/other_versions_tests.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: moves a ref of the fixture, in a repository the \
+            test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/pointer_tests.rs",
+        pattern: "remove_dir_all",
+        count: 1,
+        callers: &[],
+        justification: "test-only: removes a directory of the fixture, in a repository \
+            the test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/refit_tests.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: deletes a ref of the fixture, in a repository the \
+            test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/refit_tests.rs",
+        pattern: "remove_dir_all",
+        count: 2,
+        callers: &[],
+        justification: "test-only: removes the fixture's home and its `.git` to make a \
+            store that is gone, in a repository the test made in its own \
+            temporary directory; nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/set_aside_tests.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "test-only: removes links the fixture holds, in a repository \
+            the test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/sparse_tests.rs",
+        pattern: "\"--hard\"",
+        count: 2,
+        callers: &[],
+        justification: "test-only: resets the fixture's twin, in a repository the test \
+            made in its own temporary directory; nothing of a person's can \
+            stand there.",
+    },
+    Allowed {
+        file: "jj/sparse_tests.rs",
+        pattern: "\"checkout\"",
+        count: 3,
+        callers: &[],
+        justification: "test-only: detaches the twin and restores files of the \
+            fixture, in a repository the test made in its own temporary \
+            directory; nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/sparse_tests.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: moves a ref of the fixture, in a repository the \
+            test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/sparse_tests.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "test-only: removes a file of the fixture checkout, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/gits_encodings_tests.rs",
+        pattern: "\"checkout\"",
+        count: 4,
+        callers: &[],
+        justification: "test-only: puts the fixture at a commit, or its files back as git writes \
+            them, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/gits_encodings_tests.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "test-only: removes a file of the fixture for git to write it anew, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/placing_tests.rs",
+        pattern: "\"--hard\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: puts the fixture back before a commit it just made, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/placing_tests.rs",
+        pattern: "remove_file",
+        count: 2,
+        callers: &[],
+        justification: "test-only: removes a placed file to write another there, as an editor \
+            that saves by a rename does, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/whole_trees_tests.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: moves a branch of the fixture under its checkout, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/whole_trees_tests.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "test-only: removes the fixture's index for git to make it anew, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/store_tests.rs",
+        pattern: "\"update-ref\"",
+        count: 5,
+        callers: &[],
+        justification: "test-only: makes, moves and deletes refs of the fixture store. \
+            in a repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/store_tests.rs",
+        pattern: "remove_dir_all",
+        count: 1,
+        callers: &[],
+        justification: "test-only: removes a checkout directory of the fixture, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/store_tests.rs",
+        pattern: "remove_file",
+        count: 3,
+        callers: &[],
+        justification: "test-only: removes files and a log file of the fixture, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/unconverted_tests.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: makes a branch of the fixture, in a repository the \
+            test made in its own temporary directory; nothing of a \
+            person's can stand there.",
+    },
+    Allowed {
+        file: "jj/unsupported_tests.rs",
+        pattern: "\"update-ref\"",
+        count: 3,
+        callers: &[],
+        justification: "test-only: makes and moves branch refs of the fixture, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/unsupported_tests.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "test-only: removes the fixture's index, in a repository the \
+            test made in its own temporary directory; nothing of a \
+            person's can stand there.",
     },
 ];
 

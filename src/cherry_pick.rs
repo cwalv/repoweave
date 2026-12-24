@@ -1806,6 +1806,9 @@ fn ensure_savepoints(
         if let Err(e) = views.store_write(vcs.as_ref(), &dir, |store, _| {
             Ok(((), store.file_savepoints(&key, &filing)?))
         }) {
+            if let Some(own) = crate::refusal::unfinished_beside(&e) {
+                return Err(own);
+            }
             crate::refuse!(
                 RefusalKind::StartingStateUnfiled,
                 "{repo}: its starting state could not be filed again, so the port does not go on: {e:#}\n\

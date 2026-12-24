@@ -914,10 +914,12 @@ fn is_real_dir(entry: &std::fs::DirEntry) -> bool {
     entry.file_type().is_ok_and(|kind| kind.is_dir())
 }
 
-/// Whether some backend opens `dir`: a directory several open is a checkout
-/// all the same, whichever it is.
+/// Whether `dir` is a checkout of some backend: one that several open is, and
+/// one that is there and does not open. One whose store is gone is a dangling
+/// link, which has findings of its own.
 fn is_checkout(dir: &Path) -> bool {
-    !matches!(crate::manifest::VcsType::opening(dir), Ok(None))
+    !crate::workweave::is_dangling_link(dir)
+        && !matches!(crate::manifest::VcsType::opening(dir), Ok(None))
 }
 
 /// VCS repos on disk under `root`, as paths relative to `root`: every repo

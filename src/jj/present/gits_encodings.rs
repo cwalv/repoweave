@@ -10,13 +10,27 @@ use crate::vcs::VcsError;
 use crate::workspace::quoted;
 use gix::bstr::BStr;
 use gix::index::entry::Stage;
+use std::fmt::Display;
 use std::path::Path;
 
-/// A file's `working-tree-encoding`, by who converts it.
+/// A file's `working-tree-encoding`, by who converts it, with the name the
+/// attribute gives it.
 pub(super) enum Encoding {
-    Utf(Utf),
-    /// By the name the attribute gives it.
+    Utf(Utf, String),
     Gits(String),
+}
+
+/// That the file `path` holds what its encoding `name` cannot be read by, as
+/// `why` says: git refuses to store it too.
+pub(super) fn not_in_its_encoding(path: &str, name: &str, why: impl Display) -> VcsError {
+    failed(
+        format!("store {path} as git does"),
+        format!(
+            "git cannot store it either, for it does not read by its attribute \
+             working-tree-encoding={name}: {why}. Save it in that encoding or correct the \
+             attribute, then run the command again"
+        ),
+    )
 }
 
 #[derive(Default)]
@@ -35,17 +49,24 @@ impl Encoder {
     ) -> Result<String, VcsError> {
         let what = format!("store {path} as git does");
         let name = match encoding {
-            Encoding::Utf(utf) => {
-                return utf
-                    .decode(bytes)
-                    .ok_or_else(|| failed(what, "it is not in its working-tree-encoding"))
+            Encoding::Utf(utf, name) => {
+                let read = utf.decode(bytes);
+                return read.ok_or_else(|| {
+                    not_in_its_encoding(
+                        path,
+                        name,
+                        "it is no valid text of that encoding, byte order mark included",
+                    )
+                });
             }
             Encoding::Gits(name) => name,
         };
         let (apart, top) = self.apart(name).map_err(|e| failed(&what, e))?;
-        let id = by_git::store_a_file(top, path, bytes).map_err(|e| {
-            let why = format!("git does not read it by its working-tree-encoding={name}: {e:#}");
-            failed(&what, why)
+        let id = by_git::store_a_file(top, path, bytes).map_err(|e| match e {
+            VcsError::Failed {
+                ran: true, detail, ..
+            } => not_in_its_encoding(path, name, detail),
+            e => failed(&what, e),
         })?;
         String::from_utf8(index::text(apart, id)?).or_failed(&what)
     }
@@ -58,7 +79,7 @@ impl Encoder {
         text: &str,
     ) -> Result<Vec<u8>, VcsError> {
         let name = match encoding {
-            Encoding::Utf(utf) => return Ok(utf.encode(text)),
+            Encoding::Utf(utf, _) => return Ok(utf.encode(text)),
             Encoding::Gits(name) => name,
         };
         let what = format!("write {path} as git does");

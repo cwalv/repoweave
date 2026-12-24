@@ -52,6 +52,15 @@ writes on the jj engine. They are not `StateFile`s: `Log` is their only writer.
 | `<entry>.json` | 30 days, and as long as it is open | the entry, open: each change was published in it before it was made. `--continue` goes on in it and `rwv abort` takes it back; where no operation is recorded, the next verb that writes ends it if all its changes were made and takes them back if not |
 | `<entry>.json.running` | one run of the verb | the file, with nobody holding its lock, which is how the next verb knows the run is over |
 
+When it begins, an entry says of each repo the branch it is on, its tip, and each
+remote's copy of a branch that stands elsewhere than the branch (`Seen`). From the
+last an undo tells what a landing made from what it took in from upstream.
+
+`VERSION` (`src/oplog/entry.rs`) goes up where something an entry says comes to
+mean something else, or a struct in it gets another field. A new kind of `Change`
+or `Ends` does not raise it: a release that does not know the kind reads the head
+of the entry and no more, so it counts as unreadable, by name.
+
 A change is recorded at one of three places: the start of a store's write
 (`src/jj/pending.rs`), the publish of a state file an undo puts back
 (`StatePath`), and the making or removal of a checkout. A write refused before

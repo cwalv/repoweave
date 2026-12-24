@@ -558,8 +558,8 @@ without it.
 
 `scripts/jj-suite.sh` sources the same `scripts/stage-env.sh`, so the suite on the
 jj engine starts from the same cleared environment and fresh `HOME`; what it
-sets for itself (`PATH`, `TMPDIR`, `RUSTUP_TOOLCHAIN`, `CARGO_TARGET_DIR`) is in
-the allowlist and passes. It ends by judging its log with `scripts/jj-judge.py`: a
+sets for itself (`PATH`, `TMPDIR`, `CARGO_TARGET_DIR`) is in the allowlist and
+passes. It ends by judging its log with `scripts/jj-judge.py`: a
 failure `tests/jj-known-failures.tsv` does not list for that engine and system is
 red, and so is a listed one that passed. The head of that script says what else
 is red and what a line of the list holds. `jj-suite.sh all` runs the parts cheapest

@@ -176,6 +176,7 @@ src/integrations/mod.rs	(untokened:integration-channel)	-	3
 src/integrations/pnpm_workspaces.rs	(untokened:integration-channel)	-	2
 src/integrations/static_files.rs	(untokened:integration-channel)	-	1
 src/integrations/uv_workspace.rs	(untokened:integration-channel)	-	3
+src/jj/recording.rs	unreadable-log-entry	tests/weave/leave_test.rs	1
 src/jj/undo.rs	undo-failed	-	1
 src/land.rs	(bare)	-	1
 src/land.rs	(untokened:internal-invariant)	-	1
@@ -274,10 +275,10 @@ src/oplog/entry.rs	continue-goes-on	-	1
 src/oplog/mod.rs	(untokened:environment-passthrough)	-	1
 src/oplog/mod.rs	(untokened:internal-invariant)	-	6
 src/oplog/mod.rs	resume-contradicts-record	tests/kill_matrix/kill_matrix_test.rs	1
-src/oplog/mod.rs	unfinished-verb	tests/weave/leave_test.rs	1
+src/oplog/mod.rs	unfinished-verb	tests/vcs/jj_landings_at_once_test.rs	1
 src/oplog/mod.rs	unreadable-log-entry	tests/weave/leave_test.rs	2
 src/oplog/running.rs	(untokened:internal-invariant)	-	1
-src/oplog/running.rs	unfinished-verb	tests/weave/leave_test.rs	1
+src/oplog/running.rs	unfinished-verb	tests/vcs/jj_landings_at_once_test.rs	1
 src/owned_state.rs	derivation-inputs-moved	tests/integrations/derivation_inputs_moved_repair_test.rs	1
 src/owned_state.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/owned_state.rs	unreadable-owned-state	-	2
@@ -334,6 +335,7 @@ src/refusal.rs	reserved-repo-path	tests/docs/refusal_arrival_test.rs	1
 src/refusal.rs	revision-not-found	-	2
 src/refusal.rs	selector-matched-nothing	tests/doctor/status_selector_test.rs	1
 src/refusal.rs	uncompilable-selector	-	1
+src/refusal.rs	unfinished-verb	tests/vcs/jj_landings_at_once_test.rs	2
 src/refusal.rs	unknown-role	-	1
 src/refusal.rs	unrenderable-name	tests/docs/refusal_arrival_test.rs	2
 src/registry.rs	unresolvable-repo-source	tests/docs/doc_claims_clone_test.rs	1
@@ -409,7 +411,7 @@ src/undo.rs	no-such-log-entry	-	1
 src/undo.rs	nothing-to-undo	-	2
 src/undo.rs	undo-blocked	tests/weave/leave_test.rs	1
 src/undo.rs	undo-of-an-abort	-	1
-src/undo.rs	unfinished-verb	tests/weave/leave_test.rs	1
+src/undo.rs	unfinished-verb	tests/vcs/jj_landings_at_once_test.rs	1
 src/update.rs	(untokened:environment-passthrough)	-	1
 src/update.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	3
 src/update_remote.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	3

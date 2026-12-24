@@ -110,6 +110,9 @@ impl Op {
                     });
                 }
                 op_state::release_acquired(&held);
+                if let Some(own) = crate::refusal::unfinished_beside(&e) {
+                    return Err(own);
+                }
                 crate::refuse!(
                     RefusalKind::StartingStateUnfiled,
                     "could not file a starting state in {}, so the operation did not start: {e:#}",
@@ -179,6 +182,9 @@ impl Op {
             if let Err(e) = views.store_write(&**vcs, dir, |store, _| {
                 Ok(((), store.file_savepoints(&key, &filing)?))
             }) {
+                if let Some(own) = crate::refusal::unfinished_beside(&e) {
+                    return Err(own);
+                }
                 crate::refuse!(
                     RefusalKind::StartingStateUnfiled,
                     "could not file the starting state of {} the operation began filing, so it does \

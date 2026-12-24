@@ -22,10 +22,6 @@ on:
 permissions:
   contents: read
 
-env:
-  # jj-lib needs a newer rustc than rust-toolchain.toml pins.
-  RUSTUP_TOOLCHAIN: stable
-
 jobs:
   linux:
     name: ${{ matrix.engine }} on Linux, ${{ matrix.part }}
@@ -50,8 +46,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install Rust
-        run: rustup toolchain install stable --profile minimal
+      - name: Install Rust (pinned by rust-toolchain.toml)
+        run: rustup show
       - uses: astral-sh/setup-uv@v5
       - uses: actions/setup-go@v5
         with:
@@ -94,8 +90,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install Rust
-        run: rustup toolchain install stable --profile minimal
+      - name: Install Rust (pinned by rust-toolchain.toml)
+        run: rustup show
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: jj-windows-check
@@ -130,8 +126,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install Rust
-        run: rustup toolchain install stable --profile minimal
+      - name: Install Rust (pinned by rust-toolchain.toml)
+        run: rustup show
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: jj-windows

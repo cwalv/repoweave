@@ -67,6 +67,12 @@ pub(crate) enum Refused {
         commit: CommitId,
     },
     AlreadyUndone,
+    /// Commits made on a branch since, each with its subject, on top of what
+    /// the entry left it at.
+    BuiltOn {
+        name: String,
+        commits: Vec<String>,
+    },
 }
 
 fn branch(name: &str) -> &str {
@@ -78,7 +84,9 @@ impl Refused {
     pub(in crate::jj) fn way(&self) -> Option<String> {
         let at = |dir: &PathBuf| crate::workspace::quoted(dir);
         Some(match self {
-            Self::RefMoved { at: Some(_), .. } | Self::RecordChanged { .. } => {
+            Self::RefMoved { at: Some(_), .. }
+            | Self::RecordChanged { .. }
+            | Self::BuiltOn { .. } => {
                 "undo first what changed it: `rwv undo --list` names each verb that has an entry"
                     .to_owned()
             }
@@ -136,6 +144,7 @@ impl Refused {
             | Self::EditsHeld { .. }
             | Self::HoldsEdits { .. }
             | Self::CommitGone { .. }
+            | Self::BuiltOn { .. }
             | Self::AlreadyUndone => false,
         }
     }
@@ -228,6 +237,14 @@ impl std::fmt::Display for Refused {
                 write!(f, "commit {} is not here any more", commit.short())
             }
             Self::AlreadyUndone => f.write_str("it is undone already"),
+            Self::BuiltOn { name, commits } => {
+                let count = match commits.len() {
+                    1 => "1 commit".to_owned(),
+                    n => format!("{n} commits"),
+                };
+                let (name, commits) = (branch(name), commits.join(", "));
+                write!(f, "{name} has {count} made since on top of it: {commits}")
+            }
         }
     }
 }

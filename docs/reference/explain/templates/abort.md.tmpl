@@ -150,6 +150,11 @@ starting state and restore point the repos hold. Once no record claims a startin
 `rwv doctor --fix` keeps each tip it holds that no branch reaches as a restore point
 and drops it. Where the record reads, the flag is refused.
 
+The same flag drops an entry of the operation log this rwv cannot read and that
+is not finished (`unreadable-log-entry`). It then does only that: nothing is moved
+back, a commit only that entry held is kept as a restore point it names, and an
+operation that is in progress stays so.
+
 ### A starting state left after its operation ended
 
 A starting state an earlier release kept after its operation completed (a

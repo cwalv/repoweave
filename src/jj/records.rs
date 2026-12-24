@@ -73,7 +73,19 @@ pub(super) fn file_savepoints(
     key: &SavepointKey,
     filing: &[SavepointFiling],
 ) -> Result<Effect, VcsError> {
-    crate::oplog::running::refuse_beside().or_failed("begin beside another verb")?;
+    crate::oplog::running::refuse_beside().map_err(|e| {
+        match crate::refusal::kind_of(&e) == Some(crate::refusal::RefusalKind::UnfinishedVerb) {
+            true => VcsError::Refused {
+                repo: common_dir.to_path_buf(),
+                refusal: Box::new(crate::vcs::Refusal {
+                    why: Why::UnfinishedBeside(format!("{e:#}")),
+                    now: None,
+                    effect: None,
+                }),
+            },
+            false => failed("begin beside another verb", format!("{e:#}")),
+        }
+    })?;
     let repo = gix_at(common_dir)?;
     let before = savepoints(&repo, key)?;
     let mut moves: Vec<RefMove> = Vec::new();
