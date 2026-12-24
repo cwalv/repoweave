@@ -5,27 +5,20 @@
 //! is written again, and its tree says which commits the verb made copies of.
 
 use super::present::head::{self, RefMove};
-use super::{failed, gix_at, records, OrFailed};
-use crate::git::shared::running_git::run_bytes;
+use super::{commit_id, failed, gix_at, oid, pending, records, OrFailed};
 use crate::git::shared::RwvRef;
 use crate::oplog::entry::Part;
 use crate::oplog::{Change, Entry};
 use crate::vcs::{
     Backup, BackupSource, CommitId, RawRefName, RestorePointMark, StoreOps, StoreView, VcsError,
 };
+use gix::objs::tree::EntryKind;
 use std::collections::BTreeSet;
 use std::path::Path;
 
 const REPLAYS: &str = "replays";
 const KEEP: &str = "keep what a log entry goes back to";
-
-fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, VcsError> {
-    run_bytes(args, dir, &[], &[])
-}
-
-fn git_text(dir: &Path, args: &[&str]) -> Result<String, VcsError> {
-    git(dir, args).map(|out| String::from_utf8_lossy(&out).trim().to_owned())
-}
+const READ: &str = "read a log entry's commit";
 
 fn utf8(bytes: &[u8]) -> Result<String, VcsError> {
     String::from_utf8(bytes.to_vec()).map_err(|_| {
@@ -57,65 +50,67 @@ fn ref_name(entry: &str) -> Result<String, VcsError> {
     Ok(format!("{}{entry}", RwvRef::Log.prefix()))
 }
 
-fn standing_commit(dir: &Path, ref_name: &str) -> Result<Option<String>, VcsError> {
-    let listed = git_text(dir, &["for-each-ref", "--format=%(objectname)", ref_name])?;
-    Ok((!listed.is_empty()).then_some(listed))
+fn standing_commit(dir: &Path, ref_name: &str) -> Result<Option<CommitId>, VcsError> {
+    head::tip(&gix_at(dir)?, ref_name)
 }
 
 /// The commit an entry's ref names, or the one it is to name first.
 struct LogCommit {
-    id: Option<String>,
-    tree: String,
-    parents: BTreeSet<String>,
+    id: Option<CommitId>,
+    tree: gix::ObjectId,
+    parents: BTreeSet<CommitId>,
     message: String,
 }
 
 impl LogCommit {
-    fn of(dir: &Path, entry: &str) -> Result<Self, VcsError> {
+    fn of(git: &gix::Repository, dir: &Path, entry: &str) -> Result<Self, VcsError> {
         let Some(id) = standing_commit(dir, &ref_name(entry)?)? else {
+            let tree = git.write_object(gix::objs::Tree::empty()).or_failed(KEEP)?;
             return Ok(Self {
                 id: None,
-                tree: git_text(dir, &["mktree"])?,
+                tree: tree.detach(),
                 parents: BTreeSet::new(),
                 message: format!("rwv log entry {entry}\n"),
             });
         };
-        let text = git_text(dir, &["rev-list", "--parents", "-n", "1", &id])?;
+        let commit = git.find_commit(oid(&id)).or_failed(READ)?;
         Ok(Self {
-            tree: git_text(dir, &["rev-parse", &format!("{id}^{{tree}}")])?,
-            parents: text.split(' ').skip(1).map(str::to_owned).collect(),
-            message: message_of(dir, &id)?,
+            tree: commit.tree_id().or_failed(READ)?.detach(),
+            parents: commit.parent_ids().map(commit_id).collect(),
+            message: message_of(&commit)?,
             id: Some(id),
         })
     }
 
     /// Move the entry's ref from the commit this was read from to one of what
     /// this says now.
-    fn write(&self, dir: &Path, entry: &str) -> Result<(), VcsError> {
-        let mut args = vec!["commit-tree", self.tree.as_str()];
-        for parent in &self.parents {
-            args.extend(["-p", parent.as_str()]);
-        }
-        args.extend(["-F", "-"]);
-        let identity = [
-            ("GIT_AUTHOR_NAME", "rwv"),
-            ("GIT_AUTHOR_EMAIL", "rwv@localhost"),
-            ("GIT_COMMITTER_NAME", "rwv"),
-            ("GIT_COMMITTER_EMAIL", "rwv@localhost"),
-        ];
-        let made = run_bytes(&args, dir, self.message.as_bytes(), &identity)?;
-        let commit = String::from_utf8_lossy(&made).trim().to_owned();
-        let before = self.id.as_deref().unwrap_or("");
-        git(dir, &["update-ref", &ref_name(entry)?, &commit, before]).map(drop)
+    fn write(&self, git: &gix::Repository, entry: &str) -> Result<(), VcsError> {
+        let by = gix::actor::Signature {
+            name: "rwv".into(),
+            email: "rwv@localhost".into(),
+            time: gix::date::Time::now_local_or_utc(),
+        };
+        let commit = gix::objs::Commit {
+            tree: self.tree,
+            parents: self.parents.iter().map(oid).collect(),
+            author: by.clone(),
+            committer: by,
+            encoding: None,
+            message: self.message.as_str().into(),
+            extra_headers: Vec::new(),
+        };
+        let made = git.write_object(commit).or_failed(KEEP)?;
+        let to = RefMove {
+            name: ref_name(entry)?,
+            from: self.id.clone(),
+            to: Some(commit_id(made)),
+        };
+        head::move_refs(&pending::enter(git)?, &[to], "rwv: log entry")
     }
 }
 
-fn message_of(dir: &Path, commit: &str) -> Result<String, VcsError> {
-    let whole = utf8(&git(dir, &["cat-file", "commit", commit])?)?;
-    let (_, message) = whole
-        .split_once("\n\n")
-        .ok_or_else(|| failed("read a log entry's commit", "it has no message"))?;
-    Ok(message.to_owned())
+fn message_of(commit: &gix::Commit<'_>) -> Result<String, VcsError> {
+    utf8(commit.message_raw().or_failed(READ)?)
 }
 
 /// Keep `commits`, and what they reach, for as long as the entry `entry` is
@@ -148,22 +143,35 @@ fn hold_saying(
     commits: &[CommitId],
     part: Option<String>,
 ) -> Result<(), VcsError> {
-    let mut to = LogCommit::of(dir, entry)?;
+    let git = gix_at(dir)?;
+    let mut to = LogCommit::of(&git, dir, entry)?;
     let said = part.map(|part| format!("rwv log entry {entry}\n\n{part}\n"));
     let news = said.filter(|said| *said != to.message);
-    let mut args = vec!["merge-base", "--independent"];
-    args.extend(to.parents.iter().map(String::as_str));
-    args.extend(commits.iter().map(CommitId::as_str));
-    let parents: BTreeSet<String> = match args.len() {
-        2 => BTreeSet::new(),
-        _ => git_text(dir, &args)?.lines().map(str::to_owned).collect(),
-    };
+    let mut parents = to.parents.clone();
+    parents.extend(commits.iter().cloned());
+    if parents != to.parents {
+        parents = that_no_other_reaches(&git, &parents)?;
+    }
     if parents == to.parents && news.is_none() {
         return Ok(());
     }
     to.parents = parents;
     to.message = news.unwrap_or(to.message);
-    to.write(dir, entry)
+    to.write(&git, entry)
+}
+
+fn that_no_other_reaches(
+    git: &gix::Repository,
+    commits: &BTreeSet<CommitId>,
+) -> Result<BTreeSet<CommitId>, VcsError> {
+    let mut found = BTreeSet::new();
+    for commit in commits {
+        let others = commits.iter().filter(|other| *other != commit).map(oid);
+        if records::none_reaches(git, commit, others.collect())? {
+            found.insert(commit.clone());
+        }
+    }
+    Ok(found)
 }
 
 /// The part of each log entry the repo at `common_dir` keeps, by the entry's
@@ -184,7 +192,8 @@ pub(crate) fn parts(common_dir: &Path) -> Result<Vec<(String, String)>, VcsError
 }
 
 fn part_in(dir: &Path, held: &CommitId) -> Result<String, VcsError> {
-    let message = message_of(dir, held.as_str())?;
+    let git = gix_at(dir)?;
+    let message = message_of(&git.find_commit(oid(held)).or_failed(READ)?)?;
     let part = message.split_once("\n\n").map(|(_, part)| part.to_owned());
     Ok(part.unwrap_or_default())
 }
@@ -242,13 +251,16 @@ impl Replays {
         Some(found)
     }
 
-    fn held_by(dir: &Path, commit: &str) -> Result<Self, VcsError> {
-        let listed = git_text(dir, &["ls-tree", "--object-only", commit, REPLAYS])?;
-        if listed.is_empty() {
+    fn held_by(dir: &Path, commit: &CommitId) -> Result<Self, VcsError> {
+        let what = "read a log entry's replays";
+        let git = gix_at(dir)?;
+        let tree = git.find_commit(oid(commit)).or_failed(what)?;
+        let tree = tree.tree().or_failed(what)?;
+        let Some(held) = tree.lookup_entry_by_path(REPLAYS).or_failed(what)? else {
             return Ok(Self::default());
-        }
-        let text = utf8(&git(dir, &["cat-file", "blob", &listed])?)?;
-        Self::parse(&text).ok_or_else(|| failed("read a log entry's replays", "they are torn"))
+        };
+        let text = utf8(&held.object().or_failed(what)?.data)?;
+        Self::parse(&text).ok_or_else(|| failed(what, "they are torn"))
     }
 
     /// Every copy made of `commit`, and of those copies in turn.
@@ -284,23 +296,15 @@ pub(crate) fn replayed(dir: &Path, entry: &str, replays: &Replays) -> Result<(),
     if all == held {
         return Ok(());
     }
-    let blob = git_text_with_input(
-        dir,
-        &["hash-object", "-w", "-t", "blob", "--stdin"],
-        all.render().as_bytes(),
-    )?;
-    let mut to = LogCommit::of(dir, entry)?;
-    let own = format!("\t{REPLAYS}");
-    let listed = git(dir, &["ls-tree", "-z", &to.tree])?;
-    let others = listed.split_inclusive(|b| *b == 0).filter(|line| {
-        !line
-            .strip_suffix(&[0])
-            .is_some_and(|l| l.ends_with(own.as_bytes()))
-    });
-    let mut listing: Vec<u8> = others.flatten().copied().collect();
-    listing.extend_from_slice(format!("100644 blob {blob}\t{REPLAYS}\0").as_bytes());
-    to.tree = git_text_with_input(dir, &["mktree", "-z"], &listing)?;
-    to.write(dir, entry)
+    let git = gix_at(dir)?;
+    let blob = git.write_blob(all.render()).or_failed(KEEP)?;
+    let mut to = LogCommit::of(&git, dir, entry)?;
+    let tree = git.find_tree(to.tree).or_failed(KEEP)?;
+    let mut tree = tree.edit().or_failed(KEEP)?;
+    tree.upsert(REPLAYS, EntryKind::Blob, blob)
+        .or_failed(KEEP)?;
+    to.tree = tree.write().or_failed(KEEP)?.detach();
+    to.write(&git, entry)
 }
 
 /// Let go of what each entry no longer in the log held. Where its ref is the
@@ -325,7 +329,7 @@ pub(crate) fn let_go(
     let logged = in_log()?;
     let mut replays = Replays::default();
     for (_, held) in &refs {
-        replays.join(Replays::held_by(common_dir, held.as_str())?);
+        replays.join(Replays::held_by(common_dir, held)?);
     }
     refs.retain(|(name, _)| !logged.contains(&name[root.len()..]));
     let view = store.view()?;
@@ -339,7 +343,7 @@ pub(crate) fn let_go(
         // A republish drops the `rebased` one, so what only that one would hold
         // is a last copy still.
         let last = last_to_reach(common_dir, &held, &replays)?;
-        for (branch, was) in Replays::held_by(common_dir, held.as_str())?.branches {
+        for (branch, was) in Replays::held_by(common_dir, &held)?.branches {
             let branch = RawRefName::new(branch);
             if awaits_republish(common_dir, &view, &branch, &was)? {
                 let source = BackupSource::Branch(branch);
@@ -375,7 +379,7 @@ fn awaits_republish(
         return Ok(false);
     };
     let repo = gix_at(common_dir)?;
-    let left = |tip| records::beyond(&repo, &[super::oid(tip)], vec![super::oid(now)]);
+    let left = |tip| records::beyond(&repo, &[oid(tip)], vec![oid(now)]);
     Ok(!left(published)?.is_disjoint(&left(was)?))
 }
 
@@ -402,15 +406,15 @@ fn last_to_reach(common_dir: &Path, held: &CommitId, replays: &Replays) -> Resul
     let repo = gix_at(common_dir)?;
     let holders = records::reached_from(&repo)?;
     let commit = repo
-        .find_commit(super::oid(held))
+        .find_commit(oid(held))
         .or_failed("read a log entry's commit")?;
-    let parents = commit.parent_ids().map(|id| super::commit_id(id.detach()));
+    let parents = commit.parent_ids().map(|id| commit_id(id.detach()));
     let parents: Vec<_> = taken_away(common_dir, held, parents.collect())?;
     let parents: Vec<_> = parents.iter().map(super::oid).collect();
     for unreached in records::beyond(&repo, &parents, holders.clone())? {
         let mut held_on = false;
         for copy in replays.copies_of(&unreached) {
-            held_on |= repo.find_commit(super::oid(&copy)).is_ok()
+            held_on |= repo.find_commit(oid(&copy)).is_ok()
                 && !records::none_reaches(&repo, &copy, holders.clone())?;
         }
         if !held_on {
@@ -418,10 +422,6 @@ fn last_to_reach(common_dir: &Path, held: &CommitId, replays: &Replays) -> Resul
         }
     }
     Ok(false)
-}
-
-fn git_text_with_input(dir: &Path, args: &[&str], input: &[u8]) -> Result<String, VcsError> {
-    run_bytes(args, dir, input, &[]).map(|out| String::from_utf8_lossy(&out).trim().to_owned())
 }
 
 #[cfg(all(test, unix))]

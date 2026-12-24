@@ -3668,6 +3668,13 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "only a landing records that its target moved.",
     },
     Row {
+        point: "log-let-go",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: true,
+        elsewhere: "passed only where the jj engine runs a landing or its abort whose changes the log holds, between giving up the target's lease and its claim; tests/vcs/jj_landings_at_once_test.rs kills there.",
+    },
+    Row {
         point: "log-round-ended",
         cells: &[],
         same_as: &[],
@@ -4069,6 +4076,20 @@ pub(super) const POINTS: &[Row] = &[
         same_as: &["land_taken_own", "land_for_one_run", "land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "only a landing that fast-forwards a checked-out target; a landing as refs moves refs and does not pass it.",
+    },
+    Row {
+        point: "undo-ended",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: true,
+        elsewhere: "passed only by rwv undo, which the jj engine alone runs, once its entry ended; tests/vcs/jj_undo_test.rs kills there.",
+    },
+    Row {
+        point: "undo-part-made",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: true,
+        elsewhere: "passed only by rwv undo, which the jj engine alone runs, after each part it makes; tests/vcs/jj_undo_test.rs kills there.",
     },
 ];
 

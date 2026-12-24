@@ -304,6 +304,9 @@ fn put_back(
     }
     let to = saved.commit().cloned().expect("it names a commit");
     let in_the_way = in_the_way(&git, now.on.commit(), &to)?;
+    // jj replaces what its record of the files holds, a stop's own additions
+    // too, and would not write such a file back once it is cleared.
+    let clears = session.has_no_record_of(&in_the_way)?;
     let mut takes = None;
     if now.edits.iter().any(|e| e.kind != EditKind::Untracked)
         || now.stopped.is_some()
@@ -353,7 +356,7 @@ fn put_back(
             moves: moved.into_iter().map(|(m, _)| m).collect(),
             message: Some(format!("reset: moving to {to}")),
             edits: Edits::Dropped,
-            clears: in_the_way,
+            clears,
             takes,
             stop: Stop::Ends,
             ..Settle::at(saved)

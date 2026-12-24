@@ -264,15 +264,15 @@ impl Log {
         Ok(done)
     }
 
-    /// Refuse where a workspace of `new` has an open entry other than the one
-    /// `new` takes back, and where that one cannot be read. `own` is the entry
-    /// `new` is written as, where it is.
-    fn refuse_beside(&self, new: &New, own: Option<&str>) -> anyhow::Result<()> {
-        if let Some(target) = &new.takes_back {
-            self.entry(target)?;
-        }
+    /// Refuse where one of `workspaces` has an open entry that is none of
+    /// `but`.
+    pub(crate) fn refuse_beside(
+        &self,
+        workspaces: &[String],
+        but: &[Option<&str>],
+    ) -> anyhow::Result<()> {
         let seeing = self.see()?;
-        for workspace in &new.workspaces {
+        for workspace in workspaces {
             let mut unreadable = seeing.unreadable.iter();
             if let Some(open) = unreadable.find(|u| u.open_in(workspace, &seeing.states)) {
                 crate::refuse!(RefusalKind::UnreadableLogEntry, "{open}");
@@ -280,8 +280,7 @@ impl Log {
             let open = seeing.entries.iter().find(|e| {
                 is_open(&seeing.states[&e.head.id])
                     && e.head.workspaces.contains(workspace)
-                    && new.takes_back.as_ref() != Some(&e.head.id)
-                    && own != Some(e.head.id.as_str())
+                    && !but.contains(&Some(e.head.id.as_str()))
             });
             if let Some(Entry { verb, head, .. }) = open {
                 crate::refuse!(
@@ -317,7 +316,11 @@ impl Log {
             ends: Some(Ends::Whole),
         };
         let writing = self.begin_at(now_ms(), new.clone(), vec![round])?;
-        if let Err(e) = self.refuse_beside(&new, Some(&writing.entry.head.id)) {
+        let but = [
+            new.takes_back.as_deref(),
+            Some(writing.entry.head.id.as_str()),
+        ];
+        if let Err(e) = self.refuse_beside(&new.workspaces, &but) {
             durable_file::remove_named(&writing.path)
                 .with_context(|| format!("removing {}", writing.path.display()))?;
             return Err(e);
@@ -327,7 +330,10 @@ impl Log {
     }
 
     fn begin_at(&self, now: u64, new: New, rounds: Vec<Round>) -> anyhow::Result<Writing> {
-        self.refuse_beside(&new, None)?;
+        if let Some(target) = &new.takes_back {
+            self.entry(target)?;
+        }
+        self.refuse_beside(&new.workspaces, &[new.takes_back.as_deref()])?;
         std::fs::create_dir_all(&self.dir)
             .with_context(|| format!("creating {}", self.dir.display()))?;
         for attempt in 0..SUFFIX_TRIES {

@@ -1185,21 +1185,6 @@ const ALLOWLIST: &[Allowed] = &[
     },
     Allowed {
         file: "jj/log_ref.rs",
-        pattern: "\"update-ref\"",
-        count: 1,
-        callers: &[],
-        justification: "LogCommit::write: moves one log entry's own \
-            ref, refs/rwv/log/<entry>, from the commit it was read from to \
-            the commit just made, by compare-and-swap, so a ref another \
-            process moved meanwhile fails it and a ref that was absent is \
-            created only where still absent. The new commit's tree is the old \
-            one with the replays line added or replaced, its \
-            parents are the old ones reduced by merge-base --independent, \
-            which drops only a parent reachable from one that stays, and the \
-            old commit stays an object. No branch, HEAD or other ref moves.",
-    },
-    Allowed {
-        file: "jj/log_ref.rs",
         pattern: "remove_dir_all",
         count: 1,
         callers: &[],

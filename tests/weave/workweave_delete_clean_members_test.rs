@@ -1,7 +1,9 @@
 //! Retiring a seat writes nothing in a member that holds nothing to keep:
 //! `workweave delete` and `land --retire` create no object in a clean
-//! member's store, and a member holding work still gets its restore point.
+//! member's store but what the operation log keeps of the retire itself, and a
+//! member holding work still gets its restore point.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -120,19 +122,36 @@ fn weave() -> Weave {
     weave
 }
 
-fn objects(store: &Path) -> u64 {
-    let counted = common::git_in(store, &["count-objects", "-v"]);
-    ["count", "in-pack"]
-        .iter()
-        .map(|key| {
-            counted
-                .lines()
-                .find_map(|l| l.strip_prefix(&format!("{key}: ")))
-                .unwrap()
-                .parse::<u64>()
-                .unwrap()
-        })
-        .sum()
+/// Every object in `store`, reached or not.
+fn objects(store: &Path) -> BTreeSet<String> {
+    let all = "--batch-check=%(objectname)";
+    let listed = common::git_in(store, &["cat-file", "--batch-all-objects", all]);
+    listed.lines().map(str::to_owned).collect()
+}
+
+/// The objects made in `store` since it held `before`, without each commit that
+/// says which entry of the operation log it keeps, and what that commit alone
+/// holds.
+fn made(root: &Path, store: &Path, before: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut made: BTreeSet<String> = objects(store).difference(before).cloned().collect();
+    let log = std::fs::read_dir(root.join(".rwv/log"));
+    let entries = log.into_iter().flatten().map(|file| file.unwrap().path());
+    let says: Vec<String> = entries
+        .filter(|file| file.extension().is_some_and(|ext| ext == "json"))
+        .map(|file| format!("rwv log entry {}", file.file_stem().unwrap().display()))
+        .collect();
+    for object in made.clone() {
+        if common::git_in(store, &["cat-file", "-t", &object]).trim() != "commit" {
+            continue;
+        }
+        let subject = common::git_in(store, &["log", "-1", "--format=%s", &object]);
+        if says.iter().any(|says| says == subject.trim()) {
+            let tree = common::git_in(store, &["rev-parse", &format!("{object}^{{tree}}")]);
+            made.remove(&object);
+            made.remove(tree.trim());
+        }
+    }
+    made
 }
 
 fn backups(store: &Path) -> String {
@@ -154,8 +173,8 @@ fn delete_of_a_clean_seat_creates_no_object_in_any_member() {
         &["workweave", "delete", "--project", PROJECT, "s1"],
     );
 
-    assert_eq!(stores.clone().map(|s| objects(&s)), before);
-    for store in &stores {
+    for (store, before) in stores.iter().zip(&before) {
+        assert_eq!(made(&weave.root, store, before), BTreeSet::new());
         assert_eq!(backups(store), "");
     }
 }
@@ -172,8 +191,8 @@ fn retire_of_a_clean_seat_creates_no_object_in_any_member() {
 
     succeed(&s1, &["land", "--retire"]);
 
-    assert_eq!(stores.clone().map(|s| objects(&s)), before);
-    for store in &stores {
+    for (store, before) in stores.iter().zip(&before) {
+        assert_eq!(made(&weave.root, store, before), BTreeSet::new());
         assert_eq!(backups(store), "");
     }
 }

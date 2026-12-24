@@ -346,6 +346,7 @@ fn a_planned_round_cut_short_says_what_is_left_and_a_recorded_one_refuses() {
     assert_eq!(kind_of(&refused), Some(RefusalKind::ContinueGoesOn));
     let why = refused.to_string();
     assert!(
+        // rwv-advice: not-an-invocation
         why.contains("`rwv land") && why.contains("--continue` goes on"),
         "{why}"
     );

@@ -253,6 +253,7 @@ impl LandingClaim {
         let Self {
             path, op, running, ..
         } = self;
+        let_go()?;
         drop(running);
         release_if_held(&path, &|holder| holder.op == op).map(|_| ())
     }
@@ -292,12 +293,22 @@ impl LandingClaim {
     }
 }
 
+/// The running verb's log entry lets go of what its operation no longer
+/// leases while its claim still keeps the next landing out: one let in before
+/// that would meet the entry once it had begun to move things.
+fn let_go() -> anyhow::Result<()> {
+    #[cfg(feature = "jj-engine")]
+    crate::oplog::running::let_go()?;
+    Ok(())
+}
+
 fn release_matching(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     project_dir: &Path,
     held: &dyn Fn(&Holder) -> bool,
 ) -> anyhow::Result<Vec<std::path::PathBuf>> {
+    let_go()?;
     let mut released = Vec::new();
     for claim in claim_dirs(&claims_dir(vcs, views, project_dir)?)? {
         release_takeovers_held_by(&claim, held)?;
