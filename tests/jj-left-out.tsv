@@ -1,0 +1,3 @@
+# Tests whose failure on the jj engine says nothing about jj, since they wait for a step or a count
+# only the git engine has: `<binary> <test>`, engine, system, tabs between.
+# Written by scripts/jj-judge.py --write-left-out (its head says which they are); do not edit.
