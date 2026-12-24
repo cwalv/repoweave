@@ -8,13 +8,15 @@ use super::integrate::Side;
 use super::present::head::RefMove;
 use super::present::second_opinion::{Decides, First};
 use super::present::stops;
+use super::revert::Refused;
 use super::write::Said;
 use super::write_tests::{killed_at, part, passed, STEPS};
 use super::{gix_at, jj_vcs, undo};
-use crate::oplog::entry::Who;
-use crate::oplog::{running, Change, Entry};
+use crate::git::shared::{RwvRef, RWV_REF_ROOT};
+use crate::oplog::entry::{inverse, Who};
+use crate::oplog::{running, Change, Entry, Log};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RawRefName, VcsError, VcsErrorKind, Why};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -219,15 +221,19 @@ fn held(refused: Result<Vec<String>, VcsError>, why: HeldWhy) -> Vec<String> {
 }
 
 /// The commit `entry` keeps the checkout as it was in, held by the store for as
-/// long as the entry is in the log.
+/// long as the entry is in the log, as is the one of what stands there now.
 fn kept(dir: &Path, entry: &Entry) -> Option<String> {
     let changes = entry.changes();
-    let kept = changes.iter().find_map(|change| match change {
-        Change::WorkingCopy { old, new: None, .. } => old.clone(),
+    let (kept, left) = changes.iter().find_map(|change| match change {
+        Change::WorkingCopy { old, new, .. } => old.clone().zip(new.clone()),
         _ => None,
     })?;
-    let held = format!("refs/rwv/log/{}", entry.head.id);
-    git(dir, &["merge-base", "--is-ancestor", &kept, &held]);
+    let held = format!("{}{}", RwvRef::Log.prefix(), entry.head.id);
+    for commit in [&kept, &left] {
+        git(dir, &["merge-base", "--is-ancestor", commit, &held]);
+    }
+    let left = CommitId::parse(&left).unwrap();
+    assert!(super::checkout::holds(dir, &left).unwrap());
     Some(kept)
 }
 
@@ -315,7 +321,7 @@ fn an_edit_on_a_line_that_comes_in_is_unmerged_and_no_branch_holds_it() {
     }
     assert_eq!(private(&f.dir), before, "nothing notes the conflict");
     assert!(stops::kind(gix_at(&f.dir).unwrap().git_dir()).is_none());
-    assert_eq!(git(&f.dir, &["for-each-ref", "refs/rwv/"]), "");
+    assert_eq!(git(&f.dir, &["for-each-ref", RWV_REF_ROOT]), "");
     f.agrees();
 }
 
@@ -419,6 +425,33 @@ fn what_nothing_incoming_touches_stays_staged_as_it_was() {
         ("edited\n".into(), "edited\n".into())
     );
     f.agrees();
+}
+
+#[test]
+fn what_a_move_leaves_is_kept_where_a_submodule_moves_too() {
+    let points_at = |dir: &Path, at: &str| {
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let entry = format!("160000,{},sub", at.repeat(40));
+        git(dir, &["update-index", "--add", "--cacheinfo", &entry]);
+    };
+    let f = Fixture::with(
+        |dir| points_at(dir, "1"),
+        |dir| {
+            put(dir, "f", &lines(&[(1, "in")]));
+            points_at(dir, "2");
+        },
+    );
+    f.edit("f", &lines(&[(9, "mine")])).git(&["add", "f"]);
+    let before = seen(&f.dir);
+
+    let (done, entry) = f.logged();
+
+    assert_eq!(done.unwrap(), [""; 0]);
+    assert!(git(&f.dir, &["ls-files", "--stage", "sub"]).contains("2222"));
+    let entry = entry.unwrap();
+    assert!(kept(&f.dir, &entry).is_some());
+    undone(&f, &entry).unwrap();
+    assert_eq!(seen(&f.dir), before);
 }
 
 #[test]
@@ -777,11 +810,23 @@ fn primary_of(f: &Fixture) -> &Path {
 }
 
 /// `entry` taken back as `rwv undo` does it, or what stood in the way.
-fn undone(f: &Fixture, entry: &Entry) -> Result<(), Vec<undo::Obstacle>> {
+fn undone(f: &Fixture, entry: &Entry) -> Result<Entry, Vec<undo::Obstacle>> {
     let plan = undo::ended(primary_of(f), entry, true).unwrap()?;
     let who = Who::this_process(&primary_of(f).display().to_string());
-    undo::undo(primary_of(f), entry, plan, Vec::new(), who).unwrap();
-    Ok(())
+    Ok(undo::undo(primary_of(f), entry, plan, Vec::new(), who).unwrap())
+}
+
+/// The files a refused undo names, all of them edits.
+fn named(refused: Result<Entry, Vec<undo::Obstacle>>) -> Vec<String> {
+    let refused = refused.expect_err("an edit stands in the way");
+    let files = |one: &undo::Obstacle| match one {
+        undo::Obstacle::InRepo {
+            why: Refused::EditsHeld { held, .. },
+            ..
+        } => held.iter().map(|held| held.path.clone()).collect(),
+        other => vec![format!("not an edit: {other}")],
+    };
+    refused.iter().flat_map(files).collect()
 }
 
 #[test]
@@ -801,36 +846,462 @@ fn undo_brings_back_edits_that_merged_and_those_nothing_incoming_touched() {
     assert_eq!(seen(&f.dir), before);
 }
 
-#[test]
-fn undo_leaves_edits_in_conflict_as_they_are_and_names_them() {
-    let f = on_the_same_line();
-    let (done, entry) = f.logged();
-    assert_eq!(done.unwrap(), ["f"]);
-    let moved = seen(&f.dir);
+/// [`seen`], each text with the line ends git stores it with.
+fn seen_as_stored(dir: &Path) -> Seen {
+    let mut seen = seen(dir);
+    for text in seen.files.values_mut() {
+        *text = text.replace("\r\n", "\n");
+    }
+    seen
+}
 
-    let obstacles = undone(&f, &entry.unwrap()).unwrap_err();
-
-    let said: Vec<_> = obstacles.iter().map(ToString::to_string).collect();
-    assert!(matches!(&said[..], [one] if one.contains('f')), "{said:?}");
-    assert_eq!(seen(&f.dir), moved);
+/// Checkouts whose edits a move changes, each by its name.
+fn with_edits_that_move() -> Vec<(&'static str, Fixture)> {
+    let merges = Fixture::first_line();
+    merges.edit("f", &lines(&[(9, "mine")])).git(&["add", "f"]);
+    let only_staged = Fixture::first_line();
+    only_staged
+        .edit("f", &lines(&[(5, "staged")]))
+        .git(&["add", "f"])
+        .edit("f", &lines(&[]));
+    let edited_again = Fixture::first_line();
+    edited_again
+        .edit("f", &lines(&[(1, "staged")]))
+        .git(&["add", "f"])
+        .edit("f", &lines(&[(1, "edited")]));
+    let deleted = Fixture::first_line();
+    deleted.git(&["rm", "-q", "f"]);
+    let renamed = Fixture::new(|dir| std::fs::rename(dir.join("f"), dir.join("g")).unwrap());
+    renamed.edit("f", &lines(&[(9, "mine")])).git(&["add", "f"]);
+    let renamed_here = Fixture::first_line();
+    renamed_here.git(&["mv", "f", "g"]);
+    let both_added = Fixture::new(|dir| put(dir, "new", "in\n"));
+    both_added.edit("new", "mine\n").git(&["add", "new"]);
+    let binary = Fixture::with(|dir| put(dir, "b", "\0old"), |dir| put(dir, "b", "\0in"));
+    binary.edit("b", "\0mine");
+    let untracked_here = Fixture::first_line();
+    untracked_here.git(&["rm", "-q", "--cached", "f"]);
+    let same_untracked = Fixture::new(|dir| {
+        put(dir, "f", &lines(&[(1, "in")]));
+        put(dir, "new", "in\n");
+    });
+    same_untracked
+        .edit("new", "in\n")
+        .edit("f", &lines(&[(9, "mine")]));
+    vec![
+        ("taken out of the index here", untracked_here),
+        (
+            "beside what comes in and is there untracked",
+            same_untracked,
+        ),
+        ("staged, and merges", merges),
+        ("staged alone", only_staged),
+        ("staged and edited again", edited_again),
+        ("deleted here", deleted),
+        ("renamed there", renamed),
+        ("renamed here", renamed_here),
+        ("added on both sides", both_added),
+        ("binary", binary),
+        ("in conflict", on_the_same_line()),
+        ("of every kind", with_every_kind_of_edit("")),
+        (
+            "of every kind, converted",
+            with_every_kind_of_edit("* text eol=crlf\n"),
+        ),
+    ]
 }
 
 #[test]
-fn undo_brings_back_a_staged_edit_that_merged_in_its_file_alone() {
+fn undo_brings_back_files_and_index_as_the_move_found_them_and_undone_it_moves_them_again() {
+    for (what, f) in with_edits_that_move() {
+        let before = seen_as_stored(&f.dir);
+        let (done, entry) = f.logged();
+        done.unwrap();
+        let moved = seen_as_stored(&f.dir);
+        assert_ne!(moved, before, "{what}");
+
+        let undo = undone(&f, &entry.unwrap()).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        assert_eq!(seen_as_stored(&f.dir), before, "{what}");
+        f.agrees();
+
+        let again = undone(&f, &undo).unwrap_or_else(|e| panic!("{what}, again: {e:?}"));
+        assert_eq!(seen_as_stored(&f.dir), moved, "{what}, moved again");
+        f.agrees();
+
+        undone(&f, &again).unwrap_or_else(|e| panic!("{what}, and back: {e:?}"));
+        assert_eq!(seen_as_stored(&f.dir), before, "{what}, and back");
+    }
+}
+
+#[test]
+fn undo_names_each_moved_edit_that_was_changed_since_and_changes_nothing() {
+    type Since = fn(&Fixture);
+    let since: [(&str, Since, &[&str]); 5] = [
+        (
+            "a merged edit, edited on",
+            |f| {
+                f.edit("merges", &lines(&[(1, "in"), (5, "since"), (9, "mine")]));
+            },
+            &["merges"],
+        ),
+        (
+            "a merged edit, staged",
+            |f| {
+                f.git(&["add", "merges"]);
+            },
+            &["merges"],
+        ),
+        (
+            "a conflict resolved",
+            |f| {
+                f.edit("f", &lines(&[(1, "both")]));
+            },
+            &["f"],
+        ),
+        (
+            "a conflict taken as it is",
+            |f| {
+                f.git(&["add", "f"]);
+            },
+            &["f"],
+        ),
+        (
+            "two of them",
+            |f| {
+                f.edit("goes", "since\n").edit("merges", "since\n");
+            },
+            &["goes", "merges"],
+        ),
+    ];
+    for (what, since, names) in since {
+        let f = with_every_kind_of_edit("");
+        let (done, entry) = f.logged();
+        done.unwrap();
+        since(&f);
+        let stands = seen(&f.dir);
+
+        assert_eq!(named(undone(&f, &entry.unwrap())), names, "{what}");
+
+        assert_eq!(seen(&f.dir), stands, "{what}");
+    }
+}
+
+fn undo_part_of(f: &Fixture, entry: &Entry) -> serde_json::Value {
+    serde_json::json!({"primary": primary_of(f), "entry": entry.head.id})
+}
+
+fn undo_part(part: &serde_json::Value) {
+    let root = Path::new(part["primary"].as_str().unwrap());
+    let id = part["entry"].as_str().unwrap();
+    let entry = Log::in_primary(root).entry(id).unwrap();
+    let plan = undo::ended(root, &entry, true).unwrap().unwrap();
+    let who = Who::this_process(root.to_str().unwrap());
+    undo::undo(root, &entry, plan, Vec::new(), who).unwrap();
+}
+
+#[test]
+fn an_undo_killed_at_any_step_leaves_every_moved_edit_moved_or_brought_back() {
+    if let Some(part) = part() {
+        return undo_part(&part);
+    }
+    let test =
+        "jj::along_tests::an_undo_killed_at_any_step_leaves_every_moved_edit_moved_or_brought_back";
+    let moved = || {
+        let f = with_every_kind_of_edit("");
+        let before = seen(&f.dir);
+        let (done, entry) = f.logged();
+        done.unwrap();
+        (f, before, entry.unwrap())
+    };
+    let (f, _, entry) = moved();
+    let since = passed().len();
+    undone(&f, &entry).unwrap();
+    let points: BTreeSet<String> = passed().split_off(since).into_iter().collect();
+    assert!(points.contains("store-index"), "{points:?}");
+    for point in points {
+        let (f, before, entry) = moved();
+        let stood = seen(&f.dir);
+        let primary = primary_of(&f);
+        killed_at(&format!("{point}#1"), test, &undo_part_of(&f, &entry));
+
+        undo::settle_killed(primary).unwrap();
+
+        if seen(&f.dir) == stood {
+            undone(&f, &entry).unwrap();
+        }
+        assert_eq!(seen(&f.dir), before, "{point}");
+        f.agrees();
+    }
+}
+
+#[test]
+fn two_moves_of_one_verb_are_undone_together() {
+    for touched_by_the_first in [true, false] {
+        let f = Fixture::first_line();
+        if touched_by_the_first {
+            f.edit("f", &lines(&[(9, "mine")])).git(&["add", "f"]);
+        }
+        f.edit("s", "mine\n").git(&["add", "s"]);
+        let next = f.commit_on(&f.to, "s", "next\n");
+        let before = seen(&f.dir);
+        records_a_sync(&f.dir);
+        assert_eq!(f.moves().unwrap(), [""; 0]);
+        assert_eq!(moves(&f.dir, &f.to, &next).unwrap(), ["s"]);
+        let entry = running::returned(None).unwrap().unwrap();
+
+        undone(&f, &entry).unwrap();
+
+        assert_eq!(seen(&f.dir), before, "{touched_by_the_first}");
+    }
+}
+
+/// A staged edit that merges, one of `t`, which nothing incoming touches, and
+/// a verb that moves the checkout, lets `between` run, and moves it again.
+fn moved_twice(between: impl FnOnce(&Fixture)) -> (Fixture, Seen, Entry) {
     let f = Fixture::first_line();
     f.edit("f", &lines(&[(9, "mine")])).git(&["add", "f"]);
+    f.edit("t", "mine\n");
+    let before = seen(&f.dir);
+    let next = f.commit_on(&f.to, "f", &lines(&[(1, "in again")]));
+    let next = f.commit_on(&next, "s", "next\n");
+    records_a_sync(&f.dir);
+    f.moves().unwrap();
+    between(&f);
+    moves(&f.dir, &f.to, &next).unwrap();
+    let entry = running::returned(None).unwrap().unwrap();
+    (f, before, entry)
+}
+
+#[test]
+fn an_edit_made_between_two_moves_of_one_verb_and_moved_by_the_second_is_named() {
+    type Between = fn(&Fixture);
+    let cases: [(&str, Between, &str); 3] = [
+        (
+            "a moved edit, edited on",
+            |f| {
+                f.edit("f", &lines(&[(1, "in"), (5, "since"), (9, "mine")]));
+            },
+            "f",
+        ),
+        (
+            "a moved edit, staged",
+            |f| {
+                f.git(&["add", "f"]);
+            },
+            "f",
+        ),
+        (
+            "a file that had no edit",
+            |f| {
+                f.edit("s", "since\n");
+            },
+            "s",
+        ),
+    ];
+    for (what, between, path) in cases {
+        let (f, _, entry) = moved_twice(between);
+        let stands = seen(&f.dir);
+
+        assert_eq!(named(undone(&f, &entry)), [path], "{what}");
+
+        assert_eq!(seen(&f.dir), stands, "{what}");
+    }
+}
+
+#[test]
+fn an_edit_made_between_two_moves_that_neither_touches_stays() {
+    let (f, before, entry) = moved_twice(|f| {
+        f.edit("t", "since\n");
+    });
+
+    undone(&f, &entry).unwrap();
+
+    assert_eq!(f.read("t"), "since\n");
+    f.edit("t", "mine\n");
+    assert_eq!(seen(&f.dir), before);
+}
+
+#[test]
+fn an_edit_made_after_a_move_that_was_killed_and_before_it_is_made_again_stays() {
+    let f = with_every_kind_of_edit("");
+    let before = seen(&f.dir);
+    let (done, killed) = f.logged();
+    done.unwrap();
+    let killed = killed.unwrap();
+    undone(&f, &killed).unwrap();
+    f.edit("s", "since\n");
+    let (done, entry) = f.logged();
+    done.unwrap();
+    let mut entry = entry.unwrap();
+    // What a kill between an entry's write and the files' leaves is said so.
+    let mut changes = killed.changes();
+    let mut back = inverse(&changes);
+    back.retain(|change| !matches!(change, Change::WorkingCopy { .. }));
+    changes.extend(back);
+    changes.extend(entry.changes());
+    entry.rounds[0].changes = changes;
+
+    undone(&f, &entry).unwrap();
+
+    assert_eq!(f.read("s"), "since\n");
+    f.edit("s", "edited\n");
+    assert_eq!(seen(&f.dir), before);
+}
+
+#[test]
+fn an_edit_committed_between_two_moves_is_named_where_undo_takes_its_commit_off() {
+    let f = Fixture::first_line();
+    f.edit("f", &lines(&[(9, "mine")])).git(&["add", "f"]);
+    f.edit("s", "mine\n");
+    records_a_sync(&f.dir);
+    f.moves().unwrap();
+    f.git(&["commit", "-qm", "mine", "f"]);
+    let committed = id(&f.dir, "HEAD");
+    let next = f.commit_on(&committed, "s", "next\n");
+    moves(&f.dir, &committed, &next).unwrap();
+    let entry = running::returned(None).unwrap().unwrap();
+
+    let plan = undo::ended(primary_of(&f), &entry, false).unwrap().unwrap();
+    let left = plan.left(primary_of(&f));
+    undone(&f, &entry).unwrap();
+
+    assert_eq!(id(&f.dir, "HEAD"), f.from);
+    assert_eq!(f.status(), " M s");
+    assert_eq!((f.read("s"), f.read("f")), ("mine\n".into(), lines(&[])));
+    assert!(left.iter().any(|line| line.contains(": f.")), "{left:?}");
+}
+
+#[test]
+fn an_undo_killed_before_its_first_write_is_finished_beside_an_edit_it_does_not_touch() {
+    if let Some(part) = part() {
+        return undo_part(&part);
+    }
+    let test = "jj::along_tests::an_undo_killed_before_its_first_write_is_finished_beside_an_edit_it_does_not_touch";
+    let f = with_every_kind_of_edit("");
     let before = seen(&f.dir);
     let (done, entry) = f.logged();
+    done.unwrap();
+    killed_at("undo-logged", test, &undo_part_of(&f, &entry.unwrap()));
+    f.edit("mine", "untracked\n");
+
+    undo::settle_killed(primary_of(&f)).unwrap();
+
+    assert_eq!(f.read("mine"), "untracked\n");
+    std::fs::remove_file(f.dir.join("mine")).unwrap();
+    assert_eq!(seen(&f.dir), before);
+}
+
+#[test]
+fn a_conflict_a_later_move_left_is_in_the_way_of_undoing_the_first() {
+    let f = Fixture::first_line();
+    f.edit("f", &lines(&[(9, "mine")])).edit("s", "mine\n");
+    let next = f.commit_on(&f.to, "s", "next\n");
+    let (done, entry) = f.logged();
     assert_eq!(done.unwrap(), [""; 0]);
+    assert_eq!(moves(&f.dir, &f.to, &next).unwrap(), ["s"]);
+    let stands = seen(&f.dir);
+
+    assert_eq!(named(undone(&f, &entry.unwrap())), ["s"]);
+
+    assert_eq!(seen(&f.dir), stands);
+}
+
+#[test]
+fn what_a_verb_that_did_not_end_moved_goes_back_and_no_stop_kept_it() {
+    let f = with_every_kind_of_edit("");
+    let before = seen(&f.dir);
+    let (done, entry) = f.logged();
+    done.unwrap();
+    let entry = entry.unwrap();
+
+    undo::take_back(primary_of(&f), &entry, &entry.changes()).unwrap();
+
+    assert_eq!(seen(&f.dir), before);
+    let (entries, _) = Log::in_primary(primary_of(&f)).entries().unwrap();
+    let abort = entries.iter().find(|entry| entry.verb == "abort").unwrap();
+    assert!(undo::kept_by(primary_of(&f), abort).unwrap().is_empty());
+}
+
+#[test]
+fn undo_leaves_an_edit_made_since_where_the_move_changed_nothing() {
+    let f = with_every_kind_of_edit("");
+    let before = seen(&f.dir);
+    let (done, entry) = f.logged();
+    done.unwrap();
+    f.edit("s", "since\n").edit("mine", "untracked\n");
 
     undone(&f, &entry.unwrap()).unwrap();
 
-    let now = seen(&f.dir);
-    assert_eq!((now.files, now.branches), (before.files, before.branches));
     assert_eq!(
-        (before.status.as_str(), now.status.as_str()),
-        ("M  f", " M f")
+        (f.read("s"), f.read("mine")),
+        ("since\n".into(), "untracked\n".into())
     );
+    std::fs::remove_file(f.dir.join("mine")).unwrap();
+    f.edit("s", "edited\n");
+    assert_eq!(seen(&f.dir), before);
+}
+
+#[test]
+fn an_edit_made_once_the_undo_is_planned_is_kept() {
+    for path in ["f", "merges", "s"] {
+        let f = with_every_kind_of_edit("");
+        let (done, entry) = f.logged();
+        done.unwrap();
+        let entry = entry.unwrap();
+        let plan = undo::ended(primary_of(&f), &entry, true).unwrap().unwrap();
+        f.edit(path, "since\n");
+        let stands = seen(&f.dir);
+
+        let who = Who::this_process(&primary_of(&f).display().to_string());
+        undo::undo(primary_of(&f), &entry, plan, Vec::new(), who).unwrap_err();
+
+        assert_eq!(seen(&f.dir), stands, "{path}");
+    }
+}
+
+#[test]
+fn an_edit_thrown_away_since_stays_away_and_undo_says_so() {
+    let f = with_every_kind_of_edit("");
+    let before = seen(&f.dir);
+    let (done, entry) = f.logged();
+    done.unwrap();
+    f.git(&["checkout", "-q", "HEAD", "--", "merges"]);
+    let entry = entry.unwrap();
+
+    let plan = undo::ended(primary_of(&f), &entry, false).unwrap().unwrap();
+    let left = plan.left(primary_of(&f));
+    let mut thrown_away = left.iter().filter(|line| line.contains("stand no more"));
+    assert!(
+        matches!((thrown_away.next(), thrown_away.next()), (Some(line), None) if line.contains(": merges.")),
+        "{left:?}"
+    );
+    undone(&f, &entry).unwrap();
+
+    assert_eq!(f.read("merges"), lines(&[]));
+    assert_eq!(f.status(), " M f\n M goes\nMM s");
+    assert_eq!(f.read("f"), before.files["f"]);
+}
+
+#[test]
+fn a_moved_edit_committed_since_goes_back_in_its_commit_and_the_others_as_edits() {
+    let comes_in = |dir: &Path| {
+        put(dir, "f", &lines(&[(1, "in")]));
+        put(dir, "g", &lines(&[(1, "in")]));
+    };
+    let f = Fixture::with(|dir| put(dir, "g", &lines(&[])), comes_in);
+    let mine = lines(&[(9, "mine")]);
+    f.edit("f", &mine).edit("g", &mine).git(&["add", "f", "g"]);
+    let (done, entry) = f.logged();
+    assert_eq!(done.unwrap(), [""; 0]);
+    f.git(&["commit", "-qm", "mine", "g"]);
+
+    undone(&f, &entry.unwrap()).unwrap();
+
+    assert_eq!(id(&f.dir, "topic^"), f.from);
+    assert_eq!(git(&f.dir, &["show", "topic:g"]), mine.trim_end());
+    assert_eq!(f.status(), "M  f");
+    assert_eq!((f.read("f"), f.read("g")), (mine.clone(), mine));
+    f.agrees();
 }
 
 #[test]

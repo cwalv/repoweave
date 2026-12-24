@@ -1,7 +1,7 @@
 //! What an entry's changes say each thing was, and the branch records among
 //! them put back.
 
-use super::{NotReverted, Refused, HEADS};
+use super::{Kept, NotReverted, Refused, HEADS};
 use crate::jj::{failed, JjVcs, OrFailed};
 use crate::oplog::Change;
 use crate::records::{BranchName, Entry, Store, Write};
@@ -49,6 +49,9 @@ pub(super) struct Recorded {
     pub(super) refs: Recordings<CommitId>,
     pub(super) checkouts: Recordings<On>,
     pub(super) records: Recordings<Entry>,
+    /// What each checkout that stays kept of its edits, by its name, for each
+    /// move of it.
+    pub(super) edits: BTreeMap<String, Vec<Kept>>,
     /// The commits a rewrite went from. Later commits on what it made go back
     /// onto one of these.
     pub(super) originals: BTreeSet<CommitId>,
@@ -97,6 +100,16 @@ impl Recorded {
                 Change::BranchRecord {
                     branch, old, new, ..
                 } => add(&mut all.records, branch, record(old), record(new)),
+                Change::WorkingCopy {
+                    checkout,
+                    old: Some(left),
+                    new: Some(before),
+                    ..
+                } => {
+                    let (left, before) = (parsed(left)?, parsed(before)?);
+                    let moves = all.edits.entry(checkout.clone()).or_default();
+                    moves.push(Kept { left, before });
+                }
                 Change::WorkingCopy { checkout, .. } => {
                     let why = format!("what {checkout} held is the caller's to put back");
                     return Err(failed("read a log entry", why));

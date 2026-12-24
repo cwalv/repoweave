@@ -135,7 +135,8 @@ pub(super) fn changes_of(
     }
     for c in &change.checkouts {
         let checkout = checkout_name(&c.dir)?;
-        changes.extend(takes(repo, &checkout, c.takes.as_ref()));
+        let held = (c.takes.as_ref(), c.leaves.as_ref());
+        changes.extend(holds(repo, &checkout, held));
         changes.extend(stood(repo, (&checkout, None), &c.from, &c.to));
     }
     Ok(changes)
@@ -301,13 +302,18 @@ pub(super) fn head_moves(dir: &Path, from: &On, to: &On) -> Result<(), VcsError>
     checkout_changes(git.common_dir(), (&checkout, None), None, from, to)
 }
 
-/// That a checkout's files and index are about to go, kept as `commit`.
-fn takes(repo: &str, checkout: &str, commit: Option<&CommitId>) -> Option<Change> {
-    commit.map(|commit| Change::WorkingCopy {
+/// That a checkout's files and index, kept as `was`, are about to go, and
+/// what comes in their place, where that is kept too.
+fn holds(
+    repo: &str,
+    checkout: &str,
+    (was, to): (Option<&CommitId>, Option<&CommitId>),
+) -> Option<Change> {
+    was.map(|was| Change::WorkingCopy {
         repo: repo.to_owned(),
         checkout: checkout.to_owned(),
-        old: Some(commit.to_string()),
-        new: None,
+        old: Some(was.to_string()),
+        new: to.map(CommitId::to_string),
     })
 }
 
@@ -330,7 +336,7 @@ fn checkout_changes(
         to.map_or_else(|| nowhere(from), Stand::of),
     );
     let mut changes = stood(&repo, (checkout, dir), &from, &to);
-    changes.splice(..0, takes(&repo, checkout, kept));
+    changes.splice(..0, holds(&repo, checkout, (kept, None)));
     say(common_dir, &repo, changes).map(drop)
 }
 
@@ -774,10 +780,14 @@ fn wrote_nothing_and_cannot_go_on(
 }
 
 /// Whether none of `changes` stands as its last state says, and one stands
-/// where none of its states has it.
+/// where none of its states has it. What a checkout that stays holds is not
+/// asked: an edit there need be none that `changes` touch.
 fn stands_elsewhere(primary: &Path, changes: &[Change]) -> Result<bool, VcsError> {
     let mut elsewhere = false;
     for (thing, said) in states_of(changes) {
+        if matches!(thing, Thing::WorkingCopy(..)) && said.iter().all(Option::is_some) {
+            continue;
+        }
         let now = now(primary, &thing, &said)?;
         if said.last() == Some(&now) {
             return Ok(false);

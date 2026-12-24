@@ -21,21 +21,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[derive(Debug)]
-pub(super) struct Whole {
-    pub(super) files_at: Option<CommitId>,
-    pub(super) state: State,
+pub(in crate::jj) struct Whole {
+    pub(in crate::jj) files_at: Option<CommitId>,
+    pub(in crate::jj) state: State,
     pub(super) plan: Option<CommitId>,
 }
 
 /// What a whole state keeps beside the checkout's own.
 #[derive(Clone, Copy)]
-pub(super) enum Beside<'a> {
+pub(in crate::jj) enum Beside<'a> {
     Nothing,
     Plan(&'a CommitId),
     RestoreTarget(&'a CommitId),
 }
 
-pub(super) fn blob((mode, id): (Mode, gix::ObjectId)) -> Blob {
+pub(in crate::jj) fn blob((mode, id): (Mode, gix::ObjectId)) -> Blob {
     (format!("{:06o}", mode.bits()), id.to_hex().to_string())
 }
 
@@ -45,7 +45,7 @@ pub(super) fn entry((mode, id): &Blob) -> Result<(Mode, gix::ObjectId), VcsError
     Ok((Mode::from_bits_retain(mode), id))
 }
 
-pub(super) fn blobs(entries: index::Entries) -> BTreeMap<String, Blob> {
+pub(in crate::jj) fn blobs(entries: index::Entries) -> BTreeMap<String, Blob> {
     entries.into_iter().map(|(p, e)| (p, blob(e))).collect()
 }
 
@@ -71,7 +71,7 @@ pub(super) fn next_commit(state: &State) -> impl Iterator<Item = (&String, &Blob
 
 /// The files and the index as they stand. A file git does not compare reads
 /// as its entry does, as git reads it.
-pub(super) fn now(repo: &gix::Repository) -> Result<State, VcsError> {
+pub(in crate::jj) fn now(repo: &gix::Repository) -> Result<State, VcsError> {
     let held = index::open(repo)?;
     let mut files = index::staged(&held);
     for edit in status::edits(repo, None, false)? {
@@ -135,7 +135,7 @@ pub(super) fn commit_object(
 }
 
 /// `state` as a commit no ref names, its files standing on `files_at`.
-pub(super) fn commit(
+pub(in crate::jj) fn commit(
     repo: &gix::Repository,
     files_at: Option<&CommitId>,
     state: &State,
@@ -208,7 +208,7 @@ fn raw(repo: &gix::Repository, id: &CommitId) -> Result<Raw, VcsError> {
 
 /// What the restore point at `id` holds. A plain commit, a tip kept before a
 /// rewrite, holds its tree as both versions.
-pub(super) fn read(repo: &gix::Repository, id: &CommitId) -> Result<Whole, VcsError> {
+pub(in crate::jj) fn read(repo: &gix::Repository, id: &CommitId) -> Result<Whole, VcsError> {
     let kept = raw(repo, id)?;
     let files = blobs(index::entries_of_tree(repo, kept.tree)?);
     let entries = |files: BTreeMap<String, Blob>| {
@@ -359,6 +359,66 @@ pub(super) fn named(kept: &BackupWitness) -> BackupRef {
     BackupRef::of(kept.backup())
 }
 
+/// All the index holds of a path of which a whole state says `rec`.
+pub(in crate::jj) fn versions(rec: Option<&Rec>) -> Result<index::Versions, VcsError> {
+    Ok(match rec {
+        None => index::Versions::None,
+        Some(Rec::Entry(blob)) => index::Versions::Merged(entry(blob)?),
+        Some(Rec::IntentToAdd(blob)) => index::Versions::Intended(entry(blob)?),
+        Some(Rec::Stages([base, ours, theirs])) => {
+            let stage = |blob: &Option<Blob>| blob.as_ref().map(entry).transpose();
+            index::Versions::Unmerged([stage(base)?, stage(ours)?, stage(theirs)?])
+        }
+    })
+}
+
+/// What a whole state says of a path of which the index holds `versions`.
+pub(in crate::jj) fn rec(versions: index::Versions) -> Option<Rec> {
+    Some(match versions {
+        index::Versions::None => return None,
+        index::Versions::Merged(entry) => Rec::Entry(blob(entry)),
+        index::Versions::Intended(entry) => Rec::IntentToAdd(blob(entry)),
+        index::Versions::Unmerged(stages) => Rec::Stages(stages.map(|stage| stage.map(blob))),
+    })
+}
+
+/// The index entries `state` has, unmerged ones and those only intended for
+/// adding left out.
+pub(in crate::jj) fn staged(state: &State) -> Result<index::Entries, VcsError> {
+    next_commit(state)
+        .map(|(path, blob)| Ok((path.clone(), entry(blob)?)))
+        .collect()
+}
+
+/// The paths `state` has unmerged.
+pub(in crate::jj) fn unmerged(state: &State) -> Result<BTreeMap<String, index::Stages>, VcsError> {
+    let mut found = BTreeMap::new();
+    for (path, rec) in &state.recs {
+        if let index::Versions::Unmerged(stages) = versions(Some(rec))? {
+            found.insert(path.clone(), stages);
+        }
+    }
+    Ok(found)
+}
+
+/// The tree of those files of `state` that jj tracks, which are those of its
+/// index, of the commit it stands on, and `also`.
+pub(in crate::jj) fn tracked_tree(
+    repo: &gix::Repository,
+    state: &State,
+    on: &index::Entries,
+    also: &BTreeSet<String>,
+) -> Result<gix::ObjectId, VcsError> {
+    let is_tracked = |path: &String| {
+        let listed = matches!(state.recs.get(path), Some(Rec::Entry(_) | Rec::Stages(_)));
+        listed || on.contains_key(path) || also.contains(path)
+    };
+    tree_of(
+        repo,
+        state.files.iter().filter(|(path, _)| is_tracked(path)),
+    )
+}
+
 /// Bring each path at which `to` differs from `from` to `to`, where it stands
 /// as in `from`; what stands otherwise is left, and `out` says why. `between`
 /// runs once the files are written and the index is not.
@@ -398,15 +458,7 @@ pub(super) fn write(
     let recs = classify(&recs, &uncompared, &stands.recs, &from.recs, &to.recs, out);
     let mut changes = Vec::new();
     for path in recs {
-        let versions = match to.recs.get(&path) {
-            None => index::Versions::None,
-            Some(Rec::Entry(blob)) => index::Versions::Merged(entry(blob)?),
-            Some(Rec::IntentToAdd(blob)) => index::Versions::Intended(entry(blob)?),
-            Some(Rec::Stages([base, ours, theirs])) => {
-                let stage = |blob: &Option<Blob>| blob.as_ref().map(entry).transpose();
-                index::Versions::Unmerged([stage(base)?, stage(ours)?, stage(theirs)?])
-            }
-        };
+        let versions = versions(to.recs.get(&path))?;
         changes.push((path, versions));
     }
     index::put_versions(&gix_at(dir)?, &changes)

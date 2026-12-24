@@ -519,7 +519,10 @@ pub(super) fn plan(
         own.iter_mut().for_each(|c| rename(c, &slots.renamed));
         let mut rewritten = own.clone();
         rewritten.retain(|c| matches!(c, Change::Rewritten { .. }));
-        own.retain(|c| !matches!(c, Change::WorkingCopy { .. }));
+        own.retain(|c| match c {
+            Change::WorkingCopy { old, new, .. } => old.is_some() && new.is_some(),
+            _ => true,
+        });
         let store = crate::jj::store::open(&common_dir)?;
         let undo = Undo {
             of,

@@ -452,7 +452,7 @@ pub(crate) fn kept_by(primary: &Path, abort: &Entry) -> anyhow::Result<Vec<KeptA
             repo,
             checkout,
             old: Some(commit),
-            ..
+            new: None,
         } = change
         else {
             continue;

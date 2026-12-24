@@ -2,11 +2,14 @@
 //! files put where the entry's inverse says. Nothing else in the store moves,
 //! so another checkout that holds what is undone keeps it.
 
+mod moved_edits;
 mod recorded;
 mod refused;
 
 use super::change::{CheckoutChange, Edits, NotWritten, Stand, Stop, StoreChange};
+use super::checkout::whole::{self, Beside};
 use super::engine::{self, index_entries, rwv_id, workspace_name, Session};
+use super::moved_elsewhere::conflicts_of;
 use super::present::filters::Converter;
 use super::present::head::{self, RefMove, HEADS};
 use super::present::{index, stops};
@@ -15,6 +18,7 @@ use super::write::{self, Said};
 use super::{
     commit_id, failed, gix_at, integrate, log_ref, oid, pending, reach, records, OrFailed,
 };
+use crate::git::shared::restore_backup::State;
 use crate::oplog::Change;
 use crate::vcs::{
     BusyBy, CommitId, Held, HeldWhy, On, RawRefName, Registered, StoreOps, VcsError, Why,
@@ -23,6 +27,7 @@ use jj_lib::commit::Commit;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::Repo as _;
+use moved_edits::{Kept, MovedEdits};
 pub(super) use recorded::{commits_of, ways_of};
 use recorded::{put_record_back, records_to_put_back, Recorded, Recordings, States};
 pub(super) use refused::{NotReverted, Refused};
@@ -65,6 +70,7 @@ pub(super) enum Published<'a> {
 pub(super) struct Changes {
     pub(super) moved: Vec<Moved>,
     pub(super) brought: Vec<PathBuf>,
+    pub(super) edits_dropped: Vec<EditsDropped>,
     /// The branches whose records go back.
     pub(super) records: Vec<String>,
     /// The branches whose records were in conflict before. No write makes a
@@ -115,6 +121,15 @@ pub(super) struct StillHeld {
 pub(super) struct StillOn {
     pub(super) branch: String,
     pub(super) commits: Vec<CommitId>,
+}
+
+/// Edits the entry took along that stand no more and are not put back: `kept`
+/// holds them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct EditsDropped {
+    pub(super) dir: PathBuf,
+    pub(super) paths: Vec<String>,
+    pub(super) kept: CommitId,
 }
 
 #[cfg(test)]
@@ -172,8 +187,11 @@ struct Bring {
     to: On,
     /// The tree of the commit it goes to.
     onto: MergedTree,
-    files: MergedTree,
     stopped: bool,
+    /// What the entry keeps of the edits it took along, its last move first.
+    kept: Vec<Kept>,
+    /// All the checkout holds and is to hold, where its edits go back whole.
+    whole: Option<(State, State)>,
 }
 
 /// An undo of one store nothing refuses, not yet written. It holds the store
@@ -531,12 +549,17 @@ fn goes_to(
     }
 }
 
-/// The files of `b`'s checkout with its edits on them, or what stands in the
-/// way.
+fn edited_and_moved(path: String) -> Held {
+    let why = HeldWhy::EditedAndMoved;
+    Held { path, why }
+}
+
+/// Find that nothing stands in the way of `b`, and what of its edits goes back
+/// whole. Given are those that stand no more.
 ///
 /// Trees and commits come through `home`: jj refuses to compare what two
 /// stores read, and each session opens its own.
-fn files_brought(home: &Session, b: &Bring) -> Result<MergedTree, NotReverted> {
+fn judge_files(home: &Session, b: &mut Bring) -> Result<Vec<EditsDropped>, NotReverted> {
     let refused = |held| {
         NotReverted::from(Refused::EditsHeld {
             dir: b.dir.clone(),
@@ -555,39 +578,72 @@ fn files_brought(home: &Session, b: &Bring) -> Result<MergedTree, NotReverted> {
     for path in writes.iter().filter(|path| gains.contains_key(*path)) {
         converter.refuse_unhonoured(path)?;
     }
+    let moved = match b.kept.is_empty() {
+        true => None,
+        false => Some(MovedEdits::of(&git, &b.kept, &left, &gains)?),
+    };
+    let goes_back = |path: &String| moved.as_ref().is_some_and(|m| m.back.contains(path));
     let have = match b.stopped {
         true => index::still_indexed(left.clone(), &state),
         false => left.clone(),
     };
-    let in_the_way = engine::in_the_way(&git, &state, &have, &gains)?;
+    let mut in_the_way = engine::in_the_way(&git, &state, &have, &gains)?;
+    in_the_way.retain(|held| !goes_back(&held.path));
     if !in_the_way.is_empty() {
         return Err(refused(in_the_way));
     }
     if b.stopped {
-        return Ok(b.onto.clone());
+        return Ok(Vec::new());
     }
     let staged = index::staged(&state);
-    let edited = |path: String| Held {
-        path,
-        why: HeldWhy::EditedAndMoved,
-    };
     let staged_there: Vec<Held> = writes
         .iter()
-        .filter(|path| staged.get(*path) != left.get(*path))
+        .filter(|path| staged.get(*path) != left.get(*path) && !goes_back(path))
         .cloned()
-        .map(edited)
+        .map(edited_and_moved)
         .collect();
     if !staged_there.is_empty() {
         return Err(refused(staged_there));
     }
     let was = tree_of(home, &b.was)?;
-    if let Some(files) = engine::carry(&files_of(home, &b.session)?.tree(), &was, &b.onto)? {
-        return Ok(files);
+    let mut files = files_of(home, &b.session)?.tree();
+    if let Some(moved) = &moved {
+        let back = moved.back.iter();
+        let committed = back.map(|path| (path.clone(), left.get(path).copied()));
+        let labels = files.labels().clone();
+        let committed = committed.collect();
+        files = integrate::with_paths(home, files, labels, &committed, &Default::default())?;
+        if files.has_conflict() {
+            let unresolved = |path| Held {
+                path,
+                why: HeldWhy::Unresolved,
+            };
+            return Err(refused(
+                conflicts_of(&files).into_iter().map(unresolved).collect(),
+            ));
+        }
+    }
+    if let Some(brought) = engine::carry(&files, &was, &b.onto)? {
+        let Some((moved, kept)) = moved.zip(b.kept.last()) else {
+            return Ok(Vec::new());
+        };
+        let went = (&entries_of(&git, &files)?, &entries_of(&git, &brought)?);
+        let to = moved.brought(went, (&left, &gains));
+        let dropped = EditsDropped {
+            dir: b.dir.clone(),
+            paths: moved.dropped,
+            kept: kept.before.clone(),
+        };
+        b.whole = Some((moved.now, to));
+        return Ok(match dropped.paths.is_empty() {
+            true => Vec::new(),
+            false => vec![dropped],
+        });
     }
     let mut overlapping = Vec::new();
-    for path in writes {
+    for path in writes.into_iter().filter(|path| !goes_back(path)) {
         if index::stored(&git, &state, &path)?.as_ref() != left.get(&path) {
-            overlapping.push(edited(path));
+            overlapping.push(edited_and_moved(path));
         }
     }
     Err(refused(overlapping))
@@ -759,9 +815,13 @@ fn one_checkout(
         dir: dir(),
         was,
         to,
-        files: onto.clone(),
         onto,
         stopped,
+        kept: match stopped {
+            true => Vec::new(),
+            false => recorded.edits.get(&name).cloned().unwrap_or_default(),
+        },
+        whole: None,
     });
     Ok(())
 }
@@ -796,10 +856,10 @@ pub(super) fn survey(store: &dyn StoreOps, undo: Undo<'_>) -> Result<Survey, Not
     left.extend(checkouts.left.iter().cloned());
     reload(&mut home)?;
     let (mut bring, mut refused) = (checkouts.going, Vec::new());
+    let mut edits_dropped = Vec::new();
     for b in &mut bring {
-        if let Some(files) = unless_refused(files_brought(&home, b), &mut refused)? {
-            b.files = files;
-        }
+        let dropped = unless_refused(judge_files(&home, b), &mut refused)?;
+        edits_dropped.extend(dropped.into_iter().flatten());
     }
     let records = records_to_put_back(top_of(&home), recorded.records, undo.unfinished);
     let records = unless_refused(records, &mut refused)?;
@@ -810,6 +870,7 @@ pub(super) fn survey(store: &dyn StoreOps, undo: Undo<'_>) -> Result<Survey, Not
         still_on: still_on(&git, &moves, &checkouts.staying)?,
         moved: moves.iter().map(|m| m.moved.clone()).collect(),
         brought: bring.iter().map(|b| b.dir.clone()).collect(),
+        edits_dropped,
         records: records.keys().cloned().collect(),
         records_left,
         checkouts_gone: checkouts.gone,
@@ -995,16 +1056,28 @@ impl Survey {
                 }
             }
             change.hides.extend(b.was.commit().cloned());
+            let git = gix_at(&b.dir)?;
+            let keep = |at: Option<&CommitId>, state: &State| {
+                whole::commit(&git, at, state, Beside::Nothing)
+            };
+            let (takes, leaves) = match &b.whole {
+                Some((now, then)) => (
+                    Some(keep(b.was.commit(), now)?),
+                    Some(keep(to.at.as_ref(), then)?),
+                ),
+                None => (None, None),
+            };
             change.checkouts.push(CheckoutChange {
                 dir: b.dir.clone(),
                 from: Stand {
                     files: b.was.commit().cloned(),
-                    ..Stand::of(&head::on(&gix_at(&b.dir)?)?)
+                    ..Stand::of(&head::on(&git)?)
                 },
                 to,
-                edits: match b.stopped {
-                    true => Edits::Dropped,
-                    false => Edits::Carried,
+                edits: match (b.stopped, &b.whole) {
+                    (true, _) => Edits::Dropped,
+                    (false, Some(_)) => Edits::Whole,
+                    (false, None) => Edits::Carried,
                 },
                 stop: match b.stopped {
                     true => Stop::Ends,
@@ -1012,7 +1085,8 @@ impl Survey {
                 },
                 clears: Vec::new(),
                 shows: None,
-                takes: None,
+                takes,
+                leaves,
             });
         }
         Ok((change, replays))

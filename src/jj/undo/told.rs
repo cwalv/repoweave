@@ -107,6 +107,16 @@ impl Plan {
                     count(held.commits.len())
                 ));
             }
+            for dropped in &changes.edits_dropped {
+                lines.push(format!(
+                    "edits that this moved along stand no more in {}, and are not put back: {}. \
+                     Commit {} of {} has them as they were before it",
+                    dropped.dir.display(),
+                    dropped.paths.join(", "),
+                    dropped.kept.short(),
+                    repo.name
+                ));
+            }
             for branch in &changes.records_left {
                 lines.push(format!(
                     "the record of {branch} stays as it is now: before, it was in conflict"

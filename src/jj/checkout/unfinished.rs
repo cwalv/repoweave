@@ -140,6 +140,7 @@ impl WholeWrite {
                 clears: Vec::new(),
                 shows: None,
                 takes: None,
+                leaves: None,
             }],
             unlogged: true,
             ..StoreChange::default()

@@ -42,6 +42,9 @@ pub(super) struct CheckoutChange {
     pub(super) shows: Option<Shown>,
     /// The commit all it holds is kept as, where the change takes that away.
     pub(super) takes: Option<CommitId>,
+    /// The commit all it comes to hold is kept as, where its commit does not
+    /// say that.
+    pub(super) leaves: Option<CommitId>,
 }
 
 /// A file or link by its mode and git id; `None` for nothing.
@@ -132,6 +135,9 @@ pub(super) enum Edits {
     /// unmerged in the index.
     Along,
     Dropped,
+    /// The files and the index come to hold what `leaves` keeps, from what
+    /// `takes` does.
+    Whole,
     /// No file and no index entry is written: HEAD moves under them.
     Stay,
     /// They stay, and the files a `jj` command left as git stores them are

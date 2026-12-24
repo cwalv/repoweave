@@ -5,6 +5,7 @@
 //! commit whose reverse stands staged on it.
 
 use super::change::{CheckoutChange, Edits, Holding, NotWritten, Stand, Stop, StoreChange, What};
+use super::checkout::whole::{self, Beside};
 use super::engine::{self, index_entries, jj_id, load, rwv_id, workspace_name, JjId, Session};
 use super::hold::{Hold, Made};
 use super::moved_elsewhere::conflicts_of;
@@ -16,10 +17,11 @@ use super::present::sparse::{self, FileSet};
 use super::present::{converting, index, stops};
 use super::records::{self, Stored};
 use super::{checkout, failed, gix_at, integrate, other_versions, pending, waiting, OrFailed};
+use crate::git::shared::restore_backup::{differing, Rec, State};
 use crate::vcs::{CommitId, Held, RecordKey, VcsError, Why};
 use gix::index::entry::Mode;
 use jj_lib::backend::MergedTreeValue;
-use jj_lib::backend::TreeValue;
+use jj_lib::backend::{TreeId, TreeValue};
 use jj_lib::commit::Commit;
 use jj_lib::conflicts::{
     choose_materialized_conflict_marker_len, materialize_merge_result_to_bytes,
@@ -224,6 +226,8 @@ struct Planned<'c> {
     /// shares them does.
     lent: BTreeSet<String>,
     set: Option<FileSet>,
+    /// All the checkout holds and is to hold, where the change says both.
+    whole: Option<(State, State)>,
 }
 
 /// The file or link a jj tree holds, as git names it; `None` for a conflict.
@@ -445,7 +449,13 @@ impl Session {
         step("store-checked", &at)?;
         let writes = planned.iter().map(Planned::writes).collect();
         let what = (said.what, said.log.as_deref());
-        let mut writing = Writing::begin(hold, change.clone(), what, writes, said.key)?;
+        let mut told = change.clone();
+        for (c, p) in told.checkouts.iter_mut().zip(&planned) {
+            if let (Edits::Along, Some(takes)) = (c.edits, &c.takes) {
+                c.leaves = Some(p.leaves(takes)?);
+            }
+        }
+        let mut writing = Writing::begin(hold, told, what, writes, said.key)?;
         let done = self.steps(&mut writing, &planned, locked, tx, said);
         match done {
             Ok(()) => writing.end(),
@@ -568,6 +578,12 @@ impl Session {
             fileless: BTreeSet::new(),
             lent: BTreeSet::new(),
             set: None,
+            whole: match (change.edits, &change.takes, &change.leaves) {
+                (Edits::Whole, Some(from), Some(to)) => {
+                    Some((whole::read(&git, from)?.state, whole::read(&git, to)?.state))
+                }
+                _ => None,
+            },
             git,
         };
         if !change.opens() {
@@ -634,16 +650,18 @@ impl Session {
     /// `after`, and the files its sparse rules have written for that.
     fn fill(&self, planned: &mut Planned<'_>, after: &Commit) -> Result<(), VcsError> {
         let (change, git) = (planned.change, &planned.git);
-        (planned.entries, planned.unmerged) = match (&change.shows, &change.to.files) {
+        let to = (&planned.whole, &change.shows, &change.to.files);
+        (planned.entries, planned.unmerged) = match to {
+            (Some((_, to)), ..) => (whole::staged(to)?, whole::unmerged(to)?),
             _ if change.edits == Edits::Along => {
                 let unmerged = std::mem::take(&mut planned.unmerged);
                 let mut entries = engine::split(git, &after.tree())?.0;
                 entries.retain(|path, _| !unmerged.contains_key(path));
                 (entries, unmerged)
             }
-            (Some(shown), _) => (index::entries_of_tree(git, shown.tree()?)?, shown.stages()?),
-            (None, Some(files)) => engine::split(git, &self.commit(files)?.tree())?,
-            (None, None) => (index_entries(git, change.to.at.as_ref())?, BTreeMap::new()),
+            (_, Some(shown), _) => (index::entries_of_tree(git, shown.tree()?)?, shown.stages()?),
+            (_, None, Some(files)) => engine::split(git, &self.commit(files)?.tree())?,
+            (_, None, None) => (index_entries(git, change.to.at.as_ref())?, BTreeMap::new()),
         };
         let state = index::open(git)?;
         let mut conflicts = planned.unmerged.clone();
@@ -687,6 +705,20 @@ impl Session {
         let (tree, goes_along) = match change.edits {
             Edits::Stay | Edits::Converted => (before.tree(), true),
             Edits::Dropped => (onto.tree(), false),
+            Edits::Whole => {
+                let (_, to) = planned
+                    .whole
+                    .as_ref()
+                    .ok_or_else(|| failed("write a checkout's state", "the change keeps none"))?;
+                let (held, conflicts) = engine::split(&planned.git, &before.tree())?;
+                let held = held.into_keys().chain(conflicts.into_keys()).collect();
+                let on = index_entries(&planned.git, change.to.files())?;
+                let tree = whole::tracked_tree(&planned.git, to, &on, &held)?;
+                let store = self.repo.store().clone();
+                let tree = MergedTree::resolved(store, TreeId::from_bytes(tree.as_bytes()));
+                let edited = tree.tree_ids() != onto.tree_ids();
+                (tree, edited || !before.description().is_empty())
+            }
             Edits::Carried | Edits::Along => {
                 let from = commit(change.from.files())?.tree();
                 let (files, onto) = (before.tree(), onto.tree());
@@ -887,6 +919,7 @@ impl Session {
                 clears: Vec::new(),
                 shows: None,
                 takes: None,
+                leaves: None,
             }],
             unlogged: true,
             ..StoreChange::default()
@@ -1069,13 +1102,25 @@ impl Planned<'_> {
         let state = index::open(git)?;
         let mut disk = index::Files::of(git, &state)?;
         let untracked = match change.edits {
-            Edits::Carried | Edits::Along => self.in_the_way(&state)?,
+            Edits::Carried | Edits::Along | Edits::Whole => self.in_the_way(&state)?,
             _ => Vec::new(),
         };
         if !untracked.is_empty() {
             let dir = change.dir.clone();
             let held = untracked;
             return Err(NotWritten::Held(Holding::Edits { dir, held }));
+        }
+        if let Some((from, to)) = &self.whole {
+            let now = whole::now(git)?;
+            let mut paths = differing(&from.recs, &to.recs);
+            paths.extend(self.files.iter().map(|file| file.path.clone()));
+            let stands = |path: &String| {
+                now.files.get(path) == from.files.get(path)
+                    && now.recs.get(path) == from.recs.get(path)
+            };
+            if let Some(path) = paths.into_iter().find(|path| !stands(path)) {
+                return Err(NotWritten::moved(&change.dir, What::File(path)));
+            }
         }
         let tree = before.tree();
         for file in &self.files {
@@ -1141,6 +1186,9 @@ impl Planned<'_> {
         onto.extend(self.unmerged.keys().map(|path| (path.clone(), written)));
         if let Some(set) = &self.set {
             onto.retain(|path, _| !set.outside().contains(path));
+        }
+        if let Some((from, _)) = &self.whole {
+            onto.retain(|path, _| !from.files.contains_key(path));
         }
         let from = index_entries(&self.git, self.change.from.files())?;
         engine::in_the_way(&self.git, state, &from, &onto)
@@ -1244,11 +1292,54 @@ impl Planned<'_> {
             .collect())
     }
 
+    /// The commit all the checkout comes to hold is kept as, which held all
+    /// that `takes` keeps.
+    fn leaves(&self, takes: &CommitId) -> Result<CommitId, VcsError> {
+        let mut state = whole::read(&self.git, takes)?.state;
+        for file in &self.files {
+            match &file.goes {
+                _ if self.lent.contains(&file.path) => continue,
+                Goes::To(mode, id) => {
+                    let blob = (format!("{mode:06o}"), id.clone());
+                    state.files.insert(file.path.clone(), blob)
+                }
+                Goes::Away | Goes::Conflict => state.files.remove(&file.path),
+            };
+        }
+        // No file is written for a submodule: it reads as its entry does.
+        let pointer = format!("{:06o}", Mode::COMMIT.bits());
+        for (path, versions) in self.versions()? {
+            let rec = whole::rec(versions);
+            if state.files.get(&path).is_some_and(|file| file.0 == pointer) {
+                state.files.remove(&path);
+            }
+            match &rec {
+                Some(Rec::Entry(entry)) if entry.0 == pointer => {
+                    state.files.insert(path.clone(), entry.clone());
+                }
+                _ => {}
+            }
+            match rec {
+                Some(rec) => state.recs.insert(path, rec),
+                None => state.recs.remove(&path),
+            };
+        }
+        whole::commit(&self.git, self.change.to.files(), &state, Beside::Nothing)
+    }
+
     fn write_index(&self) -> Result<(), VcsError> {
         let (change, git) = (self.change, &self.git);
         match (change.edits, &change.to.files) {
             (Edits::Stay | Edits::Converted, _) => Ok(()),
             (Edits::Along, _) => index::put_versions(git, &self.versions()?),
+            (Edits::Whole, _) => {
+                let (from, to) = self.whole.as_ref().expect("it was planned from both");
+                let versions = differing(&from.recs, &to.recs)
+                    .into_iter()
+                    .map(|path| Ok((path.clone(), whole::versions(to.recs.get(&path))?)))
+                    .collect::<Result<Vec<_>, VcsError>>()?;
+                index::put_versions(git, &versions)
+            }
             (Edits::Carried, None) => {
                 let from = index_entries(git, change.from.files())?;
                 index::bring(git, &from, &self.entries)

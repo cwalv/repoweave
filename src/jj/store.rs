@@ -458,6 +458,7 @@ impl JjStore {
                     clears: Vec::new(),
                     shows: None,
                     takes: None,
+                    leaves: None,
                 })
                 .collect(),
             ..StoreChange::default()

@@ -142,6 +142,7 @@ impl Settle {
                 clears: self.clears,
                 shows: self.shows.as_ref().map(Shown::of),
                 takes: self.takes,
+                leaves: None,
             }],
             copies: self.copies,
             hides: self.leaves,

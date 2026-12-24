@@ -1331,6 +1331,39 @@ const ALLOWLIST: &[Allowed] = &[
             dir back to its first commit, before anything under test runs.",
     },
     Allowed {
+        file: "jj/along_tests.rs",
+        pattern: "remove_file",
+        count: 6,
+        callers: &[],
+        justification: "test-only: a file of the fixture repository the test made \
+            in its own temp dir, deleted as one side of a merge or once the test has \
+            read it.",
+    },
+    Allowed {
+        file: "jj/along_tests.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: moves a branch of a fixture repository the test \
+            made in its own temp dir, as a git user beside rwv does.",
+    },
+    Allowed {
+        file: "jj/along_tests.rs",
+        pattern: "\"worktree\", \"remove\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: a second checkout of the fixture \
+            repository, which the same helper added and committed in.",
+    },
+    Allowed {
+        file: "jj/along_tests.rs",
+        pattern: "\"checkout\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: throws one edit of a fixture repository away, \
+            as a git user does, for the undo under test to find it gone.",
+    },
+    Allowed {
         file: "jj/hold.rs",
         pattern: "\"clean\"",
         count: 1,
