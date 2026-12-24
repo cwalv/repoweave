@@ -123,8 +123,12 @@ pub(super) struct Stand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Edits {
-    /// They go along, on the new files.
+    /// They go along, on the new files. One in conflict with them refuses the
+    /// change.
     Carried,
+    /// They go along, and a file in conflict with them holds both versions,
+    /// unmerged in the index.
+    Along,
     Dropped,
     /// No file and no index entry is written: HEAD moves under them.
     Stay,

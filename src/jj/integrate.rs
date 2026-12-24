@@ -618,7 +618,7 @@ fn files_left(
 /// `tree` with each path of `settled` as given there, and each of `stopped` in
 /// conflict. jj's own builder would merge the three versions of such a path
 /// again, line by line.
-fn with_paths(
+pub(super) fn with_paths(
     session: &Session,
     tree: MergedTree,
     labels: ConflictLabels,

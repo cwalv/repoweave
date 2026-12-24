@@ -7,8 +7,10 @@
 use super::change::{CheckoutChange, Edits, Holding, NotWritten, Stand, Stop, StoreChange, What};
 use super::engine::{self, index_entries, jj_id, load, rwv_id, workspace_name, JjId, Session};
 use super::hold::{Hold, Made};
+use super::moved_elsewhere::conflicts_of;
 use super::pending::{FileWas, Goes, Note, Writes, Writing};
 use super::present::head::{self, RefMove};
+use super::present::merges;
 use super::present::names::Names;
 use super::present::sparse::{self, FileSet};
 use super::present::{converting, index, stops};
@@ -19,12 +21,18 @@ use gix::index::entry::Mode;
 use jj_lib::backend::MergedTreeValue;
 use jj_lib::backend::TreeValue;
 use jj_lib::commit::Commit;
+use jj_lib::conflicts::{
+    choose_materialized_conflict_marker_len, materialize_merge_result_to_bytes,
+    materialize_tree_value, ConflictMarkerStyle, ConflictMaterializeOptions, MaterializedTreeValue,
+};
 use jj_lib::git;
 use jj_lib::matchers::EverythingMatcher;
 use jj_lib::merged_tree::MergedTree;
+use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_store::RefTarget;
 use jj_lib::ref_name::{WorkspaceName, WorkspaceNameBuf};
 use jj_lib::repo::{ReadonlyRepo, Repo};
+use jj_lib::repo_path::RepoPathBuf;
 use jj_lib::transaction::Transaction;
 use jj_lib::view::View;
 use jj_lib::workspace::LockedWorkspace;
@@ -264,6 +272,83 @@ fn edited_and_moved(
     })
 }
 
+/// The edits at `paths` hold a conflict nobody has resolved.
+pub(super) fn unresolved(dir: &Path, paths: Vec<String>) -> NotWritten {
+    held_edits(dir, paths, crate::vcs::HeldWhy::Unresolved)
+}
+
+fn held_edits(dir: &Path, paths: Vec<String>, why: crate::vcs::HeldWhy) -> NotWritten {
+    NotWritten::Held(Holding::Edits {
+        dir: dir.to_path_buf(),
+        held: paths.into_iter().map(|path| Held { path, why }).collect(),
+    })
+}
+
+/// `merged` as a checkout's files can hold it, and each path in conflict there.
+/// Where one's versions are no two texts git leaves one of them, and jj would
+/// write a description in its place.
+fn as_files(
+    session: &Session,
+    dir: &Path,
+    merged: MergedTree,
+) -> Result<(MergedTree, BTreeMap<String, index::Stages>), NotWritten> {
+    let git = &session.git;
+    let stages = engine::split(git, &merged)?.1;
+    let mut whole = index::Changes::new();
+    let mut no_place = Vec::new();
+    for (path, stages @ [_, ours, theirs]) in &stages {
+        for term in merged.tree_ids() {
+            let term = gix::ObjectId::from_bytes_or_panic(term.as_bytes());
+            if index::is_directory(git, term, path)? {
+                no_place.push(path.clone());
+                break;
+            }
+        }
+        if merges::kind(git, stages)? != "contents" {
+            whole.insert(path.clone(), ours.or(*theirs));
+        }
+    }
+    if !no_place.is_empty() {
+        let why = crate::vcs::HeldWhy::EditedAndMoved;
+        return Err(held_edits(dir, no_place, why));
+    }
+    let labels = merged.labels().clone();
+    let files = integrate::with_paths(session, merged, labels, &whole, &BTreeMap::new())?;
+    Ok((files, stages))
+}
+
+/// The file jj writes for a conflict at `path` of `tree`, stored.
+fn conflict_as_written(
+    git: &gix::Repository,
+    tree: &MergedTree,
+    path: &str,
+    value: MergedTreeValue,
+) -> Result<(Mode, gix::ObjectId), VcsError> {
+    const WHAT: &str = "show a conflict";
+    let at = RepoPathBuf::from_internal_string(path).or_failed(WHAT)?;
+    let shown = materialize_tree_value(tree.store(), &at, value, tree.labels());
+    let (text, executable) = match shown.block_on().or_failed(WHAT)? {
+        MaterializedTreeValue::FileConflict(file) => {
+            let marker_len = choose_materialized_conflict_marker_len(&file.contents);
+            let options = ConflictMaterializeOptions {
+                marker_style: ConflictMarkerStyle::Git,
+                marker_len: Some(marker_len),
+                merge: tree.store().merge_options().clone(),
+            };
+            let text = materialize_merge_result_to_bytes(&file.contents, &file.labels, &options);
+            (Vec::from(text), file.executable == Some(true))
+        }
+        _ => return Err(failed(WHAT, format!("{path} holds no two texts"))),
+    };
+    let id = git.write_blob(&text).or_failed(WHAT)?.detach();
+    let mode = if executable {
+        Mode::FILE_EXECUTABLE
+    } else {
+        Mode::FILE
+    };
+    Ok((mode, id))
+}
+
 fn a_file_stands(dir: &Path, path: &str) -> bool {
     let meta = dir.join(path).symlink_metadata();
     index::cut_off_by(dir, path).is_none() && meta.is_ok_and(|meta| !meta.is_dir())
@@ -484,9 +569,10 @@ impl Session {
             return Ok(planned);
         }
         let before = self.files_of(&planned.name)?;
-        let after = self.after(&planned, &before)?;
+        let (after, unmerged) = self.after(&planned, &before)?;
+        planned.unmerged = unmerged;
         if change.edits != Edits::Stay {
-            self.fill(&mut planned)?;
+            self.fill(&mut planned, &after)?;
             let mut moved = paths_between(&before.tree(), &after.tree())?;
             moved.retain(|(_, was, goes)| !is_submodule(was) && !is_submodule(goes));
             let tracked = index::paths(&index::open(&planned.git)?);
@@ -496,9 +582,18 @@ impl Session {
                 let its_own = sharing.first().is_none_or(|owner| *owner == path);
                 let others = sharing.into_iter().skip(1).map(str::to_owned);
                 planned.fileless.extend(others);
+                let goes = match git_entry(&goes) {
+                    Some(entry) => Goes::to(entry),
+                    None if change.edits == Edits::Along => {
+                        let tree = after.tree();
+                        let shown = conflict_as_written(&planned.git, &tree, &path, goes)?;
+                        Goes::to(Some(shown))
+                    }
+                    None => Goes::Conflict,
+                };
                 planned.files.push(FileWas {
                     had: its_own && a_file_stands(&change.dir, &path),
-                    goes: git_entry(&goes).map_or(Goes::Conflict, Goes::to),
+                    goes,
                     path,
                 });
             }
@@ -519,11 +614,17 @@ impl Session {
         Ok(planned)
     }
 
-    /// What git's index comes to hold of `planned`, and the files its sparse
-    /// rules have written for that.
-    fn fill(&self, planned: &mut Planned<'_>) -> Result<(), VcsError> {
+    /// What git's index comes to hold of `planned`, whose files become those of
+    /// `after`, and the files its sparse rules have written for that.
+    fn fill(&self, planned: &mut Planned<'_>, after: &Commit) -> Result<(), VcsError> {
         let (change, git) = (planned.change, &planned.git);
         (planned.entries, planned.unmerged) = match (&change.shows, &change.to.files) {
+            _ if change.edits == Edits::Along => {
+                let unmerged = std::mem::take(&mut planned.unmerged);
+                let mut entries = engine::split(git, &after.tree())?.0;
+                entries.retain(|path, _| !unmerged.contains_key(path));
+                (entries, unmerged)
+            }
             (Some(shown), _) => (index::entries_of_tree(git, shown.tree()?)?, shown.stages()?),
             (None, Some(files)) => engine::split(git, &self.commit(files)?.tree())?,
             (None, None) => (index_entries(git, change.to.at.as_ref())?, BTreeMap::new()),
@@ -553,8 +654,14 @@ impl Session {
         self.commit_by(self.repo.as_ref(), id)
     }
 
-    /// The commit of the files `planned` leaves, seen by nothing yet.
-    fn after(&self, planned: &Planned<'_>, before: &Commit) -> Result<Commit, NotWritten> {
+    /// The commit of the files `planned` leaves, seen by nothing yet, and each
+    /// path where the edits it takes along are in conflict.
+    fn after(
+        &self,
+        planned: &Planned<'_>,
+        before: &Commit,
+    ) -> Result<(Commit, BTreeMap<String, index::Stages>), NotWritten> {
+        let mut unmerged = BTreeMap::new();
         let change = planned.change;
         let root = || self.repo.store().root_commit().block_on();
         let commit = |at: Option<&CommitId>| at.map_or_else(|| Ok(root()), |at| self.commit(at));
@@ -564,19 +671,30 @@ impl Session {
         let (tree, goes_along) = match change.edits {
             Edits::Stay | Edits::Converted => (before.tree(), true),
             Edits::Dropped => (onto.tree(), false),
-            Edits::Carried => {
+            Edits::Carried | Edits::Along => {
                 let from = commit(change.from.files())?.tree();
-                let carried =
-                    engine::carry(&before.tree(), &from, &onto.tree())?.ok_or_else(|| {
-                        edited_and_moved(&change.dir, &before.tree(), &from, &onto.tree())
-                    })?;
+                let (files, onto) = (before.tree(), onto.tree());
+                let carried = if files.has_conflict() && !was_stopped {
+                    if from.tree_ids() != onto.tree_ids() {
+                        return Err(unresolved(&change.dir, conflicts_of(&files)));
+                    }
+                    files
+                } else if change.edits == Edits::Along {
+                    let merged = engine::along(&files, &from, &onto)?;
+                    let (files, conflicts) = as_files(self, &change.dir, merged)?;
+                    unmerged = conflicts;
+                    files
+                } else {
+                    engine::carry(&files, &from, &onto)?
+                        .ok_or_else(|| edited_and_moved(&change.dir, &files, &from, &onto))?
+                };
                 let edited = carried.tree_ids() != onto.tree_ids();
                 let described = !before.description().is_empty() && !was_stopped;
                 (carried, edited || described)
             }
         };
         if !goes_along && change.to.files.is_some() && onto.id() != new_head.id() {
-            return Ok(onto);
+            return Ok((onto, unmerged));
         }
         let mut tx = self.transaction();
         let repo = tx.repo_mut();
@@ -590,10 +708,8 @@ impl Session {
                 made.set_description(before.description());
             }
         }
-        Ok(made
-            .write_hidden()
-            .block_on()
-            .or_failed("carry the edits")?)
+        let made = made.write_hidden().block_on();
+        Ok((made.or_failed("carry the edits")?, unmerged))
     }
 
     /// Whether nothing but this checkout stands on `before`, which a bookmark,
@@ -933,7 +1049,7 @@ impl Planned<'_> {
         let state = index::open(git)?;
         let mut disk = index::Files::of(git, &state)?;
         let untracked = match change.edits {
-            Edits::Carried => self.in_the_way(&state)?,
+            Edits::Carried | Edits::Along => self.in_the_way(&state)?,
             _ => Vec::new(),
         };
         if !untracked.is_empty() {
@@ -1086,10 +1202,32 @@ impl Planned<'_> {
         }
     }
 
+    /// What the index comes to hold of each path whose commit's version or file
+    /// changes. A file in no commit stays staged, as it is now.
+    fn versions(&self) -> Result<Vec<(String, index::Versions)>, VcsError> {
+        let from = index_entries(&self.git, self.change.from.files())?;
+        let to = index_entries(&self.git, self.change.to.at.as_ref())?;
+        let written = self.files.iter().map(|file| file.path.clone());
+        let mut paths: BTreeSet<String> = index::differing(&from, &to).into_iter().collect();
+        paths.extend(written.chain(self.unmerged.keys().cloned()));
+        let of = |path: &String| match self.unmerged.get(path) {
+            Some(stages) => index::Versions::Unmerged(*stages),
+            None => match to.get(path).or_else(|| self.entries.get(path)) {
+                Some(entry) => index::Versions::Merged(*entry),
+                None => index::Versions::None,
+            },
+        };
+        Ok(paths
+            .into_iter()
+            .map(|path| (path.clone(), of(&path)))
+            .collect())
+    }
+
     fn write_index(&self) -> Result<(), VcsError> {
         let (change, git) = (self.change, &self.git);
         match (change.edits, &change.to.files) {
             (Edits::Stay | Edits::Converted, _) => Ok(()),
+            (Edits::Along, _) => index::put_versions(git, &self.versions()?),
             (Edits::Carried, None) => {
                 let from = index_entries(git, change.from.files())?;
                 index::bring(git, &from, &self.entries)
