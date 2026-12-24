@@ -2934,7 +2934,7 @@ anything is left.
 
 | In the way | What to do |
 |---|---|
-| a branch, a checkout, a branch record or a file changed since | undo what changed it first: `rwv undo --list` names each verb that has an entry. A commit of your own in a landing's target is moved to a branch of its own first |
+| a branch, a checkout, a branch record or a file changed since | undo what changed it first: `rwv undo --list` names each verb that has an entry. A checkout on another branch can also be put back on its own. A commit of your own in a landing's target is moved to a branch of its own first |
 | the undo would write over an edit, or remove a checkout that holds one | commit it or move it away |
 | a remote has a commit the undo takes out | take it out with a new commit instead, and push that (git: `git revert`) |
 | a checkout is on a branch the undo deletes | switch it to another branch |

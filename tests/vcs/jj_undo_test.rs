@@ -448,19 +448,33 @@ fn an_edit_made_since_is_never_overwritten() {
 #[test]
 fn a_verb_without_an_entry_in_between_is_not_run_over() {
     let l = Landing::new();
+    let seat = l.seat.join("projects/proj");
+    let feature = git(&seat, &["branch", "--show-current"]);
     run_ok(&l, &["land"]);
-    ok(&run(&l, &["branch", "create", "other"]));
+    run_ok(&l, &["branch", "create", "other"]);
+    let other = git(&seat, &["branch", "--show-current"]);
+    assert_ne!(other, feature);
     let stood = all(&l);
+    let text = refused(&run(&l, &["undo"]), "undo-blocked");
+    assert!(
+        text.contains("put it back on the branch it was on"),
+        "{text}"
+    );
+    assert_same(&all(&l), &stood, "after the refusal");
+
+    git(&seat, &["checkout", "-q", &feature]);
     let out = run(&l, &["undo"]);
     ok(&out);
-    let left = all(&l);
-    let of_other = |state: &World| {
+    let name = format!("refs/heads/{other}");
+    let at = |state: &World| state[&format!("ref projects/proj {name}")].clone();
+    assert_eq!(at(&all(&l)), at(&stood), "{}", said(&out));
+    let records = |state: &World| {
         let mut own = state.clone();
-        own.retain(|thing, _| thing.ends_with("other"));
+        own.retain(|thing, _| thing.starts_with("record") && thing.contains(&other));
         own
     };
-    assert!(of_other(&stood).len() > 2, "{stood:?}");
-    assert_same(&of_other(&left), &of_other(&stood), &said(&out));
+    assert!(!records(&stood).is_empty(), "{stood:?}");
+    assert_same(&records(&all(&l)), &records(&stood), "undone");
 }
 
 #[test]

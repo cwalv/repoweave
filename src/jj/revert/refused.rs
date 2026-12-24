@@ -78,12 +78,13 @@ impl Refused {
     pub(in crate::jj) fn way(&self) -> Option<String> {
         let at = |dir: &PathBuf| crate::workspace::quoted(dir);
         Some(match self {
-            Self::RefMoved { at: Some(_), .. }
-            | Self::CheckoutMoved { .. }
-            | Self::RecordChanged { .. } => {
+            Self::RefMoved { at: Some(_), .. } | Self::RecordChanged { .. } => {
                 "undo first what changed it: `rwv undo --list` names each verb that has an entry"
                     .to_owned()
             }
+            Self::CheckoutMoved { .. } => "put it back on the branch it was on, or undo first \
+                                           the verb that moved it, where `rwv undo --list` has it"
+                .to_owned(),
             Self::RefMoved { name, at: None } => {
                 format!("make the branch {} again where it was", branch(name))
             }
