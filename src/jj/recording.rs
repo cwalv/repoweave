@@ -1,17 +1,18 @@
 //! What a write to a store changes, said to the running verb's log entry
 //! before it is made, and what a killed verb left settled from its entry.
 
-use super::capture::{self, Replays};
-use super::change::{Stand, Stop, StoreChange};
+use super::change::{CheckoutChange, Edits, Stand, Stop, StoreChange};
 use super::engine::home_of;
 use super::present::head::{self, RefMove, HEADS};
-use super::revert::{self, checkout_name, NotReverted, Refused, Undo};
+use super::revert::checkout_name;
 use super::store::registered;
-use super::{failed, gix_at, oid, pending, JjVcs, OrFailed};
+use super::undo::{self, Settled};
+use super::{gix_at, log_ref, oid, pending, JjVcs, OrFailed};
 use crate::git::shared::RWV_REF_ROOT;
-use crate::oplog::entry::{inverse, Bytes, Ends, Entry, OpenEntry, Rewrite, Seen, Who};
+use crate::manifest::LockFile;
+use crate::oplog::entry::{inverse, Bytes, Ends, Entry, OpenEntry, Rewrite, Seen};
 use crate::oplog::running::{self, Goes, Verb};
-use crate::oplog::{Change, Log, New, Writing};
+use crate::oplog::{Change, Log, Writing};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{CommitId, On, ProjectStore as _, RawRefName, VcsError};
 use crate::workspace::WorkspaceContext;
@@ -74,6 +75,12 @@ fn records_at(
     Ok(found)
 }
 
+/// The text of the record of `branch`, whether it reads as one or not.
+pub(super) fn record_text(git: &gix::Repository, branch: &str) -> Result<Option<String>, VcsError> {
+    let tip = head::tip(git, &records_ref())?;
+    Ok(records_at(git, tip.as_ref())?.remove(branch))
+}
+
 fn moved(repo: &str, git: &gix::Repository, m: &RefMove) -> Result<Vec<Change>, VcsError> {
     if m.from == m.to || m.name.starts_with(&format!("{RWV_REF_ROOT}/")) {
         return Ok(Vec::new());
@@ -102,12 +109,51 @@ fn moved(repo: &str, git: &gix::Repository, m: &RefMove) -> Result<Vec<Change>, 
         .collect())
 }
 
+/// The commits `change` rewrites, moves refs and stands checkouts, as the
+/// entry that calls its store `repo` says it.
+pub(super) fn changes_of(
+    git: &gix::Repository,
+    repo: &str,
+    change: &StoreChange,
+) -> Result<Vec<Change>, VcsError> {
+    let mut changes = Vec::new();
+    let copies = change.copies.iter();
+    let commits: Vec<Rewrite> = copies
+        .map(|(was, now)| Rewrite {
+            original: Some(was.to_string()),
+            copy: text(now),
+        })
+        .collect();
+    if !commits.is_empty() {
+        changes.push(Change::Rewritten {
+            repo: repo.to_owned(),
+            commits,
+        });
+    }
+    for m in &change.refs {
+        changes.extend(moved(repo, git, m)?);
+    }
+    for c in &change.checkouts {
+        let checkout = checkout_name(&c.dir)?;
+        changes.extend(takes(repo, &checkout, c.takes.as_ref()));
+        changes.extend(stood(repo, (&checkout, None), &c.from, &c.to));
+    }
+    Ok(changes)
+}
+
 /// A checkout that goes from one stand to another. One that changes branches
-/// is two changes: off the one, and onto the other.
-fn stood(repo: &str, checkout: &str, from: &Stand, to: &Stand) -> Vec<Change> {
+/// is two changes: off the one, and onto the other. `dir` is given where it is
+/// made or removed.
+fn stood(
+    repo: &str,
+    (checkout, dir): (&str, Option<&Path>),
+    from: &Stand,
+    to: &Stand,
+) -> Vec<Change> {
     let change = |on: &Stand, old: Option<String>, new: Option<String>| Change::Checkout {
         repo: repo.to_owned(),
         checkout: checkout.to_owned(),
+        dir: dir.map(|dir| dir.display().to_string()),
         branch: on.branch.as_ref().map(ToString::to_string),
         old,
         new,
@@ -126,7 +172,7 @@ fn stood(repo: &str, checkout: &str, from: &Stand, to: &Stand) -> Vec<Change> {
 fn say(common_dir: &Path, repo: &str, changes: Vec<Change>) -> Result<Option<Entry>, VcsError> {
     let entry = running::record(changes.clone()).or_failed(RECORD)?;
     if let Some(entry) = &entry {
-        or_unsaid(&changes, capture::hold_part(common_dir, entry, repo))?;
+        or_unsaid(&changes, log_ref::hold_part(common_dir, entry, repo))?;
     }
     Ok(entry)
 }
@@ -164,9 +210,39 @@ pub(super) fn take_back(common_dir: &Path, kept: usize) -> Result<(), VcsError> 
     let made = of_repo(&entry, &repo);
     let back = inverse(&made[kept.min(made.len())..]);
     match running::record(back).or_failed(RECORD)? {
-        Some(entry) => capture::hold_part(common_dir, &entry, &repo),
+        Some(entry) => log_ref::hold_part(common_dir, &entry, &repo),
         None => Ok(()),
     }
+}
+
+/// The `rwv.lock` a checkout's files bring with no commit moved onto. Nothing
+/// else says so, and what writes it next would take it for how it was before
+/// the verb.
+fn lock_brought(git: &gix::Repository, c: &CheckoutChange) -> Result<Option<Change>, VcsError> {
+    let (was, now) = (&c.from, &c.to);
+    if was.at != now.at || c.edits == Edits::Stay {
+        return Ok(None);
+    }
+    let held = |stand: &Stand| -> Result<Option<Bytes>, VcsError> {
+        let Some(of) = stand.files.as_ref().or(stand.at.as_ref()) else {
+            return Ok(None);
+        };
+        let tree = git.find_commit(oid(of)).or_failed(RECORD)?;
+        let tree = tree.tree().or_failed(RECORD)?;
+        let found = tree.lookup_entry_by_path(LockFile::FILE_NAME);
+        let Some(found) = found.or_failed(RECORD)? else {
+            return Ok(None);
+        };
+        let file = found.object().or_failed(RECORD)?;
+        Ok(Some(Bytes(file.data.clone())))
+    };
+    let (old, new) = (held(was)?, held(now)?);
+    let path = LockFile::path_in(&c.dir).reported();
+    Ok((old != new).then(|| Change::File {
+        path: path.to_string_lossy().into_owned(),
+        old,
+        new,
+    }))
 }
 
 /// Say that `change` is about to be made to the store at `common_dir`.
@@ -176,7 +252,6 @@ pub(super) fn change(common_dir: &Path, change: &StoreChange) -> Result<(), VcsE
     }
     let git = gix_at(common_dir)?;
     let repo = named(common_dir)?;
-    let mut changes = Vec::new();
     let known: Vec<Rewrite> = running::entry()
         .map(|entry| of_repo(&entry, &repo))
         .unwrap_or_default()
@@ -186,28 +261,16 @@ pub(super) fn change(common_dir: &Path, change: &StoreChange) -> Result<(), VcsE
             _ => Vec::new(),
         })
         .collect();
-    let mut commits: Vec<Rewrite> = change
-        .copies
-        .iter()
-        .map(|(was, now)| Rewrite {
-            original: Some(was.to_string()),
-            copy: text(now),
-        })
-        .collect();
-    commits.retain(|rewrite| !known.contains(rewrite));
-    if !commits.is_empty() {
-        changes.push(Change::Rewritten {
-            repo: repo.clone(),
-            commits,
-        });
-    }
-    for m in &change.refs {
-        changes.extend(moved(&repo, &git, m)?);
-    }
+    let mut changes = changes_of(&git, &repo, change)?;
+    changes.retain_mut(|c| match c {
+        Change::Rewritten { commits, .. } => {
+            commits.retain(|rewrite| !known.contains(rewrite));
+            !commits.is_empty()
+        }
+        _ => true,
+    });
     for c in &change.checkouts {
-        let checkout = checkout_name(&c.dir)?;
-        changes.extend(takes(&repo, &checkout, c.takes.as_ref()));
-        changes.extend(stood(&repo, &checkout, &c.from, &c.to));
+        changes.extend(lock_brought(&git, c)?);
     }
     let entry = say(common_dir, &repo, changes.clone())?;
     if let (Some(entry), false) = (&entry, change.copies.is_empty()) {
@@ -215,9 +278,9 @@ pub(super) fn change(common_dir: &Path, change: &StoreChange) -> Result<(), VcsE
             let name = m.name.strip_prefix(HEADS)?;
             Some((RawRefName::new(name), m.from.clone()?))
         });
-        let mut replays = Replays::default();
+        let mut replays = log_ref::Replays::default();
         replays.add(branch.as_ref().map(|(b, was)| (b, was)), &change.copies);
-        let told = capture::replayed(common_dir, &entry.head.id, &replays);
+        let told = log_ref::replayed(common_dir, &entry.head.id, &replays);
         or_unsaid(&changes, told)?;
     }
     for c in &change.checkouts {
@@ -234,7 +297,8 @@ pub(super) fn change(common_dir: &Path, change: &StoreChange) -> Result<(), VcsE
 pub(super) fn head_moves(dir: &Path, from: &On, to: &On) -> Result<(), VcsError> {
     let git = gix_at(dir)?;
     let (from, to) = (Some(from), Some(to));
-    checkout_changes(git.common_dir(), &checkout_name(dir)?, None, from, to)
+    let checkout = checkout_name(dir)?;
+    checkout_changes(git.common_dir(), (&checkout, None), None, from, to)
 }
 
 /// That a checkout's files and index are about to go, kept as `commit`.
@@ -249,7 +313,7 @@ fn takes(repo: &str, checkout: &str, commit: Option<&CommitId>) -> Option<Change
 
 fn checkout_changes(
     common_dir: &Path,
-    checkout: &str,
+    (checkout, dir): (&str, Option<&Path>),
     kept: Option<&CommitId>,
     from: Option<&On>,
     to: Option<&On>,
@@ -265,9 +329,29 @@ fn checkout_changes(
         from.map_or_else(|| nowhere(to), Stand::of),
         to.map_or_else(|| nowhere(from), Stand::of),
     );
-    let mut changes = stood(&repo, checkout, &from, &to);
+    let mut changes = stood(&repo, (checkout, dir), &from, &to);
     changes.splice(..0, takes(&repo, checkout, kept));
     say(common_dir, &repo, changes).map(drop)
+}
+
+/// The name git gives a checkout it makes at `dir`, where the names in
+/// `leaving` come free first and those in `coming` are taken.
+pub(super) fn name_for(
+    common_dir: &Path,
+    dir: &Path,
+    leaving: &[String],
+    coming: &[String],
+) -> String {
+    let base = dir.file_name().unwrap_or_default().to_string_lossy();
+    let free = |name: &String| {
+        let here = common_dir.join("worktrees").join(name).exists();
+        (!here || leaving.contains(name)) && !coming.contains(name)
+    };
+    let numbered = (1..).map(|n| format!("{base}{n}"));
+    std::iter::once(base.to_string())
+        .chain(numbered)
+        .find(free)
+        .expect("numbers do not run out")
 }
 
 /// Say that `git worktree add` is about to make a checkout at `dir`, detached
@@ -277,15 +361,9 @@ pub(super) fn makes_checkout(
     dir: &Path,
     at: &CommitId,
 ) -> Result<String, VcsError> {
-    let base = dir.file_name().unwrap_or_default().to_string_lossy();
-    let taken = |name: &str| common_dir.join("worktrees").join(name).exists();
-    let numbered = (1..).map(|n| format!("{base}{n}"));
-    let name = std::iter::once(base.to_string())
-        .chain(numbered)
-        .find(|name| !taken(name))
-        .expect("numbers do not run out");
+    let name = name_for(common_dir, dir, &[], &[]);
     let there = On::Detached { at: at.clone() };
-    checkout_changes(common_dir, &name, None, None, Some(&there))?;
+    checkout_changes(common_dir, (&name, Some(dir)), None, None, Some(&there))?;
     Ok(name)
 }
 
@@ -293,6 +371,7 @@ pub(super) fn makes_checkout(
 /// knows it by another name.
 pub(super) fn made_instead(
     common_dir: &Path,
+    dir: &Path,
     said: &str,
     at: &CommitId,
     known_as: Option<&str>,
@@ -301,25 +380,25 @@ pub(super) fn made_instead(
         return Ok(());
     }
     let there = On::Detached { at: at.clone() };
-    checkout_changes(common_dir, said, None, Some(&there), None)?;
+    checkout_changes(common_dir, (said, Some(dir)), None, Some(&there), None)?;
     match known_as {
-        Some(name) => checkout_changes(common_dir, name, None, None, Some(&there)),
+        Some(name) => checkout_changes(common_dir, (name, Some(dir)), None, None, Some(&there)),
         None => Ok(()),
     }
 }
 
-/// Run `remove`, which removes the checkout whose git directory is `private`,
+/// Run `remove`, which removes the checkout at `dir`, whose git directory is `private`,
 /// all it holds kept as `kept`, and with it the state rwv keeps there.
 pub(super) fn removes_checkout(
     common_dir: &Path,
-    private: &Path,
+    (dir, private): (&Path, &Path),
     kept: Option<&CommitId>,
     remove: impl FnOnce() -> Result<(), VcsError>,
 ) -> Result<(), VcsError> {
     let logged = so_far(common_dir)?;
     let name = private.file_name().unwrap_or_default().to_string_lossy();
     let on = head::on(&gix_at(private)?)?;
-    checkout_changes(common_dir, &name, kept, Some(&on), None)?;
+    checkout_changes(common_dir, (&name, Some(dir)), kept, Some(&on), None)?;
     let mut removed = Ok(());
     crate::state_file::StateFile::WorkspaceState
         .in_dir(private)
@@ -384,7 +463,13 @@ pub(crate) fn logged<T>(
     let entry = running::returned(done.as_ref().err());
     crate::test_pause::point("log-round-ended");
     let closed = entry.and_then(|entry| match entry {
-        Some(entry) => Ok(close(&primary, &entry)?),
+        Some(entry) => {
+            close(&primary, &entry)?;
+            if done.is_ok() && entry.verb == "land" {
+                say_brought_back(&primary, &entry)?;
+            }
+            Ok(())
+        }
         None => Ok(()),
     });
     match (done, closed) {
@@ -393,6 +478,17 @@ pub(crate) fn logged<T>(
         ))),
         (done, _) => done,
     }
+}
+
+fn say_brought_back(primary: &Path, entry: &Entry) -> anyhow::Result<()> {
+    if let Some((by, taken)) = undo::brought_back(primary, entry)? {
+        eprintln!(
+            "rwv land: this brings back what log entry {by} took out when it undid the landing of \
+             {} (log entry {})",
+            taken.who.workspace, taken.head.id
+        );
+    }
+    Ok(())
 }
 
 /// Where each repo of the workspace at `at` stands.
@@ -417,11 +513,11 @@ fn tips(primary: &Path, at: &Path, project: Option<&crate::manifest::ProjectName
 }
 
 /// The store an entry calls `repo`.
-fn store_of(primary: &Path, repo: &str) -> Result<PathBuf, VcsError> {
+pub(super) fn store_of(primary: &Path, repo: &str) -> Result<PathBuf, VcsError> {
     Ok(gix_at(&primary.join(repo))?.common_dir().to_path_buf())
 }
 
-fn repos_of(changes: &[Change]) -> Vec<String> {
+pub(super) fn repos_of(changes: &[Change]) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for repo in changes.iter().rev().filter_map(Change::repo) {
         if !found.iter().any(|known| known == repo) {
@@ -433,18 +529,18 @@ fn repos_of(changes: &[Change]) -> Vec<String> {
 
 /// Have a repo of the entry know that its round ended, and each let go of what
 /// entries no longer in the log held.
-fn close(primary: &Path, entry: &Entry) -> Result<(), VcsError> {
+pub(super) fn close(primary: &Path, entry: &Entry) -> Result<(), VcsError> {
     let mut told = false;
     for repo in repos_of(&entry.changes()) {
         let Ok(common_dir) = store_of(primary, &repo) else {
             continue;
         };
         if !told {
-            capture::hold_part(&common_dir, entry, &repo)?;
+            log_ref::hold_part(&common_dir, entry, &repo)?;
             told = true;
         }
         let in_log = || Log::in_primary(primary).ids().or_failed("read the log");
-        capture::let_go(super::store::open(&common_dir)?.as_ref(), &in_log)?;
+        log_ref::let_go(super::store::open(&common_dir)?.as_ref(), &in_log)?;
     }
     Ok(())
 }
@@ -481,6 +577,7 @@ fn states(change: &Change) -> Option<(Thing, State, State)> {
             branch,
             old,
             new,
+            ..
         } => {
             let on = |at: &Option<String>| Some(stand_text(branch.as_deref(), at.as_ref()?));
             let thing = Thing::Checkout(repo.clone(), checkout.clone());
@@ -510,7 +607,7 @@ fn states(change: &Change) -> Option<(Thing, State, State)> {
             let held = |b: &Option<Bytes>| b.as_ref().map(|b| b.0.clone());
             (Thing::File(path.clone()), held(old), held(new))
         }
-        Change::Rewritten { .. } | Change::Capture { .. } | Change::PutBack { .. } => return None,
+        Change::Rewritten { .. } => return None,
     })
 }
 
@@ -527,12 +624,22 @@ fn states_of(changes: &[Change]) -> BTreeMap<Thing, Vec<State>> {
     all
 }
 
+/// Whether each thing `changes` name is as it was before the first of them.
+pub(super) fn cancel_out(changes: &[Change]) -> bool {
+    states_of(changes)
+        .values()
+        .all(|states| states.first() == states.last())
+}
+
 fn stand_text(branch: Option<&str>, at: &str) -> Vec<u8> {
     format!("{} {at}", branch.unwrap_or("-")).into_bytes()
 }
 
 /// The checkout of the store at `store` that its entry calls `checkout`.
-fn checkout_called(store: &gix::Repository, checkout: &str) -> Result<Option<PathBuf>, VcsError> {
+pub(super) fn checkout_called(
+    store: &gix::Repository,
+    checkout: &str,
+) -> Result<Option<PathBuf>, VcsError> {
     for reg in registered(store)?.into_iter().filter(|reg| !reg.gone) {
         if checkout_name(&reg.dir)? == checkout {
             return Ok(Some(reg.dir));
@@ -571,12 +678,7 @@ fn now(primary: &Path, thing: &Thing, said: &[State]) -> Result<State, VcsError>
             }
             None
         }
-        Thing::Record(repo, branch) => {
-            let git = at(repo)?;
-            let tip = head::tip(&git, &records_ref())?;
-            let mut held = records_at(&git, tip.as_ref())?;
-            held.remove(branch).map(String::into_bytes)
-        }
+        Thing::Record(repo, branch) => record_text(&at(repo)?, branch)?.map(String::into_bytes),
         Thing::File(path) => std::fs::read(path).ok(),
     })
 }
@@ -611,7 +713,7 @@ fn unmade(primary: &Path, changes: &[Change]) -> Result<BTreeMap<Thing, Vec<Chan
 
 /// Each open entry whose verb runs no more, with whether an operation is
 /// recorded to go on with it or take it back.
-fn left_open(log: &Log) -> anyhow::Result<Vec<(Entry, bool)>> {
+pub(super) fn left_open(log: &Log) -> anyhow::Result<Vec<(Entry, bool)>> {
     let mut left = Vec::new();
     for open in log.open_entries()? {
         let OpenEntry::Entry(entry) = open else {
@@ -625,21 +727,46 @@ fn left_open(log: &Log) -> anyhow::Result<Vec<(Entry, bool)>> {
     Ok(left)
 }
 
-/// Settle what killed verbs left. Each entry comes to say what stands; one
-/// with no operation recorded ends where all it says was made, and is taken
-/// back where not.
-fn settle_killed(primary: &Path) -> anyhow::Result<()> {
+/// Settle what killed verbs left, say what became of each, and give those that
+/// ended with it. An entry that recorded its changes one by one comes to say
+/// what stands; with no operation recorded it ends where all it says was made,
+/// and is taken back where not. One that was planned whole is finished.
+pub(crate) fn settle_killed(primary: &Path) -> anyhow::Result<Vec<Entry>> {
     let log = Log::in_primary(primary);
+    let mut done = Vec::new();
     for (entry, has_op) in left_open(&log)? {
         let mut writing = log.resume(&entry.head.id)?;
         writing.go_on()?;
-        let settled = settle(primary, &log, &mut writing, has_op);
-        settled.map_err(|e| running::not_settled(&entry, format!("{e:#}")))?;
+        let mut settle = || match undo::is_planned(&entry) {
+            true => undo::finish(primary, &mut writing),
+            false => settle(primary, &log, &mut writing, has_op),
+        };
+        let settled = match has_op {
+            true => settle(),
+            false => pending::told_as_a_whole(settle),
+        };
+        let settled = settled.map_err(|e| running::not_settled(&entry, format!("{e:#}")))?;
+        if has_op {
+            continue;
+        }
+        let of = entry.head.takes_back.iter();
+        let of: String = of.map(|of| format!(", which takes back {of}")).collect();
+        let what = format!("{} (log entry {}{of})", entry.verb, entry.head.id);
+        eprintln!(
+            "rwv: {}; {settled}",
+            pending::cut_short(&entry.who.workspace, &what)
+        );
+        done.push(entry);
     }
-    Ok(())
+    Ok(done)
 }
 
-fn settle(primary: &Path, log: &Log, writing: &mut Writing, has_op: bool) -> anyhow::Result<()> {
+fn settle(
+    primary: &Path,
+    log: &Log,
+    writing: &mut Writing,
+    has_op: bool,
+) -> anyhow::Result<Settled> {
     let entry = writing.entry().clone();
     let changes = entry.changes();
     for repo in repos_of(&changes) {
@@ -651,12 +778,14 @@ fn settle(primary: &Path, log: &Log, writing: &mut Writing, has_op: bool) -> any
     if !has_op {
         let stays = |t: &Thing| matches!(t, Thing::Checkout(..) | Thing::WorkingCopy(..));
         match &entry.head.takes_back {
-            None if !not_made.is_empty() => return take_killed_back(primary, log, &entry),
+            None if !not_made.is_empty() => {
+                writing.record(not_made.into_values().flatten().collect())?;
+                let entry = writing.entry().clone();
+                undo::take_back(primary, &entry, &entry.changes())?;
+                return Ok(Settled::TakenBack);
+            }
             Some(target) if !not_made.keys().all(stays) => {
-                let undone = log.entry(target)?;
-                running::settling(primary, &entry, || {
-                    put_back(primary, &entry.head.id, &undone)
-                })?;
+                undo::go_on_taking_back(primary, &entry, &log.entry(target)?)?;
             }
             _ => {}
         }
@@ -669,84 +798,8 @@ fn settle(primary: &Path, log: &Log, writing: &mut Writing, has_op: bool) -> any
         writing.end_round(Ends::Whole)?;
         close(primary, writing.entry())?;
     }
-    Ok(())
-}
-
-fn take_killed_back(primary: &Path, log: &Log, entry: &Entry) -> anyhow::Result<()> {
-    each_store(primary, &entry.head.id, entry, |store, undo| {
-        revert::check(store, undo).map(drop)
-    })?;
-    let new = New {
-        verb: "abort".to_owned(),
-        args: Vec::new(),
-        who: Who::this_process(&entry.head.workspaces[0]),
-        workspaces: entry.head.workspaces.clone(),
-        takes_back: Some(entry.head.id.clone()),
-        seen: Vec::new(),
-    };
-    let mut by = log.begin(new, &|_| true)?;
-    let changes = entry.inverse();
-    by.record(changes.clone())?;
-    for repo in repos_of(&changes) {
-        capture::hold_part(&store_of(primary, &repo)?, by.entry(), &repo)?;
-    }
-    running::settling(primary, by.entry(), || {
-        put_back(primary, &by.entry().head.id, entry)
-    })?;
-    by.end_round(Ends::Whole)?;
-    Ok(close(primary, by.entry())?)
-}
-
-/// Run `each` on every store `entry` changed, with that store's part of what
-/// takes it back.
-fn each_store(
-    primary: &Path,
-    by: &str,
-    entry: &Entry,
-    each: impl Fn(&dyn crate::vcs::StoreOps, Undo<'_>) -> Result<(), NotReverted>,
-) -> Result<(), VcsError> {
-    let changes = entry.inverse();
-    for repo in repos_of(&changes) {
-        let store = super::store::open(&store_of(primary, &repo)?)?;
-        let own: Vec<Change> = changes
-            .iter()
-            .filter(|c| c.repo() == Some(repo.as_str()))
-            .filter(|c| !matches!(c, Change::WorkingCopy { .. }))
-            .cloned()
-            .collect();
-        let undo = Undo {
-            by,
-            of: &entry.head.id,
-            changes: &own,
-            unfinished: true,
-        };
-        match each(store.as_ref(), undo) {
-            Ok(()) | Err(NotReverted::Refused(Refused::AlreadyUndone)) => {}
-            Err(e) => return Err(failed(format!("take back {repo}"), e)),
-        }
-    }
-    Ok(())
-}
-
-/// Put back what `entry` changed, for the entry `by`: each file that is as the
-/// entry left it, and each store.
-fn put_back(primary: &Path, by: &str, entry: &Entry) -> Result<(), VcsError> {
-    each_store(primary, by, entry, |store, undo| {
-        revert::revert(store, undo).map(drop)
-    })?;
-    for change in entry.inverse() {
-        let Change::File { path, old, new } = change else {
-            continue;
-        };
-        let at = Path::new(&path);
-        if std::fs::read(at).ok() != old.map(|b| b.0) {
-            continue;
-        }
-        let what = format!("put {path} back");
-        match new {
-            Some(new) => crate::durable_file::replace(at, &new.0).or_failed(&what)?,
-            None => crate::durable_file::remove_named(at).or_failed(&what)?,
-        }
-    }
-    Ok(())
+    Ok(match &entry.head.takes_back {
+        Some(_) => Settled::Finished,
+        None => Settled::Stands,
+    })
 }

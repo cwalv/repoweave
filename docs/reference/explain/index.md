@@ -47,6 +47,10 @@ rwv explain <verb> --schema
 - **abort** — roll the operation in progress (sync, land, pull, update --remote, cherry-pick, adopt) back, from any workspace it touched (`--json` available)
 - **restore-point** — list, drop or prune the restore points kept before a step that would leave a commit or an edit unpreserved (`--json` available)
 
+### Take back a finished one
+
+- **undo** — take a finished verb back in every repo it changed, from its entry in the operation log
+
 ### Check the weave
 
 - **doctor** — convention-violation checks (orphans, drift, stale locks) (`--json` available)

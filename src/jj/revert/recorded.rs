@@ -4,7 +4,7 @@
 use super::{NotReverted, Refused, HEADS};
 use crate::jj::{failed, JjVcs, OrFailed};
 use crate::oplog::Change;
-use crate::records::{BranchName, Entry, Store, Write, WriteError};
+use crate::records::{BranchName, Entry, Store, Write};
 use crate::vcs::{CommitId, On, ProjectStore as _, RawRefName, VcsError};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,8 +52,6 @@ pub(super) struct Recorded {
     /// The commits a rewrite went from. Later commits on what it made go back
     /// onto one of these.
     pub(super) originals: BTreeSet<CommitId>,
-    /// Each capture to put back, with the checkout it is of.
-    pub(super) captures: Vec<(String, String)>,
 }
 
 fn parsed(id: &str) -> Result<CommitId, VcsError> {
@@ -99,9 +97,6 @@ impl Recorded {
                 Change::BranchRecord {
                     branch, old, new, ..
                 } => add(&mut all.records, branch, record(old), record(new)),
-                Change::Capture { checkout, name, .. } | Change::PutBack { checkout, name, .. } => {
-                    all.captures.push((checkout.clone(), name.clone()));
-                }
                 Change::WorkingCopy { checkout, .. } => {
                     let why = format!("what {checkout} held is the caller's to put back");
                     return Err(failed("read a log entry", why));
@@ -137,29 +132,32 @@ pub(super) fn branch_name(branch: &str) -> Result<BranchName, VcsError> {
 }
 
 /// Those of `recorded` that do not stand as before the entry, in the project
-/// repo at `dir`.
+/// repo at `dir`, and the branches of those that were in conflict then.
 pub(super) fn records_to_put_back(
     dir: &Path,
     mut recorded: Recordings<Entry>,
     unfinished: bool,
-) -> Result<Recordings<Entry>, NotReverted> {
+) -> Result<(Recordings<Entry>, Vec<String>), NotReverted> {
     if recorded.is_empty() {
-        return Ok(recorded);
+        return Ok((recorded, Vec::new()));
     }
     let views = crate::views::Views::new();
     let view = Store::open(&JjVcs, &views, dir)?.view()?;
-    let mut done = Vec::new();
+    let (mut done, mut unclear, mut changed) = (Vec::new(), Vec::new(), Vec::new());
     for (branch, states) in &recorded {
         let now = view.entry(&branch_name(branch)?);
         if now == *states.before() {
             done.push(branch.clone());
         } else if !states.to_undo(unfinished).contains(&now) {
             let branch = branch.clone();
-            return Err(Refused::RecordChanged { branch }.into());
+            changed.push(Refused::RecordChanged { branch });
+        } else if let Some(Entry::Conflict(..) | Entry::Unreadable(_)) = states.before() {
+            unclear.push(branch.clone());
         }
     }
-    recorded.retain(|branch, _| !done.contains(branch));
-    Ok(recorded)
+    super::unless_any(changed)?;
+    recorded.retain(|branch, _| !done.contains(branch) && !unclear.contains(branch));
+    Ok((recorded, unclear))
 }
 
 /// Put one branch's record back, whatever other branches' became since.
@@ -180,9 +178,6 @@ pub(super) fn put_record_back(
                 branch: name.clone(),
                 record: record.clone(),
             }]),
-            Some(Entry::Conflict(..) | Entry::Unreadable(_)) => Err(WriteError::Judging(
-                crate::untokened!(Owed, "the record {branch} had is not one value"),
-            )),
             _ => Ok(Vec::new()),
         }
     };

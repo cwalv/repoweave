@@ -5,7 +5,6 @@
 #[cfg(test)]
 mod blobs_tests;
 mod by_git;
-mod capture;
 mod change;
 mod changed_history;
 #[cfg(test)]
@@ -21,6 +20,7 @@ mod let_go;
 mod listed;
 #[cfg(test)]
 mod listed_tests;
+mod log_ref;
 mod moved_elsewhere;
 #[cfg(test)]
 mod moved_elsewhere_tests;
@@ -52,6 +52,7 @@ mod store;
 mod store_tests;
 #[cfg(all(test, unix))]
 mod unconverted_tests;
+pub(crate) mod undo;
 #[cfg(test)]
 mod unsupported_tests;
 #[cfg_attr(not(test), expect(dead_code, reason = "no verb asks yet"))]

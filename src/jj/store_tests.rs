@@ -282,7 +282,7 @@ fn a_renamed_branch_keeps_its_checkout_where_commits_of_it_are_new_to_jj() {
 fn a_ref_the_log_or_a_wait_holds_is_no_unclaimed_one_on_either_engine() {
     let tmp = crate::tempdir().unwrap();
     let (home, tip) = repo_with_commit(tmp.path(), "home");
-    crate::jj::capture::hold(&home, "one", std::slice::from_ref(&tip)).unwrap();
+    crate::jj::log_ref::hold(&home, "one", std::slice::from_ref(&tip)).unwrap();
     let waits = format!("{}home", RwvRef::Waits.prefix());
     git(&home, &["update-ref", &waits, tip.as_str()]);
     for held in [RwvRef::Log, RwvRef::Waits] {

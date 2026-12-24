@@ -3,6 +3,7 @@
 //! does not.
 
 use super::engine::Session;
+use super::write_tests::{comes_to, part};
 use super::JjVcs;
 use crate::alignment::Departure;
 use crate::git::git_command_in_test;
@@ -1099,4 +1100,104 @@ fn a_script_and_a_link_resolved_after_a_conflict_keep_their_modes() {
     let staged = git(&repo.dir, &["ls-files", "-s"]);
     let modes: Vec<_> = staged.lines().map(|line| &line[..6]).collect();
     assert_eq!(modes, ["120000", "100755"], "{staged}");
+}
+
+fn bring_in(part: &serde_json::Value) {
+    let text = |name: &str| part[name].as_str().unwrap();
+    let to = BringTo::Advance {
+        to: CommitId::parse(text("to")).unwrap(),
+        warrant: MoveWarrant::FastForward,
+    };
+    let checkout = JjVcs.open(Path::new(text("dir"))).unwrap();
+    let plan = checkout.plan_bring(&checkout.view().unwrap(), to).unwrap();
+    checkout.bring(plan, None).unwrap();
+}
+
+#[test]
+fn a_move_killed_between_its_writes_is_put_back_with_the_old_spelling() {
+    if let Some(part) = part() {
+        return bring_in(&part);
+    }
+    let test =
+        "jj::names_tests::a_move_killed_between_its_writes_is_put_back_with_the_old_spelling";
+    let (composed, decomposed) = (COMPOSED, DECOMPOSED);
+    let keep = ("keep", "k");
+    let cases: [(&str, Tree, Tree); 9] = [
+        ("a new case", &[("foo", "1"), keep], &[("Foo", "1"), keep]),
+        (
+            "a new case and text",
+            &[("foo", "1"), keep],
+            &[("Foo", "2"), keep],
+        ),
+        (
+            "a directory's case",
+            &[("dir/x", "x"), ("dir/y", "y"), keep],
+            &[("Dir/x", "x"), ("Dir/y", "y"), keep],
+        ),
+        (
+            "another normalization",
+            &[(composed, "1"), keep],
+            &[(decomposed, "1"), keep],
+        ),
+        (
+            "a file where a directory was",
+            &[("foo/x", "x"), keep],
+            &[("Foo", "1"), keep],
+        ),
+        (
+            "a name beside its twin, of one text",
+            &[("foo", "1"), keep],
+            &[("Foo", "1"), ("foo", "1"), keep],
+        ),
+        (
+            "a name beside its twin, of its own text",
+            &[("foo", "1"), keep],
+            &[("Foo", "2"), ("foo", "1"), keep],
+        ),
+        (
+            "two names of one file",
+            &[keep],
+            &[("Foo", "1"), ("foo", "2"), keep],
+        ),
+        (
+            "two names of one file, gone",
+            &[("Foo", "1"), ("foo", "1"), keep],
+            &[keep],
+        ),
+    ];
+    let mut parted = 0;
+    for (case, from, to) in cases {
+        for step in [
+            "store-noted",
+            "store-files-parted",
+            "store-files-parted#2",
+            "store-files",
+            "store-recorded",
+        ] {
+            let case = format!("{case}, killed at {step}");
+            let repo = Repo::new(&[from, to]);
+            drop(Session::open(&repo.dir).unwrap());
+            let before = (repo.disk(), repo.status());
+            let part = serde_json::json!({"dir": repo.dir, "to": repo.commits[1].as_str()});
+            if !comes_to(step, test, &part) {
+                assert!(step.contains("parted"), "{case}: it is not killed");
+                continue;
+            }
+            parted += usize::from(step.contains("parted"));
+            drop(Session::open(&repo.dir).unwrap());
+            assert_eq!((repo.disk(), repo.status()), before, "{case}");
+            repo.stands_on(0);
+            assert_eq!(repo.edited(), Vec::<String>::new(), "{case}");
+
+            repo.advance(1).unwrap();
+            let whole = Repo::new(&[from, to]);
+            whole.advance(1).unwrap();
+            assert_eq!(repo.disk(), whole.disk(), "{case}, and moved again");
+        }
+    }
+    assert_eq!(parted > 0, are_one_here(), "a kill came between two writes");
+}
+
+fn are_one_here() -> bool {
+    are_one(crate::tempdir().unwrap().path(), "name", "NAME")
 }

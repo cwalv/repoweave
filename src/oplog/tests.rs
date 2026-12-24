@@ -103,6 +103,7 @@ fn every_kind() -> Vec<Change> {
         Change::Checkout {
             repo: "a".into(),
             checkout: "ww1/a".into(),
+            dir: None,
             branch: Some("feat".into()),
             old: Some("c0".into()),
             new: Some("c1".into()),
@@ -110,6 +111,7 @@ fn every_kind() -> Vec<Change> {
         Change::Checkout {
             repo: "a".into(),
             checkout: "ww2/a".into(),
+            dir: None,
             branch: None,
             old: None,
             new: Some("c1".into()),
@@ -130,16 +132,6 @@ fn every_kind() -> Vec<Change> {
             checkout: "ww1/a".into(),
             old: Some("w0".into()),
             new: None,
-        },
-        Change::Capture {
-            repo: "a".into(),
-            checkout: "ww1/a".into(),
-            name: "cap-1".into(),
-        },
-        Change::PutBack {
-            repo: "a".into(),
-            checkout: "ww1/a".into(),
-            name: "cap-0".into(),
         },
     ]
 }
@@ -216,22 +208,6 @@ fn the_inverse_exchanges_old_and_new_newest_first_over_all_rounds() {
     assert_eq!(back.len(), kinds.len());
     assert_eq!(
         back[0],
-        Change::Capture {
-            repo: "a".into(),
-            checkout: "ww1/a".into(),
-            name: "cap-0".into()
-        }
-    );
-    assert_eq!(
-        back[1],
-        Change::PutBack {
-            repo: "a".into(),
-            checkout: "ww1/a".into(),
-            name: "cap-1".into()
-        }
-    );
-    assert_eq!(
-        back[2],
         Change::WorkingCopy {
             repo: "a".into(),
             checkout: "ww1/a".into(),
@@ -240,7 +216,7 @@ fn the_inverse_exchanges_old_and_new_newest_first_over_all_rounds() {
         }
     );
     assert_eq!(
-        back[3],
+        back[1],
         Change::File {
             path: "/w/state".into(),
             old: Some(Bytes(b"[1]".to_vec())),
@@ -248,7 +224,7 @@ fn the_inverse_exchanges_old_and_new_newest_first_over_all_rounds() {
         }
     );
     assert_eq!(
-        back[4],
+        back[2],
         Change::BranchRecord {
             repo: "a".into(),
             branch: "feat".into(),
@@ -257,17 +233,18 @@ fn the_inverse_exchanges_old_and_new_newest_first_over_all_rounds() {
         }
     );
     assert_eq!(
-        back[5],
+        back[3],
         Change::Checkout {
             repo: "a".into(),
             checkout: "ww2/a".into(),
+            dir: None,
             branch: None,
             old: Some("c1".into()),
             new: None
         }
     );
     assert_eq!(
-        back[7],
+        back[5],
         Change::Rewritten {
             repo: "b".into(),
             commits: vec![
@@ -283,7 +260,7 @@ fn the_inverse_exchanges_old_and_new_newest_first_over_all_rounds() {
         }
     );
     assert_eq!(
-        back[8],
+        back[6],
         Change::Ref {
             repo: "a".into(),
             name: "refs/heads/gone".into(),
@@ -597,12 +574,18 @@ fn torn_files(log: &Log) {
     }
 }
 
-/// An entry of version 4 in `workspace`, whose rest this release cannot read.
-fn of_version_4(log: &Log, at: u64, workspace: &str, stands: Stands, back: Option<&str>) -> String {
+/// An entry of version 5 in `workspace`, whose rest this release cannot read.
+fn of_a_later_version(
+    log: &Log,
+    at: u64,
+    workspace: &str,
+    stands: Stands,
+    back: Option<&str>,
+) -> String {
     std::fs::create_dir_all(&log.dir).unwrap();
     let id = format!("{at:013}-later");
     let head = Head {
-        version: 4,
+        version: 5,
         release: "9.9.9".to_owned(),
         id: id.clone(),
         created_ms: at,
@@ -694,13 +677,13 @@ fn the_head_of_a_file_and_of_a_part_has_the_shape_no_version_may_change() {
 fn an_ended_entry_of_another_version_blocks_nothing_and_goes_with_age() {
     let tmp = crate::tempdir().unwrap();
     let log = log_in(tmp.path());
-    let undone = ended(log.begin_at(DAY, new("land")).unwrap());
-    let undo = of_version_4(&log, 2 * DAY, "land", Stands::Ended, Some(&undone));
+    let undone = ended(log.begin_at(DAY, new("land"), Vec::new()).unwrap());
+    let undo = of_a_later_version(&log, 2 * DAY, "land", Stands::Ended, Some(&undone));
     assert!(open_ids(&log).is_empty());
     let state = |id: &str| log.states().unwrap()[id].clone();
     assert_eq!(state(&undone), State::TakenBack { by: undo.clone() });
     assert_eq!(state(&undo), State::Ended);
-    ended(log.begin_at(50 * DAY, new("land")).unwrap());
+    ended(log.begin_at(50 * DAY, new("land"), Vec::new()).unwrap());
 
     let refusals = [
         log.begin(undo_of("undo", &undo), &keep_all).map(drop),
@@ -709,7 +692,7 @@ fn an_ended_entry_of_another_version_blocks_nothing_and_goes_with_age() {
     ];
     for why in refusals {
         let why = why.unwrap_err().to_string();
-        assert!(why.contains("rwv 9.9.9 wrote it, in version 4"), "{why}");
+        assert!(why.contains("rwv 9.9.9 wrote it, in version 5"), "{why}");
         assert!(!why.contains("counts as open"), "{why}");
     }
     assert!(log.discard_unreadable("land").unwrap().is_empty());
@@ -723,12 +706,12 @@ fn an_open_entry_of_another_version_blocks_its_own_workspaces_only() {
     for stands in [Stands::Open, Stands::Stopped] {
         let tmp = crate::tempdir().unwrap();
         let log = log_in(tmp.path());
-        let other = of_version_4(&log, 1, "ww", stands, None);
-        let elsewhere = of_version_4(&log, 2, "third", stands, None);
+        let other = of_a_later_version(&log, 1, "ww", stands, None);
+        let elsewhere = of_a_later_version(&log, 2, "third", stands, None);
         finished(&log, new("another"));
         for new in [new("ww"), new("beside"), undo_of("abort", &other)] {
             let why = log.begin(new, &keep_all).map(drop).unwrap_err().to_string();
-            assert!(why.contains("rwv 9.9.9 wrote it, in version 4"), "{why}");
+            assert!(why.contains("rwv 9.9.9 wrote it, in version 5"), "{why}");
             assert!(why.contains("abort --discard-unreadable-record"), "{why}");
         }
         assert_eq!(log.open_entries().unwrap().len(), 2);
@@ -749,7 +732,7 @@ fn an_abort_of_another_version_is_the_open_one_and_discarding_it_leaves_what_it_
     let tmp = crate::tempdir().unwrap();
     let log = log_in(tmp.path());
     let land = begin(&log, new("land")).entry().head.id.clone();
-    let abort = of_version_4(&log, 1, "land", Stands::Open, Some(&land));
+    let abort = of_a_later_version(&log, 1, "land", Stands::Open, Some(&land));
     let state = |id: &str| log.states().unwrap()[id].clone();
     assert_eq!(state(&land), State::GoingBack { by: abort.clone() });
     assert_eq!(log.open_entries().unwrap().len(), 1);
@@ -760,8 +743,8 @@ fn an_abort_of_another_version_is_the_open_one_and_discarding_it_leaves_what_it_
     assert_eq!(state(&land), State::Open);
     finished(&log, undo_of("abort", &land));
 
-    let land = of_version_4(&log, 2, "both", Stands::Stopped, None);
-    let abort = of_version_4(&log, 3, "both", Stands::Open, Some(&land));
+    let land = of_a_later_version(&log, 2, "both", Stands::Stopped, None);
+    let abort = of_a_later_version(&log, 3, "both", Stands::Open, Some(&land));
     let files = [log.file_of(&abort), log.file_of(&land)];
     assert_eq!(log.discard_unreadable("both").unwrap(), files);
 }
@@ -770,13 +753,13 @@ fn an_abort_of_another_version_is_the_open_one_and_discarding_it_leaves_what_it_
 fn a_part_of_another_version_is_named_with_its_release_and_not_written() {
     let tmp = crate::tempdir().unwrap();
     let log = log_in(tmp.path());
-    let id = of_version_4(&log, 1, "ww", Stands::Ended, None);
+    let id = of_a_later_version(&log, 1, "ww", Stands::Ended, None);
     let text = std::fs::read_to_string(log.file_of(&id)).unwrap();
     std::fs::remove_file(log.file_of(&id)).unwrap();
     let again = log.write_again(&[(id.clone(), text)]).unwrap();
     assert!(again.ids.is_empty());
     let why = &again.not[&id];
-    assert!(why.contains("rwv 9.9.9 wrote it, in version 4"), "{why}");
+    assert!(why.contains("rwv 9.9.9 wrote it, in version 5"), "{why}");
 }
 
 #[test]
@@ -814,8 +797,8 @@ fn a_file_whose_count_and_rounds_or_name_and_id_disagree_is_no_entry() {
 fn a_file_with_no_head_to_read_is_never_pruned() {
     let tmp = crate::tempdir().unwrap();
     let log = log_in(tmp.path());
-    ended(log.begin_at(5 * DAY, new("old")).unwrap());
-    ended(log.begin_at(100 * DAY, new("new")).unwrap());
+    ended(log.begin_at(5 * DAY, new("old"), Vec::new()).unwrap());
+    ended(log.begin_at(100 * DAY, new("new"), Vec::new()).unwrap());
     torn_files(&log);
     let unreadable = log.entries().unwrap().1;
     assert_eq!(unreadable.len(), 3);
@@ -830,9 +813,9 @@ fn a_file_with_no_head_to_read_is_never_pruned() {
 fn pruning_removes_old_finished_entries_and_keeps_recent_ones() {
     let tmp = crate::tempdir().unwrap();
     let log = log_in(tmp.path());
-    ended(log.begin_at(DAY, new("old")).unwrap());
-    ended(log.begin_at(40 * DAY, new("mid")).unwrap());
-    log.begin_at(60 * DAY, new("recent")).unwrap();
+    ended(log.begin_at(DAY, new("old"), Vec::new()).unwrap());
+    ended(log.begin_at(40 * DAY, new("mid"), Vec::new()).unwrap());
+    log.begin_at(60 * DAY, new("recent"), Vec::new()).unwrap();
     let removed = log.prune_at(60 * DAY + DAY, &keep_all).unwrap();
     assert_eq!(removed.len(), 1);
     let left: Vec<_> = entries(&log).into_iter().map(|e| e.verb).collect();
@@ -843,12 +826,13 @@ fn pruning_removes_old_finished_entries_and_keeps_recent_ones() {
 fn an_unfinished_entry_is_never_pruned_nor_what_it_takes_back() {
     let tmp = crate::tempdir().unwrap();
     let log = log_in(tmp.path());
-    ended(log.begin_at(DAY, new("first")).unwrap());
-    let undone = ended(log.begin_at(2 * DAY, new("undone")).unwrap());
-    log.begin_at(3 * DAY, new("open")).unwrap();
-    let mut stopped = log.begin_at(4 * DAY, new("stopped")).unwrap();
+    ended(log.begin_at(DAY, new("first"), Vec::new()).unwrap());
+    let undone = ended(log.begin_at(2 * DAY, new("undone"), Vec::new()).unwrap());
+    log.begin_at(3 * DAY, new("open"), Vec::new()).unwrap();
+    let mut stopped = log.begin_at(4 * DAY, new("stopped"), Vec::new()).unwrap();
     stopped.end_round(at_a_stop()).unwrap();
-    log.begin_at(5 * DAY, undo_of("undo", &undone)).unwrap();
+    log.begin_at(5 * DAY, undo_of("undo", &undone), Vec::new())
+        .unwrap();
     let removed = log.prune_at(200 * DAY, &keep_all).unwrap();
     assert_eq!(removed.len(), 1);
     let left: Vec<_> = entries(&log).into_iter().map(|e| e.verb).collect();
@@ -859,9 +843,9 @@ fn an_unfinished_entry_is_never_pruned_nor_what_it_takes_back() {
 fn an_entry_the_caller_refuses_to_let_go_is_kept() {
     let tmp = crate::tempdir().unwrap();
     let log = log_in(tmp.path());
-    ended(log.begin_at(DAY, new("reached")).unwrap());
-    ended(log.begin_at(2 * DAY, new("free")).unwrap());
-    ended(log.begin_at(3 * DAY, new("also free")).unwrap());
+    ended(log.begin_at(DAY, new("reached"), Vec::new()).unwrap());
+    ended(log.begin_at(2 * DAY, new("free"), Vec::new()).unwrap());
+    ended(log.begin_at(3 * DAY, new("also free"), Vec::new()).unwrap());
     let asked = std::cell::RefCell::new(Vec::new());
     let removed = log
         .prune_at(200 * DAY, &|e| {
@@ -879,7 +863,7 @@ fn an_entry_the_caller_refuses_to_let_go_is_kept() {
 fn an_entry_that_is_not_old_enough_is_not_asked_about() {
     let tmp = crate::tempdir().unwrap();
     let log = log_in(tmp.path());
-    ended(log.begin_at(10 * DAY, new("young")).unwrap());
+    ended(log.begin_at(10 * DAY, new("young"), Vec::new()).unwrap());
     let removed = log
         .prune_at(11 * DAY, &|_| panic!("asked about an entry that stays"))
         .unwrap();
@@ -890,8 +874,11 @@ fn an_entry_that_is_not_old_enough_is_not_asked_about() {
 fn an_undo_goes_only_with_or_after_the_entry_it_takes_back() {
     let tmp = crate::tempdir().unwrap();
     let log = log_in(tmp.path());
-    let e = ended(log.begin_at(DAY, new("land")).unwrap());
-    ended(log.begin_at(2 * DAY, undo_of("undo", &e)).unwrap());
+    let e = ended(log.begin_at(DAY, new("land"), Vec::new()).unwrap());
+    ended(
+        log.begin_at(2 * DAY, undo_of("undo", &e), Vec::new())
+            .unwrap(),
+    );
     let removed = log
         .prune_at(200 * DAY, &|head| head.workspaces != ["land"])
         .unwrap();
