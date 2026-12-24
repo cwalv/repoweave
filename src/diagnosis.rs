@@ -2425,7 +2425,8 @@ impl State {
                         "land",
                         "for a `dependency` or `reference` member whose pin the feature and the \
                          target each changed, neither containing the other or one of them \
-                         taken back, before anything moves",
+                         taken back, and for one whose pin the feature changed and the target \
+                         removed, before anything moves",
                     ),
                     When(
                         "sync",
@@ -2441,7 +2442,10 @@ impl State {
                     ),
                 ],
                 offers: &[Form::C26, Form::C25],
-                verb_offers: &[("sync", Form::C11MemberRemove)],
+                verb_offers: &[
+                    ("sync", Form::C11MemberRemove),
+                    ("land", Form::C11MemberRemove),
+                ],
             },
             Self::ProtectedDeclared => &StateRow {
                 axis: Axis::Protected,

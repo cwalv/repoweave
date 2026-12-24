@@ -11,6 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Changed by the repoweave authors, 2026: see NOTICE.
 
 //! Merge trees by recursing into entries (subtrees, files)
 
@@ -49,8 +51,13 @@ use crate::tree::Tree;
 use crate::tree_walk::PrioritizedFutures;
 
 /// The returned conflict will either be resolved or have the same number of
-/// sides as the input.
-pub async fn merge_trees(store: &Arc<Store>, merge: Merge<TreeId>) -> BackendResult<Merge<TreeId>> {
+/// sides as the input. `came` is the merge the store's
+/// [`SecondOpinion`](crate::store::SecondOpinion) is asked about, if it has one.
+pub async fn merge_trees(
+    store: &Arc<Store>,
+    came: &Arc<Merge<TreeId>>,
+    merge: Merge<TreeId>,
+) -> BackendResult<Merge<TreeId>> {
     let merge = match merge.into_resolved() {
         Ok(tree) => return Ok(Merge::resolved(tree)),
         Err(merge) => merge,
@@ -58,6 +65,7 @@ pub async fn merge_trees(store: &Arc<Store>, merge: Merge<TreeId>) -> BackendRes
 
     let mut merger = TreeMerger {
         store: store.clone(),
+        came: came.clone(),
         trees_to_resolve: BTreeMap::new(),
         work: PrioritizedFutures::new(store.concurrency()),
     };
@@ -174,6 +182,7 @@ enum TreeMergeWorkItemKey {
 
 struct TreeMerger {
     store: Arc<Store>,
+    came: Arc<Merge<TreeId>>,
     // Trees we're currently working on.
     trees_to_resolve: BTreeMap<RepoPathBuf, MergedTreeInput>,
     // Reads, writes, and file merges, polled up to the backend's concurrency limit.
@@ -268,8 +277,13 @@ impl TreeMerger {
 
     fn enqueue_file_merge(&mut self, path: RepoPathBuf, value: MergedTreeValue) {
         let key = TreeMergeWorkItemKey::MergeFiles { path: path.clone() };
-        let work_fut = resolve_file_values_owned(self.store.clone(), path.clone(), value)
-            .map(|result| TreeMergerWorkOutput::MergedFiles { path, result });
+        let work_fut = resolve_file_values_owned(
+            self.store.clone(),
+            self.came.clone(),
+            path.clone(),
+            value,
+        )
+        .map(|result| TreeMergerWorkOutput::MergedFiles { path, result });
         self.work.push(key, work_fut);
     }
 
@@ -317,10 +331,11 @@ async fn write_trees(
 
 async fn resolve_file_values_owned(
     store: Arc<Store>,
+    came: Arc<Merge<TreeId>>,
     path: RepoPathBuf,
     values: MergedTreeValue,
 ) -> BackendResult<MergedTreeValue> {
-    let maybe_resolved = try_resolve_file_values(&store, &path, &values).await?;
+    let maybe_resolved = try_resolve_file_values(&store, Some(&came), &path, &values).await?;
     Ok(maybe_resolved.unwrap_or(values))
 }
 
@@ -337,12 +352,13 @@ pub async fn resolve_file_values(
         return Ok(Merge::resolved(resolved.clone()));
     }
 
-    let maybe_resolved = try_resolve_file_values(store, path, &values).await?;
+    let maybe_resolved = try_resolve_file_values(store, None, path, &values).await?;
     Ok(maybe_resolved.unwrap_or(values))
 }
 
 async fn try_resolve_file_values<T: Borrow<TreeValue>>(
     store: &Arc<Store>,
+    came: Option<&Merge<TreeId>>,
     path: &RepoPath,
     values: &Merge<Option<T>>,
 ) -> BackendResult<Option<MergedTreeValue>> {
@@ -353,7 +369,7 @@ async fn try_resolve_file_values<T: Borrow<TreeValue>>(
         .simplify();
     // No fast path for simplified.is_resolved(). If it could be resolved, it would
     // have been caught by values.resolve_trivial() above.
-    if let Some(resolved) = try_resolve_file_conflict(store, path, &simplified).await? {
+    if let Some(resolved) = try_resolve_file_conflict(store, came, path, &simplified).await? {
         Ok(Some(Merge::normal(resolved)))
     } else {
         // Failed to merge the files, or the paths are not files
@@ -367,6 +383,7 @@ async fn try_resolve_file_values<T: Borrow<TreeValue>>(
 /// non-file values that cancel each other.
 async fn try_resolve_file_conflict(
     store: &Store,
+    came: Option<&Merge<TreeId>>,
     filename: &RepoPath,
     conflict: &MergedTreeVal<'_>,
 ) -> BackendResult<Option<TreeValue>> {
@@ -423,6 +440,12 @@ async fn try_resolve_file_conflict(
             executable,
             copy_id: copy_id.clone(),
         }));
+    }
+
+    if let Some(came) = came
+        && store.leaves(came, filename)?
+    {
+        return Ok(None);
     }
 
     // While the input conflict should be simplified by caller, it might contain

@@ -7795,55 +7795,82 @@ pub fn a_landing_stopped_on_a_member_conflict_prints_the_way_on() -> Scenario {
 /// The VCS replays a recorded resolution of `rwv.toml` and stages it, so the
 /// merge a sync makes stops with nothing unmerged: the sync stops as at any
 /// conflict, naming the continue and the abort, and the continue concludes.
+/// The jj engine replays no recorded resolution: `rwv.toml` stays in conflict
+/// until a side is named.
 pub fn a_replayed_recorded_resolution_stops_the_sync_as_a_conflict() -> Scenario {
+    let mut steps = vec![
+        create("w"),
+        Step::rwv(&ww("w"), &["member", "set-role", LIB, "fork"]).expect(Exit::Succeeds),
+        Step::rwv(&a(), &["member", "set-role", LIB, "reference"]).expect(Exit::Succeeds),
+        Step::git(&ww("w"), Repo::Proj, &["config", "rerere.enabled", "true"]),
+        Step::git(
+            &ww("w"),
+            Repo::Proj,
+            &["config", "rerere.autoupdate", "true"],
+        ),
+        Step::git(&ww("w"), Repo::Proj, &["merge", "--no-edit", "main"]).expect(Exit::Code(1)),
+        Step::git(&ww("w"), Repo::Proj, &["checkout", "--ours", "rwv.toml"]),
+        Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
+        Step::git(&ww("w"), Repo::Proj, &["commit", "--no-edit"]),
+        Step::git(&ww("w"), Repo::Proj, &["reset", "--hard", "HEAD~1"]),
+        Step::rwv(&ww("w"), &["sync", "--history", "merge"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked))
+            .claim(Claim::OutputContains("rwv sync --continue"))
+            .claim(Claim::OutputContains("rwv abort")),
+    ];
+    match MERGES_BY_MEANING {
+        true => steps.extend([
+            Step::git(&ww("w"), Repo::Proj, &["ls-files", "-u", "--", "rwv.toml"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("rwv.toml")),
+            Step::rwv(&ww("w"), &["sync", "--continue"])
+                .expect(Exit::refuses_kind(RefusalKind::OpParked)),
+            Step::rwv(&ww("w"), &["sync", "--continue", "--keep", "incoming"])
+                .expect(Exit::Succeeds),
+            Step::git(&ww("w"), Repo::Proj, &["show", "HEAD:rwv.toml"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("role = \"reference\""))
+                .claim(Claim::OutputLacks("role = \"fork\"")),
+        ]),
+        false => steps.push(Step::rwv(&ww("w"), &["sync", "--continue"]).expect(Exit::Succeeds)),
+    }
     scenario(
         "a replayed recorded resolution stops the sync as a conflict",
-        vec![
-            create("w"),
-            Step::rwv(&ww("w"), &["member", "set-role", LIB, "fork"]).expect(Exit::Succeeds),
-            Step::rwv(&a(), &["member", "set-role", LIB, "reference"]).expect(Exit::Succeeds),
-            Step::git(&ww("w"), Repo::Proj, &["config", "rerere.enabled", "true"]),
-            Step::git(
-                &ww("w"),
-                Repo::Proj,
-                &["config", "rerere.autoupdate", "true"],
-            ),
-            Step::git(&ww("w"), Repo::Proj, &["merge", "--no-edit", "main"]).expect(Exit::Code(1)),
-            Step::git(&ww("w"), Repo::Proj, &["checkout", "--ours", "rwv.toml"]),
-            Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
-            Step::git(&ww("w"), Repo::Proj, &["commit", "--no-edit"]),
-            Step::git(&ww("w"), Repo::Proj, &["reset", "--hard", "HEAD~1"]),
-            Step::rwv(&ww("w"), &["sync", "--history", "merge"])
-                .expect(Exit::refuses_kind(RefusalKind::OpParked))
-                .claim(Claim::OutputContains("rwv sync --continue"))
-                .claim(Claim::OutputContains("rwv abort")),
-            Step::rwv(&ww("w"), &["sync", "--continue"]).expect(Exit::Succeeds),
-        ],
+        steps,
     )
 }
 
 /// A replayed recorded resolution of `rwv.toml` that differs from the merge
 /// of both sides' values stops the sync at the check, which names
-/// `rwv.toml` once among the paths it stopped on.
+/// `rwv.toml` once among the paths it stopped on. Where rwv merges by meaning
+/// no resolution is replayed, and the sync takes what each side set.
 pub fn a_replayed_resolution_the_check_stops_names_the_manifest_once() -> Scenario {
-    scenario(
-        "a replayed resolution the check stops names the manifest once",
-        vec![
-            create("w"),
-            Step::rwv(&ww("w"), &["member", "set-role", LIB, "fork"]).expect(Exit::Succeeds),
-            Step::rwv(&a(), &["member", "set-recurse-submodules", LIB, "false"])
-                .expect(Exit::Succeeds),
-            Step::git(&ww("w"), Repo::Proj, &["config", "rerere.enabled", "true"]),
-            Step::git(
-                &ww("w"),
-                Repo::Proj,
-                &["config", "rerere.autoupdate", "true"],
-            ),
-            Step::git(&ww("w"), Repo::Proj, &["merge", "--no-edit", "main"]).expect(Exit::Code(1)),
-            Step::git(&ww("w"), Repo::Proj, &["checkout", "--ours", "rwv.toml"]),
-            Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
-            Step::git(&ww("w"), Repo::Proj, &["commit", "--no-edit"]),
-            Step::git(&ww("w"), Repo::Proj, &["reset", "--hard", "HEAD~1"]),
+    let mut steps = vec![
+        create("w"),
+        Step::rwv(&ww("w"), &["member", "set-role", LIB, "fork"]).expect(Exit::Succeeds),
+        Step::rwv(&a(), &["member", "set-recurse-submodules", LIB, "false"]).expect(Exit::Succeeds),
+        Step::git(&ww("w"), Repo::Proj, &["config", "rerere.enabled", "true"]),
+        Step::git(
+            &ww("w"),
+            Repo::Proj,
+            &["config", "rerere.autoupdate", "true"],
+        ),
+        Step::git(&ww("w"), Repo::Proj, &["merge", "--no-edit", "main"]).expect(Exit::Code(1)),
+        Step::git(&ww("w"), Repo::Proj, &["checkout", "--ours", "rwv.toml"]),
+        Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
+        Step::git(&ww("w"), Repo::Proj, &["commit", "--no-edit"]),
+        Step::git(&ww("w"), Repo::Proj, &["reset", "--hard", "HEAD~1"]),
+    ];
+    match MERGES_BY_MEANING {
+        true => steps.extend([
+            Step::rwv(&ww("w"), &["sync", "--history", "merge"]).expect(Exit::Succeeds),
+            Step::git(&ww("w"), Repo::Proj, &["show", "HEAD:rwv.toml"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains(
+                    "role = \"fork\"\nrecurse-submodules = false",
+                )),
+        ]),
+        false => steps.extend([
             Step::rwv(&ww("w"), &["sync", "--history", "merge"])
                 .expect(Exit::refuses_kind(RefusalKind::OpParked))
                 .claim(Claim::OutputContains(
@@ -7852,7 +7879,11 @@ pub fn a_replayed_resolution_the_check_stops_names_the_manifest_once() -> Scenar
             Step::rwv(&ww("w"), &["abort"])
                 .expect(Exit::Succeeds)
                 .may_restore(&[Repo::Proj]),
-        ],
+        ]),
+    }
+    scenario(
+        "a replayed resolution the check stops names the manifest once",
+        steps,
     )
 }
 
@@ -13237,67 +13268,76 @@ pub fn the_printed_re_add_clears_a_removal() -> Scenario {
 /// `[workweave]` table landed unnamed, `main`'s checkout of `lib` pruned once
 /// the members have merged, and the relock as the last commit.
 pub fn dc06_member_set_from_merge() -> Scenario {
-    scenario(
-        "dc06 member set from merge",
-        vec![
-            Step::rwv(&a(), &["member", "remove", DOCS]).expect(Exit::Succeeds),
-            create("w"),
-            Step::rwv(&a(), &["member", "add", "url:origin:docs"]).expect(Exit::Succeeds),
-            Step::rwv(&ww("w"), &["member", "remove", LIB, "--delete"]).expect(Exit::Succeeds),
-            Step::hand_edit(
-                &ww("w"),
-                Repo::Proj,
-                "rwv.toml",
-                "[integrations.vscode-workspace]\nenabled = false\n",
-                "[integrations.vscode-workspace]\nenabled = false\n\n[workweave]\ncopy = \
+    let landing = Step::rwv(
+        &ww("w"),
+        &["land", "--history", "linear", "--allow-member-change", LIB],
+    );
+    let landed = |step: Step| {
+        step.expect(Exit::Succeeds)
+            .claim(Claim::Contains {
+                at: a(),
+                repo: Repo::App,
+                rev: "main",
+                mark: "w-app",
+            })
+            .claim(Claim::DirGone(Machine::A, "weave/local/remotes/lib"))
+    };
+    let mut steps = vec![
+        Step::rwv(&a(), &["member", "remove", DOCS]).expect(Exit::Succeeds),
+        create("w"),
+        Step::rwv(&a(), &["member", "add", "url:origin:docs"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w"), &["member", "remove", LIB, "--delete"]).expect(Exit::Succeeds),
+        Step::hand_edit(
+            &ww("w"),
+            Repo::Proj,
+            "rwv.toml",
+            "[integrations.vscode-workspace]\nenabled = false\n",
+            "[integrations.vscode-workspace]\nenabled = false\n\n[workweave]\ncopy = \
                  [\"notes.txt\"]\n",
-            ),
-            Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
-            Step::commit(&ww("w"), Repo::App, "w-app"),
-            Step::rwv(&ww("w"), &["land", "--history", "linear"])
-                .expect(Exit::refuses(Repo::Lib, State::TargetMemberChanges))
-                .claim(Claim::OutputLacks("local/remotes/docs: target"))
-                .claim(Claim::LocalStateUnchanged(a())),
-            Step::rwv(
-                &ww("w"),
-                &["land", "--history", "linear", "--allow-member-change", LIB],
-            )
-            .expect(Exit::refuses_kind(RefusalKind::OpParked))
-            .claim(Claim::OutputContains("rwv land --continue")),
+        ),
+        Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::commit(&ww("w"), Repo::App, "w-app"),
+        Step::rwv(&ww("w"), &["land", "--history", "linear"])
+            .expect(Exit::refuses(Repo::Lib, State::TargetMemberChanges))
+            .claim(Claim::OutputLacks("local/remotes/docs: target"))
+            .claim(Claim::LocalStateUnchanged(a())),
+    ];
+    match MERGES_BY_MEANING {
+        true => steps.push(landed(landing)),
+        false => steps.extend([
+            landing
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .claim(Claim::OutputContains("rwv land --continue")),
             Step::git(&ww("w"), Repo::Proj, &["checkout", "--ours", "rwv.toml"]),
             Step::drop_manifest_entry(&ww("w"), Repo::Proj, Repo::Lib),
             Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
-            Step::rwv(&ww("w"), &["land", "--continue"])
-                .expect(Exit::Succeeds)
-                .resolved_by_hand(&[Repo::Proj])
-                .claim(Claim::Contains {
-                    at: a(),
-                    repo: Repo::App,
-                    rev: "main",
-                    mark: "w-app",
-                })
-                .claim(Claim::DirGone(Machine::A, "weave/local/remotes/lib")),
-            Step::git(&a(), Repo::Proj, &["show", "main:rwv.toml"])
-                .claim(Claim::OutputLacks(LIB))
-                .claim(Claim::OutputContains(DOCS))
-                .claim(Claim::OutputContains("local/remotes/app"))
-                .claim(Claim::OutputContains("copy = [\"notes.txt\"]")),
-            Step::git(&a(), Repo::Proj, &["show", "main:rwv.lock"])
-                .claim(Claim::OutputLacks(LIB))
-                .claim(Claim::OutputContains(DOCS))
-                .claim(Claim::OutputContains("local/remotes/app")),
-            Step::git(&a(), Repo::Proj, &["log", "-1", "--format=%s", "main"]).claim(
-                Claim::OutputContains("lock: relock for the landing of proj--w\n"),
-            ),
-        ],
-    )
+            landed(Step::rwv(&ww("w"), &["land", "--continue"])).resolved_by_hand(&[Repo::Proj]),
+        ]),
+    }
+    steps.extend([
+        Step::git(&a(), Repo::Proj, &["show", "main:rwv.toml"])
+            .claim(Claim::OutputLacks(LIB))
+            .claim(Claim::OutputContains(DOCS))
+            .claim(Claim::OutputContains("local/remotes/app"))
+            .claim(Claim::OutputContains("copy = [\"notes.txt\"]")),
+        Step::git(&a(), Repo::Proj, &["show", "main:rwv.lock"])
+            .claim(Claim::OutputLacks(LIB))
+            .claim(Claim::OutputContains(DOCS))
+            .claim(Claim::OutputContains("local/remotes/app")),
+        Step::git(&a(), Repo::Proj, &["log", "-1", "--format=%s", "main"]).claim(
+            Claim::OutputContains("lock: relock for the landing of proj--w\n"),
+        ),
+    ]);
+    scenario("dc06 member set from merge", steps)
 }
 
 /// `main` adds `docs` while the feature removes `lib`; the landing, `lib`
-/// named, stops on `rwv.toml`, and the resolution keeps the feature's file,
-/// which drops `docs` too.
-fn landing_parked_on_the_manifest(history: &'static str) -> Vec<Step> {
-    vec![
+/// named, stops on `rwv.toml`, and the resolution takes the feature's file,
+/// which drops `docs` too. Where rwv merges by meaning nothing in it is asked:
+/// the landing stops on `NOTES.txt`, which each side has added, and the person
+/// takes the feature's `rwv.toml` all the same.
+fn landing_parked_with_the_features_manifest(history: &'static str) -> Vec<Step> {
+    let mut steps = vec![
         Step::rwv(&a(), &["member", "remove", DOCS]).expect(Exit::Succeeds),
         create("w"),
         Step::rwv(&a(), &["member", "add", "url:origin:docs"]).expect(Exit::Succeeds),
@@ -13312,6 +13352,12 @@ fn landing_parked_on_the_manifest(history: &'static str) -> Vec<Step> {
         ),
         Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
         Step::commit(&ww("w"), Repo::App, "w-app"),
+    ];
+    if MERGES_BY_MEANING {
+        steps.extend(a_note(&a(), "main"));
+        steps.extend(a_note(&ww("w"), "proj--w"));
+    }
+    steps.push(
         Step::rwv(
             &ww("w"),
             &["land", "--history", history, "--allow-member-change", LIB],
@@ -13321,14 +13367,30 @@ fn landing_parked_on_the_manifest(history: &'static str) -> Vec<Step> {
             "local/remotes/lib: removed (the target's entry, named by \
                  --allow-member-change)",
         )),
-    ]
+    );
+    match MERGES_BY_MEANING {
+        true => {
+            steps.extend(a_note_settled(&ww("w")));
+            steps.push(
+                Step::git(
+                    &ww("w"),
+                    Repo::Proj,
+                    &["checkout", "proj--w", "--", "rwv.toml"],
+                )
+                .expect(Exit::Succeeds),
+            );
+        }
+        false => steps.extend([
+            Step::git(&ww("w"), Repo::Proj, &["checkout", "--theirs", "rwv.toml"]),
+            Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
+        ]),
+    }
+    steps
 }
 
 fn stop_resolved_to_the_features_manifest() -> Vec<Step> {
-    let mut steps = landing_parked_on_the_manifest("linear");
-    steps.extend([
-        Step::git(&ww("w"), Repo::Proj, &["checkout", "--theirs", "rwv.toml"]),
-        Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
+    let mut steps = landing_parked_with_the_features_manifest("linear");
+    steps.push(
         Step::rwv(&ww("w"), &["land", "--continue"])
             .expect(Exit::refuses(Repo::Docs, State::TargetMemberChanges))
             .claim(Claim::OutputContains("removed"))
@@ -13337,7 +13399,7 @@ fn stop_resolved_to_the_features_manifest() -> Vec<Step> {
                 "rwv abort",
             ]))
             .claim(Claim::LocalStateUnchanged(a())),
-    ]);
+    );
     steps
 }
 
@@ -13348,9 +13410,8 @@ fn stop_resolved_to_the_features_manifest() -> Vec<Step> {
 /// resolved and the landing's own `--continue`. Run as printed, they land
 /// with the member pinned where the workweave left it.
 pub fn continue_refuses_a_staged_table_below_the_floor() -> Scenario {
-    let mut steps = landing_parked_on_the_manifest("merge");
+    let mut steps = landing_parked_with_the_features_manifest("merge");
     steps.extend([
-        Step::git(&ww("w"), Repo::Proj, &["checkout", "--theirs", "rwv.toml"]),
         Step::hand_edit(
             &ww("w"),
             Repo::Proj,
@@ -13404,10 +13465,8 @@ pub fn continue_refuses_a_staged_table_below_the_floor() -> Scenario {
 /// Run as printed, they land with the member pinned where the workweave left
 /// it.
 pub fn continue_refuses_a_staged_name_pin_below_the_floor() -> Scenario {
-    let mut steps = landing_parked_on_the_manifest("merge");
+    let mut steps = landing_parked_with_the_features_manifest("merge");
     steps.extend([
-        Step::git(&ww("w"), Repo::Proj, &["checkout", "--theirs", "rwv.toml"]),
-        Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
         Step::pin_lock_by_name(&ww("w"), Repo::Proj, Repo::App, "proj--w"),
         Step::git(&ww("w"), Repo::Proj, &["add", "rwv.lock"]),
         Step::rwv(&ww("w"), &["land", "--continue"])
@@ -13829,6 +13888,87 @@ pub fn carried_pin_judged_against_the_receiving_branch() -> Scenario {
     }
 }
 
+/// A `dependency` pinned on two lines neither containing the other, one by
+/// the feature and one by the target: `verb` asks before it moves anything.
+pub fn two_pins_neither_containing_the_other_ask(verb: &'static [&'static str]) -> Scenario {
+    Scenario {
+        name: "two pins neither containing the other ask",
+        seed: Seed::default().role(Repo::Lib, Role::Dependency),
+        steps: vec![
+            create("w"),
+            Step::forge(Forge::Commit {
+                repo: Repo::Lib,
+                branch: "side",
+                mark: "lib-side",
+            }),
+            Step::forge(Forge::Commit {
+                repo: Repo::Lib,
+                branch: "main",
+                mark: "lib-up",
+            }),
+            Step::rwv(&a(), &["fetch"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["member", "pin", LIB, "origin/main", "--commit"])
+                .expect(Exit::Succeeds),
+            Step::rwv(&ww("w"), &["fetch"]).expect(Exit::Succeeds),
+            Step::rwv(&ww("w"), &["member", "pin", LIB, "origin/side", "--commit"])
+                .expect(Exit::Succeeds),
+            Step::commit(&ww("w"), Repo::App, "w-app"),
+            Step::rwv(&ww("w"), verb)
+                .expect(Exit::refuses(Repo::Lib, State::PinUnmerged))
+                .claim(Claim::OutputContains("neither containing the other"))
+                .claim(Claim::LocalStateUnchanged(a()))
+                .claim(Claim::LocalStateUnchanged(ww("w"))),
+        ],
+    }
+}
+
+/// An `owned` member pinned on two lines neither containing the other, whose
+/// branch has since merged both: the refusal offers the merge, and the pin it
+/// prints lands both.
+pub fn two_pins_the_branch_holds_both_of_offer_the_branch_tip() -> Scenario {
+    Scenario {
+        name: "two pins the branch holds both of offer the branch tip",
+        seed: Seed::default().role(Repo::Lib, Role::Owned),
+        steps: vec![
+            create("w"),
+            Step::forge(Forge::Commit {
+                repo: Repo::Lib,
+                branch: "side",
+                mark: "lib-side",
+            }),
+            Step::forge(Forge::Commit {
+                repo: Repo::Lib,
+                branch: "main",
+                mark: "lib-up",
+            }),
+            Step::forge(Forge::Merge {
+                repo: Repo::Lib,
+                branch: "side",
+                how: MergeHow::Merge,
+            }),
+            Step::rwv(&a(), &["fetch"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["member", "pin", LIB, "origin/main~1", "--commit"])
+                .expect(Exit::Succeeds),
+            Step::rwv(&ww("w"), &["fetch"]).expect(Exit::Succeeds),
+            Step::rwv(&ww("w"), &["member", "pin", LIB, "origin/side", "--commit"])
+                .expect(Exit::Succeeds),
+            Step::commit(&ww("w"), Repo::App, "w-app"),
+            Step::rwv(&ww("w"), &["land", "--history", "linear"])
+                .expect(Exit::refuses(Repo::Lib, State::PinUnmerged)),
+            Step::rwv_printed(&ww("w"), "rwv member pin local/remotes/lib ")
+                .expect(Exit::Succeeds)
+                .may_rewind(&[Repo::Lib]),
+            Step::rwv(&ww("w"), &["land", "--history", "linear"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::PinContains {
+                    site: LockSite::Checkout(a(), Repo::Proj, "main".to_owned()),
+                    member: Repo::Lib,
+                    mark: "lib-side",
+                }),
+        ],
+    }
+}
+
 /// Which side of a merge took a member's pin back; the other moved it on.
 #[derive(Debug, Clone, Copy)]
 pub enum TakenBack {
@@ -13872,9 +14012,15 @@ pub fn a_pin_taken_back_and_moved_on_asks(
         _ => LockSite::Checkout(ww("w"), Repo::Proj, "proj--w".to_owned()),
     };
     let (member, mark) = (Repo::Lib, "lib-on");
+    let who = match by {
+        TakenBack::InTheFeature => "this branch took back",
+        TakenBack::InTheTarget => "'main' took back",
+    };
     steps.extend([
         Step::rwv(&ww("w"), verb)
             .expect(Exit::refuses(Repo::Lib, State::PinUnmerged))
+            .claim(Claim::OutputContains(who))
+            .claim(Claim::OutputLacks("neither containing the other"))
             .claim(Claim::LocalStateUnchanged(a()))
             .claim(Claim::LocalStateUnchanged(ww("w"))),
         Step::rwv_printed(&ww("w"), "rwv member pin local/remotes/lib ")
@@ -13971,10 +14117,16 @@ pub fn a_pull_merging_a_pin_taken_back_here_asks() -> Scenario {
     }
 }
 
-/// A `dependency` the target removed while the feature moved its pin: the
-/// sync asks before it moves anything, and the removal it prints settles it.
-pub fn a_member_the_target_removed_and_the_feature_moved_asks() -> Scenario {
-    let sync = || Step::rwv(&ww("w"), &["sync", "--history", "linear"]);
+/// A `dependency` the target removed while the feature moved its pin: `verb`
+/// asks before it moves anything, and the removal it prints settles it.
+pub fn a_member_the_target_removed_and_the_feature_moved_asks(
+    verb: &'static [&'static str],
+) -> Scenario {
+    let sync = || Step::rwv(&ww("w"), verb);
+    let (holder, lock_at) = match verb[0] {
+        "land" => (a(), "main:rwv.lock"),
+        _ => (ww("w"), "HEAD:rwv.lock"),
+    };
     Scenario {
         name: "a member the target removed and the feature moved asks",
         seed: Seed::default().role(Repo::Lib, Role::Dependency),
@@ -13997,8 +14149,7 @@ pub fn a_member_the_target_removed_and_the_feature_moved_asks() -> Scenario {
             Step::rwv_printed(&ww("w"), "rwv member remove local/remotes/lib")
                 .expect(Exit::Succeeds),
             sync().expect(Exit::Succeeds),
-            Step::git(&ww("w"), Repo::Proj, &["show", "HEAD:rwv.lock"])
-                .claim(Claim::OutputLacks(LIB)),
+            Step::git(&holder, Repo::Proj, &["show", lock_at]).claim(Claim::OutputLacks(LIB)),
         ],
     }
 }
@@ -14581,6 +14732,38 @@ pub fn a_dependency_declared_differently_lands_and_lists_what_it_leaves() -> Sce
                 member: Repo::Lib,
                 mark: "lib-stable",
             }),
+        ],
+    }
+}
+
+/// The same two sides, taken in by `sync`.
+pub fn a_dependency_declared_differently_is_listed_by_sync() -> Scenario {
+    Scenario {
+        name: "a dependency declared differently is listed by sync",
+        seed: Seed::default().role(Repo::Lib, Role::Dependency),
+        steps: vec![
+            create("w"),
+            Step::forge(Forge::Commit {
+                repo: Repo::Lib,
+                branch: "stable-lib",
+                mark: "lib-stable",
+            }),
+            Step::forge(Forge::Commit {
+                repo: Repo::Lib,
+                branch: "main",
+                mark: "lib-b5",
+            }),
+            Step::rwv(&a(), &["fetch"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["member", "pin", LIB, "origin/main", "--commit"])
+                .expect(Exit::Succeeds),
+            Step::rwv(&ww("w"), &["fetch"]).expect(Exit::Succeeds),
+            Step::rwv(&ww("w"), &["member", "set-branch", LIB, "stable-lib"])
+                .expect(Exit::Succeeds),
+            Step::commit(&ww("w"), Repo::App, "w-app"),
+            Step::rwv(&ww("w"), &["sync", "--history", "linear"])
+                .expect(Exit::Succeeds)
+                .may_rewind(&[Repo::Lib])
+                .claim(Claim::OutputContains("the parents declare it differently")),
         ],
     }
 }
@@ -15950,8 +16133,8 @@ enum PortedText {
     /// [`PortedText::TablesChangedAtDifferentKeys`] where the picked commit
     /// changes `rwv.toml` alone.
     TablesChangedAtDifferentKeysAlone,
-    /// Both sides change the same key of the table, differently: git's text
-    /// merge conflicts in `rwv.toml`.
+    /// Both sides add a `go-work` table, its key differently: `rwv.toml` is
+    /// in conflict.
     TablesChangedAtTheSameKey,
     /// `main` adds `enabled` to `cargo-workspace` below a blank line, the
     /// feature adds a `go-work` table under it: git's text merge puts the key
@@ -15959,16 +16142,20 @@ enum PortedText {
     KeyMovedUnderANewTable,
 }
 
+const GO_WORK: &str = "[integrations.go-work]\n";
+
 const CARGO_EXCLUDES: &str = "exclude = [\"e\"]\n";
 
 fn text_merged_port(shape: PortedText) -> Vec<Step> {
     let mut steps = Vec::new();
     let base_table = "[workweave]\nlink = [\"a\"]\n# gap\ncopy = [\"b\"]\n\n";
-    if !matches!(shape, PortedText::TwoTables) {
+    if !matches!(
+        shape,
+        PortedText::TwoTables | PortedText::TablesChangedAtTheSameKey
+    ) {
         let edited = match shape {
             PortedText::TablesChangedAtDifferentKeys
-            | PortedText::TablesChangedAtDifferentKeysAlone
-            | PortedText::TablesChangedAtTheSameKey => {
+            | PortedText::TablesChangedAtDifferentKeysAlone => {
                 format!("{base_table}{VSCODE_TABLE}")
             }
             PortedText::KeyMovedUnderANewTable => {
@@ -16007,13 +16194,19 @@ fn text_merged_port(shape: PortedText) -> Vec<Step> {
             ),
         ]),
         PortedText::TablesChangedAtDifferentKeys
-        | PortedText::TablesChangedAtDifferentKeysAlone
-        | PortedText::TablesChangedAtTheSameKey => steps.push(Step::hand_edit(
+        | PortedText::TablesChangedAtDifferentKeysAlone => steps.push(Step::hand_edit(
             &a(),
             Repo::Proj,
             "rwv.toml",
             "copy = [\"b\"]",
             "copy = [\"b2\"]",
+        )),
+        PortedText::TablesChangedAtTheSameKey => steps.push(Step::hand_edit(
+            &a(),
+            Repo::Proj,
+            "rwv.toml",
+            VSCODE_TABLE,
+            &format!("{VSCODE_TABLE}\n{GO_WORK}enabled = false\n"),
         )),
         PortedText::KeyMovedUnderANewTable => steps.push(Step::hand_edit(
             &a(),
@@ -16058,8 +16251,8 @@ fn text_merged_port(shape: PortedText) -> Vec<Step> {
             &ww("p"),
             Repo::Proj,
             "rwv.toml",
-            "copy = [\"b\"]",
-            "copy = [\"b3\"]",
+            VSCODE_TABLE,
+            &format!("{VSCODE_TABLE}\n{GO_WORK}enabled = true\n"),
         )),
         PortedText::KeyMovedUnderANewTable => steps.push(Step::hand_edit(
             &ww("p"),
@@ -16086,6 +16279,19 @@ fn text_merged_port(shape: PortedText) -> Vec<Step> {
 /// the continue keeps this branch's.
 pub fn cherry_pick_two_tables_stop() -> Scenario {
     let mut steps = text_merged_port(PortedText::TwoTables);
+    if MERGES_BY_MEANING {
+        steps.extend([
+            Step::rwv(&ww("p"), &["cherry-pick", "main"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("ported")),
+            Step::git(&ww("p"), Repo::Proj, &["show", "HEAD:rwv.toml"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("copy = [\"b\"]"))
+                .claim(Claim::OutputContains("link = [\"a\"]"))
+                .claim(Claim::OutputContains("branch = \"stable-app\"")),
+        ]);
+        return scenario("cherry-pick a table each side added merges into one", steps);
+    }
     steps.extend([
         Step::rwv(&ww("p"), &["cherry-pick", "main"])
             .expect(Exit::refuses_kind(RefusalKind::OpParked))
@@ -16161,7 +16367,8 @@ pub fn cherry_pick_two_tables_stop_aborts() -> Scenario {
 
 /// `main`'s commit moves the `[workweave]` table to the end of `rwv.toml`
 /// and adds a key; the feature removes it where it stood. Both sides changed
-/// the table, so git's text merge, which keeps `main`'s, is the port's.
+/// the table, so git's text merge, which keeps `main`'s, is the port's. By
+/// meaning the key the feature took out stays out.
 pub fn cherry_pick_a_table_both_sides_changed_takes_the_text_merge() -> Scenario {
     let mut steps = text_merged_port(PortedText::TableMovedOnOneSide);
     steps.extend([
@@ -16170,7 +16377,10 @@ pub fn cherry_pick_a_table_both_sides_changed_takes_the_text_merge() -> Scenario
             .claim(Claim::OutputContains("ported"))
             .claim(Claim::OutputLacks("differs from the merge")),
         Step::git(&ww("p"), Repo::Proj, &["show", "HEAD:rwv.toml"]).claim(Claim::OutputContains(
-            "[workweave]\nlink = [\"a\"]\ncopy = [\"b\"]",
+            match MERGES_BY_MEANING {
+                true => "[workweave]\ncopy = [\"b\"]",
+                false => "[workweave]\nlink = [\"a\"]\ncopy = [\"b\"]",
+            },
         )),
     ]);
     scenario("cherry-pick a table both sides changed", steps)
@@ -16182,6 +16392,22 @@ pub fn cherry_pick_a_table_both_sides_changed_takes_the_text_merge() -> Scenario
 /// resolution commits it.
 pub fn cherry_pick_a_key_the_text_merge_moved_stops() -> Scenario {
     let mut steps = text_merged_port(PortedText::KeyMovedUnderANewTable);
+    if MERGES_BY_MEANING {
+        steps.extend([
+            Step::rwv(&ww("p"), &["cherry-pick", "main"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("ported")),
+            Step::git(&ww("p"), Repo::Proj, &["show", "HEAD:rwv.toml"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("[integrations.go-work]"))
+                .claim(Claim::OutputLacks("[integrations.go-work]\nenabled"))
+                .claim(Claim::OutputLacks("[integrations.go-work]\n\nenabled"))
+                .claim(Claim::OutputContains(
+                    "enabled = false\n[integrations.go-work]",
+                )),
+        ]);
+        return scenario("cherry-pick a key beside a table the feature added", steps);
+    }
     steps.extend([
         Step::rwv(&ww("p"), &["cherry-pick", "main"])
             .expect(Exit::refuses_kind(RefusalKind::OpParked))
@@ -16242,8 +16468,8 @@ pub fn cherry_pick_a_manifest_conflict_stops() -> Scenario {
             &ww("p"),
             Repo::Proj,
             "rwv.toml",
-            "copy = [\"b3\"]",
-            "copy = [\"b3\"",
+            "go-work]\nenabled = true",
+            "go-work]\nenabled = ",
         ),
         Step::git(&ww("p"), Repo::Proj, &["add", "rwv.toml"]),
         Step::rwv(&ww("p"), &["cherry-pick", "--continue"])
@@ -16260,15 +16486,15 @@ pub fn cherry_pick_a_manifest_conflict_stops() -> Scenario {
             &ww("p"),
             Repo::Proj,
             "rwv.toml",
-            "copy = [\"b3\"",
-            "copy = [\"b3\", \"b2\"]",
+            "go-work]\nenabled = ",
+            "go-work]\nenabled = false",
         ),
         Step::rwv_printed_holding(&ww("p"), "git -C", "add").expect(Exit::Succeeds),
         Step::rwv_printed_exactly(&ww("p"), "rwv cherry-pick --continue")
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains("ported")),
         Step::git(&ww("p"), Repo::Proj, &["show", "HEAD:rwv.toml"])
-            .claim(Claim::OutputContains("copy = [\"b3\", \"b2\"]")),
+            .claim(Claim::OutputContains("go-work]\nenabled = false")),
     ]);
     scenario("cherry-pick a manifest conflict stops", steps)
 }
@@ -22648,7 +22874,7 @@ pub enum ManifestStopHistory {
     Linear,
 }
 
-/// `main` and the workweave set `[workweave]`'s `copy` differently, so the
+/// `main` and the workweave set `lib`'s `history` differently, so the
 /// sync stops with `rwv.toml` between conflict markers. A setter is refused
 /// while the operation is in flight, and `rwv abort` reads the project's
 /// members from the checked-out commit and puts the workweave back on its own
@@ -22666,33 +22892,22 @@ pub fn abort_from_a_manifest_marker_stop(history: ManifestStopHistory) -> Scenar
             "REBASE_HEAD",
         ),
     };
-    let copy = |at: &Place, file: &str| {
-        Step::hand_edit(
-            at,
-            Repo::Proj,
-            "rwv.toml",
-            "[integrations.vscode-workspace]\nenabled = false\n",
-            &format!(
-                "[integrations.vscode-workspace]\nenabled = false\n\n[workweave]\ncopy = \
-                 [\"{file}\"]\n"
-            ),
-        )
+    let set = |at: &Place, role: &str| {
+        Step::rwv(at, &["member", "set-role", LIB, role]).expect(Exit::Succeeds)
     };
     scenario(
         name,
         vec![
             create("w"),
-            copy(&a(), "main.txt"),
-            Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
-            copy(&ww("w"), "notes.txt"),
-            Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
+            set(&a(), "reference"),
+            set(&ww("w"), "fork"),
             Step::rwv(&ww("w"), &["sync", "--history", flag])
                 .expect(Exit::refuses_kind(RefusalKind::OpParked)),
             Step::git(&ww("w"), Repo::Proj, &["diff", "--", "rwv.toml"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("<<<<<<<"))
-                .claim(Claim::OutputContains("copy = [\"main.txt\"]"))
-                .claim(Claim::OutputContains("copy = [\"notes.txt\"]")),
+                .claim(Claim::OutputContains("role = \"reference\""))
+                .claim(Claim::OutputContains("role = \"fork\"")),
             Step::rwv(&ww("w"), &["branch", "set-history", "merge", "--repo", LIB])
                 .expect(Exit::refuses(Repo::Proj, State::EditsCommitMidOperation)),
             Step::git(
@@ -22707,10 +22922,82 @@ pub fn abort_from_a_manifest_marker_stop(history: ManifestStopHistory) -> Scenar
                 .claim(Claim::OutputLacks("<<<<<<<")),
             Step::git(&ww("w"), Repo::Proj, &["show", "HEAD:rwv.toml"])
                 .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains("copy = [\"notes.txt\"]"))
-                .claim(Claim::OutputLacks("main.txt")),
+                .claim(Claim::OutputContains("role = \"fork\""))
+                .claim(Claim::OutputLacks("role = \"reference\"")),
         ],
     )
+}
+
+/// jj merges `rwv.toml` by meaning, git as text: only git stops where lines
+/// alone meet, and only git's merge puts a setting in another table.
+const MERGES_BY_MEANING: bool = cfg!(feature = "jj-engine");
+
+/// `at` commits `NOTES.txt` on `branch`, each place its own text.
+fn a_note(at: &Place, branch: &'static str) -> [Step; 2] {
+    let note = match branch {
+        "main" => "main note\n",
+        _ => "w note\n",
+    };
+    [
+        Step::hand_commit(at, Repo::Proj, branch, &[("NOTES.txt", note)]),
+        Step::git(at, Repo::Proj, &["reset", "-q", "--hard"]),
+    ]
+}
+
+/// `NOTES.txt`, which git left in conflict at `at`, resolved and staged.
+fn a_note_settled(at: &Place) -> [Step; 2] {
+    [
+        Step::git(at, Repo::Proj, &["checkout", "--theirs", "NOTES.txt"]).expect(Exit::Succeeds),
+        Step::git(at, Repo::Proj, &["add", "NOTES.txt"]).expect(Exit::Succeeds),
+    ]
+}
+
+/// A run of `start` at `at` whose merge of `from` is git's own: where rwv
+/// merges by meaning, the operator makes the merge again with git at a stop
+/// on `NOTES.txt`, which each side has added.
+fn merged_by_git(at: &Place, start: &[&str], from: &'static str) -> Vec<Step> {
+    let merge = &["merge", "--no-edit", from];
+    let mut steps = vec![
+        Step::rwv(at, start).expect(Exit::refuses_kind(RefusalKind::OpParked)),
+        Step::git(at, Repo::Proj, &["merge", "--abort"]).expect(Exit::Succeeds),
+        Step::git(at, Repo::Proj, merge).expect(Exit::Code(1)),
+    ];
+    steps.extend(a_note_settled(at));
+    steps
+}
+
+/// Each side's `NOTES.txt`, for [`stopped_on_git_s_merge`]; the workweave's
+/// goes before each commit git is to replay.
+fn notes_for_git(at: &Place) -> Vec<Step> {
+    if !MERGES_BY_MEANING {
+        return Vec::new();
+    }
+    let branch = if *at == b() { "main" } else { "proj--w" };
+    let mut steps: Vec<Step> = a_note(&a(), "main").into();
+    let note = &[("NOTES.txt", "w note\n")];
+    steps.extend([
+        Step::hand_commit(at, Repo::Proj, branch, note),
+        Step::git(at, Repo::Proj, &["reset", "-q", "--hard"]),
+    ]);
+    steps
+}
+
+/// The step at which `start` stops on what git's merge or replay of `from`
+/// left in `rwv.toml`, after those that lead there.
+fn stopped_on_git_s_merge(
+    steps: &mut Vec<Step>,
+    at: &Place,
+    start: &[&str],
+    from: &'static str,
+) -> Step {
+    if !MERGES_BY_MEANING {
+        return Step::rwv(at, start);
+    }
+    steps.extend(match start.contains(&"linear") {
+        true => replayed_by_git(start),
+        false => merged_by_git(at, start, from),
+    });
+    Step::rwv(at, &[start[0], "--continue"])
 }
 
 /// What the operator does at a stop where `rwv.toml` is unmerged.
@@ -22725,7 +23012,8 @@ pub enum ManifestSettle {
     /// keeping yours keeps the field only incoming changed.
     MemberFields(ManifestStopHistory),
     /// Each side adds a different member: no entry is in conflict, and the
-    /// continue writes the merge of both sides, marked resolved.
+    /// continue writes the merge of both sides, marked resolved. jj merges
+    /// `rwv.toml` by meaning, so there it does not stop.
     LinesOnly(ManifestStopHistory),
     /// [`ManifestSettle::LinesOnly`] at a landing's stop.
     LinesOnlyLand(ManifestStopHistory),
@@ -22742,6 +23030,8 @@ pub enum ManifestSettle {
     /// is staged the hand resolution is what is committed.
     HandResolvedUnstaged,
     /// [`ManifestSettle::LinesOnly`] with `--keep yours`, which takes nothing.
+    /// By meaning it is the operator's own git merge that stops so, and
+    /// `--keep yours` is refused there.
     KeepWithNothingInConflict,
     /// The workweave's first and third commits change `app`'s role and its
     /// `history`, `main` its `recurse-submodules`: each replay stop has no
@@ -22774,12 +23064,13 @@ pub enum ManifestSettle {
     /// under linear.
     RemovedAgainstChanged(ManifestStopHistory),
     /// `[workweave]`'s `copy` changed differently on both sides and its
-    /// `link` only in the workweave: `copy` alone is listed.
+    /// `link` only in the workweave: `copy` alone is listed. By meaning a list
+    /// is a set, which holds what each side added.
     WorkweaveKeys,
     /// `lib`'s `history` beside `NOTES.txt` added differently: the continue
     /// writes `rwv.toml`, and the merge holds until `NOTES.txt` is staged.
     BesideATextConflict,
-    /// `[workweave] copy` resolved by hand and staged with git.
+    /// `lib`'s `history` resolved by hand and staged with git.
     ByHand,
     /// The unedited, conflicted `rwv.toml` staged: `--continue` concludes
     /// nothing.
@@ -22816,7 +23107,11 @@ pub enum ManifestSettle {
     /// continue refuses: under merge `--keep yours` keeps `app` as the
     /// workweave set it; under linear the replay stop lists it too.
     RegionAcrossMembers(ManifestStopHistory),
-    /// Each side adds a `[workweave]` table under a comment of its own at the
+    /// [`ManifestSettle::RegionAcrossMembers`] under linear history, taken to
+    /// its end with `--keep yours`: `app`, named at each stop, stays as the
+    /// workweave set it.
+    RegionAcrossMembersKept,
+    /// Each side adds a `go-work` table under a comment of its own at the
     /// same place: under linear history `--keep yours` keeps the
     /// workweave's table and comment, though git's own `ours` is `main`'s
     /// during the replay.
@@ -22888,6 +23183,24 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
             .claim(Claim::OutputContains(
                 "[repositories.\"local/remotes/lib\"]",
             ))
+    };
+    let lib_on_both = || {
+        vec![
+            create("w"),
+            set_history(&a(), "merge", LIB),
+            set_history(&ww("w"), "linear", LIB),
+            stop(H::Merge),
+        ]
+    };
+    let across_members = || {
+        vec![
+            Step::rwv(&a(), &["member", "remove", LIB]).expect(Exit::Succeeds),
+            create("w"),
+            Step::rwv(&ww("w"), &["member", "set-role", APP, "fork"]).expect(Exit::Succeeds),
+            Step::rwv(&ww("w"), &["member", "remove", DOCS]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["member", "remove", APP]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["member", "add", "url:origin:lib"]).expect(Exit::Succeeds),
+        ]
     };
     let mut steps = vec![create("w")];
     let name = match how {
@@ -23044,20 +23357,32 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
                 Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
                 workweave_table(&ww("w"), "copy = [\"notes.txt\"]\nlink = [\"shared\"]\n"),
                 Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
-                stop(H::Merge)
-                    .claim(Claim::OutputContains(
-                        "rwv.toml entry [workweave] is in conflict:",
-                    ))
-                    .claim(Claim::OutputContains(
-                        "copy: [\"notes.txt\"] in yours, [\"main.txt\"] incoming",
-                    ))
-                    .claim(Claim::OutputLacks("link:")),
-                keeps("--keep incoming", H::Merge),
-                head_manifest()
-                    .claim(Claim::OutputContains("main.txt"))
-                    .claim(Claim::OutputContains("shared"))
-                    .claim(Claim::OutputLacks("notes.txt")),
             ]);
+            match MERGES_BY_MEANING {
+                true => steps.extend([
+                    Step::rwv(&ww("w"), &["sync", "--history", "merge"]).expect(Exit::Succeeds),
+                    head_manifest()
+                        .claim(Claim::OutputContains("main.txt"))
+                        .claim(Claim::OutputContains("notes.txt"))
+                        .claim(Claim::OutputContains("shared"))
+                        .claim(Claim::OutputLacks("base.txt")),
+                ]),
+                false => steps.extend([
+                    stop(H::Merge)
+                        .claim(Claim::OutputContains(
+                            "rwv.toml entry [workweave] is in conflict:",
+                        ))
+                        .claim(Claim::OutputContains(
+                            "copy: [\"notes.txt\"] in yours, [\"main.txt\"] incoming",
+                        ))
+                        .claim(Claim::OutputLacks("link:")),
+                    keeps("--keep incoming", H::Merge),
+                    head_manifest()
+                        .claim(Claim::OutputContains("main.txt"))
+                        .claim(Claim::OutputContains("shared"))
+                        .claim(Claim::OutputLacks("notes.txt")),
+                ]),
+            }
             "a [workweave] key both sides changed is the entry in conflict, the other key merged"
         }
         S::BesideATextConflict => {
@@ -23097,17 +23422,15 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
         }
         S::ByHand => {
             steps.extend([
-                workweave_table(&a(), "copy = [\"main.txt\"]\n"),
-                Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
-                workweave_table(&ww("w"), "copy = [\"notes.txt\"]\n"),
-                Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
+                set_history(&a(), "merge", LIB),
+                set_history(&ww("w"), "linear", LIB),
                 stop(H::Merge).claim(Claim::OutputContains("add -- rwv.toml")),
                 Step::git(&ww("w"), Repo::Proj, &["checkout", "--theirs", "rwv.toml"])
                     .expect(Exit::Succeeds),
                 Step::rwv_printed_holding(&ww("w"), "git -C ", "add -- rwv.toml")
                     .expect(Exit::Succeeds),
                 continues(),
-                head_manifest().claim(Claim::OutputContains("main.txt")),
+                head_manifest().claim(Claim::OutputContains("history = \"merge\"")),
             ]);
             "an rwv.toml resolved by hand and staged is committed as staged"
         }
@@ -23184,7 +23507,7 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
             };
             let landed_at = if land { a() } else { ww("w") };
             steps = lines_only();
-            steps.extend([
+            let stops = [
                 Step::rwv(&ww("w"), start)
                     .expect(Exit::refuses_kind(RefusalKind::OpParked))
                     .claim(Claim::OutputContains("rwv.toml: no entry is in conflict"))
@@ -23209,6 +23532,12 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
                         .claim(Claim::OutputContains("wrote the merge")),
                     history,
                 ),
+            ];
+            match MERGES_BY_MEANING {
+                true => steps.push(Step::rwv(&ww("w"), start).expect(Exit::Succeeds)),
+                false => steps.extend(stops),
+            }
+            steps.push(
                 Step::git(&landed_at, Repo::Proj, &["show", "HEAD:rwv.toml"])
                     .expect(Exit::Succeeds)
                     .claim(Claim::OutputContains(
@@ -23217,7 +23546,7 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
                     .claim(Claim::OutputContains(
                         "[repositories.\"local/remotes/lib\"]",
                     )),
-            ]);
+            );
             match (land, history) {
                 (false, H::Merge) => {
                     "a sync's continue writes the merge where each side added a member, at a merge stop"
@@ -23232,6 +23561,18 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
                     "a landing's continue writes the merge where each side added a member, at a linear stop"
                 }
             }
+        }
+        S::LinesOnlyDeclaresTheMerge if MERGES_BY_MEANING => {
+            steps = lib_on_both();
+            steps.extend([
+                Step::git(&ww("w"), Repo::Proj, &["checkout", "--ours", "rwv.toml"])
+                    .expect(Exit::Succeeds),
+                keeps("--keep yours", H::Merge).claim(Claim::OutputContains(
+                    "rwv.toml as it stands declares the merge of both sides; marked it resolved",
+                )),
+                head_manifest().claim(Claim::OutputContains("history = \"linear\"")),
+            ]);
+            "an rwv.toml that declares the merge with the side kept is staged as it stands"
         }
         S::LinesOnlyDeclaresTheMerge => {
             steps = lines_only();
@@ -23255,6 +23596,34 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
                     .claim(Claim::OutputContains("# HEAD")),
             ]);
             "an rwv.toml the operator made declare the merge is staged as it stands"
+        }
+        S::LinesOnlyHandEdited if MERGES_BY_MEANING => {
+            steps = lib_on_both();
+            steps.extend([
+                Step::hand_edit(
+                    &ww("w"),
+                    Repo::Proj,
+                    "rwv.toml",
+                    "[integrations.vscode-workspace]\nenabled = false\n",
+                    "[integrations.vscode-workspace]\nenabled = false\n# half-way through\n",
+                ),
+                parked().claim(Claim::OutputLacks("wrote the merge")),
+                Step::rwv(&ww("w"), &["sync", "--continue", "--keep", "yours"])
+                    .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                    .claim(Claim::OutputContains("rwv.toml was edited since the stop"))
+                    .claim(Claim::OutputContains(
+                        "to take one, abort the operation and run it again",
+                    ))
+                    .claim(Claim::OutputContains("add -- rwv.toml"))
+                    .claim(Claim::OutputContains("rwv abort"))
+                    .claim(Claim::OutputLacks("wrote the merge")),
+                Step::git(&ww("w"), Repo::Proj, &["diff", "--", "rwv.toml"])
+                    .expect(Exit::Succeeds)
+                    .claim(Claim::OutputContains("# half-way through"))
+                    .claim(Claim::OutputContains("<<<<<<<")),
+                Step::rwv(&ww("w"), &["abort"]).expect(Exit::Succeeds),
+            ]);
+            "a continue writes no side of rwv.toml over an edit made since the stop"
         }
         S::LinesOnlyHandEdited => {
             steps = lines_only();
@@ -23287,6 +23656,29 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
             ]);
             "a continue writes no side of rwv.toml over an edit made since the stop"
         }
+        S::HandResolvedUnstaged if MERGES_BY_MEANING => {
+            steps = lib_on_both();
+            steps.extend([
+                Step::git(&ww("w"), Repo::Proj, &["checkout", "--theirs", "rwv.toml"])
+                    .expect(Exit::Succeeds),
+                Step::rwv(&ww("w"), &["sync", "--continue", "--keep", "yours"])
+                    .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                    .claim(Claim::OutputContains(
+                        "reads as a manifest other than the merge",
+                    ))
+                    .claim(Claim::OutputLacks("wrote the merge")),
+                Step::git(&ww("w"), Repo::Proj, &["ls-files", "-u", "--", "rwv.toml"])
+                    .expect(Exit::Succeeds)
+                    .claim(Claim::OutputContains("rwv.toml")),
+                Step::rwv_printed_holding(&ww("w"), "git -C ", "add -- rwv.toml")
+                    .expect(Exit::Succeeds),
+                continues(),
+                head_manifest()
+                    .claim(Claim::OutputContains("history = \"merge\""))
+                    .claim(Claim::OutputLacks("history = \"linear\"\nbranch")),
+            ]);
+            "a continue refuses to replace an rwv.toml resolved by hand and not staged"
+        }
         S::HandResolvedUnstaged => {
             steps = lines_only();
             steps.extend([
@@ -23314,13 +23706,30 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
         }
         S::KeepWithNothingInConflict => {
             steps = lines_only();
-            steps.extend([
-                stop(H::Merge),
-                Step::rwv(&ww("w"), &["sync", "--continue", "--keep", "yours"])
-                    .expect(Exit::Succeeds)
-                    .claim(Claim::OutputContains("`--keep yours` took nothing")),
-                both_members(),
-            ]);
+            match MERGES_BY_MEANING {
+                true => {
+                    steps.extend(a_note(&a(), "main"));
+                    steps.extend(a_note(&ww("w"), "proj--w"));
+                    let start = &["sync", "--history", "merge"];
+                    steps.extend(merged_by_git(&ww("w"), start, "main"));
+                    steps.extend([
+                        Step::rwv(&ww("w"), &["sync", "--continue", "--keep", "yours"])
+                            .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                            .claim(Claim::OutputContains(
+                                "the stop at rwv.toml was not recorded, so no side of it can be \
+                                 taken",
+                            )),
+                        Step::rwv(&ww("w"), &["abort"]).expect(Exit::Succeeds),
+                    ]);
+                }
+                false => steps.extend([
+                    stop(H::Merge),
+                    Step::rwv(&ww("w"), &["sync", "--continue", "--keep", "yours"])
+                        .expect(Exit::Succeeds)
+                        .claim(Claim::OutputContains("`--keep yours` took nothing")),
+                    both_members(),
+                ]),
+            }
             "keeping a side where no entry is in conflict takes nothing and says so"
         }
         S::LinesOnlyReplayed => {
@@ -23332,6 +23741,8 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
                 Step::rwv(&ww("w"), &["member", "set-role", APP, "fork"]).expect(Exit::Succeeds),
                 Step::commit(&ww("w"), Repo::Proj, "w-notes"),
                 set_history(&ww("w"), "ff-only", APP),
+            ];
+            let stops = [
                 stop(H::Linear)
                     .claim(Claim::OutputContains("rwv.toml: no entry is in conflict"))
                     .claim(Claim::OutputLacks("--keep")),
@@ -23345,11 +23756,19 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
                     continues().claim(Claim::OutputContains("wrote the merge")),
                     H::Linear,
                 ),
+            ];
+            match MERGES_BY_MEANING {
+                true => steps.push(
+                    Step::rwv(&ww("w"), &["sync", "--history", "linear"]).expect(Exit::Succeeds),
+                ),
+                false => steps.extend(stops),
+            }
+            steps.push(
                 head_manifest()
                     .claim(Claim::OutputContains("role = \"fork\""))
                     .claim(Claim::OutputContains("recurse-submodules = false"))
                     .claim(Claim::OutputContains("history = \"ff-only\"")),
-            ];
+            );
             "each replay stop with no rwv.toml entry in conflict is continued with no question"
         }
         S::Land(history) => {
@@ -23623,15 +24042,24 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
                     "  \"e.env\",\n  \"z-w.env\",\n",
                 ),
                 Step::git(&ww("w"), Repo::Proj, &["commit", "-qam", "copy z-w"]),
-                stop(H::Merge)
-                    .claim(Claim::OutputContains("rwv.toml: no entry is in conflict"))
-                    .claim(Claim::OutputLacks("copy")),
-                Step::rwv(&ww("w"), &["sync", "--continue", "--keep", "yours"])
-                    .expect(Exit::Succeeds),
+            ]);
+            match MERGES_BY_MEANING {
+                true => steps.push(
+                    Step::rwv(&ww("w"), &["sync", "--history", "merge"]).expect(Exit::Succeeds),
+                ),
+                false => steps.extend([
+                    stop(H::Merge)
+                        .claim(Claim::OutputContains("rwv.toml: no entry is in conflict"))
+                        .claim(Claim::OutputLacks("copy")),
+                    Step::rwv(&ww("w"), &["sync", "--continue", "--keep", "yours"])
+                        .expect(Exit::Succeeds),
+                ]),
+            }
+            steps.push(
                 both_members()
                     .claim(Claim::OutputContains("\"0-main.env\""))
                     .claim(Claim::OutputContains("\"z-w.env\"")),
-            ]);
+            );
             "a change both sides made that git merged outside the regions in conflict survives \
              --keep yours"
         }
@@ -23691,40 +24119,73 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
              only the other side changed"
         }
         S::LayoutOfTheKeptSide => {
-            let table = |at: &Place, mark: &str, file: &str| {
+            let table = |at: &Place, mark: &str, on: bool| {
                 Step::hand_edit(
                     at,
                     Repo::Proj,
                     "rwv.toml",
                     UNDER_INTEGRATIONS,
-                    &format!("enabled = false\n\n# {mark}\n[workweave]\ncopy = [\"{file}\"]\n"),
+                    &format!(
+                        "enabled = false\n\n# {mark}\n[integrations.go-work]\nenabled = {on}\n"
+                    ),
                 )
             };
             steps.extend([
-                table(&a(), "MAIN-SIDE", "main.txt"),
+                table(&a(), "MAIN-SIDE", false),
                 Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
-                table(&ww("w"), "W-SIDE", "notes.txt"),
+                table(&ww("w"), "W-SIDE", true),
                 Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
-                stop(H::Linear).claim(Claim::OutputContains(
-                    "rwv.toml entry [workweave] is in conflict",
-                )),
+                stop(H::Linear).claim(Claim::OutputContains("go-work")),
                 keeps("--keep yours", H::Linear),
                 head_manifest()
                     .claim(Claim::OutputContains(
-                        "# W-SIDE\n[workweave]\ncopy = [\"notes.txt\"]",
+                        "# W-SIDE\n[integrations.go-work]\nenabled = true",
                     ))
                     .claim(Claim::OutputLacks("MAIN-SIDE")),
             ]);
             "--keep yours at a linear stop keeps the workweave's text in the region, not git's ours"
         }
+        S::RegionAcrossMembersKept => {
+            steps = across_members();
+            steps.extend([stop(H::Linear)
+                .claim(Claim::OutputContains(
+                    "rwv.toml entry local/remotes/app is in conflict:",
+                ))
+                .claim(Claim::OutputLacks("entry local/remotes/docs"))]);
+            match MERGES_BY_MEANING {
+                true => steps.push(keeps("--keep yours", H::Linear)),
+                // git stops again at the workweave's second commit, whose lines
+                // stand beside those of the first.
+                false => steps.extend([
+                    replayed(
+                        Step::rwv_printed_holding(&ww("w"), "rwv ", "--keep yours")
+                            .expect(Exit::refuses_kind(RefusalKind::OpParked)),
+                        H::Linear,
+                    )
+                    .claim(Claim::OutputContains("rwv.toml: no entry is in conflict")),
+                    replayed(
+                        Step::rwv(&ww("w"), &["sync", "--continue"]).expect(Exit::Succeeds),
+                        H::Linear,
+                    ),
+                ]),
+            }
+            steps.push(
+                head_manifest()
+                    .claim(Claim::OutputContains(
+                        "[repositories.\"local/remotes/app\"]",
+                    ))
+                    .claim(Claim::OutputContains("role = \"fork\""))
+                    .claim(Claim::OutputContains(
+                        "[repositories.\"local/remotes/lib\"]",
+                    ))
+                    .claim(Claim::OutputLacks("local/remotes/docs")),
+            );
+            "--keep yours at a linear stop keeps the member both sides changed, named before \
+             anything of it is dropped"
+        }
         S::RegionAcrossMembers(history) => {
-            steps = vec![
-                Step::rwv(&a(), &["member", "remove", LIB]).expect(Exit::Succeeds),
-                create("w"),
-                Step::rwv(&ww("w"), &["member", "set-role", APP, "fork"]).expect(Exit::Succeeds),
-                Step::rwv(&ww("w"), &["member", "remove", DOCS]).expect(Exit::Succeeds),
-                Step::rwv(&a(), &["member", "remove", APP]).expect(Exit::Succeeds),
-                Step::rwv(&a(), &["member", "add", "url:origin:lib"]).expect(Exit::Succeeds),
+            steps = across_members();
+            steps.extend([
                 stop(history)
                     .claim(Claim::OutputContains(
                         "rwv.toml entry local/remotes/app is in conflict:",
@@ -23732,7 +24193,7 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
                     .claim(Claim::OutputLacks("no entry is in conflict"))
                     .claim(Claim::OutputLacks("with no conflict")),
                 parked_after(history).claim(Claim::OutputContains("local/remotes/app")),
-            ];
+            ]);
             match history {
                 H::Merge => {
                     steps.extend([
@@ -23762,8 +24223,9 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
             }
         }
         S::ForeignMerge => {
-            steps = lines_only();
             steps.extend([
+                set_history(&a(), "merge", LIB),
+                set_history(&ww("w"), "linear", LIB),
                 Step::commit(&a(), Repo::Proj, "main-later"),
                 stop(H::Merge),
                 Step::git(&ww("w"), Repo::Proj, &["merge", "--abort"]).expect(Exit::Succeeds),
@@ -23833,7 +24295,124 @@ pub enum TextMerge {
     KeepTextMergeNothingChecked,
 }
 
+/// The same merge of two sides where rwv merges by meaning: it does not stop,
+/// and each setting is in the table it was set in. `None` where nothing but
+/// what follows the check's stop is asked: [`check_a_replayed_tip`] asks it.
+fn merged_by_meaning(how: TextMerge) -> Option<Scenario> {
+    use TextMerge as T;
+    let set_history = |at: &Place, value: &'static str| {
+        Step::rwv(at, &["branch", "set-history", value, "--repo", APP]).expect(Exit::Succeeds)
+    };
+    let fork_and_docs = |at: &Place| {
+        [
+            Step::rwv(at, &["member", "set-role", APP, "fork"]).expect(Exit::Succeeds),
+            Step::rwv(at, &["member", "add", "url:origin:docs"]).expect(Exit::Succeeds),
+        ]
+    };
+    let without_docs = Step::rwv(&a(), &["member", "remove", DOCS]).expect(Exit::Succeeds);
+    let pushed = || {
+        Step::git(&a(), Repo::Proj, &["push", "origin", "main"])
+            .pushes(Remote::origin(Repo::Proj), "main")
+    };
+    let copy = |at: &Place, from: &'static str, to: &'static str| {
+        [
+            Step::hand_edit(at, Repo::Proj, "rwv.toml", from, to),
+            Step::git(at, Repo::Proj, &["commit", "-qam", "copy"]),
+        ]
+    };
+    let mut steps = Vec::new();
+    if let T::SettingMovedBesideAListBothChanged = how {
+        steps.extend(copy(
+            &a(),
+            UNDER_INTEGRATIONS,
+            "enabled = false\n\n[workweave]\ncopy = [\n  \"a.env\",\n  \"b.env\",\n]\n",
+        ));
+    }
+    steps.push(without_docs);
+    let mut at = ww("w");
+    if let T::SettingMovedPull = how {
+        at = b();
+        steps.extend([pushed(), Step::new_machine(Machine::B)]);
+    } else {
+        steps.push(create("w"));
+    }
+    let start: &[&str] = match how {
+        T::SettingMovedBothSidesSetIt => {
+            steps.extend(fork_and_docs(&a()));
+            steps.extend([
+                set_history(&a(), "merge"),
+                set_history(&at, "ff-only"),
+                Step::rwv(&at, &["sync", "--history", "merge"])
+                    .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                    .claim(Claim::OutputContains(
+                        "history: \"ff-only\" in yours, \"merge\" incoming",
+                    ))
+                    .claim(Claim::OutputLacks(DOCS)),
+                Step::rwv(&at, &["sync", "--continue", "--keep", "incoming"])
+                    .expect(Exit::Succeeds),
+            ]);
+            &[]
+        }
+        T::SettingMovedLand => &["land", "--history", "merge", "--allow-member-change", APP],
+        T::SettingMovedPull => &["pull", "--merge-upstream"],
+        T::SettingMoved
+        | T::SettingMovedKeptAsTextConverted
+        | T::SettingMovedKeepsAComment
+        | T::SettingMovedBesideAListBothChanged => &["sync", "--history", "merge"],
+        _ => return None,
+    };
+    if !start.is_empty() {
+        steps.push(set_history(&a(), "merge"));
+        steps.extend(fork_and_docs(&at));
+        match how {
+            T::SettingMovedPull => steps.push(pushed()),
+            T::SettingMovedKeepsAComment => steps.extend(copy(
+                &a(),
+                "[repositories]\n",
+                "# MAIN-NOTE\n[repositories]\n",
+            )),
+            T::SettingMovedKeptAsTextConverted => steps.push(
+                Step::git(&at, Repo::Proj, &["config", "core.autocrlf", "true"])
+                    .expect(Exit::Succeeds),
+            ),
+            T::SettingMovedBesideAListBothChanged => {
+                let first = "  \"a.env\",\n";
+                steps.extend(copy(&a(), first, "  \"0-main.env\",\n  \"a.env\",\n"));
+                let last = "  \"b.env\",\n";
+                steps.extend(copy(&at, last, "  \"b.env\",\n  \"z-w.env\",\n"));
+            }
+            _ => {}
+        }
+        steps.push(Step::rwv(&at, start).expect(Exit::Succeeds));
+    }
+    let landed = if let T::SettingMovedLand = how {
+        a()
+    } else {
+        at
+    };
+    let shown = Step::git(&landed, Repo::Proj, &["show", "HEAD:rwv.toml"])
+        .expect(Exit::Succeeds)
+        .claim(Claim::OutputContains(
+            "role = \"fork\"\nhistory = \"merge\"",
+        ))
+        .claim(Claim::OutputLacks("role = \"owned\"\nhistory"));
+    steps.push(match how {
+        T::SettingMovedBesideAListBothChanged => shown
+            .claim(Claim::OutputContains("\"0-main.env\""))
+            .claim(Claim::OutputContains("\"z-w.env\"")),
+        T::SettingMovedKeepsAComment => shown.claim(Claim::OutputContains("# MAIN-NOTE")),
+        _ => shown,
+    });
+    Some(scenario(
+        "a setting of one member stays with it beside a member the other side added",
+        steps,
+    ))
+}
+
 pub fn check_a_text_merge(how: TextMerge) -> Scenario {
+    if let Some(by_meaning) = merged_by_meaning(how).filter(|_| MERGES_BY_MEANING) {
+        return by_meaning;
+    }
     use TextMerge as T;
     let differs = "rwv.toml: the VCS merged its text with no conflict, into";
     let moved = || {
@@ -24339,6 +24918,33 @@ fn resume_keep_text_merge(verb: TipVerb) -> &'static [&'static str] {
     }
 }
 
+/// A replay by `start` whose commits above the first are git's own to replay:
+/// it stops at the workweave's `NOTES.txt`, and the operator goes on from
+/// there with git, which keeps `main`'s `rwv.lock` as a replay of rwv's does.
+fn replayed_by_git(start: &[&str]) -> Vec<Step> {
+    let mut steps =
+        vec![Step::rwv(&ww("w"), start).expect(Exit::refuses_kind(RefusalKind::OpParked))];
+    steps.extend(a_note_settled(&ww("w")));
+    steps.push(
+        Step::git(
+            &ww("w"),
+            Repo::Proj,
+            &[
+                "-c",
+                "core.editor=true",
+                "-c",
+                "merge.rwv-lock.driver=true",
+                "rebase",
+                "--continue",
+            ],
+        )
+        .expect(Exit::Succeeds)
+        .may_rewind(&[Repo::App, Repo::Lib])
+        .may_strand(&[Repo::Proj]),
+    );
+    steps
+}
+
 /// `main` sets `app`'s role and adds `docs` in two commits; the workweave
 /// sets `app`'s `recurse-submodules`. Replayed onto `main`, git merges the
 /// text with no conflict and puts the setting under `docs`: the replayed tip
@@ -24363,7 +24969,7 @@ pub fn check_a_replayed_tip(verb: TipVerb, settle: TipSettle) -> Scenario {
     let moved = "local/remotes/app recurse-submodules: absent in the text merge, false in the \
                  merge of the values";
     let stop = || {
-        Step::rwv(&ww("w"), start)
+        Step::rwv(&ww("w"), if MERGES_BY_MEANING { resume } else { start })
             .expect(Exit::refuses(Repo::Proj, State::EditsReplayDiffers))
             .claim(Claim::OutputContains(moved))
             .claim(Claim::OutputContains("--keep text-merge"))
@@ -24401,12 +25007,18 @@ pub fn check_a_replayed_tip(verb: TipVerb, settle: TipSettle) -> Scenario {
         create("w"),
         Step::rwv(&a(), &["member", "set-role", APP, "fork"]).expect(Exit::Succeeds),
         Step::rwv(&a(), &["member", "add", "url:origin:docs"]).expect(Exit::Succeeds),
+    ];
+    if MERGES_BY_MEANING {
+        steps.extend(a_note(&a(), "main"));
+        steps.extend(a_note(&ww("w"), "proj--w"));
+    }
+    steps.push(
         Step::rwv(
             &ww("w"),
             &["member", "set-recurse-submodules", APP, "false"],
         )
         .expect(Exit::Succeeds),
-    ];
+    );
     if matches!(settle, TipSettle::ThenMemberConflict) {
         steps.extend([
             Step::hand_edit(&ww("w"), Repo::App, "README", "app\n", "app in w\n"),
@@ -24416,6 +25028,9 @@ pub fn check_a_replayed_tip(verb: TipVerb, settle: TipSettle) -> Scenario {
             Step::git(&a(), Repo::App, &["commit", "-qam", "readme-main"]),
             Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
         ]);
+    }
+    if MERGES_BY_MEANING {
+        steps.extend(replayed_by_git(start));
     }
     steps.push(match settle {
         TipSettle::ThenMemberConflict => stop().may_rewind(&[Repo::App]),
@@ -24844,33 +25459,62 @@ pub fn two_merge_bases_leave_the_text_merge_unchecked() -> Scenario {
 /// `recurse-submodules`; the workweave sets `lib`'s role, then `app`'s
 /// `recurse-submodules`. Replayed onto `main`, the first commit stops with
 /// `rwv.toml` unmerged on lines alone, and the second merges its text with no
-/// conflict and puts the setting under `docs`.
-fn a_later_commit_moves_a_setting(verb: TipVerb) -> Vec<Step> {
+/// conflict and puts the setting under `docs`. Where rwv merges by meaning
+/// the stop is at `NOTES.txt`, between the two, and `main` sets `lib`'s role
+/// too if `asks`, for a stop at `rwv.toml` before it.
+fn a_later_commit_moves_a_setting(verb: TipVerb, asks: bool) -> Vec<Step> {
     let mut start = vec!["land", "--history", "linear"];
     if matches!(verb, TipVerb::Land) {
         start.extend(["--allow-member-change", APP, "--allow-member-change", LIB]);
     } else {
         start[0] = "sync";
     }
-    vec![
+    let of_lib: &[&str] = match MERGES_BY_MEANING && asks {
+        true => &["member", "set-role", LIB, "dependency"],
+        false => &["member", "set-recurse-submodules", LIB, "false"],
+    };
+    let mut steps = vec![
         Step::rwv(&a(), &["member", "remove", DOCS]).expect(Exit::Succeeds),
         create("w"),
         Step::rwv(&a(), &["member", "set-role", APP, "fork"]).expect(Exit::Succeeds),
         Step::rwv(&a(), &["member", "add", "url:origin:docs"]).expect(Exit::Succeeds),
-        Step::rwv(&a(), &["member", "set-recurse-submodules", LIB, "false"]).expect(Exit::Succeeds),
+        Step::rwv(&a(), of_lib).expect(Exit::Succeeds),
         Step::rwv(&ww("w"), &["member", "set-role", LIB, "fork"]).expect(Exit::Succeeds),
+    ];
+    if MERGES_BY_MEANING {
+        steps.extend(a_note(&a(), "main"));
+        steps.extend(a_note(&ww("w"), "proj--w"));
+    }
+    steps.push(
         Step::rwv(
             &ww("w"),
             &["member", "set-recurse-submodules", APP, "false"],
         )
         .expect(Exit::Succeeds),
-        Step::rwv(&ww("w"), &start)
-            .expect(Exit::refuses_kind(RefusalKind::OpParked))
-            .claim(Claim::OutputContains("rwv.toml: no entry is in conflict"))
-            .claim(Claim::OutputContains(
-                "keeping first as a restore point each edit and commit it would discard",
-            )),
-    ]
+    );
+    let resume = [start[0], "--continue", "--keep", "yours"];
+    match (MERGES_BY_MEANING, asks) {
+        (true, true) => {
+            steps.push(
+                Step::rwv(&ww("w"), &start)
+                    .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                    .claim(Claim::OutputContains(
+                        "rwv.toml entry local/remotes/lib is in conflict:",
+                    )),
+            );
+            steps.extend(replayed_by_git(&resume));
+        }
+        (true, false) => steps.extend(replayed_by_git(&start)),
+        (false, _) => steps.push(
+            Step::rwv(&ww("w"), &start)
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .claim(Claim::OutputContains("rwv.toml: no entry is in conflict"))
+                .claim(Claim::OutputContains(
+                    "keeping first as a restore point each edit and commit it would discard",
+                )),
+        ),
+    }
+    steps
 }
 
 /// The text a wrong merge of [`a_later_commit_moves_a_setting`] leaves.
@@ -24884,13 +25528,16 @@ pub fn a_replay_rwv_settled_still_checks_its_tip(verb: TipVerb) -> Scenario {
         TipVerb::Sync => ("sync", ww("w")),
         TipVerb::Land => ("land", a()),
     };
-    let mut steps = a_later_commit_moves_a_setting(verb);
-    steps.extend([Step::rwv(&ww("w"), &[resume, "--continue"])
+    let mut steps = a_later_commit_moves_a_setting(verb, true);
+    let checked = Step::rwv(&ww("w"), &[resume, "--continue"])
         .expect(Exit::refuses(Repo::Proj, State::EditsReplayDiffers))
-        .claim(Claim::OutputContains("wrote the merge of both sides"))
         .claim(Claim::OutputContains(
             "local/remotes/docs recurse-submodules",
-        ))]);
+        ));
+    steps.push(match MERGES_BY_MEANING {
+        true => checked,
+        false => checked.claim(Claim::OutputContains("wrote the merge of both sides")),
+    });
     steps.extend(recurse_moved_back(&ww("w")));
     steps.extend([
         Step::rwv(&ww("w"), &[resume, "--continue"])
@@ -24914,8 +25561,9 @@ pub fn a_replay_rwv_settled_still_checks_its_tip(verb: TipVerb) -> Scenario {
 /// the setting the later commit moved changes `main`'s `docs` entry, which
 /// lands only once named.
 pub fn a_hand_settled_replay_lands_a_target_change_only_by_consent() -> Scenario {
-    let mut steps = a_later_commit_moves_a_setting(TipVerb::Land);
-    steps.extend([
+    let mut steps = a_later_commit_moves_a_setting(TipVerb::Land, false);
+    if !MERGES_BY_MEANING {
+        steps.extend([
         Step::hand_edit(
             &ww("w"),
             Repo::Proj,
@@ -24925,11 +25573,11 @@ pub fn a_hand_settled_replay_lands_a_target_change_only_by_consent() -> Scenario
         ),
         Step::hand_edit(&ww("w"), Repo::Proj, "rwv.toml", ">>>>>>> ", "# "),
         Step::git(&ww("w"), Repo::Proj, &["add", "--", "rwv.toml"]).expect(Exit::Succeeds),
+        ]);
+    }
+    steps.extend([
         Step::rwv(&ww("w"), &["land", "--continue"])
-            .expect(Exit::refuses(
-                Repo::Proj,
-                State::EditsReplayDiffers,
-            ))
+            .expect(Exit::refuses(Repo::Proj, State::EditsReplayDiffers))
             .may_strand(&[Repo::Proj])
             .claim(Claim::OutputContains(
                 "local/remotes/docs recurse-submodules",
@@ -26117,7 +26765,8 @@ fn stack_on_a_seat() -> Vec<Step> {
 /// `recurse-submodules`; `main` sets `app`'s role and adds `docs`. `w1`'s
 /// sync replays `w2` onto it with no conflict, the setting under `docs`:
 /// `w2` is not moved, a line says so and how to carry it by hand, and those
-/// printed commands stop at `w2`'s own replayed tip.
+/// printed commands stop at `w2`'s own replayed tip. By meaning the setting
+/// stays with `app`, and `w2` is carried.
 pub fn a_carried_dependent_whose_rwv_toml_differs_is_not_moved() -> Scenario {
     let mut steps = vec![
         Step::rwv(&a(), &["member", "remove", DOCS]).expect(Exit::Succeeds),
@@ -26134,6 +26783,36 @@ pub fn a_carried_dependent_whose_rwv_toml_differs_is_not_moved() -> Scenario {
         Step::rwv(&ww("w1"), &["switch", "proj--w1"]).expect(Exit::Succeeds),
         Step::rwv(&a(), &["member", "set-role", APP, "fork"]).expect(Exit::Succeeds),
         Step::rwv(&a(), &["member", "add", "url:origin:docs"]).expect(Exit::Succeeds),
+    ];
+    if MERGES_BY_MEANING {
+        steps.extend([
+            Step::rwv(&ww("w1"), &["sync"])
+                .expect(Exit::Succeeds)
+                .may_strand(&[Repo::App, Repo::Proj])
+                .claim(Claim::OutputContains("carried 'w2' along")),
+            Step::git(&ww("w1"), Repo::Proj, &["show", "w2:rwv.toml"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains(
+                    "history = \"linear\"\n\n\
+                     [integrations.vscode-workspace]\nenabled = false\n\n\
+                     [repositories]\n\n\
+                     [repositories.\"local/remotes/app\"]\n\
+                     type = \"git\"\nurl = \"file://⟨sandbox⟩/remotes/app.git\"\n\
+                     branch = \"main\"\nrole = \"fork\"\nrecurse-submodules = false\n\n\
+                     [repositories.\"local/remotes/docs\"]\n\
+                     type = \"git\"\nurl = \"file://⟨sandbox⟩/remotes/docs.git\"\n\
+                     branch = \"main\"\nrole = \"owned\"\n\n\
+                     [repositories.\"local/remotes/lib\"]\n\
+                     type = \"git\"\nurl = \"file://⟨sandbox⟩/remotes/lib.git\"\n\
+                     branch = \"main\"\nrole = \"owned\"\n",
+                )),
+        ]);
+        return scenario(
+            "a carried dependent takes the role and keeps its own setting",
+            steps,
+        );
+    }
+    steps.extend([
         Step::rwv(&ww("w1"), &["sync"])
             .expect(Exit::Succeeds)
             .may_strand(&[Repo::App, Repo::Proj])
@@ -26155,7 +26834,7 @@ pub fn a_carried_dependent_whose_rwv_toml_differs_is_not_moved() -> Scenario {
             .claim(Claim::OutputContains(
                 "local/remotes/app recurse-submodules: absent in the text merge",
             )),
-    ];
+    ]);
     steps.extend(recurse_moved_back(&ww("w2")));
     steps.extend([
         Step::rwv(&ww("w2"), &["sync", "--continue"])
@@ -27374,20 +28053,20 @@ pub fn a_carry_stopped_in_the_project_continues() -> Scenario {
 }
 
 /// [`a_carry_stopped_in_the_project_continues`] with the conflict in
-/// `rwv.toml`: `w2` and `main` each add a `[workweave]` table, under a
-/// comment of their own, at the same place. The carry's stop lists the table,
+/// `rwv.toml`: `w2` and `main` each add a `go-work` table, its key set
+/// differently, under a comment of their own, at the same place. The carry's stop lists the table,
 /// and the printed `--keep yours` keeps `w2`'s, comment and all: yours is the
 /// dependent's side of the replay.
 pub fn a_carry_stopped_on_rwv_toml_keeps_the_dependents_side() -> Scenario {
-    let table = |at: &Place, mark: &str, file: &str| {
+    let table = |at: &Place, mark: &str, on: bool| {
         Step::hand_edit(
             at,
             Repo::Proj,
             "rwv.toml",
             "[integrations.vscode-workspace]\nenabled = false\n",
             &format!(
-                "[integrations.vscode-workspace]\nenabled = false\n\n# {mark}\n[workweave]\n\
-                 copy = [\"{file}\"]\n"
+                "[integrations.vscode-workspace]\nenabled = false\n\n# {mark}\n\
+                 [integrations.go-work]\nenabled = {on}\n"
             ),
         )
     };
@@ -27397,10 +28076,10 @@ pub fn a_carry_stopped_on_rwv_toml_keeps_the_dependents_side() -> Scenario {
         Step::commit(&ww("w1"), Repo::App, "w1-app"),
         Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
         dependent_of(&ww("w1"), "w2", "proj--w1"),
-        table(&ww("w1"), "W2-SIDE", "w2.txt"),
+        table(&ww("w1"), "W2-SIDE", true),
         Step::git(&ww("w1"), Repo::Proj, &["commit", "-qam", "w2-proj"]),
         Step::rwv(&ww("w1"), &["switch", "proj--w1"]).expect(Exit::Succeeds),
-        table(&a(), "MAIN-SIDE", "main.txt"),
+        table(&a(), "MAIN-SIDE", false),
         Step::git(&a(), Repo::Proj, &["commit", "-qam", "main-proj"]),
     ];
     steps.extend(main_moves_app("main-app"));
@@ -27408,9 +28087,7 @@ pub fn a_carry_stopped_on_rwv_toml_keeps_the_dependents_side() -> Scenario {
         Step::rwv(&ww("w1"), &["sync"])
             .expect(Exit::refuses_kind(RefusalKind::OpParked))
             .claim(Claim::OutputContains("carrying 'w2' along"))
-            .claim(Claim::OutputContains(
-                "rwv.toml entry [workweave] is in conflict",
-            ))
+            .claim(Claim::OutputContains("go-work"))
             .claim(Claim::OutputContains("rwv sync --continue --keep yours")),
         Step::rwv_printed_holding(&ww("w1"), "rwv sync --continue", "--keep yours")
             .expect(Exit::Succeeds)
@@ -27424,10 +28101,9 @@ pub fn a_carry_stopped_on_rwv_toml_keeps_the_dependents_side() -> Scenario {
         Step::git(&ww("w1"), Repo::Proj, &["show", "w2:rwv.toml"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains(
-                "# W2-SIDE\n[workweave]\ncopy = [\"w2.txt\"]",
+                "# W2-SIDE\n[integrations.go-work]\nenabled = true",
             ))
-            .claim(Claim::OutputLacks("MAIN-SIDE"))
-            .claim(Claim::OutputLacks("main.txt")),
+            .claim(Claim::OutputLacks("MAIN-SIDE")),
     ]);
     scenario(
         "stack: a carry stopped on rwv.toml keeps the dependent's side",
@@ -27440,15 +28116,15 @@ pub fn a_carry_stopped_on_rwv_toml_keeps_the_dependents_side() -> Scenario {
 /// continue keeps no restore point of the `rwv.toml` it writes over, and the replay that drops
 /// `w2`'s one commit leaves its old tip in the rebased restore point the line names.
 pub fn a_carry_that_drops_a_commit_keeps_its_rebased_backup() -> Scenario {
-    let table = |at: &Place, mark: &str, file: &str| {
+    let table = |at: &Place, mark: &str, on: bool| {
         Step::hand_edit(
             at,
             Repo::Proj,
             "rwv.toml",
             "[integrations.vscode-workspace]\nenabled = false\n",
             &format!(
-                "[integrations.vscode-workspace]\nenabled = false\n\n# {mark}\n[workweave]\n\
-                 copy = [\"{file}\"]\n"
+                "[integrations.vscode-workspace]\nenabled = false\n\n# {mark}\n\
+                 [integrations.go-work]\nenabled = {on}\n"
             ),
         )
     };
@@ -27458,10 +28134,10 @@ pub fn a_carry_that_drops_a_commit_keeps_its_rebased_backup() -> Scenario {
         Step::commit(&ww("w1"), Repo::App, "w1-app"),
         Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
         dependent_of(&ww("w1"), "w2", "proj--w1"),
-        table(&ww("w1"), "W2-SIDE", "w2.txt"),
+        table(&ww("w1"), "W2-SIDE", true),
         Step::git(&ww("w1"), Repo::Proj, &["commit", "-qam", "w2-proj"]),
         Step::rwv(&ww("w1"), &["switch", "proj--w1"]).expect(Exit::Succeeds),
-        table(&a(), "MAIN-SIDE", "main.txt"),
+        table(&a(), "MAIN-SIDE", false),
         Step::git(&a(), Repo::Proj, &["commit", "-qam", "main-proj"]),
     ];
     steps.extend(main_moves_app("main-app"));
@@ -28223,36 +28899,54 @@ fn abort_keeps_another_seats_commit(
     steps
 }
 
-/// A `linear` sync stopped at the check of its replayed project tip, whose
-/// `rwv.toml` names a member `main` added back that the stop has yet to
+/// A `linear` sync stopped at the check of its replayed project tip, or at a
+/// file in conflict where rwv merges by meaning, whose `rwv.toml` names a member `main` added back that the stop has yet to
 /// place: `rwv doctor` there reports no missing checkout and its `--fix`
 /// makes none; the operation's continue places it.
 pub fn doctor_at_a_stop_offers_no_fix_for_a_member_the_operation_places() -> Scenario {
     let at = ww("w");
+    let mut steps = vec![
+        create("w"),
+        Step::rwv(&a(), &["member", "remove", DOCS]).expect(Exit::Succeeds),
+        Step::rwv(&at, &["sync"]).expect(Exit::Succeeds),
+        Step::rwv(&a(), &["member", "set-role", APP, "fork"]).expect(Exit::Succeeds),
+        Step::rwv(&a(), &["member", "add", "url:origin:docs"]).expect(Exit::Succeeds),
+        Step::rwv(&at, &["member", "set-recurse-submodules", APP, "false"]).expect(Exit::Succeeds),
+    ];
+    if MERGES_BY_MEANING {
+        steps.extend(a_note(&a(), "main"));
+        steps.extend(a_note(&at, "proj--w"));
+    }
+    let stop = Step::rwv(&at, &["sync", "--history", "linear"]);
+    steps.extend([
+        match MERGES_BY_MEANING {
+            true => stop.expect(Exit::refuses_kind(RefusalKind::OpParked)),
+            false => stop.expect(Exit::refuses(Repo::Proj, State::EditsReplayDiffers)),
+        },
+        Step::rwv(&at, &["doctor"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks("local/remotes/docs"))
+            .claim(Claim::OutputContains("op-stopped")),
+        Step::rwv(&at, &["doctor", "--fix"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks("local/remotes/docs")),
+    ]);
+    let go_on: &[&str] = match MERGES_BY_MEANING {
+        true => {
+            steps.extend(a_note_settled(&at));
+            &["sync", "--continue"]
+        }
+        false => &["sync", "--continue", "--keep", "text-merge"],
+    };
+    steps.extend([
+        Step::rwv(&at, go_on)
+            .expect(Exit::Succeeds)
+            .may_strand(&[Repo::Proj]),
+        Step::git(&at, Repo::Docs, &["rev-parse", "HEAD"]).expect(Exit::Succeeds),
+    ]);
     scenario(
         "doctor at a stop offers no fix for a member the operation places",
-        vec![
-            create("w"),
-            Step::rwv(&a(), &["member", "remove", DOCS]).expect(Exit::Succeeds),
-            Step::rwv(&at, &["sync"]).expect(Exit::Succeeds),
-            Step::rwv(&a(), &["member", "set-role", APP, "fork"]).expect(Exit::Succeeds),
-            Step::rwv(&a(), &["member", "add", "url:origin:docs"]).expect(Exit::Succeeds),
-            Step::rwv(&at, &["member", "set-recurse-submodules", APP, "false"])
-                .expect(Exit::Succeeds),
-            Step::rwv(&at, &["sync", "--history", "linear"])
-                .expect(Exit::refuses(Repo::Proj, State::EditsReplayDiffers)),
-            Step::rwv(&at, &["doctor"])
-                .expect(Exit::Succeeds)
-                .claim(Claim::OutputLacks("local/remotes/docs"))
-                .claim(Claim::OutputContains("op-stopped")),
-            Step::rwv(&at, &["doctor", "--fix"])
-                .expect(Exit::Succeeds)
-                .claim(Claim::OutputLacks("local/remotes/docs")),
-            Step::rwv(&at, &["sync", "--continue", "--keep", "text-merge"])
-                .expect(Exit::Succeeds)
-                .may_strand(&[Repo::Proj]),
-            Step::git(&at, Repo::Docs, &["rev-parse", "HEAD"]).expect(Exit::Succeeds),
-        ],
+        steps,
     )
 }
 
@@ -31186,6 +31880,7 @@ fn stops_unparseable(step: Step, says: &'static str) -> Step {
 /// staged.
 pub fn unparseable_merged_manifest(taking_in: TakingIn, left_by: LeftBy) -> Scenario {
     let mut steps = vec![create("p"), create("w")];
+    steps.extend(notes_for_git(&ww("w")));
     steps.extend(adds_a_copies(&a()));
     steps.push(Step::commit(&a(), Repo::Proj, "a-proj"));
     steps.extend([
@@ -31199,10 +31894,8 @@ pub fn unparseable_merged_manifest(taking_in: TakingIn, left_by: LeftBy) -> Scen
         Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
         Step::commit(&ww("w"), Repo::Proj, "w-proj"),
     ]);
-    steps.push(stops_unparseable(
-        Step::rwv(&ww("w"), &taking_in.args()),
-        taking_in.says(),
-    ));
+    let stop = stopped_on_git_s_merge(&mut steps, &ww("w"), &taking_in.args(), "main");
+    steps.push(stops_unparseable(stop, taking_in.says()));
     match left_by {
         LeftBy::AbortInTheTarget => steps.extend(aborted_from(
             Step::rwv(&a(), &["abort"]).claim(Claim::OutputLacks("finished by hand")),
@@ -31261,8 +31954,18 @@ pub fn unparseable_merged_manifest(taking_in: TakingIn, left_by: LeftBy) -> Scen
                 steps.extend([
                     Step::git(&ww("w"), Repo::Proj, &["log", "--format=%s", "-1"])
                         .claim(Claim::OutputLine("w-proj")),
-                    Step::git(&ww("w"), Repo::Proj, &["log", "--format=%s", "-2"])
-                        .claim(Claim::OutputContains("a-proj")),
+                    // By meaning the workweave has a second commit below, that of
+                    // its `NOTES.txt`.
+                    Step::git(
+                        &ww("w"),
+                        Repo::Proj,
+                        &[
+                            "log",
+                            "--format=%s",
+                            if MERGES_BY_MEANING { "-3" } else { "-2" },
+                        ],
+                    )
+                    .claim(Claim::OutputContains("a-proj")),
                     Step::git(&ww("w"), Repo::Proj, &["show", "HEAD~1:rwv.toml"])
                         .claim(Claim::OutputLacks("w.txt")),
                 ]);
@@ -31368,6 +32071,7 @@ fn aborted_from(abort: Step, at: &Place, moved: &[Repo]) -> Vec<Step> {
 /// B, whose `main` added its table while `a` pushed the other.
 pub fn unparseable_merged_manifest_pulled(left_by: LeftBy) -> Scenario {
     let mut steps = vec![Step::new_machine(Machine::B)];
+    steps.extend(notes_for_git(&b()));
     steps.extend(adds_a_copies(&a()));
     steps.push(Step::commit(&a(), Repo::Proj, "a-proj"));
     steps.push(
@@ -31377,10 +32081,9 @@ pub fn unparseable_merged_manifest_pulled(left_by: LeftBy) -> Scenario {
     steps.extend(adds_w_copies(&b()));
     steps.push(Step::commit(&b(), Repo::Proj, "w-proj"));
     let says = "the merge is in progress";
-    steps.push(stops_unparseable(
-        Step::rwv(&b(), &["pull", "--merge-upstream"]),
-        says,
-    ));
+    let pull = ["pull", "--merge-upstream"];
+    let stop = stopped_on_git_s_merge(&mut steps, &b(), &pull, "origin/main");
+    steps.push(stops_unparseable(stop, says));
     match left_by {
         LeftBy::StagedFix => {
             steps.extend([
@@ -31445,6 +32148,7 @@ pub fn abort_restores_members_past_an_unparseable_manifest(change: TargetMembers
         steps.push(Step::rwv(&a(), &["member", "remove", DOCS]).expect(Exit::Succeeds));
     }
     steps.push(create("w"));
+    steps.extend(notes_for_git(&ww("w")));
     match change {
         TargetMembers::Adds => steps
             .push(Step::rwv(&a(), &["member", "add", "url:origin:docs"]).expect(Exit::Succeeds)),
@@ -31470,11 +32174,15 @@ pub fn abort_restores_members_past_an_unparseable_manifest(change: TargetMembers
         ),
         Step::git(&ww("w"), Repo::Proj, &["commit", "-qam", "copy w.txt"]),
         Step::commit(&ww("w"), Repo::Proj, "w-proj"),
-        stops_unparseable(
-            Step::rwv(&ww("w"), &["sync", "--history", "linear"]),
-            "the replay finished",
-        )
-        .claim(Claim::Contains {
+    ]);
+    let stop = stopped_on_git_s_merge(
+        &mut steps,
+        &ww("w"),
+        &["sync", "--history", "linear"],
+        "main",
+    );
+    steps.extend([
+        stops_unparseable(stop, "the replay finished").claim(Claim::Contains {
             at: ww("w"),
             repo: Repo::App,
             rev: "HEAD",
@@ -31517,16 +32225,19 @@ pub fn abort_ignores_a_half_finished_manifest_fix() -> Scenario {
         Step::commit(&a(), Repo::Lib, "a-lib"),
         Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
     ];
+    steps.extend(notes_for_git(&ww("w")));
     steps.extend(adds_a_copies(&a()));
     steps.push(Step::commit(&a(), Repo::Proj, "a-proj"));
     steps.extend(adds_w_copies(&ww("w")));
     steps.push(Step::commit(&ww("w"), Repo::Proj, "w-proj"));
+    let stop = stopped_on_git_s_merge(
+        &mut steps,
+        &ww("w"),
+        &["sync", "--history", "linear"],
+        "main",
+    );
     steps.extend([
-        stops_unparseable(
-            Step::rwv(&ww("w"), &["sync", "--history", "linear"]),
-            "the replay finished",
-        )
-        .claim(Claim::Contains {
+        stops_unparseable(stop, "the replay finished").claim(Claim::Contains {
             at: ww("w"),
             repo: Repo::Lib,
             rev: "HEAD",
@@ -31643,17 +32354,21 @@ pub fn a_replay_in_flight_is_not_judged_on_its_rwv_toml(
             "notes.txt"
         }
         ReplayedManifest::BadlyResolved => {
-            steps.extend(adds_a_copies(&a()));
-            steps.extend([
-                Step::hand_edit(
-                    &ww("w"),
-                    Repo::Proj,
-                    "rwv.toml",
-                    UNDER_INTEGRATIONS,
-                    "enabled = false\n\n[workweave]\ncopy = [\"w.txt\"]\n",
+            for (at, table) in [
+                (
+                    a(),
+                    "enabled = false\n\n[integrations.go-work]\nenabled = false\n",
                 ),
-                Step::git(&ww("w"), Repo::Proj, &["commit", "-qam", "copy w.txt"]),
-            ]);
+                (
+                    ww("w"),
+                    "enabled = false\n\n[integrations.go-work]\nenabled = true\n",
+                ),
+            ] {
+                steps.extend([
+                    Step::hand_edit(&at, Repo::Proj, "rwv.toml", UNDER_INTEGRATIONS, table),
+                    Step::git(&at, Repo::Proj, &["commit", "-qam", "go-work"]),
+                ]);
+            }
             "rwv.toml"
         }
     };
@@ -31706,7 +32421,7 @@ pub fn a_replay_in_flight_is_not_judged_on_its_rwv_toml(
             .claim(Claim::OutputLacks("[[["))
             .claim(Claim::OutputContains(match replayed {
                 ReplayedManifest::BrokenByTheBranch => "enabled = false",
-                ReplayedManifest::BadlyResolved => "w.txt",
+                ReplayedManifest::BadlyResolved => "go-work]\nenabled = true",
             })),
     );
     if taking_in.lands() {
@@ -31735,9 +32450,12 @@ fn a_fix_staged_at_the_replayed_tip(taking_in: TakingIn) -> Vec<Step> {
         create("w"),
         Step::commit(&a(), Repo::Lib, "a-lib"),
         Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+    ];
+    steps.extend(notes_for_git(&ww("w")));
+    steps.extend([
         Step::commit(&ww("w"), Repo::Lib, "w-lib"),
         Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
-    ];
+    ]);
     steps.extend(adds_a_copies(&a()));
     steps.push(Step::commit(&a(), Repo::Proj, "a-proj"));
     steps.extend([
@@ -31750,8 +32468,10 @@ fn a_fix_staged_at_the_replayed_tip(taking_in: TakingIn) -> Vec<Step> {
         ),
         Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
         Step::commit(&ww("w"), Repo::Proj, "w-proj"),
-        stops_unparseable(Step::rwv(&ww("w"), &taking_in.args()), taking_in.says())
-            .may_rewind(&[Repo::Lib]),
+    ]);
+    let stop = stopped_on_git_s_merge(&mut steps, &ww("w"), &taking_in.args(), "main");
+    steps.extend([
+        stops_unparseable(stop, taking_in.says()).may_rewind(&[Repo::Lib]),
         Step::hand_edit(&ww("w"), Repo::Proj, "rwv.toml", W_COPIES, ""),
         Step::rwv_printed(&ww("w"), "git -C ").expect(Exit::Succeeds),
     ]);
@@ -31991,7 +32711,8 @@ pub enum OffTheReplayedTip {
 /// discard: moved off by hand, the `--continue` finishes with the fix in the
 /// replayed tip. Otherwise the checkout was attached elsewhere by hand, so
 /// the printed `rwv abort` leaves it where it stands, says so, and puts the
-/// branch the replay wrote back at its starting state.
+/// branch the replay wrote back at its starting state. Where git finished the
+/// replay, the refusal of a commit on top names no replayed tip.
 pub fn a_fix_is_not_carried_off_the_replayed_tip(
     taking_in: TakingIn,
     moved: OffTheReplayedTip,
@@ -32000,7 +32721,10 @@ pub fn a_fix_is_not_carried_off_the_replayed_tip(
     let (args, says): (&[&str], &'static str) = match moved {
         OffTheReplayedTip::CommitOnTop => (
             &["commit", "-q", "--only", "--allow-empty", "-m", "hand"],
-            "a commit made after the replay",
+            match MERGES_BY_MEANING {
+                true => "is not the tip the replay wrote",
+                false => "a commit made after the replay",
+            },
         ),
         OffTheReplayedTip::AnotherBranch => (
             &["checkout", "-q", "-b", "side"],
@@ -32076,11 +32800,13 @@ pub fn a_fix_is_not_carried_off_the_replayed_tip(
 /// and says so.
 pub fn a_fix_that_empties_the_replayed_tip_drops_it(taking_in: TakingIn) -> Scenario {
     let mut steps = vec![create("w")];
+    steps.extend(notes_for_git(&ww("w")));
     steps.extend(adds_a_copies(&a()));
     steps.push(Step::commit(&a(), Repo::Proj, "a-proj"));
     steps.extend(adds_w_copies(&ww("w")));
+    let stop = stopped_on_git_s_merge(&mut steps, &ww("w"), &taking_in.args(), "main");
     steps.extend([
-        Step::rwv(&ww("w"), &taking_in.args()).expect(Exit::refuses(
+        stop.expect(Exit::refuses(
             Repo::Proj,
             State::UnparseableProjectMidOperation,
         )),
@@ -32109,13 +32835,17 @@ pub fn a_fix_that_empties_the_replayed_tip_drops_it(taking_in: TakingIn) -> Scen
 /// at an earlier one refuse it by name, moving and making nothing.
 pub fn earlier_replayed_commits_keep_an_unparseable_rwv_toml(taking_in: TakingIn) -> Scenario {
     let mut steps = vec![create("p"), create("w")];
+    steps.extend(notes_for_git(&ww("w")));
     steps.extend(adds_a_copies(&a()));
     steps.push(Step::commit(&a(), Repo::Proj, "a-proj"));
     steps.extend(adds_w_copies(&ww("w")));
     steps.extend([
         Step::commit(&ww("w"), Repo::Proj, "more"),
         Step::commit(&ww("w"), Repo::Proj, "w-proj"),
-        stops_unparseable(Step::rwv(&ww("w"), &taking_in.args()), taking_in.says())
+    ]);
+    let stop = stopped_on_git_s_merge(&mut steps, &ww("w"), &taking_in.args(), "main");
+    steps.extend([
+        stops_unparseable(stop, taking_in.says())
             .claim(Claim::OutputContains("2 earlier replayed commits keep")),
         Step::hand_edit(&ww("w"), Repo::Proj, "rwv.toml", W_COPIES, ""),
         Step::rwv_printed(&ww("w"), "git -C ").expect(Exit::Succeeds),
@@ -32187,17 +32917,53 @@ pub fn an_untracked_file_in_the_way_of_the_merge_is_named() -> Scenario {
     scenario("an untracked file in the way of the merge is named", steps)
 }
 
+/// `a` adds a file the workweave's project repo holds untracked, with a text
+/// of its own, and nothing else is in the way of the merge: the sync refuses,
+/// naming the file, which keeps its text; once it is gone the printed
+/// `--continue` finishes the merge.
+pub fn an_untracked_file_in_the_way_of_a_merge_with_no_conflict_is_named() -> Scenario {
+    let file =
+        |at: &Place| Step::git(at, Repo::Proj, &["hash-object", "NEW.txt"]).expect(Exit::Succeeds);
+    let steps = vec![
+        create("w"),
+        Step::hand_commit(&a(), Repo::Proj, "main", &[("NEW.txt", "a's\n")]),
+        Step::git(&a(), Repo::Proj, &["reset", "-q", "--hard"]),
+        Step::commit(&ww("w"), Repo::Proj, "w-proj"),
+        Step::write_untracked(&ww("w"), Repo::Proj, "NEW.txt", "the workweave's\n"),
+        Step::rwv(&ww("w"), &["sync", "--history", "merge"])
+            .expect(Exit::refuses_kind(RefusalKind::UntrackedCollision))
+            .claim(Claim::OutputContains(
+                "NEW.txt, untracked here; move it aside",
+            ))
+            .claim(Claim::LocalStateUnchanged(ww("w"))),
+        file(&ww("w")).claim(Claim::OutputLine(
+            "6edd0c9b4d01d000ba15d8b84f3ea13242242ffa",
+        )),
+        Step::git(&ww("w"), Repo::Proj, &["clean", "-fq", "--", "NEW.txt"]),
+        Step::rwv_printed_quoted(&ww("w"), "rwv sync --continue", "").expect(Exit::Succeeds),
+        Step::git(&ww("w"), Repo::Proj, &["show", "HEAD:NEW.txt"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLine("a's")),
+    ];
+    scenario(
+        "an untracked file in the way of a merge with no conflict is named",
+        steps,
+    )
+}
+
 /// [`unparseable_merged_manifest`] stopped by `taking_in`, and `rwv.toml`
 /// removed from the project repo with `git rm`: `--continue` stops in the
 /// same state, and the printed `rwv abort` puts the workweave back.
 pub fn a_removed_rwv_toml_stops_as_unparseable(taking_in: TakingIn) -> Scenario {
     let mut steps = vec![create("w")];
+    steps.extend(notes_for_git(&ww("w")));
     steps.extend(adds_a_copies(&a()));
     steps.push(Step::commit(&a(), Repo::Proj, "a-proj"));
     steps.extend(adds_w_copies(&ww("w")));
     steps.push(Step::commit(&ww("w"), Repo::Proj, "w-proj"));
+    let stop = stopped_on_git_s_merge(&mut steps, &ww("w"), &taking_in.args(), "main");
     steps.extend([
-        stops_unparseable(Step::rwv(&ww("w"), &taking_in.args()), taking_in.says()),
+        stops_unparseable(stop, taking_in.says()),
         Step::git(&ww("w"), Repo::Proj, &["rm", "-q", "--cached", "rwv.toml"]),
         Step::git(&ww("w"), Repo::Proj, &["clean", "-fq", "--", "rwv.toml"]),
         Step::rwv(&ww("w"), &[taking_in.args()[0], "--continue"])

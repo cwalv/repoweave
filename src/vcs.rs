@@ -22,6 +22,7 @@ mod handle;
 mod history;
 mod integrate;
 mod reach;
+mod renamed;
 mod restore;
 mod store_view;
 #[cfg(test)]
@@ -55,6 +56,7 @@ pub use reach::{
     held_by_no_remote, listed_backups, reached_by_no_branch, reached_by_remote, stray_commits,
     summaries, unpushed_on, unpushed_on_each, unreachable_from,
 };
+pub use renamed::{told, IntegratedSide, Renamed, RenamedOutput};
 pub(crate) use restore::RestoreStep;
 pub use restore::{
     Attached, LineOutcome, RestoreConsent, RestoreLine, RestorePlan, RestoreTarget, RestoreWhat,

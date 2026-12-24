@@ -499,6 +499,7 @@ Under `--json`, output is the pretty-printed envelope, whatever `-j` is:
   "outcomes": [ { "kind": "...", "path": "...", "absolute_path": "...", ... }, ... ],
   "placements": [ { "path": "...", "absolute_path": "...", "files": { ... } }, ... ],
   "members": [ { "kind": "...", "path": "...", "absolute_path": "...", ... }, ... ],
+  "renamed": [ { "path": "...", "renamed": [ { "kind": "...", "path": "...", "message": "...", ... } ] }, ... ],
   "complete": true,
   "refused": [],
   "project_repo_advance": { "from_sha": "...", "to_sha": "..." },
@@ -506,6 +507,15 @@ Under `--json`, output is the pretty-printed envelope, whatever `-j` is:
   "reports": [ { "kind": "...", "path": "...", ... }, ... ]
 }
 ```
+
+A merge can go through where one side renamed a file and the other renamed it to
+another name (`two-ways`: both are there), deleted it (`deleted`: it is there
+under its new name), or added a file to a directory the first one moved
+(`left-behind`: it is still in the old place). The landing prints one line for each
+such file, saying what each side did and what is there, and `renamed` lists them
+by repo, `(project)` for the project repo, each with that line as its `message`.
+A resumed landing tells the ones its earlier runs placed as well, until its
+retire lets go of the op's records.
 
 `outcomes` holds one record per composed repo, sorted by repo path. Each
 fast-forward that moved a branch is reported as its repo's `step3_advance`, or

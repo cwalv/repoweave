@@ -8,10 +8,12 @@
 
 use crate::diagnosis::{Form, Judged, Report, State};
 use crate::lineage::{PinHistory, Verdict};
+use crate::lock_merge::Held;
 use crate::manifest::{
     History, LockFile, Manifest, ProjectName, RepoEntry, RepoKey, RepoOperand, RepoPath, Role,
 };
 use crate::op_state::{CreatedRef, LeftBehind, Moves};
+use crate::project_merge::PinsToMerge;
 use crate::records::{BranchName, Mode, Record, Store};
 use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
@@ -19,6 +21,7 @@ use crate::vcs::{
     project_vcs, vcs_for, CommitId, CommitSummary, DestroyProof, Range, RawRefName,
     ResolvedRevisionId, Site, Vcs, VcsError,
 };
+use crate::verbs::meaning::Why;
 use crate::workspace::{project_dir, project_rel_path, Checkout, WorkspaceContext};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -705,6 +708,34 @@ impl Sides {
         })
     }
 
+    /// What each side holds of every member: the pins its lock lists and the
+    /// branches its `rwv.toml` declares, `W`'s with the checkouts the landing
+    /// records over them.
+    fn held(&self) -> (Option<Held>, Held, Held) {
+        let held = |lock: Option<&LockFile>, manifest: Option<&Manifest>| {
+            let mut held = Held::default();
+            for (path, entry) in lock.into_iter().flat_map(LockFile::iter_entries) {
+                held.pins.insert(path.clone(), entry.version.clone());
+            }
+            for (path, entry) in manifest.into_iter().flat_map(Manifest::iter_entries) {
+                held.declared.insert(
+                    path.clone(),
+                    entry.branch.local_counterpart().as_str().to_owned(),
+                );
+            }
+            held
+        };
+        let mut ours = held(self.our_lock.as_ref(), Some(&self.ours));
+        ours.pins.extend(self.relocked.clone());
+        (
+            self.base_lock
+                .as_ref()
+                .map(|lock| held(Some(lock), self.base.as_ref())),
+            ours,
+            held(self.their_lock.as_ref(), Some(&self.theirs)),
+        )
+    }
+
     fn our_pin(&self, path: &RepoPath) -> Option<CommitId> {
         self.relocked
             .get(path)
@@ -811,7 +842,6 @@ impl Sides {
         path: &RepoPath,
         reach: &dyn crate::lock_merge::Reach,
     ) -> Option<(CommitId, Option<crate::lock_merge::PinFinding>)> {
-        use crate::lock_merge::Held;
         let held = |pin: Option<CommitId>, manifest: Option<&Manifest>| {
             let mut held = Held::default();
             if let Some(pin) = pin {
@@ -865,6 +895,18 @@ impl crate::lock_merge::Reach for CheckoutReach<'_> {
             .and_then(|store| store.history().is_ancestor(ancestor, of))
             .ok()
     }
+}
+
+/// Whether `onto` is known to hold every pin of `pins`: a pin the reading
+/// cannot place counts as not held.
+fn holds_both(
+    reach: &dyn crate::lock_merge::Reach,
+    path: &RepoPath,
+    onto: &CommitId,
+    pins: [Option<&CommitId>; 2],
+) -> bool {
+    pins.iter()
+        .all(|pin| pin.is_some_and(|pin| reach.reaches(path, pin, onto) == Some(true)))
 }
 
 fn pin_of(lock: Option<&LockFile>, path: &RepoPath) -> Option<CommitId> {
@@ -1050,6 +1092,16 @@ pub fn judge(
             .relocked
             .insert(relock.repo.clone(), relock.now.clone());
     }
+    let (base_held, our_held, their_held) = sides.held();
+    let to_merge = PinsToMerge {
+        root: source_root,
+        manifest: &sides.ours,
+        base: base_held,
+        ours: our_held,
+        theirs: their_held,
+        other: landing.target.as_str(),
+        verb: "land",
+    };
     let (landed_changes, inapplicable) =
         judge_entry_changes(views, landing, &sides, source_root, source.typed, report)?;
     let off_alignment = judge_source_members(views, source_root, &landing.project, report)?;
@@ -1120,18 +1172,33 @@ pub fn judge(
             dir: &mdir,
             vcs: mvcs.as_ref(),
         };
+        if sides.theirs.get_entry(path).is_none() {
+            to_merge.judge_member(
+                views,
+                path,
+                entry,
+                &|_, entry, why| {
+                    why == Why::Removed && !matches!(entry.role, Role::Owned | Role::Fork)
+                },
+                None,
+                report,
+            );
+        }
         if sides.theirs.get_entry(path).is_none()
             && plan_added_member(views, landing, &sides, &member, as_mode, &mut plan)?
         {
             continue;
         }
         if !matches!(entry.role, Role::Owned | Role::Fork) {
-            judge_carried_pin(views, landing, &sides, &member, &mut plan, report)?;
+            judge_carried_pin(
+                views, landing, &sides, &to_merge, &member, &mut plan, report,
+            )?;
             continue;
         }
         let judging = Judging {
             landing,
             sides: &sides,
+            to_merge: &to_merge,
             target_aligner: target_aligner.as_ref(),
             as_mode,
             one_run,
@@ -1937,6 +2004,7 @@ fn judge_carried_pin(
     views: &crate::views::Views,
     landing: &Landing,
     sides: &Sides,
+    to_merge: &PinsToMerge<'_>,
     member: &Member<'_>,
     plan: &mut Plan,
     report: &mut Report,
@@ -1953,7 +2021,7 @@ fn judge_carried_pin(
         mine,
         landed,
         finding,
-    }) = judge_unmerged_pin(views, landing, sides, member, None, report)?
+    }) = judge_unmerged_pin(views, sides, to_merge, member, None, report)?
     else {
         return Ok(());
     };
@@ -2098,13 +2166,18 @@ struct Merged {
 /// refused.
 fn judge_unmerged_pin(
     views: &crate::views::Views,
-    landing: &Landing,
     sides: &Sides,
+    to_merge: &PinsToMerge<'_>,
     member: &Member<'_>,
     onto: Option<&CommitId>,
     report: &mut Report,
 ) -> anyhow::Result<Option<Merged>> {
-    let Member { path, dir, vcs, .. } = *member;
+    let Member {
+        path,
+        entry,
+        dir,
+        vcs,
+    } = *member;
     let Some(mine) = sides.our_pin(path) else {
         return Ok(None);
     };
@@ -2112,47 +2185,36 @@ fn judge_unmerged_pin(
         return Ok(None);
     }
     let reach = CheckoutReach { vcs, views, dir };
+    let offered = onto.filter(|onto| {
+        let theirs = sides.their_pin(path);
+        holds_both(&reach, path, onto, [Some(&mine), theirs.as_ref()])
+    });
+    if to_merge.judge_member(
+        views,
+        path,
+        entry,
+        &|_, _, why| matches!(why, Why::TakenBack | Why::Apart | Why::Unseen),
+        offered,
+        report,
+    ) {
+        return Ok(None);
+    }
+    let reach = CheckoutReach { vcs, views, dir };
     let Some((landed, finding)) = sides.merged_pin(path, &reach) else {
         return Ok(None);
     };
-    let Some(crate::lock_merge::PinFinding::Unmerged { second, .. }) = &finding else {
-        return Ok(Some(Merged {
-            mine,
-            landed,
-            finding,
-        }));
-    };
-    let mut offered = second.clone();
-    if let Some(onto) = onto {
-        let store = views.store_handle(vcs, dir)?;
-        if store.history().is_ancestor(&mine, onto)? && store.history().is_ancestor(second, onto)? {
-            offered = onto.clone();
-        }
-    }
-    report.add(
-        State::PinUnmerged
-            .of(path)
-            .member()
-            .checkout(dir)
-            .bind("<m>", path)
-            .bind("<pin>", second)
-            .bind("<rev>", &offered)
-            .subject(format!(
-                "this feature pins {} and '{}' pins {}, neither containing the other",
-                mine.short(),
-                landing.target,
-                second.short()
-            ))
-            .by_verb("land")
-            .judge(vcs),
-    );
-    Ok(None)
+    Ok(Some(Merged {
+        mine,
+        landed,
+        finding,
+    }))
 }
 
 /// What every member of one landing is judged against.
 struct Judging<'a> {
     landing: &'a Landing,
     sides: &'a Sides,
+    to_merge: &'a PinsToMerge<'a>,
     target_aligner: Option<&'a crate::alignment::Aligner>,
     as_mode: Mode,
     one_run: Option<History>,
@@ -2175,6 +2237,7 @@ fn judge_member(
     let Judging {
         landing,
         sides,
+        to_merge,
         target_aligner,
         as_mode,
         one_run,
@@ -2292,7 +2355,7 @@ fn judge_member(
     let follows = declared_changed && new_work.is_empty();
     let lands = lands_on(&tip)?;
     if lands && !declared_changed && !created {
-        judge_unmerged_pin(views, landing, sides, member, Some(&tip), report)?;
+        judge_unmerged_pin(views, sides, to_merge, member, Some(&tip), report)?;
         return Ok(());
     }
     let moved = !follows && !lands;
@@ -3302,6 +3365,9 @@ pub(crate) fn upstream_taken_in(
 }
 
 #[cfg(test)]
+mod entry_changes_tests;
+
+#[cfg(test)]
 mod undo_created_tests {
     use super::*;
 
@@ -3354,5 +3420,51 @@ mod undo_created_tests {
         assert_eq!(left.len(), 1, "{left:?}");
         assert!(left[0].2.contains("no other branch reaches it"), "{left:?}");
         assert_eq!(git(dir, &["rev-parse", "made"]), created[0].at.as_str());
+    }
+}
+
+#[cfg(test)]
+mod holds_both_tests {
+    use super::*;
+    use crate::lock_merge::Reach;
+
+    struct Knows(Option<bool>);
+
+    impl Reach for Knows {
+        fn reaches(&self, _: &RepoPath, _: &CommitId, _: &CommitId) -> Option<bool> {
+            self.0
+        }
+    }
+
+    fn commit(n: u8) -> CommitId {
+        CommitId::parse(&format!("{n:02x}").repeat(20)).unwrap()
+    }
+
+    fn held(knows: Option<bool>) -> bool {
+        let (a, b, onto) = (commit(1), commit(2), commit(3));
+        holds_both(
+            &Knows(knows),
+            &RepoPath::new("github/a/a").unwrap(),
+            &onto,
+            [Some(&a), Some(&b)],
+        )
+    }
+
+    #[test]
+    fn a_tip_is_offered_only_where_both_pins_are_known_to_reach_it() {
+        assert!(held(Some(true)));
+        assert!(!held(Some(false)));
+        assert!(!held(None));
+    }
+
+    #[test]
+    fn a_missing_pin_is_not_held() {
+        let a = commit(1);
+        assert!(!holds_both(
+            &Knows(Some(true)),
+            &RepoPath::new("github/a/a").unwrap(),
+            &commit(3),
+            [Some(&a), None],
+        ));
     }
 }

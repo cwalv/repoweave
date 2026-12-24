@@ -484,7 +484,7 @@ A merge or rebase of the project repo that merges `rwv.toml` as text without a c
 | `-j N`, `--jobs N` | Align up to N members in parallel once the take-in is done (default: 1, unlike the other per-repo verbs' `min(nproc, 8)`: each checkout runs that repo's VCS hooks (for git: post-checkout), which may print to the terminal or prompt on it, so run side by side they would share it) |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
 
-`--json` prints `{"$schema": "...", "outcomes": [], "placements": [...], "members": [...], "complete": ..., "refused": [...], "advisories": [...]}`: `placements` says how the files of each checkout the sync moved were placed, `members` lists the checkouts a dropped entry pruned or failed to prune, `refused` carries each judged line with its choices, and `advisories` carries `derived-state-stale` when the take-in changed a materialized input. See `rwv explain sync`.
+`--json` prints `{"$schema": "...", "outcomes": [], "placements": [...], "members": [...], "renamed": [...], "complete": ..., "refused": [...], "advisories": [...]}`: `placements` says how the files of each checkout the sync moved were placed, `members` lists the checkouts a dropped entry pruned or failed to prune, `refused` carries each judged line with its choices, and `advisories` carries `derived-state-stale` when the take-in changed a materialized input. See `rwv explain sync`.
 
 **A checkout the sync could not prune.** A member the new entries drop is pruned once every repo has taken in, and the prune is refused for a checkout holding uncommitted changes, commits nothing else reaches, or the weave's only copy of its store. The refusal does not stop the sync: it finishes and clears its op record, then exits 1, naming each checkout still on disk:
 
@@ -1339,6 +1339,20 @@ Every JSON-capable verb emits a self-describing envelope:
 | `rwv restore-point list --json` | `repos` |
 
 The `sync` and `land` envelopes also carry `complete`: `true` when the op ran its last phase and cleared the op record, `false` when a phase parked it.
+
+### Files a rename placed
+
+A merge can go through where one side renamed a file and the other did more than change it. `sync`, `land`, `pull`, `update --remote` and `cherry-pick` then print one line for each such file, and list them in `renamed`, by repo, `(project)` for the project repo:
+
+```json
+{ "path": "github/acme/lib", "renamed": [ { "kind": "deleted", "path": "old.rs", "to": "new.rs", "deleted": "incoming", "message": "old.rs was deleted in main and renamed to new.rs here; new.rs is there" } ] }
+```
+
+- `two-ways`: each side gave the file another name, `here` and `incoming`; both are there.
+- `deleted`: one side deleted the file and the other renamed it; it is there under its new name, `to`.
+- `left-behind`: one side added the file to a directory, `dir`, that the other moved to `moved_to`; it is still in the old place.
+
+`deleted` and `moved` say which side did it, `here` or `incoming`. Nothing is left to resolve: delete, rename or move the file where the line shows it isn't what you want.
 
 ### Refused repos under `--json`
 

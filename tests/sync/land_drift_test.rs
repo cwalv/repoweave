@@ -3668,7 +3668,10 @@ fn pull_update_remote_and_cherry_pick_hold_a_moved_and_edited_project_manifest()
 
 /// The printed merge leaves `rwv.toml` conflicted, the edit here and the
 /// move's both at its end: the next verb names it `unresolved` with its
-/// choice, before reading the manifest.
+/// choice, before reading the manifest. The jj engine merges the two by meaning,
+/// which `both_notes_stand_in_a_project_manifest_edited_while_its_branch_moved`
+/// holds.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_project_manifest_left_conflicted_by_the_merge_is_unresolved() {
     let f = fixture();
@@ -3689,6 +3692,42 @@ fn a_project_manifest_left_conflicted_by_the_merge_is_unresolved() {
         "{stderr}"
     );
     assert!(!stderr.contains("failed to parse"), "{stderr}");
+}
+
+/// The edit here and the move's each add a comment at the end of `rwv.toml`,
+/// where a merge of its text stops.
+#[cfg(feature = "jj-engine")]
+#[test]
+fn both_notes_stand_in_a_project_manifest_edited_while_its_branch_moved() {
+    let f = fixture();
+    f.move_project_manifest();
+    let project = f.ww_project();
+    let manifest = project.join("rwv.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let edited = format!("{text}# seat note\n");
+    std::fs::write(&manifest, &edited).unwrap();
+
+    let out = common::cli::run(&merge(&project), &f.ww);
+
+    let said = common::cli::describe(&out);
+    assert!(said.contains("the edits were carried onto"), "{said}");
+    assert_eq!(
+        read(&manifest),
+        Some(format!("{text}{MOVED_NOTE}# seat note\n")),
+        "{said}"
+    );
+    assert_eq!(
+        committed_manifest(&project),
+        format!("{text}{MOVED_NOTE}").trim(),
+        "{said}"
+    );
+    let kept = format!("refs/rwv/backup/{}:rwv.toml", carry_backup_named(&said));
+    assert_eq!(common::git_in(&project, &["show", &kept]), edited.trim());
+
+    let out = common::cli::run(&["lock"], &f.ww);
+
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert!(read(&manifest).unwrap().contains("# seat note"));
 }
 
 /// A merge of the operator's own stopped on a conflict in `rwv.toml`: the

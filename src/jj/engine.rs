@@ -4,6 +4,7 @@
 use super::change::{CheckoutChange, Edits, Shown, Stand, Stop, StoreChange};
 use super::hold::Hold;
 use super::present::names::{self, Names};
+use super::present::second_opinion::{self, Decides};
 use super::present::{
     config, converting, dotjj, head, index, merges, modes, sparse, status, stops, unsupported,
 };
@@ -14,7 +15,8 @@ use super::{
 };
 use crate::vcs::{CommitId, Held, HeldWhy, On, VcsError};
 use jj_lib::backend::{
-    CopyId, FileId, MillisSinceEpoch, Signature, SymlinkId, Timestamp, TreeValue,
+    BackendError, BackendResult, CopyId, FileId, MillisSinceEpoch, Signature, SymlinkId, Timestamp,
+    TreeValue,
 };
 use jj_lib::commit::Commit;
 use jj_lib::config::{ConfigLayer, ConfigSource, StackedConfig};
@@ -30,7 +32,7 @@ use jj_lib::merged_tree_builder::MergedTreeBuilder;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_store::RefTarget;
 use jj_lib::ref_name::{RefName, WorkspaceName, WorkspaceNameBuf};
-use jj_lib::repo::{ReadonlyRepo, Repo};
+use jj_lib::repo::{MutableRepo, ReadonlyRepo, Repo};
 use jj_lib::repo_path::{RepoPath, RepoPathBuf};
 use jj_lib::settings::UserSettings;
 use jj_lib::transaction::Transaction;
@@ -225,8 +227,13 @@ impl Session {
     /// Open the checkout at `dir`, making it a jj workspace where it is none,
     /// and take in what git did since jj last looked.
     pub(super) fn open(dir: &Path) -> Result<Self, VcsError> {
+        Self::deciding(dir, Decides::Manifest)
+    }
+
+    /// [`Session::open`], whose merges ask rwv what `decides` says.
+    pub(super) fn deciding(dir: &Path, decides: Decides) -> Result<Self, VcsError> {
         unsupported::at_open(&gix_at(dir)?, dir)?;
-        let mut session = Self::held(dir)?;
+        let mut session = Self::held(dir, decides)?;
         session.wait_for_jj_files()?;
         refit::renew_unheld_record(&mut session.ws, &session.repo, &session.git)?;
         session.stood = Some(head::on(&session.git)?);
@@ -255,7 +262,7 @@ impl Session {
     /// Open the store of the checkout `home` alone, for what moves no checkout:
     /// git's refs are taken in, and no checkout's HEAD or files are looked at.
     pub(super) fn of_store(home: &Path) -> Result<Self, VcsError> {
-        let mut session = Self::held(home)?;
+        let mut session = Self::held(home, Decides::Manifest)?;
         session.import_refs()?;
         Ok(session)
     }
@@ -301,7 +308,7 @@ impl Session {
 
     /// The workspace at `dir`, the store's locks taken first: from here to the
     /// load, this may write to `.jj`.
-    fn held(dir: &Path) -> Result<Self, VcsError> {
+    fn held(dir: &Path, decides: Decides) -> Result<Self, VcsError> {
         let hold = pending::enter(&gix_at(dir)?)?;
         let git = gix_at(dir)?;
         unsupported::at_open(&git, dir)?;
@@ -344,7 +351,7 @@ impl Session {
         } else {
             refit::link_to_store(dir, &home)?;
         }
-        let ws = load(&settings, dir)?;
+        let ws = load_deciding(&settings, dir, decides)?;
         refit::record_place(ws.repo_loader(), &name, dir)?;
         let repo = latest(&ws, &git, &home)?;
         let repo = other_versions::put_heads_back(repo, &git)?;
@@ -576,14 +583,7 @@ impl Session {
         let mut stands = wc.clone();
         if tree.tree_ids_and_labels() != wc.tree().tree_ids_and_labels() {
             tx.set_is_snapshot(true);
-            let now = tx
-                .repo_mut()
-                .rewrite_commit(&wc)
-                .block_on()
-                .set_tree(tree)
-                .write()
-                .block_on()
-                .or_failed("snapshot the files")?;
+            let now = written(tx.repo_mut(), &wc, tree).or_failed("snapshot the files")?;
             tx.repo_mut()
                 .set_wc_commit(name, now.id().clone())
                 .or_failed("snapshot the files")?;
@@ -897,6 +897,22 @@ pub(super) fn snapshot_tracked(
     Ok(tree)
 }
 
+/// `wc` rewritten to hold `tree`. The files as they stood before, seen again
+/// within one second, are one commit, which jj's own `write` refuses where it
+/// lists it already.
+fn written(repo: &mut MutableRepo, wc: &Commit, tree: MergedTree) -> BackendResult<Commit> {
+    let mut new = repo.rewrite_commit(wc).block_on().detach();
+    new.set_tree(tree);
+    let now = new.write_hidden().block_on()?;
+    let known = repo.index().has_id(now.id()).block_on();
+    if !known.map_err(|e| BackendError::Other(e.into()))? {
+        return new.write(repo).block_on();
+    }
+    repo.add_head(&now).block_on()?;
+    repo.set_rewritten_commit(wc.id().clone(), now.id().clone());
+    Ok(now)
+}
+
 /// `tree` with each of `paths` as `staged` has it, and whether it differed.
 fn as_staged(
     git: &gix::Repository,
@@ -974,6 +990,24 @@ fn forget_gone(
 }
 
 pub(super) fn load(settings: &UserSettings, dir: &Path) -> Result<Workspace, VcsError> {
+    load_deciding(settings, dir, Decides::Manifest)
+}
+
+fn load_deciding(
+    settings: &UserSettings,
+    dir: &Path,
+    decides: Decides,
+) -> Result<Workspace, VcsError> {
+    let ws = load_asking_nobody(settings, dir)?;
+    second_opinion::ask(ws.repo_loader().store(), &gix_at(dir)?, decides)?;
+    Ok(ws)
+}
+
+/// The workspace at `dir` as a person's own jj opens it.
+pub(super) fn load_asking_nobody(
+    settings: &UserSettings,
+    dir: &Path,
+) -> Result<Workspace, VcsError> {
     let mut working_copies = default_working_copy_factories();
     working_copies.insert("local".to_owned(), Box::new(converting::Factory));
     DefaultWorkspaceLoaderFactory
@@ -1206,6 +1240,36 @@ mod tests {
         std::fs::write(dir.join("f"), format!("{line}\n")).unwrap();
         git(dir, &["commit", "-q", "-am", line]);
         CommitId::parse(&git(dir, &["rev-parse", "HEAD"])).unwrap()
+    }
+
+    #[test]
+    fn the_same_files_taken_in_twice_from_one_commit_within_one_second_are_one_commit() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("f"), "base\n").unwrap();
+        git(dir, &["add", "f"]);
+        git(dir, &["commit", "-q", "-m", "base"]);
+        let mut session = Session::open(dir).unwrap();
+        session.snapshot().unwrap();
+        let before = session.wc().unwrap();
+        std::fs::write(dir.join("f"), "edited\n").unwrap();
+        let mut again = Vec::new();
+        for _ in 0..20 {
+            session.snapshot().unwrap();
+            again.push(session.wc().unwrap());
+            let mut tx = session.transaction();
+            let name = session.name();
+            tx.repo_mut()
+                .set_wc_commit(name, before.id().clone())
+                .unwrap();
+            tx.repo_mut().rebase_descendants().block_on().unwrap();
+            session.repo = tx.commit("put back").block_on().unwrap();
+        }
+        assert!(again.windows(2).any(|two| two[0].id() == two[1].id()));
+        assert!(again.iter().all(
+            |now| now.tree_ids() == again[0].tree_ids() && now.tree_ids() != before.tree_ids()
+        ));
     }
 
     #[test]

@@ -263,6 +263,8 @@ pub enum Outcome {
         /// Paths of derived content the integration resolved to the
         /// incoming side, dropping the branch's own version.
         derived_resolved: Vec<String>,
+        /// The files the VCS placed by a rename it met, without asking.
+        renamed: Vec<super::Renamed>,
     },
 }
 

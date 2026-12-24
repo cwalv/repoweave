@@ -13,6 +13,7 @@ use crate::lock_merge::{merge_pins, Held, MergedPins, Parent, PinFinding, PinMer
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
 use crate::op_state::{self, RefMove};
 use crate::refusal::RefusalKind;
+use crate::renamed_files::RenamedInOutput;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::DerivedContentPolicy;
 use crate::vcs::{project_vcs, vcs_for, CommitId, RawRefName, ResolvedRevisionId, Vcs, VcsError};
@@ -148,13 +149,16 @@ pub(crate) enum Joined {
     Nothing,
     Moved(CommitId),
     Merged(CommitId),
+    /// Merged on a branch no checkout holds, which leaves no record: the files
+    /// the merge placed by a rename, the branch's own work being here.
+    MergedAsRefs(CommitId, Vec<crate::vcs::Renamed>),
 }
 
 impl Joined {
     pub(crate) fn tip(&self) -> Option<&CommitId> {
         match self {
             Self::Nothing => None,
-            Self::Moved(tip) | Self::Merged(tip) => Some(tip),
+            Self::Moved(tip) | Self::Merged(tip) | Self::MergedAsRefs(tip, _) => Some(tip),
         }
     }
 }
@@ -437,7 +441,15 @@ pub(crate) fn merge_branch_as_refs(
         authorship: crate::vcs::Authorship::Now,
     })?;
     moved(&commit)?;
-    Ok(Joined::Merged(commit))
+    let renamed = match order {
+        Order::SourceFirst => merged
+            .renamed
+            .into_iter()
+            .map(|file| file.turned())
+            .collect(),
+        Order::HeadFirst | Order::HeadFirstAlwaysMerge => merged.renamed,
+    };
+    Ok(Joined::MergedAsRefs(commit, renamed))
 }
 
 /// The refusal that stops an operation on a conflict: what conflicted where,
@@ -531,49 +543,65 @@ impl PinsToMerge<'_> {
         refuses: &dyn Fn(&RepoPath, &RepoEntry, Why) -> bool,
         report: &mut Report,
     ) {
+        for (path, entry) in self.manifest.iter_entries() {
+            self.judge_member(views, path, entry, refuses, None, report);
+        }
+    }
+
+    /// Refuse `path` where the merge would have to ask about it and `refuses`
+    /// holds the question; `offered` is the commit the pin it prints names,
+    /// where not the other side's. Whether it refused.
+    pub(crate) fn judge_member(
+        &self,
+        views: &crate::views::Views,
+        path: &RepoPath,
+        entry: &RepoEntry,
+        refuses: &dyn Fn(&RepoPath, &RepoEntry, Why) -> bool,
+        offered: Option<&CommitId>,
+        report: &mut Report,
+    ) -> bool {
         let reach = MemberReach {
             views,
             root: self.root,
             manifest: self.manifest,
         };
-        for (path, entry) in self.manifest.iter_entries() {
-            let sides = (self.base.as_ref(), &self.ours, &self.theirs);
-            let Some(question) = crate::lock_merge::asked(path, sides, &reach) else {
-                continue;
-            };
-            let Some(mine) = self.ours.pins.get(path) else {
-                continue;
-            };
-            if !refuses(path, entry, question.why) {
-                continue;
-            }
-            let judging = State::PinUnmerged
-                .of(path)
-                .member()
-                .checkout(&self.root.join(path.as_path()))
-                .bind("<m>", path)
-                .by_verb(self.verb);
-            let judging = match self.theirs.pins.get(path) {
-                None => judging
-                    .subject(format!(
-                        "this branch pins {}, moved since '{}' removed the member",
-                        mine.short(),
-                        self.other
-                    ))
-                    .only_forms(&[Form::C11MemberRemove]),
-                Some(theirs) => {
-                    let judging = judging
-                        .bind("<pin>", theirs)
-                        .bind("<rev>", theirs)
-                        .subject(self.both_changed(path, question.why, (mine, theirs), &reach));
-                    match question.why {
-                        Why::Apart => judging,
-                        _ => judging.only(&[ChoiceId::C25]),
-                    }
-                }
-            };
-            report.add(judging.judge(&*vcs_for(entry.vcs_type)));
+        let sides = (self.base.as_ref(), &self.ours, &self.theirs);
+        let Some(question) = crate::lock_merge::asked(path, sides, &reach) else {
+            return false;
+        };
+        let Some(mine) = self.ours.pins.get(path) else {
+            return false;
+        };
+        if !refuses(path, entry, question.why) {
+            return false;
         }
+        let judging = State::PinUnmerged
+            .of(path)
+            .member()
+            .checkout(&self.root.join(path.as_path()))
+            .bind("<m>", path)
+            .by_verb(self.verb);
+        let judging = match self.theirs.pins.get(path) {
+            None => judging
+                .subject(format!(
+                    "this branch pins {}, moved since '{}' removed the member",
+                    mine.short(),
+                    self.other
+                ))
+                .only_forms(&[Form::C11MemberRemove]),
+            Some(theirs) => {
+                let judging = judging
+                    .bind("<pin>", theirs)
+                    .bind("<rev>", offered.unwrap_or(theirs))
+                    .subject(self.both_changed(path, question.why, (mine, theirs), &reach));
+                match question.why {
+                    Why::Apart => judging,
+                    _ => judging.only(&[ChoiceId::C25]),
+                }
+            }
+        };
+        report.add(judging.judge(&*vcs_for(entry.vcs_type)));
+        true
     }
 
     fn both_changed(
@@ -656,6 +684,7 @@ impl ProjectMerge<'_> {
         &self,
         views: &crate::views::Views,
         sides: &Sides,
+        renamed: &mut Vec<RenamedInOutput>,
     ) -> anyhow::Result<(CommitId, Vec<crate::sync::MemberOutput>)> {
         let dir = project_dir(self.ctx.active_path(), self.project);
         let vcs = project_vcs();
@@ -736,7 +765,7 @@ impl ProjectMerge<'_> {
                     )?;
                     report.into_result()?;
                 }
-                self.merge_members(vcs, views, &dir, &merging, sides)?
+                self.merge_members(vcs, views, &dir, &merging, sides, renamed)?
             }
             MemberMerging::Done(tips) => tips.clone(),
         };
@@ -763,7 +792,18 @@ impl ProjectMerge<'_> {
         }
 
         if matches!(merged, Merged::Tree(_)) {
-            let paths = self.start(vcs, views, &dir, sides)?.unwrap_or_default();
+            let started = self.start(vcs, views, &dir, sides);
+            if started.is_err() {
+                refuse_untracked_in_the_way(
+                    vcs,
+                    views,
+                    &repo,
+                    &dir,
+                    (base.as_ref(), sides.incoming(self.head)),
+                    &self.resume,
+                )?;
+            }
+            let paths = started?.unwrap_or_default();
             if !paths.iter().all(|path| path == LockFile::FILE_NAME) {
                 return Err(crate::untokened!(
                     InternalInvariant,
@@ -995,6 +1035,7 @@ impl ProjectMerge<'_> {
         dir: &Path,
         merging: &[MemberMerge],
         sides: &Sides,
+        renamed: &mut Vec<RenamedInOutput>,
     ) -> anyhow::Result<BTreeMap<RepoPath, CommitId>> {
         let mut merged = BTreeMap::new();
         for MemberMerge {
@@ -1022,6 +1063,16 @@ impl ProjectMerge<'_> {
             ) {
                 Ok(Joined::Merged(tip)) => {
                     merged.insert(path.clone(), tip);
+                }
+                Ok(Joined::MergedAsRefs(tip, files)) => {
+                    merged.insert(path.clone(), tip);
+                    crate::renamed_files::say_merged_as_refs(
+                        renamed,
+                        self.verb,
+                        path,
+                        files,
+                        crate::renamed_files::UPSTREAM,
+                    );
                 }
                 Ok(Joined::Nothing) if self.began_merging(path, theirs)? => {
                     let vcs = vcs_for(entry.vcs_type);

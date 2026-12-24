@@ -1,10 +1,13 @@
 use crate::git::git_command_in_test;
 use crate::jj::write_tests::{killed_at, part, STEPS};
+use crate::manifest::{Manifest, Role};
 use crate::op_state::OpId;
 use crate::vcs::{
     Checkout, CommitId, CommitWhat, Conclude, DerivedContentPolicy, Effect, Integrated,
     Integration, Outcome, RecordKey, Resumed, Rewrites, StoppedKind, Vcs as _,
 };
+use jj_lib::repo::Repo as _;
+use pollster::FutureExt as _;
 use std::path::Path;
 
 pub(super) fn git_out(dir: &Path, args: &[&str]) -> std::process::Output {
@@ -625,6 +628,131 @@ fn a_copy_whose_merge_driver_fails_stops_as_a_conflict() {
     stopped(&f, &k);
 }
 
+/// An entry for each of `names`, whose lines read alike but for its name.
+fn entries(names: &[&str]) -> String {
+    let entry = |name: &&str| {
+        let (name, role) = match name.strip_suffix(" fork") {
+            Some(name) => (name, Role::Fork),
+            None => (*name, Role::Owned),
+        };
+        format!("\n[{name}]\ntype = git\nurl = {name}\nbranch = main\nrole = {role}\n")
+    };
+    names.iter().map(entry).collect()
+}
+
+/// The entry changed on one side is gone on the other, beside one that reads
+/// alike.
+#[test]
+fn a_change_of_an_entry_main_took_out_stops_whatever_diff_git_is_set_to() {
+    let f = Fixture::new();
+    let d = f.dir();
+    commit(d, "list", &entries(&["app", "docs"]), "list");
+    git(d, &["branch", "side"]);
+    commit(d, "list", &entries(&["docs", "lib"]), "lib for app");
+    git(d, &["switch", "-q", "side"]);
+    let side = commit(d, "list", &entries(&["app fork", "docs"]), "fork app");
+    git(d, &["switch", "-q", "main"]);
+    for algorithm in ["histogram", "myers"] {
+        git(d, &["config", "diff.algorithm", algorithm]);
+        match f.copy(&[&side], Conclude::ByVcs, &key()) {
+            Integrated::Stopped { conflicts, .. } => assert_eq!(conflicts[0].path, "list"),
+            other => panic!("{algorithm}: {other:?}"),
+        }
+        git(d, &["cherry-pick", "--abort"]);
+    }
+}
+
+/// `merge=union` never stops, so a change laid on the wrong lines is not seen.
+#[test]
+fn a_union_of_entries_that_read_alike_is_the_one_git_makes() {
+    let f = Fixture::new();
+    let d = f.dir();
+    commit(d, ".gitattributes", "list merge=union\n", "union");
+    commit(d, "list", &entries(&["app", "docs"]), "list");
+    git(d, &["branch", "side"]);
+    let start = commit(d, "list", &entries(&["docs", "lib"]), "lib for app");
+    git(d, &["switch", "-q", "side"]);
+    let side = commit(d, "list", &entries(&["app fork", "docs"]), "fork app");
+    git(d, &["switch", "-q", "main"]);
+
+    let list = || std::fs::read_to_string(d.join("list")).unwrap();
+    git(
+        d,
+        &[
+            "cherry-pick",
+            "-X",
+            "diff-algorithm=histogram",
+            side.as_str(),
+        ],
+    );
+    let gits = list();
+    for configured in [None, Some("myers")] {
+        git(d, &["reset", "-q", "--hard", start.as_str()]);
+        if let Some(algorithm) = configured {
+            git(d, &["config", "diff.algorithm", algorithm]);
+        }
+        let copied = f.copy(&[&side], Conclude::ByVcs, &key());
+        assert!(matches!(copied, Integrated::Done { .. }), "{copied:?}");
+        assert_eq!(list(), gits, "{configured:?}");
+    }
+}
+
+/// `side` and `main` each took the other's first commit in, so they have two
+/// merge bases, and only one of them holds the setting `main` took back.
+fn assert_stays_out_beside_a_conflict(path: &str) {
+    let tmp = crate::tempdir().unwrap();
+    let d = tmp.path();
+    let entry = |name: &str, more: &str| {
+        format!(
+            "\n[repositories.\"x/{name}\"]\ntype = \"git\"\nurl = \"https://x.org/{name}.git\"\n\
+             branch = \"main\"\nrole = \"owned\"\n{more}"
+        )
+    };
+    let of = |app: &str, lib: &str| {
+        let head = "history = \"linear\"\n\n[repositories]\n".to_owned();
+        head + &entry("app", app) + &entry("docs", "") + &entry("lib", lib)
+    };
+    let (set, merge) = ("recurse-submodules = false\n", "history = \"merge\"\n");
+    git(d, &["init", "-q", "-b", "main"]);
+    commit(d, path, &of("", ""), "base");
+    git(d, &["switch", "-q", "-c", "side"]);
+    let theirs = commit(d, path, &of("", set), "set");
+    git(d, &["switch", "-q", "main"]);
+    let ours = commit(d, path, &of(merge, ""), "app");
+    git(d, &["merge", "-q", "--no-edit", theirs.as_str()]);
+    commit(d, path, &of(merge, ""), "take it back");
+    commit(d, "f", "main\n", "f");
+    git(d, &["switch", "-q", "side"]);
+    git(d, &["merge", "-q", "--no-edit", ours.as_str()]);
+    commit(d, "f", "side\n", "f");
+    assert_eq!(
+        git(d, &["merge-base", "--all", "main", "side"])
+            .lines()
+            .count(),
+        2
+    );
+
+    let session = crate::jj::engine::Session::open(d).unwrap();
+    let derived = DerivedContentPolicy::vcs_default();
+    for (onto, from) in [("main", "side"), ("side", "main")] {
+        let made = super::merged_tree(&session, &id(d, onto), &id(d, from), &derived).unwrap();
+        let stop = made.stop.unwrap();
+        assert_eq!(stop.stages.keys().collect::<Vec<_>>(), ["f"]);
+        let held = git(d, &["show", &format!("{}:{path}", stop.tree)]);
+        assert_eq!(held, of(merge, "").trim(), "{from} into {onto}");
+    }
+}
+
+#[test]
+fn a_member_setting_taken_back_after_both_had_it_stays_out_beside_a_conflict() {
+    assert_stays_out_beside_a_conflict(Manifest::FILE_NAME);
+}
+
+#[test]
+fn a_line_taken_back_after_both_had_it_stays_out_beside_a_conflict() {
+    assert_stays_out_beside_a_conflict("list");
+}
+
 #[cfg(unix)]
 #[test]
 fn an_abort_removes_nothing_through_a_link_the_operation_put_for_a_directory() {
@@ -907,4 +1035,294 @@ fn a_stop_whose_record_is_cut_short_does_not_read_as_standing_free() {
     assert!(checkout.view().unwrap().stopped.is_none());
     let checkout = crate::jj::JjVcs.open(f.dir()).unwrap();
     assert!(checkout.view().unwrap().stopped.is_none());
+}
+
+/// `main` and `side`, each a merge of the other's first commit, so that they
+/// have two merge bases, that of `side` first. `texts` has `path` in the first
+/// commit of all, in `main`'s and in `side`'s, and in the two merges.
+fn criss_crossed(d: &Path, path: &str, texts: [Option<&str>; 5]) {
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("beside"), "beside\n").unwrap();
+    let mut made: Vec<String> = Vec::new();
+    for (n, text) in texts.into_iter().enumerate() {
+        match text {
+            Some(text) => std::fs::write(d.join(path), text).unwrap(),
+            None => std::fs::remove_file(d.join(path)).unwrap_or_default(),
+        }
+        git(d, &["add", "-A"]);
+        let tree = git(d, &["write-tree"]);
+        let parents: &[usize] = [&[][..], &[0], &[0], &[1, 2], &[2, 1]][n];
+        let parents = parents.iter().flat_map(|n| ["-p", &made[*n]]);
+        let out = git_command_in_test()
+            .args(["commit-tree", &tree, "-m", "change"])
+            .args(parents)
+            .current_dir(d)
+            .env(
+                "GIT_COMMITTER_DATE",
+                format!("@{} +0000", 1_000_000_000 + n),
+            )
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        made.push(String::from_utf8(out.stdout).unwrap().trim().to_owned());
+    }
+    git(d, &["update-ref", "refs/heads/main", &made[3]]);
+    git(d, &["update-ref", "refs/heads/side", &made[4]]);
+    git(d, &["reset", "-q", "--hard"]);
+    let bases = git(d, &["merge-base", "--all", "main", "side"]);
+    assert_eq!(bases.lines().collect::<Vec<_>>(), [&made[2], &made[1]]);
+}
+
+/// The merge of the two bases stops at the file, and git merges on from there.
+#[test]
+fn a_file_both_sides_came_to_alike_after_changing_it_apart_is_as_they_have_it() {
+    for then in [None, Some("both\n")] {
+        let tmp = crate::tempdir().unwrap();
+        let d = tmp.path();
+        let texts = [Some("base\n"), Some("main\n"), Some("side\n"), then, then];
+        criss_crossed(d, "f", texts);
+        let session = crate::jj::engine::Session::open(d).unwrap();
+        let derived = DerivedContentPolicy::vcs_default();
+        for (onto, from) in [("main", "side"), ("side", "main")] {
+            let made = super::merged_tree(&session, &id(d, onto), &id(d, from), &derived).unwrap();
+            assert!(made.stop.is_none(), "{from} into {onto}");
+            let tree = crate::jj::engine::tree_id(&made.tree).unwrap().to_string();
+            assert_eq!(tree, git(d, &["rev-parse", "main^{tree}"]), "{then:?}");
+        }
+    }
+}
+
+/// The two bases made one and the same change, each in a commit of its own.
+#[test]
+fn a_change_made_twice_apart_and_in_both_merges_stays() {
+    for then in [None, Some("both\n")] {
+        for beside in [false, true] {
+            let tmp = crate::tempdir().unwrap();
+            let d = tmp.path();
+            criss_crossed(d, "f", [Some("base\n"), then, then, then, then]);
+            if beside {
+                for (branch, file) in [("side", "s"), ("main", "m")] {
+                    git(d, &["switch", "-q", branch]);
+                    commit(d, file, "own\n", "own");
+                }
+            }
+            let expected = git(d, &["merge-tree", "--write-tree", "main", "side"]);
+            let session = crate::jj::engine::Session::open(d).unwrap();
+            let derived = DerivedContentPolicy::vcs_default();
+            let made = super::merged_tree(&session, &id(d, "main"), &id(d, "side"), &derived);
+            let tree = crate::jj::engine::tree_id(&made.unwrap().tree).unwrap();
+            assert_eq!(tree.to_string(), expected, "{then:?} beside {beside}");
+        }
+    }
+}
+
+/// jj's own merge, not rwv's.
+#[test]
+fn jj_still_brings_back_what_both_merge_bases_changed() {
+    for then in [None, Some("both\n")] {
+        let tmp = crate::tempdir().unwrap();
+        let d = tmp.path();
+        criss_crossed(d, "f", [Some("base\n"), then, then, then, then]);
+        let session = crate::jj::engine::Session::open(d).unwrap();
+        let sides = ["main", "side"].map(|branch| session.commit(&id(d, branch)).unwrap());
+        let mut tx = session.transaction();
+        let repo = tx.repo_mut();
+        repo.index_commits(&sides).block_on().unwrap();
+        let made = jj_lib::rewrite::merge_commit_trees(repo, &sides).block_on();
+        let tree = crate::jj::engine::tree_id(&made.unwrap()).map(|tree| tree.to_string());
+        let first = git(d, &["rev-list", "--max-parents=0", "main"]);
+        let first = git(d, &["rev-parse", &format!("{first}^{{tree}}")]);
+        assert_eq!(
+            tree,
+            Some(first),
+            "jj merges several merge bases right now: rwv's own merge of them, `common_tree`, \
+             can go"
+        );
+    }
+}
+
+/// The bases changed `f` apart, and each side kept its own when it took the
+/// other's commit in. What was there before both is neither's.
+#[test]
+fn a_file_each_side_kept_its_own_way_after_taking_the_others_in_is_asked_for() {
+    for [main, side] in [
+        [Some("main\n"), Some("side\n")],
+        [Some("main\n"), None],
+        [None, Some("side\n")],
+    ] {
+        let tmp = crate::tempdir().unwrap();
+        let d = tmp.path();
+        criss_crossed(d, "f", [Some("base\n"), main, side, main, side]);
+        let session = crate::jj::engine::Session::open(d).unwrap();
+        let derived = DerivedContentPolicy::vcs_default();
+        for (onto, from) in [("main", "side"), ("side", "main")] {
+            let made = super::merged_tree(&session, &id(d, onto), &id(d, from), &derived).unwrap();
+            let stages = made.stop.unwrap().stages;
+            assert_eq!(stages.keys().collect::<Vec<_>>(), ["f"]);
+            let held = |rev: &str| {
+                let blob = git_out(d, &["rev-parse", "-q", "--verify", &format!("{rev}:f")]);
+                let id = String::from_utf8(blob.stdout).unwrap();
+                Some(id.trim().to_owned()).filter(|id| !id.is_empty())
+            };
+            let [_, ours, theirs] = stages["f"].map(|at| at.map(|(_, id)| id.to_string()));
+            assert_eq!(
+                [ours, theirs],
+                [held(onto), held(from)],
+                "{main:?} {side:?}"
+            );
+        }
+    }
+}
+
+/// The same of an `rwv.toml`.
+#[test]
+fn an_rwv_toml_the_merge_bases_disagree_on_is_asked_for_whole() {
+    let of = |role| Some(manifest_of(&[("app", role), ("docs", Role::Owned)]));
+    let [base, main, side] = [Role::Owned, Role::Fork, Role::Dependency].map(of);
+    let tmp = crate::tempdir().unwrap();
+    let d = tmp.path();
+    let texts = [&base, &main, &side, &main, &side].map(Option::as_deref);
+    criss_crossed(d, Manifest::FILE_NAME, texts);
+    let session = crate::jj::engine::Session::open(d).unwrap();
+    let derived = DerivedContentPolicy::vcs_default();
+    let made = super::merged_tree(&session, &id(d, "main"), &id(d, "side"), &derived).unwrap();
+    let stages = made.stop.unwrap().stages[Manifest::FILE_NAME];
+    let options = session.repo.store().merge_options();
+    let labels = ["ours", "base", "theirs"];
+    let shown = super::merges::marked(&session.git, &stages, labels, options).unwrap();
+    let shown = git(d, &["cat-file", "blob", &shown.unwrap().1.to_string()]);
+    let halves = crate::git::shared::halves(&shown, crate::git::shared::DEFAULT_SIZE, false);
+    let without_base = |half: String| half.split("\n|||||||").next().unwrap().trim().to_owned();
+    let halves = halves.unwrap().map(without_base);
+    assert_eq!(
+        halves,
+        [main, side].map(|text| text.unwrap().trim().to_owned())
+    );
+}
+
+/// `main` and `side` each took `lib` out in a commit of its own, and each
+/// merged the other's.
+#[test]
+fn a_member_both_sides_took_out_stays_out_beside_a_second_merge_base() {
+    let of = |members: &[(&str, Role)]| Some(manifest_of(members));
+    let (app, docs, lib) = (
+        ("app", Role::Owned),
+        ("docs", Role::Owned),
+        ("lib", Role::Owned),
+    );
+    let without = of(&[app, docs]);
+    for (main_then, side_then) in [
+        (without.clone(), without.clone()),
+        (
+            of(&[("app", Role::Fork), docs]),
+            of(&[app, ("docs", Role::Fork)]),
+        ),
+    ] {
+        let tmp = crate::tempdir().unwrap();
+        let d = tmp.path();
+        let texts = [
+            of(&[app, docs, lib]),
+            without.clone(),
+            without.clone(),
+            main_then,
+            side_then,
+        ];
+        criss_crossed(
+            d,
+            Manifest::FILE_NAME,
+            texts.each_ref().map(Option::as_deref),
+        );
+        let session = crate::jj::engine::Session::open(d).unwrap();
+        let derived = DerivedContentPolicy::vcs_default();
+        for (onto, from) in [("main", "side"), ("side", "main")] {
+            let made = super::merged_tree(&session, &id(d, onto), &id(d, from), &derived).unwrap();
+            assert!(made.stop.is_none(), "{from} into {onto}");
+            let tree = crate::jj::engine::tree_id(&made.tree).unwrap();
+            let text = git(d, &["show", &format!("{tree}:{}", Manifest::FILE_NAME)]);
+            let merged = Manifest::from_toml_str(&text).unwrap();
+            let paths: Vec<_> = merged.iter_repo_paths().map(|path| path.as_str()).collect();
+            assert!(!paths.iter().any(|path| path.ends_with("lib")), "{text}");
+            assert_eq!(paths.len(), 2, "{text}");
+        }
+    }
+}
+
+fn manifest_of(members: &[(&str, Role)]) -> String {
+    let entry = |(name, role): &(&str, Role)| {
+        format!(
+            "\n[repositories.\"x/{name}\"]\ntype = \"git\"\nurl = \"https://x.org/{name}.git\"\n\
+             branch = \"main\"\nrole = \"{role}\"\n"
+        )
+    };
+    let entries: String = members.iter().map(entry).collect();
+    format!("history = \"linear\"\n{entries}")
+}
+
+const APP_AND_DOCS: [(&str, Role); 2] = [("app", Role::Owned), ("docs", Role::Owned)];
+const APP_A_FORK: [(&str, Role); 2] = [("app", Role::Fork), ("docs", Role::Owned)];
+const DOCS_AND_LIB: [(&str, Role); 2] = [("docs", Role::Owned), ("lib", Role::Owned)];
+
+/// That a merge of `main` and `side` stops at `rwv.toml`, where `app` was taken
+/// out on one side and made a fork on the other, and asks for `app` alone.
+/// `beside`: the members both sides have.
+fn assert_only_app_is_asked_for(d: &Path, beside: &[(&str, Role)]) {
+    let session = crate::jj::engine::Session::open(d).unwrap();
+    let derived = DerivedContentPolicy::vcs_default();
+    for (onto, from) in [("main", "side"), ("side", "main")] {
+        let made = super::merged_tree(&session, &id(d, onto), &id(d, from), &derived).unwrap();
+        let mut stop = made.stop.unwrap_or_else(|| {
+            let tree = crate::jj::engine::tree_id(&made.tree).unwrap();
+            let held = git(d, &["show", &format!("{tree}:{}", Manifest::FILE_NAME)]);
+            panic!("{from} into {onto} asks nothing:\n{held}")
+        });
+        let left = stop.left.remove(Manifest::FILE_NAME).unwrap().file.unwrap();
+        let left = git(d, &["cat-file", "blob", &left.1.to_string()]);
+        let halves = crate::git::shared::halves(&left, crate::git::shared::DEFAULT_SIZE, false);
+        let halves = halves.unwrap_or_else(|| panic!("{from} into {onto} has no markers:\n{left}"));
+        let mut halves = halves.map(|half| {
+            let half = Manifest::from_toml_str(&half).unwrap();
+            let members = half.iter_entries();
+            let mut members: Vec<_> = members
+                .map(|(path, entry)| (path.to_string(), entry.role))
+                .collect();
+            members.sort();
+            members
+        });
+        halves.sort_by_key(Vec::len);
+        let named = |(name, role): &(&str, Role)| (format!("x/{name}"), *role);
+        let without: Vec<_> = beside.iter().map(named).collect();
+        let with = [&[("x/app".to_owned(), Role::Fork)], &*without].concat();
+        assert_eq!(halves, [without, with], "{from} into {onto}");
+    }
+}
+
+/// As texts the two sides merge, `docs` made the fork.
+#[test]
+fn a_member_one_side_took_out_and_the_other_changed_is_asked_for() {
+    let tmp = crate::tempdir().unwrap();
+    let d = tmp.path();
+    let toml = Manifest::FILE_NAME;
+    git(d, &["init", "-q", "-b", "main"]);
+    commit(d, toml, &manifest_of(&APP_AND_DOCS), "base");
+    git(d, &["switch", "-q", "-c", "side"]);
+    commit(d, toml, &manifest_of(&APP_A_FORK), "fork app");
+    git(d, &["switch", "-q", "main"]);
+    commit(d, toml, &manifest_of(&DOCS_AND_LIB), "lib for app");
+    assert_only_app_is_asked_for(d, &DOCS_AND_LIB);
+}
+
+/// One side's `rwv.toml` is that of a merge base, so against that one the other
+/// side alone changed it.
+#[test]
+fn a_member_asked_for_only_beside_a_second_merge_base_is_asked_for_too() {
+    let [base, app, fork] = [&DOCS_AND_LIB, &APP_AND_DOCS, &APP_A_FORK].map(|of| manifest_of(of));
+    let docs = manifest_of(&DOCS_AND_LIB[..1]);
+    for [main, side, main_then, side_then] in
+        [[&docs, &app, &docs, &fork], [&app, &docs, &fork, &docs]]
+    {
+        let tmp = crate::tempdir().unwrap();
+        let texts = [&base, main, side, main_then, side_then].map(|text| Some(text.as_str()));
+        criss_crossed(tmp.path(), Manifest::FILE_NAME, texts);
+        assert_only_app_is_asked_for(tmp.path(), &DOCS_AND_LIB[..1]);
+    }
 }

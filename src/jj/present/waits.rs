@@ -81,7 +81,8 @@ pub(in crate::jj) struct Shows {
     pub(in crate::jj) message: Recording<'static>,
     /// What jj reads in the files while nobody has touched them.
     pub(in crate::jj) files: MergedTree,
-    /// The paths whose file is one side's, whole and with no marker in it.
+    /// The paths whose file jj would take as it stands: one side's, whole, or a
+    /// text whose markers jj does not read as its own.
     pub(in crate::jj) one_sided: Vec<String>,
 }
 
@@ -89,7 +90,14 @@ pub(in crate::jj) fn show(session: &Session, conflicted: &Commit) -> Result<Show
     const WHAT: &str = "show a conflict";
     let below = rwv_id(&conflicted.parent_ids()[0]);
     let message = conflicted.description().to_owned();
-    let conflict = integrate::conflict_shown(session, &conflicted.tree())?;
+    let tree = conflicted.tree();
+    let of = tree.labels();
+    let labels = [
+        of.get_add(0).unwrap_or("ours"),
+        of.get_remove(0).unwrap_or("base"),
+        of.get_add(1).unwrap_or("theirs"),
+    ];
+    let conflict = integrate::conflict_shown(session, &tree, labels)?;
     let left: Vec<_> = conflict.iter().flat_map(|stop| &stop.left).collect();
     let mut files = MergedTreeBuilder::new(conflicted.tree());
     for (path, left) in &left {

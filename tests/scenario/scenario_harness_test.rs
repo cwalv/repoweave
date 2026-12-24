@@ -355,6 +355,12 @@ fn a_carried_pin_containing_the_targets_but_off_the_receiving_branch_is_refused(
 }
 
 #[test]
+fn a_dependency_declared_differently_is_listed_by_sync() {
+    runner::run(scenarios::a_dependency_declared_differently_is_listed_by_sync())
+        .assert_fully_decided_green();
+}
+
+#[test]
 fn a_dependency_declared_differently_lands_by_name_and_lists_what_it_leaves() {
     runner::run(scenarios::a_dependency_declared_differently_lands_and_lists_what_it_leaves())
         .assert_fully_decided_green();
@@ -445,6 +451,32 @@ fn a_carried_dependency_pin_must_be_on_its_receiving_branch_and_merge_with_the_t
 }
 
 #[test]
+fn a_refused_pin_the_branch_holds_both_sides_of_offers_the_branch_tip() {
+    runner::run(scenarios::two_pins_the_branch_holds_both_of_offer_the_branch_tip())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn two_pins_neither_containing_the_other_ask_at_land() {
+    runner::run(scenarios::two_pins_neither_containing_the_other_ask(&[
+        "land",
+        "--history",
+        "linear",
+    ]))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn two_pins_neither_containing_the_other_ask_at_sync() {
+    runner::run(scenarios::two_pins_neither_containing_the_other_ask(&[
+        "sync",
+        "--history",
+        "linear",
+    ]))
+    .assert_fully_decided_green();
+}
+
+#[test]
 fn a_pin_taken_back_in_the_feature_and_moved_on_across_it_asks_at_land() {
     runner::run(scenarios::a_pin_taken_back_and_moved_on_asks(
         scenarios::TakenBack::InTheFeature,
@@ -512,8 +544,38 @@ fn a_pull_merging_a_pin_taken_back_here_asks_before_it_merges() {
 
 #[test]
 fn a_member_the_target_removed_and_the_feature_moved_asks_at_sync() {
-    runner::run(scenarios::a_member_the_target_removed_and_the_feature_moved_asks())
-        .assert_fully_decided_green();
+    runner::run(
+        scenarios::a_member_the_target_removed_and_the_feature_moved_asks(&[
+            "sync",
+            "--history",
+            "linear",
+        ]),
+    )
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_member_the_target_removed_and_the_feature_moved_asks_at_sync_by_merge() {
+    runner::run(
+        scenarios::a_member_the_target_removed_and_the_feature_moved_asks(&[
+            "sync",
+            "--history",
+            "merge",
+        ]),
+    )
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_member_the_target_removed_and_the_feature_moved_asks_at_land() {
+    runner::run(
+        scenarios::a_member_the_target_removed_and_the_feature_moved_asks(&[
+            "land",
+            "--history",
+            "linear",
+        ]),
+    )
+    .assert_fully_decided_green();
 }
 
 #[test]
@@ -1735,6 +1797,7 @@ every_scenario!(
     check_a_text_merge(scenarios::TextMerge::SettingMovedByHand),
     check_a_text_merge(scenarios::TextMerge::SettingMovedConcludedOutside),
     check_a_text_merge(scenarios::TextMerge::SettingMovedKeptAsText),
+    check_a_text_merge(scenarios::TextMerge::SettingMovedEditedThenKeptAsText),
     check_a_text_merge(scenarios::TextMerge::SettingMovedKeepsAComment),
     check_a_text_merge(scenarios::TextMerge::SettingMovedBesideAListBothChanged),
     check_a_text_merge(scenarios::TextMerge::SettingMovedBothSidesSetIt),
@@ -2595,7 +2658,12 @@ every_scenario!(
     a_pin_taken_back_and_moved_on_asks(scenarios::TakenBack::InTheTarget, &["land"]),
     a_pin_taken_back_is_kept_once_the_others_is_taken_in,
     a_pull_merging_a_pin_taken_back_here_asks,
-    a_member_the_target_removed_and_the_feature_moved_asks,
+    a_member_the_target_removed_and_the_feature_moved_asks(&["land"]),
+    a_member_the_target_removed_and_the_feature_moved_asks(&["sync"]),
+    two_pins_neither_containing_the_other_ask(&["land"]),
+    two_pins_neither_containing_the_other_ask(&["sync"]),
+    two_pins_the_branch_holds_both_of_offer_the_branch_tip,
+    a_dependency_declared_differently_is_listed_by_sync,
 );
 
 /// The `pub fn` constructors of `scenarios.rs`, read from its source, less
@@ -7755,6 +7823,10 @@ fn cherry_pick_two_tables_stop() {
     runner::run(scenarios::cherry_pick_two_tables_stop()).assert_fully_decided_green();
 }
 
+/// The jj engine merges `rwv.toml` by meaning, so this port has no stop to
+/// abort: `cherry_pick_stopped_in_the_project_repo_is_put_back_by_abort` stops
+/// one at a file and holds what the abort puts back.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn cherry_pick_two_tables_stop_aborts() {
     runner::run(scenarios::cherry_pick_two_tables_stop_aborts()).assert_fully_decided_green();
@@ -7771,6 +7843,10 @@ fn cherry_pick_a_key_the_text_merge_moved_stops() {
         .assert_fully_decided_green();
 }
 
+/// The jj engine merges `rwv.toml` by meaning, so this port has no stop to
+/// abort: `cherry_pick_stopped_in_the_project_repo_is_put_back_by_abort` stops
+/// one at a file and holds what the abort puts back.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn cherry_pick_a_key_the_text_merge_moved_aborts() {
     runner::run(scenarios::cherry_pick_a_key_the_text_merge_moved_aborts())
@@ -9325,6 +9401,16 @@ fn a_removed_rwv_toml_stops_as_unparseable() {
 }
 
 #[test]
+fn an_untracked_file_in_the_way_of_a_merge_with_no_conflict_is_named() {
+    runner::run(scenarios::an_untracked_file_in_the_way_of_a_merge_with_no_conflict_is_named())
+        .assert_fully_decided_green();
+}
+
+/// The jj engine merges `rwv.toml` by meaning, so no merge is held back over a
+/// text that does not parse: `an_untracked_file_in_the_way_of_a_merge_with_no_conflict_is_named`
+/// holds what the file in the way comes to there.
+#[cfg(not(feature = "jj-engine"))]
+#[test]
 fn an_untracked_file_in_the_way_of_the_merge_is_named() {
     runner::run(scenarios::an_untracked_file_in_the_way_of_the_merge_is_named())
         .assert_fully_decided_green();
@@ -9407,6 +9493,10 @@ fn text_merge_setting_moved_pull() {
     .assert_fully_decided_green();
 }
 
+/// The jj engine merges `rwv.toml` by meaning and stops only at a tip git
+/// itself replayed: `replayed_tip_by_hand` holds there that
+/// the file a person puts in its place is taken whole.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn text_merge_setting_moved_by_hand() {
     runner::run(scenarios::check_a_text_merge(
@@ -9415,6 +9505,10 @@ fn text_merge_setting_moved_by_hand() {
     .assert_fully_decided_green();
 }
 
+/// The jj engine merges `rwv.toml` by meaning and stops only at a tip git
+/// itself replayed: `replayed_tip_amended` holds there that
+/// a commit made past rwv is refused, not taken.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn text_merge_setting_moved_concluded_outside() {
     runner::run(scenarios::check_a_text_merge(
@@ -9507,6 +9601,10 @@ fn replayed_tip_killed_then_aborted() {
     }
 }
 
+/// The jj engine merges `rwv.toml` by meaning and stops only at a tip git
+/// itself replayed: `replayed_tip_keep_text_merge` holds there that
+/// `--keep text-merge` keeps it.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn text_merge_setting_moved_kept_as_text() {
     runner::run(scenarios::check_a_text_merge(
@@ -9523,6 +9621,10 @@ fn text_merge_setting_moved_kept_as_text_converted() {
     .assert_fully_decided_green();
 }
 
+/// The jj engine merges `rwv.toml` by meaning and stops only at a tip git
+/// itself replayed: `replayed_tip_keep_text_merge_edited` holds there that
+/// an edit made since is not lost to `--keep text-merge`.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn text_merge_setting_moved_edited_then_kept_as_text() {
     runner::run(scenarios::check_a_text_merge(
@@ -9720,6 +9822,14 @@ fn manifest_stop_region_across_members_merge() {
 fn manifest_stop_region_across_members_linear() {
     runner::run(scenarios::settle_a_manifest_stop(
         scenarios::ManifestSettle::RegionAcrossMembers(scenarios::ManifestStopHistory::Linear),
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn manifest_stop_region_across_members_kept() {
+    runner::run(scenarios::settle_a_manifest_stop(
+        scenarios::ManifestSettle::RegionAcrossMembersKept,
     ))
     .assert_fully_decided_green();
 }

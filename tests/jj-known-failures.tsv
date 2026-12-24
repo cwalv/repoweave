@@ -9,7 +9,6 @@
 # "Other, not worse": rwv comes to a right end by another way on jj, and nothing is to be mended.
 
 # rwv says or does something wrong; each has its issue.
-scenario scenario_harness_test::manifest_stop_region_across_members_linear	jj	both	always	rwv-kv97q.6: two members' repeated lines in rwv.toml are merged into each other
 sync land_drift_test::a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes	jj	both	always	rwv-x9bpl.29: a cut-short carry's restore point whose ref was deleted is not named as unanchored
 docs scenarios_test::a_transcript_holds_on_a_filesystem_that_shares_no_files	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
 integrations reshare_after_move_test::converted::sync_json_reports_the_placement_as_its_own_record	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
@@ -47,14 +46,11 @@ sync land_drift_test::a_record_that_cannot_be_written_never_fails_the_landing	jj
 sync land_drift_test::a_failed_listing_of_uncompared_files_holds_the_merge_first_and_on_a_rerun	jj	both	always	no git lists the files, so a git that fails to cannot hold the merge
 vcs vcs_errors_claims_test::git_that_stops_starting_mid_run_is_vcs_failed_with_the_operating_systems_account	jj	both	always	an update already at its pins starts no git
 doctor checkout_hold_test::a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after	jj	both	always	the commit is made without git, so no hook outlives a killed rwv
-scenario scenario_harness_test::a_replayed_recorded_resolution_stops_the_sync_with_its_way_on	jj	both	always	git's rerere is not used, so the stop is an ordinary one
 scenario scenario_harness_test::a_landing_whose_rebase_plan_gained_a_commit_refuses	jj	both	always	a line only git runs in the rebase plan is named, and rwv does not go on over it
 doctor unreadable_op_record_test::a_discarded_operations_step_records_are_named_and_released_by_doctor	jj	both	always	a stopped landing files no step records here
 kill_matrix kill_matrix_test::the_cells_are_exactly_where_the_shapes_reach_the_points	jj	both	always	it holds the table of the git engine's pause points against the run, and jj reaches few of them
 
 # Other, not worse: what a stop looks like, and who may go on from it.
-scenario scenario_harness_test::manifest_stop_lines_only_declares_the_merge	jj	both	always	the markers hold the common ancestor too, and the test edits git's
-scenario scenario_harness_test::a_hand_settled_replay_lands_a_target_change_only_by_consent	jj	both	always	the markers hold the common ancestor too, and the test edits git's
 scenario scenario_harness_test::a_carry_left_by_a_quit_refuses_its_continue_as_unrecorded	jj	both	always	a stop left with git rebase --quit is refused in other words; abort puts all back
 sync land_continue_moved_test::a_continue_after_another_tool_moved_the_checkout_refuses	jj	both	always	HEAD was put back on the stop's own commit, so the stop still stands; the continue refuses all the same
 scenario scenario_harness_test::a_land_stop_merge_after_resolving_the_project_stop_aborts_keeping_what_the_operation_did_not_make	jj	both	always	the commit stays on the branch, named, and is not moved to a restore point

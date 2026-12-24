@@ -217,10 +217,10 @@ Who asks depends on what runs the merge:
   moves, and `rwv pull --merge-upstream` refuses the second. Where neither pin contains
   the other, the pull keeps the first parent's and prints both, and `rwv push` refuses
   until a commit holds both.
-- `rwv sync` refuses a `dependency` or `reference` member the target removed and the
-  branch moved the same way. A landing takes the target's removal and names the checkout
-  it leaves, so sync first to be asked. A member the feature removed is dropped by the
-  sync, which says so, and lands only where `rwv land --allow-member-change` names it.
+- `rwv sync` and `rwv land` refuse a `dependency` or `reference` member the target removed
+  and the branch moved the same way, as `pin` `unmerged`, and print `rwv member remove`
+  as the way to take the removal. A member the feature removed is dropped by the sync,
+  which says so, and lands only where `rwv land --allow-member-change` names it.
 - Two sides on different branches keep the pin of the side whose declared branch the merge
   keeps, and the verb lists the other side's: a landing lists the commits that pin added
   that the kept branch lacks.
