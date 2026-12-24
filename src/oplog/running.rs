@@ -38,6 +38,8 @@ struct Own {
     writing: Option<Writing>,
     /// The checkouts it left stopped.
     stopped: BTreeSet<String>,
+    /// The workspaces found in no other verb's entry.
+    found_free: Vec<String>,
 }
 
 enum Running {
@@ -77,7 +79,26 @@ pub(crate) fn writes(verb: Verb) {
         owner,
         writing: None,
         stopped: BTreeSet::new(),
+        found_free: Vec::new(),
     }));
+}
+
+/// Refuse where another verb's entry holds a workspace of the running one. An
+/// operation asks once it has leased them and before it moves anything.
+pub(crate) fn refuse_beside() -> anyhow::Result<()> {
+    match &mut *running() {
+        Running::Writes(own) => own.refuse_beside(),
+        _ => Ok(()),
+    }
+}
+
+/// Have the entry hold no workspace the operation has given up. Called
+/// between giving up its lease and letting another landing take it.
+pub(crate) fn let_go() -> anyhow::Result<()> {
+    match &mut *running() {
+        Running::Writes(own) => own.let_go(),
+        _ => Ok(()),
+    }
 }
 
 /// Run `settle`, whose changes are in `entry` already.
@@ -204,7 +225,7 @@ fn open_in(log: &Log, workspace: &str) -> anyhow::Result<Option<Entry>> {
     }))
 }
 
-fn spelled(workspace: &Path) -> String {
+pub(crate) fn spelled(workspace: &Path) -> String {
     CanonicalPath::of(workspace).as_path().display().to_string()
 }
 
@@ -215,11 +236,14 @@ pub(crate) fn has_op(owner: &Path) -> bool {
 impl Own {
     /// The workspaces held for the verb: the one its operation is recorded in
     /// first, and each that leases.
-    fn workspaces(&self) -> Vec<String> {
-        let mut held = vec![spelled(&self.owner)];
-        let Ok(Some(op)) = op_state::resolve_to_owner(&self.owner) else {
-            return held;
+    fn workspaces(&mut self) -> Vec<String> {
+        let op = op_state::resolve_to_owner(&self.owner);
+        let Ok(Some(op)) = op else {
+            return vec![spelled(&self.owner)];
         };
+        // An abort typed in a target that was let go leases it only as it runs.
+        self.owner = op.owner_workspace.as_path().to_path_buf();
+        let mut held = vec![spelled(&self.owner)];
         let in_place = op
             .record
             .take_in
@@ -238,18 +262,48 @@ impl Own {
     }
 
     fn open(&mut self) -> anyhow::Result<&mut Writing> {
-        let mut workspaces = self.workspaces();
+        let workspaces = self.workspaces();
         let writing = match self.writing.take() {
             Some(writing) => writing,
             None => self.begin(workspaces.clone())?,
         };
         let writing = self.writing.insert(writing);
-        let known = &writing.entry().head.workspaces;
-        let mut all = known.clone();
-        workspaces.retain(|w| !known.contains(w));
-        all.extend(workspaces);
-        writing.stand_in(all)?;
+        writing.stand_in(workspaces)?;
         Ok(writing)
+    }
+
+    /// The entry the operation has open, where this run has not taken it up.
+    fn left(&self, log: &Log) -> anyhow::Result<Option<Entry>> {
+        match (self.verb.goes, &self.writing) {
+            (Goes::Fresh, _) | (_, Some(_)) => Ok(None),
+            _ => open_in(log, &spelled(&self.owner)),
+        }
+    }
+
+    fn refuse_beside(&mut self) -> anyhow::Result<()> {
+        let held = self.workspaces();
+        if held.iter().all(|w| self.found_free.contains(w)) {
+            return Ok(());
+        }
+        let log = Log::in_primary(&self.verb.primary);
+        let left = self.left(&log)?;
+        let own = self.writing.as_ref().map(Writing::entry).or(left.as_ref());
+        log.refuse_beside(&held, &[own.map(|entry| entry.head.id.as_str())])?;
+        self.found_free = held;
+        Ok(())
+    }
+
+    fn let_go(&mut self) -> anyhow::Result<()> {
+        if self.writing.is_none() {
+            let held = self.workspaces();
+            let left = self.left(&Log::in_primary(&self.verb.primary))?;
+            if left.is_none_or(|entry| entry.head.workspaces == held) {
+                return Ok(());
+            }
+        }
+        self.open()?;
+        crate::test_pause::point("log-let-go");
+        Ok(())
     }
 
     /// Take up the entry the operation has open, or begin one.
@@ -294,19 +348,17 @@ impl Own {
     }
 
     fn end(mut self, failed: Option<&anyhow::Error>) -> anyhow::Result<Option<Entry>> {
+        let held = self.workspaces();
         let stands = has_op(&self.owner);
         if self.writing.is_none() {
-            let workspaces = self.workspaces();
             let log = Log::in_primary(&self.verb.primary);
-            let ended_it = self.verb.goes != Goes::Fresh
-                && !stands
-                && open_in(&log, &workspaces[0])?.is_some();
+            let ended_it =
+                self.verb.goes != Goes::Fresh && !stands && open_in(&log, &held[0])?.is_some();
             if !ended_it {
                 return Ok(None);
             }
-            self.writing = Some(self.begin(workspaces)?);
+            self.writing = Some(self.begin(held.clone())?);
         }
-        let held = self.workspaces();
         let Some(mut writing) = self.writing else {
             return Ok(None);
         };

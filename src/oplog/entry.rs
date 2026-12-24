@@ -33,7 +33,8 @@ pub(crate) struct Head {
     pub(crate) release: String,
     pub(crate) id: String,
     pub(crate) created_ms: u64,
-    /// Every workspace it touches. Each has at most one open entry.
+    /// Every workspace its verb still holds, the one it was typed for first.
+    /// Each has at most one open entry.
     pub(crate) workspaces: Vec<String>,
     /// The entry this one takes back, when it is an undo or an abort.
     pub(crate) takes_back: Option<String>,

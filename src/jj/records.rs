@@ -73,6 +73,7 @@ pub(super) fn file_savepoints(
     key: &SavepointKey,
     filing: &[SavepointFiling],
 ) -> Result<Effect, VcsError> {
+    crate::oplog::running::refuse_beside().or_failed("begin beside another verb")?;
     let repo = gix_at(common_dir)?;
     let before = savepoints(&repo, key)?;
     let mut moves: Vec<RefMove> = Vec::new();
