@@ -353,6 +353,13 @@ impl JjStore {
             new_branches_from: configured("checkout.defaultRemote"),
             url_remote: configured(PROJECT_URL_REMOTE_KEY),
         };
+        for facts in &mut remotes {
+            facts.default = facts.default.take().filter(|named| {
+                facts
+                    .copies
+                    .contains_key(&RawRefName::new(named.to_string()))
+            });
+        }
         view.remotes = remotes;
         view.checkouts = registered(&repo)?;
         view.kept = kept;
