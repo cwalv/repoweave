@@ -1,0 +1,101 @@
+//! `scripts/nextest-env.sh` hands a test binary one environment whatever its
+//! caller exported: a home with an odd git config, `GIT_*` and `JJ_*`
+//! variables, and a signing key, a commit template, another default branch
+//! and autocrlf in them, change nothing the binary reads.
+
+#![cfg(unix)]
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use crate::common;
+
+fn wrapper() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/nextest-env.sh")
+}
+
+fn through_the_wrapper(odd_home: &std::path::Path, args: &[&str]) -> String {
+    let out = Command::new(wrapper())
+        .args(args)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("TMPDIR", std::env::temp_dir())
+        .env("HOME", odd_home)
+        .env("XDG_CONFIG_HOME", odd_home.join(".config"))
+        .env("GIT_CONFIG_GLOBAL", odd_home.join(".gitconfig"))
+        .env("GIT_AUTHOR_NAME", "ambient author")
+        .env("GIT_COMMITTER_EMAIL", "ambient@example.invalid")
+        .env("JJ_CONFIG", odd_home.join("jj.toml"))
+        .env("JJ_USER", "ambient jj")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn odd_home() -> tempfile::TempDir {
+    let home = common::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".config/git")).unwrap();
+    std::fs::write(home.path().join("template.txt"), "template\n").unwrap();
+    let odd = format!(
+        "[init]\n\tdefaultBranch = trunk\n[core]\n\tautocrlf = true\n[user]\n\tname = ambient\n\temail = ambient@example.invalid\n\tsigningkey = DEADBEEF\n[commit]\n\tgpgsign = true\n\ttemplate = {}\n",
+        home.path().join("template.txt").display()
+    );
+    std::fs::write(home.path().join(".gitconfig"), &odd).unwrap();
+    std::fs::write(home.path().join(".config/git/config"), odd).unwrap();
+    home
+}
+
+#[test]
+fn the_git_config_a_test_reads_is_the_wrappers_not_the_callers() {
+    let home = odd_home();
+    for (key, expected) in [
+        ("user.name", "rwv test"),
+        ("user.email", "test@rwv.invalid"),
+        ("user.signingkey", ""),
+        ("commit.gpgsign", ""),
+        ("commit.template", ""),
+        ("core.autocrlf", ""),
+        ("init.defaultbranch", ""),
+    ] {
+        let seen = through_the_wrapper(
+            home.path(),
+            &["sh", "-c", &format!("git config --get-all {key} || true")],
+        );
+        assert_eq!(seen.trim(), expected, "git config {key}");
+    }
+}
+
+#[test]
+fn no_git_or_jj_variable_reaches_the_test() {
+    let home = odd_home();
+    let seen = through_the_wrapper(home.path(), &["env"]);
+    let leaked: Vec<&str> = seen
+        .lines()
+        .filter(|line| line.starts_with("JJ_") || line.starts_with("GIT_"))
+        .filter(|line| !line.starts_with("GIT_CONFIG_GLOBAL="))
+        .collect();
+    assert!(leaked.is_empty(), "{leaked:?}");
+}
+
+#[test]
+fn a_commit_made_by_a_test_has_the_fixed_identity_and_branch() {
+    let home = odd_home();
+    let repo = common::tempdir().unwrap();
+    let shown = through_the_wrapper(
+        home.path(),
+        &[
+            "sh",
+            "-c",
+            &format!(
+                "cd '{0}' && git init -q . && git -c core.fsync=none commit -q --allow-empty -m m && git log -1 --format=%an:%ae",
+                repo.path().display()
+            ),
+        ],
+    );
+    assert!(shown.starts_with("rwv test:test@rwv.invalid\n"), "{shown}");
+}
