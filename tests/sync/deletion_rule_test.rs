@@ -1720,3 +1720,151 @@ fn sync_on_a_declared_branch_offers_pull_and_from_and_each_runs() {
         ws,
     );
 }
+
+/// What a person does in one checkout of a workweave while a removal of the
+/// workweave takes another.
+#[cfg(feature = "test-pause")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Meanwhile {
+    Edits,
+    AddsAFile,
+    Stages,
+    Commits,
+}
+
+#[cfg(feature = "test-pause")]
+impl Meanwhile {
+    fn file(self) -> &'static str {
+        match self {
+            Self::AddsAFile => "new.txt",
+            _ => "work.txt",
+        }
+    }
+
+    fn happens_in(self, dir: &Path) {
+        std::fs::write(dir.join(self.file()), "typed meanwhile\n").unwrap();
+        if matches!(self, Self::Stages | Self::Commits) {
+            common::git_in(dir, &["add", "."]);
+        }
+        if self == Self::Commits {
+            common::git_in(dir, &["commit", "-qm", "meanwhile"]);
+        }
+    }
+}
+
+#[cfg(feature = "test-pause")]
+const DELETE: [&str; 6] = [
+    "workweave",
+    "delete",
+    "--project",
+    PROJECT,
+    "feat",
+    "--discard-unlanded",
+];
+
+/// `rwv args` in `at`, held once it has kept and marked what the checkout of APP
+/// in `ww` holds and before that goes; let go once `meanwhile` ran.
+#[cfg(feature = "test-pause")]
+fn with_a_deed_while_it_removes(
+    args: &[&str],
+    (at, ww): (&Path, &Path),
+    meanwhile: impl FnOnce(),
+) -> std::process::Output {
+    let mut rwv = common::rwv_std();
+    rwv.args(args)
+        .current_dir(at)
+        .env("RWV_TEST_PAUSE_IN", ww.join(APP));
+    let pause = ww.with_file_name("pause");
+    let held = common::pause::Paused::spawn(rwv, "remove-marked", &pause)
+        .unwrap_or_else(|e| panic!("never reached remove-marked: {e}"));
+    meanwhile();
+    held.release()
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn a_checkout_changed_while_a_removal_takes_another_stays_and_the_way_on_is_named() {
+    let ways: [(&[&str], &str); 2] = [
+        (&["land", "--retire"], "rwv land --continue"),
+        (&DELETE, "rwv workweave delete feat"),
+    ];
+    for (verb, way_on) in ways {
+        for deed in [
+            Meanwhile::Edits,
+            Meanwhile::AddsAFile,
+            Meanwhile::Stages,
+            Meanwhile::Commits,
+        ] {
+            let w = weave(&[APP, LIB]);
+            let ww = create_workweave(&w.workspace, "feat");
+            let lib = ww.join(LIB);
+            commit_in(&lib, "work.txt");
+            let is_landing = verb[0] == "land";
+            let at = if is_landing { &ww } else { &w.workspace };
+
+            let out = with_a_deed_while_it_removes(verb, (at, &ww), || deed.happens_in(&lib));
+
+            let said = format!("{verb:?}, {deed:?}: {}", describe(&out));
+            assert_eq!(out.status.code(), Some(1), "{said}");
+            let typed = std::fs::read_to_string(lib.join(deed.file()));
+            assert_eq!(typed.ok().as_deref(), Some("typed meanwhile\n"), "{said}");
+            assert!(!ww.join(APP).exists(), "{said}");
+            assert!(project_dir(&ww).join("rwv.toml").exists(), "{said}");
+            let left = format!("{LIB} changed after it was judged");
+            assert!(said.contains(&left), "{said}");
+            assert!(said.contains(&format!("`{way_on}`")), "{said}");
+            assert_eq!(said.contains("the landing is done"), is_landing, "{said}");
+            if deed == Meanwhile::Commits {
+                continue;
+            }
+
+            let again: Vec<&str> = way_on.split(' ').skip(1).collect();
+            let out = run(&again, at);
+
+            refused_judging(&out, &[(LIB, State::EditsDirty)]);
+            common::git_in(&lib, &["add", "."]);
+            common::git_in(&lib, &["commit", "-qm", "meanwhile"]);
+            let tip = common::git_in(&lib, &["rev-parse", "HEAD"]);
+
+            let out = run(&again, at);
+
+            assert!(!ww.exists(), "{}", describe(&out));
+            let kept = common::git_in(w.workspace.join(LIB), &["rev-parse", "refs/heads/p--feat"]);
+            assert_eq!(kept, tip, "{}", describe(&out));
+        }
+    }
+}
+
+/// Consent to discard edits covers what was typed since only where the restore
+/// point has it too.
+#[cfg(feature = "test-pause")]
+#[test]
+fn what_is_typed_while_a_delete_discards_edits_is_in_the_restore_point_or_stays() {
+    let discard: Vec<&str> = DELETE
+        .into_iter()
+        .chain(["--discard-uncommitted"])
+        .collect();
+    for deed in [Meanwhile::Edits, Meanwhile::AddsAFile] {
+        let w = weave(&[APP, LIB]);
+        let ww = create_workweave(&w.workspace, "feat");
+        let lib = ww.join(LIB);
+        commit_in(&lib, "work.txt");
+        std::fs::write(lib.join("work.txt"), "typed before\n").unwrap();
+
+        let at = (w.workspace.as_path(), ww.as_path());
+        let out = with_a_deed_while_it_removes(&discard, at, || deed.happens_in(&lib));
+
+        let said = format!("{deed:?}: {}", describe(&out));
+        let home = w.workspace.join(LIB);
+        let points = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
+        let in_a_point = common::git_in(&home, &points).lines().any(|point| {
+            let show = ["show", &format!("{point}:{}", deed.file())];
+            let held = common::git().args(show).current_dir(&home).output();
+            held.unwrap().stdout == b"typed meanwhile\n"
+        });
+        let stays = std::fs::read_to_string(lib.join(deed.file()));
+        let stays = stays.is_ok_and(|text| text == "typed meanwhile\n");
+        assert!(in_a_point || stays, "{said}");
+        assert_eq!(out.status.success(), !lib.exists(), "{said}");
+    }
+}

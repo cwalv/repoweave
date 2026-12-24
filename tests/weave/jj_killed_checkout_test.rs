@@ -419,3 +419,30 @@ fn doctor_fix_elsewhere_leaves_a_removal_a_landing_began_to_that_landing() {
     let said = describe(&succeed(&["land", "--continue"], &weave.seat));
     assert!(!weave.seat.exists(), "{said}");
 }
+
+#[test]
+fn what_is_typed_in_a_checkout_while_an_undo_removes_another_is_kept() {
+    let first = "github/acme/aaa";
+    let of = common::build_workspace("proj", &[(first, "owned"), (APP, "owned")]);
+    let seats = of.workspace.parent().unwrap().join(".workweaves");
+    let seat = seats.join("proj--seat");
+    let weave = Weave { of, seat };
+    succeed(CREATE, weave.primary());
+    succeed(&["land", "--retire"], &weave.seat);
+    succeed(&["undo", &weave.last_entry()], weave.primary());
+    let mut undo = common::rwv_std();
+    undo.args(["undo", &weave.last_entry()])
+        .current_dir(weave.primary())
+        .env("RWV_TEST_PAUSE_IN", weave.seat.join(first));
+    let hold = weave.primary().parent().unwrap().join("hold");
+    let held = Paused::spawn(undo, "remove-marked", &hold);
+    let held = held.unwrap_or_else(|e| panic!("{e}"));
+    assert!(weave.app().exists());
+    weave.worked_in(Deed::Edit);
+
+    let out = held.release();
+
+    let said = describe(&out);
+    weave.assert_kept(None, &said);
+    assert!(said.contains("restore point"), "{said}");
+}

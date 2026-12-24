@@ -9,6 +9,7 @@ use crate::common::unchanged::{assert_unchanged, everything};
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::WorkspaceName;
 use pollster::FutureExt as _;
+#[cfg(unix)]
 use serde_json::Value;
 use std::path::Path;
 

@@ -35513,7 +35513,8 @@ pub enum MadeMeanwhile {
 /// An edit, a branch or a commit made in a clone or a workweave's member
 /// checkout a removal judged, before it reaches it, refuses the removal:
 /// nothing of it is removed and the change stays. So does an edit the second
-/// reading cannot see because the status no longer reads.
+/// reading cannot see because the status no longer reads; the jj engine reads it
+/// without the setting that git's status fails over.
 pub fn a_change_made_after_a_delete_judged_keeps_it(what: MadeMeanwhile) -> Scenario {
     use MadeMeanwhile as M;
     let in_a_workweave = matches!(what, M::ACommitInAWorkweave | M::AnEditInAWorkweave);
@@ -35523,7 +35524,9 @@ pub fn a_change_made_after_a_delete_judged_keeps_it(what: MadeMeanwhile) -> Scen
         steps.push(create("w"));
     }
     let (refuses, says) = match what {
-        M::AnEditThatNoLongerReads => (RefusalKind::UnreadableStatus, "could not be read again"),
+        M::AnEditThatNoLongerReads if !cfg!(feature = "jj-engine") => {
+            (RefusalKind::UnreadableStatus, "could not be read again")
+        }
         _ => (
             RefusalKind::ChangedSinceJudged,
             "changed after it was judged",

@@ -10,10 +10,10 @@
 //! The test does not assert that the boundary is a good idea. It asserts it is
 //! where the ruling says it is.
 
-use std::path::{Path, PathBuf};
-
 #[cfg(unix)]
 use crate::common;
+#[cfg(unix)]
+use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------------------
 // The boundary: the working tree is shared, unlocked space

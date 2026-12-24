@@ -42,6 +42,14 @@ A `record-drift` or `working-tree-drift` finding carries `moved`: the commit the
 files stand at (`from`), the branch's tip (`to`) and how many commits the tip is
 ahead (`ahead`), or `null` where the branch did not move under the checkout.
 
+### Fixed: a workweave removal stopped by a change made meanwhile can go on
+
+Where a checkout changed after `rwv land --retire` had judged it, its removal
+refused and the change was kept, but the project's checkout was removed all the
+same, and `rwv land --continue` then failed for want of it. The project's
+checkout now stays while a member's does. `rwv land --retire` and `rwv workweave
+delete` name the checkout that changed and the command that goes on.
+
 ### Fixed: `rwv doctor --all` no longer reads the attributes of every tracked file
 
 Judging a checkout's permissions listed its tracked files and also asked the VCS

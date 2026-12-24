@@ -11,7 +11,9 @@
 #   holds: <binary> <test or module> [words]   a test that runs on the other engine and shows the same;
 #                                              words after it say what part of it does
 #   none: <why>                                nothing has to: the thing exists only on one engine
-#   gap: <what>                                nothing holds the same on the other engine and something should
+#   gap: <what>                                nothing holds the same on the other engine and something should;
+#                                              the store's lock is a reason only between two rwv: a person,
+#                                              an editor and a git of theirs take no lock
 #   cost: <what is counted>                    it counts what one engine's work costs, and promises nothing else
 
 docs doc_claims_exit_cost_test::leaving_rwv_by_the_documented_steps_leaves_only_the_two_named_traces	git	holds: weave leave_test::a_repository_that_is_left_keeps_its_edits_and_worktrees_and_loses_rwvs_log (by `rwv leave`; the steps done by hand leave jj's own refs)
@@ -110,9 +112,9 @@ promise: where the disk has no file locks, a checkout another rwv is writing in 
 promise: a git that outlives the rwv that started it keeps the checkout it writes in	git	gap: by the design rwv writes the files itself, so no git goes on writing them once it is killed; no test looks
   doctor checkout_hold_test::a_backup_restore_over_a_checkout_whose_git_still_runs_refuses_busy
   doctor checkout_hold_test::a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after
-promise: of two rwv that both find a killed write, one ends it	git	gap: by the design each takes the store's lock before it ends one; no test starts two
+promise: of two rwv that both find a killed write, one ends it	git	gap: between two rwv, held by the store's lock: each takes it before it ends one; no test starts two
   doctor checkout_hold_test::two_recoverers_of_one_killed_write_never_both_write
-promise: two writes of the branch records at once are both kept	git	gap: by the design the branch moves only from where it was read, under the store's lock, and is read again where it moved; no test has two writers
+promise: two writes of the branch records at once are both kept	git	gap: between two rwv, held by the store's lock: the branch moves only from where it was read under it, and is read again where it moved; no test has two writers
   scenario scenario_harness_test::a_drop_racing_a_create_keeps_the_created_branchs_record
   scenario scenario_harness_test::records_written_at_once_on_one_machine_are_all_kept_and_drops_retry_against_the_winner
   weave branch_records_test::a_lost_compare_and_swap_rereads_and_applies_the_write_to_what_the_winner_wrote
@@ -167,9 +169,6 @@ promise: a branch moved as a verb begins to bring its checkout along is not writ
   sync land_drift_test::a_second_move_as_the_refresh_starts_is_left_for_the_next_landing
 promise: a write that another process's index lock stops is named, and the verb run again ends it	git	holds: vcs jj_write_race_test::a_landing_beside_an_open_commit_editor_refuses_by_name_and_goes_on_after_it
   sync land_drift_test::a_write_that_fails_is_named_and_landing_again_refreshes
-promise: what is made in a clone or a checkout after its removal was judged keeps it	git	gap: no test makes a change between the judging and the removal
-  scenario scenario_harness_test::a_change_made_after_a_delete_judged_keeps_it
-  scenario scenario_harness_test::a_commit_made_after_a_delete_judged_the_clone_keeps_it
 promise: a landing or a sync killed inside its replay is ended by its continue	git	holds: lib jj::integrate::tests::a_replay_killed_on_its_way_to_a_second_stop_goes_on
   kill_matrix kill_matrix_test::a_replay_killed_between_its_picks_is_finished_by_its_continue
 promise: a landing or a sync killed inside its replay is put back by its abort	git	holds: lib jj::integrate::tests::a_replay_killed_on_its_way_to_a_second_stop_is_aborted

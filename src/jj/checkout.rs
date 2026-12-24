@@ -814,6 +814,7 @@ impl JjCheckout {
         }
         let _ = std::fs::remove_file(&scratch);
         made?;
+        crate::test_pause::point("commit-made");
         let view = self.view()?;
         let effect = self.effect(&seen.on, &view.on);
         Ok(Committed {

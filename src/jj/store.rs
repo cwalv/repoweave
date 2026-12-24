@@ -1038,14 +1038,14 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         if private.join("locked").exists() {
             return Err(failed("remove a checkout", "git worktree lock holds it"));
         }
-        let detached = seen
-            .on
-            .branch()
-            .is_none()
-            .then(|| seen.on.commit())
-            .flatten();
+        let _hold = super::pending::enter(&self.repo()?)?;
+        let now = super::checkout::read(&dir)?;
+        if now.on != seen.on || now.edits != seen.edits {
+            return Err(VcsError::refused(dir, Why::Moved));
+        }
+        let detached = now.on.branch().is_none().then(|| now.on.commit()).flatten();
         let mut takes = None;
-        let kept = match records::keep_files(&self.id, &dir, seen, None, &[])? {
+        let kept = match records::keep_files(&self.id, &dir, &now, None, &[])? {
             Some((kept, _)) => {
                 takes = Some(kept.backup().tip.id().clone());
                 Some(kept)

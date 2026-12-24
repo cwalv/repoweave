@@ -875,6 +875,7 @@ fn a_merge_that_waits_is_a_merge_whatever_its_fix_is() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn what_git_would_sign_is_signed_once_no_copy_waits() {
     let seat = Seat::waits();

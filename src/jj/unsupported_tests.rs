@@ -1,9 +1,11 @@
 use super::engine::Session;
 use super::JjVcs;
 use crate::git::git_command_in_test;
+use crate::vcs::Vcs as _;
+#[cfg(unix)]
 use crate::vcs::{
     BringTo, CommitId, Conclude, DerivedContentPolicy, EditsPolicy, Integration, MergeOrder,
-    RecordKey, Vcs as _, VcsError,
+    RecordKey, VcsError,
 };
 use std::path::{Path, PathBuf};
 

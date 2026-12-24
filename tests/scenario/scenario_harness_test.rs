@@ -10327,7 +10327,6 @@ fn a_landing_whose_project_replay_is_killed_in_a_record_line_names_the_interrupt
     .assert_fully_decided_green();
 }
 
-#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_change_made_after_a_delete_judged_keeps_it() {
     for what in [
@@ -10358,7 +10357,6 @@ fn a_claim_whose_lock_is_held_is_waited_on_though_its_operation_is_not_recorded(
     .assert_fully_decided_green();
 }
 
-#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_commit_made_after_a_delete_judged_the_clone_keeps_it() {
     runner::run(scenarios::a_commit_made_after_a_delete_judged_the_clone_keeps_it())
