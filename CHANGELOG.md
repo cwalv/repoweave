@@ -53,6 +53,15 @@ sets `RWV_DESCRIBE = "off"`, so a new commit no longer rebuilds the whole crate.
 and the release workflow refuses to publish an archive whose `rwv --version`
 does not end in the release tag.
 
+### Fixed: a refused `rwv sync --continue` no longer leaves the project checkout on a replayed lock
+
+When a stack of three or more branches stopped on a conflict in a member, the
+rebase was ended with `git rebase --abort`, and `rwv sync --continue` then
+refused with `replay-unrecorded`, the project checkout was left detached on a
+replayed commit whose `rwv.lock` pinned a member commit no branch reaches. The
+refusal is now made before the project checkout is touched, so it stays on its
+branch; `rwv abort` ends the operation as the refusal says.
+
 ### `rwv abort` names each removed checkout it does not make again
 
 An aborted operation makes again the checkouts it had removed. One it cannot,
