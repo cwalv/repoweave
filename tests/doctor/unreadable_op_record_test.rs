@@ -611,7 +611,7 @@ fn a_stop_whose_project_checkout_is_gone_is_ended_by_deleting_its_workweave() {
     let out = rwv(&parked.seat.root, &["abort"]);
     let stderr = common::cli::refused(&out, RefusalKind::ForeignTip);
     assert!(
-        stderr.contains("rwv workweave delete s1"),
+        stderr.contains("workweave delete s1 --project app"),
         "abort must name the way out:\n{}",
         transcript(&out)
     );
