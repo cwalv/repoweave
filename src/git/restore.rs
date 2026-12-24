@@ -770,7 +770,7 @@ fn steps_unbracketed(
 /// Every path that differs from HEAD put back as HEAD holds it: a path HEAD
 /// lacks, as a restore killed after its files leaves one, is removed.
 fn put_back_at_head(dir: &Path) -> Result<(), VcsError> {
-    let edited = GitVcs::run(["diff", "--name-only", "-z", "HEAD"], dir)?;
+    let edited = GitVcs::run(["diff", "--no-renames", "--name-only", "-z", "HEAD"], dir)?;
     let edited: Vec<&str> = edited.split('\0').filter(|p| !p.is_empty()).collect();
     if edited.is_empty() {
         return Ok(());

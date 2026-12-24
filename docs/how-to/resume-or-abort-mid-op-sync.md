@@ -73,9 +73,10 @@ A branch the landing moved without a checkout is put back once every checkout is
 
 ```
   local/remotes/app: what abort discarded is kept as restore point feat/aborted-working-copy, feat/aborted (canceled the rebase in progress and restored); this shows it: rwv -C <workspace> restore-point show local/remotes/app feat/aborted-working-copy feat/aborted
+  local/remotes/app: this brings the discarded edits back: rwv -C <workspace> restore-point restore local/remotes/app feat/aborted-working-copy
 ```
 
-The printed command shows what the slots hold that neither the starting state nor any branch or remote-tracking branch reaches.
+The first printed command shows what the slots hold that neither the starting state nor any branch or remote-tracking branch reaches. The second, printed where abort kept a working copy's edits, puts them back in that checkout.
 
 A slot is one deep: the next abort that keeps something in it overwrites it. What it held before stays in the VCS's own history of that slot until that expires, as a branch's earlier tips do after any single-repository reset. This lists each value a slot has held, newest first, each with when the store took it and the verb that wrote it, with `<name>` the slot's restore point name (`<branch>/aborted` or `<branch>/aborted-working-copy`):
 

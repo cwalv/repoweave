@@ -6,6 +6,17 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Fixed: `rwv abort` ends a landing stopped where you had moved a file
+
+Where a landing stopped after it moved its target, and you had renamed or
+moved a file there with `git mv` (`rwv.lock` moved aside, for one),
+`rwv abort` failed with git's "Entry 'rwv.lock' would be overwritten by
+merge", the operation stood, and `rwv land --continue` refused on your edit,
+so nothing ended it. `rwv abort` now keeps that edit in the checkout's
+`aborted-working-copy` restore point and puts the checkout back, ending the
+operation. Wherever abort keeps a working copy's edits, it now also prints the
+`rwv restore-point restore` command that brings them back.
+
 ### Fixed: a landing asks before it changes a member's entry where the histories crossed
 
 Where your workweave and its target had each merged the other's work before,

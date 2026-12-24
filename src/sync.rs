@@ -11629,10 +11629,19 @@ fn name_unreached_rebased_backups(
 /// The command that shows restore point `name` of the repo `named` names, checked
 /// out at `dir`, from the workspace that holds it.
 pub(crate) fn backup_show(named: &RepoOperand, dir: &Path, name: &dyn std::fmt::Display) -> String {
+    restore_point_command("show", named, dir, name)
+}
+
+fn restore_point_command(
+    verb: &str,
+    named: &RepoOperand,
+    dir: &Path,
+    name: &dyn std::fmt::Display,
+) -> String {
     let depth = Path::new(&named.to_string()).components().count();
     let workspace = dir.ancestors().nth(depth).unwrap_or(dir);
     format!(
-        "rwv -C {} restore-point show {named} {name}",
+        "rwv -C {} restore-point {verb} {named} {name}",
         crate::workspace::quoted(workspace)
     )
 }
@@ -14699,6 +14708,16 @@ fn report_restore(
     }
     let names: Vec<&crate::vcs::BackupName> = kept.iter().map(|kept| &kept.backup().name).collect();
     outln!("{}", kept_line(at, &what.unwrap_or_default(), &names));
+    for edits in kept
+        .iter()
+        .map(crate::vcs::BackupWitness::backup)
+        .filter(|kept| kept.mark == Some(crate::vcs::RestorePointMark::AbortedWorkingCopy))
+    {
+        outln!(
+            "  {label}: this brings the discarded edits back: {}",
+            restore_point_command("restore", named, &at.dir, &edits.name)
+        );
+    }
 }
 
 /// Report the line of `branch`, moved as a ref, as carried out, or as it
