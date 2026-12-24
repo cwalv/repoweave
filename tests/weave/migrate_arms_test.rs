@@ -314,6 +314,7 @@ fn a_land_rwv_0_28_1_left_stopped_is_the_same_choice_from_both_its_workspaces() 
         assert!(
             !refused.status.success()
                 && text.contains("unmigrated op-record-schema")
+                && text.contains("can still end it whole, with `--continue` or `rwv abort`")
                 && text.contains("rwv doctor --migrate"),
             "{}: {text}",
             held.display()
@@ -329,7 +330,8 @@ fn a_land_rwv_0_28_1_left_stopped_is_the_same_choice_from_both_its_workspaces() 
     assert!(
         !out.status.success()
             && text.contains("[choice] op-record-schema")
-            && text.contains(&discard),
+            && text.contains("can still end it whole, with `--continue` or `rwv abort`")
+            && text.find("can still end it whole") < text.find(&discard),
         "{text}"
     );
 

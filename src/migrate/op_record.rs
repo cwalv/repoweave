@@ -89,6 +89,12 @@ fn all(views: &crate::views::Views, primary: &Path, reach: &crate::reach::Reach)
         .collect()
 }
 
+/// What the release that wrote an operation record can still do with it, said
+/// before the discard that only this release offers.
+pub(super) const WRITER_ENDS_IT: &str = "the release that wrote it can still end it whole, with \
+    `--continue` or `rwv abort`; where that release cannot be had, this line discards it and \
+    moves nothing back:";
+
 pub(super) fn sites(
     views: &crate::views::Views,
     primary: &Path,
@@ -122,7 +128,7 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
             continue;
         }
         outln!(
-            "[choice] op-record-schema: {}\n  {}",
+            "[choice] op-record-schema: {}: {WRITER_ENDS_IT}\n  {}",
             site.place.display(),
             discard_unreadable_record_at(&site.workspace)
         );

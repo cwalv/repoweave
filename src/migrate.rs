@@ -246,9 +246,12 @@ impl Arm {
                 why: "An operation record is read only by the release that wrote its schema: \
                       this release can neither resume an earlier one nor roll it back, so \
                       what it holds is released by discarding it.",
-                effect: "Prints the line that discards the record, `rwv -C <workspace> abort \
-                         --discard-unreadable-record`, and runs nothing: the discard moves \
-                         nothing back, so it is the operator's to choose. The line is printed \
+                effect: "Says that the release that wrote the record can still end the \
+                         operation whole, with `--continue` or `rwv abort`. Prints the line \
+                         that discards the record, `rwv -C <workspace> abort \
+                         --discard-unreadable-record`, for where that release cannot be had, \
+                         and runs nothing: the discard moves nothing back, so it is the \
+                         operator's to choose. The line is printed \
                          once the workspace's `rwv.toml` is migrated, so the discard names \
                          every member it leaves. `starting-state-refs` waits until no such \
                          record stands anywhere.",
@@ -422,6 +425,23 @@ impl Earlier {
     /// that ends it where the operator stands.
     pub fn refusal(self, at: &Path) -> anyhow::Error {
         match self {
+            Earlier::Arm(Arm::OpRecordSchema) => {
+                let (first, last) = Arm::OpRecordSchema.wrote();
+                crate::refusal::under_verb(
+                    RefusalKind::Unmigrated,
+                    vec![format!(
+                        "{}: unmigrated {} ({}, which rwv {first}–{last} wrote). The release \
+                         that wrote it can still end it whole, with `--continue` or `rwv \
+                         abort`; where that release cannot be had, `rwv doctor --migrate` \
+                         prints the line that discards it, which moves nothing back, from \
+                         here or from anywhere in the weave:",
+                        at.display(),
+                        Arm::OpRecordSchema.token(),
+                        Arm::OpRecordSchema.entry().state.trim_end_matches('.'),
+                    )],
+                    "  rwv doctor --migrate".to_owned(),
+                )
+            }
             Earlier::Arm(arm) => {
                 let (first, last) = arm.wrote();
                 crate::refusal::under_verb(
@@ -508,6 +528,10 @@ impl Unmigrated {
             (_, Earlier::BelowFloor(row)) => format!(
                 "this release migrates nothing that old; {}",
                 FloorSite::at(row, PathBuf::from(self.place.as_str())).sentence()
+            ),
+            (Standing::Choice { line }, Earlier::Arm(Arm::OpRecordSchema)) => format!(
+                "only the operator can name it; {}\n  {line}",
+                op_record::WRITER_ENDS_IT
             ),
             (Standing::Choice { line }, _) => {
                 format!("only the operator can name it:\n  {line}")
