@@ -3,8 +3,11 @@ use super::moved_elsewhere_tests::jj_command::{
     jj_workspace, write_as_a_jj_before_0_45, written_by_another_jj,
 };
 use super::moved_elsewhere_tests::{git, tip, two_checkouts, write, Two};
+use super::present::head::RefMove;
+use super::write_tests::meanwhile;
 use super::{jj_vcs, other_versions};
 use crate::engine::{set_access, Access};
+use crate::vcs::CommitId;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_store::View;
 use jj_lib::ref_name::WorkspaceName;
@@ -212,6 +215,35 @@ fn a_newer_jj_that_wrote_since_the_opening_began_is_refused_as_its_operation_is_
         assert!(said.contains("view field 14"), "{said}");
         unchanged::assert_unchanged(&written, at.home.parent().unwrap(), &said);
     }
+}
+
+#[test]
+fn a_newer_jj_that_wrote_while_a_write_was_under_way_is_refused_and_the_write_put_back() {
+    let at = two_checkouts();
+    drop(Session::open(&at.side).unwrap());
+    let main = tip(&at, "main");
+    let stands = || {
+        let refs = git(&at.side, &["for-each-ref", "refs/heads"]);
+        (refs, git(&at.side, &["reflog", "show", "--all"]))
+    };
+    let before = stands();
+    let mut session = Session::open(&at.side).unwrap();
+    let (home, view) = (at.home.clone(), last_view(&at));
+    meanwhile("store-refs", move || {
+        written_by_another_jj(&home, &view, FIELD_14, &[]);
+        Ok(())
+    });
+
+    let made = RefMove {
+        name: "refs/heads/made".to_owned(),
+        from: None,
+        to: Some(CommitId::parse(&main).unwrap()),
+    };
+    let refused = session.move_refs("made", &[made], &[]);
+
+    let said = format!("{:#}", refused.unwrap_err());
+    assert!(said.contains("view field 14"), "{said}");
+    assert_eq!(stands(), before);
 }
 
 fn head_of<'a>(repo: &'a ReadonlyRepo, name: &str) -> Option<&'a jj_lib::backend::CommitId> {
