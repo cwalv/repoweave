@@ -31,8 +31,6 @@ A plain `rwv sync`, which before replayed the commits of a branch you took in wi
 - **After `rwv sync --target <b>`**: until `<b>` lands in your target, a plain `rwv sync` that would replay its commits, and `rwv land`, refuse as `pin` `taken for one run`, listing them. While `<b>` stands they offer landing it first, and the sync offers taking it in again with `rwv sync --target <b>`, merging the target in with `rwv sync --from <T>`, and `--reset-to-target`. Once `<b>` has landed in your target, `rwv sync` carries only your own commits, those beyond what you took in, and so does a later `--target <b>` onto what `<b>` landed.
 - **After `rwv land --target <b>`**: once `<b>` has landed in your target, `rwv sync` carries only what you made since, and `rwv land` refuses as `pin` `off lineage` until it has. Until then, and where `<b>` gave the work up before it landed, the work is still yours: a sync replays it and a landing lands it, each saying so, and nothing refuses.
 
-`--taken-own` and `--taken-landed` say what became of `<b>` where rwv cannot see it.
-
 ### Changed: a refused `rwv land --target <T>` prints `rwv sync --target <T>`
 
 `rwv land --target <T>` that refuses as `pin` `off lineage` or as `history` `not fast-forward` now prints `rwv sync --target <T>`, which takes in the branch it lands into, where it printed `rwv sync`.
