@@ -3737,6 +3737,10 @@ const SWEPT: &[(&str, &[&[&str]])] = &[
     ("status", &[&["status"]]),
     ("log", &[&["log"]]),
     ("abort", &[&["abort"]]),
+    (
+        "undo",
+        &[&["undo"], &["undo", "--dry-run"], &["undo", "--list"]],
+    ),
     ("restore-point list", &[&["restore-point", "list"]]),
     (
         "restore-point drop",

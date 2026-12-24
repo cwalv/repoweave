@@ -6,8 +6,9 @@ use super::jj_log_test::{
 };
 use super::jj_write_race_test::{git, ok, seat_of, write, Landing, APP};
 use crate::common::cli::describe;
-use crate::common::jj_command::{jj_with_edits, jj_workspace};
+use crate::common::jj_command::{jj_with_edits, jj_workspace, written_by_another_jj};
 use crate::common::pause::Paused;
+use crate::common::unchanged::{assert_unchanged, everything};
 use jj_lib::backend::CommitId;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::{ReadonlyRepo, Repo as _};
@@ -517,6 +518,78 @@ fn what_was_put_back_by_hand_is_not_reported_as_undone() {
     let entries = entries_of(&l).len();
     refused(&run(&l, &["undo"]), "already-undone");
     assert_eq!(entries_of(&l).len(), entries);
+}
+
+/// A commit another checkout makes on the branch `dir` is on, whose files here
+/// stay behind.
+fn move_under(l: &Landing, dir: &Path) {
+    let branch = git(dir, &["symbolic-ref", "HEAD"]);
+    let elsewhere = l.w.workspace.parent().unwrap().join("elsewhere");
+    let to = elsewhere.to_str().unwrap();
+    git(dir, &["worktree", "add", "-q", "--detach", to]);
+    let moved = commit(&elsewhere, "witness.txt", "w\n");
+    git(&elsewhere, &["update-ref", &branch, &moved]);
+    git(dir, &["worktree", "remove", to]);
+}
+
+#[test]
+fn an_undo_under_which_a_branch_was_moved_keeps_the_move() {
+    for (verb, in_the_seat, undoes) in [("sync", true, true), ("land", false, false)] {
+        let l = Landing::new();
+        if verb == "sync" {
+            pinned(&l, "theirs.txt", "theirs\n");
+        }
+        run_ok(&l, &[verb]);
+        let dir = match in_the_seat {
+            true => l.seat.join(APP),
+            false => l.app.clone(),
+        };
+        move_under(&l, &dir);
+        let before = all(&l);
+        assert!(!dir.join("witness.txt").exists());
+
+        let out = run(&l, &["undo"]);
+
+        let said = format!("{verb}: {}", describe(&out));
+        assert_eq!(out.status.success(), undoes, "{said}");
+        let held = git(&dir, &["ls-tree", "--name-only", "HEAD", "witness.txt"]);
+        assert_eq!(held, "witness.txt", "{said}");
+        match undoes {
+            true => {
+                assert_eq!(git(&dir, &["status", "--porcelain"]), "", "{said}");
+                assert!(dir.join("witness.txt").exists(), "{said}");
+                assert_jj_agrees(&l, "undone");
+            }
+            false => assert_same(&all(&l), &before, &said),
+        }
+    }
+}
+
+#[test]
+fn an_undo_in_a_store_a_newer_jj_wrote_to_is_refused_and_nothing_moves() {
+    for retire in [false, true] {
+        let l = Landing::new();
+        let args: &[&str] = match retire {
+            true => &["land", "--retire"],
+            false => &["land"],
+        };
+        run_ok(&l, args);
+        let landed = id(&last(&l));
+        let repo = jj_workspace(&l.app).load_at_head().block_on().unwrap();
+        let field_14 = [14 << 3 | 2, 1, b'x'];
+        written_by_another_jj(&l.app, repo.view().store_view(), &field_14, &[]);
+        let (stood, store) = (all(&l), everything(&l.app));
+        let entries = entries_of(&l).len();
+
+        let out = at_primary(&l, &["undo", &landed]);
+
+        let said = describe(&out);
+        assert!(!out.status.success(), "{said}");
+        assert!(said.contains("view field 14"), "{said}");
+        assert_same(&all(&l), &stood, "after the refusal");
+        assert_unchanged(&store, &l.app, &said);
+        assert_eq!(entries_of(&l).len(), entries, "{said}");
+    }
 }
 
 #[test]
