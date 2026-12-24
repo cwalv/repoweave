@@ -47,6 +47,10 @@ pub(super) fn changes(
         |mode: gix::objs::tree::EntryMode, id| (!mode.is_tree()).then(|| (Mode::from(mode), id));
     let mut found: BTreeMap<String, (Version, Version)> = BTreeMap::new();
     let differs = git.diff_tree_to_tree(from.as_ref(), Some(&to), gix::diff::Options::default());
+    // gix reads the index here, for attributes, and its error does not name it.
+    if differs.is_err() {
+        index::open(git)?;
+    }
     for change in differs.or_failed(READ)? {
         let (path, was, now) = match change {
             Change::Addition {
