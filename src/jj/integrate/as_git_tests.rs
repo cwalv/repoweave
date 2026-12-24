@@ -431,10 +431,12 @@ fn a_tree_both_sides_changed_merges_as_git_merges_it() {
         ("one line with and without its end", "a", "a\n"),
     ] {
         let file = |text: &str| files(&[("f", text.to_owned())]);
-        cases.push((
-            format!("both add {what}"),
-            [files(&[]), file(ours), file(theirs)],
-        ));
+        if !ours.is_empty() {
+            cases.push((
+                format!("both add {what}"),
+                [files(&[]), file(ours), file(theirs)],
+            ));
+        }
         cases.push((
             format!("a file becomes {what}"),
             [file("base\n"), file(ours), file(theirs)],
@@ -469,6 +471,16 @@ fn a_tree_both_sides_changed_merges_as_git_merges_it() {
         }
     }
     assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// To jj the empty file is a version of its own; git takes the line.
+#[test]
+fn a_file_one_side_adds_empty_and_the_other_with_a_line_stops() {
+    let compared = Compared::new();
+    let added = |text: &str| files(&[("f", text.to_owned())]);
+    let case = [files(&[]), added(""), added("a\n")];
+    let made = compared.ours(case.each_ref().map(|files| compared.tree(files)));
+    assert_eq!(made, compared.stopped(&case));
 }
 
 fn text_cases() -> Vec<Case> {

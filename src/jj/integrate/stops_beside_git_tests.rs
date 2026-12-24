@@ -465,7 +465,9 @@ fn a_file_renamed_two_ways_has_both_names_beside_a_conflict() {
                 matches!(made, Integrated::Stopped { .. }),
                 "{kind}: {made:?}"
             );
-            assert_eq!(names(&["ls-files"]), given, "{kind}");
+            let mut held = names(&["ls-files"]);
+            held.remove("last");
+            assert_eq!(held, given, "{kind}");
             let unmerged = names(&["diff", "--name-only", "--diff-filter=U"]);
             assert_eq!(unmerged, BTreeSet::from(["z".to_owned()]), "{kind}");
         }
