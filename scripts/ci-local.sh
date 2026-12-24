@@ -701,6 +701,12 @@ for suite_stage in test-kinds test test-ambient-autocrlf no-test-pause test-inne
             exit 1
         }
         [ -z "$nextest_dir" ] || PATH="$nextest_dir:$PATH"
+        tool_scopes=(suite)
+        ! run_stage tool-matrix || tool_scopes+=(tool_matrix)
+        "$(dirname "$0")/check-tools.sh" "${tool_scopes[@]}" || {
+            note_unrun "scripts/check-tools.sh found a program the suite starts missing"
+            exit 1
+        }
         break
     fi
 done
