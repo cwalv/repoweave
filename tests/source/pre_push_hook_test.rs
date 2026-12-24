@@ -1,24 +1,30 @@
 //! `.githooks/pre-push` used to hand-maintain its own clippy/fmt/test list,
 //! which had already drifted from `scripts/ci-local.sh` by the time this was
-//! noticed. It now delegates the whole gate to the one script, so there is
-//! nothing there left to drift. It also used to run that gate against the
-//! working tree the push happened from — a tree that proves nothing about
-//! the commit being pushed, and whose surroundings (a weave root's
-//! `[workspace]` manifest above the checkout) could red a green commit. It
-//! now checks out the tip of each pushed ref into a throwaway detached worktree
-//! under the temp dir and gates that.
+//! noticed. It now delegates to the one script, naming the quick kinds it
+//! runs and the kinds it leaves to GitHub's CI, so there is nothing there
+//! left to drift. It also used to run that gate against the working tree the
+//! push happened from — a tree that proves nothing about the commit being
+//! pushed, and whose surroundings (a weave root's `[workspace]` manifest
+//! above the checkout) could red a green commit. It now checks out the tip of
+//! each pushed ref into a detached worktree outside the clone and gates that:
+//! one kept worktree per clone under the cache directory, whose build output
+//! survives between pushes, or a throwaway one under the temp dir when
+//! another push holds the kept one.
 //!
 //! The first test pins the delegation at the source-text level: no bare
 //! `cargo` invocation survives in the hook outside its own comments. The
 //! rest drive the hook as a real subprocess — against an isolated fixture
-//! carrying its own copy of `scripts/ci-local.sh`, never the live checkout —
+//! carrying its own copy of `scripts/ci-local.sh`, never the live checkout,
+//! with a cache directory of the test's own —
 //! with stub `cargo`/`rustup`/`gh` on `PATH`, feeding the
 //! `<local_ref> <local_sha> <remote_ref> <remote_sha>` lines git writes to
 //! the hook's stdin. They pin that the gate keys on the pushed commits
-//! (once per distinct commit; deletions and empty pushes gate nothing) and
-//! that both the gate and the version-tag check read the pushed commit's
-//! tree, in both directions: a broken working tree cannot red a green
-//! commit, and a green working tree cannot green a broken commit.
+//! (once per distinct commit; deletions and empty pushes gate nothing), that
+//! both the gate and the version-tag check read the pushed commit's tree, in
+//! both directions: a broken working tree cannot red a green commit, and a
+//! green working tree cannot green a broken commit; and that the kept
+//! worktree carries its build output and nothing else from one push to the
+//! next, and never stops a push, busy or left behind by a killed one.
 //!
 //! `#![cfg(unix)]`: `.githooks/pre-push` is a `#!/bin/sh` script; every
 //! helper here exists for a target this suite already can't run on, and a
@@ -77,8 +83,8 @@ fn names_the_cargo_command(line: &str) -> bool {
 /// itself drifts, and every other file in the repo.
 ///
 /// The complement runs the other way: the hook can delegate to
-/// `scripts/ci-local.sh --stages=check` — no bare cargo, still a subset gate —
-/// and only the behavioral count reddens.
+/// `scripts/ci-local.sh` with fewer kinds than it names — no bare cargo,
+/// still a smaller gate — and only the behavioral count reddens.
 #[test]
 fn contains_no_bare_cargo_invocations() {
     let text = std::fs::read_to_string(pre_push_hook()).expect("pre-push hook should exist");
@@ -212,13 +218,12 @@ fn fixture_repo() -> tempfile::TempDir {
     dir
 }
 
-/// Run the real hook in `cwd` with the given stdin lines and the stub
-/// toolchain first on PATH.
-/// A `PATH` with the stub toolchain first, and the directory holding it.
-fn stub_path() -> (tempfile::TempDir, String) {
+/// A `PATH` with the stub toolchain first, `cargo` as `cargo_body`, and the
+/// directory holding it.
+fn stub_path_with(cargo_body: &str) -> (tempfile::TempDir, String) {
     let stub_dir = common::tempdir().expect("tempdir");
     for (name, body) in [
-        ("cargo", STUB_CARGO),
+        ("cargo", cargo_body),
         ("rustup", STUB_RUSTUP),
         ("gh", STUB_GH),
     ] {
@@ -229,30 +234,86 @@ fn stub_path() -> (tempfile::TempDir, String) {
     (stub_dir, path)
 }
 
-fn run_hook(cwd: &Path, stdin: &str) -> std::process::Output {
-    let (_stubs, path) = stub_path();
-    let mut hook = crate::common::cleared_env::command(pre_push_hook());
-    let mut child = hook
-        .current_dir(cwd)
-        .env("PATH", &path)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("pre-push hook should run");
-    use std::io::Write;
-    child
-        .stdin
-        .take()
-        .expect("stdin piped")
-        .write_all(stdin.as_bytes())
-        .expect("write hook stdin");
-    child.wait_with_output().expect("hook should exit")
+fn stub_path() -> (tempfile::TempDir, String) {
+    stub_path_with(STUB_CARGO)
 }
 
-/// The `cargo` invocations one run of `scripts/ci-local.sh` makes, read by
-/// running it directly in a fresh fixture with the stub toolchain.
-fn cargo_runs_of_one_gate() -> &'static [String] {
+/// One way of running the real hook: the cache directory it keeps its
+/// worktree under, the `cargo` it finds, and any variable it is handed.
+struct Push<'a> {
+    cache: &'a Path,
+    cargo: &'a str,
+    env: Vec<(&'a str, std::ffi::OsString)>,
+    env_removed: Vec<&'a str>,
+}
+
+impl<'a> Push<'a> {
+    fn cached_in(cache: &'a Path) -> Self {
+        Push {
+            cache,
+            cargo: STUB_CARGO,
+            env: Vec::new(),
+            env_removed: Vec::new(),
+        }
+    }
+
+    fn run(&self, cwd: &Path, stdin: &str) -> std::process::Output {
+        let (_stubs, path) = stub_path_with(self.cargo);
+        let mut hook = crate::common::cleared_env::command(pre_push_hook());
+        hook.current_dir(cwd)
+            .env("PATH", &path)
+            .env("XDG_CACHE_HOME", self.cache);
+        for (name, value) in &self.env {
+            hook.env(name, value);
+        }
+        for name in &self.env_removed {
+            hook.env_remove(name);
+        }
+        let mut child = hook
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("pre-push hook should run");
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .expect("stdin piped")
+            .write_all(stdin.as_bytes())
+            .expect("write hook stdin");
+        child.wait_with_output().expect("hook should exit")
+    }
+}
+
+/// Run the real hook in `cwd` with the given stdin lines, the stub toolchain
+/// first on PATH, and a cache directory no other run shares.
+fn run_hook(cwd: &Path, stdin: &str) -> std::process::Output {
+    let cache = common::tempdir().expect("tempdir");
+    Push::cached_in(cache.path()).run(cwd, stdin)
+}
+
+/// The value of the hook's `<name>=a,b,c` line, split at the commas.
+fn hook_list(name: &str) -> Vec<String> {
+    let hook = std::fs::read_to_string(pre_push_hook()).unwrap();
+    let prefix = format!("{name}=");
+    hook.lines()
+        .find_map(|line| line.strip_prefix(prefix.as_str()))
+        .unwrap_or_else(|| panic!("the hook has no {prefix} line"))
+        .split(',')
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The kinds the hook runs on each pushed commit.
+fn hook_kinds() -> Vec<String> {
+    hook_list("hook_kinds")
+}
+
+/// The `cargo` invocations one run of `scripts/ci-local.sh` over the hook's
+/// kinds makes, read by running it directly in a fresh fixture with the stub
+/// toolchain.
+fn cargo_runs_of_the_hook_kinds() -> &'static [String] {
     static RUNS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     RUNS.get_or_init(|| {
         let fixture = fixture_repo();
@@ -261,19 +322,20 @@ fn cargo_runs_of_one_gate() -> &'static [String] {
             crate::common::cleared_env::command(fixture.path().join("scripts/ci-local.sh"));
         let out = gate
             .current_dir(fixture.path())
+            .arg(format!("--kinds={}", hook_kinds().join(",")))
             .env("PATH", &path)
             .output()
             .expect("the gate script runs");
         assert!(
             out.status.success(),
-            "the gate script, run directly, failed:\n{}",
+            "the gate script, run directly over the hook's kinds, failed:\n{}",
             String::from_utf8_lossy(&out.stderr)
         );
         let runs = stub_cargo_lines(&out);
         assert!(
             runs.iter()
-                .any(|r| r == "nextest run --config-file .config/nextest.toml --release --no-fail-fast --features test-pause"),
-            "one gate run did not reach the test stage: {runs:?}"
+                .any(|r| r == "nextest run --config-file .config/nextest.toml --profile kind-unit --release --no-fail-fast --features test-pause"),
+            "the hook's kinds did not reach the unit kind: {runs:?}"
         );
         runs
     })
@@ -303,11 +365,11 @@ fn assert_green(out: &std::process::Output, expected_gate_runs: usize) {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(
         stub_cargo_lines(out),
-        std::iter::repeat_n(cargo_runs_of_one_gate(), expected_gate_runs)
+        std::iter::repeat_n(cargo_runs_of_the_hook_kinds(), expected_gate_runs)
             .flatten()
             .cloned()
             .collect::<Vec<_>>(),
-        "expected one whole gate's cargo invocations per gated commit:\n{stdout}"
+        "expected the hook kinds' cargo invocations once per gated commit:\n{stdout}"
     );
     assert!(stdout.contains("pre-push: all checks passed"));
 }
@@ -323,7 +385,14 @@ fn a_branch_push_gates_the_pushed_commit_once() {
     );
 
     assert_green(&out, 1);
-    assert!(String::from_utf8_lossy(&out.stdout).contains("All checks passed."));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains(&format!(
+            "All checks passed (kinds: {}).",
+            hook_kinds().join(",")
+        )),
+        "{stdout}"
+    );
 }
 
 #[test]
@@ -403,6 +472,418 @@ fn a_green_working_tree_cannot_green_a_red_commit() {
         String::from_utf8_lossy(&out.stdout)
     );
     assert!(!String::from_utf8_lossy(&out.stdout).contains("pre-push: all checks passed"));
+}
+
+/// The kind only the release tier runs; neither the hook nor CI reaches it.
+const RELEASE_ONLY_KIND: &str = "kill-matrix";
+
+/// The kinds `scripts/ci-local.sh` declares, in its `KINDS=(...)` line.
+fn kinds_declared() -> Vec<String> {
+    let script = std::fs::read_to_string(repo_root().join("scripts/ci-local.sh")).unwrap();
+    script
+        .lines()
+        .find_map(|line| line.strip_prefix("KINDS=(")?.strip_suffix(')'))
+        .expect("ci-local.sh declares KINDS=(...) on one line")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What the hook runs and what it says GitHub's CI runs are, between them,
+/// every kind of the full gate, each named once.
+#[test]
+fn the_hook_kinds_and_the_kinds_left_to_ci_are_the_full_gate_between_them() {
+    let mut named: Vec<String> = hook_kinds()
+        .into_iter()
+        .chain(hook_list("ci_only_kinds"))
+        .collect();
+    named.sort();
+    let mut gate: Vec<String> = kinds_declared()
+        .into_iter()
+        .filter(|kind| kind != RELEASE_ONLY_KIND)
+        .collect();
+    gate.sort();
+    assert_eq!(named, gate);
+}
+
+#[test]
+fn the_closing_line_names_the_kinds_that_ran_and_leaves_the_rest_to_ci() {
+    let fixture = fixture_repo();
+    let head = head_sha(fixture.path());
+
+    let out = run_hook(fixture.path(), &branch_push(&head));
+
+    assert_green(&out, 1);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        stdout.lines().last(),
+        Some(
+            format!(
+                "pre-push: all checks passed: {} ran on each pushed commit; \
+                 GitHub's CI runs the rest of the full gate: {}",
+                hook_kinds().join(","),
+                hook_list("ci_only_kinds").join(",")
+            )
+            .as_str()
+        ),
+        "{stdout}"
+    );
+}
+
+fn branch_push(commit: &str) -> String {
+    format!("refs/heads/main {commit} refs/heads/main {ZERO_SHA}\n")
+}
+
+/// The folder the hook says it gated in, from its `pre-push: in <dir><tail>`
+/// line.
+fn gate_folder(out: &std::process::Output, tail: &str) -> Option<PathBuf> {
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|line| {
+            let rest = line.strip_prefix("pre-push: in ")?;
+            let at = rest.find(tail)?;
+            Some(PathBuf::from(&rest[..at]))
+        })
+}
+
+const KEPT_TAIL: &str = ", the worktree this clone keeps,";
+const THROWAWAY_TAIL: &str = ", a throwaway worktree,";
+
+fn kept_folder(out: &std::process::Output) -> PathBuf {
+    gate_folder(out, KEPT_TAIL).unwrap_or_else(|| {
+        panic!(
+            "the hook did not gate in its kept folder:\n{}",
+            String::from_utf8_lossy(&out.stdout)
+        )
+    })
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap()
+}
+
+fn kept_root(cache: &Path) -> PathBuf {
+    canonical(cache).join("rwv/pre-push")
+}
+
+/// A commit on top of HEAD with one line added to `Cargo.toml`.
+fn commit_one_line(fixture: &Path, line: &str) -> String {
+    let manifest = fixture.join("Cargo.toml");
+    let mut text = std::fs::read_to_string(&manifest).unwrap();
+    text.push_str(&format!("# {line}\n"));
+    std::fs::write(&manifest, text).unwrap();
+    common::git_in(fixture, &["commit", "-q", "-am", line]);
+    head_sha(fixture)
+}
+
+fn mark_built(kept: &Path) -> PathBuf {
+    let marker = kept.join("target/built-by-an-earlier-push");
+    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    std::fs::write(&marker, "").unwrap();
+    marker
+}
+
+#[test]
+fn a_second_push_builds_in_the_folder_the_first_left() {
+    let fixture = fixture_repo();
+    let cache = common::tempdir().expect("tempdir");
+    let push = Push::cached_in(cache.path());
+
+    let out = push.run(fixture.path(), &branch_push(&head_sha(fixture.path())));
+    assert_green(&out, 1);
+    let kept = kept_folder(&out);
+    assert!(kept.starts_with(kept_root(cache.path())), "{kept:?}");
+    let marker = mark_built(&kept);
+
+    let second = commit_one_line(fixture.path(), "a one-line change");
+    let out = push.run(fixture.path(), &branch_push(&second));
+
+    assert_green(&out, 1);
+    assert_eq!(kept_folder(&out), kept);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("building on its target/."), "{stdout}");
+    assert!(marker.exists(), "the build output did not survive the push");
+    assert_eq!(head_sha(&kept), second);
+}
+
+/// A `cargo` that fails the gate when `path` stands in the folder it runs in,
+/// and otherwise answers as the stub toolchain's does.
+fn cargo_refusing(path: &str) -> String {
+    format!(
+        "#!/bin/sh\n[ ! -e {path} ] || {{ echo 'STUB_CARGO: saw {path}'; exit 9; }}\n{}",
+        STUB_CARGO.strip_prefix("#!/bin/sh\n").unwrap()
+    )
+}
+
+#[test]
+fn what_an_earlier_push_left_in_the_kept_folder_does_not_reach_the_gate() {
+    let fixture = fixture_repo();
+    let cache = common::tempdir().expect("tempdir");
+    let stray = "stray/untracked";
+    let cargo = cargo_refusing(stray);
+    let push = Push {
+        cargo: &cargo,
+        ..Push::cached_in(cache.path())
+    };
+    let head = head_sha(fixture.path());
+
+    let out = push.run(fixture.path(), &branch_push(&head));
+    assert_green(&out, 1);
+    let kept = kept_folder(&out);
+    let marker = mark_built(&kept);
+    std::fs::create_dir_all(kept.join("stray")).unwrap();
+    std::fs::write(kept.join(stray), "").unwrap();
+    std::fs::write(
+        kept.join("scripts/nextest-pinned.sh"),
+        "#!/bin/sh\nexit 3\n",
+    )
+    .unwrap();
+
+    let out = push.run(fixture.path(), &branch_push(&head));
+
+    assert_green(&out, 1);
+    assert_eq!(kept_folder(&out), kept);
+    assert!(!kept.join(stray).exists());
+    assert!(marker.exists(), "the clean took the build output too");
+}
+
+#[test]
+fn a_red_commit_after_a_green_one_is_red_in_the_kept_folder() {
+    let fixture = fixture_repo();
+    let cache = common::tempdir().expect("tempdir");
+    let push = Push::cached_in(cache.path());
+
+    let out = push.run(fixture.path(), &branch_push(&head_sha(fixture.path())));
+    assert_green(&out, 1);
+    let kept = kept_folder(&out);
+
+    write_executable(&fixture.path().join("scripts/ci-local.sh"), BROKEN_GATE);
+    common::git_in(fixture.path(), &["commit", "-q", "-am", "break the gate"]);
+    let out = push.run(fixture.path(), &branch_push(&head_sha(fixture.path())));
+
+    assert_eq!(kept_folder(&out), kept);
+    assert!(
+        !out.status.success(),
+        "hook must fail on a commit whose gate script fails:\nstdout:\n{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+/// The kernel lock on `path`, held by another process until this is dropped.
+struct HeldLock(std::process::Child);
+
+impl HeldLock {
+    fn on(path: &Path) -> Self {
+        let mut child = crate::common::cleared_env::command("perl")
+            .args([
+                "-MFcntl=:flock",
+                "-e",
+                "open(my $f, '>>', $ARGV[0]) or die \"open: $!\"; \
+                 flock($f, LOCK_EX) or die \"flock: $!\"; \
+                 $| = 1; print \"held\\n\"; <STDIN>;",
+            ])
+            .arg(path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("perl runs");
+        let mut line = String::new();
+        use std::io::BufRead;
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line, "held\n", "the lock on {path:?} was not taken");
+        HeldLock(child)
+    }
+}
+
+impl Drop for HeldLock {
+    fn drop(&mut self) {
+        drop(self.0.stdin.take());
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn a_push_finding_the_kept_folder_busy_gates_in_a_throwaway_one() {
+    let fixture = fixture_repo();
+    let cache = common::tempdir().expect("tempdir");
+    let push = Push::cached_in(cache.path());
+    let head = head_sha(fixture.path());
+
+    let out = push.run(fixture.path(), &branch_push(&head));
+    assert_green(&out, 1);
+    let kept = kept_folder(&out);
+    let in_use = kept.join("in-use-by-the-other-push");
+    std::fs::write(&in_use, "").unwrap();
+
+    let held = HeldLock::on(&PathBuf::from(format!("{}.lock", kept.display())));
+    let out = push.run(fixture.path(), &branch_push(&head));
+    drop(held);
+
+    assert_green(&out, 1);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("another push holds"), "{stdout}");
+    let throwaway = gate_folder(&out, THROWAWAY_TAIL).expect("a throwaway folder");
+    assert!(!throwaway.starts_with(kept_root(cache.path())));
+    assert!(
+        !throwaway.exists(),
+        "the throwaway folder outlived the push"
+    );
+    assert!(
+        in_use.exists(),
+        "the busy push cleaned the other push's folder"
+    );
+    assert!(!common::git_in(fixture.path(), &["worktree", "list"])
+        .contains(&throwaway.display().to_string()));
+}
+
+#[test]
+fn an_index_lock_a_killed_push_left_does_not_stop_the_next() {
+    let fixture = fixture_repo();
+    let cache = common::tempdir().expect("tempdir");
+    let push = Push::cached_in(cache.path());
+
+    let out = push.run(fixture.path(), &branch_push(&head_sha(fixture.path())));
+    assert_green(&out, 1);
+    let kept = kept_folder(&out);
+    let git_dir = common::git_in(&kept, &["rev-parse", "--path-format=absolute", "--git-dir"]);
+    std::fs::write(Path::new(&git_dir).join("index.lock"), "").unwrap();
+
+    let second = commit_one_line(fixture.path(), "after a killed push");
+    let out = push.run(fixture.path(), &branch_push(&second));
+
+    assert_green(&out, 1);
+    assert_eq!(kept_folder(&out), kept);
+    assert_eq!(head_sha(&kept), second);
+}
+
+#[test]
+fn a_kept_worktree_a_killed_push_left_half_added_is_added_again() {
+    let fixture = fixture_repo();
+    let cache = common::tempdir().expect("tempdir");
+    let push = Push::cached_in(cache.path());
+
+    let out = push.run(fixture.path(), &branch_push(&head_sha(fixture.path())));
+    assert_green(&out, 1);
+    let kept = kept_folder(&out);
+    common::git_in(
+        fixture.path(),
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            "initializing",
+            &kept.display().to_string(),
+        ],
+    );
+    std::fs::remove_dir_all(&kept).unwrap();
+
+    let second = commit_one_line(fixture.path(), "after a killed add");
+    let out = push.run(fixture.path(), &branch_push(&second));
+
+    assert_green(&out, 1);
+    assert_eq!(kept_folder(&out), kept);
+    assert_eq!(head_sha(&kept), second);
+}
+
+#[test]
+fn a_kept_folder_that_is_no_worktree_of_the_clone_is_replaced() {
+    let fixture = fixture_repo();
+    let cache = common::tempdir().expect("tempdir");
+    let push = Push::cached_in(cache.path());
+
+    let out = push.run(fixture.path(), &branch_push(&head_sha(fixture.path())));
+    assert_green(&out, 1);
+    let kept = kept_folder(&out);
+    std::fs::remove_dir_all(&kept).unwrap();
+    std::fs::create_dir_all(kept.join("scripts")).unwrap();
+    std::fs::write(kept.join("scripts/ci-local.sh"), BROKEN_GATE).unwrap();
+
+    let out = push.run(fixture.path(), &branch_push(&head_sha(fixture.path())));
+
+    assert_green(&out, 1);
+    assert_eq!(kept_folder(&out), kept);
+    assert_eq!(head_sha(&kept), head_sha(fixture.path()));
+}
+
+#[test]
+fn each_clone_keeps_its_own_folder_in_the_cache_directory_outside_the_clone() {
+    let cache = common::tempdir().expect("tempdir");
+    let push = Push::cached_in(cache.path());
+    let one = fixture_repo();
+    let other = fixture_repo();
+
+    let kept_one = kept_folder(&push.run(one.path(), &branch_push(&head_sha(one.path()))));
+    let kept_other = kept_folder(&push.run(other.path(), &branch_push(&head_sha(other.path()))));
+
+    assert_ne!(kept_one, kept_other);
+    for (kept, clone) in [(&kept_one, &one), (&kept_other, &other)] {
+        assert!(kept.starts_with(kept_root(cache.path())), "{kept:?}");
+        assert!(!kept.starts_with(canonical(clone.path())), "{kept:?}");
+    }
+}
+
+#[test]
+fn with_no_xdg_cache_home_the_kept_folder_is_in_home_s_cache() {
+    let fixture = fixture_repo();
+    let home = common::tempdir().expect("tempdir");
+    let unused = common::tempdir().expect("tempdir");
+    let push = Push {
+        env: vec![("HOME", home.path().into())],
+        env_removed: vec!["XDG_CACHE_HOME"],
+        ..Push::cached_in(unused.path())
+    };
+
+    let out = push.run(fixture.path(), &branch_push(&head_sha(fixture.path())));
+
+    assert_green(&out, 1);
+    assert!(kept_folder(&out).starts_with(canonical(home.path()).join(".cache/rwv/pre-push")));
+}
+
+/// Git exports `GIT_DIR` to a hook it runs from a linked worktree, naming
+/// that worktree's own git directory.
+#[test]
+fn a_push_from_a_linked_worktree_leaves_that_worktree_alone() {
+    let fixture = fixture_repo();
+    let base = head_sha(fixture.path());
+    let parent = common::tempdir().expect("tempdir");
+    let linked = parent.path().join("linked");
+    common::git_in(
+        fixture.path(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "topic",
+            &linked.display().to_string(),
+        ],
+    );
+    std::fs::write(linked.join("topic.txt"), "topic\n").unwrap();
+    common::git_in(&linked, &["add", "topic.txt"]);
+    common::git_in(&linked, &["commit", "-q", "-m", "topic"]);
+    let topic = head_sha(&linked);
+    let git_dir = common::git_in(
+        &linked,
+        &["rev-parse", "--path-format=absolute", "--git-dir"],
+    );
+    let cache = common::tempdir().expect("tempdir");
+    let push = Push {
+        env: vec![("GIT_DIR", git_dir.into())],
+        ..Push::cached_in(cache.path())
+    };
+
+    let out = push.run(&linked, &branch_push(&base));
+
+    assert_green(&out, 1);
+    assert_eq!(head_sha(&linked), topic);
+    assert_eq!(
+        common::git_in(&linked, &["symbolic-ref", "HEAD"]),
+        "refs/heads/topic"
+    );
+    assert_eq!(common::git_in(&linked, &["status", "--porcelain"]), "");
+    assert_eq!(head_sha(&kept_folder(&out)), base);
 }
 
 #[test]

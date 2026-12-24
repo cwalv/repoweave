@@ -625,7 +625,7 @@ exit status, by formats git documents for machines (`push --porcelain`,
 `rev-parse --verify --quiet`), or by the repository's state, and
 `tests/source/git_backend_reads_no_wording_test.rs` fails on any stderr text it
 matches. A `#[cfg(test)]` fixture that spawns git outside
-that constructor inherits `GIT_DIR` when the suite runs under the pre-push
+that constructor inherits `GIT_DIR` when the suite runs under a git
 hook; `git_command_in_test` builds the same command for one. A remote is held the same way — it crosses
 the seam as a `RemoteHandle`, which only a backend constructs and which
 displays but does not give its name back, and no trait method accepts text for

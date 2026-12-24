@@ -457,8 +457,8 @@ Gates, scans, and summaries are tested like the code they guard:
 
 ## The gate and its tiers
 
-`scripts/ci-local.sh` with no argument is the full gate, and it is what CI,
-the release gate and the pre-push hook run. Its stages run lint-first: `fmt`,
+`scripts/ci-local.sh` with no argument is the full gate, and it is what CI
+and the release gate run; the pre-push hook runs its quick kinds (below). Its stages run lint-first: `fmt`,
 `clippy`, `model-build`, `doc`, `drift`, the two cross-target checks,
 `test-kinds`, then the suite stages, so a lint, drift or kind red is reported
 before any suite pass. Gates on one host are not queued: each starts at once,
@@ -511,7 +511,7 @@ script:
   across all targets, its example binary included, which no test stage
   builds. A seat runs by itself any test file its change adds or names in an
   excluded binary. The full gate, the run with no argument, runs every default
-  stage once and is what the batch tip, the pre-push hook and CI run.
+  stage once and is what the batch tip and CI run.
 - `scripts/ci-local.sh --tier=release` runs every default stage and the
   stages that otherwise run only when named: `kill-matrix`, `tool-matrix`,
   `scale-matrix`, `git-floor`, `model-check`, `book`, `dist` and
@@ -538,6 +538,24 @@ kind did not run or did not finish (a target not installed, no cargo-nextest,
 a run cut off by its bound or a signal, a refused run, a name that is no
 kind). It exits 0 only when every kind passed. `--kinds` is refused with
 `--tier` or `--stages`.
+
+`.githooks/pre-push` gates the tip of each pushed ref, once per distinct
+commit, with `scripts/ci-local.sh --kinds=fmt,clippy,model-build,doc,drift,unit`.
+The kinds it leaves out — `windows`, `apple`, `test-kinds`, `contract`, `e2e`,
+`doctest`, `autocrlf` and `no-test-pause` — are GitHub's CI, which runs the
+full gate on every pushed commit; the hook's closing line names both lists. It
+gates the pushed commit, never the pushing tree, in a detached worktree outside
+the clone, so no weave `[workspace]` manifest is above it: one kept worktree
+per clone at `${XDG_CACHE_HOME:-$HOME/.cache}/rwv/pre-push/<key>`, which each
+push checks out at the pushed commit and cleans of everything but `target/`,
+and which builds incrementally (`CARGO_INCREMENTAL=1`, no compiler cache:
+sccache refuses incremental builds). Its `target/` grows to several GB. A push
+that finds the kept worktree held by another push, or cannot check it out,
+gates in a throwaway worktree under `${TMPDIR:-/tmp}` instead, built from
+nothing; the hold is a kernel lock on `<key>.lock`, so a killed push never
+leaves it held, and a killed push's `index.lock` or half-added worktree is
+cleared by the next. A version tag is refused unless GitHub's CI concluded
+`success` on the tagged commit, whatever the hook ran.
 
 Every run is bounded by `RWV_GATE_TIMEOUT_SECS`, default 10800 seconds. On
 expiry the script stops its own process group, prints the stage that was

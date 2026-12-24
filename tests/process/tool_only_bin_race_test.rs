@@ -4,7 +4,7 @@
 //! create then fails with `AlreadyExists` although the winner's identical
 //! link is already in place — losing that race must read as the success it
 //! is. The window only opens where `target/tmp` starts empty (the pre-push
-//! hook's throwaway worktree, a CI runner); a warm weave target carries the
+//! hook's first build or throwaway worktree, a CI runner); a warm target carries the
 //! link over from earlier runs, which is why the loss shows up as a one-test
 //! flake in exactly those cold postures and nowhere else.
 //!

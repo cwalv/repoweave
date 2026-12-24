@@ -7,7 +7,8 @@
 # Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,unit,contract,e2e,doctest,kill-matrix,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
-# full gate, which CI, the release gate and the pre-push hook invoke.
+# full gate, which CI and the release gate invoke. .githooks/pre-push runs
+# --kinds=fmt,clippy,model-build,doc,drift,unit and leaves the rest to CI.
 # model-build checks and lints the model crate in model/ across all targets,
 # the example binary included, which no test stage builds: a model that stops
 # compiling cannot land unseen.
