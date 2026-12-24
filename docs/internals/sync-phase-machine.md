@@ -636,10 +636,12 @@ edited and marked resolved is taken as before. `--keep yours` and
 `--keep working` refuse at any other. A cherry-pick's check stop takes
 `--keep text-merge` and `--keep working` the same way. `--keep working` also
 journals `take_in.manifest_kept_working`, and the cherry-pick's project
-commit then holds the working file as it stands; any other settling has the
-continue edit this branch's entries and `history` into it, which a port does
-not carry, and leave the rest of its text as it stands. So does a continue
-from a stop on another project file.
+commit then holds the working file as it stands. Any other continue of a
+stopped project copy commits the staged `rwv.toml` with this branch's entries
+and `history`, which a port does not carry, edited in and the rest of its text
+as it stands. The working file gets the same edit where it does not differ
+from the staged one; where it does, it is left as saved, uncommitted, and one
+that does not parse refuses before anything is committed.
 
 A text that does not parse stops as `unparseable-project` `mid-operation`
 before any comparison. The journal is what lets a continue tell a stop rwv

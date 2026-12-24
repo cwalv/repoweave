@@ -640,7 +640,8 @@ fn fresh(
         pick: Some(plan.record.clone()),
         ..TakeInRecord::default()
     };
-    let repos = savepoint_repos(here, &plan.record);
+    let ours = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
+    let repos = savepoint_repos(here, &ours, &plan.record);
     views.waited();
     let op = Op::begin(
         views,
@@ -654,18 +655,19 @@ fn fresh(
     act(here, &op, plan.record, false, output, reported)
 }
 
-/// The repos the port moves: the project repo and each member it copies
-/// onto.
-fn savepoint_repos(here: &Here<'_>, record: &PickRecord) -> Vec<(PathBuf, Box<dyn Vcs>)> {
+/// The repos the port moves: the project repo and each member of `ours` it
+/// copies onto.
+fn savepoint_repos(
+    here: &Here<'_>,
+    ours: &Manifest,
+    record: &PickRecord,
+) -> Vec<(PathBuf, Box<dyn Vcs>)> {
     let mut repos: Vec<(PathBuf, Box<dyn Vcs>)> = vec![(here.dir.clone(), project_vcs())];
-    let Ok(manifest) = Manifest::from_path(&here.dir.join(Manifest::FILE_NAME)) else {
-        return repos;
-    };
     for pick in record.members.iter().filter(|m| !m.commits.is_empty()) {
         let RepoKey::Member(path) = &pick.repo else {
             continue;
         };
-        if let Some(entry) = manifest.get_entry(path) {
+        if let Some(entry) = ours.get_entry(path) {
             repos.push((here.member_dir(path), vcs_for(entry.vcs_type)));
         }
     }
@@ -1892,7 +1894,7 @@ fn act(
             }),
     );
     let run = crate::update::align_after(views, here.ctx, 1, output, VERB, changed.as_deref());
-    let repos = savepoint_repos(here, &record);
+    let repos = savepoint_repos(here, &ours, &record);
     let run = run?;
     run.tail?;
     op.finish(views, &repos);
@@ -2208,25 +2210,51 @@ fn commit_project(
     }
 
     if settled_by_hand || !ported.conflicted.is_empty() {
-        if let Err(error) = Manifest::from_path(&manifest_path) {
-            return Err(crate::project_merge::unparseable_result(
+        let resume = crate::op_state::resume_command(OpVerb::CherryPick);
+        let unreadable = |error: &dyn std::fmt::Display| {
+            crate::project_merge::unparseable_result(
                 vcs,
                 &label,
                 dir,
-                (
-                    &crate::op_state::resume_command(OpVerb::CherryPick),
-                    crate::project_merge::Produced::ResolvedCopy,
-                ),
-                &error,
-            ));
+                (&resume, crate::project_merge::Produced::ResolvedCopy),
+                error,
+            )
+        };
+        let staged = views
+            .handle(vcs, dir)?
+            .next_commit_version(Manifest::FILE_NAME)?
+            .ok_or_else(|| unreadable(&crate::project_merge::NO_MANIFEST_STAGED))?;
+        if let Err(error) = Manifest::in_checkout(&staged, dir) {
+            return Err(unreadable(&error));
         }
+        crate::project_merge::refuse_unparseable_working_manifest(
+            vcs, &label, dir, &resume, &staged,
+        )?;
         if !crate::op_state::manifest_kept_working(&op.workspace) {
-            Manifest::edit_file(&manifest_path, |m| {
+            let hold = |m: &mut Manifest| {
                 m.history = ours.history;
                 m.keep_repositories_of(ours);
-            })?;
+            };
+            let saved_since = views
+                .checkout(vcs, dir)?
+                .edits
+                .iter()
+                .any(|edit| edit.path == Manifest::FILE_NAME && edit.file);
+            if saved_since {
+                let (text, _) = Manifest::edit_text(&staged, hold)?;
+                views.stage(
+                    vcs,
+                    dir,
+                    crate::vcs::Staging::Content {
+                        path: Path::new(Manifest::FILE_NAME),
+                        bytes: text.as_bytes(),
+                    },
+                )?;
+            } else {
+                Manifest::edit_file(&manifest_path, hold)?;
+                views.stage(vcs, dir, crate::vcs::Staging::Add(&[Manifest::FILE_NAME]))?;
+            }
         }
-        views.stage(vcs, dir, crate::vcs::Staging::Add(&[Manifest::FILE_NAME]))?;
     }
 
     let paths: Vec<String> = views
@@ -2259,11 +2287,7 @@ fn commit_project(
             );
         }
     }
-    views.stage(
-        vcs,
-        dir,
-        crate::vcs::Staging::Add(&[Manifest::FILE_NAME, LockFile::FILE_NAME]),
-    )?;
+    views.stage(vcs, dir, crate::vcs::Staging::Add(&[LockFile::FILE_NAME]))?;
     let copied = views
         .store_handle(vcs, dir)?
         .history()

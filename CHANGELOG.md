@@ -179,9 +179,12 @@ A cherry-pick stopped on a conflict in `rwv.toml`. You resolved it to your
 branch's side, added a comment, marked it resolved and continued: rwv said
 "ported" and put your branch's old file back, so the comment was in no commit
 and no file. The same happened to any edit of `rwv.toml` made while the
-cherry-pick was stopped on another project file. The continue now edits only
-what a cherry-pick never ports, the member entries and `history`, back to your
-branch's, and leaves every other line as you wrote it.
+cherry-pick was stopped on another project file. The continue now commits the
+`rwv.toml` you marked resolved, sets only what a cherry-pick never ports, the
+member entries and `history`, back to your branch's, and leaves every other
+line as you wrote it. As with every other file, an edit you saved after `git
+add`, or never added, is not in the commit and stays in the file; `--continue`
+used to write over it or commit it.
 
 ### `rwv --version` from a `cargo build` in a checkout names no commit
 
