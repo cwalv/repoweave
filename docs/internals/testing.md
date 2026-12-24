@@ -171,7 +171,8 @@ A kind selects by binary and by module prefix, and by a list of tests only
 for the slow library tests: a new file in an area binary takes the area's
 kind, and a file that runs a workflow end to end takes the `e2e_` prefix. A
 test that waits a fixed budget or bound is given a test-sized one through the
-knob it reads before it is moved out of `unit`. `cargo nextest run --profile
+knob it reads before it is moved out of `unit`, where that leaves it seconds of
+tolerance on a loaded host. `cargo nextest run --profile
 kind-contract` runs one kind, and `scripts/test-kinds.sh --filter
 unit,contract` prints the filterset of several, for `-E`. The full gate's
 `test-kinds` stage runs `scripts/test-kinds.sh --check` over the suite's
