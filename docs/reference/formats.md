@@ -343,7 +343,7 @@ Used by `rwv doctor` (`managed-file-drift`, `derived-state-stale`) and by `rwv m
 
 Written at the **initiating workspace** (the owner) when a `rwv sync`, `rwv land`, `rwv pull`, `rwv update --remote`, `rwv cherry-pick`, `rwv member move` or `rwv adopt` operation starts, and cleared by the same verb on success or precondition refusal. It is the sole copy of mutable op state: it records the op's parameters and which phase it reached, so a run that stopped mid-way can be finished with the verb's `--continue` or undone with `rwv abort`. Preserved on phase failure for exactly that reason. A record this rwv does not read whole is refused by every verb, `rwv abort` included, as `unreadable-op-record`; `rwv abort --discard-unreadable-record` ends it.
 
-While a verb runs the operation it holds `.rwv-op.running` beside the record, which `rwv abort` and `--continue` read to refuse while that process runs; a verb that was killed holds nothing. Its presence is what those verbs mean by "an operation is in progress" — `rwv abort` with no `.rwv-op` present reports `no operation in progress`. See [resume or abort a mid-op sync](../how-to/resume-or-abort-mid-op-sync.md) for the operator path.
+While a verb runs the operation it holds `.rwv-op.running` beside the record, which `rwv abort` and `--continue` read to refuse while that process runs; a verb that was killed holds nothing. The record's presence is what those verbs mean by "an operation is in progress" — `rwv abort` with no `.rwv-op` present reports `no operation in progress`. See [resume or abort a mid-op sync](../how-to/resume-or-abort-mid-op-sync.md) for the operator path.
 
 ## `rwv-one-run-takes` — what a branch took in or landed for one run
 

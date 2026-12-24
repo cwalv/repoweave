@@ -11,7 +11,7 @@ claim that nothing changed in them.
 [Upgrade to a new rwv](docs/how-to/upgrade-rwv.md) holds the steps that hold for every release; these are the ones this release adds. `rwv.toml`, `rwv.lock`, the markers, the workweave index, `.rwv-owned-digests` and `refs/rwv/*` keep their form.
 
 1. **pnpm.** Where `pnpm-workspaces` is on, run `rwv doctor --fix` first: it writes and commits `virtualStoreDir: node_modules/.pnpm` into `pnpm-workspace.yaml`, and until it has, `rwv materialize` only reports the drift and pnpm rebuilds as before. A workweave takes the file in with `rwv sync` once it is on its target. Then run `CI=true pnpm install` at the root of the primary and of each workweave that has a `node_modules`, or `pnpm install` at a terminal. pnpm rebuilds the project's and each member's `node_modules` once, removing files you put there by hand. Delete `projects/<project>/projects/`, an untracked folder pnpm wrote in the project repo under 0.28 and nothing uses.
-2. **After `rwv sync --target <b>`.** A branch taken in that way by 0.28 left no record: a plain `rwv sync` replays its commits as your branch's own, as 0.28 did, and `--taken-own` and `--taken-landed` refuse it. Run `rwv sync --target <b>` again to have this release record it; from then on a plain `rwv sync` and `rwv land` refuse until `<b>` has landed, as [Building on another workweave's unlanded branch](docs/how-to/bring-workweave-work-home.md#building-on-another-workweaves-unlanded-branch) says.
+2. **After `rwv sync --target <b>`.** Once this release has taken a branch in that way, a plain `rwv sync` and `rwv land` refuse until `<b>` has landed in your target: run `rwv land` in `<b>`'s workweave first, or `rwv sync --target <b>` again to go on building on it. [Building on another workweave's unlanded branch](docs/how-to/bring-workweave-work-home.md#building-on-another-workweaves-unlanded-branch) has the other ways on. A branch taken in under 0.28 left no record: there both verbs do as they did in 0.28, and `--taken-own` and `--taken-landed` refuse it.
 3. **A stopped operation.** This release writes `.rwv-op` in record schema 11 and does not read an earlier one. Finish or abort every stopped operation (`--continue` or `rwv abort`) with the release that began it before you upgrade. Upgraded already? Nothing is lost: every verb refuses and changes nothing, so that release can still end it. Without it, `rwv doctor --migrate` prints the `rwv -C <workspace> abort --discard-unreadable-record` line, which moves nothing back and lists what it leaves.
 
 ### New: `--taken-own <b>` and `--taken-landed <b>` say what became of a branch you took in
@@ -83,9 +83,9 @@ branch fast-forwards to `<rev>`; one that has diverged from it refuses as `pin`
 
 Where a pin is not on the member's declared branch (`pin` `not on declared branch`), `rwv member pin`, `rwv update` and `rwv status` list the commits the pin holds that the branch lacks, oldest first, and fill them into the `cherry-pick` line they offer, where it printed `<ids>`.
 
-### Fixed: `rwv member pin` off the declared branch no longer offers to declare the branch it already has
+### Fixed: `rwv status` no longer offers to declare the branch a member already has
 
-The refusal offered `rwv member set-branch <member> main` with `main` the branch the member already declares: the line exited 0, changed nothing, and the same pin refused again. It now leaves the branch to declare for you to name, here and in `rwv status`.
+For a pin off the member's declared branch, `rwv status` offered `rwv member set-branch <member> main` with `main` the branch the member already declares: the line exited 0 and changed nothing. It now leaves the branch for you to name.
 
 ### Fixed: `rwv lock --commit`, `update --remote --commit`, `land` and `sync` stop before writing when git has no author
 
