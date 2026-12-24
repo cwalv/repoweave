@@ -67,11 +67,10 @@ fn remote(tmp: &Path, eco: &Eco, name: &str) -> String {
 }
 
 struct Weave {
-    tmp: tempfile::TempDir,
+    _tmp: tempfile::TempDir,
     ws: PathBuf,
     bin: PathBuf,
     witness: PathBuf,
-    eco: &'static Eco,
 }
 
 impl Weave {
@@ -127,11 +126,10 @@ impl Weave {
             ),
         );
         let weave = Weave {
-            tmp,
+            _tmp: tmp,
             ws,
             bin,
             witness,
-            eco,
         };
         let fixed = weave.rwv(&["doctor", "--fix"]);
         assert!(fixed.0, "fixture: doctor --fix failed:\n{}", fixed.1);
