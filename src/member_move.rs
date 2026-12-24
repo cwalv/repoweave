@@ -162,7 +162,7 @@ fn fresh(
                 RefusalKind::RepoAlreadyInProject,
                 format!(
                     "rwv member move: project `{to}` already lists '{repo}'; \
-                     `rwv member remove {repo}` drops it from `{from}` alone"
+                     `rwv member remove {repo} --project {from}` drops it from `{from}` alone"
                 ),
             ));
         }

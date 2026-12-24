@@ -901,17 +901,8 @@ pub fn run_and_report() -> std::process::ExitCode {
 fn unpresented_project(at: &clap::ArgMatches) -> Option<ProjectName> {
     let named = at.try_get_one::<String>("project").ok().flatten()?;
     let named = ProjectName::new(named).ok()?;
-    let root = crate::workspace::enclosing_weaves(
-        RESOLVED_ORIGIN.get()?,
-        crate::workspace::WeaveSearch::IncludingPath,
-    )
-    .next()?;
-    crate::shared_members::outgoing(root, &named).map(|_| named)
+    crate::shared_members::outgoing(crate::workspace::runs_in()?, &named).map(|_| named)
 }
-
-/// The directory the invocation resolved its workspace from, `-C` and `-w`
-/// applied, once dispatch has resolved it.
-static RESOLVED_ORIGIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// The subcommand path this process was invoked with — `workweave delete` for
 /// `rwv workweave delete <name>` — and the output mode it asked for,
@@ -1137,7 +1128,10 @@ pub fn run() -> anyhow::Result<()> {
             }
         };
     let origin_dir = invocation.as_path();
-    let _ = RESOLVED_ORIGIN.set(origin_dir.to_path_buf());
+    crate::workspace::record_runs_in(origin_dir);
+    if let (_, _, Some(unpresented)) = self::invocation() {
+        crate::refusal::spell_choices_for(unpresented);
+    }
     // `-w` addressing re-brands the resolved context's provenance, so the
     // chain-step record names the flag rather than the marker.
     let use_workweave_flag = workweave_flag_project.is_some();

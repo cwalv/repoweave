@@ -2197,7 +2197,8 @@ pub(crate) fn prune_dropped_repo(
 /// The line that removes `repo`'s checkout in `workspace`, spelled to run
 /// from where this invocation was typed.
 fn remove_delete_line(workspace: &Path, repo: &str) -> String {
-    crate::workspace::rwv_line(workspace, &format!("member remove {repo} --delete"))
+    let line = format!("rwv member remove {repo} --delete");
+    crate::workspace::addressed(workspace, &crate::diagnosis::for_spelled_project(line))
 }
 
 /// What is removing a checkout, as a refusal of that removal tells it.
@@ -2209,7 +2210,7 @@ pub(crate) enum RemovalCause<'a> {
     RemoveDelete {
         listed: bool,
     },
-    WorkweaveDelete(&'a crate::manifest::WorkweaveName),
+    WorkweaveDelete(&'a ProjectName, &'a crate::manifest::WorkweaveName),
     Retire,
 }
 
@@ -2217,7 +2218,7 @@ impl RemovalCause<'_> {
     fn releaser(self) -> crate::workweave::Releaser {
         match self {
             Self::DroppedFromLock => crate::workweave::Releaser::Prune,
-            Self::RemoveDelete { .. } | Self::WorkweaveDelete(_) | Self::Retire => {
+            Self::RemoveDelete { .. } | Self::WorkweaveDelete(..) | Self::Retire => {
                 crate::workweave::Releaser::Remove
             }
         }
@@ -2227,7 +2228,7 @@ impl RemovalCause<'_> {
         match self {
             Self::DroppedFromLock => "dropped from lock".to_owned(),
             Self::RemoveDelete { .. } => "named for `rwv member remove --delete`".to_owned(),
-            Self::WorkweaveDelete(name) => {
+            Self::WorkweaveDelete(_, name) => {
                 format!("a checkout of workweave `{name}`, named for `rwv workweave delete`")
             }
             Self::Retire => "a checkout of the workweave `rwv land --retire` removes".to_owned(),
@@ -2246,9 +2247,9 @@ impl RemovalCause<'_> {
             Self::RemoveDelete { .. } => {
                 format!("re-run `{}`", remove_delete_line(workspace, repo))
             }
-            Self::WorkweaveDelete(name) => format!(
+            Self::WorkweaveDelete(project, name) => format!(
                 "re-run `{}`",
-                crate::workspace::rwv_line(workspace, &format!("workweave delete {name}"))
+                crate::workweave::delete_line(workspace, project, name, "")
             ),
             Self::Retire => format!(
                 "`{}` re-runs the retire check",
@@ -2262,7 +2263,7 @@ impl RemovalCause<'_> {
             Self::DroppedFromLock | Self::Retire => {
                 format!("{first}, then {}", self.rerun(workspace, repo))
             }
-            Self::RemoveDelete { .. } | Self::WorkweaveDelete(_) => {
+            Self::RemoveDelete { .. } | Self::WorkweaveDelete(..) => {
                 format!("{first} and {}", self.rerun(workspace, repo))
             }
         }
@@ -2271,14 +2272,20 @@ impl RemovalCause<'_> {
     /// The line that removes the stores with what no remote is confirmed to
     /// hold.
     fn discarding(self, workspace: &Path, repo: &str) -> String {
-        let args = match self {
+        match self {
             Self::DroppedFromLock | Self::RemoveDelete { .. } => {
-                format!("member remove {repo} --delete --discard-unpublished")
+                format!(
+                    "{} --discard-unpublished",
+                    remove_delete_line(workspace, repo)
+                )
             }
-            Self::WorkweaveDelete(name) => format!("workweave delete {name} --discard-unpublished"),
-            Self::Retire => "land --continue --discard-unpublished".to_owned(),
-        };
-        crate::workspace::rwv_line(workspace, &args)
+            Self::WorkweaveDelete(project, name) => {
+                crate::workweave::delete_line(workspace, project, name, " --discard-unpublished")
+            }
+            Self::Retire => {
+                crate::workspace::rwv_line(workspace, "land --continue --discard-unpublished")
+            }
+        }
     }
 
     fn preface(self) -> &'static str {
@@ -2287,7 +2294,7 @@ impl RemovalCause<'_> {
                 "the landing has landed and the workweave was not deleted; `rwv abort` would \
                  roll the landing back whole. "
             }
-            Self::DroppedFromLock | Self::RemoveDelete { .. } | Self::WorkweaveDelete(_) => "",
+            Self::DroppedFromLock | Self::RemoveDelete { .. } | Self::WorkweaveDelete(..) => "",
         }
     }
 
@@ -2300,11 +2307,11 @@ impl RemovalCause<'_> {
                 self.rerun(workspace, repo)
             ),
             Self::RemoveDelete { .. } => format!(
-                "Run it again once the remote answers; or keep the clone: `rwv member remove \
-                 {repo}`, without `--delete`, removes the member and leaves its clone on disk; \
-                 or remove it with what no remote is confirmed to hold: `{discard}`"
+                "Run it again once the remote answers; or keep the clone: `{}`, without `--delete`, removes the member and leaves its clone on disk; \
+                 or remove it with what no remote is confirmed to hold: `{discard}`",
+                crate::workspace::spelled_here(format!("rwv member remove {repo}"))
             ),
-            Self::WorkweaveDelete(_) | Self::Retire => format!(
+            Self::WorkweaveDelete(..) | Self::Retire => format!(
                 "Once the remote answers, {}; or remove it with what no remote is confirmed to \
                  hold: `{discard}`",
                 self.rerun(workspace, repo)
@@ -3048,7 +3055,7 @@ fn publishing(
     let listed = match cause {
         RemovalCause::DroppedFromLock => false,
         RemovalCause::RemoveDelete { listed } => listed,
-        RemovalCause::WorkweaveDelete(_) | RemovalCause::Retire => true,
+        RemovalCause::WorkweaveDelete(..) | RemovalCause::Retire => true,
     };
     if listed {
         return Publishing::RwvPush;
@@ -3134,8 +3141,11 @@ fn publish_or_drop(repo_path: &str, held: &[Held], publishing: &Publishing) -> S
     if !backups.is_empty() {
         ways.push(format!(
             "drop the restore points you do not keep (`rwv restore-point list` shows them; \
-             `rwv restore-point drop {repo_path} {}`)",
-            backups.join(" ")
+             `{}`)",
+            crate::workspace::spelled_here(format!(
+                "rwv restore-point drop {repo_path} {}",
+                backups.join(" ")
+            ))
         ));
     }
     if own().any(|h| h.kind == crate::vcs::HeldKind::Savepoint) {
@@ -3144,11 +3154,10 @@ fn publish_or_drop(repo_path: &str, held: &[Held], publishing: &Publishing) -> S
                 .to_owned(),
         );
     } else if own().any(|h| h.kind == crate::vcs::HeldKind::Unclaimed) {
-        ways.push(
-            "keep a ref in rwv's namespace that rwv did not file as a restore point \
-             (`rwv doctor --fix --drop-unrecognized-refs`)"
-                .to_owned(),
-        );
+        ways.push(format!(
+            "keep a ref in rwv's namespace that rwv did not file as a restore point (`{}`)",
+            crate::workspace::spelled_here("rwv doctor --fix --drop-unrecognized-refs".to_owned())
+        ));
     }
     ways.push(
         "delete with the VCS what you do not keep (a branch, a tag, edits set aside)".to_owned(),
@@ -4201,7 +4210,12 @@ fn fail_on_stranded_checkouts(verb: op_state::OpVerb, stranded: &[&str]) -> anyh
         list = stranded.join("\n  "),
         removals = stranded
             .iter()
-            .map(|path| format!("  rwv member remove {path} --delete"))
+            .map(|path| {
+                crate::workspace::spelled_here(format!(
+                    "rwv member remove {path} --delete"
+                ))
+            })
+            .map(|line| format!("  {line}"))
             .collect::<Vec<_>>()
             .join("\n"),
     ))
@@ -4236,12 +4250,13 @@ fn announce_completion(ctx: &OpContext<'_>) {
                 if let Checkout::Workweave {
                     dir,
                     name: crate::workspace::WorkweaveNameRecord::Recorded(name),
+                    project,
                     ..
                 } = &ctx.cwd_ctx.checkout
                 {
                     eprintln!(
                         "workweave {name} remains at {}; end it with: rwv workweave delete {name} \
-                         (or land with --retire)",
+                         --project {project} (or land with --retire)",
                         dir.as_path().display()
                     );
                 }

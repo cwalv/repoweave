@@ -5647,6 +5647,7 @@ impl Judging {
                     .map(|line| for_spelled_project(fill(line, &self.command_bindings())))
                     .map(|line| match self.addressed_to(*form) {
                         Some(workspace) => in_workspace(&line, workspace),
+                        None if takes_away(&line) => crate::workspace::spelled_here(line),
                         None => line,
                     })
                     .collect(),
@@ -5773,15 +5774,31 @@ fn fill(template: &str, bindings: &BTreeMap<&'static str, String>) -> String {
         })
 }
 
-/// `line`, an `rwv` command, with `--project <project>` added where its verb
-/// takes the flag and the line does not give it.
 /// `line`, spelled for the project this process spells its choices for.
-fn for_spelled_project(line: String) -> String {
+pub(crate) fn for_spelled_project(line: String) -> String {
     crate::refusal::choices_spelled_for()
         .and_then(|project| spelled_for_project(&line, project))
         .unwrap_or(line)
 }
 
+/// Whether `line`, an `rwv` command, deletes, discards or resets something
+/// it finds by a name another workspace or project may hold too.
+pub(crate) fn takes_away(line: &str) -> bool {
+    [
+        " delete ",
+        " remove ",
+        " --delete",
+        " --discard-",
+        " --reset-to-",
+        " --drop-",
+        " --whole",
+    ]
+    .iter()
+    .any(|word| line.contains(word))
+}
+
+/// `line`, an `rwv` command, with `--project <project>` added where its verb
+/// takes the flag and the line does not give it.
 fn spelled_for_project(line: &str, project: &crate::manifest::ProjectName) -> Option<String> {
     use clap::CommandFactory;
     let words = line.strip_prefix("rwv ")?;
@@ -6321,6 +6338,10 @@ pub fn choices(
                     .lines(vcs, None)
                     .iter()
                     .map(|line| for_spelled_project(fill(line, bindings)))
+                    .map(|line| match takes_away(&line) {
+                        true => crate::workspace::spelled_here(line),
+                        false => line,
+                    })
                     .collect(),
             }
         })

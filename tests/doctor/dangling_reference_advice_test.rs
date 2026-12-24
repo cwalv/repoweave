@@ -163,7 +163,7 @@ fn a_checkout_gone_for_good_is_dropped_by_the_advised_member_remove() {
     std::fs::remove_dir_all(common::under(&ws, "local/acme/old")).unwrap();
     let advice = dangling_advice(&ws, "local/acme/old");
     let command = common::advised_command(&advice, "rwv member remove");
-    assert_eq!(command, "rwv member remove local/acme/old");
+    assert_eq!(command, "rwv member remove local/acme/old --project demo");
 
     let out = common::run_advised(&command, &ws);
     assert!(

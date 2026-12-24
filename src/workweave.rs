@@ -5461,9 +5461,26 @@ fn listed_entries(entries: &[String]) -> String {
     )
 }
 
+/// The line that deletes workweave `name` of `project`, `flags` added,
+/// spelled to run from where this invocation was typed whatever project the
+/// weave presents by then.
+pub(crate) fn delete_line(
+    ws_root: &Path,
+    project: &ProjectName,
+    name: &WorkweaveName,
+    flags: &str,
+) -> String {
+    crate::workspace::rwv_line(
+        ws_root,
+        &format!("workweave delete {name} --project {project}{flags}"),
+    )
+}
+
 /// The refusal for entries of a workweave's root that nothing declares
 /// disposable: it removes nothing, and names each way forward.
 fn refuse_unrecognized_entries(
+    ws_root: &Path,
+    project: &ProjectName,
     workweave_dir: &Path,
     name: &WorkweaveName,
     entries: &[String],
@@ -5472,11 +5489,8 @@ fn refuse_unrecognized_entries(
     let (consequence, resume, flagged) = match deleter {
         Deleter::Operator => (
             "Nothing was removed.",
-            format!("rwv workweave delete {}", name.as_str()),
-            format!(
-                "rwv workweave delete {} --discard-unrecognized",
-                name.as_str()
-            ),
+            delete_line(ws_root, project, name, ""),
+            delete_line(ws_root, project, name, " --discard-unrecognized"),
         ),
         Deleter::RetiringOp { .. } => {
             let resume = crate::op_state::resume_command(crate::op_state::OpVerb::Land);
@@ -5652,6 +5666,8 @@ fn delete_workweave_inner_at(
     let discarding = discard_unrecognized.is_some();
     if !discarding && !root.unrecognized.is_empty() {
         return Err(refuse_unrecognized_entries(
+            ws_root,
+            project,
             &workweave_dir,
             name,
             &root.unrecognized,
@@ -5665,7 +5681,7 @@ fn delete_workweave_inner_at(
         project,
         &manifest,
         match &deleter {
-            Deleter::Operator => crate::sync::RemovalCause::WorkweaveDelete(name),
+            Deleter::Operator => crate::sync::RemovalCause::WorkweaveDelete(project, name),
             Deleter::RetiringOp { .. } => crate::sync::RemovalCause::Retire,
         },
         discard_unpublished,
@@ -5746,7 +5762,7 @@ fn delete_workweave_inner_at(
                     .collect::<Vec<_>>()
                     .join("\n  "),
                 match &deleter {
-                    Deleter::Operator => format!("rwv workweave delete {}", name.as_str()),
+                    Deleter::Operator => delete_line(ws_root, project, name, ""),
                     Deleter::RetiringOp { .. } =>
                         crate::op_state::resume_command(crate::op_state::OpVerb::Land),
                 }
@@ -5908,7 +5924,7 @@ fn delete_workweave_inner_at(
         let total = manifest.len() + 1;
         let failed = errors.len();
         let resume = match &deleter {
-            Deleter::Operator => format!("rwv workweave delete {}", name.as_str()),
+            Deleter::Operator => delete_line(ws_root, project, name, ""),
             Deleter::RetiringOp { .. } => {
                 crate::op_state::resume_command(crate::op_state::OpVerb::Land)
             }

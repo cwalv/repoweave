@@ -557,7 +557,7 @@ fn delete_refuses_root_entries_nothing_declares_and_the_flag_removes_them() {
     let stderr = refused_unrecognized(&delete(&weave, &[]));
     assert!(stderr.contains("NOTES.md, scratch"), "{stderr}");
     assert!(
-        stderr.contains("rwv workweave delete s1 --discard-unrecognized"),
+        stderr.contains("rwv workweave delete s1 --project app --discard-unrecognized"),
         "{stderr}"
     );
     assert_eq!(

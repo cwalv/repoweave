@@ -138,7 +138,8 @@ pub(crate) fn require_listed_members_present(
             (
                 manifest.to_string(),
                 format!(
-                    "restore {manifest} in it, or `rwv member remove {member}` if the member should go"
+                    "restore {manifest} in it, or `{}` if the member should go",
+                    crate::workspace::spelled_here(format!("rwv member remove {member}"))
                 ),
             )
         } else {

@@ -904,7 +904,7 @@ fn a_workweave_with_another_users_directory_is_deleted_by_the_rerun_the_refusal_
 
     handed_back(&cache);
     let words: Vec<&str> = rerun[1..].iter().map(String::as_str).collect();
-    let out = cli::run(&[&words[..], &["--project", "web-app"]].concat(), &ws);
+    let out = cli::run(&words, &ws);
     assert!(out.status.success(), "{}", cli::describe(&out));
     assert!(!ww.exists(), "the rerun removed the workweave");
 }

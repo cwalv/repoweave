@@ -872,7 +872,10 @@ fn restore_refused(
                 ),
                 None => format!(
                     "an operation was cut short in this checkout; finish it first, or walk away \
-                     from it with `rwv restore-point restore {operand} <its restore point> --whole`"
+                     from it with `{}`",
+                    crate::workspace::spelled_here(format!(
+                        "rwv restore-point restore {operand} <its restore point> --whole"
+                    ))
                 ),
             };
             crate::untokened!(Owed, "{operand}: {finish}")
