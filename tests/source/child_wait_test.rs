@@ -1,8 +1,11 @@
 //! A wait on a child that has ended before the point it waits for fails at
 //! once, naming the child's output.
 
+#[cfg(unix)]
 use crate::common::waiting::{piped_output, wait_until_ready};
+#[cfg(unix)]
 use std::process::Stdio;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
