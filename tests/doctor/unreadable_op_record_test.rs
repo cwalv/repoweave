@@ -599,3 +599,35 @@ fn a_discarded_operations_step_records_are_named_and_released_by_doctor() {
         transcript(&out)
     );
 }
+
+/// A stop whose project checkout directory was deleted by hand: `rwv abort`
+/// refuses, naming `rwv workweave delete` as the way out, and that verb
+/// removes the workweave and its record.
+#[test]
+fn a_stop_whose_project_checkout_is_gone_is_ended_by_deleting_its_workweave() {
+    let parked = park();
+    std::fs::remove_dir_all(&parked.seat.project).unwrap();
+
+    let out = rwv(&parked.seat.root, &["abort"]);
+    let stderr = common::cli::refused(&out, RefusalKind::ForeignTip);
+    assert!(
+        stderr.contains("rwv workweave delete s1"),
+        "abort must name the way out:\n{}",
+        transcript(&out)
+    );
+
+    succeed(
+        &parked.primary.root,
+        &[
+            "workweave",
+            "delete",
+            "s1",
+            "--project",
+            PROJECT,
+            "--discard-uncommitted",
+            "--discard-unlanded",
+        ],
+    );
+    assert!(!parked.seat.root.exists());
+    assert!(!parked.primary.root.join(".rwv-op-lease").exists());
+}
