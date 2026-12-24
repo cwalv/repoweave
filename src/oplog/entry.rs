@@ -143,13 +143,21 @@ pub(crate) enum Change {
         new: Option<Bytes>,
     },
     /// All that the files and the index of a checkout hold, as the commit a
-    /// restore point keeps it as: `old` where the verb takes it away, `new`
-    /// where it is put back, which is the caller's to do.
+    /// restore point keeps it as: `old` where a stop or the end of the checkout
+    /// takes it away, `new` where it is put back, which is the caller's to do.
     WorkingCopy {
         repo: String,
         checkout: String,
         old: Option<String>,
         new: Option<String>,
+    },
+    /// A move that took the edits of a checkout along, by the commits that keep
+    /// all its files and its index as they were found and as they were left.
+    EditsMoved {
+        repo: String,
+        checkout: String,
+        found: String,
+        left: String,
     },
 }
 
@@ -223,7 +231,8 @@ impl Change {
             | Change::Rewritten { repo, .. }
             | Change::Checkout { repo, .. }
             | Change::BranchRecord { repo, .. }
-            | Change::WorkingCopy { repo, .. } => Some(repo),
+            | Change::WorkingCopy { repo, .. }
+            | Change::EditsMoved { repo, .. } => Some(repo),
             Change::File { .. } => None,
         }
     }
@@ -293,6 +302,17 @@ impl Change {
                 checkout,
                 old: new,
                 new: old,
+            },
+            Change::EditsMoved {
+                repo,
+                checkout,
+                found,
+                left,
+            } => Change::EditsMoved {
+                repo,
+                checkout,
+                found: left,
+                left: found,
             },
         }
     }

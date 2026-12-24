@@ -240,7 +240,7 @@ fn git_entry(value: &MergedTreeValue) -> Option<index::Version> {
     Some(value.as_ref().and_then(engine::index_entry))
 }
 
-fn paths_between(
+pub(super) fn paths_between(
     from: &MergedTree,
     to: &MergedTree,
 ) -> Result<Vec<(String, MergedTreeValue, MergedTreeValue)>, VcsError> {

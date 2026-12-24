@@ -239,7 +239,13 @@ fn said(changes: &[Change]) -> Result<Vec<Said>, VcsError> {
             }
             Change::WorkingCopy {
                 checkout, old, new, ..
-            } => kept.push((checkout, old, new)),
+            } => kept.push((checkout, old.as_ref(), new.as_ref())),
+            Change::EditsMoved {
+                checkout,
+                found,
+                left,
+                ..
+            } => kept.push((checkout, Some(found), Some(left))),
             _ => {}
         }
     }
@@ -443,7 +449,10 @@ fn slots(
 }
 
 fn rename(change: &mut Change, renamed: &[(String, String)]) {
-    if let Change::Checkout { checkout, .. } | Change::WorkingCopy { checkout, .. } = change {
+    if let Change::Checkout { checkout, .. }
+    | Change::WorkingCopy { checkout, .. }
+    | Change::EditsMoved { checkout, .. } = change
+    {
         if let Some((_, new)) = renamed.iter().find(|(old, _)| old == checkout) {
             checkout.clone_from(new);
         }
@@ -536,10 +545,7 @@ pub(super) fn plan(
         own.iter_mut().for_each(|c| rename(c, &slots.renamed));
         let mut rewritten = own.clone();
         rewritten.retain(|c| matches!(c, Change::Rewritten { .. }));
-        own.retain(|c| match c {
-            Change::WorkingCopy { old, new, .. } => old.is_some() && new.is_some(),
-            _ => true,
-        });
+        own.retain(|c| !matches!(c, Change::WorkingCopy { .. }));
         let store = crate::jj::store::open(&common_dir)?;
         let undo = Undo {
             of,

@@ -3,6 +3,7 @@
 //! commit it stood on, and leaves the files and the index for whoever opens
 //! the checkout next.
 
+use super::changed_elsewhere::Changed;
 use super::engine::{self, in_the_way_between, jj_id, rwv_id, Session, Settle};
 use super::present::{head, index, stops};
 use super::write::Said;
@@ -250,7 +251,8 @@ impl Session {
 
     /// Bring the files, the index and HEAD to `to`, with the edits made since
     /// HEAD's commit. A refusal writes none of them, nor jj's record of them.
-    pub(super) fn follow(&mut self, to: On) -> Result<(), VcsError> {
+    /// `changed` is jj's commit of the files as it moved them along.
+    pub(super) fn follow(&mut self, to: On, changed: Option<Changed>) -> Result<(), VcsError> {
         let from = head::on(&self.git)?.commit().cloned();
         let left = match &from {
             Some(from) => self.commit(from)?,
@@ -270,6 +272,10 @@ impl Session {
                 ),
             ));
         }
+        let changed = match changed {
+            Some(changed) => changed.beyond_a_move(&left.tree(), &onto)?,
+            None => None,
+        };
         let files = self.files_since(&left, false)?;
         let carried = MergedTree::merge(Merge::from_vec(vec![
             (onto, String::new()),
@@ -300,7 +306,9 @@ impl Session {
         if !held.is_empty() {
             return Err(VcsError::refused(self.dir(), Why::EditsHeld(held)));
         }
-        self.files_since(&left, true)?;
+        if changed.is_none() {
+            self.files_since(&left, true)?;
+        }
         let name = self.name();
         if self.repo.view().get_wc_commit_id(&name).is_none() {
             let mut tx = self.transaction();
@@ -313,7 +321,18 @@ impl Session {
                 .block_on()
                 .or_failed("make the checkout a jj workspace again")?;
         }
-        self.snapshot()?;
-        self.settle(settle, Said::of("rwv: follow a move jj made"))
+        let before = changed.clone().map(|changed| Changed {
+            is_before_a_move: true,
+            ..changed
+        });
+        self.snapshot_beside(before)?;
+        self.settle(settle, Said::of("rwv: follow a move jj made"))?;
+        match changed {
+            Some(changed) => {
+                self.load_again()?;
+                self.snapshot_beside(Some(changed))
+            }
+            None => Ok(()),
+        }
     }
 }

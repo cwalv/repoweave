@@ -71,6 +71,12 @@ fn open_ids(log: &Log) -> Vec<String> {
 
 fn every_kind() -> Vec<Change> {
     vec![
+        Change::EditsMoved {
+            repo: "a".into(),
+            checkout: "ww1/a".into(),
+            found: "e0".into(),
+            left: "e1".into(),
+        },
         Change::Ref {
             repo: "a".into(),
             name: "refs/heads/main".into(),
@@ -263,6 +269,15 @@ fn the_inverse_exchanges_old_and_new_newest_first_over_all_rounds() {
             old: None,
             new: Some("c3".into())
         }
+    );
+    assert_eq!(
+        back.last(),
+        Some(&Change::EditsMoved {
+            repo: "a".into(),
+            checkout: "ww1/a".into(),
+            found: "e1".into(),
+            left: "e0".into(),
+        })
     );
     assert_eq!(inverse(&back), kinds);
     assert_eq!(inverse(&[]), Vec::<Change>::new());

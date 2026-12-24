@@ -60,6 +60,17 @@ impl Plan {
             let changes = &repo.changes;
             lines.push(format!("{}:", repo.name));
             lines.extend(changes.moved.iter().map(|m| format!("  {}", moved(m))));
+            for made in &changes.made_between {
+                lines.push(format!(
+                    "  {}: made by hand at its stop and kept in restore point {}: {} ({}); \
+                     this brings them back as a branch: {}",
+                    made.of,
+                    made.point,
+                    made.shown.join(", "),
+                    count(made.shown.len()),
+                    made.branch_command
+                ));
+            }
             for branch in &changes.records {
                 lines.push(format!("  the record of {branch} is put back"));
             }

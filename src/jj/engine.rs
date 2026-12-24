@@ -2,6 +2,7 @@
 //! one transaction, and the checkout brought to what the transaction made.
 
 use super::change::{CheckoutChange, Edits, Shown, Stand, Stop, StoreChange};
+use super::changed_elsewhere::{Beside, Changed};
 use super::checkout::Fill;
 use super::hold::Hold;
 use super::present::names::{self, Names};
@@ -38,7 +39,7 @@ use jj_lib::repo::{MutableRepo, ReadonlyRepo, Repo};
 use jj_lib::repo_path::{RepoPath, RepoPathBuf};
 use jj_lib::settings::UserSettings;
 use jj_lib::transaction::Transaction;
-use jj_lib::working_copy::{LockedWorkingCopy, SnapshotOptions};
+use jj_lib::working_copy::{LockedWorkingCopy, SnapshotOptions, WorkingCopyFactory as _};
 use jj_lib::workspace::{
     DefaultWorkspaceLoaderFactory, LockedWorkspace, Workspace, WorkspaceLoaderFactory,
 };
@@ -428,7 +429,9 @@ impl Session {
         git::import_refs(tx.repo_mut(), &import_options())
             .block_on()
             .or_failed("take in git's refs")?;
-        if let Some(to) = self.moved_elsewhere(tx.repo())? {
+        let to = self.moved_elsewhere(tx.repo())?;
+        let changed = self.changed_elsewhere()?;
+        if let Some(to) = to {
             tx.repo_mut()
                 .rebase_descendants()
                 .block_on()
@@ -439,7 +442,13 @@ impl Session {
                     .block_on()
                     .or_failed("take in git's refs")?;
             }
-            return self.follow(to);
+            return self.follow(to, changed);
+        }
+        if changed.is_some() {
+            drop(tx);
+            self.snapshot_beside(changed)?;
+            self.load_again()?;
+            return self.take_in();
         }
         git::import_head(tx.repo_mut(), &name, &self.dir)
             .block_on()
@@ -482,6 +491,7 @@ impl Session {
                 .commit(TAKE_IN)
                 .block_on()
                 .or_failed("take in what git did")?;
+            write::step("head-taken-in", &self.dir)?;
         }
         if let Some(wc) = replaced {
             let mut locked = self
@@ -573,34 +583,97 @@ impl Session {
 
     /// The files as jj tracks them: HEAD's, and those a git user staged.
     pub(super) fn snapshot(&mut self) -> Result<(), VcsError> {
+        self.snapshot_beside(None)
+    }
+
+    /// [`Self::snapshot`], and what jj changed of the files from elsewhere.
+    pub(super) fn snapshot_beside(&mut self, changed: Option<Changed>) -> Result<(), VcsError> {
         self.wait_for_jj_files()?;
         let name = self.name();
         let wc = self.wc()?;
+        let store = self.ws.repo_loader().store().clone();
+        let changed = changed.map(|changed| changed.through(&store)).transpose()?;
+        // After a move jj has a new commit for the files already.
+        let own = match &changed {
+            Some(changed) if changed.now.id() == wc.id() => changed.was.clone(),
+            _ => wc.clone(),
+        };
         let mut tx = self.transaction();
         let mut locked = self
             .ws
             .start_working_copy_mutation()
             .block_on()
             .or_failed("lock jj's working copy")?;
-        let (tree, amended) = read_files(&self.git, &mut locked, &wc)?;
-        let mut stands = wc.clone();
-        if tree.tree_ids_and_labels() != wc.tree().tree_ids_and_labels() {
-            tx.set_is_snapshot(true);
-            let now = written(tx.repo_mut(), &wc, tree).or_failed("snapshot the files")?;
-            tx.repo_mut()
-                .set_wc_commit(name, now.id().clone())
+        let (files, amended) = read_files(&self.git, &mut locked, &own)?;
+        let beside = match &changed {
+            Some(changed) => Some(changed.beside(&self.git, &files)?),
+            None => None,
+        };
+        let (from, tree) = match &beside {
+            Some(Beside::Both(both)) => (wc.clone(), both),
+            _ => (own, &files),
+        };
+        let is_joined = matches!(beside, Some(Beside::Both(_)));
+        let parents = match (&beside, &changed) {
+            (Some(Beside::Later), Some(changed)) => changed.now.parent_ids(),
+            _ => from.parent_ids(),
+        };
+        let mut stands = from.clone();
+        if tree.tree_ids_and_labels() != from.tree().tree_ids_and_labels()
+            || parents != from.parent_ids()
+        {
+            tx.set_is_snapshot(!is_joined);
+            // One made just now of jj's record of the files is in no index.
+            let is_known = tx.repo().index().has_id(from.id()).block_on();
+            if !is_known.or_failed("snapshot the files")? {
+                tx.repo_mut()
+                    .add_head(&from)
+                    .block_on()
+                    .or_failed("snapshot the files")?;
+            }
+            stands = written(tx.repo_mut(), &from, parents, tree.clone())
                 .or_failed("snapshot the files")?;
-            tx.repo_mut()
-                .rebase_descendants()
+        }
+        let is_kept = beside.is_some() && !is_joined;
+        if let (Some(changed), Some(beside)) = (&changed, &beside) {
+            changed.tell(&self.dir, beside, &files, &stands)?;
+        }
+        let is_apart = changed
+            .as_ref()
+            .is_some_and(|c| ![wc.id(), stands.id()].contains(&c.now.id()));
+        if stands.id() != wc.id() || is_kept || is_apart {
+            let repo = tx.repo_mut();
+            repo.add_head(&stands)
+                .block_on()
+                .or_failed("snapshot the files")?;
+            repo.set_wc_commit(name, stands.id().clone())
+                .or_failed("snapshot the files")?;
+            match &changed {
+                Some(changed) if is_kept => repo
+                    .add_head(&changed.now)
+                    .block_on()
+                    .or_failed("snapshot the files")?,
+                Some(changed) if is_apart => {
+                    repo.set_rewritten_commit(changed.now.id().clone(), stands.id().clone());
+                }
+                _ => {}
+            }
+            repo.rebase_descendants()
                 .block_on()
                 .or_failed("snapshot the files")?;
             self.repo = tx
                 .commit("rwv: snapshot the files")
                 .block_on()
                 .or_failed("snapshot the files")?;
-            stands = now;
+            write::step("snapshot-published", &self.dir)?;
         }
-        if amended {
+        if is_joined {
+            let stands = store
+                .get_commit(stands.id())
+                .or_failed("snapshot the files")?;
+            Self::write_files(&self.git, locked.locked_wc(), &files, &stands)?;
+            write::step("snapshot-written", &self.dir)?;
+        } else if amended {
             locked
                 .locked_wc()
                 .reset(&stands)
@@ -622,9 +695,29 @@ impl Session {
             write::try_jj_files(&self.dir).inspect_err(|_| waited = true)
         })?;
         if waited {
+            self.load_again()?;
             self.catch_up()?;
-            self.ws = load(&settings(&self.git)?, &self.dir)?;
         }
+        Ok(())
+    }
+
+    /// The files' record and the store as they are now, both read through the
+    /// store the session was opened with, whose merges ask rwv what it decides.
+    pub(super) fn load_again(&mut self) -> Result<(), VcsError> {
+        const WHAT: &str = "read jj's record of the files";
+        self.reload()?;
+        let jj = self.repo.loader().clone();
+        let root = self.ws.workspace_root();
+        let files = converting::Factory
+            .load_working_copy(
+                jj.store().clone(),
+                root.to_owned(),
+                root.join(".jj").join("working_copy"),
+                jj.settings(),
+            )
+            .or_failed(WHAT)?;
+        let shared = self.ws.repo_path().to_owned();
+        self.ws = Workspace::new(root, shared, files, jj).or_failed(WHAT)?;
         Ok(())
     }
 
@@ -970,11 +1063,17 @@ pub(super) fn snapshot_tracked(
     Ok(tree)
 }
 
-/// `wc` rewritten to hold `tree`. The files as they stood before, seen again
+/// `wc` rewritten to hold `tree`, on `parents`. The files as they stood before, seen again
 /// within one second, are one commit, which jj's own `write` refuses where it
 /// lists it already.
-fn written(repo: &mut MutableRepo, wc: &Commit, tree: MergedTree) -> BackendResult<Commit> {
+fn written(
+    repo: &mut MutableRepo,
+    wc: &Commit,
+    parents: &[JjId],
+    tree: MergedTree,
+) -> BackendResult<Commit> {
     let mut new = repo.rewrite_commit(wc).block_on().detach();
+    new.set_parents(parents.to_vec());
     new.set_tree(tree);
     let now = new.write_hidden().block_on()?;
     let known = repo.index().has_id(now.id()).block_on();

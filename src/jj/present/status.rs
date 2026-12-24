@@ -8,9 +8,11 @@ use crate::jj::{failed, OrFailed};
 use crate::vcs::{
     CommitId, ConflictKind, Edit, EditKind, Held, HeldWhy, NotCompared, UncomparedPaths, VcsError,
 };
+use crate::workspace::quoted;
 use gix::bstr::ByteSlice;
 use gix::index::entry::{Flags, Mode, Stage};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 #[derive(Default, Clone, Copy)]
 struct Differs {
@@ -23,6 +25,13 @@ enum Way {
     Changed,
     Added,
     Removed,
+}
+
+/// The command that shows what `commit` has at `paths`.
+pub(in crate::jj) fn command_showing(commit: &CommitId, paths: &[String]) -> String {
+    let paths = paths.iter().map(|path| quoted(Path::new(path)));
+    let paths: Vec<String> = paths.collect();
+    format!("git show {} -- {}", commit.short(), paths.join(" "))
 }
 
 pub(in crate::jj) fn edits(

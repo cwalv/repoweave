@@ -111,6 +111,11 @@ pub(super) fn killed_at(step: &str, test: &str, part: &serde_json::Value) {
 
 /// [`killed_at`], and whether the test came to `step`.
 pub(super) fn comes_to(step: &str, test: &str, part: &serde_json::Value) -> bool {
+    run_to(step, test, part).0
+}
+
+/// [`comes_to`], and what was said by then.
+pub(super) fn run_to(step: &str, test: &str, part: &serde_json::Value) -> (bool, String) {
     let out = crate::test_env::command(std::env::current_exe().unwrap())
         .args([test, "--exact", "--nocapture"])
         .env(DIE_AT, step)
@@ -119,7 +124,7 @@ pub(super) fn comes_to(step: &str, test: &str, part: &serde_json::Value) -> bool
         .unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(!said.contains("panicked"), "at {step}: {said}");
-    !out.status.success()
+    (!out.status.success(), said.into_owned())
 }
 
 const FILES: [&str; 3] = ["a", "dir/b", "z"];

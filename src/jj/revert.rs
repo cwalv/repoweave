@@ -21,7 +21,8 @@ use super::{
 use crate::git::shared::restore_backup::State;
 use crate::oplog::Change;
 use crate::vcs::{
-    BusyBy, CommitId, Held, HeldWhy, On, RawRefName, Registered, StoreOps, VcsError, Why,
+    BackupSource, BusyBy, CommitId, Held, HeldWhy, On, RawRefName, Registered, StoreId, StoreOps,
+    VcsError, Why,
 };
 use jj_lib::commit::Commit;
 use jj_lib::merged_tree::MergedTree;
@@ -85,6 +86,71 @@ pub(super) struct Changes {
     /// What an undo never finished found moved by somebody else since, and
     /// leaves where it stands.
     pub(super) left: Vec<String>,
+    /// What a person made between two rounds of the entry, kept first.
+    pub(super) made_between: Vec<MadeBetween>,
+}
+
+/// Commits made on a branch or a checkout the entry moved in two rounds, after
+/// the first and before the second: nobody's but a person's, and not in any
+/// branch once the entry is taken back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct MadeBetween {
+    pub(super) of: String,
+    pub(super) tip: CommitId,
+    /// Each as `short id subject`, oldest first.
+    pub(super) shown: Vec<String>,
+    pub(super) point: String,
+    pub(super) store: PathBuf,
+    pub(super) branch_command: String,
+}
+
+/// The commits between the rounds of what `recorded` moved in two.
+fn made_between(
+    git: &gix::Repository,
+    store: &Path,
+    recorded: &Recorded,
+    moved: &[Move],
+) -> Result<Vec<MadeBetween>, VcsError> {
+    let on = |on: &Option<On>| on.as_ref().and_then(On::commit).cloned();
+    let mut gaps = Vec::new();
+    for (name, states) in &recorded.refs {
+        gaps.extend(
+            states
+                .gaps()
+                .iter()
+                .map(|(b, c)| (name, b.clone(), c.clone())),
+        );
+    }
+    for (name, states) in &recorded.checkouts {
+        gaps.extend(states.gaps().iter().map(|(b, c)| (name, on(b), on(c))));
+    }
+    let mut found: Vec<MadeBetween> = Vec::new();
+    for (name, earlier_new, tip) in gaps {
+        let Some(tip) = tip else { continue };
+        let commits = between(git, &Some(tip.clone()), &earlier_new)?;
+        let moved_here = |other: &str| moved.iter().any(|m| m.moved.name == other);
+        let held = reached_by(git, &[HEADS, REMOTES], &[tip.clone()], &None, moved_here)?;
+        if commits.is_empty() || held.is_some() || found.iter().any(|m| m.tip == tip) {
+            continue;
+        }
+        let mut shown = Vec::new();
+        for commit in commits.iter().rev() {
+            let found = git.find_commit(oid(commit)).or_failed("read a commit")?;
+            let text = found.message_raw_sloppy().to_string();
+            let subject = text.lines().next().unwrap_or_default();
+            shown.push(format!("{} {subject}", commit.short()));
+        }
+        let (point, _) = records::point_of(git, &BackupSource::DetachedHead, &tip, None)?;
+        found.push(MadeBetween {
+            of: name.strip_prefix(HEADS).unwrap_or(name).to_owned(),
+            branch_command: head::branch_command(git, store, &tip)?,
+            store: store.to_path_buf(),
+            shown,
+            point: point.to_string(),
+            tip,
+        });
+    }
+    Ok(found)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,6 +290,7 @@ pub(super) struct Prepared {
     records: Recordings<crate::records::Entry>,
     unfinished: bool,
     named: Vec<CommitId>,
+    made_between: Vec<MadeBetween>,
 }
 
 /// `found`, or `None` and what refuses it among the `refused`.
@@ -903,6 +970,7 @@ pub(super) fn survey(store: &dyn StoreOps, undo: Undo<'_>) -> Result<Survey, Not
         let dropped = unless_refused(judge_files(&home, b), &mut refused)?;
         edits_dropped.extend(dropped.into_iter().flatten());
     }
+    let made_between = made_between(&git, &common_dir, &recorded, &moves)?;
     let records = records_to_put_back(top_of(&home), recorded.records, undo.unfinished);
     let records = unless_refused(records, &mut refused)?;
     unless_any(refused)?;
@@ -917,6 +985,7 @@ pub(super) fn survey(store: &dyn StoreOps, undo: Undo<'_>) -> Result<Survey, Not
         records_left,
         checkouts_gone: checkouts.gone,
         left,
+        made_between,
     };
     let gone = !changes.checkouts_gone.is_empty();
     if moves.is_empty()
@@ -988,6 +1057,7 @@ impl Prepared {
         self.hold(by)?;
         let store = super::store::open(&self.common_dir)?;
         let home = super::store::home(store.as_ref())?;
+        write::step("undo-held", &home)?;
         let op = match self.change.refs.is_empty() && self.change.checkouts.is_empty() {
             true => None,
             false => {
@@ -1033,6 +1103,16 @@ impl Prepared {
                 hold.push(super::checkout::whole_commit(&c.dir, &seen)?);
             }
         }
+        let store = StoreId::of(&self.common_dir)?;
+        for made in &self.made_between {
+            records::keep(
+                &store,
+                &self.common_dir,
+                &BackupSource::DetachedHead,
+                &made.tip,
+                None,
+            )?;
+        }
         log_ref::hold(&self.common_dir, by, &hold)?;
         let before = log_ref::replays_of(&self.common_dir, &self.of)?;
         log_ref::replayed(&self.common_dir, by, &before)?;
@@ -1051,6 +1131,7 @@ impl Survey {
             records: self.records,
             unfinished: self.unfinished,
             named: self.named,
+            made_between: self.changes.made_between,
         })
     }
 

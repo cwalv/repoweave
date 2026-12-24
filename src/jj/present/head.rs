@@ -312,3 +312,24 @@ pub(in crate::jj) fn left(git_dir: &Path) -> Option<RawRefName> {
         .filter(|from| CommitId::parse(from).is_err())
         .map(RawRefName::new)
 }
+
+/// The command that makes a branch, named as nothing in the store at `store`
+/// is, at `tip`.
+pub(in crate::jj) fn branch_command(
+    repo: &gix::Repository,
+    store: &Path,
+    at: &CommitId,
+) -> Result<String, VcsError> {
+    let mut name = format!("kept-{}", at.short());
+    for n in 2.. {
+        if tip(repo, &format!("{HEADS}{name}"))?.is_none() {
+            break;
+        }
+        name = format!("kept-{}-{n}", at.short());
+    }
+    Ok(format!(
+        "git -C {} branch {name} {}",
+        store.display(),
+        at.as_str()
+    ))
+}

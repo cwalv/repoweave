@@ -14,7 +14,7 @@ use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_store::{Operation, OperationId, View, ViewId};
 use jj_lib::ref_name::WorkspaceName;
 use jj_lib::repo::{MutableRepo, ReadonlyRepo, Repo as _};
-use jj_lib::rewrite::rebase_commit;
+use jj_lib::rewrite::{rebase_commit, squash_commits, CommitWithSelection};
 use jj_lib::settings::UserSettings;
 use jj_lib::working_copy::SnapshotOptions;
 use jj_lib::workspace::{DefaultWorkspaceLoaderFactory, Workspace, WorkspaceLoaderFactory};
@@ -151,6 +151,19 @@ pub fn rebase(dir: &Path, commit: &str, onto: &str) {
             .block_on()
             .unwrap();
     });
+}
+
+/// `jj squash --from <from> --into <into>`: `into` as it is then, or `None`
+/// where there is nothing to move.
+pub fn squash(repo: &mut MutableRepo, from: &Commit, into: &Commit) -> Option<Commit> {
+    let all = CommitWithSelection {
+        commit: from.clone(),
+        selected_tree: from.tree(),
+        parent_tree: from.parent_tree(repo.index()).block_on().unwrap(),
+    };
+    let squashed = squash_commits(repo, &[all], into, false).block_on();
+    let squashed = squashed.unwrap()?;
+    Some(squashed.commit_builder.write().block_on().unwrap())
 }
 
 pub fn commit_at(repo: &dyn jj_lib::repo::Repo, id: &str) -> Commit {

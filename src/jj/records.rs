@@ -253,6 +253,28 @@ pub(super) fn drop_savepoints(
     Ok(Effect::Many(effects))
 }
 
+/// The name `keep` gives the restore point of `tip`, and where that ref
+/// stands now.
+pub(super) fn point_of(
+    repo: &gix::Repository,
+    source: &BackupSource,
+    tip: &CommitId,
+    mark: Option<RestorePointMark>,
+) -> Result<(BackupName, Option<CommitId>), VcsError> {
+    let mut width = 12;
+    loop {
+        let name = backup_name_for(source, mark, tip, width);
+        let held = head::tip(repo, &format!("{}{name}", RwvRef::Backup.prefix()))?;
+        if backup_slot(mark) || held.is_none() || held.as_ref() == Some(tip) {
+            return Ok((name, held));
+        }
+        width += 1;
+        if width > tip.as_str().len() {
+            return Err(failed("keep a restore point", "no unused name"));
+        }
+    }
+}
+
 pub(super) fn keep(
     id: &StoreId,
     common_dir: &Path,
@@ -260,19 +282,7 @@ pub(super) fn keep(
     tip: &CommitId,
     mark: Option<RestorePointMark>,
 ) -> Result<(BackupWitness, Effect), VcsError> {
-    let repo = gix_at(common_dir)?;
-    let mut width = 12;
-    let (name, from) = loop {
-        let name = backup_name_for(source, mark, tip, width);
-        let held = head::tip(&repo, &format!("{}{name}", RwvRef::Backup.prefix()))?;
-        if backup_slot(mark) || held.is_none() || held.as_ref() == Some(tip) {
-            break (name, held);
-        }
-        width += 1;
-        if width > tip.as_str().len() {
-            return Err(failed("keep a restore point", "no unused name"));
-        }
-    };
+    let (name, from) = point_of(&gix_at(common_dir)?, source, tip, mark)?;
     let at = format!("{}{name}", RwvRef::Backup.prefix());
     if backup_slot(mark) {
         let log = common_dir.join("logs").join(&at);

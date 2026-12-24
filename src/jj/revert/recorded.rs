@@ -13,9 +13,15 @@ use std::path::Path;
 /// What the changes to one thing say it was, one after another: as the entry
 /// left it first, as it was before the entry last.
 #[derive(Debug)]
-pub(super) struct States<T>(Vec<T>);
+pub(super) struct States<T>(Vec<T>, Vec<(T, T)>);
 
 impl<T: PartialEq> States<T> {
+    /// Where one round began elsewhere than the one before it ended: that
+    /// round's new, and the next one's old.
+    pub(super) fn gaps(&self) -> &[(T, T)] {
+        &self.1
+    }
+
     pub(super) fn left(&self) -> &T {
         self.0.first().expect("a change gives two states")
     }
@@ -36,8 +42,13 @@ impl<T: PartialEq> States<T> {
 
 pub(super) type Recordings<T> = BTreeMap<String, States<Option<T>>>;
 
-fn add<T: PartialEq>(to: &mut Recordings<T>, name: &str, old: Option<T>, new: Option<T>) {
-    let states = to.entry(name.to_owned()).or_insert(States(Vec::new()));
+fn add<T: PartialEq + Clone>(to: &mut Recordings<T>, name: &str, old: Option<T>, new: Option<T>) {
+    let states = to
+        .entry(name.to_owned())
+        .or_insert(States(Vec::new(), Vec::new()));
+    if let Some(last) = states.0.last().filter(|last| **last != old) {
+        states.1.push((old.clone(), last.clone()));
+    }
     if states.0.last() != Some(&old) {
         states.0.push(old);
     }
@@ -100,13 +111,13 @@ impl Recorded {
                 Change::BranchRecord {
                     branch, old, new, ..
                 } => add(&mut all.records, branch, record(old), record(new)),
-                Change::WorkingCopy {
+                Change::EditsMoved {
                     checkout,
-                    old: Some(left),
-                    new: Some(before),
+                    found,
+                    left,
                     ..
                 } => {
-                    let (left, before) = (parsed(left)?, parsed(before)?);
+                    let (left, before) = (parsed(found)?, parsed(left)?);
                     let moves = all.edits.entry(checkout.clone()).or_default();
                     moves.push(Kept { left, before });
                 }
@@ -236,6 +247,10 @@ pub(in crate::jj) fn ways_of(changes: &[Change]) -> Result<Ways, VcsError> {
                 from.extend(old);
                 to.extend(new);
             }
+            Change::EditsMoved { found, left, .. } => {
+                from.insert(found);
+                to.insert(left);
+            }
             Change::Rewritten { commits, .. } => {
                 from.extend(commits.iter().flat_map(|r| &r.original));
                 to.extend(commits.iter().flat_map(|r| &r.copy));
@@ -261,5 +276,5 @@ pub(in crate::jj) fn commits_of(changes: &[Change]) -> Result<Vec<CommitId>, Vcs
 
 #[cfg(test)]
 pub(super) fn from_to(old: Option<Entry>, new: Option<Entry>) -> States<Option<Entry>> {
-    States(vec![old, new])
+    States(vec![old, new], Vec::new())
 }

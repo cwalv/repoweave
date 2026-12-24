@@ -225,7 +225,7 @@ fn held(refused: Result<Vec<String>, VcsError>, why: HeldWhy) -> Vec<String> {
 fn kept(dir: &Path, entry: &Entry) -> Option<String> {
     let changes = entry.changes();
     let (kept, left) = changes.iter().find_map(|change| match change {
-        Change::WorkingCopy { old, new, .. } => old.clone().zip(new.clone()),
+        Change::EditsMoved { found, left, .. } => Some((found.clone(), left.clone())),
         _ => None,
     })?;
     let held = format!("{}{}", RwvRef::Log.prefix(), entry.head.id);
@@ -728,12 +728,13 @@ fn move_part(part: &serde_json::Value) {
     moves(dir, &id("from"), &id("to")).unwrap();
 }
 
-/// Each step the move passes, as [`killed_at`] takes one.
+/// Each step of the move's write, as [`killed_at`] takes one.
 fn stopping_points() -> Vec<String> {
     let f = with_every_kind_of_edit("");
     let since = passed().len();
     f.moves().unwrap();
-    let steps = passed().split_off(since);
+    let mut steps = passed().split_off(since);
+    steps.retain(|step| step.starts_with("store-"));
     let nth = |n: usize| steps[..=n].iter().filter(|s| **s == steps[n]).count();
     (0..steps.len())
         .map(|n| format!("{}#{}", steps[n], nth(n)))
@@ -1136,7 +1137,7 @@ fn an_edit_made_after_a_move_that_was_killed_and_before_it_is_made_again_stays()
     // What a kill between an entry's write and the files' leaves is said so.
     let mut changes = killed.changes();
     let mut back = inverse(&changes);
-    back.retain(|change| !matches!(change, Change::WorkingCopy { .. }));
+    back.retain(|change| !matches!(change, Change::EditsMoved { .. }));
     changes.extend(back);
     changes.extend(entry.changes());
     entry.rounds[0].changes = changes;
@@ -1302,6 +1303,51 @@ fn a_moved_edit_committed_since_goes_back_in_its_commit_and_the_others_as_edits(
     assert_eq!(f.status(), "M  f");
     assert_eq!((f.read("f"), f.read("g")), (mine.clone(), mine));
     f.agrees();
+}
+
+#[test]
+fn a_checkout_removed_after_a_move_comes_back_with_its_edits_as_the_move_found_them() {
+    let mut f = Fixture::first_line();
+    let home = f.dir.clone();
+    let linked = home.with_file_name("linked");
+    git(&home, &["switch", "-q", "main"]);
+    git(
+        &home,
+        &["worktree", "add", "-q", linked.to_str().unwrap(), "topic"],
+    );
+    f.dir = linked;
+    f.edit("f", &lines(&[(9, "mine")])).git(&["add", "f"]);
+    f.edit("s", "mine\n");
+    let before = seen(&f.dir);
+    records_a_sync(&f.dir);
+    assert_eq!(f.moves().unwrap(), [""; 0]);
+    let checkout = jj_vcs().open(&f.dir).unwrap();
+    let stands = checkout.view().unwrap();
+    let store = super::store::open(&home.join(".git")).unwrap();
+    let linked = store.linked().unwrap();
+    linked.remove_checkout(checkout, &stands, None).unwrap();
+    let entry = running::returned(None).unwrap().unwrap();
+
+    undone(&f, &entry).unwrap();
+
+    assert_eq!(seen(&f.dir), before);
+}
+
+#[test]
+fn an_edit_staged_on_a_commit_made_since_is_named_though_the_file_is_as_the_move_left_it() {
+    let f = Fixture::first_line();
+    let as_it_came = lines(&[(1, "in")]);
+    f.edit("f", &as_it_came);
+    let (done, entry) = f.logged();
+    done.unwrap();
+    f.edit("f", &lines(&[(1, "in"), (9, "since")]));
+    f.git(&["commit", "-qm", "since", "f"]);
+    f.edit("f", &as_it_came).git(&["add", "f"]);
+    let stands = seen(&f.dir);
+
+    assert_eq!(named(undone(&f, &entry.unwrap())), ["f"]);
+
+    assert_eq!(seen(&f.dir), stands);
 }
 
 #[test]

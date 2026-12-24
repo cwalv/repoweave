@@ -24,7 +24,7 @@ fn as_jj_reads(at: &Two) -> Arc<ReadonlyRepo> {
     jj_workspace(&at.home).load_at_head().block_on().unwrap()
 }
 
-fn last_view(at: &Two) -> View {
+pub(super) fn last_view(at: &Two) -> View {
     as_jj_reads(at).view().store_view().clone()
 }
 

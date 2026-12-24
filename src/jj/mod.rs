@@ -10,6 +10,9 @@ mod along_tests;
 mod blobs_tests;
 mod by_git;
 mod change;
+mod changed_elsewhere;
+#[cfg(test)]
+mod changed_elsewhere_tests;
 mod changed_history;
 #[cfg(test)]
 mod changed_history_tests;

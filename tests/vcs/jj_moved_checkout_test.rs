@@ -12,12 +12,12 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const APP: &str = "github/acme/app";
+pub(super) const APP: &str = "github/acme/app";
 
-struct Moved {
-    weave: common::PushWorkspace,
-    seat: PathBuf,
-    app: PathBuf,
+pub(super) struct Moved {
+    pub(super) weave: common::PushWorkspace,
+    pub(super) seat: PathBuf,
+    pub(super) app: PathBuf,
     branch: String,
     from: String,
     ahead: String,
@@ -26,7 +26,7 @@ struct Moved {
 /// The workweave `seat`, whose member is one commit on its branch, `two`, and
 /// the primary's checkout one commit further on `main`, `ahead`, with the
 /// store jj's too.
-fn seat() -> Moved {
+pub(super) fn seat() -> Moved {
     let weave = common::build_workspace("proj", &[(APP, "owned")]);
     common::cli::succeed(
         &["workweave", "create", "--project", "proj", "seat"],

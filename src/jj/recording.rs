@@ -138,8 +138,16 @@ pub(super) fn changes_of(
     }
     for c in &change.checkouts {
         let checkout = checkout_name(&c.dir)?;
-        let held = (c.takes.as_ref(), c.leaves.as_ref());
-        changes.extend(holds(repo, &checkout, held));
+        changes.extend(match (&c.takes, &c.leaves) {
+            (Some(found), Some(left)) => Some(Change::EditsMoved {
+                repo: repo.to_owned(),
+                checkout: checkout.clone(),
+                found: found.to_string(),
+                left: left.to_string(),
+            }),
+            (Some(kept), None) => Some(goes(repo, &checkout, kept)),
+            (None, _) => None,
+        });
         changes.extend(stood(repo, (&checkout, None), &c.from, &c.to));
     }
     Ok(changes)
@@ -305,19 +313,14 @@ pub(super) fn head_moves(dir: &Path, from: &On, to: &On) -> Result<(), VcsError>
     checkout_changes(git.common_dir(), (&checkout, None), None, from, to)
 }
 
-/// That a checkout's files and index, kept as `was`, are about to go, and
-/// what comes in their place, where that is kept too.
-fn holds(
-    repo: &str,
-    checkout: &str,
-    (was, to): (Option<&CommitId>, Option<&CommitId>),
-) -> Option<Change> {
-    was.map(|was| Change::WorkingCopy {
+/// That a checkout's files and index, kept as `kept`, are about to go.
+fn goes(repo: &str, checkout: &str, kept: &CommitId) -> Change {
+    Change::WorkingCopy {
         repo: repo.to_owned(),
         checkout: checkout.to_owned(),
-        old: Some(was.to_string()),
-        new: to.map(CommitId::to_string),
-    })
+        old: Some(kept.to_string()),
+        new: None,
+    }
 }
 
 fn checkout_changes(
@@ -339,7 +342,7 @@ fn checkout_changes(
         to.map_or_else(|| nowhere(from), Stand::of),
     );
     let mut changes = stood(&repo, (checkout, dir), &from, &to);
-    changes.splice(..0, holds(&repo, checkout, (kept, None)));
+    changes.splice(..0, kept.map(|kept| goes(&repo, checkout, kept)));
     say(common_dir, &repo, changes).map(drop)
 }
 
@@ -606,6 +609,7 @@ enum Thing {
     Ref(String, String),
     Checkout(String, String),
     WorkingCopy(String, String),
+    Edits(String, String),
     Record(String, String),
     File(String),
 }
@@ -647,6 +651,16 @@ fn states(change: &Change) -> Option<(Thing, State, State)> {
             Thing::WorkingCopy(repo.clone(), checkout.clone()),
             bytes(old),
             bytes(new),
+        ),
+        Change::EditsMoved {
+            repo,
+            checkout,
+            found,
+            left,
+        } => (
+            Thing::Edits(repo.clone(), checkout.clone()),
+            Some(found.clone().into_bytes()),
+            Some(left.clone().into_bytes()),
         ),
         Change::BranchRecord {
             repo,
@@ -720,7 +734,7 @@ fn now(primary: &Path, thing: &Thing, said: &[State]) -> Result<State, VcsError>
             let at = on.commit().map(ToString::to_string);
             at.map(|at| stand_text(branch.as_deref(), &at))
         }
-        Thing::WorkingCopy(repo, checkout) => {
+        Thing::WorkingCopy(repo, checkout) | Thing::Edits(repo, checkout) => {
             let Some(dir) = checkout_called(&at(repo)?, checkout)? else {
                 return Ok(None);
             };
@@ -846,12 +860,12 @@ fn wrote_nothing_and_cannot_go_on(
 }
 
 /// Whether none of `changes` stands as its last state says, and one stands
-/// where none of its states has it. What a checkout that stays holds is not
-/// asked: an edit there need be none that `changes` touch.
+/// where none of its states has it. Edits a move took along are not asked: one
+/// made there since need be none that `changes` touch.
 fn stands_elsewhere(primary: &Path, changes: &[Change]) -> Result<bool, VcsError> {
     let mut elsewhere = false;
     for (thing, said) in states_of(changes) {
-        if matches!(thing, Thing::WorkingCopy(..)) && said.iter().all(Option::is_some) {
+        if matches!(thing, Thing::Edits(..)) {
             continue;
         }
         let now = now(primary, &thing, &said)?;
@@ -926,7 +940,12 @@ fn settle(
     let changes = entry.changes();
     let not_made = unmade(primary, &changes)?;
     if !has_op {
-        let stays = |t: &Thing| matches!(t, Thing::Checkout(..) | Thing::WorkingCopy(..));
+        let stays = |t: &Thing| {
+            matches!(
+                t,
+                Thing::Checkout(..) | Thing::WorkingCopy(..) | Thing::Edits(..)
+            )
+        };
         match &entry.head.takes_back {
             None if !not_made.is_empty() => {
                 writing.record(not_made.into_values().flatten().collect())?;
