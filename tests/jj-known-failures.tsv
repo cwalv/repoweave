@@ -10,23 +10,6 @@
 
 # rwv says or does something wrong; each has its issue.
 sync land_drift_test::a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes	jj	both	always	rwv-x9bpl.29: a cut-short carry's restore point whose ref was deleted is not named as unanchored
-docs scenarios_test::a_transcript_holds_on_a_filesystem_that_shares_no_files	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
-integrations reshare_after_move_test::converted::sync_json_reports_the_placement_as_its_own_record	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
-integrations reshare_after_move_test::converted::sync_reports_how_the_files_it_moved_were_placed	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
-integrations reshare_after_move_test::verbatim::sync_json_reports_the_placement_as_its_own_record	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
-integrations reshare_after_move_test::verbatim::sync_reports_how_the_files_it_moved_were_placed	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
-weave placement_json_test::land_places_a_member_it_creates_in_the_target_under_either_worker_count	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
-weave placement_json_test::land_places_both_workspaces_each_under_its_own_path	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
-weave placement_json_test::land_places_the_end_of_op_reshare_under_two_workers	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
-weave placement_json_test::update_in_a_seat_places_the_worktree_it_creates_in_the_envelope	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
-weave placement_json_test::update_remote_reports_the_advance_as_a_placement_under_either_worker_count	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
-weave placement_json_test::update_reports_a_realigned_clone_as_a_placement_under_either_worker_count	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
-weave workweave_create_file_placement_test::create_reports_how_each_members_files_were_placed_when_checkouts_convert_line_endings	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
-weave workweave_create_file_placement_test::create_reports_how_each_members_files_were_placed_when_checkouts_write_them_as_committed	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
-integrations hardlink_reference_members_test::a_second_seat_shares_its_reference_files_with_the_first_and_never_its_owned_ones	jj	linux	always	rwv-nuq38.2: a new checkout's files are written in full, not shared with another seat's
-integrations hardlink_reference_members_test::a_sync_that_moves_one_seat_leaves_the_file_another_seat_shared_with_it	jj	linux	always	rwv-nuq38.2: a new checkout's files are written in full, not shared with another seat's
-integrations hardlink_reference_members_test::deleting_a_seat_leaves_the_files_another_seat_shared_with_it	jj	linux	always	rwv-nuq38.2: a new checkout's files are written in full, not shared with another seat's
-integrations hardlink_reference_members_test::leaving_reference_gives_a_seat_private_writable_copies_and_leaves_the_other_read_only	jj	linux	always	rwv-nuq38.2: a new checkout's files are written in full, not shared with another seat's
 
 # The test is wrong on one system.
 weave add_remove_test::adopt_of_a_clone_whose_remote_renamed_its_default_names_the_new_one	both	macos	always	the fixture asks for an origin/HEAD that names a branch gone from the remote, and the git here mends it when it fetches

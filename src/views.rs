@@ -881,6 +881,7 @@ impl Views {
         dir: &Path,
         writing: Operation,
     ) -> Result<Arc<CheckoutView>, VcsError> {
+        vcs.refuse_if_unwritable(dir)?;
         match self.step_key(dir) {
             Some(key) => self.finish_interrupted(vcs, dir, Some(&key)),
             None => self.finish_keyless(vcs, dir, writing),

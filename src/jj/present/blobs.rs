@@ -4,18 +4,23 @@
 
 use super::{index, sparse};
 use crate::jj::history::JjHistory;
-use crate::jj::{by_git, commit_id, failed, oid, reach, OrFailed};
+use crate::jj::{by_git, commit_id, failed, oid, reach, whole_trees, OrFailed};
 use crate::vcs::{CommitId, History as _, Integration, Range, VcsError};
+use gix::bstr::{BString, ByteSlice as _};
 use gix::index::entry::Mode;
+use gix::validate::path::component;
 use index::Version;
 use std::collections::{BTreeMap, BTreeSet};
 
 const READ: &str = "read what a step changes";
 
 /// A path a change makes other, with what it held and what it holds then.
-pub(super) type Changed = (String, Version, Version);
+pub(in crate::jj) type Changed = (String, Version, Version);
 
-pub(super) fn tree_of(git: &gix::Repository, commit: &CommitId) -> Result<gix::ObjectId, VcsError> {
+pub(in crate::jj) fn tree_of(
+    git: &gix::Repository,
+    commit: &CommitId,
+) -> Result<gix::ObjectId, VcsError> {
     let commit = git.find_commit(oid(commit)).or_failed(READ)?;
     Ok(commit.tree_id().or_failed(READ)?.detach())
 }
@@ -32,12 +37,83 @@ pub(super) fn tree_below(
 
 /// The files that differ between two trees, `None` the empty one, read
 /// without the directories the two share.
-pub(super) fn changes(
+#[cfg_attr(test, track_caller)]
+pub(in crate::jj) fn changes(
     git: &gix::Repository,
     from: Option<gix::ObjectId>,
     to: gix::ObjectId,
 ) -> Result<Vec<Changed>, VcsError> {
+    let found = changes_by_name(git, from, to)?.into_iter();
+    Ok(found
+        .map(|(path, (was, now))| (path.to_string(), was, now))
+        .collect())
+}
+
+/// [`changes`] from one commit to another, `None` one with no files.
+#[cfg_attr(test, track_caller)]
+pub(in crate::jj) fn changes_between(
+    git: &gix::Repository,
+    from: Option<&CommitId>,
+    to: Option<&CommitId>,
+) -> Result<Vec<Changed>, VcsError> {
+    let from = from.map(|from| tree_of(git, from)).transpose()?;
+    changes(git, from, tree_or_empty(git, to)?).map_err(|e| match to {
+        Some(to) => failed(format!("read the files of commit {to}"), format!("{e:#}")),
+        None => e,
+    })
+}
+
+/// The tree of a commit, `None` one with no files.
+pub(in crate::jj) fn tree_or_empty(
+    git: &gix::Repository,
+    commit: Option<&CommitId>,
+) -> Result<gix::ObjectId, VcsError> {
+    match commit {
+        Some(commit) => tree_of(git, commit),
+        None => Ok(gix::ObjectId::empty_tree(git.object_hash())),
+    }
+}
+
+/// The paths `to` has and `from`, `None` the empty tree, has not.
+#[cfg_attr(test, track_caller)]
+pub(in crate::jj) fn added(
+    git: &gix::Repository,
+    from: Option<gix::ObjectId>,
+    to: gix::ObjectId,
+) -> Result<Vec<String>, VcsError> {
+    let changed = changes(git, from, to)?.into_iter();
+    Ok(changed
+        .filter(|(_, was, _)| was.is_none())
+        .map(|(path, ..)| path)
+        .collect())
+}
+
+/// Which names a tree may not hold: git's own, however a disk spells them.
+fn names_not_taken(git: &gix::Repository) -> component::Options {
+    let config = git.config_snapshot();
+    let set = |key: &str, unset: bool| config.boolean(key).unwrap_or(unset);
+    component::Options {
+        protect_windows: cfg!(windows),
+        protect_hfs: set("core.protectHFS", cfg!(target_os = "macos")),
+        protect_ntfs: set("core.protectNTFS", true),
+    }
+}
+
+/// [`changes`], by the names git has, which need not be UTF-8.
+#[cfg_attr(test, track_caller)]
+pub(super) fn changes_by_name(
+    git: &gix::Repository,
+    from: Option<gix::ObjectId>,
+    to: gix::ObjectId,
+) -> Result<BTreeMap<BString, (Version, Version)>, VcsError> {
     use gix::object::tree::diff::ChangeDetached as Change;
+    let empty = gix::ObjectId::empty_tree(git.object_hash());
+    if from == Some(to) || from.is_none() && to == empty {
+        return Ok(BTreeMap::new());
+    }
+    if from.is_none_or(|from| from == empty) || to == empty {
+        whole_trees::is_listed();
+    }
     let from = from
         .map(|from| git.find_tree(from))
         .transpose()
@@ -45,7 +121,7 @@ pub(super) fn changes(
     let to = git.find_tree(to).or_failed(READ)?;
     let version =
         |mode: gix::objs::tree::EntryMode, id| (!mode.is_tree()).then(|| (Mode::from(mode), id));
-    let mut found: BTreeMap<String, (Version, Version)> = BTreeMap::new();
+    let mut found: BTreeMap<BString, (Version, Version)> = BTreeMap::new();
     let differs = git.diff_tree_to_tree(from.as_ref(), Some(&to), gix::diff::Options::default());
     // gix reads the index here, for attributes, and its error does not name it.
     if differs.is_err() {
@@ -78,18 +154,26 @@ pub(super) fn changes(
             ),
             Change::Rewrite { .. } => unreachable!("renames are not looked for"),
         };
-        let held = found.entry(path.to_string()).or_default();
+        let held = found.entry(path).or_default();
         held.0 = held.0.or(was);
         held.1 = held.1.or(now);
     }
-    Ok(found
-        .into_iter()
-        .filter(|(_, (was, now))| was != now)
-        .map(|(path, (was, now))| (path, was, now))
-        .collect())
+    found.retain(|_, (was, now)| was != now);
+    let options = names_not_taken(git);
+    for (path, (_, now)) in &found {
+        let Some((mode, _)) = now else { continue };
+        let mut parts = path.split_str("/").peekable();
+        while let Some(part) = parts.next() {
+            let is_link = parts.peek().is_none() && *mode == Mode::SYMLINK;
+            let link = is_link.then_some(component::Mode::Symlink);
+            gix::validate::path::component(part.as_bstr(), link, options)
+                .or_failed(&format!("take in the path {path:?}"))?;
+        }
+    }
+    Ok(found)
 }
 
-pub(super) fn version_at(
+pub(in crate::jj) fn version_at(
     git: &gix::Repository,
     tree: Option<gix::ObjectId>,
     path: &str,

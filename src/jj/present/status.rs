@@ -31,24 +31,13 @@ pub(in crate::jj) fn edits(
     replaying: bool,
 ) -> Result<Vec<Edit>, VcsError> {
     let state = index::open(repo)?;
-    let committed = match head {
-        Some(head) => index::entries_of(repo, head)?,
-        None => index::Entries::new(),
-    };
     let staged = index::staged(&state);
     let unmerged = index::unmerged(&state);
     let mut found: BTreeMap<String, Differs> = BTreeMap::new();
-    for path in index::differing(&committed, &staged) {
-        if unmerged.contains_key(&path) {
-            continue;
+    for (path, way) in staged_against(repo, head, &state, &staged)? {
+        if !unmerged.contains_key(&path) {
+            found.entry(path).or_default().next_commit = Some(way);
         }
-        found.entry(path.clone()).or_default().next_commit = Some(
-            match (committed.contains_key(&path), staged.contains_key(&path)) {
-                (false, _) => Way::Added,
-                (_, false) => Way::Removed,
-                _ => Way::Changed,
-            },
-        );
     }
     for entry in state.entries() {
         if entry.flags.contains(Flags::INTENT_TO_ADD) {
@@ -120,6 +109,35 @@ pub(in crate::jj) fn edits(
     Ok(edits)
 }
 
+/// Each path at which `staged`, what `state` holds, differs from `head`.
+fn staged_against(
+    repo: &gix::Repository,
+    head: Option<&CommitId>,
+    state: &gix::index::File,
+    staged: &index::Entries,
+) -> Result<Vec<(String, Way)>, VcsError> {
+    let head = blobs::tree_or_empty(repo, head)?;
+    let differing = index::staged_over(repo, state, staged, head)?.into_iter();
+    Ok(differing
+        .map(|(path, committed, staged)| {
+            let way = match (committed.is_some(), staged.is_some()) {
+                (false, _) => Way::Added,
+                (_, false) => Way::Removed,
+                _ => Way::Changed,
+            };
+            (path, way)
+        })
+        .collect())
+}
+
+/// As many threads as git takes to look at `entries` files: starting more
+/// takes longer than looking.
+fn threads_for(entries: usize) -> usize {
+    const FILES_A_THREAD_IS_WORTH: usize = 500;
+    let cores = std::thread::available_parallelism().map_or(1, Into::into);
+    (entries / FILES_A_THREAD_IS_WORTH).clamp(1, cores)
+}
+
 /// Each path whose file differs from its entry, and each untracked file
 /// (`None`).
 fn files_against_index(
@@ -148,6 +166,9 @@ fn files_against_index(
         .index(state.clone().into())
         .untracked_files(gix::status::UntrackedFiles::Files)
         .index_worktree_rewrites(None)
+        .index_worktree_options_mut(|options| {
+            options.thread_limit = Some(threads_for(state.entries().len()));
+        })
         .into_index_worktree_iter(others)
         .or_failed("read the checkout")?;
     let mut found = Vec::new();
@@ -238,12 +259,13 @@ pub(in crate::jj) fn marker_lines(
     edits: &mut [Edit],
 ) -> Result<(), VcsError> {
     let staged = index::staged(&index::open(repo)?);
-    let committed = match head {
-        Some(head) => index::entries_of(repo, head)?,
-        None => index::Entries::new(),
-    };
-    let paths = edits.iter().filter(|e| e.next_commit).map(|e| &e.path);
-    let mut found = markers_brought(repo, &committed, &staged, paths)?;
+    let head = head.map(|head| blobs::tree_of(repo, head)).transpose()?;
+    let paths = || edits.iter().filter(|e| e.next_commit).map(|e| &e.path);
+    let mut committed = index::Entries::new();
+    for path in paths() {
+        index::set(&mut committed, path, blobs::version_at(repo, head, path)?);
+    }
+    let mut found = markers_brought(repo, &committed, &staged, paths())?;
     for edit in edits {
         edit.marker_lines = found.remove(&edit.path).unwrap_or_default();
     }
@@ -394,4 +416,17 @@ pub(in crate::jj) fn uncompared(
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::threads_for;
+
+    #[test]
+    fn a_small_checkout_is_looked_at_by_one_thread_and_a_big_one_by_every_core() {
+        let cores = std::thread::available_parallelism().unwrap().get();
+        assert_eq!([0, 60, 999].map(threads_for), [1; 3]);
+        assert_eq!(threads_for(500 * cores), cores);
+        assert_eq!(threads_for(1_000_000), cores);
+    }
 }

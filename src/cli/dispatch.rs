@@ -893,6 +893,8 @@ fn access(command: Option<&Commands>) -> crate::engine::Access {
     };
     match command {
         Commands::Status { .. } => Reports,
+        // It judges first, and writes once nothing refuses.
+        Commands::Leave { .. } => Reports,
         Commands::Doctor {
             fix,
             migrate,
@@ -1105,6 +1107,7 @@ fn drives_repositories(command: Option<&Commands>) -> bool {
             | Commands::Clone { .. }
             | Commands::Init { .. }
             | Commands::Adopt { .. }
+            | Commands::Leave { .. }
             | Commands::Member { .. }
             | Commands::Integration { .. }
             | Commands::Branch { .. }
@@ -1448,6 +1451,15 @@ pub fn run() -> anyhow::Result<()> {
             ..
         }) => {
             crate::adopt::run_adopt(origin_dir, &dirs, do_continue, OutputMode::from_flag(json))?;
+        }
+        Some(Commands::Leave { repos, all, json }) => {
+            unlogged();
+            let ctx = WorkspaceContext::resolve_unbound(origin_dir)?;
+            let which = match all {
+                true => crate::leave::Which::All,
+                false => crate::leave::Which::Named(repos),
+            };
+            crate::leave::run_leave(&ctx, &which, OutputMode::from_flag(json))?;
         }
         Some(Commands::Init {
             project,
@@ -2831,6 +2843,7 @@ mod tests {
         ("clone", &["clone", "u"], false),
         ("init", &["init", "p", "--history", "linear"], false),
         ("adopt", &["adopt", "d"], false),
+        ("leave", &["leave", "r"], false),
         ("member add", &["member", "add", "u"], true),
         ("member remove", &["member", "remove", "p"], true),
         ("member move", &["member", "move", "p", "--to", "q"], true),

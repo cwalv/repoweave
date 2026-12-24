@@ -2,9 +2,10 @@
 //! and settings in force: filter programs, line endings, encodings.
 
 use super::encoding::Utf;
+use super::gits_encodings::{Encoder, Encoding};
 use super::index;
 use super::modes;
-use crate::jj::{failed, OrFailed};
+use crate::jj::{failed, file_reads, OrFailed};
 use crate::vcs::VcsError;
 use futures::StreamExt as _;
 use gix::attrs::StateRef;
@@ -14,13 +15,18 @@ use gix::filter::plumbing::pipeline::convert::to_worktree;
 use gix::filter::plumbing::{eol, pipeline};
 use gix::index::entry::{Flags, Mode, Stage, Stat};
 use gix::worktree::stack::state::attributes::Source;
-use jj_lib::backend::TreeValue;
+use jj_lib::backend::{MergedTreeValue, TreeValue};
+use jj_lib::matchers::EverythingMatcher;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
+use jj_lib::repo_path::RepoPathBuf;
 use pollster::FutureExt as _;
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
+
+const ATTRIBUTES: &str = ".gitattributes";
 
 const CONVERTING: [&str; 6] = [
     "filter",
@@ -39,10 +45,75 @@ pub(in crate::jj) struct Converter<'r> {
     found: gix::attrs::search::Outcome,
     pipeline: gix::filter::plumbing::Pipeline,
     options: pipeline::Options,
+    encoder: Encoder,
+    /// Set where the attribute files are those of a tree.
+    declared: Option<Declared>,
+}
+
+fn declares(path: &str) -> bool {
+    path.rsplit('/').next() == Some(ATTRIBUTES)
+}
+
+/// Where a move takes an attribute file away, the one that still stands says
+/// nothing of the files it writes.
+fn source_where(one_goes: bool) -> Source {
+    match one_goes {
+        true => Source::IdMapping,
+        false => Source::IdMappingThenWorktree,
+    }
+}
+
+/// The attribute files of the tree a move goes to, each looked up when a path
+/// below it is first asked about: to find them all is to list the tree.
+struct Declared {
+    tree: MergedTree,
+    source: Source,
+    looked_in: HashSet<String>,
+    held: index::Entries,
+}
+
+impl Declared {
+    fn on_the_way(from: &MergedTree, to: &MergedTree) -> Result<Self, VcsError> {
+        const WHAT: &str = "compare two trees";
+        let mut one_goes = false;
+        let mut moved = from.diff(to, &EverythingMatcher);
+        while let Some(entry) = moved.next().block_on() {
+            let values = entry.values.or_failed(WHAT)?;
+            one_goes |= declares(entry.path.as_internal_file_string())
+                && file_in(&values.before).is_some()
+                && file_in(&values.after).is_none();
+        }
+        Ok(Self {
+            tree: to.clone(),
+            source: source_where(one_goes),
+            looked_in: HashSet::new(),
+            held: index::Entries::new(),
+        })
+    }
+
+    /// Whether an attribute file above `path` came to be known.
+    fn look_above(&mut self, path: &str) -> Result<bool, VcsError> {
+        let known = self.held.len();
+        let above = path.match_indices('/').map(|(at, _)| &path[..=at]);
+        for dir in std::iter::once("").chain(above) {
+            if self.looked_in.contains(dir) {
+                continue;
+            }
+            self.looked_in.insert(dir.to_owned());
+            let at = format!("{dir}{ATTRIBUTES}");
+            let in_jj = RepoPathBuf::from_internal_string(at.as_str()).or_failed("name a file")?;
+            let value = self.tree.path_value(&in_jj).block_on();
+            if let Some(entry) = file_in(&value.or_failed("read a tree")?) {
+                self.held.insert(at, entry);
+            }
+        }
+        Ok(self.held.len() > known)
+    }
 }
 
 struct Attributes {
-    utf: Option<Utf>,
+    /// One gix does not convert as git does.
+    encoding: Option<Encoding>,
     /// An attribute no conversion here is git's for.
     unhonoured: Option<String>,
     encoded: bool,
@@ -70,7 +141,10 @@ impl<'r> Converter<'r> {
         from: &MergedTree,
         to: &MergedTree,
     ) -> Result<Self, VcsError> {
-        Self::of_files(git, &files_of(git, from)?, &files_of(git, to)?)
+        let declared = Declared::on_the_way(from, to)?;
+        let mut converter = Self::over(git, declared.held.iter(), declared.source)?;
+        converter.declared = Some(declared);
+        Ok(converter)
     }
 
     /// [`Converter::of_tree`], of the files of each.
@@ -79,14 +153,11 @@ impl<'r> Converter<'r> {
         from: &index::Entries,
         to: &index::Entries,
     ) -> Result<Self, VcsError> {
-        let says = |path: &str| path.rsplit('/').next() == Some(".gitattributes");
-        let files = to.iter().filter(|(path, _)| says(path));
-        let one_goes = from.keys().any(|path| says(path) && !to.contains_key(path));
-        let source = match one_goes {
-            true => Source::IdMapping,
-            false => Source::IdMappingThenWorktree,
-        };
-        Self::over(git, files, source)
+        let files = to.iter().filter(|(path, _)| declares(path));
+        let one_goes = from
+            .keys()
+            .any(|path| declares(path) && !to.contains_key(path));
+        Self::over(git, files, source_where(one_goes))
     }
 
     /// By the attribute files among `held` alone, whose other files stand in
@@ -141,11 +212,35 @@ impl<'r> Converter<'r> {
             found,
             pipeline,
             options,
+            encoder: Encoder::default(),
+            declared: None,
         })
+    }
+
+    /// Have the attribute files above `path` read, where they are a tree's.
+    /// A filter program that runs already goes on running.
+    fn look_above(&mut self, path: &str) -> Result<(), VcsError> {
+        let Some(declared) = &mut self.declared else {
+            return Ok(());
+        };
+        if !declared.look_above(path)? {
+            return Ok(());
+        }
+        let mut now = Self::over(&self.git, declared.held.iter(), declared.source)?;
+        std::mem::swap(
+            self.pipeline.driver_state_mut(),
+            now.pipeline.driver_state_mut(),
+        );
+        std::mem::swap(&mut self.pipeline, &mut now.pipeline);
+        std::mem::swap(&mut self.attributes, &mut now.attributes);
+        std::mem::swap(&mut self.found, &mut now.found);
+        std::mem::swap(&mut self.index, &mut now.index);
+        Ok(())
     }
 
     /// The states of [`CONVERTING`] at `path`, in its order.
     fn states(&mut self, path: &str) -> Result<[StateRef<'_>; 6], VcsError> {
+        self.look_above(path)?;
         self.attributes
             .at_entry(path, None, &self.git.objects)
             .or_failed("read attributes")?
@@ -163,12 +258,12 @@ impl<'r> Converter<'r> {
         let line_ends = line_ends([crlf, text], named(line_end).as_deref(), eol_config);
         let encoded = encoding != StateRef::Unspecified;
         let ident = ident == StateRef::Set;
-        let (utf, unhonoured) = match (encoding, named(encoding)) {
+        let (encoding, unhonoured) = match (encoding, named(encoding)) {
             (StateRef::Unspecified, _) => (None, None),
             (_, Some(name)) => match Utf::named(&name) {
-                Some(utf) => (Some(utf), None),
+                Some(utf) => (Some(Encoding::Utf(utf)), None),
                 None if gix_encodes(&name) => (None, None),
-                None => (None, Some(format!("working-tree-encoding={name}"))),
+                None => (Some(Encoding::Gits(name)), None),
             },
             _ => (
                 None,
@@ -179,7 +274,7 @@ impl<'r> Converter<'r> {
             .and_then(|name| self.options.drivers.iter().find(|d| d.name == name))
             .cloned();
         Ok(Attributes {
-            utf,
+            encoding,
             unhonoured,
             encoded,
             driver,
@@ -188,9 +283,63 @@ impl<'r> Converter<'r> {
         })
     }
 
-    /// Refuse `path` where an attribute converts it as nothing here does.
-    pub(in crate::jj) fn refuse_unhonoured(&mut self, path: &str) -> Result<(), VcsError> {
-        self.honoured(path).map(drop)
+    /// Refuse to write `path`, which git stores as `id`, where an attribute
+    /// converts it as nothing here does, or git itself cannot.
+    pub(in crate::jj) fn refuse_unhonoured(
+        &mut self,
+        path: &str,
+        (mode, id): (Mode, gix::ObjectId),
+    ) -> Result<(), VcsError> {
+        self.honoured(path)?;
+        if is_file(mode) && self.asks_git(path)? {
+            let stored = index::text(&self.git, id)?;
+            self.to_file(path, &stored)?;
+        }
+        Ok(())
+    }
+
+    /// Whether git itself is run to convert `path`.
+    pub(in crate::jj) fn asks_git(&mut self, path: &str) -> Result<bool, VcsError> {
+        let encoding = self.attributes_of(path)?.encoding;
+        Ok(matches!(encoding, Some(Encoding::Gits(_))))
+    }
+
+    /// What git stores already for the file `path`, of an encoding git is asked
+    /// for: where the file is not edited, and where it stands as git stores it
+    /// and git cannot read that by the encoding.
+    pub(in crate::jj) fn held_already(
+        &mut self,
+        path: &str,
+    ) -> Result<Option<gix::ObjectId>, VcsError> {
+        if !self.asks_git(path)? {
+            return Ok(None);
+        }
+        let entry = self
+            .index
+            .entry_by_path_and_stage(BStr::new(path), Stage::Unconflicted)
+            .cloned();
+        let Some(entry) = entry else {
+            return Ok(None);
+        };
+        if self.edited(path, &entry)?.is_none() {
+            return Ok(Some(entry.id));
+        }
+        let top = self.git.workdir().expect("a checkout has files");
+        let file = std::fs::read(top.join(path)).or_failed(&format!("read {path}"))?;
+        let holds = self.blob_id(&file)? == entry.id && self.to_git(path, &mut &file[..]).is_err();
+        Ok(holds.then_some(entry.id))
+    }
+
+    /// Refuse a conflict in `path` where git is run to convert it: the markers
+    /// and labels in it may be what its encoding has no letters for.
+    pub(in crate::jj) fn refuse_a_conflict(&mut self, path: &str) -> Result<(), VcsError> {
+        match self.attributes_of(path)?.encoding {
+            Some(Encoding::Gits(name)) => Err(failed(
+                format!("write the conflict in {path}"),
+                format!("rwv writes none by its working-tree-encoding={name}"),
+            )),
+            _ => Ok(()),
+        }
     }
 
     fn honoured(&mut self, path: &str) -> Result<Attributes, VcsError> {
@@ -238,7 +387,8 @@ impl<'r> Converter<'r> {
             return Ok(false);
         }
         // UTF-16 of plain text is UTF-8 too, of the same letters with a NUL beside each.
-        let reads_as_utf16 = self.attributes_of(path)?.utf.is_some() && held.contains(&0);
+        let reads_as_utf16 = matches!(self.attributes_of(path)?.encoding, Some(Encoding::Utf(_)))
+            && held.contains(&0);
         if !reads_as_utf16 && self.comes_back(path, held) {
             return Ok(false);
         }
@@ -254,13 +404,13 @@ impl<'r> Converter<'r> {
     }
 
     pub(in crate::jj) fn runs_a_program(&mut self, path: &str) -> Result<bool, VcsError> {
-        Ok(self.honoured(path)?.driver.is_some())
+        Ok(self.honoured(path)?.driver.is_some() || self.asks_git(path)?)
     }
 
     /// Whether gix reads `path` otherwise than git, or not at all.
     pub(in crate::jj) fn gix_misreads(&mut self, path: &str) -> Result<bool, VcsError> {
         let attributes = self.attributes_of(path)?;
-        Ok(attributes.utf.is_some() || attributes.unhonoured.is_some())
+        Ok(attributes.encoding.is_some() || attributes.unhonoured.is_some())
     }
 
     /// What git stores for the file `path`, which holds `from`.
@@ -271,10 +421,10 @@ impl<'r> Converter<'r> {
     ) -> Result<Vec<u8>, VcsError> {
         let what = format!("store {path} as git does");
         let attributes = self.honoured(path)?;
-        let encoded = match attributes.utf {
-            Some(utf) => {
+        let decoded = match &attributes.encoding {
+            Some(encoding) => {
                 let bytes = self.driven(path, &attributes, driver::Operation::Clean, from)?;
-                Some((utf, bytes))
+                Some(self.encoder.decode(path, encoding, &bytes)?)
             }
             None => None,
         };
@@ -290,10 +440,7 @@ impl<'r> Converter<'r> {
             buf.extend_from_slice(&blob.data);
             Ok(Some(()))
         };
-        if let Some((utf, bytes)) = encoded {
-            let text = utf
-                .decode(&bytes)
-                .ok_or_else(|| failed(&what, "it is not in its working-tree-encoding"))?;
+        if let Some(text) = decoded {
             let mut ended = Vec::new();
             let options = eol::convert_to_git::Options {
                 round_trip_check: None,
@@ -338,6 +485,7 @@ impl<'r> Converter<'r> {
         path: &str,
         from: &mut dyn Read,
     ) -> Result<Vec<u8>, VcsError> {
+        self.look_above(path)?;
         let ours = std::mem::take(&mut self.options.drivers);
         let gixs = std::mem::take(&mut self.pipeline.options_mut().drivers);
         let done = self.to_git(path, from);
@@ -354,7 +502,7 @@ impl<'r> Converter<'r> {
     ) -> Result<Vec<u8>, VcsError> {
         let what = format!("write {path} as git does");
         let attributes = self.honoured(path)?;
-        if let Some(utf) = attributes.utf {
+        if let Some(encoding) = &attributes.encoding {
             let not_text = || failed(&what, "what git stores for it is not UTF-8");
             let text = std::str::from_utf8(stored).map_err(|_| not_text())?;
             let mut ended = Vec::new();
@@ -365,10 +513,11 @@ impl<'r> Converter<'r> {
                 self.options.eol_config,
             )
             .or_failed(&what)?;
-            let bytes = match changed {
-                true => utf.encode(std::str::from_utf8(&ended).map_err(|_| not_text())?),
-                false => utf.encode(text),
+            let text = match changed {
+                true => std::str::from_utf8(&ended).map_err(|_| not_text())?,
+                false => text,
             };
+            let bytes = self.encoder.encode(path, encoding, text)?;
             return self.driven(
                 path,
                 &attributes,
@@ -464,6 +613,7 @@ impl<'r> Converter<'r> {
         if modes::on_disk(&self.git, &meta).is_some_and(|now| now != was_executable) {
             return Ok(Some(false));
         }
+        file_reads::is_read(&at);
         let mut file = std::fs::File::open(&at).or_failed(&format!("read {path}"))?;
         // A file git cannot store reads as edited in `git status` too.
         let Ok(stored) = self.to_git(path, &mut file) else {
@@ -557,8 +707,15 @@ fn entry_of(value: &TreeValue) -> Option<(Mode, gix::ObjectId)> {
     }
 }
 
-/// Every path of `tree` that is a file on each side holding it, a conflicted
-/// one by its first side.
+/// What stands at a path that is a file on each side holding it, by the first
+/// side.
+fn file_in(value: &MergedTreeValue) -> Option<(Mode, gix::ObjectId)> {
+    let sides: Option<Vec<_>> = value.iter().flatten().map(entry_of).collect();
+    let first = value.adds().flatten().next().and_then(entry_of);
+    sides.and(first)
+}
+
+/// The files of `tree`, each as [`file_in`] takes it.
 pub(in crate::jj) fn files_of(
     git: &gix::Repository,
     tree: &MergedTree,
@@ -573,9 +730,7 @@ pub(in crate::jj) fn files_of(
     let mut entries = tree.entries();
     while let Some((path, value)) = entries.next().block_on() {
         let value = value.or_failed("read a merged tree")?;
-        let sides: Option<Vec<_>> = value.iter().flatten().map(entry_of).collect();
-        let first = value.adds().flatten().next().and_then(entry_of);
-        if let Some(first) = sides.and(first) {
+        if let Some(first) = file_in(&value) {
             files.insert(path.as_internal_file_string().to_owned(), first);
         }
     }

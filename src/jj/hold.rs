@@ -16,6 +16,7 @@ use crate::state_file::{StateFile, StatePath};
 use crate::vcs::VcsError;
 use jj_lib::lock::FileLock;
 use std::cell::RefCell;
+use std::fs::File;
 use std::io::{Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
@@ -24,6 +25,7 @@ use std::time::{Duration, Instant};
 /// Set for a program run while this rwv holds a store: `<pid> <store>`, a line
 /// for each.
 const HELD_BY_CALLER: &str = "RWV_STORE_HELD";
+const TAKE: &str = "lock the store";
 const POLL: Duration = Duration::from_millis(20);
 const QUIET: Duration = Duration::from_secs(2);
 
@@ -110,16 +112,15 @@ fn try_jj(at: PathBuf) -> Result<Option<FileLock>, VcsError> {
     FileLock::try_lock(at).or_failed("lock jj's store")
 }
 
-fn try_locks(common_dir: &Path, home: Option<&Path>) -> Result<Tried, VcsError> {
+fn try_locks(common_dir: &Path, home: Option<&Path>, file: File) -> Result<Tried, VcsError> {
     let at = lock_in(common_dir);
-    let file = at.open_to_hold().or_failed("lock the store")?;
     let store = LockedFile::new(file);
     match liveness::try_hold(&store, &at.reported()) {
-        liveness::Hold::Taken => {}
-        liveness::Hold::Busy => return Ok(Tried::Rwv),
+        liveness::Hold::Taken if liveness::is_current(store.file(), &at.reported()) => {}
+        liveness::Hold::Taken | liveness::Hold::Busy => return Ok(Tried::Rwv),
         liveness::Hold::Unavailable => {
             return Err(failed(
-                "lock the store",
+                TAKE,
                 format!("{at} is on a file system with no file locks"),
             ))
         }
@@ -298,13 +299,19 @@ impl Hold {
 
     /// Wait for the store of `repo`. A thread holds one store at a time, once.
     pub(super) fn take(repo: &gix::Repository) -> Result<Self, VcsError> {
-        let common_dir = spelled(repo.common_dir());
         if let Some(held) = here().first() {
             return Err(failed(
-                format!("lock {}", common_dir.display()),
+                format!("lock {}", spelled(repo.common_dir()).display()),
                 format!("this call holds {} already", held.common_dir.display()),
             ));
         }
+        Self::take_beside(repo)
+    }
+
+    /// [`Hold::take`] beside the other stores this thread holds. All who take
+    /// several take them in one order, or two would wait for each other.
+    pub(super) fn take_beside(repo: &gix::Repository) -> Result<Self, VcsError> {
+        let common_dir = spelled(repo.common_dir());
         refuse_a_reader(&common_dir)?;
         refuse_held_by_caller(&common_dir)?;
         let home = home_unless_bare(repo)?;
@@ -312,15 +319,31 @@ impl Hold {
         Ok(Self::new(common_dir, home, locks))
     }
 
-    /// The store where nobody holds it.
-    pub(super) fn try_take(repo: &gix::Repository) -> Result<Option<Self>, VcsError> {
+    /// The store where nobody holds it. A lock file that is gone is made anew
+    /// only where there is something `to_settle`, or a verb that looks would
+    /// leave one in a repository rwv has left since.
+    pub(super) fn try_take(
+        repo: &gix::Repository,
+        to_settle: impl FnOnce() -> bool,
+    ) -> Result<Option<Self>, VcsError> {
         let common_dir = spelled(repo.common_dir());
         refuse_a_reader(&common_dir)?;
         if !here().is_empty() || held_by_caller(&common_dir).is_some() {
             return Ok(None);
         }
+        let at = lock_in(&common_dir);
+        let file = match at.open_existing() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if !to_settle() {
+                    return Ok(None);
+                }
+                at.open_to_hold()
+            }
+            opened => opened,
+        };
+        let file = file.or_failed(TAKE)?;
         let home = home_unless_bare(repo)?;
-        Ok(match try_locks(&common_dir, home.as_deref())? {
+        Ok(match try_locks(&common_dir, home.as_deref(), file)? {
             Tried::Taken(locks) => Some(Self::new(common_dir, home, locks)),
             Tried::Rwv | Tried::Jj => None,
         })
@@ -368,6 +391,13 @@ impl Hold {
         Ok(())
     }
 
+    /// Let go of jj's lock, whose file is about to go with jj's store.
+    pub(super) fn without_jj(&self) {
+        if let Some(locks) = self.0.locks.borrow_mut().as_mut() {
+            locks.jj = None;
+        }
+    }
+
     /// Let others have the store for a moment, then wait for it again. All
     /// that was read under the hold has to be read again.
     pub(super) fn step_aside(&self, pause: Duration) -> Result<(), VcsError> {
@@ -406,7 +436,7 @@ impl Hold {
             at.file_name().expect("a lock is named").to_string_lossy()
         ));
         let _ = std::fs::remove_file(&staged);
-        std::fs::File::create_new(&staged).or_failed(&what)?;
+        File::create_new(&staged).or_failed(&what)?;
         if let Some(stamp) = Stamp::of(&staged) {
             self.write_line(&stamp.line(&at))?;
         }
@@ -419,7 +449,7 @@ impl Hold {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
             Err(_) => {
-                match std::fs::File::create_new(&at) {
+                match File::create_new(&at) {
                     Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
                     made => drop(made.or_failed(&what)?),
                 }
@@ -465,7 +495,8 @@ fn wait_for(common_dir: &Path, home: Option<&Path>) -> Result<Locks, VcsError> {
     let started = Instant::now();
     let mut told = false;
     loop {
-        let by = match try_locks(common_dir, home)? {
+        let file = lock_in(common_dir).open_to_hold().or_failed(TAKE)?;
+        let by = match try_locks(common_dir, home, file)? {
             Tried::Taken(locks) => return Ok(locks),
             Tried::Rwv => holder(common_dir),
             Tried::Jj => "a jj command".to_owned(),
@@ -473,6 +504,7 @@ fn wait_for(common_dir: &Path, home: Option<&Path>) -> Result<Locks, VcsError> {
         if !told && started.elapsed() > QUIET {
             told = true;
             eprintln!("rwv: waiting for {}, held by {by}", common_dir.display());
+            crate::test_pause::point("store-waited-for");
         }
         std::thread::sleep(POLL);
     }

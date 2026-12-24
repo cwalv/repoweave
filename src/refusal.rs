@@ -206,6 +206,12 @@ pub enum RefusalKind {
     DanglingPrimary,
     /// A weave root carries both the marker and the active-project pointer.
     WeaveRootIdentityConflict,
+    /// jj keeps git's repository inside its own `.jj`, which `rwv leave`
+    /// would remove.
+    RepositoryInsideJj,
+    /// A jj workspace that is no git worktree stands on disk, and `rwv leave`
+    /// would remove the store it needs.
+    JjWorkspaceOutsideGit,
     /// A checkout inside a workweave is a full clone rather than a worktree of
     /// the canonical clone, and the verb will not remove it.
     StandaloneInWorkweave,

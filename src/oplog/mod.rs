@@ -469,6 +469,36 @@ impl Log {
         Ok(removed)
     }
 
+    /// Remove all of the log but what belongs to an open entry, and answer
+    /// whether that was all there is.
+    pub(crate) fn clear(&self) -> anyhow::Result<bool> {
+        let names = match std::fs::read_dir(&self.dir) {
+            Ok(names) => names,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", self.dir.display())),
+        };
+        // Listed before the entries are read: one begun after that is not here.
+        let files: Vec<PathBuf> = names
+            .map(|n| n.map(|n| n.path()))
+            .collect::<Result<_, _>>()
+            .with_context(|| format!("reading {}", self.dir.display()))?;
+        let open = self.open_entries()?.into_iter().map(|open| match open {
+            OpenEntry::Entry(entry) => self.file_of(&entry.head.id),
+            OpenEntry::Unreadable(unreadable) => unreadable.file,
+        });
+        let open: Vec<PathBuf> = open.collect();
+        for file in files {
+            let is_open = open
+                .iter()
+                .any(|entry| file == *entry || file == beside(entry));
+            if !durable_file::swept_as_temp(&file) && !is_open {
+                durable_file::remove_named(&file)
+                    .with_context(|| format!("removing {}", file.display()))?;
+            }
+        }
+        Ok(std::fs::remove_dir(&self.dir).is_ok())
+    }
+
     fn file_of(&self, id: &str) -> PathBuf {
         self.dir.join(format!("{id}.json"))
     }

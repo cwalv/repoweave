@@ -60,6 +60,7 @@ its answer from the others.
 | Checkouts and stores | `Vcs::open`, `Vcs::open_store`, `CheckoutOps::private_dir`, the `StoreView`'s `checkouts` (`holders`, `gone_holders`, `home`, `registration`), the `CheckoutView`'s `recorded_elsewhere` and `left`, `StoreOps::nested` (`NestedCheckouts::removed_with`, gitlinks included, and `kept_for`, each nested store with whether it holds only what it fetched); `StoreOps::linked` (`LinkedCheckouts::create_checkout`, `remove_checkout`, `repair_registrations`, `recover`) | the relation between a workspace and the store whose refs it shares; a per-workspace private directory where workspace state lives; for a checkout that no longer stands, the stores the store keeps for its record and the branch the record has checked out |
 | Working copy | `CheckoutOps::bring` (`BringTo::BranchTip` with an `EditsPolicy`: `Refuse`, `Carry`, `SetAside`; `TakeFilesAsEdits`), `stage` (`Staging`: the next-commit record written apart from a commit), `commit` (`CommitWhat`; a commit of paths takes their next-commit versions), `ignored` (the files the ignore rules hide, which the view does not list), `Vcs::has_commit_identity` | edits are observed and carried or set aside by the backend |
 | Lock driver (optional: `ProjectStore::merge_driver`) | `MergeDriver::state`, `install`, `declare`, `merging_commits` | the VCS runs `rwv lock --merge-driver` when it merges `rwv.lock`; where it cannot run, the command merges the text as the VCS would, so a conflict is marked, never a silent side. Without one, `rwv.lock` merges as text and a conflict stops for the operator |
+| Leaving a repository (optional: `Vcs::leaving`) | `Leaving::judge`, `unfinished_verbs`, `lock`, `hold`, `release`, `remove`, `remove_log`, `restore_points`, `drop_setting` | each step is safe to run again and is finished in every repository before the next begins; nothing is removed before every commit the engine listed is on a ref ([`store-removal.md`](./store-removal.md)) |
 
 ## The methods of each trait
 
@@ -73,8 +74,10 @@ Designed: `identity`, `open`, `open_store`, `project_store`, `advice`.
 - `init_bare_repo`: the designed init, for a repository with no checkout of its own.
 - `clone_repo`: the designed clone, by the name it was built under.
 - `mend_marked_bare`: the repair of a clone `open` refuses as marked bare, which no handle exists to make.
+- `refuse_if_unwritable`: asked before a verb's first write, of a store that no write has opened yet; a view is read alike where the store can be written and where not.
 - `has_commit_identity`: the VCS's settings, read before the repository a verb commits in exists, where no view can hold them.
 - `outdated_tool`: the tool people run beside rwv on the same stores, asked by doctor alone and of the whole host, which no view covers.
+- `leaving`: how a repository stops being rwv's, asked by `rwv leave` alone: what goes and what has to be kept first is the backend's to know.
 
 ### `StoreOps` (`src/vcs/handle.rs`)
 
@@ -142,6 +145,18 @@ Designed: `state`, `install`, `declare`, `merging_commits`.
 
 - `plan`: core told what a checkout may have placed.
 - `place`: core asked to place one path.
+
+### `Leaving` (`src/vcs/leave.rs`)
+
+- `judge`: what stands in the way of leaving, read whole before anything is written.
+- `unfinished_verbs`: the verbs the engine's own log shows begun: taking one back needs what leaving removes.
+- `lock`: every other rwv kept from the store across all the steps, and a write cut short there ended.
+- `hold`: each commit only the engine lists put on a branch, before anything that reaches it goes.
+- `release`: the refs and settings rwv and its engine keep for themselves dropped, what only such a ref held made a restore point.
+- `remove`: what the engine keeps beside the store and in each checkout, removed last.
+- `remove_log`: the weave's own log of operations, whose open entries only the engine can tell.
+- `restore_points`: what stays for the operator, read without the engine's store being made again.
+- `drop_setting`: one value of a setting taken out of the store's configuration, the operator's own left there.
 
 ## What the seam holds by type
 

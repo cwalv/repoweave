@@ -10,11 +10,12 @@ use super::engine::{self, index_entries, jj_id, load, rwv_id, workspace_name, Jj
 use super::hold::{Hold, Made};
 use super::moved_elsewhere::conflicts_of;
 use super::pending::{FileWas, Goes, Note, Writes, Writing};
+use super::present::converting::Repairs;
 use super::present::head::{self, RefMove};
 use super::present::merges;
 use super::present::names::Names;
 use super::present::sparse::{self, FileSet};
-use super::present::{converting, index, stops};
+use super::present::{blobs, converting, index, stops};
 use super::records::{self, Stored};
 use super::{checkout, failed, gix_at, integrate, other_versions, pending, waiting, OrFailed};
 use crate::git::shared::restore_backup::{differing, Rec, State};
@@ -61,6 +62,8 @@ pub(super) struct Said<'a> {
     pub(super) outcome: Option<Stored>,
     /// Writes the state of a stop, once the files are written.
     pub(super) then: Option<Recording<'a>>,
+    /// Places files where none stands, before the rest are written.
+    pub(super) fill: Option<checkout::Fill<'a>>,
 }
 
 impl<'a> Said<'a> {
@@ -71,6 +74,7 @@ impl<'a> Said<'a> {
             key: None,
             outcome: None,
             then: None,
+            fill: None,
         }
     }
 }
@@ -215,7 +219,7 @@ struct Planned<'c> {
     after: Option<Commit>,
     files: Vec<FileWas>,
     /// What the index comes to hold, and each path unmerged in it.
-    entries: index::Entries,
+    goal: index::Goal,
     unmerged: BTreeMap<String, index::Stages>,
     /// Of `files`, those that go though no tree holds them.
     clears: Vec<String>,
@@ -490,11 +494,13 @@ impl Session {
         step("store-noted", &at)?;
         let opened: Vec<_> = planned.iter().filter(|p| p.change.opens()).collect();
         for (p, (store, ws)) in opened.iter().zip(&mut locked) {
-            p.write_files(store, ws)?;
+            p.write_files(store, ws, said.fill.as_mut())?;
         }
         step("store-files", &at)?;
+        let read = said.fill.as_ref().map(checkout::Fill::read);
+        let read = read.unwrap_or_default();
         for p in planned {
-            p.write_index()?;
+            p.write_index(&read)?;
         }
         step("store-index", &at)?;
         for p in planned.iter().filter(|p| p.change.stop == Stop::Ends) {
@@ -572,7 +578,7 @@ impl Session {
             before: None,
             after: None,
             files: Vec::new(),
-            entries: index::Entries::new(),
+            goal: index::Goal::of_files(index::Entries::new()),
             unmerged: BTreeMap::new(),
             clears: change.clears.clone(),
             fileless: BTreeSet::new(),
@@ -651,17 +657,32 @@ impl Session {
     fn fill(&self, planned: &mut Planned<'_>, after: &Commit) -> Result<(), VcsError> {
         let (change, git) = (planned.change, &planned.git);
         let to = (&planned.whole, &change.shows, &change.to.files);
-        (planned.entries, planned.unmerged) = match to {
-            (Some((_, to)), ..) => (whole::staged(to)?, whole::unmerged(to)?),
+        (planned.goal, planned.unmerged) = match to {
+            (Some((_, to)), ..) => (
+                index::Goal::of_files(whole::staged(to)?),
+                whole::unmerged(to)?,
+            ),
             _ if change.edits == Edits::Along => {
                 let unmerged = std::mem::take(&mut planned.unmerged);
                 let mut entries = engine::split(git, &after.tree())?.0;
                 entries.retain(|path, _| !unmerged.contains_key(path));
-                (entries, unmerged)
+                (index::Goal::of_files(entries), unmerged)
             }
-            (_, Some(shown), _) => (index::entries_of_tree(git, shown.tree()?)?, shown.stages()?),
-            (_, None, Some(files)) => engine::split(git, &self.commit(files)?.tree())?,
-            (_, None, None) => (index_entries(git, change.to.at.as_ref())?, BTreeMap::new()),
+            (_, Some(shown), _) => (index::Goal::of_tree(shown.tree()?), shown.stages()?),
+            (_, None, Some(files)) => {
+                let tree = self.commit(files)?.tree();
+                match engine::tree_id(&tree) {
+                    Some(tree) => (index::Goal::of_tree(tree), BTreeMap::new()),
+                    None => {
+                        let (merged, unmerged) = engine::split(git, &tree)?;
+                        (index::Goal::of_files(merged), unmerged)
+                    }
+                }
+            }
+            (_, None, None) => {
+                let tree = blobs::tree_or_empty(git, change.to.at.as_ref())?;
+                (index::Goal::of_tree(tree), BTreeMap::new())
+            }
         };
         let state = index::open(git)?;
         let mut conflicts = planned.unmerged.clone();
@@ -672,8 +693,8 @@ impl Session {
             let pointers = unresolved.into_iter();
             conflicts.extend(pointers.filter(|(_, stages)| sparse::is_pointer(stages)));
         }
-        let entries = &planned.entries;
-        planned.set = Some(FileSet::of(git, &state, entries, &conflicts, &cleared)?);
+        let gains = || planned.goal.files(git);
+        planned.set = Some(FileSet::of(git, &state, gains, &conflicts, &cleared)?);
         planned.clears.extend(cleared);
         Ok(())
     }
@@ -893,8 +914,18 @@ impl Session {
     }
 
     fn try_heal(&self, hold: &Hold) -> Result<(), NotWritten> {
+        let repairs = converting::repairs(&self.ws, self.dir())?;
+        self.put_in_place(hold, &repairs, engine::HEAL)
+    }
+
+    /// Have `repairs` stand in place of the files they are of.
+    pub(super) fn replace(&self, repairs: &Repairs, what: &str) -> Result<(), NotWritten> {
+        let hold = self.hold()?;
+        patiently(&hold, || self.put_in_place(&hold, repairs, what))
+    }
+
+    fn put_in_place(&self, hold: &Hold, repairs: &Repairs, what: &str) -> Result<(), NotWritten> {
         let dir = self.dir();
-        let repairs = converting::repairs(&self.ws, dir)?;
         if repairs.files.is_empty() {
             return Ok(());
         }
@@ -930,7 +961,7 @@ impl Session {
             files,
             after: None,
         };
-        let writing = Writing::begin(hold, change, (engine::HEAL, None), vec![writes], None)?;
+        let writing = Writing::begin(hold, change, (what, None), vec![writes], None)?;
         match repairs.make(|name| step(name, dir)) {
             Ok(()) => {
                 writing.end();
@@ -1162,15 +1193,11 @@ impl Planned<'_> {
         state: &gix::index::File,
         disk: &mut index::Files<'_>,
     ) -> Result<(), NotWritten> {
-        let from = index_entries(&self.git, self.change.from.files())?;
-        let to = index_entries(&self.git, self.change.to.files())?;
+        let (from, to) = (self.change.from.files(), self.change.to.files());
         let staged = index::staged(state);
-        for path in index::differing(&from, &to) {
-            let entry = staged.get(&path);
-            if entry != from.get(&path)
-                && entry != to.get(&path)
-                && entry != disk.entry(&path)?.as_ref()
-            {
+        for (path, was, goes) in blobs::changes_between(&self.git, from, to)? {
+            let entry = staged.get(&path).copied();
+            if entry != was && entry != goes && entry != disk.entry(&path)? {
                 return Err(NotWritten::moved(&self.change.dir, What::File(path)));
             }
         }
@@ -1180,7 +1207,18 @@ impl Planned<'_> {
     /// The files the change adds that something git does not track stands in
     /// place of.
     fn in_the_way(&self, state: &gix::index::File) -> Result<Vec<Held>, VcsError> {
-        let mut onto = self.entries.clone();
+        let from = self.change.from.files();
+        if let Some(tree) = self.goal.tree() {
+            let from = from
+                .map(|from| blobs::tree_of(&self.git, from))
+                .transpose()?;
+            let mut written = blobs::added(&self.git, from, tree)?;
+            written.extend(self.unmerged.keys().cloned());
+            if !engine::any_stands(&self.git, written) {
+                return Ok(Vec::new());
+            }
+        }
+        let mut onto = self.goal.files(&self.git)?.clone();
         // No file that stands there holds what a stop leaves.
         let written = (Mode::FILE, self.git.object_hash().null());
         onto.extend(self.unmerged.keys().map(|path| (path.clone(), written)));
@@ -1190,14 +1228,27 @@ impl Planned<'_> {
         if let Some((from, _)) = &self.whole {
             onto.retain(|path, _| !from.files.contains_key(path));
         }
-        let from = index_entries(&self.git, self.change.from.files())?;
-        engine::in_the_way(&self.git, state, &from, &onto)
+        engine::in_the_way(&self.git, state, &index_entries(&self.git, from)?, &onto)
     }
 
     fn also(&mut self, path: String, had: bool, goes: Goes) {
         if !self.files.iter().any(|file| file.path == path) {
             self.files.push(FileWas { path, had, goes });
         }
+    }
+
+    /// The index's files that are to be written where none stands.
+    fn gains(&self) -> Result<index::Entries, VcsError> {
+        let held = self.goal.files(&self.git)?;
+        let new = self.files.iter().filter(|file| !file.had);
+        Ok(new
+            .filter_map(|file| held.get_key_value(&file.path))
+            .filter(|(path, (mode, _))| {
+                let left_out = |set: &FileSet| set.outside().contains(*path);
+                *mode != Mode::COMMIT && !self.set.as_ref().is_some_and(left_out)
+            })
+            .map(|(path, entry)| (path.clone(), *entry))
+            .collect())
     }
 
     /// Have jj's open working copy hold the files git would, and convert what
@@ -1233,9 +1284,10 @@ impl Planned<'_> {
         &self,
         store: &Arc<jj_lib::store::Store>,
         ws: &mut LockedWorkspace<'_>,
+        mut fill: Option<&mut checkout::Fill<'_>>,
     ) -> Result<(), VcsError> {
         const WHAT: &str = "write the files";
-        let Some(after) = &self.after else {
+        let (Some(before), Some(after)) = (&self.before, &self.after) else {
             return Ok(());
         };
         if self.change.edits == Edits::Stay {
@@ -1252,6 +1304,11 @@ impl Planned<'_> {
         }
         let after = store.get_commit(after.id()).or_failed(WHAT)?;
         let files = ws.locked_wc();
+        if let Some(fill) = &mut fill {
+            let before = store.get_commit(before.id()).or_failed(WHAT)?;
+            fill.place(&self.git, self.gains()?, (&before, &after), files)?;
+            step("store-files-placed", &self.change.dir)?;
+        }
         let stats = files.check_out(&after).block_on().or_failed(WHAT)?;
         if stats.skipped_files > 0 {
             let state = index::open(&self.git)?;
@@ -1264,6 +1321,9 @@ impl Planned<'_> {
                 false => VcsError::refused(&self.change.dir, Why::EditsHeld(held)),
             });
         }
+        if let Some(fill) = fill {
+            fill.count(&self.change.dir, files)?;
+        }
         match &self.change.shows {
             Some(shown) => checkout::leave(&self.git, &self.change.dir, shown),
             None => Ok(()),
@@ -1275,13 +1335,14 @@ impl Planned<'_> {
     fn versions(&self) -> Result<Vec<(String, index::Versions)>, VcsError> {
         let from = index_entries(&self.git, self.change.from.files())?;
         let to = index_entries(&self.git, self.change.to.at.as_ref())?;
+        let held = self.goal.files(&self.git)?;
         let written = self.files.iter().map(|file| file.path.clone());
         let written = written.filter(|path| !self.lent.contains(path));
         let mut paths: BTreeSet<String> = index::differing(&from, &to).into_iter().collect();
         paths.extend(written.chain(self.unmerged.keys().cloned()));
         let of = |path: &String| match self.unmerged.get(path) {
             Some(stages) => index::Versions::Unmerged(*stages),
-            None => match to.get(path).or_else(|| self.entries.get(path)) {
+            None => match to.get(path).or_else(|| held.get(path)) {
                 Some(entry) => index::Versions::Merged(*entry),
                 None => index::Versions::None,
             },
@@ -1327,7 +1388,7 @@ impl Planned<'_> {
         whole::commit(&self.git, self.change.to.files(), &state, Beside::Nothing)
     }
 
-    fn write_index(&self) -> Result<(), VcsError> {
+    fn write_index(&self, read: &index::Read) -> Result<(), VcsError> {
         let (change, git) = (self.change, &self.git);
         match (change.edits, &change.to.files) {
             (Edits::Stay | Edits::Converted, _) => Ok(()),
@@ -1341,11 +1402,16 @@ impl Planned<'_> {
                 index::put_versions(git, &versions)
             }
             (Edits::Carried, None) => {
-                let from = index_entries(git, change.from.files())?;
-                index::bring(git, &from, &self.entries)
+                let from = change.from.files();
+                let from = from.map(|from| blobs::tree_of(git, from)).transpose()?;
+                let whole = self.goal.tree();
+                let to = whole.ok_or_else(|| {
+                    failed("write the index", "the commit's own files are in conflict")
+                })?;
+                index::bring(git, from, to)
             }
             (Edits::Dropped, None) | (_, Some(_)) => {
-                index::reset_unmerged(git, &self.entries, &self.unmerged)
+                index::reset_unmerged(git, &self.goal, &self.unmerged, read)
             }
         }
     }

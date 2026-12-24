@@ -19,12 +19,15 @@ use crate::vcs::{
     Resumed, Spelled, Staging, Standing, Stopped, StoppedKind, Store, TrackedFile, UncomparedPaths,
     Unknown, VcsError, Why,
 };
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub(super) mod backups;
 pub(super) mod carry;
+mod placing;
 pub(super) mod unfinished;
 pub(super) mod whole;
+pub(super) use placing::Fill;
 pub(super) use whole::leave;
 
 #[derive(Debug)]
@@ -100,8 +103,9 @@ fn add_files<'p>(
     paths: impl IntoIterator<Item = &'p String>,
 ) -> Result<(), VcsError> {
     let held = index::open(repo)?;
+    let mut files = index::Files::of(repo, &held)?;
     for path in paths {
-        if let Some(entry) = index::stored(repo, &held, path)? {
+        if let Some(entry) = files.stored(path)? {
             state.files.insert(path.clone(), whole::blob(entry));
         }
     }
@@ -336,15 +340,15 @@ fn path_standings(
     head: Option<&CommitId>,
     edits: &[crate::vcs::Edit],
 ) -> Result<Vec<PathStanding>, VcsError> {
-    let at_head = match head {
-        Some(head) => index::entries_of(repo, head)?,
-        None => index::Entries::new(),
-    };
-    let left = index::entries_of(repo, files_at)?;
+    let at_head = head.map(|head| blobs::tree_of(repo, head)).transpose()?;
     let state = index::open(repo)?;
     let staged = index::staged(&state);
-    let moved = index::differing(&left, &at_head);
-    let mut paths: std::collections::BTreeSet<String> = moved.iter().cloned().collect();
+    let moved: BTreeMap<String, (index::Version, index::Version)> =
+        blobs::changes_between(repo, Some(files_at), head)?
+            .into_iter()
+            .map(|(path, left, at_head)| (path, (left, at_head)))
+            .collect();
+    let mut paths: std::collections::BTreeSet<String> = moved.keys().cloned().collect();
     paths.extend(
         edits
             .iter()
@@ -353,14 +357,32 @@ fn path_standings(
     );
     let top = repo.workdir().expect("a checkout has files");
     let names = Names::new(top, staged.keys());
-    let known = Names::new(top, left.keys().chain(staged.keys()));
+    let stands_on_an_added_one = moved.iter().any(|(path, (left, at_head))| {
+        let added = left.is_none() && at_head.is_some() && !staged.contains_key(path);
+        added && names::occupied(top, path)
+    });
+    let left_files = match stands_on_an_added_one {
+        true => Some(index::entries_of(repo, files_at)?),
+        false => None,
+    };
+    let known = left_files
+        .as_ref()
+        .map(|left| Names::new(top, left.keys().chain(staged.keys())));
+    let mut files = index::Files::of(repo, &state)?;
     paths
         .into_iter()
         .map(|path| {
-            let holds = |entry: Option<&(gix::index::entry::Mode, gix::ObjectId)>| {
-                if entry == at_head.get(&path) {
+            let (left, at_head) = match moved.get(&path) {
+                Some(moved) => *moved,
+                None => {
+                    let both = blobs::version_at(repo, at_head, &path)?;
+                    (both, both)
+                }
+            };
+            let holds = |entry: index::Version| {
+                if entry == at_head {
                     Holds::Head
-                } else if entry == left.get(&path) {
+                } else if entry == left {
                     Holds::LeftTip
                 } else {
                     Holds::Other
@@ -369,20 +391,20 @@ fn path_standings(
             let shadowed = names.is_shadowed(&path);
             let file = match shadowed {
                 true => staged.get(&path).copied(),
-                false => index::stored(repo, &state, &path)?,
+                false => files.stored(&path)?,
             };
-            let added = at_head.contains_key(&path)
-                && !left.contains_key(&path)
-                && !staged.contains_key(&path);
-            let in_the_way: Vec<String> = match added && file.as_ref() != at_head.get(&path) {
-                true => known.in_the_way(&path).into_iter().collect(),
-                false => Vec::new(),
+            let added = left.is_none() && at_head.is_some() && !staged.contains_key(&path);
+            let in_the_way: Vec<String> = match &known {
+                Some(known) if added && file != at_head => {
+                    known.in_the_way(&path).into_iter().collect()
+                }
+                _ => Vec::new(),
             };
             Ok(PathStanding {
-                moved: moved.contains(&path),
-                index: holds(staged.get(&path)),
+                moved: moved.contains_key(&path),
+                index: holds(staged.get(&path).copied()),
                 file: match in_the_way.is_empty() {
-                    true => holds(file.as_ref()),
+                    true => holds(file),
                     false => Holds::Other,
                 },
                 compared: shadowed
@@ -415,18 +437,26 @@ impl JjCheckout {
         }
     }
 
-    /// Each edit or untracked file standing on a path `writes` names.
+    /// Each edit or untracked file standing on a path that `changed` from
+    /// `start`.
     fn blocking(
         &self,
         seen: &CheckoutView,
-        start: &index::Entries,
-        writes: &[String],
+        start: Option<&CommitId>,
+        changed: &[blobs::Changed],
     ) -> Result<Vec<Held>, VcsError> {
-        let had = |e: &Edit| e.kind != EditKind::Removed || start.contains_key(&e.path);
+        let had: BTreeMap<&str, bool> = changed
+            .iter()
+            .map(|(path, was, _)| (path.as_str(), was.is_some()))
+            .collect();
+        let is_held = |e: &&Edit| match had.get(e.path.as_str()) {
+            Some(had) => e.kind != EditKind::Untracked && (e.kind != EditKind::Removed || *had),
+            None => false,
+        };
         let mut held: Vec<Held> = seen
             .edits
             .iter()
-            .filter(|e| writes.contains(&e.path) && e.kind != EditKind::Untracked && had(e))
+            .filter(is_held)
             .map(|e| Held {
                 path: e.path.clone(),
                 why: match e.kind {
@@ -436,9 +466,10 @@ impl JjCheckout {
                 },
             })
             .collect();
-        let added = |p: &&String| !start.contains_key(*p) && names::occupied(&self.dir, p);
-        let added: Vec<&String> = writes.iter().filter(added).collect();
+        let added = |p: &&str| !had[p] && names::occupied(&self.dir, p);
+        let added: Vec<&str> = had.keys().copied().filter(added).collect();
         if !added.is_empty() {
+            let start = engine::index_entries(&gix_at(&self.dir)?, start)?;
             let names = Names::new(&self.dir, start.keys());
             let in_the_way = added.into_iter().flat_map(|path| names.in_the_way(path));
             held.extend(in_the_way.map(|path| Held {
@@ -459,19 +490,15 @@ impl JjCheckout {
         target: &CommitId,
     ) -> Result<BringPlan, VcsError> {
         let repo = gix_at(&self.dir)?;
-        let start = match from {
-            Some(from) => index::entries_of(&repo, from)?,
-            None => index::Entries::new(),
-        };
-        let writes = index::differing(&start, &index::entries_of(&repo, target)?);
-        let held = self.blocking(seen, &start, &writes)?;
+        let changed = blobs::changes_between(&repo, from, Some(target))?;
+        let held = self.blocking(seen, from, &changed)?;
         Ok(BringPlan {
             seen: seen.clone(),
             to,
             from: from.cloned(),
             target: Some(target.clone()),
             set_back: None,
-            writes,
+            writes: changed.into_iter().map(|(path, ..)| path).collect(),
             held,
         })
     }
@@ -656,41 +683,40 @@ impl JjCheckout {
         let repo = gix_at(&self.dir)?;
         let state = index::open(&repo)?;
         let staged = index::staged(&state);
-        let mut entries = match parent {
-            Some(parent) => index::entries_of(&repo, parent)?,
-            None => index::Entries::new(),
-        };
-        let take = |entries: &mut index::Entries, path: &str, entry: Option<_>| match entry {
-            Some(entry) => {
-                entries.insert(path.to_owned(), entry);
-            }
-            None => {
-                entries.remove(path);
-            }
-        };
-        match what {
-            CommitWhat::Paths(paths) => {
-                for path in paths {
-                    take(&mut entries, path, staged.get(path).copied());
-                }
-            }
+        let below = blobs::tree_or_empty(&repo, parent.as_ref())?;
+        let changes: index::Changes = match what {
+            CommitWhat::Paths(paths) => paths
+                .iter()
+                .map(|path| (path.clone(), staged.get(path).copied()))
+                .collect(),
             CommitWhat::AllEdits => {
-                entries = staged;
+                let staged = index::staged_over(&repo, &state, &staged, below)?.into_iter();
+                let mut changes: index::Changes =
+                    staged.map(|(path, _, staged)| (path, staged)).collect();
+                let mut files = index::Files::of(&repo, &state)?;
                 for path in seen.tracked_paths() {
-                    take(&mut entries, &path, index::stored(&repo, &state, &path)?);
+                    let stored = files.stored(&path)?;
+                    changes.insert(path, stored);
                 }
+                changes
             }
             CommitWhat::Composed => unreachable!("a composed result is concluded before this"),
-        }
-        let scratch = repo.git_dir().join("rwv-jj-commit-index");
-        let tree = index::write_tree(&repo, &entries)?;
-        let mut of_commit = match entries.is_empty() {
-            true => index::open(&repo)?,
-            false => repo.index_from_tree(&tree).or_failed("read a tree")?,
         };
-        index::write_to(&mut of_commit, &scratch)?;
+        let scratch = repo.git_dir().join("rwv-jj-commit-index");
+        let mut tree = index::changed_files(&repo, below, changes)?;
+        let of_commit = match hooks::see_a_commit(&repo) {
+            true => {
+                let mut of_commit = index::of_tree(&repo, tree)?;
+                index::write_to(&mut of_commit, &scratch)?;
+                Some(index::staged(&of_commit))
+            }
+            false => None,
+        };
         let message = hooks::before_commit(&repo, &self.dir, &scratch, &message);
-        let hooked = index::staged(&of_commit_after(&scratch)?);
+        let hooked = match &of_commit {
+            Some(_) => Some(index::staged(&of_commit_after(&scratch)?)),
+            None => None,
+        };
         let message = match message {
             Ok(message) => message,
             Err(refused) => {
@@ -698,7 +724,14 @@ impl JjCheckout {
                 return Err(refused);
             }
         };
-        let tree = index::write_tree(&repo, &hooked)?;
+        if let (Some(was), Some(hooked)) = (of_commit, hooked) {
+            let changed = index::differing(&was, &hooked).into_iter();
+            let changes = changed.map(|path| {
+                let now = hooked.get(&path).copied();
+                (path, now)
+            });
+            tree = index::changed_files(&repo, tree, changes.collect())?;
+        }
         let mut session = Session::open(&self.dir)?;
         if !session.stood_on(&seen.on) {
             let _ = std::fs::remove_file(&scratch);
@@ -938,12 +971,13 @@ impl CheckoutOps for JjCheckout {
                 let mut plan = self.planned(seen, to, Some(tip), &target)?;
                 let state = index::open(&repo)?;
                 let staged = index::staged(&state);
-                let wanted = index::entries_of(&repo, &target)?;
+                let wanted = Some(blobs::tree_of(&repo, &target)?);
+                let mut files = index::Files::of(&repo, &state)?;
                 let mut stands = Vec::new();
                 for h in &plan.held {
-                    let file = index::stored(&repo, &state, &h.path)?;
-                    let at = wanted.get(&h.path);
-                    if staged.get(&h.path) == at && file.as_ref() == at {
+                    let file = files.stored(&h.path)?;
+                    let at = blobs::version_at(&repo, wanted, &h.path)?;
+                    if staged.get(&h.path) == at.as_ref() && file == at {
                         stands.push(h.path.clone());
                     }
                 }
@@ -991,9 +1025,9 @@ impl CheckoutOps for JjCheckout {
         }
         if plan.target != plan.from {
             let git = gix_at(&self.dir)?;
-            unsupported::names_in(&git, &target)?;
-            let edited = plan.seen.edits.iter().map(|e| e.path.as_str());
-            blobs::before_a_move(&git, plan.from.as_ref(), &target, edited)?;
+            let edited = || plan.seen.edits.iter().map(|e| e.path.as_str());
+            unsupported::names_in(&git, plan.from.as_ref(), &target, edited())?;
+            blobs::before_a_move(&git, plan.from.as_ref(), &target, edited())?;
         }
         match &plan.to {
             BringTo::BranchTip {
@@ -1233,10 +1267,10 @@ impl CheckoutOps for JjCheckout {
 
     fn place(
         &self,
-        _placer: &mut dyn Placer,
-        _only: &[String],
+        placer: &mut dyn Placer,
+        only: &[String],
     ) -> Result<(Placed, CheckoutView), VcsError> {
-        Ok((Placed::default(), self.view()?))
+        Ok((placing::over(&self.dir, placer, only)?, self.view()?))
     }
 }
 

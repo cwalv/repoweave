@@ -3,7 +3,7 @@
 //! written again.
 
 use super::linked::{branch_of, head_of, source_of};
-use super::{executable_bit_matches, nul_terminated, whole_state, GitVcs, IndexEntry};
+use super::{executable_bit_matches, nul_terminated, whole_state, FileMode, GitVcs, IndexEntry};
 use crate::vcs::{Placed, Placer, Placing, ShareableFile, TrackedFile, VcsError};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -209,8 +209,9 @@ impl GitVcs {
         if in_create {
             crate::test_pause::point("create-verified");
         }
+        let files = offered.iter().filter(|e| e.mode != FileMode::Gitlink);
         Ok(Placed {
-            written: offered.len() - kept.len(),
+            written: files.count() - kept.len(),
             kept,
             backup,
         })

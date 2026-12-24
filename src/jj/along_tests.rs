@@ -196,7 +196,7 @@ fn records_a_sync(dir: &Path) {
     });
 }
 
-fn moves(dir: &Path, from: &CommitId, to: &CommitId) -> Result<Vec<String>, VcsError> {
+pub(super) fn moves(dir: &Path, from: &CommitId, to: &CommitId) -> Result<Vec<String>, VcsError> {
     let first = First {
         side_kept: Box::new(|_| None::<Side>),
         members: None,

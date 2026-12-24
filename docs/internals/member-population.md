@@ -242,11 +242,35 @@ each member's tip before it restores it.
 The backend's index is not refreshed afterwards: git's next status re-hashes a
 replaced file once and writes the result, and the content is the same.
 
+### On the jj engine
+
+`src/jj/checkout/placing.rs` is the backend's side there. jj records the size
+and time of each file it writes, and reads a file again that has others, so a
+file it did not write is made known to it: a create has jj take the tree of the
+placed files as the one it holds and read each of them once, and jj then writes
+only what is missing or differs. That reading is the one that proves a placed
+file. So a sibling's file is not read before it is placed where the sibling's
+index has the wanted content with the file's present size and times; what that
+gets wrong, jj writes over. And git's new index takes a placed file unread where
+every field of its stat data is still as it was before jj read it; any other is
+read again. A file is offered only where git writes it as
+it stores it, so filters, line endings and encodings are always jj's converting
+working copy's to write.
+
+Files are placed under the note of the write they are part of, which names each
+of them (`src/jj/pending.rs`): a kill before the note is marked has the next
+open remove them again, and one after it has the write finished. Removing takes
+one name away, and nothing writes to a placed file where it stands, so the
+sibling that shares it is never reached. A re-share is a write with a note of
+its own: each file is placed in `.jj/rwv-placed` and read there, and then
+renamed over the one it replaces, unless that was saved to meanwhile. jj then
+reads the replaced files once, and git's index takes their stat data.
+
 ### Reporting
 
 `FilePlacement { reflinked, hardlinked, written }` says how a checkout's files
-were placed; `written` counts every tracked entry the backend wrote, repairs
-included. Text reports name the member on `workweave create`, `add`, `clone`,
+were placed; `written` counts every tracked file the backend wrote, repairs
+included, and not the directory of a nested repository. Text reports name the member on `workweave create`, `add`, `clone`,
 `update`, `sync`, `land`, `abort` and `doctor --fix`.
 
 Under `--json`, counts live only in placement records — `PlacementOutput`

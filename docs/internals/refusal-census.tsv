@@ -194,6 +194,12 @@ src/landing_claim.rs	claim-owner-unreachable	-	1
 src/landing_claim.rs	claim-unopenable	-	1
 src/landing_claim.rs	claim-unreadable	tests/sync/land_test.rs	2
 src/landing_claim.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/leave.rs	(untokened:environment-passthrough)	-	1
+src/leave.rs	(untokened:internal-invariant)	-	1
+src/leave.rs	clone-topology	tests/doctor/provenance_test.rs	1
+src/leave.rs	jj-workspace-outside-git	-	1
+src/leave.rs	repository-inside-jj	tests/weave/leave_test.rs	1
+src/leave.rs	wrong-checkout-kind	tests/doctor/provenance_test.rs	1
 src/lock.rs	(untokened:environment-passthrough)	-	5
 src/lock.rs	(untokened:tally)	-	1
 src/lock.rs	pin backwards	tests/docs/doc_claims_lock_test.rs	1
@@ -231,7 +237,7 @@ src/member_pin.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
 src/member_place.rs	(untokened:environment-passthrough)	-	1
 src/member_place.rs	clone-topology	tests/doctor/provenance_test.rs	1
 src/member_place.rs	foreign-clone-at-placement	tests/weave/member_place_test.rs	1
-src/member_place.rs	missing-canonical-clone	tests/weave/member_place_test.rs	1
+src/member_place.rs	missing-canonical-clone	tests/weave/leave_test.rs	1
 src/member_place.rs	non-clone-at-placement	tests/weave/invocation_relative_paths_test.rs	2
 src/member_place.rs	occupied-placement	tests/docs/refusal_arrival_test.rs	2
 src/member_place.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
@@ -268,10 +274,10 @@ src/oplog/entry.rs	continue-goes-on	-	1
 src/oplog/mod.rs	(untokened:environment-passthrough)	-	1
 src/oplog/mod.rs	(untokened:internal-invariant)	-	6
 src/oplog/mod.rs	resume-contradicts-record	tests/kill_matrix/kill_matrix_test.rs	1
-src/oplog/mod.rs	unfinished-verb	-	1
-src/oplog/mod.rs	unreadable-log-entry	-	2
+src/oplog/mod.rs	unfinished-verb	tests/weave/leave_test.rs	1
+src/oplog/mod.rs	unreadable-log-entry	tests/weave/leave_test.rs	2
 src/oplog/running.rs	(untokened:internal-invariant)	-	1
-src/oplog/running.rs	unfinished-verb	-	1
+src/oplog/running.rs	unfinished-verb	tests/weave/leave_test.rs	1
 src/owned_state.rs	derivation-inputs-moved	tests/integrations/derivation_inputs_moved_repair_test.rs	1
 src/owned_state.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/owned_state.rs	unreadable-owned-state	-	2
@@ -401,9 +407,9 @@ src/undo.rs	already-undone	-	2
 src/undo.rs	no-operation-log	-	1
 src/undo.rs	no-such-log-entry	-	1
 src/undo.rs	nothing-to-undo	-	2
-src/undo.rs	undo-blocked	-	1
+src/undo.rs	undo-blocked	tests/weave/leave_test.rs	1
 src/undo.rs	undo-of-an-abort	-	1
-src/undo.rs	unfinished-verb	-	1
+src/undo.rs	unfinished-verb	tests/weave/leave_test.rs	1
 src/update.rs	(untokened:environment-passthrough)	-	1
 src/update.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	3
 src/update_remote.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	3
@@ -439,7 +445,7 @@ src/workweave.rs	edits moved and edited	tests/scenario/scenario_harness_test/sce
 src/workweave.rs	edits set back	tests/sync/land_drift_test.rs	1
 src/workweave.rs	edits submodule behind	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	edits unresolved	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/workweave.rs	missing-canonical-clone	tests/weave/member_place_test.rs	2
+src/workweave.rs	missing-canonical-clone	tests/weave/leave_test.rs	2
 src/workweave.rs	name exists	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	name taken	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	no-active-project	tests/weave/project_and_source_spelling_test.rs	1

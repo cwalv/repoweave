@@ -71,6 +71,9 @@ Configure a project:
   activate       Make a project the active one and run its install hooks
   materialize    Settle drift and run install hooks for the presented project
 
+Stop using rwv:
+  leave          Stop using rwv and jj on repositories, and keep all work that stands
+
 Agents and scripting:
   prime          Print workspace context for an agent's system prompt
   explain        Print the reference page for a verb, refusal or finding

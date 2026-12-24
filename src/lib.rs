@@ -173,6 +173,7 @@ pub(crate) mod jj;
 pub mod known_schema;
 pub mod land;
 pub mod landing_claim;
+pub mod leave;
 pub(crate) mod lineage;
 pub(crate) mod liveness;
 #[cfg(feature = "jj-engine")]

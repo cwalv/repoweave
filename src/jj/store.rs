@@ -955,7 +955,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         files: crate::vcs::CheckoutFiles,
         _key: Option<&crate::vcs::RecordKey>,
     ) -> Result<crate::vcs::Born, VcsError> {
-        use crate::vcs::{Birth, CheckoutFiles, On, Placed, RefOrigin};
+        use crate::vcs::{Birth, CheckoutFiles, On, RefOrigin};
         blobs::before_a_move(&self.repo()?, None, start_of(&on).id(), std::iter::empty())?;
         let mut session = self.session()?;
         let at = start_of(&on).id().clone();
@@ -1001,7 +1001,15 @@ impl crate::vcs::LinkedCheckouts for JjStore {
                 to: m.to.clone(),
             });
         session.move_refs("rwv: make a branch", &moves, &[])?;
-        Session::born(dir, &to)?;
+        let mut placed = None;
+        let fill = match files {
+            CheckoutFiles::Placed(placer) => {
+                let placed = placed.insert(crate::vcs::Placed::default());
+                Some(super::checkout::Fill::by(placer, placed))
+            }
+            CheckoutFiles::Written => None,
+        };
+        Session::born(dir, &to, fill)?;
         if let Some(at) = to.commit() {
             hooks::after_birth(&gix_at(dir)?, dir, at)?;
         }
@@ -1010,10 +1018,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         Ok(crate::vcs::Born {
             ref_origin: origin,
             effect: Effect::Many(effects),
-            placed: match files {
-                CheckoutFiles::Placed(_) => Some(Placed::default()),
-                CheckoutFiles::Written => None,
-            },
+            placed,
         })
     }
 

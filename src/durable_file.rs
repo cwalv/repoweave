@@ -1083,6 +1083,18 @@ fn sweep_abandoned_temps(path: &Path) {
     }
 }
 
+/// Whether the file at `path` is a temp of this module's. One whose writer is
+/// gone is removed.
+#[cfg(feature = "jj-engine")]
+pub(crate) fn swept_as_temp(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let is_temp = is_temp_of(&name, "");
+    if is_temp {
+        remove_if_abandoned(path);
+    }
+    is_temp
+}
+
 #[cfg(unix)]
 fn remove_if_abandoned(tmp: &Path) {
     crate::liveness::with_abandoned(tmp, || {

@@ -153,6 +153,32 @@ stays without its member.
 **Exits.** Adopt every project that lists the member in one run, as the
 refusal prints: `rwv adopt <weave>/projects/<a> <weave>/projects/<b>`.
 
+### `repository-inside-jj`
+
+**Condition.** `rwv leave` was asked to leave a directory where jj keeps a git
+repository inside its own, at `.jj/repo/store/git`.
+
+**Why.** Leaving removes `.jj`, and every commit, branch and stash would go with
+it.
+
+**Exits.** Run `jj git colocation enable` in the directory, as the refusal
+prints, which brings git's repository out to `.git`. Where another repository
+already stands at `.git`, the refusal prints a line that moves the one inside
+`.jj` to a place of its own instead. Then run `rwv leave` again.
+
+### `jj-workspace-outside-git`
+
+**Condition.** `rwv leave` was asked to leave a repository whose jj store has a
+workspace that stands on disk and is no git worktree.
+
+**Why.** Such a workspace has only jj's store. With that gone its files would
+belong to no repository, and an edit there that jj had not yet read would be on
+no commit.
+
+**Exits.** In the workspace, commit what you want to keep (`jj commit`). Then
+have jj forget it, in the repository: `jj workspace forget <name>`. The commits
+you made there get a branch when you run `rwv leave` again, and the files stay.
+
 ### `adopt-source-not-a-project`
 
 **Condition.** What `rwv adopt` was handed is not a project directory of another

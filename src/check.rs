@@ -11235,6 +11235,7 @@ fn settle_held_drift(
                 refusal.why,
                 crate::vcs::Why::HeldBy(_)
                     | crate::vcs::Why::Moved
+                    | crate::vcs::Why::Saved
                     | crate::vcs::Why::Busy(_)
                     | crate::vcs::Why::EditsHeld(_)
             ),

@@ -144,6 +144,7 @@ pub const VERB_GROUPS: &[(&str, &[&str])] = &[
         "Configure a project",
         &["member", "integration", "activate", "materialize"],
     ),
+    ("Stop using rwv", &["leave"]),
     (
         "Agents and scripting",
         &["prime", "explain", "resolve", "completions", "setup"],
@@ -256,6 +257,28 @@ pub enum Commands {
         #[arg(long = "continue", conflicts_with = "dirs")]
         do_continue: bool,
         /// Emit one `{ "$schema": ..., "source": ..., "projects": [...], "members": [...], "workweaves": [...] }` JSON envelope once the adoption is done. See `rwv explain adopt`.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Stop using rwv and jj on repositories, and keep all work that stands
+    ///
+    /// Takes each repository with every checkout of it: a commit that only jj lists gets a
+    /// branch, and then jj's own store and what rwv keeps beside git are removed. jj's log of
+    /// operations goes for good, and so do the edits you threw away that jj still had. Run again, it finishes a run that was cut short.
+    #[command(arg_required_else_help = true)]
+    Leave {
+        /// Each repository to leave: a member by its path below the weave root, or `projects/<name>` for a project repo
+        #[arg(
+            value_name = "REPO",
+            required_unless_present = "all",
+            conflicts_with = "all"
+        )]
+        repos: Vec<crate::manifest::RepoOperand>,
+        /// Leave every repository of the weave, those of all its projects, and remove rwv's log of operations and the lock's merge driver
+        #[arg(long)]
+        all: bool,
+        /// Emit one JSON envelope once every repository is left. See `rwv explain leave`.
         #[arg(long)]
         json: bool,
     },

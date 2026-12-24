@@ -784,7 +784,7 @@ impl JjCheckout {
             })?;
             let Some((_, onward)) = written else {
                 let now = super::read(&self.dir)?;
-                return Err(self.after(self.refused(Why::Moved, &now), before, &effects));
+                return Err(self.after(self.refused(Why::Saved, &now), before, &effects));
             };
             from = planned.onto;
             match onward {

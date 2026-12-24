@@ -69,6 +69,43 @@ that names commits the repository lacks. Every verb refuses it, and the refusal
   (`lost_its_store`), before it judges the edits there. A verb that only reads
   names the checkout and that command.
 
+### jj's store alone, when a repository is left
+
+`rwv leave` (`src/leave.rs`, over `Leaving` in `src/vcs/leave.rs`) removes jj's
+store and keeps git's. It asks the same list, and gives every commit on it a
+branch before anything goes. Its steps are finished in all repositories in this
+order: judge; lock each store and judge again; take in each checkout and make the
+branches; let go of rwv's log and of `refs/jj/*`; remove each `.jj`. Every step reads where things stand and none is
+recorded, so the same line finishes a run that was killed.
+
+- A checkout whose HEAD is detached holds the commit it stands on, except where
+  jj detached it. HEAD's reflog tells the two apart (`is_off_its_branch_by_jj` in
+  `src/jj/present/leaving.rs`), since `jj commit` leaves HEAD on a commit that is
+  on no branch.
+- `refs/rwv/log/*` goes whole before the `.jj` does. An entry whose ref is there
+  is one that can still be taken back.
+- A `.jj` is renamed to `.jj-leaving` beside it and then deleted, so a kill never
+  leaves half a store under the name jj opens.
+- Where jj's store does not open, `refs/jj/keep/*` stays, since only those refs
+  hold what the store would have named. It stays beside a `.jj-set-aside-<n>` too,
+  whose commits the new store does not list. A store does not open where a file of
+  it is missing or says nothing jj understands; a file that is there and cannot be
+  read stops the run (`may_read_later` in `src/jj/leave.rs`).
+- It holds `rwv-store.lock` of every repository from before the second judging until
+  all are left, taken in the order of their paths, so no other rwv takes one of them
+  up in the middle. It removes that file while it holds it. Whoever waited then finds
+  that what it locked no longer stands at the name (`is_current` in
+  `src/liveness.rs`), and tries again.
+- Taking the lock settles a write a kill cut short, as every write does. One that can
+  be neither finished nor put back stops the run there.
+- `rwv-store-given-up/` stays, and so does an `rwv-store-old/` that no note stands
+  beside: either may hold the only copy of a file.
+- A checkout that waits on a conflict refuses (`LeaveBlock::Waits`), told by its
+  `rwv-waits`, and neither that file nor its `refs/rwv/waits/` ref goes. Where the
+  checkout's directory is gone, both stay, and the output names the ref.
+- An entry of the operation log that is open in any workspace refuses, since taking
+  it back needs the refs and the store that would go.
+
 ## Which stores a removal removes
 
 `StoresRemoved` says it:

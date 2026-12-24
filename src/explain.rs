@@ -38,6 +38,7 @@ const ACTIVATE_EXPLAIN: &str = include_str!("../docs/reference/explain/activate.
 const MATERIALIZE_EXPLAIN: &str = include_str!("../docs/reference/explain/materialize.md");
 const INIT_EXPLAIN: &str = include_str!("../docs/reference/explain/init.md");
 const ADOPT_EXPLAIN: &str = include_str!("../docs/reference/explain/adopt.md");
+const LEAVE_EXPLAIN: &str = include_str!("../docs/reference/explain/leave.md");
 const EACH_EXPLAIN: &str = include_str!("../docs/reference/explain/each.md");
 const RESOLVE_EXPLAIN: &str = include_str!("../docs/reference/explain/resolve.md");
 const SETUP_EXPLAIN: &str = include_str!("../docs/reference/explain/setup.md");
@@ -50,6 +51,10 @@ const EMBEDDED_SCHEMAS: &[(&str, &str)] = &[
     (
         "adopt",
         include_str!("../docs/reference/schemas/adopt.json"),
+    ),
+    (
+        "leave",
+        include_str!("../docs/reference/schemas/leave.json"),
     ),
     (
         "restore-point",
@@ -430,6 +435,7 @@ const VERB_BUNDLES: &[(&str, &str)] = &[
     ("integration", INTEGRATION_EXPLAIN),
     ("activate", ACTIVATE_EXPLAIN),
     ("materialize", MATERIALIZE_EXPLAIN),
+    ("leave", LEAVE_EXPLAIN),
     ("prime", PRIME_EXPLAIN),
     ("explain", EXPLAIN_EXPLAIN),
     ("resolve", RESOLVE_EXPLAIN),

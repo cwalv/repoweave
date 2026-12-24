@@ -103,7 +103,8 @@ them; every other verb that refuses on a checkout's edits or writes to it
 before judging what is left, and every verb that renames, creates or
 switches a checkout's branch (`rwv branch rename`, `rwv branch create`,
 `rwv switch`), which does so before the branch moves; and the end of `rwv sync`, for each checkout
-the sync took in. `rwv doctor` without `--fix` only reports it, as drift. The interesting question is *what counts as drift*.
+the sync took in. `rwv doctor` without `--fix` only reports it, as drift, and `rwv status` only
+names the move. The interesting question is *what counts as drift*.
 
 The project repo is judged the same way. Every verb that writes or commits
 there (`rwv lock`, `rwv member` and its setters, `rwv branch set-history`,

@@ -16,11 +16,29 @@ pub(in crate::jj) fn links_are_files(repo: &gix::Repository) -> bool {
     repo.config_snapshot().boolean("core.symlinks") == Some(false)
 }
 
+/// Whether the file `meta` is of has the bit `wanted`, on a disk that keeps
+/// one.
+#[cfg(unix)]
+pub(in crate::jj) fn is_as(meta: &Metadata, wanted: bool) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    (meta.permissions().mode() & 0o111 != 0) == wanted
+}
+
+#[cfg(not(unix))]
+pub(in crate::jj) fn is_as(_: &Metadata, _: bool) -> bool {
+    true
+}
+
+/// Whether git, whose reading of a file's stat data `meta` is, finds it a file
+/// with the executable bit as `wanted`.
+pub(in crate::jj) fn is_file_as(meta: &gix::index::fs::Metadata, wanted: bool) -> bool {
+    meta.is_file() && (cfg!(not(unix)) || meta.is_executable() == wanted)
+}
+
 /// The bit of the file `meta` is of, where the disk is asked for it.
 #[cfg(unix)]
 pub(in crate::jj) fn on_disk(repo: &gix::Repository, meta: &Metadata) -> Option<bool> {
-    use std::os::unix::fs::PermissionsExt as _;
-    (!are_ignored(repo)).then(|| meta.permissions().mode() & 0o111 != 0)
+    (!are_ignored(repo)).then(|| is_as(meta, true))
 }
 
 #[cfg(not(unix))]

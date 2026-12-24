@@ -76,6 +76,7 @@ rwv push
 | `rwv switch BRANCH` | Put the project repo on a weave branch and align the members |
 | `rwv each CMD` | Run a command in each repo |
 | `rwv adopt PROJECT_DIR` | Move a project of another weave, with its clones, into this one; its workweaves are re-pointed here (`rwv abort` puts everything back) |
+| `rwv leave REPO` / `rwv leave --all` | Stop using rwv and jj on repositories, from the primary: what only jj lists gets a branch, then jj's store and rwv's log go; branches, edits and restore points stay, jj's log of operations and thrown-away edits do not |
 | `rwv integration <set-enabled\|swap\|set>` | Turn an integration on or off, swap it for its rival, or set one of its keys in the project's `rwv.toml` |
 | `rwv resolve` | Print the weave root path |
 | `rwv abort` | Roll an operation that stopped (`sync`, `land`, `pull`, `update --remote`, `cherry-pick`, `member move`, `adopt`) back to its starting states, from either workspace it touched |
@@ -100,7 +101,7 @@ Run `rwv --help` or `rwv <command> --help` for full flag details.
 
 ## Agent integration surfaces
 
-Machine-readable `--json` output is supported on `rwv status --json`, `rwv doctor --json`, `rwv sync --json`, `rwv land --json`, `rwv clone --json`, `rwv fetch --json`, `rwv pull --json`, `rwv update --json`, `rwv update --remote --json`, `rwv push --json`, `rwv log --json`, `rwv abort --json`, `rwv cherry-pick --json`, `rwv each --json`, `rwv adopt --json`, and `--json` of `rwv workweave create` and `rwv workweave list`, `rwv restore-point list`, and `rwv branch list` (with `--json`). Each emits one JSON envelope; on the multi-worker verbs (`clone`, `fetch`, `pull`, `update`, `push`, `sync`, `land`) `-j` changes only how many repos run at once:
+Machine-readable `--json` output is supported on `rwv status --json`, `rwv doctor --json`, `rwv sync --json`, `rwv land --json`, `rwv clone --json`, `rwv fetch --json`, `rwv pull --json`, `rwv update --json`, `rwv update --remote --json`, `rwv push --json`, `rwv log --json`, `rwv abort --json`, `rwv cherry-pick --json`, `rwv each --json`, `rwv adopt --json`, `rwv leave --json`, and `--json` of `rwv workweave create` and `rwv workweave list`, `rwv restore-point list`, and `rwv branch list` (with `--json`). Each emits one JSON envelope; on the multi-worker verbs (`clone`, `fetch`, `pull`, `update`, `push`, `sync`, `land`) `-j` changes only how many repos run at once:
 - `rwv status --json` — per-repo records carry `path` (manifest-relative) and `absolute_path` (fully resolved on disk); status records are flat and have no `kind` field.
 - `rwv sync --json` / `rwv land --json` — one envelope whose `complete` is `true` when the op finished and cleared op-state; `refused` carries each judged line of a refusal with its choices. `land`'s per-repo outcome records carry `kind` (kebab-case discriminant), `path`, and `absolute_path`. Both exit 1 when a checkout the op could not prune is left on disk, even though the op completed.
 - `rwv doctor --json` — violations carry a kebab-case `kind` discriminant (and optional `sub_kind`); path fields are per-variant: per-repo variants carry `path` + `absolute_path`, `weave-root-identity-conflict` carries `root`, and `workweave-tree-integrity` carries `workweave_dir`. Integration findings appear on the `issues` array.

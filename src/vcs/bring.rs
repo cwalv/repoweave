@@ -288,6 +288,9 @@ pub enum Now {
 pub enum Why {
     /// What the write depends on is not what the caller saw.
     Moved,
+    /// A file was saved while the write ran, and the write put itself back;
+    /// the next run takes the save along.
+    Saved,
     HeldBy(PathBuf),
     Stopped,
     Interrupted,
@@ -327,6 +330,9 @@ impl std::fmt::Display for Why {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Moved => f.write_str("it moved since it was read"),
+            Self::Saved => f.write_str(
+                "a file there was saved while it ran; running it again takes the save along",
+            ),
             Self::HeldBy(dir) => write!(f, "the checkout at {} holds the branch", dir.display()),
             Self::Stopped => f.write_str("an operation is stopped there"),
             Self::Interrupted => f.write_str("an rwv write there was interrupted"),

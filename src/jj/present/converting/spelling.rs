@@ -121,6 +121,7 @@ impl LockedCopy {
             .map(|entry| entry.path(&index).to_string())
             .collect();
         let names = Names::new(top, &named);
+        let mut files = index::Files::of(&git, &index)?;
         let mut kept = Vec::new();
         for path in missed.into_iter().filter(|path| named.contains(path)) {
             let Some(owner) = names.owner(&path) else {
@@ -130,7 +131,7 @@ impl LockedCopy {
             let before = was.path_value(&at).block_on().or_failed("read a tree")?;
             let merged = index.entry_by_path_and_stage(path.as_str().into(), Stage::Unconflicted);
             let value = match owner == path && merged.is_some() {
-                true => match index::stored(&git, &index, &path)? {
+                true => match files.stored(&path)? {
                     Some(file) => tree_value(&file),
                     None => continue,
                 },
@@ -247,13 +248,15 @@ impl Below {
         let index = index::open(&git)?;
         let stay = paths_of(rest)?;
         let names = Names::new(&self.dir, &stay);
+        let mut files = index::Files::of(&git, &index)?;
         for path in waits {
             let strangers = names.strangers(path);
             let wanted = to
                 .path_value(&in_jj(path)?)
                 .block_on()
                 .or_failed("read a tree")?;
-            let is_the_same = index::stored(&git, &index, path)?
+            let is_the_same = files
+                .stored(path)?
                 .and_then(|file| tree_value(&file))
                 .is_some_and(|stands| Merge::normal(stands) == wanted);
             if !strangers.is_empty() && !is_the_same {

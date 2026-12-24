@@ -2,17 +2,57 @@
 //! staged is lost when a checkout moves. jj-lib's own index writers are
 //! private, rebuild it from a tree, and list new files as intent-to-add.
 
-use super::{filters, modes};
+use super::{blobs, filters, modes};
 use crate::jj::hold::Made;
-use crate::jj::{failed, oid, pending, OrFailed};
+use crate::jj::{failed, oid, pending, whole_trees, OrFailed};
 use crate::vcs::{BusyBy, CommitId, VcsError, Why};
 use gix::bstr::{BStr, ByteSlice};
 use gix::index::entry::{Flags, Mode, Stage, Stat};
 use gix::index::File;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub(in crate::jj) type Entries = BTreeMap<String, (Mode, gix::ObjectId)>;
+
+/// Files read already, by path: what each was found to hold, and its stat data
+/// from before it was read.
+pub(in crate::jj) type Read = BTreeMap<String, ((Mode, gix::ObjectId), Stat)>;
+
+/// What an index is to hold merged: a tree, listed once all its files are
+/// asked for, or what merged of one in conflict.
+pub(in crate::jj) struct Goal {
+    tree: Option<gix::ObjectId>,
+    files: OnceCell<Entries>,
+}
+
+impl Goal {
+    pub(in crate::jj) fn of_tree(tree: gix::ObjectId) -> Self {
+        Self {
+            tree: Some(tree),
+            files: OnceCell::new(),
+        }
+    }
+
+    pub(in crate::jj) fn of_files(files: Entries) -> Self {
+        Self {
+            tree: None,
+            files: OnceCell::from(files),
+        }
+    }
+
+    pub(in crate::jj) fn tree(&self) -> Option<gix::ObjectId> {
+        self.tree
+    }
+
+    #[cfg_attr(test, track_caller)]
+    pub(in crate::jj) fn files(&self, repo: &gix::Repository) -> Result<&Entries, VcsError> {
+        if let (None, Some(tree)) = (self.files.get(), self.tree) {
+            let _ = self.files.set(entries_of_tree(repo, tree)?);
+        }
+        Ok(self.files.get().expect("a goal has a tree or files"))
+    }
+}
 
 pub(in crate::jj) fn open(repo: &gix::Repository) -> Result<File, VcsError> {
     if never_written(repo) {
@@ -67,14 +107,10 @@ pub(in crate::jj) fn never_written(repo: &gix::Repository) -> bool {
 }
 
 /// Drop the stat data of each entry its file does not hold: git would call
-/// such a file clean unread. An entry of `put` has it unproven. One an edit was
-/// made to as the index was last written has it too: git reads such a file
+/// such a file clean unread. An entry of `put` can have it unproven. One an edit
+/// was made to as the index was last written has it too: git reads such a file
 /// while the index is no newer, and the one written next is newer.
-fn show_hidden_edits(
-    repo: &gix::Repository,
-    index: &mut File,
-    put: &BTreeSet<String>,
-) -> Result<(), VcsError> {
+fn show_hidden_edits(repo: &gix::Repository, index: &mut File, put: &Put) -> Result<(), VcsError> {
     let top = repo.workdir().expect("a checkout has files");
     let options = repo.stat_options().or_failed("read git's settings")?;
     let read_at = index.timestamp();
@@ -85,7 +121,8 @@ fn show_hidden_edits(
         .filter(|(_, entry)| entry.mode != Mode::COMMIT && entry.stat != Stat::default())
         .filter(|(_, entry)| {
             let path = entry.path(index).to_string();
-            (put.contains(&path) || entry.stat.is_racy(read_at, options))
+            !put.read.contains(&path)
+                && (put.unread.contains(&path) || entry.stat.is_racy(read_at, options))
                 && cut_off_by(top, &path).is_none()
                 && filters::stat_of(&top.join(&path))
                     .is_some_and(|now| entry.stat.matches(&now, options))
@@ -135,34 +172,165 @@ pub(in crate::jj) fn lock(repo: &gix::Repository) -> Result<Made, VcsError> {
 
 /// Write `index` as the checkout's own.
 pub(in crate::jj) fn write(repo: &gix::Repository, index: &mut File) -> Result<(), VcsError> {
-    write_put(repo, index, &BTreeSet::new())
+    write_put(repo, index, &Put::default(), None)
 }
 
-/// [`write`], where the entries of `put` say of their files what nothing has
-/// read there yet.
+/// The entries put in an index since it was read, by path.
+#[derive(Default)]
+struct Put {
+    /// They say of their files what nothing has read there yet.
+    unread: BTreeSet<String>,
+    /// Their files were read since, and after their stat data was taken.
+    read: BTreeSet<String>,
+}
+
+impl Put {
+    fn unread(paths: impl Iterator<Item = String>) -> Self {
+        Self {
+            unread: paths.collect(),
+            read: BTreeSet::new(),
+        }
+    }
+}
+
+/// [`write`], where the entries of `put` are new, and all entries make up `tree`
+/// where it is known.
 fn write_put(
     repo: &gix::Repository,
     index: &mut File,
-    put: &BTreeSet<String>,
+    put: &Put,
+    tree: Option<gix::ObjectId>,
 ) -> Result<(), VcsError> {
     let _lock = lock(repo)?;
     index.sort_entries();
     show_hidden_edits(repo, index, put)?;
     let staged = repo.git_dir().join("rwv-index");
-    write_to(index, &staged)?;
+    let known = index.remove_tree();
+    let mut cache = match tree {
+        Some(tree) => Some(cache_of(repo, tree, b"", known.as_ref())?),
+        None => None,
+    };
+    cache.iter_mut().for_each(sort_as_git_does);
+    write_with(index, cache.as_ref(), &staged)?;
     std::fs::rename(&staged, repo.index_path()).or_failed("write the index")
 }
 
 pub(in crate::jj) fn write_to(index: &mut File, at: &Path) -> Result<(), VcsError> {
     index.remove_tree();
-    let mut out = std::io::BufWriter::new(std::fs::File::create(at).or_failed("write the index")?);
-    index
-        .write_to(&mut out, gix::index::write::Options::default())
-        .or_failed("write the index")?;
-    std::io::Write::flush(&mut out).or_failed("write the index")
+    write_with(index, None, at)
+}
+
+/// Write `index`, which has no cache of its trees, with `cache` for one. gix
+/// has no way to give an index one, so it goes behind what gix writes.
+fn write_with(index: &File, cache: Option<&Cache>, at: &Path) -> Result<(), VcsError> {
+    use gix::index::write::{Extensions, Options};
+    const WHAT: &str = "write the index";
+    let mut bytes = Vec::new();
+    let options = Options {
+        extensions: Extensions::None,
+        skip_hash: true,
+    };
+    let (_, unhashed) = index.write_to(&mut bytes, options).or_failed(WHAT)?;
+    bytes.truncate(bytes.len() - unhashed.as_slice().len());
+    let whole =
+        |cache: &&Cache| cache.num_entries.map(|n| n as usize) == Some(index.entries().len());
+    if let Some(cache) = cache.filter(whole) {
+        cache.write_to(&mut bytes).or_failed(WHAT)?;
+    }
+    let mut hash = gix::hash::hasher(unhashed.kind());
+    hash.update(&bytes);
+    let hash = hash.try_finalize().or_failed(WHAT)?;
+    bytes.extend_from_slice(hash.as_slice());
+    std::fs::write(at, bytes).or_failed(WHAT)
+}
+
+/// git's cache of the trees an index makes.
+type Cache = gix::index::extension::Tree;
+
+/// The cache of `tree`, called `name` in the one above it: read where `known`,
+/// an earlier one, is of another tree.
+fn cache_of(
+    repo: &gix::Repository,
+    tree: gix::ObjectId,
+    name: &[u8],
+    known: Option<&Cache>,
+) -> Result<Cache, VcsError> {
+    const WHAT: &str = "read a tree";
+    if let Some(known) = known.filter(|known| known.id == tree && known.num_entries.is_some()) {
+        return Ok(known.clone());
+    }
+    if name.is_empty() && known.is_none() {
+        whole_trees::is_listed();
+    }
+    let mut files = 0;
+    let mut children = Vec::new();
+    let read = repo.find_tree(tree).or_failed(WHAT)?;
+    for entry in read.iter() {
+        let entry = entry.or_failed(WHAT)?;
+        if !entry.mode().is_tree() {
+            files += 1;
+            continue;
+        }
+        let name = entry.filename().as_bytes();
+        let known = known.and_then(|known| {
+            let at = known
+                .children
+                .binary_search_by(|child| child.name.as_slice().cmp(name));
+            at.ok().map(|at| &known.children[at])
+        });
+        let child = cache_of(repo, entry.object_id(), name, known)?;
+        files += child.num_entries.unwrap_or_default();
+        children.push(child);
+    }
+    Ok(Cache {
+        name: name.into(),
+        id: tree,
+        num_entries: Some(files),
+        children,
+    })
+}
+
+/// Git keeps the trees below one shortest name first, where gix reads them by
+/// name alone.
+fn sort_as_git_does(cache: &mut Cache) {
+    let below = &mut cache.children;
+    below.sort_by(|a, b| (a.name.len(), &a.name).cmp(&(b.name.len(), &b.name)));
+    below.iter_mut().for_each(sort_as_git_does);
+}
+
+/// The tree the entries of `index` make up, where git's cache in it says one.
+/// Every change git makes to an entry drops the trees above it from the cache,
+/// and so does an entry that is unmerged or only intended.
+pub(in crate::jj) fn tree_of(index: &gix::index::State) -> Option<gix::ObjectId> {
+    let whole = index.tree()?;
+    let all_known = whole.num_entries.map(|n| n as usize) == Some(index.entries().len());
+    all_known.then_some(whole.id)
+}
+
+/// Each path at which `staged`, what `index` holds, differs from `tree`, with
+/// what the tree has there and what is staged.
+#[cfg_attr(test, track_caller)]
+pub(in crate::jj) fn staged_over(
+    repo: &gix::Repository,
+    index: &File,
+    staged: &Entries,
+    tree: gix::ObjectId,
+) -> Result<Vec<blobs::Changed>, VcsError> {
+    if let Some(own) = tree_of(index) {
+        return blobs::changes(repo, Some(tree), own);
+    }
+    let held = entries_of_tree(repo, tree)?;
+    let differing = differing(&held, staged).into_iter();
+    Ok(differing
+        .map(|path| {
+            let (was, now) = (held.get(&path).copied(), staged.get(&path).copied());
+            (path, was, now)
+        })
+        .collect())
 }
 
 /// Every file of `commit`'s tree.
+#[cfg_attr(test, track_caller)]
 pub(in crate::jj) fn entries_of(
     repo: &gix::Repository,
     commit: &CommitId,
@@ -176,6 +344,7 @@ pub(in crate::jj) fn entries_of(
     entries_in(repo, tree, &format!("read the files of commit {commit}"))
 }
 
+#[cfg_attr(test, track_caller)]
 pub(in crate::jj) fn entries_of_tree(
     repo: &gix::Repository,
     tree: gix::ObjectId,
@@ -183,6 +352,7 @@ pub(in crate::jj) fn entries_of_tree(
     entries_in(repo, tree, "read a tree")
 }
 
+#[cfg_attr(test, track_caller)]
 fn entries_in(
     repo: &gix::Repository,
     tree: gix::ObjectId,
@@ -191,7 +361,7 @@ fn entries_in(
     if tree == gix::ObjectId::empty_tree(repo.object_hash()) {
         return Ok(Entries::new());
     }
-    let state = repo.index_from_tree(&tree).or_failed(what)?;
+    let state = whole_trees::list(repo, tree, what)?;
     Ok(state
         .entries()
         .iter()
@@ -238,24 +408,33 @@ fn drop_paths<'a>(index: &mut File, paths: impl IntoIterator<Item = &'a String>)
     index.remove_entries(|_, path, _| paths.contains(path.as_bytes()));
 }
 
-/// Bring the index from the tree holding `from` to the one holding `to`: what
-/// is staged on a path the move does not change stays staged.
+/// Bring the index from the tree `from`, `None` the empty one, to `to`: what is
+/// staged on a path the move does not change stays staged.
 pub(in crate::jj) fn bring(
     repo: &gix::Repository,
-    from: &Entries,
-    to: &Entries,
+    from: Option<gix::ObjectId>,
+    to: gix::ObjectId,
 ) -> Result<(), VcsError> {
-    let changed = differing(from, to);
+    let changed = blobs::changes(repo, from, to)?;
     let mut index = open(repo)?;
-    let outside = super::sparse::outside(repo, &index, to.keys())?;
-    drop_paths(&mut index, &changed);
-    for path in &changed {
-        if let Some(entry) = to.get(path) {
+    let stood_at_from = match from {
+        Some(from) => tree_of(&index) == Some(from),
+        None => index.entries().is_empty(),
+    };
+    let outside = super::sparse::outside(repo, &index, changed.iter().map(|(path, ..)| path))?;
+    drop_paths(&mut index, changed.iter().map(|(path, ..)| path));
+    for (path, _, goes) in &changed {
+        if let Some(entry) = goes {
             let flags = outside_flags(&outside, path);
             put_flagged(&mut index, path, flags, *entry, stat_of(repo, path));
         }
     }
-    write_put(repo, &mut index, &changed.into_iter().collect())
+    write_put(
+        repo,
+        &mut index,
+        &Put::unread(changed.into_iter().map(|(path, ..)| path)),
+        stood_at_from.then_some(to),
+    )
 }
 
 /// The files of `head` that `index` has too. A merge that stopped took what it
@@ -265,15 +444,18 @@ pub(in crate::jj) fn still_indexed(mut head: Entries, index: &File) -> Entries {
     head
 }
 
-/// Rebuild the index as `to`, each of `conflicts` unmerged, dropping whatever
-/// was staged.
+/// Rebuild the index as `goal`, each of `conflicts` unmerged, dropping whatever
+/// was staged. A file of `read` is not read again while its stat data stays as
+/// it was in every field.
 pub(in crate::jj) fn reset_unmerged(
     repo: &gix::Repository,
-    to: &Entries,
+    goal: &Goal,
     conflicts: &BTreeMap<String, Stages>,
+    read: &Read,
 ) -> Result<(), VcsError> {
+    let to = goal.files(repo)?;
     let mut index = open(repo)?;
-    let was: BTreeMap<String, ((Mode, gix::ObjectId), Stat)> = index
+    let was: Read = index
         .entries()
         .iter()
         .filter(|e| e.stage() == Stage::Unconflicted && e.stat != Stat::default())
@@ -281,11 +463,14 @@ pub(in crate::jj) fn reset_unmerged(
         .collect();
     let outside = super::sparse::outside(repo, &index, to.keys())?;
     index.remove_entries(|_, _, _| true);
-    let mut unread = BTreeSet::new();
+    let mut put = Put::default();
     for (path, entry) in to.iter().filter(|(path, _)| !conflicts.contains_key(*path)) {
         let stat = stat_of(repo, path);
-        if was.get(path) != Some(&(*entry, stat)) {
-            unread.insert(path.clone());
+        let now = Some(&(*entry, stat));
+        if read.get(path) == now {
+            put.read.insert(path.clone());
+        } else if was.get(path) != now {
+            put.unread.insert(path.clone());
         }
         let flags = outside_flags(&outside, path);
         put_flagged(&mut index, path, flags, *entry, stat);
@@ -293,7 +478,8 @@ pub(in crate::jj) fn reset_unmerged(
     for (path, stages) in conflicts {
         put_stages(&mut index, path, stages);
     }
-    write_put(repo, &mut index, &unread)
+    let tree = goal.tree().filter(|_| conflicts.is_empty());
+    write_put(repo, &mut index, &put, tree)
 }
 
 /// The paths marked as left out of the checkout's sparse set.
@@ -415,8 +601,8 @@ pub(in crate::jj) fn put_versions(
             Versions::Unmerged(stages) => put_stages(&mut index, path, stages),
         }
     }
-    let put = paths.iter().map(|(path, _)| path.clone()).collect();
-    write_put(repo, &mut index, &put)
+    let put = Put::unread(paths.iter().map(|(path, _)| path.clone()));
+    write_put(repo, &mut index, &put, None)
 }
 
 fn put_stages(index: &mut File, path: &str, stages: &Stages) {
@@ -496,6 +682,36 @@ pub(in crate::jj) fn changed_tree(
         }
     }
     written(repo, tree)
+}
+
+/// `tree` with each file of `changes` made to it: one that goes and that it
+/// does not hold changes nothing, a directory of that name included.
+pub(in crate::jj) fn changed_files(
+    repo: &gix::Repository,
+    tree: gix::ObjectId,
+    mut changes: Changes,
+) -> Result<gix::ObjectId, VcsError> {
+    for path in changes.keys().cloned().collect::<Vec<_>>() {
+        if changes[&path].is_none() && blobs::version_at(repo, Some(tree), &path)?.is_none() {
+            changes.remove(&path);
+        }
+    }
+    match changes.is_empty() {
+        true => Ok(tree),
+        false => changed_tree(repo, tree, &changes),
+    }
+}
+
+/// An index of the files of `tree`, none of them read.
+pub(in crate::jj) fn of_tree(
+    repo: &gix::Repository,
+    tree: gix::ObjectId,
+) -> Result<File, VcsError> {
+    if tree == gix::ObjectId::empty_tree(repo.object_hash()) {
+        let empty = gix::index::State::new(repo.object_hash());
+        return Ok(File::from_state(empty, repo.index_path()));
+    }
+    whole_trees::list(repo, tree, "read a tree")
 }
 
 pub(in crate::jj) fn is_directory(
@@ -599,6 +815,14 @@ impl<'r> Files<'r> {
         self.converter.to_file(path, stored)
     }
 
+    /// The blob git would store for the file at `path`, stored.
+    pub(in crate::jj) fn stored(&mut self, path: &str) -> Result<Version, VcsError> {
+        let repo = self.repo;
+        self.read(path, |bytes| {
+            Ok(repo.write_blob(bytes).or_failed("store a file")?.detach())
+        })
+    }
+
     /// What git would call the file at `path`, nothing stored.
     pub(in crate::jj) fn entry(&mut self, path: &str) -> Result<Version, VcsError> {
         self.read(path, blob_id)
@@ -610,15 +834,13 @@ pub(in crate::jj) fn blob_id(bytes: &[u8]) -> Result<gix::ObjectId, VcsError> {
         .or_failed("name a file's content")
 }
 
-/// The blob git would store for the file at `path`, stored.
+/// [`Files::stored`], of one file.
 pub(in crate::jj) fn stored(
     repo: &gix::Repository,
     index: &File,
     path: &str,
-) -> Result<Option<(Mode, gix::ObjectId)>, VcsError> {
-    Files::of(repo, index)?.read(path, |bytes| {
-        Ok(repo.write_blob(bytes).or_failed("store a file")?.detach())
-    })
+) -> Result<Version, VcsError> {
+    Files::of(repo, index)?.stored(path)
 }
 
 /// [`Staging`](crate::vcs::Staging), on git's index.

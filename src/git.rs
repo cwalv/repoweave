@@ -35,6 +35,7 @@ mod conflict_markers;
 mod handle;
 mod history;
 mod integrate;
+mod leave;
 pub(crate) use integrate::INTEGRATION_FILE;
 mod linked;
 mod merge;
@@ -2897,6 +2898,10 @@ impl Vcs for GitVcs {
     }
 
     fn project_store(&self) -> Option<&dyn crate::vcs::ProjectStore> {
+        Some(self)
+    }
+
+    fn leaving(&self) -> Option<&dyn crate::vcs::Leaving> {
         Some(self)
     }
 
@@ -7047,6 +7052,24 @@ mod population_tests {
 
         assert_eq!(born.ref_origin, Some(RefOrigin::Adopted));
         assert_eq!(git(repo, &["rev-parse", "p--w"]), before);
+    }
+
+    #[test]
+    fn a_nested_repository_is_no_file_a_create_wrote() {
+        let (_tmp, repo) = repo_with(
+            &[("a.txt", b"a\n"), ("b.txt", b"b\n")],
+            "",
+            LineEndings::Verbatim,
+        );
+        commit_link_and_nested(&repo);
+        let mut placer = Writing {
+            bytes: BTreeMap::from([("a.txt".to_owned(), b"a\n".to_vec())]),
+            ..Writing::default()
+        };
+
+        let placed = create_placed(&repo, "p--w", &mut placer).placed.unwrap();
+
+        assert_eq!((placed.kept.len(), placed.written), (1, 2));
     }
 
     fn tracked_files_are_the_tree_with_its_kinds_and_identities_only_on_files(

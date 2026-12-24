@@ -576,7 +576,7 @@ fn judge_files(home: &Session, b: &mut Bring) -> Result<Vec<EditsDropped>, NotRe
     let state = index::open(&git)?;
     let mut converter = Converter::of_files(&git, &left, &gains)?;
     for path in writes.iter().filter(|path| gains.contains_key(*path)) {
-        converter.refuse_unhonoured(path)?;
+        converter.refuse_unhonoured(path, gains[path])?;
     }
     let moved = match b.kept.is_empty() {
         true => None,
@@ -641,8 +641,9 @@ fn judge_files(home: &Session, b: &mut Bring) -> Result<Vec<EditsDropped>, NotRe
         });
     }
     let mut overlapping = Vec::new();
+    let mut on_disk = index::Files::of(&git, &state)?;
     for path in writes.into_iter().filter(|path| !goes_back(path)) {
-        if index::stored(&git, &state, &path)?.as_ref() != left.get(&path) {
+        if on_disk.stored(&path)?.as_ref() != left.get(&path) {
             overlapping.push(edited_and_moved(path));
         }
     }
@@ -2750,12 +2751,12 @@ mod tests {
     }
 
     #[test]
-    fn an_undo_that_writes_a_file_rwv_cannot_convert_is_refused_by_name_and_by_the_check() {
+    fn an_undo_that_writes_a_file_git_cannot_convert_is_refused_by_name_and_by_the_check() {
         let f = Fixture::new();
         let seat = f.checkout("seat");
         f.advance(&seat, "seat", &f.next);
         let entry = f.advance(&seat, "seat", &f.base);
-        declare(&f, "added working-tree-encoding=ISO-8859-1");
+        declare(&f, "added working-tree-encoding=NONSENSE");
         for dir in [&f.home, &seat] {
             head_op(dir);
         }
@@ -2769,9 +2770,32 @@ mod tests {
                 panic!("not refused: {refused:?}");
             };
             let why = format!("{why:#}");
-            assert!(why.contains("added") && why.contains("ISO-8859-1"), "{why}");
+            assert!(why.contains("added") && why.contains("NONSENSE"), "{why}");
             assert!(f.everything() == was, "a refused undo wrote something");
         }
+    }
+
+    #[test]
+    fn an_undo_writes_a_file_only_git_converts_as_git_does() {
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        git(&f.home, &["checkout", "-q", "--detach"]);
+        write(&f.home, "latin", "h\u{e9}\n");
+        git(&f.home, &["add", "latin"]);
+        git(&f.home, &["commit", "-q", "-m", "latin"]);
+        let latin = id(&f.home, "HEAD");
+        git(&f.home, &["checkout", "-q", "main"]);
+        f.advance(&seat, "seat", &latin);
+        let entry = f.advance(&seat, "seat", &f.base);
+        declare(&f, "latin working-tree-encoding=ISO-8859-1");
+        for dir in [&f.home, &seat] {
+            head_op(dir);
+        }
+
+        f.undo(&entry);
+
+        assert_eq!(std::fs::read(seat.join("latin")).unwrap(), b"h\xe9\n");
+        stands(&seat, "seat", &latin, "");
     }
 
     /// Do an undo in a process of its own that is killed at `step`.

@@ -3807,7 +3807,8 @@ fn a_set_back_project_repo_is_named_set_back_alone() {
 }
 
 /// Each run of every leaf of rwv's command tree the sweep below makes, as the
-/// words after `rwv`; `<other>` is a repository no weave holds.
+/// words after `rwv`; `<other>` is a repository no weave holds, `<primary>`
+/// the primary's root.
 const SWEPT: &[(&str, &[&[&str]])] = &[
     (
         "activate",
@@ -3918,6 +3919,14 @@ const SWEPT: &[(&str, &[&[&str]])] = &[
     ("land", &[&["land"]]),
     ("cherry-pick", &[&["cherry-pick", "HEAD"]]),
     ("adopt", &[&["adopt", "/nowhere/projects/web"]]),
+    (
+        "leave",
+        &[
+            &["leave", LIB],
+            &["-C", "<primary>", "leave", LIB],
+            &["-C", "<primary>", "leave", "--all"],
+        ],
+    ),
     ("fetch", &[&["fetch"]]),
     ("pull", &[&["pull"]]),
     (
@@ -4055,6 +4064,7 @@ fn sweep(swept: Swept) {
                 .iter()
                 .map(|a| match *a {
                     "<other>" => other_url.as_str(),
+                    "<primary>" => f.primary.to_str().unwrap(),
                     a => a,
                 })
                 .collect();

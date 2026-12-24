@@ -3,7 +3,7 @@
 //! commit it stood on, and leaves the files and the index for whoever opens
 //! the checkout next.
 
-use super::engine::{self, in_the_way, index_entries, jj_id, rwv_id, Session, Settle};
+use super::engine::{self, in_the_way_between, jj_id, rwv_id, Session, Settle};
 use super::present::{head, index, stops};
 use super::write::Said;
 use super::{commit_id, failed, gix_at, other_versions, pending, waiting, OrFailed};
@@ -24,11 +24,11 @@ use std::sync::Arc;
 /// What jj-lib logs in git's reflogs for each ref it moves.
 pub(super) const EXPORTED: &str = "export from jj";
 
-struct LogLine {
+pub(super) struct LogLine {
     from: CommitId,
-    to: CommitId,
+    pub(super) to: CommitId,
     seconds: i64,
-    message: String,
+    pub(super) message: String,
 }
 
 /// Whether the checkout waits on something, stopped by git or by rwv's own
@@ -38,7 +38,7 @@ fn waits(git_dir: &Path) -> Result<bool, VcsError> {
     Ok(recorded || stops::kind(git_dir).is_some() || waiting::read(git_dir)?.is_some())
 }
 
-fn log_of(repo: &gix::Repository, name: &str) -> Result<Vec<LogLine>, VcsError> {
+pub(super) fn log_of(repo: &gix::Repository, name: &str) -> Result<Vec<LogLine>, VcsError> {
     let Some(found) = repo.try_find_reference(name).or_failed("read a ref")? else {
         return Ok(Vec::new());
     };
@@ -291,11 +291,11 @@ impl Session {
                 why: HeldWhy::EditedAndMoved,
             })
             .collect();
-        held.extend(in_the_way(
+        held.extend(in_the_way_between(
             &self.git,
             &index::open(&self.git)?,
-            &index_entries(&self.git, from.as_ref())?,
-            &index_entries(&self.git, to.commit())?,
+            from.as_ref(),
+            to.commit(),
         )?);
         if !held.is_empty() {
             return Err(VcsError::refused(self.dir(), Why::EditsHeld(held)));

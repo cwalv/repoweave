@@ -20,12 +20,18 @@ fn free_place(home: &Path) -> PathBuf {
         .expect("some number is free")
 }
 
+/// Each store moved aside in `home`.
+pub(super) fn standing_in(home: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(home).into_iter().flatten();
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(ASIDE))
+        .map(|entry| entry.path())
+        .collect()
+}
+
 fn is_set_aside_in(home: &Path) -> bool {
-    std::fs::read_dir(home).is_ok_and(|entries| {
-        entries
-            .filter_map(Result::ok)
-            .any(|entry| entry.file_name().to_string_lossy().starts_with(ASIDE))
-    })
+    !standing_in(home).is_empty()
 }
 
 fn branch_keeping(home: &Path, id: &CommitId) -> String {

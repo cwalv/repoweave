@@ -12,6 +12,7 @@ use jj_lib::matchers::{Matcher as _, PrefixMatcher};
 use jj_lib::repo_path::{RepoPath, RepoPathBuf};
 use jj_lib::working_copy::LockedWorkingCopy;
 use pollster::FutureExt as _;
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
@@ -142,13 +143,24 @@ impl FileSet {
     /// Of the checkout `index` is of once it has `gains` and is left with
     /// `conflicts`, the files at `cleared` gone. git writes an unresolved file
     /// wherever it lies, and leaves a submodule's directory as it stands.
-    pub(in crate::jj) fn of(
+    pub(in crate::jj) fn of<G: Borrow<Entries>>(
         repo: &gix::Repository,
         index: &gix::index::File,
-        gains: &Entries,
+        gains: impl FnOnce() -> Result<G, VcsError>,
         conflicts: &BTreeMap<String, Stages>,
         cleared: &BTreeSet<String>,
     ) -> Result<Self, VcsError> {
+        let leaves_out = has_rules(repo)
+            || conflicts.values().any(is_pointer)
+            || !index::skipped(index).is_empty();
+        if !leaves_out {
+            return Ok(Self {
+                inside: BTreeSet::new(),
+                outside: BTreeSet::new(),
+            });
+        }
+        let gains = gains()?;
+        let gains: &Entries = gains.borrow();
         let gained = || gains.keys().chain(conflicts.keys());
         let mut outside = outside_once(repo, index, gained(), cleared)?;
         for (path, stages) in conflicts {

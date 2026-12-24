@@ -197,27 +197,25 @@ pub(super) fn info(repo: &gix::Repository, id: &CommitId) -> Result<CommitInfo, 
 /// compares changes.
 fn patch(
     repo: &gix::Repository,
-    from: &index::Entries,
-    to: &index::Entries,
+    from: Option<&CommitId>,
+    to: &CommitId,
 ) -> Result<Option<String>, VcsError> {
-    let paths = index::differing(from, to);
-    if paths.is_empty() {
+    let changed = blobs::changes_between(repo, from, Some(to))?;
+    if changed.is_empty() {
         return Ok(None);
     }
+    let read = |version: index::Version| -> Result<Vec<u8>, VcsError> {
+        match version {
+            Some((mode, id)) if mode != gix::index::entry::Mode::COMMIT => index::text(repo, id),
+            Some((_, id)) => Ok(id.to_string().into_bytes()),
+            None => Ok(Vec::new()),
+        }
+    };
+    let mode = |version: index::Version| version.map(|(mode, _)| mode.bits());
     let mut text = String::new();
-    for path in paths {
-        let read = |entries: &index::Entries| -> Result<Vec<u8>, VcsError> {
-            match entries.get(&path) {
-                Some((mode, id)) if *mode != gix::index::entry::Mode::COMMIT => {
-                    index::text(repo, *id)
-                }
-                Some((_, id)) => Ok(id.to_string().into_bytes()),
-                None => Ok(Vec::new()),
-            }
-        };
-        let (was, now) = (read(from)?, read(to)?);
-        let modes = |e: &index::Entries| e.get(&path).map(|(mode, _)| mode.bits());
-        text.push_str(&format!("{path} {:?} {:?}\n", modes(from), modes(to)));
+    for (path, was, now) in changed {
+        text.push_str(&format!("{path} {:?} {:?}\n", mode(was), mode(now)));
+        let (was, now) = (read(was)?, read(now)?);
         let input = gix::diff::blob::InternedInput::new(was.as_slice(), now.as_slice());
         let diff = gix::diff::blob::Diff::compute(gix::diff::blob::Algorithm::Myers, &input);
         for hunk in diff.hunks() {
@@ -532,22 +530,16 @@ impl History for JjHistory {
     fn changed_paths(&self, from: &CommitId, to: &CommitId) -> Result<Vec<String>, VcsError> {
         let repo = self.repo()?;
         self.held_by(&repo, &[from, to])?;
-        Ok(index::differing(
-            &index::entries_of(&repo, from)?,
-            &index::entries_of(&repo, to)?,
-        ))
+        let changed = blobs::changes_between(&repo, Some(from), Some(to))?;
+        Ok(changed.into_iter().map(|(path, ..)| path).collect())
     }
 
     fn diff(&self, from: &CommitId, to: &CommitId) -> Result<String, VcsError> {
         let repo = self.repo()?;
         self.held_by(&repo, &[from, to])?;
-        let (was, now) = (
-            index::entries_of(&repo, from)?,
-            index::entries_of(&repo, to)?,
-        );
         let mut text = String::new();
-        for path in index::differing(&was, &now) {
-            file_diff(&repo, &path, was.get(&path), now.get(&path), &mut text)?;
+        for (path, was, now) in blobs::changes_between(&repo, Some(from), Some(to))? {
+            file_diff(&repo, &path, was.as_ref(), now.as_ref(), &mut text)?;
         }
         Ok(text.trim_end().to_owned())
     }
@@ -595,11 +587,7 @@ impl History for JjHistory {
             if commit.parents.len() > 1 {
                 return Ok(None);
             }
-            let from = match commit.parents.first() {
-                Some(parent) => index::entries_of(&repo, parent)?,
-                None => index::Entries::new(),
-            };
-            patch(&repo, &from, &index::entries_of(&repo, id)?)
+            patch(&repo, commit.parents.first(), id)
         };
         let mut theirs = Vec::new();
         for commit in self.commits(among)? {
@@ -625,11 +613,7 @@ impl History for JjHistory {
             return Ok(found);
         };
         if let Some(base) = info(&repo, oldest)?.parents.first() {
-            found.combined = twin(patch(
-                &repo,
-                &index::entries_of(&repo, base)?,
-                &index::entries_of(&repo, newest)?,
-            )?);
+            found.combined = twin(patch(&repo, Some(base), newest)?);
         }
         Ok(found)
     }

@@ -8,6 +8,8 @@ mod disk_scan_names_test;
 mod fetch_moved_tag_test;
 mod fetch_unconfirmed_cause_test;
 mod git_stdout_fidelity_test;
+#[cfg(all(feature = "jj-engine", unix))]
+mod jj_encoded_file_test;
 #[cfg(feature = "jj-engine")]
 mod jj_landed_content_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]
@@ -16,6 +18,8 @@ mod jj_landings_at_once_test;
 mod jj_log_test;
 #[cfg(feature = "jj-engine")]
 mod jj_moved_checkout_test;
+#[cfg(all(feature = "jj-engine", feature = "test-pause"))]
+mod jj_no_file_locks_test;
 #[cfg(feature = "jj-engine")]
 mod jj_other_versions_test;
 #[cfg(all(feature = "jj-engine", unix))]

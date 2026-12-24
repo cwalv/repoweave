@@ -16,6 +16,7 @@ doctor unreadable_status_test::workweave_create_refuses_over_a_parent_checkout_t
 doctor unreadable_status_test::workweave_create_says_a_parent_checkout_did_not_read	git	holds: doctor unreadable_status_test::workweave_create_refuses_over_a_parent_checkout_that_does_not_read_and_leaves_nothing
 lib jj	jj	none: unit tests of code built only with the engine; the git engine's code has its own unit tests beside it
 lib oplog	jj	none: unit tests of the operation log, which only a build with the engine writes
+scenario scenario_harness_test::a_carry_met_by_a_save_says_so	jj	holds: scenario scenario_harness_test::a_save_made_while_the_carry_writes_stands_as_a_conflict_with_the_carried_version (the save is kept; the git engine takes it along and has nothing to say)
 scenario scenario_harness_test::an_untracked_file_in_the_way_of_the_merge_is_named	git	holds: scenario scenario_harness_test::an_untracked_file_in_the_way_of_a_merge_with_no_conflict_is_named (the refusal, the file with its own text, and the printed continue once it is gone; there is no stop at an rwv.toml that does not parse to come first)
 scenario scenario_harness_test::cherry_pick_a_key_the_text_merge_moved_aborts	git	holds: scenario scenario_harness_test::cherry_pick_stopped_in_the_project_repo_is_put_back_by_abort (the printed abort of a port stopped in the project repo; the stop is at another file, since rwv.toml merges by meaning)
 scenario scenario_harness_test::cherry_pick_two_tables_stop_aborts	git	holds: scenario scenario_harness_test::cherry_pick_stopped_in_the_project_repo_is_put_back_by_abort (the printed abort of a port stopped in the project repo; the stop is at another file, since rwv.toml merges by meaning)
@@ -39,10 +40,12 @@ sync land_drift_test::a_walk_away_from_a_carry_whose_backup_lost_its_name_names_
 sync land_drift_test::both_notes_stand_in_a_project_manifest_edited_while_its_branch_moved	jj	holds: sync land_drift_test::a_project_manifest_left_conflicted_by_the_merge_is_unresolved
 sync status_of_a_moved_checkout_test::status_leaves_a_refresh_killed_after_its_files_to_the_next_writing_verb	git	holds: vcs jj_moved_checkout_test::verbs_that_only_read_name_a_write_a_kill_cut_short_and_lock_settles_it
 sync status_of_a_moved_checkout_test::status_leaves_a_refresh_killed_before_its_files_to_the_next_writing_verb	git	holds: vcs jj_moved_checkout_test::verbs_that_only_read_name_a_write_a_kill_cut_short_and_lock_settles_it
+vcs jj_encoded_file_test	jj	none: on the git engine git converts every file itself, whatever its encoding
 vcs jj_landed_content_test	jj	none: a commit made by git is converted by git as it is made; only a tool that converts nothing makes a commit holding a file as it stood on disk
 vcs jj_landings_at_once_test	jj	none: each verb's entry in the operation log holds a workspace while it runs, and only the jj engine writes that log
 vcs jj_log_test	jj	none: what an entry of the operation log says, and only the jj engine writes that log
 vcs jj_moved_checkout_test	jj	holds: sync status_of_a_moved_checkout_test::status_names_a_move_made_elsewhere_and_the_next_writing_verb_brings_it
+vcs jj_no_file_locks_test	jj	none: only the jj engine holds a file lock on a store; the git engine writes through git, whose lock files need none
 vcs jj_other_versions_test	jj	none: a store that a jj of another release wrote to exists only on the jj engine; the oldest git rwv supports is held by vcs_tool_floor_test
 vcs jj_restored_repository_test	jj	none: a jj store naming commits that a repository put back from an older copy lacks exists only on the jj engine
 vcs jj_stop_ended_by_git_test	jj	none: the test is that a verb which only reads opens no jj session over a stop git ended, and the git engine has no session to open
@@ -50,3 +53,5 @@ vcs jj_undo_test	jj	holds: vcs undo_on_git_test (the refusal of an undo after a 
 vcs jj_unopened_checkout_test	jj	holds: doctor unreadable_status_test::workweave_create_says_a_parent_checkout_did_not_read (a checkout the engine cannot read, named by its verbs; not each of land, sync and lock)
 vcs jj_write_race_test	jj	holds: sync crash_matrix_test (the kill at each step; not a git commit, an editor's save or a jj command beside the write)
 vcs undo_on_git_test	git	holds: vcs jj_undo_test (the undo of a landing the log holds; the git build keeps no log, so this test is the refusal)
+weave leave_test::a_write_cut_short_in_a_checkout_refuses_until_it_is_finished	git	holds: lib jj::leave_tests::a_write_cut_short_is_ended_before_the_store_goes (the write is ended and nothing is lost; the jj engine ends it itself, so nothing refuses)
+weave leave_test::on_jj	jj	holds: weave leave_test::a_repository_that_is_left_keeps_its_edits_and_worktrees_and_loses_rwvs_log (what stays and what of rwv's goes; not the commits only jj lists, the log's entries or the lock on the store, which only the jj engine makes)

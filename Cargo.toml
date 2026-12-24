@@ -45,7 +45,7 @@ test = true
 test-pause = []
 # Runs every verb on the jj-lib backend in `src/jj`. A build with test-pause
 # too stays on git's where RWV_TEST_ENGINE=git.
-jj-engine = ["dep:jj-lib", "dep:gix", "dep:pollster", "dep:futures"]
+jj-engine = ["dep:jj-lib", "dep:gix", "dep:pollster", "dep:futures", "dep:tempfile"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
@@ -106,6 +106,7 @@ jj-lib = { version = "=0.48.0", optional = true }
 gix = { version = "=0.90.0", optional = true, default-features = false, features = ["status", "revision", "index", "attributes", "excludes", "merge", "sha1", "worktree-mutation"] }
 pollster = { version = "0.4", optional = true }
 futures = { version = "0.3", optional = true }
+tempfile = { version = "3", optional = true }
 # rwv-each's children run in a process group (Unix) or job object (Windows)
 # so a timeout or Ctrl-C reaches every descendant. Default features pull in
 # `tracing` and the tokio API; neither is wanted.

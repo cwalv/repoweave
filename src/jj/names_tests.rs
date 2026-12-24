@@ -755,6 +755,19 @@ fn a_commit_holding_a_name_of_gits_or_jjs_own_is_refused_before_anything_moves()
 }
 
 #[test]
+fn a_name_of_jjs_own_that_head_holds_and_the_index_does_not_is_refused_too() {
+    let name = "sub/.JJ/x";
+    let repo = Repo::new(&[&[("a", "1"), (name, "p")], &[("a", "2"), (name, "p")]]);
+    git(&repo.dir, &["rm", "-q", name]);
+    let refused = repo.advance(1).map(|_| ()).unwrap_err();
+    let said = format!("{refused:#}");
+    assert!(said.contains(repo.commits[1].as_str()), "{said}");
+    assert!(said.contains("the git engine handles it"), "{said}");
+    repo.holds(&[("a", "1")]);
+    repo.stands_on(0);
+}
+
+#[test]
 fn a_repository_that_tracks_a_name_of_jjs_own_is_refused_at_open() {
     for name in [".jj/x", "sub/.JJ/x"] {
         let repo = Repo::new(&[&[("a", "1")]]);

@@ -26,10 +26,10 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 /// In a checkout's git directory: what a write is replacing there.
-const ASIDE: &str = "rwv-store-old";
+pub(super) const ASIDE: &str = "rwv-store-old";
 /// In a store: the writes given up because they could be neither finished nor
 /// put back, each in a directory by its number.
-const GIVEN_UP: &str = "rwv-store-given-up";
+pub(super) const GIVEN_UP: &str = "rwv-store-given-up";
 
 thread_local! {
     /// Whether what is settled is part of a verb whose whole is told of at once.
@@ -605,6 +605,17 @@ pub(super) fn enter(repo: &gix::Repository) -> Result<Hold, VcsError> {
     Ok(hold)
 }
 
+/// [`enter`], for a call that holds other stores too, under the rule of
+/// [`Hold::take_beside`].
+pub(super) fn enter_beside(repo: &gix::Repository) -> Result<Hold, VcsError> {
+    if let Some(hold) = Hold::standing(repo) {
+        return Ok(hold);
+    }
+    let hold = Hold::take_beside(repo)?;
+    settle(&hold)?;
+    Ok(hold)
+}
+
 /// A write a kill left in the store: what it was, whether it is finished or put
 /// back, and where that leaves each checkout it was in.
 pub(super) struct Left {
@@ -683,11 +694,12 @@ fn same_place(a: &Path, b: &Path) -> bool {
 /// Finish, or put back, what a killed call left half written in the store. A
 /// write some process has under way is left to it.
 pub(super) fn recover(repo: &gix::Repository) -> Result<(), VcsError> {
-    let left = hold::names_something(repo.common_dir());
-    if !left && !note_in(repo.common_dir()).exists() {
+    let cut_short = || note_in(repo.common_dir()).exists();
+    if !hold::names_something(repo.common_dir()) && !cut_short() {
         return Ok(());
     }
-    match Hold::try_take(repo)? {
+    crate::test_pause::point("store-looked-at");
+    match Hold::try_take(repo, cut_short)? {
         Some(hold) => settle(&hold),
         None => Ok(()),
     }

@@ -10,14 +10,14 @@ use jj_lib::repo::{MutableRepo, Repo as _};
 use pollster::FutureExt as _;
 use std::path::{Path, PathBuf};
 
-struct Pushed {
+pub(super) struct Pushed {
     _tmp: tempfile::TempDir,
-    root: PathBuf,
-    home: PathBuf,
+    pub(super) root: PathBuf,
+    pub(super) home: PathBuf,
 }
 
 /// A clone on `main` with all it holds on its remote, taken in by rwv.
-fn pushed() -> Pushed {
+pub(super) fn pushed() -> Pushed {
     let tmp = crate::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     let home = root.join("home");
@@ -38,7 +38,7 @@ fn pushed() -> Pushed {
     }
 }
 
-fn sync(dir: &Path) {
+pub(super) fn sync(dir: &Path) {
     drop(Session::open(dir).unwrap());
 }
 
@@ -76,7 +76,7 @@ fn heads_jjs_log(home: &Path, commit: &str) -> bool {
 
 /// `jj commit -m <message>`, where the files hold `text` at `file`, which jj
 /// tracks: jj's new working copy stands on what it made, whose id is returned.
-fn jj_commit(dir: &Path, file: &str, message: &str) -> String {
+pub(super) fn jj_commit(dir: &Path, file: &str, message: &str) -> String {
     write(dir, file, &format!("{message}\n"));
     git(dir, &["add", "."]);
     sync(dir);
@@ -103,7 +103,7 @@ fn working_copy(repo: &MutableRepo) -> String {
 }
 
 /// `jj new <at>`.
-fn jj_new(dir: &Path, at: &str) {
+pub(super) fn jj_new(dir: &Path, at: &str) {
     let at = git(dir, &["rev-parse", at]);
     jj(dir, |repo| {
         let name = WorkspaceName::DEFAULT.to_owned();

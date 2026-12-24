@@ -2347,6 +2347,7 @@ every_scenario!(
     moved_and_edited(scenarios::MovedAndEditedEnd::TwoEdits),
     moved_and_edited_doctor,
     moved_and_edited_second_reading,
+    a_carry_met_by_a_save_says_so,
     moved_and_edited_moved_again_before_the_write,
     moved_and_edited_unresolved_then_moved_again,
     moved_and_edited_in_the_target,
@@ -7723,6 +7724,12 @@ fn a_carry_killed_while_writing_is_named_interrupted_and_the_flag_finishes_it() 
 #[test]
 fn a_save_made_while_the_carry_writes_stands_as_a_conflict_with_the_carried_version() {
     runner::run(scenarios::moved_and_edited_second_reading()).assert_fully_decided_green();
+}
+
+#[cfg(feature = "jj-engine")]
+#[test]
+fn a_carry_met_by_a_save_says_so() {
+    runner::run(scenarios::a_carry_met_by_a_save_says_so()).assert_fully_decided_green();
 }
 
 #[test]

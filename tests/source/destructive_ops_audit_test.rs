@@ -220,6 +220,43 @@ const ALLOWLIST: &[Allowed] = &[
             with remove_dir, which refuses a non-empty one.",
     },
     Allowed {
+        file: "git/leave.rs",
+        pattern: "remove_dir_all",
+        count: 1,
+        callers: &[],
+        justification: "remove_log: rwv's log of operations, .rwv/log, which \
+            rwv alone writes and which holds no file of a user's. Reached only \
+            under `rwv leave --all`, once every repository has been judged \
+            and has let go of its part of the log, where a commit that only \
+            the log held became a restore point. The jj engine's own takes \
+            the files one by one and leaves an open entry.",
+    },
+    Allowed {
+        file: "git/leave.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "release: a refs/rwv/log ref, deleted at the tip it \
+            was read at, so one moved since stays and fails the run. Only \
+            where each commit it stands on is reached by some ref that is not \
+            the log's; one with a last copy goes through drop_unclaimed, \
+            which makes a restore point of it.",
+    },
+    Allowed {
+        file: "jj/present/leaving.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "delete, for a file; a directory goes through \
+            remove_tree_outlasting_child_handles. Its callers name what they \
+            pass: remove_dotjj a checkout's .jj, renamed aside, and what a \
+            killed run left aside; remove_own_files the rwv-jj-* entries of a \
+            git directory. Before any of it runs, judge refused a .jj that \
+            holds a git repository or a workspace no worktree has, and hold \
+            put every commit only jj listed on a branch; where that list could \
+            not be read, refs/jj/keep stays and still reaches them.",
+    },
+    Allowed {
         file: "repin.rs",
         pattern: "remove_file",
         count: 1,
@@ -1307,12 +1344,51 @@ const ALLOWLIST: &[Allowed] = &[
         justification: "test-only: a file a fixture commit deletes.",
     },
     Allowed {
+        file: "jj/leave_tests.rs",
+        pattern: "\"stash\"",
+        count: 2,
+        callers: &[],
+        justification: "a test's own stash, made and listed in its tempdir.",
+    },
+    Allowed {
+        file: "jj/leave_tests.rs",
+        pattern: "\"update-ref\"",
+        count: 3,
+        callers: &[],
+        justification: "a test's own refs, made in its tempdir.",
+    },
+    Allowed {
+        file: "jj/leave_tests.rs",
+        pattern: "remove_dir_all",
+        count: 3,
+        callers: &[],
+        justification: "what a test itself made in its tempdir: a worktree, a \
+            jj workspace and a .jj that a user deletes.",
+    },
+    Allowed {
+        file: "jj/leave_tests.rs",
+        pattern: "remove_file",
+        count: 2,
+        callers: &[],
+        justification: "the operation heads of a store a test made in its \
+            tempdir, so that it does not open.",
+    },
+    Allowed {
+        file: "jj/waiting_tests.rs",
+        pattern: "remove_dir_all",
+        count: 1,
+        callers: &[],
+        justification: "a checkout a test itself made in its tempdir and \
+            deletes as a user would.",
+    },
+    Allowed {
         file: "jj/write_tests.rs",
         pattern: "remove_file",
-        count: 4,
+        count: 6,
         callers: &[],
-        justification: "test-only: an index.lock the test itself made in its own temp \
-            dir, removed as the git command that held it would.",
+        justification: "test-only, in the test's own temp dir: an index.lock, removed as \
+            the git command that held it would, and the lock files of a store whose \
+            holder the test killed, as they are gone where rwv has left.",
     },
     Allowed {
         file: "jj/write_tests.rs",

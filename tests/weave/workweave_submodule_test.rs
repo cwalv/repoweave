@@ -415,9 +415,12 @@ fn sub_placement(envelope: &str) -> (usize, usize, usize) {
     common::placement_counts(envelope, &format!("{MEMBER}/{SUB}"))
 }
 
-/// Every path the submodule's index records, gitlinks included.
+/// Every file the submodule's index records; the directory of a repository
+/// nested in it is none.
 fn sub_tracked(weave: &Weave, member: &Path) -> usize {
-    weave.git(member.join(SUB), &["ls-files"]).lines().count()
+    let staged = weave.git(member.join(SUB), &["ls-files", "--stage"]);
+    let files = staged.lines().filter(|line| !line.starts_with("160000 "));
+    files.count()
 }
 
 /// Fixture check: the submodule's files in `member` are on disk as `endings`

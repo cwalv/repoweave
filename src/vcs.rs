@@ -21,6 +21,7 @@ mod capability;
 mod handle;
 mod history;
 mod integrate;
+mod leave;
 mod reach;
 mod renamed;
 mod restore;
@@ -51,6 +52,9 @@ pub use history::{
 pub use integrate::{
     Authorship, Conclude, Integrated, Integration, MergeOrder, Merged, MessageFrom, NewCommit,
     Resumed, Rewrites, TreeFrom, VcsStop,
+};
+pub use leave::{
+    BranchMade, InConflict, LeaveBlock, LeaveHeld, LeaveJudged, Leaving, Stays, UnfinishedVerb,
 };
 pub use reach::{
     held_by_no_remote, listed_backups, reached_by_no_branch, reached_by_remote, stray_commits,
@@ -3260,6 +3264,13 @@ pub trait Vcs: Send + Sync {
     /// For git: `core.bare` in the clone's own config set to `false`.
     fn mend_marked_bare(&self, dir: &Path) -> Result<(), VcsError>;
 
+    /// Refuse, before a verb writes anything, where the store of the checkout
+    /// at `dir` could not be written, naming the way on. Reads nothing a
+    /// reader does not and creates nothing.
+    fn refuse_if_unwritable(&self, _dir: &Path) -> Result<(), VcsError> {
+        Ok(())
+    }
+
     /// The store at `at`: a store with no checkout of its own, or the
     /// directory a checkout keeps it in. Every open of one store in a process
     /// returns the one [`Store`].
@@ -3268,6 +3279,11 @@ pub trait Vcs: Send + Sync {
     /// The records branch and the lock's merge driver, where this backend
     /// keeps a project repo.
     fn project_store(&self) -> Option<&dyn ProjectStore>;
+
+    /// How a repository of this backend stops being rwv's.
+    fn leaving(&self) -> Option<&dyn Leaving> {
+        None
+    }
 
     /// Create an empty repository at `dest`, creating the directory and any
     /// missing parents first.

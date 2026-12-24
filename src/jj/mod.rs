@@ -17,9 +17,15 @@ mod checkout;
 #[cfg(all(test, unix))]
 mod converting_tests;
 mod engine;
+mod file_reads;
+#[cfg(all(test, unix))]
+mod gits_encodings_tests;
 mod history;
 mod hold;
 mod integrate;
+mod leave;
+#[cfg(test)]
+mod leave_tests;
 mod let_go;
 mod listed;
 #[cfg(test)]
@@ -34,6 +40,8 @@ mod other_versions;
 #[cfg(test)]
 mod other_versions_tests;
 mod pending;
+#[cfg(all(test, unix))]
+mod placing_tests;
 #[cfg(test)]
 mod pointer_tests;
 mod present;
@@ -63,6 +71,9 @@ mod unsupported_tests;
 mod waiting;
 #[cfg(test)]
 mod waiting_tests;
+mod whole_trees;
+#[cfg(test)]
+mod whole_trees_tests;
 mod write;
 #[cfg(test)]
 mod write_tests;
@@ -150,6 +161,10 @@ impl Vcs for JjVcs {
         Ok(checkout)
     }
 
+    fn refuse_if_unwritable(&self, dir: &Path) -> Result<(), VcsError> {
+        present::unsupported::without_file_locks(&gix_at(dir)?, dir)
+    }
+
     fn mend_marked_bare(&self, dir: &Path) -> Result<(), VcsError> {
         match checkout::open(dir) {
             Err(e) if e.is_marked_bare() => {
@@ -164,6 +179,10 @@ impl Vcs for JjVcs {
     }
 
     fn project_store(&self) -> Option<&dyn ProjectStore> {
+        Some(self)
+    }
+
+    fn leaving(&self) -> Option<&dyn crate::vcs::Leaving> {
         Some(self)
     }
 

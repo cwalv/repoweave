@@ -391,18 +391,74 @@ pub(in crate::jj) fn add_local(
     })
 }
 
+/// What the store's own configuration file sets `key` to, each value, as the
+/// file has it: a repository opened under a hold has other drivers.
+pub(in crate::jj) fn local_values(common_dir: &Path, key: &str) -> Result<Vec<String>, VcsError> {
+    let (_, file) = read_local(common_dir)?;
+    let values = file.strings(key).unwrap_or_default();
+    Ok(values.iter().map(ToString::to_string).collect())
+}
+
+/// Drop `value` from the values `key` holds in the store's own configuration
+/// file, and the section that leaves empty.
+pub(in crate::jj) fn drop_local_value(
+    common_dir: &Path,
+    key: &str,
+    value: &str,
+) -> Result<(), VcsError> {
+    let key = gix::config::KeyRef::parse_unvalidated(key.into())
+        .expect("a key names a section and a value");
+    change_local(common_dir, |file| {
+        let ids: Vec<_> = file
+            .sections_and_ids_by_name(key.section_name)
+            .into_iter()
+            .flatten()
+            .filter(|(section, _)| section.header().subsection_name() == key.subsection_name)
+            .filter(|(section, _)| {
+                let held = section.values(key.value_name);
+                held.iter().any(|v| v.as_slice() == value.as_bytes())
+            })
+            .map(|(_, id)| id)
+            .collect();
+        for id in ids {
+            let Some(mut section) = file.section_mut_by_id(id) else {
+                continue;
+            };
+            // What a removal returns is as the file spells it, quotes included.
+            let mut others = section.values(key.value_name);
+            others.retain(|v| v.as_slice() != value.as_bytes());
+            while section.remove(key.value_name).is_some() {}
+            for other in &others {
+                section
+                    .push(key.value_name, Some(other.as_ref()))
+                    .map_err(|e| failed("put a setting back", e))?;
+            }
+            if section.num_values() == 0 {
+                file.remove_section_by_id(id);
+            }
+        }
+        Ok(())
+    })
+}
+
+fn read_local(common_dir: &Path) -> Result<(Vec<u8>, gix::config::File), VcsError> {
+    let text = std::fs::read(common_dir.join("config"))
+        .map_err(|e| VcsError::io("failed to read config", e))?;
+    let file = gix::config::File::from_bytes_no_includes(
+        &text,
+        gix::config::file::Metadata::from(gix::config::Source::Local),
+        Default::default(),
+    )
+    .map_err(|e| failed("read config", e))?;
+    Ok((text, file))
+}
+
 fn change_local(
     common_dir: &Path,
     change: impl FnOnce(&mut gix::config::File) -> Result<(), VcsError>,
 ) -> Result<(), VcsError> {
     let at = common_dir.join("config");
-    let before = std::fs::read(&at).map_err(|e| VcsError::io("failed to read config", e))?;
-    let mut file = gix::config::File::from_bytes_no_includes(
-        &before,
-        gix::config::file::Metadata::from(gix::config::Source::Local),
-        Default::default(),
-    )
-    .map_err(|e| failed("read config", e))?;
+    let (before, mut file) = read_local(common_dir)?;
     change(&mut file)?;
     let after = file.to_bstring();
     if *after == *before {

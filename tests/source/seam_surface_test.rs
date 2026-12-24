@@ -52,6 +52,13 @@ const SEAM: &[Trait] = &[
                 ),
             ),
             (
+                "refuse_if_unwritable",
+                Extra(
+                    "asked before a verb's first write, of a store that no write has opened \
+                     yet; a view is read alike where the store can be written and where not",
+                ),
+            ),
+            (
                 "has_commit_identity",
                 Extra(
                     "the VCS's settings, read before the repository a verb commits in exists, \
@@ -63,6 +70,13 @@ const SEAM: &[Trait] = &[
                 Extra(
                     "the tool people run beside rwv on the same stores, asked by doctor alone \
                      and of the whole host, which no view covers",
+                ),
+            ),
+            (
+                "leaving",
+                Extra(
+                    "how a repository stops being rwv's, asked by `rwv leave` alone: \
+                     what goes and what has to be kept first is the backend's to know",
                 ),
             ),
         ],
@@ -314,6 +328,57 @@ const SEAM: &[Trait] = &[
         &[
             ("plan", Extra("core told what a checkout may have placed")),
             ("place", Extra("core asked to place one path")),
+        ],
+    ),
+    (
+        "Leaving",
+        "vcs/leave.rs",
+        &[
+            (
+                "judge",
+                Extra("what stands in the way of leaving, read whole before anything is \
+                     written"),
+            ),
+            (
+                "unfinished_verbs",
+                Extra("the verbs the engine's own log shows begun: taking one back needs \
+                     what leaving removes"),
+            ),
+            (
+                "lock",
+                Extra("every other rwv kept from the store across all the steps, and a write \
+                     cut short there ended"),
+            ),
+            (
+                "hold",
+                Extra("each commit only the engine lists put on a branch, before anything \
+                     that reaches it goes"),
+            ),
+            (
+                "release",
+                Extra("the refs and settings rwv and its engine keep for themselves dropped, \
+                     what only such a ref held made a restore point"),
+            ),
+            (
+                "remove",
+                Extra("what the engine keeps beside the store and in each checkout, removed \
+                     last"),
+            ),
+            (
+                "remove_log",
+                Extra("the weave's own log of operations, whose open entries only the engine \
+                     can tell"),
+            ),
+            (
+                "restore_points",
+                Extra("what stays for the operator, read without the engine's store being \
+                     made again"),
+            ),
+            (
+                "drop_setting",
+                Extra("one value of a setting taken out of the store's configuration, the \
+                     operator's own left there"),
+            ),
         ],
     ),
 ];

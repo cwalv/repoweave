@@ -2,11 +2,13 @@
 //! one transaction, and the checkout brought to what the transaction made.
 
 use super::change::{CheckoutChange, Edits, Shown, Stand, Stop, StoreChange};
+use super::checkout::Fill;
 use super::hold::Hold;
 use super::present::names::{self, Names};
 use super::present::second_opinion::{self, Decides};
 use super::present::{
-    config, converting, dotjj, head, index, merges, modes, sparse, status, stops, unsupported,
+    blobs, config, converting, dotjj, head, index, merges, modes, sparse, status, stops,
+    unsupported,
 };
 use super::write::Said;
 use super::{
@@ -670,13 +672,18 @@ impl Session {
         self.stands()
     }
 
-    /// Fill the empty checkout just made at `dir`, standing `on`.
-    pub(super) fn born(dir: &Path, on: &On) -> Result<(), VcsError> {
+    /// Fill the empty checkout just made at `dir`, standing `on`: what `fill` can
+    /// place, and the rest written.
+    pub(super) fn born(dir: &Path, on: &On, fill: Option<Fill<'_>>) -> Result<(), VcsError> {
         let settle = Settle {
             edits: Edits::Dropped,
             ..Settle::at(on.clone())
         };
-        Self::open(dir)?.settle(settle, Said::of("rwv: make a checkout"))
+        let said = Said {
+            fill,
+            ..Said::of("rwv: make a checkout")
+        };
+        Self::open(dir)?.settle(settle, said)
     }
 
     /// Forget this checkout as a jj workspace; its directory goes next.
@@ -741,6 +748,14 @@ impl Session {
     }
 }
 
+/// Whether jj holds the commit in conflict. Git reads such a tree as files of
+/// jj's own.
+pub(super) fn is_conflicted(git: &gix::Repository, id: gix::ObjectId) -> Result<bool, VcsError> {
+    let commit = git.find_commit(id).or_failed("read a commit")?;
+    let read = commit.decode().or_failed("read a commit")?;
+    Ok(read.extra_headers().find("jj:trees").is_some())
+}
+
 /// Refuse to put `to` on `branch`, now at `from`, where a commit that brings
 /// is in conflict in jj: git reads its tree as jj's own `.jjconflict-*`
 /// directories.
@@ -757,9 +772,7 @@ pub(super) fn refuse_conflicted(
             .collect::<Result<_, VcsError>>()?;
     }
     for id in brought {
-        let commit = git.find_commit(id).or_failed("read a commit")?;
-        let read = commit.decode().or_failed("read a commit")?;
-        if read.extra_headers().find("jj:trees").is_some() {
+        if is_conflicted(git, id)? {
             return Err(failed(
                 format!("put {} on {branch}", commit_id(id).short()),
                 "jj holds it in conflict; resolve it, and put the resolution into it with \
@@ -815,6 +828,34 @@ pub(super) fn in_the_way(
     status::telling_ignored(git, held.collect())
 }
 
+/// [`in_the_way`] of a move between two commits, `None` one with no files.
+pub(super) fn in_the_way_between(
+    git: &gix::Repository,
+    state: &gix::index::File,
+    from: Option<&CommitId>,
+    to: Option<&CommitId>,
+) -> Result<Vec<Held>, VcsError> {
+    let (was, goes) = (
+        blobs::tree_or_empty(git, from)?,
+        blobs::tree_or_empty(git, to)?,
+    );
+    if !any_stands(git, blobs::added(git, Some(was), goes)?) {
+        return Ok(Vec::new());
+    }
+    in_the_way(
+        git,
+        state,
+        &index_entries(git, from)?,
+        &index_entries(git, to)?,
+    )
+}
+
+/// Whether anything stands at one of `paths`.
+pub(super) fn any_stands(git: &gix::Repository, paths: impl IntoIterator<Item = String>) -> bool {
+    let top = git.workdir().expect("a checkout has files");
+    paths.into_iter().any(|path| names::occupied(top, &path))
+}
+
 /// The files as they stand, tracked as in `on` and as git's index says, and
 /// whether that is other than jj's own state of them now holds.
 fn read_files(
@@ -823,25 +864,36 @@ fn read_files(
     on: &Commit,
 ) -> Result<(MergedTree, bool), VcsError> {
     let state = index::open(git)?;
-    let held = match tree_id(&on.tree()) {
-        Some(id) => index::entries_of_tree(git, id)?,
-        None => index::Entries::new(),
-    };
     let unresolved = index::unmerged(&state);
-    let set = sparse::FileSet::of(git, &state, &held, &unresolved, &Default::default())?;
+    let held = || match tree_id(&on.tree()) {
+        Some(id) => index::entries_of_tree(git, id),
+        None => Ok(index::Entries::new()),
+    };
+    let set = sparse::FileSet::of(git, &state, held, &unresolved, &Default::default())?;
     set.hold(locked.locked_wc(), on)?;
     let staged = index::staged(&state);
     let tree = snapshot_tracked(git, locked.locked_wc(), &staged)?;
+    let of_on = match tree_id(&on.tree()) {
+        Some(id) => index::staged_over(git, &state, &staged, id)?,
+        None => Vec::new(),
+    };
+    let is_pointer = |entry: &(gix::index::entry::Mode, gix::ObjectId)| {
+        entry.0 == gix::index::entry::Mode::COMMIT
+    };
     let pointers = staged
         .iter()
-        .chain(&held)
-        .filter(|(_, (mode, _))| *mode == gix::index::entry::Mode::COMMIT)
+        .chain(
+            of_on
+                .iter()
+                .filter_map(|(path, was, _)| Some((path, was.as_ref()?))),
+        )
+        .filter(|(_, entry)| is_pointer(entry))
         .map(|(path, _)| path);
     let unread: Vec<&String> = pointers
         .chain(set.outside())
         .filter(|path| !unresolved.contains_key(*path))
         .collect();
-    as_staged(git, tree, unread, &staged)
+    as_staged(git, tree, unread, &state, &staged)
 }
 
 /// Have jj hold the files git's index of its checkout says it holds, on the
@@ -852,11 +904,10 @@ pub(super) fn hold_what_git_holds(
     on: &Commit,
 ) -> Result<(), VcsError> {
     let state = index::open(git)?;
-    let (held, _) = split(git, &on.tree())?;
     let set = sparse::FileSet::of(
         git,
         &state,
-        &held,
+        || Ok(split(git, &on.tree())?.0),
         &index::unmerged(&state),
         &Default::default(),
     )?;
@@ -919,11 +970,13 @@ fn as_staged(
     git: &gix::Repository,
     tree: MergedTree,
     mut paths: Vec<&String>,
+    state: &gix::index::File,
     staged: &index::Entries,
 ) -> Result<(MergedTree, bool), VcsError> {
     if let Some(id) = tree_id(&tree).filter(|_| !paths.is_empty()) {
-        let held = index::entries_of_tree(git, id)?;
-        paths.retain(|path| held.get(*path) != staged.get(*path));
+        let differ = index::staged_over(git, state, staged, id)?;
+        let differ: BTreeSet<String> = differ.into_iter().map(|(path, ..)| path).collect();
+        paths.retain(|path| differ.contains(*path));
     }
     let mut builder = MergedTreeBuilder::new(tree.clone());
     let mut differs = false;
@@ -1009,13 +1062,21 @@ pub(super) fn load_asking_nobody(
     settings: &UserSettings,
     dir: &Path,
 ) -> Result<Workspace, VcsError> {
+    load_or_why(settings, dir).or_failed("open jj's workspace")
+}
+
+/// [`load_asking_nobody`], failing with jj's own error.
+pub(super) fn load_or_why(
+    settings: &UserSettings,
+    dir: &Path,
+) -> Result<Workspace, jj_lib::workspace::WorkspaceLoadError> {
     let mut working_copies = default_working_copy_factories();
     working_copies.insert("local".to_owned(), Box::new(converting::Factory));
-    DefaultWorkspaceLoaderFactory
-        .create(dir)
-        .or_failed("open jj's workspace")?
-        .load(settings, &default_backend_factories(), &working_copies)
-        .or_failed("open jj's workspace")
+    DefaultWorkspaceLoaderFactory.create(dir)?.load(
+        settings,
+        &default_backend_factories(),
+        &working_copies,
+    )
 }
 
 /// Refuse a store that lacks what jj names, as [`Session::open`] does, for a

@@ -33,6 +33,7 @@
 - [Release a hold nothing can end](./how-to/release-a-hold-nothing-can-end.md)
 - [Upgrade to a new rwv on an existing weave](./how-to/upgrade-rwv.md)
 - [Write a plugin](./how-to/write-a-plugin.md)
+- [Stop using rwv](./how-to/stop-using-rwv.md)
 
 # Perspectives
 

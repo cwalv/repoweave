@@ -22,11 +22,18 @@ pub(in crate::jj) fn shown_by(checkout: &Path) -> String {
     )
 }
 
+/// The settings [`hide_keep_refs`] adds a value to, each with that value.
+pub(in crate::jj) const HIDDEN: [(&str, &str); 2] = [
+    ("log.excludeDecoration", "refs/jj/keep"),
+    ("transfer.hideRefs", "refs/jj/keep"),
+];
+
 /// jj-lib writes `refs/jj/keep/*` and cannot be told another name: git is
 /// told to leave them out of decorations and of what a fetch offers.
 pub(in crate::jj) fn hide_keep_refs(common_dir: &Path) -> Result<(), VcsError> {
-    for (section, name) in [("log", "excludeDecoration"), ("transfer", "hideRefs")] {
-        super::config::add_local(common_dir, section, name, "refs/jj/keep")?;
+    for (key, value) in HIDDEN {
+        let (section, name) = key.split_once('.').expect("a key names a section");
+        super::config::add_local(common_dir, section, name, value)?;
     }
     Ok(())
 }

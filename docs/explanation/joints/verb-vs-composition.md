@@ -354,6 +354,19 @@ re-points their workweaves at it.
 Strong pass. `mv` of the directories leaves every workweave's checkouts
 linked to clones that are gone.
 
+### `rwv leave`
+
+Takes rwv, and jj, out of repositories and keeps all work that stands there.
+
+- *Per-repo policy from role?* No — each repository named is left alike.
+- *Cross-repo ordering?* Yes — every repository is judged, and then holds its
+  own commits on branches, before the first `.jj` of any is removed.
+- *rwv-owned state?* rwv's log of operations and its refs go, and what only
+  they held becomes a restore point.
+
+Pass. `rm -rf .jj` in each checkout loses the commits that only jj lists, and
+leaves a checkout whose branch jj moved from another one with its old files.
+
 ### `rwv doctor`
 
 Reports what departs from the conventions and the records across the weave;

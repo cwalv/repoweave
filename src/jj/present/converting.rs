@@ -3,7 +3,7 @@
 //! of the converted file, and `.jj` stays one the `jj` command reads.
 
 use super::filters::{self, Converter};
-use super::{index, modes};
+use super::{gits_encodings, index, modes};
 use crate::jj::engine::tree_value;
 use crate::jj::{failed, OrFailed};
 use crate::vcs::VcsError;
@@ -273,12 +273,17 @@ impl Backend for Converting {
             return self.real().write_file(path, contents);
         }
         Box::pin(async move {
+            let unwritten = |e: VcsError| BackendError::WriteObject {
+                object_type: "file",
+                source: e.into(),
+            };
+            let held = self.convert(|converter| converter.held_already(at));
+            if let Some(held) = held.map_err(unwritten)? {
+                return Ok(FileId::from_bytes(held.as_bytes()));
+            }
             let stored = self
                 .convert(|converter| converter.to_git(at, &mut InPlace(contents)))
-                .map_err(|e| BackendError::WriteObject {
-                    object_type: "file",
-                    source: e.into(),
-                })?;
+                .map_err(unwritten)?;
             self.real()
                 .write_file(path, &mut futures::io::Cursor::new(stored))
                 .await
@@ -457,14 +462,18 @@ impl Below {
         )
     }
 
-    /// A commit of `tree` for jj's working copy, which reads nothing else of it.
     fn holding(&self, tree: &MergedTree) -> Commit {
-        let root = self.store.root_commit().block_on();
-        let mut data = root.store_commit().as_ref().clone();
-        data.root_tree = tree.tree_ids().clone();
-        data.conflict_labels = tree.labels().as_merge().clone();
-        Commit::new(self.store.clone(), root.id().clone(), data.into())
+        commit_holding(&self.store, tree)
     }
+}
+
+/// A commit of `tree` for jj's working copy, which reads nothing else of it.
+pub(in crate::jj) fn commit_holding(store: &Arc<Store>, tree: &MergedTree) -> Commit {
+    let root = store.root_commit().block_on();
+    let mut data = root.store_commit().as_ref().clone();
+    data.root_tree = tree.tree_ids().clone();
+    data.conflict_labels = tree.labels().as_merge().clone();
+    Commit::new(store.clone(), root.id().clone(), data.into())
 }
 
 fn files_in_conflict(tree: &MergedTree) -> BTreeSet<String> {
@@ -573,6 +582,11 @@ impl LockedCopy {
             let at = RepoPathBuf::from_internal_string(path.as_str()).or_failed(&what)?;
             let before = was.path_value(&at).block_on().or_failed(&what)?;
             let as_on_disk = found.path_value(&at).block_on().or_failed(&what)?;
+            // rwv writes no conflict git is asked to convert, so a `jj` command wrote this one, as
+            // git stores it.
+            if converter.asks_git(path)? && !as_on_disk.is_resolved() {
+                continue;
+            }
             let file = self.below.dir.join(path);
             let stands = stands_in(&self.below.dir, path);
             let shown = conflicts::try_materialize_file_conflict_value(
@@ -826,6 +840,19 @@ fn below(ws: &Workspace) -> Result<&Below, VcsError> {
     copy.map(|copy| &copy.below).ok_or_else(not_ours)
 }
 
+fn below_locked(files: &dyn LockedWorkingCopy) -> Result<&Below, VcsError> {
+    let copy: Option<&LockedCopy> = files.downcast_ref();
+    copy.map(|copy| &copy.below).ok_or_else(not_ours)
+}
+
+/// The paths of the tree `files` stand at that are another path's file on this
+/// disk.
+pub(in crate::jj) fn without_a_file(
+    files: &dyn LockedWorkingCopy,
+) -> Result<BTreeSet<String>, VcsError> {
+    Ok(lock(&below_locked(files)?.shadowed).clone())
+}
+
 /// Convert what a move of `files` from one tree to another will write, refusing
 /// what cannot be converted. Called before the move writes anything, so that a
 /// filter program that fails leaves the checkout as it was. The paths
@@ -836,8 +863,7 @@ pub(in crate::jj) fn prepare(
     to: &MergedTree,
     fileless: BTreeSet<String>,
 ) -> Result<(), VcsError> {
-    let copy: Option<&LockedCopy> = files.downcast_ref();
-    let below = &copy.ok_or_else(not_ours)?.below;
+    let below = below_locked(files)?;
     *lock(&below.shadowed) = fileless;
     let git = below.git()?;
     let dir = below.dir.join(".jj").join(READY);
@@ -858,6 +884,7 @@ pub(in crate::jj) fn prepare(
             continue;
         }
         let Some(TreeValue::File { id, .. }) = after.as_normal() else {
+            converter.refuse_a_conflict(&path)?;
             continue;
         };
         let stored = index::text(&git, gix::ObjectId::from_bytes_or_panic(id.as_bytes()))?;
@@ -876,16 +903,18 @@ pub(in crate::jj) fn prepare(
     Ok(())
 }
 
-/// A file another program's jj, which converts nothing, left as git stores it.
+/// A file to stand in place of one that holds the same content otherwise: as
+/// another program's jj, which converts nothing, left it, or stored apart from
+/// a sibling's.
 pub(in crate::jj) struct Repair {
     pub(in crate::jj) path: String,
     pub(in crate::jj) mode: Mode,
     /// What git stores for it.
     pub(in crate::jj) id: gix::ObjectId,
-    seen: Option<Stat>,
+    pub(in crate::jj) seen: Option<Stat>,
     /// The file as git writes it; `None` where a repair cut short wrote it and
     /// the index was not told.
-    whole: Option<PathBuf>,
+    pub(in crate::jj) whole: Option<PathBuf>,
 }
 
 impl Repair {
@@ -928,6 +957,10 @@ pub(in crate::jj) fn repairs(ws: &Workspace, dir: &Path) -> Result<Repairs, VcsE
     for (path, (mode, id)) in filters::files_of(&git, tree)? {
         let at = dir.join(&path);
         if !stands_in(dir, &path) || !converter.rewrites(&path)? {
+            continue;
+        }
+        if converter.asks_git(&path)? {
+            gits_encodings::tell_of_a_stored_form(&git, &mut converter, &index, &path)?;
             continue;
         }
         let what = format!("write {path} as git does");
@@ -988,12 +1021,33 @@ pub(in crate::jj) fn repairs(ws: &Workspace, dir: &Path) -> Result<Repairs, VcsE
 
 /// Whether the file is the one it was, whatever other names it was given or
 /// moved to since.
-fn unwritten_since(was: Option<Stat>, now: Option<Stat>) -> bool {
+pub(in crate::jj) fn unwritten_since(was: Option<Stat>, now: Option<Stat>) -> bool {
     let content = |stat: Stat| (stat.mtime, stat.size, stat.ino);
     was.is_some() && was.map(content) == now.map(content)
 }
 
 impl Repairs {
+    /// None yet of the checkout at `dir`, with the new directory `name` of its
+    /// `.jj` to make them ready in.
+    pub(in crate::jj) fn ready_in(dir: &Path, name: &str) -> Result<(Self, PathBuf), VcsError> {
+        const WHAT: &str = "make files ready";
+        let at = dir.join(".jj").join(name);
+        if at.exists() {
+            std::fs::remove_dir_all(&at).or_failed(WHAT)?;
+        }
+        std::fs::create_dir_all(&at).or_failed(WHAT)?;
+        let ready = Ready {
+            dir: Some(at.clone()),
+            files: HashMap::new(),
+        };
+        let none = Self {
+            dir: dir.to_path_buf(),
+            files: Vec::new(),
+            _ready: ready,
+        };
+        Ok((none, at))
+    }
+
     /// Put each file in place, but one written to since it was read, and tell
     /// the index of them.
     pub(in crate::jj) fn make(

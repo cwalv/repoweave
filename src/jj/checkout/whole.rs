@@ -74,11 +74,12 @@ pub(super) fn next_commit(state: &State) -> impl Iterator<Item = (&String, &Blob
 pub(in crate::jj) fn now(repo: &gix::Repository) -> Result<State, VcsError> {
     let held = index::open(repo)?;
     let mut files = index::staged(&held);
+    let mut stand = index::Files::of(repo, &held)?;
     for edit in status::edits(repo, None, false)? {
         if !edit.file || matches!(edit.kind, EditKind::NotCompared(_)) {
             continue;
         }
-        match index::stored(repo, &held, &edit.path)? {
+        match stand.stored(&edit.path)? {
             Some(entry) => files.insert(edit.path, entry),
             None => files.remove(&edit.path),
         };
@@ -350,7 +351,7 @@ pub(super) fn refuse_unhonoured(
     let to_write = differing(&from.files, &to.files);
     let mut converter = Converter::of_files(repo, &entries(from)?, &entries(to)?)?;
     for path in to_write.iter().filter(|path| to.files.contains_key(*path)) {
-        converter.refuse_unhonoured(path)?;
+        converter.refuse_unhonoured(path, entry(&to.files[path])?)?;
     }
     Ok(())
 }

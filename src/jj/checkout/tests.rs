@@ -1027,23 +1027,25 @@ fn a_carry_and_a_restore_write_converted_files_as_git_does() {
 }
 
 #[test]
-fn a_carry_of_a_file_rwv_cannot_convert_is_refused_by_name_and_writes_nothing() {
+fn a_carry_of_a_file_git_cannot_convert_is_refused_by_name_and_writes_nothing() {
     let f = Fixture::new();
     put_file(&f.seat, "c", "c edited\n");
     f.move_with(|other| {
         put_file(other, "a", "a moved\n");
+        put_file(other, "odd", "odd\n");
+        git(other, &["add", "odd"]);
+        git(other, &["update-index", "--assume-unchanged", "odd"]);
         put_file(
             other,
             ".gitattributes",
-            "latin working-tree-encoding=ISO-8859-1\n",
+            "odd working-tree-encoding=NONSENSE\n",
         );
-        std::fs::write(other.join("latin"), b"h\xe9\n").unwrap();
     });
     let before = f.status();
     let refused = format!("{:#}", f.onto_tip(EditsPolicy::Carry).unwrap_err());
-    assert!(refused.contains("latin"), "{refused}");
+    assert!(refused.contains("write odd"), "{refused}");
     assert!(
-        refused.contains("working-tree-encoding=ISO-8859-1"),
+        refused.contains("working-tree-encoding=NONSENSE"),
         "{refused}"
     );
     assert_eq!(f.status(), before);

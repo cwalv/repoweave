@@ -89,7 +89,7 @@ pub(super) const ATTRIBUTES: &str =
 pub(super) struct Repo {
     tmp: tempfile::TempDir,
     pub(super) dir: PathBuf,
-    one: CommitId,
+    pub(super) one: CommitId,
     pub(super) two: CommitId,
 }
 
@@ -125,25 +125,25 @@ impl Repo {
         Self { tmp, dir, one, two }
     }
 
-    fn try_go(&self, to: &CommitId) -> Result<(), VcsError> {
+    pub(super) fn try_go(&self, to: &CommitId) -> Result<(), VcsError> {
         let mut session = Session::open(&self.dir)?;
         let settle = Settle::at(On::Detached { at: to.clone() });
         session.settle(settle, Said::of("test"))
     }
 
-    fn go(&self, to: &CommitId) {
+    pub(super) fn go(&self, to: &CommitId) {
         self.try_go(to).unwrap();
     }
 
-    fn head(&self) -> CommitId {
+    pub(super) fn head(&self) -> CommitId {
         CommitId::parse(&git(&self.dir, &["rev-parse", "HEAD"])).unwrap()
     }
 
-    fn git_status(&self) -> String {
+    pub(super) fn git_status(&self) -> String {
         git(&self.dir, &["status", "--porcelain"])
     }
 
-    fn read(&self, name: &str) -> Vec<u8> {
+    pub(super) fn read(&self, name: &str) -> Vec<u8> {
         std::fs::read(self.dir.join(name)).unwrap()
     }
 
@@ -190,7 +190,7 @@ impl Repo {
         self.assert_unedited();
     }
 
-    fn assert_unedited(&self) {
+    pub(super) fn assert_unedited(&self) {
         let session = Session::open(&self.dir).unwrap();
         let head = session.commit(&self.head()).unwrap();
         assert_eq!(
@@ -222,7 +222,7 @@ impl Repo {
     }
 }
 
-fn changed(a: &MergedTree, b: &MergedTree) -> Vec<String> {
+pub(super) fn changed(a: &MergedTree, b: &MergedTree) -> Vec<String> {
     a.diff(b, &EverythingMatcher)
         .map(|entry| entry.path.as_internal_file_string().to_owned())
         .collect::<Vec<_>>()
@@ -300,8 +300,26 @@ impl UsersJj {
         rwv_id(made.id())
     }
 
+    /// `jj edit <commit>`, of a commit on HEAD's.
+    pub(super) fn edit(mut self, commit: &CommitId) {
+        let name = self.ws.workspace_name().to_owned();
+        let wc = self.repo.store().get_commit(&jj_id(commit)).unwrap();
+        let mut tx = self.repo.start_transaction();
+        tx.repo_mut().edit(name.clone(), &wc).block_on().unwrap();
+        let top = self.ws.workspace_root().to_owned();
+        jj_lib::git::reset_head(tx.repo_mut(), &name, &top, (None, &wc))
+            .block_on()
+            .unwrap();
+        tx.repo_mut().rebase_descendants().block_on().unwrap();
+        self.repo = tx.commit("edit commit").block_on().unwrap();
+        self.ws
+            .check_out(self.repo.op_id().clone(), None, &wc)
+            .block_on()
+            .unwrap();
+    }
+
     /// `jj new <to>`.
-    fn new_on(mut self, to: &CommitId) {
+    pub(super) fn new_on(mut self, to: &CommitId) {
         let name = self.ws.workspace_name().to_owned();
         let to = self.repo.store().get_commit(&jj_id(to)).unwrap();
         let mut tx = self.repo.start_transaction();
@@ -395,11 +413,13 @@ fn a_filter_that_fails_stops_a_move_before_anything_moves() {
 }
 
 #[test]
-fn an_attribute_rwv_does_not_apply_is_refused_by_name_before_anything_moves() {
+fn an_encoding_git_does_not_know_is_refused_by_name_before_anything_moves() {
     let repo = Repo::new(&[], ATTRIBUTES);
-    let attributes = format!("{ATTRIBUTES}*.latin working-tree-encoding=ISO-8859-1\n");
+    std::fs::write(repo.dir.join("f.odd"), "odd\n").unwrap();
+    git(&repo.dir, &["add", "f.odd"]);
+    git(&repo.dir, &["update-index", "--assume-unchanged", "f.odd"]);
+    let attributes = format!("{ATTRIBUTES}*.odd working-tree-encoding=NONSENSE\n");
     std::fs::write(repo.dir.join(".gitattributes"), attributes).unwrap();
-    std::fs::write(repo.dir.join("f.latin"), b"h\xe9\n").unwrap();
     let three = commit_all(&repo.dir, "three");
     git(
         &repo.dir,
@@ -408,13 +428,13 @@ fn an_attribute_rwv_does_not_apply_is_refused_by_name_before_anything_moves() {
 
     let refused = format!("{:#}", repo.try_go(&three).unwrap_err());
 
-    assert!(refused.contains("f.latin"), "{refused}");
+    assert!(refused.contains("f.odd"), "{refused}");
     assert!(
-        refused.contains("working-tree-encoding=ISO-8859-1"),
+        refused.contains("working-tree-encoding=NONSENSE"),
         "{refused}"
     );
     assert_eq!(repo.head(), repo.two);
-    assert!(!repo.dir.join("f.latin").exists());
+    assert!(!repo.dir.join("f.odd").exists());
     repo.assert_holds("two");
 }
 
@@ -630,7 +650,7 @@ impl Opening {
     }
 }
 
-fn note_of(repo: &Repo) -> crate::state_file::StatePath {
+pub(super) fn note_of(repo: &Repo) -> crate::state_file::StatePath {
     let git = super::gix_at(&repo.dir).unwrap();
     crate::state_file::StateFile::StoreNote.in_dir(git.common_dir())
 }

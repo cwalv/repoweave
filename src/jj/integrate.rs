@@ -31,6 +31,7 @@ use jj_lib::repo::Repo;
 use jj_lib::settings::SignBehavior;
 use pollster::FutureExt as _;
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -497,16 +498,34 @@ pub(super) fn resolve_derived(
     let (Some(base_id), Some(ours_id), Some(theirs_id)) = ids else {
         return as_jj(session, merged, labels);
     };
-    let b = index::entries_of_tree(git, base_id)?;
-    let o = index::entries_of_tree(git, ours_id)?;
-    let t = index::entries_of_tree(git, theirs_id)?;
-    let mut both: Vec<String> = index::differing(&b, &o)
-        .into_iter()
-        .filter(|path| t.get(path) != b.get(path) && t.get(path) != o.get(path))
+    let by_us = blobs::changes(git, Some(base_id), ours_id)?;
+    let by_them = blobs::changes(git, Some(base_id), theirs_id)?;
+    let of_theirs: BTreeMap<&str, index::Version> = by_them
+        .iter()
+        .map(|(path, _, theirs)| (path.as_str(), *theirs))
         .collect();
-    let sides = [&b, &o, &t];
+    let mut both: BTreeMap<String, index::Stages> = BTreeMap::new();
+    for (path, base, ours) in &by_us {
+        if let Some(theirs) = of_theirs
+            .get(path.as_str())
+            .filter(|theirs| *theirs != ours)
+        {
+            both.insert(path.clone(), [*base, *ours, *theirs]);
+        }
+    }
+    let listed = OnceCell::new();
+    let sides = || {
+        if listed.get().is_none() {
+            let [b, o, t] = [base_id, ours_id, theirs_id].map(|id| index::entries_of_tree(git, id));
+            let _ = listed.set([b?, o?, t?]);
+        }
+        let sides: &[index::Entries; 3] = listed.get().expect("just listed");
+        Ok::<_, VcsError>(sides.each_ref())
+    };
     let conflict = merged.has_conflict();
-    if both.is_empty() && !conflict && !merges::may_meet_a_rename(sides) {
+    let looks_for_renames =
+        conflict || merges::may_have_moved(&by_us, &by_them) && merges::may_meet_a_rename(sides()?);
+    if both.is_empty() && !looks_for_renames {
         return as_jj(session, merged, labels);
     }
     let manifest = Manifest::FILE_NAME;
@@ -518,17 +537,19 @@ pub(super) fn resolve_derived(
     let mut settled: index::Changes = BTreeMap::new();
     let mut stopped: BTreeMap<String, index::Stages> = BTreeMap::new();
     let mut left = BTreeMap::new();
-    let renames = match conflict || merges::may_meet_a_rename(sides) {
-        true => merger.renames_or_say([base_id, ours_id, theirs_id]),
-        false => merges::Renames::default(),
-    };
-    let renamed = renames.placed(sides);
+    let mut renamed = Vec::new();
+    let mut pairs = Vec::new();
+    if looks_for_renames {
+        let renames = merger.renames_or_say([base_id, ours_id, theirs_id]);
+        renamed = renames.placed(sides()?);
+        pairs = renames.pairs(sides()?);
+    }
     if conflict {
-        for pair in renames.pairs(sides) {
+        for pair in pairs {
             if !conflicted(&pair.from)? && !conflicted(&pair.to)? {
                 continue;
             }
-            both.retain(|path| *path != pair.from && *path != pair.to);
+            both.retain(|path, _| *path != pair.from && *path != pair.to);
             let made = merger.pair(&pair)?;
             settled.insert(pair.from, None);
             if let Some(Merged::Clean(file)) = made {
@@ -541,12 +562,12 @@ pub(super) fn resolve_derived(
             stopped.insert(pair.to, pair.versions.map(Some));
         }
     }
-    let kept: BTreeMap<String, Side> = paths_with_driver(git, declared_in, both.clone())?
-        .into_iter()
-        .filter_map(|(path, driver)| Some((path, side_kept(&driver)?)))
-        .collect();
-    for path in both {
-        let stages = [&b, &o, &t].map(|side| side.get(&path).copied());
+    let kept: BTreeMap<String, Side> =
+        paths_with_driver(git, declared_in, both.keys().cloned().collect())?
+            .into_iter()
+            .filter_map(|(path, driver)| Some((path, side_kept(&driver)?)))
+            .collect();
+    for (path, stages) in both {
         let by_meaning = match path == manifest {
             true => second_opinion::manifest_in(git, &merged, stages, [our_label, their_label])?,
             false => None,
@@ -579,7 +600,8 @@ pub(super) fn resolve_derived(
         });
     }
     let (held, stages) = engine::split(git, &tree)?;
-    let made = merges::apart(git, held, stages, [&o, &t], [our_label, their_label])?;
+    let [_, ours, theirs] = sides()?;
+    let made = merges::apart(git, held, stages, [ours, theirs], [our_label, their_label])?;
     let named = [our_label, base_label, their_label];
     for (path, leaves) in files_left(session, made.tree, &made.stages, named)? {
         left.entry(path).or_insert(leaves);
@@ -648,14 +670,13 @@ fn files_left(
 ) -> Result<BTreeMap<String, Left>, VcsError> {
     let git = &session.git;
     let options = session.repo.store().merge_options();
-    let files = index::entries_of_tree(git, tree)?;
     let mut left = BTreeMap::new();
     for (path, stages) in stages {
         let kind = merges::kind(git, stages)?;
         let file = match kind {
             "contents" if merges::reads_as_gits(git, stages, options)? => continue,
             "contents" => merges::marked(git, stages, labels, options)?,
-            _ => files.get(path).copied(),
+            _ => blobs::version_at(git, Some(tree), path)?,
         };
         left.insert(path.clone(), Left { file, kind });
     }
@@ -882,7 +903,7 @@ pub(super) fn integrate(
         Integration::Copy { commits, .. } => commits,
     };
     for commit in incoming {
-        unsupported::names_in(&git, commit)?;
+        unsupported::names_in(&git, Some(&start), commit, std::iter::empty())?;
     }
     blobs::before_integrating(&git, &start, &how)?;
     let session = at.open(seen)?;
@@ -1269,15 +1290,15 @@ fn dropped_derived(
     tip: &CommitId,
 ) -> Result<Vec<String>, VcsError> {
     let bases = reach::merge_bases(git, from, start)?;
-    let (base, start, now) = (
-        index::entries_of(git, bases.first().unwrap_or(from))?,
-        index::entries_of(git, start)?,
-        index::entries_of(git, tip)?,
-    );
-    let candidates = index::differing(&base, &start)
-        .into_iter()
-        .filter(|path| start.get(path) != now.get(path))
-        .collect();
+    let now = Some(blobs::tree_of(git, tip)?);
+    let mut candidates = Vec::new();
+    for (path, _, at_start) in
+        blobs::changes_between(git, bases.first().or(Some(from)), Some(start))?
+    {
+        if at_start != blobs::version_at(git, now, &path)? {
+            candidates.push(path);
+        }
+    }
     Ok(paths_with_driver(git, tip, candidates)?
         .into_iter()
         .filter(|(_, driver)| {

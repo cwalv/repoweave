@@ -3,9 +3,10 @@
 //! jj-lib already carries, runs the drivers and finds the renames in-process;
 //! a text is always jj's to merge, and so are the trees.
 
+use super::blobs::Changed;
 use super::index::{self, Stages, Version};
 use crate::git::shared::RWV_MERGE_DRIVER_PREFIX;
-use crate::jj::{oid, OrFailed};
+use crate::jj::{oid, whole_trees, OrFailed};
 use crate::vcs::{CommitId, IntegratedSide, Renamed, VcsError};
 use gix::attrs::StateRef;
 use gix::index::entry::Mode;
@@ -112,12 +113,7 @@ pub(in crate::jj) fn attributes_in(
 ) -> Result<gix::AttributeStack<'_>, VcsError> {
     let state = match tree == gix::ObjectId::empty_tree(git.object_hash()) {
         true => gix::index::State::new(git.object_hash()),
-        false => {
-            git.index_from_tree(&tree)
-                .or_failed("read a tree")?
-                .into_parts()
-                .0
-        }
+        false => whole_trees::list(git, tree, "read a tree")?.into_parts().0,
     };
     git.attributes_only(
         &state,
@@ -470,6 +466,28 @@ pub(in crate::jj) fn may_meet_a_rename([was, our, their]: [&index::Entries; 3]) 
         || left_behind(was, their, our).next().is_some()
 }
 
+/// Whether [`may_meet_a_rename`] has to be asked, told from what each side
+/// changed, so that no tree is listed where not: both took a file away, or one
+/// added a file below a directory the other took one from.
+pub(in crate::jj) fn may_have_moved(by_us: &[Changed], by_them: &[Changed]) -> bool {
+    fn above(path: &str) -> impl Iterator<Item = &str> {
+        path.match_indices('/').map(|(at, _)| &path[..at])
+    }
+    let gone = |by: &'_ [Changed]| -> BTreeSet<String> {
+        let gone = by.iter().filter(|(_, _, now)| now.is_none());
+        gone.map(|(path, ..)| path.clone()).collect()
+    };
+    let (our_gone, their_gone) = (gone(by_us), gone(by_them));
+    let adds_beside = |by: &[Changed], gone: &BTreeSet<String>| {
+        let dirs: BTreeSet<&str> = gone.iter().flat_map(|path| above(path)).collect();
+        let mut added = by.iter().filter(|(_, was, _)| was.is_none());
+        added.any(|(path, ..)| above(path).any(|dir| dirs.contains(dir)))
+    };
+    !our_gone.is_disjoint(&their_gone)
+        || adds_beside(by_us, &their_gone)
+        || adds_beside(by_them, &our_gone)
+}
+
 /// Each path `side` added below a directory nothing is left of in `other`, with
 /// that directory, the nearest.
 fn left_behind<'e>(
@@ -716,3 +734,6 @@ fn free_name(held: &index::Entries, name: &str) -> String {
         .find(|name| !taken(name))
         .expect("a name is free")
 }
+
+#[cfg(test)]
+mod tests;

@@ -6,6 +6,16 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Changed: `rwv status` leaves a checkout whose branch moved as it stands
+
+Where something outside a checkout had moved its branch, `rwv status` used to
+bring the checkout's files along, and to finish such a refresh that a kill had
+cut short. It now only says so, in a `moved` or `interrupted` line below the
+table and under `holds` in `--json`, and changes nothing in the checkout. The
+files the move left behind still count as no edit. `rwv doctor --fix`, or the
+next command that writes there, brings them along. A script that ran `rwv
+status` to refresh a checkout runs `rwv doctor --fix` instead.
+
 ### `rwv --version` from a `cargo build` in a checkout names no commit
 
 A binary built with `cargo build` or `cargo install --path` inside a checkout
@@ -147,9 +157,9 @@ with no message. rwv read that entry as the checkout's own move, so the files
 left at the old commit counted as edits: `rwv status` showed the move's reverse
 as marked for commit, and committing it would have undone the move. rwv now
 reads an entry with no message that moves from a commit as a move that left the
-files behind, as it reads a move made from another worktree: status, the verbs
-that judge edits, and `rwv doctor --fix` refresh it, and `rwv doctor` reports
-it `record-drift` and `working-tree-drift` `safe-to-fix`, naming the commit the
+files behind, as it reads a move made from another worktree: the verbs that
+judge edits and `rwv doctor --fix` refresh it, `rwv status` names it, and `rwv
+doctor` reports it `record-drift` and `working-tree-drift` `safe-to-fix`, naming the commit the
 files stand at, the branch's tip and how far ahead the tip is. A
 `git symbolic-ref HEAD` with no `-m` reads the same way. Refresh and refusal
 lines say the branch moved "without its files" where they said "outside this

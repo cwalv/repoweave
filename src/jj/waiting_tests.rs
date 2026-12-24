@@ -6,7 +6,7 @@ use super::present::second_opinion::First;
 use super::waiting::{self, Copied, NotTaken, Taken, Waiting, Word};
 use super::write_tests::{killed_at, meanwhile, part, STEPS};
 use crate::git::shared::RwvRef;
-use crate::vcs::{CommitId, RawRefName, VcsError};
+use crate::vcs::{CommitId, LeaveBlock, LeaveHeld, RawRefName, VcsError};
 use jj_lib::commit::Commit;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::{MutableRepo, Repo as _};
@@ -1071,4 +1071,59 @@ fn an_undo_of_the_verb_that_left_it_waiting_refuses_and_changes_nothing() {
         assert_eq!(seat.state(), before);
         assert!(waiting::read(&seat.private()).unwrap().is_some());
     }
+}
+
+fn leaving_blocks(home: &Path) -> Vec<LeaveBlock> {
+    let vcs = jj_vcs();
+    let judged = vcs.leaving().unwrap().judge(home).unwrap();
+    judged.blocks
+}
+
+fn leave(home: &Path) -> LeaveHeld {
+    let vcs = jj_vcs();
+    let leaving = vcs.leaving().unwrap();
+    let _locked = leaving.lock(home).unwrap();
+    let held = leaving.hold(home).unwrap();
+    leaving.release(home, &held).unwrap();
+    leaving.remove(home).unwrap();
+    held
+}
+
+#[test]
+fn a_repository_is_not_left_while_a_checkout_of_it_waits_and_is_once_the_fix_is_taken() {
+    let seat = Seat::waits();
+    let before = seat.state();
+    let waits = LeaveBlock::Waits {
+        dir: seat.dir.clone(),
+    };
+    assert_eq!(leaving_blocks(&seat.home), [waits]);
+    assert_eq!(seat.state(), before);
+    seat.assert_waits_at(0, "f");
+
+    for (path, text) in FIXES {
+        seat.resolve(path, text);
+        seat.take();
+    }
+    seat.assert_waits_no_more();
+    assert_eq!(leaving_blocks(&seat.home), []);
+    let held = leave(&seat.home);
+    assert_eq!(held.stays, []);
+    assert_eq!(held_for_waits(&seat.home), "");
+    assert!(!seat.home.join(".jj").exists() && !seat.dir.join(".jj").exists());
+}
+
+#[test]
+fn what_a_checkout_waits_with_stays_and_is_named_where_its_directory_is_gone() {
+    let seat = Seat::waits();
+    let (private, held_before) = (seat.private(), held_for_waits(&seat.home));
+    std::fs::remove_dir_all(&seat.dir).unwrap();
+    assert_eq!(leaving_blocks(&seat.home), []);
+
+    let held = leave(&seat.home);
+
+    let name = format!("{}side", RwvRef::Waits.prefix());
+    let named = held.stays.iter().any(|stays| stays.what.contains(&name));
+    assert!(named, "{:?}", held.stays);
+    assert_eq!(held_for_waits(&seat.home), held_before);
+    assert!(waiting::read(&private).unwrap().is_some());
 }

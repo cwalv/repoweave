@@ -70,8 +70,9 @@ pub enum StateFile {
     /// Replaced, in a checkout's private state, by the settle that brings the
     /// checkout's files to their role's permissions, and read by the next.
     Settled,
-    /// Created on first use in a store's own directory and never removed: held
-    /// by whoever writes the store, who names in it each lock file it makes.
+    /// Created on first use in a store's own directory: held by whoever writes
+    /// the store, who names in it each lock file it makes. Whoever removes it
+    /// holds it meanwhile.
     StoreLock,
     /// Replaced, in a store's own directory, by a write to the store as it
     /// advances, and removed when the write is done or put back.

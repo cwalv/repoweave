@@ -130,7 +130,7 @@ fn id(dir: &Path, rev: &str) -> CommitId {
 }
 
 /// What a git user sees: status, the index with its flags, and the files.
-fn face(dir: &Path) -> [String; 3] {
+pub(super) fn face(dir: &Path) -> [String; 3] {
     let mut files = Vec::new();
     let mut within = vec![dir.to_path_buf()];
     while let Some(at) = within.pop() {
@@ -193,7 +193,7 @@ fn entries(tree: &MergedTree) -> BTreeMap<String, MergedTreeValue> {
 }
 
 /// The paths a `jj status` would name as changed since git's HEAD.
-fn changed_by_jj(dir: &Path) -> Vec<String> {
+pub(super) fn changed_by_jj(dir: &Path) -> Vec<String> {
     let files = entries(&jj_status(dir));
     let repo = jj_workspace(dir).load_at_head().block_on().unwrap();
     let head = commit_at(repo.as_ref(), &git(dir, &["rev-parse", "HEAD"]));
@@ -426,7 +426,7 @@ fn a_checkout_made_beside_a_sparse_one_gets_the_files_git_would_give_it() {
         let whole = [&add[..], &[git_new.to_str().unwrap(), "other"]].concat();
         git(&s.twin, &whole);
         let at = id(&s.dir, "other");
-        Session::born(&new, &On::Detached { at }).unwrap();
+        Session::born(&new, &On::Detached { at }, None).unwrap();
         assert_eq!(face(&new), face(&git_new), "{rules:?}");
         assert_eq!(changed_by_jj(&new), Vec::<String>::new(), "{rules:?}");
     }

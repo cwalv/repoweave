@@ -11890,6 +11890,22 @@ pub fn moved_and_edited_second_reading() -> Scenario {
     )
 }
 
+/// A carry that declines because a file was saved while it ran says that,
+/// and that running it again takes the save along.
+pub fn a_carry_met_by_a_save_says_so() -> Scenario {
+    let mut said = moved_and_edited_second_reading();
+    said.name = "a carry met by a save says so";
+    let released = said.steps.len() - 5;
+    said.steps.truncate(released + 1);
+    said.steps[released] =
+        Step::release("merging")
+            .expect(Exit::Findings)
+            .claim(Claim::OutputContains(
+                "a file there was saved while it ran; running it again takes the save along",
+            ));
+    said
+}
+
 /// The two flags act only on checkouts of the workspace the command runs
 /// in: run in the primary with `--all`, a seat's held checkout is refused with
 /// its `rwv -C <seat>` line and nothing of it is written; that line, run as

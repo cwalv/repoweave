@@ -1,0 +1,211 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "LeaveJsonOutput",
+  "description": "The envelope `rwv leave --json` prints once every repository is left.",
+  "type": "object",
+  "required": [
+    "$schema",
+    "log_removed",
+    "repos"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "log_removed": {
+      "description": "Whether the weave's log of operations was removed, which `--all` does. An entry stays where another rwv began a verb while this one ran.",
+      "type": "boolean"
+    },
+    "repos": {
+      "description": "The repositories left, sorted by path.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/LeftRepoOutput"
+      }
+    }
+  },
+  "definitions": {
+    "BeforeConflictOutput": {
+      "description": "An entry of a branch's reflog.",
+      "type": "object",
+      "required": [
+        "commit",
+        "entry"
+      ],
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "entry": {
+          "description": "The entry, as `<branch>@{<n>}`.",
+          "type": "string"
+        }
+      }
+    },
+    "BranchMadeOutput": {
+      "description": "A branch made for commits that only jj listed.",
+      "type": "object",
+      "required": [
+        "commit",
+        "holds",
+        "name"
+      ],
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "holds": {
+          "description": "Those of the commits that are on it, newest first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/JjListedCommitOutput"
+          }
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "InConflictOutput": {
+      "description": "A branch on a commit that jj holds in conflict: git shows directories named `.jjconflict-*` there in place of the files.",
+      "type": "object",
+      "required": [
+        "branch",
+        "commit"
+      ],
+      "properties": {
+        "before": {
+          "description": "Where the branch last stood on a commit without a conflict; absent where its reflog names none.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BeforeConflictOutput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "branch": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        }
+      }
+    },
+    "JjListedCommitOutput": {
+      "description": "A commit that only jj listed.",
+      "type": "object",
+      "required": [
+        "change",
+        "id",
+        "subject"
+      ],
+      "properties": {
+        "change": {
+          "description": "Its change id, shortened, as jj's log shows it.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "subject": {
+          "description": "The first line of its description, empty where it has none.",
+          "type": "string"
+        }
+      }
+    },
+    "KeptOutput": {
+      "description": "Something `rwv leave` did not remove.",
+      "type": "object",
+      "required": [
+        "what",
+        "why"
+      ],
+      "properties": {
+        "what": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      }
+    },
+    "LeftRepoOutput": {
+      "description": "A repository rwv left.",
+      "type": "object",
+      "required": [
+        "absolute_path",
+        "branches",
+        "checkouts",
+        "in_conflict",
+        "kept",
+        "path",
+        "removed",
+        "restore_points"
+      ],
+      "properties": {
+        "absolute_path": {
+          "$ref": "#/definitions/WirePath"
+        },
+        "branches": {
+          "description": "The branches made for commits that were on none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/BranchMadeOutput"
+          }
+        },
+        "checkouts": {
+          "description": "Every checkout of it that stands, the primary's first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WirePath"
+          }
+        },
+        "in_conflict": {
+          "description": "The branches on a commit that jj holds in conflict.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/InConflictOutput"
+          }
+        },
+        "kept": {
+          "description": "What else stays, and why.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/KeptOutput"
+          }
+        },
+        "path": {
+          "description": "A member's path below the weave root, or `projects/<name>`.",
+          "type": "string"
+        },
+        "removed": {
+          "description": "Each `.jj` that was removed, jj's log of operations with the primary's.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WirePath"
+          }
+        },
+        "restore_points": {
+          "description": "The names of its restore points, which stay.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unread": {
+          "description": "Why jj's store was not read, where it does not open. What only it listed is then not among `branches`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "WirePath": {
+      "description": "Absolute path, `/`-separated on every platform.",
+      "type": "string"
+    }
+  }
+}

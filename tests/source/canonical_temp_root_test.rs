@@ -26,8 +26,8 @@
 //! binary's.
 //!
 //! SCOPE. Every `.rs` file under `tests/` and `src/`, read whole: production
-//! code cannot reach `tempfile`, a dev-dependency, so reading it needs no
-//! test-region boundary. A line is a finding when it holds a constructor in
+//! code that makes a temporary directory names the root it is made in, so
+//! reading it needs no test-region boundary. A line is a finding when it holds a constructor in
 //! [`RAW_CONSTRUCTORS`], or a `tempdir()` call qualified by anything but its
 //! own tree's constructor path. A finding is the construction, whatever the
 //! test goes on to assert: a `contains` that lets `/var/…` match inside

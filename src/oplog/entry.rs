@@ -413,10 +413,6 @@ pub(crate) struct Listed {
 #[derive(Debug)]
 pub(crate) enum OpenEntry {
     Entry(Box<Entry>),
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the verbs that read the log")
-    )]
     Unreadable(Unreadable),
 }
 

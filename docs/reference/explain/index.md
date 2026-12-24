@@ -62,6 +62,10 @@ rwv explain <verb> --schema
 - **activate** — set the active project, create symlinks, run integration install hooks
 - **materialize** — settle drift, clean up disabled integrations, repair weave-root symlinks, and run integration install hooks for the presented project, without selecting anything
 
+### Stop using rwv
+
+- **leave** — stop using rwv and jj on repositories, and keep every branch, commit, edit and stash (`--json` available)
+
 ### Agents and scripting
 
 - **prime** — agent-oriented orientation context for the workspace

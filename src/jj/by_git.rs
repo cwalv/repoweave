@@ -2,6 +2,7 @@
 //! Nothing else in this engine starts a git or opens a repository on the git
 //! backend.
 
+use super::OrFailed as _;
 use crate::fetch_claim::FetchClaim;
 use crate::git::shared::running_git::{self, GitVcs};
 use crate::registry::CloneUrl;
@@ -135,6 +136,26 @@ pub(super) fn repair_a_registration(
 /// The store as git's backend opens it, for the submodules of its checkouts.
 pub(super) fn submodules_of(common_dir: &Path) -> Option<Store> {
     GitVcs.open_store(common_dir).ok()
+}
+
+/// Keep `bytes`, the file `path` of the checkout `top`, as git stores it.
+pub(super) fn store_a_file(
+    top: &Path,
+    path: &str,
+    bytes: &[u8],
+) -> Result<gix::ObjectId, VcsError> {
+    let path = format!("--path={path}");
+    let args = ["hash-object", "-w", "--stdin", &path];
+    let id = running_git::run_bytes(&args, top, bytes, &[])?;
+    gix::ObjectId::from_hex(id.trim_ascii()).or_failed("read the name of a file's content")
+}
+
+/// What git writes to the file `path` of the checkout `top` where it stores
+/// `id`.
+pub(super) fn file_of(top: &Path, path: &str, id: gix::ObjectId) -> Result<Vec<u8>, VcsError> {
+    let (path, id) = (format!("--path={path}"), id.to_string());
+    let args = ["cat-file", "--filters", &path, &id];
+    running_git::run_bytes(&args, top, &[], &[])
 }
 
 /// Those of `paths` the sparse rules of the checkout at `top` leave out.

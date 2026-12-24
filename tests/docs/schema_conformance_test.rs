@@ -94,6 +94,10 @@ use repoweave::integration::{Issue, IssueKind, IssueSource, Severity};
 use repoweave::integration::{MemberIncompatibility, MissingTool, Observed};
 use repoweave::integrations::GoWork;
 use repoweave::integrations::NpmWorkspaces;
+use repoweave::leave::{
+    BeforeConflictOutput, BranchMadeOutput, InConflictOutput, JjListedCommitOutput, KeptOutput,
+    LeaveJsonOutput, LeftRepoOutput, LEAVE_SCHEMA_URL,
+};
 use repoweave::log::{LogCommit, LogEndpoint, LogJsonOutput, LogRepo, LOG_SCHEMA_URL};
 use repoweave::manifest::{ProjectName, WorkweaveId, WorkweaveName};
 use repoweave::member_move::{MemberMoveJsonOutput, MovedMemberOutput, MEMBER_MOVE_SCHEMA_URL};
@@ -306,6 +310,11 @@ fn cases() -> Vec<VerbCase> {
             schema_url: ADOPT_SCHEMA_URL,
             corpus: adopt_corpus,
         },
+        VerbCase {
+            verb: "leave",
+            schema_url: LEAVE_SCHEMA_URL,
+            corpus: leave_corpus,
+        },
     ]
 }
 
@@ -399,6 +408,65 @@ fn backup_restore_corpus() -> Vec<(&'static str, Value)> {
                 detached_at: Some(
                     repoweave::vcs::CommitId::parse(&sha('1')).expect("a full commit id"),
                 ),
+            }),
+        ),
+    ]
+}
+
+fn leave_corpus() -> Vec<(&'static str, Value)> {
+    let path = |p: &str| WirePath::of(Path::new(p));
+    let left = |branches, in_conflict, kept: Vec<KeptOutput>| LeftRepoOutput {
+        path: REPO.to_owned(),
+        absolute_path: path("/ws/github/owner/repo"),
+        checkouts: vec![path("/ws/github/owner/repo")],
+        unread: (!kept.is_empty()).then(|| "jj's store does not open".to_owned()),
+        branches,
+        in_conflict,
+        restore_points: Vec::new(),
+        kept,
+        removed: vec![path("/ws/github/owner/repo/.jj")],
+    };
+    let made = BranchMadeOutput {
+        name: "kept-aaaaaaaaaaaa".to_owned(),
+        commit: sha('a'),
+        holds: vec![JjListedCommitOutput {
+            id: sha('a'),
+            change: "qpvuntsmwlqt".to_owned(),
+            subject: "parse the header once".to_owned(),
+        }],
+    };
+    let in_conflict = |before| InConflictOutput {
+        branch: "topic".to_owned(),
+        commit: sha('b'),
+        before,
+    };
+    let before = BeforeConflictOutput {
+        commit: sha('c'),
+        entry: "topic@{1}".to_owned(),
+    };
+    let kept = KeptOutput {
+        what: "refs/jj/keep".to_owned(),
+        why: "jj's store does not open".to_owned(),
+    };
+    vec![
+        (
+            "one-with-a-branch-made",
+            value(LeaveJsonOutput {
+                schema_url: LEAVE_SCHEMA_URL.to_owned(),
+                repos: vec![left(
+                    vec![made],
+                    vec![in_conflict(Some(before))],
+                    Vec::new(),
+                )],
+                log_removed: false,
+            }),
+        ),
+        (
+            "all-with-something-kept",
+            value(LeaveJsonOutput {
+                schema_url: LEAVE_SCHEMA_URL.to_owned(),
+                repos: vec![left(Vec::new(), vec![in_conflict(None)], vec![kept])],
+                log_removed: true,
             }),
         ),
     ]
@@ -3190,7 +3258,7 @@ fn first_doc(case: &VerbCase) -> Value {
 fn records_key(verb: &str) -> Option<&'static str> {
     Some(match verb {
         "doctor" => "violations",
-        "status" | "update-remote" | "fetch" | "log" => "repos",
+        "status" | "update-remote" | "fetch" | "log" | "leave" => "repos",
         "refusal" => "refused",
         "restore-point" => "repos",
         "branch" => "branches",

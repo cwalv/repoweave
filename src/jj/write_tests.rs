@@ -565,13 +565,28 @@ fn an_edit_made_since_a_kill_is_kept_whichever_way_the_write_goes() {
 }
 
 #[test]
+fn a_write_cut_short_is_settled_though_the_stores_lock_file_is_gone() {
+    if let Some(dir) = part() {
+        return advance_in(&dir);
+    }
+    let f = Fixture::new();
+    let test = "a_write_cut_short_is_settled_though_the_stores_lock_file_is_gone";
+    f.killed(test, "store-marked");
+    std::fs::remove_file(f.dir.join(".git/rwv-store.lock")).unwrap();
+    let _ = std::fs::remove_file(f.lock());
+    jj_vcs().open(&f.dir).unwrap();
+    assert_eq!(id(&f.dir, "HEAD"), f.next);
+    assert_eq!(git(&f.dir, &["status", "--porcelain"]), "");
+}
+
+#[test]
 fn one_thread_takes_a_store_once_and_no_second_one() {
     let (f, other) = (Fixture::new(), Fixture::new());
     let store = |f: &Fixture| gix_at(&f.dir).unwrap();
     let held = Hold::take(&store(&f)).unwrap();
     assert!(Hold::take(&store(&f)).is_err());
     assert!(Hold::take(&store(&other)).is_err());
-    assert!(Hold::try_take(&store(&f)).unwrap().is_none());
+    assert!(Hold::try_take(&store(&f), || true).unwrap().is_none());
     let joined = Hold::standing(&store(&f)).unwrap();
     drop(held);
     assert!(
@@ -669,11 +684,23 @@ fn refs_are_moved_with_their_reason_logged_and_no_checkout_looked_at() {
 /// edited, though it is as long as the entry and older than the index.
 #[test]
 fn an_index_never_calls_a_file_clean_that_does_not_hold_its_entry() {
+    use super::present::blobs;
     use super::present::index::{self, Versions};
-    let writers: [fn(&gix::Repository, &index::Entries, &index::Entries); 3] = [
-        |repo, from, to| index::bring(repo, from, to).unwrap(),
-        |repo, _, to| index::reset_unmerged(repo, to, &Default::default()).unwrap(),
-        |repo, _, to| {
+    let files = |repo: &gix::Repository, tree| index::entries_of_tree(repo, tree).unwrap();
+    type Writer<'a> = &'a dyn Fn(&gix::Repository, gix::ObjectId, gix::ObjectId);
+    let writers: [Writer<'_>; 3] = [
+        &|repo, from, to| index::bring(repo, Some(from), to).unwrap(),
+        &|repo, _, to| {
+            index::reset_unmerged(
+                repo,
+                &index::Goal::of_tree(to),
+                &Default::default(),
+                &Default::default(),
+            )
+            .unwrap()
+        },
+        &|repo, _, to| {
+            let to = files(repo, to);
             let all = to
                 .iter()
                 .map(|(path, e)| (path.clone(), Versions::Merged(*e)));
@@ -688,8 +715,8 @@ fn an_index_never_calls_a_file_clean_that_does_not_hold_its_entry() {
         put(&f.dir, "z", "mine\n");
         put(&f.dir, "mine", "odd\n");
         let repo = gix_at(&f.dir).unwrap();
-        let of = |id| index::entries_of(&repo, id).unwrap();
-        write(&repo, &of(&f.old), &of(&f.next));
+        let of = |id| blobs::tree_of(&repo, id).unwrap();
+        write(&repo, of(&f.old), of(&f.next));
         let index = std::fs::File::options().write(true).open(repo.index_path());
         let later = std::time::SystemTime::now() + Duration::from_secs(3);
         index.unwrap().set_modified(later).unwrap();

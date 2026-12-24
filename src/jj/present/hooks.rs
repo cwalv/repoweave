@@ -73,6 +73,19 @@ fn run(
     }
 }
 
+/// Whether a hook is there that is shown the index of a commit.
+pub(in crate::jj) fn see_a_commit(repo: &gix::Repository) -> bool {
+    let dir = hooks_dir(repo);
+    [
+        "pre-commit",
+        "prepare-commit-msg",
+        "commit-msg",
+        "post-commit",
+    ]
+    .iter()
+    .any(|name| runs(&dir.join(name)))
+}
+
 /// What runs before a commit of `index` with `message`: the message as the
 /// hooks leave it.
 pub(in crate::jj) fn before_commit(

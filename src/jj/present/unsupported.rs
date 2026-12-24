@@ -1,10 +1,12 @@
 //! What the jj engine cannot take: a repository refused by name, with the way
 //! out, before anything is written.
 
-use super::index;
-use crate::jj::{oid, OrFailed};
+use super::{blobs, index};
+use crate::jj::{failed, OrFailed};
+use crate::liveness::{self, LockedFile};
+use crate::state_file::StateFile;
 use crate::vcs::{CommitId, VcsError};
-use gix::bstr::ByteSlice;
+use gix::bstr::{BStr, ByteSlice};
 use std::path::Path;
 
 const EXTENSIONS_GIT_KNOWS: [&str; 9] = [
@@ -28,13 +30,43 @@ fn refusal(dir: &Path, why: impl std::fmt::Display) -> VcsError {
     )
 }
 
+/// Refuse a store on a file system that holds no file locks, which every
+/// write to a store needs. Creates nothing: the lock file is opened where it
+/// exists, else the store's HEAD, for reading. Costs a file opened, a shared
+/// lock taken and let go, and the file closed.
+pub(in crate::jj) fn without_file_locks(
+    repo: &gix::Repository,
+    dir: &Path,
+) -> Result<(), VcsError> {
+    let common_dir = crate::path_spelling::CanonicalPath::of(repo.common_dir()).into_path_buf();
+    let lock = StateFile::StoreLock.in_dir(&common_dir);
+    let (file, at) = match std::fs::File::open(lock.reported()) {
+        Ok(file) => (file, lock.reported()),
+        Err(_) => {
+            let head = common_dir.join("HEAD");
+            let file = std::fs::File::open(&head).or_failed("read the store's HEAD")?;
+            (file, head)
+        }
+    };
+    match liveness::try_hold_shared(&LockedFile::new(file), &at) {
+        liveness::Hold::Unavailable => Err(refusal(
+            dir,
+            format!(
+                "{} is on a file system with no file locks, which every write to a store needs",
+                at.display()
+            ),
+        )),
+        liveness::Hold::Taken | liveness::Hold::Busy => Ok(()),
+    }
+}
+
 /// The letters HFS+ leaves out when it compares two names.
 fn is_left_out(letter: char) -> bool {
     matches!(letter as u32, 0x200c..=0x200f | 0x202a..=0x202e | 0x206a..=0x206f | 0xfeff)
 }
 
 /// Why the jj engine cannot hold a file at `path`.
-fn unusable(path: &gix::bstr::BStr) -> Option<&'static str> {
+fn unusable(path: &BStr) -> Option<&'static str> {
     let Ok(text) = path.to_str() else {
         return Some("which is not UTF-8");
     };
@@ -47,11 +79,10 @@ fn unusable(path: &gix::bstr::BStr) -> Option<&'static str> {
         .then_some("which names jj's own directory on some disks")
 }
 
-fn first_unusable(held: &gix::index::State) -> Option<(&gix::bstr::BStr, &'static str)> {
-    held.entries().iter().find_map(|entry| {
-        let path = entry.path(held);
-        Some((path, unusable(path)?))
-    })
+fn first_unusable<'a>(
+    mut paths: impl Iterator<Item = &'a BStr>,
+) -> Option<(&'a BStr, &'static str)> {
+    paths.find_map(|path| Some((path, unusable(path)?)))
 }
 
 /// Refuse a repository the jj engine would read wrongly, in the order of what
@@ -113,7 +144,7 @@ pub(in crate::jj) fn at_open(repo: &gix::Repository, dir: &Path) -> Result<(), V
     let Ok(held) = index::open(repo) else {
         return Ok(());
     };
-    match first_unusable(&held) {
+    match first_unusable(held.entries().iter().map(|entry| entry.path(&held))) {
         Some((path, why)) => Err(refusal(
             dir,
             format!("the index holds the path {path:?}, {why}"),
@@ -123,20 +154,30 @@ pub(in crate::jj) fn at_open(repo: &gix::Repository, dir: &Path) -> Result<(), V
 }
 
 /// Refuse a commit whose tree holds a path the jj engine cannot, before it is
-/// brought in.
-pub(in crate::jj) fn names_in(repo: &gix::Repository, commit: &CommitId) -> Result<(), VcsError> {
-    let tree = repo
-        .find_commit(oid(commit))
-        .or_failed("read a commit")?
-        .tree_id()
-        .or_failed("read a commit's tree")?
-        .detach();
-    if tree == gix::ObjectId::empty_tree(repo.object_hash()) {
-        return Ok(());
+/// brought to a checkout whose files are those of `from`, edited at `edited`.
+/// Every other path of `from` is in the index, which [`at_open`] reads.
+pub(in crate::jj) fn names_in<'a>(
+    repo: &gix::Repository,
+    from: Option<&CommitId>,
+    commit: &CommitId,
+    edited: impl Iterator<Item = &'a str>,
+) -> Result<(), VcsError> {
+    let from = from.map(|from| blobs::tree_of(repo, from)).transpose()?;
+    let tree = blobs::tree_of(repo, commit)?;
+    let changed = blobs::changes_by_name(repo, from, tree).map_err(|e| {
+        failed(
+            format!("read the files of commit {commit}"),
+            format!("{e:#}"),
+        )
+    })?;
+    let brought = changed.iter().filter(|(_, (_, now))| now.is_some());
+    let mut kept = Vec::new();
+    for path in edited {
+        if blobs::version_at(repo, Some(tree), path)?.is_some() {
+            kept.push(BStr::new(path));
+        }
     }
-    let what = format!("read the files of commit {commit}");
-    let state = repo.index_from_tree(&tree).or_failed(&what)?;
-    match first_unusable(&state) {
+    match first_unusable(brought.map(|(path, _)| path.as_bstr()).chain(kept)) {
         Some((path, why)) => Err(refusal(
             repo.workdir().unwrap_or(repo.git_dir()),
             format!("commit {commit} holds the path {path:?}, {why}"),
