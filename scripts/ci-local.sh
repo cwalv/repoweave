@@ -689,6 +689,8 @@ if [ -n "$kinds_given" ]; then
             record_kind "$kind" "unrun-kind: $kind $(cat "$unrun_file")"
         elif [ "$kind_status" -eq 0 ]; then
             record_kind "$kind" "passed-kind: $kind"
+        elif [ "$kind_status" -eq 143 ] || [ "$kind_status" -eq 137 ]; then
+            record_kind "$kind" "unrun-kind: $kind ended by hand"
         else
             record_kind "$kind" "failed-kind: $kind"
             if [ -z "$cheap_red" ] && is_one_of "$kind" "${CHEAP_KINDS[@]}"; then

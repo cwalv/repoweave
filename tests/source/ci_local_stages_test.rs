@@ -4096,6 +4096,23 @@ fn a_red_kind_is_a_failed_kind_line_and_the_kinds_after_it_still_run() {
 }
 
 #[test]
+fn a_kind_whose_stage_was_ended_by_a_signal_is_an_unrun_kind_not_a_red_one() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    write_cargo_stub(
+        stub.path(),
+        "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\n[ \"$1\" = fmt ] && kill -TERM $$\nexit 0\n",
+    );
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds=fmt,drift"], &[]);
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        ["unrun-kind: fmt ended by hand", "passed-kind: drift"],
+        "{stdout}"
+    );
+}
+
+#[test]
 fn a_red_cheap_kind_holds_back_e2e_and_autocrlf_as_unrun_kinds() {
     let fixture = fixture_repo();
     let stub = stub_bin_dir();
