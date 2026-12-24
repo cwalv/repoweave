@@ -1,8 +1,8 @@
-use super::capture::LOG_REF_ROOT;
 use super::engine::Session;
 use super::jj_vcs;
 use super::moved_elsewhere_tests::jj_command::{commit_at, jj, jj_workspace};
 use super::moved_elsewhere_tests::{git, write};
+use crate::git::shared::RwvRef;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_store::RefTarget;
 use jj_lib::ref_name::{RefName, WorkspaceName};
@@ -286,7 +286,7 @@ fn a_commit_only_rwvs_log_reaches_is_held_and_the_logs_own_is_not() {
     );
     git(
         &at.home,
-        &["update-ref", &format!("{LOG_REF_ROOT}/e1"), &entry],
+        &["update-ref", &format!("{}e1", RwvRef::Log.prefix()), &entry],
     );
     let held = alone(&at.home);
     assert!(held.len() == 1 && held[0].ends_with(": first)"), "{held:?}");

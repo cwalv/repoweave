@@ -10,6 +10,8 @@ mod fetch_unconfirmed_cause_test;
 mod git_stdout_fidelity_test;
 #[cfg(feature = "jj-engine")]
 mod jj_landed_content_test;
+#[cfg(all(feature = "jj-engine", feature = "test-pause"))]
+mod jj_log_test;
 #[cfg(feature = "jj-engine")]
 mod jj_moved_checkout_test;
 #[cfg(feature = "jj-engine")]
@@ -20,6 +22,8 @@ mod jj_restored_repository_test;
 mod jj_stop_ended_by_git_test;
 #[cfg(feature = "jj-engine")]
 mod jj_unopened_checkout_test;
+#[cfg(all(feature = "jj-engine", feature = "test-pause"))]
+mod jj_write_race_test;
 mod porcelain_columns_test;
 mod remote_roles_test;
 mod settle_record_test;

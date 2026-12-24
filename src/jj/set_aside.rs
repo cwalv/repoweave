@@ -3,7 +3,7 @@
 //! gets a new one.
 
 use super::present::dotjj;
-use super::{engine, gix_at, listed, refit, JjVcs};
+use super::{engine, gix_at, listed, pending, refit, JjVcs};
 use crate::vcs::{spelled_in, Action, CommitId, VcsError};
 use crate::workspace::quoted;
 use jj_lib::repo::RepoLoader;
@@ -79,6 +79,10 @@ pub(super) fn way_out(jj: &RepoLoader, git: &gix::Repository, home: &Path) -> St
 /// was made again since without it.
 pub(super) fn lost_its_store(dir: &Path) -> Result<bool, VcsError> {
     let git = gix_at(dir)?;
+    let git_dirs = [git.common_dir(), git.git_dir()];
+    if git_dirs.into_iter().any(pending::is_half_made) {
+        return Ok(false);
+    }
     let Some(home) = engine::home_unless_bare(&git)? else {
         return Ok(false);
     };

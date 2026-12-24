@@ -3668,6 +3668,13 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "only a landing records that its target moved.",
     },
     Row {
+        point: "log-round-ended",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: true,
+        elsewhere: "passed only where the jj engine runs a verb whose changes the log holds, once the verb is done and its entry ended; tests/vcs/jj_log_test.rs kills there.",
+    },
+    Row {
         point: "landing-claim-dead-seen",
         cells: &[],
         same_as: &[],
@@ -3953,27 +3960,6 @@ pub(super) const POINTS: &[Row] = &[
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as retire.",
-    },
-    Row {
-        point: "repair-file-replaced",
-        cells: &[],
-        same_as: &[],
-        timing_dependent: false,
-        elsewhere: "reached only on the jj engine, where a user's own jj wrote or stored files unconverted: src/jj/converting_tests.rs kills it here and opens the checkout again.",
-    },
-    Row {
-        point: "repair-file-staged",
-        cells: &[],
-        same_as: &[],
-        timing_dependent: false,
-        elsewhere: "as repair-file-replaced.",
-    },
-    Row {
-        point: "repair-index-told",
-        cells: &[],
-        same_as: &[],
-        timing_dependent: false,
-        elsewhere: "as repair-file-replaced.",
     },
     Row {
         point: "restorebackup-files",

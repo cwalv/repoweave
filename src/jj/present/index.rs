@@ -3,12 +3,13 @@
 //! private, rebuild it from a tree, and list new files as intent-to-add.
 
 use super::{filters, modes};
-use crate::jj::{failed, oid, OrFailed};
-use crate::vcs::{CommitId, VcsError};
+use crate::jj::hold::Made;
+use crate::jj::{failed, oid, pending, OrFailed};
+use crate::vcs::{BusyBy, CommitId, VcsError, Why};
 use gix::bstr::{BStr, ByteSlice};
 use gix::index::entry::{Flags, Mode, Stage, Stat};
 use gix::index::File;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub(in crate::jj) type Entries = BTreeMap<String, (Mode, gix::ObjectId)>;
@@ -65,34 +66,42 @@ pub(in crate::jj) fn never_written(repo: &gix::Repository) -> bool {
     !repo.index_path().exists()
 }
 
-/// Drop the stat data that would hide an edit. An edit made as the index was
-/// written can leave a file's stat data as its entry has it: git reads such a
-/// file while the index is no newer, and the one written next is newer.
-fn show_hidden_edits(repo: &gix::Repository, index: &mut File) -> Result<(), VcsError> {
+/// Drop the stat data of each entry its file does not hold: git would call
+/// such a file clean unread. An entry of `put` has it unproven. One an edit was
+/// made to as the index was last written has it too: git reads such a file
+/// while the index is no newer, and the one written next is newer.
+fn show_hidden_edits(
+    repo: &gix::Repository,
+    index: &mut File,
+    put: &BTreeSet<String>,
+) -> Result<(), VcsError> {
     let top = repo.workdir().expect("a checkout has files");
     let options = repo.stat_options().or_failed("read git's settings")?;
     let read_at = index.timestamp();
-    let as_new_as_the_index: Vec<usize> = index
+    let unproven: Vec<usize> = index
         .entries()
         .iter()
         .enumerate()
-        .filter(|(_, entry)| entry.mode != Mode::COMMIT && entry.stat.is_racy(read_at, options))
+        .filter(|(_, entry)| entry.mode != Mode::COMMIT && entry.stat != Stat::default())
         .filter(|(_, entry)| {
             let path = entry.path(index).to_string();
-            cut_off_by(top, &path).is_none()
+            (put.contains(&path) || entry.stat.is_racy(read_at, options))
+                && cut_off_by(top, &path).is_none()
                 && filters::stat_of(&top.join(&path))
                     .is_some_and(|now| entry.stat.matches(&now, options))
         })
         .map(|(n, _)| n)
         .collect();
-    if as_new_as_the_index.is_empty() {
+    if unproven.is_empty() {
         return Ok(());
     }
     let mut converter = filters::Converter::beside(repo, index)?;
     let mut hidden = Vec::new();
-    for n in as_new_as_the_index {
+    for n in unproven {
         let entry = &index.entries()[n];
-        let edited = converter.edited(&entry.path(index).to_string(), entry);
+        let mut unread = entry.clone();
+        unread.stat = Stat::default();
+        let edited = converter.edited(&entry.path(index).to_string(), &unread);
         if !matches!(edited, Ok(None)) {
             hidden.push(n);
         }
@@ -104,31 +113,53 @@ fn show_hidden_edits(repo: &gix::Repository, index: &mut File) -> Result<(), Vcs
     Ok(())
 }
 
+/// The index's lock: the one the write under way holds, or one taken for this
+/// alone.
+pub(in crate::jj) fn lock(repo: &gix::Repository) -> Result<Made, VcsError> {
+    let at = repo.index_path();
+    let hold = pending::enter(repo)?;
+    let started = std::time::Instant::now();
+    loop {
+        match hold.lock(&at)? {
+            Some(lock) => return Ok(lock),
+            None if started.elapsed() < std::time::Duration::from_secs(1) => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            None => {
+                let dir = repo.workdir().unwrap_or(repo.git_dir());
+                return Err(VcsError::refused(dir, Why::Busy(BusyBy::VcsMark)));
+            }
+        }
+    }
+}
+
 /// Write `index` as the checkout's own.
 pub(in crate::jj) fn write(repo: &gix::Repository, index: &mut File) -> Result<(), VcsError> {
+    write_put(repo, index, &BTreeSet::new())
+}
+
+/// [`write`], where the entries of `put` say of their files what nothing has
+/// read there yet.
+fn write_put(
+    repo: &gix::Repository,
+    index: &mut File,
+    put: &BTreeSet<String>,
+) -> Result<(), VcsError> {
+    let _lock = lock(repo)?;
     index.sort_entries();
-    show_hidden_edits(repo, index)?;
-    write_to(index, &repo.index_path())
+    show_hidden_edits(repo, index, put)?;
+    let staged = repo.git_dir().join("rwv-index");
+    write_to(index, &staged)?;
+    std::fs::rename(&staged, repo.index_path()).or_failed("write the index")
 }
 
 pub(in crate::jj) fn write_to(index: &mut File, at: &Path) -> Result<(), VcsError> {
     index.remove_tree();
-    let lock = gix::lock::File::acquire_to_update_resource(
-        at,
-        gix::lock::acquire::Fail::AfterDurationWithBackoff(std::time::Duration::from_secs(1)),
-        None,
-        0,
-    )
-    .or_failed("lock the index")?;
-    let mut out = std::io::BufWriter::new(lock);
+    let mut out = std::io::BufWriter::new(std::fs::File::create(at).or_failed("write the index")?);
     index
         .write_to(&mut out, gix::index::write::Options::default())
         .or_failed("write the index")?;
-    out.into_inner()
-        .map_err(|e| failed("write the index", e.error()))?
-        .commit()
-        .map(drop)
-        .map_err(|e| failed("write the index", e.error))
+    std::io::Write::flush(&mut out).or_failed("write the index")
 }
 
 /// Every file of `commit`'s tree.
@@ -203,8 +234,7 @@ fn put_flagged(
 }
 
 fn drop_paths<'a>(index: &mut File, paths: impl IntoIterator<Item = &'a String>) {
-    let paths: std::collections::BTreeSet<&[u8]> =
-        paths.into_iter().map(|p| p.as_bytes()).collect();
+    let paths: BTreeSet<&[u8]> = paths.into_iter().map(|p| p.as_bytes()).collect();
     index.remove_entries(|_, path, _| paths.contains(path.as_bytes()));
 }
 
@@ -221,20 +251,11 @@ pub(in crate::jj) fn bring(
     drop_paths(&mut index, &changed);
     for path in &changed {
         if let Some(entry) = to.get(path) {
-            let stat = match stored(repo, &index, path)? == Some(*entry) {
-                true => stat_of(repo, path),
-                false => Stat::default(),
-            };
             let flags = outside_flags(&outside, path);
-            put_flagged(&mut index, path, flags, *entry, stat);
+            put_flagged(&mut index, path, flags, *entry, stat_of(repo, path));
         }
     }
-    write(repo, &mut index)
-}
-
-/// Rebuild the index as `to`, dropping whatever was staged.
-pub(in crate::jj) fn reset(repo: &gix::Repository, to: &Entries) -> Result<(), VcsError> {
-    reset_unmerged(repo, to, &BTreeMap::new())
+    write_put(repo, &mut index, &changed.into_iter().collect())
 }
 
 /// The files of `head` that `index` has too. A merge that stopped took what it
@@ -244,32 +265,39 @@ pub(in crate::jj) fn still_indexed(mut head: Entries, index: &File) -> Entries {
     head
 }
 
-/// Rebuild the index as `to`, each of `conflicts` unmerged.
+/// Rebuild the index as `to`, each of `conflicts` unmerged, dropping whatever
+/// was staged.
 pub(in crate::jj) fn reset_unmerged(
     repo: &gix::Repository,
     to: &Entries,
     conflicts: &BTreeMap<String, Stages>,
 ) -> Result<(), VcsError> {
     let mut index = open(repo)?;
+    let was: BTreeMap<String, ((Mode, gix::ObjectId), Stat)> = index
+        .entries()
+        .iter()
+        .filter(|e| e.stage() == Stage::Unconflicted && e.stat != Stat::default())
+        .map(|e| (e.path(&index).to_string(), ((e.mode, e.id), e.stat)))
+        .collect();
     let outside = super::sparse::outside(repo, &index, to.keys())?;
     index.remove_entries(|_, _, _| true);
+    let mut unread = BTreeSet::new();
     for (path, entry) in to.iter().filter(|(path, _)| !conflicts.contains_key(*path)) {
-        put_flagged(
-            &mut index,
-            path,
-            outside_flags(&outside, path),
-            *entry,
-            stat_of(repo, path),
-        );
+        let stat = stat_of(repo, path);
+        if was.get(path) != Some(&(*entry, stat)) {
+            unread.insert(path.clone());
+        }
+        let flags = outside_flags(&outside, path);
+        put_flagged(&mut index, path, flags, *entry, stat);
     }
     for (path, stages) in conflicts {
         put_stages(&mut index, path, stages);
     }
-    write(repo, &mut index)
+    write_put(repo, &mut index, &unread)
 }
 
 /// The paths marked as left out of the checkout's sparse set.
-pub(in crate::jj) fn skipped(index: &File) -> std::collections::BTreeSet<String> {
+pub(in crate::jj) fn skipped(index: &File) -> BTreeSet<String> {
     index
         .entries()
         .iter()
@@ -281,7 +309,7 @@ pub(in crate::jj) fn skipped(index: &File) -> std::collections::BTreeSet<String>
 /// Of the entry of a path no file is written for.
 const OUTSIDE: Flags = Flags::EXTENDED.union(Flags::SKIP_WORKTREE);
 
-fn outside_flags(outside: &std::collections::BTreeSet<String>, path: &str) -> Flags {
+fn outside_flags(outside: &BTreeSet<String>, path: &str) -> Flags {
     match outside.contains(path) {
         true => OUTSIDE,
         false => Flags::from_stage(Stage::Unconflicted),
@@ -322,6 +350,11 @@ pub(in crate::jj) fn unmerged(index: &gix::index::State) -> BTreeMap<String, Sta
     found
 }
 
+pub(in crate::jj) fn paths(index: &File) -> BTreeSet<String> {
+    let entries = index.entries().iter();
+    entries.map(|e| e.path(index).to_string()).collect()
+}
+
 /// What the next commit holds: every merged entry but those only intended
 /// for adding.
 pub(in crate::jj) fn staged(index: &File) -> Entries {
@@ -352,35 +385,28 @@ pub(in crate::jj) enum Versions {
 }
 
 /// Make each path's entries the ones given, over whatever the index holds for
-/// it; `true` where the path's file holds the same, so git need not read it.
+/// it.
 pub(in crate::jj) fn put_versions(
     repo: &gix::Repository,
-    paths: &[(String, Versions, bool)],
+    paths: &[(String, Versions)],
 ) -> Result<(), VcsError> {
     if paths.is_empty() {
         return Ok(());
     }
     let mut index = open(repo)?;
     let top = repo.workdir().expect("a checkout has files");
-    let mut outside = super::sparse::outside(repo, &index, paths.iter().map(|(path, ..)| path))?;
+    let mut outside = super::sparse::outside(repo, &index, paths.iter().map(|(path, _)| path))?;
     outside.retain(|path| !super::sparse::stands(top, path));
-    drop_paths(&mut index, paths.iter().map(|(path, ..)| path));
-    for (path, versions, as_the_file) in paths {
-        let stat = match as_the_file {
-            true => stat_of(repo, path),
-            false => Stat::default(),
-        };
+    drop_paths(&mut index, paths.iter().map(|(path, _)| path));
+    for (path, versions) in paths {
         match versions {
             Versions::None => {}
-            Versions::Merged(entry) => put_flagged(
-                &mut index,
-                path,
-                outside_flags(&outside, path),
-                *entry,
-                stat,
-            ),
+            Versions::Merged(entry) => {
+                let flags = outside_flags(&outside, path);
+                put_flagged(&mut index, path, flags, *entry, stat_of(repo, path));
+            }
             Versions::Intended(entry) => index.dangerously_push_entry(
-                stat,
+                Stat::default(),
                 entry.1,
                 Flags::INTENT_TO_ADD | Flags::EXTENDED,
                 entry.0,
@@ -389,7 +415,8 @@ pub(in crate::jj) fn put_versions(
             Versions::Unmerged(stages) => put_stages(&mut index, path, stages),
         }
     }
-    write(repo, &mut index)
+    let put = paths.iter().map(|(path, _)| path.clone()).collect();
+    write_put(repo, &mut index, &put)
 }
 
 fn put_stages(index: &mut File, path: &str, stages: &Stages) {
@@ -511,42 +538,87 @@ fn held_mode(index: &File, path: &str) -> Option<Mode> {
         .map(|entry| entry.mode)
 }
 
-/// The blob git would store for the file at `path`, line endings converted
+/// A checkout's files, read as git would store them: line endings converted
 /// and filters run as git's settings say.
+pub(in crate::jj) struct Files<'r> {
+    repo: &'r gix::Repository,
+    index: &'r File,
+    converter: filters::Converter<'r>,
+}
+
+impl<'r> Files<'r> {
+    pub(in crate::jj) fn of(repo: &'r gix::Repository, index: &'r File) -> Result<Self, VcsError> {
+        let converter = filters::Converter::beside(repo, index)?;
+        Ok(Self {
+            repo,
+            index,
+            converter,
+        })
+    }
+
+    fn read(
+        &mut self,
+        path: &str,
+        blob: impl FnOnce(&[u8]) -> Result<gix::ObjectId, VcsError>,
+    ) -> Result<Version, VcsError> {
+        let top = self.repo.workdir().expect("a checkout has files");
+        let at = top.join(path);
+        let meta = match at.symlink_metadata() {
+            Ok(meta) if cut_off_by(top, path).is_none() => meta,
+            _ => {
+                return Ok(self
+                    .index
+                    .entry_by_path_and_stage(path.into(), Stage::Unconflicted)
+                    .filter(|e| e.flags.contains(Flags::SKIP_WORKTREE))
+                    .map(|e| (e.mode, e.id)))
+            }
+        };
+        if meta.is_symlink() {
+            let target = std::fs::read_link(&at).or_failed("read a link")?;
+            let id = blob(target.as_os_str().as_encoded_bytes())?;
+            return Ok(Some((Mode::SYMLINK, id)));
+        }
+        if meta.is_dir() {
+            let nested = gix::open(&at)
+                .ok()
+                .and_then(|r| r.head_id().ok().map(|id| id.detach()));
+            return Ok(nested.map(|id| (Mode::COMMIT, id)));
+        }
+        let mut file = std::fs::File::open(&at).or_failed("read a file")?;
+        let id = blob(&self.converter.to_git(path, &mut file)?)?;
+        let mode = modes::of_file(self.repo, &meta, held_mode(self.index, path));
+        Ok(Some((mode, id)))
+    }
+
+    /// What git writes to the file at `path` where it stores `stored`.
+    pub(in crate::jj) fn written(
+        &mut self,
+        path: &str,
+        stored: &[u8],
+    ) -> Result<Vec<u8>, VcsError> {
+        self.converter.to_file(path, stored)
+    }
+
+    /// What git would call the file at `path`, nothing stored.
+    pub(in crate::jj) fn entry(&mut self, path: &str) -> Result<Version, VcsError> {
+        self.read(path, blob_id)
+    }
+}
+
+pub(in crate::jj) fn blob_id(bytes: &[u8]) -> Result<gix::ObjectId, VcsError> {
+    gix::objs::compute_hash(gix::hash::Kind::Sha1, gix::objs::Kind::Blob, bytes)
+        .or_failed("name a file's content")
+}
+
+/// The blob git would store for the file at `path`, stored.
 pub(in crate::jj) fn stored(
     repo: &gix::Repository,
     index: &File,
     path: &str,
 ) -> Result<Option<(Mode, gix::ObjectId)>, VcsError> {
-    let top = repo.workdir().expect("a checkout has files");
-    let at = top.join(path);
-    let meta = match at.symlink_metadata() {
-        Ok(meta) if cut_off_by(top, path).is_none() => meta,
-        _ => {
-            return Ok(index
-                .entry_by_path_and_stage(path.into(), Stage::Unconflicted)
-                .filter(|e| e.flags.contains(Flags::SKIP_WORKTREE))
-                .map(|e| (e.mode, e.id)))
-        }
-    };
-    if meta.is_symlink() {
-        let target = std::fs::read_link(&at).or_failed("read a link")?;
-        let id = repo
-            .write_blob(target.as_os_str().as_encoded_bytes())
-            .or_failed("store a link")?;
-        return Ok(Some((Mode::SYMLINK, id.detach())));
-    }
-    if meta.is_dir() {
-        let nested = gix::open(&at)
-            .ok()
-            .and_then(|r| r.head_id().ok().map(|id| id.detach()));
-        return Ok(nested.map(|id| (Mode::COMMIT, id)));
-    }
-    let mut file = std::fs::File::open(&at).or_failed("read a file")?;
-    let content = filters::Converter::beside(repo, index)?.to_git(path, &mut file)?;
-    let id = repo.write_blob(content).or_failed("store a file")?.detach();
-    let mode = modes::of_file(repo, &meta, held_mode(index, path));
-    Ok(Some((mode, id)))
+    Files::of(repo, index)?.read(path, |bytes| {
+        Ok(repo.write_blob(bytes).or_failed("store a file")?.detach())
+    })
 }
 
 /// [`Staging`](crate::vcs::Staging), on git's index.
@@ -556,6 +628,7 @@ pub(in crate::jj) fn stage(
     staging: crate::vcs::Staging<'_>,
 ) -> Result<(), VcsError> {
     use crate::vcs::Staging;
+    let _lock = lock(repo)?;
     let mut index = open(repo)?;
     let owned = |paths: &[&str]| paths.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>();
     match staging {

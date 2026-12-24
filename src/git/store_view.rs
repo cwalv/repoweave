@@ -59,6 +59,7 @@ impl GitVcs {
         let savepoint_prefix = RwvRef::PreOp.prefix();
         let backup_prefix = RwvRef::Backup.prefix();
         let records_prefix = RwvRef::Records.prefix();
+        let log_prefix = RwvRef::Log.prefix();
         let rwv_root = format!("{}/", super::rwv_ref::ROOT);
         let mut unclassified: Vec<(String, String)> = Vec::new();
         let mut defaults: Vec<(String, String)> = Vec::new();
@@ -139,6 +140,8 @@ impl GitVcs {
                 if let Some(key) = op_record_key(below) {
                     kept.records.push(key);
                 }
+            } else if refname.starts_with(&log_prefix) {
+                continue;
             } else if let Some(below) = refname.strip_prefix(&savepoint_prefix) {
                 match savepoint_entry(below, tip.clone()) {
                     Some((key, entry)) => kept.savepoints.entry(key).or_default().push(entry),
