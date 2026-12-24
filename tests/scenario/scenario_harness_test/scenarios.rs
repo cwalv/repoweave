@@ -12314,8 +12314,60 @@ pub fn landing_stops_where_the_landed_lock_does_not_read() -> Scenario {
     )
 }
 
-/// `lib`'s `main` as a branch operand: the declared-elsewhere branch the
-/// pushed range still declares.
+/// The same stop with the lock left moved aside: `rwv abort` ends the
+/// landing, keeping the move in a restore point that the printed restore
+/// brings back.
+pub fn landing_stopped_where_the_landed_lock_does_not_read_is_aborted() -> Scenario {
+    scenario(
+        "landing stopped where the landed lock does not read is aborted",
+        vec![
+            create("seat"),
+            Step::commit(&ww("seat"), Repo::App, "feat-app"),
+            Step::rwv_paused(
+                &ww("seat"),
+                &["land", "--history", "linear"],
+                "aligning-target",
+                "aligning",
+            ),
+            Step::git(&a(), Repo::Proj, &["mv", "rwv.lock", "rwv.lock.aside"]),
+            Step::release("aligning").expect(Exit::refuses_kind(RefusalKind::OpParked)),
+            Step::rwv(&ww("seat"), &["land", "--continue"])
+                .expect(Exit::refuses(Repo::Proj, State::EditsDirty))
+                .claim(Claim::OutputContains(
+                    "`rwv abort` to roll the whole op back",
+                )),
+            Step::rwv(&ww("seat"), &["abort"])
+                .expect(Exit::Succeeds)
+                .may_rewind(&[Repo::App])
+                .may_restore(&[Repo::App, Repo::Proj])
+                .claim(Claim::OutputContains(
+                    "projects/proj: what abort discarded is kept as restore point main/aborted-working-copy",
+                ))
+                .claim(Claim::OutputContains(
+                    "projects/proj: this brings the discarded edits back: rwv -C ",
+                ))
+                .claim(Claim::Lacks {
+                    at: a(),
+                    repo: Repo::App,
+                    rev: "main",
+                    mark: "feat-app",
+                }),
+            Step::git(&a(), Repo::Proj, &["status", "--porcelain"])
+                .claim(Claim::OutputLacks("rwv.lock")),
+            Step::rwv_printed_within(
+                &a(),
+                "rwv -C ",
+                "restore-point restore projects/proj main/aborted-working-copy",
+            )
+            .expect(Exit::Succeeds),
+            Step::git(&a(), Repo::Proj, &["status", "--porcelain"])
+                .claim(Claim::OutputContains("rwv.lock.aside")),
+            Step::rwv(&ww("seat"), &["abort"])
+                .expect(Exit::refuses_kind(RefusalKind::NoOpRecorded)),
+        ],
+    )
+}
+
 const LIB_MAIN: &str = "local/remotes/lib:main";
 
 /// `main-diverged-after-member-change` with `dev` holding a commit of its own
