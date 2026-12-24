@@ -209,8 +209,8 @@ struct Planned<'c> {
     unmerged: BTreeMap<String, index::Stages>,
     /// Of `files`, those that go though no tree holds them.
     clears: Vec<String>,
-    /// The paths git tracks that have no file of their own on this disk, of
-    /// those that share one with a path that moves.
+    /// The paths git tracks beside those that move that have no file of their
+    /// own on this disk.
     fileless: BTreeSet<String>,
     set: Option<FileSet>,
 }
@@ -491,13 +491,10 @@ impl Session {
             moved.retain(|(_, was, goes)| !is_submodule(was) && !is_submodule(goes));
             let tracked = index::paths(&index::open(&planned.git)?);
             let names = Names::new(&change.dir, &tracked);
+            planned.fileless = names.fileless(moved.iter().map(|(path, ..)| path));
             for (path, _, goes) in moved {
-                let sharing = names.sharing(&path);
-                let its_own = sharing.first().is_none_or(|owner| *owner == path);
-                let others = sharing.into_iter().skip(1).map(str::to_owned);
-                planned.fileless.extend(others);
                 planned.files.push(FileWas {
-                    had: its_own && a_file_stands(&change.dir, &path),
+                    had: a_file_stands(&change.dir, &path) && !names.is_shadowed(&path),
                     goes: git_entry(&goes).map_or(Goes::Conflict, Goes::to),
                     path,
                 });

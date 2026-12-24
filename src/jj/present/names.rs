@@ -4,7 +4,7 @@
 
 use super::index;
 use std::cell::{OnceCell, RefCell};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +12,12 @@ fn folded(name: &str) -> String {
     let apart = |name: String| gix::utils::str::decompose(name.into()).into_owned();
     let upper = apart(name.to_owned()).to_lowercase().to_uppercase();
     apart(upper.to_lowercase())
+}
+
+/// `path` and each directory above it.
+fn with_above(path: &str) -> impl Iterator<Item = &str> {
+    let above = path.match_indices('/').map(|(at, _)| &path[..at]);
+    above.chain([path])
 }
 
 #[cfg(unix)]
@@ -152,6 +158,25 @@ impl<'a> Names<'a> {
     /// Whether what stands at `path` is another tracked path's.
     pub(in crate::jj) fn is_shadowed(&self, path: &str) -> bool {
         self.owner(path).is_some_and(|owner| owner != path)
+    }
+
+    /// The tracked paths with no file of their own, of those that the disk may
+    /// take for one of `paths`, or for a name above or below it.
+    pub(in crate::jj) fn fileless<'p>(
+        &self,
+        paths: impl IntoIterator<Item = &'p String>,
+    ) -> BTreeSet<String> {
+        let folds: HashSet<String> = paths.into_iter().map(|path| folded(path)).collect();
+        let and_above: HashSet<&str> = folds.iter().flat_map(|fold| with_above(fold)).collect();
+        let beside = |path: &str| {
+            let fold = folded(path);
+            and_above.contains(fold.as_str()) || with_above(&fold).any(|at| folds.contains(at))
+        };
+        let tracked = self.tracked.iter().copied();
+        tracked
+            .filter(|path| beside(path) && self.is_shadowed(path))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// The files at or below `path`, or above it, that are no tracked path's.

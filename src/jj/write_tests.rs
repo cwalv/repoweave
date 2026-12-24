@@ -739,11 +739,16 @@ fn an_ignored_file_where_the_write_puts_one_refuses_says_so_and_changes_nothing(
 
 #[test]
 fn an_untracked_file_an_ignore_rule_does_not_hide_refuses_without_saying_ignored() {
-    let cases: [(&str, &[(&str, &str)]); 2] = [
-        ("", &[("new/c", "mine\n")]),
-        ("x\n", &[("new/c/x", "ignored\n"), ("new/c/y", "mine\n")]),
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str]);
+    let cases: [Case<'_>; 2] = [
+        ("", &[("new/c", "mine\n")], &["new/c"]),
+        (
+            "x\n",
+            &[("new/c/x", "ignored\n"), ("new/c/y", "mine\n")],
+            &["new/c/x (ignored)", "new/c/y"],
+        ),
     ];
-    for (n, (rules, files)) in cases.into_iter().enumerate() {
+    for (n, (rules, files, named)) in cases.into_iter().enumerate() {
         let f = Fixture::new();
         ignoring(&f, rules);
         for (path, text) in files {
@@ -752,7 +757,7 @@ fn an_untracked_file_an_ignore_rule_does_not_hide_refuses_without_saying_ignored
         let before = f.stands();
         let e = f.advance().unwrap_err();
         let paths = e.in_the_way().unwrap_or_else(|| panic!("case {n}: {e:#}"));
-        assert_eq!(paths, vec!["new/c".to_owned()], "case {n}");
+        assert_eq!(paths, named, "case {n}");
         assert_eq!(f.stands(), before, "case {n}");
         assert_eq!(id(&f.dir, "HEAD"), f.old, "case {n}");
         for (path, text) in files {
@@ -779,8 +784,7 @@ fn the_json_form_of_an_ignored_collision_has_exactly_the_path() {
     ignoring(&f, "new/c\n");
     put(&f.dir, "new/c", "ignored\n");
     let e = f.advance().unwrap_err();
-    assert_eq!(e.in_the_way(), Some(vec!["new/c".to_owned()]));
-    assert!(e.in_the_way().unwrap()[0].contains("ignored"));
+    assert_eq!(e.in_the_way(), Some(vec!["new/c (ignored)".to_owned()]));
     let wire = serde_json::to_value(crate::vcs::VcsErrorOutput::from(&e)).unwrap();
     assert_eq!(wire["kind"], "untracked-collision");
     assert_eq!(wire["paths"], serde_json::json!(["new/c"]));
@@ -873,9 +877,14 @@ fn what_stands_in_the_way(f: &Fixture, what: Standing) -> (String, bool) {
     }
 }
 
-fn refused_where_it_stands(f: &Fixture, e: &VcsError, case: &str) {
+fn refused_where_it_stands(f: &Fixture, e: &VcsError, what: Standing, case: &str) {
+    let named = match what {
+        Standing::Ignored => "new/c (ignored)",
+        Standing::Directory => "new/c/x",
+        _ => "new/c",
+    };
     let paths = e.in_the_way();
-    assert_eq!(paths, Some(vec!["new/c".to_owned()]), "{case}: {e:#}");
+    assert_eq!(paths, Some(vec![named.to_owned()]), "{case}: {e:#}");
     assert!(
         format!("{e:#}").contains("new/c"),
         "{case}: the path is in the message: {e:#}"
@@ -894,7 +903,7 @@ fn a_move_that_drops_edits_refuses_where_something_stands_in_the_way_of_a_file()
             let before = f.stands();
             let held = what_stands_in_the_way(&f, what);
             let e = f.advance_with(edits).unwrap_err();
-            refused_where_it_stands(&f, &e, &case);
+            refused_where_it_stands(&f, &e, what, &case);
             assert_eq!(f.stands(), before, "{case}");
             assert_eq!(what_stands_in_the_way(&f, what), held, "{case}");
             assert!(!f.dir.join(".git/rwv-store-writing").exists(), "{case}");
