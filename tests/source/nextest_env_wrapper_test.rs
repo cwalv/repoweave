@@ -99,3 +99,19 @@ fn a_commit_made_by_a_test_has_the_fixed_identity_and_branch() {
     );
     assert!(shown.starts_with("rwv test:test@rwv.invalid\n"), "{shown}");
 }
+
+#[test]
+fn a_test_run_by_nextest_is_in_the_wrappers_home() {
+    if std::env::var_os("NEXTEST").is_none() {
+        return;
+    }
+    let home = std::env::var("HOME").unwrap();
+    assert!(home.contains("rwv-nextest-home"), "HOME is {home}");
+    for (name, _) in std::env::vars() {
+        assert!(
+            !name.starts_with("GIT_") || name == "GIT_CONFIG_GLOBAL",
+            "{name} reached the test"
+        );
+        assert!(!name.starts_with("JJ_"), "{name} reached the test");
+    }
+}
