@@ -371,7 +371,6 @@ Under `--json`, output is one pretty-printed envelope:
   "outcomes": [],
   "placements": [ { "path": "...", "absolute_path": "...", "files": { ... } }, ... ],
   "members": [ { "kind": "...", "path": "...", "absolute_path": "...", ... }, ... ],
-  "renamed": [ { "path": "...", "renamed": [ { "kind": "...", "path": "...", "message": "...", ... } ] }, ... ],
   "complete": true,
   "refused": [ ... ],
   "advisories": [ ... ],
@@ -397,14 +396,6 @@ the full `message`. Its checkout is left on disk with no manifest naming it: the
 sync still completes and clears its op record, then exits 1, so `rwv abort` does
 not apply and re-running the sync does not prune it; `rwv member remove <path>
 --delete` removes it once nothing the refusal named stands.
-
-A merge can go through where one side renamed a file and the other renamed it to
-another name (`two-ways`: both are there), deleted it (`deleted`: it is there
-under its new name), or added a file to a directory the first one moved
-(`left-behind`: it is still in the old place). The sync prints one line for each
-such file, saying what each side did and what is there, and `renamed` lists them
-by repo, `(project)` for the project repo, each with that line as its `message`.
-A resumed sync tells the ones its earlier runs placed as well.
 
 `refused` carries each judged line of a refusal with its choices. `advisories`
 carries a `derived-state-stale` record, naming `rwv materialize` and the inputs

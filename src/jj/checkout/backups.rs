@@ -59,7 +59,10 @@ pub(in crate::jj) fn guard(
     for (dir, private_dir) in checkouts(repo.common_dir()) {
         if let Some(left) = &cut_short {
             let there = left.in_checkout(repo.common_dir(), &private_dir).is_some();
-            let named = |name: &&BackupName| left.refs().any(|at| at == ref_of(name.as_str()));
+            let named = |name: &&BackupName| {
+                left.refs().any(|at| at == ref_of(name.as_str()))
+                    || left.keeps().as_ref() == Some(*name)
+            };
             for name in names.iter().filter(named).filter(|_| there) {
                 let state = HeldState::Interrupted(left.operation());
                 let by = dir.clone();

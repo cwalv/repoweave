@@ -9,7 +9,7 @@ use super::engine::{jj_id, rwv_id, JjId, Session, Settle};
 use super::integrate::{self, Fresh};
 use super::moved_elsewhere::conflicts_of;
 use super::present::head::RefMove;
-use super::present::second_opinion::{Decides, First};
+use super::present::second_opinion::{self, First};
 use super::present::{config, waits};
 use super::write::Said;
 use super::{checkout, failed, records, restore, OrFailed};
@@ -282,7 +282,7 @@ pub(super) fn put(dir: &Path, copied: Copied) -> Result<Waiting, VcsError> {
 /// Take what stands in the checkout at `dir` as the fix of the commit it waits
 /// at, and go on with the copies above it.
 pub(super) fn take(dir: &Path, first: First, word: Word) -> Result<Taken, VcsError> {
-    let mut session = Session::deciding(dir, Decides::Every(first))?;
+    let mut session = Session::open(dir)?;
     let waiting = of(&session)?;
     if checkout::read(dir)?.stopped.is_some() {
         return Err(VcsError::refused(dir, Why::Stopped));
@@ -290,6 +290,8 @@ pub(super) fn take(dir: &Path, first: First, word: Word) -> Result<Taken, VcsErr
     let Some(above) = waiting.above(&session)? else {
         return Ok(Taken::Not(NotTaken::CopiesGone));
     };
+    // From here on: what jj has merged until now it merged alone.
+    second_opinion::ask(session.repo.store(), &session.git, first)?;
     let fix = match waiting.fix(&session, word)? {
         Ok(fix) => fix,
         Err(why) => return Ok(Taken::Not(why)),

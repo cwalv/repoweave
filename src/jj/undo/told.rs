@@ -98,6 +98,15 @@ impl Plan {
             for held in &changes.still_held {
                 *holding.entry(weave_of(&held.dir)).or_default() += held.commits.len();
             }
+            for held in &changes.still_on {
+                lines.push(format!(
+                    "branch {} of {} holds {} of what is taken off, and keeps them: its next landing \
+                     brings them back",
+                    held.branch,
+                    repo.name,
+                    count(held.commits.len())
+                ));
+            }
             for branch in &changes.records_left {
                 lines.push(format!(
                     "the record of {branch} stays as it is now: before, it was in conflict"

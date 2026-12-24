@@ -184,9 +184,6 @@ pub struct Merged {
     pub tree: super::TreeId,
     /// The paths left conflicted; empty for a clean merge.
     pub conflicts: Vec<String>,
-    /// The files placed by a rename that met more than a change, the first
-    /// commit's side being here.
-    pub renamed: Vec<super::Renamed>,
     /// What the VCS wrote as it merged, beside its own record of the merge,
     /// verbatim. Empty where it wrote nothing.
     pub vcs_said: String,

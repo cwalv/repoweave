@@ -308,8 +308,6 @@ fn an_rwv_a_filter_starts_under_the_locks_refuses_and_the_write_is_done() {
 #[cfg(unix)]
 #[test]
 fn an_rwv_a_merge_driver_starts_under_the_locks_refuses_and_the_merge_is_done() {
-    use super::present::merges::{Merged, Merger};
-    use jj_lib::repo::Repo as _;
     if let Some(part) = part() {
         return write_as_a_program(&part);
     }
@@ -321,22 +319,22 @@ fn an_rwv_a_merge_driver_starts_under_the_locks_refuses_and_the_merge_is_done() 
     let out = f.dir.join(".git/said");
     let asks = format!("{}; echo merged > %A", writing_rwv(test, &f.dir, &out));
     git(&f.dir, &["config", "merge.asks.driver", &asks]);
-    let versions = ["main~1", "main", "next"].map(|at| {
-        let text = git(&f.dir, &["rev-parse", &format!("{at}:a")]);
-        let text = gix::ObjectId::from_hex(text.as_bytes()).unwrap();
-        Some((gix::index::entry::Mode::FILE, text))
+    let trees = ["main", "next", "main~1"].map(|at| {
+        let tree = git(&f.dir, &["rev-parse", &format!("{at}^{{tree}}")]);
+        gix::ObjectId::from_hex(tree.as_bytes()).unwrap()
     });
     let (dir, main) = (f.dir.clone(), id(&f.dir, "main"));
     let merged = in_time(move || {
         let session = Session::open(&dir).unwrap();
-        let texts = session.repo.store().merge_options();
-        let mut merger = Merger::new(&session.git, &main, texts).unwrap();
-        merger.file("a", versions).unwrap()
+        let [ours, theirs, base] = trees;
+        let mut merger = super::present::merges::Merger::new(&session.git, &main).unwrap();
+        merger
+            .trees([base, ours, theirs], ["ours", "base", "theirs"])
+            .unwrap()
     });
-    let Some(Merged::Clean((_, merged))) = merged else {
-        panic!("the driver merged it")
-    };
-    assert_eq!(git(&f.dir, &["show", &merged.to_string()]), "merged");
+    assert!(merged.stages.is_empty(), "the driver merged it");
+    let merged = merged.tree.to_string();
+    assert_eq!(git(&f.dir, &["show", &format!("{merged}:a")]), "merged");
     assert_refused_by_its_caller(&out, &f.dir);
 }
 

@@ -5,7 +5,7 @@
 mod recorded;
 mod refused;
 
-use super::change::{CheckoutChange, Edits, Stand, Stop, StoreChange};
+use super::change::{CheckoutChange, Edits, NotWritten, Stand, Stop, StoreChange};
 use super::engine::{self, index_entries, rwv_id, workspace_name, Session};
 use super::present::filters::Converter;
 use super::present::head::{self, RefMove, HEADS};
@@ -73,6 +73,7 @@ pub(super) struct Changes {
     /// The caller's to make, and to fill.
     pub(super) checkouts_gone: Vec<CheckoutGone>,
     pub(super) still_held: Vec<StillHeld>,
+    pub(super) still_on: Vec<StillOn>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +103,14 @@ pub(super) struct CheckoutGone {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct StillHeld {
     pub(super) dir: PathBuf,
+    pub(super) commits: Vec<CommitId>,
+}
+
+/// Undone commits that a branch no checkout is on holds, and will bring with
+/// it when it lands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct StillOn {
+    pub(super) branch: String,
     pub(super) commits: Vec<CommitId>,
 }
 
@@ -417,6 +426,43 @@ fn still_held(
     Ok(found)
 }
 
+/// The undone commits each branch holds that neither moves nor has a checkout
+/// of `staying` on it.
+fn still_on(
+    git: &gix::Repository,
+    moves: &[Move],
+    staying: &[(PathBuf, On)],
+) -> Result<Vec<StillOn>, VcsError> {
+    let mut found = Vec::new();
+    let checked_out = |name: &str| {
+        let on =
+            |(_, on): &(PathBuf, On)| on.branch().is_some_and(|b| format!("{HEADS}{b}") == name);
+        staying.iter().any(on)
+    };
+    for (name, at) in records::own_refs(git, HEADS)? {
+        let symbolic = git
+            .find_reference(&name)
+            .is_ok_and(|r| r.target().try_id().is_none());
+        if symbolic || checked_out(&name) || moves.iter().any(|m| m.moved.name == name) {
+            continue;
+        }
+        let mut commits = Vec::new();
+        for Move { moved, .. } in moves {
+            let here = between(git, &Some(at.clone()), &moved.to)?;
+            for commit in &moved.out {
+                if here.contains(commit) && !commits.contains(commit) {
+                    commits.push(commit.clone());
+                }
+            }
+        }
+        if !commits.is_empty() {
+            let branch = name[HEADS.len()..].to_owned();
+            found.push(StillOn { branch, commits });
+        }
+    }
+    Ok(found)
+}
+
 /// Where a checkout standing `on` goes, `None` where the undo leaves it.
 fn goes_to(
     dir: &Path,
@@ -702,6 +748,7 @@ pub(super) fn survey(store: &dyn StoreOps, undo: Undo<'_>) -> Result<Survey, Not
     let (records, records_left) = records.unwrap_or_default();
     let changes = Changes {
         still_held: still_held(&git, &moves, &checkouts.staying)?,
+        still_on: still_on(&git, &moves, &checkouts.staying)?,
         moved: moves.iter().map(|m| m.moved.clone()).collect(),
         brought: bring.iter().map(|b| b.dir.clone()).collect(),
         records: records.keys().cloned().collect(),
@@ -760,6 +807,16 @@ impl Prepared {
     /// moves is written as one change, and last the records. jj's id of the
     /// operation is given where one was made.
     pub(super) fn make(self, by: &str) -> Result<Option<String>, NotReverted> {
+        self.make_noting(by, &mut false)
+    }
+
+    /// [`Prepared::make`], saying in `wrote` whether anything of the store
+    /// may have been written when it fails.
+    pub(super) fn make_noting(
+        self,
+        by: &str,
+        wrote: &mut bool,
+    ) -> Result<Option<String>, NotReverted> {
         self.hold(by)?;
         let store = super::store::open(&self.common_dir)?;
         let home = super::store::home(store.as_ref())?;
@@ -769,10 +826,15 @@ impl Prepared {
                 let mut session = at_home(store.as_ref())?;
                 let what = format!("rwv: undo {}, as {by}", self.of);
                 let written = session.write(&self.change, Said::of(&what));
+                *wrote = !matches!(
+                    &written,
+                    Err(NotWritten::Moved { .. } | NotWritten::Held(_) | NotWritten::PutBack(_))
+                );
                 written.map_err(VcsError::from)?;
                 Some(session.repo.op_id().hex())
             }
         };
+        *wrote = true;
         write::step("undo-written", &home)?;
         for (branch, states) in &self.records {
             put_record_back(&home, branch, states, self.unfinished)?;

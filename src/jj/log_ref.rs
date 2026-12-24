@@ -54,6 +54,11 @@ fn standing_commit(dir: &Path, ref_name: &str) -> Result<Option<CommitId>, VcsEr
     head::tip(&gix_at(dir)?, ref_name)
 }
 
+/// Whether the repo at `dir` still keeps its part of the entry `entry`.
+pub(crate) fn keeps(dir: &Path, entry: &str) -> Result<bool, VcsError> {
+    Ok(standing_commit(dir, &ref_name(entry)?)?.is_some())
+}
+
 /// The commit an entry's ref names, or the one it is to name first.
 struct LogCommit {
     id: Option<CommitId>,

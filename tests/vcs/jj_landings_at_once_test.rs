@@ -244,3 +244,59 @@ fn an_undo_of_a_landing_keeps_other_verbs_out_of_the_target() {
     ok(&two.run(&two.seats[1], LAND));
     assert!(!two.landed(0) && two.landed(1));
 }
+
+/// An undo `entry`, held after its plan is made and before its entry begins.
+fn undo_held_after_its_plan(two: &Two, entry: &str) -> Paused {
+    let mut undo = two.l.rwv(&["undo", entry]);
+    undo.env("RWV_TEST_PAUSE_IN", primary(&two.l));
+    let dir = primary(&two.l).parent().unwrap().join("hold-planned");
+    Paused::spawn(undo, "undo-planned", &dir).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn landed_entry(two: &Two) -> String {
+    let landed = entries_of(&two.l).pop().unwrap();
+    landed["head"]["id"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn an_undo_planned_before_another_undo_of_the_entry_ended_changes_nothing() {
+    let two = Two::new();
+    ok(&two.run(&two.seats[0], LAND));
+    let landed = landed_entry(&two);
+    let before = git(&two.l.app, &["rev-parse", "main"]);
+    let held = undo_held_after_its_plan(&two, &landed);
+    let whole = two.run(&two.seats[1], &["undo", &landed]);
+    ok(&whole);
+    let after_whole = git(&two.l.app, &["rev-parse", "main"]);
+    assert_ne!(after_whole, before);
+    let late = held.release();
+    let said = format!("{}\n{}", describe(&whole), describe(&late));
+    assert!(!late.status.success(), "{said}");
+    assert_eq!(
+        git(&two.l.app, &["rev-parse", "main"]),
+        after_whole,
+        "{said}"
+    );
+    assert!(!two.landed(0), "{said}");
+    for entry in entries_of(&two.l) {
+        assert_eq!(stands(&entry), "ended", "{said}");
+    }
+}
+
+#[test]
+fn an_undo_planned_before_a_landing_on_what_it_takes_back_changes_nothing() {
+    let two = Two::new();
+    ok(&two.run(&two.seats[0], LAND));
+    let landed = landed_entry(&two);
+    let held = undo_held_after_its_plan(&two, &landed);
+    let landing = two.run(&two.seats[1], LAND);
+    let landing_said = describe(&landing);
+    let late = held.release();
+    let said = format!("{landing_said}\n{}", describe(&late));
+    assert!(!late.status.success(), "{said}");
+    assert!(landing.status.success(), "{said}");
+    two.assert_both_landed(&said);
+    for entry in entries_of(&two.l) {
+        assert_eq!(stands(&entry), "ended", "{said}");
+    }
+}

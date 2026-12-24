@@ -61,7 +61,6 @@ impl GitVcs {
         let mut merged = Merged {
             tree: TreeId::from_object_name(&tree),
             conflicts,
-            renamed: Vec::new(),
             vcs_said: String::new(),
         };
         merged.vcs_said = String::from_utf8_lossy(&output.stderr).into_owned();

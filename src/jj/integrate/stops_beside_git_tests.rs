@@ -14,7 +14,7 @@ use crate::vcs::{
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::Repo as _;
 use pollster::FutureExt as _;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 struct Twins {
@@ -340,6 +340,23 @@ const KINDS: &[(&str, Change, Change, Change)] = &[
         |d| put(d, "f", "theirs\n2\n3\n4\n5\n6\n7\n8\n"),
     ),
     (
+        "renamed two ways, beside a conflict",
+        |d| {
+            put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "base\n");
+        },
+        |d| {
+            remove(d, "f");
+            put(d, "g", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "ours\n");
+        },
+        |d| {
+            remove(d, "f");
+            put(d, "h", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "theirs\n");
+        },
+    ),
+    (
         "a name changed only in case by them, changed by both",
         |d| put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n"),
         |d| put(d, "f", "ours\n2\n3\n4\n5\n6\n7\n8\n"),
@@ -356,33 +373,6 @@ const KINDS: &[(&str, Change, Change, Change)] = &[
             put(d, "F", "ours\n2\n3\n4\n5\n6\n7\n8\n");
         },
         |d| put(d, "f", "theirs\n2\n3\n4\n5\n6\n7\n8\n"),
-    ),
-    (
-        "a line like a marker",
-        |d| put(d, "f", "==========\nbase\n"),
-        |d| put(d, "f", "==========\nours\n"),
-        |d| put(d, "f", "==========\ntheirs\n"),
-    ),
-];
-
-/// git stops on the two names too.
-const RENAMED_TWO_WAYS: &[(&str, Change, Change, Change)] = &[
-    (
-        "renamed two ways, beside a conflict",
-        |d| {
-            put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
-            put(d, "z", "base\n");
-        },
-        |d| {
-            remove(d, "f");
-            put(d, "g", "1\n2\n3\n4\n5\n6\n7\n8\n");
-            put(d, "z", "ours\n");
-        },
-        |d| {
-            remove(d, "f");
-            put(d, "h", "1\n2\n3\n4\n5\n6\n7\n8\n");
-            put(d, "z", "theirs\n");
-        },
     ),
     (
         "renamed two ways, only in case by us, beside a conflict",
@@ -413,6 +403,12 @@ const RENAMED_TWO_WAYS: &[(&str, Change, Change, Change)] = &[
             git(d, &["mv", "f", "F"]);
             put(d, "z", "theirs\n");
         },
+    ),
+    (
+        "a line like a marker",
+        |d| put(d, "f", "==========\nbase\n"),
+        |d| put(d, "f", "==========\nours\n"),
+        |d| put(d, "f", "==========\ntheirs\n"),
     ),
 ];
 
@@ -447,62 +443,6 @@ fn a_copy_stops_on_each_kind_of_conflict_as_git_does() {
 }
 
 /// `n/a` is added by theirs, where `n` is an ignored file of the operator's.
-#[test]
-fn a_file_renamed_two_ways_has_both_names_beside_a_conflict() {
-    for (kind, base, ours, theirs) in RENAMED_TWO_WAYS {
-        for stop in [Twins::merge, Twins::replay, Twins::copy] {
-            let twins = Twins::new(*base, *ours, *theirs);
-            let names = |args: &[&str]| -> BTreeSet<String> {
-                let out = git(&twins.by_jj, args);
-                out.lines().map(str::to_owned).collect()
-            };
-            let given: BTreeSet<_> = ["main", "topic~"]
-                .iter()
-                .flat_map(|side| names(&["ls-tree", "--name-only", side]))
-                .collect();
-            let made = stop(&twins);
-            assert!(
-                matches!(made, Integrated::Stopped { .. }),
-                "{kind}: {made:?}"
-            );
-            let mut held = names(&["ls-files"]);
-            held.remove("last");
-            assert_eq!(held, given, "{kind}");
-            let unmerged = names(&["diff", "--name-only", "--diff-filter=U"]);
-            assert_eq!(unmerged, BTreeSet::from(["z".to_owned()]), "{kind}");
-        }
-    }
-}
-
-/// The record outlasts the stop, whoever ends it.
-#[test]
-fn a_replay_that_stopped_tells_what_a_rename_placed_once_it_is_done() {
-    let (_, base, ours, theirs) = RENAMED_TWO_WAYS[0];
-    for with_git in [false, true] {
-        let twins = Twins::new(base, ours, theirs);
-        let key = key();
-        let made = twins.replay_with(key.clone());
-        assert!(matches!(made, Integrated::Stopped { .. }), "{made:?}");
-        put(&twins.by_jj, "z", "both\n");
-        git(&twins.by_jj, &["add", "z"]);
-        let goes_on = ["-c", "core.editor=true", "rebase", "--continue"];
-        match with_git {
-            true => drop(git(&twins.by_jj, &goes_on)),
-            false => drop(twins.resume().unwrap()),
-        }
-        let record = twins.open().store().record(&key).unwrap().unwrap();
-        let Some(crate::vcs::Outcome::Integrated { renamed, .. }) = record.done else {
-            panic!("the replay is not done");
-        };
-        let expected = crate::vcs::Renamed::TwoWays {
-            path: "f".to_owned(),
-            here: "h".to_owned(),
-            incoming: "g".to_owned(),
-        };
-        assert_eq!(renamed, [expected], "with git: {with_git}");
-    }
-}
-
 fn holds_for_an_ignored_file(ours: Change, how: fn(&Twins) -> Result<Integrated, VcsError>) {
     let twins = Twins::new(
         |d| {
@@ -551,27 +491,7 @@ fn a_merge_and_a_copy_hold_for_an_ignored_file_until_it_is_moved_away() {
 #[test]
 fn an_ignored_file_at_the_path_in_conflict_holds_the_merge_that_would_stop_there() {
     let (_, base, ours, theirs) = DELETED_BY_US;
-    let merge = |t: &Twins| t.merge_with(key());
-    for how in [merge as fn(&Twins) -> _, copy_theirs] {
-        let twins = Twins::new(base, ours, theirs);
-        let dir = &twins.by_jj;
-        std::fs::write(dir.join(".git/info/exclude"), "f\n").unwrap();
-        put(dir, "f", "mine\n");
-        let before = (id(dir, "main"), stands(dir));
-        let refused = how(&twins).unwrap_err();
-        assert_eq!(refused.in_the_way().unwrap(), ["f (ignored)"]);
-        assert_eq!((id(dir, "main"), stands(dir)), before);
-        std::fs::rename(dir.join("f"), dir.with_file_name("away")).unwrap();
-        let made = how(&twins).unwrap();
-        assert!(matches!(made, Integrated::Stopped { .. }), "{made:?}");
-        assert_eq!(std::fs::read_to_string(dir.join("f")).unwrap(), "theirs\n");
-    }
-}
-
-/// Nothing is written at the old name of a file both sides renamed.
-#[test]
-fn an_ignored_file_at_the_old_name_of_a_renamed_file_is_left_alone() {
-    let [base, ours, theirs]: [Change; 3] = [
+    let renamed: [Change; 3] = [
         |d| {
             put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
             put(d, "z", "base\n");
@@ -586,14 +506,28 @@ fn an_ignored_file_at_the_old_name_of_a_renamed_file_is_left_alone() {
         },
     ];
     let merge = |t: &Twins| t.merge_with(key());
-    for how in [merge as fn(&Twins) -> _, copy_theirs] {
+    for (how, [base, ours, theirs], left) in [
+        (
+            merge as fn(&Twins) -> _,
+            [base, ours, theirs],
+            Some("theirs\n"),
+        ),
+        (copy_theirs, [base, ours, theirs], Some("theirs\n")),
+        (merge, renamed, None),
+        (copy_theirs, renamed, None),
+    ] {
         let twins = Twins::new(base, ours, theirs);
         let dir = &twins.by_jj;
         std::fs::write(dir.join(".git/info/exclude"), "f\n").unwrap();
         put(dir, "f", "mine\n");
+        let before = (id(dir, "main"), stands(dir));
+        let refused = how(&twins).unwrap_err();
+        assert_eq!(refused.in_the_way().unwrap(), ["f (ignored)"]);
+        assert_eq!((id(dir, "main"), stands(dir)), before);
+        std::fs::rename(dir.join("f"), dir.with_file_name("away")).unwrap();
         let made = how(&twins).unwrap();
         assert!(matches!(made, Integrated::Stopped { .. }), "{made:?}");
-        assert_eq!(std::fs::read_to_string(dir.join("f")).unwrap(), "mine\n");
+        assert_eq!(std::fs::read_to_string(dir.join("f")).ok().as_deref(), left);
     }
 }
 

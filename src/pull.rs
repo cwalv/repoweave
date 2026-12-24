@@ -17,7 +17,6 @@ use crate::parallel::OutputMode;
 use crate::placement::PlacementOutput;
 use crate::project_merge::{ProjectMerge, Sides};
 use crate::refusal::RefusalKind;
-use crate::renamed_files::RenamedInOutput;
 use crate::selector::RepoFilter;
 use crate::skipped::SkippedEffect;
 use crate::uncommitted::{Counting, JudgedCheckout};
@@ -121,9 +120,6 @@ pub struct PullJsonOutput {
     pub fetched: Vec<FetchedRepoOutput>,
     /// What taking in the project branch did.
     pub project: ProjectTakeInOutput,
-    /// The files a rename placed without a stop, where the other side renamed,
-    /// deleted or moved more, by repo. Empty, not absent, when there are none.
-    pub renamed: Vec<RenamedInOutput>,
     /// The update's per-member outcomes.
     pub outcomes: Vec<MemberOutcomeOutput>,
     /// Each member the update left where it was, judged.
@@ -272,8 +268,7 @@ pub fn run_pull(
         }
         (Take::Continue, None) => unreachable!("a continue resumes an op"),
     };
-    let mut renamed = Vec::new();
-    let project = take_in_project(views, ctx, &project_name, output, &how, &mut renamed)?;
+    let project = take_in_project(views, ctx, &project_name, output, &how)?;
 
     crate::test_pause::point("aligning-source");
     let run = update_members(views, ctx, selection, jobs, output, activation)?;
@@ -282,7 +277,6 @@ pub fn run_pull(
             schema: PULL_SCHEMA_URL.to_owned(),
             fetched: fetched.map(|fetched| fetched.records).unwrap_or_default(),
             project,
-            renamed,
             outcomes: run.envelope.outcomes,
             judged: run.envelope.judged,
             placements: run.envelope.placements,
@@ -334,18 +328,11 @@ fn take_in_project(
     project: &ProjectName,
     output: OutputMode,
     how: &How,
-    renamed: &mut Vec<RenamedInOutput>,
 ) -> anyhow::Result<ProjectTakeInOutput> {
-    let taken = take_in_project_branch(views, ctx, project, output, how, renamed)?;
+    let taken = take_in_project_branch(views, ctx, project, output, how)?;
     if let Some((op, _)) = &how.resumed {
         if crate::op_state::read_owner(&op.workspace)?.is_some() {
-            let placed = op.finish(views, &savepoint_repos(ctx, project));
-            if output == OutputMode::Text {
-                for line in crate::renamed_files::lines(&placed) {
-                    outln!("rwv pull: {line}");
-                }
-            }
-            renamed.extend(placed);
+            op.finish(views, &savepoint_repos(ctx, project));
         }
     }
     Ok(taken)
@@ -357,7 +344,6 @@ fn take_in_project_branch(
     project: &ProjectName,
     output: OutputMode,
     how: &How,
-    renamed: &mut Vec<RenamedInOutput>,
 ) -> anyhow::Result<ProjectTakeInOutput> {
     let dir = project_dir(ctx.active_path(), project);
     let path = project_rel_path(project);
@@ -478,7 +464,7 @@ fn take_in_project_branch(
             return Err(judging.judge(vcs.as_ref()).refused());
         }
         return merge_project(
-            views, ctx, project, &dir, &attached, &upstream, &head, how, taken, &say, renamed,
+            views, ctx, project, &dir, &attached, &upstream, &head, how, taken, &say,
         );
     }
 
@@ -729,7 +715,6 @@ fn merge_project(
     how: &How,
     mut taken: ProjectTakeInOutput,
     say: &dyn Fn(String),
-    renamed: &mut Vec<RenamedInOutput>,
 ) -> anyhow::Result<ProjectTakeInOutput> {
     let vcs = project_vcs();
     let path = project_rel_path(project);
@@ -820,7 +805,7 @@ fn merge_project(
             members: crate::project_merge::MemberMerging::BothChanged(lineage.map(Box::new)),
             rebases: Vec::new(),
         }
-        .run(views, &sides, renamed)
+        .run(views, &sides)
         .and_then(|(commit, pruning)| {
             for line in pruning
                 .iter()
@@ -832,9 +817,7 @@ fn merge_project(
             Ok(commit)
         })?
     };
-    let placed = op.finish(views, &repos);
-    crate::renamed_files::lines(&placed).for_each(say);
-    renamed.extend(placed);
+    op.finish(views, &repos);
     taken.result = TakeIn::Merged;
     taken.from = Some(head.id().as_str().to_owned());
     taken.to = Some(merged.as_str().to_owned());

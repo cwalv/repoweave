@@ -579,7 +579,6 @@ impl History for JjHistory {
         Ok(Merged {
             tree: TreeId::from_object_name(&tree.to_hex().to_string()),
             conflicts: stages.into_keys().collect(),
-            renamed: made.renamed,
             vcs_said: String::new(),
         })
     }

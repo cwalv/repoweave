@@ -154,13 +154,20 @@ mod armed {
         let Some(arming) = std::env::var_os("RWV_TEST_PAUSE") else {
             return;
         };
-        let Some((point, dir)) = arming.to_str().and_then(|value| value.split_once('@')) else {
+        let Some(arming) = arming.to_str() else {
             panic!("RWV_TEST_PAUSE={arming:?} is not <point>@<dir>");
         };
-        if point != name {
-            return;
+        for armed in arming.split(';') {
+            let Some((point, dir)) = armed.split_once('@') else {
+                panic!("RWV_TEST_PAUSE={arming:?} is not <point>@<dir>[;<point>@<dir>]");
+            };
+            if point == name {
+                wait_in(name, Path::new(dir));
+            }
         }
-        let dir = Path::new(dir);
+    }
+
+    fn wait_in(name: &str, dir: &Path) {
         let paused = dir.join("paused");
         std::fs::write(&paused, std::process::id().to_string())
             .unwrap_or_else(|e| panic!("cannot write {}: {e:#}", paused.display()));

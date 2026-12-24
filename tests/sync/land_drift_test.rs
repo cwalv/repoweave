@@ -5643,6 +5643,50 @@ fn a_carry_killed_before_its_file_writes_is_finished_onto_the_branch() {
     );
 }
 
+/// A carry killed once it has marked itself writing: status names the restore
+/// point that keeps the edits, and the command it suggests runs.
+#[test]
+fn a_cut_short_carrys_status_names_its_restore_point_and_the_command_runs() {
+    let f = fixture();
+    edited_against_a_move(&f);
+    held_at(&f, &f.ww, &merge(&f.ww_lib), "carry-writing").kill();
+
+    let out = common::cli::run(&["status"], &f.ww);
+    let said = common::cli::describe(&out);
+    let backup = said
+        .split("the carry's restore point is ")
+        .nth(1)
+        .and_then(|rest| rest.split(|c: char| c.is_whitespace() || c == ';').next())
+        .unwrap_or_default();
+    assert!(backup.contains("/carry-"), "{said}");
+
+    let out = run_printed(&said, "restore-point restore", &f.ww);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+}
+
+/// A carry killed once written, its restore point's ref then deleted: status
+/// says the carry is interrupted and prints no empty name nor a command with one.
+#[test]
+fn a_cut_short_carry_whose_restore_point_ref_is_gone_prints_no_empty_name() {
+    let f = fixture();
+    edited_against_a_move(&f);
+    killed_at(&f, &merge(&f.ww_lib), "carry-written");
+    backup_unanchored(&f);
+
+    let out = common::cli::run(&["status"], &f.ww);
+    let said = common::cli::describe(&out);
+    assert!(said.contains("edits carry interrupted"), "{said}");
+    assert!(!said.contains("restore point is )"), "{said}");
+    assert!(
+        !said.contains("restore-point restore github/acme/lib  "),
+        "{said}"
+    );
+    assert!(
+        !said.contains("restore-point restore github/acme/lib --whole"),
+        "{said}"
+    );
+}
+
 /// Every pause point of a carry's steps, the pause point inside its file
 /// writes included.
 const CARRY_POINTS: [&str; 11] = [

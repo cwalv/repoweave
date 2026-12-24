@@ -15,8 +15,7 @@ use crate::merge_upstream::{Flags, Op};
 use crate::op_state::{OpVerb, TakeInRecord};
 use crate::parallel::{run_in_parallel, OutputMode, Reporter};
 use crate::placement::PlacementOutput;
-use crate::project_merge::{conflict_stop, merge_member, Joined, MemberStop, Order};
-use crate::renamed_files::RenamedInOutput;
+use crate::project_merge::{conflict_stop, merge_member, MemberStop, Order};
 use crate::selector::RepoFilter;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{
@@ -83,9 +82,6 @@ pub struct UpdateRemoteJsonOutput {
     #[serde(rename = "$schema")]
     pub schema_url: String,
     pub repos: Vec<RepoUpdateRecord>,
-    /// The files a rename placed without a stop, where the other side renamed,
-    /// deleted or moved more, by repo. Empty, not absent, when there are none.
-    pub renamed: Vec<RenamedInOutput>,
     /// How the files of each checkout the advance moved were placed. Empty,
     /// not absent, when it moved none.
     pub placements: Vec<PlacementOutput>,
@@ -494,7 +490,7 @@ fn update_for_project(
         )?,
         workweave_dir.is_some(),
     )?;
-    let mut settled = settle_diverged(
+    let settled = settle_diverged(
         views,
         ctx,
         project_name,
@@ -637,7 +633,6 @@ fn update_for_project(
         let envelope = UpdateRemoteJsonOutput {
             schema_url: UPDATE_REMOTE_SCHEMA_URL.to_string(),
             repos: json_records,
-            renamed: std::mem::take(&mut settled.renamed),
             placements,
             resolution: Some(ctx.resolution()),
             skipped: Vec::new(),
@@ -733,13 +728,8 @@ fn update_for_project(
             .context("failed to commit lock after update")?;
     }
 
-    let mut renamed = std::mem::take(&mut settled.renamed);
     if let Some(op) = &settled.op {
-        let placed = op.finish(views, &settled.repos);
-        for line in crate::renamed_files::lines(&placed) {
-            eprintln!("rwv update --remote: {line}");
-        }
-        renamed.extend(placed);
+        op.finish(views, &settled.repos);
     }
 
     // Emit JSON envelope after lock write (so the lock is coherent before
@@ -748,7 +738,6 @@ fn update_for_project(
         let envelope = UpdateRemoteJsonOutput {
             schema_url: UPDATE_REMOTE_SCHEMA_URL.to_string(),
             repos: json_records,
-            renamed,
             placements,
             resolution: Some(ctx.resolution()),
             skipped,
@@ -1268,22 +1257,6 @@ struct Settled {
     as_refs: BTreeMap<usize, Option<ResolvedRevisionId>>,
     /// Members `--reset-to-upstream` names.
     named: BTreeSet<RepoPath>,
-    /// What each merge on a branch checked out nowhere placed by a rename.
-    renamed: Vec<RenamedInOutput>,
-}
-
-impl Settled {
-    fn tell(&mut self, path: &RepoPath, joined: Joined) {
-        if let Joined::MergedAsRefs(_, files) = joined {
-            crate::renamed_files::say_merged_as_refs(
-                &mut self.renamed,
-                "update --remote",
-                path,
-                files,
-                crate::renamed_files::UPSTREAM,
-            );
-        }
-    }
 }
 
 enum Site {
@@ -1699,7 +1672,6 @@ fn settle_diverged(
             })
             .cloned()
             .collect(),
-        renamed: Vec::new(),
     };
     if let Some((op, take_in)) = &state.resumed {
         settled
@@ -2069,7 +2041,6 @@ fn settle_diverged(
                 if matches!(d.site, Site::Refs(_)) {
                     settled.as_refs.insert(d.idx, Some(d.local.clone()));
                 }
-                settled.tell(&item.repo_path, joined);
             }
             Err(MemberStop::Conflict(conflicted)) => {
                 return Err(conflict_stop(
@@ -2121,15 +2092,12 @@ fn settle_diverged(
             crate::vcs::DerivedContentPolicy::keep_incoming(e.upstream.id().clone()),
         );
         match merged {
-            Ok(joined) => {
-                eprintln!(
-                    "rwv update --remote: {}: merged the upstream {} into '{}'",
-                    item.repo_path,
-                    e.upstream.id().short(),
-                    e.branch
-                );
-                settled.tell(&item.repo_path, joined);
-            }
+            Ok(_) => eprintln!(
+                "rwv update --remote: {}: merged the upstream {} into '{}'",
+                item.repo_path,
+                e.upstream.id().short(),
+                e.branch
+            ),
             Err(MemberStop::Conflict(conflicted)) => {
                 return Err(conflict_stop(
                     "update --remote",

@@ -72,8 +72,17 @@ impl Paused {
         driver_file
             .lock()
             .unwrap_or_else(|e| panic!("cannot lock {}: {e}", driver.display()));
+        let armed = arming(point, dir);
+        let armed = match cmd
+            .get_envs()
+            .find(|(name, _)| *name == ARMING_VARIABLE)
+            .and_then(|(_, value)| value)
+        {
+            Some(also) => format!("{};{armed}", also.to_str().expect("a UTF-8 arming")),
+            None => armed,
+        };
         let mut child = cmd
-            .env(ARMING_VARIABLE, arming(point, dir))
+            .env(ARMING_VARIABLE, armed)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -112,6 +121,19 @@ impl Paused {
             .unwrap_or_else(|e| panic!("cannot release {}: {e}", self.dir.display()));
         let status = self.child.wait().expect("a released child's status");
         self.collect(status)
+    }
+
+    /// Lets the process go on from its point and returns once it is held at
+    /// another it was armed at, with its handshake in `next`.
+    pub fn release_until_held_in(&mut self, next: &Path) {
+        std::fs::write(self.dir.join("release"), b"")
+            .unwrap_or_else(|e| panic!("cannot release {}: {e}", self.dir.display()));
+        while !next.join("paused").exists() {
+            if let Some(status) = self.child.try_wait().expect("a child's status") {
+                panic!("exited ({status}) before pausing in {}", next.display());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Kills the process where it stands and returns what it printed.

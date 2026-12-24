@@ -135,16 +135,11 @@ Under `--json`, output is one pretty-printed envelope:
   "excepted": [ { "path": "...", "tip": "..." } ],
   "not_ported": [ { "entry": "...", "field": "...", "parent": "...", "rev": "...", "here": "..." } ],
   "base_not_held": [ { "path": "...", "pin": "<id>", "commits": [ "<id>" ] } ],
-  "renamed": [ { "path": "...", "renamed": [ { "kind": "...", "path": "...", "message": "...", ... } ] }, ... ],
   "commit": "<id>",
   "complete": true,
   "refused": [ ... ]
 }
 ```
-
-`renamed` lists the files a rename placed where the other side renamed, deleted
-or moved more and the merge went through, as `rwv sync --json` has them; each is
-told in one line of text too.
 
 Schema:
 

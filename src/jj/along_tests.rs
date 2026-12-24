@@ -6,7 +6,7 @@ use super::change::Edits;
 use super::engine::{Session, Settle};
 use super::integrate::Side;
 use super::present::head::RefMove;
-use super::present::second_opinion::{Decides, First};
+use super::present::second_opinion::{ask, First};
 use super::present::stops;
 use super::write::Said;
 use super::write_tests::{killed_at, part, passed, STEPS};
@@ -196,11 +196,12 @@ fn records_a_sync(dir: &Path) {
 }
 
 fn moves(dir: &Path, from: &CommitId, to: &CommitId) -> Result<Vec<String>, VcsError> {
+    let mut session = Session::open(dir)?;
     let first = First {
         side_kept: Box::new(|_| None::<Side>),
         members: None,
     };
-    let mut session = Session::deciding(dir, Decides::Every(first))?;
+    ask(session.repo.store(), &session.git, first)?;
     session.move_along(Moved {
         branch: &RawRefName::new("topic"),
         from,

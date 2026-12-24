@@ -9,8 +9,7 @@
     "judged",
     "outcomes",
     "placements",
-    "project",
-    "renamed"
+    "project"
   ],
   "properties": {
     "$schema": {
@@ -51,13 +50,6 @@
           "$ref": "#/definitions/ProjectTakeInOutput"
         }
       ]
-    },
-    "renamed": {
-      "description": "The files a rename placed without a stop, where the other side renamed, deleted or moved more, by repo. Empty, not absent, when there are none.",
-      "type": "array",
-      "items": {
-        "$ref": "#/definitions/RenamedInOutput"
-      }
     },
     "resolution": {
       "description": "Resolved workspace coordinates (weave root, optional workweave identity, project). Absent when no project is resolved.",
@@ -532,14 +524,6 @@
         }
       }
     },
-    "IntegratedSide": {
-      "description": "The two sides of an integration: the work of the branch it ran on, and what it took in.",
-      "type": "string",
-      "enum": [
-        "here",
-        "incoming"
-      ]
-    },
     "JudgedOutput": {
       "description": "One judged repo, as `--json` carries it.",
       "type": "object",
@@ -798,129 +782,6 @@
           "type": "string"
         }
       }
-    },
-    "RenamedInOutput": {
-      "description": "The files of one repo that stand where a rename met more than a change.",
-      "type": "object",
-      "required": [
-        "path",
-        "renamed"
-      ],
-      "properties": {
-        "path": {
-          "description": "The member's manifest-relative path, or `(project)`.",
-          "type": "string"
-        },
-        "renamed": {
-          "description": "Where each file stands now, and what each side did.",
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/RenamedOutput"
-          }
-        }
-      }
-    },
-    "RenamedOutput": {
-      "description": "A `Renamed` with the line that tells it, `message`.",
-      "oneOf": [
-        {
-          "description": "Each side gave the file at `path` another name; both stand.",
-          "type": "object",
-          "required": [
-            "here",
-            "incoming",
-            "kind",
-            "message",
-            "path"
-          ],
-          "properties": {
-            "here": {
-              "type": "string"
-            },
-            "incoming": {
-              "type": "string"
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "two-ways"
-              ]
-            },
-            "message": {
-              "type": "string"
-            },
-            "path": {
-              "type": "string"
-            }
-          }
-        },
-        {
-          "description": "One side deleted the file at `path`, the other renamed it to `to`, where it stands.",
-          "type": "object",
-          "required": [
-            "deleted",
-            "kind",
-            "message",
-            "path",
-            "to"
-          ],
-          "properties": {
-            "deleted": {
-              "$ref": "#/definitions/IntegratedSide"
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "deleted"
-              ]
-            },
-            "message": {
-              "type": "string"
-            },
-            "path": {
-              "type": "string"
-            },
-            "to": {
-              "type": "string"
-            }
-          }
-        },
-        {
-          "description": "The file at `path` was added below `dir`, which the other side moved to `moved_to`; it stands at `path`.",
-          "type": "object",
-          "required": [
-            "dir",
-            "kind",
-            "message",
-            "moved",
-            "moved_to",
-            "path"
-          ],
-          "properties": {
-            "dir": {
-              "type": "string"
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "left-behind"
-              ]
-            },
-            "message": {
-              "type": "string"
-            },
-            "moved": {
-              "$ref": "#/definitions/IntegratedSide"
-            },
-            "moved_to": {
-              "type": "string"
-            },
-            "path": {
-              "type": "string"
-            }
-          }
-        }
-      ]
     },
     "Resolution": {
       "description": "Resolved workspace coordinates for `--json` output and the plugin env-var envelope.\n\nCarries `workspace` (primary root abs path), `workweave` (the `<project>--<name>` identity the registry records), `project` (resolved project name), and `workweave_unregistered`. No `kind` or `location` field: the checkout is one of three states, and two of them are already carried by `workweave`'s presence.\n\nThe third state needs a field of its own. A workweave whose directory no registry entry names has no identity, so `workweave` is absent for it — and absent is what the primary looks like. Without `workweave_unregistered` the two serialize identically, and a consumer reading the documented meaning of that absence is told, positively, that it is at the primary checkout.\n\nResults only — provenance (which chain step resolved the project, which flag addressed the workspace) is deliberately excluded: anything in default `--json` output becomes depended on, and the assertion use case needs the result, not the mechanism. Provenance appears only in the human-facing \"target:\" line printed to stderr.\n\nIsomorphic to the plugin env-var envelope (`RWV_WORKSPACE`/`RWV_WORKWEAVE`/`RWV_WORKWEAVE_UNREGISTERED`/`RWV_PROJECT`): both surfaces are pure projections of the one resolution of the workspace, never independently computed.",

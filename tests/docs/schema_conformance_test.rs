@@ -106,7 +106,6 @@ use repoweave::pull::{
 };
 use repoweave::push::{PushJsonOutput, PushOutcomeOutput, PUSH_SCHEMA_URL};
 use repoweave::records::Mode;
-use repoweave::renamed_files::RenamedInOutput;
 use repoweave::share::FilePlacement;
 use repoweave::skipped::{SkipReason, SkippedEffect};
 use repoweave::status::{
@@ -126,7 +125,6 @@ use repoweave::update_remote::{
     RepoUpdateRecord, UpdateKind, UpdateRemoteJsonOutput, UPDATE_REMOTE_SCHEMA_URL,
 };
 use repoweave::vcs::RestorePointMark;
-use repoweave::vcs::{told, IntegratedSide as Side, Renamed};
 use repoweave::vcs::{ConflictOp, MidOperation, VcsErrorOutput};
 use repoweave::workspace::{AdvisoryKindOutput, AdvisoryOutput, Resolution};
 use repoweave::workweave::{
@@ -1202,7 +1200,6 @@ fn pull_corpus() -> Vec<(&'static str, Value)> {
             (
                 name,
                 value(PullJsonOutput {
-                    renamed: if full { renamed_files() } else { Vec::new() },
                     schema: PULL_SCHEMA_URL.to_owned(),
                     fetched: if full { fetched_repos() } else { Vec::new() },
                     project,
@@ -2089,7 +2086,6 @@ fn cherry_pick_corpus() -> Vec<(&'static str, Value)> {
         (
             "ported",
             value(CherryPickJsonOutput {
-                renamed: renamed_files(),
                 schema: CHERRY_PICK_JSON_SCHEMA_URL.to_owned(),
                 rev: Some(id('a')),
                 members: vec![MemberPickOutput {
@@ -2138,42 +2134,11 @@ fn cherry_pick_corpus() -> Vec<(&'static str, Value)> {
     ]
 }
 
-fn renamed_files() -> Vec<RenamedInOutput> {
-    let own = str::to_owned;
-    let files = [Side::Here, Side::Incoming].map(|side| {
-        vec![
-            Renamed::TwoWays {
-                path: own("f"),
-                here: own("g"),
-                incoming: own("h"),
-            },
-            Renamed::Deleted {
-                path: own("f"),
-                to: own("g"),
-                deleted: side,
-            },
-            Renamed::LeftBehind {
-                path: own("d/f"),
-                dir: own("d"),
-                moved_to: own("e"),
-                moved: side,
-            },
-        ]
-    });
-    let paths = [REPO, "(project)"].into_iter().zip(files);
-    let renamed = paths.map(|(path, files)| RenamedInOutput {
-        path: own(path),
-        renamed: told(files, "here", "in main"),
-    });
-    renamed.collect()
-}
-
 fn sync_corpus() -> Vec<(&'static str, Value)> {
     vec![
         (
             "every-outcome-with-advisory",
             value(SyncJsonOutput {
-                renamed: renamed_files(),
                 schema: SYNC_JSON_SCHEMA_URL.to_owned(),
                 outcomes: sync_outcomes(false),
                 placements: placements(),
@@ -2188,7 +2153,6 @@ fn sync_corpus() -> Vec<(&'static str, Value)> {
         (
             "every-outcome-carrying-step3",
             value(SyncJsonOutput {
-                renamed: Vec::new(),
                 schema: SYNC_JSON_SCHEMA_URL.to_owned(),
                 outcomes: sync_outcomes(true),
                 placements: Vec::new(),
@@ -2749,7 +2713,6 @@ fn land_corpus() -> Vec<(&'static str, Value)> {
         (
             "from-a-workweave-advancing-the-project-repo",
             value(LandJsonOutput {
-                renamed: renamed_files(),
                 schema: LAND_JSON_SCHEMA_URL.to_owned(),
                 source_workweave: Some("feat-a".to_owned()),
                 target: Some(repoweave::path_spelling::WirePath::of(
@@ -2773,7 +2736,6 @@ fn land_corpus() -> Vec<(&'static str, Value)> {
         (
             "from-the-primary-weave-no-op-advance",
             value(LandJsonOutput {
-                renamed: Vec::new(),
                 schema: LAND_JSON_SCHEMA_URL.to_owned(),
                 source_workweave: None,
                 target: Some(repoweave::path_spelling::WirePath::of(
@@ -2802,7 +2764,6 @@ fn land_corpus() -> Vec<(&'static str, Value)> {
         (
             "resumed-downstream-of-replay-at-relock",
             value(LandJsonOutput {
-                renamed: Vec::new(),
                 schema: LAND_JSON_SCHEMA_URL.to_owned(),
                 source_workweave: Some("feat-a".to_owned()),
                 target: Some(repoweave::path_spelling::WirePath::of(
@@ -2825,7 +2786,6 @@ fn land_corpus() -> Vec<(&'static str, Value)> {
         (
             "resumed-mid-advance-target",
             value(LandJsonOutput {
-                renamed: Vec::new(),
                 schema: LAND_JSON_SCHEMA_URL.to_owned(),
                 source_workweave: Some("feat-a".to_owned()),
                 target: Some(repoweave::path_spelling::WirePath::of(
@@ -2848,7 +2808,6 @@ fn land_corpus() -> Vec<(&'static str, Value)> {
         (
             "resumed-at-retire-after-clearing-the-refusal",
             value(LandJsonOutput {
-                renamed: Vec::new(),
                 schema: LAND_JSON_SCHEMA_URL.to_owned(),
                 source_workweave: Some("feat-a".to_owned()),
                 target: Some(repoweave::path_spelling::WirePath::of(
@@ -2906,7 +2865,6 @@ fn update_remote_corpus() -> Vec<(&'static str, Value)> {
         (
             "every-kind",
             value(UpdateRemoteJsonOutput {
-                renamed: renamed_files(),
                 schema_url: UPDATE_REMOTE_SCHEMA_URL.to_owned(),
                 repos: update_records(),
                 placements: placements(),
@@ -2917,7 +2875,6 @@ fn update_remote_corpus() -> Vec<(&'static str, Value)> {
         (
             "unresolved-workspace",
             value(UpdateRemoteJsonOutput {
-                renamed: Vec::new(),
                 schema_url: UPDATE_REMOTE_SCHEMA_URL.to_owned(),
                 repos: Vec::new(),
                 placements: Vec::new(),

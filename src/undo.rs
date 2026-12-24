@@ -38,6 +38,9 @@ mod logged {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
+    /// How many times an undo is planned anew where the log changed under it.
+    const PLANS: usize = 3;
+
     fn at(ms: u64) -> String {
         let time = gix::date::Time::new((ms / 1000) as i64, 0);
         time.format_or_unix(gix::date::time::format::ISO8601)
@@ -75,12 +78,12 @@ mod logged {
 
     fn see(primary: &Path) -> anyhow::Result<Seen> {
         let log = Log::in_primary(primary);
-        let (mut entries, unreadable) = log.entries()?;
-        entries.sort_by(|a, b| b.head.id.cmp(&a.head.id));
+        let mut seeing = log.see()?;
+        seeing.entries.sort_by(|a, b| b.head.id.cmp(&a.head.id));
         Ok(Seen {
-            entries,
-            states: log.states()?,
-            unreadable: unreadable.iter().map(ToString::to_string).collect(),
+            entries: seeing.entries,
+            states: seeing.states,
+            unreadable: seeing.unreadable.iter().map(ToString::to_string).collect(),
         })
     }
 
@@ -111,12 +114,20 @@ mod logged {
                 }
             }
         }
-        let seen = see(&primary)?;
-        let of = match wanted {
-            Some(id) => named(&primary, &seen, id)?,
-            None => newest(&seen, &here)?,
-        };
-        take_back(&primary, of, &here, request.dry_run)
+        let mut target = wanted.map(str::to_owned);
+        for attempt in 1..=PLANS {
+            let seen = see(&primary)?;
+            let of = match &target {
+                Some(id) => named(&primary, &seen, id)?,
+                None => newest(&seen, &here)?,
+            };
+            target.get_or_insert_with(|| of.head.id.clone());
+            match take_back(&primary, of, &here, request.dry_run, wanted.is_none()) {
+                Err(e) if e.is::<undo::Stale>() && attempt < PLANS => continue,
+                done => return done,
+            }
+        }
+        unreachable!("the last attempt returns")
     }
 
     /// Whether settling `entry`, which a kill had cut short, is what this call
@@ -266,7 +277,7 @@ mod logged {
         )
     }
 
-    fn blocked(entry: &Entry, obstacles: &[Obstacle]) -> anyhow::Error {
+    fn blocked(entry: &Entry, obstacles: &[Obstacle], newest: bool) -> anyhow::Error {
         let mut text = format!(
             "log entry {} is not undone, and nothing was changed:",
             entry.head.id
@@ -277,12 +288,28 @@ mod logged {
                 text.push_str(&format!("\n  to clear it, {way}"));
             }
         }
+        if newest
+            && obstacles
+                .iter()
+                .any(|o| matches!(o, Obstacle::RepoLeft { .. }))
+        {
+            text.push_str(
+                "\nThis is the newest entry, which a bare `rwv undo` takes back. `rwv undo --list` \
+                 lists the others, and `rwv undo <id>` takes back the one named",
+            );
+        }
         crate::refusal::refusal(RefusalKind::UndoBlocked, text)
     }
 
-    fn take_back(primary: &Path, of: &Entry, here: &str, dry_run: bool) -> anyhow::Result<()> {
+    fn take_back(
+        primary: &Path,
+        of: &Entry,
+        here: &str,
+        dry_run: bool,
+        newest: bool,
+    ) -> anyhow::Result<()> {
         outln!("{}", described(of));
-        let plan = undo::ended(primary, of, !dry_run)?.map_err(|all| blocked(of, &all))?;
+        let plan = undo::ended(primary, of, !dry_run)?.map_err(|all| blocked(of, &all, newest))?;
         let (lines, left) = (plan.lines(), plan.left(Path::new(&of.who.workspace)));
         if plan.is_empty() {
             crate::refuse!(

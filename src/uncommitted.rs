@@ -1872,14 +1872,15 @@ fn interrupted_carry(
     dir: &Path,
     view: &CheckoutView,
 ) -> Result<Judging, VcsError> {
-    let backup = carry_backup(vcs, views, dir)?
-        .map(|b| b.as_str().to_owned())
-        .unwrap_or_default();
+    let backup = carry_backup(vcs, views, dir)?.map(|b| b.as_str().to_owned());
     let failed = view
         .interrupted
         .as_ref()
         .and_then(|interrupted| interrupted.failed.as_ref());
-    let mut subject = format!("the carry's restore point is {backup}");
+    let mut said_of: Vec<String> = Vec::new();
+    if let Some(backup) = &backup {
+        said_of.push(format!("the carry's restore point is {backup}"));
+    }
     if let Some(failed) = failed {
         let said: Vec<&str> = failed
             .vcs_said
@@ -1887,16 +1888,16 @@ fn interrupted_carry(
             .map(str::trim)
             .filter(|l| !l.is_empty())
             .collect();
-        subject.push_str(&format!(
-            "; a step failed, the VCS said: {}",
-            said.join(" ")
-        ));
+        said_of.push(format!("a step failed, the VCS said: {}", said.join(" ")));
     }
-    Ok(State::EditsCarryInterrupted
-        .of(repo)
-        .subject(subject)
-        .bind("<m>", repo)
-        .bind("<restore-point>", &backup))
+    let mut judging = State::EditsCarryInterrupted.of(repo).bind("<m>", repo);
+    if !said_of.is_empty() {
+        judging = judging.subject(said_of.join("; "));
+    }
+    Ok(match backup {
+        Some(backup) => judging.bind("<restore-point>", backup),
+        None => judging.only_forms(&[Form::MergeEditedDrift]),
+    })
 }
 
 /// The restore point the interrupted carry in the checkout at `dir` names.

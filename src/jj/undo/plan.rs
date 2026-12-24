@@ -2,6 +2,7 @@
 
 use super::files::{self, FileGoes};
 use super::Slot;
+use crate::jj::log_ref;
 use crate::jj::present::head::{self, HEADS};
 use crate::jj::present::stops;
 use crate::jj::recording::{name_for, store_of};
@@ -56,6 +57,22 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    /// Everything the plan says it does, as the plan keeps it: each slot,
+    /// each repo's changes, and each file with what it holds now and is to
+    /// hold. The commits that making a plan writes are no part of it, so that
+    /// a plan made and one only told compare.
+    pub(crate) fn said(&self) -> String {
+        let repos: Vec<_> = self
+            .repos
+            .iter()
+            .map(|r| (&r.name, &r.changes, &r.rewritten))
+            .collect();
+        format!(
+            "{:?}\n{repos:?}\n{:?}\n{:?}",
+            self.leaving, self.coming, self.files
+        )
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.leaving.is_empty()
             && self.repos.is_empty()
@@ -67,17 +84,37 @@ impl Plan {
 /// One thing that keeps an entry from being taken back.
 #[derive(Debug)]
 pub(crate) enum Obstacle {
-    RepoGone { repo: String },
-    InRepo { repo: String, why: Refused },
-    DirTaken { dir: PathBuf },
-    FileChanged { path: PathBuf },
-    Nested { why: String },
+    RepoGone {
+        repo: String,
+    },
+    /// The repo keeps no part of the entry, as one that left rwv does not.
+    RepoLeft {
+        repo: String,
+    },
+    InRepo {
+        repo: String,
+        why: Refused,
+    },
+    DirTaken {
+        dir: PathBuf,
+    },
+    FileChanged {
+        path: PathBuf,
+    },
+    Nested {
+        why: String,
+    },
 }
 
 impl std::fmt::Display for Obstacle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::RepoGone { repo } => write!(f, "{repo}: the clone is not here any more"),
+            Self::RepoLeft { repo } => write!(
+                f,
+                "{repo}: keeps nothing of this entry any more, as a repo that has left rwv does. \
+                 Its restore points are listed by `rwv restore-point list`"
+            ),
             Self::InRepo { repo, why } => write!(f, "{repo}: {why}"),
             Self::DirTaken { dir } => write!(
                 f,
@@ -100,7 +137,7 @@ impl Obstacle {
                 "undo first what changed it: `rwv undo --list` names each verb that has an entry"
                     .to_owned(),
             ),
-            Self::RepoGone { .. } | Self::Nested { .. } => None,
+            Self::RepoGone { .. } | Self::RepoLeft { .. } | Self::Nested { .. } => None,
         }
     }
 }
@@ -448,6 +485,10 @@ pub(super) fn plan(
             obstacles.push(Obstacle::RepoGone { repo });
             continue;
         };
+        if matches!(judged, Judged::Ended { .. }) && !log_ref::keeps(&common_dir, of)? {
+            obstacles.push(Obstacle::RepoLeft { repo });
+            continue;
+        }
         let mut own = changes.to_vec();
         own.retain(|c| c.repo() == Some(&repo));
         let slots = slots(&repo, &common_dir, &own, judged, &mut obstacles)?;

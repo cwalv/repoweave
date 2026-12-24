@@ -419,7 +419,6 @@ Under `--json`, output is the envelope, whatever `-j` is:
 {
   "$schema": "<url>",
   "repos": [ { "path": "...", "kind": "updated", ... }, ... ],
-  "renamed": [ { "path": "...", "renamed": [ { "kind": "...", "path": "...", "message": "...", ... } ] }, ... ],
   "placements": [ { "path": "...", "absolute_path": "...", "files": { ... } }, ... ],
   "skipped": [ { "effect": "install-hooks", "reason": "no-materialize", "remedy": "rwv materialize" }, ... ]
 }
@@ -441,9 +440,6 @@ rewrote gets a placement record: `path`, `absolute_path`, and `files`
 (`reflinked`, `hardlinked`, `written`). The envelope lists them under
 `placements`, empty when nothing was placed. Each record in `skipped` carries the
 fields described above.
-`renamed` lists the files a rename placed where the other side renamed, deleted
-or moved more and the merge went through, as `rwv sync --json` has them; each is
-told in one line of text too.
 
 Schema:
 

@@ -830,7 +830,6 @@ fn sync_json_envelope_round_trips() {
     // Build a synthetic envelope and round-trip it through serde so we don't
     // depend on the live sync path to exercise the envelope shape.
     let envelope = SyncJsonOutput {
-        renamed: Vec::new(),
         schema: SYNC_JSON_SCHEMA_URL.to_owned(),
         outcomes: vec![
             SyncOutcomeOutput::from_outcome(

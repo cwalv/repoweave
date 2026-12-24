@@ -110,9 +110,7 @@ pub(super) fn merge_onto(
     ]))
     .block_on()
     .or_failed("carry the edits")?;
-    let AsGit {
-        tree, stop, said, ..
-    } = resolve_derived(
+    let AsGit { tree, stop, said } = resolve_derived(
         session,
         merged,
         (&base, &ours, &theirs),

@@ -1171,7 +1171,7 @@ pub(crate) fn keep_rebased(
 
 /// The checkout of `repo` under `root` that `record`'s op works in, and its
 /// backend; `None` for a member whose backend the op did not journal.
-pub(crate) fn op_checkout(
+fn op_checkout(
     record: &crate::op_state::OwnerRecord,
     root: &std::path::Path,
     repo: &crate::manifest::RepoKey,

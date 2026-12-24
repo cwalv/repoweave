@@ -12,7 +12,6 @@ use crate::op_state::{
     TouchedWorkspaces,
 };
 use crate::refusal::RefusalKind;
-use crate::renamed_files::RenamedInOutput;
 use crate::vcs::{BackupSource, CommitId, RawRefName, ResolvedRevisionId, SavepointDrop, Vcs};
 use crate::workspace::WorkspaceContext;
 use anyhow::Context;
@@ -198,16 +197,9 @@ impl Op {
         }
     }
 
-    /// The op is done: clear its record and drop its starting states. The files
-    /// its steps placed by a rename, whose records go with it.
-    pub(crate) fn finish(
-        &self,
-        views: &crate::views::Views,
-        repos: &[(PathBuf, Box<dyn Vcs>)],
-    ) -> Vec<RenamedInOutput> {
-        let mut renamed = Vec::new();
+    /// The op is done: clear its record and drop its starting states.
+    pub(crate) fn finish(&self, views: &crate::views::Views, repos: &[(PathBuf, Box<dyn Vcs>)]) {
         if let Ok(Some(owner)) = op_state::read_owner(&self.workspace) {
-            renamed = crate::renamed_files::of_op(views, &owner, &self.workspace);
             crate::sync::release_records_in(
                 views,
                 &self.workspace,
@@ -223,7 +215,6 @@ impl Op {
         }
         op_state::clear_all_at(&self.workspace);
         views.leave_operation();
-        renamed
     }
 
     pub(crate) fn record_upstream(&self, key: RepoKey, tip: &CommitId) -> anyhow::Result<()> {

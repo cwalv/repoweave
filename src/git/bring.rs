@@ -2196,7 +2196,6 @@ pub(super) fn write_record(dir: &Path, key: &RecordKey, outcome: &Outcome) -> Re
             tip,
             rewrites,
             derived_resolved,
-            renamed: _,
         } => (
             StoredOutcome::Integrated {
                 tip: tip.clone(),
@@ -2386,7 +2385,6 @@ pub(super) fn record(store: &Path, key: &RecordKey) -> Result<Option<OpRecord>, 
                 complete,
             },
             derived_resolved,
-            renamed: Vec::new(),
         },
         StoredOutcome::Stopped {
             dir,
@@ -3212,7 +3210,6 @@ mod tests {
                     complete: true,
                 },
                 derived_resolved: Vec::new(),
-                renamed: Vec::new(),
             },
         )
         .unwrap();

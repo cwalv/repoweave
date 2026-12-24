@@ -71,6 +71,15 @@ pub(in crate::jj) fn restoring(what: &str) -> Option<BackupName> {
     what.strip_prefix(Kind::Restore.said()).map(BackupName::new)
 }
 
+/// The restore point a note that says `what` was writing from or setting aside
+/// edits into.
+pub(in crate::jj) fn kept_in(what: &str) -> Option<BackupName> {
+    [Kind::Carry, Kind::SetAside]
+        .into_iter()
+        .find_map(|kind| what.strip_prefix(kind.said()))
+        .map(BackupName::new)
+}
+
 /// Where a restore of a whole state leaves HEAD.
 #[derive(Debug, Clone)]
 pub(super) struct WholeEnd {

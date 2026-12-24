@@ -154,22 +154,36 @@ struct Step {
     changes: Vec<Change>,
 }
 
+/// Why a step failed, and whether it may have written anything before.
+struct StepFailed {
+    error: anyhow::Error,
+    may_have_written: bool,
+}
+
 impl Step {
-    fn make(self, by: &str) -> anyhow::Result<()> {
+    fn make(self, by: &str) -> Result<(), StepFailed> {
+        let may_have_written = |error: anyhow::Error| StepFailed {
+            error,
+            may_have_written: true,
+        };
         match self.part {
-            Part::Leaves(slot) => slot.remove()?,
+            Part::Leaves(slot) => slot.remove().map_err(|e| may_have_written(e.into()))?,
             Part::Store(repo, prepared) => {
                 let brought = prepared.brought();
+                let mut wrote = false;
                 prepared
-                    .make(by)
-                    .map_err(|e| failed(format!("take back {repo}"), e))?;
+                    .make_noting(by, &mut wrote)
+                    .map_err(|e| StepFailed {
+                        error: failed(format!("take back {repo}"), e).into(),
+                        may_have_written: wrote,
+                    })?;
                 brought.iter().for_each(|dir| hold_role(dir));
             }
             Part::Comes(slot) => {
-                slot.make()?;
+                slot.make().map_err(|e| may_have_written(e.into()))?;
                 hold_role(&slot.dir);
             }
-            Part::File(file) => file.make()?,
+            Part::File(file) => file.make().map_err(|e| may_have_written(e.into()))?,
         }
         crate::test_pause::point("undo-part-made");
         Ok(())
@@ -230,8 +244,14 @@ fn run(
     running::settling(primary, entry, || {
         let mut begun = Vec::new();
         for step in steps {
+            let before = begun.len();
             begun.extend(step.changes.iter().cloned());
-            step.make(&entry.head.id).map_err(|e| (e, begun.clone()))?;
+            if let Err(failed) = step.make(&entry.head.id) {
+                if !failed.may_have_written {
+                    begun.truncate(before);
+                }
+                return Err((failed.error, begun));
+            }
         }
         Ok(())
     })
@@ -318,6 +338,33 @@ fn end(primary: &Path, writing: &mut Writing) -> anyhow::Result<Entry> {
     Ok(writing.entry().clone())
 }
 
+/// The log or the repos changed between an undo's plan and its entry, so that
+/// the plan no longer says what taking the entry back is. Nothing was written.
+#[derive(Debug)]
+pub(crate) struct Stale;
+
+impl std::fmt::Display for Stale {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "the log or a repo changed under this undo each time it was planned. Nothing was \
+             changed; run it again",
+        )
+    }
+}
+
+impl std::error::Error for Stale {}
+
+/// Whether, with the undo's own entry in the log, `of` still stands as it did
+/// when `said` was said of it: ended and not taken back by an entry that
+/// ended, and planning it again says the same.
+fn plan_stands(primary: &Path, of: &Entry, said: &str) -> anyhow::Result<bool> {
+    let states = Log::in_primary(primary).states()?;
+    if states.get(&of.head.id) != Some(&State::Ended) {
+        return Ok(false);
+    }
+    Ok(matches!(ended(primary, of, false)?, Ok(again) if again.said() == said))
+}
+
 /// Do what `plan` says, in an entry that takes `of` back.
 pub(crate) fn undo(
     primary: &Path,
@@ -326,8 +373,14 @@ pub(crate) fn undo(
     args: Vec<String>,
     who: Who,
 ) -> anyhow::Result<Entry> {
+    let said = plan.said();
     let steps = plan.steps()?;
+    write::step("undo-planned", primary)?;
     let mut writing = begin(primary, ("undo", args), who, of, &steps)?;
+    if !plan_stands(primary, of, &said)? {
+        writing.withdraw()?;
+        return Err(Stale.into());
+    }
     match run(primary, writing.entry(), steps) {
         Ok(()) => end(primary, &mut writing),
         Err((failed, begun)) => {

@@ -581,9 +581,6 @@ pub struct SyncJsonOutput {
     /// on disk that no manifest names; branch on it. The op still completes,
     /// and then exits 1.
     pub members: Vec<MemberOutput>,
-    /// The files a rename placed without a stop, where the other side renamed,
-    /// deleted or moved more, by repo. Empty, not absent, when there are none.
-    pub renamed: Vec<crate::renamed_files::RenamedInOutput>,
     /// True iff the op ran its last phase and cleared its op-state, so nothing
     /// remains to `--continue` or `rwv abort`; false when a phase stopped it
     /// with its op-state held. A complete op exits 1 when `members` carries a
@@ -671,9 +668,6 @@ pub struct LandJsonOutput {
     /// on disk that no manifest names; branch on it. The op still completes,
     /// and then exits 1.
     pub members: Vec<MemberOutput>,
-    /// The files a rename placed without a stop, where the other side renamed,
-    /// deleted or moved more, by repo. Empty, not absent, when there are none.
-    pub renamed: Vec<crate::renamed_files::RenamedInOutput>,
     /// True iff the op ran its last phase and cleared its op-state, so nothing
     /// remains to `--continue` or `rwv abort`; false when a phase stopped it
     /// with its op-state held. A complete op exits 1 when `members` carries a
@@ -3318,13 +3312,6 @@ pub trait OutputHandler: Send + Sync {
     /// Default implementation is a no-op: the text handler prints it at the
     /// call site.
     fn record_landing_report(&self, _report: LandingReportOutput) {}
-
-    /// Record the files the op's steps placed by a rename, all of them again
-    /// each time.
-    ///
-    /// Default implementation is a no-op: the text handler prints them at the
-    /// call site.
-    fn record_renamed(&self, _renamed: Vec<crate::renamed_files::RenamedInOutput>) {}
 }
 
 /// Where an op is running and what it is landing into, as the machine
@@ -4326,7 +4313,6 @@ fn run_phase(
         }
         OpPhase::Relock => {
             run_relock(ctx)?;
-            report_renamed(ctx)?;
             Ok(next_after_relock(ctx))
         }
         OpPhase::AdvanceTarget => {
@@ -6050,12 +6036,6 @@ fn load_continuing_context<'a>(
         moved: std::sync::Mutex::new(Vec::new()),
     };
     report_moves_made(&ctx)?;
-    if matches!(
-        ctx.current_phase()?,
-        op_state::OpPhase::AdvanceTarget | op_state::OpPhase::Retire
-    ) {
-        report_renamed(&ctx)?;
-    }
     for report in ctx
         .take_in
         .planned_reports
@@ -7396,21 +7376,6 @@ fn report_moves_made(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     for report in made {
         report_landing(ctx, report)?;
     }
-    Ok(())
-}
-
-/// Report the files the steps made so far placed by a rename.
-fn report_renamed(ctx: &OpContext<'_>) -> anyhow::Result<()> {
-    let Some(owner) = op_state::read_owner(&ctx.owner_workspace_dir)? else {
-        return Ok(());
-    };
-    let renamed = crate::renamed_files::of_op(&ctx.views, &owner, &ctx.cwd_workspace_dir);
-    if ctx.handler.emit_text() {
-        for line in crate::renamed_files::lines(&renamed) {
-            eprintln!("rwv {}: {line}", ctx.verb);
-        }
-    }
-    ctx.handler.record_renamed(renamed);
     Ok(())
 }
 

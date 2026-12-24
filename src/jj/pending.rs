@@ -625,6 +625,11 @@ impl Left {
         super::checkout::unfinished::operation_of(&self.note.what).unwrap_or(Operation::BringUp)
     }
 
+    /// The restore point it keeps edits in, when it is a carry or a set-aside.
+    pub(super) fn keeps(&self) -> Option<crate::vcs::BackupName> {
+        super::checkout::unfinished::kept_in(&self.note.what)
+    }
+
     /// The refs it was to move.
     pub(super) fn refs(&self) -> impl Iterator<Item = &str> {
         self.note.change.refs.iter().map(|m| m.name.as_str())

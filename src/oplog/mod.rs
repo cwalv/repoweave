@@ -68,11 +68,11 @@ impl Drop for Held {
 }
 
 /// The log as it stands.
-struct Seeing {
-    entries: Vec<Entry>,
-    unreadable: Vec<Unreadable>,
+pub(crate) struct Seeing {
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) unreadable: Vec<Unreadable>,
     /// By id, of every entry whose head can be read.
-    states: BTreeMap<String, State>,
+    pub(crate) states: BTreeMap<String, State>,
 }
 
 /// What [`Log::write_again`] made of the parts it was given.
@@ -142,7 +142,7 @@ impl Log {
         Ok((entries, unreadable))
     }
 
-    fn see(&self) -> anyhow::Result<Seeing> {
+    pub(crate) fn see(&self) -> anyhow::Result<Seeing> {
         let (entries, unreadable) = self.entries()?;
         let states = entry::states(&heads(&entries, &unreadable));
         Ok(Seeing {

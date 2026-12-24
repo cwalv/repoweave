@@ -719,6 +719,22 @@ fn a_seat_that_synced_what_is_undone_is_named_and_its_landing_brings_it_back() {
 }
 
 #[test]
+fn a_branch_no_checkout_is_on_that_holds_what_is_undone_is_named() {
+    let l = Landing::new();
+    run_ok(&l, &["land"]);
+    let landed = id(&last(&l));
+    git(&l.app, &["branch", "keeps", "main"]);
+    let out = run(&l, &["undo", &landed]);
+    ok(&out);
+    let text = said(&out);
+    assert!(
+        text.contains(&format!("branch keeps of {APP} holds 1 commit")),
+        "{text}"
+    );
+    assert!(!text.contains("branch main"), "{text}");
+}
+
+#[test]
 fn a_landing_that_brings_back_what_was_undone_names_the_entry_that_took_it_out() {
     let l = Landing::new();
     let other = seat_of(&l.w, "other");
@@ -815,7 +831,8 @@ fn a_repo_git_is_writing_in_is_named_before_any_moves() {
     ok(&run(&l, &["undo"]));
 }
 
-const STEPS: [&str; 12] = [
+const STEPS: [&str; 13] = [
+    "undo-planned",
     "undo-logged",
     "store-planned",
     "store-noted",
@@ -839,7 +856,7 @@ fn an_undo_killed_at_any_step_is_whole_after_it_is_run_again() {
             run_ok(&l, &["land", "--retire"]);
             let landed = id(&last(&l));
             let dir = match step {
-                "undo-logged" => primary(&l),
+                "undo-planned" | "undo-logged" => primary(&l),
                 _ => primary(&l).join(repo),
             };
             held(&l, &landed, &dir, step).kill();
@@ -879,7 +896,7 @@ fn what_became_of_a_killed_undo_is_said_once_by_whichever_verb_writes_next() {
             run_ok(&l, &["land"]);
             let landed = id(&last(&l));
             let dir = match step {
-                "undo-logged" => primary(&l),
+                "undo-planned" | "undo-logged" => primary(&l),
                 _ => l.app.clone(),
             };
             held(&l, &landed, &dir, step).kill();
@@ -922,7 +939,8 @@ fn two_undos_at_once_leave_each_landing_whole_or_undone() {
     ok(&in_seat(&l, &other, &["sync"]));
     ok(&in_seat(&l, &other, &["land"]));
     let second = id(&last(&l));
-    for _ in 0..4 {
+    let mut said_by_undos = Vec::new();
+    for round in 0..4 {
         let spawn = |entry: &str| {
             let mut undo = l.rwv(&["undo", entry]);
             undo.current_dir(primary(&l));
@@ -932,22 +950,29 @@ fn two_undos_at_once_leave_each_landing_whole_or_undone() {
         };
         let both = [&second, &first, &second].map(|entry| spawn(entry));
         for undo in both {
-            undo.wait_with_output().unwrap();
+            let out = undo.wait_with_output().unwrap();
+            said_by_undos.push(format!("round {round}: {}", said(&out)));
         }
         assert_jj_agrees(&l, "after both");
         for dir in checkouts(&l) {
             assert_eq!(
                 git(&dir, &["status", "--porcelain"]),
                 "",
-                "{}",
-                dir.display()
+                "{}, said by the undos:\n{}",
+                dir.display(),
+                said_by_undos.join("\n")
             );
         }
     }
     let end = all(&l);
     let main = |state: &World, repo: &str| state[&format!("ref {repo} refs/heads/main")].clone();
     for repo in [APP, "projects/proj"] {
-        assert_eq!(main(&end, repo), main(&before, repo), "{repo}");
+        assert_eq!(
+            main(&end, repo),
+            main(&before, repo),
+            "{repo}, said by the undos:\n{}",
+            said_by_undos.join("\n")
+        );
     }
 }
 
@@ -1002,4 +1027,420 @@ fn a_landing_under_another_is_undone_only_after_it() {
     assert_same(&all(&l), &stood, "after the refusal");
     ok(&in_seat(&l, &other, &["undo"]));
     ok(&run(&l, &["undo", &first]));
+}
+
+/// Every ref of both repos, those rwv and jj keep included, and whether a `.jj`
+/// stands in each.
+fn kept(l: &Landing) -> World {
+    let mut all = all(l);
+    for repo in [APP, "projects/proj"] {
+        let home = primary(l).join(repo);
+        let refs = git(
+            &home,
+            &["for-each-ref", "--format=%(refname) %(objectname)"],
+        );
+        all.insert(format!("refs {repo}"), refs);
+        all.insert(format!(".jj {repo}"), home.join(".jj").exists().to_string());
+    }
+    all
+}
+
+/// The repo `repo` forgets every log entry, and with `jj` has no `.jj` and no
+/// ref of jj's either.
+fn left(l: &Landing, repo: &str, jj: bool) {
+    let home = primary(l).join(repo);
+    let held = git(
+        &home,
+        &["for-each-ref", "--format=%(refname)", "refs/rwv/log/"],
+    );
+    assert!(!held.is_empty(), "{repo} keeps no part of any entry");
+    for name in held.lines() {
+        git(&home, &["update-ref", "-d", name]);
+    }
+    if jj {
+        let held = git(&home, &["for-each-ref", "--format=%(refname)", "refs/jj/"]);
+        for name in held.lines() {
+            git(&home, &["update-ref", "-d", name]);
+        }
+        std::fs::remove_dir_all(home.join(".jj")).unwrap();
+    }
+}
+
+#[test]
+fn an_entry_of_a_repo_that_has_left_is_refused_and_the_repo_named() {
+    for jj in [false, true] {
+        let l = Landing::new();
+        run_ok(&l, &["land"]);
+        left(&l, APP, jj);
+        let stood = kept(&l);
+        let entries = entries_of(&l).len();
+        for args in [&["undo"][..], &["undo", "--dry-run"]] {
+            let out = run(&l, args);
+            let text = said(&out);
+            assert!(!out.status.success(), "{args:?}, jj {jj}: {text}");
+            assert!(text.contains("undo-blocked"), "{args:?}, jj {jj}: {text}");
+            assert!(text.contains(APP), "{args:?}, jj {jj}: {text}");
+            assert!(text.contains("rwv undo <id>"), "{args:?}, jj {jj}: {text}");
+            assert_same(&kept(&l), &stood, &format!("{args:?}, jj {jj}: {text}"));
+            assert_eq!(entries_of(&l).len(), entries, "it is not in the log");
+        }
+        let out = run(&l, &["undo", &id(&last(&l))]);
+        assert!(!out.status.success());
+        let named = said(&out);
+        assert!(named.contains(APP), "jj {jj}: {named}");
+        assert!(!named.contains("rwv undo <id>"), "jj {jj}: {named}");
+        assert_same(&kept(&l), &stood, &format!("by its id, jj {jj}: {named}"));
+    }
+}
+
+/// How long a second undo is given, beside a held one, before it is taken to
+/// wait for what the held one holds. A store's lock is waited for without end,
+/// and said to be waited for after two seconds.
+const WAITS_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// `rwv undo <entry>` in the primary beside the held `paused`: what it said,
+/// whether it waited on the held one, and what the held one said once let go.
+fn undo_beside(l: &Landing, entry: &str, paused: Paused) -> (Output, bool, Output) {
+    let mut undo = l.rwv(&["undo", entry]);
+    undo.current_dir(primary(l))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = undo.spawn().unwrap();
+    let end = std::time::Instant::now() + WAITS_AFTER;
+    while child.try_wait().unwrap().is_none() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let waited = child.try_wait().unwrap().is_none();
+    let late = paused.release();
+    let beside = child.wait_with_output().unwrap();
+    (beside, waited, late)
+}
+
+/// Which of the two landings an undo is of.
+#[derive(Clone, Copy, Debug)]
+enum Landed {
+    First,
+    Second,
+}
+
+/// The steps that differ in kind: before the entry, with it open and nothing
+/// written, inside a store's write, between two parts, and after the parts and
+/// before the entry is closed. The others of a store's write (store-planned,
+/// -noted, -files, -index, -marked, -head, -published, and undo-written) hold
+/// the same lock as store-refs.
+const KINDS: [&str; 5] = [
+    "undo-planned",
+    "undo-logged",
+    "store-refs",
+    "undo-part-made",
+    "undo-ended",
+];
+
+fn an_undo_held_leaves_what_the_next_undos_do_whole(
+    second_undone_before: bool,
+    held_of: Landed,
+    beside: Landed,
+) {
+    use Landed::{First, Second};
+    let mut wrong = Vec::new();
+    for step in KINDS {
+        let l = Landing::new();
+        let other = another(&l, "other");
+        let before = all(&l);
+        run_ok(&l, &["land"]);
+        let first = id(&last(&l));
+        ok(&in_seat(&l, &other, &["sync"]));
+        ok(&in_seat(&l, &other, &["land"]));
+        let second = id(&last(&l));
+        let entry_of = |of: Landed| match of {
+            First => first.clone(),
+            Second => second.clone(),
+        };
+        let mut said_by_undos = Vec::new();
+        if second_undone_before {
+            let out = at_primary(&l, &["undo", &second]);
+            said_by_undos.push(format!("undo of the second, before: {}", said(&out)));
+        }
+        let dir = match step {
+            "undo-planned" | "undo-logged" => primary(&l),
+            _ => primary(&l).join(APP),
+        };
+        let when = format!(
+            "{}held of {held_of:?} at {step}, beside {beside:?}",
+            if second_undone_before {
+                "second undone before; "
+            } else {
+                ""
+            }
+        );
+        let paused = held(&l, &entry_of(held_of), &dir, step);
+        let (out, waited, late) = undo_beside(&l, &entry_of(beside), paused);
+        said_by_undos.push(format!(
+            "the undo beside (waited: {waited}): {}",
+            said(&out)
+        ));
+        said_by_undos.push(format!("the held undo, let go: {}", said(&late)));
+        for of in [Second, First] {
+            let again = at_primary(&l, &["undo", &entry_of(of)]);
+            said_by_undos.push(format!("undo of {of:?} again: {}", said(&again)));
+        }
+        let words = said_by_undos.join("\n");
+        let end = all(&l);
+        let mut bad = Vec::new();
+        for repo in [APP, "projects/proj"] {
+            let main = |state: &World| state[&format!("ref {repo} refs/heads/main")].clone();
+            if main(&end) != main(&before) {
+                bad.push(format!("main of {repo}"));
+            }
+        }
+        if entries_of(&l).iter().any(|e| stands(e) != "ended") {
+            bad.push("an entry not ended".to_owned());
+        }
+        if words.contains("keeps nothing") {
+            bad.push("a repo found gone".to_owned());
+        }
+        if !bad.is_empty() {
+            wrong.push(format!("{when}: {bad:?}\n{words}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+#[test]
+fn an_undo_of_the_second_held_leaves_an_undo_of_the_first_beside_it_whole() {
+    an_undo_held_leaves_what_the_next_undos_do_whole(false, Landed::Second, Landed::First);
+}
+
+#[test]
+fn an_undo_of_the_second_held_leaves_another_of_the_second_beside_it_whole() {
+    an_undo_held_leaves_what_the_next_undos_do_whole(false, Landed::Second, Landed::Second);
+}
+
+#[test]
+fn an_undo_of_the_first_held_leaves_another_of_the_first_beside_it_whole() {
+    an_undo_held_leaves_what_the_next_undos_do_whole(true, Landed::First, Landed::First);
+}
+
+#[test]
+fn an_undo_of_the_first_held_leaves_an_undo_of_the_second_beside_it_whole() {
+    an_undo_held_leaves_what_the_next_undos_do_whole(true, Landed::First, Landed::Second);
+}
+
+#[test]
+fn an_undo_planned_before_another_of_the_same_entry_ended_changes_nothing() {
+    let mut wrong = Vec::new();
+    for (second_undone_before, held_of) in [(false, "second"), (true, "first")] {
+        let l = Landing::new();
+        let other = another(&l, "other");
+        run_ok(&l, &["land"]);
+        let first = id(&last(&l));
+        ok(&in_seat(&l, &other, &["sync"]));
+        ok(&in_seat(&l, &other, &["land"]));
+        let second = id(&last(&l));
+        let mut said_by_undos = Vec::new();
+        if second_undone_before {
+            let out = at_primary(&l, &["undo", &second]);
+            said_by_undos.push(format!("undo of the second, before: {}", said(&out)));
+        }
+        let entry = if held_of == "second" { &second } else { &first };
+        let paused = held(&l, entry, &primary(&l), "undo-planned");
+        let whole = at_primary(&l, &["undo", entry]);
+        said_by_undos.push(format!("the undo that ran whole: {}", said(&whole)));
+        let after_whole = all(&l);
+        let late = paused.release();
+        said_by_undos.push(format!("the undo held after its plan: {}", said(&late)));
+        let words = said_by_undos.join("\n");
+        let differs: Vec<_> = after_whole
+            .keys()
+            .chain(all(&l).keys())
+            .filter(|thing| after_whole.get(*thing) != all(&l).get(*thing))
+            .cloned()
+            .collect();
+        let ended = entries_of(&l).iter().all(|e| stands(e) == "ended");
+        if !whole.status.success() || late.status.success() || !differs.is_empty() || !ended {
+            wrong.push(format!(
+                "{held_of}: differs from the state the first undo left: {differs:?}; all ended: \
+                 {ended}\n{words}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+#[test]
+fn a_file_changed_after_an_undo_planned_to_put_it_back_keeps_what_was_written() {
+    let l = Landing::new();
+    ok(&in_seat(&l, &l.seat, &["lock"]));
+    let locked = id(&last(&l));
+    let the_lock = l.seat.join("projects/proj/rwv.lock");
+    let paused = held(&l, &locked, &primary(&l), "undo-planned");
+    // raw lock bytes: a lock edited by hand, which the builder does not write
+    std::fs::write(&the_lock, "written meanwhile\n").unwrap();
+    let late = paused.release();
+    let words = said(&late);
+    assert_eq!(
+        std::fs::read_to_string(&the_lock).unwrap(),
+        "written meanwhile\n",
+        "{words}"
+    );
+    for entry in entries_of(&l) {
+        assert_eq!(stands(&entry), "ended", "{words}");
+    }
+}
+
+#[test]
+fn an_undo_killed_after_the_entry_it_takes_back_was_taken_back_is_withdrawn() {
+    for landing_instead in [false, true] {
+        let l = Landing::new();
+        let other = another(&l, "other");
+        run_ok(&l, &["land"]);
+        ok(&in_seat(&l, &other, &["sync"]));
+        ok(&in_seat(&l, &other, &["land"]));
+        let second = id(&last(&l));
+        let killed_at = primary(&l).parent().unwrap().join("hold-logged-undo");
+        std::fs::create_dir(&killed_at).unwrap();
+        let driver = std::fs::File::create(killed_at.join("driver")).unwrap();
+        driver.lock().unwrap();
+        let mut undo = l.rwv(&["undo", &second]);
+        undo.current_dir(primary(&l))
+            .env("RWV_TEST_PAUSE_IN", primary(&l))
+            .env(
+                crate::common::pause::ARMING_VARIABLE,
+                crate::common::pause::arming("undo-logged", &killed_at),
+            );
+        let planned = primary(&l).parent().unwrap().join("hold-planned-undo");
+        let mut paused =
+            Paused::spawn(undo, "undo-planned", &planned).unwrap_or_else(|e| panic!("{e}"));
+        let between = match landing_instead {
+            false => at_primary(&l, &["undo", &second]),
+            true => in_seat(&l, &another(&l, "third"), &["land"]),
+        };
+        let between_said = said(&between);
+        let (by, after_between) = (id(&last(&l)), all(&l));
+        paused.release_until_held_in(&killed_at);
+        paused.kill();
+        let next = match landing_instead {
+            false => at_primary(&l, &["undo", &by]),
+            true => at_primary(&l, &["lock"]),
+        };
+        let abort = at_primary(&l, &["abort"]);
+        let lock = at_primary(&l, &["lock"]);
+        let words = format!(
+            "{between_said}\nthe next verb: {}\nabort: {}\nlock: {}",
+            said(&next),
+            said(&abort),
+            said(&lock)
+        );
+        let log = entries_of(&l);
+        let open: Vec<_> = log.iter().filter(|e| stands(e) != "ended").collect();
+        assert!(
+            open.is_empty(),
+            "landing {landing_instead}: {open:?}\n{words}"
+        );
+        let main = |state: &World| state[&format!("ref {APP} refs/heads/main")].clone();
+        match landing_instead {
+            false => {
+                ok(&next);
+                assert_ne!(main(&all(&l)), main(&after_between), "{words}");
+            }
+            true => assert_eq!(main(&all(&l)), main(&after_between), "{words}"),
+        }
+    }
+}
+
+#[test]
+fn an_undo_killed_after_its_first_repo_is_ended_before_the_landing_that_comes_next() {
+    let l = Landing::new();
+    run_ok(&l, &["land"]);
+    let landed = id(&last(&l));
+    let at = |dir: &Path| git(dir, &["rev-parse", "main"]);
+    let stood = (at(&l.app), at(&project(&l)));
+    let mut cmd = l.rwv(&["undo", &landed]);
+    cmd.current_dir(primary(&l));
+    let dir = primary(&l).parent().unwrap().join("hold-first-repo");
+    Paused::spawn(cmd, "undo-part-made", &dir)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .kill();
+    let now = (at(&l.app), at(&project(&l)));
+    assert!(
+        (now.0 != stood.0) != (now.1 != stood.1),
+        "one of the two repos was to be undone: {stood:?} {now:?}"
+    );
+    let other = another(&l, "other");
+    let synced = in_seat(&l, &other, &["sync"]);
+    ok(&synced);
+    assert!(
+        said(&synced).contains("it is finished now"),
+        "{}",
+        said(&synced)
+    );
+    ok(&in_seat(&l, &other, &["land"]));
+    let main = git(&l.app, &["log", "--format=%s", "main"]);
+    assert!(main.contains("other.txt"), "{main}");
+    for entry in entries_of(&l) {
+        assert_eq!(stands(&entry), "ended", "{entry}");
+    }
+    assert_jj_agrees(&l, "after the landing");
+}
+
+#[test]
+fn what_another_verb_wrote_into_the_workspace_state_after_an_undo_planned_stays() {
+    let l = Landing::new();
+    pinned(&l, "theirs.txt", "theirs\n");
+    ok(&in_seat(&l, &l.seat, &["sync"]));
+    let synced = id(&last(&l));
+    let state_of_sync = |l: &Landing| {
+        let state = all(l);
+        state
+            .into_iter()
+            .find(|(thing, text)| thing.contains("workspace-state") && text.contains("took_in"))
+            .map(|(thing, _)| PathBuf::from(thing.strip_prefix("file ").unwrap()))
+            .expect("the sync recorded what it took in")
+    };
+    let file = state_of_sync(&l);
+    let paused = held(&l, &synced, &primary(&l), "undo-planned");
+    let mut state: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    state["written_by_another_verb"] = Value::from(1);
+    std::fs::write(&file, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+    let late = paused.release();
+    let words = said(&late);
+    let now: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(now["written_by_another_verb"], 1, "{words}");
+}
+
+#[test]
+fn an_undo_killed_inside_its_first_repo_s_write_leaves_the_log_and_the_repos_agreeing() {
+    let mut disagree = Vec::new();
+    for step in [
+        "store-noted",
+        "store-files",
+        "store-marked",
+        "store-refs",
+        "store-head",
+    ] {
+        let l = Landing::new();
+        run_ok(&l, &["land"]);
+        let landed = id(&last(&l));
+        let proj = project(&l);
+        let stood = git(&proj, &["rev-parse", "main"]);
+        held(&l, &landed, &proj, step).kill();
+        commit(&l.app, "by-hand.txt", "by hand\n");
+        let next = at_primary(&l, &["lock"]);
+        let told = said(&next).matches("an rwv undo (log entry").count();
+        if told > 1 {
+            disagree.push(format!(
+                "killed at {step}: the cut-short undo is told of {told} times\n{}",
+                said(&next)
+            ));
+        }
+        let undone = git(&proj, &["rev-parse", "main"]) != stood;
+        let in_log = entries_of(&l).iter().any(|e| e["verb"] == "undo");
+        if undone != in_log {
+            disagree.push(format!(
+                "killed at {step}: the first repo is undone: {undone}, the log has the undo: {in_log}\n{}",
+                said(&next)
+            ));
+        }
+    }
+    assert!(disagree.is_empty(), "{}", disagree.join("\n\n"));
 }

@@ -727,6 +727,66 @@ pub(super) fn left_open(log: &Log) -> anyhow::Result<Vec<(Entry, bool)>> {
     Ok(left)
 }
 
+/// Settle what a kill left half-written in each store `changes` are of, so
+/// that what stands there is what was made.
+fn recover_stores(primary: &Path, changes: &[Change]) -> anyhow::Result<()> {
+    for repo in repos_of(changes) {
+        if let Ok(common_dir) = store_of(primary, &repo) {
+            pending::recover(&gix_at(&common_dir)?)?;
+        }
+    }
+    Ok(())
+}
+
+/// The entry an open undo takes back, where it can be read off the log and
+/// what stands that the undo wrote nothing and cannot go on: another entry
+/// took it back since the undo planned, or no thing the undo changes stands
+/// as it would have left it and something stands where neither side of its
+/// change has it.
+fn wrote_nothing_and_cannot_go_on(
+    primary: &Path,
+    log: &Log,
+    entry: &Entry,
+) -> anyhow::Result<Option<(String, &'static str)>> {
+    let Some(target) = entry
+        .head
+        .takes_back
+        .as_ref()
+        .filter(|_| entry.verb == "undo")
+    else {
+        return Ok(None);
+    };
+    let states = log.states()?;
+    let taken_back = matches!(
+        states.get(target),
+        Some(crate::oplog::entry::State::TakenBack { by }) if *by != entry.head.id
+    );
+    if taken_back {
+        return Ok(Some((target.clone(), "taken back by another entry")));
+    }
+    if undo::is_planned(entry) && stands_elsewhere(primary, &entry.changes())? {
+        return Ok(Some((
+            target.clone(),
+            "standing elsewhere than it went from",
+        )));
+    }
+    Ok(None)
+}
+
+/// Whether none of `changes` stands as its last state says, and one stands
+/// where none of its states has it.
+fn stands_elsewhere(primary: &Path, changes: &[Change]) -> Result<bool, VcsError> {
+    let mut elsewhere = false;
+    for (thing, said) in states_of(changes) {
+        let now = now(primary, &thing, &said)?;
+        if said.last() == Some(&now) {
+            return Ok(false);
+        }
+        elsewhere |= !said.contains(&now);
+    }
+    Ok(elsewhere)
+}
+
 /// Settle what killed verbs left, say what became of each, and give those that
 /// ended with it. An entry that recorded its changes one by one comes to say
 /// what stands; with no operation recorded it ends where all it says was made,
@@ -735,6 +795,24 @@ pub(crate) fn settle_killed(primary: &Path) -> anyhow::Result<Vec<Entry>> {
     let log = Log::in_primary(primary);
     let mut done = Vec::new();
     for (entry, has_op) in left_open(&log)? {
+        let recover = || recover_stores(primary, &entry.changes());
+        let recovered = match has_op {
+            true => recover(),
+            false => pending::told_as_a_whole(recover),
+        };
+        recovered.map_err(|e| running::not_settled(&entry, format!("{e:#}")))?;
+        if let Some((target, why)) = wrote_nothing_and_cannot_go_on(primary, &log, &entry)? {
+            log.resume(&entry.head.id)?.withdraw()?;
+            eprintln!(
+                "rwv: {}; it wrote nothing, and what it takes back ({target}) is {why}, so it is \
+                 withdrawn",
+                pending::cut_short(
+                    &entry.who.workspace,
+                    &format!("undo (log entry {})", entry.head.id)
+                )
+            );
+            continue;
+        }
         let mut writing = log.resume(&entry.head.id)?;
         writing.go_on()?;
         let mut settle = || match undo::is_planned(&entry) {
@@ -769,11 +847,6 @@ fn settle(
 ) -> anyhow::Result<Settled> {
     let entry = writing.entry().clone();
     let changes = entry.changes();
-    for repo in repos_of(&changes) {
-        if let Ok(common_dir) = store_of(primary, &repo) {
-            pending::recover(&gix_at(&common_dir)?)?;
-        }
-    }
     let not_made = unmade(primary, &changes)?;
     if !has_op {
         let stays = |t: &Thing| matches!(t, Thing::Checkout(..) | Thing::WorkingCopy(..));
