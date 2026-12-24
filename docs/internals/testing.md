@@ -756,8 +756,8 @@ repository and outside the stages' mount namespace. nextest reads
 weave root and not this repository, so the gate passes `--config-file
 .config/nextest.toml` (a run without it takes nextest's defaults, which list
 every passing test). The profile runs every test to the end, reports a test over 60
-seconds as SLOW and never stops one: the gate's own `RWV_GATE_TIMEOUT_SECS` is
-the one clock. nextest puts each test in a process group of its own, which the timeout's
+seconds as SLOW, ends one that runs for twenty minutes and fails it, and gives the
+kill matrix's binary an hour; `RWV_GATE_TIMEOUT_SECS` bounds the whole run. nextest puts each test in a process group of its own, which the timeout's
 group signal does not reach, so on Linux each suite stage also runs in a pid
 namespace (`unshare --pid --fork --kill-child --mount-proc`, made beside the
 mount namespace): when the stage's process ends, the kernel kills everything in

@@ -3,11 +3,18 @@ experimental = ["wrapper-scripts"]
 
 [profile.default]
 fail-fast = false
-# The slowest test in the full gate's log is the kill matrix's cell table at
-# 100s; a run is ended at twenty periods, twelve times that.
+# A test over a minute is reported SLOW, and one still running after twenty
+# periods is ended and fails. The kill matrix's cell table is the one test
+# that runs longer on slow hosts, up to half an hour on GitHub's macOS and
+# Windows runners and about eighteen minutes on a Linux release run, so its
+# binary has an hour.
 slow-timeout = { period = "60s", terminate-after = 20 }
 status-level = "slow"
 final-status-level = "pass"
+
+[[profile.default.overrides]]
+filter = 'binary(kill_matrix)'
+slow-timeout = { period = "60s", terminate-after = 60 }
 
 # Every test of every profile runs through scripts/nextest-env.sh on unix, so
 # whoever starts nextest, a script or a person, gets the same git environment.

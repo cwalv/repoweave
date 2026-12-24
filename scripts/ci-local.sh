@@ -183,8 +183,8 @@
 # a host with fewer): half the cores leaves room for another gate beside this
 # one. A caller's own RUST_TEST_THREADS wins. nextest does not run doctests;
 # the test stage runs them with `cargo test --doc`. A test running over 60
-# seconds is reported SLOW; no test is cut short, the run's own bound is the
-# one clock.
+# seconds is reported SLOW; one that runs for twenty minutes is ended and
+# fails, the kill matrix's binary after an hour.
 #
 # The whole run is bounded: RWV_GATE_TIMEOUT_SECS seconds (default 10800, three
 # hours), the one clock the gate has, since no wait inside a test ends on one.
