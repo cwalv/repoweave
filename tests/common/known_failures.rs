@@ -66,7 +66,10 @@ pub fn parse(text: &str) -> Result<Vec<Row>, String> {
             "sometimes" => false,
             other => return Err(format!("line {at} does not say when: {other}")),
         };
-        let Some((id, _)) = cells[4].split_once(": ").filter(|(id, _)| is_tracker_id(id)) else {
+        let Some((id, _)) = cells[4]
+            .split_once(": ")
+            .filter(|(id, _)| is_tracker_id(id))
+        else {
             return Err(format!(
                 "line {at}: the cause does not begin with a tracker id and a colon"
             ));

@@ -184,7 +184,10 @@ pub fn known_losses() -> &'static [KnownLoss] {
                     pass: match pass {
                         "plain" => Pass::Plain,
                         "collision" => Pass::Collision,
-                        other => panic!("tests/known-failures.tsv: {} names no pass: {other}", row.key),
+                        other => panic!(
+                            "tests/known-failures.tsv: {} names no pass: {other}",
+                            row.key
+                        ),
                     },
                     bug: leak(&row.cause),
                 }
