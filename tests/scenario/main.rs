@@ -11,4 +11,5 @@ mod post_op_align_test;
 mod records_invariant_test;
 mod scenario_harness_test;
 mod took_in_review_test;
+mod two_merge_bases_test;
 mod verb_scope_test;
