@@ -1219,14 +1219,15 @@ fi
 
 if run_stage test-ambient-autocrlf; then
     header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]}${shard_args[*]:+ ${shard_args[*]}} (ambient core.autocrlf=true, as Git for Windows installs it)"
-    # GIT_CONFIG_SYSTEM, not GIT_CONFIG_GLOBAL: the system tier is where Git
-    # for Windows' installer sets it, below anyone's identity rather than in
-    # place of it, so a test that sandboxes its own HOME for an identity or a
-    # line-ending matrix of its own keeps both, as it would on Windows.
+    # The system tier, not GIT_CONFIG_GLOBAL, reaches the tests, through
+    # scripts/nextest-env.sh: the system tier is where Git for Windows'
+    # installer sets it, below anyone's identity rather than in place of it,
+    # so a test that sandboxes its own HOME for an identity or a line-ending
+    # matrix of its own keeps both, as it would on Windows.
     ambient_config="$(mktemp)"
     printf '[core]\n\tautocrlf = true\n' > "$ambient_config"
     ambient_status=0
-    with_symlinked_tmpdir env GIT_CONFIG_SYSTEM="$ambient_config" NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"} || ambient_status=$?
+    with_symlinked_tmpdir env RWV_GATE_AMBIENT_GIT_CONFIG="$ambient_config" NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"} || ambient_status=$?
     rm -f "$ambient_config"
     [ "$ambient_status" -eq 0 ] || exit "$ambient_status"
 fi
@@ -1360,7 +1361,7 @@ if run_stage git-floor; then
         exit 1
     fi
     printf '%s from %s\n' "$found" "$floor_bin"
-    with_symlinked_tmpdir env PATH="$floor_bin:$PATH" NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"}
+    with_symlinked_tmpdir env PATH="$floor_bin:$PATH" RWV_GATE_GIT_FLOOR="$floor_release" NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"}
 fi
 
 if run_stage model-check; then

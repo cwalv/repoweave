@@ -287,6 +287,7 @@ fn script_command(
     // inherited, it would read as the script setting it for a stage that
     // does not.
     cmd.env_remove("GIT_CONFIG_SYSTEM");
+    cmd.env_remove("RWV_GATE_AMBIENT_GIT_CONFIG");
     // The gate exports its thread count to the suite running this test;
     // inherited, it would stand in for the count the script derives.
     cmd.env_remove("RUST_TEST_THREADS");
@@ -990,22 +991,23 @@ fn wine_stage_refuses_with_the_install_command_when_the_target_is_missing() {
 }
 
 const STUB_CARGO_RECORDING_GIT_CONFIG: &str = "#!/bin/sh\n\
-autocrlf=$(git config --get core.autocrlf || echo unset)\n\
-printf '%s\\t%s\\t%s\\n' \"$*\" \"${GIT_CONFIG_SYSTEM:-unset}\" \"$autocrlf\" >> \"$CI_LOCAL_TEST_GIT_CONFIG_LOG\"\n\
+autocrlf=$(\"$CI_LOCAL_TEST_WRAPPER\" git config --get core.autocrlf || echo unset)\n\
+printf '%s\\t%s\\t%s\\n' \"$*\" \"${RWV_GATE_AMBIENT_GIT_CONFIG:-unset}\" \"$autocrlf\" >> \"$CI_LOCAL_TEST_GIT_CONFIG_LOG\"\n\
 exit \"${CI_LOCAL_TEST_CARGO_EXIT:-0}\"\n";
 
 /// What one stub `cargo nextest run` saw of git's config.
 struct SeenGitConfig {
     argv: String,
-    /// `GIT_CONFIG_SYSTEM`, or `None` where it was unset.
+    /// `RWV_GATE_AMBIENT_GIT_CONFIG`, or `None` where it was unset.
     system: Option<PathBuf>,
-    /// `core.autocrlf` as git read it in the run's working directory.
+    /// `core.autocrlf` as git read it through `scripts/nextest-env.sh`, which
+    /// is how nextest starts every test.
     autocrlf: String,
 }
 
 /// Runs the script over `cwd` with a stub `cargo` recording, for every
-/// `cargo nextest run`, its argv, `GIT_CONFIG_SYSTEM`, and the `core.autocrlf` git
-/// reads there. The host's global config is emptied for the run; its system
+/// `cargo nextest run`, its argv, `RWV_GATE_AMBIENT_GIT_CONFIG`, and the `core.autocrlf` git
+/// reads through the real wrapper. The host's global config is emptied for the run; its system
 /// config still reaches a stage that sets none, so only the ambient stage's
 /// `core.autocrlf` is one a test can assert on.
 fn run_recording_git_config(
@@ -1023,6 +1025,10 @@ fn run_recording_git_config(
         args,
         &[
             ("CI_LOCAL_TEST_GIT_CONFIG_LOG", log.to_str().unwrap()),
+            (
+                "CI_LOCAL_TEST_WRAPPER",
+                repo_root().join("scripts/nextest-env.sh").to_str().unwrap(),
+            ),
             ("CI_LOCAL_TEST_CARGO_EXIT", cargo_exit),
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ],
@@ -1065,13 +1071,13 @@ fn the_ambient_autocrlf_stage_runs_the_suite_under_a_system_config_that_converts
     ] {
         assert_eq!(
             run.system, None,
-            "the {stage} stage must not set a system config"
+            "the {stage} stage must not name a system config"
         );
     }
     let system = ambient
         .system
         .as_ref()
-        .expect("the ambient-autocrlf stage must set GIT_CONFIG_SYSTEM");
+        .expect("the ambient-autocrlf stage must name its system config");
     assert_eq!(
         ambient.autocrlf, "true",
         "git under the ambient-autocrlf stage must read core.autocrlf=true"
@@ -1125,7 +1131,7 @@ fn a_red_suite_under_the_ambient_config_is_the_runs_status_and_leaves_no_config(
     let system = seen[0]
         .system
         .as_ref()
-        .expect("the stage must set GIT_CONFIG_SYSTEM");
+        .expect("the stage must name its system config");
     assert!(
         !system.exists(),
         "the red stage left its system config at {}",
@@ -1196,6 +1202,7 @@ fn run_recording(
         "CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED",
         "CI_LOCAL_TEST_WINE_EXIT",
         "GIT_CONFIG_SYSTEM",
+        "RWV_GATE_AMBIENT_GIT_CONFIG",
         "RUST_TEST_THREADS",
     ]
     .iter()
