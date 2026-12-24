@@ -20,6 +20,15 @@ uses `/usr/bin/git` as it always did. Hooks git runs for rwv no longer see
 the `SDKROOT`, `CPATH`, `LIBRARY_PATH` and `MANPATH` the stand-in sets; Apple's
 own tools a hook calls, such as `cc` and `make`, set them for themselves.
 
+### Fixed: `rwv abort` ends an operation whose rebase was left with `git rebase --quit` where it could not commit
+
+When a rebase `rwv sync` ran stopped because git could not write a commit (a
+signer that fails, for example) and the rebase was then left with `git rebase
+--quit`, git kept the pick it was making as a cherry-pick in progress. `rwv
+abort` refused it as a cherry-pick the operation had not started, and nothing
+ended the operation. `rwv abort` now cancels that pick as the rebase's own and
+puts everything back.
+
 ### Fixed: a commit left out after `git reset --hard` or `git rebase --skip` is no longer called "already on" the target
 
 When a `rwv sync` or `rwv land` stopped on a conflict and the stop was ended

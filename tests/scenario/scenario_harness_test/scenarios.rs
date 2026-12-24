@@ -29871,6 +29871,59 @@ pub fn a_rebase_that_stops_without_a_conflict_is_not_reported_as_one() -> Scenar
     )
 }
 
+/// What follows the `git rebase --quit` of
+/// [`a_rebase_left_by_a_quit_where_it_failed_to_commit_is_aborted`].
+#[derive(Debug, Clone, Copy)]
+pub enum AfterTheQuit {
+    Continue,
+    Abort,
+}
+
+/// `stack-carried`, `w1`'s rebase stopped by a signer that fails, and the
+/// operator leaves it with `git rebase --quit`: git keeps the pick it could
+/// not commit standing as a cherry-pick, the rebase's own and not the
+/// operator's. `rwv sync --continue` refuses, naming `rwv abort`, and the
+/// abort cancels the pick and puts everything back.
+pub fn a_rebase_left_by_a_quit_where_it_failed_to_commit_is_aborted(
+    then: AfterTheQuit,
+) -> Scenario {
+    let mut steps = stack_on_a_seat();
+    steps.extend(main_moves_app("main-app"));
+    steps.extend([
+        Step::git(&ww("w1"), Repo::App, &["config", "commit.gpgsign", "true"]),
+        Step::git(&ww("w1"), Repo::App, &["config", "gpg.program", "false"]),
+        Step::rwv(&ww("w1"), &["sync"]).expect(Exit::refuses_kind(RefusalKind::OpParked)),
+        Step::git(&ww("w1"), Repo::App, &["rebase", "--quit"]),
+    ]);
+    if let AfterTheQuit::Continue = then {
+        steps.push(
+            Step::rwv(&ww("w1"), &["sync", "--continue"]).claim(Claim::OutputContains("rwv abort")),
+        );
+    }
+    steps.extend([
+        Step::rwv(&ww("w1"), &["abort"])
+            .expect(Exit::Succeeds)
+            .may_rewind(&[Repo::App])
+            .may_restore(&[Repo::App, Repo::Proj]),
+        Step::git(&ww("w1"), Repo::App, &["symbolic-ref", "--short", "HEAD"])
+            .claim(Claim::OutputLine("proj--w1")),
+        Step::git(
+            &ww("w1"),
+            Repo::App,
+            &["log", "--format=%s", "-1", "proj--w1"],
+        )
+        .expect(Exit::Succeeds)
+        .claim(Claim::OutputLine("w1-app")),
+        Step::git(&ww("w1"), Repo::App, &["status", "--porcelain"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks(".txt")),
+    ]);
+    scenario(
+        "stack: a rebase left by a quit where it failed to commit is aborted",
+        steps,
+    )
+}
+
 /// `stack-carried`, with `w2` opened in a workweave of its own after its
 /// carry composed and before it moved: the sync moves no dependent and
 /// refuses with the dependent checked out elsewhere, printing no landing
