@@ -6,6 +6,17 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Fixed: `rwv lock --commit`, `update --remote --commit`, `land` and `sync` stop before writing when git has no author
+
+In a home with no git name or email, these verbs wrote what they could and then
+stopped half way: a modified `rwv.lock` left behind, a landing parked in its
+re-lock, a sync parked in the rebase with a message blaming an interrupted
+write. Each now checks, before it writes anything, that git names an author in
+every repository it will commit in, and refuses naming those repositories and
+the two `git config` commands to set `user.name` and `user.email` there. A run
+that has nothing to commit does not refuse. A step that git itself refuses now
+shows git's words instead of saying the write was interrupted.
+
 ### Changed: `rwv workweave delete` names how to end a member's stopped rebase
 
 Where a member of the workweave stood stopped in a rebase, merge,

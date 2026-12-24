@@ -125,6 +125,8 @@ src/clone.rs	pin none	tests/doctor/benign_staleness_test.rs	1
 src/clone.rs	pin unreachable	tests/doctor/benign_staleness_test.rs	1
 src/clone.rs	project-dir-occupied	tests/docs/doc_claims_legacy_manifest_test.rs	1
 src/commit_guard.rs	edits commit mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/commit_identity.rs	(untokened:environment-passthrough)	-	1
+src/commit_identity.rs	(untokened:owed)	-	1
 src/deletion.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	2
 src/deletion.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/deletion.rs	protected declared	tests/scenario/scenario_harness_test/scenarios.rs	1

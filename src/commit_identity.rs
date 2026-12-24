@@ -14,7 +14,8 @@ pub(crate) fn require<'a>(
     let mut lacking = Vec::new();
     for (vcs, dir) in repos {
         let named = vcs.has_commit_identity(CommitIn::Repo(dir)).map_err(|e| {
-            anyhow::anyhow!(
+            crate::untokened!(
+                EnvironmentPassthrough,
                 "failed to read the commit identity in {}: {e}",
                 dir.display()
             )
