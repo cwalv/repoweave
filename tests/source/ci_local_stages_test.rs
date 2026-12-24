@@ -132,6 +132,10 @@ fn pinned_nextest() -> String {
 /// under test: nothing to put on `PATH`.
 const STUB_NEXTEST_PINNED: &str = "#!/bin/sh\nexit 0\n";
 
+/// Stands in for `scripts/check-tools.sh` beside a copy of the script under
+/// test, which the real one cannot find its list from.
+const STUB_CHECK_TOOLS: &str = "#!/bin/sh\nexit 0\n";
+
 /// Writes `body`, a `#!` script, as the stub `cargo` in `dir`, answering
 /// `cargo metadata` before anything in `body` runs.
 fn write_cargo_stub(dir: &Path, body: impl AsRef<str>) {
@@ -178,6 +182,11 @@ fn stub_bin_dir() -> tempfile::TempDir {
         ("rustup", STUB_RUSTUP),
         ("systemd-run", STUB_SYSTEMD_RUN),
         ("unshare", STUB_UNSHARE_REFUSED),
+        ("go", "#!/bin/sh\nexit 0\n"),
+        ("node", "#!/bin/sh\nexit 0\n"),
+        ("npm", "#!/bin/sh\nexit 0\n"),
+        ("pnpm", "#!/bin/sh\nexit 0\n"),
+        ("uv", "#!/bin/sh\nexit 0\n"),
     ] {
         let path = dir.path().join(name);
         common::write_executable(&path, body);
@@ -842,6 +851,7 @@ fn ci_local_beside_a_stub_wine_script() -> (tempfile::TempDir, PathBuf) {
     let ci_local = scripts.join("ci-local.sh");
     common::copy_executable(&ci_local_sh(), &ci_local);
     common::write_executable(&scripts.join("nextest-pinned.sh"), STUB_NEXTEST_PINNED);
+    common::write_executable(&scripts.join("check-tools.sh"), STUB_CHECK_TOOLS);
     let wine = scripts.join("windows-wine.sh");
     common::write_executable(
         &wine,
@@ -1671,6 +1681,10 @@ fn ci_local_beside_a_stub_floor_script() -> (tempfile::TempDir, PathBuf) {
         (
             scripts.join("nextest-pinned.sh"),
             STUB_NEXTEST_PINNED.to_owned(),
+        ),
+        (
+            scripts.join("check-tools.sh"),
+            STUB_CHECK_TOOLS.to_owned(),
         ),
         (
             scripts.join("git-floor.sh"),
@@ -3891,6 +3905,37 @@ fn a_cross_check_whose_target_is_missing_is_an_unrun_kind() {
         "{stdout}"
     );
     assert!(!stdout.contains("All checks passed"), "{stdout}");
+}
+
+/// A program the suite starts that is missing stops the run before any suite
+/// stage, with the check's own words.
+#[test]
+fn a_run_with_a_program_the_suite_starts_missing_runs_no_stage() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let (scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+    common::write_executable(
+        &scripts.path().join("scripts/check-tools.sh"),
+        "#!/bin/sh\necho \"check-tools: not on PATH: one two (asked for: $*)\" >&2\nexit 1\n",
+    );
+    let out = run_script(
+        &ci_local,
+        fixture.path(),
+        stub.path(),
+        &["--stages=test"],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stderr_of(&out));
+    assert!(
+        stderr_of(&out).contains("not on PATH: one two (asked for: suite)"),
+        "{}",
+        stderr_of(&out)
+    );
+    assert!(
+        !stdout_of(&out).contains("STUB_CARGO"),
+        "{}",
+        stdout_of(&out)
+    );
 }
 
 #[test]
