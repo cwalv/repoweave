@@ -71,7 +71,7 @@ def module_filter(files):
             names.append("::".join(parts))
     if not names:
         return None
-    return "(kind(lib) | kind(bin)) & (" + " | ".join(f"test(~{n}::)" for n in names) + ")"
+    return "(kind(lib) | kind(bin)) & (" + " | ".join(f"test(/^{n}::/)" for n in names) + ")"
 
 
 def sysroot_tool(name):
