@@ -517,12 +517,12 @@ fn announce_rerun(pass: Pass, verdict: Verdict, label: &str, output: &str) {
     tally(&line);
 }
 
-/// A path a step added to the tree a checkout had checked out.
+/// A path a step wrote in the tree a checkout had checked out.
 #[derive(Debug, Clone)]
-struct Added {
-    place: Place,
-    repo: Repo,
-    path: String,
+pub struct Written {
+    pub place: Place,
+    pub repo: Repo,
+    pub path: String,
 }
 
 /// An untracked file the collision run put where a step adds a path.
@@ -536,7 +536,7 @@ struct Planted {
 /// succeeded and the paths it added.
 #[derive(Debug, Default, Clone)]
 pub struct FirstRun {
-    steps: Vec<Vec<Added>>,
+    steps: Vec<Vec<Written>>,
 }
 
 enum Mode {
@@ -816,7 +816,7 @@ impl<'a> Watch<'a> {
         }
         let after = contents(self.sandbox);
         if let Mode::Recording(first) = &mut self.mode {
-            let added = added_paths(self.sandbox, &self.before, &after);
+            let added = written_paths(self.sandbox, &self.before, &after, "A");
             first.steps.push(added);
         }
         if by_hand {
@@ -826,8 +826,16 @@ impl<'a> Watch<'a> {
     }
 }
 
-fn added_paths(sandbox: &Sandbox, before: &Contents, after: &Contents) -> Vec<Added> {
-    let mut added = Vec::new();
+/// The paths each checkout's commit in `after` holds otherwise than its commit
+/// in `before`, of the changes git's `--diff-filter` `filter` takes.
+pub fn written_paths(
+    sandbox: &Sandbox,
+    before: &Contents,
+    after: &Contents,
+    filter: &str,
+) -> Vec<Written> {
+    let filter = format!("--diff-filter={filter}");
+    let mut written = Vec::new();
     for ((place, repo), now) in &after.heads {
         let Some(was) = before.heads.get(&(place.clone(), *repo)) else {
             continue;
@@ -842,7 +850,7 @@ fn added_paths(sandbox: &Sandbox, before: &Contents, after: &Contents) -> Vec<Ad
                 "diff",
                 "--name-only",
                 "--no-renames",
-                "--diff-filter=A",
+                &filter,
                 "-z",
                 was,
                 now,
@@ -852,14 +860,14 @@ fn added_paths(sandbox: &Sandbox, before: &Contents, after: &Contents) -> Vec<Ad
             continue;
         }
         for path in diff.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()) {
-            added.push(Added {
+            written.push(Written {
                 place: place.clone(),
                 repo: *repo,
                 path: String::from_utf8_lossy(path).into_owned(),
             });
         }
     }
-    added
+    written
 }
 
 /// The losses of `name`'s run that `listed` holds for `pass`, each
