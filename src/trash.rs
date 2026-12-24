@@ -86,6 +86,8 @@ pub fn move_entries_out(dir: &Path, last: &[&str]) -> std::io::Result<()> {
         std::fs::rename(entry.path(), slot.join(TREE).join(&name))?;
     }
     crate::test_pause::point("tree-trashed");
+    #[cfg(feature = "jj-engine")]
+    crate::test_pause::point_in("entries-trashed", dir);
     empty(&trash)?;
     Ok(())
 }
