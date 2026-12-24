@@ -27482,6 +27482,42 @@ pub fn a_sync_continued_after_its_relock_keeps_it() -> Scenario {
     scenario("stack: a sync continued after its relock keeps it", steps)
 }
 
+/// `w1` holds an `app` commit its lock does not pin, so its sync writes a
+/// relock commit; `w2`'s carry stops on a conflict, the operator ends the
+/// carry's rebase with `git rebase --abort`, and `rwv sync --continue` runs.
+/// Every pin of the locks it leaves resolves to a commit `app` holds.
+pub fn a_sync_continued_after_its_carry_was_aborted_with_git_pins_what_app_holds() -> Scenario {
+    let steps = vec![
+        Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+        create("w1"),
+        Step::commit(&ww("w1"), Repo::App, "w1-app"),
+        Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::commit(&ww("w1"), Repo::App, "w1-unpinned"),
+        dependent_of(&ww("w1"), "w2", "proj--w1"),
+        Step::git(
+            &ww("w1"),
+            Repo::App,
+            &["merge", "--ff-only", "-q", "proj--w1"],
+        ),
+        Step::hand_edit(&ww("w1"), Repo::App, "README", "app", "beta"),
+        Step::git(&ww("w1"), Repo::App, &["commit", "-qam", "w2-app"]),
+        Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w1"), &["switch", "proj--w1"]).expect(Exit::Succeeds),
+        Step::hand_edit(&a(), Repo::App, "README", "app", "alpha"),
+        Step::git(&a(), Repo::App, &["commit", "-qam", "main-app"]),
+        Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w1"), &["sync"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked))
+            .claim(Claim::OutputContains("carrying 'w2' along")),
+        Step::git(&ww("w1"), Repo::App, &["rebase", "--abort"]),
+        Step::rwv(&ww("w1"), &["sync", "--continue"]).expect(Exit::Succeeds),
+    ];
+    scenario(
+        "stack: a sync continued after its carry was aborted with git pins what app holds",
+        steps,
+    )
+}
+
 /// `a-sync-continued-after-its-relock-keeps-it`, with a commit made in
 /// `w1`'s project repo during the stop: the project branch `w2` was composed
 /// on before the stop no longer sits on `w1`'s project tip, so the continued

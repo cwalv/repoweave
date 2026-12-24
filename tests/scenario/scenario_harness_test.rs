@@ -8309,6 +8309,14 @@ fn a_sync_continued_after_its_relock_keeps_it() {
 }
 
 #[test]
+fn a_sync_continued_after_its_carry_was_aborted_with_git_pins_what_app_holds() {
+    runner::run(
+        scenarios::a_sync_continued_after_its_carry_was_aborted_with_git_pins_what_app_holds(),
+    )
+    .assert_fully_decided_green();
+}
+
+#[test]
 fn a_sync_continued_after_its_project_tip_moved_recomposes_the_project_carry() {
     runner::run(
         scenarios::a_sync_continued_after_its_project_tip_moved_recomposes_the_project_carry(),
