@@ -903,7 +903,22 @@ pub(crate) fn continue_at_stop(
                     reading_lines(vcs, &dir, &reading, Some(&resume), carried.as_deref()),
                 ));
             }
-            resolved()?;
+            if let Err(error) = Manifest::from_path(&path) {
+                return Err(refused(
+                    "rwv.toml as it stands in the working copy does not read as a manifest, so \
+                     `--keep working` takes nothing",
+                    format!("{error:#}")
+                        .lines()
+                        .map(|line| format!("  {line}"))
+                        .chain([
+                            format!("{TAKE_WORKING}:"),
+                            format!("  {resume} --keep working"),
+                        ])
+                        .collect(),
+                ));
+            }
+            views.stage(vcs, &dir, crate::vcs::Staging::Add(&[Manifest::FILE_NAME]))?;
+            crate::op_state::journal_manifest_kept_working(workspace)?;
             eprintln!("{done}: took rwv.toml as it stands in the working copy, marked resolved");
             return Ok(());
         }

@@ -622,7 +622,9 @@ record of the path as its merge made it: the journal alone holds the stop, so
 staged settles nothing. The stop stands until one of two spellings settles it:
 `--keep text-merge`, which marks the text merge resolved as the VCS made it,
 refused where the working file was edited since; and `--keep working`, which
-marks `rwv.toml` as it stands in the working copy resolved. A bare continue
+marks `rwv.toml` as it stands in the working copy resolved, refused, writing
+nothing and leaving the stop journaled, where that file does not read as a
+manifest (`Manifest::from_path`). A bare continue
 refuses naming both, whatever is staged. Where the merge or copy was concluded
 with the VCS directly while the stop stood, the continue refuses naming the
 commit that holds the text merge (`concluded_outside`), and only
@@ -632,7 +634,11 @@ a `settle` step, so it is not judged again, and an `rwv.toml` the operator
 edited and marked resolved is taken as before. `--keep yours` and
 `--keep incoming` refuse at a check stop, and `--keep text-merge` and
 `--keep working` refuse at any other. A cherry-pick's check stop takes
-`--keep text-merge` and `--keep working` the same way.
+`--keep text-merge` and `--keep working` the same way. `--keep working` also
+journals `take_in.manifest_kept_working`, and the cherry-pick's project
+commit then holds the working file as it stands; any other settling has the
+continue rewrite it with this branch's entries and `history`, which a port
+does not carry.
 
 A text that does not parse stops as `unparseable-project` `mid-operation`
 before any comparison. The journal is what lets a continue tell a stop rwv

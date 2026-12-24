@@ -516,6 +516,10 @@ pub struct TakeInRecord {
     /// entered and cleared once a continue takes it past.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest_stop: Option<ManifestStop>,
+    /// A continue settled the check's stop at `rwv.toml` with `--keep
+    /// working`: the commit the op makes holds the file as it stands.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manifest_kept_working: bool,
     /// The continue running now was typed with `--take-as-finished`:
     /// journaled as it starts, so every continue states its own consent.
     #[serde(default)]
@@ -2442,6 +2446,20 @@ pub fn journal_manifest_stop(
     workspace_dir: &Path,
     stop: Option<ManifestStop>,
 ) -> anyhow::Result<()> {
+    journal_manifest_settled(workspace_dir, stop, false)
+}
+
+/// Journal that the op at `workspace_dir` is past its `rwv.toml` stop, taken
+/// by `--keep working` as the file stands in the working copy.
+pub fn journal_manifest_kept_working(workspace_dir: &Path) -> anyhow::Result<()> {
+    journal_manifest_settled(workspace_dir, None, true)
+}
+
+fn journal_manifest_settled(
+    workspace_dir: &Path,
+    stop: Option<ManifestStop>,
+    kept_working: bool,
+) -> anyhow::Result<()> {
     let mut record = read_owner(workspace_dir)?.ok_or_else(|| {
         crate::untokened!(
             InternalInvariant,
@@ -2451,8 +2469,19 @@ pub fn journal_manifest_stop(
     })?;
     if let Some(take_in) = record.take_in.as_mut() {
         take_in.manifest_stop = stop;
+        take_in.manifest_kept_working |= kept_working;
     }
     write_owner(workspace_dir, &record)
+}
+
+/// Whether a continue of the op at `workspace_dir` took `rwv.toml` with
+/// `--keep working`.
+pub fn manifest_kept_working(workspace_dir: &Path) -> bool {
+    read_owner(workspace_dir)
+        .ok()
+        .flatten()
+        .and_then(|record| record.take_in)
+        .is_some_and(|take_in| take_in.manifest_kept_working)
 }
 
 /// Journal that the op attaches the checkout at `checkout` to `branch`, or

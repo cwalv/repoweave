@@ -15906,10 +15906,10 @@ fn text_merged_port(shape: PortedText) -> Vec<Step> {
 /// `main`'s commit adds a `[workweave]` table between the members and the
 /// integrations, the feature's adds another after them: git merges the two
 /// into a file with two `[workweave]` tables. The port stops with `rwv.toml`
-/// unmerged and this branch's text in place; the printed staging of a
-/// resolution and the printed continue commit it, and the printed abort puts
-/// the checkout back. A member's field the resolution changes is not ported:
-/// the continue keeps this branch's.
+/// unmerged and git's text merge in place. The printed `--keep working`
+/// refuses while the file does not parse, naming the line, and the stop
+/// stands; once it is edited, it commits the file as it stands, a member's
+/// field the edit changes included, and leaves the working copy as it was.
 pub fn cherry_pick_two_tables_stop() -> Scenario {
     let mut steps = text_merged_port(PortedText::TwoTables);
     steps.extend([
@@ -15928,6 +15928,16 @@ pub fn cherry_pick_two_tables_stop() -> Scenario {
             &["diff", "--name-only", "--diff-filter=U"],
         )
         .claim(Claim::OutputLacks("rwv.toml")),
+        Step::rwv_printed_holding(&ww("p"), "rwv ", "--keep working")
+            .expect(Exit::refuses_kind(RefusalKind::OpParked))
+            .claim(Claim::OutputContains("duplicate key `workweave`"))
+            .claim(Claim::OutputContains("line "))
+            .claim(Claim::OutputLacks("ported")),
+        Step::rwv(&ww("p"), &["cherry-pick", "--continue"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked))
+            .claim(Claim::OutputContains(
+                "the check's stop at rwv.toml stands until --keep settles it",
+            )),
         Step::hand_edit(
             &ww("p"),
             Repo::Proj,
@@ -15956,8 +15966,13 @@ pub fn cherry_pick_two_tables_stop() -> Scenario {
             .claim(Claim::OutputContains(
                 "[workweave]\nlink = [\"a\"]\ncopy = [\"b\"]",
             ))
-            .claim(Claim::OutputContains("branch = \"stable-app\""))
-            .claim(Claim::OutputLacks("hand-app")),
+            .claim(Claim::OutputContains("branch = \"hand-app\"")),
+        Step::git(
+            &ww("p"),
+            Repo::Proj,
+            &["diff", "--exit-code", "HEAD", "--", "rwv.toml"],
+        )
+        .expect(Exit::Succeeds),
         Step::git(&ww("p"), Repo::Proj, &["show", "HEAD:port-table.txt"])
             .claim(Claim::OutputLine("port-table")),
     ]);
@@ -23723,6 +23738,12 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
                 .claim(Claim::OutputContains(
                     "took rwv.toml as it stands in the working copy",
                 )),
+            Step::git(
+                at,
+                Repo::Proj,
+                &["diff", "--exit-code", "HEAD", "--", "rwv.toml"],
+            )
+            .expect(Exit::Succeeds),
         ]
     };
     let (name, steps) = match how {
