@@ -220,10 +220,17 @@ def main():
         print(f"KILLED (signal 9, not a result; run it again): {name}")
 
     missed = names("missed")
+    grouped = collections.defaultdict(list)
     for line in missed:
         entry = spans.get(line)
         how = "ran, no test failed" if entry is not None and reached(entry) else "never run"
-        print(f"MISSED ({how}): {line}")
+        function = ((entry or {}).get("function") or {}).get("function_name") or "(outside a function)"
+        file = entry["file"] if entry else line.split(":")[0]
+        grouped[(file, function)].append((how, line))
+    for (file, function), found in sorted(grouped.items()):
+        print(f"MISSED in {file}, {function}: {len(found)}")
+        for how, line in found:
+            print(f"    ({how}) {line}")
     for line in names("timeout"):
         print(f"TIMEOUT: {line}")
     return 2 if killed else 1 if missed else 0
