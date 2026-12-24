@@ -404,9 +404,12 @@ impl JjStore {
         Session::of_store(&super::engine::home_of(&self.repo()?)?)
     }
 
-    /// The checkout the store lives in; the store's own directory where it is bare.
+    /// The checkout the store lives in; the store's own directory where it is
+    /// bare or that checkout is gone.
     fn run_in(&self) -> Result<PathBuf, VcsError> {
-        Ok(home_unless_bare(&self.repo()?)?.unwrap_or_else(|| self.common_dir.clone()))
+        Ok(home_unless_bare(&self.repo()?)?
+            .filter(|home| home.exists())
+            .unwrap_or_else(|| self.common_dir.clone()))
     }
 
     /// Bring what git did to the store's refs into jj's view, where jj has a
