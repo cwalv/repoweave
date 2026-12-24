@@ -1655,7 +1655,7 @@ pub fn run(mut scenario: Scenario) -> Report {
     } else {
         through(&mut withheld, &|sb, w| Watch::fresh(sb, w))
     };
-    let mut report = known_losses_labelled(report);
+    let mut report = known_losses_labeled(report);
     let Some(first) = first else {
         return report;
     };
@@ -1707,14 +1707,14 @@ fn run_steps(sandbox: &Sandbox, name: &'static str, steps: impl Iterator<Item = 
         Watch::off(sandbox)
     };
     match run_watched(sandbox, name, steps, watch) {
-        Ran::Through(report, _) => known_losses_labelled(report),
+        Ran::Through(report, _) => known_losses_labeled(report),
         Ran::StartOver(_) => {
             unreachable!("a watch over a sandbox the caller built never starts over")
         }
     }
 }
 
-fn known_losses_labelled(mut report: Report) -> Report {
+fn known_losses_labeled(mut report: Report) -> Report {
     for (label, _) in &mut report.unmet {
         if let Some(step) = label.strip_prefix(KNOWN_LOSS_LABEL) {
             *label = step.to_owned();
@@ -1730,7 +1730,7 @@ enum Ran {
     StartOver(Vec<usize>),
 }
 
-/// What an unmet line about a known loss is labelled with before the run's
+/// What an unmet line about a known loss is labeled with before the run's
 /// caller takes it: the one kind of unmet line a collision run counts.
 const KNOWN_LOSS_LABEL: &str = "known loss: ";
 
