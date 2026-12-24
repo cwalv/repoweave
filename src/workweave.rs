@@ -4610,6 +4610,16 @@ pub(crate) fn same_op(
     )
 }
 
+fn not_removed(repo: impl std::fmt::Display, why: &VcsError) -> String {
+    match why.why() {
+        Some(crate::vcs::Why::Moved) => format!(
+            "{repo} {}, so nothing of it was removed",
+            crate::sync::CHANGED_AFTER_JUDGED
+        ),
+        _ => format!("{repo}: {why:#}"),
+    }
+}
+
 /// The step of the retiring operation a removal of `dir` is, journaled
 /// before it; `None` for a delete no operation makes.
 fn removal_step(
@@ -5828,7 +5838,7 @@ fn delete_workweave_inner_at(
                 kept.extend(backup.map(|name| (worktree_path.clone(), name)));
             }
             Err(e) => {
-                let msg = format!("{}: {e:#}", checkout.label());
+                let msg = not_removed(checkout.label(), &e);
                 eprintln!("rwv workweave delete: error: {msg}");
                 errors.push(msg);
             }
@@ -5853,7 +5863,11 @@ fn delete_workweave_inner_at(
         &project_dir_fallback,
     )
     .into_path_buf();
-    if !project_worktree.exists() || crate::git::is_linked_worktree(&project_worktree) {
+    // A retire goes on from what the project's checkout holds, so that one stays
+    // while a member's does.
+    if errors.is_empty()
+        && (!project_worktree.exists() || crate::git::is_linked_worktree(&project_worktree))
+    {
         let step = removal_step(
             &deleter,
             &workweave_dir,
@@ -5883,7 +5897,7 @@ fn delete_workweave_inner_at(
                 kept.extend(backup.map(|name| (project_worktree.clone(), name)));
             }
             Err(e) => {
-                let msg = format!("{}: {e:#}", project_rel_path(project));
+                let msg = not_removed(project_rel_path(project), &e);
                 eprintln!("rwv workweave delete: error: {msg}");
                 errors.push(msg);
             }
@@ -5893,11 +5907,17 @@ fn delete_workweave_inner_at(
     if !errors.is_empty() {
         let total = manifest.len() + 1;
         let failed = errors.len();
+        let resume = match &deleter {
+            Deleter::Operator => format!("rwv workweave delete {}", name.as_str()),
+            Deleter::RetiringOp { .. } => {
+                crate::op_state::resume_command(crate::op_state::OpVerb::Land)
+            }
+        };
         return Err(crate::untokened!(
             Tally,
             "workweave delete completed with {failed} failure(s) out of {total} repo(s); the \
              workweave directory and its record are kept, with every checkout whose removal \
-             failed"
+             failed; `{resume}` judges what is left as it stands and goes on"
         ));
     }
 

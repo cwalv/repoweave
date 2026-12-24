@@ -2358,7 +2358,7 @@ impl JudgedTree {
     }
 }
 
-const CHANGED_AFTER_JUDGED: &str =
+pub(crate) const CHANGED_AFTER_JUDGED: &str =
     "changed after it was judged and before it was removed (a commit, a \
      branch or an edit made meanwhile)";
 
@@ -10310,7 +10310,7 @@ fn retire_workweave_after_landing(
         discard_unpublished,
         discard_unrecognized,
     )
-    .context("--retire: workweave delete failed")?;
+    .context("--retire: the landing is done and the workweave was not deleted")?;
 
     Ok(RetiredWorkweave {
         name: workweave_name.clone(),
