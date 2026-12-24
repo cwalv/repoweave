@@ -6,7 +6,7 @@
 use super::engine::{self, in_the_way, index_entries, jj_id, rwv_id, Session, Settle};
 use super::present::{head, index, stops};
 use super::write::Said;
-use super::{commit_id, failed, gix_at, other_versions, pending, OrFailed};
+use super::{commit_id, failed, gix_at, other_versions, pending, waiting, OrFailed};
 use crate::git::shared::checkout_record;
 use crate::vcs::{CommitId, Held, HeldWhy, On, RawRefName, VcsError, Why};
 use gix::bstr::ByteSlice as _;
@@ -35,7 +35,7 @@ struct LogLine {
 /// record: its HEAD, files and index are then its operator's to finish.
 fn waits(git_dir: &Path) -> Result<bool, VcsError> {
     let recorded = checkout_record::read(git_dir)?.is_some_and(|record| record.stop.is_some());
-    Ok(recorded || stops::kind(git_dir).is_some())
+    Ok(recorded || stops::kind(git_dir).is_some() || waiting::read(git_dir)?.is_some())
 }
 
 fn log_of(repo: &gix::Repository, name: &str) -> Result<Vec<LogLine>, VcsError> {

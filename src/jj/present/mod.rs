@@ -20,3 +20,5 @@ pub(super) mod status;
 pub(super) mod stops;
 pub(super) mod unconverted;
 pub(super) mod unsupported;
+#[cfg_attr(not(test), expect(dead_code, reason = "no verb asks yet"))]
+pub(super) mod waits;

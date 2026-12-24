@@ -55,6 +55,10 @@ mod unconverted_tests;
 pub(crate) mod undo;
 #[cfg(test)]
 mod unsupported_tests;
+#[cfg_attr(not(test), expect(dead_code, reason = "no verb asks yet"))]
+mod waiting;
+#[cfg(test)]
+mod waiting_tests;
 mod write;
 #[cfg(test)]
 mod write_tests;

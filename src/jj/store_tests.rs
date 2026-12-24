@@ -279,12 +279,15 @@ fn a_renamed_branch_keeps_its_checkout_where_commits_of_it_are_new_to_jj() {
 }
 
 #[test]
-fn a_ref_a_log_entry_holds_is_no_unclaimed_one_on_either_engine() {
+fn a_ref_the_log_or_a_wait_holds_is_no_unclaimed_one_on_either_engine() {
     let tmp = crate::tempdir().unwrap();
     let (home, tip) = repo_with_commit(tmp.path(), "home");
-    crate::jj::log_ref::hold(&home, "one", &[tip]).unwrap();
-    let held = RwvRef::Log.prefix();
-    assert!(!git(&home, &["for-each-ref", &held]).is_empty());
+    crate::jj::log_ref::hold(&home, "one", std::slice::from_ref(&tip)).unwrap();
+    let waits = format!("{}home", RwvRef::Waits.prefix());
+    git(&home, &["update-ref", &waits, tip.as_str()]);
+    for held in [RwvRef::Log, RwvRef::Waits] {
+        assert!(!git(&home, &["for-each-ref", &held.prefix()]).is_empty());
+    }
     let by_git = crate::git::GitVcs.open_store(&home).unwrap();
     for store in [&store_at(&home), &by_git] {
         assert_eq!(store.view().unwrap().kept.unclaimed, []);

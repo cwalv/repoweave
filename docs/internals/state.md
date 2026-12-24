@@ -80,6 +80,7 @@ reaches it, then removes it.
 | `refs/rwv/backup/<branch>/<id>` | `src/git/backup.rs` | until dropped | backups, marked `rebased` or `superseded` by the id's prefix; abort's slots `<branch>/aborted` and `<branch>/aborted-working-copy` by the whole id, overwritten by the next abort. `rwv restore-point list`, `drop` and `prune` are the only readers and writers of the ones an operator sees; a `superseded` one is the old tip of a remote-tracking branch a fetch found rewritten, and the unpushed-commit counts read it as published |
 | `refs/rwv/records/<op>/<n>` | `src/git/bring.rs` | one operation | the outcome of step `n` of operation `<op>`, written by the backend inside the step's bracket: a commit whose tree holds it and whose parent keeps the commit it names reachable. The operation's verb reads and releases it |
 | `refs/rwv/log/<entry>` | `src/jj/log_ref.rs` | until its entry expires | one commit per operation-log entry: the commits its changes go from and to as its parents, with the commit that keeps each checkout it removes or takes back at a stop; and in its message the repo's part of the entry. Expiry of the entry drops the ref |
+| `refs/rwv/waits/<checkout>` | `src/jj/present/waits.rs` | while it waits | the last of the copies a checkout waits with on a conflict, which reaches the others: git's gc would otherwise take them. It names nothing: a removal of the store counts the copies as commits no ref holds |
 
 A branch `rwv-records` (local and remote-tracking), one TOML per branch, holds
 the branch records (`src/records.rs`, `src/git/records.rs`); it is advanced by
@@ -108,6 +109,7 @@ compare-and-swap and published like any branch.
 | `rwv-store-old/`, in each checkout the write moves | `src/jj/pending.rs` | one write | what the write replaces: a second name of each file and of the index, and copies of HEAD and the stop files. All of it is there before the note is. The open that settles the note removes it |
 | `rwv-store-given-up/<n>/`, in the store | `src/jj/pending.rs` | the operator's to delete | a write given up: its note, moved in last, and each checkout's `rwv-store-old`, by the name of its git directory. File `f<n>` there is the note's `n`th |
 | `rwv-jj-integration` | `src/jj/integrate.rs` | a stopped merge, rebase or copy the jj engine made | the integration's own record of what it was asked for and has made so far. An unreadable one refuses, naming the file, while the stop stands |
+| `rwv-waits` | `src/jj/waiting.rs` | while a conflict waits there | what the checkout goes on from: its branch and where that stands, the commits copied with the copy of each, what the copies stand on, and the copy in conflict its files show. An unreadable one refuses, naming the file |
 | `rwv-jj-making` | `src/jj/pending.rs` | one call | the empty file: the checkout's `.jj` is half made, and the next open removes both |
 
 ## What rwv keeps in the VCS's own structures
