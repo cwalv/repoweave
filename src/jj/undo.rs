@@ -71,6 +71,10 @@ impl Slot {
         all
     }
 
+    fn is_there(&self) -> bool {
+        crate::git::store_path_in(&self.dir).exists()
+    }
+
     /// Drop what a kill left of a checkout being made or removed here.
     fn clear(&self) -> Result<(), VcsError> {
         let git = gix_at(&self.common_dir)?;
@@ -93,7 +97,7 @@ impl Slot {
 
     fn remove(&self) -> Result<(), VcsError> {
         self.clear()?;
-        if !self.dir.join(".git").exists() {
+        if !self.is_there() {
             return Ok(());
         }
         let store = super::store::open(&self.common_dir)?;
@@ -107,7 +111,7 @@ impl Slot {
 
     fn make(&self) -> Result<(), VcsError> {
         self.clear()?;
-        if !self.dir.join(".git").exists() {
+        if !self.is_there() {
             let store = super::store::open(&self.common_dir)?;
             let linked = store
                 .linked()
@@ -455,11 +459,23 @@ pub(crate) fn waits_to_be_settled(primary: &Path) -> anyhow::Result<Option<Entry
     Ok(left.into_iter().find(|(_, has_op)| !has_op).map(|(e, _)| e))
 }
 
-/// What became of an undo a kill cut short.
+/// What became of a verb a kill cut short.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Settled {
+pub(super) enum Settled {
     Finished,
     TakenBack,
+    /// Nothing says what it still meant to do.
+    Stands,
+}
+
+impl std::fmt::Display for Settled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Finished => "it is finished now",
+            Self::TakenBack => "what it did is taken back now",
+            Self::Stands => "what it had done stands",
+        })
+    }
 }
 
 /// Whether `entry` says all it was to do.

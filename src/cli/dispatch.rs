@@ -2893,6 +2893,7 @@ mod tests {
             false,
         ),
         ("restore-point prune", &["restore-point", "prune"], false),
+        ("undo", &["undo"], false),
         ("sync", &["sync"], true),
         ("land", &["land"], true),
         ("cherry-pick", &["cherry-pick", "c"], true),

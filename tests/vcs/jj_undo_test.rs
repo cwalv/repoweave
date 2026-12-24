@@ -436,12 +436,13 @@ fn an_edit_made_since_is_never_overwritten() {
 
     let l = Landing::new();
     run_ok(&l, &["lock"]);
-    let lock = l.seat.join("projects/proj/rwv.lock");
-    let mine = std::fs::read_to_string(&lock).unwrap() + "\n";
-    std::fs::write(&lock, &mine).unwrap();
+    let pins = l.seat.join("projects/proj/rwv.lock");
+    let mine = std::fs::read_to_string(&pins).unwrap() + "\n";
+    // raw lock bytes: an edit by hand, which the builder cannot spell.
+    std::fs::write(&pins, &mine).unwrap();
     let text = refused(&run(&l, &["undo"]), "undo-blocked");
     assert!(text.contains("rwv.lock"), "{text}");
-    assert_eq!(std::fs::read_to_string(&lock).unwrap(), mine);
+    assert_eq!(std::fs::read_to_string(&pins).unwrap(), mine);
 }
 
 #[test]
@@ -451,16 +452,15 @@ fn a_verb_without_an_entry_in_between_is_not_run_over() {
     ok(&run(&l, &["branch", "create", "other"]));
     let stood = all(&l);
     let out = run(&l, &["undo"]);
-    if out.status.success() {
-        for repo in [APP, "projects/proj"] {
-            let at = |state: &World| state.get(&format!("ref {repo} refs/heads/other")).cloned();
-            assert!(at(&stood).is_some());
-            assert_eq!(at(&all(&l)), at(&stood), "{}", said(&out));
-        }
-    } else {
-        refused(&out, "undo-blocked");
-        assert_same(&all(&l), &stood, "after the refusal");
-    }
+    ok(&out);
+    let left = all(&l);
+    let of_other = |state: &World| {
+        let mut own = state.clone();
+        own.retain(|thing, _| thing.ends_with("other"));
+        own
+    };
+    assert!(of_other(&stood).len() > 2, "{stood:?}");
+    assert_same(&of_other(&left), &of_other(&stood), &said(&out));
 }
 
 #[test]
@@ -724,6 +724,33 @@ fn an_undo_killed_and_run_again_by_itself_undoes_no_second_verb() {
     assert!(said(&out).contains("finished now"), "{}", said(&out));
     let undone = last(&l)["head"]["takes_back"].clone();
     assert_ne!(undone, locked.as_str());
+}
+
+#[test]
+fn what_became_of_a_killed_undo_is_said_once_by_whichever_verb_writes_next() {
+    for step in ["undo-logged", "store-files", "store-refs", "undo-written"] {
+        for next in [&["undo"][..], &["lock", "--commit"]] {
+            let l = Landing::new();
+            run_ok(&l, &["land"]);
+            let landed = id(&last(&l));
+            let dir = match step {
+                "undo-logged" => primary(&l),
+                _ => l.app.clone(),
+            };
+            held(&l, &landed, &dir, step).kill();
+            let undo = id(&last(&l));
+            let out = run(&l, next);
+            ok(&out);
+            let text = said(&out);
+            assert_eq!(text.matches("cut short").count(), 1, "{step}: {text}");
+            let line = text
+                .lines()
+                .find(|line| line.contains("cut short"))
+                .unwrap();
+            assert!(line.contains(&undo) && line.contains(&landed), "{line}");
+            assert!(line.ends_with("it is finished now"), "{step}: {line}");
+        }
+    }
 }
 
 #[test]

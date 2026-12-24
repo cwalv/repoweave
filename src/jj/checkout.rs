@@ -146,7 +146,8 @@ pub(super) fn put_whole_back(dir: &Path, kept: &CommitId) -> Result<(), VcsError
     let write = unfinished::WholeWrite {
         kept: whole_commit(dir, &read(dir)?)?,
         target: kept.clone(),
-        kind: unfinished::Kind::Restore,
+        kind: unfinished::Kind::PutBack,
+        point: crate::vcs::BackupName::new(kept.short()),
         to: super::change::Stand::of(&head::on(&repo)?),
     };
     let at = At {

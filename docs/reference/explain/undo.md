@@ -54,8 +54,11 @@ The commits taken off a branch stay in the repo for as long as the entry does.
 - **Another workweave that holds the commits taken out.** It is named and left
   as it is. Its next landing brings them back, and says so, naming the entry that
   took them out.
-- **Ignored files and files at the root of a workweave made again.** `rwv
-  materialize`, run there, makes again those rwv writes.
+- **What integrations generated**, such as a root manifest or `node_modules/`.
+  It stays as it is, also where the verb was the first to make it. `rwv
+  materialize` brings it up to date.
+- **Ignored files, and files at the root, of a workweave made again.** They went
+  with it. `rwv materialize`, run there, makes again those rwv writes.
 - **A record that was in conflict before the verb.** It stays as it is.
 - What a remote has. A push is not undone, and a fetch has no entry.
 
@@ -70,8 +73,9 @@ what clears it:
 - a file the undo changes holds an edit;
 - a commit it would take off a branch is on a remote's copy of a branch: others
   may have it, and the next pull would bring it back. The remote's copy of the
-  workspace's own branch does not count, nor does undoing a `pull` or an
-  `update --remote`, which came from the remote;
+  workspace's own branch does not count. Undoing a `pull` or an `update
+  --remote` is not held up by this: what those brought is the remote's, and the
+  next one brings it again;
 - another checkout is on a branch the undo deletes, or stopped in a rebase or
   merge;
 - a file rwv keeps, or `rwv.lock`, was changed since.

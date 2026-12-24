@@ -5,7 +5,7 @@ use crate::jj::present::index;
 use crate::jj::{failed, gix_at, recording, OrFailed};
 use crate::oplog::entry::Bytes;
 use crate::oplog::Change;
-use crate::path_spelling::CanonicalPath;
+use crate::path_spelling::{weave_relative, CanonicalPath};
 use crate::state_file::StateFile;
 use crate::vcs::{CommitId, VcsError};
 use serde_json::{Map, Value};
@@ -86,7 +86,7 @@ fn read(path: &Path) -> Result<Content, VcsError> {
 fn in_checkout(path: &Path) -> Option<(gix::Repository, String)> {
     let git = gix_at(path.parent().filter(|dir| dir.is_dir())?).ok()?;
     let below = path.strip_prefix(git.workdir()?).ok()?;
-    let below = below.to_string_lossy().replace('\\', "/");
+    let below = weave_relative(below);
     Some((git, below))
 }
 

@@ -16,7 +16,7 @@ pub fn run(ctx: &WorkspaceContext, request: &Request) -> anyhow::Result<()> {
             RefusalKind::NoOperationLog,
             "`rwv undo` works from the operation log, and this rwv keeps none: only an rwv built \
              with the `jj-engine` feature writes it, for the verbs it runs itself. Nothing was \
-             changed. `git reflog` in each repo names where its branches stood"
+             changed. A verb that stopped part way is taken back by `rwv abort`, which needs no log"
         );
     }
     #[cfg(feature = "jj-engine")]
@@ -29,7 +29,7 @@ pub fn run(ctx: &WorkspaceContext, request: &Request) -> anyhow::Result<()> {
 #[cfg(feature = "jj-engine")]
 mod logged {
     use super::Request;
-    use crate::jj::undo::{self, Obstacle, Settled};
+    use crate::jj::undo::{self, Obstacle};
     use crate::oplog::entry::{Entry, State, Who};
     use crate::oplog::Log;
     use crate::path_spelling::CanonicalPath;
@@ -95,7 +95,7 @@ mod logged {
         match request.dry_run {
             true => {
                 if let Some(waits) = undo::waits_to_be_settled(&primary)? {
-                    println!(
+                    outln!(
                         "{} was cut short. The next rwv command that writes in this weave settles \
                          that first, so what an undo would do then cannot be said yet.",
                         described(&waits)
@@ -105,7 +105,8 @@ mod logged {
             }
             false => {
                 let settled = undo::settle_killed(&primary)?;
-                if say_settled(&primary, &settled, &here, wanted)? {
+                if settled.iter().any(|entry| is_asked(entry, &here, wanted)) {
+                    outln!("Nothing else was undone: run `rwv undo` again for that.");
                     return Ok(());
                 }
             }
@@ -118,58 +119,19 @@ mod logged {
         take_back(&primary, of, &here, request.dry_run)
     }
 
-    /// Say what was settled of what this call was to undo; whether that was
-    /// all it was asked.
-    fn say_settled(
-        primary: &Path,
-        settled: &[(Entry, Settled)],
-        here: &str,
-        wanted: Option<&str>,
-    ) -> anyhow::Result<bool> {
-        let mut said = false;
-        for (entry, settled) in settled {
-            let of = entry.head.takes_back.as_deref();
-            let asked = match wanted {
-                Some(id) => entry.head.id == id || of == Some(id),
-                None => {
-                    entry.who.workspace == here || entry.head.workspaces.iter().any(|w| w == here)
-                }
-            };
-            if !asked {
-                continue;
-            }
-            match (settled, of) {
-                (Settled::Finished, Some(of)) => {
-                    let of = Log::in_primary(primary).entry(of)?;
-                    println!(
-                        "{} was being taken back when that was cut short. It is finished now, as \
-                         log entry {}.",
-                        described(&of),
-                        entry.head.id
-                    );
-                }
-                (Settled::Finished, None) => {
-                    println!("{} was cut short, and is settled now.", described(entry));
-                }
-                (Settled::TakenBack, _) => {
-                    println!(
-                        "{} was cut short, and what it did is taken back now.",
-                        described(entry)
-                    );
-                }
-            }
-            said = true;
+    /// Whether settling `entry`, which a kill had cut short, is what this call
+    /// was for.
+    fn is_asked(entry: &Entry, here: &str, wanted: Option<&str>) -> bool {
+        match wanted {
+            Some(id) => entry.head.id == id || entry.head.takes_back.as_deref() == Some(id),
+            None => entry.who.workspace == here || entry.head.workspaces.iter().any(|w| w == here),
         }
-        if said {
-            println!("Nothing else was undone: run `rwv undo` again for that.");
-        }
-        Ok(said)
     }
 
     fn list(primary: &Path) -> anyhow::Result<()> {
         let seen = see(primary)?;
         if seen.entries.is_empty() && seen.unreadable.is_empty() {
-            println!("the operation log is empty");
+            outln!("the operation log is empty");
         }
         for entry in &seen.entries {
             let state = match &seen.states[&entry.head.id] {
@@ -183,7 +145,7 @@ mod logged {
                 Some(of) => format!(", which takes back {of}"),
                 None => String::new(),
             };
-            println!(
+            outln!(
                 "{}  {}  {}\n    `{}`{of}\n    {state}",
                 entry.head.id,
                 at(entry.head.created_ms),
@@ -192,7 +154,7 @@ mod logged {
             );
         }
         for why in &seen.unreadable {
-            println!("not readable: {why}");
+            outln!("not readable: {why}");
         }
         Ok(())
     }
@@ -319,7 +281,7 @@ mod logged {
     }
 
     fn take_back(primary: &Path, of: &Entry, here: &str, dry_run: bool) -> anyhow::Result<()> {
-        println!("{}", described(of));
+        outln!("{}", described(of));
         let plan = undo::ended(primary, of, !dry_run)?.map_err(|all| blocked(of, &all))?;
         let (lines, left) = (plan.lines(), plan.left(Path::new(&of.who.workspace)));
         if plan.is_empty() {
@@ -344,14 +306,14 @@ mod logged {
                 )?)
             }
         };
-        lines.iter().for_each(|line| println!("  {line}"));
+        lines.iter().for_each(|line| outln!("  {line}"));
         if !left.is_empty() {
-            println!("not put back:");
-            left.iter().for_each(|line| println!("  {line}"));
+            outln!("not put back:");
+            left.iter().for_each(|line| outln!("  {line}"));
         }
         match by {
-            None => println!("dry run: nothing was changed; without --dry-run this is done"),
-            Some(by) => println!(
+            None => outln!("dry run: nothing was changed; without --dry-run this is done"),
+            Some(by) => outln!(
                 "undone, as log entry {id}; `rwv undo {id}` does it again",
                 id = by.head.id
             ),

@@ -237,7 +237,7 @@ fn lock_brought(git: &gix::Repository, c: &CheckoutChange) -> Result<Option<Chan
         Ok(Some(Bytes(file.data.clone())))
     };
     let (old, new) = (held(was)?, held(now)?);
-    let path = c.dir.join(LockFile::FILE_NAME);
+    let path = LockFile::path_in(&c.dir).reported();
     Ok((old != new).then(|| Change::File {
         path: path.to_string_lossy().into_owned(),
         old,
@@ -727,22 +727,36 @@ pub(super) fn left_open(log: &Log) -> anyhow::Result<Vec<(Entry, bool)>> {
     Ok(left)
 }
 
-/// Settle what killed verbs left, and say what became of each. An entry that
-/// recorded its changes one by one comes to say what stands; with no operation
-/// recorded it ends where all it says was made, and is taken back where not.
-/// One that was planned whole is finished.
-pub(crate) fn settle_killed(primary: &Path) -> anyhow::Result<Vec<(Entry, Settled)>> {
+/// Settle what killed verbs left, say what became of each, and give those that
+/// ended with it. An entry that recorded its changes one by one comes to say
+/// what stands; with no operation recorded it ends where all it says was made,
+/// and is taken back where not. One that was planned whole is finished.
+pub(crate) fn settle_killed(primary: &Path) -> anyhow::Result<Vec<Entry>> {
     let log = Log::in_primary(primary);
     let mut done = Vec::new();
     for (entry, has_op) in left_open(&log)? {
         let mut writing = log.resume(&entry.head.id)?;
         writing.go_on()?;
-        let settled = match undo::is_planned(&entry) {
+        let mut settle = || match undo::is_planned(&entry) {
             true => undo::finish(primary, &mut writing),
             false => settle(primary, &log, &mut writing, has_op),
         };
+        let settled = match has_op {
+            true => settle(),
+            false => pending::told_as_a_whole(settle),
+        };
         let settled = settled.map_err(|e| running::not_settled(&entry, format!("{e:#}")))?;
-        done.push((entry, settled));
+        if has_op {
+            continue;
+        }
+        let of = entry.head.takes_back.iter();
+        let of: String = of.map(|of| format!(", which takes back {of}")).collect();
+        let what = format!("{} (log entry {}{of})", entry.verb, entry.head.id);
+        eprintln!(
+            "rwv: {}; {settled}",
+            pending::cut_short(&entry.who.workspace, &what)
+        );
+        done.push(entry);
     }
     Ok(done)
 }
@@ -765,7 +779,9 @@ fn settle(
         let stays = |t: &Thing| matches!(t, Thing::Checkout(..) | Thing::WorkingCopy(..));
         match &entry.head.takes_back {
             None if !not_made.is_empty() => {
-                undo::take_back(primary, &entry, &changes)?;
+                writing.record(not_made.into_values().flatten().collect())?;
+                let entry = writing.entry().clone();
+                undo::take_back(primary, &entry, &entry.changes())?;
                 return Ok(Settled::TakenBack);
             }
             Some(target) if !not_made.keys().all(stays) => {
@@ -782,5 +798,8 @@ fn settle(
         writing.end_round(Ends::Whole)?;
         close(primary, writing.entry())?;
     }
-    Ok(Settled::Finished)
+    Ok(match &entry.head.takes_back {
+        Some(_) => Settled::Finished,
+        None => Settled::Stands,
+    })
 }

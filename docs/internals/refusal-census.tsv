@@ -181,7 +181,7 @@ src/integrations/mod.rs	(untokened:integration-channel)	-	3
 src/integrations/pnpm_workspaces.rs	(untokened:integration-channel)	-	2
 src/integrations/static_files.rs	(untokened:integration-channel)	-	1
 src/integrations/uv_workspace.rs	(untokened:integration-channel)	-	3
-src/jj/revert/recorded.rs	(untokened:owed)	-	1
+src/jj/undo.rs	undo-failed	-	1
 src/land.rs	(untokened:internal-invariant)	-	1
 src/land.rs	alignment unaligned	-	1
 src/land.rs	history not fast-forward	tests/scenario/scenario_harness_test/scenarios.rs	1
@@ -393,6 +393,13 @@ src/sync.rs	unmigrated	tests/docs/doc_claims_upgrade_ladder_test.rs	1
 src/sync.rs	unreadable-status	tests/sync/unreadable_status_repair_test.rs	2
 src/sync.rs	untracked-collision	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/sync_recurse.rs	head-not-on-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/undo.rs	already-undone	-	2
+src/undo.rs	no-operation-log	-	1
+src/undo.rs	no-such-log-entry	-	1
+src/undo.rs	nothing-to-undo	-	2
+src/undo.rs	undo-blocked	-	1
+src/undo.rs	undo-of-an-abort	-	1
+src/undo.rs	unfinished-verb	-	1
 src/update.rs	(untokened:environment-passthrough)	-	1
 src/update.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	3
 src/update_remote.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	3

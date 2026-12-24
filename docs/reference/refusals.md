@@ -1720,6 +1720,17 @@ the printed `rwv -C <source> workweave delete <name> --project <project>`. For
 any other, run the printed `rwv -C <source> doctor --fix`, which repairs the
 entry. Then run `rwv adopt` again.
 
+### `already-undone`
+
+**Condition.** `rwv undo` was given an entry that another entry has taken back,
+or nothing the entry changed stands any more.
+
+**Why.** An undo that finds nothing to do has not done what was asked, so it does
+not say that it did.
+
+**Exits.** Nothing was changed, and nothing needs to be. To have the verb's work
+back, run the `rwv undo` line the message prints: it undoes the undo.
+
 ### `ambiguous-explain-token`
 
 **Condition.** `rwv explain` was given a sub-kind that is a sub-kind of more
@@ -1850,15 +1861,15 @@ keep the project's by deleting the file at the weave root. Then run `rwv doctor
 
 ### `continue-goes-on`
 
-**Condition.** A verb's operation-log entry lists what the verb did, not what is
-left to do, and a run was asked to go on from that entry alone.
+**Condition.** Something asked for the rest of a verb's work from its entry in the
+operation log, and the entry lists only what the verb did.
 
-**Why.** A verb that records each change just before making it cannot say, when
-it is cut short, what it still meant to do. Only that verb's own `--continue`
-goes on with it, because it plans the rest again from the repos as they stand.
+**Why.** A verb adds each change to its entry just before it makes it. Cut short,
+the entry does not say what was still to come. The verb's own `--continue` plans
+that again from the repos as they stand.
 
-**Exits.** Run the verb the message names with `--continue`, or end the
-operation with `rwv abort`.
+**Exits.** Run the verb the message names with `--continue`, or take back what it
+did with `rwv abort`.
 
 ### `cwd-in-inactive-project`
 
@@ -1973,6 +1984,43 @@ there is no incumbent whose files would give way.
 `rwv integration set-enabled <name> <true|false>`.
 
 **Where this sits.** [Integrations](../reference/integrations/index.md).
+
+### `no-operation-log`
+
+**Condition.** `rwv undo` was run by an rwv that writes no operation log.
+
+**Why.** An undo puts back what the log says a verb changed. Only an rwv built
+with the `jj-engine` feature writes the log, so without it nothing says what to
+put back, and rwv does not guess it from the repos.
+
+**Exits.** For a verb that stopped part way, `rwv abort` needs no log. For one
+that finished, the VCS's own record of each branch says where it stood before
+(git: `git reflog <branch>`), repo by repo; `rwv restore-point list` lists what
+rwv kept. A build with the feature undoes the verbs it runs itself, not those run
+before it.
+
+### `no-such-log-entry`
+
+**Condition.** The id given to `rwv undo` names no entry of the operation log of
+this weave.
+
+**Why.** Entries are kept for 30 days and belong to one weave. rwv takes the
+whole id only: part of one could name another verb than the one meant.
+
+**Exits.** `rwv undo --list` prints the id of every entry there is.
+
+### `nothing-to-undo`
+
+**Condition.** `rwv undo` was run without an entry, and no finished verb this
+workspace ran is left to take back.
+
+**Why.** Without an id, `rwv undo` takes back only what was run in this
+workspace. A verb another workspace ran may have changed something here, a landing
+for one, and undoing that changes the other workspace too, so it is asked for by
+name.
+
+**Exits.** Where the message names an entry, run the line it prints. Else `rwv
+undo --list` lists all of them.
 
 ### `remotes-unconfirmed`
 
@@ -2871,6 +2919,54 @@ that can clear it.
 the directory came from the workweave's name, another name chooses another
 directory too.
 
+### `undo-blocked`
+
+**Condition.** Something the entry changed cannot go back to how it was, or
+putting it back would take away something newer.
+
+**Why.** An undo that did part of the work would leave repos that do not belong
+together. So all of it is judged first, and one thing in the way keeps every repo
+as it is.
+
+**Exits.** The message has one line for each thing in the way, with what clears
+it. Clear each and run the same `rwv undo` again; `--dry-run` tells whether
+anything is left.
+
+| In the way | What to do |
+|---|---|
+| a branch, a checkout, a branch record or a file changed since | undo what changed it first: `rwv undo --list` names each verb that has an entry. A commit of your own in a landing's target is moved to a branch of its own first |
+| the undo would write over an edit, or remove a checkout that holds one | commit it or move it away |
+| a remote has a commit the undo takes out | take it out with a new commit instead, and push that (git: `git revert`) |
+| a checkout is on a branch the undo deletes | switch it to another branch |
+| an operation is stopped in a checkout | finish it or abort it |
+| a commit or a clone is gone | the entry cannot be undone |
+
+### `undo-failed`
+
+**Condition.** An undo began to write and one of its steps failed: git held a
+lock, or a file could not be written.
+
+**Why.** An undo is whole or not there, so what it had written was taken back.
+Every repo is as it was before the undo, and the log has both the undo and the
+entry that took it back.
+
+**Exits.** The message names what failed. Clear that, then run the same `rwv undo`
+again.
+
+### `undo-of-an-abort`
+
+**Condition.** The entry given to `rwv undo` is an abort.
+
+**Why.** An abort ends a verb that was not finished. The entry holds what the
+abort changed in the repos, but not how far the verb had come, so nothing could
+`--continue` from what an undo would bring back.
+
+**Exits.** Run the verb again, as the message spells it. It stops again where it
+stopped before. If you had begun to resolve that stop, the `rwv restore-point
+restore` line in the message then brings your files back as they were. Where the
+restore point was dropped, the message names the commit the entry holds, for as
+long as the log keeps the entry.
+
 ### `unrecognized-root-entries`
 
 **Condition.** A workweave being removed, by `rwv workweave delete` or by
@@ -3006,32 +3102,37 @@ refuses names that *do* dispatch.
 
 ### `unfinished-verb`
 
-**Condition.** The operation log shows a verb begun and not finished in a
-workspace, and a verb that records its changes was started there.
+**Condition.** An entry of the operation log is not finished: its verb stopped,
+runs right now, or was killed. Either `rwv undo` was given that entry, or a verb
+that records its changes was started in a workspace the entry covers.
 
-**Why.** An unfinished entry is the only record of what that verb moved. A
-second entry beside it would be taken back against repos it left half-changed.
+**Why.** An unfinished entry is the only record of what its verb has moved so
+far. A second entry beside it would be taken back against repos the first left
+half changed, and there is no finished work in it to undo.
 
-**Exits.** Finish the verb with its own `--continue`, or end it with `rwv abort`.
-The message names the verb and the log entry. A verb that was killed and has
-neither is taken back by the next verb that writes; where something moved since
-is in the way of that, the message names it, and clearing it lets the next run
-settle the entry.
+**Exits.** The message names the verb and the entry.
+
+- The verb stopped: finish it with its own `--continue`, or take it back with
+  `rwv abort`, in the workspace the message names.
+- It runs: wait for it, then run the command again.
+- It was killed: the next verb that writes settles it, and an undo cut short is
+  finished then. Where something in the way keeps it from being settled, the
+  message says what. Clear that and run the command again.
 
 ### `unreadable-log-entry`
 
-**Condition.** A file in the operation log cannot be read as an entry: another
-release wrote it in a form this one does not know, or it is torn.
+**Condition.** A file in `.rwv/log/` of the primary cannot be read as an entry.
+Another release of rwv wrote it in a form this one does not know, or the file is
+damaged.
 
-**Why.** What an entry holds decides what an undo may take back, and a file
-that cannot be read cannot say. One whose head can be read says which
-workspaces it covers and whether it ended; one that cannot counts as open
-everywhere.
+**Why.** What an entry says decides what `rwv undo` and `rwv abort` move, so
+nothing is moved on a guess. An entry that had ended is in nobody's way. One that
+had not blocks the workspaces it names, and one whose first lines cannot be read
+either blocks every workspace.
 
-**Exits.** The release that wrote the entry finishes or aborts it. An entry
-that had ended can only be taken back by a release that reads it. Where the
-message offers it, `rwv abort --discard-unreadable-record` ends the entry and
-removes it.
+**Exits.** The message names the file, and the release that wrote it where the
+file says so. Run that release to finish, abort or undo the entry. An entry that
+had ended can also be left: it goes after 30 days.
 
 ### `unreadable-op-lease`
 
