@@ -34883,7 +34883,11 @@ pub fn a_carry_finished_by_hand_continued_again_after_a_kill_carries_its_resolut
         ),
         Step::git(&ww("w1"), Repo::App, &["show", "HEAD:README"])
             .expect(Exit::Succeeds)
-            .claim(Claim::OutputLine("beta")),
+            .claim(Claim::OutputLine("beta"))
+            .claim(Claim::WriteMarked {
+                at: ww("w1"),
+                repo: Repo::App,
+            }),
         Step::git(&ww("w1"), Repo::App, &["symbolic-ref", "-q", "HEAD"]).expect(Exit::Code(1)),
         Step::kill("continued"),
     ]);

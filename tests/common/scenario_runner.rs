@@ -661,6 +661,9 @@ pub enum Claim {
         repo: Repo,
         reflogs: &'static [&'static str],
     },
+    /// A write of rwv's is marked as begun in the checkout of `repo` at
+    /// `at`: its git directory holds rwv's marker.
+    WriteMarked { at: Place, repo: Repo },
     /// The checkout of `repo` at `at` is on `branch`.
     OnBranch {
         at: Place,
@@ -3449,6 +3452,15 @@ impl Run<'_> {
                         "{}: no entry of {reflogs:?} reaches {unkept:?}, left out by the step",
                         repo.name()
                     ))
+                }
+            }
+            Claim::WriteMarked { at, repo } => {
+                let dir = sb.checkout(at, *repo);
+                let marker = sb.git_ok(&dir, &["rev-parse", "--git-path", "rwv-marker"]);
+                if dir.join(&marker).exists() {
+                    Ok(())
+                } else {
+                    Err(format!("no write is marked in {}", repo.name()))
                 }
             }
             Claim::LocalStateUnchanged(at) => {
