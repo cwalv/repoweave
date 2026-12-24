@@ -8,7 +8,12 @@
 //!   replay kept before rwv wrote its lock), is derived state rwv re-creates
 //!   when it relocks, and is left to the two pin checks. A commit only jj's
 //!   keep refs reached is no version either where jj no longer lists it, or
-//!   where it holds nothing: no description and no change.
+//!   where it holds nothing: no description and no change. Nor is the commit a
+//!   ref of the operation log (`refs/rwv/log/*`) names itself, known by that ref
+//!   and not by what it says. What such a ref holds below it counts as held by
+//!   the log alone: a commit something else reached before the step is stranded
+//!   where only the log reaches it after, and one only the log reached before
+//!   it where nothing does after.
 //! - **unresolved pin**: an `rwv.lock` entry whose commit no ref reaches in
 //!   the repository that backs that member where the lock sits: a machine's
 //!   canonical clone for a lock on that machine, the remote the entry's own
@@ -350,7 +355,10 @@ pub type Records = BTreeMap<String, Record>;
 
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
+    /// The commits a ref reaches that is neither a record's nor the log's.
     reachable: BTreeMap<Repo, BTreeSet<String>>,
+    /// The commits only the operation log holds, but for its own.
+    held_by_the_log: BTreeMap<Repo, BTreeSet<String>>,
     reachable_in_store: BTreeMap<PathBuf, BTreeSet<String>>,
     kept_by_jj_for_itself: BTreeSet<String>,
     pub pins: BTreeMap<LockSite, Pins>,
@@ -447,6 +455,23 @@ impl Snapshot {
 /// An operation's records are rwv's bookkeeping, not a home for a version:
 /// a commit only a record reaches counts as reached by nothing.
 const RECORDS_EXCLUDED: &str = "--exclude=refs/rwv/records/*";
+const LOG_REFS: &str = "refs/rwv/log/";
+const LOG_EXCLUDED: &str = "--exclude=refs/rwv/log/*";
+
+/// What the operation log's refs reach in `dir` beside `reached`, without the
+/// commits those refs name.
+fn held_by_the_log(sandbox: &Sandbox, dir: &Path, reached: &BTreeSet<String>) -> BTreeSet<String> {
+    let own: BTreeSet<String> = tips(sandbox, dir, LOG_REFS).into_values().collect();
+    if own.is_empty() {
+        return BTreeSet::new();
+    }
+    sandbox
+        .git_ok(dir, &["rev-list", &format!("--glob={LOG_REFS}*")])
+        .lines()
+        .filter(|commit| !own.contains(*commit) && !reached.contains(*commit))
+        .map(str::to_owned)
+        .collect()
+}
 
 /// The commits of `dir` only jj's keep refs reach that are nobody's work:
 /// those jj no longer lists, and those that hold nothing, with no description
@@ -528,13 +553,15 @@ pub fn snapshot(sandbox: &Sandbox) -> Snapshot {
     let mut snap = Snapshot::default();
     for repo in all_repos(sandbox) {
         let mut commits = BTreeSet::new();
+        let mut logged = BTreeSet::new();
         for store in sandbox.stores(repo) {
             let dir = sandbox.store_dir(repo, store);
             let listed: BTreeSet<String> = sandbox
-                .git_ok(&dir, &["rev-list", RECORDS_EXCLUDED, "--all"])
+                .git_ok(&dir, &["rev-list", RECORDS_EXCLUDED, LOG_EXCLUDED, "--all"])
                 .lines()
                 .map(str::to_owned)
                 .collect();
+            logged.extend(held_by_the_log(sandbox, &dir, &listed));
             commits.extend(listed.iter().cloned());
             snap.kept_by_jj_for_itself
                 .extend(kept_by_jj_for_itself(sandbox, &dir));
@@ -565,6 +592,8 @@ pub fn snapshot(sandbox: &Sandbox) -> Snapshot {
                     .insert(Remote { repo, kind }, tips(sandbox, &dir, "refs/"));
             }
         }
+        logged.retain(|commit| !commits.contains(commit));
+        snap.held_by_the_log.insert(repo, logged);
         snap.reachable.insert(repo, commits);
         if repo.is_project() {
             let origin = sandbox.remote_store(Remote::origin(repo));
@@ -929,7 +958,12 @@ pub fn stranded(
         }
         let empty = BTreeSet::new();
         let now = after.reachable.get(repo).unwrap_or(&empty);
-        let lost: Vec<&String> = was.difference(now).collect();
+        let logged_before = before.held_by_the_log.get(repo).unwrap_or(&empty);
+        let logged_now = after.held_by_the_log.get(repo).unwrap_or(&empty);
+        let let_go = logged_before
+            .difference(logged_now)
+            .filter(|commit| !now.contains(*commit));
+        let lost: Vec<&String> = was.difference(now).chain(let_go).collect();
         if lost.is_empty() {
             continue;
         }
@@ -1278,7 +1312,13 @@ fn reachable_patch_ids(sandbox: &Sandbox, repo: Repo) -> BTreeSet<String> {
     for store in sandbox.ref_stores(repo) {
         let listed = sandbox.git_ok(
             &store,
-            &["rev-list", RECORDS_EXCLUDED, "--all", "--no-merges"],
+            &[
+                "rev-list",
+                RECORDS_EXCLUDED,
+                LOG_EXCLUDED,
+                "--all",
+                "--no-merges",
+            ],
         );
         ids.extend(patch_ids(sandbox, &store, listed.lines()).into_values());
     }
