@@ -416,6 +416,8 @@ DOCS_STAGES=(drift test-docs)
 DOCS_TIER_PATHS=(docs/)
 TEST_INNER_EXCLUDED_BINARIES=(scenario kill_matrix tool_matrix)
 KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract e2e doctest autocrlf no-test-pause kill-matrix)
+CHEAP_KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract)
+HELD_BACK_KINDS=(e2e autocrlf)
 
 join_by_comma() {
     local IFS=,
@@ -653,8 +655,13 @@ if [ -n "$kinds_given" ]; then
     trap 'kinds_stopped 143' TERM
     trap 'kinds_stopped 130' INT
     unrun_file="$(mktemp "${TMPDIR:-/tmp}/rwv-gate-unrun.XXXXXX")"
+    cheap_red=""
     for kind in "${KINDS[@]}"; do
         is_one_of "$kind" "${named_kinds[@]}" || continue
+        if [ -n "$cheap_red" ] && is_one_of "$kind" "${HELD_BACK_KINDS[@]}"; then
+            record_kind "$kind" "unrun-kind: $kind not started: the cheaper kind $cheap_red is red"
+            continue
+        fi
         : > "$unrun_file"
         kind_running="$kind"
         kind_status=0
@@ -666,6 +673,9 @@ if [ -n "$kinds_given" ]; then
             record_kind "$kind" "passed-kind: $kind"
         else
             record_kind "$kind" "failed-kind: $kind"
+            if [ -z "$cheap_red" ] && is_one_of "$kind" "${CHEAP_KINDS[@]}"; then
+                cheap_red="$kind"
+            fi
         fi
     done
     exit 0

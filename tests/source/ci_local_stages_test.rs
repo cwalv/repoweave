@@ -3880,6 +3880,34 @@ fn a_red_kind_is_a_failed_kind_line_and_the_kinds_after_it_still_run() {
     assert!(!stdout.contains("All checks passed"), "{stdout}");
 }
 
+#[test]
+fn a_red_cheap_kind_holds_back_e2e_and_autocrlf_as_unrun_kinds() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    write_cargo_stub(
+        stub.path(),
+        "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\n[ \"$1\" = fmt ] && exit 1\nexit 0\n",
+    );
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &["--kinds=fmt,drift,e2e,autocrlf"],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stdout_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "failed-kind: fmt",
+            "passed-kind: drift",
+            "unrun-kind: e2e not started: the cheaper kind fmt is red",
+            "unrun-kind: autocrlf not started: the cheaper kind fmt is red",
+        ],
+        "{stdout}"
+    );
+}
+
 /// A target the host lacks is the gate's own fault, not a red: no check ran.
 #[test]
 fn a_cross_check_whose_target_is_missing_is_an_unrun_kind() {
