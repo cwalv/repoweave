@@ -263,3 +263,36 @@ fn a_git_of_the_users_first_on_path_is_the_git_every_start_runs() {
         "each git rwv starts is the one first on PATH"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_folder_first_on_path_holding_a_link_to_a_git_is_the_git_rwv_uses() {
+    if needs_trace() {
+        return;
+    }
+    let sb = project_with_two_workweaves();
+    let found = common::cleared_env::command("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap();
+    let git = String::from_utf8(found.stdout).unwrap().trim().to_owned();
+    let linked = sb.root.join("linked-bin");
+    std::fs::create_dir_all(&linked).unwrap();
+    std::os::unix::fs::symlink(&git, linked.join("git")).unwrap();
+    let mut path = std::ffi::OsString::from(&linked);
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap());
+    let started = common::spawn_count::started_with_path(
+        &sb,
+        &ww("w1"),
+        &["status"],
+        &sb.root.join("status"),
+        Some(&path),
+    );
+    assert!(started.total() > 1, "{:?}", started.lines());
+    assert!(
+        started.programs().iter().all(|program| *program == "git"),
+        "the link to {git} first on PATH is left for PATH to find, never swapped: {:?}",
+        started.programs()
+    );
+}

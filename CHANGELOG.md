@@ -6,6 +6,20 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Faster on a Mac whose `git` is Apple's `/usr/bin/git`
+
+On a Mac with Apple's command line tools, `/usr/bin/git` is a stand-in that
+looks up the developer tools every time it starts, then runs the real git.
+rwv starts git dozens of times in one command, so most of the wait was that
+lookup. rwv now asks `/usr/bin/git` once for where the real git is (`git
+--exec-path`) and starts that git directly: `rwv status` in a weave of six
+members takes about a third of the time it did. A git found before
+`/usr/bin/git` on your `PATH`, such as Homebrew's or a script or link of your
+own, is used exactly as before, and where the real git cannot be found rwv
+uses `/usr/bin/git` as it always did. Hooks git runs for rwv no longer see
+the `SDKROOT`, `CPATH`, `LIBRARY_PATH` and `MANPATH` the stand-in sets; Apple's
+own tools a hook calls, such as `cc` and `make`, set them for themselves.
+
 ### Fixed: a commit left out after `git reset --hard` or `git rebase --skip` is no longer called "already on" the target
 
 When a `rwv sync` or `rwv land` stopped on a conflict and the stop was ended

@@ -61,14 +61,14 @@ fn program(_: fn(&Command)) -> &'static OsStr {
     OsStr::new("git")
 }
 
-/// `git`, or, where the first `git` on `search` is `go_between` (a resolved
-/// path), the `git` in the directory `go_between --exec-path` names: the same
-/// program the go-between would have run, with nothing added to `PATH`.
+/// `git`, or, where the first `git` on `search` is `go_between` itself, the
+/// `git` in the directory `go_between --exec-path` names, by its absolute
+/// path: the program the go-between would have run, with nothing added to
+/// `PATH`. A link to the go-between is a git someone put there, and stays.
+///
+/// The real git finds its own directory from the path it is started by, so
+/// it is never started through a link or a copy placed elsewhere.
 #[cfg(any(target_os = "macos", all(test, unix)))]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a Unix path has no verbatim spelling, and this module names nothing outside std"
-)]
 fn past_the_go_between(
     search: Option<&OsStr>,
     go_between: &Path,
@@ -79,7 +79,7 @@ fn past_the_go_between(
             .map(|dir| dir.join("git"))
             .find(|candidate| is_executable(candidate))
     });
-    if first.and_then(|first| first.canonicalize().ok()).as_deref() != Some(go_between) {
+    if first.as_deref() != Some(go_between) {
         return "git".into();
     }
     run_by(go_between, on_start).map_or_else(|| "git".into(), PathBuf::into_os_string)
@@ -599,6 +599,22 @@ mod tests {
             let go_between = host.go_between("echo /anywhere");
             assert_eq!(
                 chosen(&host.search(&["own", "usr-bin"]), &go_between),
+                (OsString::from("git"), 0)
+            );
+            assert_eq!(host.runs_of_go_between(), 0);
+        }
+
+        #[test]
+        fn a_link_to_the_go_between_first_on_path_is_kept_as_it_stands() {
+            let host = Host::new();
+            host.program("libexec/git-core", "exit 0");
+            let exec_path = host.root.join("libexec/git-core");
+            let go_between = host.go_between(&format!("echo '{}'", exec_path.display()));
+            let linked = host.root.join("linked");
+            std::fs::create_dir_all(&linked).unwrap();
+            std::os::unix::fs::symlink(&go_between, linked.join("git")).unwrap();
+            assert_eq!(
+                chosen(&host.search(&["linked", "usr-bin"]), &go_between),
                 (OsString::from("git"), 0)
             );
             assert_eq!(host.runs_of_go_between(), 0);
