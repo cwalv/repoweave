@@ -379,6 +379,8 @@ struct NotPorted {
     here: Option<String>,
     form: Option<(Form, &'static str)>,
     role: Option<String>,
+    /// The branch an added member declares, which its add takes no flag for.
+    branch: Option<String>,
 }
 
 impl NotPorted {
@@ -416,6 +418,14 @@ impl NotPorted {
                 bindings.insert("<role>", role.clone());
             }
             text.push_str(&crate::diagnosis::next_text(vcs, &[form], &bindings));
+            if let Some(branch) = &self.branch {
+                bindings.insert("<b>", branch.clone());
+                text.push_str(&crate::diagnosis::next_text(
+                    vcs,
+                    &[Form::C11SetBranch],
+                    &bindings,
+                ));
+            }
         }
         text
     }
@@ -465,6 +475,7 @@ fn not_ported(
                         here: here_value,
                         form: Some(setter_of(field.name, now.history.is_none())),
                         role: None,
+                        branch: None,
                     });
                 }
             }
@@ -476,6 +487,7 @@ fn not_ported(
                 here: here.map(|h| h.url.to_string()),
                 form: Some((Form::C11MemberAdd, "<url>")),
                 role: Some(now.role.to_string()),
+                branch: Some(now.branch.to_string()),
             }),
             (Some(was), None) => out.push(NotPorted {
                 repo: path.to_string(),
@@ -485,6 +497,7 @@ fn not_ported(
                 here: here.map(|h| h.url.to_string()),
                 form: here.map(|_| (Form::C11MemberRemove, "<m>")),
                 role: None,
+                branch: None,
             }),
             (None, None) => {}
         }
@@ -503,6 +516,7 @@ fn not_ported(
                 (Form::C11SetTopHistory, "<h>")
             }),
             role: None,
+            branch: None,
         });
     }
     out
@@ -527,6 +541,13 @@ fn set_back(
         })
     });
     changes
+}
+
+/// Whether `text`, made from `resolved`, lacks a line of it that `theirs`, the
+/// picked commit's own text, does not hold either.
+fn drops_a_line(resolved: &str, text: &str, theirs: &str) -> bool {
+    let kept: BTreeSet<&str> = text.lines().chain(theirs.lines()).collect();
+    resolved.lines().any(|line| !kept.contains(line))
 }
 
 /// What the run is to do, judged whole before anything moves.
@@ -2253,25 +2274,41 @@ fn commit_project(
             vcs, &label, dir, &resume, &staged,
         )?;
         if !crate::op_state::manifest_kept_working(&op.workspace) {
+            let hold = |m: &mut Manifest| {
+                m.history = ours.history;
+                m.keep_repositories_of(ours);
+            };
+            let (text, _) = Manifest::edit_text(&staged, hold)?;
             if settled_by_hand {
-                for change in set_back(&label, ours, &theirs, &resolved) {
+                let changes = set_back(&label, ours, &theirs, &resolved);
+                for change in &changes {
                     if output == OutputMode::Text {
                         eprint!("{}", change.render(vcs, "the resolved rwv.toml"));
                     }
                     reported.not_ported.push(change.output());
                 }
+                let theirs_text =
+                    text_at(vcs, views, dir, &commit, Manifest::FILE_NAME).unwrap_or_default();
+                if !changes.is_empty() || drops_a_line(&staged, &text, &theirs_text) {
+                    if let Some(kept) = views.keep_edits(vcs, dir)? {
+                        let name = &kept.backup().name;
+                        eprintln!(
+                            "rwv {VERB}: {label}: rwv.toml as you resolved it is kept in restore \
+                             point {name}, shown by:\n  {}",
+                            crate::diagnosis::for_spelled_project(format!(
+                                "rwv restore-point show {label} {name} --next-commit -- {}",
+                                Manifest::FILE_NAME
+                            ))
+                        );
+                    }
+                }
             }
-            let hold = |m: &mut Manifest| {
-                m.history = ours.history;
-                m.keep_repositories_of(ours);
-            };
             let saved_since = views
                 .checkout(vcs, dir)?
                 .edits
                 .iter()
                 .any(|edit| edit.path == Manifest::FILE_NAME && edit.file);
             if saved_since {
-                let (text, _) = Manifest::edit_text(&staged, hold)?;
                 views.stage(
                     vcs,
                     dir,

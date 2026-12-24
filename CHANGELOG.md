@@ -8,11 +8,11 @@ claim that nothing changed in them.
 
 ### Upgrade: from 0.28.0 or 0.28.1 to this release
 
-[Upgrade to a new rwv](docs/how-to/upgrade-rwv.md) holds the steps that hold for every release; these are the ones this release adds. `rwv.toml`, `rwv.lock`, the markers, the workweave index, `.rwv-owned-digests` and `refs/rwv/*` keep their form.
+[Upgrade to a new rwv](docs/how-to/upgrade-rwv.md) holds the steps that hold for every release; these are the ones this release adds. `rwv.toml`, `rwv.lock`, the markers, the workweave index, `.rwv-owned-digests` and `refs/rwv/*` keep the form they have in 0.28.1. From 0.28.0, read 0.28.1's Upgrade section first.
 
-1. **pnpm.** Where `pnpm-workspaces` is on, run `rwv doctor --fix` first: it writes and commits `virtualStoreDir: node_modules/.pnpm` into `pnpm-workspace.yaml`, and until it has, `rwv materialize` only reports the drift and pnpm rebuilds as before. A workweave takes the file in with `rwv sync` once it is on its target. Then run `CI=true pnpm install` at the root of the primary and of each workweave that has a `node_modules`, or `pnpm install` at a terminal. pnpm rebuilds the project's and each member's `node_modules` once, removing files you put there by hand. Delete `projects/<project>/projects/`, an untracked folder pnpm wrote in the project repo under 0.28 and nothing uses.
-2. **After `rwv sync --target <b>`.** Once this release has taken a branch in that way, a plain `rwv sync` and `rwv land` refuse until `<b>` has landed in your target: run `rwv land` in `<b>`'s workweave first, or `rwv sync --target <b>` again to go on building on it. [Building on another workweave's unlanded branch](docs/how-to/bring-workweave-work-home.md#building-on-another-workweaves-unlanded-branch) has the other ways on. A branch taken in under 0.28 left no record: there both verbs do as they did in 0.28, and `--taken-own` and `--taken-landed` refuse it.
-3. **A stopped operation.** This release writes `.rwv-op` in record schema 11 and does not read an earlier one. Finish or abort every stopped operation (`--continue` or `rwv abort`) with the release that began it before you upgrade. Upgraded already? Nothing is lost: every verb refuses and changes nothing, so that release can still end it. Without it, `rwv doctor --migrate` prints the `rwv -C <workspace> abort --discard-unreadable-record` line, which moves nothing back and lists what it leaves.
+1. **pnpm.** Where `pnpm-workspaces` is on, run `rwv doctor --fix` first: it writes and commits `virtualStoreDir: node_modules/.pnpm` into `pnpm-workspace.yaml`, and until it has, `rwv materialize` only reports the drift and pnpm rebuilds as before. A workweave takes the file in with `rwv sync` once it is on its target. Then run `CI=true pnpm install` at the root of the primary and of each workweave that has a `node_modules`, or `pnpm install` at a terminal. pnpm rebuilds the project's and each member's `node_modules` once, removing files you put there by hand. Delete `projects/<project>/projects/<project>/node_modules`, which pnpm wrote in the project repo under 0.28 and nothing uses.
+2. **After `rwv sync --target <b>`.** Once this release has taken a branch in that way, a plain `rwv sync` that would replay its commits, and `rwv land`, refuse until `<b>` has landed in your target: run `rwv land` in `<b>`'s workweave first, or `rwv sync --target <b>` again to go on building on it. [Building on another workweave's unlanded branch](docs/how-to/bring-workweave-work-home.md#building-on-another-workweaves-unlanded-branch) has the other ways on. A branch taken in under 0.28 left no record: there both verbs do as they did in 0.28, and `--taken-own` and `--taken-landed` refuse it.
+3. **A stopped operation.** This release writes `.rwv-op` in record schema 11 and does not read an earlier one. Finish or abort every stopped operation (`--continue` or `rwv abort`) with the release that began it before you upgrade. Upgraded already? Nothing is lost: every verb run there refuses and changes nothing, so that release can still end it. Without it, `rwv doctor --migrate` prints the `rwv -C <workspace> abort --discard-unreadable-record` line, which moves nothing back and lists what it leaves.
 
 ### New: `--taken-own <b>` and `--taken-landed <b>` say what became of a branch you took in
 
@@ -169,7 +169,10 @@ cherry-pick was stopped on another project file. The continue now commits the
 `rwv.toml` you marked resolved, sets only what a cherry-pick never ports, the
 member entries and `history`, back to your branch's, reporting each one you
 changed by hand as `not-ported` with the verb that makes the change, and leaves
-every other line as you wrote it. As with every other file, an edit you saved after `git
+every other line as you wrote it. A member you added by hand is taken out with
+the comments in and above its entry. Whenever it sets something of yours back,
+the `rwv.toml` you resolved is first kept in a restore point, and the output
+prints the line that shows it. As with every other file, an edit you saved after `git
 add`, or never added, is not in the commit and stays in the file; `--continue`
 used to write over it or commit it.
 
@@ -189,6 +192,17 @@ refused and the change was kept, but the project's checkout was removed all the
 same, and `rwv land --continue` then failed for want of it. The project's
 checkout now stays while a member's does. `rwv land --retire` and `rwv workweave
 delete` name the checkout that changed and the command that goes on.
+
+### Fixed: a printed line that deletes names the project it means
+
+`rwv workweave delete feat --project p` that refused or stopped printed `rwv
+workweave delete feat` as the way on. With another project active that has a
+`feat` too, that line deleted the other project's workweave. Every `rwv
+workweave delete` line now carries `--project`. The other lines that delete,
+discard or reset (`rwv member remove`, `rwv branch delete`, `--discard-*`,
+`--reset-to-*`, the `rwv doctor --fix --drop-*` consents) carry it when you ran
+the verb with `--project` for a project that is not the active one, and carry
+`-C` when you ran it with `-C` or `-w` from another workspace.
 
 ### Changed: `rwv workweave delete` names how to end a member's stopped rebase
 

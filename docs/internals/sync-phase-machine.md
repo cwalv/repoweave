@@ -639,7 +639,8 @@ journals `take_in.manifest_kept_working`, and the cherry-pick's project
 commit then holds the working file as it stands. Any other continue of a
 stopped project copy commits the staged `rwv.toml` with this branch's entries
 and `history`, which a port does not carry, edited in and the rest of its text
-as it stands. The working file gets the same edit where it does not differ
+as it stands. Where that drops a line neither commit holds, or sets back an
+entry changed by hand, the checkout is first kept as a restore point. The working file gets the same edit where it does not differ
 from the staged one; where it does, it is left as saved, uncommitted, and one
 that does not parse refuses before anything is committed.
 

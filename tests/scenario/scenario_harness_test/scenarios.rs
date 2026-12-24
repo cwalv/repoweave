@@ -16229,7 +16229,8 @@ pub fn cherry_pick_a_comment_in_the_manifest_resolution_is_kept(
         Step::rwv(&ww("p"), &["cherry-pick", "--continue"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains("ported"))
-            .claim(Claim::OutputLacks("not-ported")),
+            .claim(Claim::OutputLacks("not-ported"))
+            .claim(Claim::OutputLacks("restore point")),
         shown("HEAD:rwv.toml"),
         shown(":rwv.toml"),
     ]);
@@ -16296,6 +16297,48 @@ pub fn cherry_pick_names_an_entry_changed_in_the_resolution(json: bool) -> Scena
     );
     scenario(
         "cherry-pick names an entry changed in the resolution",
+        steps,
+    )
+}
+
+/// [`PortedText::TablesChangedAtTheSameKey`], resolved to this branch's side
+/// with a member added by hand under a comment: the continue takes the member
+/// out, prints the lines that add it with its branch, and keeps the resolved
+/// file in a restore point its printed line shows.
+pub fn cherry_pick_keeps_the_text_of_a_member_added_in_the_resolution() -> Scenario {
+    let added = "# WHY: the site is built here\n[repositories.\"github/acme/site\"]\n\
+                 type = \"git\"\nurl = \"https://github.com/acme/site.git\"\n\
+                 branch = \"dev\"\nrole = \"owned\"\n\n";
+    let mut steps = text_merged_port(PortedText::TablesChangedAtTheSameKey);
+    steps.extend([
+        Step::rwv(&ww("p"), &["cherry-pick", "main"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked)),
+        Step::git(&ww("p"), Repo::Proj, &["checkout", "--ours", "rwv.toml"]),
+        Step::hand_edit(
+            &ww("p"),
+            Repo::Proj,
+            "rwv.toml",
+            "[workweave]\n",
+            &format!("{added}[workweave]\n"),
+        ),
+        Step::rwv_printed_holding(&ww("p"), "git -C", "add").expect(Exit::Succeeds),
+        Step::rwv(&ww("p"), &["cherry-pick", "--continue"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("github/acme/site: not-ported added"))
+            .claim(Claim::OutputContains(
+                "rwv member add https://github.com/acme/site.git --role owned",
+            ))
+            .claim(Claim::OutputContains(
+                "rwv member set-branch github/acme/site dev",
+            )),
+        Step::rwv_printed_holding(&ww("p"), "rwv restore-point show", "rwv.toml")
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains(added)),
+        Step::git(&ww("p"), Repo::Proj, &["show", "HEAD:rwv.toml"])
+            .claim(Claim::OutputLacks("github/acme/site")),
+    ]);
+    scenario(
+        "cherry-pick keeps the text of a member added in the resolution",
         steps,
     )
 }
@@ -20722,7 +20765,8 @@ pub fn cherry_pick_the_picked_manifest_taken_whole_reports_nothing_again() -> Sc
         Step::rwv(&ww("p"), &["cherry-pick", "--continue"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains("ported"))
-            .claim(Claim::OutputLacks("not-ported")),
+            .claim(Claim::OutputLacks("not-ported"))
+            .claim(Claim::OutputLacks("restore point")),
         Step::git(&ww("p"), Repo::Proj, &["show", "HEAD:rwv.toml"])
             .claim(Claim::OutputLacks("recurse-submodules")),
     ]);
