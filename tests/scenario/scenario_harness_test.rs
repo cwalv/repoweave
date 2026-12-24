@@ -8317,6 +8317,22 @@ fn a_sync_continued_after_its_carry_was_aborted_with_git_pins_what_app_holds() {
 }
 
 #[test]
+fn a_three_level_carry_aborted_with_git_after_a_relock_leaves_no_pin_app_lacks() {
+    runner::run(
+        scenarios::a_three_level_carry_aborted_with_git_leaves_no_pin_app_lacks(true, false),
+    )
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_three_level_carry_aborted_with_git_under_update_refs_leaves_no_pin_app_lacks() {
+    runner::run(
+        scenarios::a_three_level_carry_aborted_with_git_leaves_no_pin_app_lacks(false, true),
+    )
+    .assert_fully_decided_green();
+}
+
+#[test]
 fn a_sync_continued_after_its_project_tip_moved_recomposes_the_project_carry() {
     runner::run(
         scenarios::a_sync_continued_after_its_project_tip_moved_recomposes_the_project_carry(),
