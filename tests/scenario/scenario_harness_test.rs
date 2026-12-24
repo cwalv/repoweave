@@ -10224,4 +10224,3 @@ fn a_commit_made_after_a_delete_judged_the_clone_keeps_it() {
     runner::run(scenarios::a_commit_made_after_a_delete_judged_the_clone_keeps_it())
         .assert_fully_decided_green();
 }
-

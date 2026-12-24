@@ -663,7 +663,10 @@ pub enum Claim {
     },
     /// A write of rwv's is marked as begun in the checkout of `repo` at
     /// `at`: its git directory holds rwv's marker.
-    WriteMarked { at: Place, repo: Repo },
+    WriteMarked {
+        at: Place,
+        repo: Repo,
+    },
     /// The checkout of `repo` at `at` is on `branch`.
     OnBranch {
         at: Place,
@@ -3431,18 +3434,14 @@ impl Run<'_> {
                 } else {
                     lines(&rev_list).into_iter().collect()
                 };
-                let left_out: Vec<String> =
-                    scenario_invariants::stranded(sb, before, after, &[])
-                        .into_iter()
-                        .filter_map(|violation| match violation {
-                            Violation::Stranded { repo: of, commit } if of == *repo => {
-                                Some(commit)
-                            }
-                            _ => None,
-                        })
-                        .collect();
-                let unkept: Vec<&String> =
-                    left_out.iter().filter(|c| !kept.contains(*c)).collect();
+                let left_out: Vec<String> = scenario_invariants::stranded(sb, before, after, &[])
+                    .into_iter()
+                    .filter_map(|violation| match violation {
+                        Violation::Stranded { repo: of, commit } if of == *repo => Some(commit),
+                        _ => None,
+                    })
+                    .collect();
+                let unkept: Vec<&String> = left_out.iter().filter(|c| !kept.contains(*c)).collect();
                 if left_out.is_empty() {
                     Err(format!("the step left no commit of {} out", repo.name()))
                 } else if unkept.is_empty() {

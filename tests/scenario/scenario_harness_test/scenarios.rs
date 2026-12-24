@@ -34818,7 +34818,6 @@ pub fn a_commit_made_after_a_delete_judged_the_clone_keeps_it() -> Scenario {
     )
 }
 
-
 /// `rwv sync --continue` at [`a_carry_stop`] finished by hand: `w2` is
 /// carried to the commit the operator's own continue made, which keeps
 /// `w2`'s side of the conflict, and its project branch pins it; the commit
