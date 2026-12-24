@@ -63,38 +63,51 @@ pub(super) struct Waiting {
 
 /// What a person says of a fix beside what their files do.
 #[derive(Debug, Clone, Copy, Default)]
-pub(super) struct Word<'a> {
+pub(super) struct Word {
     /// The files are the fix as they stand, whether git was told or not.
     pub(super) resolved: bool,
-    /// Files that hold lines like a conflict's markers on purpose.
-    pub(super) keeps_markers: &'a [String],
 }
 
 #[derive(Debug)]
 pub(super) enum Taken {
     /// No copy is in conflict any more, and the branch is at the last.
-    Done(Copied, Option<LeftOut>),
+    Done(Copied, Option<Told>),
     /// The next copy in conflict shows.
-    Waits(Waiting, Option<LeftOut>),
+    Waits(Waiting, Option<Told>),
     /// Nothing was written.
     Not(NotTaken),
 }
 
-/// A commit of the branch whose fix holds nothing of it.
+/// What a person is to hear of a fix that was taken.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct LeftOut {
-    pub(super) commit: CommitId,
-    pub(super) subject: String,
+pub(super) enum Told {
+    /// It holds nothing of the commit of the branch it is the fix of.
+    LeftOut { commit: CommitId, subject: String },
+    /// Files that were in conflict, each with its lines that look like those a
+    /// conflict leaves.
+    Markers(Vec<(String, Vec<u32>)>),
 }
 
-impl std::fmt::Display for LeftOut {
+impl std::fmt::Display for Told {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "\"{}\" ({}) is left out: the files where it conflicted hold nothing of it",
-            self.subject,
-            self.commit.short()
-        )
+        match self {
+            Self::LeftOut { commit, subject } => write!(
+                f,
+                "\"{subject}\" ({}) is left out: the files where it conflicted hold nothing of it",
+                commit.short()
+            ),
+            Self::Markers(found) => {
+                let lines = found.iter().flat_map(|(path, lines)| {
+                    lines.iter().map(move |line| format!("{path}:{line}"))
+                });
+                let lines: Vec<_> = lines.collect();
+                write!(
+                    f,
+                    "the fix is taken with lines that look like conflict markers in it: {}",
+                    lines.join(", ")
+                )
+            }
+        }
     }
 }
 
@@ -107,8 +120,6 @@ pub(super) enum NotTaken {
     Unstaged(Vec<String>),
     /// In no commit, beside commits that are the fix.
     Uncommitted(Vec<String>),
-    /// With the lines a conflict left in them.
-    Markers(Vec<(String, Vec<u32>)>),
     /// These hold one side, as they were left, and only jj was used since.
     OneSided(Vec<String>),
     /// The files still hold a conflict there, whatever was said of them.
@@ -146,13 +157,6 @@ impl std::fmt::Display for NotTaken {
             }
             Self::Uncommitted(paths) => {
                 write!(f, "no commit holds the edits of {}", all(paths))
-            }
-            Self::Markers(found) => {
-                let lines = found.iter().flat_map(|(path, lines)| {
-                    lines.iter().map(move |line| format!("{path}:{line}"))
-                });
-                let lines: Vec<_> = lines.collect();
-                write!(f, "conflict markers are left at {}", lines.join(", "))
             }
             Self::OneSided(paths) => write!(
                 f,
@@ -277,7 +281,7 @@ pub(super) fn put(dir: &Path, copied: Copied) -> Result<Waiting, VcsError> {
 
 /// Take what stands in the checkout at `dir` as the fix of the commit it waits
 /// at, and go on with the copies above it.
-pub(super) fn take(dir: &Path, first: First, word: Word<'_>) -> Result<Taken, VcsError> {
+pub(super) fn take(dir: &Path, first: First, word: Word) -> Result<Taken, VcsError> {
     let mut session = Session::open(dir)?;
     let waiting = of(&session)?;
     if checkout::read(dir)?.stopped.is_some() {
@@ -482,6 +486,8 @@ struct Fix {
     /// The last commit of it, or the one below the conflict.
     top: CommitId,
     left_out: bool,
+    /// The lines in it like those a conflict leaves, by file.
+    markers: Vec<(String, Vec<u32>)>,
     /// Where it stands with the files at it already.
     stands_at: Option<CommitId>,
 }
@@ -578,7 +584,7 @@ impl Waiting {
 
     /// What was made of the conflict, written as the commits that take its
     /// place.
-    fn fix(&self, session: &Session, word: Word<'_>) -> Result<Result<Fix, NotTaken>, VcsError> {
+    fn fix(&self, session: &Session, word: Word) -> Result<Result<Fix, NotTaken>, VcsError> {
         if tip_of(session, &self.copied.branch).as_ref() != Some(&self.copied.was) {
             return Ok(Err(NotTaken::BranchMoved));
         }
@@ -624,13 +630,9 @@ impl Waiting {
         if content.has_conflict() {
             return Ok(Err(NotTaken::HoldsConflict(conflicts_of(&content))));
         }
-        let mut conflicted = conflicts_of(&at.tree());
-        conflicted.retain(|path| !word.keeps_markers.contains(path));
+        let conflicted = conflicts_of(&at.tree());
         let below_it = session.commit(&below)?;
         let markers = waits::markers(session, &below_it, &content, &conflicted)?;
-        if !markers.is_empty() {
-            return Ok(Err(NotTaken::Markers(markers)));
-        }
         let by_jj = made.iter().any(|made| made.change_id() == at.change_id());
         if by_jj && !word.resolved {
             let unsure = one_sided(&waits::show(session, &at)?, &content)?;
@@ -643,6 +645,7 @@ impl Waiting {
             return Ok(Ok(Fix {
                 top: below,
                 left_out: true,
+                markers,
                 stands_at: None,
             }));
         }
@@ -654,6 +657,7 @@ impl Waiting {
         Ok(Ok(Fix {
             top,
             left_out: false,
+            markers,
             stands_at,
         }))
     }
@@ -707,17 +711,17 @@ impl Waiting {
         mut leaves: Vec<CommitId>,
     ) -> Result<Taken, VcsError> {
         let mut copied = self.copied.clone();
-        let left_out = match self.place().filter(|_| fix.left_out) {
+        let told = match self.place().filter(|_| fix.left_out) {
             Some(place) => {
                 let was = &copied.copies[place].0;
                 let old = session.commit(was)?;
                 let subject = old.description().lines().next().unwrap_or_default();
-                Some(LeftOut {
+                Some(Told::LeftOut {
                     commit: was.clone(),
                     subject: subject.to_owned(),
                 })
             }
-            None => None,
+            None => (!fix.markers.is_empty()).then_some(Told::Markers(fix.markers)),
         };
         if let Some(place) = self.place() {
             copied.copies[place].1 = (!fix.left_out).then(|| fix.top.clone());
@@ -739,7 +743,7 @@ impl Waiting {
                 copied,
             };
             now.stand(session, Edits::Dropped, leaves)?;
-            return Ok(Taken::Waits(now, left_out));
+            return Ok(Taken::Waits(now, told));
         }
         if config::signs(&session.git)? {
             copied.sign(session)?;
@@ -768,7 +772,7 @@ impl Waiting {
             })
         };
         session.settle(settle, Said::of("rwv: take in the fix of a conflict"))?;
-        Ok(Taken::Done(copied, left_out))
+        Ok(Taken::Done(copied, told))
     }
 
     /// Stand the checkout at the copy in conflict.

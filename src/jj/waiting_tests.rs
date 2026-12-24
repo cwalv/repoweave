@@ -158,10 +158,7 @@ impl Seat {
     }
 
     fn take_resolved(&self) -> Taken {
-        let word = Word {
-            resolved: true,
-            ..Word::default()
-        };
+        let word = Word { resolved: true };
         waiting::take(&self.dir, first(), word).unwrap()
     }
 
@@ -481,44 +478,63 @@ fn files_edited_where_jj_stands_are_the_fix_once_a_person_says_so() {
 }
 
 #[test]
-fn half_a_fix_with_one_marker_line_deleted_is_not_taken() {
-    for word_given in [false, true] {
-        for mark in ["<<<<<<<", "=======", ">>>>>>>"] {
-            let seat = Seat::waits();
-            let text = read(&seat.dir, "f");
-            let kept: Vec<&str> = text.lines().filter(|l| !l.starts_with(mark)).collect();
-            assert_eq!(kept.len() + 1, text.lines().count());
-            seat.resolve("f", &(kept.join("\n") + "\n"));
-            let why = match word_given {
-                false => seat.not_taken(),
-                true => match seat.take_resolved() {
-                    Taken::Not(why) => why,
-                    other => panic!("{other:?}"),
-                },
-            };
-            let NotTaken::Markers(found) = why else {
-                panic!("{mark}: {why}")
-            };
-            assert_eq!(found.len(), 1, "{found:?}");
-            seat.assert_no_conflict_in_git();
-        }
+fn half_a_fix_is_taken_and_one_sentence_names_the_marker_lines_left() {
+    type Gives = fn(&Seat) -> Taken;
+    let ways: [(&str, Gives); 4] = [
+        ("<<<<<<<", |seat| {
+            git(&seat.dir, &["add", "f"]);
+            seat.take()
+        }),
+        ("=======", |seat| {
+            git(&seat.dir, &["commit", "-q", "-a", "--no-edit"]);
+            seat.take()
+        }),
+        (">>>>>>>", Seat::take_resolved),
+        ("=======", |seat| {
+            let half = read(&seat.dir, "f");
+            jj_new(&seat.dir);
+            write(&seat.dir, "f", &half);
+            jj_squash(&seat.dir);
+            seat.take()
+        }),
+    ];
+    for (mark, gives) in ways {
+        let seat = Seat::waits();
+        let text = read(&seat.dir, "f");
+        let mut half: Vec<&str> = text.lines().collect();
+        half.retain(|line| !line.starts_with(mark));
+        assert_eq!(half.len() + 1, text.lines().count());
+        write(&seat.dir, "f", &(half.join("\n") + "\n"));
+        let marks = ["<<<<<<<", "|||||||", "=======", ">>>>>>>"];
+        let is_mark = |line: &str| marks.iter().any(|mark| line.starts_with(mark));
+        let left = half.iter().enumerate().filter(|(_, line)| is_mark(line));
+        let left: Vec<String> = left.map(|(n, _)| format!("f:{}", n + 1)).collect();
+        assert!(left.len() >= 2, "{text}");
+
+        let Taken::Waits(_, Some(told)) = gives(&seat) else {
+            panic!("{mark}: nothing was said")
+        };
+        let said = told.to_string();
+        assert!(said.ends_with(&format!(": {}", left.join(", "))), "{said}");
+        seat.assert_waits_at(2, "g");
+        assert_eq!(read(&seat.dir, "f"), half.join("\n") + "\n");
+        seat.resolve("g", G);
+        done(seat.take());
+        seat.assert_waits_no_more();
     }
 }
 
 #[test]
-fn a_file_that_holds_such_lines_on_purpose_is_taken_when_named() {
-    let seat = Seat::at_f(Some(b"1\n"), Some(b"2\n"), Some(b"3\n"));
+fn lines_like_markers_are_told_of_only_where_the_conflict_was_and_only_new_ones() {
+    let title = b"a title\n=======\n";
+    let base = [title.as_slice(), b"1\n"].concat();
+    let ahead = [title.as_slice(), b"2\n"].concat();
+    let topic = [title.as_slice(), b"3\n"].concat();
+    let seat = Seat::at_f(Some(&base), Some(&ahead), Some(&topic));
     seat.put();
-    let text = "a title\n=======\n";
-    seat.resolve("f", text);
-    assert!(matches!(seat.not_taken(), NotTaken::Markers(_)));
-    let keeps_markers = ["f".to_owned()];
-    let word = Word {
-        keeps_markers: &keeps_markers,
-        ..Word::default()
-    };
-    done(waiting::take(&seat.dir, first(), word).unwrap());
-    assert_eq!(read(&seat.dir, "f"), text);
+    seat.resolve("f", "a title\n=======\n2 and 3\n");
+    seat.resolve("k", "k\n>>>>>>> quoted\n");
+    done(seat.take());
     seat.assert_waits_no_more();
 }
 
@@ -544,10 +560,10 @@ fn an_edit_beside_a_commit_made_with_git_is_not_taken() {
 fn a_reset_leaves_the_commit_out_and_one_sentence_names_it() {
     let seat = Seat::waits();
     reset(&seat.dir, "HEAD");
-    let Taken::Waits(_, Some(left_out)) = seat.take() else {
+    let Taken::Waits(_, Some(told)) = seat.take() else {
         panic!("the commit was not left out")
     };
-    let said = left_out.to_string();
+    let said = told.to_string();
     let old = &seat.copied.copies[0].0;
     assert!(said.contains("one") && said.contains(&old.short().to_string()));
     seat.assert_waits_at(2, "g");
