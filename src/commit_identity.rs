@@ -16,7 +16,7 @@ pub(crate) fn require<'a>(
         let named = vcs.has_commit_identity(CommitIn::Repo(dir)).map_err(|e| {
             crate::untokened!(
                 EnvironmentPassthrough,
-                "failed to read the commit identity in {}: {e}",
+                "failed to read the commit identity in {}: {e:#}",
                 dir.display()
             )
         })?;
