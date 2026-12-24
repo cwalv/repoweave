@@ -341,6 +341,11 @@ test passed with the fault in. A mutant in code that refuses, keeps or restores
 stops the landing until it has a test or a written reason; elsewhere it is a
 note. A build killed by signal 9 is no result and is run again.
 
+cargo-mutants makes no fault of an `if` condition or of a closure's result,
+only of operators, match guards, function results and struct fields; a guard
+written as `if !xs.all(f) { return None }` is not tried and needs a test of
+its own.
+
 A mutation that stays green is a finding, not a pass. Green has exactly
 three explanations, and the recorded evidence must say which:
 
