@@ -100,7 +100,10 @@ the refusal names brings your files back.
 A failure part way takes back what was done, and says so (`undo-failed`). After
 a kill, `rwv undo` run again finishes the undo, or takes it back where something
 new is in the way; it says which, and undoes nothing else in that run. Any other
-rwv command that writes in the weave does the same first.
+rwv command that writes in the weave does the same first. What you put in a
+checkout an undo was cut short making stays as it is: finishing the undo writes
+the files still missing beside it, and names that checkout; where the undo has
+to be taken back instead, that is refused until you move your files out.
 
 ## Flags
 

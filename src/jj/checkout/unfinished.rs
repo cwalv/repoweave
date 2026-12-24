@@ -39,6 +39,8 @@ pub(super) enum Kind {
     Restore,
     /// What a checkout held is brought back from the log entry that holds it.
     PutBack,
+    /// The files a killed making never wrote are written around what stands.
+    Fill,
 }
 
 impl Kind {
@@ -49,6 +51,7 @@ impl Kind {
             Self::SetAside => "rwv: set the edits aside in restore point ",
             Self::Restore => "rwv: restore restore point ",
             Self::PutBack => "rwv: put back the edits kept as commit ",
+            Self::Fill => "rwv: finish a checkout of commit ",
         }
     }
 }
@@ -177,7 +180,7 @@ impl WholeWrite {
         point(match self.kind {
             Kind::Carry => "carry-marked",
             Kind::SetAside => "setaside-marked",
-            Kind::Restore | Kind::PutBack => "restorebackup-marked",
+            Kind::Restore | Kind::PutBack | Kind::Fill => "restorebackup-marked",
         });
         if self.kind == Kind::Carry {
             point("carry-writing");
@@ -193,7 +196,7 @@ impl WholeWrite {
         point(match self.kind {
             Kind::Carry => "carry-written",
             Kind::SetAside => "setaside-moved",
-            Kind::Restore | Kind::PutBack => "restorebackup-index",
+            Kind::Restore | Kind::PutBack | Kind::Fill => "restorebackup-index",
         });
         if !out.left.is_empty() && self.kind != Kind::Restore {
             return Ok(None);

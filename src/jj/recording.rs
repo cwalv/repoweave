@@ -939,6 +939,7 @@ fn settle(
     let entry = writing.entry().clone();
     let changes = entry.changes();
     let not_made = unmade(primary, &changes)?;
+    let mut used = Vec::new();
     if !has_op {
         let stays = |t: &Thing| {
             matches!(
@@ -950,11 +951,11 @@ fn settle(
             None if !not_made.is_empty() => {
                 writing.record(not_made.into_values().flatten().collect())?;
                 let entry = writing.entry().clone();
-                undo::take_back(primary, &entry, &entry.changes())?;
-                return Ok(Settled::TakenBack);
+                let used = undo::take_back(primary, &entry, &entry.changes())?;
+                return Ok(Settled::TakenBack(used));
             }
             Some(target) if !not_made.keys().all(stays) => {
-                undo::go_on_taking_back(primary, &entry, &log.entry(target)?)?;
+                used = undo::go_on_taking_back(primary, &entry, &log.entry(target)?)?;
             }
             _ => {}
         }
@@ -968,7 +969,7 @@ fn settle(
         close(primary, writing.entry())?;
     }
     Ok(match &entry.head.takes_back {
-        Some(_) => Settled::Finished,
+        Some(_) => Settled::Finished(used),
         None => Settled::Stands,
     })
 }

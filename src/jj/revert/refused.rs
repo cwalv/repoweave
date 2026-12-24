@@ -63,6 +63,12 @@ pub(crate) enum Refused {
         dir: PathBuf,
         paths: Vec<String>,
     },
+    /// The checkout is to go. Its making was cut short, and files were put
+    /// there since.
+    NotFinished {
+        dir: PathBuf,
+        paths: Vec<String>,
+    },
     CommitGone {
         commit: CommitId,
     },
@@ -115,7 +121,8 @@ impl Refused {
             Self::EditsHeld { dir, .. } | Self::HoldsEdits { dir, .. } => {
                 format!("commit those files in {}, or move them away", at(dir))
             }
-            Self::CheckoutRemoved { .. }
+            Self::NotFinished { .. }
+            | Self::CheckoutRemoved { .. }
             | Self::CheckoutMade { .. }
             | Self::CheckoutRemade { .. }
             | Self::CommitGone { .. }
@@ -143,6 +150,7 @@ impl Refused {
             | Self::Stopped { .. }
             | Self::EditsHeld { .. }
             | Self::HoldsEdits { .. }
+            | Self::NotFinished { .. }
             | Self::CommitGone { .. }
             | Self::BuiltOn { .. }
             | Self::AlreadyUndone => false,
@@ -230,6 +238,13 @@ impl std::fmt::Display for Refused {
             Self::HoldsEdits { dir, paths } => write!(
                 f,
                 "it made the checkout at {}, which now holds edits: {}",
+                dir.display(),
+                paths.join(", ")
+            ),
+            Self::NotFinished { dir, paths } => write!(
+                f,
+                "the checkout at {}, whose making was cut short, holds what was put there since: \
+                 {}. Move that out of it, and run the command again",
                 dir.display(),
                 paths.join(", ")
             ),

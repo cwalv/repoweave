@@ -4,7 +4,7 @@ use super::files::{self, FileGoes};
 use super::Slot;
 use crate::jj::log_ref;
 use crate::jj::present::head::{self, HEADS};
-use crate::jj::present::stops;
+use crate::jj::present::{status, stops};
 use crate::jj::recording::{name_for, store_of};
 use crate::jj::revert::{self, checkout_name, NotReverted, Prepared, Published, Refused, Undo};
 use crate::jj::store::registered;
@@ -177,6 +177,36 @@ pub(super) fn is_half_made(reg: &Registered) -> bool {
     !reg.gone && private.is_some_and(|private| !private.join("index").exists())
 }
 
+/// Whether HEAD of `reg`, which is half made, is where its making first puts it
+/// on the way to `on`.
+pub(super) fn is_as_registered(reg: &Registered, on: Option<&On>) -> Result<bool, VcsError> {
+    let now = head::on(&gix_at(&reg.dir)?)?;
+    Ok(matches!(now, On::Detached { at } if Some(&at) == on.and_then(On::commit)))
+}
+
+/// The files in the checkout at `dir`, which rwv never filled: none is its own.
+pub(super) fn put_in(dir: &Path) -> Result<Vec<String>, VcsError> {
+    fn below(top: &Path, dir: &Path, found: &mut Vec<String>) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let at = entry.path();
+            let path = at.strip_prefix(top).expect("it is below");
+            if [".git", ".jj"].iter().any(|own| path == Path::new(own)) {
+                continue;
+            }
+            match entry.file_type()?.is_dir() {
+                true => below(top, &at, found)?,
+                false => found.push(path.to_string_lossy().into_owned()),
+            }
+        }
+        Ok(())
+    }
+    let mut found = Vec::new();
+    below(dir, dir, &mut found).or_failed("look at what a checkout holds")?;
+    found.sort();
+    Ok(found)
+}
+
 /// What an entry's changes say of one checkout: where it stood after them,
 /// and where before.
 struct Said {
@@ -290,7 +320,14 @@ fn cannot_go(
         Ok(Some(Obstacle::InRepo { repo, why }))
     };
     if is_half_made(reg) {
-        return Ok(None);
+        let paths = put_in(&dir)?;
+        if !paths.is_empty() {
+            return in_repo(Refused::NotFinished { dir, paths });
+        }
+        return match is_as_registered(reg, said.left.as_ref())? {
+            true => Ok(None),
+            false => in_repo(Refused::CheckoutMoved { dir }),
+        };
     }
     let git = gix_at(&dir)?;
     if stops::kind(git.git_dir()).is_some() {
@@ -312,6 +349,13 @@ fn cannot_go(
     if seen.reports_edits() && !as_kept {
         let paths = seen.reported().map(|edit| edit.path.clone()).collect();
         return in_repo(Refused::HoldsEdits { dir, paths });
+    }
+    // An undo that ended said what it takes away; this one is taken back unasked.
+    if matches!(judged, Judged::Unfinished) {
+        let paths = status::ignored(&git)?;
+        if !paths.is_empty() {
+            return in_repo(Refused::NotFinished { dir, paths });
+        }
     }
     let views = crate::views::Views::new();
     let nested = crate::sync::judge_removed_stores(
@@ -403,6 +447,11 @@ fn slots(
                 match stands {
                     // What a kill left of it goes first.
                     Some((name, reg)) if reg.gone || is_half_made(reg) => {
+                        let is_new = !judged.unfinished() && !reg.gone;
+                        if is_new && !put_in(&reg.dir)?.is_empty() {
+                            let dir = dir.clone();
+                            obstacles.push(Obstacle::DirTaken { dir });
+                        }
                         found.apart.push(name.clone());
                     }
                     _ if !is_empty_or_absent(dir) => {

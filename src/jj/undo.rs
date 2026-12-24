@@ -8,7 +8,9 @@ mod files;
 mod plan;
 mod told;
 
+use super::engine::Session;
 use super::log_ref;
+use super::present::head;
 pub(crate) use super::recording::{discard_unreadable, settle_killed};
 use super::revert::Prepared;
 use super::store::registered;
@@ -17,8 +19,8 @@ use crate::oplog::entry::{inverse, Entry, How, State, Who};
 use crate::oplog::running;
 use crate::oplog::{Change, Log, New, Writing};
 use crate::vcs::{
-    Birth, CheckoutFiles, CommitId, FoundBranch, On, RegistrationRepair, ResolvedRevisionId,
-    VcsError,
+    Birth, CheckoutFiles, CommitId, FoundBranch, On, Registered, RegistrationRepair,
+    ResolvedRevisionId, VcsError,
 };
 pub(crate) use by_hand::by_hand;
 use files::FileGoes;
@@ -77,14 +79,24 @@ impl Slot {
         crate::git::store_path_in(&self.dir).exists()
     }
 
-    /// Drop what a kill left of a checkout being made or removed here.
+    fn registered(&self) -> Result<Option<Registered>, VcsError> {
+        let all = registered(&gix_at(&self.common_dir)?)?;
+        Ok(all.into_iter().find(|r| r.dir == self.dir))
+    }
+
+    /// Drop what a kill left of a checkout being made or removed here, where
+    /// nobody did anything in it since.
     fn clear(&self) -> Result<(), VcsError> {
-        let git = gix_at(&self.common_dir)?;
-        let here = registered(&git)?.into_iter().find(|r| r.dir == self.dir);
-        let Some(here) = here.filter(|r| r.gone || plan::is_half_made(r)) else {
+        let Some(here) = self.registered()? else {
             return Ok(());
         };
         if !here.gone {
+            let is_nobodys = plan::is_half_made(&here)
+                && plan::put_in(&self.dir)?.is_empty()
+                && plan::is_as_registered(&here, Some(&self.on))?;
+            if !is_nobodys {
+                return Ok(());
+            }
             crate::trash::move_out_and_delete(&self.dir).or_failed("remove a checkout")?;
         }
         let store = super::store::open(&self.common_dir)?;
@@ -108,11 +120,32 @@ impl Slot {
             .ok_or_else(|| failed("remove a checkout", "the store has none"))?;
         let checkout = super::checkout::open(&self.dir)?;
         let seen = super::checkout::read(&self.dir)?;
-        linked.remove_checkout(checkout, &seen, None).map(drop)
+        if let Some(kept) = linked.remove_checkout(checkout, &seen, None)?.kept {
+            eprintln!(
+                "rwv: what {} held is kept as restore point {} (`rwv restore-point list`)",
+                self.dir.display(),
+                kept.name
+            );
+        }
+        Ok(())
     }
 
-    fn make(&self) -> Result<(), VcsError> {
+    /// Whether somebody used what a kill left of it, which stays as it is with
+    /// the missing files beside it.
+    fn make(&self) -> Result<bool, VcsError> {
         self.clear()?;
+        let half_made = self.registered()?.filter(plan::is_half_made);
+        if let Some(here) = &half_made {
+            let is_moved = !plan::is_as_registered(here, Some(&self.on))?;
+            let on = head::on(&gix_at(&self.dir)?)?;
+            if let Some(at) = on.commit() {
+                super::checkout::fill_around(&self.dir, at, self.held.as_ref())?;
+            }
+            if !is_moved && self.on.branch().is_some() {
+                Session::stand(&self.dir, &self.on)?;
+            }
+            return Ok(true);
+        }
         if !self.is_there() {
             let store = super::store::open(&self.common_dir)?;
             let linked = store
@@ -136,10 +169,10 @@ impl Slot {
                 return Err(failed("make a checkout", why));
             }
         }
-        match &self.held {
-            Some(held) => super::checkout::put_whole_back(&self.dir, held),
-            None => Ok(()),
+        if let Some(held) = &self.held {
+            super::checkout::put_whole_back(&self.dir, held)?;
         }
+        Ok(false)
     }
 }
 
@@ -163,7 +196,9 @@ struct StepFailed {
 }
 
 impl Step {
-    fn make(self, by: &str) -> Result<(), StepFailed> {
+    /// The checkout it made around what somebody did there since a kill.
+    fn make(self, by: &str) -> Result<Option<PathBuf>, StepFailed> {
+        let mut used = None;
         let may_have_written = |error: anyhow::Error| StepFailed {
             error,
             may_have_written: true,
@@ -182,13 +217,15 @@ impl Step {
                 brought.iter().for_each(|dir| hold_role(dir));
             }
             Part::Comes(slot) => {
-                slot.make().map_err(|e| may_have_written(e.into()))?;
+                if slot.make().map_err(|e| may_have_written(e.into()))? {
+                    used = Some(slot.dir.clone());
+                }
                 hold_role(&slot.dir);
             }
             Part::File(file) => file.make().map_err(may_have_written)?,
         }
         crate::test_pause::point("undo-part-made");
-        Ok(())
+        Ok(used)
     }
 }
 
@@ -236,26 +273,31 @@ impl Plan {
     }
 }
 
-/// Make `steps`, which are in `entry` already. The changes of those begun are
+/// Make `steps`, which are in `entry` already, and give the checkouts made
+/// around what somebody did there since a kill. The changes of those begun are
 /// given with what stopped them.
 fn run(
     primary: &Path,
     entry: &Entry,
     steps: Vec<Step>,
-) -> Result<(), (anyhow::Error, Vec<Change>)> {
+) -> Result<Vec<PathBuf>, (anyhow::Error, Vec<Change>)> {
     running::settling(primary, entry, || {
         let mut begun = Vec::new();
+        let mut used = Vec::new();
         for step in steps {
             let before = begun.len();
             begun.extend(step.changes.iter().cloned());
-            if let Err(failed) = step.make(&entry.head.id) {
-                if !failed.may_have_written {
-                    begun.truncate(before);
+            match step.make(&entry.head.id) {
+                Ok(dir) => used.extend(dir),
+                Err(failed) => {
+                    if !failed.may_have_written {
+                        begun.truncate(before);
+                    }
+                    return Err((failed.error, begun));
                 }
-                return Err((failed.error, begun));
             }
         }
-        Ok(())
+        Ok(used)
     })
 }
 
@@ -384,11 +426,11 @@ pub(crate) fn undo(
         return Err(Stale.into());
     }
     match run(primary, writing.entry(), steps) {
-        Ok(()) => end(primary, &mut writing),
+        Ok(_) => end(primary, &mut writing),
         Err((failed, begun)) => {
             let undo = writing.entry().clone();
             match take_back(primary, &undo, &begun) {
-                Ok(()) => Err(crate::refusal::refusing(
+                Ok(_) => Err(crate::refusal::refusing(
                     crate::refusal::RefusalKind::UndoFailed,
                     failed.context(format!(
                         "log entry {} is not undone, and all is as it was before",
@@ -405,8 +447,12 @@ pub(crate) fn undo(
 }
 
 /// Take back `changes`, which `entry` holds and may have made, and with that
-/// the whole of `entry`.
-pub(super) fn take_back(primary: &Path, entry: &Entry, changes: &[Change]) -> anyhow::Result<()> {
+/// the whole of `entry`; the checkouts [`run`] gives.
+pub(super) fn take_back(
+    primary: &Path,
+    entry: &Entry,
+    changes: &[Change],
+) -> anyhow::Result<Vec<PathBuf>> {
     let back = inverse(changes);
     let plan =
         plan(primary, &entry.head.id, &back, &Judged::Unfinished, true)?.map_err(plan::all)?;
@@ -416,8 +462,9 @@ pub(super) fn take_back(primary: &Path, entry: &Entry, changes: &[Change]) -> an
     let steps = plan.steps()?;
     let who = Who::this_process(&entry.head.workspaces[0]);
     let mut by = begin(primary, ("abort", Vec::new()), who, entry, &steps)?;
-    run(primary, by.entry(), steps).map_err(|(e, _)| e)?;
-    end(primary, &mut by).map(drop)
+    let used = run(primary, by.entry(), steps).map_err(|(e, _)| e)?;
+    end(primary, &mut by)?;
+    Ok(used)
 }
 
 /// Whether each thing `entry` changed was, when it ended, as it was before.
@@ -552,21 +599,31 @@ pub(crate) fn waits_to_be_settled(primary: &Path) -> anyhow::Result<Option<Entry
 }
 
 /// What became of a verb a kill cut short.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Settled {
-    Finished,
-    TakenBack,
+    /// Each with the checkouts somebody used since, which keep all of that.
+    Finished(Vec<PathBuf>),
+    TakenBack(Vec<PathBuf>),
     /// Nothing says what it still meant to do.
     Stands,
 }
 
 impl std::fmt::Display for Settled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Finished => "it is finished now",
-            Self::TakenBack => "what it did is taken back now",
-            Self::Stands => "what it had done stands",
-        })
+        let (what, used) = match self {
+            Self::Finished(used) => ("it is finished now", used.as_slice()),
+            Self::TakenBack(used) => ("what it did is taken back now", used.as_slice()),
+            Self::Stands => ("what it had done stands", &[][..]),
+        };
+        f.write_str(what)?;
+        for dir in used {
+            let dir = dir.display();
+            write!(
+                f,
+                ", but {dir} was used since, and all put there is left as it is"
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -584,22 +641,24 @@ pub(super) fn finish(primary: &Path, writing: &mut Writing) -> anyhow::Result<Se
     let of = entry.head.takes_back.as_ref().unwrap_or(&entry.head.id);
     if let Ok(plan) = plan(primary, of, &changes, &Judged::Itself, true)? {
         if !plan.left_to_others().is_empty() {
-            take_back(primary, &entry, &changes)?;
-            return Ok(Settled::TakenBack);
+            return take_back(primary, &entry, &changes).map(Settled::TakenBack);
         }
         hold_parts(primary, &entry)?;
-        if run(primary, &entry, plan.steps()?).is_ok() {
+        if let Ok(used) = run(primary, &entry, plan.steps()?) {
             end(primary, writing)?;
-            return Ok(Settled::Finished);
+            return Ok(Settled::Finished(used));
         }
     }
-    take_back(primary, &entry, &changes)?;
-    Ok(Settled::TakenBack)
+    take_back(primary, &entry, &changes).map(Settled::TakenBack)
 }
 
 /// Go on with what a killed `by`, which recorded its changes one by one, was
 /// taking back of `of`.
-pub(super) fn go_on_taking_back(primary: &Path, by: &Entry, of: &Entry) -> anyhow::Result<()> {
+pub(super) fn go_on_taking_back(
+    primary: &Path,
+    by: &Entry,
+    of: &Entry,
+) -> anyhow::Result<Vec<PathBuf>> {
     let steps = plan(
         primary,
         &of.head.id,

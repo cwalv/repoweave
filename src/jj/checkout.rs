@@ -159,12 +159,47 @@ pub(super) fn put_whole_back(dir: &Path, kept: &CommitId) -> Result<(), VcsError
     if holds(dir, kept)? {
         return Ok(());
     }
+    let now = whole_commit(dir, &read(dir)?)?;
+    write_whole(dir, (now, kept.clone()), unfinished::Kind::PutBack, kept)
+}
+
+/// Write the files and index entries that the checkout at `dir`, whose making on
+/// `at` was cut short, has none of: those of `held`, which keeps a whole state,
+/// or of `at` itself. What stands there stays as it is.
+pub(super) fn fill_around(
+    dir: &Path,
+    at: &CommitId,
+    held: Option<&CommitId>,
+) -> Result<(), VcsError> {
+    let repo = gix_at(dir)?;
+    let mut to = whole::read(&repo, held.unwrap_or(at))?.state;
+    let paths: Vec<String> = to.files.keys().cloned().collect();
+    let seen = read(dir)?;
+    let (now, _) = whole_now(&repo, &seen, &paths)?;
+    let link = format!("{:06o}", gix::index::entry::Mode::COMMIT.bits());
+    to.files.retain(|path, (mode, _)| {
+        let holds_files = *mode != link && !index::files_under(dir, path).is_empty();
+        index::cut_off_by(dir, path).is_none() && !holds_files
+    });
+    let kept = whole::commit(&repo, Some(at), &now, whole::Beside::Nothing)?;
+    to.files.extend(now.files);
+    to.recs.extend(now.recs);
+    let target = whole::commit(&repo, Some(at), &to, whole::Beside::Nothing)?;
+    write_whole(dir, (kept, target), unfinished::Kind::Fill, at)
+}
+
+fn write_whole(
+    dir: &Path,
+    (kept, target): (CommitId, CommitId),
+    kind: unfinished::Kind,
+    of: &CommitId,
+) -> Result<(), VcsError> {
     let repo = gix_at(dir)?;
     let write = unfinished::WholeWrite {
-        kept: whole_commit(dir, &read(dir)?)?,
-        target: kept.clone(),
-        kind: unfinished::Kind::PutBack,
-        point: crate::vcs::BackupName::new(kept.short()),
+        kept,
+        target,
+        kind,
+        point: crate::vcs::BackupName::new(of.short()),
         to: super::change::Stand::of(&head::on(&repo)?),
     };
     let at = At {

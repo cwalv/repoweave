@@ -22,6 +22,7 @@ struct Weave {
 #[derive(Debug, Clone, Copy)]
 enum Deed {
     Edit,
+    Stage,
     Commit,
 }
 
@@ -71,28 +72,49 @@ impl Weave {
         held.unwrap_or_else(|e| panic!("{e}")).kill();
     }
 
+    /// The newest log entry; each is named by when it was made.
+    fn last_entry(&self) -> String {
+        let said = describe(&succeed(&["undo", "--list"], self.primary()));
+        let is_entry = |word: &&str| {
+            let parts = word.split_once('-');
+            parts.is_some_and(|(at, id)| {
+                at.len() == 13
+                    && at.bytes().all(|b| b.is_ascii_digit())
+                    && id.len() == 8
+                    && id.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+        };
+        let words = said.split(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+        let newest = words.filter(is_entry).max();
+        newest.unwrap_or_else(|| panic!("{said}")).to_owned()
+    }
+
     /// Do `deed` in the checkout; the commit it made. The lock a kill left on
     /// the index goes first, as git's refusal says to do.
     fn worked_in(&self, deed: Deed) -> Option<String> {
         let app = self.app();
         std::fs::write(app.join("README"), TYPED).unwrap();
         std::fs::write(app.join("mine.txt"), TYPED).unwrap();
-        let Deed::Commit = deed else {
+        if let Deed::Edit = deed {
             return None;
-        };
+        }
         let lock = ["rev-parse", "--absolute-git-dir"];
         let lock = Path::new(&common::git_in(&app, &lock)).join("index.lock");
         if lock.exists() {
             std::fs::remove_file(lock).unwrap();
         }
-        common::git_in(&app, &["add", "."]);
+        common::git_in(&app, &["add", "README", "mine.txt"]);
+        if let Deed::Stage = deed {
+            return None;
+        }
         common::git_in(&app, &["commit", "-qm", "after the kill"]);
         Some(common::git_in(&app, &["rev-parse", "HEAD"]))
     }
 
-    /// A commit is kept on a branch, in a restore point or where the checkout
-    /// stands; an edit in its file or in a restore point.
-    fn assert_kept(&self, commit: Option<&str>, said: &str) {
+    /// What of a person's work is gone. A commit is kept on a branch, in a
+    /// restore point or where the checkout stands; an edit in its file or in a
+    /// restore point.
+    fn lost(&self, commit: Option<&str>, said: &str) -> Vec<String> {
         let home = self.primary().join(APP);
         let app = self.app();
         if let Some(commit) = commit {
@@ -104,12 +126,13 @@ impl Weave {
                 "refs/rwv/backup",
             ];
             let stands = app.exists() && common::git_in(&app, &["rev-parse", "HEAD"]) == commit;
-            assert!(stands || !common::git_in(&home, &refs).is_empty(), "{said}");
-            return;
+            let is_kept = stands || !common::git_in(&home, &refs).is_empty();
+            let lost = (!is_kept).then(|| format!("the commit is lost: {said}"));
+            return Vec::from_iter(lost);
         }
         let points = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
         let points = common::git_in(&home, &points);
-        for file in ["README", "mine.txt"] {
+        let is_lost = |file: &&str| {
             let in_place = std::fs::read_to_string(app.join(file)).is_ok_and(|t| t == TYPED);
             let in_a_point = points.lines().any(|point| {
                 let held = common::git()
@@ -119,8 +142,15 @@ impl Weave {
                     .unwrap();
                 held.stdout == TYPED.as_bytes()
             });
-            assert!(in_place || in_a_point, "{file} is lost: {said}");
-        }
+            !in_place && !in_a_point
+        };
+        let lost = ["README", "mine.txt"].into_iter().filter(is_lost);
+        lost.map(|file| format!("{file} is lost: {said}")).collect()
+    }
+
+    fn assert_kept(&self, commit: Option<&str>, said: &str) {
+        let lost = self.lost(commit, said);
+        assert!(lost.is_empty(), "{}", lost.join("\n"));
     }
 }
 
@@ -185,6 +215,162 @@ fn what_was_done_in_a_checkout_since_a_retire_was_killed_removing_it_is_kept() {
             let said = format!("{deed:?}, rwv {next:?}: {}", describe(&out));
             weave.assert_kept(commit.as_deref(), &said);
         }
+    }
+}
+
+/// A verb that has nothing to do with the seat an undo was killed in, and where
+/// it runs.
+const APART: [(&str, bool); 2] = [("lock", false), ("land", true)];
+
+impl Weave {
+    /// Two seats, of which the one with work was landed and retired; the entry
+    /// of that.
+    fn retired() -> (Self, String) {
+        let weave = Self::with_work();
+        let exclude = weave.primary().join(APP).join(".git/info/exclude");
+        std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+        std::fs::write(exclude, "*.log\n").unwrap();
+        let other = ["workweave", "create", "--project", "proj", "other"];
+        succeed(&other, weave.primary());
+        succeed(&["land", "--retire"], &weave.seat);
+        assert!(!weave.seat.exists());
+        let landed = weave.last_entry();
+        (weave, landed)
+    }
+
+    fn run_apart(&self, (verb, in_the_other_seat): (&str, bool)) -> std::process::Output {
+        let other = self.seat.with_file_name("proj--other");
+        let at = if in_the_other_seat {
+            &other
+        } else {
+            self.primary()
+        };
+        run(&[verb], at)
+    }
+
+    /// [`Weave::worked_in`], with a file git ignores.
+    fn worked_in_with_a_log(&self, deed: Deed) -> Option<String> {
+        let commit = self.worked_in(deed);
+        std::fs::write(self.app().join("mine.log"), TYPED).unwrap();
+        commit
+    }
+
+    fn assert_its_log_stands(&self, said: &str) {
+        let log = std::fs::read_to_string(self.app().join("mine.log"));
+        assert!(log.is_ok_and(|text| text == TYPED), "{said}");
+    }
+}
+
+#[test]
+fn what_was_done_in_a_checkout_since_an_undo_was_killed_making_it_again_is_kept() {
+    for point in ["create-added", "store-index", "store-marked"] {
+        for deed in [Deed::Edit, Deed::Stage, Deed::Commit] {
+            for next in APART {
+                let (weave, landed) = Weave::retired();
+                weave.killed(&["undo", &landed], weave.primary(), point);
+                assert!(weave.app().join(".git").exists(), "{point}");
+                let commit = weave.worked_in_with_a_log(deed);
+
+                let out = weave.run_apart(next);
+
+                let said = format!("{point}, {deed:?}, {next:?}: {}", describe(&out));
+                weave.assert_kept(commit.as_deref(), &said);
+                weave.assert_its_log_stands(&said);
+                if let ("store-marked", _) | (_, Deed::Stage | Deed::Commit) = (point, deed) {
+                    continue;
+                }
+                assert!(out.status.success(), "{said}");
+                let app = weave.app();
+                let used = format!("{} was used since", app.display());
+                assert!(said.contains(&used), "{said}");
+                let edits = common::git_in(&app, &["status", "--porcelain"]);
+                assert_eq!(edits, "M README\n?? mine.txt", "{said}");
+                assert_eq!(
+                    std::fs::read_to_string(app.join("work.txt")).unwrap(),
+                    "work\n",
+                    "{said}"
+                );
+                let on = common::git_in(&app, &["symbolic-ref", "--short", "HEAD"]);
+                assert_eq!(on, "proj--seat", "{said}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_checkout_an_undo_was_killed_making_again_is_whole_after_the_next_verb() {
+    for point in ["create-added", "store-index", "store-marked"] {
+        let (weave, landed) = Weave::retired();
+        weave.killed(&["undo", &landed], weave.primary(), point);
+
+        let said = describe(&weave.run_apart(APART[0]));
+
+        let app = weave.app();
+        assert!(said.contains("it is finished now\n"), "{point}: {said}");
+        let edits = common::git_in(&app, &["status", "--porcelain"]);
+        assert_eq!(edits, "", "{point}: {said}");
+        assert!(app.join("work.txt").exists(), "{point}: {said}");
+    }
+}
+
+/// An undo of an undo takes the checkout away that the first made again.
+#[test]
+fn what_was_done_in_a_checkout_since_an_undo_was_killed_removing_it_is_kept() {
+    for deed in [Deed::Edit, Deed::Stage, Deed::Commit] {
+        for next in APART {
+            let (weave, landed) = Weave::retired();
+            succeed(&["undo", &landed], weave.primary());
+            let undone = weave.last_entry();
+            assert_ne!(undone, landed);
+            weave.killed(&["undo", &undone], weave.primary(), "remove-marked");
+            assert!(weave.app().join("README").exists());
+            let commit = weave.worked_in_with_a_log(deed);
+
+            let out = weave.run_apart(next);
+
+            let said = format!("{deed:?}, {next:?}: {}", describe(&out));
+            weave.assert_kept(commit.as_deref(), &said);
+            weave.assert_its_log_stands(&said);
+        }
+    }
+}
+
+#[test]
+fn an_undo_refuses_to_make_a_checkout_where_a_person_works_in_a_half_made_one() {
+    let (weave, landed) = Weave::retired();
+    weave.killed(CREATE, weave.primary(), "create-added");
+    weave.worked_in_with_a_log(Deed::Edit);
+
+    let out = run(&["undo", &landed], weave.primary());
+
+    let said = describe(&out);
+    assert!(!out.status.success(), "{said}");
+    weave.assert_kept(None, &said);
+    weave.assert_its_log_stands(&said);
+    assert!(said.contains(&weave.app().display().to_string()), "{said}");
+}
+
+/// With a commit made since on the branch it moved, the undo cannot be finished,
+/// and so it is to be taken back.
+#[test]
+fn a_half_made_checkout_that_holds_a_persons_file_does_not_go_with_an_undo_taken_back() {
+    for next in APART {
+        let (weave, landed) = Weave::retired();
+        weave.killed(&["undo", &landed], weave.primary(), "create-added");
+        weave.worked_in_with_a_log(Deed::Edit);
+        let home = weave.primary().join(APP);
+        std::fs::write(home.join("README"), "moved on\n").unwrap();
+        common::git_in(&home, &["commit", "-qam", "moved on"]);
+
+        let out = weave.run_apart(next);
+
+        let said = format!("{next:?}: {}", describe(&out));
+        assert!(!out.status.success(), "{said}");
+        weave.assert_kept(None, &said);
+        weave.assert_its_log_stands(&said);
+        let app = weave.app().display().to_string();
+        assert!(said.contains(&app) && said.contains("mine.txt"), "{said}");
+        assert!(!said.contains("commit --all"), "{said}");
     }
 }
 

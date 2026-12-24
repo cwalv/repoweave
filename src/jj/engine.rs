@@ -800,6 +800,16 @@ impl Session {
         Self::open(dir)?.settle(settle, said)
     }
 
+    /// Stand HEAD of the checkout at `dir`, which is on `on`'s commit, on `on`.
+    /// Its files stay as they are.
+    pub(super) fn stand(dir: &Path, on: &On) -> Result<(), VcsError> {
+        let settle = Settle {
+            edits: Edits::Stay,
+            ..Settle::at(on.clone())
+        };
+        Self::open(dir)?.settle(settle, Said::of("rwv: make a checkout"))
+    }
+
     /// Forget this checkout as a jj workspace; its directory goes next.
     pub(super) fn forget_workspace(mut self) -> Result<(), VcsError> {
         let name = self.name();
