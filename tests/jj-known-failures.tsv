@@ -35,7 +35,8 @@ integrations hardlink_reference_members_test::deleting_a_seat_leaves_the_files_a
 integrations hardlink_reference_members_test::leaving_reference_gives_a_seat_private_writable_copies_and_leaves_the_other_read_only	jj	linux	always	rwv-nuq38.2: a new checkout's files are written in full, not shared with another seat's
 process workweave_index_concurrency_test::two_concurrent_creates_list_both_workweaves	jj	both	sometimes	rwv-x9bpl.20: two creates at once in one clone
 
-# The test is wrong on one system.
+# The test is wrong, on one system or now and then.
+lib jj::revert::tests::an_expiring_entry_that_holds_a_last_copy_becomes_a_restore_point	jj	both	sometimes	rwv-x9bpl.20: the test holds log ids to the order they were made in, and those of one millisecond sort by their random half
 weave add_remove_test::adopt_of_a_clone_whose_remote_renamed_its_default_names_the_new_one	both	macos	always	the fixture asks for an origin/HEAD that names a branch gone from the remote, and the git here mends it when it fetches
 lib jj::converting_tests::a_conflict_is_shown_in_each_files_own_form_and_stays_one	jj	linux	always	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian
 lib jj::converting_tests::a_file_is_written_by_the_attributes_of_the_commit_moved_to	jj	linux	always	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian
