@@ -191,7 +191,7 @@ def main():
     shutil.rmtree(tree, ignore_errors=True)
     os.makedirs(tree)
     archive = subprocess.Popen(["git", "-C", REPO, "archive", rev], stdout=subprocess.PIPE)
-    run(["tar", "-x", "-C", tree], stdin=archive.stdout)
+    run(["tar", "-xm", "-C", tree], stdin=archive.stdout)
     if archive.wait() != 0:
         die("git archive failed")
     diff = os.path.join(out, "changed.diff")
