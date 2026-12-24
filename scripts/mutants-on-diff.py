@@ -27,8 +27,11 @@ names those tests.
 Not part of CI and not part of scripts/ci-local.sh: run it on the machine that
 builds fast (`vm --cmd 'scripts/mutants-on-diff.py --base <rev>'`). The run is
 cut off after --limit minutes (default 60); the mutants not reached are listed.
-The status is 0 where no mutant is missed, 1 where one is, 2 where the run could
-not be made.
+The build runs without debug info and with CARGO_BUILD_JOBS=4 (set either in the
+environment to change it): linking many test binaries at once exhausts memory.
+A mutant whose build or test was killed by signal 9 is no result and is listed
+as KILLED. The status is 0 where no mutant is missed, 1 where one is, 2 where
+the run could not be made or a mutant was killed.
 """
 import argparse
 import collections
@@ -142,6 +145,9 @@ def main():
 
     sysroot_tool("llvm-profdata")
     env = dict(os.environ)
+    for key in ("CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"):
+        env.setdefault(key, "0")
+    env.setdefault("CARGO_BUILD_JOBS", "4")
     for pinned in ("mutants-pinned.sh", "nextest-pinned.sh"):
         pin = run([os.path.join(REPO, "scripts", pinned)], stdout=subprocess.PIPE).stdout.strip()
         if pin:
@@ -204,6 +210,15 @@ def main():
         ran = covered.get(entry["file"], set())
         return any(n in ran for n in range(span["start"]["line"], span["end"]["line"] + 1))
 
+    killed = []
+    log_dir = os.path.join(mutants_out, "log")
+    for name in sorted(os.listdir(log_dir)) if os.path.isdir(log_dir) else []:
+        text = open(os.path.join(log_dir, name), errors="replace").read()
+        if re.search(r"signal: 9\b|SIGKILL", text):
+            killed.append(name)
+    for name in killed:
+        print(f"KILLED (signal 9, not a result; run it again): {name}")
+
     missed = names("missed")
     for line in missed:
         entry = spans.get(line)
@@ -211,7 +226,7 @@ def main():
         print(f"MISSED ({how}): {line}")
     for line in names("timeout"):
         print(f"TIMEOUT: {line}")
-    return 1 if missed else 0
+    return 2 if killed else 1 if missed else 0
 
 
 if __name__ == "__main__":
