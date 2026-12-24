@@ -140,6 +140,7 @@ def main():
     if args.also:
         filterset = "(" + filterset + ") | " + " | ".join(f"({a})" for a in args.also)
 
+    sysroot_tool("llvm-profdata")
     env = dict(os.environ)
     for pinned in ("mutants-pinned.sh", "nextest-pinned.sh"):
         pin = run([os.path.join(REPO, "scripts", pinned)], stdout=subprocess.PIPE).stdout.strip()
