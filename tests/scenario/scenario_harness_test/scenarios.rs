@@ -27510,7 +27510,8 @@ pub fn a_sync_continued_after_its_carry_was_aborted_with_git_pins_what_app_holds
             .expect(Exit::refuses_kind(RefusalKind::OpParked))
             .claim(Claim::OutputContains("carrying 'w2' along")),
         Step::git(&ww("w1"), Repo::App, &["rebase", "--abort"]),
-        Step::rwv(&ww("w1"), &["sync", "--continue"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w1"), &["sync", "--continue"])
+            .expect(Exit::refuses_kind(RefusalKind::ReplayUnrecorded)),
     ];
     scenario(
         "stack: a sync continued after its carry was aborted with git pins what app holds",
