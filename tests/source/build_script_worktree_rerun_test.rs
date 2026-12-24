@@ -52,6 +52,12 @@ fn cargo_build_verbose_with(dir: &Path, target_dir: &Path, envs: &[(&str, &str)]
         .expect("cargo build failed to start")
 }
 
+/// Whether a `cargo build -v` log runs the build script, whose program is
+/// `build-script-build` or, from a newer cargo, `build_script_build`.
+fn ran_the_build_script(log: &str) -> bool {
+    log.contains("build-script-build`") || log.contains("build_script_build`")
+}
+
 /// Build twice with no changes in between in a worktree checkout, then move
 /// HEAD and build a third time.
 ///
@@ -107,7 +113,7 @@ fn build_script_rerun_survives_a_worktree_checkout() {
          worktree checkout; got:\n{unchanged_log}"
     );
     assert!(
-        !unchanged_log.contains("build-script-build`"),
+        !ran_the_build_script(&unchanged_log),
         "second build re-ran the build script with no source change — the \
          git rerun-if-changed pin is watching a path that does not exist in \
          this worktree checkout:\n{unchanged_log}"
@@ -142,7 +148,7 @@ fn build_script_rerun_survives_a_worktree_checkout() {
     let after_sibling_log = String::from_utf8_lossy(&after_sibling.stderr);
     assert!(
         after_sibling_log.contains("Fresh buildrs-worktree-probe")
-            && !after_sibling_log.contains("build-script-build`"),
+            && !ran_the_build_script(&after_sibling_log),
         "a commit, branch or refs/rwv write in a sibling worktree re-ran this \
          worktree's build script:\n{after_sibling_log}"
     );
@@ -159,7 +165,7 @@ fn build_script_rerun_survives_a_worktree_checkout() {
     );
     let after_commit_log = String::from_utf8_lossy(&after_commit.stderr);
     assert!(
-        after_commit_log.contains("build-script-build`"),
+        ran_the_build_script(&after_commit_log),
         "control failed: moving HEAD in the worktree should still re-run the \
          build script — if it doesn't, the fix stopped watching real git \
          state instead of resolving the path:\n{after_commit_log}"
