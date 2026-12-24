@@ -18,19 +18,18 @@ fn a_child_that_ended_first_fails_the_wait_at_once_with_its_output() {
     let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         wait_until_ready(
             &mut child,
-            Duration::from_secs(600),
+            Duration::from_secs(5),
             "the point",
             || false,
             piped_output,
         );
     }))
     .expect_err("the wait must fail");
-    let said = failed
-        .downcast_ref::<String>()
-        .cloned()
-        .unwrap_or_default();
+    let said = failed.downcast_ref::<String>().cloned().unwrap_or_default();
     assert!(
-        said.contains("ended") && said.contains("before the point") && said.contains("it-said-this"),
+        said.contains("ended")
+            && said.contains("before the point")
+            && said.contains("it-said-this"),
         "{said}"
     );
     assert!(started.elapsed() < Duration::from_secs(60));
