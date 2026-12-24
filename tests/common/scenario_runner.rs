@@ -1628,9 +1628,15 @@ pub fn run(mut scenario: Scenario) -> Report {
             Ran::StartOver(_) => unreachable!("a watch that is off never starts over"),
         };
     }
-    let through = |withheld: &mut BTreeSet<usize>, watch: &dyn Fn(&Sandbox, BTreeSet<usize>) -> Watch<'_>| loop {
+    let through = |withheld: &mut BTreeSet<usize>,
+                   watch: &dyn Fn(&Sandbox, BTreeSet<usize>) -> Watch<'_>| loop {
         let sandbox = Sandbox::new(scenario.seed.clone());
-        match run_watched(&sandbox, scenario.name, steps(), watch(&sandbox, withheld.clone())) {
+        match run_watched(
+            &sandbox,
+            scenario.name,
+            steps(),
+            watch(&sandbox, withheld.clone()),
+        ) {
             Ran::Through(report, first) => break (report, first),
             Ran::StartOver(indices) => {
                 let before = withheld.len();
@@ -1653,7 +1659,9 @@ pub fn run(mut scenario: Scenario) -> Report {
     let Some(first) = first else {
         return report;
     };
-    let (collided, _) = through(&mut withheld, &|sb, w| Watch::colliding(sb, first.clone(), w));
+    let (collided, _) = through(&mut withheld, &|sb, w| {
+        Watch::colliding(sb, first.clone(), w)
+    });
     let already = |label: &str, v: &Violation| {
         report.violations.iter().any(|(was, seen)| {
             was == label
@@ -1670,11 +1678,13 @@ pub fn run(mut scenario: Scenario) -> Report {
         .map(|(label, v)| (format!("collision run: {label}"), v))
         .collect();
     report.violations.extend(new);
-    report.unmet.extend(collided.unmet.into_iter().filter_map(|(label, why)| {
-        label
-            .strip_prefix(KNOWN_LOSS_LABEL)
-            .map(|label| (format!("collision run: {label}"), why))
-    }));
+    report
+        .unmet
+        .extend(collided.unmet.into_iter().filter_map(|(label, why)| {
+            label
+                .strip_prefix(KNOWN_LOSS_LABEL)
+                .map(|label| (format!("collision run: {label}"), why))
+        }));
     report
 }
 
@@ -1698,7 +1708,9 @@ fn run_steps(sandbox: &Sandbox, name: &'static str, steps: impl Iterator<Item = 
     };
     match run_watched(sandbox, name, steps, watch) {
         Ran::Through(report, _) => known_losses_labelled(report),
-        Ran::StartOver(_) => unreachable!("a watch over a sandbox the caller built never starts over"),
+        Ran::StartOver(_) => {
+            unreachable!("a watch over a sandbox the caller built never starts over")
+        }
     }
 }
 
@@ -1757,6 +1769,7 @@ fn run_watched(
             step.action.runs_rwv() && !matches!(step.action, Action::Release(_)),
             run.held.is_empty(),
         );
+        let printed_before = (run.last_rwv_output.clone(), run.last_rwv_raw.clone());
         let (succeeded, printed, after, unmet) = loop {
             let unmoved: Vec<(Captured, Place, String)> = step
                 .expect
@@ -1807,8 +1820,8 @@ fn run_watched(
             if unmet.is_empty() {
                 break (succeeded, printed, after, unmet);
             }
-            let runs_again = run.held.is_empty()
-                && !matches!(step.action, Action::Release(_) | Action::Kill(_));
+            let runs_again =
+                run.held.is_empty() && !matches!(step.action, Action::Release(_) | Action::Kill(_));
             let untouched = runs_again && after == before;
             match watch.went_otherwise(index, &step.label, &output, untouched) {
                 None => break (succeeded, printed, after, unmet),
@@ -1817,6 +1830,7 @@ fn run_watched(
                     return Ran::StartOver((0..=through).collect())
                 }
                 Some(Verdict::RunAgain) => {
+                    (run.last_rwv_output, run.last_rwv_raw) = printed_before.clone();
                     if let Action::RwvPaused { handle, .. } = &step.action {
                         let _ = std::fs::remove_dir_all(sandbox.root.join("pause").join(handle));
                     }
@@ -1850,7 +1864,9 @@ fn run_watched(
         for (label, why) in
             scenario_content::known(scenario_content::KNOWN_LOSSES, name, pass, &mut losses)
         {
-            report.unmet.push((format!("{KNOWN_LOSS_LABEL}{label}"), why));
+            report
+                .unmet
+                .push((format!("{KNOWN_LOSS_LABEL}{label}"), why));
         }
     }
     report.violations.extend(
@@ -1859,7 +1875,9 @@ fn run_watched(
             .map(|(label, lost)| (label, Violation::ContentLost(lost))),
     );
     if pass == Pass::Collision {
-        report.unmet.retain(|(label, _)| label.starts_with(KNOWN_LOSS_LABEL));
+        report
+            .unmet
+            .retain(|(label, _)| label.starts_with(KNOWN_LOSS_LABEL));
     }
     report.marks = std::mem::take(&mut run.marks);
     Ran::Through(report, watch.first_run())

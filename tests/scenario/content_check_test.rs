@@ -48,7 +48,9 @@ fn every_checkout_gets_an_untracked_canary() {
         let checkout = sandbox.checkout(&Place::Primary(Machine::A), repo);
         let status = sandbox.git_ok(&checkout, &["status", "--porcelain"]);
         assert!(
-            status.lines().any(|l| l == format!("?? {CANARY_UNTRACKED}")),
+            status
+                .lines()
+                .any(|l| l == format!("?? {CANARY_UNTRACKED}")),
             "{}: {status}",
             repo.name()
         );
@@ -172,5 +174,9 @@ fn a_listed_loss_is_not_counted_and_a_listed_loss_that_kept_fails_the_run() {
     assert_eq!(stale[0].0, "rwv land");
     let mut plain = vec![loss("rwv sync", "gen.lock")];
     assert!(known(&listed, "s", Pass::Plain, &mut plain).is_empty());
-    assert_eq!(plain.len(), 1, "a collision entry says nothing of the plain run");
+    assert_eq!(
+        plain.len(),
+        1,
+        "a collision entry says nothing of the plain run"
+    );
 }

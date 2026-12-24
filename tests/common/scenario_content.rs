@@ -98,10 +98,7 @@ pub fn repeat_line() -> Option<String> {
     if !content_wanted() {
         return None;
     }
-    let test = std::thread::current()
-        .name()
-        .unwrap_or("<test>")
-        .to_owned();
+    let test = std::thread::current().name().unwrap_or("<test>").to_owned();
     let switch = if collisions_wanted() {
         COLLISIONS_VAR
     } else {
@@ -275,9 +272,7 @@ pub fn contents(sandbox: &Sandbox) -> Contents {
             let record = String::from_utf8_lossy(record);
             if let Some(oid) = record.strip_prefix("# branch.oid ") {
                 if oid != "(initial)" {
-                    contents
-                        .heads
-                        .insert((place.clone(), repo), oid.to_owned());
+                    contents.heads.insert((place.clone(), repo), oid.to_owned());
                 }
                 continue;
             }
@@ -293,7 +288,11 @@ pub fn contents(sandbox: &Sandbox) -> Contents {
                     let xy = fields[1].as_bytes();
                     let (index_oid, path) = (fields[7], fields[8]);
                     if matches!(xy[0], b'M' | b'A' | b'T') && !stopped {
-                        add(path, Held::Staged, Some(Content::Blob(index_oid.to_owned())));
+                        add(
+                            path,
+                            Held::Staged,
+                            Some(Content::Blob(index_oid.to_owned())),
+                        );
                     }
                     if matches!(xy[1], b'M' | b'T' | b'A') {
                         add(path, Held::Edited, file(path));
@@ -339,7 +338,12 @@ fn stopped_in(checkout: &Path) -> bool {
 /// The content of every item of `before` that is neither in its place in
 /// `after` nor anywhere else it can be had again, the paths `may_drop`
 /// names left out.
-pub fn lost(sandbox: &Sandbox, before: &Contents, after: &Contents, may_drop: &[String]) -> Vec<Lost> {
+pub fn lost(
+    sandbox: &Sandbox,
+    before: &Contents,
+    after: &Contents,
+    may_drop: &[String],
+) -> Vec<Lost> {
     let in_place = |item: &Item| match &item.content {
         Content::File(bytes) => {
             read_content(&sandbox.checkout(&item.place, item.repo).join(&item.path)).as_ref()
@@ -463,11 +467,12 @@ pub fn first_refusal(output: &str) -> String {
         .to_owned()
 }
 
-fn announce_rerun(pass: Pass, label: &str, output: &str) {
-    let line = format!(
-        "STARTED OVER with nothing planted before ({pass:?}): {label} / {}",
-        first_refusal(output)
-    );
+fn announce_rerun(pass: Pass, verdict: Verdict, label: &str, output: &str) {
+    let what = match verdict {
+        Verdict::RunAgain => "RAN AGAIN without the planted files",
+        Verdict::StartOver | Verdict::StartOverThrough(_) => "STARTED OVER with nothing planted",
+    };
+    let line = format!("{what} ({pass:?}): {label} / {}", first_refusal(output));
     eprintln!("{line}");
     tally(&line);
 }
@@ -530,6 +535,8 @@ pub struct Watch<'a> {
     before: Contents,
     ops_before: BTreeSet<PathBuf>,
     planted: Vec<Planted>,
+    /// The step that ran again without what was planted.
+    ran_again: Option<usize>,
 }
 
 impl<'a> Watch<'a> {
@@ -555,10 +562,19 @@ impl<'a> Watch<'a> {
     }
 
     pub fn recording(sandbox: &'a Sandbox, withheld: BTreeSet<usize>) -> Watch<'a> {
-        Watch::with(sandbox, Mode::Recording(FirstRun::default()), true, withheld)
+        Watch::with(
+            sandbox,
+            Mode::Recording(FirstRun::default()),
+            true,
+            withheld,
+        )
     }
 
-    pub fn colliding(sandbox: &'a Sandbox, first: FirstRun, withheld: BTreeSet<usize>) -> Watch<'a> {
+    pub fn colliding(
+        sandbox: &'a Sandbox,
+        first: FirstRun,
+        withheld: BTreeSet<usize>,
+    ) -> Watch<'a> {
         Watch::with(sandbox, Mode::Colliding(first), true, withheld)
     }
 
@@ -573,6 +589,7 @@ impl<'a> Watch<'a> {
             before: Contents::default(),
             ops_before: BTreeSet::new(),
             planted: Vec::new(),
+            ran_again: None,
         }
     }
 
@@ -672,7 +689,8 @@ impl<'a> Watch<'a> {
     /// they were (`untouched`, the caller's part of that), or the scenario
     /// starts over with nothing planted before it. A step that went
     /// otherwise with nothing planted for it starts over with nothing
-    /// planted before it or any step before it.
+    /// planted before it or any step before it, as does one that ran again
+    /// without what was planted and still went otherwise.
     pub fn went_otherwise(
         &mut self,
         index: usize,
@@ -683,12 +701,12 @@ impl<'a> Watch<'a> {
         if !self.fresh {
             return None;
         }
-        if self.withheld.contains(&index) {
+        if self.withheld.contains(&index) || self.ran_again == Some(index) {
             let all_withheld = (0..=index).all(|i| self.withheld.contains(&i));
             if all_withheld || self.canaries.is_empty() {
                 return None;
             }
-            announce_rerun(self.pass(), label, output);
+            announce_rerun(self.pass(), Verdict::StartOverThrough(index), label, output);
             return Some(Verdict::StartOverThrough(index));
         }
         let in_place = |p: &Planted| read_content(&p.file).as_ref() == Some(&p.content);
@@ -696,7 +714,6 @@ impl<'a> Watch<'a> {
         if !self.planted.iter().all(in_place) || (self.planted.is_empty() && canaries.is_empty()) {
             return None;
         }
-        announce_rerun(self.pass(), label, output);
         let now = contents(self.sandbox);
         let left_alone = untouched
             && now == self.before
@@ -705,9 +722,15 @@ impl<'a> Watch<'a> {
                 .iter()
                 .any(|(_, _, checkout)| stopped_in(checkout));
         if !left_alone {
+            announce_rerun(self.pass(), Verdict::StartOver, label, output);
             return Some(Verdict::StartOver);
         }
-        for planted in std::mem::take(&mut self.planted).into_iter().chain(canaries) {
+        announce_rerun(self.pass(), Verdict::RunAgain, label, output);
+        self.ran_again = Some(index);
+        for planted in std::mem::take(&mut self.planted)
+            .into_iter()
+            .chain(canaries)
+        {
             std::fs::remove_file(&planted.file).unwrap();
         }
         self.before = contents(self.sandbox);
@@ -747,11 +770,7 @@ impl<'a> Watch<'a> {
 
     /// What the step lost, judged unless it ran git by hand; and in the
     /// first of a collision pair, what it added.
-    pub fn after_step(
-        &mut self,
-        by_hand: bool,
-        may_drop: &[String],
-    ) -> Vec<Lost> {
+    pub fn after_step(&mut self, by_hand: bool, may_drop: &[String]) -> Vec<Lost> {
         if !self.is_on() {
             return Vec::new();
         }
