@@ -634,10 +634,34 @@ fn entries(names: &[&str]) -> String {
     names.iter().map(entry).collect()
 }
 
+/// The entry changed on one side is gone on the other, beside one that reads
+/// alike.
 #[test]
-fn a_change_of_an_entry_main_took_out_stops_where_gits_own_merge_does() {
+fn a_change_of_an_entry_main_took_out_stops_whatever_diff_git_is_set_to() {
     let f = Fixture::new();
     let d = f.dir();
+    commit(d, "list", &entries(&["app", "docs"]), "list");
+    git(d, &["branch", "side"]);
+    commit(d, "list", &entries(&["docs", "lib"]), "lib for app");
+    git(d, &["switch", "-q", "side"]);
+    let side = commit(d, "list", &entries(&["app fork", "docs"]), "fork app");
+    git(d, &["switch", "-q", "main"]);
+    for algorithm in ["histogram", "myers"] {
+        git(d, &["config", "diff.algorithm", algorithm]);
+        match f.copy(&[&side], Conclude::ByVcs, &key()) {
+            Integrated::Stopped { conflicts, .. } => assert_eq!(conflicts[0].path, "list"),
+            other => panic!("{algorithm}: {other:?}"),
+        }
+        git(d, &["cherry-pick", "--abort"]);
+    }
+}
+
+/// `merge=union` never stops, so a change laid on the wrong lines is not seen.
+#[test]
+fn a_union_of_entries_that_read_alike_is_the_one_git_makes() {
+    let f = Fixture::new();
+    let d = f.dir();
+    commit(d, ".gitattributes", "list merge=union\n", "union");
     commit(d, "list", &entries(&["app", "docs"]), "list");
     git(d, &["branch", "side"]);
     let start = commit(d, "list", &entries(&["docs", "lib"]), "lib for app");
@@ -646,40 +670,17 @@ fn a_change_of_an_entry_main_took_out_stops_where_gits_own_merge_does() {
     git(d, &["switch", "-q", "main"]);
 
     let list = || std::fs::read_to_string(d.join("list")).unwrap();
-    for (algorithm, stops) in [
-        (None, true),
-        (Some("histogram"), true),
-        (Some("patience"), true),
-        (Some("myers"), false),
-    ] {
-        if let Some(name) = algorithm {
-            git(d, &["config", "diff.algorithm", name]);
-        }
-        let gits = git_out(d, &["cherry-pick", side.as_str()]);
-        assert_eq!(gits.status.success(), !stops, "{algorithm:?}: {gits:?}");
-        let left = list();
-        if stops {
-            git(d, &["cherry-pick", "--abort"]);
-        }
-        git(d, &["reset", "-q", "--hard", start.as_str()]);
-
-        let copied = f.copy(&[&side], Conclude::ByVcs, &key());
-        match (copied, stops) {
-            (Integrated::Stopped { conflicts, .. }, true) => {
-                assert_eq!(conflicts[0].path, "list");
-                git(d, &["cherry-pick", "--abort"]);
-            }
-            (Integrated::Done { .. }, false) => assert_eq!(list(), left),
-            (other, _) => panic!("{algorithm:?}: {other:?}"),
-        }
-        git(d, &["reset", "-q", "--hard", start.as_str()]);
-    }
+    git(d, &["cherry-pick", side.as_str()]);
+    let gits = list();
+    git(d, &["reset", "-q", "--hard", start.as_str()]);
+    let copied = f.copy(&[&side], Conclude::ByVcs, &key());
+    assert!(matches!(copied, Integrated::Done { .. }), "{copied:?}");
+    assert_eq!(list(), gits);
 }
 
 /// `side` and `main` each took the other's first commit in, so they have two
 /// merge bases, and only one of them holds the setting `main` took back.
-#[test]
-fn a_member_setting_taken_back_after_both_had_it_stays_out_beside_a_conflict() {
+fn assert_stays_out_beside_a_conflict(path: &str) {
     let tmp = crate::tempdir().unwrap();
     let d = tmp.path();
     let entry = |name: &str, more: &str| {
@@ -693,15 +694,14 @@ fn a_member_setting_taken_back_after_both_had_it_stays_out_beside_a_conflict() {
         head + &entry("app", app) + &entry("docs", "") + &entry("lib", lib)
     };
     let (set, merge) = ("recurse-submodules = false\n", "history = \"merge\"\n");
-    let toml = "rwv.toml";
     git(d, &["init", "-q", "-b", "main"]);
-    commit(d, toml, &of("", ""), "base");
+    commit(d, path, &of("", ""), "base");
     git(d, &["switch", "-q", "-c", "side"]);
-    let theirs = commit(d, toml, &of("", set), "set");
+    let theirs = commit(d, path, &of("", set), "set");
     git(d, &["switch", "-q", "main"]);
-    let ours = commit(d, toml, &of(merge, ""), "app");
+    let ours = commit(d, path, &of(merge, ""), "app");
     git(d, &["merge", "-q", "--no-edit", theirs.as_str()]);
-    commit(d, toml, &of(merge, ""), "take it back");
+    commit(d, path, &of(merge, ""), "take it back");
     commit(d, "f", "main\n", "f");
     git(d, &["switch", "-q", "side"]);
     git(d, &["merge", "-q", "--no-edit", ours.as_str()]);
@@ -719,9 +719,19 @@ fn a_member_setting_taken_back_after_both_had_it_stays_out_beside_a_conflict() {
         let made = super::merged_tree(&session, &id(d, onto), &id(d, from), &derived).unwrap();
         let stop = made.stop.unwrap();
         assert_eq!(stop.stages.keys().collect::<Vec<_>>(), ["f"]);
-        let held = git(d, &["show", &format!("{}:{toml}", stop.tree)]);
+        let held = git(d, &["show", &format!("{}:{path}", stop.tree)]);
         assert_eq!(held, of(merge, "").trim(), "{from} into {onto}");
     }
+}
+
+#[test]
+fn a_member_setting_taken_back_after_both_had_it_stays_out_beside_a_conflict() {
+    assert_stays_out_beside_a_conflict("rwv.toml");
+}
+
+#[test]
+fn a_line_taken_back_after_both_had_it_stays_out_beside_a_conflict() {
+    assert_stays_out_beside_a_conflict("list");
 }
 
 #[cfg(unix)]

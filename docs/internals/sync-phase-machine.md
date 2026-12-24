@@ -645,12 +645,12 @@ members' histories are given, are left to rwv the same way. Two entries that rea
 alike are why: a merge of lines, git's, gix's or jj's, can put a change of one
 member on another and call itself clean.
 
-Any other file both sides changed is merged by jj, and by gix where jj finds a
-conflict, with the histogram diff unless git's config names another in
-`diff.algorithm`, as `git` does. Where a change could stand at any of some lines
-alike, `git` moves it as far down as it goes before it looks whether two changes
-meet; gix and jj do not, so such a merge can be clean where `git` stops
-(`src/jj/integrate/as_git_tests.rs` holds how often).
+The text of any other file is merged by jj alone. Where jj finds a conflict, gix
+says which files belong together, a file renamed on one side with the one
+changed on the other, and makes the merges that are no text's: by a driver, of
+binary content, of a link. git merges some texts jj stops on and stops on some
+jj merges, since each has its own way to pair lines that read alike; no setting
+of git's changes what jj does.
 
 A person's own `jj` asks nobody. A `jj rebase` typed there merges `rwv.toml` as
 text, a conflict rwv left in it included: `jj st` shows the conflict, and the

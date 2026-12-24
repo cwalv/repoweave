@@ -1,4 +1,5 @@
-//! Merges as a verb makes them, compared with those git makes of the same trees.
+//! Merges as a verb makes them, compared with those jj makes of the same texts
+//! and git of the same trees.
 
 use super::tests::git;
 use super::*;
@@ -90,114 +91,6 @@ impl Compared {
             .join("\n")
     }
 
-    /// The changes from `base` to `side` as git finds them by `algorithm`;
-    /// its own merge goes by `histogram`.
-    fn hunks(&self, algorithm: &str, base: &str, side: &str) -> Vec<Hunk> {
-        let git_repo = &self.session.git;
-        let blob = |text: &str| git_repo.write_blob(text).unwrap().to_string();
-        let said = git(
-            self.dir.path(),
-            &[
-                "diff",
-                "--text",
-                "--no-ext-diff",
-                "--no-indent-heuristic",
-                &format!("--diff-algorithm={algorithm}"),
-                "-U0",
-                &blob(base),
-                &blob(side),
-            ],
-        );
-        let range = |range: &str| {
-            let (at, count) = range[1..].split_once(',').unwrap_or((&range[1..], "1"));
-            let (at, count): (usize, usize) = (at.parse().unwrap(), count.parse().unwrap());
-            (at - usize::from(count > 0), count)
-        };
-        let heads = said.lines().filter_map(|line| line.strip_prefix("@@ "));
-        heads
-            .map(|head| {
-                let mut ranges = head.split(' ');
-                let (at, out) = range(ranges.next().unwrap());
-                let (to, put) = range(ranges.next().unwrap());
-                (at, out, to, put)
-            })
-            .collect()
-    }
-
-    /// [`Compared::hunks`] by histogram of what is left of the texts without
-    /// the lines both begin with and both end with. gix sets those aside
-    /// first; git does not, and can take some of them for changed.
-    fn hunks_within(&self, base: &str, side: &str) -> Vec<Hunk> {
-        let (from, to) = (lines(base), lines(side));
-        let alike = |(a, b): &(&&str, &&str)| a == b;
-        let head = from.iter().zip(&to).take_while(alike).count();
-        let ends = from[head..].iter().rev().zip(to[head..].iter().rev());
-        let tail = ends.take_while(alike).count();
-        let within = |of: &[&str]| of[head..of.len() - tail].concat();
-        let hunks = self.hunks("histogram", &within(&from), &within(&to));
-        let shifted = |(at, out, to, put): Hunk| (at + head, out, to + head, put);
-        hunks.into_iter().map(shifted).collect()
-    }
-
-    /// What is wrong with the texts of `case` as the reason why `ours` is not
-    /// `gits`. Some change must be able to stand at more than one place among
-    /// lines alike, or be taken for more lines than it needs. Of gix's merge,
-    /// whose diff is git's, more must hold: it is what git's changes come to
-    /// with each at one of its places, and where git stops, no other text is.
-    fn has_no_cause(&self, case: &Case, (ours, by): (&Made, By), gits: &Made) -> Option<String> {
-        let texts = case.each_ref().map(|files| files.get("f"));
-        let [Some(base), Some(our_side), Some(their_side)] = texts else {
-            return Some("more than a text differs".to_owned());
-        };
-        let base_lines = lines(base);
-        let [our_places, their_places] = [our_side, their_side].map(|side| {
-            let mut found = vec![
-                self.hunks("histogram", base, side),
-                self.hunks_within(base, side),
-            ];
-            if by == By::Jj {
-                found.push(self.hunks("minimal", base, side));
-            }
-            let places = |hunks| placed(hunks, &base_lines, &lines(side));
-            found.into_iter().flat_map(places).collect::<BTreeSet<_>>()
-        });
-        if by == By::Jj {
-            let one = our_places.len() == 1 && their_places.len() == 1;
-            return one.then(|| "each change has one place".to_owned());
-        }
-        let (our_lines, their_lines) = (lines(our_side), lines(their_side));
-        let mut texts = BTreeSet::new();
-        for ours in &our_places {
-            for theirs in &their_places {
-                texts.insert(merged(
-                    &base_lines,
-                    [(ours, &our_lines), (theirs, &their_lines)],
-                ));
-            }
-        }
-        if ![ours, gits]
-            .iter()
-            .all(|made| texts.contains(&self.text(made)))
-        {
-            return Some(format!(
-                "no places of the changes come to it, but to {texts:#?}"
-            ));
-        }
-        let guessed = matches!(gits, Made::Stopped(_)) && texts.iter().flatten().count() > 1;
-        guessed.then(|| format!("the changes can come to more than one text: {texts:#?}"))
-    }
-
-    /// The one file of a clean merge.
-    fn text(&self, made: &Made) -> Option<String> {
-        let Made::Clean(tree) = made else {
-            return None;
-        };
-        let tree = self.session.git.find_tree(*tree).unwrap();
-        let file = tree.lookup_entry_by_path("f").unwrap().unwrap();
-        Some(String::from_utf8(file.object().unwrap().data.clone()).unwrap())
-    }
-
-    /// What git makes of each case, all in one process.
     fn gits(&self, cases: &[[gix::ObjectId; 3]]) -> Vec<Made> {
         let mut asked = String::new();
         for trees in cases {
@@ -232,17 +125,21 @@ impl Compared {
         made
     }
 
-    /// What a verb makes of `trees`, and by whose merge.
-    fn ours(&self, trees: [gix::ObjectId; 3]) -> (Made, By) {
+    /// What a verb makes of `trees`.
+    fn ours(&self, trees: [gix::ObjectId; 3]) -> Made {
+        match self.made(trees) {
+            (Made::Stopped(none), tree) if none.is_empty() => Made::Clean(tree),
+            (stopped, _) => stopped,
+        }
+    }
+
+    /// The versions of the paths in conflict, if any, and the tree beside them.
+    fn made(&self, trees: [gix::ObjectId; 3]) -> (Made, gix::ObjectId) {
         let session = &self.session;
         let [base, ours, theirs] = trees.map(|id| engine::tree_at(session, id));
         let labelled = [&ours, &base, &theirs].map(|tree| (tree.clone(), String::new()));
         let merged = MergedTree::merge(Merge::from_vec(labelled.to_vec()));
         let merged = merged.block_on().unwrap();
-        let by = match merged.has_conflict() {
-            true => By::Gix,
-            false => By::Jj,
-        };
         let declared_in = crate::jj::commit_id(session.git.head_id().unwrap().detach());
         let labels = ["ours", "base", "theirs"];
         let sides = (&base, &ours, &theirs);
@@ -250,143 +147,35 @@ impl Compared {
         let made = made.unwrap();
         let Some(stop) = made.stop else {
             let tree = engine::tree_id(&made.tree).unwrap();
-            return (Made::Clean(tree), by);
+            return (Made::Stopped(BTreeSet::new()), tree);
         };
         let mut stages = BTreeSet::new();
-        for (path, versions) in stop.stages {
+        for (path, versions) in &stop.stages {
             for (stage, version) in (1..).zip(versions) {
                 if let Some((mode, id)) = version {
                     stages.insert(format!("{:o} {id} {stage}\t{path}", mode.bits()));
                 }
             }
         }
-        (Made::Stopped(stages), by)
+        (Made::Stopped(stages), stop.tree)
     }
-}
 
-/// Whose merge a verb took.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum By {
-    Jj,
-    Gix,
-}
-
-/// How a merge differs from git's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Differs {
-    CleanWhereGitStops,
-    CleanWithOtherText,
-    StopsWhereGitIsClean,
-    StopsElsewhere,
-}
-
-fn differs(ours: &Made, gits: &Made) -> Option<Differs> {
-    match (ours, gits) {
-        _ if ours == gits => None,
-        (Made::Clean(_), Made::Stopped(_)) => Some(Differs::CleanWhereGitStops),
-        (Made::Clean(_), Made::Clean(_)) => Some(Differs::CleanWithOtherText),
-        (Made::Stopped(_), Made::Clean(_)) => Some(Differs::StopsWhereGitIsClean),
-        (Made::Stopped(_), Made::Stopped(_)) => Some(Differs::StopsElsewhere),
-    }
-}
-
-/// A change git's diff finds: the lines it takes out of the base, by where they
-/// begin and how many, and those it puts there, by the same of the side's.
-type Hunk = (usize, usize, usize, usize);
-
-fn lines(text: &str) -> Vec<&str> {
-    text.split_inclusive('\n').collect()
-}
-
-/// `hunks` with each at every place it can stand among lines alike. One that
-/// puts lines for others stands at one place.
-fn placed(hunks: Vec<Hunk>, base: &[&str], side: &[&str]) -> BTreeSet<Vec<Hunk>> {
-    let mut found = BTreeSet::new();
-    let mut open = vec![hunks];
-    while let Some(hunks) = open.pop() {
-        if !found.insert(hunks.clone()) {
-            continue;
+    /// The stop at every path of `case`, each side's version whole.
+    fn stopped(&self, case: &Case) -> Made {
+        let mut stages = BTreeSet::new();
+        for (stage, files) in (1..).zip(case) {
+            let entries = index::entries_of_tree(&self.session.git, self.tree(files)).unwrap();
+            let entries = entries.into_iter();
+            stages.extend(entries.map(|(path, (_, id))| format!("100644 {id} {stage}\t{path}")));
         }
-        for (n, &(at, out, to, put)) in hunks.iter().enumerate() {
-            let (moved, from, count) = match (out, put) {
-                (_, 0) => (base, at, out),
-                (0, _) => (side, to, put),
-                _ => continue,
-            };
-            let least = n.checked_sub(1).map_or(0, |n| hunks[n].0 + hunks[n].1);
-            let most = hunks.get(n + 1).map_or(base.len(), |next| next.0);
-            let mut stand = |at, to| {
-                let mut hunks = hunks.clone();
-                hunks[n] = (at, out, to, put);
-                open.push(hunks);
-            };
-            if at > least && moved[from - 1] == moved[from + count - 1] {
-                stand(at - 1, to - 1);
-            }
-            if at + out < most && moved[from] == moved[from + count] {
-                stand(at + 1, to + 1);
-            }
-        }
+        Made::Stopped(stages)
     }
-    found
-}
 
-/// The merge of two sets of changes to `base`; `None` where two of them meet.
-fn merged(base: &[&str], sides: [(&[Hunk], &[&str]); 2]) -> Option<String> {
-    let mut changes: Vec<(usize, usize, &[&str], usize)> = Vec::new();
-    for (n, (hunks, side)) in sides.into_iter().enumerate() {
-        let change = |&(at, out, to, put): &Hunk| (at, at + out, &side[to..to + put], n);
-        changes.extend(hunks.iter().map(change));
+    fn text_in(&self, tree: gix::ObjectId, path: &str) -> Option<String> {
+        let entries = index::entries_of_tree(&self.session.git, tree).unwrap();
+        let text = |(_, id)| String::from_utf8(index::text(&self.session.git, id).unwrap());
+        entries.get(path).map(|entry| text(*entry).unwrap())
     }
-    changes.sort_by_key(|(at, end, ..)| (*at, *end));
-    let (mut text, mut done) = (String::new(), 0);
-    let mut last: Option<(usize, usize, &[&str], usize)> = None;
-    for change in changes {
-        let (at, end, put, side) = change;
-        if let Some((last_at, last_end, last_put, _)) = last.filter(|last| last.3 != side) {
-            if (last_at, last_end, last_put) == (at, end, put) {
-                continue;
-            }
-            if at <= last_end {
-                return None;
-            }
-        }
-        text.extend(base[done..at].iter().chain(put).copied());
-        (done, last) = (end, Some(change));
-    }
-    text.extend(base[done..].iter().copied());
-    Some(text)
-}
-
-/// The cases of `cases` that differ, by how and by whose merge, the smallest
-/// first. One the texts give no reason for fails.
-fn compare(cases: &[Case]) -> BTreeMap<(Differs, By), Vec<String>> {
-    let compared = Compared::new();
-    let trees = |case: &Case| case.each_ref().map(|files| compared.tree(files));
-    let trees: Vec<_> = cases.iter().map(trees).collect();
-    let mut found: BTreeMap<(Differs, By), Vec<String>> = BTreeMap::new();
-    let mut uncaused = Vec::new();
-    for (n, gits) in compared.gits(&trees).iter().enumerate() {
-        let (ours, by) = compared.ours(trees[n]);
-        let Some(how) = differs(&ours, gits) else {
-            continue;
-        };
-        let said = format!(
-            "case {n} of seed {SEED:#x}: {:#?}\nours {}\ngit's {}",
-            cases[n],
-            compared.shown(&ours),
-            compared.shown(gits),
-        );
-        if let Some(why) = compared.has_no_cause(&cases[n], (&ours, by), gits) {
-            uncaused.push(format!("{how:?} by {by:?}, {why}\n{said}"));
-        }
-        found.entry((how, by)).or_default().push(said);
-    }
-    assert!(uncaused.is_empty(), "{}", uncaused.join("\n"));
-    for said in found.values_mut() {
-        said.sort_by_key(String::len);
-    }
-    found
 }
 
 /// Lines most of which stand in the text more than once.
@@ -446,71 +235,79 @@ fn one_file(texts: [String; 3]) -> Case {
     texts.map(|text| Files::from([("f".to_owned(), text)]))
 }
 
-/// The known differences are of changes among lines alike, which can stand at
-/// more than one of them. git moves each as far down as it goes before it looks
-/// whether two meet; gix leaves them where its diff found them, and jj has a
-/// diff of its own.
+/// `case` with a second file no engine merges.
+fn beside_a_clash(case: &Case) -> Case {
+    let mut texts = ["base\n", "ours\n", "theirs\n"].into_iter();
+    case.clone().map(|mut files| {
+        files.insert("clash".to_owned(), texts.next().unwrap().to_owned());
+        files
+    })
+}
+
 #[test]
-fn a_text_both_sides_changed_merges_as_git_merges_it_but_for_the_known_cases() {
-    let mut rng = Rng(SEED);
-    let mut cases = Vec::new();
-    while cases.len() < 800 {
-        let base = some_lines(&mut rng);
-        let sides = [edited(&mut rng, &base), edited(&mut rng, &base)];
-        let end = rng.pick(&["\n", "\n", "\n", "\r\n"]);
-        let mut text = |lines: &[String]| {
-            let ends = rng.below(8) > 0;
-            joined(lines, end, ends)
+fn a_text_both_sides_changed_merges_as_jj_merges_it_also_beside_a_conflict() {
+    let compared = Compared::new();
+    let options = compared.session.repo.store().merge_options();
+    let cases = text_cases();
+    let trees = |case: &Case| case.each_ref().map(|files| compared.tree(files));
+    let gits = compared.gits(&cases.iter().map(trees).collect::<Vec<_>>());
+    let mut apart: BTreeMap<&str, usize> = BTreeMap::new();
+    for (n, case) in cases.iter().enumerate() {
+        let [base, ours, theirs] = case.each_ref().map(|files| files["f"].as_bytes());
+        let texts = Merge::from_vec(vec![ours, base, theirs]);
+        let by_jj = jj_lib::files::try_merge(&texts, options);
+        let by_jj = by_jj.map(|text| String::from_utf8(text.into()).unwrap());
+        let what = format!("case {n} of seed {SEED:#x}: {case:#?}");
+
+        let alone = compared.ours(trees(case));
+        let expected = match &by_jj {
+            Some(text) => Made::Clean(compared.tree(&files(&[("f", text.clone())]))),
+            None => compared.stopped(case),
         };
-        let texts = [text(&base), text(&sides[0]), text(&sides[1])];
-        if texts[0] != texts[1] && texts[0] != texts[2] && texts[1] != texts[2] {
-            cases.push(one_file(texts));
+        assert_eq!(alone, expected, "{what}");
+
+        let beside = beside_a_clash(case);
+        let clash = beside.clone().map(|mut files| {
+            files.retain(|path, _| path == "clash" || by_jj.is_none());
+            files
+        });
+        let (stopped, tree) = compared.made(trees(&beside));
+        assert_eq!(stopped, compared.stopped(&clash), "{what}");
+        if by_jj.is_some() {
+            assert_eq!(compared.text_in(tree, "f"), by_jj, "{what}");
         }
+        let how = match (&alone, &gits[n]) {
+            (ours, gits) if ours == gits => continue,
+            (Made::Clean(_), Made::Clean(_)) => "merge to another text",
+            (Made::Clean(_), Made::Stopped(_)) => "merge where git stops",
+            (Made::Stopped(_), Made::Clean(_)) => "stop where git merges",
+            (Made::Stopped(_), Made::Stopped(_)) => "stop elsewhere than git",
+        };
+        *apart.entry(how).or_default() += 1;
     }
-    let found = compare(&cases);
-    let known = BTreeMap::from([
-        ((Differs::CleanWhereGitStops, By::Gix), 6),
-        ((Differs::CleanWhereGitStops, By::Jj), 8),
-        ((Differs::CleanWithOtherText, By::Jj), 3),
-        ((Differs::StopsWhereGitIsClean, By::Gix), 1),
-    ]);
-    for (kind, said) in &found {
-        println!("{kind:?}: {} of {}", said.len(), cases.len());
-        println!("{}", said.join("\n"));
+    println!("of {}: {apart:?}", cases.len());
+}
+
+/// The entry `ours` adds before the one `theirs` edits can stand at several
+/// places among lines alike, and at one the edit would go to the other entry.
+#[test]
+fn an_edit_beside_an_entry_added_among_lines_alike_stops_in_a_renamed_file_too() {
+    let entry = |role: &str| format!("\n[docs]\ntype = git\nbranch = main\nrole = {role}\n");
+    let base = lines_of("above", 20, 20) + &entry("owned");
+    let ours = format!("{}type = git\n{}", entry("fork"), entry("owned"));
+    let ours = lines_of("above", 20, 20) + &ours;
+    let theirs = base.replace("main", "main ");
+    let compared = Compared::new();
+    let at = |path: &str, text: &String| files(&[(path, text.clone())]);
+    for (what, case) in [
+        ("f", [at("f", &base), at("f", &ours), at("f", &theirs)]),
+        ("new", [at("f", &base), at("f", &ours), at("new", &theirs)]),
+        ("new", [at("f", &base), at("new", &ours), at("f", &theirs)]),
+    ] {
+        let made = compared.ours(case.each_ref().map(|files| compared.tree(files)));
+        let stopped = [&base, &ours, &theirs].map(|text| at(what, text));
+        assert_eq!(made, compared.stopped(&stopped), "{case:#?}");
     }
-    let count = |(kind, said): (&_, &Vec<String>)| (*kind, said.len());
-    let counts: BTreeMap<_, _> = found.iter().map(count).collect();
-    assert_eq!(counts, known);
-}
-
-/// How the merge of one file's `texts` differs from git's, and whose it is.
-fn differ(texts: [&str; 3]) -> Vec<(Differs, By)> {
-    let found = compare(&[one_file(texts.map(str::to_owned))]);
-    found.into_keys().collect()
-}
-
-/// git moves the `b` taken out down to the second, where it meets the change
-/// below; gix leaves it at the first.
-#[test]
-fn gix_merges_a_line_taken_out_that_git_moves_on_to_the_next_change() {
-    let texts = ["a\na\n\nb\nb\na\n", "a\na\n\nb\na\n", "a\n\nb\nb\na \n"];
-    assert_eq!(differ(texts), [(Differs::CleanWhereGitStops, By::Gix)]);
-}
-
-/// jj finds one `b` added; git's histogram takes the `c` below it for changed
-/// too, and there the other side took a line out.
-#[test]
-fn jj_merges_a_line_added_that_git_takes_for_a_change_up_to_the_next_one() {
-    let texts = ["c\nc\nb\n", "c\nb\nc\nb\n", "c\nc\n"];
-    assert_eq!(differ(texts), [(Differs::CleanWhereGitStops, By::Jj)]);
-}
-
-/// The blank line added and the `m` added with one can each stand at more than
-/// one of the lines alike, and jj takes another than git.
-#[test]
-fn jj_puts_a_line_added_at_another_of_the_lines_alike_than_git() {
-    let texts = ["m\n\nm\n\nm\n", "m\n\n\nm\n\nm\n", "\nm\n\nm\na\n\nm\n"];
-    assert_eq!(differ(texts), [(Differs::CleanWithOtherText, By::Jj)]);
 }
 
 fn files(of: &[(&str, String)]) -> Files {
@@ -587,11 +384,36 @@ fn a_tree_both_sides_changed_merges_as_git_merges_it() {
             files(&[("old", whole("x"))]),
         ],
     ));
+    let compared = Compared::new();
+    let trees = |(_, case): &(_, Case)| case.each_ref().map(|files| compared.tree(files));
+    let trees: Vec<_> = cases.iter().map(trees).collect();
+    let gits = compared.gits(&trees);
     let mut wrong = Vec::new();
-    for (what, case) in &cases {
-        for ((how, by), _) in compare(std::slice::from_ref(case)) {
-            wrong.push(format!("{what}: {how:?}, by {by:?}"));
+    for (n, (what, _)) in cases.iter().enumerate() {
+        let ours = compared.ours(trees[n]);
+        if ours != gits[n] {
+            let (ours, gits) = (compared.shown(&ours), compared.shown(&gits[n]));
+            wrong.push(format!("{what}: {ours}\ngit's: {gits}"));
         }
     }
     assert_eq!(wrong, Vec::<String>::new());
+}
+
+fn text_cases() -> Vec<Case> {
+    let mut rng = Rng(SEED);
+    let mut cases = Vec::new();
+    while cases.len() < 800 {
+        let base = some_lines(&mut rng);
+        let sides = [edited(&mut rng, &base), edited(&mut rng, &base)];
+        let end = rng.pick(&["\n", "\n", "\n", "\r\n"]);
+        let mut text = |lines: &[String]| {
+            let ends = rng.below(8) > 0;
+            joined(lines, end, ends)
+        };
+        let texts = [text(&base), text(&sides[0]), text(&sides[1])];
+        if texts[0] != texts[1] && texts[0] != texts[2] && texts[1] != texts[2] {
+            cases.push(one_file(texts));
+        }
+    }
+    cases
 }

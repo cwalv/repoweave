@@ -473,9 +473,9 @@ fn picked_name(session: &Session, commit: &Commit) -> Result<String, VcsError> {
 }
 
 /// `merged`, jj's merge of `ours` and `theirs`, as git makes it: a path both
-/// sides changed that names one of rwv's drivers is resolved to one side, and
-/// gix decides each other git does not merge line by line, and the whole where
-/// jj stops.
+/// sides changed that names one of rwv's drivers is resolved to one side, gix
+/// decides each other git does not merge line by line, and, where jj stops,
+/// which files belong together. Every text is merged by jj.
 pub(super) fn resolve_derived(
     session: &Session,
     merged: MergedTree,
@@ -504,15 +504,27 @@ pub(super) fn resolve_derived(
         return as_jj(session, merged, String::new());
     }
     let manifest = Manifest::FILE_NAME;
-    let given = both.iter().any(|path| path == manifest);
-    if merged.has_conflict() && !given && o.get(manifest) != t.get(manifest) {
-        both.push(manifest.to_owned());
+    if merged.has_conflict() {
+        // jj merged from every base there is, and `base` is only one of them.
+        for path in index::differing(&o, &t) {
+            let [was, our, their] = [&b, &o, &t].map(|side| side.get(&path).copied());
+            let by_one_base = match our == was {
+                true => their,
+                false => our,
+            };
+            let on_one_side = our == was || their == was;
+            let held = second_opinion::held_at(&merged, &path)?;
+            if on_one_side && held.as_resolved() != Some(&by_one_base) {
+                both.push(path);
+            }
+        }
     }
     let kept: BTreeMap<String, Side> = paths_with_driver(git, declared_in, both.clone())?
         .into_iter()
         .filter_map(|(path, driver)| Some((path, side_kept(&driver)?)))
         .collect();
-    let mut merger = Merger::new(git, declared_in)?;
+    let texts = session.repo.store().merge_options();
+    let mut merger = Merger::new(git, declared_in, texts)?;
     let mut settled: index::Changes = BTreeMap::new();
     let mut stopped: BTreeMap<String, index::Stages> = BTreeMap::new();
     let mut left = BTreeMap::new();
@@ -526,7 +538,26 @@ pub(super) fn resolve_derived(
             (None, Some(Side::Ours)) => stages[1],
             (None, Some(Side::Theirs)) => stages[2],
             _ => match by_meaning.map_or_else(|| merger.file(&path, stages), |m| Ok(Some(m)))? {
-                None => continue,
+                None if !merged.has_conflict() => continue,
+                None => {
+                    let held = second_opinion::held_at(&merged, &path)?;
+                    match (held.as_resolved(), stages) {
+                        (Some(file), _) => *file,
+                        (None, [Some(base), Some(ours), Some(theirs)])
+                            if [base, ours, theirs].iter().all(is_file) =>
+                        {
+                            if !merges::reads_as_gits(git, &stages, texts)? {
+                                let labels = [our_label, base_label, their_label];
+                                let (file, _) = merger.text([base, ours, theirs], labels)?;
+                                let (file, kind) = (Some(file), "contents");
+                                left.insert(path.clone(), Left { file, kind });
+                            }
+                            stopped.insert(path.clone(), stages);
+                            stages[0]
+                        }
+                        _ => continue,
+                    }
+                }
                 Some(Merged::Clean(file)) => Some(file),
                 Some(Merged::Stopped(leaves)) => {
                     left.insert(path.clone(), leaves);
@@ -581,6 +612,10 @@ pub(super) fn resolve_derived(
     };
     let tree = with_paths(session, resolved, labels, &settled, &stopped)?;
     Ok(AsGit { tree, stop, said })
+}
+
+fn is_file((mode, _): &(gix::index::entry::Mode, gix::ObjectId)) -> bool {
+    merges::is_regular(*mode)
 }
 
 fn as_jj(session: &Session, tree: MergedTree, said: String) -> Result<AsGit, VcsError> {

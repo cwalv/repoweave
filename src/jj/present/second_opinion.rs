@@ -1,6 +1,6 @@
 //! What rwv makes of a merge where jj asks: a project's two files by meaning,
-//! each path as its merge attribute says, and what jj leaves in conflict as gix
-//! merges it, which follows a file renamed on one side.
+//! each path as its merge attribute says, and the rest as jj does, with gix
+//! there to say which file was renamed on one side.
 
 use super::index::{self, Changes, Entries, Stages, Version};
 use super::merges::{self, Left, Merged, Merger, OfTrees};
@@ -14,6 +14,7 @@ use crate::verbs::meaning::{self, Reach, Terms, Why};
 use gix::bstr::ByteSlice as _;
 use jj_lib::backend::{BackendError, TreeId};
 use jj_lib::diff::{ContentDiff, DiffHunkKind};
+use jj_lib::files::MergeOptions;
 use jj_lib::git_backend::GitBackend;
 use jj_lib::merge::{Merge, SameChange};
 use jj_lib::merged_tree::MergedTree;
@@ -56,6 +57,7 @@ pub(in crate::jj) fn ask(
     if store.backend_impl::<GitBackend>().is_none() {
         return Ok(());
     }
+    let texts = store.merge_options().clone();
     let whose = std::sync::Arc::new((git.clone().into_sync(), decides));
     let asked = whose.clone();
     let declared = Mutex::new(None);
@@ -73,7 +75,7 @@ pub(in crate::jj) fn ask(
         }),
         about: Box::new(move |_, merge| {
             let (git, decides) = &*asked;
-            opinion(&git.to_thread_local(), merge, decides)
+            opinion(&git.to_thread_local(), merge, decides, &texts)
                 .map_err(|e| BackendError::Other(e.into()))
         }),
     };
@@ -160,6 +162,7 @@ fn opinion(
     git: &gix::Repository,
     merge: &Merge<TreeId>,
     decides: &Decides,
+    texts: &MergeOptions,
 ) -> Result<Option<Merge<TreeId>>, VcsError> {
     let terms = merge
         .iter()
@@ -171,7 +174,7 @@ fn opinion(
         Decides::Manifest => None,
     };
     let (mut settled, mut held) = by_meaning(git, &terms, &differing, members)?;
-    let mut merger = Merger::by_attributes_in(git, terms[0].tree)?;
+    let mut merger = Merger::by_attributes_in(git, terms[0].tree, texts)?;
     match decides {
         Decides::Every(first) => by_attribute(
             git,
@@ -473,6 +476,13 @@ fn text_of(git: &gix::Repository, version: Version) -> Result<Option<String>, Vc
     Ok(String::from_utf8(index::text(git, id)?).ok())
 }
 
+/// What `merged` has at `path`: one version, or those in conflict there.
+pub(in crate::jj) fn held_at(merged: &MergedTree, path: &str) -> Result<Merge<Version>, VcsError> {
+    let path = JjPath::from_internal_string(path).or_failed(WHAT)?;
+    let held = merged.path_value(path).block_on().or_failed(WHAT)?;
+    Ok(held.simplify().map(|v| v.as_ref().and_then(index_entry)))
+}
+
 /// [`manifest`] of a merge jj has made. jj merges from every base where the
 /// sides have more than one, and `stages` hold only one of them.
 pub(in crate::jj) fn manifest_in(
@@ -481,9 +491,7 @@ pub(in crate::jj) fn manifest_in(
     stages: Stages,
     labels: [&str; 2],
 ) -> Result<Option<Merged>, VcsError> {
-    let path = JjPath::from_internal_string(Manifest::FILE_NAME).or_failed(WHAT)?;
-    let held = merged.path_value(path).block_on().or_failed(WHAT)?;
-    let held = held.simplify().map(|v| v.as_ref().and_then(index_entry));
+    let held = held_at(merged, Manifest::FILE_NAME)?;
     let stages = match held.as_slice() {
         [ours, base, theirs] => [*base, *ours, *theirs],
         _ => stages,

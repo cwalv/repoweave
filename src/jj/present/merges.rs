@@ -1,20 +1,25 @@
 //! The merges git makes and jj does not: a file whose attributes name a merge
 //! driver or none, binary content, and a file renamed on one side. gix, which
-//! jj-lib already carries, makes them in-process.
+//! jj-lib already carries, makes them in-process; a text is always jj's to
+//! merge.
 
 use super::index::{self, Stages};
 use crate::jj::{oid, OrFailed};
 use crate::vcs::{CommitId, VcsError};
 use gix::attrs::StateRef;
+use gix::diff::tree_with_rewrites::Change;
 use gix::index::entry::Mode;
 use gix::merge::blob::builtin_driver::text::Labels;
 use gix::merge::blob::platform::{builtin_merge::Pick, DriverChoice, ResourceRef};
-use gix::merge::blob::{BuiltinDriver, Platform, Resolution, ResourceKind};
+use gix::merge::blob::{BuiltinDriver, Platform, PlatformRef, Resolution, ResourceKind};
 use gix::merge::plumbing::tree::{
-    apply_index_entries, apply_index_entries::RemovalMode, Conflict, Options, ResolutionFailure,
-    TreatAsUnresolved,
+    apply_index_entries, apply_index_entries::RemovalMode, Conflict, Options, TreatAsUnresolved,
 };
-use jj_lib::conflicts::{choose_materialized_conflict_marker_len, MIN_CONFLICT_MARKER_LEN};
+use jj_lib::conflict_labels::ConflictLabels;
+use jj_lib::conflicts::{
+    choose_materialized_conflict_marker_len, materialize_merge_result_to_bytes,
+    ConflictMarkerStyle, ConflictMaterializeOptions, MIN_CONFLICT_MARKER_LEN,
+};
 use jj_lib::files::{merge_hunks, MergeOptions, MergeResult};
 use jj_lib::merge::Merge;
 use std::collections::{BTreeMap, BTreeSet};
@@ -87,6 +92,7 @@ pub(in crate::jj) struct Merger<'r> {
     git: &'r gix::Repository,
     platform: Platform,
     options: Options,
+    texts: MergeOptions,
     /// What a driver said, or how it failed.
     pub(in crate::jj) said: String,
 }
@@ -172,9 +178,9 @@ pub(in crate::jj) fn is_binary(text: &[u8]) -> bool {
     text.iter().take(8000).any(|b| *b == 0)
 }
 
-/// How `git` merges, with git's own choice of diff where its config names
-/// none: gix takes Myers then, which can put a change of one entry on another
-/// that reads alike and call the merge clean.
+/// How gix merges what is no text for jj. `merge=union` diffs too, with git's
+/// own choice of diff where the config names none: gix takes Myers then, which
+/// can put a change of one entry on another that reads alike.
 fn options(git: &gix::Repository) -> Result<Options, VcsError> {
     let mut options: Options = git.tree_merge_options().or_failed(WHAT)?.into();
     if git.config_snapshot().string("diff.algorithm").is_none() {
@@ -188,14 +194,16 @@ impl<'r> Merger<'r> {
     pub(in crate::jj) fn new(
         git: &'r gix::Repository,
         declared_in: &CommitId,
+        texts: &MergeOptions,
     ) -> Result<Self, VcsError> {
-        Self::by_attributes_in(git, tree_of(git, declared_in)?)
+        Self::by_attributes_in(git, tree_of(git, declared_in)?, texts)
     }
 
     /// The attributes `tree` declares choose the drivers.
     pub(in crate::jj) fn by_attributes_in(
         git: &'r gix::Repository,
         tree: gix::ObjectId,
+        texts: &MergeOptions,
     ) -> Result<Self, VcsError> {
         let mut platform = git
             .merge_resource_cache(Default::default())
@@ -205,6 +213,7 @@ impl<'r> Merger<'r> {
             git,
             platform,
             options: options(git)?,
+            texts: texts.clone(),
             said: String::new(),
         })
     }
@@ -229,29 +238,9 @@ impl<'r> Merger<'r> {
             return Ok(None);
         }
         let absent = (Mode::FILE, gix::ObjectId::null(self.git.object_hash()));
-        for (kind, (mode, id)) in [
-            (ResourceKind::CommonAncestorOrBase, base.unwrap_or(absent)),
-            (ResourceKind::CurrentOrOurs, ours),
-            (ResourceKind::OtherOrTheirs, theirs),
-        ] {
-            let mode = match mode == Mode::FILE_EXECUTABLE {
-                true => gix::objs::tree::EntryKind::BlobExecutable,
-                false => gix::objs::tree::EntryKind::Blob,
-            };
-            self.platform
-                .set_resource(id, mode, path.into(), kind, &self.git.objects)
-                .or_failed(WHAT)?;
-        }
-        let set = self
-            .platform
-            .prepare_merge(&self.git.objects, self.options.blob_merge)
-            .or_failed(WHAT)?;
-        let plain = |side: ResourceRef<'_>| side.data.as_slice().is_some_and(|t| !is_binary(t));
-        if set.driver == DriverChoice::BuiltIn(BuiltinDriver::Text)
-            && [set.ancestor, set.current, set.other]
-                .into_iter()
-                .all(plain)
-        {
+        let sides = [base.unwrap_or(absent), ours, theirs];
+        let set = prepared(self.git, &mut self.platform, &self.options, path, sides)?;
+        if is_text(&set) {
             return Ok(None);
         }
         let mut text = Vec::new();
@@ -308,10 +297,9 @@ impl<'r> Merger<'r> {
             Some(text) => self.git.write_blob(text).or_failed(WHAT)?.detach(),
             None => ours.1,
         };
-        let base_mode = base.map(|(mode, _)| mode);
-        let (mode, modes_agree) = match ours.0 == theirs.0 || base_mode == Some(ours.0) {
-            true => (theirs.0, true),
-            false => (ours.0, base_mode == Some(theirs.0)),
+        let (mode, modes_agree) = match base {
+            Some(base) => merged_mode([base, ours, theirs]),
+            None => (ours.0, ours.0 == theirs.0),
         };
         let file = (mode, id);
         Ok(Some(match clean && modes_agree {
@@ -324,12 +312,78 @@ impl<'r> Merger<'r> {
     }
 
     /// The tree of `theirs` merged into `ours` from `base`, and the versions
-    /// of each path git stops on, what it leaves there in the tree.
+    /// of each path git stops on, what it leaves there in the tree. gix says
+    /// which files belong together, by name or renamed; the texts of two that
+    /// do are merged by jj, and gix is given the outcome.
     pub(in crate::jj) fn trees(
+        &mut self,
+        trees: [gix::ObjectId; 3],
+        labels @ [our_label, _, their_label]: [&str; 3],
+    ) -> Result<OfTrees, VcsError> {
+        let git = self.git;
+        let [base, ours, theirs] = trees;
+        let (mut tree, mut conflicts) = self.by_gix(trees, labels)?;
+        let sides = [
+            index::entries_of_tree(git, ours)?,
+            index::entries_of_tree(git, theirs)?,
+        ];
+        let mut pairs = Vec::new();
+        for conflict in &conflicts {
+            pairs.extend(self.pair(conflict, &sides, labels)?);
+        }
+        if !pairs.is_empty() {
+            let (mut ours_to, mut theirs_to) = (index::Changes::new(), index::Changes::new());
+            for pair in &pairs {
+                let [ours_moved, theirs_moved] = pair.moved();
+                let [our, their] = pair.at.clone();
+                let (made, base) = (Some(pair.made), pair.stages[0]);
+                ours_to.insert(our, if ours_moved { made } else { base });
+                let changed = theirs_moved || !ours_moved;
+                theirs_to.insert(their, if changed { made } else { base });
+            }
+            let ours = index::changed_tree(git, ours, &ours_to)?;
+            let theirs = index::changed_tree(git, theirs, &theirs_to)?;
+            (tree, conflicts) = self.by_gix([base, ours, theirs], labels)?;
+        }
+        let how = TreatAsUnresolved::git();
+        let mut state = git.index_from_tree(&tree).or_failed(WHAT)?;
+        let mut left = conflicts.iter().filter(|c| c.is_unresolved(how));
+        let mut unshown = left.any(|conflict| {
+            let mut alone = gix::index::State::clone(&state);
+            let one = std::slice::from_ref(conflict);
+            !apply_index_entries(one, how, &mut alone, RemovalMode::Mark)
+        });
+        apply_index_entries(&conflicts, how, &mut state, RemovalMode::Prune);
+        let mut stages = index::unmerged(&state);
+        let held = index::entries_of_tree(git, tree)?;
+        for pair in pairs.into_iter().filter(|pair| !pair.clean) {
+            let [ours_moved, theirs_moved] = pair.moved();
+            let [our, their] = pair.at;
+            if ours_moved && theirs_moved && our != their {
+                unshown = true;
+                continue;
+            }
+            let at = if ours_moved { our } else { their };
+            let stands = |path: &String| held.get(path) == Some(&pair.made);
+            let at = match stands(&at) {
+                true => Some(at),
+                false => held.keys().find(|path| stands(path)).cloned(),
+            };
+            match at {
+                Some(at) if matches!(stages.get(&at), Some([None, ..])) => {}
+                Some(at) => drop(stages.insert(at, pair.stages)),
+                None => unshown = true,
+            }
+        }
+        let made = apart(git, tree, stages, [our_label, their_label])?;
+        Ok(OfTrees { unshown, ..made })
+    }
+
+    fn by_gix(
         &mut self,
         [base, ours, theirs]: [gix::ObjectId; 3],
         [our_label, base_label, their_label]: [&str; 3],
-    ) -> Result<OfTrees, VcsError> {
+    ) -> Result<(gix::ObjectId, Vec<Conflict>), VcsError> {
         use gix::objs::Write as _;
         let git = self.git;
         let mut diffs = git.diff_resource_cache_for_tree_diff().or_failed(WHAT)?;
@@ -352,27 +406,182 @@ impl<'r> Merger<'r> {
         )
         .or_failed(WHAT)?;
         let tree = merged.tree.write(|tree| git.write(tree)).or_failed(WHAT)?;
-        let how = TreatAsUnresolved::git();
-        if !merged.has_unresolved_conflicts(how) {
-            return Ok(OfTrees {
-                tree,
-                stages: BTreeMap::new(),
-                of_two_types: BTreeSet::new(),
-                unshown: false,
-            });
-        }
-        let mut state = git.index_from_tree(&tree).or_failed(WHAT)?;
-        let mut left = merged.conflicts.iter().filter(|c| c.is_unresolved(how));
-        let unshown = left.any(|conflict| {
-            let mut alone = gix::index::State::clone(&state);
-            let one = std::slice::from_ref(conflict);
-            is_marked(conflict) || !apply_index_entries(one, how, &mut alone, RemovalMode::Mark)
-        });
-        merged.index_changed_after_applying_conflicts(&mut state, how, RemovalMode::Prune);
-        let stages = index::unmerged(&state);
-        let made = apart(git, tree, stages, [our_label, their_label])?;
-        Ok(OfTrees { unshown, ..made })
+        Ok((tree, merged.conflicts))
     }
+
+    /// The two files whose contents gix merged at `conflict`, if it did so from
+    /// a version both sides had.
+    fn pair(
+        &mut self,
+        conflict: &Conflict,
+        [ours, theirs]: &[index::Entries; 2],
+        labels: [&str; 3],
+    ) -> Result<Option<Pair>, VcsError> {
+        let Some(by_gix) = conflict.content_merge() else {
+            return Ok(None);
+        };
+        let (Some(one), Some(other)) = (from_and_to(&conflict.ours), from_and_to(&conflict.theirs))
+        else {
+            return Ok(None);
+        };
+        let in_tree = |side: &index::Entries, (_, to): &FromAndTo| side.get(&to.0) == Some(&to.1);
+        let (our, their) = match in_tree(ours, &one) {
+            true => (one, other),
+            false => (other, one),
+        };
+        if !in_tree(ours, &our) || !in_tree(theirs, &their) || !is_regular(our.0 .1 .0) {
+            return Ok(None);
+        }
+        let ((from, base), (our_path, our)) = our;
+        let (_, (their_path, their)) = their;
+        let sides = [base, our, their];
+        let platform = &mut self.platform;
+        let of_text = match sides.iter().all(|(mode, _)| is_regular(*mode)) {
+            true => is_text(&prepared(
+                self.git,
+                platform,
+                &self.options,
+                &our_path,
+                sides,
+            )?),
+            false => false,
+        };
+        let (made, clean) = match of_text {
+            true => self.text(sides, labels)?,
+            false => {
+                let made = (merged_mode(sides).0, by_gix.merged_blob_id);
+                (made, by_gix.resolution != Resolution::Conflict)
+            }
+        };
+        Ok(Some(Pair {
+            from,
+            at: [our_path, their_path],
+            stages: sides.map(Some),
+            made,
+            clean,
+        }))
+    }
+
+    /// The merge jj makes of three texts and whether it is clean; where it is
+    /// not, with markers git's tools read.
+    pub(in crate::jj) fn text(
+        &self,
+        sides @ [base, ours, theirs]: [Entry; 3],
+        [our_label, base_label, their_label]: [&str; 3],
+    ) -> Result<(Entry, bool), VcsError> {
+        let texts = [ours, base, theirs].map(|(_, id)| index::text(self.git, id));
+        let texts = texts.into_iter().collect::<Result<Vec<_>, _>>()?;
+        let texts = Merge::from_vec(texts);
+        let labels = [our_label, base_label, their_label].map(str::to_owned);
+        let shown = ConflictMaterializeOptions {
+            marker_style: ConflictMarkerStyle::Git,
+            marker_len: Some(MIN_CONFLICT_MARKER_LEN),
+            merge: self.texts.clone(),
+        };
+        let clean = matches!(merge_hunks(&texts, &self.texts), MergeResult::Resolved(_));
+        let labels = ConflictLabels::from_vec(labels.into());
+        let text = materialize_merge_result_to_bytes(&texts, &labels, &shown);
+        let id = self.git.write_blob(text).or_failed(WHAT)?.detach();
+        Ok(((merged_mode(sides).0, id), clean))
+    }
+}
+
+/// Two files merged as one.
+struct Pair {
+    from: String,
+    at: [String; 2],
+    stages: Stages,
+    made: Entry,
+    clean: bool,
+}
+
+impl Pair {
+    fn moved(&self) -> [bool; 2] {
+        self.at.each_ref().map(|at| *at != self.from)
+    }
+}
+
+type FromAndTo = ((String, Entry), (String, Entry));
+
+fn from_and_to(change: &Change) -> Option<FromAndTo> {
+    let (from, was, base, to, mode, id) = match change {
+        Change::Modification {
+            location,
+            previous_entry_mode,
+            previous_id,
+            entry_mode,
+            id,
+        } => (
+            location,
+            previous_entry_mode,
+            previous_id,
+            location,
+            entry_mode,
+            id,
+        ),
+        Change::Rewrite {
+            source_location,
+            source_entry_mode,
+            source_id,
+            entry_mode,
+            id,
+            location,
+            copy: false,
+            ..
+        } => (
+            source_location,
+            source_entry_mode,
+            source_id,
+            location,
+            entry_mode,
+            id,
+        ),
+        _ => return None,
+    };
+    let from = (from.to_string(), ((*was).into(), *base));
+    Some((from, (to.to_string(), ((*mode).into(), *id))))
+}
+
+/// The mode the merged file has, and whether the sides agree on one.
+fn merged_mode([base, ours, theirs]: [Entry; 3]) -> (Mode, bool) {
+    match ours.0 == theirs.0 || base.0 == ours.0 {
+        true => (theirs.0, true),
+        false => (ours.0, base.0 == theirs.0),
+    }
+}
+
+fn prepared<'p>(
+    git: &gix::Repository,
+    platform: &'p mut Platform,
+    options: &Options,
+    path: &str,
+    [base, ours, theirs]: [Entry; 3],
+) -> Result<PlatformRef<'p>, VcsError> {
+    for (kind, (mode, id)) in [
+        (ResourceKind::CommonAncestorOrBase, base),
+        (ResourceKind::CurrentOrOurs, ours),
+        (ResourceKind::OtherOrTheirs, theirs),
+    ] {
+        let mode = match mode == Mode::FILE_EXECUTABLE {
+            true => gix::objs::tree::EntryKind::BlobExecutable,
+            false => gix::objs::tree::EntryKind::Blob,
+        };
+        platform
+            .set_resource(id, mode, path.into(), kind, &git.objects)
+            .or_failed(WHAT)?;
+    }
+    platform
+        .prepare_merge(&git.objects, options.blob_merge)
+        .or_failed(WHAT)
+}
+
+/// Whether git merges `set` line by line.
+fn is_text(set: &PlatformRef<'_>) -> bool {
+    let plain = |side: ResourceRef<'_>| side.data.as_slice().is_some_and(|t| !is_binary(t));
+    set.driver == DriverChoice::BuiltIn(BuiltinDriver::Text)
+        && [set.ancestor, set.current, set.other]
+            .into_iter()
+            .all(plain)
 }
 
 /// A merge of whole trees: each path git stops on, with what it leaves there
@@ -385,16 +594,6 @@ pub(in crate::jj) struct OfTrees {
     /// Whether gix tells of a conflict that is at none of `stages`, or that
     /// they have only as text with its markers.
     pub(in crate::jj) unshown: bool,
-}
-
-/// A file each side gave another name, whose changes clash: gix gives both
-/// names the one text with markers in it, not each side's own.
-fn is_marked(conflict: &Conflict) -> bool {
-    matches!(
-        &conflict.resolution,
-        Err(ResolutionFailure::OursRenamedTheirsRenamedDifferently { merged_blob: Some(made) })
-            if made.resolution == Resolution::Conflict
-    )
 }
 
 /// A file and a link at one path, set apart as git does: the link keeps the
