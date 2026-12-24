@@ -14,6 +14,9 @@ use super::scenario_sandbox::{
 };
 use crate::common::pause::Paused;
 
+#[path = "scenario_stops.rs"]
+pub mod scenario_stops;
+
 /// What the owner of a remote does to it from outside every machine — a forge
 /// merging or deleting a branch, a colleague pushing — performed as plain git
 /// in a clone of the forge's own, or in the bare remote itself where no push
@@ -1759,7 +1762,8 @@ fn run_watched(
     let mut before = scenario_invariants::snapshot(sandbox);
     let mut losses = Vec::new();
     let mut held_from = 0;
-    for (index, step) in steps.enumerate() {
+    let steps: Vec<Step> = steps.collect();
+    for (index, step) in steps.iter().cloned().enumerate() {
         if run.held.is_empty() {
             held_from = index;
         }
@@ -1845,6 +1849,11 @@ fn run_watched(
             report.violations.push((step.label.clone(), violation));
         }
         report.unmet.extend(unmet);
+        if run.held.is_empty() {
+            let crossed = scenario_stops::cross(sandbox, name, &step, &steps[index + 1..], &after);
+            report.violations.extend(crossed.violations);
+            report.unmet.extend(crossed.unmet);
+        }
         report.ran.push(StepRecord {
             label: step.label,
             succeeded,
