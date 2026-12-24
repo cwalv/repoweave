@@ -4,7 +4,7 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,kill-matrix,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,unit,contract,e2e,kill-matrix,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI, the release gate and the pre-push hook invoke.
@@ -101,13 +101,27 @@
 # landings wants --stages=drift alone, without paying for a full build first.
 # --tier and --stages are refused together.
 #
+# The unit, contract and e2e stages run only when named: each runs the suite
+# through the kind-<kind> profile of .config/nextest.toml, the tests of that
+# kind alone.
+#
+# --kinds=<kind>,... runs the named kinds, each as its own run of this script
+# with --stages naming that kind's stage, in the order KINDS gives, past a red.
+# Every kind but autocrlf is the stage of its name; autocrlf is
+# test-ambient-autocrlf. It then prints one line per kind it was given:
+# passed-kind: <kind>, failed-kind: <kind>, or unrun-kind: <kind> <reason>
+# where the kind did not run or did not finish: a cross-target check whose
+# target is not installed, no cargo-nextest to run with, a run stopped by a
+# signal or its bound, a refused run, a name that is no kind. It exits 0 only
+# when every kind passed. --kinds is refused with --tier or --stages.
+#
 # A subset run's terminal line names its tier, if any, and the stages it ran,
 # so a log naming less than every default stage is never mistaken for a full
 # gate.
 #
 # --test-shard=K/N runs the K-th of N shares of the suite in every stage that
-# runs it (test, test-ambient-autocrlf, git-floor), so a host too slow for the
-# whole suite inside the bound runs it as N jobs. The shares are nextest's
+# runs it (test, test-ambient-autocrlf, unit, contract, e2e, git-floor), so a
+# host too slow for the whole suite inside the bound runs it as N jobs. The shares are nextest's
 # `--partition hash:K/N`: every test of every target is in exactly one share,
 # by a hash of its binary and name, with no list kept anywhere. The doctests,
 # which nextest does not run, are the first share's. The
@@ -392,7 +406,7 @@ fi
 export RUST_TEST_THREADS
 
 ALL_STAGES=(fmt clippy model-build doc drift windows apple test-kinds test test-ambient-autocrlf no-test-pause)
-OPT_IN_STAGES=(test-inner test-docs kill-matrix tool-matrix scale-matrix windows-wine git-floor model-check book dist docs-readers)
+OPT_IN_STAGES=(test-inner test-docs unit contract e2e kill-matrix tool-matrix scale-matrix windows-wine git-floor model-check book dist docs-readers)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
 SEAT_STAGES=(fmt clippy model-build doc drift no-test-pause test-inner)
 TIERS=(fixup docs seat release)
@@ -400,6 +414,7 @@ FIXUP_STAGES=(fmt clippy model-build doc drift)
 DOCS_STAGES=(drift test-docs)
 DOCS_TIER_PATHS=(docs/)
 TEST_INNER_EXCLUDED_BINARIES=(scenario kill_matrix tool_matrix)
+KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract e2e autocrlf kill-matrix)
 
 join_by_comma() {
     local IFS=,
@@ -413,6 +428,65 @@ is_one_of() {
         [ "$candidate" = "$want" ] && return 0
     done
     return 1
+}
+
+stage_of_kind() {
+    case "$1" in
+        autocrlf) echo test-ambient-autocrlf ;;
+        *) echo "$1" ;;
+    esac
+}
+
+note_unrun() {
+    [ -z "${RWV_GATE_KIND_UNRUN_FILE:-}" ] || printf '%s' "$1" > "$RWV_GATE_KIND_UNRUN_FILE"
+}
+
+named_kinds=()
+done_kinds=()
+done_kind_lines=()
+kind_running=""
+kinds_unreached="the run was refused before any kind ran"
+unrun_file=""
+
+record_kind() {
+    done_kinds+=("$1")
+    done_kind_lines+=("$2")
+}
+
+account_kinds() {
+    local status=$? kind line i all_passed=1
+    [ -z "$unrun_file" ] || rm -f "$unrun_file"
+    printf '\n'
+    for kind in ${named_kinds[@]+"${named_kinds[@]}"}; do
+        line=""
+        i=0
+        while [ "$i" -lt "${#done_kinds[@]}" ]; do
+            [ "${done_kinds[$i]}" = "$kind" ] && line="${done_kind_lines[$i]}"
+            i=$((i + 1))
+        done
+        if [ -z "$line" ]; then
+            if is_one_of "$kind" "${KINDS[@]}"; then
+                line="unrun-kind: $kind $kinds_unreached"
+            else
+                line="unrun-kind: $kind is not a kind of this gate (kinds: $(join_by_comma "${KINDS[@]}"))"
+            fi
+        fi
+        [ "${line%%:*}" = passed-kind ] || all_passed=0
+        printf '%s\n' "$line"
+    done
+    if [ "$status" -eq 0 ] && [ "$all_passed" = 1 ] && [ "${#named_kinds[@]}" -gt 0 ]; then
+        printf '\nAll checks passed (kinds: %s).\n' "$(join_by_comma "${named_kinds[@]}")"
+        exit 0
+    fi
+    [ "$status" -ne 0 ] || status=1
+    exit "$status"
+}
+
+kinds_stopped() {
+    [ -z "$kind_running" ] || record_kind "$kind_running" "unrun-kind: $kind_running the run was stopped by a signal or its bound before this kind finished"
+    kind_running=""
+    kinds_unreached="never reached: the run was stopped by a signal or its bound"
+    exit "$1"
 }
 
 RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix tool-matrix scale-matrix git-floor model-check book dist docs-readers)
@@ -430,7 +504,7 @@ valid_shard() {
 }
 
 usage() {
-    printf 'Usage: %s [--tier=%s | --stages=%s] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" >&2
+    printf 'Usage: %s [--tier=%s | --stages=%s | --kinds=%s] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" "$(join_by_comma "${KINDS[@]}")" >&2
     printf '  fixup: %s (reuses the parent'"'"'s suite result: --reuses=<sha>)\n' "$(join_by_comma "${FIXUP_STAGES[@]}")" >&2
     printf '  docs: %s (a change under %s alone, against --base=<rev>)\n' "$(join_by_comma "${DOCS_STAGES[@]}")" "$(join_by_comma "${DOCS_TIER_PATHS[@]}")" >&2
     printf '  seat: %s\n' "$(join_by_comma "${SEAT_STAGES[@]}")" >&2
@@ -441,12 +515,26 @@ usage() {
 tier=""
 selector=""
 test_shard=""
+kinds_given=""
+for arg in "$@"; do
+    case "$arg" in
+        --kinds=*)
+            kinds_given=1
+            IFS=',' read -ra kinds_listed <<< "${arg#--kinds=}"
+            for kind in ${kinds_listed[@]+"${kinds_listed[@]}"}; do
+                [ -n "$kind" ] || continue
+                is_one_of "$kind" ${named_kinds[@]+"${named_kinds[@]}"} || named_kinds+=("$kind")
+            done
+            ;;
+    esac
+done
+[ -z "$kinds_given" ] || trap account_kinds EXIT
 reuses=""
 base=""
 stages_csv="$(join_by_comma "${ALL_STAGES[@]}")"
 for arg in "$@"; do
     case "$arg" in
-        --tier=* | --stages=*) ;;
+        --tier=* | --stages=* | --kinds=*) ;;
         --reuses=*)
             reuses="${arg#--reuses=}"
             continue
@@ -470,7 +558,7 @@ for arg in "$@"; do
             ;;
     esac
     if [ -n "$selector" ]; then
-        printf 'conflicting stage selectors: %s and %s (pass one --tier or one --stages)\n' "$selector" "$arg" >&2
+        printf 'conflicting stage selectors: %s and %s (pass one --tier, one --stages or one --kinds)\n' "$selector" "$arg" >&2
         usage
         exit 1
     fi
@@ -485,8 +573,22 @@ for arg in "$@"; do
             exit 1
             ;;
         --stages=*) stages_csv="${arg#--stages=}" ;;
+        --kinds=*) ;;
     esac
 done
+
+if [ -n "$kinds_given" ]; then
+    if [ "${#named_kinds[@]}" -eq 0 ]; then
+        printf -- '--kinds names no kind (kinds: %s)\n' "$(join_by_comma "${KINDS[@]}")" >&2
+        exit 1
+    fi
+    for kind in "${named_kinds[@]}"; do
+        if ! is_one_of "$kind" "${KINDS[@]}"; then
+            printf 'unknown kind: %s (valid: %s)\n' "$kind" "$(join_by_comma "${KINDS[@]}")" >&2
+            exit 1
+        fi
+    done
+fi
 
 reused_sha=""
 if [ "$tier" = fixup ]; then
@@ -545,6 +647,29 @@ if [ -n "$test_shard" ] && [ -z "$selector" ] && [ "${test_shard%/*}" != 1 ]; th
     stages_csv="$(join_by_comma "${SUITE_STAGES[@]}")"
 fi
 
+if [ -n "$kinds_given" ]; then
+    kinds_unreached="never reached: the run stopped first"
+    trap 'kinds_stopped 143' TERM
+    trap 'kinds_stopped 130' INT
+    unrun_file="$(mktemp "${TMPDIR:-/tmp}/rwv-gate-unrun.XXXXXX")"
+    for kind in "${KINDS[@]}"; do
+        is_one_of "$kind" "${named_kinds[@]}" || continue
+        : > "$unrun_file"
+        kind_running="$kind"
+        kind_status=0
+        RWV_GATE_WATCHED=$$ RWV_GATE_KIND_UNRUN_FILE="$unrun_file" "$0" "--stages=$(stage_of_kind "$kind")" ${test_shard:+"--test-shard=$test_shard"} || kind_status=$?
+        kind_running=""
+        if [ -s "$unrun_file" ]; then
+            record_kind "$kind" "unrun-kind: $kind $(cat "$unrun_file")"
+        elif [ "$kind_status" -eq 0 ]; then
+            record_kind "$kind" "passed-kind: $kind"
+        else
+            record_kind "$kind" "failed-kind: $kind"
+        fi
+    done
+    exit 0
+fi
+
 IFS=',' read -ra requested <<< "$stages_csv"
 for s in ${requested[@]+"${requested[@]}"}; do
     if ! is_one_of "$s" "${KNOWN_STAGES[@]}"; then
@@ -568,9 +693,12 @@ header() {
     printf '\n==> %s\n' "$1"
 }
 
-for suite_stage in test-kinds test test-ambient-autocrlf no-test-pause test-inner test-docs kill-matrix tool-matrix git-floor; do
+for suite_stage in test-kinds test test-ambient-autocrlf no-test-pause test-inner test-docs unit contract e2e kill-matrix tool-matrix git-floor; do
     if run_stage "$suite_stage"; then
-        nextest_dir="$("$(dirname "$0")/nextest-pinned.sh")" || exit 1
+        nextest_dir="$("$(dirname "$0")/nextest-pinned.sh")" || {
+            note_unrun "scripts/nextest-pinned.sh provided no cargo-nextest"
+            exit 1
+        }
         [ -z "$nextest_dir" ] || PATH="$nextest_dir:$PATH"
         break
     fi
@@ -600,6 +728,7 @@ cross_check() {
     local stage="$1" target="$2" targets
     if ! targets="$(installed_targets)"; then
         printf '%s cross-check skipped: the installed targets could not be read (rustup missing, or `rustup target list --installed` failed)\n' "$stage"
+        note_unrun "the installed targets could not be read (rustup missing, or \`rustup target list --installed\` failed)"
     elif grep -qx "$target" <<<"$targets"; then
         header "cargo check --locked --all-targets --features test-pause --target $target"
         cargo check --locked --all-targets --features test-pause --target "$target"
@@ -607,6 +736,7 @@ cross_check() {
         cargo clippy --locked --all-targets --target "$target" -- -D warnings
     else
         printf '%s cross-check skipped: %s not installed — rustup target add %s\n' "$stage" "$target" "$target"
+        note_unrun "$target not installed — rustup target add $target"
     fi
 }
 
@@ -1078,6 +1208,13 @@ if run_stage test-docs; then
     [ "$docs_status" -eq 0 ] || exit "$docs_status"
 fi
 
+for kind_stage in unit contract e2e; do
+    if run_stage "$kind_stage"; then
+        header "cargo nextest run ${NEXTEST_CONFIG[*]} --profile kind-$kind_stage ${SUITE_ARGS[*]}${shard_args[*]:+ ${shard_args[*]}}"
+        with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" --profile "kind-$kind_stage" "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"}
+    fi
+done
+
 if run_stage kill-matrix; then
     header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]} --test kill_matrix (every cell)"
     with_symlinked_tmpdir env RWV_KILL_MATRIX=run RWV_TEST_FSYNC=1 NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" --test kill_matrix
@@ -1190,7 +1327,9 @@ for s in "${KNOWN_STAGES[@]}"; do
     fi
 done
 
-if [ -z "$test_shard" ] && [ "${ran_stages[*]-}" = "${ALL_STAGES[*]}" ]; then
+if [ -n "${RWV_GATE_KIND_UNRUN_FILE:-}" ]; then
+    :
+elif [ -z "$test_shard" ] && [ "${ran_stages[*]-}" = "${ALL_STAGES[*]}" ]; then
     printf '\nAll checks passed.\n'
 else
     printf '\nAll checks passed (%s%s%s%sstages: %s).\n' "${tier:+tier: $tier; }" "${reused_sha:+the suite result of $reused_sha is reused, not rerun; }" "${merge_base:+only docs/ differs from $merge_base; }" "${test_shard:+test-shard: $test_shard; }" "$(join_by_comma ${ran_stages[@]+"${ran_stages[@]}"})"
