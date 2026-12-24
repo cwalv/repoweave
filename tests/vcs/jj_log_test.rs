@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 /// Each thing a verb may change, with what stands there.
-type World = BTreeMap<String, String>;
+pub(super) type World = BTreeMap<String, String>;
 
-fn primary(l: &Landing) -> PathBuf {
+pub(super) fn primary(l: &Landing) -> PathBuf {
     l.w.workspace.canonicalize().unwrap()
 }
 
@@ -21,7 +21,7 @@ fn read_file(at: &Path) -> Option<String> {
     std::fs::read_to_string(at).ok()
 }
 
-fn world(l: &Landing) -> World {
+pub(super) fn world(l: &Landing) -> World {
     let primary = primary(l);
     let mut all = World::new();
     for repo in [APP, "projects/proj"] {
@@ -98,7 +98,7 @@ fn moved(before: &World, after: &World) -> Moves {
         .collect()
 }
 
-fn entries_of(l: &Landing) -> Vec<Value> {
+pub(super) fn entries_of(l: &Landing) -> Vec<Value> {
     let Ok(dir) = std::fs::read_dir(primary(l).join(".rwv/log")) else {
         return Vec::new();
     };
@@ -167,21 +167,21 @@ fn assert_says(entries: &[Value], before: &World, after: &World, during: &str) {
     assert_eq!(said, moved, "{during}: {entries:#?}");
 }
 
-fn stands(entry: &Value) -> &str {
+pub(super) fn stands(entry: &Value) -> &str {
     entry["head"]["stands"].as_str().unwrap()
 }
 
-fn run(l: &Landing, args: &[&str]) -> Output {
+pub(super) fn run(l: &Landing, args: &[&str]) -> Output {
     l.rwv(args).output().unwrap()
 }
 
-fn run_ok(l: &Landing, args: &[&str]) {
+pub(super) fn run_ok(l: &Landing, args: &[&str]) {
     ok(&run(l, args));
 }
 
 /// A verb's run, from what stood before it.
-struct Run {
-    l: Landing,
+pub(super) struct Run {
+    pub(super) l: Landing,
     before: World,
     /// The entries its fixture left.
     earlier: usize,
@@ -211,7 +211,7 @@ impl Run {
     }
 
     /// `rwv <args>`, held at `step` of its write to the checkout at `dir`.
-    fn held(&self, args: &[&str], dir: &Path, step: &str) -> Paused {
+    pub(super) fn held(&self, args: &[&str], dir: &Path, step: &str) -> Paused {
         let beside = self.l.w.workspace.parent().unwrap();
         let mut verb = self.l.rwv(args);
         verb.env("RWV_TEST_PAUSE_IN", dir);
@@ -224,12 +224,12 @@ impl Run {
     }
 }
 
-fn project(l: &Landing) -> PathBuf {
+pub(super) fn project(l: &Landing) -> PathBuf {
     l.w.workspace.join("projects/proj")
 }
 
 /// The primary's own change to a file the landing changes too, in its lock.
-fn conflicting() -> Run {
+pub(super) fn conflicting() -> Run {
     let l = Landing::new();
     write(&l.app, "a.txt", "theirs\n");
     git(&l.app, &["commit", "-qam", "theirs"]);

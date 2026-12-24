@@ -20,6 +20,8 @@ mod jj_other_versions_test;
 mod jj_restored_repository_test;
 #[cfg(feature = "jj-engine")]
 mod jj_stop_ended_by_git_test;
+#[cfg(all(feature = "jj-engine", feature = "test-pause"))]
+mod jj_undo_test;
 #[cfg(feature = "jj-engine")]
 mod jj_unopened_checkout_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]

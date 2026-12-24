@@ -59,6 +59,9 @@ When an operation stops:
   abort          Roll the operation in progress back in every workspace it touched
   restore-point  List, show, restore, drop or prune restore points
 
+Take back a finished one:
+  undo           Take back the last finished verb, or the one a log entry names
+
 Check the weave:
   doctor         Check the workspace for drift and convention violations
 

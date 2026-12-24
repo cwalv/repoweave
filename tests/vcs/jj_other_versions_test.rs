@@ -55,7 +55,8 @@ fn a_head_an_old_jj_dropped_is_named_once_by_status_and_put_back_by_a_write_else
 }
 
 /// A read exits as it did before the newer jj wrote and names it once; a
-/// landing and a sync refuse before a branch, a file or the store moves.
+/// landing, a sync and an undo refuse before a branch, a file or the store
+/// moves.
 #[test]
 fn a_store_a_newer_jj_wrote_to_is_named_by_verbs_that_read_and_refused_by_those_that_write() {
     let weave = common::build_workspace("proj", &[(APP, "owned")]);
@@ -85,8 +86,10 @@ fn a_store_a_newer_jj_wrote_to_is_named_by_verbs_that_read_and_refused_by_those_
     }
 
     let members = [&home, &app].map(|dir| (dir, everything(dir)));
-    for args in [&["land"][..], &["sync"]] {
-        let out = common::cli::run(args, &seat);
+    let writes = [("land", &seat), ("sync", &seat), ("undo", &weave.workspace)];
+    for (verb, at) in writes {
+        let args = [verb];
+        let out = common::cli::run(&args, at);
         let said = format!("rwv {args:?}: {}", common::cli::describe(&out));
         assert!(!out.status.success(), "{said}");
         assert!(said.contains("view field 14"), "{said}");

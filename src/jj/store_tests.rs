@@ -282,7 +282,7 @@ fn a_renamed_branch_keeps_its_checkout_where_commits_of_it_are_new_to_jj() {
 fn a_ref_a_log_entry_holds_is_no_unclaimed_one_on_either_engine() {
     let tmp = crate::tempdir().unwrap();
     let (home, tip) = repo_with_commit(tmp.path(), "home");
-    crate::jj::capture::hold(&home, "one", &[tip]).unwrap();
+    crate::jj::log_ref::hold(&home, "one", &[tip]).unwrap();
     let held = RwvRef::Log.prefix();
     assert!(!git(&home, &["for-each-ref", &held]).is_empty());
     let by_git = crate::git::GitVcs.open_store(&home).unwrap();

@@ -1184,7 +1184,7 @@ const ALLOWLIST: &[Allowed] = &[
             already written through it into the canonical file.",
     },
     Allowed {
-        file: "jj/capture.rs",
+        file: "jj/log_ref.rs",
         pattern: "\"update-ref\"",
         count: 1,
         callers: &[],
@@ -1193,28 +1193,18 @@ const ALLOWLIST: &[Allowed] = &[
             the commit just made, by compare-and-swap, so a ref another \
             process moved meanwhile fails it and a ref that was absent is \
             created only where still absent. The new commit's tree is the old \
-            one with a capture or the replays line added or replaced, its \
+            one with the replays line added or replaced, its \
             parents are the old ones reduced by merge-base --independent, \
             which drops only a parent reachable from one that stays, and the \
             old commit stays an object. No branch, HEAD or other ref moves.",
     },
     Allowed {
-        file: "jj/capture.rs",
+        file: "jj/log_ref.rs",
         pattern: "remove_dir_all",
         count: 1,
         callers: &[],
         justification: "One in a unit test, which removes a log directory it \
             made in its own temporary directory. No production site.",
-    },
-    Allowed {
-        file: "jj/capture.rs",
-        pattern: "\"checkout\"",
-        count: 2,
-        callers: &[],
-        justification: "Both in one unit test, which switches a branch of a \
-            repository it made in its own temporary directory, to leave the \
-            checkout on another branch than the one captured. No production \
-            site.",
     },
     Allowed {
         file: "oplog/tests.rs",

@@ -951,7 +951,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
             Ok(()) => Some(super::revert::checkout_name(dir)?),
             Err(_) => None,
         };
-        recording::made_instead(&self.common_dir, &said, &at, known_as.as_deref())?;
+        recording::made_instead(&self.common_dir, dir, &said, &at, known_as.as_deref())?;
         made?;
         let (to, moves, origin) = match on {
             Birth::Detached(at) => (
@@ -1037,11 +1037,11 @@ impl crate::vcs::LinkedCheckouts for JjStore {
                 _ => None,
             },
         };
-        recording::removes_checkout(&self.common_dir, &private, takes.as_ref(), || {
+        recording::removes_checkout(&self.common_dir, (&dir, &private), takes.as_ref(), || {
             if dir.join(".jj").exists() {
                 Session::open(&dir)?.forget_workspace()?;
             }
-            std::fs::remove_dir_all(&dir).or_failed("remove a checkout")?;
+            crate::trash::move_out_and_delete(&dir).or_failed("remove a checkout")?;
             std::fs::remove_dir_all(&private).or_failed("remove a checkout")
         })?;
         let kept = kept.map(|k| k.backup().clone());

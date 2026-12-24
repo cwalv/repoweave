@@ -325,6 +325,18 @@ back (keeping what stands first), drop one, prune the redundant ones.
 Pass. The VCS can show a ref, but not which restore point an operation needs, and
 `restore` keeps what stands before writing.
 
+### `rwv undo`
+
+Takes a finished verb back in every repo and file it changed, from its entry in
+the operation log, or refuses and moves none.
+
+- *Cross-repo ordering?* Yes: every repo the verb moved goes back, or none does.
+- *rwv-owned state?* The operation log is rwv's, and so are the branch records
+  and workspace states that go back with the branches.
+
+Strong pass: the VCS can move one branch back, and nothing outside the log knows
+which branches of which repos one rwv verb moved.
+
 ### `rwv adopt`
 
 Moves projects of another weave, with their clones, into this one, and
