@@ -77,6 +77,7 @@ mod refusal_census_test;
 mod remote_equality_compile_fail_test;
 mod repin_writers_test;
 mod repo_line_endings_test;
+mod required_tools_test;
 mod resume_command_has_one_spelling_test;
 mod role_single_mint_test;
 mod root_identity_seal_test;

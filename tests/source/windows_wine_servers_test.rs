@@ -238,20 +238,25 @@ impl Fixture {
             .process_group(0)
             .spawn()
             .unwrap();
-        let run = HeldRun {
+        let mut run = HeldRun {
             child,
             stdout,
             stderr,
         };
         let started = hold.with_extension("started");
-        let deadline = Instant::now() + HUNG_AFTER;
-        while !started.exists() {
-            assert!(
-                Instant::now() < deadline,
-                "the run never reached its stub wine"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        crate::common::waiting::wait_until_ready(
+            &mut run.child,
+            HUNG_AFTER,
+            "the run reached its stub wine",
+            || started.exists(),
+            |_| {
+                format!(
+                    "{}{}",
+                    std::fs::read_to_string(&run.stdout).unwrap_or_default(),
+                    std::fs::read_to_string(&run.stderr).unwrap_or_default()
+                )
+            },
+        );
         run
     }
 }

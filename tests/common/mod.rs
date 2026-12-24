@@ -20,6 +20,7 @@ pub mod spawn_count;
 pub mod src_scan;
 pub mod surfacing_invariants;
 pub mod test_home;
+pub mod waiting;
 
 use std::path::PathBuf;
 use std::process::Command;

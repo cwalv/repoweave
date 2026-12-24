@@ -1,0 +1,31 @@
+# The programs the suite starts by name. scripts/check-tools.sh reads this before the first test
+# and names every missing one together; tests/source/required_tools_test.rs holds it to what tests and scripts call.
+#
+# scope     suite: every run needs it. tool_matrix: the tool_matrix binary fails without it (other tests skip
+#           when it is absent). skip: the tests that use it skip when it is absent.
+# platform  any, or unix: not asked for on a Windows host.
+# tool	scope	platform
+git	suite	any
+sh	suite	any
+bash	suite	any
+cargo	suite	any
+rustc	suite	any
+python3	suite	any
+tar	suite	unix
+cp	suite	unix
+mv	suite	unix
+rm	suite	unix
+chmod	suite	unix
+env	suite	unix
+true	suite	unix
+kill	suite	unix
+id	suite	unix
+ps	suite	unix
+mkfifo	suite	unix
+go	tool_matrix	any
+node	tool_matrix	any
+npm	tool_matrix	any
+pnpm	tool_matrix	any
+uv	tool_matrix	any
+xz	skip	unix
+sccache	skip	any

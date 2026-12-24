@@ -6,6 +6,22 @@ slow-timeout = { period = "60s" }
 status-level = "slow"
 final-status-level = "slow"
 
+# What the suite starts by name is checked before the first test, every
+# program missing named together (tests/required-tools.tsv lists them).
+[scripts.setup.suite-tools]
+command = ['sh', 'scripts/check-tools.sh', 'suite']
+
+[scripts.setup.tool-matrix-tools]
+command = ['sh', 'scripts/check-tools.sh', 'tool_matrix']
+
+[[profile.default.scripts]]
+filter = 'all()'
+setup = 'suite-tools'
+
+[[profile.default.scripts]]
+filter = 'binary(tool_matrix)'
+setup = 'tool-matrix-tools'
+
 # Every test is in exactly one kind, a profile named kind-<kind> whose
 # default-filter is the kind's selector; scripts/test-kinds.sh --check fails
 # on a test in none or in two. Each default-filter is one single-quoted line,

@@ -3102,23 +3102,21 @@ if [ -n \"${CI_LOCAL_TEST_HOLD_FILE:-}\" ]; then\n\
 fi\n\
 echo '2000-01-01 00:00:00'\n";
 
-fn wait_until_named(run_lock: &Path) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while !std::fs::read_to_string(run_lock).is_ok_and(|name| name.contains(", running ")) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the first run never named itself in {}",
-            run_lock.display()
-        );
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+fn wait_until_named(child: &mut std::process::Child, run_lock: &Path) {
+    common::waiting::wait_until_ready(
+        child,
+        std::time::Duration::from_secs(60),
+        &format!("the first run named itself in {}", run_lock.display()),
+        || std::fs::read_to_string(run_lock).is_ok_and(|name| name.contains(", running ")),
+        common::waiting::piped_output,
+    );
 }
 
 /// Returns once the lock on the run's target directory names the run: a
 /// second run reads its refusal from that name.
 fn start_held_run(fixture: &Path, stubs: &Path, hold: &Hold) -> std::process::Child {
     write_stub(stubs, "date", STUB_DATE_AFTER_HELD_CARGO);
-    let child = script_command(
+    let mut child = script_command(
         &ci_local_sh(),
         fixture,
         stubs,
@@ -3129,7 +3127,7 @@ fn start_held_run(fixture: &Path, stubs: &Path, hold: &Hold) -> std::process::Ch
     .stderr(std::process::Stdio::piped())
     .spawn()
     .expect("ci-local.sh should start");
-    wait_until_named(&fixture.join("target/.rwv-gate-run"));
+    wait_until_named(&mut child, &fixture.join("target/.rwv-gate-run"));
     child
 }
 
