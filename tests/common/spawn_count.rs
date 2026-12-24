@@ -16,6 +16,17 @@ use super::scenario_runner::{self as runner, Scenario, Step};
 use super::scenario_sandbox::{Place, Repo, Sandbox, Seed};
 use super::scenario_steps::{a, create, ww};
 
+/// Fails a test whose subject is the git rwv starts, where `what` was to start
+/// some and started none: there is no count to hold to a number.
+/// `scripts/jj-suite.sh` reads this sentence.
+#[track_caller]
+pub fn some_git_started(started: usize, what: impl std::fmt::Display) {
+    assert!(
+        started > 0,
+        "no git was started, so there is none to count: {what}"
+    );
+}
+
 /// The directory and arguments of every git one rwv command started, in
 /// order.
 #[derive(Debug, Clone, PartialEq, Eq)]

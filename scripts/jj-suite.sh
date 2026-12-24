@@ -1,27 +1,40 @@
 #!/usr/bin/env bash
-# The suite on the jj engine (or, as its baseline, on git), judged against the
-# failures already known: tests/jj-known-failures.tsv, one `<binary> <test><TAB><cause>`
-# a line, `lib` being the binary of a unit test. Runs on Linux and macOS.
+# The suite on the jj engine, or on git, judged by a list and never by a person comparing by
+# hand. A failure tests/jj-known-failures.tsv does not list for this engine and system is new
+# and stops a landing, and so does a listed one that passed.
 #
-# usage: jj-suite.sh [--engine jj|git] [--threads N] <nextest args, e.g. --test sync>
-#        jj-suite.sh [...] all          every part, one after the other
+# usage: jj-suite.sh [--engine jj|git] [--threads N] [--write-left-out] [--keep-going] <parts> [<nextest args>]
 #
-# The run starts from the gate's cleared environment (scripts/stage-env.sh), with a
-# fresh HOME holding the gate's identity; what this script sets for itself passes.
+# The parts are --lib and --test <binary>, or `all`; without one, it is a single nextest run. They
+# run cheapest first, and the costly two, kill_matrix and scenario, are not started once a part
+# before them is red: they are named as NOT RUN, and the exit is that of a red. --keep-going runs
+# every part whatever happens, for a whole picture.
 #
-# Exits 0 when no test failed that the list lacks. Prints those, and the listed ones
-# that ran and passed. Logs go to <seat>/.seat/. The git engine's list is empty.
+# Runs on Linux and macOS, from the gate's cleared environment (scripts/stage-env.sh) with a
+# fresh HOME holding the gate's identity; what this script sets for itself passes. Logs go to
+# <seat>/.seat/. scripts/jj-judge.py judges each, and judges a saved one again with no build:
+# its head says what is red, what a line of the list holds, and which tests it leaves out by
+# itself. --write-left-out writes the names of those into tests/jj-left-out.tsv.
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"
-engine=jj threads=
+engine=jj threads= keep_going= judge=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --engine) engine=$2; shift 2 ;;
     --threads) threads=$2; shift 2 ;;
+    --keep-going) keep_going=1; shift ;;
+    --write-left-out) judge+=(--write-left-out); shift ;;
     *) break ;;
   esac
 done
-[ $# -gt 0 ] || { sed -n '2,14p' "$0"; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,18p' "$0"; exit 2; }
+case "$(uname -s)" in
+  Darwin) system=macos ;;
+  Linux) system=linux ;;
+  *) echo "jj-suite.sh: runs on Linux and macOS, not on $(uname -s)" >&2; exit 2 ;;
+esac
+judge+=(--engine "$engine" --system "$system")
+python3 -I "$repo/scripts/jj-judge-test.py" || exit 1
 seat="$(cd "$repo/../../.." && pwd -P)"; out=$seat/.seat; mkdir -p "$out"
 [ -d /opt/homebrew/opt/rustup/bin ] && PATH=/opt/homebrew/opt/rustup/bin:$PATH
 export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=$out/target-$engine # jj-lib needs a newer rustc than the pin
@@ -38,36 +51,63 @@ fi
 # By its real path, outside every weave: a fixture under a seat would resolve to the seat.
 tmp="$(cd "${TMPDIR:-/tmp}" && pwd -P)/rwv-suite-$(basename "$seat")-$engine"; mkdir -p "$tmp"; export TMPDIR=$tmp
 features=test-pause; [ "$engine" = jj ] && features=jj-engine,test-pause
-known=$repo/tests/jj-known-failures.tsv; [ "$engine" = jj ] || known=/dev/null
 . "$repo/scripts/stage-env.sh"
 stage_env "$tmp"
 cd "$repo" || exit 1
+parts=0 red=0 ran= not_run=()
 run() {
-  local log; log=$out/suite-$engine-$(date +%H%M%S).log
+  local log; log=$out/suite-$engine-$(date +%H%M%S)-$((parts += 1)).log
   nice -n 10 "${stage_cleared[@]}" cargo nextest run --config-file .config/nextest.toml --release --features "$features" \
     --no-fail-fast --status-level all --final-status-level fail ${threads:+--test-threads "$threads"} "$@" > "$log" 2>&1
-  python3 -I - "$log" "$known" <<'P'
-import re, sys
-text = re.sub(r'\x1b\[[0-9;]*m', '', open(sys.argv[1], errors='replace').read())
-known = {l.split('\t')[0] for l in open(sys.argv[2]) if l.strip() and not l.startswith('#')}
-end = re.search(r'^\s+Summary .*$', text, re.M)
-if not end:
-    print('\n'.join(text.split('\n')[-30:])); print(f'NO SUMMARY: the build or the run failed; {sys.argv[1]}'); sys.exit(1)
-got = {}
-for m in re.finditer(r'^\s+([A-Z][A-Z0-9-]*)(?: \d+/\d+)? \[[^\]]*\](?: \([^)]*\))? repoweave(?:::(\S+))? (\S+)$', text, re.M):
-    if m[1] not in ('SLOW', 'SKIP'): got[f'{m[2] or "lib"} {m[3]}'] = m[1]
-new = sorted(f'{s}  {t}' for t, s in got.items() if s not in ('PASS', 'LEAK') and t not in known)
-fixed = sorted(t for t in known if got.get(t) in ('PASS', 'LEAK'))
-print(end[0].strip()); print(f'log: {sys.argv[1]}')
-print(f'known failures that pass now: {len(fixed)}', *fixed, sep='\n  ')
-print(f'NEW failures: {len(new)}', *new, sep='\n  ')
-sys.exit(bool(new))
-P
+  python3 -I "$repo/scripts/jj-judge.py" "${judge[@]}" "$log"
+  case $? in
+    0) ran=1 ;;
+    3) ;; # its filter names tests of other parts only
+    *) ran=1 red=1 ;;
+  esac
 }
-if [ "$1" = all ]; then
-  run --test sync --test doctor --test vcs --test scenario; a=$?
-  run --test docs --test integrations --test process --test weave --test kill_matrix; b=$?
-  run --lib --test source; c=$?
-  exit $((a | b | c))
+named=" " rest=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    all) named=" lib source vcs doctor sync docs integrations process weave kill_matrix scenario "; shift ;;
+    --lib) named+="lib "; shift ;;
+    --test) named+="$2 "; shift 2 ;;
+    --test=*) named+="${1#--test=} "; shift ;;
+    --) rest+=("$@"); break ;;
+    *) rest+=("$1"); shift ;;
+  esac
+done
+part() { # <binary>...: those of them that were named, as one run
+  local args=() name
+  for name in "$@"; do
+    case "$named" in *" $name "*) ;; *) continue ;; esac
+    named=${named// $name / }
+    if [ "$name" = lib ]; then args+=(--lib); else args+=(--test "$name"); fi
+  done
+  [ ${#args[@]} -gt 0 ] || return 0
+  case "$1" in kill_matrix | scenario)
+    if [ $red = 1 ] && [ -z "$keep_going" ]; then not_run+=("$1"); return 0; fi ;;
+  esac
+  run "${args[@]}" ${rest[@]+"${rest[@]}"}
+}
+if [ "$named" = " " ]; then
+  run ${rest[@]+"${rest[@]}"}
+else
+  others=()
+  for name in $named; do
+    case "$name" in
+      lib | source | vcs | doctor | sync | docs | integrations | process | weave | kill_matrix | scenario) ;;
+      *) others+=("$name") ;;
+    esac
+  done
+  part lib source
+  part vcs doctor sync ${others[@]+"${others[@]}"}
+  part docs integrations process weave
+  part kill_matrix
+  part scenario
 fi
-run "$@"
+if [ ${#not_run[@]} -gt 0 ]; then
+  echo "NOT RUN, since a part before is red: ${not_run[*]} (--keep-going runs them all the same)"
+fi
+[ -n "$ran" ] || { echo "NOTHING RAN: the arguments name no test"; exit 1; }
+exit $red

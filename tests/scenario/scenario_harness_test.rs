@@ -2135,6 +2135,7 @@ every_scenario!(
     abort_of_a_carried_landing_killed_once_landed,
     status_reports_a_checkout_whose_drift_cannot_be_read,
     sync_continue_names_abort_for_a_branch_deleted_under_its_rebase,
+    abort_leaves_a_branch_made_again_under_its_rebase,
     cherry_pick_continue_names_a_change_staged_by_hand,
     a_landing_judges_the_pin_of_a_shared_member_it_fast_forwards,
     a_branch_named_by_an_update_operand_is_refused_under_a_landing_claim(false),
@@ -2590,6 +2591,11 @@ every_scenario!(
     abort_at_a_stop_with_a_conflicted_lock,
     abort_keeps_the_project_tip_a_stopped_landing_rebased,
     abort_leaves_a_commit_on_a_rebased_repo_beside_the_stop,
+    a_pin_taken_back_and_moved_on_asks(scenarios::TakenBack::InTheFeature, &["land"]),
+    a_pin_taken_back_and_moved_on_asks(scenarios::TakenBack::InTheTarget, &["land"]),
+    a_pin_taken_back_is_kept_once_the_others_is_taken_in,
+    a_pull_merging_a_pin_taken_back_here_asks,
+    a_member_the_target_removed_and_the_feature_moved_asks,
 );
 
 /// The `pub fn` constructors of `scenarios.rs`, read from its source, less
@@ -9771,6 +9777,12 @@ fn status_reports_a_checkout_whose_drift_cannot_be_read() {
 #[test]
 fn sync_continue_names_abort_for_a_branch_deleted_under_its_rebase() {
     runner::run(scenarios::sync_continue_names_abort_for_a_branch_deleted_under_its_rebase())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn abort_leaves_a_branch_made_again_under_its_rebase() {
+    runner::run(scenarios::abort_leaves_a_branch_made_again_under_its_rebase())
         .assert_fully_decided_green();
 }
 

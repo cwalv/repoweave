@@ -66,9 +66,14 @@ fails the marker round-trip is refused with the mismatch named —
 ### `-V` / `--version` — release version
 
 Prints `rwv <version>`, where `<version>` is the release version in semver form
-(`0.24.0`). A binary built inside a git checkout adds the checkout's `git
-describe` in parentheses as build information (`0.24.0 (v0.24.0-46-gae23167)`);
-a binary built from a source archive has none. `RWV_VERSION` in the
+(`0.24.0`). A release binary, and one `cargo install --git` builds, adds the
+checkout's describe (for git, `git describe`) in parentheses as build
+information (`0.24.0 (v0.24.0-46-gae23167)`); a binary built from a source
+archive has none. A `cargo build` or `cargo install --path` inside a checkout
+of the repository says `(checkout build, no commit recorded; build with
+RWV_DESCRIBE=on to record it)` instead, since the repository's
+`.cargo/config.toml` sets `RWV_DESCRIBE = "off"`; `RWV_DESCRIBE=on cargo
+install --path .` names the commit. `RWV_VERSION` in the
 [plugin envelope](./plugin-protocol.md) and the version a clean `rwv doctor
 --all` records carry the release version alone.
 
@@ -710,7 +715,7 @@ The record is published as one commit on the push target's records branch as las
 | `--overwrite <repo>` | Replace this repo's diverged push branch: its remote tip is kept as a restore point (where a `rebased` restore point of rwv's own rebase already holds it, that one serves, and it is dropped once the push lands), the replacement is leased to that tip, and it is refused (`pin` `would be unreachable`) while a live lock pins a commit that, once replaced, no remote-tracking branch of the repo reaches (for a published project branch's lock) or nothing reaches (for a local one). The lock of the project branch this push replaces, by a fast-forward or by its own `--overwrite`, is exempt. Never a branch some weave branch declares, nor a declared-mode project branch (`protected`). Repeat per repo; the project repo is `projects/<name>`. A refused push that offers the republish prints it as one line naming every repo that needs it, with the `--overwrite` flags the refused run was given |
 | `-j N`, `--jobs N` | Parallel fetch and push (up to N concurrent for member repos; project repo always last and serial). Default: 1, because every push authenticates and runs the repo's pre-push hook: concurrent pushes would contend for one terminal's credential prompts and run those hooks side by side. The default push set is already narrowed to writable roles, so there is less to parallelize than in a fetch |
 | `--json` | Structured output: one JSON envelope, whatever `-j` is |
-| `--dry-run` | Print the push plan without pushing. It runs the pruning fetch the push runs, of the same repos, so its verdict on each repo it would publish is the push's: a refusal the push would make is refused, and a remote the fetch cannot complete refuses as `push-branch` `unconfirmed`. Repos it would not publish are not contacted. Nothing is written but what a fetch writes |
+| `--dry-run` | Print the push plan without pushing. It runs the pruning fetch the push runs, of the same repos, so its verdict on each repo it would publish is the push's: a refusal the push would make is refused, and a remote the fetch cannot complete refuses as `push-branch` `unconfirmed`. Repos it would not publish are not contacted. Nothing is written but what a fetch writes: a checkout that has a move made elsewhere to follow, or a write a kill cut short to finish, is named on stderr and left as it stands for the push |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
 
 `--json` emits the envelope `{"$schema": "...", "outcomes": [...], "refused": [...], "reported": [...]}`, `reported` holding the repos judged and left unpushed and the merges a re-pin by name waived. Member-repo records use `kind` `pushed`, `skipped`, or `failed`; the branch's record follows as `records-published` or `records-rejected`; the project-repo record (always last) uses `kind` `project-repo-pushed` or `project-repo-failed`. When a member's push is rejected, the project repo is withheld: `refused` lists each such member as `publish` `withheld`; a rejected project push is listed the same way. See [JSON envelope convention](#--json-envelope-convention).

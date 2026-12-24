@@ -26,7 +26,7 @@ fn line_of(plan: &CheckoutRestorePlan, target: &RestoreTarget) -> RestoreLine {
         CheckoutRestorePlan::Untouched { .. } => RestoreLine::Untouched,
         CheckoutRestorePlan::Reset { from, savepoint } if target.wrote.contains(from) => {
             RestoreLine::MoveBack {
-                from: from.clone(),
+                from: Some(from.clone()),
                 to: savepoint.clone(),
             }
         }
@@ -227,7 +227,7 @@ pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<Restore
                             RefRestorePlan::Untouched => RestoreLine::Untouched,
                             RefRestorePlan::Restore { from } if target.wrote.contains(from) => {
                                 RestoreLine::MoveBack {
-                                    from: from.clone(),
+                                    from: Some(from.clone()),
                                     to: saved.at.clone(),
                                 }
                             }

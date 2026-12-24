@@ -1,13 +1,16 @@
 //! A `jj` command run in one checkout moves another's branch: a verb that only
-//! reads names the move there and writes nothing, and the next verb that
-//! writes finds that checkout on its branch, at the new commit.
+//! reads, `rwv push --dry-run` among them, names the move there and writes
+//! nothing, and the next verb that writes finds that checkout on its branch, at
+//! the new commit.
 
 use crate::common;
-use crate::common::jj_command::{colocate, jj, rebase};
+use crate::common::jj_command::{colocate, commit_at, jj, rebase};
 use crate::common::pause::Paused;
-use crate::common::unchanged::{assert_unchanged, everything};
+use crate::common::unchanged::{assert_same, assert_unchanged, everything};
+use jj_lib::op_store::RefTarget;
 use serde_json::Value;
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 const APP: &str = "github/acme/app";
 
@@ -76,6 +79,25 @@ impl Moved {
             &self.from[..12],
             &to[..12]
         )
+    }
+
+    /// `rwv lock`, killed at `step` of its write in `checkout`, and the note
+    /// of that write.
+    fn lock_killed(&self, checkout: &Path, step: &str) -> PathBuf {
+        let root = self.weave.workspace.parent().unwrap();
+        let mut lock = common::rwv_std();
+        lock.args(["lock"])
+            .current_dir(&self.seat)
+            .env("RWV_TEST_PAUSE_IN", checkout);
+        let held = Paused::spawn(lock, step, &root.join("hold"));
+        held.unwrap_or_else(|e| panic!("{e}")).kill();
+        let note = PathBuf::from(common::git_in(
+            checkout,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        ))
+        .join("rwv-store-writing");
+        assert!(note.exists(), "{step}");
+        note
     }
 
     fn assert_followed(&self, said: &str) {
@@ -204,18 +226,7 @@ fn verbs_that_only_read_name_a_write_a_kill_cut_short_and_lock_settles_it() {
     ] {
         let m = seat().rebased();
         let root = m.weave.workspace.parent().unwrap();
-        let mut lock = common::rwv_std();
-        lock.args(["lock"])
-            .current_dir(&m.seat)
-            .env("RWV_TEST_PAUSE_IN", &m.app);
-        let held = Paused::spawn(lock, step, &root.join("hold"));
-        held.unwrap_or_else(|e| panic!("{e}")).kill();
-        let note = PathBuf::from(common::git_in(
-            &m.app,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        ))
-        .join("rwv-store-writing");
-        assert!(note.exists(), "{step}");
+        let note = m.lock_killed(&m.app, step);
         let before = everything(root);
 
         for (args, names_it) in [
@@ -266,4 +277,193 @@ fn verbs_that_only_read_make_no_jj_store_and_take_no_lock() {
         assert_unchanged(&before, root, &said);
         assert!(!said.contains("only reads"), "{said}");
     }
+}
+
+/// What a fetch leaves behind it: objects, the remote-tracking refs with
+/// their logs, and the note of what it fetched.
+fn fetched(path: &Path) -> bool {
+    let path = path.to_string_lossy();
+    [
+        "/objects/",
+        "/refs/remotes/",
+        "/logs/refs/remotes/",
+        "/FETCH_HEAD",
+    ]
+    .iter()
+    .any(|part| path.contains(part))
+}
+
+/// [`everything`] under `root` but what a fetch writes.
+fn all_but_the_fetch(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = everything(root);
+    found.retain(|path, _| !fetched(path));
+    found
+}
+
+/// The workweave of [`seat`] on the weave branch `x`, with a commit beyond
+/// `x`'s own on the member's branch `three`, and one on the member's remote
+/// that this clone has not fetched.
+struct Publishing {
+    m: Moved,
+    project: PathBuf,
+    three: String,
+    theirs: String,
+}
+
+/// `jj bookmark set <branch> -r <to>`, run in the checkout at `dir`.
+fn set_bookmark(dir: &Path, branch: &str, to: &str) {
+    jj(dir, |repo| {
+        let to = commit_at(repo, to).id().clone();
+        repo.set_local_bookmark_target(branch.as_ref(), RefTarget::normal(to));
+    });
+}
+
+fn commit_beside(dir: &Path, on: &str, name: &str, write: impl FnOnce()) -> String {
+    common::git_in(dir, &["switch", "-q", "-c", name, on]);
+    write();
+    common::git_in(dir, &["add", "."]);
+    common::git_in(dir, &["commit", "-q", "-m", name]);
+    let made = common::git_in(dir, &["rev-parse", "HEAD"]);
+    common::git_in(dir, &["switch", "-q", "main"]);
+    made
+}
+
+fn publishing() -> Publishing {
+    let mut m = seat();
+    for args in [&["lock", "--commit"][..], &["branch", "rename", "x"]] {
+        common::cli::succeed(args, &m.seat);
+    }
+    m.branch = common::git_in(&m.app, &["branch", "--show-current"]);
+    let home = m.weave.workspace.join(APP);
+    let three = commit_beside(&home, &m.from, "three", || {
+        std::fs::write(home.join("three.txt"), "three\n").unwrap();
+    });
+    let bare = &m.weave.manifest_bares[0].1;
+    let main = common::git_in(bare, &["rev-parse", "main"]);
+    let tree = common::git_in(bare, &["rev-parse", "main^{tree}"]);
+    let theirs = common::git_in(bare, &["commit-tree", &tree, "-p", &main, "-m", "theirs"]);
+    common::git_in(bare, &["update-ref", "refs/heads/theirs", &theirs]);
+    Publishing {
+        project: m.seat.join("projects/proj"),
+        m,
+        three,
+        theirs,
+    }
+}
+
+impl Publishing {
+    fn pin_three(&self, project: &Path) {
+        let url = common::file_url(&self.m.weave.manifest_bares[0].1);
+        common::fixture_lock(project, &[(APP, &url, &self.three)]);
+    }
+
+    /// `three` pinned, and `x` put on it by a jj command run in the primary's
+    /// checkout of the member.
+    fn with_the_member_moved(self) -> Self {
+        self.pin_three(&self.project);
+        common::git_in(&self.project, &["commit", "-q", "-a", "-m", "pin three"]);
+        let home = self.m.weave.workspace.join(APP);
+        set_bookmark(&home, &self.m.branch, &self.three);
+        self
+    }
+
+    /// The member on `three`, and the project's `x` put on the commit that
+    /// pins it by a jj command run in the primary's checkout of the project.
+    /// The commit `x` was on, and that one.
+    fn with_the_project_moved(self) -> (Self, String, String) {
+        common::git_in(&self.m.app, &["merge", "-q", "--ff-only", "three"]);
+        let from = common::git_in(&self.project, &["rev-parse", "HEAD"]);
+        let home = self.m.weave.workspace.join("projects/proj");
+        let to = commit_beside(&home, "x", "next", || self.pin_three(&home));
+        if !home.join(".jj").exists() {
+            colocate(&home);
+        }
+        jj(&home, |_| {});
+        set_bookmark(&home, "x", &to);
+        (self, from, to)
+    }
+
+    fn dry_run_then_push(&self, waits: &str) {
+        let root = self.m.weave.workspace.parent().unwrap();
+        let before = all_but_the_fetch(root);
+
+        let out = common::cli::run(&["push", "--dry-run"], &self.m.seat);
+
+        let said = common::cli::describe(&out);
+        assert_same(&before, &all_but_the_fetch(root), &said);
+        assert!(out.status.success(), "{said}");
+        assert_eq!(said.matches(waits).count(), 1, "{said}");
+        for would in [
+            format!("{APP}: would push {} -> origin", self.m.branch),
+            "projects/proj: would push x -> origin (last)".to_owned(),
+        ] {
+            assert!(said.contains(&would), "{said}");
+        }
+        assert!(!said.contains("uncommitted"), "{said}");
+        let copy = common::git_in(&self.m.app, &["rev-parse", "refs/remotes/origin/theirs"]);
+        assert_eq!(copy, self.theirs, "{said}");
+
+        let out = common::cli::succeed(&["push"], &self.m.seat);
+
+        let said = common::cli::describe(&out);
+        for (checkout, branch, bare) in [
+            (
+                &self.m.app,
+                &*self.m.branch,
+                &self.m.weave.manifest_bares[0].1,
+            ),
+            (&self.project, "x", &self.m.weave.project_bare),
+        ] {
+            let on = common::git_in(checkout, &["symbolic-ref", "HEAD"]);
+            assert_eq!(on, format!("refs/heads/{branch}"), "{said}");
+            let edits = common::git_in(checkout, &["status", "--porcelain"]);
+            assert_eq!(edits, "", "{said}");
+            let published = common::git_in(bare, &["rev-parse", branch]);
+            let stands_on = common::git_in(checkout, &["rev-parse", "HEAD"]);
+            assert_eq!(published, stands_on, "{said}");
+        }
+        assert!(self.m.app.join("three.txt").exists(), "{said}");
+        let lock = std::fs::read_to_string(self.project.join("rwv.lock")).unwrap();
+        assert!(lock.contains(&self.three), "{lock}\n{said}");
+    }
+}
+
+#[test]
+fn a_dry_run_of_a_push_leaves_a_member_jj_moved_and_names_the_move_the_push_follows() {
+    let p = publishing().with_the_member_moved();
+    p.dry_run_then_push(&p.m.moved());
+}
+
+#[test]
+fn a_dry_run_of_a_push_leaves_a_project_repo_jj_moved_and_plans_from_where_it_moved_to() {
+    let (p, from, to) = publishing().with_the_project_moved();
+    p.dry_run_then_push(&format!(
+        "its branch moved without its files from {}, where they stand, to {}",
+        &from[..12],
+        &to[..12]
+    ));
+}
+
+/// Killed before and after the step from which the push finishes the write.
+#[test]
+fn a_dry_run_of_a_push_leaves_a_members_write_a_kill_cut_short_for_the_push_to_settle() {
+    for step in ["store-files", "store-marked"] {
+        let p = publishing().with_the_member_moved();
+        let note = p.m.lock_killed(&p.m.app, step);
+
+        p.dry_run_then_push("an rwv write was cut short there");
+
+        assert!(!note.exists(), "{step}");
+    }
+}
+
+/// Killed with the refs written and HEAD not yet on its branch again.
+#[test]
+fn a_dry_run_of_a_push_leaves_a_project_repos_write_a_kill_cut_short_for_the_push_to_finish() {
+    let (p, _, _) = publishing().with_the_project_moved();
+    let note = p.m.lock_killed(&p.project, "store-refs");
+
+    p.dry_run_then_push("an rwv write was cut short there");
+
+    assert!(!note.exists());
 }

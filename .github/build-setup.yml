@@ -4,3 +4,6 @@
   run: |
     printf '%s\n' 'retry = 5' 'retry-all-errors' 'retry-delay = 10' > "$HOME/.curlrc"
     cat "$HOME/.curlrc"
+- name: Name the commit in the shipped binary
+  shell: bash
+  run: echo "RWV_DESCRIBE=on" >> "$GITHUB_ENV"

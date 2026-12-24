@@ -4,7 +4,26 @@ use std::process::Command;
 #[path = "build_describe.rs"]
 mod build_describe;
 
+/// Unset means on, so a build that reads no config file setting it, `cargo
+/// install --git` included, names its commit. Off watches nothing in git: a
+/// build script that reruns rebuilds every target of the package, the library
+/// and each test included, even when its output is unchanged.
+const SWITCH: &str = "RWV_DESCRIBE";
+
 fn main() {
+    println!("cargo:rerun-if-env-changed={SWITCH}");
+    println!("cargo::rustc-check-cfg=cfg(rwv_describe_off)");
+    match std::env::var(SWITCH).as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("on") => describe_the_checkout(),
+        Ok("off") => println!("cargo:rustc-cfg=rwv_describe_off"),
+        Ok(other) => panic!("{SWITCH} is {other:?}; it must be \"on\" or \"off\""),
+        Err(std::env::VarError::NotUnicode(other)) => {
+            panic!("{SWITCH} is {other:?}; it must be \"on\" or \"off\"")
+        }
+    }
+}
+
+fn describe_the_checkout() {
     let package_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
     if let Some(describe) = build_describe::describe(&package_dir) {
         println!("cargo:rustc-env=RWV_GIT_DESCRIBE={describe}");

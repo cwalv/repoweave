@@ -1,0 +1,36 @@
+# The release archives' rwv names the commit it was built from. Release builds
+# set RWV_DESCRIBE=on (.github/build-setup.yml); a build that missed it prints
+# that it names no commit, and the release stops here, before `host`.
+name: Check the shipped version
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+jobs:
+  check-shipped-version:
+    name: The shipped rwv names its commit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: artifacts-build-local-x86_64-unknown-linux-gnu
+          path: artifacts
+      - name: rwv --version ends in the release tag
+        shell: bash
+        env:
+          TAG: ${{ fromJson(inputs.plan).announcement_tag }}
+        run: |
+          set -euo pipefail
+          mkdir unpacked
+          tar -xJf artifacts/repoweave-x86_64-unknown-linux-gnu.tar.xz -C unpacked
+          rwv="$(find unpacked -type f -name rwv)"
+          actual="$("$rwv" --version)"
+          printf 'release tag: %s\nrwv --version: %s\n' "$TAG" "$actual"
+          case "$actual" in
+            "rwv "*" ($TAG)") echo PASS ;;
+            *) echo "FAIL: the shipped rwv does not name the release tag's commit"; exit 1 ;;
+          esac

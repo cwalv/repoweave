@@ -153,6 +153,9 @@ rwv push [--json] [-j <N>] [--dry-run] [--branch <W>] [--overwrite <repo>]... [-
   to the writable roles. The project-repo push always runs serially as the
   last step regardless of `-j`.
 - `--dry-run` runs the same pruning fetch of the same repos as the push and prints the push plan without pushing; every refusal the push would make is made, and a remote the fetch cannot complete refuses as `push-branch` `unconfirmed`.
+  It writes nothing but what a fetch writes: a checkout that has a move made
+  elsewhere to follow, or a write a kill cut short to finish, is named on
+  stderr and left as it stands for the push.
 - `--branch <W>` pushes weave branch `W` instead of the checked-out one.
 - `--overwrite <repo>` replaces that repo's diverged push branch, leased and
   backed up, as above; repeat it per repo. The project repo is

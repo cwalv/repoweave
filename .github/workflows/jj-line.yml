@@ -77,7 +77,7 @@ jobs:
           ENGINE: ${{ matrix.engine }}
         run: |
           # shellcheck disable=SC2086 # ARGS is a list of arguments
-          scripts/jj-suite.sh --engine "$ENGINE" $ARGS | tee -a "$GITHUB_STEP_SUMMARY"
+          scripts/jj-suite.sh --engine "$ENGINE" --keep-going $ARGS | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

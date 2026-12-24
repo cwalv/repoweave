@@ -137,7 +137,7 @@ fn member_set_role_reads_the_member_it_names_and_no_other() {
         ws,
         &w._tmp.path().join("trace.json"),
     );
-    assert!(started_in(&all, &ws.join(MEMBERS[0])) > 0);
+    common::spawn_count::some_git_started(started_in(&all, &ws.join(MEMBERS[0])), MEMBERS[0]);
     for other in &MEMBERS[1..] {
         assert_eq!(started_in(&all, &ws.join(other)), 0, "{other}");
     }
@@ -149,7 +149,9 @@ fn status_asks_each_checkouts_topology_once() {
     let ws = &w.workspace;
     let all = traced(&["status"], ws, &w._tmp.path().join("trace.json"));
     for member in MEMBERS {
-        assert_eq!(topology_probes_in(&all, &ws.join(member)), 1, "{member}");
+        let probes = topology_probes_in(&all, &ws.join(member));
+        common::spawn_count::some_git_started(probes, member);
+        assert_eq!(probes, 1, "{member}");
     }
     assert_eq!(
         topology_probes_in(&all, &ws.join("projects").join(PROJECT)),

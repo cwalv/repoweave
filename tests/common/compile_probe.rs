@@ -13,24 +13,86 @@
 
 use std::path::{Path, PathBuf};
 
-/// `target/<profile>/deps`, where the compiled library and its
-/// dependencies' metadata live.
-fn deps_dir() -> PathBuf {
-    Path::new(env!("CARGO_BIN_EXE_rwv"))
-        .parent()
-        .expect("the test binary lives under target/<profile>")
-        .join("deps")
+/// The directory cargo built the running test into, where the library and
+/// every crate it depends on stand too.
+///
+/// Where below it a crate stands is cargo's own affair and differs between its
+/// versions: `deps/` for them all, or `build/<package>/<hash>/out/` for each.
+/// So the directory is known by the lock cargo keeps in it, and what it holds
+/// is found by [`built_libraries`]. Asking cargo itself would mean a build with
+/// the flags and features of the one that made this test, which a test does
+/// not know, and cargo builds anew where they differ.
+fn build_dir() -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_else(|e| panic!("current_exe failed: {e:#}"));
+    build_dir_of(&exe).unwrap_or_else(|| {
+        panic!(
+            "no directory above {} holds cargo's {BUILD_LOCK}, so there is \
+             nowhere to look for the library this test was linked against",
+            exe.display()
+        )
+    })
+}
+
+pub(crate) fn build_dir_of(exe: &Path) -> Option<PathBuf> {
+    exe.ancestors()
+        .skip(1)
+        .find(|dir| dir.join(BUILD_LOCK).is_file())
+        .map(Path::to_path_buf)
+}
+
+const BUILD_LOCK: &str = ".cargo-build-lock";
+
+/// Every file below `build_dir` rustc can load a crate from. Those directly in
+/// it are left out: they are copies under a name with no hash, of whichever
+/// build ran last.
+pub(crate) fn built_libraries(build_dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut unread = vec![build_dir.to_path_buf()];
+    while let Some(dir) = unread.pop() {
+        let entries =
+            std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("read {}: {e:#}", dir.display()));
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if entry.file_name() != "incremental" {
+                    unread.push(path);
+                }
+            } else if dir != build_dir
+                && path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| ["rlib", "rmeta", "so", "dylib", "dll"].contains(&e))
+            {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+fn rlibs_named(name: &str, libraries: &[PathBuf]) -> Vec<PathBuf> {
+    let prefix = format!("lib{name}-");
+    libraries
+        .iter()
+        .filter(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".rlib"))
+        })
+        .cloned()
+        .collect()
 }
 
 /// cargo's lock on the build directory: a cargo build holds it exclusive
-/// while it writes the deps directory, and `cargo test` holds no lock while
-/// its tests run, so a build another cargo runs into the same target
-/// directory can replace what a probe chose before rustc reads it.
+/// while it writes there, and `cargo test` holds no lock while its tests run,
+/// so a build another cargo runs into the same target directory can replace
+/// what a probe chose before rustc reads it.
 pub(crate) fn build_dir_lock() -> PathBuf {
-    deps_dir()
-        .parent()
-        .expect("the deps directory lives under target/<profile>")
-        .join(".cargo-build-lock")
+    build_dir().join(BUILD_LOCK)
 }
 
 /// The build directory held shared, as every probe holds it from choosing
@@ -76,9 +138,8 @@ pub(crate) enum RlibSelectionError {
         candidates: Vec<(PathBuf, Option<CrateIdentity>)>,
     },
     /// More than one candidate rlib carried the exact same crate identity as
-    /// the test binary. Two artifacts sharing a StableCrateId is a broken
-    /// invariant of the toolchain; refusing keeps a coin-flip out of the
-    /// selection.
+    /// the test binary, as builds that differ in `RUSTFLAGS` alone do;
+    /// refusing keeps a coin-flip out of the selection.
     AmbiguousIdentityMatch {
         wanted: CrateIdentity,
         matched: Vec<PathBuf>,
@@ -196,7 +257,7 @@ pub(crate) fn extract_identity_of(
 /// This is the correctness fix for a measured hazard:
 /// `cargo build --release` and `cargo test --release`
 /// resolve features differently, so two `librepoweave-*.rlib` files with
-/// different metadata hashes can coexist in `target/release/deps/`. Selecting
+/// different metadata hashes can coexist in one build directory. Selecting
 /// the newer one by `mtime` picks whichever build ran last — which need not
 /// be the one the running test binary was linked against. Selection has to
 /// be keyed on something that identifies the linked artifact; the crate
@@ -337,21 +398,12 @@ fn read_rlib_identity(path: &Path) -> Option<CrateIdentity> {
     extract_crate_identity(&bytes).ok()
 }
 
-/// The `librepoweave-*.rlib` in the deps directory that carries the same
+/// The `librepoweave-*.rlib` in the build directory that carries the same
 /// crate identity as the running test binary — i.e. the exact artifact
 /// rustc chose at link time.
 pub(crate) fn repoweave_rlib() -> PathBuf {
-    let deps = deps_dir();
-    let matched: Vec<PathBuf> = std::fs::read_dir(&deps)
-        .unwrap_or_else(|e| panic!("read {}: {e}", deps.display()))
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("librepoweave-") && n.ends_with(".rlib"))
-        })
-        .collect();
+    let built = build_dir();
+    let matched = rlibs_named("repoweave", &built_libraries(&built));
 
     let wanted = running_test_crate_identity();
 
@@ -367,7 +419,7 @@ pub(crate) fn repoweave_rlib() -> PathBuf {
                      from the rest. A concurrent release build sharing this \
                      target directory is the likely cause: {skipped:?}",
                     skipped.len(),
-                    deps.display(),
+                    built.display(),
                     path.display(),
                 );
             }
@@ -383,7 +435,7 @@ pub(crate) fn repoweave_rlib() -> PathBuf {
              and rename steps — both leave zero matching names in a \
              directory listing. Re-run the suite; if it persists, \
              `cargo build --release --lib` first.",
-            deps.display()
+            built.display()
         ),
         Err(RlibSelectionError::AllIdentitiesUnreadable { names }) => panic!(
             "found {} librepoweave-*.rlib name(s) in {} but reading a crate \
@@ -394,7 +446,7 @@ pub(crate) fn repoweave_rlib() -> PathBuf {
              target directory, not a missing artifact. Re-run the suite; \
              if it persists, `cargo build --release --lib` first.",
             names.len(),
-            deps.display()
+            built.display()
         ),
         Err(RlibSelectionError::NoIdentityMatch { wanted, candidates }) => {
             let listing: Vec<String> = candidates
@@ -419,7 +471,7 @@ pub(crate) fn repoweave_rlib() -> PathBuf {
                  crate no one is exercising. Run `cargo test --release \
                  --no-run` to rebuild the test-variant artifact, then re-run \
                  the suite.",
-                deps.display(),
+                built.display(),
                 listing.join(",\n  "),
             )
         }
@@ -427,11 +479,11 @@ pub(crate) fn repoweave_rlib() -> PathBuf {
             "found {} librepoweave-*.rlib name(s) in {} carrying the same \
              crate identity ({wanted}) as the running test binary: \
              {matched:?}\n\
-             Two artifacts sharing a StableCrateId is a broken invariant of \
-             the toolchain — the compile_probe cannot pick between them and \
-             refuses to guess. Remove the duplicate and re-run.",
+             Builds that differ in RUSTFLAGS alone share it. The \
+             compile_probe cannot pick between them and refuses to guess: \
+             remove the one of the other flags and re-run.",
             matched.len(),
-            deps.display(),
+            built.display(),
         ),
     }
 }
@@ -453,7 +505,7 @@ pub fn compile(snippet: &str) -> (bool, String) {
 /// depends on — also in scope, for a probe whose subject is a trait one of
 /// them defines.
 ///
-/// A dependency is the `lib<name>-*.rlib` in the deps directory the library
+/// A dependency is the `lib<name>-*.rlib` in the build directory the library
 /// was built against; a stale one beside it is ignored, and two that both
 /// load are refused rather than guessed between, since a probe compiled
 /// against a different build of the crate than the library's sees a
@@ -493,10 +545,12 @@ fn compile_given<T>(
             dependency_rlib(dependency).display()
         ));
     }
+    let search = tmp.path().join("search");
+    std::fs::write(&search, search_arguments(&built_libraries(&build_dir())))
+        .expect("write the search path");
     let written = writer();
     let out = rustc
-        .arg("-L")
-        .arg(format!("dependency={}", deps_dir().display()))
+        .arg(format!("@{}", search.display()))
         .arg(&src)
         .output()
         .expect("run rustc");
@@ -508,19 +562,19 @@ fn compile_given<T>(
     )
 }
 
-pub(crate) fn dependency_candidates(name: &str) -> Vec<PathBuf> {
-    let deps = deps_dir();
-    let prefix = format!("lib{name}-");
-    std::fs::read_dir(&deps)
-        .expect("read the deps directory")
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".rlib"))
-        })
+/// rustc's arguments for finding what the library depends on, one a line, for a
+/// file it reads them from: a directory for each crate is more than a Windows
+/// command line holds.
+fn search_arguments(libraries: &[PathBuf]) -> String {
+    let dirs: std::collections::BTreeSet<&Path> =
+        libraries.iter().filter_map(|path| path.parent()).collect();
+    dirs.iter()
+        .map(|dir| format!("-Ldependency={}\n", dir.display()))
         .collect()
+}
+
+pub(crate) fn dependency_candidates(name: &str) -> Vec<PathBuf> {
+    rlibs_named(name, &built_libraries(&build_dir()))
 }
 
 /// The candidate carrying the crate identity the library was built against:
@@ -586,10 +640,14 @@ fn assert_fails_with_n_times_given(
     snippet: &str,
 ) {
     let (compiled, stderr) = compile_with(snippet, dependencies);
+    let unloaded = ["E0460", "E0461", "E0463", "E0514", "E0786"]
+        .iter()
+        .find(|e| stderr.contains(&format!("error[{e}]")));
     assert!(
-        !stderr.contains("error[E0514]"),
-        "{what}: the probe compiler disagrees with the one that built the \
-         library, so every assertion below would pass for the wrong reason:\n{stderr}"
+        unloaded.is_none(),
+        "{what}: rustc could not load the library or a crate it depends on \
+         ({unloaded:?}), so every assertion below would pass for the wrong \
+         reason:\n{stderr}"
     );
     assert!(
         !compiled,

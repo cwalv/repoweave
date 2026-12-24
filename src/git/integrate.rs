@@ -2949,7 +2949,7 @@ mod tests {
         );
         assert!(
             matches!(&plan.lines[1].1, crate::vcs::RestoreLine::MoveBack { from, to }
-                if *from == moved && *to == topic),
+                if *from == Some(moved.clone()) && *to == topic),
             "{:?}",
             plan.lines
         );

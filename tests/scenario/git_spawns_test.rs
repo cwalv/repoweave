@@ -11,7 +11,9 @@
 use crate::common;
 use common::scenario_sandbox::Repo;
 use common::scenario_steps::{a, ww};
-use common::spawn_count::{project_with_two_workweaves, reported_commands, started_by, table};
+use common::spawn_count::{
+    project_with_two_workweaves, reported_commands, some_git_started, started_by, table,
+};
 
 fn needs_trace() -> bool {
     if cfg!(feature = "test-pause") {
@@ -28,11 +30,15 @@ fn the_trace_holds_each_git_a_command_starts_and_every_rwv_appends_to_it() {
     }
     let sb = project_with_two_workweaves();
     let status = started_by(&sb, &ww("w1"), &["status"], &sb.root.join("status"));
-    assert!(
-        status.lines().iter().any(|line| line
-            == "rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir"),
-        "rwv status asks where each checkout's top level is; traced:\n{}",
-        status.lines().join("\n")
+    let top_levels = status.lines().into_iter().filter(|line| {
+        line == "rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir"
+    });
+    some_git_started(
+        top_levels.count(),
+        format_args!(
+            "rwv status asks where each checkout's top level is; traced:\n{}",
+            status.lines().join("\n")
+        ),
     );
     let listed = started_by(&sb, &a(), &["workweave", "list"], &sb.root.join("list"));
     assert!(listed.total() > 0, "rwv workweave list traced no git");

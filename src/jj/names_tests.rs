@@ -738,8 +738,10 @@ fn without_file_modes_a_bit_on_disk_is_no_edit_and_a_commits_bit_is_written() {
 #[test]
 fn a_commit_holding_a_name_of_gits_or_jjs_own_is_refused_before_anything_moves() {
     let jjs = [".jj/x", ".jJ/x", "sub/.JJ/x", ".j\u{200c}j/x", ".jj"];
-    let gits = [".GIT/x", "sub/.Git/x", ".g\u{200c}it/x", "GIT~1/x"];
-    for name in jjs.into_iter().chain(gits) {
+    let gits = [".GIT/x", "sub/.Git/x", "GIT~1/x"];
+    let gits_on_macos = [".g\u{200c}it/x"];
+    let gits_here = gits_on_macos.iter().filter(|_| cfg!(target_os = "macos"));
+    for name in jjs.iter().chain(&gits).chain(gits_here).copied() {
         let repo = Repo::new(&[&[("a", "1")], &[("a", "2"), (name, "planted")]]);
         repo.jj_is_clean();
         let refused = repo.advance(1).map(|_| ()).unwrap_err();

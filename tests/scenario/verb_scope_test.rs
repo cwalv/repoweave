@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use crate::common;
 use common::scenario_sandbox::{Machine, Remote, Repo, Sandbox};
 use common::scenario_steps::{a, ww};
-use common::spawn_count::{project_with_two_workweaves, run_below, spawned_by, Spawned};
+use common::spawn_count::{
+    project_with_two_workweaves, run_below, some_git_started, spawned_by, Spawned,
+};
 
 struct Weave {
     sb: Sandbox,
@@ -167,9 +169,9 @@ fn a_verb_reads_the_member_a_project_shares_and_no_other_of_its_members() {
             0,
             "rwv {args:?} read a member the projects do not share: {started:#?}"
         );
-        assert!(
-            run_below(&started, &[w.root.join("projects").join("solo")]) > 0,
-            "rwv {args:?} did not read the project that shares a member"
+        some_git_started(
+            run_below(&started, &[w.root.join("projects").join("solo")]),
+            format_args!("rwv {args:?} in the project that shares a member"),
         );
     }
 }

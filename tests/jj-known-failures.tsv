@@ -1,119 +1,99 @@
-# Tests known to fail on the jj engine: `<binary> <test><TAB><cause>`. Read by scripts/jj-suite.sh.
-# Taken from the spike's Linux run at 2e9eb0ff7; replaced by the first full macOS run.
-docs doc_claims_exit_cost_test::leaving_rwv_by_the_documented_steps_leaves_only_the_two_named_traces	the git backend's machinery
-doctor checkout_hold_test::a_backup_restore_over_a_checkout_whose_git_still_runs_refuses_busy	the git backend's machinery
-doctor checkout_hold_test::a_checkout_a_live_rwv_writes_reads_busy_and_is_left_to_it	the git backend's machinery
-doctor checkout_hold_test::a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after	the git backend's machinery
-doctor checkout_hold_test::a_holder_on_another_host_reads_busy_until_released_then_interrupted	the git backend's machinery
-doctor checkout_hold_test::an_unfinishable_keyless_commit_is_named_by_doctor_and_ended_by_abandon_interrupted	the git backend's machinery
-doctor checkout_hold_test::two_readers_of_a_dead_marker_both_read_interrupted	the git backend's machinery
-doctor checkout_hold_test::two_recoverers_of_one_killed_write_never_both_write	the git backend's machinery
-doctor checkout_hold_test::with_no_file_locks_a_live_holder_reads_busy_and_a_killed_one_interrupted	the git backend's machinery
-doctor unreadable_op_record_test::a_discarded_operations_step_records_are_named_and_released_by_doctor	the git backend's machinery
-doctor unreadable_op_record_test::a_record_that_names_no_op_is_ended_by_the_verb_its_error_names	the git backend's machinery
-kill_matrix kill_matrix_test::a_continue_after_an_abort_stopped_at_a_moved_write_meets_the_write_then_the_mark	the git backend's machinery
-kill_matrix kill_matrix_test::a_follow_the_operator_moved_after_a_kill_is_named_and_abandoned	the git backend's machinery
-kill_matrix kill_matrix_test::a_landing_beside_a_checkout_another_process_writes_refuses_it_as_busy	the git backend's machinery
-kill_matrix kill_matrix_test::a_landing_beside_a_held_checkout_on_a_filesystem_without_locks_refuses_it_as_busy	the git backend's machinery
-kill_matrix kill_matrix_test::a_refused_abort_restores_the_rest_and_an_abandon_keeps_a_restore_point	the git backend's machinery
-kill_matrix kill_matrix_test::a_replay_killed_between_its_picks_is_finished_by_its_continue	the git backend's machinery
-kill_matrix kill_matrix_test::a_replay_killed_between_its_picks_is_put_back_by_abort	the git backend's machinery
-kill_matrix kill_matrix_test::a_stale_record_is_dropped_by_the_next_deletion_rule	the git backend's machinery
-kill_matrix kill_matrix_test::a_write_the_operator_moved_after_a_kill_is_named_and_abandoned	the git backend's machinery
-kill_matrix kill_matrix_test::a_wrong_verbs_continue_leaves_the_operations_writes	the git backend's machinery
-kill_matrix kill_matrix_test::the_cells_are_exactly_where_the_shapes_reach_the_points	the git backend's machinery
-scenario git_spawns_test::the_trace_holds_each_git_a_command_starts_and_every_rwv_appends_to_it	the git backend's machinery
-scenario scenario_harness_test::a_carry_killed_while_writing_is_named_interrupted_and_the_flag_finishes_it	the git backend's machinery
-scenario scenario_harness_test::a_drop_racing_a_create_keeps_the_created_branchs_record	the git backend's machinery
-scenario scenario_harness_test::a_landing_killed_in_a_record_line_is_taken_as_finished	the git backend's machinery
-scenario scenario_harness_test::a_landing_whose_member_replay_is_killed_names_the_interrupted_write	the git backend's machinery
-scenario scenario_harness_test::a_landing_whose_project_replay_is_killed_in_a_record_line_names_the_interrupted_write	the git backend's machinery
-scenario scenario_harness_test::a_landing_whose_project_replay_is_killed_names_the_interrupted_write	the git backend's machinery
-scenario scenario_harness_test::a_verb_whose_drift_refresh_is_left_in_place_offers_doctor_fix_and_no_commit	the git backend's machinery
-scenario scenario_harness_test::abort_keeps_edits_made_in_the_target_after_the_stop	the git backend's machinery
-scenario scenario_harness_test::abort_over_a_half_made_member_checkout	the git backend's machinery
-scenario scenario_harness_test::an_abort_killed_putting_a_carried_branch_back_is_rerun	the git backend's machinery
-scenario scenario_harness_test::an_interrupted_step_is_ended_by_the_abort_doctor_names	the git backend's machinery
-scenario scenario_harness_test::an_interrupted_step_is_ended_by_the_continue_doctor_names	the git backend's machinery
-scenario scenario_harness_test::records_written_at_once_on_one_machine_are_all_kept_and_drops_retry_against_the_winner	the git backend's machinery
-scenario took_in_review_test::a_child_lands_into_its_parent_only_once_the_parents_landing_ends	the git backend's machinery
-scenario took_in_review_test::a_child_takes_nothing_in_from_a_parent_mid_landing	the git backend's machinery
-sync backup_restore_test::a_killed_restore_names_the_command_that_finishes_it	a drop in the same checkout settles the killed restore first
-sync deletion_rule_test::abort_after_a_killed_removal_keeps_an_edit_made_since_in_the_backup_it_names	the git backend's machinery
-sync deletion_rule_test::doctor_fix_elsewhere_leaves_a_removal_another_operation_began	the git backend's machinery
-sync keyless_recovery_test::a_detach_killed_once_marked_is_finished_by_switching_back	the git backend's machinery
-sync keyless_recovery_test::a_landing_meeting_a_keyless_interrupted_switch_refuses_and_leaves_it	the git backend's machinery
-sync keyless_recovery_test::a_lock_commit_killed_before_committing_is_finished_by_lock_commit	the git backend's machinery
-sync keyless_recovery_test::a_lock_commit_killed_once_committed_is_finished_by_lock_commit	the git backend's machinery
-sync land_drift_test::a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes	the git backend's machinery
-sync land_drift_test::a_carry_killed_before_its_file_writes_is_finished_onto_the_branch	the git backend's machinery
-sync land_drift_test::a_carry_walked_away_from_is_carried_again_by_the_flag	the git backend's machinery
-sync land_drift_test::a_declined_file_write_leaves_the_index_entries_and_records_nothing	the git backend's machinery
-sync land_drift_test::a_file_deleted_as_the_refresh_starts_stays_deleted	the git backend's machinery
-sync land_drift_test::a_file_the_second_move_puts_back_after_a_killed_refresh_is_left_as_it_stands	the git backend's machinery
-sync land_drift_test::a_hand_add_of_one_file_after_a_refresh_killed_between_its_writes_is_finished_by_the_next_verb	the git backend's machinery
-sync land_drift_test::a_hand_refresh_after_the_first_reading_voids_the_drift_before_the_write	the git backend's machinery
-sync land_drift_test::a_killed_refresh_where_the_checkout_reads_no_exec_bit_is_finished	the git backend's machinery
-sync land_drift_test::a_killed_verbs_scratch_is_swept_by_the_next_call_and_a_running_ones_is_left	the git backend's machinery
-sync land_drift_test::a_refresh_killed_between_its_writes_still_reads_as_drift	the git backend's machinery
-sync land_drift_test::a_refresh_killed_between_its_writes_then_a_second_move_offers_no_commit	the git backend's machinery
-sync land_drift_test::a_refresh_killed_with_its_index_copy_written_leaves_nothing_after_the_next	the git backend's machinery
-sync land_drift_test::a_refresh_leaves_a_running_refreshs_index_copy_alone	the git backend's machinery
-sync land_drift_test::a_second_move_as_the_refresh_starts_is_left_for_the_next_landing	the git backend's machinery
-sync land_drift_test::a_set_back_checkout_never_names_a_set_aside_made_against_another_tip	the git backend's machinery
-sync land_drift_test::a_set_back_checkout_never_names_another_workspaces_set_aside	the git backend's machinery
-sync land_drift_test::a_set_back_checkout_with_a_left_index_lock_names_it_and_offers_no_choice_that_fails_on_it	the git backend's machinery
-sync land_drift_test::a_set_back_checkout_with_a_marked_edit_offers_dropping_the_mark_first	the git backend's machinery
-sync land_drift_test::a_set_back_refusal_names_the_set_aside_and_its_printed_take_back_brings_the_edit_back	the git backend's machinery
-sync land_drift_test::a_verb_run_between_another_refreshs_writes_leaves_the_checkout_to_it	the git backend's machinery
-sync land_drift_test::a_write_that_fails_is_named_and_landing_again_refreshes	the git backend's machinery
-sync land_drift_test::an_edit_beside_drift_left_in_place_is_offered_no_commit	the git backend's machinery
-sync land_drift_test::an_edit_saved_as_the_refresh_starts_is_kept_and_landing_again_holds_the_checkout	the git backend's machinery
-sync land_drift_test::an_edit_staged_between_the_writes_is_the_only_one_held	the git backend's machinery
-sync land_drift_test::an_ignored_directory_put_where_the_move_adds_a_file_as_the_refresh_starts_is_kept	the git backend's machinery
-sync land_drift_test::an_ignored_file_put_where_the_move_adds_one_as_the_refresh_starts_is_kept	the git backend's machinery
-sync land_drift_test::an_unfinishable_refresh_is_ended_by_abandon_interrupted_with_no_version_lost	the git backend's machinery
-sync land_drift_test::an_untracked_file_put_where_the_move_adds_one_as_the_refresh_starts_is_kept	the git backend's machinery
-sync land_drift_test::update_switch_and_status_name_a_set_back_checkout_alone	the git backend's machinery
-sync land_reports_resume_test::a_landing_killed_after_its_first_rebase_reports_that_rebase_once_when_continued	the git backend's machinery
-sync relock_commit_refusal_test::an_edit_to_an_uncommitted_relock_is_kept_in_the_backup_abort_names	the git backend's machinery
-weave adopt_test::a_stopped_adoption_is_put_back_by_abort	the git backend's machinery
-weave git_process_count_test::status_asks_each_checkouts_topology_once	the git backend's machinery
-weave linked_checkout_kill_test::a_killed_create_is_reported_by_status_and_doctor_before_any_fix_finishes_it	the git backend's machinery
-weave workweave_delete_clean_members_test::retire_of_a_clean_seat_creates_no_object_in_any_member	the git backend's machinery
-scenario scenario_harness_test::a_hand_settled_replay_lands_a_target_change_only_by_consent	reads git state
-scenario scenario_harness_test::a_land_stop_merge_after_resolving_the_project_stop_aborts_keeping_what_the_operation_did_not_make	reads git state
-scenario scenario_harness_test::a_landing_whose_rebase_plan_gained_a_commit_refuses	reads git state
-scenario scenario_harness_test::manifest_stop_lines_only_land_linear	reads git state
-scenario scenario_harness_test::manifest_stop_lines_only_land_merge	reads git state
-scenario verb_scope_test::a_verb_for_one_project_starts_no_git_in_a_project_that_shares_no_member	reads git state
-scenario verb_scope_test::a_verb_reads_the_member_a_project_shares_and_no_other_of_its_members	reads git state
-sync land_drift_test::a_move_outside_the_sparse_set_is_refreshed	reads git state
-sync land_drift_test::a_move_under_a_checkout_with_an_emptied_log_is_held_on_reftable	reads git state
-sync land_drift_test::a_record_that_cannot_be_written_never_fails_the_landing	reads git state
-sync land_drift_test::a_set_back_project_repo_is_named_set_back_alone	reads git state
-sync land_drift_test::an_untracked_file_where_the_move_puts_a_directory_is_kept_in_the_source	reads git state
-sync land_drift_test::an_untracked_file_where_the_move_puts_a_directory_is_kept_in_the_target	reads git state
-sync land_drift_test::drift_at_a_name_that_is_not_utf8_is_exited_by_the_printed_stash	reads git state
-sync land_drift_test::drift_beside_a_name_that_is_not_utf8_is_read_and_refreshed	reads git state
-sync land_drift_test::the_printed_stash_and_its_pop_end_the_hold_unless_the_setting_forbids_an_entry	reads git state
-sync land_drift_test::untracked_content_where_the_move_adds_a_path_holds_the_checkout_until_moved_aside	reads git state
-sync lock_merge_driver_test::the_finding_reads_the_attribute_in_force_and_fix_puts_the_line_where_it_wins	reads git state
-sync sync_prune_direction_test::pruning_a_member_the_source_dropped_releases_the_primarys_clone	reads git state
-sync backup_restore_test::a_version_staged_during_the_restore_is_left_and_named	the index is held from before the first file
-sync common_paths_test::a_cherry_pick_copies_another_features_commits_and_one_that_stops_is_aborted_or_continued	the log has git write an entry and read it back
-sync common_paths_test::a_doctor_makes_a_missing_checkout_again_and_then_finds_nothing	the log has git write an entry and read it back
-sync common_paths_test::a_fetch_takes_new_branches_and_drops_gone_ones_and_moves_no_checkout	the log has git write an entry and read it back
-sync common_paths_test::a_push_publishes_the_members_the_project_and_the_records	the log has git write an entry and read it back
-sync common_paths_test::a_restore_point_an_abort_kept_is_shown_restored_and_dropped	the log has git write an entry and read it back
-sync common_paths_test::a_sync_rebases_the_seats_commits_onto_the_targets_and_relocks	the log has git write an entry and read it back
-sync common_paths_test::a_sync_stopped_on_a_conflict_is_continued_and_another_aborted	the log has git write an entry and read it back
-sync land_drift_test::a_file_a_declined_refresh_never_wrote_is_held_after_a_hand_add	a refresh that fails is put back whole
-sync land_drift_test::a_refresh_runs_on_a_filesystem_with_no_file_locks	a write takes the store's lock
-sync land_drift_test::a_walk_away_from_a_carry_whose_backup_lost_its_name_names_it_again	a killed carry is put back from what it set aside
-weave placement_json_test::land_places_a_member_it_creates_in_the_target_under_either_worker_count	reads git state
-weave placement_json_test::land_places_both_workspaces_each_under_its_own_path	reads git state
-weave placement_json_test::land_places_the_end_of_op_reshare_under_two_workers	reads git state
-weave weave_moved_test::a_parked_land_survives_the_weave_and_its_container_moving	reads git state
-weave adopt_test::a_pool_member_a_workweave_links_to_is_refused	rwv's own output
-vcs vcs_errors_claims_test::git_that_stops_starting_mid_run_is_vcs_failed_with_the_operating_systems_account	an update already at its pins starts no git
+# Tests known to fail, on the jj engine, on git, or on both. scripts/jj-judge.py reads it, and its head
+# says the rule: a failure this list lacks stops a landing, and so does a line whose test passes.
+# A line is `<binary> <test>`, the engine (jj, git, both), the system (linux, macos, both), when it fails
+# (always, sometimes) and the cause, with tabs between; a test that fails for two reasons has two lines.
+# The cause names the issue that mends it, where one does, and else why nothing is to be mended.
+# `sometimes` only where that issue holds one failure of the test, read and explained.
+# A test that never got what it asks for, a pause point, a kill or a count of git that only the git
+# engine has, is not listed here but in tests/jj-left-out.tsv.
+# "Other, not worse": rwv comes to a right end by another way on jj, and nothing is to be mended.
+
+# rwv says or does something wrong; each has its issue.
+sync land_drift_test::an_untracked_file_where_the_move_puts_a_directory_is_kept_in_the_target	jj	both	always	rwv-1obc0.44: an untracked file in the way in the target is told as a target that moved
+sync land_drift_test::an_untracked_file_where_the_move_puts_a_directory_is_kept_in_the_source	jj	both	always	rwv-1obc0.45: doctor --fix says fixed and changes nothing where an untracked file is in the way
+sync land_drift_test::untracked_content_where_the_move_adds_a_path_holds_the_checkout_until_moved_aside	jj	both	always	rwv-1obc0.45: doctor --fix says fixed and changes nothing where an untracked file is in the way
+scenario scenario_harness_test::manifest_stop_region_across_members_linear	jj	both	always	rwv-kv97q.6: two members' repeated lines in rwv.toml are merged into each other
+sync land_drift_test::a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes	jj	both	always	rwv-x9bpl.22: rwv status prints the restore point of a carry a kill cut short with an empty name
+docs scenarios_test::a_transcript_holds_on_a_filesystem_that_shares_no_files	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
+integrations reshare_after_move_test::converted::sync_json_reports_the_placement_as_its_own_record	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
+integrations reshare_after_move_test::converted::sync_reports_how_the_files_it_moved_were_placed	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
+integrations reshare_after_move_test::verbatim::sync_json_reports_the_placement_as_its_own_record	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
+integrations reshare_after_move_test::verbatim::sync_reports_how_the_files_it_moved_were_placed	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
+weave placement_json_test::land_places_a_member_it_creates_in_the_target_under_either_worker_count	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
+weave placement_json_test::land_places_both_workspaces_each_under_its_own_path	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
+weave placement_json_test::land_places_the_end_of_op_reshare_under_two_workers	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
+weave placement_json_test::update_in_a_seat_places_the_worktree_it_creates_in_the_envelope	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
+weave placement_json_test::update_remote_reports_the_advance_as_a_placement_under_either_worker_count	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
+weave placement_json_test::update_reports_a_realigned_clone_as_a_placement_under_either_worker_count	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
+weave workweave_create_file_placement_test::create_reports_how_each_members_files_were_placed_when_checkouts_convert_line_endings	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
+weave workweave_create_file_placement_test::create_reports_how_each_members_files_were_placed_when_checkouts_write_them_as_committed	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
+integrations hardlink_reference_members_test::a_second_seat_shares_its_reference_files_with_the_first_and_never_its_owned_ones	jj	linux	always	rwv-nuq38.2: a new checkout's files are written in full, not shared with another seat's
+integrations hardlink_reference_members_test::a_sync_that_moves_one_seat_leaves_the_file_another_seat_shared_with_it	jj	linux	always	rwv-nuq38.2: a new checkout's files are written in full, not shared with another seat's
+integrations hardlink_reference_members_test::deleting_a_seat_leaves_the_files_another_seat_shared_with_it	jj	linux	always	rwv-nuq38.2: a new checkout's files are written in full, not shared with another seat's
+integrations hardlink_reference_members_test::leaving_reference_gives_a_seat_private_writable_copies_and_leaves_the_other_read_only	jj	linux	always	rwv-nuq38.2: a new checkout's files are written in full, not shared with another seat's
+
+# The test is wrong on one system.
+weave add_remove_test::adopt_of_a_clone_whose_remote_renamed_its_default_names_the_new_one	both	macos	always	the fixture asks for an origin/HEAD that names a branch gone from the remote, and the git here mends it when it fetches
+docs scenarios_test::install_false_on_a_host_missing_a_toolchain	both	macos	always	the git the test leaves on PATH does not find git-upload-pack
+
+# Other, not worse: a write cut short.
+sync land_drift_test::a_carry_killed_before_its_file_writes_is_finished_onto_the_branch	jj	both	always	a killed carry is put back whole by the next command that writes there, and its flag then carries it
+scenario scenario_harness_test::a_carry_killed_while_writing_is_named_interrupted_and_the_flag_finishes_it	jj	both	always	a killed carry is put back whole by the next command that writes there, and its flag then carries it
+scenario scenario_harness_test::a_save_made_while_the_carry_writes_stands_as_a_conflict_with_the_carried_version	jj	both	always	a carry whose files are saved while it runs writes nothing, and says so; run again, it carries the saves too
+sync land_drift_test::a_carry_killed_with_its_git_inside_a_file_write_is_finished_by_the_flag	jj	both	always	no git writes the files of a carry, so none outlives a killed rwv
+sync backup_restore_test::a_killed_restore_names_the_command_that_finishes_it	jj	both	always	a killed restore is finished by whichever command writes there next
+sync land_drift_test::a_carry_stopped_by_an_unwritable_directory_names_its_finish_and_its_walk_away	jj	both	always	a carry that cannot write a file is put back whole, and says which; run again, it finishes
+
+# Other, not worse: git's own machinery is broken or used on purpose, and jj does not use it.
+scenario scenario_harness_test::a_carry_replay_that_fails_without_a_conflict_leaves_the_checkout_on_its_branch	jj	both	always	no git runs the rebase, so a pre-rebase hook cannot fail it
+sync land_drift_test::a_record_that_cannot_be_written_never_fails_the_landing	jj	both	always	no git moves the ref, so a reference-transaction hook cannot refuse it
+sync land_drift_test::a_failed_listing_of_uncompared_files_holds_the_merge_first_and_on_a_rerun	jj	both	always	no git lists the files, so a git that fails to cannot hold the merge
+vcs vcs_errors_claims_test::git_that_stops_starting_mid_run_is_vcs_failed_with_the_operating_systems_account	jj	both	always	an update already at its pins starts no git
+doctor checkout_hold_test::a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after	jj	both	always	the commit is made without git, so no hook outlives a killed rwv
+scenario scenario_harness_test::a_replayed_recorded_resolution_stops_the_sync_with_its_way_on	jj	both	always	git's rerere is not used, so the stop is an ordinary one
+scenario scenario_harness_test::a_landing_whose_rebase_plan_gained_a_commit_refuses	jj	both	always	a line only git runs in the rebase plan is named, and rwv does not go on over it
+doctor unreadable_op_record_test::a_discarded_operations_step_records_are_named_and_released_by_doctor	jj	both	always	a stopped landing files no step records here
+kill_matrix kill_matrix_test::the_cells_are_exactly_where_the_shapes_reach_the_points	jj	both	always	it holds the table of the git engine's pause points against the run, and jj reaches few of them
+
+# Other, not worse: what a stop looks like, and who may go on from it.
+scenario scenario_harness_test::manifest_stop_lines_only_declares_the_merge	jj	both	always	the markers hold the common ancestor too, and the test edits git's
+scenario scenario_harness_test::a_hand_settled_replay_lands_a_target_change_only_by_consent	jj	both	always	the markers hold the common ancestor too, and the test edits git's
+scenario scenario_harness_test::a_carry_left_by_a_quit_refuses_its_continue_as_unrecorded	jj	both	always	a stop left with git rebase --quit is refused in other words; abort puts all back
+sync land_continue_moved_test::a_continue_after_another_tool_moved_the_checkout_refuses	jj	both	always	HEAD was put back on the stop's own commit, so the stop still stands; the continue refuses all the same
+scenario scenario_harness_test::a_land_stop_merge_after_resolving_the_project_stop_aborts_keeping_what_the_operation_did_not_make	jj	both	always	the commit stays on the branch, named, and is not moved to a restore point
+scenario scenario_harness_test::sync_continue_refuses_a_member_moved_mid_merge_with_no_record_of_where_it_stood	jj	both	always	with git's log of moves cleared, the continue is refused in one line that names no way on; abort works
+scenario scenario_harness_test::cherry_pick_continue_refuses_a_member_moved_mid_copy_with_no_record_of_where_it_stood	jj	both	always	with git's log of moves cleared, the copy is made as git cherry-pick --continue makes it, undoing the commit another put under it
+sync land_drift_test::a_carry_held_by_its_branch_checked_out_elsewhere_carries_on_once_freed	jj	both	always	the checkout holds its branch throughout, so git refuses the second worktree the test makes
+sync land_drift_test::a_hand_refresh_after_the_first_reading_voids_the_drift_before_the_write	jj	both	always	files taken from the moved branch by hand are its content, and the rest follows
+
+# Other, not worse: jj's own store beside git's.
+docs doc_claims_exit_cost_test::leaving_rwv_by_the_documented_steps_leaves_only_the_two_named_traces	jj	both	always	refs/jj/keep/* are jj's own refs
+weave reference_member_worktree_test::deleting_a_workweave_leaves_a_dirty_canonical_clone_untouched	jj	both	always	refs/jj/keep/* are jj's own refs
+weave reference_member_worktree_test::land_lands_an_owned_commit_past_a_detached_reference_member	jj	both	always	refs/jj/keep/* are jj's own refs
+weave reference_member_worktree_test::land_retire_with_a_reference_member_retires_the_workweave	jj	both	always	refs/jj/keep/* are jj's own refs
+weave workweave_registry_test::the_index_lives_in_the_clone_and_leaves_the_project_checkout_untouched	jj	both	always	.jj/ stands in the checkout, ignored
+doctor doctor_workweave_content_fix_isolation_test::doctor_fix_from_workweave_leaves_primary_project_dir_byte_identical	jj	both	always	a clone's checkouts share its .jj store, so a write in one adds to it
+
+# Refused by name: a repository only the git engine takes.
+sync land_drift_test::drift_at_a_name_that_is_not_utf8_is_exited_by_the_printed_stash	jj	linux	always	a path that is not UTF-8
+sync land_drift_test::drift_beside_a_name_that_is_not_utf8_is_read_and_refreshed	jj	linux	always	a path that is not UTF-8
+sync land_drift_test::a_move_under_a_checkout_with_an_emptied_log_is_held_on_reftable	jj	both	always	refs in the reftable format
+
+# The test reads the word "git" in rwv's own line, which says "jj" here.
+sync land_drift_test::the_printed_stash_and_its_pop_end_the_hold_unless_the_setting_forbids_an_entry	jj	both	always	rwv's own output
+
+# The source rules the jj engine's files do not keep yet.
+source backslash_respelling_has_one_home_test::a_backslash_is_respelled_only_where_the_path_spellings_live	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
+source commit_id_short_width_test::no_commit_id_is_abbreviated_outside_commit_id_short	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
+source common_helper_census_test::every_common_pub_item_has_a_consumer	both	both	always	rwv-1obc0.26: the scan does not know that tests/common/jj_command.rs is only for the jj engine
+source core_remote_name_literal_test::core_does_not_spell_a_remote_name	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
+source destructive_ops_audit_test::destructive_call_sites_match_audited_allowlist	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
+source destructive_ops_audit_test::enumerated_wrapper_callers_match_audited_counts	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
+source error_alternate_flag_test::errors_are_printed_with_the_alternate_flag	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
+source manifest_edit_advice_test::no_advice_sends_the_operator_to_edit_rwv_toml	both	both	always	rwv-1obc0.26: the rule takes "respell" in a test of names for advice to edit rwv.toml
+source reftable_is_made_through_the_gate_test::every_file_that_makes_a_repository_on_a_named_ref_format_names_its_gate	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
+source refusal_census_test::no_error_is_minted_without_its_class	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
+source repin_writers_test::every_commit_of_a_staged_change_goes_through_the_record_writer	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
+source savepoint_refs_have_one_owner_test::the_ref_namespace_is_spelled_only_in_its_backend	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
+source symlink_strategy_test::platform_symlink_calls_have_one_owner	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
+source test_binary_layout_test::the_walk_agrees_with_what_rustc_compiled_into_this_binary	git	both	always	rwv-1obc0.26: the walk does not know that tests/common/jj_command.rs is only for the jj engine

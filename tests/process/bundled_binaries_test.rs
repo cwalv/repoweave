@@ -202,7 +202,9 @@ fn cargo_install_git_finds_one_package_with_binaries() {
          is one more:\n{stderr}"
     );
     assert!(
-        stderr.contains("failed to compile `repoweave v") && stderr.contains("no matching package"),
+        stderr.contains("Installing repoweave v")
+            && stderr.contains("no matching package")
+            && stderr.contains("required by package `repoweave v"),
         "cargo selected the package and then failed on something other than the empty \
          registry:\n{stderr}"
     );

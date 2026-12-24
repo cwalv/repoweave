@@ -4894,8 +4894,7 @@ fn a_replay_killed_between_its_picks(ending: Step) {
     steps.push(Step::capture("before"));
     steps.push(settled(
         shape,
-        Step::rwv(&ww("w1"), SYNC)
-            .with_env("RWV_TEST_KILL_VCS", "replay:between:1")
+        Step::rwv_killing_vcs(&ww("w1"), SYNC, "replay:between:1")
             .expect(Exit::refuses_kind(RefusalKind::OpParked)),
     ));
     steps.push(

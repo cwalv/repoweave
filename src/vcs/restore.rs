@@ -82,9 +82,10 @@ pub enum RestoreLine {
     Untouched,
     NoSavepoint,
     CheckoutGone,
-    /// At a tip the operation wrote: moved back, the tip it leaves kept.
+    /// At a tip the operation wrote: moved back, the tip it leaves kept. Or
+    /// on a branch that is gone, `from` then `None`: the branch made again.
     MoveBack {
-        from: CommitId,
+        from: Option<CommitId>,
         to: CommitId,
     },
     /// On another branch, or detached where it was attached or the reverse:

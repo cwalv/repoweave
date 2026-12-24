@@ -18,7 +18,8 @@
 use crate::common;
 
 use common::compile_probe::{
-    extract_crate_identity, select_rlib, CrateIdentity, RlibSelectionError,
+    build_dir_of, built_libraries, extract_crate_identity, select_rlib, CrateIdentity,
+    RlibSelectionError,
 };
 use std::path::PathBuf;
 
@@ -305,4 +306,47 @@ fn a_stale_dependency_rlib_beside_the_current_one_is_not_chosen() {
         );
         candidates.reverse();
     }
+}
+
+/// The two places cargo has put a crate below its build directory, and the
+/// copy under a plain name it puts beside them, which is no build's own.
+#[test]
+fn a_built_crate_is_found_wherever_below_the_build_directory_cargo_put_it() {
+    for (test, library, dependency) in [
+        (
+            "deps/source-1a",
+            "deps/librepoweave-2b.rlib",
+            "deps/libserde_derive-3c.so",
+        ),
+        (
+            "build/repoweave/1a/out/source-1a",
+            "build/repoweave/2b/out/librepoweave-2b.rlib",
+            "build/serde_derive/3c/out/libserde_derive-3c.so",
+        ),
+    ] {
+        let tmp = common::tempdir().unwrap();
+        let release = tmp.path().join("target").join("release");
+        for file in [
+            ".cargo-build-lock",
+            "librepoweave.rlib",
+            "incremental/repoweave-4d/librepoweave-4d.rlib",
+            test,
+            library,
+            dependency,
+        ] {
+            let path = release.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        assert_eq!(build_dir_of(&release.join(test)), Some(release.clone()));
+        let mut expected = vec![release.join(library), release.join(dependency)];
+        expected.sort();
+        assert_eq!(built_libraries(&release), expected, "{library}");
+    }
+}
+
+#[test]
+fn a_binary_under_no_build_directory_names_none() {
+    let tmp = common::tempdir().unwrap();
+    assert_eq!(build_dir_of(&tmp.path().join("source-1a")), None);
 }

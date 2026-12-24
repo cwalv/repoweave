@@ -1894,7 +1894,10 @@ impl Run<'_> {
                 to,
             } => {
                 let path = sb.checkout(at, *repo).join(file);
-                let text = std::fs::read_to_string(&path).unwrap();
+                let text = match std::fs::read_to_string(&path) {
+                    Ok(text) => text,
+                    Err(e) => return (false, format!("{}: {e}", path.display())),
+                };
                 if text.matches(from.as_str()).count() != 1 {
                     return (
                         false,
@@ -2332,7 +2335,10 @@ impl Run<'_> {
             !self.marks.contains_key(mark),
             "mark {mark} is recorded twice in one scenario"
         );
-        std::fs::write(dir.join(format!("{mark}.txt")), format!("{mark}\n")).unwrap();
+        let file = dir.join(format!("{mark}.txt"));
+        if let Err(e) = std::fs::write(&file, format!("{mark}\n")) {
+            return (false, format!("{}: {e}", file.display()));
+        }
         let add = sb.git(&dir, &["add", &format!("{mark}.txt")]);
         let commit = sb.git(&dir, &["commit", "-m", mark]);
         if !add.status.success() || !commit.status.success() {
