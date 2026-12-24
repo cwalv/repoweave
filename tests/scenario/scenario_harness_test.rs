@@ -2687,16 +2687,6 @@ fn scenario_constructors() -> std::collections::BTreeSet<String> {
     found
 }
 
-#[test]
-fn every_scenario_constructor_is_walked() {
-    let walked: std::collections::BTreeSet<String> = every_scenario()
-        .into_iter()
-        .map(|(name, _)| name.to_owned())
-        .collect();
-    assert!(walked.contains("dc13_push_no_lock"), "{walked:?}");
-    assert_eq!(walked, scenario_constructors());
-}
-
 /// A refusal names what refused, and a claim about a step needs an exit
 /// expectation to be read against.
 #[test]

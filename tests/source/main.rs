@@ -35,6 +35,7 @@ mod doctor_wire_workweave_compile_fail_test;
 mod drift_issues_pen_compile_fail_test;
 mod enclosing_weave_has_one_walk_test;
 mod error_alternate_flag_test;
+mod every_scenario_constructor_is_listed_test;
 mod fixture_encoding_test;
 mod fixture_lock_test;
 mod git_arg_seal_test;

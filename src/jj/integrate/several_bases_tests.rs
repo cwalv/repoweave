@@ -259,6 +259,44 @@ fn branches_with_several_merge_bases_merge_as_git_merges_them() {
     assert!((1..50).contains(&stopped), "{stopped} stopped");
 }
 
+/// Of three merge bases two stand on a commit that changed `f`, and one of them
+/// put it back. Whichever base is taken first, it stays back.
+#[test]
+fn a_change_one_of_three_merge_bases_put_back_stays_back() {
+    let derived = DerivedContentPolicy::vcs_default();
+    for newest in 0..3 {
+        let repo = Repo::new();
+        let put = |on: &str, path: &'static str, text: &'static str| {
+            repo.change(on, |files| drop(files.insert(path.into(), text.into())))
+        };
+        let first = put("HEAD", "f", "one\n");
+        let changed = put(&first, "f", "two\n");
+        let mut bases = Vec::new();
+        for n in 1..=3 {
+            bases.push(match (newest + n) % 3 {
+                0 => put(&first, "beside", "beside\n"),
+                1 => put(&changed, "kept", "kept\n"),
+                _ => put(&changed, "f", "one\n"),
+            });
+        }
+        let merged = |order: [usize; 3]| {
+            let [a, b, c] = order.map(|n| &*bases[n]);
+            repo.merge(&repo.merge(a, b).unwrap(), c).unwrap()
+        };
+        let one = merged([0, 1, 2]);
+        let other = put(&merged([2, 1, 0]), "f", "three\n");
+        assert_eq!(repo.bases(&one, &other), 3);
+        let session = Session::open(repo.dir.path()).unwrap();
+        for (ours, theirs) in [(&one, &other), (&other, &one)] {
+            let [a, b] = [ours, theirs].map(|tip| id(repo.dir.path(), tip));
+            let made = merged_tree(&session, &a, &b, &derived).unwrap();
+            let tree = engine::tree_id(&made.tree).map(|tree| tree.to_string());
+            assert_eq!(tree, repo.gits(ours, theirs).ok(), "{newest} newest");
+            assert!(tree.is_some());
+        }
+    }
+}
+
 /// A replay, and a copy of a merge commit, take each commit against one parent:
 /// no base is merged, however many there are.
 #[test]

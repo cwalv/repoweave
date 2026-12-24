@@ -1174,6 +1174,24 @@ fn a_file_each_side_kept_its_own_way_after_taking_the_others_in_is_asked_for() {
     }
 }
 
+/// The bases changed `f` apart, `main` put it back and `side` kept `main`'s.
+#[test]
+fn a_file_put_back_where_the_merge_bases_disagree_is_asked_for() {
+    let tmp = crate::tempdir().unwrap();
+    let d = tmp.path();
+    let texts = ["base\n", "main\n", "side\n", "base\n", "main\n"];
+    criss_crossed(d, "f", texts.map(Some));
+    let session = crate::jj::engine::Session::open(d).unwrap();
+    let derived = DerivedContentPolicy::vcs_default();
+    for (onto, from) in [("main", "side"), ("side", "main")] {
+        let made = super::merged_tree(&session, &id(d, onto), &id(d, from), &derived).unwrap();
+        let stop = made
+            .stop
+            .unwrap_or_else(|| panic!("{from} into {onto} asks nothing"));
+        assert_eq!(stop.stages.keys().collect::<Vec<_>>(), ["f"]);
+    }
+}
+
 /// The same of an `rwv.toml`.
 #[test]
 fn an_rwv_toml_the_merge_bases_disagree_on_is_asked_for_whole() {
