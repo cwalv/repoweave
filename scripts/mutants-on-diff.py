@@ -124,14 +124,18 @@ def covered_lines(tree, out, features, filterset, env):
                 "--ignore-filename-regex=/\\.cargo/|/rustc/|/vendor/",
                 binaries[0], *rest], stdout=subprocess.PIPE).stdout
     lines = collections.defaultdict(set)
+    sources = set()
     current = None
     for row in lcov.splitlines():
         if row.startswith("SF:"):
-            current = os.path.relpath(row[3:], tree)
+            path = row[3:]
+            current = os.path.relpath(path if os.path.isabs(path) else os.path.join(tree, path), tree)
+            sources.add(path)
         elif row.startswith("DA:") and current:
             n, count = row[3:].split(",")[:2]
             if int(count) > 0:
                 lines[current].add(int(n))
+    print(f"mutants-on-diff: llvm-cov names {len(sources)} source files, e.g. {sorted(sources)[:3]}")
     return lines
 
 
