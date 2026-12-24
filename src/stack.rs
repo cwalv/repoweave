@@ -1497,6 +1497,9 @@ impl Carrier<'_> {
             onto: onto.clone(),
             reuses: None,
         };
+        if *repo == RepoKey::Project {
+            self.member_replays(views, rebases)?;
+        }
         let step = self.journal(views, carrying.clone())?;
         crate::op_state::journal_attach(self.workspace, &dir, None)?;
         Self::detach(views, vcs.as_ref(), &dir, from, &step)?;
