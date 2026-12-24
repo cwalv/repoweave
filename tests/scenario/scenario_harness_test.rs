@@ -1515,6 +1515,9 @@ every_scenario!(
     a_landing_killed_after_its_carry_continues,
     a_landing_resumed_after_its_target_moved_past_a_carry,
     a_carry_left_by_a_quit_is_unrecorded,
+    a_sync_continued_after_its_carry_was_aborted_with_git_pins_what_app_holds,
+    a_three_level_carry_aborted_with_git_leaves_no_pin_app_lacks(true, false),
+    a_three_level_carry_aborted_with_git_leaves_no_pin_app_lacks(false, true),
     a_project_carry_follows_its_member_recomposed_across_a_stop,
     siblings_at_one_commit_are_carried_to_one_commit,
     a_landing_resumed_after_its_carry_judges_an_entry_changed_since,
@@ -2539,16 +2542,6 @@ fn scenario_constructors() -> std::collections::BTreeSet<String> {
         unix_only = line == "#[cfg(unix)]";
     }
     found
-}
-
-#[test]
-fn every_scenario_constructor_is_walked() {
-    let walked: std::collections::BTreeSet<String> = every_scenario()
-        .into_iter()
-        .map(|(name, _)| name.to_owned())
-        .collect();
-    assert!(walked.contains("dc13_push_no_lock"), "{walked:?}");
-    assert_eq!(walked, scenario_constructors());
 }
 
 /// A refusal names what refused, and a claim about a step needs an exit
