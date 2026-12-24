@@ -963,6 +963,60 @@ fn access(command: Option<&Commands>) -> crate::engine::Access {
     }
 }
 
+/// Why the verb of `command` is not undone, where it changes the weave and no
+/// log entry says what.
+fn not_undone_because(command: &Commands) -> Option<&'static str> {
+    const UNSAID: &str = "the log does not keep what it changed";
+    match command {
+        Commands::Clone { .. } | Commands::Init { .. } => Some("it makes a project repo"),
+        Commands::Adopt { .. } => Some("it moves whole repos here from another weave"),
+        Commands::Leave { .. } => Some("it takes a repo out of rwv"),
+        Commands::Member { action } => Some(match action {
+            MemberAction::Add { .. } => "it makes or takes in a clone",
+            MemberAction::Remove { delete: true, .. } => "it deletes a clone",
+            MemberAction::Place { .. } => "it moves a clone",
+            _ => UNSAID,
+        }),
+        Commands::Branch { action } => match action {
+            BranchAction::List { .. } => None,
+            _ => Some(UNSAID),
+        },
+        Commands::Workweave { action, .. } => match action {
+            Some(WorkweaveAction::List { .. }) => None,
+            _ => Some(UNSAID),
+        },
+        Commands::Doctor { fix, migrate, .. } => (*fix || *migrate).then_some(UNSAID),
+        Commands::Update { remote, .. } => (!remote).then_some(UNSAID),
+        Commands::Integration { .. } | Commands::Switch { .. } => Some(UNSAID),
+        _ => None,
+    }
+}
+
+/// Have the log say, before the first change `command`, typed at `dir`, makes
+/// in its weave, that it is not undone, where that is so.
+fn say_not_undone(command: Option<&Commands>, dir: &Path) {
+    let Some(why) = command.and_then(not_undone_because) else {
+        return;
+    };
+    let dir = match command {
+        Some(Commands::Clone { dir: Some(to), .. }) => dir.join(to),
+        _ => dir.to_path_buf(),
+    };
+    let migrates = matches!(command, Some(Commands::Doctor { migrate: true, .. }));
+    unlogged();
+    crate::undo::not_undone(invocation().0, why, move || {
+        if migrates {
+            let workspace = crate::workspace::enclosing_root(&dir)?;
+            return Some((crate::migrate::primary_of(&dir).ok()?, workspace));
+        }
+        let ctx = WorkspaceContext::resolve_unbound(&dir).ok()?;
+        Some((
+            ctx.primary_path().to_path_buf(),
+            ctx.active_path().to_path_buf(),
+        ))
+    });
+}
+
 /// Whether `command` continues, at `root`, an op that retires the workweave:
 /// `--retire` is not repeated with `--continue`, so the op record says so.
 fn resumes_a_retire(command: Option<&Commands>, root: &Path) -> anyhow::Result<bool> {
@@ -1279,6 +1333,7 @@ pub fn run() -> anyhow::Result<()> {
                  it from the primary or from inside any workweave, or place it with `-C`."
             );
         }
+        say_not_undone(cli.command.as_ref(), workspace_origin.as_path());
         if crate::migrate::run(workspace_origin.as_path())? == check::Verdict::Fail {
             std::process::exit(1);
         }
@@ -1330,6 +1385,7 @@ pub fn run() -> anyhow::Result<()> {
     crate::workspace::reconcile_invocation(origin_dir, |root| {
         reconcile_policy(cli.command.as_ref(), root)
     })?;
+    say_not_undone(cli.command.as_ref(), origin_dir);
 
     if let Some((invoked, project, abandon)) = continued(cli.command.as_ref()) {
         let ctx = WorkspaceContext::resolve_invocation(origin_dir, None)?;
@@ -1453,7 +1509,6 @@ pub fn run() -> anyhow::Result<()> {
             crate::adopt::run_adopt(origin_dir, &dirs, do_continue, OutputMode::from_flag(json))?;
         }
         Some(Commands::Leave { repos, all, json }) => {
-            unlogged();
             let ctx = WorkspaceContext::resolve_unbound(origin_dir)?;
             let which = match all {
                 true => crate::leave::Which::All,
@@ -2146,6 +2201,9 @@ pub fn run() -> anyhow::Result<()> {
                     sync::run_discard_unreadable_record(&ctx, output)?;
                 }
             } else {
+                let of = crate::op_state::resolve_to_owner(ctx.active_path())
+                    .ok()
+                    .flatten();
                 logged(&ctx, "abort", Logs::TakesBack, || {
                     crate::op_own_writes::finish_on_abort(
                         views,
@@ -2157,6 +2215,9 @@ pub fn run() -> anyhow::Result<()> {
                     views.waited();
                     crate::workweave::remake_removed(views, &ctx, &removed)
                 })?;
+                if let Some(of) = of {
+                    crate::undo::aborted(&of)?;
+                }
             }
         }
         Some(Commands::Undo {

@@ -515,11 +515,14 @@ fn a_verb_without_an_entry_in_between_is_not_run_over() {
     let seat = l.seat.join("projects/proj");
     let feature = git(&seat, &["branch", "--show-current"]);
     run_ok(&l, &["land"]);
+    let landed = id(&last(&l));
     run_ok(&l, &["branch", "create", "other"]);
     let other = git(&seat, &["branch", "--show-current"]);
     assert_ne!(other, feature);
     let stood = all(&l);
-    let text = refused(&run(&l, &["undo"]), "undo-blocked");
+    refused(&run(&l, &["undo"]), "not-undone");
+    let undo = ["undo", &landed];
+    let text = refused(&run(&l, &undo), "undo-blocked");
     assert!(
         text.contains("put it back on the branch it was on"),
         "{text}"
@@ -527,7 +530,7 @@ fn a_verb_without_an_entry_in_between_is_not_run_over() {
     assert_same(&all(&l), &stood, "after the refusal");
 
     git(&seat, &["checkout", "-q", &feature]);
-    let out = run(&l, &["undo"]);
+    let out = run(&l, &undo);
     ok(&out);
     let name = format!("refs/heads/{other}");
     let at = |state: &World| state[&format!("ref projects/proj {name}")].clone();

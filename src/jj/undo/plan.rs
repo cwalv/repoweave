@@ -151,6 +151,15 @@ impl Obstacle {
         matches!(why, Refused::Published { .. } | Refused::BuiltOn { .. })
     }
 
+    /// Whether a verb run since may have put it there.
+    pub(crate) fn is_of_a_later_verb(&self) -> bool {
+        match self {
+            Self::InRepo { why, .. } => why.is_somebody_elses() || why.is_built_since(),
+            Self::DirTaken { .. } | Self::FileChanged { .. } | Self::RepoGone { .. } => true,
+            Self::RepoLeft { .. } | Self::Nested { .. } => false,
+        }
+    }
+
     /// What clears it.
     pub(crate) fn way(&self) -> Option<String> {
         match self {

@@ -408,6 +408,7 @@ src/uncommitted.rs	edits unresolved	tests/scenario/scenario_harness_test/scenari
 src/undo.rs	already-undone	-	2
 src/undo.rs	no-operation-log	-	1
 src/undo.rs	no-such-log-entry	-	1
+src/undo.rs	not-undone	-	2
 src/undo.rs	nothing-to-undo	-	2
 src/undo.rs	undo-blocked	tests/weave/leave_test.rs	1
 src/undo.rs	undo-of-an-abort	-	1

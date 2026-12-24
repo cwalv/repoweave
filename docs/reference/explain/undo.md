@@ -22,15 +22,23 @@ back, which does the verb again.
 `rwv undo` works from the operation log, `.rwv/log/` in the primary. Only an rwv
 built with the `jj-engine` feature writes one, for the verbs it runs itself:
 `lock`, `land`, `sync`, `cherry-pick`, `pull` and `update --remote`. Any other
-rwv refuses (`no-operation-log`). A verb that has no entry is not undone, and an
-undo does not go over what one did. Entries are kept for 30 days.
+rwv refuses (`no-operation-log`). Entries are kept for 30 days.
+
+Every other verb that changes the weave is not undone, and has an entry that says
+so and why: one that moves branches or checkouts, commits to the project, or
+makes, moves or removes a clone or a workweave. These leave no entry, and an undo
+takes no notice of them: `fetch`, `push`, `activate`, `materialize`, `setup
+claude` and `restore-point`.
 
 ### Which entry
 
 Without an id: the newest finished entry this workspace ran that changed
 something, is not taken back, and is not an undo. A landing with `--retire`
 removes the workspace it ran in, so undo it from the primary, by its id.
-Everything else, an undo included, is named by its id. Where nothing is left, the
+Everything else, an undo included, is named by its id. Where the newest is of a
+verb that is not undone, the undo does not go past it on its own: it refuses
+(`not-undone`), names that verb, and prints the `rwv undo <id>` for the one
+before. Where nothing is left, the
 refusal (`nothing-to-undo`) names the newest entry that changed something here,
 if another workspace ran one.
 
@@ -69,7 +77,7 @@ The commits taken off a branch stay in the repo for as long as the entry does.
 
 All of it is judged before any repo is written. One thing in the way refuses the
 whole undo (`undo-blocked`), and the refusal names every repo that has one, with
-what clears it:
+what clears it, and each verb run since that is not undone:
 
 - a branch holds something newer than the verb left there: a later landing, or a
   commit in the target. Each such commit is named. Undo a later verb first.
@@ -110,7 +118,7 @@ to be taken back instead, that is refused until you move your files out.
 | Flag | Effect |
 |---|---|
 | `<entry>` | The entry to take back, by the id `rwv undo --list` prints |
-| `--list` | Print every entry, newest first: its id, when and where it ran, the command, and whether it is done, stopped, or taken back and by which entry |
+| `--list` | Print every entry, newest first: its id, when and where it ran, the command, and whether it is done, stopped, not undone and why, or taken back and by which entry |
 | `--dry-run` | Judge the undo and print what it would do, and change nothing. It refuses where the undo would |
 
 ## Exit status

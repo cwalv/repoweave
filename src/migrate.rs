@@ -1203,11 +1203,15 @@ fn floor_sites(
     found
 }
 
+pub(crate) fn primary_of(from: &Path) -> anyhow::Result<PathBuf> {
+    locate::primary_of(from)
+}
+
 /// `rwv doctor --migrate`, run from `from`: locate the weave, refuse where
 /// state older than the floor stands, run every arm in the order its
 /// dependencies give, and report what remains.
 pub fn run(from: &Path) -> anyhow::Result<crate::check::Verdict> {
-    let primary = locate::primary_of(from)?;
+    let primary = primary_of(from)?;
     run_in(LEDGER, &primary)
 }
 

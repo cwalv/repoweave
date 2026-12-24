@@ -12,6 +12,8 @@ mod git_stdout_fidelity_test;
 mod jj_changed_checkout_test;
 #[cfg(all(feature = "jj-engine", unix))]
 mod jj_encoded_file_test;
+#[cfg(all(feature = "jj-engine", feature = "test-pause"))]
+mod jj_every_verb_test;
 #[cfg(feature = "jj-engine")]
 mod jj_landed_content_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]

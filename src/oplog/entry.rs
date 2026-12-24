@@ -73,6 +73,11 @@ pub(crate) enum Ends {
     AtAStop {
         waits_on: Vec<String>,
     },
+    /// The verb changed something that no change here says, and is not undone.
+    /// It is written before the first of it.
+    NotUndone {
+        why: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -346,6 +351,14 @@ impl Entry {
     pub(crate) fn changes(&self) -> Vec<Change> {
         let changes = self.rounds.iter().flat_map(|round| &round.changes);
         changes.cloned().collect()
+    }
+
+    /// Why its verb is not undone, where it is one that cannot be.
+    pub(crate) fn not_undone(&self) -> Option<&str> {
+        self.rounds.iter().find_map(|round| match &round.ends {
+            Some(Ends::NotUndone { why }) => Some(why.as_str()),
+            _ => None,
+        })
     }
 
     pub(crate) fn reads(&self) -> Stands {

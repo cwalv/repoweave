@@ -31,6 +31,40 @@ pub(crate) struct Verb {
     pub(crate) tips: Box<dyn Fn() -> Vec<Seen> + Send>,
 }
 
+/// A verb that is not undone.
+pub(crate) struct NotUndone {
+    pub(crate) name: String,
+    pub(crate) why: &'static str,
+    /// The primary and the workspace it was typed in, asked for at its first
+    /// change. There is none before the verb has made its weave.
+    pub(crate) at: Box<dyn Fn() -> Option<(PathBuf, PathBuf)> + Send>,
+}
+
+impl NotUndone {
+    /// Whether there was a log to say it in.
+    fn say(&self) -> anyhow::Result<bool> {
+        let Some((primary, workspace)) = (self.at)() else {
+            return Ok(false);
+        };
+        let workspace = spelled(&workspace);
+        let new = New {
+            verb: self.name.clone(),
+            args: args_typed(),
+            who: Who::this_process(&workspace),
+            workspaces: vec![workspace],
+            takes_back: None,
+            seen: Vec::new(),
+        };
+        Log::in_primary(&primary).add_not_undone(new, self.why)?;
+        Ok(true)
+    }
+}
+
+fn args_typed() -> Vec<String> {
+    let args = std::env::args_os().skip(1);
+    args.map(|arg| arg.to_string_lossy().into_owned()).collect()
+}
+
 struct Own {
     verb: Verb,
     /// The workspace its operation is recorded in, or would be.
@@ -47,6 +81,9 @@ enum Running {
     Reads(&'static str),
     /// It writes, and no entry holds what.
     Unlogged,
+    /// As [`Running::Unlogged`], and before its first change an entry is to say
+    /// that it ran and is not undone.
+    NotUndone(NotUndone),
     Writes(Box<Own>),
     /// What a killed verb left is taken back, in an entry written beforehand.
     Settles {
@@ -67,6 +104,26 @@ pub(crate) fn reads(verb: &'static str) {
 
 pub(crate) fn unlogged() {
     *running() = Running::Unlogged;
+}
+
+pub(crate) fn not_undone(verb: NotUndone) {
+    *running() = Running::NotUndone(verb);
+}
+
+/// Have the log say that the running verb is not undone, where that is so and
+/// is not said yet. A verb whose first change is recorded nowhere calls it
+/// before that.
+pub(crate) fn changes_something() -> anyhow::Result<()> {
+    let verb = match &mut *running() {
+        now @ Running::NotUndone(_) => std::mem::replace(now, Running::Unlogged),
+        _ => return Ok(()),
+    };
+    if let Running::NotUndone(verb) = verb {
+        if !verb.say()? {
+            *running() = Running::NotUndone(verb);
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn writes(verb: Verb) {
@@ -121,7 +178,7 @@ pub(crate) fn label() -> Option<String> {
     match &*running() {
         Running::Writes(own) => own.writing.as_ref().map(|w| label_of(w.entry())),
         Running::Settles { label, .. } => Some(label.clone()),
-        Running::Nothing | Running::Reads(_) | Running::Unlogged => None,
+        Running::Nothing | Running::Reads(_) | Running::Unlogged | Running::NotUndone(_) => None,
     }
 }
 
@@ -130,7 +187,7 @@ pub(crate) fn primary() -> Option<PathBuf> {
     match &*running() {
         Running::Writes(own) => Some(own.verb.primary.clone()),
         Running::Settles { primary, .. } => Some(primary.clone()),
-        Running::Nothing | Running::Reads(_) | Running::Unlogged => None,
+        Running::Nothing | Running::Reads(_) | Running::Unlogged | Running::NotUndone(_) => None,
     }
 }
 
@@ -148,13 +205,14 @@ pub(crate) fn record(changes: Vec<Change>) -> anyhow::Result<Option<Entry>> {
     if changes.is_empty() {
         return Ok(None);
     }
+    changes_something()?;
     let whose = match &mut *running() {
         Running::Writes(own) => {
             let writing = own.open()?;
             writing.record(changes)?;
             return Ok(Some(writing.entry().clone()));
         }
-        Running::Settles { .. } | Running::Unlogged => return Ok(None),
+        Running::Settles { .. } | Running::Unlogged | Running::NotUndone(_) => return Ok(None),
         Running::Reads(verb) => format!("`rwv {verb}` only reads"),
         // A test calls the engine below any verb.
         Running::Nothing if !crate::engine::is_chosen() => return Ok(None),
@@ -335,10 +393,7 @@ impl Own {
         };
         let new = New {
             verb: self.verb.name.to_owned(),
-            args: std::env::args_os()
-                .skip(1)
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect(),
+            args: args_typed(),
             who: Who::this_process(&workspaces[0]),
             workspaces,
             takes_back,

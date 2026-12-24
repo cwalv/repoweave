@@ -109,13 +109,18 @@ pub(super) fn entries_of(l: &Landing) -> Vec<Value> {
     files.iter().map(read).collect()
 }
 
+pub(super) fn is_not_undone(entry: &Value) -> bool {
+    let rounds = entry["rounds"].as_array().unwrap();
+    rounds.iter().any(|r| r["ends"]["kind"] == "not-undone")
+}
+
 fn text(at: &Value) -> Option<String> {
     at.as_str().map(str::to_owned)
 }
 
 /// What `entries` say was moved, one after another, from its first state to its last.
 /// A tracked file that a checkout moves with is in the checkout's change.
-fn said(entries: &[Value]) -> Moves {
+pub(super) fn said(entries: &[Value]) -> Moves {
     let mut all = Moves::new();
     let rounds = entries.iter().flat_map(|e| e["rounds"].as_array().unwrap());
     for change in rounds.flat_map(|r| r["changes"].as_array().unwrap()) {
@@ -201,7 +206,9 @@ impl Run {
     }
 
     fn entries(&self) -> Vec<Value> {
-        entries_of(&self.l).split_off(self.earlier)
+        let mut own = entries_of(&self.l).split_off(self.earlier);
+        own.retain(|entry| !is_not_undone(entry));
+        own
     }
 
     fn assert_said(&self, during: &str) -> Vec<Value> {

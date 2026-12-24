@@ -547,7 +547,14 @@ mod on_jj {
             assert!(out.status.success(), "{point}: {}", describe(&out));
             succeeds(other);
             let log = weave.root().join(".rwv/log");
-            assert_eq!(std::fs::read_dir(log).unwrap().count(), 1, "{point}");
+            let read = |file: std::io::Result<std::fs::DirEntry>| {
+                std::fs::read_to_string(file.unwrap().path()).unwrap()
+            };
+            let entries: Vec<_> = std::fs::read_dir(log).unwrap().map(read).collect();
+            let locked = entries.iter().filter(|e| e.contains(r#""verb": "lock""#));
+            assert_eq!(locked.count(), 1, "{point}: {entries:#?}");
+            let is_all = leaves.contains(&"--all");
+            assert!(!is_all || entries.len() == 1, "{point}: {entries:#?}");
         }
     }
 

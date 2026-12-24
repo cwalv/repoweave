@@ -65,6 +65,8 @@ pub enum RefusalKind {
     AlreadyUndone,
     /// The entry is an abort, which leaves nothing to go on with.
     UndoOfAnAbort,
+    /// The verb is one that rwv does not take back.
+    NotUndone,
     /// Something the entry changed cannot go back to how it was.
     UndoBlocked,
     /// An undo failed part way, and what it had done was taken back.

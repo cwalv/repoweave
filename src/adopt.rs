@@ -522,6 +522,7 @@ fn registry_url(url: &crate::manifest::RepoUrl) -> anyhow::Result<crate::registr
 }
 
 fn carry_out(dest: &Path, plan: &AdoptPlan) -> anyhow::Result<()> {
+    crate::undo::changes_something()?;
     let source = &plan.source;
     for project in &plan.projects {
         let from = project_dir(source, project);

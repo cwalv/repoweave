@@ -132,6 +132,10 @@ impl Refused {
 }
 
 impl Refused {
+    pub(in crate::jj) fn is_built_since(&self) -> bool {
+        matches!(self, Self::RecordChanged { .. } | Self::BuiltOn { .. })
+    }
+
     /// Whether this is what somebody else moved or made since, which an undo
     /// that was never finished leaves where it stands, and not something of
     /// the undo's own that it cannot put back.

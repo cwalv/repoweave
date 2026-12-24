@@ -206,6 +206,7 @@ pub fn run_leave(ctx: &WorkspaceContext, which: &Which, output: OutputMode) -> a
     // Whoever wrote there until now may have changed what was judged.
     let mut repos = judge(leaving, primary, which, "Nothing was removed.")?;
 
+    crate::undo::changes_something()?;
     for repo in &mut repos {
         repo.held = leaving
             .hold(&repo.home)

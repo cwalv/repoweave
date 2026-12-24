@@ -326,16 +326,56 @@ impl Log {
         Ok(writing)
     }
 
+    /// Write that a verb runs which is not undone, and `why`. The entry has
+    /// ended as it is written, so it holds none of its workspaces.
+    pub(crate) fn add_not_undone(&self, new: New, why: &str) -> anyhow::Result<()> {
+        let round = Round {
+            how: How::Recorded,
+            changes: Vec::new(),
+            ends: Some(Ends::NotUndone {
+                why: why.to_owned(),
+            }),
+        };
+        self.publish(now_ms(), new, (vec![round], 1))?;
+        let _ = self.prune_at(now_ms(), &|_| true);
+        Ok(())
+    }
+
+    /// Take back that `verb` ran at `since_ms` or later and is not undone: an
+    /// abort has put back all it did.
+    pub(crate) fn drop_not_undone(&self, verb: &str, since_ms: u64) -> anyhow::Result<()> {
+        let (entries, _) = self.entries()?;
+        let of_it = |e: &&Entry| {
+            e.not_undone().is_some() && e.verb == verb && e.head.created_ms >= since_ms
+        };
+        for entry in entries.iter().filter(of_it) {
+            let file = self.file_of(&entry.head.id);
+            durable_file::remove_named(&file)
+                .with_context(|| format!("removing {}", file.display()))?;
+        }
+        Ok(())
+    }
+
     fn begin_at(&self, now: u64, new: New, rounds: Vec<Round>) -> anyhow::Result<Writing> {
         if let Some(target) = &new.takes_back {
             self.entry(target)?;
         }
         self.refuse_beside(&new.workspaces, &[new.takes_back.as_deref()])?;
+        self.publish(now, new, (rounds, 0))
+    }
+
+    /// Write an entry of `rounds`, the first `written` of them whole.
+    fn publish(
+        &self,
+        now: u64,
+        new: New,
+        (rounds, written): (Vec<Round>, usize),
+    ) -> anyhow::Result<Writing> {
         std::fs::create_dir_all(&self.dir)
             .with_context(|| format!("creating {}", self.dir.display()))?;
         for attempt in 0..SUFFIX_TRIES {
             let id = format!("{now:013}-{}", suffix(attempt));
-            let entry = Entry {
+            let mut entry = Entry {
                 head: Head {
                     version: entry::VERSION,
                     release: env!("CARGO_PKG_VERSION").to_owned(),
@@ -350,9 +390,10 @@ impl Log {
                 who: new.who.clone(),
                 seen: new.seen.clone(),
                 rounds: rounds.clone(),
-                written: 0,
+                written,
                 notes: Vec::new(),
             };
+            entry.head.stands = entry.reads();
             let path = self.file_of(&entry.head.id);
             // Held first: an open entry nobody holds is one a kill left.
             let running = Some(Held::of(&path)?);

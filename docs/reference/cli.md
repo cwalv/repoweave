@@ -807,7 +807,7 @@ Fetch every remote of every repo of the project with pruning, then drop each res
 
 ### `rwv undo [<entry>] [--list] [--dry-run]`
 
-Take back a finished verb: every branch, checkout, branch record and file its entry in the operation log says it changed goes back to how it was before the verb, in every repo, or none does. Without `<entry>`, the newest finished entry this workspace ran that changed something, is not taken back and is not an undo; any other, an undo included, is named by its id. After `rwv land --retire` the workspace the landing ran in is gone: undo it from the primary, by id. An undo is an entry too, so `rwv undo <its id>` does the verb again. The log is written only by an rwv built with the `jj-engine` feature, for `lock`, `land`, `sync`, `cherry-pick`, `pull` and `update --remote`; any other rwv refuses (`no-operation-log`). Entries are kept for 30 days.
+Take back a finished verb: every branch, checkout, branch record and file its entry in the operation log says it changed goes back to how it was before the verb, in every repo, or none does. Without `<entry>`, the newest finished entry this workspace ran that changed something, is not taken back and is not an undo; any other, an undo included, is named by its id. Where the newest is of a verb that is not undone, the undo refuses (`not-undone`), names it, and prints the line that takes back the one before. After `rwv land --retire` the workspace the landing ran in is gone: undo it from the primary, by id. An undo is an entry too, so `rwv undo <its id>` does the verb again. The log is written only by an rwv built with the `jj-engine` feature, for `lock`, `land`, `sync`, `cherry-pick`, `pull` and `update --remote`; any other rwv refuses (`no-operation-log`). Of every other verb that changes the weave the log says that it is not undone, and why; `fetch`, `push`, `activate`, `materialize`, `setup claude` and `restore-point` leave no entry. Entries are kept for 30 days.
 
 Everything is judged before anything is written. A branch, checkout, branch record or file changed since, an edit the undo would write over, a commit it would take out that is on a remote's copy of a branch, or a checkout in the way refuses the whole undo (`undo-blocked`), naming each with what clears it; for a landing that others have or built on, it lists the landing's own commits and how to take them out by hand. What a landing took in from the target's upstream does not count, and the undo says the target is behind its upstream again. Commits made since on a branch of the workspace the verb ran in go along as copies. A checkout the verb removed is made again with the edits it held. Another workweave that holds what is taken out keeps it and is named; its next landing brings it back, and says which entry had taken it out. Files that integrations generated stay as they are, and the ignored files and root files of a workweave made again do not come back: `rwv materialize` there brings up to date those rwv writes.
 
@@ -815,12 +815,12 @@ A step that fails takes back what was done (`undo-failed`). After a kill, `rwv u
 
 | Flag | Effect |
 |---|---|
-| `--list` | Print every entry of the log, newest first: its id, when and where it ran, the command, and whether it is done, not finished, or taken back and by which entry |
+| `--list` | Print every entry of the log, newest first: its id, when and where it ran, the command, and whether it is done, not finished, not undone and why, or taken back and by which entry |
 | `--dry-run` | Print what the undo would do, changing nothing; it refuses where the undo would |
 
 **Exit codes:**
 - `0` — the entry was taken back, or an undo cut short was settled; and for `--list` and `--dry-run`.
-- `1` — a refusal (`already-undone`, `no-operation-log`, `no-such-log-entry`, `nothing-to-undo`, `undo-blocked`, `undo-of-an-abort`, `unfinished-verb`, `unreadable-log-entry`) or a failure (`undo-failed`).
+- `1` — a refusal (`already-undone`, `no-operation-log`, `no-such-log-entry`, `not-undone`, `nothing-to-undo`, `undo-blocked`, `undo-of-an-abort`, `unfinished-verb`, `unreadable-log-entry`) or a failure (`undo-failed`).
 
 ### `rwv doctor [...]`
 

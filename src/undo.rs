@@ -26,6 +26,50 @@ pub fn run(ctx: &WorkspaceContext, request: &Request) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Say that the verb `name`, typed in a workspace that `at` gives with its
+/// primary, is not undone, and `why`.
+pub(crate) fn not_undone(
+    name: String,
+    why: &'static str,
+    at: impl Fn() -> Option<(std::path::PathBuf, std::path::PathBuf)> + Send + 'static,
+) {
+    #[cfg(feature = "jj-engine")]
+    if crate::engine::running() == crate::engine::Engine::Jj {
+        crate::oplog::running::not_undone(crate::oplog::running::NotUndone {
+            name,
+            why,
+            at: Box::new(at),
+        });
+    }
+    #[cfg(not(feature = "jj-engine"))]
+    let _ = (name, why, at);
+}
+
+/// Called before the first change of a verb whose changes no engine records.
+pub(crate) fn changes_something() -> anyhow::Result<()> {
+    #[cfg(feature = "jj-engine")]
+    crate::oplog::running::changes_something()?;
+    Ok(())
+}
+
+/// Have the log not say of the operation of `op`, which `rwv abort` put back
+/// whole, that it is not undone.
+pub(crate) fn aborted(op: &crate::op_state::ResolvedOwner) -> anyhow::Result<()> {
+    #[cfg(feature = "jj-engine")]
+    if let (Ok(began), Ok(owner)) = (
+        gix::date::parse(&op.record.started_at, None),
+        WorkspaceContext::resolve_unbound(op.owner_workspace.as_path()),
+    ) {
+        crate::oplog::Log::in_primary(owner.primary_path()).drop_not_undone(
+            &crate::op_state::verb_words(op.record.verb),
+            began.seconds.unsigned_abs() * 1000,
+        )?;
+    }
+    #[cfg(not(feature = "jj-engine"))]
+    let _ = op;
+    Ok(())
+}
+
 /// Drop each log entry this release cannot read that counts as open here, and
 /// say whether there was one.
 pub fn discard_unreadable_entries(
@@ -149,7 +193,14 @@ mod logged {
                 None => newest(&seen, &here)?,
             };
             target.get_or_insert_with(|| of.head.id.clone());
-            match take_back(&primary, of, &here, request.dry_run, wanted.is_none()) {
+            match take_back(
+                &primary,
+                &seen,
+                of,
+                &here,
+                request.dry_run,
+                wanted.is_none(),
+            ) {
                 Err(e) if e.is::<undo::Stale>() && attempt < PLANS => continue,
                 done => return done,
             }
@@ -175,7 +226,10 @@ mod logged {
             let state = match &seen.states[&entry.head.id] {
                 State::Open => "not finished".to_owned(),
                 State::Stopped => "stopped".to_owned(),
-                State::Ended => "done".to_owned(),
+                State::Ended => match entry.not_undone() {
+                    Some(why) => format!("done; cannot be undone: {why}"),
+                    None => "done".to_owned(),
+                },
                 State::GoingBack { by } => format!("being taken back by {by}"),
                 State::TakenBack { by } => format!("taken back by {by}"),
             };
@@ -205,6 +259,13 @@ mod logged {
 
     fn newest<'a>(seen: &'a Seen, here: &str) -> anyhow::Result<&'a Entry> {
         let of_here = |e: &&Entry| e.who.workspace == here;
+        let is_first = |e: &&Entry| e.not_undone().is_some() || stands(seen, e);
+        let mut own = seen.entries.iter().filter(of_here).filter(is_first);
+        let passed = own.clone().take_while(|e| e.not_undone().is_some());
+        let passed: Vec<&Entry> = passed.collect();
+        if !passed.is_empty() {
+            refuse_to_pass(&passed, own.nth(passed.len()))?;
+        }
         let mut standing = seen.entries.iter().filter(|e| stands(seen, e));
         if let Some(found) = standing.clone().find(of_here) {
             return Ok(found);
@@ -226,6 +287,30 @@ mod logged {
                  operation log"
             ),
         }
+    }
+
+    /// Refuse where the newest verbs run here, `passed`, are not undone;
+    /// `before` is the one an undo by its id takes back.
+    fn refuse_to_pass(passed: &[&Entry], before: Option<&Entry>) -> anyhow::Result<()> {
+        let each: Vec<String> = passed.iter().map(|e| not_undone(e)).collect();
+        let before = match before {
+            Some(entry) => format!(
+                "This takes back the one before, {}:\n  rwv undo {}",
+                described(entry),
+                entry.head.id
+            ),
+            None => "No verb run here before that is left to undo either".to_owned(),
+        };
+        crate::refuse!(
+            RefusalKind::NotUndone,
+            "{}\nNothing was changed. {before}",
+            each.join("\n")
+        )
+    }
+
+    fn not_undone(entry: &Entry) -> String {
+        let why = entry.not_undone().unwrap_or_default();
+        format!("{} cannot be undone: {why}.", described(entry))
     }
 
     fn named<'a>(primary: &Path, seen: &'a Seen, id: &str) -> anyhow::Result<&'a Entry> {
@@ -261,6 +346,11 @@ mod logged {
                 rwv_line(&workspace, &format!("{} --continue", entry.verb)),
             ),
             State::Ended if entry.verb == "abort" => refuse_abort(primary, seen, entry),
+            State::Ended if entry.not_undone().is_some() => crate::refuse!(
+                RefusalKind::NotUndone,
+                "{} Nothing was changed",
+                not_undone(entry)
+            ),
             State::Ended => Ok(entry),
         }
     }
@@ -306,6 +396,7 @@ mod logged {
 
     fn blocked(
         primary: &Path,
+        seen: &Seen,
         entry: &Entry,
         obstacles: &[Obstacle],
         newest: bool,
@@ -318,6 +409,15 @@ mod logged {
             text.push_str(&format!("\n- {obstacle}"));
             if let Some(way) = obstacle.way() {
                 text.push_str(&format!("\n  to clear it, {way}"));
+            }
+        }
+        let since = seen.entries.iter();
+        let since = since.take_while(|e| e.head.id != entry.head.id);
+        let since: Vec<&Entry> = since.filter(|e| e.not_undone().is_some()).collect();
+        if !since.is_empty() && obstacles.iter().any(Obstacle::is_of_a_later_verb) {
+            text.push_str("\nWhat stands in the way may be of one of these, run since:");
+            for later in since {
+                text.push_str(&format!("\n- {}", not_undone(later)));
             }
         }
         if entry.verb == "land" && obstacles.iter().any(Obstacle::is_others_work) {
@@ -338,6 +438,7 @@ mod logged {
 
     fn take_back(
         primary: &Path,
+        seen: &Seen,
         of: &Entry,
         here: &str,
         dry_run: bool,
@@ -346,7 +447,7 @@ mod logged {
         outln!("{}", described(of));
         let plan = match undo::ended(primary, of, !dry_run)? {
             Ok(plan) => plan,
-            Err(all) => return Err(blocked(primary, of, &all, newest)?),
+            Err(all) => return Err(blocked(primary, seen, of, &all, newest)?),
         };
         let (lines, left) = (plan.lines(), plan.left(Path::new(&of.who.workspace)));
         if plan.is_empty() {

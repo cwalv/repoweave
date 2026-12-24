@@ -67,6 +67,7 @@ sync status_of_a_moved_checkout_test::status_leaves_a_refresh_killed_after_its_f
 sync status_of_a_moved_checkout_test::status_leaves_a_refresh_killed_before_its_files_to_the_next_writing_verb	git	holds: vcs jj_moved_checkout_test::verbs_that_only_read_name_a_write_a_kill_cut_short_and_lock_settles_it
 vcs jj_changed_checkout_test	jj	none: git keeps no commit of a checkout's files that a command in another checkout could change
 vcs jj_encoded_file_test	jj	none: on the git engine git converts every file itself, whatever its encoding
+vcs jj_every_verb_test	jj	none: what the operation log holds of each verb, and only the jj engine writes that log
 vcs jj_landed_content_test	jj	none: a commit made by git is converted by git as it is made; only a tool that converts nothing makes a commit holding a file as it stood on disk
 vcs jj_landings_at_once_test	jj	none: each verb's entry in the operation log holds a workspace while it runs, and only the jj engine writes that log
 vcs jj_log_test	jj	none: what an entry of the operation log says, and only the jj engine writes that log

@@ -56,6 +56,13 @@ When it begins, an entry says of each repo the branch it is on, its tip, and eac
 remote's copy of a branch that stands elsewhere than the branch (`Seen`). From the
 last an undo tells what a landing made from what it took in from upstream.
 
+A verb that changes the weave and is not undone leaves an entry that has ended as
+it is written, with no change in it and `Ends::NotUndone` saying why. Dispatch
+names those verbs (`not_undone_because` in `src/cli/dispatch.rs`), and the entry
+is written before the first change that would have been recorded, or at
+`undo::changes_something` for a verb that makes none of those. `rwv abort` removes
+it with the operation it is of.
+
 `VERSION` (`src/oplog/entry.rs`) goes up where something an entry says comes to
 mean something else, or a struct in it gets another field. A new kind of `Change`
 or `Ends` does not raise it: a release that does not know the kind reads the head

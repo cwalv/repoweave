@@ -2056,6 +2056,20 @@ whole id only: part of one could name another verb than the one meant.
 
 **Exits.** `rwv undo --list` prints the id of every entry there is.
 
+### `not-undone`
+
+**Condition.** `rwv undo` came to a verb that rwv does not take back: the newest
+one run in this workspace, or the one whose id it was given.
+
+**Why.** Its entry says that it ran, not what it changed. Taking back the verb
+before it would leave the newest one standing, which is not what an undo right
+after it asks for.
+
+**Exits.** Nothing was changed. The message names the verb and why it is not
+undone. To take back the verb before it all the same, run the `rwv undo <id>` line
+it prints. To take back this one, do the reverse with rwv's own verbs: `rwv member
+remove` after a `rwv member add`, for one.
+
 ### `nothing-to-undo`
 
 **Condition.** `rwv undo` was run without an entry, and no finished verb this
