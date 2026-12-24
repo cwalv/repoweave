@@ -1030,3 +1030,29 @@ impl Does {
         Ok(())
     }
 }
+
+#[test]
+fn an_undo_of_the_verb_that_left_it_waiting_refuses_and_changes_nothing() {
+    use crate::oplog::running::{self, Goes, Verb};
+    let seat = Seat::four();
+    let primary = seat.home.parent().unwrap().to_path_buf();
+    running::writes(Verb {
+        primary: primary.clone(),
+        workspace: primary.clone(),
+        name: "sync",
+        goes: Goes::Fresh,
+        tips: Box::new(Vec::new),
+    });
+    seat.put();
+    let entry = running::returned(None).unwrap().unwrap();
+    for text in [None, Some(F)] {
+        if let Some(text) = text {
+            seat.resolve("f", text);
+        }
+        let before = seat.state();
+        let plan = crate::jj::undo::ended(&primary, &entry, true).unwrap();
+        assert!(plan.is_err_and(|all| all.len() == 1));
+        assert_eq!(seat.state(), before);
+        assert!(waiting::read(&seat.private()).unwrap().is_some());
+    }
+}
