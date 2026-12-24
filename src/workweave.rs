@@ -3640,6 +3640,11 @@ pub fn judge_mid_operation_checkouts(
     Ok(busy)
 }
 
+fn operation_lost_its_project_checkout(workweave_dir: &Path) -> anyhow::Result<bool> {
+    Ok(crate::op_state::read_owner(workweave_dir)?
+        .is_some_and(|record| !project_dir(workweave_dir, &record.project).exists()))
+}
+
 /// A checkout in a workweave: whether the manifest names it, and its backend,
 /// none for the project repo, whose backend the caller holds.
 struct CheckoutIn {
@@ -5553,8 +5558,12 @@ fn delete_workweave_inner_at(
     }
 
     // Refuse before the dirty/unlanded checks so a mid-op delete reports the
-    // in-flight op. No override: `rwv abort` is the way to clear a stale record.
-    if workweave_dir.exists() && matches!(deleter, Deleter::Operator) {
+    // in-flight op. No override, except an operation whose project checkout is
+    // gone: abort cannot restore that, so the workweave's end is its end.
+    if workweave_dir.exists()
+        && matches!(deleter, Deleter::Operator)
+        && !operation_lost_its_project_checkout(&workweave_dir)?
+    {
         crate::op_state::check_no_op_in_progress(&[workweave_dir.as_path()])?;
     }
 

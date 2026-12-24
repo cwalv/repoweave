@@ -13792,6 +13792,7 @@ fn refuse_abort(
     }
     lines.extend(fixes(&source));
     lines.extend(fixes(&target));
+    lines.extend(record.and_then(|r| gone_project_way_out(r, project)));
     match unit {
         None => lines.extend(closing("rwv abort", &[&source, &target])),
         Some(unit) if unit.moved.is_empty() && unit.pinned.is_empty() => {
@@ -13843,6 +13844,31 @@ fn refuse_abort(
         RefusalKind::ForeignTip,
         "abort refused: a repo stands where abort cannot restore it"
     )
+}
+
+/// The line that ends an operation whose project checkout directory is gone:
+/// nothing there can be restored, so the workweave is deleted, and a primary
+/// weave is pruned or cloned again.
+fn gone_project_way_out(record: &op_state::OwnerRecord, project: &ProjectName) -> Option<String> {
+    let source = record.source.as_path();
+    if project_dir(source, project).exists() {
+        return None;
+    }
+    let ctx = WorkspaceContext::resolve_for_project(source, project).ok()?;
+    if ctx.primary_path() == source {
+        return Some(
+            "  the project's checkout is gone from this weave: `git worktree prune` in the \
+             repo it was made from ends the operation there, or clone the weave afresh"
+                .to_owned(),
+        );
+    }
+    let name = crate::naming::workweave_name_in(project, source.file_name()?.to_str()?)?;
+    Some(format!(
+        "  the project's checkout is gone from this workweave, so nothing there can be \
+         restored; delete the workweave, which ends the operation:\n\trwv -C {} workweave \
+         delete {name} --project {project}",
+        crate::workspace::quoted(ctx.primary_path())
+    ))
 }
 
 /// `rwv abort --leave-target`: restore the source, leave the target as it
