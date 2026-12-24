@@ -1098,6 +1098,32 @@ const ALLOWLIST: &[Allowed] = &[
             took after it let go stages it again.",
     },
     Allowed {
+        file: "file_plan.rs",
+        pattern: "remove_file",
+        count: 2,
+        callers: &[],
+        justification: "Draft::remove_file only holds the removal in memory, \
+            and each integration that calls it is counted under its own file. \
+            The other site is Draft::write, which carries out what was held.",
+    },
+    Allowed {
+        file: "scratch.rs",
+        pattern: "remove_dir_all",
+        count: 1,
+        callers: &[],
+        justification: "ScratchRoot's drop: the folder it created itself, \
+            under a name that did not exist, in the temp directory. The weave \
+            stands in it as links, which are unlinked and not followed.",
+    },
+    Allowed {
+        file: "scratch.rs",
+        pattern: "symlink::remove(",
+        count: 2,
+        callers: &[],
+        justification: "put_beneath_links: links of that same folder, which \
+            it made, replaced by a folder of links or by the given file.",
+    },
+    Allowed {
         file: "integrations/merge.rs",
         pattern: "remove_file",
         count: 1,

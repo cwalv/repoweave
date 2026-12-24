@@ -39,6 +39,7 @@
 //! Windows a reader holding the file open makes the replacing rename fail
 //! until it lets go, which the publish waits out.
 
+use crate::file_plan::Draft;
 use crate::manifest::{ProjectName, WorkweaveName};
 use crate::path_spelling::CanonicalPath;
 use crate::refusal::RefusalKind;
@@ -689,6 +690,28 @@ pub(crate) fn ensure_ignored_in_dir(dir: &Path, filename: &str) -> anyhow::Resul
     append_ignore_line(&gitignore, filename)
 }
 
+/// What [`ensure_ignored_in_dir`] writes, drafted.
+pub(crate) fn draft_ignored_in_dir(
+    files: &mut Draft,
+    dir: &Path,
+    filename: &str,
+) -> anyhow::Result<()> {
+    let target = match git_info_path(dir) {
+        Some(info) => info.join("exclude"),
+        None => dir.join(".gitignore"),
+    };
+    let mut held = match files.read(&target) {
+        Ok(held) => held,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", target.display())),
+    };
+    let Some(addition) = ignore_addition(&String::from_utf8_lossy(&held), filename) else {
+        return Ok(());
+    };
+    held.extend(addition.into_bytes());
+    files.put(&target, held)
+}
+
 /// Resolve the `.git/info/` directory for the repo rooted at `dir`.
 ///
 /// Handles a plain-`.git`-dir repo, a linked worktree (`.git` file pointing
@@ -698,6 +721,12 @@ pub(crate) fn ensure_ignored_in_dir(dir: &Path, filename: &str) -> anyhow::Resul
 /// Returns `None` when `dir` itself is not the root of a git-managed
 /// checkout — no upward walk is attempted.
 fn git_info_dir(dir: &Path) -> Option<PathBuf> {
+    let info = git_info_path(dir)?;
+    std::fs::create_dir_all(&info).ok()?;
+    Some(info)
+}
+
+fn git_info_path(dir: &Path) -> Option<PathBuf> {
     let store = match crate::git::git_dir_link(dir)? {
         crate::git::GitDirLink::Owned(git_dir) => git_dir,
         // A linked worktree has an `info/` of its own, but the exclude file
@@ -708,9 +737,7 @@ fn git_info_dir(dir: &Path) -> Option<PathBuf> {
             crate::git::commondir_target(&git_dir).unwrap_or(git_dir)
         }
     };
-    let info = store.join("info");
-    std::fs::create_dir_all(&info).ok()?;
-    Some(info)
+    Some(store.join("info"))
 }
 
 /// Append `filename` to the ignore file at `target` if it is not already present.
@@ -723,20 +750,9 @@ fn git_info_dir(dir: &Path) -> Option<PathBuf> {
 /// which the presence check keeps from recurring.
 fn append_ignore_line(target: &Path, filename: &str) -> anyhow::Result<()> {
     let existing = std::fs::read_to_string(target).unwrap_or_default();
-    let needle = filename;
-    let already_present = existing
-        .lines()
-        .map(str::trim)
-        .any(|line| line == needle || line == format!("/{needle}"));
-    if already_present {
+    let Some(addition) = ignore_addition(&existing, filename) else {
         return Ok(());
-    }
-    let mut addition = String::new();
-    if !existing.is_empty() && !existing.ends_with('\n') {
-        addition.push('\n');
-    }
-    addition.push_str(needle);
-    addition.push('\n');
+    };
     // Ensure parent (for `.git/info/`) exists — best-effort; append_ignore_line
     // may be called with a `.gitignore` whose parent always exists.
     if let Some(parent) = target.parent() {
@@ -750,6 +766,24 @@ fn append_ignore_line(target: &Path, filename: &str) -> anyhow::Result<()> {
         .and_then(|mut file| file.write_all(addition.as_bytes()))
         .with_context(|| format!("failed to update {}", target.display()))?;
     Ok(())
+}
+
+/// What an ignore file holding `existing` lacks to ignore `needle`.
+fn ignore_addition(existing: &str, needle: &str) -> Option<String> {
+    let already_present = existing
+        .lines()
+        .map(str::trim)
+        .any(|line| line == needle || line == format!("/{needle}"));
+    if already_present {
+        return None;
+    }
+    let mut addition = String::new();
+    if !existing.is_empty() && !existing.ends_with('\n') {
+        addition.push('\n');
+    }
+    addition.push_str(needle);
+    addition.push('\n');
+    Some(addition)
 }
 
 /// A project directory under `primary_root` that is a repository, so the

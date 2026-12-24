@@ -48,6 +48,7 @@
 //! through `set_owned`, it merges into the existing map rather than replacing
 //! the whole value. Leaf variants (`Bool`, `String`, `Array`) replace.
 
+use crate::file_plan::Draft;
 use crate::integration::{Issue, IssueKind, IssueSource, Severity};
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
@@ -302,9 +303,22 @@ pub fn merge_activate<D: ManagedDoc>(
     path: &Path,
     owned: &[(KeyPath, Ownership, OwnedValue)],
 ) -> Result<MergeResult> {
-    let mut doc = if path.exists() {
-        let text =
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut files = Draft::default();
+    let result = draft_merge::<D>(&mut files, path, owned)?;
+    files.write()?;
+    Ok(result)
+}
+
+/// [`merge_activate`], drafted.
+pub(crate) fn draft_merge<D: ManagedDoc>(
+    files: &mut Draft,
+    path: &Path,
+    owned: &[(KeyPath, Ownership, OwnedValue)],
+) -> Result<MergeResult> {
+    let mut doc = if files.exists(path) {
+        let text = files
+            .read_to_string(path)
+            .with_context(|| format!("reading {}", path.display()))?;
         D::parse(&text).with_context(|| format!("parsing {}", path.display()))?
     } else {
         D::empty()
@@ -346,7 +360,7 @@ pub fn merge_activate<D: ManagedDoc>(
         doc.set_marker(&result.authored);
     }
 
-    write_parseable::<D>(path, &doc.serialize()?)?;
+    draft_parseable::<D>(files, path, &doc.serialize()?)?;
     Ok(result)
 }
 
@@ -361,10 +375,29 @@ pub fn write_parseable<D: ManagedDoc>(path: &Path, text: &str) -> Result<()> {
     write_checked(path, text, |text| D::parse(text).map(drop))
 }
 
+/// [`write_parseable`], drafted.
+pub(crate) fn draft_parseable<D: ManagedDoc>(
+    files: &mut Draft,
+    path: &Path,
+    text: &str,
+) -> Result<()> {
+    refuse_unparseable(path, text, |text| D::parse(text).map(drop))?;
+    files.put_text(path, text)
+}
+
 /// [`write_parseable`] for a file whose format no [`ManagedDoc`] models:
 /// `parses` is that format's own reader. Every managed file an integration
 /// writes goes through here.
 pub fn write_checked(
+    path: &Path,
+    text: &str,
+    parses: impl FnOnce(&str) -> Result<()>,
+) -> Result<()> {
+    refuse_unparseable(path, text, parses)?;
+    write_unless_held(path, text)
+}
+
+fn refuse_unparseable(
     path: &Path,
     text: &str,
     parses: impl FnOnce(&str) -> Result<()>,
@@ -377,7 +410,7 @@ pub fn write_checked(
             path.display()
         ));
     }
-    write_unless_held(path, text)
+    Ok(())
 }
 
 /// Write `text` to `path` unless the file already holds it in some line-ending
@@ -428,11 +461,24 @@ pub fn strip_deactivate<D: ManagedDoc>(
     path: &Path,
     owned_keys: &[KeyPath],
 ) -> Result<StripOutcome> {
-    if !path.exists() {
+    let mut files = Draft::default();
+    let outcome = draft_strip::<D>(&mut files, path, owned_keys)?;
+    files.write()?;
+    Ok(outcome)
+}
+
+/// [`strip_deactivate`], drafted.
+pub(crate) fn draft_strip<D: ManagedDoc>(
+    files: &mut Draft,
+    path: &Path,
+    owned_keys: &[KeyPath],
+) -> Result<StripOutcome> {
+    if !files.exists(path) {
         return Ok(StripOutcome::Absent);
     }
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let text = files
+        .read_to_string(path)
+        .with_context(|| format!("reading {}", path.display()))?;
     let mut doc = D::parse(&text).with_context(|| format!("parsing {}", path.display()))?;
 
     if !doc.has_marker(owned_keys) {
@@ -446,9 +492,9 @@ pub fn strip_deactivate<D: ManagedDoc>(
     doc.remove_marker(owned_keys);
 
     if doc.is_empty() {
-        std::fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
+        files.remove_file(path)?;
     } else {
-        write_parseable::<D>(path, &doc.serialize()?)?;
+        draft_parseable::<D>(files, path, &doc.serialize()?)?;
     }
     Ok(StripOutcome::Stripped)
 }

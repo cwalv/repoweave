@@ -1,0 +1,202 @@
+{
+  "a member not on disk, in the settings": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "[workspace]\n# managed by rwv\nmembers = [\"github/acme/absent/client\", \"github/acme/absent/daemon\", \"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n"
+    }
+  },
+  "a member with a workspace of its own": {
+    "error": "repo `github/acme/lib` declares its own [workspace]; cannot be a member of the cargo workspace.\n\nresolve by one of:\n  - remove the nested [workspace] from the repo's Cargo.toml\n  - opt the repo out of the cargo workspace:\n    rwv integration set cargo-workspace exclude '[\"github/acme/lib\"]'\n  - for a repo with sub-package layouts (no root [workspace] but\n    multiple sub-crates), contribute the sub-paths instead:\n    rwv integration set cargo-workspace members '{ \"<repo>\" = { include = [\"<path>\"] } }'\n  - turn the cargo-workspace integration off:\n    rwv integration set-enabled cargo-workspace false\n",
+    "files": {}
+  },
+  "a member's manifest does not read": {
+    "error": "computing derived cross-repo patches: parsing <root>/github/acme/app/Cargo.toml: TOML parse error at line 1, column 9\n  |\n1 | [package\n  |         ^\ninvalid table header\nexpected `.`, `]`\n",
+    "files": {
+      "Cargo.toml": "# mine, at the top\n[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\n# and here\nresolver = \"1\"\n\n[workspace.dependencies]\nserde = \"1\"\n\n# speed\n[profile.dev]\nopt-level = 1\n\n[patch.crates-io]\nlib = { path = \"elsewhere\" }\n# managed by rwv\ngone = { path = \"github/acme/gone\" }\n"
+    }
+  },
+  "a second run": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n"
+    }
+  },
+  "a second run in CRLF": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "[workspace]\r\n# managed by rwv\r\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\r\nresolver = \"2\"\r\n"
+    }
+  },
+  "a wrapper and patches in one file": {
+    "error": null,
+    "files": {
+      ".cargo/": null,
+      ".cargo/config.toml": "[patch.crates-io]\n# managed by rwv\nlib = { path = \"github/acme/lib\" }\n\n[build]\n# managed by rwv\nrustc-wrapper = \"git\"\n",
+      "Cargo.toml": "[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n"
+    }
+  },
+  "a wrapper beside keys of the operator's": {
+    "error": null,
+    "files": {
+      ".cargo/": null,
+      ".cargo/config.toml": "[build]\njobs = 2\n",
+      "Cargo.toml": "[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n"
+    }
+  },
+  "a wrapper this host has": {
+    "error": null,
+    "files": {
+      ".cargo/": null,
+      ".cargo/config.toml": "[build]\n# managed by rwv\nrustc-wrapper = \"git\"\n",
+      "Cargo.toml": "[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n"
+    }
+  },
+  "a wrapper this host lacks": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n"
+    }
+  },
+  "an edit in CRLF": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "# mine, at the top\n[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\n# and here\nresolver = \"1\"\n\n[workspace.dependencies]\nserde = \"1\"\n\n# speed\n[profile.dev]\nopt-level = 1\n\n[patch.crates-io]\nlib = { path = \"elsewhere\" }\n"
+    }
+  },
+  "an empty config": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n"
+    }
+  },
+  "another table, no workspace": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "[profile.release]\nlto = true\n\n[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n"
+    }
+  },
+  "cargo's config does not read": {
+    "error": "strip-patch <root>/projects/web/.cargo/config.toml: parsing <root>/projects/web/.cargo/config.toml: TOML parse error at line 1, column 7\n  |\n1 | [build\n  |       ^\ninvalid table header\nexpected `.`, `]`\n",
+    "files": {
+      ".cargo/": null,
+      ".cargo/config.toml": "[build\n",
+      "Cargo.toml": "[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n"
+    }
+  },
+  "committed paths": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n\n[patch.crates-io]\n# managed by rwv\nlib = { path = \"github/acme/lib\" }\n"
+    }
+  },
+  "derived": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n\n[patch.crates-io]\n# managed by rwv\ntool = { path = \"github/acme/refs\" }\n\n[patch.\"https://example.com/forked.git\"]\n# managed by rwv\nforked = { path = \"github/acme/forked\" }\n"
+    }
+  },
+  "derived, in cargo's config": {
+    "error": null,
+    "files": {
+      ".cargo/": null,
+      ".cargo/config.toml": "[patch.crates-io]\n# managed by rwv\ntool = { path = \"github/acme/refs\" }\n\n[patch.\"https://example.com/forked.git\"]\n# managed by rwv\nforked = { path = \"github/acme/forked\" }\n",
+      "Cargo.toml": "[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n"
+    }
+  },
+  "edits and derived patches": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "# mine, at the top\n[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\n# and here\nresolver = \"1\"\n\n[workspace.dependencies]\nserde = \"1\"\n\n# speed\n[profile.dev]\nopt-level = 1\n\n[patch.crates-io]\nlib = { path = \"elsewhere\" }\n"
+    }
+  },
+  "edits inside and outside the region": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "# mine, at the top\n[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\n# and here\nresolver = \"1\"\n\n[workspace.dependencies]\nserde = \"1\"\n\n# speed\n[profile.dev]\nopt-level = 1\n\n[patch.crates-io]\nlib = { path = \"elsewhere\" }\n"
+    }
+  },
+  "no members left": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "# mine, at the top\n[workspace]\n# and here\nresolver = \"1\"\n\n[workspace.dependencies]\nserde = \"1\"\n\n# speed\n[profile.dev]\nopt-level = 1\n\n[patch.crates-io]\nlib = { path = \"elsewhere\" }\n"
+    }
+  },
+  "no members left, and nothing else in the file": {
+    "error": null,
+    "files": {}
+  },
+  "no members, nothing there": {
+    "error": null,
+    "files": {}
+  },
+  "nothing there yet": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n"
+    }
+  },
+  "opted out": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "[workspace]\n# managed by rwv\n# excluded: github/acme/app (opted out)\nmembers = [\"github/acme/lib\"]\nresolver = \"2\"\n"
+    }
+  },
+  "patch is no table": {
+    "error": "merge-patch <root>/projects/web/Cargo.toml: `patch` is present but is not a table",
+    "files": {
+      "Cargo.toml": "patch = 1\n\n[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n"
+    }
+  },
+  "patches off, an operator's file beside cargo's config": {
+    "error": null,
+    "files": {
+      ".cargo/": null,
+      ".cargo/audit.toml": "",
+      "Cargo.toml": "# mine, at the top\n[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\n# and here\nresolver = \"1\"\n\n[workspace.dependencies]\nserde = \"1\"\n\n# speed\n[profile.dev]\nopt-level = 1\n\n[patch.crates-io]\nlib = { path = \"elsewhere\" }\n"
+    }
+  },
+  "the manifest does not read": {
+    "error": "merge-activate <root>/projects/web/Cargo.toml: parsing <root>/projects/web/Cargo.toml: invalid TOML: TOML parse error at line 1, column 11\n  |\n1 | [workspace\n  |           ^\ninvalid table header\nexpected `.`, `]`\n",
+    "files": {
+      "Cargo.toml": "[workspace\n"
+    }
+  },
+  "the package table comes": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n\n# managed by rwv\n[workspace.package]\n"
+    }
+  },
+  "the package table goes": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n"
+    }
+  },
+  "the patches move into cargo's config": {
+    "error": null,
+    "files": {
+      ".cargo/": null,
+      ".cargo/config.toml": "[net]\noffline = true\n\n[patch.crates-io]\n# managed by rwv\ntool = { path = \"github/acme/refs\" }\n\n[patch.\"https://example.com/forked.git\"]\n# managed by rwv\nforked = { path = \"github/acme/forked\" }\n",
+      "Cargo.toml": "# mine, at the top\n[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\n# and here\nresolver = \"1\"\n\n[workspace.dependencies]\nserde = \"1\"\n\n# speed\n[profile.dev]\nopt-level = 1\n\n[patch.crates-io]\nlib = { path = \"elsewhere\" }\n"
+    }
+  },
+  "the patches move out of cargo's config": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "[workspace]\n# managed by rwv\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\nresolver = \"2\"\n\n[patch.crates-io]\n# managed by rwv\nlib = { path = \"github/acme/lib\" }\n"
+    }
+  },
+  "the settings do not read": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "# mine, at the top\n[workspace]\n# managed by rwv\nmembers = [\"github/acme/lib\", \"by/hand\"] # mine too\n# and here\nresolver = \"1\"\n\n[workspace.dependencies]\nserde = \"1\"\n\n# speed\n[profile.dev]\nopt-level = 1\n\n[patch.crates-io]\nlib = { path = \"elsewhere\" }\n# managed by rwv\ngone = { path = \"github/acme/gone\" }\n"
+    }
+  },
+  "the workspace is the operator's": {
+    "error": null,
+    "files": {
+      "Cargo.toml": "[workspace]\nmembers = [\"by/hand\"]\nresolver = \"2\"\n\n[patch.crates-io]\n# managed by rwv\nlib = { path = \"github/acme/lib\" }\n"
+    }
+  }
+}

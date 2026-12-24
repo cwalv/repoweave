@@ -7,7 +7,12 @@ use crate::common;
 
 use common::src_scan::production_lines;
 
-const RAW: [&str; 3] = ["fs::write(", "write_unless_held(", "File::create("];
+const RAW: [&str; 4] = [
+    "fs::write(",
+    "write_unless_held(",
+    "File::create(",
+    ".put_text(",
+];
 
 #[test]
 fn no_integration_writes_a_file_past_the_checked_writer() {

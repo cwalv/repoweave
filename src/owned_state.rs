@@ -37,6 +37,7 @@
 //! cargo-workspace is the first consumer; uv/npm/pnpm lockfiles have the
 //! identical story and can port by calling the same three helpers.
 
+use crate::file_plan::Draft;
 use crate::integration::{Issue, IssueKind, IssueSource, Severity};
 use crate::path_spelling::{weave_relative, wire_path, CanonicalPath};
 use crate::refusal::RefusalKind;
@@ -172,12 +173,16 @@ impl std::fmt::Display for LedgerFault {
 }
 
 fn parse_ledger(state_dir: &Path) -> Result<Ledger, LedgerFault> {
+    parse_ledger_in(&Draft::default(), state_dir)
+}
+
+fn parse_ledger_in(files: &Draft, state_dir: &Path) -> Result<Ledger, LedgerFault> {
     let malformed = |cause: String| LedgerFault {
         cause,
         earlier: None,
         newer: false,
     };
-    match ledger_path(state_dir).read_to_string() {
+    match ledger_path(state_dir).read_in(files) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Ledger::default()),
         Err(e) => Err(malformed(format!("read failed: {e:#}"))),
         Ok(text) => crate::known_schema::from_json::<Ledger>(&text).map_err(|unread| {
@@ -449,8 +454,7 @@ pub fn record_surfaced_links(dir: &Path, links: BTreeSet<String>) -> anyhow::Res
 fn write_owned_digests(claim: &LedgerClaim, ledger: &Ledger) -> anyhow::Result<()> {
     let dir = claim.dir.as_path();
     let path = ledger_path(dir);
-    let json = serde_json::to_string_pretty(ledger)
-        .with_context(|| format!("serializing owned-digest state for {path}"))?;
+    let json = ledger_text(ledger, &path)?;
     path.publish(json.as_bytes())
         .with_context(|| format!("writing owned-digest state {path}"))?;
     // Best effort — an ignore failure must never fail the stamp itself. Under
@@ -458,6 +462,34 @@ fn write_owned_digests(claim: &LedgerClaim, ledger: &Ledger) -> anyhow::Result<(
     // an ignore surface missing the other's.
     for name in [OWNED_DIGESTS_FILE, OWNED_DIGESTS_CLAIM_FILE] {
         let _ = workweave_index::ensure_ignored_in_dir(dir, name);
+    }
+    Ok(())
+}
+
+fn ledger_text(ledger: &Ledger, path: &StatePath) -> anyhow::Result<String> {
+    serde_json::to_string_pretty(ledger)
+        .with_context(|| format!("serializing owned-digest state for {path}"))
+}
+
+/// What [`stamp_owned_generation`] leaves, drafted.
+pub(crate) fn draft_owned_generation(
+    files: &mut Draft,
+    dir: &Path,
+    file_name: &str,
+    content: &[u8],
+    inputs: ObservedInputs,
+) -> anyhow::Result<()> {
+    let inputs = inputs.held_still(files, dir, file_name)?;
+    let mut ledger =
+        parse_ledger_in(files, dir).map_err(|fault| unreadable_refusal(dir, &fault))?;
+    let digest = owned_digest(content);
+    let entry = LedgerEntry::Generated { digest, inputs };
+    ledger.generated.insert(file_name.to_string(), entry);
+    let path = ledger_path(dir);
+    let text = ledger_text(&ledger, &path)?;
+    path.draft(files, text.as_bytes())?;
+    for name in [OWNED_DIGESTS_FILE, OWNED_DIGESTS_CLAIM_FILE] {
+        workweave_index::draft_ignored_in_dir(files, dir, name)?;
     }
     Ok(())
 }
@@ -501,26 +533,7 @@ pub fn stamp_owned_generation(
     content: &[u8],
     inputs: ObservedInputs,
 ) -> anyhow::Result<()> {
-    let (at_record, moved) = inputs.reread();
-    if !moved.is_empty() {
-        let listed = moved
-            .iter()
-            .map(|path| format!("\n  {path}"))
-            .collect::<String>();
-        crate::refuse!(
-            RefusalKind::DerivationInputsMoved,
-            "refusing to record {} as generated: {} input(s) it was derived \
-             from changed while it was being generated, so the record would \
-             attest a derivation that did not happen:{listed}\n\
-             Nothing was recorded. Re-run this command to derive the file from \
-             the inputs as they now stand — where what the generator left on \
-             disk differs from the last generation rwv accepted, it stops to \
-             ask which of the two to keep before regenerating.",
-            dir.join(crate::path_spelling::native_relative(file_name))
-                .display(),
-            moved.len()
-        );
-    }
+    let at_record = inputs.held_still(&Draft::default(), dir, file_name)?;
     edit_owned_digests(dir, |entries| {
         entries.insert(
             file_name.to_string(),
@@ -550,6 +563,7 @@ pub struct ObservedInputs {
     project_dir: std::path::PathBuf,
     project: crate::manifest::ProjectName,
     workspace_root: std::path::PathBuf,
+    workspace_manifest: std::path::PathBuf,
     at_observation: BTreeMap<String, String>,
 }
 
@@ -560,20 +574,76 @@ impl ObservedInputs {
         project: &crate::manifest::ProjectName,
         workspace_root: &Path,
     ) -> Self {
-        Self {
-            at_observation: generation_inputs(project_dir, project, workspace_root),
+        let manifest = workspace_root.join("Cargo.toml");
+        Self::drafted(
+            &Draft::default(),
+            project_dir,
+            project,
+            workspace_root,
+            &manifest,
+        )
+    }
+
+    /// The same of files not yet written. `workspace_manifest` is the
+    /// `Cargo.toml` that is to stand at `workspace_root`.
+    pub(crate) fn drafted(
+        files: &Draft,
+        project_dir: &Path,
+        project: &crate::manifest::ProjectName,
+        workspace_root: &Path,
+        workspace_manifest: &Path,
+    ) -> Self {
+        let mut observed = Self {
             project_dir: project_dir.to_path_buf(),
             project: project.clone(),
             workspace_root: workspace_root.to_path_buf(),
-        }
+            workspace_manifest: workspace_manifest.to_path_buf(),
+            at_observation: BTreeMap::new(),
+        };
+        observed.at_observation = observed.read(files);
+        observed
     }
 
-    /// The inputs as they stand now, and which of them moved since the
-    /// observation.
-    fn reread(&self) -> (BTreeMap<String, String>, Vec<String>) {
-        let now = generation_inputs(&self.project_dir, &self.project, &self.workspace_root);
+    fn read(&self, files: &Draft) -> BTreeMap<String, String> {
+        generation_inputs(
+            files,
+            &self.project_dir,
+            &self.project,
+            &self.workspace_root,
+            &self.workspace_manifest,
+        )
+    }
+
+    /// The inputs as they stand now, or a refusal to record `file_name` in
+    /// `dir` where one of them moved since the observation.
+    fn held_still(
+        &self,
+        files: &Draft,
+        dir: &Path,
+        file_name: &str,
+    ) -> anyhow::Result<BTreeMap<String, String>> {
+        let now = self.read(files);
         let moved = moved_inputs(&self.at_observation, &now);
-        (now, moved)
+        if !moved.is_empty() {
+            let listed = moved
+                .iter()
+                .map(|path| format!("\n  {path}"))
+                .collect::<String>();
+            crate::refuse!(
+                RefusalKind::DerivationInputsMoved,
+                "refusing to record {} as generated: {} input(s) it was derived \
+                 from changed while it was being generated, so the record would \
+                 attest a derivation that did not happen:{listed}\n\
+                 Nothing was recorded. Re-run this command to derive the file from \
+                 the inputs as they now stand — where what the generator left on \
+                 disk differs from the last generation rwv accepted, it stops to \
+                 ask which of the two to keep before regenerating.",
+                dir.join(crate::path_spelling::native_relative(file_name))
+                    .display(),
+                moved.len()
+            );
+        }
+        Ok(now)
     }
 }
 
@@ -642,9 +712,11 @@ fn moved_inputs(
 /// runs moves an input this map already covers, which is why the guard is a
 /// second reading rather than another path.
 fn generation_inputs(
+    files: &Draft,
     project_dir: &Path,
     project: &crate::manifest::ProjectName,
     workspace_root: &Path,
+    workspace_manifest: &Path,
 ) -> BTreeMap<String, String> {
     let project_rel = crate::workspace::project_rel_path(project);
     let mut inputs: BTreeMap<String, String> = [
@@ -653,12 +725,35 @@ fn generation_inputs(
     ]
     .into_iter()
     .filter_map(|name| {
-        let content = std::fs::read(project_dir.join(name)).ok()?;
+        let content = files.read(&project_dir.join(name)).ok()?;
         Some((format!("{project_rel}/{name}"), owned_digest(&content)))
     })
     .collect();
-    inputs.extend(non_member_path_dep_manifest_digests(workspace_root));
+    let outside = non_member_path_dep_manifests(files, workspace_root, workspace_manifest);
+    inputs.extend(outside.into_iter().map(|(key, held)| (key, held.digest)));
     inputs
+}
+
+fn generation_inputs_on_disk(
+    project_dir: &Path,
+    project: &crate::manifest::ProjectName,
+    workspace_root: &Path,
+) -> BTreeMap<String, String> {
+    let manifest = workspace_root.join("Cargo.toml");
+    generation_inputs(
+        &Draft::default(),
+        project_dir,
+        project,
+        workspace_root,
+        &manifest,
+    )
+}
+
+/// A manifest a `path =` dependency lands on: where, as the dependency spells
+/// it, and what it holds.
+pub(crate) struct ReachedManifest {
+    pub(crate) spelled: PathBuf,
+    digest: String,
 }
 
 /// Each `Cargo.toml` a `path =` dependency chain from the workspace members
@@ -683,9 +778,12 @@ fn generation_inputs(
 /// absolute path made relative to `workspace_root`. When canonicalization
 /// fails the raw path is used, which keeps the map deterministic on
 /// filesystems that reject the syscall.
-fn non_member_path_dep_manifest_digests(workspace_root: &Path) -> BTreeMap<String, String> {
-    let ws_manifest = workspace_root.join("Cargo.toml");
-    let Ok(ws_text) = std::fs::read_to_string(&ws_manifest) else {
+pub(crate) fn non_member_path_dep_manifests(
+    files: &Draft,
+    workspace_root: &Path,
+    workspace_manifest: &Path,
+) -> BTreeMap<String, ReachedManifest> {
+    let Ok(ws_text) = files.read_to_string(workspace_manifest) else {
         return BTreeMap::new();
     };
     let Ok(ws_doc) = ws_text.parse::<toml_edit::DocumentMut>() else {
@@ -704,7 +802,7 @@ fn non_member_path_dep_manifest_digests(workspace_root: &Path) -> BTreeMap<Strin
         .map(|m| workspace_root.join(m).join("Cargo.toml"))
         .collect();
     let mut seen: BTreeSet<CanonicalPath> = BTreeSet::new();
-    let mut outside: BTreeMap<String, String> = BTreeMap::new();
+    let mut outside: BTreeMap<String, ReachedManifest> = BTreeMap::new();
 
     while let Some(manifest_path) = queue.pop() {
         let manifest_canon = CanonicalPath::of(&manifest_path);
@@ -745,7 +843,11 @@ fn non_member_path_dep_manifest_digests(workspace_root: &Path) -> BTreeMap<Strin
                 workspace_root,
                 target_canon.as_path(),
             );
-            outside.insert(key, owned_digest(&content));
+            let held = ReachedManifest {
+                spelled: target_manifest.clone(),
+                digest: owned_digest(&content),
+            };
+            outside.insert(key, held);
             queue.push(target_manifest);
         }
     }
@@ -1118,7 +1220,7 @@ pub fn stale_generations(
     workspace_root: &Path,
 ) -> anyhow::Result<Vec<StaleGeneration>> {
     let entries = read_owned_digests(project_dir)?;
-    let current = generation_inputs(project_dir, project, workspace_root);
+    let current = generation_inputs_on_disk(project_dir, project, workspace_root);
     let project_rel = crate::workspace::project_rel_path(project);
     Ok(entries
         .into_iter()

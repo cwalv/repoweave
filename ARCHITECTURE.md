@@ -102,7 +102,9 @@ is what lets the consent tokens in `src/cli/consent.rs` stay
 | `owned_state` (`src/owned_state.rs`) | The attested-generation ledger `.rwv-owned-digests` (`OWNED_DIGESTS_FILE`,): what rwv last accepted for each fully-owned generated file, and the inputs a generation read. Consumed by `activate`, `check`, `workweave` and the cargo integration. |
 | `durable_file` (`src/durable_file.rs`) | The one whole-file publish path: `replace` (overwrite) and `create_new` (refuse an occupied target), both temp-then-fsync-then-publish. A state file reaches it only through `StatePath`. |
 | `liveness` (`src/liveness.rs`) | The one answer to whether a process still holds a file: an advisory lock the kernel drops with the process, and where the filesystem has none a pid and host the next process on that host can check. Temps, short claims and the git-dir scratch owner (`Scratch`, `src/git/scratch.rs`) all ask it. |
-| `state_file` (`src/state_file.rs`) | `StateFile`, the closed list of files rwv keeps as its own record, and `StatePath`, where one lives. A `StatePath` is not `AsRef<Path>` and hands out no path, so no path-taking write accepts it; its `publish`, `create` and `claim` are the writes, and each goes through `durable_file`. |
+| `state_file` (`src/state_file.rs`) | `StateFile`, the closed list of files rwv keeps as its own record, and `StatePath`, where one lives. A `StatePath` is not `AsRef<Path>` and hands out no path, so no path-taking write accepts it; its `publish`, `create` and `claim` are the writes, and each goes through `durable_file`. `draft` writes nothing: it names the file and its bytes in a `Draft`. |
+| `file_plan` (`src/file_plan.rs`) | `Draft`, the files something is to change, held in memory over the disk: each with the bytes there now and the bytes to be there. |
+| `scratch` (`src/scratch.rs`) | `ScratchRoot`, a folder in the temp directory that a tool takes for the weave root, so what it writes there can be read without the weave changing. |
 
 ### Verbs
 

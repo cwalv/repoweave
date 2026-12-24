@@ -12,6 +12,7 @@
 //! methods, and each of those publishes durably.
 
 use crate::durable_file::{ClaimError, ClaimFile, CreateNewError};
+use crate::file_plan::Draft;
 use crate::path_spelling::WirePath;
 use std::path::{Path, PathBuf};
 
@@ -199,6 +200,15 @@ impl StatePath {
         self.logged(Some(bytes), || {
             crate::durable_file::replace(&self.located(), bytes)
         })
+    }
+
+    /// Have the file hold `bytes` in `files`.
+    pub(crate) fn draft(&self, files: &mut Draft, bytes: &[u8]) -> anyhow::Result<()> {
+        files.put(&self.located(), bytes.to_vec())
+    }
+
+    pub(crate) fn read_in(&self, files: &Draft) -> std::io::Result<String> {
+        files.read_to_string(&self.located())
     }
 
     /// Publish `bytes` over a file whose present content is a valid state and

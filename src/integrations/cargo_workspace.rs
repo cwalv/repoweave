@@ -146,28 +146,38 @@
 //! Opt-out keys that don't match any active Rust repo are silently ignored
 //! (so leaving a stale entry behind after removing a repo is not an error).
 
+use crate::file_plan::Draft;
 use crate::integration::{
     DrivesTool, HookOutcome, Integration, IntegrationContext, Issue, IssueKind, IssueSource,
     MissingTool, OwnedPath, Severity, SurfacedFile, Tool,
 };
 use crate::integrations::merge::{
-    drift_issues, fully_owned_drift_issue, holds_owned_region, keypath, merge_activate,
-    missing_issue, orphaned_region_issues, strip_deactivate, toml_array_strings, write_parseable,
-    KeyPath, ManagedDoc, MergeResult, OwnedValue, Ownership, Pen, Remedy, TomlDoc,
+    draft_merge, draft_parseable, draft_strip, drift_issues, fully_owned_drift_issue,
+    holds_owned_region, keypath, missing_issue, orphaned_region_issues, toml_array_strings,
+    write_parseable, KeyPath, ManagedDoc, MergeResult, OwnedValue, Ownership, Pen, Remedy, TomlDoc,
 };
 use crate::manifest::{CargoWorkspaceConfig, MemberSpec, PatchMode, PatchSurface};
 use crate::owned_state::{
-    check_owned_digest, fully_owned_digest_mismatch_issue, stamp_owned_generation, ObservedInputs,
-    OwnedDigestCheck,
+    check_owned_digest, draft_owned_generation, fully_owned_digest_mismatch_issue,
+    non_member_path_dep_manifests, stamp_owned_generation, ObservedInputs, OwnedDigestCheck,
 };
 use crate::path_spelling::CanonicalPath;
+use crate::scratch::ScratchRoot;
 use crate::tool_program::ToolProgram;
 use anyhow::Context;
 use semver::{Version, VersionReq};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct CargoWorkspace;
+
+/// One run of cargo over the weave's lock.
+struct LockStep {
+    args: &'static [&'static str],
+    locked: bool,
+    /// The lock to start from, where none records a resolve.
+    seed: Option<String>,
+}
 
 /// One entry in the in-weave package-name index built during patch
 /// computation.
@@ -347,7 +357,7 @@ impl CargoWorkspace {
     ///   matches nothing is not an error, so a glob cannot be "missing".
     /// - **A parse failure yields nothing.** A malformed manifest is cargo's
     ///   error to report, not something to reinterpret as absent members.
-    fn unfetched_members(manifest_text: &str, workspace_root: &Path) -> Vec<String> {
+    fn unfetched_members(files: &Draft, manifest_text: &str, workspace_root: &Path) -> Vec<String> {
         let Ok(doc) = manifest_text.parse::<toml_edit::DocumentMut>() else {
             return Vec::new();
         };
@@ -360,7 +370,7 @@ impl CargoWorkspace {
             // The precondition cargo actually has is the member's manifest,
             // not its directory: a member directory present but empty fails
             // the same way ("failed to read <member>/Cargo.toml").
-            .filter(|m| !workspace_root.join(m).join("Cargo.toml").exists())
+            .filter(|m| !files.exists(&workspace_root.join(m).join("Cargo.toml")))
             .collect()
     }
 
@@ -371,7 +381,11 @@ impl CargoWorkspace {
     ///
     /// Each dependency is spelled `name version (source)`, which stays
     /// unambiguous when two members pin different versions of one crate.
-    fn seed_from_member_locks(manifest_text: &str, workspace_root: &Path) -> Option<String> {
+    fn seed_from_member_locks(
+        files: &Draft,
+        manifest_text: &str,
+        workspace_root: &Path,
+    ) -> Option<String> {
         let doc = manifest_text.parse::<toml_edit::DocumentMut>().ok()?;
         let members = toml_array_strings(&doc, &["workspace", "members"])?;
         let mut locks = BTreeSet::new();
@@ -381,14 +395,14 @@ impl CargoWorkspace {
                 .ancestors()
                 .filter(|dir| !dir.as_os_str().is_empty())
                 .map(|dir| workspace_root.join(dir).join("Cargo.lock"))
-                .find(|lock| lock.is_file())
+                .find(|lock| files.exists(lock))
             {
                 locks.insert(lock);
             }
         }
         let texts: Vec<String> = locks
             .iter()
-            .filter_map(|lock| std::fs::read_to_string(lock).ok())
+            .filter_map(|lock| files.read_to_string(lock).ok())
             .collect();
         merged_lock(&texts)
     }
@@ -398,8 +412,9 @@ impl CargoWorkspace {
     /// Unreadable or unparseable takes the same arm as absent: there is no
     /// resolve in it to keep, and it is the arm that re-computes, which is what
     /// makes [`Self::verify_cargo_lock`]'s parse-fail finding auto-fixable.
-    fn lock_records_a_resolve(lock_path: &Path) -> bool {
-        std::fs::read_to_string(lock_path)
+    fn lock_records_a_resolve(files: &Draft, lock_path: &Path) -> bool {
+        files
+            .read_to_string(lock_path)
             .is_ok_and(|text| text.parse::<toml_edit::DocumentMut>().is_ok())
     }
 
@@ -434,6 +449,7 @@ impl CargoWorkspace {
     /// repo that's gone from the manifest is silently absent from it, same
     /// as it's silently absent from `members`.
     fn partition(
+        files: &Draft,
         ctx: &IntegrationContext,
         cfg: &CargoWorkspaceConfig,
     ) -> anyhow::Result<(Vec<String>, Vec<String>, Vec<String>)> {
@@ -472,7 +488,8 @@ impl CargoWorkspace {
             // to declare `[workspace]`.
             let root_has_workspace = if rust_repo_set.contains(repo.as_str()) {
                 let cargo_toml = ctx.workspace_root().join(repo).join("Cargo.toml");
-                let content = std::fs::read_to_string(&cargo_toml)
+                let content = files
+                    .read_to_string(&cargo_toml)
                     .with_context(|| format!("failed to read {}", cargo_toml.display()))?;
                 declares_workspace(&content)
             } else {
@@ -581,8 +598,11 @@ impl CargoWorkspace {
 
             if has_workspace {
                 // Auto-enumerate nested workspace sub-crates.
-                let sub_crates =
-                    expand_nested_workspace_members(ctx.workspace_root(), repo.as_str());
+                let sub_crates = expand_nested_workspace_members(
+                    &Draft::default(),
+                    ctx.workspace_root(),
+                    repo.as_str(),
+                );
                 if sub_crates.is_empty() {
                     // Fallback: root has [workspace] but no members globs
                     // resolved to Cargo.tomls (e.g. empty workspace). Emit
@@ -651,8 +671,13 @@ impl CargoWorkspace {
     /// activation's exclude set is replaced, not accumulated. The whole
     /// prefix (and these lines with it) is removed by `remove_owned` when
     /// `members` itself is stripped at deactivate.
-    fn annotate_excluded(path: &Path, excluded: &[String]) -> anyhow::Result<()> {
-        let text = std::fs::read_to_string(path)
+    fn annotate_excluded(
+        files: &mut Draft,
+        path: &Path,
+        excluded: &[String],
+    ) -> anyhow::Result<()> {
+        let text = files
+            .read_to_string(path)
             .with_context(|| format!("reading {} for excluded-comment", path.display()))?;
         let mut doc: toml_edit::DocumentMut = text
             .parse()
@@ -684,41 +709,16 @@ impl CargoWorkspace {
         }
         decor.set_prefix(new_prefix);
 
-        write_parseable::<TomlDoc>(path, &doc.to_string())?;
+        draft_parseable::<TomlDoc>(files, path, &doc.to_string())?;
         Ok(())
     }
-}
 
-impl DrivesTool for CargoWorkspace {
-    const TOOL: Tool = Tool::new("cargo");
-}
-
-impl Integration for CargoWorkspace {
-    fn name(&self) -> &str {
-        "cargo-workspace"
-    }
-
-    fn tool_outputs(&self) -> &'static [&'static str] {
-        &["target"]
-    }
-
-    fn tool(&self) -> Option<Tool> {
-        Some(Self::TOOL)
-    }
-
-    fn settings_schema(&self) -> crate::integration::SettingsSchema {
-        crate::integration::SettingsSchema::of::<CargoWorkspaceConfig>()
-    }
-
-    fn default_enabled(&self) -> bool {
-        true
-    }
-
-    fn detection_manifests(&self) -> &[&str] {
-        &["Cargo.toml"]
-    }
-
-    fn activate(&self, ctx: &IntegrationContext) -> anyhow::Result<Vec<Issue>> {
+    /// The files [`Integration::activate`] writes.
+    pub fn draft_authored(
+        &self,
+        ctx: &IntegrationContext,
+        files: &mut Draft,
+    ) -> anyhow::Result<Vec<Issue>> {
         let cfg: CargoWorkspaceConfig = match ctx.settings_or_issue(self.name()) {
             Ok(cfg) => cfg,
             Err(issue) => return Ok(vec![issue]),
@@ -729,11 +729,11 @@ impl Integration for CargoWorkspace {
         // member's path stays behind, in a marked key rwv still owns and would
         // no longer author.
         if !Self::has_active_cargo_work(ctx, &cfg) {
-            Self::strip_managed_region(ctx.output_dir())?;
+            Self::strip_managed_region(files, ctx.output_dir())?;
             return Ok(Vec::new());
         }
 
-        let (members, excluded, nested_conflicts) = Self::partition(ctx, &cfg)?;
+        let (members, excluded, nested_conflicts) = Self::partition(files, ctx, &cfg)?;
 
         if !nested_conflicts.is_empty() {
             return Err(crate::untokened!(
@@ -749,10 +749,10 @@ impl Integration for CargoWorkspace {
         let path = ctx.output_dir().join("Cargo.toml");
         let owned = Self::owned_pairs(&members, &cfg);
 
-        let result: MergeResult = merge_activate::<TomlDoc>(&path, &owned)
+        let result: MergeResult = draft_merge::<TomlDoc>(files, &path, &owned)
             .with_context(|| format!("merge-activate {}", path.display()))?;
         if !cfg.workspace_package {
-            strip_deactivate::<TomlDoc>(&path, &[keypath(["workspace", "package"])])
+            draft_strip::<TomlDoc>(files, &path, &[keypath(["workspace", "package"])])
                 .with_context(|| format!("strip [workspace.package] {}", path.display()))?;
         }
 
@@ -760,7 +760,7 @@ impl Integration for CargoWorkspace {
         // actually holds the pen on it this activation — a deferred
         // (user-held) key gets no rwv-authored text riding its decor.
         if result.authored.contains(&keypath(["workspace", "members"])) {
-            Self::annotate_excluded(&path, &excluded)
+            Self::annotate_excluded(files, &path, &excluded)
                 .with_context(|| format!("annotate-excluded {}", path.display()))?;
         }
 
@@ -797,18 +797,18 @@ impl Integration for CargoWorkspace {
         //   (`PatchSurface` is an enum).
         for surface in [PatchSurface::Manifest, PatchSurface::CargoConfig] {
             let target = Self::patch_target(surface, ctx);
-            let expected = Self::expected_patches(ctx, &cfg, &members, surface)?;
+            let expected = Self::expected_patches(files, ctx, &cfg, &members, surface)?;
             if surface == cfg.patch_surface && cfg.patch == PatchMode::Derived {
                 Self::warn_derived_patch_shadowing(ctx, &members, &expected, &target);
             }
-            Self::strip_marked_patch_entries_except(&target.file, &expected)
+            Self::strip_marked_patch_entries_except(files, &target.file, &expected)
                 .with_context(|| format!("strip-patch {}", target.file.display()))?;
-            Self::merge_patch_entries_multi_registry(&target.file, &expected)
+            Self::merge_patch_entries_multi_registry(files, &target.file, &expected)
                 .with_context(|| format!("merge-patch {}", target.file.display()))?;
         }
-        Self::prune_empty_cargo_config(ctx.output_dir())?;
+        Self::prune_empty_cargo_config(files, ctx.output_dir())?;
 
-        Self::apply_rustc_wrapper(ctx, &cfg)?;
+        Self::apply_rustc_wrapper(files, ctx, &cfg)?;
 
         // `MergeResult.deferred` lists keys the user took the pen on (a
         // hand-written `[workspace]` block with no marker). The trigger-model
@@ -821,10 +821,319 @@ impl Integration for CargoWorkspace {
         Ok(Vec::new())
     }
 
+    /// How cargo is to bring the lock at `surfaced`, the one it reads, up to
+    /// date with the members, or `None` where there is nothing for it to do.
+    fn lock_step(
+        &self,
+        ctx: &IntegrationContext,
+        files: &Draft,
+        surfaced: &Path,
+    ) -> anyhow::Result<Option<LockStep>> {
+        if !self.hook_has_work(ctx)? {
+            return Ok(None);
+        }
+
+        // Precheck: `activate` is a context verb — it surfaces + verifies but
+        // NEVER authors managed content. If the hybrid `Cargo.toml` was never
+        // generated (typically: a repo acquired its `Cargo.toml` AFTER the
+        // `rwv member add` that would have triggered generation), running
+        // `cargo generate-lockfile` would fail with a confusing "no root
+        // Cargo.toml" error and leave the caller with the generic "workspace
+        // may be partially activated" wrap. Bail early with the same repair
+        // verb `verify()` names, so the operator sees ONE actionable message.
+        //
+        // The intent-verb recovery hatch (`rwv doctor --fix`) exercises
+        // `activate_intent`, which DOES author the managed file — the
+        // documented resolution for repos whose ecosystem shape changed after
+        // add. This closes the C3 regeneration gap without pushing authoring
+        // into the context path.
+        let managed = ctx.output_dir().join("Cargo.toml");
+        if !files.exists(&managed) {
+            return Err(crate::untokened!(
+                IntegrationChannel,
+                "cargo-workspace managed file missing: {}; this command does not \
+                 rewrite integration workspace files to pick up rwv.toml changes — \
+                 run `rwv doctor --fix` to regenerate",
+                managed.display()
+            ));
+        }
+
+        // Precheck: cargo cannot resolve members that are not on disk yet, and
+        // a clone whose members did not all arrive leaves some of them absent.
+        // Left to cargo this exits 101, which
+        // `report_and_check_activate_hook_issues` turns into an activation that
+        // exits 1 after having otherwise succeeded, naming `rwv doctor --fix`
+        // as the remedy (it re-runs this same hook against the same absent
+        // members and fails identically).
+        //
+        // Skipping is a DEFERRAL, not a suppression: the hook materializes what
+        // current membership implies, fetching the members IS a membership
+        // change, and the activate that follows materializes then. The lock
+        // first appears when it first can. The condition is keyed on the
+        // members, so a fetch that half-failed gets the same treatment at the
+        // next `rwv activate`.
+        let managed_text = files
+            .read_to_string(&managed)
+            .with_context(|| format!("reading {}", managed.display()))?;
+        let unfetched = Self::unfetched_members(files, &managed_text, ctx.workspace_root());
+        if !unfetched.is_empty() {
+            eprintln!(
+                "[warning] cargo-workspace: skipping the cargo lockfile step — {} \
+                 workspace member(s) named by {} are not on disk: {}. A clone that left members \
+                 unfetched leaves this state. Run `rwv update` to clone them, then `rwv activate` \
+                 to generate the lockfile.",
+                unfetched.len(),
+                managed.display(),
+                unfetched.join(", "),
+            );
+            return Ok(None);
+        }
+
+        // `cargo fetch` honors the resolve the lock already records, adding
+        // only what current membership requires and downloading what the result
+        // names. `cargo generate-lockfile` computes a fresh resolve and
+        // discards whatever the lock held, pinned versions included — cargo's
+        // `--help` does not say so. So the second is correct only where there
+        // is no recorded resolve to discard.
+        //
+        // Run from workspace_root either way: that's where activation symlinks
+        // are in place so cargo sees the workspace the user sees. output_dir
+        // (project_dir) is where the canonical Cargo.toml lives, but the member
+        // paths in it are resolved relative to the symlink at workspace_root.
+        // Asked of the lock cargo reads, which is the root's: through the link
+        // that is the project's, and where a tool left a real file there, it is
+        // that file whose resolve would otherwise be discarded.
+        let locked = ctx.config().settings::<CargoWorkspaceConfig>()?.locked;
+        let recorded = Self::lock_records_a_resolve(files, surfaced);
+        if locked && !recorded {
+            return Err(super::locked_without_a_lock(self.name(), "Cargo.lock"));
+        }
+        let seed = match recorded {
+            true => None,
+            false => Self::seed_from_member_locks(files, &managed_text, ctx.workspace_root()),
+        };
+        let args: &[&str] = match (locked, recorded || seed.is_some()) {
+            (true, _) => &["fetch", "--locked"],
+            (false, true) => &["fetch"],
+            (false, false) => &["generate-lockfile"],
+        };
+        Ok(Some(LockStep { args, locked, seed }))
+    }
+
+    /// Run `step` with cargo taking `root` for the weave root. `false` where
+    /// there is no cargo.
+    fn run_lock_step(&self, step: &LockStep, root: &Path) -> anyhow::Result<bool> {
+        let Some(status) = super::run_install_tool(Self::TOOL, step.args, root)? else {
+            return Ok(false);
+        };
+        if status.success() {
+            return Ok(true);
+        }
+        let subcommand = step.args.join(" ");
+        if step.locked {
+            return Err(super::install_failed(
+                self.name(),
+                &format!("cargo {subcommand}"),
+                status,
+                Some("Cargo.lock"),
+            ));
+        }
+        Err(crate::untokened!(
+            IntegrationChannel,
+            "cargo {subcommand} failed ({status}); \
+             if the error names duplicate crate names across workspace members, \
+             resolve by one of: (a) opt a repo out with `rwv integration set \
+             cargo-workspace exclude '[\"<repo>\"]'`, or (b) contribute sub-paths \
+             instead of the repo root with `rwv integration set cargo-workspace \
+             members '{{ \"<repo>\" = {{ include = [\"<path>\"] }} }}'`"
+        ))
+    }
+
+    /// The files the install hook leaves, `Cargo.lock` and rwv's record of it,
+    /// over the ones `files` holds already: cargo runs in a folder outside the
+    /// weave, and what it writes there is taken from there. It still fills its
+    /// own cache with what it downloads.
+    pub fn draft_locked(
+        &self,
+        ctx: &IntegrationContext,
+        files: &mut Draft,
+    ) -> anyhow::Result<HookOutcome> {
+        let in_project = ctx.output_dir().join("Cargo.lock");
+        let surfaced = ctx.workspace_root().join("Cargo.lock");
+        let missed_its_link = std::fs::symlink_metadata(&surfaced).is_ok_and(|m| m.is_file());
+        let lock_path = match missed_its_link {
+            true => &surfaced,
+            false => &in_project,
+        };
+        let Some(step) = self.lock_step(ctx, files, lock_path)? else {
+            return Ok(HookOutcome::Done);
+        };
+        if let Some(seed) = &step.seed {
+            draft_parseable::<TomlDoc>(files, &in_project, seed)
+                .with_context(|| format!("seeding {}", in_project.display()))?;
+        }
+        let manifest = ctx.output_dir().join("Cargo.toml");
+        let inputs = ObservedInputs::drafted(
+            files,
+            ctx.output_dir(),
+            ctx.project(),
+            ctx.workspace_root(),
+            &manifest,
+        );
+        let scratch = self.scratch_root(ctx, files, lock_path)?;
+        if !self.run_lock_step(&step, scratch.root())? {
+            return Ok(HookOutcome::ToolMissing(MissingTool::of::<Self>()));
+        }
+        let made = scratch.root().join("Cargo.lock");
+        let made = std::fs::read(&made).with_context(|| format!("reading {}", made.display()))?;
+        Self::refuse_lock_without_members(ctx, files, &made)?;
+        files.put(lock_path, made.clone())?;
+        if !missed_its_link {
+            draft_owned_generation(files, ctx.output_dir(), "Cargo.lock", &made, inputs)?;
+        }
+        Ok(HookOutcome::Done)
+    }
+
+    /// Refuse a lock that leaves out a member the manifest names: the tool did
+    /// not find it, and may have said so with success.
+    fn refuse_lock_without_members(
+        ctx: &IntegrationContext,
+        files: &Draft,
+        lock: &[u8],
+    ) -> anyhow::Result<()> {
+        let manifest = ctx.output_dir().join("Cargo.toml");
+        let members: toml_edit::DocumentMut = files
+            .read_to_string(&manifest)
+            .with_context(|| format!("reading {}", manifest.display()))?
+            .parse()
+            .with_context(|| format!("parsing {}", manifest.display()))?;
+        let members = toml_array_strings(&members, &["workspace", "members"]).unwrap_or_default();
+        let lock: toml_edit::DocumentMut = std::str::from_utf8(lock)
+            .context("reading the lock cargo made")?
+            .parse()
+            .context("parsing the lock cargo made")?;
+        let packages = lock.get("package").and_then(|p| p.as_array_of_tables());
+        let locked: BTreeSet<&str> = packages
+            .into_iter()
+            .flatten()
+            .filter(|package| !package.contains_key("source"))
+            .filter_map(|package| package.get("name")?.as_str())
+            .collect();
+        let left_out: Vec<String> = Self::build_package_index(files, ctx, &members)?
+            .into_iter()
+            .filter(|(_, package)| !locked.contains(package.crate_name.as_str()))
+            .map(|(path, _)| path)
+            .collect();
+        if left_out.is_empty() {
+            return Ok(());
+        }
+        Err(crate::untokened!(
+            IntegrationChannel,
+            "the Cargo.lock cargo made has no entry for {}, which {} names as members",
+            left_out.join(", "),
+            manifest.display()
+        ))
+    }
+
+    /// The weave root as cargo is to find it once `files` is written.
+    fn scratch_root(
+        &self,
+        ctx: &IntegrationContext,
+        files: &Draft,
+        lock_path: &Path,
+    ) -> anyhow::Result<ScratchRoot> {
+        let (root, project) = (ctx.workspace_root(), ctx.output_dir());
+        let manifest = project.join("Cargo.toml");
+        let reached: Vec<_> = non_member_path_dep_manifests(files, root, &manifest)
+            .into_values()
+            .map(|held| held.spelled)
+            .collect();
+        let scratch = ScratchRoot::of(
+            root,
+            &["Cargo.toml", "Cargo.lock", ".cargo", "target"],
+            &[".cargo", "rust-toolchain", "rust-toolchain.toml"],
+            &reached,
+        )?;
+        let copy = |name: &str, path: &Path| match files.exists(path) {
+            true => scratch.put(name, &files.read(path)?),
+            false => Ok(()),
+        };
+        copy("Cargo.toml", &manifest)?;
+        copy("Cargo.lock", lock_path)?;
+
+        let config = [".cargo", "config.toml"].iter().collect::<PathBuf>();
+        let (at_root, in_project) = (root.join(&config), project.join(&config));
+        let is_ours = CanonicalPath::of(&at_root) == CanonicalPath::of(&in_project);
+        let cfg = ctx.config().settings::<CargoWorkspaceConfig>()?;
+        match at_root.exists() && !is_ours {
+            true => copy(".cargo/config.toml", &at_root)?,
+            false if Self::surfaces_cargo_config(files, &cfg, &in_project) => {
+                copy(".cargo/config.toml", &in_project)?
+            }
+            false => {}
+        }
+        scratch.link_entries(&root.join(".cargo"), Path::new(".cargo"), &["config.toml"])?;
+        for (path, bytes) in files.given_files() {
+            if let Ok(inside) = path.strip_prefix(root) {
+                scratch.put_beneath_links(inside, bytes)?;
+            }
+        }
+        Ok(scratch)
+    }
+
+    /// Whether the weave root is to have a link to the project's
+    /// `.cargo/config.toml`, at `path`.
+    fn surfaces_cargo_config(files: &Draft, cfg: &CargoWorkspaceConfig, path: &Path) -> bool {
+        (cfg.patch_surface.is_cargo_config() && cfg.patch.emits_patches())
+            || (cfg.rustc_wrapper.is_some() && files.exists(path))
+    }
+}
+
+impl DrivesTool for CargoWorkspace {
+    const TOOL: Tool = Tool::new("cargo");
+}
+
+impl Integration for CargoWorkspace {
+    fn name(&self) -> &str {
+        "cargo-workspace"
+    }
+
+    fn tool_outputs(&self) -> &'static [&'static str] {
+        &["target"]
+    }
+
+    fn tool(&self) -> Option<Tool> {
+        Some(Self::TOOL)
+    }
+
+    fn settings_schema(&self) -> crate::integration::SettingsSchema {
+        crate::integration::SettingsSchema::of::<CargoWorkspaceConfig>()
+    }
+
+    fn default_enabled(&self) -> bool {
+        true
+    }
+
+    fn detection_manifests(&self) -> &[&str] {
+        &["Cargo.toml"]
+    }
+
+    fn activate(&self, ctx: &IntegrationContext) -> anyhow::Result<Vec<Issue>> {
+        // What is drafted before a pass fails is written all the same: a pass
+        // that cannot read one file leaves the others brought up to date.
+        let mut files = Draft::default();
+        let authored = self.draft_authored(ctx, &mut files);
+        files.write()?;
+        authored
+    }
+
     fn deactivate(&self, root: &Path) -> anyhow::Result<()> {
         // `root` is the project_dir, the same path `output_dir` resolved to
         // during activate.
-        Self::strip_managed_region(root)
+        let mut files = Draft::default();
+        let stripped = Self::strip_managed_region(&mut files, root);
+        files.write()?;
+        stripped
     }
 
     fn check(&self, ctx: &IntegrationContext) -> anyhow::Result<Vec<Issue>> {
@@ -845,7 +1154,7 @@ impl Integration for CargoWorkspace {
 
         // Surface nested-workspace conflicts as errors during `rwv doctor`
         // so operators see the same diagnostic without having to run lock.
-        let (_, _, nested_conflicts) = Self::partition(ctx, &cfg)?;
+        let (_, _, nested_conflicts) = Self::partition(&Draft::default(), ctx, &cfg)?;
         if !nested_conflicts.is_empty() {
             issues.push(Issue {
                 source: IssueSource::integration(self.name()),
@@ -870,124 +1179,21 @@ impl Integration for CargoWorkspace {
     }
 
     fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
-        if !self.hook_has_work(ctx)? {
-            return Ok(HookOutcome::Done);
-        }
-
-        // Precheck: `activate` is a context verb — it surfaces + verifies but
-        // NEVER authors managed content. If the hybrid `Cargo.toml` was never
-        // generated (typically: a repo acquired its `Cargo.toml` AFTER the
-        // `rwv member add` that would have triggered generation), running
-        // `cargo generate-lockfile` would fail with a confusing "no root
-        // Cargo.toml" error and leave the caller with the generic "workspace
-        // may be partially activated" wrap. Bail early with the same repair
-        // verb `verify()` names, so the operator sees ONE actionable message.
-        //
-        // The intent-verb recovery hatch (`rwv doctor --fix`) exercises
-        // `activate_intent`, which DOES author the managed file — the
-        // documented resolution for repos whose ecosystem shape changed after
-        // add. This closes the C3 regeneration gap without pushing authoring
-        // into the context path.
-        let managed = ctx.output_dir().join("Cargo.toml");
-        if !managed.exists() {
-            return Err(crate::untokened!(
-                IntegrationChannel,
-                "cargo-workspace managed file missing: {}; this command does not \
-                 rewrite integration workspace files to pick up rwv.toml changes — \
-                 run `rwv doctor --fix` to regenerate",
-                managed.display()
-            ));
-        }
-
-        // Precheck: cargo cannot resolve members that are not on disk yet, and
-        // a clone whose members did not all arrive leaves some of them absent.
-        // Left to cargo this exits 101, which
-        // `report_and_check_activate_hook_issues` turns into an activation that
-        // exits 1 after having otherwise succeeded, naming `rwv doctor --fix`
-        // as the remedy (it re-runs this same hook against the same absent
-        // members and fails identically).
-        //
-        // Skipping is a DEFERRAL, not a suppression: the hook materializes what
-        // current membership implies, fetching the members IS a membership
-        // change, and the activate that follows materializes then. The lock
-        // first appears when it first can. The condition is keyed on the
-        // members, so a fetch that half-failed gets the same treatment at the
-        // next `rwv activate`.
-        let managed_text = std::fs::read_to_string(&managed)
-            .with_context(|| format!("reading {}", managed.display()))?;
-        let unfetched = Self::unfetched_members(&managed_text, ctx.workspace_root());
-        if !unfetched.is_empty() {
-            eprintln!(
-                "[warning] cargo-workspace: skipping the cargo lockfile step — {} \
-                 workspace member(s) named by {} are not on disk: {}. A clone that left members \
-                 unfetched leaves this state. Run `rwv update` to clone them, then `rwv activate` \
-                 to generate the lockfile.",
-                unfetched.len(),
-                managed.display(),
-                unfetched.join(", "),
-            );
-            return Ok(HookOutcome::Done);
-        }
-
-        let lock_path = ctx.output_dir().join("Cargo.lock");
-
-        // `cargo fetch` honors the resolve the lock already records, adding
-        // only what current membership requires and downloading what the result
-        // names. `cargo generate-lockfile` computes a fresh resolve and
-        // discards whatever the lock held, pinned versions included — cargo's
-        // `--help` does not say so. So the second is correct only where there
-        // is no recorded resolve to discard.
-        //
-        // Run from workspace_root either way: that's where activation symlinks
-        // are in place so cargo sees the workspace the user sees. output_dir
-        // (project_dir) is where the canonical Cargo.toml lives, but the member
-        // paths in it are resolved relative to the symlink at workspace_root.
-        // Asked of the lock cargo reads, which is the root's: through the link
-        // that is the project's, and where a tool left a real file there, it is
-        // that file whose resolve would otherwise be discarded.
         let surfaced = ctx.workspace_root().join("Cargo.lock");
-        let locked = ctx.config().settings::<CargoWorkspaceConfig>()?.locked;
-        let args: &[&str] = if locked {
-            if !Self::lock_records_a_resolve(&surfaced) {
-                return Err(super::locked_without_a_lock(self.name(), "Cargo.lock"));
-            }
-            &["fetch", "--locked"]
-        } else if Self::lock_records_a_resolve(&surfaced) {
-            &["fetch"]
-        } else if let Some(seed) = Self::seed_from_member_locks(&managed_text, ctx.workspace_root())
-        {
-            write_parseable::<TomlDoc>(&lock_path, &seed)
-                .with_context(|| format!("seeding {}", lock_path.display()))?;
-            &["fetch"]
-        } else {
-            &["generate-lockfile"]
+        let lock_path = ctx.output_dir().join("Cargo.lock");
+        let Some(step) = self.lock_step(ctx, &Draft::default(), &surfaced)? else {
+            return Ok(HookOutcome::Done);
         };
-        let subcommand = args.join(" ");
+        if let Some(seed) = &step.seed {
+            write_parseable::<TomlDoc>(&lock_path, seed)
+                .with_context(|| format!("seeding {}", lock_path.display()))?;
+        }
+        let subcommand = step.args.join(" ");
         // Before the generator runs, not after it returns: an input that moves
         // while cargo is resolving is exactly what the record must not absorb.
         let inputs = ObservedInputs::observe(ctx.output_dir(), ctx.project(), ctx.workspace_root());
-        let Some(status) = super::run_install_tool(Self::TOOL, args, ctx.workspace_root())? else {
+        if !self.run_lock_step(&step, ctx.workspace_root())? {
             return Ok(HookOutcome::ToolMissing(MissingTool::of::<Self>()));
-        };
-
-        if !status.success() && locked {
-            return Err(super::install_failed(
-                self.name(),
-                &format!("cargo {subcommand}"),
-                status,
-                Some("Cargo.lock"),
-            ));
-        }
-        if !status.success() {
-            return Err(crate::untokened!(
-                IntegrationChannel,
-                "cargo {subcommand} failed ({status}); \
-                 if the error names duplicate crate names across workspace members, \
-                 resolve by one of: (a) opt a repo out with `rwv integration set \
-                 cargo-workspace exclude '[\"<repo>\"]'`, or (b) contribute sub-paths \
-                 instead of the repo root with `rwv integration set cargo-workspace \
-                 members '{{ \"<repo>\" = {{ include = [\"<path>\"] }} }}'`"
-            ));
         }
 
         // The ACCEPT moment: rwv just ran the generator, so what cargo wrote is
@@ -1046,7 +1252,10 @@ impl Integration for CargoWorkspace {
             );
             return Ok(());
         }
-        Self::apply_rustc_wrapper(ctx, &cfg)
+        let mut files = Draft::default();
+        let fitted = Self::apply_rustc_wrapper(&mut files, ctx, &cfg);
+        files.write()?;
+        fitted
     }
 
     /// `.cargo/config.toml` under a configured wrapper, unless it holds keys
@@ -1058,7 +1267,7 @@ impl Integration for CargoWorkspace {
         let path = ctx.output_dir().join(".cargo").join("config.toml");
         if cfg.rustc_wrapper.is_none()
             || !Self::has_active_cargo_work(ctx, &cfg)
-            || Self::cargo_config_holds_operator_keys(&path)
+            || Self::cargo_config_holds_operator_keys(&Draft::default(), &path)
         {
             return Vec::new();
         }
@@ -1209,14 +1418,8 @@ impl Integration for CargoWorkspace {
             // PATH probe — activation already answered the probe, and a
             // second answer here could disagree with the first and surface
             // a dangling symlink.
-            if (cfg.patch_surface.is_cargo_config() && cfg.patch.emits_patches())
-                || (cfg.rustc_wrapper.is_some()
-                    && ctx
-                        .output_dir()
-                        .join(".cargo")
-                        .join("config.toml")
-                        .is_file())
-            {
+            let config = ctx.output_dir().join(".cargo").join("config.toml");
+            if Self::surfaces_cargo_config(&Draft::default(), &cfg, &config) {
                 files.push(SurfacedFile::written_at_source(".cargo/config.toml"));
             }
         }
@@ -1356,7 +1559,7 @@ impl CargoWorkspace {
         //   - `resolver` is `Ownership::DefaultOnly` → operators may override
         //     it (e.g. `resolver = "1"` for compat); any on-disk value is
         //     CLEAN. Skip the resolver drift check entirely.
-        let (members, _, nested_conflicts) = Self::partition(ctx, cfg)?;
+        let (members, _, nested_conflicts) = Self::partition(&Draft::default(), ctx, cfg)?;
         if !nested_conflicts.is_empty() {
             // Nested-workspace conflict: activation would fail anyway;
             // don't add a misleading DRIFT finding on top of the check error.
@@ -1421,7 +1624,13 @@ impl CargoWorkspace {
             return Ok(package_drift);
         }
 
-        let expected = Self::expected_patches(ctx, cfg, &members, PatchSurface::Manifest)?;
+        let expected = Self::expected_patches(
+            &Draft::default(),
+            ctx,
+            cfg,
+            &members,
+            PatchSurface::Manifest,
+        )?;
         let (marked, unmarked) = marked_patch_keys(&edit_doc);
         let on_disk_patches: Vec<String> =
             marked.iter().map(|(r, c)| format!("{r}::{c}")).collect();
@@ -1482,11 +1691,17 @@ impl CargoWorkspace {
         // Compute the expected patch set (same computation activate uses).
         // Nested-workspace conflicts short-circuit the whole verify — the
         // check() error already covers them; no misleading DRIFT.
-        let (members, _, nested_conflicts) = Self::partition(ctx, cfg)?;
+        let (members, _, nested_conflicts) = Self::partition(&Draft::default(), ctx, cfg)?;
         if !nested_conflicts.is_empty() {
             return Ok(vec![]);
         }
-        let expected = Self::expected_patches(ctx, cfg, &members, PatchSurface::CargoConfig)?;
+        let expected = Self::expected_patches(
+            &Draft::default(),
+            ctx,
+            cfg,
+            &members,
+            PatchSurface::CargoConfig,
+        )?;
 
         // Expected marked-key set: {(registry, crate_name)}.
         let mut expected_keys: BTreeSet<(String, String)> = BTreeSet::new();
@@ -1498,7 +1713,7 @@ impl CargoWorkspace {
         // entries, value included — a stale wrapper NAME is drift just as a
         // stale entry set is. Detection answers for THIS host, which is the
         // knob's contract: the key exists exactly where the binary does.
-        let expected_wrapper = Self::fitted_wrapper(cfg, &path);
+        let expected_wrapper = Self::fitted_wrapper(&Draft::default(), cfg, &path);
         if let Some(name) = &expected_wrapper {
             expected_keys.insert(("build".to_string(), format!("rustc-wrapper = \"{name}\"")));
         }
@@ -1724,21 +1939,21 @@ impl CargoWorkspace {
     /// to author — and they differ only in why: the project is going away, or
     /// its Rust membership emptied. Marker-gated and idempotent throughout, so
     /// it is safe over an absent file and over one the user holds the pen on.
-    fn strip_managed_region(root: &Path) -> anyhow::Result<()> {
+    fn strip_managed_region(files: &mut Draft, root: &Path) -> anyhow::Result<()> {
         let path = root.join("Cargo.toml");
 
         // First pass: strip Author-owned keys (members, workspace.package).
         // DefaultOnly keys (resolver) are excluded from this list — their
         // values survive deactivation (operator may have customized them).
         let author_keys = Self::deactivate_owned_keys();
-        strip_deactivate::<TomlDoc>(&path, &author_keys)
+        draft_strip::<TomlDoc>(files, &path, &author_keys)
             .with_context(|| format!("strip-deactivate {}", path.display()))?;
 
         // Second pass: remove the `# managed by rwv` marker decor from
         // DefaultOnly keys without removing their values. resolver is
         // DefaultOnly — its value stays but the decoration must be cleaned up
         // so the file doesn't carry stale rwv annotations post-deactivation.
-        Self::undecorate_default_only_keys(&path)
+        Self::undecorate_default_only_keys(files, &path)
             .with_context(|| format!("undecorate-default-only {}", path.display()))?;
 
         // Third pass: strip rwv-marker-decorated `[patch.<registry>].*`
@@ -1758,17 +1973,17 @@ impl CargoWorkspace {
         // operator toggles `patch-surface: manifest → cargo-config` (or
         // vice versa) between activations, and a subsequent strip
         // still cleans the stale surface.
-        Self::strip_marked_patch_entries(&path)
+        Self::strip_marked_patch_entries(files, &path)
             .with_context(|| format!("strip-patch {}", path.display()))?;
         let cargo_config = root.join(".cargo").join("config.toml");
-        Self::strip_marked_patch_entries(&cargo_config)
+        Self::strip_marked_patch_entries(files, &cargo_config)
             .with_context(|| format!("strip-patch {}", cargo_config.display()))?;
-        Self::strip_marked_rustc_wrapper(&cargo_config)
+        Self::strip_marked_rustc_wrapper(files, &cargo_config)
             .with_context(|| format!("strip-rustc-wrapper {}", cargo_config.display()))?;
         // If the `.cargo/config.toml` becomes empty after the strip, delete
         // it, then delete an empty `.cargo/` dir. Symmetric with the
         // `strip_deactivate` file-deletion rule for hybrid files.
-        Self::prune_empty_cargo_config(root)
+        Self::prune_empty_cargo_config(files, root)
             .with_context(|| format!("prune-cargo-config {}", root.display()))?;
 
         Ok(())
@@ -1779,11 +1994,12 @@ impl CargoWorkspace {
     /// have customized it); only the rwv comment prefix is removed.
     ///
     /// Currently the only DefaultOnly key is `[workspace].resolver`.
-    fn undecorate_default_only_keys(path: &Path) -> anyhow::Result<()> {
-        if !path.exists() {
+    fn undecorate_default_only_keys(files: &mut Draft, path: &Path) -> anyhow::Result<()> {
+        if !files.exists(path) {
             return Ok(());
         }
-        let text = std::fs::read_to_string(path)
+        let text = files
+            .read_to_string(path)
             .with_context(|| format!("reading {} for undecorate", path.display()))?;
         let mut doc = TomlDoc::parse(&text)
             .with_context(|| format!("parsing {} for undecorate", path.display()))?;
@@ -1797,7 +2013,7 @@ impl CargoWorkspace {
 
         doc.remove_marker(&default_only_keys);
 
-        write_parseable::<TomlDoc>(path, &doc.serialize()?)?;
+        draft_parseable::<TomlDoc>(files, path, &doc.serialize()?)?;
 
         Ok(())
     }
@@ -1819,6 +2035,7 @@ impl CargoWorkspace {
     /// only sub-package crates become patch sources — one member-enumeration
     /// routine, two consumers (skew scan and patch index).
     fn build_package_index(
+        files: &Draft,
         ctx: &IntegrationContext,
         paths: &[String],
     ) -> anyhow::Result<BTreeMap<String, PackageIndexEntry>> {
@@ -1829,10 +2046,11 @@ impl CargoWorkspace {
         for p in paths {
             let member_dir = ctx.workspace_root().join(p);
             let cargo_toml = member_dir.join("Cargo.toml");
-            if !cargo_toml.exists() {
+            if !files.exists(&cargo_toml) {
                 continue;
             }
-            let text = std::fs::read_to_string(&cargo_toml)
+            let text = files
+                .read_to_string(&cargo_toml)
                 .with_context(|| format!("reading {}", cargo_toml.display()))?;
             let doc: toml_edit::DocumentMut = text
                 .parse()
@@ -1847,7 +2065,7 @@ impl CargoWorkspace {
                 // enumeration scan_members uses. This lets reference-role
                 // repos that host only sub-package crates contribute to the
                 // derived-patch index without operator config.
-                let sub_crates = expand_nested_workspace_members(ctx.workspace_root(), p);
+                let sub_crates = expand_nested_workspace_members(files, ctx.workspace_root(), p);
                 to_index.extend(sub_crates);
             }
             // Otherwise (no [package], no [workspace]): silently skip —
@@ -1857,10 +2075,11 @@ impl CargoWorkspace {
         for p in &to_index {
             let member_dir = ctx.workspace_root().join(p);
             let cargo_toml = member_dir.join("Cargo.toml");
-            if !cargo_toml.exists() {
+            if !files.exists(&cargo_toml) {
                 continue;
             }
-            let text = std::fs::read_to_string(&cargo_toml)
+            let text = files
+                .read_to_string(&cargo_toml)
                 .with_context(|| format!("reading {}", cargo_toml.display()))?;
             let doc: toml_edit::DocumentMut = text
                 .parse()
@@ -1911,10 +2130,11 @@ impl CargoWorkspace {
     ///
     /// Output is sorted by crate name (stable across runs).
     fn compute_patches(
+        files: &Draft,
         ctx: &IntegrationContext,
         members: &[String],
     ) -> anyhow::Result<Vec<(String, String)>> {
-        let index = Self::build_package_index(ctx, members)?;
+        let index = Self::build_package_index(files, ctx, members)?;
         // Inverse: canonical dir → (weave-relative path, crate name).
         // This is what we look up a `path = "..."` target against.
         let mut by_abs: BTreeMap<CanonicalPath, (String, String)> = BTreeMap::new();
@@ -1929,10 +2149,11 @@ impl CargoWorkspace {
         for member in members {
             let member_dir = ctx.workspace_root().join(member);
             let cargo_toml = member_dir.join("Cargo.toml");
-            if !cargo_toml.exists() {
+            if !files.exists(&cargo_toml) {
                 continue;
             }
-            let text = std::fs::read_to_string(&cargo_toml)
+            let text = files
+                .read_to_string(&cargo_toml)
                 .with_context(|| format!("reading {}", cargo_toml.display()))?;
             let doc: toml_edit::DocumentMut = text
                 .parse()
@@ -2007,6 +2228,7 @@ impl CargoWorkspace {
     /// `[patch.<registry>].<crate>` key. Order is (registry, crate_name)
     /// for stable output.
     fn compute_derived_patches(
+        files: &Draft,
         ctx: &IntegrationContext,
         members: &[String],
     ) -> anyhow::Result<Vec<DerivedPatch>> {
@@ -2019,7 +2241,7 @@ impl CargoWorkspace {
             .iter()
             .filter(|(_, e)| !e.role.is_active())
             .map(|(rp, _)| rp.as_str().to_string())
-            .filter(|p| ctx.workspace_root().join(p).join("Cargo.toml").exists())
+            .filter(|p| files.exists(&ctx.workspace_root().join(p).join("Cargo.toml")))
             .collect();
 
         // Some reference-role repos may host sub-package crates rather
@@ -2036,7 +2258,7 @@ impl CargoWorkspace {
         index_paths.sort();
         index_paths.dedup();
 
-        let index = Self::build_package_index(ctx, &index_paths)?;
+        let index = Self::build_package_index(files, ctx, &index_paths)?;
 
         // Inverse index: crate_name → (in-weave path, in-weave version).
         // Multiple sources sharing a crate name is a corner case (fixture
@@ -2057,10 +2279,11 @@ impl CargoWorkspace {
         for member in members {
             let member_dir = ctx.workspace_root().join(member);
             let cargo_toml = member_dir.join("Cargo.toml");
-            if !cargo_toml.exists() {
+            if !files.exists(&cargo_toml) {
                 continue;
             }
-            let text = std::fs::read_to_string(&cargo_toml)
+            let text = files
+                .read_to_string(&cargo_toml)
                 .with_context(|| format!("reading {}", cargo_toml.display()))?;
             let doc: toml_edit::DocumentMut = text
                 .parse()
@@ -2072,7 +2295,7 @@ impl CargoWorkspace {
                 if extract_workspace_deps_table(&doc).is_some() {
                     Some(doc.clone())
                 } else {
-                    find_ancestor_workspace_deps(ctx.workspace_root(), member)
+                    find_ancestor_workspace_deps(files, ctx.workspace_root(), member)
                 };
 
             for deps_key in ["dependencies", "dev-dependencies", "build-dependencies"] {
@@ -2276,6 +2499,7 @@ impl CargoWorkspace {
     /// the same in each. The caller supplies patches with the appropriate
     /// path prefix applied via [`Self::rewrite_patch_paths`].
     fn merge_patch_entries_multi_registry(
+        files: &mut Draft,
         path: &Path,
         patches: &[DerivedPatch],
     ) -> anyhow::Result<()> {
@@ -2283,8 +2507,10 @@ impl CargoWorkspace {
             return Ok(());
         }
 
-        let text = if path.exists() {
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?
+        let text = if files.exists(path) {
+            files
+                .read_to_string(path)
+                .with_context(|| format!("reading {}", path.display()))?
         } else {
             String::new()
         };
@@ -2352,11 +2578,9 @@ impl CargoWorkspace {
         // for the manifest surface — `Cargo.toml`'s parent is the project
         // dir, which already exists at this point in activation).
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).with_context(|| {
-                format!("creating parent dir {} for patch write", parent.display())
-            })?;
+            files.make_folder(parent);
         }
-        write_parseable::<TomlDoc>(path, &doc.to_string())?;
+        draft_parseable::<TomlDoc>(files, path, &doc.to_string())?;
         Ok(())
     }
 
@@ -2375,13 +2599,14 @@ impl CargoWorkspace {
     /// git-source derived patches). This is important for
     /// `PatchMode::Derived`, which writes into per-git-URL sub-tables in
     /// addition to `crates-io`.
-    fn strip_marked_patch_entries(path: &Path) -> anyhow::Result<()> {
-        Self::strip_marked_patch_entries_except(path, &[])
+    fn strip_marked_patch_entries(files: &mut Draft, path: &Path) -> anyhow::Result<()> {
+        Self::strip_marked_patch_entries_except(files, path, &[])
     }
 
     /// The `[patch.<registry>].<crate>` entries `cfg` has rwv write into
     /// `surface`'s file: none unless `surface` is the one `cfg` names.
     fn expected_patches(
+        files: &Draft,
         ctx: &IntegrationContext,
         cfg: &CargoWorkspaceConfig,
         members: &[String],
@@ -2393,10 +2618,10 @@ impl CargoWorkspace {
         let patches = match cfg.patch {
             PatchMode::Off => Vec::new(),
             PatchMode::CommittedPaths => patches_to_derived(
-                &Self::compute_patches(ctx, members)
+                &Self::compute_patches(files, ctx, members)
                     .context("computing cross-repo path-dep patches")?,
             ),
-            PatchMode::Derived => Self::compute_derived_patches(ctx, members)
+            PatchMode::Derived => Self::compute_derived_patches(files, ctx, members)
                 .context("computing derived cross-repo patches")?,
         };
         Ok(Self::rewrite_patch_paths(
@@ -2407,12 +2632,17 @@ impl CargoWorkspace {
 
     /// [`Self::strip_marked_patch_entries`], keeping the marked entries
     /// `keep` names by registry and crate.
-    fn strip_marked_patch_entries_except(path: &Path, keep: &[DerivedPatch]) -> anyhow::Result<()> {
-        if !path.exists() {
+    fn strip_marked_patch_entries_except(
+        files: &mut Draft,
+        path: &Path,
+        keep: &[DerivedPatch],
+    ) -> anyhow::Result<()> {
+        if !files.exists(path) {
             return Ok(());
         }
-        let text =
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let text = files
+            .read_to_string(path)
+            .with_context(|| format!("reading {}", path.display()))?;
         let mut doc: toml_edit::DocumentMut = text
             .parse()
             .with_context(|| format!("parsing {}", path.display()))?;
@@ -2498,7 +2728,7 @@ impl CargoWorkspace {
         }
 
         if changed {
-            write_parseable::<TomlDoc>(path, &doc.to_string())?;
+            draft_parseable::<TomlDoc>(files, path, &doc.to_string())?;
         }
         Ok(())
     }
@@ -2510,11 +2740,12 @@ impl CargoWorkspace {
     /// this host. The conditionality is load-bearing — cargo hard-errors on
     /// a wrapper it cannot spawn, so the key must never outlive the binary.
     fn apply_rustc_wrapper(
+        files: &mut Draft,
         ctx: &IntegrationContext,
         cfg: &CargoWorkspaceConfig,
     ) -> anyhow::Result<()> {
         let path = ctx.output_dir().join(".cargo").join("config.toml");
-        let fitted = Self::fitted_wrapper(cfg, &path);
+        let fitted = Self::fitted_wrapper(files, cfg, &path);
         if let (Some(name), None) = (Self::detected_wrapper(cfg), &fitted) {
             eprintln!(
                 "[warning] cargo-workspace: rustc-wrapper `{name}` was not fitted to this \
@@ -2525,12 +2756,12 @@ impl CargoWorkspace {
             );
         }
         match fitted {
-            Some(name) => Self::merge_rustc_wrapper(&path, &name)
+            Some(name) => Self::merge_rustc_wrapper(files, &path, &name)
                 .with_context(|| format!("merge-rustc-wrapper {}", path.display())),
             None => {
-                Self::strip_marked_rustc_wrapper(&path)
+                Self::strip_marked_rustc_wrapper(files, &path)
                     .with_context(|| format!("strip-rustc-wrapper {}", path.display()))?;
-                Self::prune_empty_cargo_config(ctx.output_dir())
+                Self::prune_empty_cargo_config(files, ctx.output_dir())
                     .with_context(|| format!("prune-cargo-config {}", ctx.output_dir().display()))
             }
         }
@@ -2538,8 +2769,8 @@ impl CargoWorkspace {
 
     /// The wrapper the config at `path` holds on this host: the detected one,
     /// unless the file holds keys of the operator's.
-    fn fitted_wrapper(cfg: &CargoWorkspaceConfig, path: &Path) -> Option<String> {
-        Self::detected_wrapper(cfg).filter(|_| !Self::cargo_config_holds_operator_keys(path))
+    fn fitted_wrapper(files: &Draft, cfg: &CargoWorkspaceConfig, path: &Path) -> Option<String> {
+        Self::detected_wrapper(cfg).filter(|_| !Self::cargo_config_holds_operator_keys(files, path))
     }
 
     /// The configured wrapper iff the host can run it — the one lookup the
@@ -2555,9 +2786,11 @@ impl CargoWorkspace {
     /// `# managed by rwv` marker on the leaf key. Same verify-and-warn
     /// contract as [`Self::merge_patch_entries_multi_registry`]: an unmarked
     /// on-disk key is the user's — left alone.
-    fn merge_rustc_wrapper(path: &Path, name: &str) -> anyhow::Result<()> {
-        let text = if path.exists() {
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?
+    fn merge_rustc_wrapper(files: &mut Draft, path: &Path, name: &str) -> anyhow::Result<()> {
+        let text = if files.exists(path) {
+            files
+                .read_to_string(path)
+                .with_context(|| format!("reading {}", path.display()))?
         } else {
             String::new()
         };
@@ -2594,21 +2827,20 @@ impl CargoWorkspace {
         TomlDoc::decorate_key(build_table, "rustc-wrapper");
 
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).with_context(|| {
-                format!("creating parent dir {} for wrapper write", parent.display())
-            })?;
+            files.make_folder(parent);
         }
-        write_parseable::<TomlDoc>(path, &doc.to_string())
+        draft_parseable::<TomlDoc>(files, path, &doc.to_string())
     }
 
     /// Remove a marker-decorated `[build] rustc-wrapper` from `path`, then
     /// prune an emptied `[build]` table. Unmarked keys survive.
-    fn strip_marked_rustc_wrapper(path: &Path) -> anyhow::Result<()> {
-        if !path.exists() {
+    fn strip_marked_rustc_wrapper(files: &mut Draft, path: &Path) -> anyhow::Result<()> {
+        if !files.exists(path) {
             return Ok(());
         }
-        let text =
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let text = files
+            .read_to_string(path)
+            .with_context(|| format!("reading {}", path.display()))?;
         let mut doc: toml_edit::DocumentMut = text
             .parse()
             .with_context(|| format!("parsing {}", path.display()))?;
@@ -2630,14 +2862,14 @@ impl CargoWorkspace {
         if prune_build {
             doc.as_table_mut().remove("build");
         }
-        write_parseable::<TomlDoc>(path, &doc.to_string())
+        draft_parseable::<TomlDoc>(files, path, &doc.to_string())
     }
 
     /// Whether `path` carries an entry [`Self::strip_marked_patch_entries`] or
     /// [`Self::strip_marked_rustc_wrapper`] would remove.
     /// Whether `path` holds a key without rwv's marker: an operator's file,
     /// which a project may track.
-    fn cargo_config_holds_operator_keys(path: &Path) -> bool {
+    fn cargo_config_holds_operator_keys(files: &Draft, path: &Path) -> bool {
         fn unmarked(table: &toml_edit::Table) -> bool {
             table.iter().any(|(key, item)| match item {
                 toml_edit::Item::Table(inner) => unmarked(inner),
@@ -2645,7 +2877,8 @@ impl CargoWorkspace {
                 _ => !TomlDoc::key_has_marker(table, key),
             })
         }
-        std::fs::read_to_string(path)
+        files
+            .read_to_string(path)
             .ok()
             .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
             .is_some_and(|doc| unmarked(doc.as_table()))
@@ -2686,10 +2919,11 @@ impl CargoWorkspace {
     /// rwv marker) survives — this method is a no-op unless the doc is
     /// empty after the strip pass. Missing file / missing dir / present
     /// dir with siblings all no-op cleanly.
-    fn prune_empty_cargo_config(root: &Path) -> anyhow::Result<()> {
+    fn prune_empty_cargo_config(files: &mut Draft, root: &Path) -> anyhow::Result<()> {
         let cargo_config = root.join(".cargo").join("config.toml");
-        if cargo_config.exists() {
-            let text = std::fs::read_to_string(&cargo_config)
+        if files.exists(&cargo_config) {
+            let text = files
+                .read_to_string(&cargo_config)
                 .with_context(|| format!("reading {}", cargo_config.display()))?;
             // Empty file OR file that parses to an empty document = safe to
             // delete. A parse failure means the operator has authored
@@ -2702,22 +2936,10 @@ impl CargoWorkspace {
                 false
             };
             if is_empty {
-                std::fs::remove_file(&cargo_config)
-                    .with_context(|| format!("removing {}", cargo_config.display()))?;
+                files.remove_file(&cargo_config)?;
             }
         }
-        let cargo_dir = root.join(".cargo");
-        // Only remove the dir if it exists and is empty. `remove_dir` fails
-        // on a non-empty dir, so a user-authored sibling (`credentials`,
-        // per-target subdirs, ...) survives.
-        if cargo_dir.exists()
-            && cargo_dir
-                .read_dir()
-                .map(|mut it| it.next().is_none())
-                .unwrap_or(false)
-        {
-            let _ = std::fs::remove_dir(&cargo_dir);
-        }
+        files.remove_empty_folder(&root.join(".cargo"));
         Ok(())
     }
 }
@@ -2745,12 +2967,16 @@ impl CargoWorkspace {
 ///
 /// Returns an empty Vec (not an error) on any I/O / parse failure: the scan
 /// path is best-effort and the caller treats absence as "nothing to enumerate".
-fn expand_nested_workspace_members(workspace_root: &Path, repo_path: &str) -> Vec<String> {
+fn expand_nested_workspace_members(
+    files: &Draft,
+    workspace_root: &Path,
+    repo_path: &str,
+) -> Vec<String> {
     let repo_dir = workspace_root.join(repo_path);
     let cargo_toml_path = repo_dir.join("Cargo.toml");
 
     // Read and parse the repo root Cargo.toml.
-    let text = match std::fs::read_to_string(&cargo_toml_path) {
+    let text = match files.read_to_string(&cargo_toml_path) {
         Ok(t) => t,
         Err(_) => return Vec::new(),
     };
@@ -2802,7 +3028,7 @@ fn expand_nested_workspace_members(workspace_root: &Path, repo_path: &str) -> Ve
         if !pattern.contains('*') && !pattern.contains('?') && !pattern.contains('[') {
             // Exact path: just check existence.
             let sub_dir = repo_dir.join(pattern);
-            if sub_dir.join("Cargo.toml").is_file() && !excludes.contains(pattern) {
+            if files.exists(&sub_dir.join("Cargo.toml")) && !excludes.contains(pattern) {
                 found.insert(pattern.clone());
             }
             continue;
@@ -3137,7 +3363,7 @@ impl CargoWorkspace {
                 if extract_workspace_deps_table(&doc).is_some() {
                     Some(doc.clone())
                 } else {
-                    find_ancestor_workspace_deps(workspace_root, member)
+                    find_ancestor_workspace_deps(&Draft::default(), workspace_root, member)
                 };
 
             for deps_key in ["dependencies", "dev-dependencies", "build-dependencies"] {
@@ -3363,6 +3589,7 @@ fn extract_workspace_deps_table(doc: &toml_edit::DocumentMut) -> Option<&toml_ed
 /// covers the `<repo>/<sub>` case where a repo's sub-package inherits
 /// workspace deps from the repo's own root `Cargo.toml`.
 fn find_ancestor_workspace_deps(
+    files: &Draft,
     workspace_root: &Path,
     member: &str,
 ) -> Option<toml_edit::DocumentMut> {
@@ -3377,8 +3604,8 @@ fn find_ancestor_workspace_deps(
             break;
         }
         let candidate = dir.join("Cargo.toml");
-        if candidate.is_file() {
-            if let Ok(text) = std::fs::read_to_string(&candidate) {
+        if files.exists(&candidate) {
+            if let Ok(text) = files.read_to_string(&candidate) {
                 if let Ok(doc) = text.parse::<toml_edit::DocumentMut>() {
                     if extract_workspace_deps_table(&doc).is_some() {
                         return Some(doc);
@@ -3823,12 +4050,47 @@ mod tests {
     }
 
     #[test]
+    fn a_lock_that_leaves_a_member_out_is_no_plan() {
+        let tmp = crate::tempdir().unwrap();
+        let root = tmp.path();
+        for name in ["app", "lib"] {
+            let dir = root.join("github/acme").join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let text = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+            std::fs::write(dir.join("Cargo.toml"), text).unwrap();
+        }
+        let project = crate::manifest::ProjectName::new("web").unwrap();
+        let manifest = crate::manifest::Manifest::from_toml_str("[repositories]\n").unwrap();
+        let session = crate::workspace::WorkspaceSession::new(root);
+        let cache = std::collections::HashMap::new();
+        let base =
+            crate::integration::IntegrationContextBase::new(&session, &project, &cache, None);
+        let config = crate::manifest::IntegrationConfig::default();
+        let ctx = base.build_context(&config, &manifest);
+        let mut files = Draft::default();
+        let members = "[workspace]\nmembers = [\"github/acme/app\", \"github/acme/lib\"]\n";
+        files
+            .put_text(&ctx.output_dir().join("Cargo.toml"), members)
+            .unwrap();
+        let check =
+            |lock: &str| CargoWorkspace::refuse_lock_without_members(&ctx, &files, lock.as_bytes());
+
+        let both = "[[package]]\nname = \"app\"\n\n[[package]]\nname = \"lib\"\n";
+        check(both).unwrap();
+        let only_from_a_registry = format!("{both}source = \"registry+x\"\n");
+        for lock in ["version = 4\n", only_from_a_registry.as_str()] {
+            let refused = format!("{:#}", check(lock).unwrap_err());
+            assert!(refused.contains("github/acme/lib"), "{refused}");
+        }
+    }
+
+    #[test]
     fn unfetched_members_reports_only_the_absent_paths() {
         let tmp = crate::tempdir().unwrap();
         write_member(tmp.path(), "org/lib/crates/core");
         let manifest = "[workspace]\nmembers = [\"org/lib/crates/core\", \"org/lib/crates/cli\"]\n";
         assert_eq!(
-            CargoWorkspace::unfetched_members(manifest, tmp.path()),
+            CargoWorkspace::unfetched_members(&Draft::default(), manifest, tmp.path()),
             vec!["org/lib/crates/cli".to_string()]
         );
     }
@@ -3841,7 +4103,7 @@ mod tests {
         std::fs::create_dir_all(tmp.path().join("org/lib/crates/core")).unwrap();
         let manifest = "[workspace]\nmembers = [\"org/lib/crates/core\"]\n";
         assert_eq!(
-            CargoWorkspace::unfetched_members(manifest, tmp.path()),
+            CargoWorkspace::unfetched_members(&Draft::default(), manifest, tmp.path()),
             vec!["org/lib/crates/core".to_string()]
         );
     }
@@ -3853,7 +4115,9 @@ mod tests {
         // lockfile for a workspace cargo would have resolved fine.
         let tmp = crate::tempdir().unwrap();
         let manifest = "[workspace]\nmembers = [\"crates/*\"]\n";
-        assert!(CargoWorkspace::unfetched_members(manifest, tmp.path()).is_empty());
+        assert!(
+            CargoWorkspace::unfetched_members(&Draft::default(), manifest, tmp.path()).is_empty()
+        );
     }
 
     #[test]
@@ -3861,14 +4125,19 @@ mod tests {
         // A parse failure is cargo's error to report, not something to
         // reinterpret as absent members.
         let tmp = crate::tempdir().unwrap();
-        assert!(CargoWorkspace::unfetched_members("[workspace", tmp.path()).is_empty());
+        assert!(
+            CargoWorkspace::unfetched_members(&Draft::default(), "[workspace", tmp.path())
+                .is_empty()
+        );
     }
 
     #[test]
     fn unfetched_members_is_empty_without_a_members_key() {
         let tmp = crate::tempdir().unwrap();
         let manifest = "[package]\nname = \"foo\"\n";
-        assert!(CargoWorkspace::unfetched_members(manifest, tmp.path()).is_empty());
+        assert!(
+            CargoWorkspace::unfetched_members(&Draft::default(), manifest, tmp.path()).is_empty()
+        );
     }
 
     #[test]
