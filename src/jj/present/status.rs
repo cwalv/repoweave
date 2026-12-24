@@ -236,47 +236,67 @@ pub(in crate::jj) fn marker_lines(
     head: Option<&CommitId>,
     edits: &mut [Edit],
 ) -> Result<(), VcsError> {
-    let state = index::open(repo)?;
-    let staged = index::staged(&state);
+    let staged = index::staged(&index::open(repo)?);
     let committed = match head {
         Some(head) => index::entries_of(repo, head)?,
         None => index::Entries::new(),
     };
+    let paths = edits.iter().filter(|e| e.next_commit).map(|e| &e.path);
+    let mut found = markers_brought(repo, &committed, &staged, paths)?;
+    for edit in edits {
+        edit.marker_lines = found.remove(&edit.path).unwrap_or_default();
+    }
+    Ok(())
+}
+
+/// The lines a conflict left in the files of `now` at `paths`, less those that
+/// `before` has there.
+pub(in crate::jj) fn markers_brought<'p>(
+    repo: &gix::Repository,
+    before: &index::Entries,
+    now: &index::Entries,
+    paths: impl IntoIterator<Item = &'p String>,
+) -> Result<BTreeMap<String, Vec<u32>>, VcsError> {
     let top = repo.workdir().expect("a checkout has files");
     let mut converter = Converter::of_checkout(repo)?;
     let never_fetched = |id: gix::ObjectId| !repo.has_object(id) && blobs::is_partial(repo);
-    for edit in edits.iter_mut().filter(|e| e.next_commit) {
-        let Some((mode, id)) = staged.get(&edit.path) else {
+    let mut found = BTreeMap::new();
+    for path in paths {
+        let Some((mode, id)) = now.get(path) else {
             continue;
         };
         if *mode == Mode::COMMIT || never_fetched(*id) {
             continue;
         }
-        let before = match committed.get(&edit.path) {
+        let old = match before.get(path) {
             Some((_, id)) if !never_fetched(*id) => index::text(repo, *id)?,
             _ => Vec::new(),
         };
-        let had: std::collections::BTreeSet<&[u8]> = before.lines().collect();
+        let had: BTreeSet<&[u8]> = old.lines().collect();
         // What a filter stores need not hold the lines the operator wrote.
-        let on_disk =
-            *mode != Mode::SYMLINK && converter.runs_a_program(&edit.path).unwrap_or(false);
-        let text = match on_disk && index::cut_off_by(top, &edit.path).is_none() {
-            true => std::fs::read(top.join(&edit.path)).unwrap_or_default(),
+        let on_disk = *mode != Mode::SYMLINK && converter.runs_a_program(path).unwrap_or(false);
+        let text = match on_disk && index::cut_off_by(top, path).is_none() {
+            true => std::fs::read(top.join(path)).unwrap_or_default(),
             false => index::text(repo, *id)?,
         };
-        edit.marker_lines =
-            text.lines()
-                .enumerate()
-                .filter(|(_, line)| {
-                    let run = |mark: &u8| line.iter().take_while(|b| *b == mark).count();
-                    b"<=>|".iter().any(|mark| {
-                        run(mark) >= 7 && matches!(line.get(run(mark)), None | Some(b' '))
-                    }) && !had.contains(line)
-                })
-                .map(|(n, _)| n as u32 + 1)
-                .collect();
+        let lines: Vec<u32> = text
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| is_marker(line) && !had.contains(line))
+            .map(|(n, _)| n as u32 + 1)
+            .collect();
+        if !lines.is_empty() {
+            found.insert(path.clone(), lines);
+        }
     }
-    Ok(())
+    Ok(found)
+}
+
+fn is_marker(line: &[u8]) -> bool {
+    let run = |mark: &u8| line.iter().take_while(|b| *b == mark).count();
+    b"<=>|"
+        .iter()
+        .any(|mark| run(mark) >= 7 && matches!(line.get(run(mark)), None | Some(b' ')))
 }
 
 /// What the ignore rules hide, a directory hidden whole as itself with a

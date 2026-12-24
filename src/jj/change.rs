@@ -20,6 +20,8 @@ pub(super) struct StoreChange {
     pub(super) copies: Vec<(CommitId, Option<CommitId>)>,
     /// Commits left behind, hidden from jj where nothing holds them.
     pub(super) hides: Vec<CommitId>,
+    /// Commits on no branch that jj goes on listing.
+    pub(super) lists: Vec<CommitId>,
     /// No verb's change: a user's own move followed, or one whose writer tells
     /// the log itself.
     pub(super) unlogged: bool,

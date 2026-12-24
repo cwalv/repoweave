@@ -90,6 +90,8 @@ pub(super) struct Settle {
     pub(super) files_at: Option<CommitId>,
     /// Commits a rewrite left behind, hidden from jj where nothing holds them.
     pub(super) leaves: Vec<CommitId>,
+    /// Commits on no branch that jj goes on listing.
+    pub(super) lists: Vec<CommitId>,
     pub(super) copies: Vec<(CommitId, Option<CommitId>)>,
     pub(super) edits: Edits,
     pub(super) stop: Stop,
@@ -109,6 +111,7 @@ impl Settle {
             shows: None,
             files_at: None,
             leaves: Vec::new(),
+            lists: Vec::new(),
             copies: Vec::new(),
             edits: Edits::Carried,
             stop: Stop::Stays,
@@ -140,6 +143,7 @@ impl Settle {
             }],
             copies: self.copies,
             hides: self.leaves,
+            lists: self.lists,
             unlogged: self.unlogged,
         }
     }
@@ -392,6 +396,11 @@ impl Session {
     /// Whether its checkout still stood where `seen` says when opened.
     pub(super) fn stood_on(&self, seen: &On) -> bool {
         self.stood.as_ref() == Some(seen)
+    }
+
+    /// Where its own checkout stood when opened, or last written.
+    pub(super) fn on(&self) -> Option<&On> {
+        self.stood.as_ref()
     }
 
     pub(super) fn dir(&self) -> &Path {

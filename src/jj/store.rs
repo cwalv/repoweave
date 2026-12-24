@@ -7,7 +7,9 @@ use super::history::JjHistory;
 use super::present::head::{self, RefMove, HEADS};
 use super::present::{blobs, config, hooks, stops, unconverted};
 use super::write::Said;
-use super::{by_git, commit_id, failed, gix_at, integrate, recording, records, refit, OrFailed};
+use super::{
+    by_git, commit_id, failed, gix_at, integrate, recording, records, refit, waiting, OrFailed,
+};
 use crate::git::shared::{
     self, split_remote, RwvRef, EARLIER_PRE_ABORT_PREFIX, PROJECT_URL_REMOTE_KEY, RWV_REF_ROOT,
 };
@@ -164,6 +166,7 @@ pub(super) fn registered(repo: &gix::Repository) -> Result<Vec<Registered>, VcsE
             at: CommitId::parse(&text).ok(),
             holds: holds
                 .or_else(|| stops::rebasing(&private).filter(|_| !gone))
+                .or_else(|| waiting::branch_of(&private).filter(|_| !gone))
                 .or_else(|| held_by_a_stop_jj_ended(&dir)),
             gone,
             home,
@@ -368,7 +371,7 @@ impl JjStore {
             kept.backups.push(shared::backup_named(below, tip.clone()));
             return;
         }
-        let held = [RwvRef::Records, RwvRef::Log];
+        let held = [RwvRef::Records, RwvRef::Log, RwvRef::Waits];
         if held.iter().any(|ns| name.starts_with(&ns.prefix())) {
             return;
         }
@@ -1037,13 +1040,20 @@ impl crate::vcs::LinkedCheckouts for JjStore {
                 _ => None,
             },
         };
+        let mut copies = None;
         recording::removes_checkout(&self.common_dir, &private, takes.as_ref(), || {
             if dir.join(".jj").exists() {
-                Session::open(&dir)?.forget_workspace()?;
+                let session = Session::open(&dir)?;
+                copies = waiting::let_go(&session)?;
+                session.forget_workspace()?;
             }
             std::fs::remove_dir_all(&dir).or_failed("remove a checkout")?;
             std::fs::remove_dir_all(&private).or_failed("remove a checkout")
         })?;
+        if let Some(copies) = copies {
+            let said = Said::of("rwv: let go of copies that waited");
+            self.session()?.write(&copies, said)?;
+        }
         let kept = kept.map(|k| k.backup().clone());
         let mut effects = vec![Effect::Checkouts(registered(&self.repo()?)?)];
         effects.extend(kept.iter().map(|entry| Effect::Backup {

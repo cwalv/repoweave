@@ -55,7 +55,6 @@ pub fn jj(dir: &Path, edit: impl FnOnce(&mut MutableRepo)) {
 
 /// [`jj`], git's HEAD and then the files taken in first: where HEAD moved, the
 /// files are read as edits of its commit.
-#[allow(dead_code, reason = "the unit tests share this file and take none in")]
 pub fn jj_with_edits(dir: &Path, edit: impl FnOnce(&mut MutableRepo)) {
     run(dir, true, edit);
 }

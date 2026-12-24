@@ -100,6 +100,7 @@ fn private_names() -> impl Iterator<Item = &'static str> {
     stops::NAMES.into_iter().chain([
         "ORIG_HEAD",
         StateFile::JjIntegration.file_name(),
+        StateFile::Waits.file_name(),
         StateFile::CheckoutRecord.file_name(),
     ])
 }

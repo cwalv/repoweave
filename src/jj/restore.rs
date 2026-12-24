@@ -250,7 +250,7 @@ pub(super) fn plan(store: &JjStore, targets: Vec<RestoreTarget>) -> Result<Resto
 
 /// The files `to` has, and `from` or the index lacks, that something
 /// untracked stands in place of, ignored or not.
-fn in_the_way(
+pub(super) fn in_the_way(
     git: &gix::Repository,
     from: Option<&CommitId>,
     to: &CommitId,

@@ -13,7 +13,7 @@ use super::present::names::Names;
 use super::present::sparse::{self, FileSet};
 use super::present::{converting, index, stops};
 use super::records::{self, Stored};
-use super::{checkout, failed, gix_at, integrate, other_versions, pending, OrFailed};
+use super::{checkout, failed, gix_at, integrate, other_versions, pending, waiting, OrFailed};
 use crate::vcs::{CommitId, Held, RecordKey, VcsError, Why};
 use gix::index::entry::Mode;
 use jj_lib::backend::MergedTreeValue;
@@ -402,6 +402,7 @@ impl Session {
         for p in planned.iter().filter(|p| p.change.stop == Stop::Ends) {
             stops::clear(p.git.git_dir())?;
             integrate::forget_state(p.git.git_dir());
+            waiting::forget(p.git.git_dir())?;
         }
         if let Some(then) = said.then.take() {
             then(self)?;
@@ -639,6 +640,10 @@ impl Session {
         view.rebase_descendants().block_on().or_failed(WHAT)?;
         for left in &change.hides {
             engine::hide(view, &jj_id(left));
+        }
+        for listed in &change.lists {
+            let listed = self.commit_by(view, &jj_id(listed))?;
+            view.add_head(&listed).block_on().or_failed(WHAT)?;
         }
         // A head hidden takes the branches below it out of jj's sight.
         let branches: Vec<_> = view

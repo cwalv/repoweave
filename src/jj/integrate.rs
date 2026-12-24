@@ -574,23 +574,31 @@ pub(super) fn resolve_derived(
 }
 
 fn as_jj(session: &Session, tree: MergedTree, said: String) -> Result<AsGit, VcsError> {
+    let stop = conflict_shown(session, &tree)?;
+    Ok(AsGit { tree, stop, said })
+}
+
+/// What git is shown of `tree` as jj merged it; `None` where nothing in it is
+/// in conflict.
+pub(super) fn conflict_shown(
+    session: &Session,
+    tree: &MergedTree,
+) -> Result<Option<Stop>, VcsError> {
     if !tree.has_conflict() {
-        let stop = None;
-        return Ok(AsGit { tree, stop, said });
+        return Ok(None);
     }
-    let (files, stages) = engine::split(&session.git, &tree)?;
+    let (files, stages) = engine::split(&session.git, tree)?;
     let mut held = files;
     for (path, [_, ours, theirs]) in &stages {
         index::set(&mut held, path, ours.or(*theirs));
     }
     let files = index::write_tree(&session.git, &held)?;
     let left = files_left(session, files, &stages)?;
-    let stop = Some(Stop {
+    Ok(Some(Stop {
         tree: files,
         stages,
         left,
-    });
-    Ok(AsGit { tree, stop, said })
+    }))
 }
 
 /// The file at each path of `stages` git's tools would not read as a conflict
@@ -2049,7 +2057,7 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
 
 /// `taken`, commits a `jj` command wrote, oldest first: from the first that
 /// has no signature on, each written again with one.
-fn signed(session: &Session, taken: Vec<CommitId>) -> Result<Vec<CommitId>, VcsError> {
+pub(super) fn signed(session: &Session, taken: Vec<CommitId>) -> Result<Vec<CommitId>, VcsError> {
     let mut now: BTreeMap<CommitId, CommitId> = BTreeMap::new();
     let mut out = Vec::new();
     for id in taken {
