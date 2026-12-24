@@ -625,6 +625,57 @@ fn a_copy_whose_merge_driver_fails_stops_as_a_conflict() {
     stopped(&f, &k);
 }
 
+/// An entry for each of `names`, whose lines read alike but for its name.
+fn entries(names: &[&str]) -> String {
+    let entry = |name: &&str| {
+        let (name, role) = name.split_once(' ').unwrap_or((name, "owned"));
+        format!("\n[{name}]\ntype = git\nurl = {name}\nbranch = main\nrole = {role}\n")
+    };
+    names.iter().map(entry).collect()
+}
+
+#[test]
+fn a_change_of_an_entry_main_took_out_stops_where_gits_own_merge_does() {
+    let f = Fixture::new();
+    let d = f.dir();
+    commit(d, "list", &entries(&["app", "docs"]), "list");
+    git(d, &["branch", "side"]);
+    let start = commit(d, "list", &entries(&["docs", "lib"]), "lib for app");
+    git(d, &["switch", "-q", "side"]);
+    let side = commit(d, "list", &entries(&["app fork", "docs"]), "fork app");
+    git(d, &["switch", "-q", "main"]);
+
+    let list = || std::fs::read_to_string(d.join("list")).unwrap();
+    for (algorithm, stops) in [
+        (None, true),
+        (Some("histogram"), true),
+        (Some("patience"), true),
+        (Some("myers"), false),
+    ] {
+        if let Some(name) = algorithm {
+            git(d, &["config", "diff.algorithm", name]);
+        }
+        let gits = git_out(d, &["cherry-pick", side.as_str()]);
+        assert_eq!(gits.status.success(), !stops, "{algorithm:?}: {gits:?}");
+        let left = list();
+        if stops {
+            git(d, &["cherry-pick", "--abort"]);
+        }
+        git(d, &["reset", "-q", "--hard", start.as_str()]);
+
+        let copied = f.copy(&[&side], Conclude::ByVcs, &key());
+        match (copied, stops) {
+            (Integrated::Stopped { conflicts, .. }, true) => {
+                assert_eq!(conflicts[0].path, "list");
+                git(d, &["cherry-pick", "--abort"]);
+            }
+            (Integrated::Done { .. }, false) => assert_eq!(list(), left),
+            (other, _) => panic!("{algorithm:?}: {other:?}"),
+        }
+        git(d, &["reset", "-q", "--hard", start.as_str()]);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn an_abort_removes_nothing_through_a_link_the_operation_put_for_a_directory() {

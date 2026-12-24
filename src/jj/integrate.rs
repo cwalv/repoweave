@@ -2240,6 +2240,8 @@ pub(super) fn changed_tree(
 }
 
 #[cfg(test)]
+mod as_git_tests;
+#[cfg(test)]
 mod beside_git_tests;
 #[cfg(test)]
 mod replay_tests;

@@ -149,6 +149,17 @@ pub(in crate::jj) fn is_binary(text: &[u8]) -> bool {
     text.iter().take(8000).any(|b| *b == 0)
 }
 
+/// How `git` merges, with git's own choice of diff where its config names
+/// none: gix takes Myers then, which can put a change of one entry on another
+/// that reads alike and call the merge clean.
+fn options(git: &gix::Repository) -> Result<Options, VcsError> {
+    let mut options: Options = git.tree_merge_options().or_failed(WHAT)?.into();
+    if git.config_snapshot().string("diff.algorithm").is_none() {
+        options.blob_merge.text.diff_algorithm = gix::diff::blob::Algorithm::Histogram;
+    }
+    Ok(options)
+}
+
 impl<'r> Merger<'r> {
     /// `declared_in`: the commit whose attributes choose the drivers.
     pub(in crate::jj) fn new(
@@ -170,7 +181,7 @@ impl<'r> Merger<'r> {
         Ok(Self {
             git,
             platform,
-            options: git.tree_merge_options().or_failed(WHAT)?.into(),
+            options: options(git)?,
             said: String::new(),
         })
     }
