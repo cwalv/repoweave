@@ -2412,6 +2412,9 @@ every_scenario!(
     cherry_pick_continue_rechecks_members,
     cherry_pick_project_conflict,
     cherry_pick_ends_in_a_member_a_later_manifest_edit_drops,
+    cherry_pick_names_an_entry_changed_in_the_resolution(false),
+    cherry_pick_names_an_entry_changed_in_the_resolution(true),
+    cherry_pick_the_picked_manifest_taken_whole_reports_nothing_again,
     cherry_pick_project_conflict_keeps_a_manifest_comment(true),
     cherry_pick_project_conflict_keeps_a_manifest_comment(false),
     cherry_pick_project_conflict_aborts,
@@ -7770,6 +7773,20 @@ fn cherry_pick_a_manifest_comment_not_staged_at_another_files_stop_stays_in_the_
 #[test]
 fn cherry_pick_ends_in_a_member_a_later_manifest_edit_drops() {
     runner::run(scenarios::cherry_pick_ends_in_a_member_a_later_manifest_edit_drops())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn cherry_pick_names_an_entry_changed_in_the_resolution() {
+    for json in [false, true] {
+        runner::run(scenarios::cherry_pick_names_an_entry_changed_in_the_resolution(json))
+            .assert_fully_decided_green();
+    }
+}
+
+#[test]
+fn cherry_pick_the_picked_manifest_taken_whole_reports_nothing_again() {
+    runner::run(scenarios::cherry_pick_the_picked_manifest_taken_whole_reports_nothing_again())
         .assert_fully_decided_green();
 }
 

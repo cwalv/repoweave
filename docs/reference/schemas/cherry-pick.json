@@ -57,7 +57,7 @@
       }
     },
     "not_ported": {
-      "description": "Each change to a member entry or the top-level `history` the commit made that the port leaves to its setter.",
+      "description": "Each change to a member entry or the top-level `history` the commit made that the port leaves to its setter. With `--continue`, each one the resolved `rwv.toml` makes by hand, which the port sets back: `parent` and `here` are this branch's value, `rev` the resolved one.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/NotPortedOutput"

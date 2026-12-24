@@ -16228,7 +16228,8 @@ pub fn cherry_pick_a_comment_in_the_manifest_resolution_is_kept(
     steps.extend([
         Step::rwv(&ww("p"), &["cherry-pick", "--continue"])
             .expect(Exit::Succeeds)
-            .claim(Claim::OutputContains("ported")),
+            .claim(Claim::OutputContains("ported"))
+            .claim(Claim::OutputLacks("not-ported")),
         shown("HEAD:rwv.toml"),
         shown(":rwv.toml"),
     ]);
@@ -16245,6 +16246,58 @@ pub fn cherry_pick_a_comment_in_the_manifest_resolution_is_kept(
             .claim(Claim::OutputLine("+branch = \"main\"")),
     });
     scenario("cherry-pick a comment in the manifest resolution", steps)
+}
+
+/// [`PortedText::TablesChangedAtTheSameKey`], resolved to this branch's side
+/// with `lib`'s role and the top-level `history` changed by hand: the
+/// continue sets both back to this branch's and reports each `not-ported`
+/// with its setter.
+pub fn cherry_pick_names_an_entry_changed_in_the_resolution(json: bool) -> Scenario {
+    let stable_lib = declared_branch_text(Repo::Lib, "stable-lib");
+    let edit = |was: &str, now: &str| Step::hand_edit(&ww("p"), Repo::Proj, "rwv.toml", was, now);
+    let mut steps = text_merged_port(PortedText::TablesChangedAtTheSameKey);
+    steps.extend([
+        Step::rwv(&ww("p"), &["cherry-pick", "main"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked)),
+        Step::git(&ww("p"), Repo::Proj, &["checkout", "--ours", "rwv.toml"]),
+        edit(
+            &format!("{stable_lib}\nrole = \"owned\""),
+            &format!("{stable_lib}\nrole = \"fork\""),
+        ),
+        edit("[workweave]\n", "history = \"linear\"\n\n[workweave]\n"),
+        Step::rwv_printed_holding(&ww("p"), "git -C", "add").expect(Exit::Succeeds),
+    ]);
+    steps.push(match json {
+        false => Step::rwv(&ww("p"), &["cherry-pick", "--continue"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains(
+                "local/remotes/lib: not-ported role: owned -> fork in the resolved rwv.toml; \
+                 here owned",
+            ))
+            .claim(Claim::OutputContains(
+                "rwv member set-role local/remotes/lib fork",
+            ))
+            .claim(Claim::OutputContains(
+                "projects/proj: not-ported history: unset -> linear in the resolved rwv.toml; \
+                 here unset",
+            )),
+        true => Step::rwv(&ww("p"), &["cherry-pick", "--continue", "--json"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains(
+                "\"entry\": \"local/remotes/lib\",\n      \"field\": \"role\",\n      \
+                 \"parent\": \"owned\",\n      \"rev\": \"fork\",\n      \"here\": \"owned\"",
+            ))
+            .claim(Claim::OutputLacks("in the resolved rwv.toml")),
+    });
+    steps.push(
+        Step::git(&ww("p"), Repo::Proj, &["show", "HEAD:rwv.toml"])
+            .claim(Claim::OutputLacks("role = \"fork\""))
+            .claim(Claim::OutputLacks("history")),
+    );
+    scenario(
+        "cherry-pick names an entry changed in the resolution",
+        steps,
+    )
 }
 
 /// [`cherry_pick_a_key_the_text_merge_moved_stops`], abandoned.
@@ -20653,6 +20706,27 @@ pub fn cherry_pick_project_conflict_keeps_a_manifest_comment(staged: bool) -> Sc
         "cherry-pick project conflict with a manifest comment",
         steps,
     )
+}
+
+/// `cherry-pick-conflict` in the project repo, where the operator takes the
+/// picked commit's whole `rwv.toml`: the entry change that commit made was
+/// reported at the stop, and the continue does not report it again.
+pub fn cherry_pick_the_picked_manifest_taken_whole_reports_nothing_again() -> Scenario {
+    let mut steps = project_conflicting_port();
+    steps.extend([
+        Step::git(
+            &ww("p"),
+            Repo::Proj,
+            &["checkout", "main", "--", "rwv.toml", "notes.txt"],
+        ),
+        Step::rwv(&ww("p"), &["cherry-pick", "--continue"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("ported"))
+            .claim(Claim::OutputLacks("not-ported")),
+        Step::git(&ww("p"), Repo::Proj, &["show", "HEAD:rwv.toml"])
+            .claim(Claim::OutputLacks("recurse-submodules")),
+    ]);
+    scenario("cherry-pick the picked manifest taken whole", steps)
 }
 
 /// A port that copied onto `app` and stopped in the project repo, where the

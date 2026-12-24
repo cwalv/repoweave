@@ -181,8 +181,9 @@ branch's side, added a comment, marked it resolved and continued: rwv said
 and no file. The same happened to any edit of `rwv.toml` made while the
 cherry-pick was stopped on another project file. The continue now commits the
 `rwv.toml` you marked resolved, sets only what a cherry-pick never ports, the
-member entries and `history`, back to your branch's, and leaves every other
-line as you wrote it. As with every other file, an edit you saved after `git
+member entries and `history`, back to your branch's, reporting each one you
+changed by hand as `not-ported` with the verb that makes the change, and leaves
+every other line as you wrote it. As with every other file, an edit you saved after `git
 add`, or never added, is not in the commit and stays in the file; `--continue`
 used to write over it or commit it.
 

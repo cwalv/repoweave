@@ -39,8 +39,10 @@ moves, and all of them are reported together. Then, under an op record:
 (its declared branch, url, role, `history` or `recurse-submodules`, or the
 member added or removed) or to the top-level `history` is reported
 `not-ported`, with the parent's value, the commit's and this branch's, and the
-setter that would port it. This branch keeps its own. The other top-level
-tables, `[integrations]` and `[workweave]`, port as content.
+setter that would port it. This branch keeps its own. A continue reports the
+same way each one changed by hand in the resolved `rwv.toml`, which it sets
+back to this branch's. The other top-level tables, `[integrations]` and
+`[workweave]`, port as content.
 
 ## Refusals
 

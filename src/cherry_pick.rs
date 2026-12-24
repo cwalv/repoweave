@@ -66,7 +66,9 @@ pub struct CherryPickJsonOutput {
     /// Each member `--except` left out, with the tip recorded for it.
     pub excepted: Vec<ExceptedOutput>,
     /// Each change to a member entry or the top-level `history` the commit
-    /// made that the port leaves to its setter.
+    /// made that the port leaves to its setter. With `--continue`, each one
+    /// the resolved `rwv.toml` makes by hand, which the port sets back:
+    /// `parent` and `here` are this branch's value, `rev` the resolved one.
     pub not_ported: Vec<NotPortedOutput>,
     /// Each `owned` or `fork` member whose range starts past commits this
     /// branch holds no copy of, which the port does not bring.
@@ -367,8 +369,8 @@ fn pick(
     }
 }
 
-/// One change `<rev>` made to an entry or the top-level `history`, left to
-/// its setter.
+/// One change `<rev>`, or a hand resolution, made to an entry or the
+/// top-level `history`, left to its setter.
 struct NotPorted {
     repo: String,
     field: String,
@@ -390,10 +392,10 @@ impl NotPorted {
         }
     }
 
-    fn render(&self, vcs: &dyn Vcs) -> String {
+    fn render(&self, vcs: &dyn Vcs, made_in: &str) -> String {
         let shown = |v: &Option<String>| v.clone().unwrap_or_else(|| "none".to_owned());
         let mut text = format!(
-            "rwv {VERB}: {}: not-ported {}: {} -> {} in the commit; here {}\n",
+            "rwv {VERB}: {}: not-ported {}: {} -> {} in {made_in}; here {}\n",
             self.repo,
             self.field,
             shown(&self.parent),
@@ -506,6 +508,27 @@ fn not_ported(
     out
 }
 
+/// Each change a hand resolution of `rwv.toml` made to a member entry or the
+/// top-level `history` that the port sets back to `ours`. A value `theirs`
+/// holds came with the picked commit's text and is not one.
+fn set_back(
+    label: &str,
+    ours: &Manifest,
+    theirs: &Manifest,
+    resolved: &Manifest,
+) -> Vec<NotPorted> {
+    let whole = |change: &NotPorted| ["added", "removed"].contains(&change.field.as_str());
+    let from_theirs = not_ported(label, theirs, resolved, ours);
+    let mut changes = not_ported(label, ours, resolved, ours);
+    changes.retain(|change| {
+        from_theirs.iter().any(|other| {
+            other.repo == change.repo
+                && (other.field == change.field || whole(other) || whole(change))
+        })
+    });
+    changes
+}
+
 /// What the run is to do, judged whole before anything moves.
 struct Plan {
     record: PickRecord,
@@ -601,7 +624,7 @@ fn fresh(
     let report_not_ported = |reported: &mut CherryPickJsonOutput| {
         for change in &plan.not_ported {
             if output == OutputMode::Text {
-                eprint!("{}", change.render(vcs));
+                eprint!("{}", change.render(vcs, "the commit"));
             }
             reported.not_ported.push(change.output());
         }
@@ -1864,7 +1887,7 @@ fn act(
         })
         .collect();
     result?;
-    let made = commit_project(here, op, &ours, &pre_head, &mut record, output)?;
+    let made = commit_project(here, op, &ours, &pre_head, &mut record, output, reported)?;
     reported.commit = made.as_ref().map(ToString::to_string);
     if reported.carried.is_empty() {
         let before = pins_of(lock_at(here.vcs.as_ref(), views, &here.dir, &pre_head)?.as_ref());
@@ -2059,6 +2082,7 @@ fn commit_project(
     pre_head: &CommitId,
     record: &mut PickRecord,
     output: OutputMode,
+    reported: &mut CherryPickJsonOutput,
 ) -> anyhow::Result<Option<CommitId>> {
     let views = here.views;
     let vcs = here.vcs.as_ref();
@@ -2224,13 +2248,19 @@ fn commit_project(
             .handle(vcs, dir)?
             .next_commit_version(Manifest::FILE_NAME)?
             .ok_or_else(|| unreadable(&crate::project_merge::NO_MANIFEST_STAGED))?;
-        if let Err(error) = Manifest::in_checkout(&staged, dir) {
-            return Err(unreadable(&error));
-        }
+        let resolved = Manifest::in_checkout(&staged, dir).map_err(|error| unreadable(&error))?;
         crate::project_merge::refuse_unparseable_working_manifest(
             vcs, &label, dir, &resume, &staged,
         )?;
         if !crate::op_state::manifest_kept_working(&op.workspace) {
+            if settled_by_hand {
+                for change in set_back(&label, ours, &theirs, &resolved) {
+                    if output == OutputMode::Text {
+                        eprint!("{}", change.render(vcs, "the resolved rwv.toml"));
+                    }
+                    reported.not_ported.push(change.output());
+                }
+            }
             let hold = |m: &mut Manifest| {
                 m.history = ours.history;
                 m.keep_repositories_of(ours);
@@ -2373,4 +2403,47 @@ fn info_of(
             repo: dir.to_path_buf(),
             id: commit.to_string(),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(app: &str) -> Manifest {
+        Manifest::from_toml_str(&format!("[repositories]\n{app}")).unwrap()
+    }
+
+    fn app(branch: &str, role: &str) -> String {
+        format!(
+            "[repositories.\"github/acme/app\"]\ntype = \"git\"\n\
+             url = \"https://github.com/acme/app.git\"\nbranch = \"{branch}\"\nrole = \"{role}\"\n"
+        )
+    }
+
+    #[test]
+    fn a_resolution_is_named_for_what_neither_side_holds() {
+        let (stable, main) = (app("stable", "owned"), app("main", "owned"));
+        for (ours, theirs, resolved, named) in [
+            (stable.as_str(), main.as_str(), stable.as_str(), &[][..]),
+            (&stable, &main, &main, &[]),
+            (&stable, &main, &app("stable", "fork"), &["role"]),
+            (&stable, &main, &app("main", "fork"), &["role"]),
+            (&stable, &main, &app("other", "owned"), &["branch"]),
+            (&stable, &main, "", &["removed"]),
+            (&stable, "", "", &[]),
+            (&stable, "", &app("stable", "fork"), &["role"]),
+            ("", &main, &main, &[]),
+            ("", &main, &app("main", "fork"), &["added"]),
+            ("", "", &main, &["added"]),
+        ] {
+            let changes = set_back(
+                "projects/p",
+                &manifest(ours),
+                &manifest(theirs),
+                &manifest(resolved),
+            );
+            let fields: Vec<&str> = changes.iter().map(|c| c.field.as_str()).collect();
+            assert_eq!(fields, named, "{ours}\n{theirs}\n{resolved}");
+        }
+    }
 }
