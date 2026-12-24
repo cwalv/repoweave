@@ -134,6 +134,10 @@
 # signal or its bound, a refused run, a name that is no kind. It exits 0 only
 # when every kind passed. --kinds is refused with --tier or --stages.
 #
+# --deselect=<filterset>, with --kinds or --stages, leaves the tests the
+# nextest filterset matches out of the unit, contract and e2e stages; the kind
+# still runs, and passes on the tests left.
+#
 # A subset run's terminal line names its tier, if any, and the stages it ran,
 # so a log naming less than every default stage is never mistaken for a full
 # gate.
@@ -526,7 +530,7 @@ valid_shard() {
 }
 
 usage() {
-    printf 'Usage: %s [--tier=%s | --stages=%s | --kinds=%s] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" "$(join_by_comma "${KINDS[@]}")" >&2
+    printf 'Usage: %s [--tier=%s | --stages=%s | --kinds=%s] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N] [--deselect=<filterset>]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" "$(join_by_comma "${KINDS[@]}")" >&2
     printf '  fixup: %s (reuses the parent'"'"'s suite result: --reuses=<sha>)\n' "$(join_by_comma "${FIXUP_STAGES[@]}")" >&2
     printf '  docs: %s (a change under %s alone, against --base=<rev>)\n' "$(join_by_comma "${DOCS_STAGES[@]}")" "$(join_by_comma "${DOCS_TIER_PATHS[@]}")" >&2
     printf '  seat: %s\n' "$(join_by_comma "${SEAT_STAGES[@]}")" >&2
@@ -553,6 +557,7 @@ done
 [ -z "$kinds_given" ] || trap account_kinds EXIT
 reuses=""
 base=""
+deselect=""
 stages_csv="$(join_by_comma "${ALL_STAGES[@]}")"
 for arg in "$@"; do
     case "$arg" in
@@ -563,6 +568,14 @@ for arg in "$@"; do
             ;;
         --base=*)
             base="${arg#--base=}"
+            continue
+            ;;
+        --deselect=*)
+            deselect="${arg#--deselect=}"
+            [ -n "$deselect" ] || {
+                printf -- '--deselect names no filterset\n' >&2
+                exit 1
+            }
             continue
             ;;
         --test-shard=*)
@@ -664,6 +677,17 @@ elif [ -n "$base" ]; then
     exit 1
 fi
 
+case "$selector" in
+    --kinds=* | --stages=*) ;;
+    *)
+        if [ -n "$deselect" ]; then
+            printf -- '--deselect is for --kinds and --stages only\n' >&2
+            usage
+            exit 1
+        fi
+        ;;
+esac
+
 SUITE_STAGES=(test test-ambient-autocrlf)
 if [ -n "$test_shard" ] && [ -z "$selector" ] && [ "${test_shard%/*}" != 1 ]; then
     stages_csv="$(join_by_comma "${SUITE_STAGES[@]}")"
@@ -684,7 +708,7 @@ if [ -n "$kinds_given" ]; then
         : > "$unrun_file"
         kind_running="$kind"
         kind_status=0
-        RWV_GATE_WATCHED=$$ RWV_GATE_KIND_UNRUN_FILE="$unrun_file" "$0" "--stages=$(stage_of_kind "$kind")" ${test_shard:+"--test-shard=$test_shard"} || kind_status=$?
+        RWV_GATE_WATCHED=$$ RWV_GATE_KIND_UNRUN_FILE="$unrun_file" "$0" "--stages=$(stage_of_kind "$kind")" ${test_shard:+"--test-shard=$test_shard"} ${deselect:+"--deselect=$deselect"} || kind_status=$?
         kind_running=""
         if [ -s "$unrun_file" ]; then
             record_kind "$kind" "unrun-kind: $kind $(cat "$unrun_file")"
@@ -715,6 +739,8 @@ BUILD_ARGS=(--release --features test-pause)
 SUITE_ARGS=(--release --no-fail-fast --features test-pause)
 shard_args=()
 [ -z "$test_shard" ] || shard_args=(--partition "hash:$test_shard")
+deselect_args=()
+[ -z "$deselect" ] || deselect_args=(-E "not ($deselect)")
 
 run_stage() {
     is_one_of "$1" ${requested[@]+"${requested[@]}"}
@@ -1259,8 +1285,8 @@ fi
 
 for kind_stage in unit contract e2e; do
     if run_stage "$kind_stage"; then
-        header "cargo nextest run ${NEXTEST_CONFIG[*]} --profile kind-$kind_stage ${SUITE_ARGS[*]}${shard_args[*]:+ ${shard_args[*]}}"
-        with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" --profile "kind-$kind_stage" "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"}
+        header "cargo nextest run ${NEXTEST_CONFIG[*]} --profile kind-$kind_stage ${SUITE_ARGS[*]}${shard_args[*]:+ ${shard_args[*]}}${deselect_args[*]:+ ${deselect_args[*]}}"
+        with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" --profile "kind-$kind_stage" "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"} ${deselect_args[@]+"${deselect_args[@]}"}
     fi
 done
 

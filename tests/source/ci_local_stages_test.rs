@@ -4064,7 +4064,7 @@ fn the_suite_kinds_run_the_suite_through_their_profiles_and_stages() {
     );
 }
 
-/// Each kind is a profile `.config/nextest.toml` declares.
+/// Each kind is a profile `.config/nextest.toml` declares, writing its JUnit.
 #[test]
 fn every_suite_kind_is_a_nextest_profile() {
     let config = std::fs::read_to_string(repo_root().join(".config/nextest.toml")).unwrap();
@@ -4072,6 +4072,91 @@ fn every_suite_kind_is_a_nextest_profile() {
         assert!(
             config.contains(&format!("\n[profile.kind-{kind}]\n")),
             "no kind-{kind} profile"
+        );
+        assert!(
+            config.contains(&format!(
+                "\n[profile.kind-{kind}.junit]\npath = \"junit.xml\"\n"
+            )),
+            "kind-{kind} writes no JUnit"
+        );
+    }
+}
+
+#[test]
+fn a_deselection_leaves_its_tests_out_of_the_suite_kinds_alone() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let filterset =
+        "binary_id(=repoweave) & test(=a::b) | binary_id(=repoweave::sync) & test(=c::d)";
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &[
+            "--kinds=fmt,unit,contract,e2e",
+            &format!("--deselect={filterset}"),
+        ],
+        &[],
+    );
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    let suite_runs: Vec<&str> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("STUB_CARGO: nextest run "))
+        .collect();
+    let left_out = format!("-E not ({filterset})");
+    assert_eq!(
+        suite_runs,
+        ["unit", "contract", "e2e"].map(|kind| format!(
+            "--config-file .config/nextest.toml --profile kind-{kind} --release --no-fail-fast --features test-pause {left_out}"
+        )),
+        "{stdout}"
+    );
+    assert_eq!(
+        stdout.matches("STUB_CARGO: fmt --all -- --check").count(),
+        1,
+        "{stdout}"
+    );
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "passed-kind: fmt",
+            "passed-kind: unit",
+            "passed-kind: contract",
+            "passed-kind: e2e"
+        ],
+        "{stdout}"
+    );
+}
+
+#[test]
+fn a_deselection_is_refused_without_kinds_or_stages_and_when_empty() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    for (args, refusal) in [
+        (
+            &["--deselect=test(=a)"][..],
+            "--deselect is for --kinds and --stages only",
+        ),
+        (
+            &["--tier=seat", "--deselect=test(=a)"][..],
+            "--deselect is for --kinds and --stages only",
+        ),
+        (
+            &["--kinds=unit", "--deselect="][..],
+            "--deselect names no filterset",
+        ),
+    ] {
+        let out = run_ci_local(fixture.path(), stub.path(), args, &[]);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(
+            stderr_of(&out).contains(refusal),
+            "{args:?}: {}",
+            stderr_of(&out)
+        );
+        assert!(
+            !stdout_of(&out).contains("STUB_CARGO:"),
+            "{args:?}: {}",
+            stdout_of(&out)
         );
     }
 }
