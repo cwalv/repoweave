@@ -841,6 +841,10 @@ fn ci_local_beside_a_stub_wine_script() -> (tempfile::TempDir, PathBuf) {
     std::fs::create_dir_all(&scripts).unwrap();
     let ci_local = scripts.join("ci-local.sh");
     common::copy_executable(&ci_local_sh(), &ci_local);
+    common::copy_executable(
+        &repo_root().join("scripts/stage-env.sh"),
+        &scripts.join("stage-env.sh"),
+    );
     common::write_executable(&scripts.join("nextest-pinned.sh"), STUB_NEXTEST_PINNED);
     let wine = scripts.join("windows-wine.sh");
     common::write_executable(
@@ -1667,6 +1671,10 @@ fn ci_local_beside_a_stub_floor_script() -> (tempfile::TempDir, PathBuf) {
     std::fs::create_dir_all(&bin).unwrap();
     let ci_local = scripts.join("ci-local.sh");
     common::copy_executable(&ci_local_sh(), &ci_local);
+    common::copy_executable(
+        &repo_root().join("scripts/stage-env.sh"),
+        &scripts.join("stage-env.sh"),
+    );
     for (path, body) in [
         (
             scripts.join("nextest-pinned.sh"),
@@ -2157,8 +2165,9 @@ fn the_kill_matrix_stage_alone_turns_the_cells_on() {
 #[test]
 fn the_gate_turns_the_fsync_switch_off_for_every_stage_but_the_kill_matrix() {
     let script = std::fs::read_to_string(ci_local_sh()).unwrap();
+    let stage_env = std::fs::read_to_string(repo_root().join("scripts/stage-env.sh")).unwrap();
     assert_eq!(
-        script.matches("\"RWV_TEST_FSYNC=0\"").count(),
+        stage_env.matches("\"RWV_TEST_FSYNC=0\"").count(),
         1,
         "the stage environment sets it once"
     );

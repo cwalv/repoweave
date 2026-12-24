@@ -545,8 +545,8 @@ scripts that fill a cache under `$HOME` (`git-floor.sh`, `dist-pinned.sh`) run
 outside it; a compile inside that finds no cache server runs the compiler
 itself, since a server started there would keep the read-only view while
 serving every seat. On every host, namespace or not, each of those commands
-starts from an empty environment: the variables `STAGE_ENV_ALLOWED` in the
-script names, `CARGO_HOME` and `RUSTUP_HOME`, and a `HOME` made fresh inside
+starts from an empty environment: the variables `STAGE_ENV_ALLOWED` in
+`scripts/stage-env.sh` names, `CARGO_HOME` and `RUSTUP_HOME`, and a `HOME` made fresh inside
 the stage's temp dir holding a fixed git identity (`rwv test
 <test@rwv.invalid>`), with `XDG_CONFIG_HOME` beneath it. A git, XDG or
 identity variable set where the gate was started does not reach the suite,
@@ -555,6 +555,11 @@ run outside the gate. Where the namespace cannot be made (not Linux, no
 `unshare` with `--map-user`, unprivileged user namespaces refused) the run
 prints one `NOTICE: gate isolation is off` line naming why and runs the suite
 without it.
+
+`scripts/jj-suite.sh` sources the same `scripts/stage-env.sh`, so the suite on the
+jj engine starts from the same cleared environment and fresh `HOME`; what it
+sets for itself (`PATH`, `TMPDIR`, `RUSTUP_TOOLCHAIN`, `CARGO_TARGET_DIR`) is in
+the allowlist and passes.
 
 `scripts/ci-local.sh --test-shard=K/N` runs the K-th of N shares of the suite in
 every stage that runs it (`test`, `test-ambient-autocrlf`, `git-floor`), for a

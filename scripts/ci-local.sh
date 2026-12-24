@@ -186,7 +186,7 @@
 # `cargo metadata` names, CARGO_HOME and the stage's temp dir, as the user's
 # own uid. Where the namespace cannot be made, the run says so in one
 # `NOTICE: gate isolation is off` line naming why and runs without it. On
-# every host those stages start from an empty environment: STAGE_ENV_ALLOWED,
+# every host those stages start from an empty environment (scripts/stage-env.sh): STAGE_ENV_ALLOWED,
 # CARGO_HOME and RUSTUP_HOME, and a fresh HOME in the stage's temp dir holding
 # a fixed git identity.
 #
@@ -215,6 +215,8 @@ set -euo pipefail
 # harness, fails naming the tripwire instead of finding an installed rwv.
 PATH="$(cd "$(dirname "$0")" && pwd)/path-tripwire:$PATH"
 export PATH
+
+. "$(dirname "$0")/stage-env.sh"
 
 # The temp root every stage makes its fixtures under. A runner's TMPDIR is
 # used as given. With none, the root is under the user's cache directory, on
@@ -768,41 +770,6 @@ isolation_under_home() {
             "$isolation_home"/*) printf '%s\n' "$dir" ;;
         esac
     done
-}
-
-STAGE_ENV_ALLOWED=(
-    PATH TMPDIR RUST_TEST_THREADS LANG LC_ALL
-    RUSTUP_TOOLCHAIN CARGO_TARGET_DIR CARGO_INCREMENTAL
-    RUSTC_WRAPPER RWV_CACHE_BIN RWV_CACHE_TMPDIR SCCACHE_SERVER_PORT SCCACHE_SERVER_UDS
-    SystemRoot SYSTEMDRIVE windir ComSpec PATHEXT TEMP TMP ProgramData ProgramFiles
-)
-
-stage_env() {
-    local gate_home="$1/home" var
-    mkdir -p "$gate_home/.config"
-    printf '[user]\n\tname = rwv test\n\temail = test@rwv.invalid\n' >"$gate_home/.gitconfig"
-    stage_cleared=(env -i)
-    for var in "${STAGE_ENV_ALLOWED[@]}"; do
-        [ -n "${!var+set}" ] && stage_cleared+=("$var=${!var}")
-    done
-    stage_cleared+=(
-        "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
-        "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
-        "HOME=$gate_home" "XDG_CONFIG_HOME=$gate_home/.config"
-        "RWV_TEST_FSYNC=0"
-    )
-    case "$(uname -s)" in
-        MINGW* | MSYS* | CYGWIN*)
-            if command -v cygpath >/dev/null 2>&1; then
-                gate_home="$(cygpath -w "$gate_home")"
-            fi
-            stage_cleared+=(
-                "USERPROFILE=$gate_home"
-                "APPDATA=$gate_home\\AppData\\Roaming"
-                "LOCALAPPDATA=$gate_home\\AppData\\Local"
-            )
-            ;;
-    esac
 }
 
 isolated() {

@@ -6,6 +6,9 @@
 # usage: jj-suite.sh [--engine jj|git] [--threads N] <nextest args, e.g. --test sync>
 #        jj-suite.sh [...] all          every part, one after the other
 #
+# The run starts from the gate's cleared environment (scripts/stage-env.sh), with a
+# fresh HOME holding the gate's identity; what this script sets for itself passes.
+#
 # Exits 0 when no test failed that the list lacks. Prints those, and the listed ones
 # that ran and passed. Logs go to <seat>/.seat/. The git engine's list is empty.
 set -uo pipefail
@@ -18,7 +21,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ $# -gt 0 ] || { sed -n '2,11p' "$0"; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,14p' "$0"; exit 2; }
 seat="$(cd "$repo/../../.." && pwd -P)"; out=$seat/.seat; mkdir -p "$out"
 [ -d /opt/homebrew/opt/rustup/bin ] && PATH=/opt/homebrew/opt/rustup/bin:$PATH
 export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=$out/target-$engine # jj-lib needs a newer rustc than the pin
@@ -36,10 +39,12 @@ fi
 tmp="$(cd "${TMPDIR:-/tmp}" && pwd -P)/rwv-suite-$(basename "$seat")-$engine"; mkdir -p "$tmp"; export TMPDIR=$tmp
 features=test-pause; [ "$engine" = jj ] && features=jj-engine,test-pause
 known=$repo/tests/jj-known-failures.tsv; [ "$engine" = jj ] || known=/dev/null
+. "$repo/scripts/stage-env.sh"
+stage_env "$tmp"
 cd "$repo" || exit 1
 run() {
   local log; log=$out/suite-$engine-$(date +%H%M%S).log
-  nice -n 10 cargo nextest run --config-file .config/nextest.toml --release --features "$features" \
+  nice -n 10 "${stage_cleared[@]}" cargo nextest run --config-file .config/nextest.toml --release --features "$features" \
     --no-fail-fast --status-level all --final-status-level fail ${threads:+--test-threads "$threads"} "$@" > "$log" 2>&1
   python3 -I - "$log" "$known" <<'P'
 import re, sys
