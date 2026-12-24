@@ -1022,17 +1022,30 @@ pub(super) fn carry(
     to: &MergedTree,
 ) -> Result<Option<MergedTree>, VcsError> {
     let resolved_in_the_index = files.has_conflict() && !to.has_conflict();
-    if files.tree_ids() == from.tree_ids() || resolved_in_the_index {
+    if resolved_in_the_index {
         return Ok(Some(to.clone()));
     }
-    let merged = MergedTree::merge(Merge::from_vec(vec![
+    let merged = along(files, from, to)?;
+    Ok((!merged.has_conflict() || to.has_conflict()).then_some(merged))
+}
+
+/// The edits between `from` and `files`, on `to`, in conflict where they
+/// overlap what changed.
+pub(super) fn along(
+    files: &MergedTree,
+    from: &MergedTree,
+    to: &MergedTree,
+) -> Result<MergedTree, VcsError> {
+    if files.tree_ids() == from.tree_ids() {
+        return Ok(to.clone());
+    }
+    MergedTree::merge(Merge::from_vec(vec![
         (to.clone(), "the checkout's new commit".to_owned()),
         (from.clone(), "the commit the edits were made on".to_owned()),
         (files.clone(), "the edits".to_owned()),
     ]))
     .block_on()
-    .or_failed("carry the edits")?;
-    Ok((!merged.has_conflict() || to.has_conflict()).then_some(merged))
+    .or_failed("carry the edits")
 }
 
 pub(super) fn index_entries(
