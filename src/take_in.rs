@@ -234,6 +234,21 @@ pub(crate) fn composed_carries(
         .collect()
 }
 
+/// Each replay the op `owner` journaled, then each carry it composed, with the
+/// key of the record holding what it made of each commit.
+pub(crate) fn replays(
+    views: &crate::views::Views,
+    owner: &crate::op_state::OwnerRecord,
+    root: &Path,
+) -> Vec<(crate::op_state::Rebasing, RecordKey)> {
+    let rebases = owner.keyed_rebases().into_iter();
+    let carries = composed_carries(views, owner, root).into_iter();
+    rebases
+        .map(|replay| (replay.intent, replay.key))
+        .chain(carries.map(|carry| (carry.carrying.rebasing(), carry.record)))
+        .collect()
+}
+
 /// Each carry of the project's branch the op `owner` journaled whose replay
 /// has not composed, in the order journaled.
 pub(crate) fn uncomposed_project_carries(
@@ -253,7 +268,7 @@ pub(crate) fn uncomposed_project_carries(
         .collect()
 }
 
-fn carry_dir(
+pub(crate) fn carry_dir(
     owner: &crate::op_state::OwnerRecord,
     root: &Path,
     repo: &crate::manifest::RepoKey,

@@ -997,6 +997,7 @@ mod doctor_json {
                 workweave: None,
                 repo: RepoPath::new("github/a/b").expect("known-safe literal"),
                 kind,
+                moved: None,
             };
             let json = serde_json::to_value(ViolationOutput::from_violation(
                 v,
@@ -1027,6 +1028,7 @@ mod doctor_json {
                 workweave: Some(ww1()),
                 repo: RepoPath::new("github/a/b").expect("known-safe literal"),
                 kind,
+                moved: None,
             };
             let json = serde_json::to_value(ViolationOutput::from_violation(
                 v,
@@ -1243,6 +1245,10 @@ mod doctor_json {
             absolute_path: String,
             error: String,
         },
+        MarkedBare {
+            path: String,
+            absolute_path: String,
+        },
         ProjectsDirUnreadable {
             path: String,
             error: String,
@@ -1455,6 +1461,12 @@ mod doctor_json {
             absolute_path: String,
             pattern: String,
             driver: String,
+        },
+        OutdatedVcsTool {
+            tool: String,
+            absolute_path: String,
+            installed: String,
+            minimum: String,
         },
     }
 

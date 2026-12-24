@@ -141,8 +141,8 @@ fn fresh(
     let to = ProjectName::new(args.to)?;
     let sides = sides(ctx, from.clone(), to.clone())?;
     let to_dir = sides.destination_dir();
-    crate::diagnosis::settle_project_drift(views, &from, &from_dir)?;
-    crate::diagnosis::settle_project_drift(views, &to, &to_dir)?;
+    crate::uncommitted::settle_project_drift(views, &from, &from_dir)?;
+    crate::uncommitted::settle_project_drift(views, &to, &to_dir)?;
     crate::lock::refuse_unreadable_lock(&from_dir)?;
     crate::lock::refuse_unreadable_lock(&to_dir)?;
 

@@ -65,7 +65,7 @@ fn status_names_a_move_made_elsewhere_and_the_next_writing_verb_brings_it() {
     let said = common::cli::describe(&out);
     assert_unchanged(&before, &m.weave.workspace, &said);
     let moved = format!(
-        "its branch moved from {} to {} outside this checkout",
+        "its branch moved without its files from {}, where they stand, to {}",
         &m.from[..12],
         &m.to[..12]
     );
@@ -82,7 +82,9 @@ fn status_names_a_move_made_elsewhere_and_the_next_writing_verb_brings_it() {
     let holds = json["holds"].as_array().unwrap();
     assert_eq!(holds.len(), 1, "{said}");
     assert_eq!(holds[0]["state"], "moved", "{said}");
-    assert!(holds[0]["says"].as_str().unwrap().contains(&moved));
+    let says = holds[0]["says"].as_str().unwrap();
+    assert!(says.contains(&moved), "{said}");
+    assert!(says.contains("doctor --fix`"), "{said}");
 
     let out = common::cli::succeed(&["lock"], &m.weave.workspace);
     let said = common::cli::describe(&out);

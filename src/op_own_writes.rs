@@ -210,14 +210,20 @@ fn finish_linked(
                 continue;
             }
             match views.recover_linked(vcs.as_ref(), &store, &write.dir, RecoverHow::Resolve) {
-                Ok(crate::vcs::LinkedRecovered::Finished { kept }) => {
-                    report_kept(
-                        verb,
-                        &write.dir,
-                        kept.into_iter().map(|k| k.name.to_string()).collect(),
-                    );
+                Ok(crate::vcs::LinkedRecovered::Finished { kept, held }) => {
+                    let held = held.map(|k| k.name.to_string());
+                    let mut names: Vec<String> =
+                        kept.into_iter().map(|k| k.name.to_string()).collect();
+                    report_kept(verb, &write.dir, names.clone());
+                    if let Some(name) = held {
+                        eprintln!(
+                            "  what the checkout held is kept as restore point {name} \
+                             (`rwv restore-point list`)"
+                        );
+                        names.push(name);
+                    }
                     if let Some(key) = &stopped.key {
-                        op_state::linked_done(owner, key)?;
+                        op_state::linked_done(owner, key, &names)?;
                     }
                 }
                 Ok(_) => {}

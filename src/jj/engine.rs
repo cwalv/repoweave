@@ -2,9 +2,14 @@
 //! one transaction, and the checkout brought to what the transaction made.
 
 use super::present::merges::Stop;
-use super::present::{config, converting, dotjj, head, index, sparse, stops, unsupported};
+use super::present::names::{self, Names};
+use super::present::{
+    config, converting, dotjj, head, index, modes, sparse, status, stops, unsupported,
+};
 use super::records::Stored;
-use super::{changed_history, commit_id, failed, gix_at, oid, refit, OrFailed};
+use super::{
+    changed_history, commit_id, failed, gix_at, oid, other_versions, reach, refit, OrFailed,
+};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RecordKey, VcsError, Why};
 use jj_lib::backend::{
     CopyId, FileId, MillisSinceEpoch, Signature, SymlinkId, Timestamp, TreeValue,
@@ -32,7 +37,7 @@ use jj_lib::workspace::{
     DefaultWorkspaceLoaderFactory, LockedWorkspace, Workspace, WorkspaceLoaderFactory,
 };
 use pollster::FutureExt as _;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -103,7 +108,12 @@ pub(super) fn settings(repo: &gix::Repository) -> Result<UserSettings, VcsError>
             .set_value(key, value)
             .map_err(|e| failed("set jj up", e))?;
     }
-    for (key, value) in config::signing(repo) {
+    if modes::are_ignored(repo) {
+        layer
+            .set_value("working-copy.exec-bit-change", "ignore")
+            .map_err(|e| failed("set jj up", e))?;
+    }
+    for (key, value) in config::signing(repo)? {
         layer
             .set_value(key, value)
             .map_err(|e| failed("set jj up", e))?;
@@ -122,8 +132,10 @@ fn import_options() -> GitImportOptions {
 
 /// The checkout the store of `repo` lives in, which holds jj's own store.
 pub(super) fn home_of(repo: &gix::Repository) -> Result<PathBuf, VcsError> {
-    home_unless_bare(repo)?
-        .ok_or_else(|| failed("open the store's own checkout", "the store is bare"))
+    home_unless_bare(repo)?.ok_or_else(|| match config::marked_bare(repo) {
+        Some(home) => VcsError::marked_bare(home),
+        None => failed("open the store's own checkout", "the store is bare"),
+    })
 }
 
 /// [`home_of`]. A store that sits apart from its checkout does not name it:
@@ -163,6 +175,7 @@ impl Session {
         unsupported::at_open(&git, dir)?;
         let settings = settings(&git)?;
         let home = home_of(&git)?;
+        other_versions::refuse_a_newer(&home)?;
         let name = workspace_name(&git);
         super::pending::unmake_half_made(&home, git.common_dir())?;
         super::pending::unmake_half_made(dir, git.git_dir())?;
@@ -201,6 +214,7 @@ impl Session {
         let mut ws = load(&settings, dir)?;
         refit::record_place(ws.repo_loader(), &name, dir)?;
         let repo = latest(&ws, &git, &home)?;
+        let repo = other_versions::put_heads_back(repo, &git)?;
         refit::renew_unheld_record(&mut ws, &repo, &git)?;
         let healed = converting::heal(&mut ws, dir)?;
         let mut session = Self {
@@ -297,6 +311,7 @@ impl Session {
         if let Some(copy) = &left_stop {
             hide(tx.repo_mut(), copy);
         }
+        self.hide_let_go(tx.repo_mut(), wc.as_ref().filter(|_| moved))?;
         if tx.repo().has_changes() {
             self.repo = tx
                 .commit(TAKE_IN)
@@ -612,7 +627,7 @@ impl Session {
                     &split(&self.git, &files.tree(), self.repo.as_ref())?.0,
                 ),
                 Some(stop) => {
-                    super::checkout::leave(&self.git, &self.dir, &stop.left)?;
+                    super::checkout::leave(&self.git, &self.dir, stop)?;
                     let merged = index::entries_of_tree(&self.git, stop.tree)?;
                     index::reset_unmerged(&self.git, &merged, &stop.stages)
                 }
@@ -622,18 +637,27 @@ impl Session {
 
     /// Have jj write, of the files `settle` brings, those git would write.
     pub(super) fn hold_file_set(&mut self, settle: &Settle) -> Result<(), VcsError> {
-        let (gains, conflicts) = match (&settle.files, &settle.stop) {
-            (Some(_), Some(stop)) => (
+        let (gains, conflicts) = self.brought(settle)?;
+        self.hold_files(&gains, &conflicts)
+    }
+
+    /// What `settle` leaves in the checkout: the files that are merged, and
+    /// the versions of each path in conflict.
+    fn brought(
+        &self,
+        settle: &Settle,
+    ) -> Result<(index::Entries, BTreeMap<String, index::Stages>), VcsError> {
+        match (&settle.files, &settle.stop) {
+            (Some(_), Some(stop)) => Ok((
                 index::entries_of_tree(&self.git, stop.tree)?,
                 stop.stages.clone(),
-            ),
-            (Some(files), None) => split(&self.git, &files.tree(), self.repo.as_ref())?,
-            (None, _) => (
+            )),
+            (Some(files), None) => split(&self.git, &files.tree(), self.repo.as_ref()),
+            (None, _) => Ok((
                 index_entries(&self.git, settle.to.commit())?,
                 Default::default(),
-            ),
-        };
-        self.hold_files(&gains, &conflicts)
+            )),
+        }
     }
 
     fn hold_files(
@@ -665,47 +689,48 @@ impl Session {
         from: &Option<CommitId>,
         settle: &Settle,
     ) -> Result<Vec<Held>, VcsError> {
-        match (&settle.files, settle.to.commit()) {
-            (None, Some(at)) => self.in_the_way_of(from, index_entries(&self.git, Some(at))?),
-            _ => Ok(Vec::new()),
-        }
+        let (mut gains, conflicts) = self.brought(settle)?;
+        // No file that stands there holds what a stop leaves.
+        let written = (gix::index::entry::Mode::FILE, self.git.object_hash().null());
+        gains.extend(conflicts.into_keys().map(|path| (path, written)));
+        self.in_the_way_of(&index_entries(&self.git, from.as_ref())?, gains)
     }
 
-    /// [`Session::in_the_way`], of a move to the files `gains`.
+    /// [`Session::in_the_way`], of a move from the files `have` to `gains`.
     pub(super) fn in_the_way_of(
         &self,
-        from: &Option<CommitId>,
+        have: &index::Entries,
         gains: index::Entries,
     ) -> Result<Vec<Held>, VcsError> {
-        let have = index_entries(&self.git, from.as_ref())?;
         let state = index::open(&self.git)?;
         let staged = index::staged(&state);
-        let mut held = Vec::new();
-        for (path, entry) in gains {
-            if have.contains_key(&path) || staged.contains_key(&path) {
+        let added = |path: &&String| {
+            !have.contains_key(*path)
+                && !staged.contains_key(*path)
+                && names::occupied(&self.dir, path)
+        };
+        let added: Vec<&String> = gains.keys().filter(added).collect();
+        if added.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut held = BTreeSet::new();
+        let names = Names::new(&self.dir, have.keys().chain(staged.keys()));
+        for path in added {
+            if index::stored(&self.git, &state, path)?.as_ref() == gains.get(path) {
                 continue;
             }
-            let at = self.dir.join(&path);
-            let stands = match index::cut_off_by(&self.dir, &path) {
-                Some(above) => !have.contains_key(above),
-                None => {
-                    let replaced_whole = at.is_dir()
-                        && index::files_under(&self.dir, &path)
-                            .iter()
-                            .all(|file| have.contains_key(file));
-                    at.symlink_metadata().is_ok()
-                        && !replaced_whole
-                        && index::stored(&self.git, &state, &path)? != Some(entry)
+            held.extend(names.in_the_way(path));
+            // The path is to take the file of another that stays, whose edit nothing would hold.
+            if let Some(other) = names.owner(path).filter(|other| gains.contains_key(*other)) {
+                let edited = index::stored(&self.git, &state, other)?.as_ref() != have.get(other);
+                if names.is_spelled(path) && edited {
+                    held.insert(path.clone());
                 }
-            };
-            if stands {
-                held.push(Held {
-                    path,
-                    why: HeldWhy::InTheWay,
-                });
             }
         }
-        Ok(held)
+        let why = HeldWhy::InTheWay;
+        let held = held.into_iter().map(|path| Held { path, why });
+        status::telling_ignored(&self.git, held.collect())
     }
 
     /// Advance the branch the checkout is on to `id`, a commit of what it
@@ -911,12 +936,9 @@ pub(super) fn refuse_conflicted(
 ) -> Result<(), VcsError> {
     let mut brought = vec![oid(to)];
     if let Some(from) = from {
-        let walk = git.rev_walk([oid(to)]).with_hidden([oid(from)]).all();
-        brought = walk
-            .or_failed("walk history")?
-            .map(|info| info.map(|info| info.id))
-            .collect::<Result<_, _>>()
-            .or_failed("walk history")?;
+        brought = reach::beyond(git, [oid(to)], [oid(from)], reach::Parents::All)?
+            .map(|info| Ok(info?.id))
+            .collect::<Result<_, VcsError>>()?;
     }
     for id in brought {
         let commit = git.find_commit(id).or_failed("read a commit")?;
@@ -1079,17 +1101,22 @@ pub(super) fn load(settings: &UserSettings, dir: &Path) -> Result<Workspace, Vcs
         .or_failed("open jj's workspace")
 }
 
-/// Refuse what [`Session::open`] refuses of jj's store, for a verb that only
-/// reads. Where jj has no store yet, or a half-made one, the next write makes
-/// it.
-pub(super) fn refuse_a_store_ahead_of_git(git: &gix::Repository) -> Result<(), VcsError> {
+/// Refuse a store that lacks what jj names, as [`Session::open`] does, for a
+/// verb that only reads, and say what a write there would first put back or
+/// refuse over. Where jj has no store yet, or a half-made one, the next write
+/// makes it.
+pub(super) fn read_store(git: &gix::Repository) -> Result<Option<String>, VcsError> {
     let Some(home) = home_unless_bare(git)?.filter(|home| home.join(".jj").exists()) else {
-        return Ok(());
+        return Ok(None);
     };
-    match load(&settings(git)?, &home) {
-        Ok(ws) => changed_history::refuse_commits_git_lacks(ws.repo_loader(), git, &home),
-        Err(_) => Ok(()),
+    if let Some(newer) = other_versions::written_by_a_newer(&home) {
+        return Ok(Some(newer));
     }
+    let Ok(ws) = load(&settings(git)?, &home) else {
+        return Ok(None);
+    };
+    changed_history::refuse_commits_git_lacks(ws.repo_loader(), git, &home)?;
+    other_versions::heads_to_put_back(ws.repo_loader(), git, &home)
 }
 
 /// The store of `ws`, whose checkout is `home`, at jj's latest operation.
@@ -1099,7 +1126,7 @@ fn latest(
     home: &Path,
 ) -> Result<Arc<ReadonlyRepo>, VcsError> {
     changed_history::refuse_commits_git_lacks(ws.repo_loader(), git, home)?;
-    ws.load_at_head().block_on().or_failed("open jj's store")
+    other_versions::load_at_head(ws.repo_loader(), Some(ws.workspace_name()), home)
 }
 
 /// The edits between `from` and `files`, on `to`; `None` where they overlap
@@ -1154,7 +1181,9 @@ fn index_entry(value: &TreeValue) -> Option<(gix::index::entry::Mode, gix::Objec
     })
 }
 
-fn tree_value((mode, id): &(gix::index::entry::Mode, gix::ObjectId)) -> Option<TreeValue> {
+pub(super) fn tree_value(
+    (mode, id): &(gix::index::entry::Mode, gix::ObjectId),
+) -> Option<TreeValue> {
     use gix::index::entry::Mode;
     let file = |executable| TreeValue::File {
         id: FileId::from_bytes(id.as_bytes()),

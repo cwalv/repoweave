@@ -78,7 +78,7 @@ pub(in crate::jj) fn clear_left_out<'a>(
 /// A `jj` command writes the index without that mark, and git then reads
 /// each such path as deleted.
 pub(in crate::jj) fn mark_left_out(repo: &gix::Repository) -> Result<(), VcsError> {
-    if repo.git_dir().join("index.lock").exists() {
+    if !has_rules(repo) || repo.git_dir().join("index.lock").exists() {
         return Ok(());
     }
     let mut index = index::open(repo)?;

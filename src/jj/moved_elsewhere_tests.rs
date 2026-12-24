@@ -359,9 +359,9 @@ fn a_verb_that_only_reads_names_where_jj_moved_a_checkout_on_no_branch_and_write
 
     assert!(before == state(&at), "a read wrote something");
     assert_eq!(view.on.commit().map(|c| c.as_str()), Some(old.as_str()));
-    let said = crate::check::what_waits(&at.side, &view).unwrap();
+    let said = crate::uncommitted::what_waits(&at.side, &view).unwrap();
     let moved = format!(
-        "what it stands on moved from {} to {}",
+        "what it stands on moved without its files from {}, where they stand, to {}",
         &old[..12],
         &new[..12]
     );
@@ -390,6 +390,15 @@ fn a_file_git_does_not_track_where_the_move_adds_one_refuses_naming_it() {
     rebase_b_onto_main(&at);
     let said = refused(&at);
     assert!(said.contains("overwritten: new."), "{said}");
+}
+
+#[test]
+fn an_ignored_file_where_the_move_adds_one_refuses_naming_it() {
+    let at = two_checkouts();
+    std::fs::write(at.home.join(".git/info/exclude"), "new\n").unwrap();
+    write(&at.side, "new", "mine\n");
+    rebase_b_onto_main(&at);
+    assert!(refused(&at).contains("new"));
 }
 
 #[test]

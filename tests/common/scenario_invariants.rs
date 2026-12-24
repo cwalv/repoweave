@@ -6,7 +6,9 @@
 //!   may still hold it; that is the case this exists to report. A project
 //!   commit that changes only `rwv.lock`, or nothing (a lock-only commit a
 //!   replay kept before rwv wrote its lock), is derived state rwv re-creates
-//!   when it relocks, and is left to the two pin checks.
+//!   when it relocks, and is left to the two pin checks. A commit only jj's
+//!   keep refs reached is no version either where jj no longer lists it, or
+//!   where it holds nothing: no description and no change.
 //! - **unresolved pin**: an `rwv.lock` entry whose commit no ref reaches in
 //!   the repository that backs that member where the lock sits: a machine's
 //!   canonical clone for a lock on that machine, the remote the entry's own
@@ -350,6 +352,7 @@ pub type Records = BTreeMap<String, Record>;
 pub struct Snapshot {
     reachable: BTreeMap<Repo, BTreeSet<String>>,
     reachable_in_store: BTreeMap<PathBuf, BTreeSet<String>>,
+    kept_by_jj_for_itself: BTreeSet<String>,
     pub pins: BTreeMap<LockSite, Pins>,
     pin_urls: BTreeMap<LockSite, BTreeMap<Repo, String>>,
     pub declares: BTreeMap<LockSite, BTreeMap<Repo, Declaration>>,
@@ -445,6 +448,70 @@ impl Snapshot {
 /// a commit only a record reaches counts as reached by nothing.
 const RECORDS_EXCLUDED: &str = "--exclude=refs/rwv/records/*";
 
+/// The commits of `dir` only jj's keep refs reach that are nobody's work:
+/// those jj no longer lists, and those that hold nothing, with no description
+/// and the tree of their parent, or an empty one on none.
+fn kept_by_jj_for_itself(sandbox: &Sandbox, dir: &Path) -> BTreeSet<String> {
+    if tips(sandbox, dir, "refs/jj/keep/").is_empty() {
+        return BTreeSet::new();
+    }
+    let reached = |args: &[&str]| -> BTreeSet<String> {
+        let listed = sandbox.git_ok(dir, args);
+        listed.lines().map(str::to_owned).collect()
+    };
+    let elsewhere = reached(&["rev-list", "--exclude=refs/jj/keep/*", "--all"]);
+    let shown = heads_of_jjs_log(dir).map(|heads| {
+        let mut args = vec!["rev-list", "--ignore-missing"];
+        args.extend(heads.iter().map(String::as_str));
+        match heads.is_empty() {
+            true => BTreeSet::new(),
+            false => reached(&args),
+        }
+    });
+    reached(&["rev-list", "--all"])
+        .difference(&elsewhere)
+        .filter(|commit| {
+            if shown.as_ref().is_some_and(|shown| !shown.contains(*commit)) {
+                return true;
+            }
+            let said = sandbox.git_ok(dir, &["log", "-1", "--format=%B", commit]);
+            let show = ["show", "-m", "--name-only", "--format=", commit];
+            said.is_empty() && sandbox.git_ok(dir, &show).is_empty()
+        })
+        .cloned()
+        .collect()
+}
+
+/// The heads jj lists in the store at `dir`, `None` where it is not jj's.
+#[cfg(feature = "jj-engine")]
+fn heads_of_jjs_log(dir: &Path) -> Option<BTreeSet<String>> {
+    use jj_lib::object_id::ObjectId as _;
+    use pollster::FutureExt as _;
+    if !dir.join(".jj").join("repo").exists() {
+        return None;
+    }
+    let ws = super::jj_command::jj_workspace(dir);
+    let jj = ws.repo_loader();
+    let latest = jj.op_heads_store().get_op_heads().block_on().unwrap();
+    let mut heads = BTreeSet::new();
+    for operation in latest {
+        let operation = jj.load_operation(&operation).block_on().unwrap();
+        let view = operation.view().block_on().unwrap();
+        let listed = view.heads().iter();
+        heads.extend(
+            listed
+                .filter(|head| *head != jj.store().root_commit_id())
+                .map(|head| head.hex()),
+        );
+    }
+    Some(heads)
+}
+
+#[cfg(not(feature = "jj-engine"))]
+fn heads_of_jjs_log(_dir: &Path) -> Option<BTreeSet<String>> {
+    None
+}
+
 fn tips(sandbox: &Sandbox, dir: &Path, prefix: &str) -> BTreeMap<String, String> {
     sandbox
         .git_ok(
@@ -469,6 +536,8 @@ pub fn snapshot(sandbox: &Sandbox) -> Snapshot {
                 .map(str::to_owned)
                 .collect();
             commits.extend(listed.iter().cloned());
+            snap.kept_by_jj_for_itself
+                .extend(kept_by_jj_for_itself(sandbox, &dir));
             snap.reachable_in_store.insert(dir.clone(), listed);
             let heads: BTreeMap<String, String> = tips(sandbox, &dir, "refs/heads/")
                 .into_iter()
@@ -867,6 +936,9 @@ pub fn stranded(
         let surviving = reachable_patch_ids(sandbox, *repo);
         for commit in lost {
             if repo.is_project() && touches_only_the_lock(sandbox, *repo, commit) {
+                continue;
+            }
+            if before.kept_by_jj_for_itself.contains(commit) {
                 continue;
             }
             let equivalent =

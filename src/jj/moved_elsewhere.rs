@@ -5,7 +5,7 @@
 
 use super::engine::{self, jj_id, rwv_id, Session, Settle};
 use super::present::{head, stops};
-use super::{commit_id, failed, gix_at, OrFailed};
+use super::{commit_id, failed, gix_at, other_versions, OrFailed};
 use crate::git::shared::checkout_record;
 use crate::vcs::{CommitId, Held, HeldWhy, On, RawRefName, VcsError, Why};
 use gix::bstr::ByteSlice as _;
@@ -181,7 +181,7 @@ fn commit_moved_to(
 
 /// [`Session::moved_elsewhere`] for a verb that writes nothing: by jj's store
 /// as its last operation left it. Operations made apart, which only a write
-/// joins, say nothing yet.
+/// joins, say nothing yet, nor does a store a newer jj wrote to.
 pub(super) fn moved_to(git: &gix::Repository, dir: &Path) -> Result<Option<On>, VcsError> {
     if waits(git.git_dir())? {
         return Ok(None);
@@ -190,6 +190,9 @@ pub(super) fn moved_to(git: &gix::Repository, dir: &Path) -> Result<Option<On>, 
         return on_branch(git, name).map(Some);
     }
     if head::symbolic(&head::head_text(git.git_dir())?).is_some() || !dir.join(".jj").exists() {
+        return Ok(None);
+    }
+    if engine::home_unless_bare(git)?.is_some_and(|home| other_versions::is_by_a_newer(&home)) {
         return Ok(None);
     }
     let Ok(workspace) = engine::load(&engine::settings(git)?, dir) else {

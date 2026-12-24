@@ -23,7 +23,7 @@ use repoweave::git::git_vcs;
 use repoweave::manifest::{ProjectName, WorkweaveId, WorkweaveName};
 use repoweave::vcs::{
     ContentIdentity, DerivedContentPolicy, EphemeralRefName, FoundBranch, Holding, Placer, Placing,
-    RawRefName, RefOrigin, ResolvedRevisionId, TrackedFile, Vcs,
+    RawRefName, RefOrigin, ResolvedRevisionId, ShareableFile, Vcs,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -309,10 +309,13 @@ impl Update {
                         w.after.id().as_str(),
                     ],
                 );
-                let reading =
-                    repoweave::check::read_drift(vcs, &repoweave::views::Views::new(), updater)
-                        .unwrap();
-                repoweave::check::refresh_drift(
+                let reading = repoweave::uncommitted::read_drift(
+                    vcs,
+                    &repoweave::views::Views::new(),
+                    updater,
+                )
+                .unwrap();
+                repoweave::uncommitted::refresh_drift(
                     vcs,
                     &repoweave::views::Views::new(),
                     updater,
@@ -526,8 +529,8 @@ struct ByHand {
 }
 
 impl Placer for ByHand {
-    fn plan(&mut self, _dest: &Path, wanted: &[&TrackedFile], _: Placing, holding: &Holding<'_>) {
-        let asked: Vec<&TrackedFile> = wanted
+    fn plan(&mut self, _dest: &Path, wanted: &[&ShareableFile], _: Placing, holding: &Holding<'_>) {
+        let asked: Vec<&ShareableFile> = wanted
             .iter()
             .copied()
             .filter(|f| self.placed.contains(&f.path))
@@ -536,7 +539,7 @@ impl Placer for ByHand {
         let wanted = identities(wanted.iter().map(|f| (*f).clone()).collect());
         for path in &self.placed {
             assert!(
-                wanted[path].is_some() && wanted[path] == offered[path],
+                wanted.contains_key(path) && wanted.get(path) == offered.get(path),
                 "fixture check: {path} is not shareable from the source"
             );
         }
@@ -556,14 +559,22 @@ impl Placer for ByHand {
     }
 }
 
-fn identities(files: Vec<TrackedFile>) -> BTreeMap<String, Option<ContentIdentity>> {
-    files
-        .into_iter()
-        .map(|f| {
-            let identity = f.identity().cloned();
-            (f.path, identity)
-        })
-        .collect()
+fn identities(files: Vec<ShareableFile>) -> BTreeMap<String, ContentIdentity> {
+    files.into_iter().map(|f| (f.path, f.identity)).collect()
+}
+
+/// Notes the identity of every file a placement offers, and places none.
+#[derive(Default)]
+struct Offered(BTreeMap<String, ContentIdentity>);
+
+impl Placer for Offered {
+    fn plan(&mut self, _dest: &Path, wanted: &[&ShareableFile], _: Placing, _: &Holding<'_>) {
+        self.0 = identities(wanted.iter().map(|f| (*f).clone()).collect());
+    }
+
+    fn place(&mut self, _dest: &Path, _path: &str, _: Placing) -> bool {
+        false
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -610,17 +621,25 @@ fn equal_identities_check_out_to_equal_bytes() {
             &workspace,
             &["config", "--worktree", "core.autocrlf", autocrlf],
         );
-        let tracked = vcs.open(&workspace).unwrap().tracked().unwrap();
-        for file in &tracked {
-            std::fs::remove_file(workspace.join(&file.path)).unwrap();
+        let checkout = vcs.open(&workspace).unwrap();
+        let tracked: Vec<String> = checkout
+            .tracked()
+            .unwrap()
+            .into_iter()
+            .map(|f| f.path)
+            .collect();
+        for path in &tracked {
+            std::fs::remove_file(workspace.join(path)).unwrap();
         }
         common::git_in(&workspace, &["checkout-index", "-a", "-u"]);
-        for file in tracked {
+        let mut offered = Offered::default();
+        checkout.place(&mut offered, &tracked).unwrap();
+        for path in tracked {
             checked_out.push(CheckedOut {
                 workspace: name,
-                bytes: std::fs::read(workspace.join(&file.path)).unwrap(),
-                identity: file.identity().cloned(),
-                path: file.path,
+                bytes: std::fs::read(workspace.join(&path)).unwrap(),
+                identity: offered.0.get(&path).cloned(),
+                path,
             });
         }
     }

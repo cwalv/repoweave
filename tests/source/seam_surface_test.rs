@@ -45,10 +45,24 @@ const SEAM: &[Trait] = &[
             ),
             ("clone_repo", Extra("the designed clone, by the name it was built under")),
             (
+                "mend_marked_bare",
+                Extra(
+                    "the repair of a clone `open` refuses as marked bare, which no handle \
+                     exists to make",
+                ),
+            ),
+            (
                 "has_commit_identity",
                 Extra(
                     "the VCS's settings, read before the repository a verb commits in exists, \
                      where no view can hold them",
+                ),
+            ),
+            (
+                "outdated_tool",
+                Extra(
+                    "the tool people run beside rwv on the same stores, asked by doctor alone \
+                     and of the whole host, which no view covers",
                 ),
             ),
         ],
@@ -61,6 +75,13 @@ const SEAM: &[Trait] = &[
             ("view", Designed),
             ("history", Designed),
             ("display_names", Designed),
+            (
+                "listed_beyond",
+                Extra(
+                    "the commits the VCS lists to its user that no ref holds, read only where \
+                     a store is judged for removal, so no view pays for it",
+                ),
+            ),
             ("move_branch", Designed),
             ("set_takes_in_from", Designed),
             ("rename_branch", Designed),
@@ -74,6 +95,10 @@ const SEAM: &[Trait] = &[
             ("record", Designed),
             ("release", Designed),
             ("fetch", Designed),
+            (
+                "take_tags",
+                Extra("the tag half of a fetch: moves the tags core judged no live lock pins"),
+            ),
             ("take_from", Designed),
             ("push", Designed),
             ("add_remote", Designed),
@@ -94,6 +119,13 @@ const SEAM: &[Trait] = &[
             (
                 "shared_dir",
                 Extra("where rwv's own files live beside a store, which is the backend's to know"),
+            ),
+            (
+                "refuse_unconverted",
+                Extra(
+                    "the commits of a landing that hold a file otherwise than the VCS stores \
+                     it, which only a backend another tool writes beside can have",
+                ),
             ),
             (
                 "write_commit",

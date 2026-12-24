@@ -2,6 +2,8 @@
 //! operations; what makes a member read as plain git to a git user is below
 //! `present`.
 
+#[cfg(test)]
+mod blobs_tests;
 mod by_git;
 mod capture;
 mod changed_history;
@@ -13,14 +15,24 @@ mod converting_tests;
 mod engine;
 mod history;
 mod integrate;
+mod let_go;
+mod listed;
+#[cfg(test)]
+mod listed_tests;
 mod moved_elsewhere;
 #[cfg(test)]
 mod moved_elsewhere_tests;
+#[cfg(test)]
+mod names_tests;
+mod other_versions;
+#[cfg(test)]
+mod other_versions_tests;
 mod pending;
 #[cfg(test)]
 mod pointer_tests;
 mod present;
 mod project;
+mod reach;
 mod records;
 mod refit;
 #[cfg(test)]
@@ -28,11 +40,16 @@ mod refit_tests;
 mod restore;
 #[cfg_attr(not(test), expect(dead_code, reason = "no verb reverts yet"))]
 mod revert;
+mod set_aside;
+#[cfg(test)]
+mod set_aside_tests;
 #[cfg(test)]
 mod sparse_tests;
 mod store;
 #[cfg(test)]
 mod store_tests;
+#[cfg(all(test, unix))]
+mod unconverted_tests;
 #[cfg(test)]
 mod unsupported_tests;
 
@@ -102,12 +119,27 @@ impl Vcs for JjVcs {
         })
     }
 
+    fn outdated_tool(&self) -> Option<crate::vcs::OutdatedTool> {
+        other_versions::too_old_on_path()
+    }
+
     fn open(&self, dir: &Path) -> Result<Checkout, VcsError> {
         let checkout = checkout::open(dir)?;
-        if !crate::engine::only_reads() && moved_elsewhere::branch_let_go(dir)?.is_some() {
+        if !crate::engine::only_reads()
+            && (moved_elsewhere::branch_let_go(dir)?.is_some() || set_aside::lost_its_store(dir)?)
+        {
             engine::Session::open(dir)?;
         }
         Ok(checkout)
+    }
+
+    fn mend_marked_bare(&self, dir: &Path) -> Result<(), VcsError> {
+        match checkout::open(dir) {
+            Err(e) if e.is_marked_bare() => {
+                present::config::mark_not_bare(gix_at(dir)?.common_dir())
+            }
+            opened => opened.map(drop),
+        }
     }
 
     fn open_store(&self, at: &Path) -> Result<Store, VcsError> {

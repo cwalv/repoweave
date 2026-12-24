@@ -88,7 +88,18 @@ fn statuses_per_dir(
     at: &Path,
     args: &[&str],
 ) -> std::collections::BTreeMap<PathBuf, usize> {
-    let trace = sb.root.join("trace2-status");
+    started_per_dir(sb, at, args, "status")
+}
+
+/// How many git `command`s each directory had run in it by `rwv <args>` at
+/// `at`.
+fn started_per_dir(
+    sb: &Sandbox,
+    at: &Path,
+    args: &[&str],
+    command_name: &str,
+) -> std::collections::BTreeMap<PathBuf, usize> {
+    let trace = sb.root.join("trace2-commands");
     let _ = std::fs::remove_file(&trace);
     let out = sb
         .rwv_command(at, args)
@@ -130,7 +141,7 @@ fn statuses_per_dir(
     }
     let mut counted = std::collections::BTreeMap::new();
     for (sid, dir) in worktree {
-        if command.get(&sid).is_some_and(|name| name == "status") {
+        if command.get(&sid).is_some_and(|name| name == command_name) {
             *counted.entry(dir).or_insert(0) += 1;
         }
     }
@@ -251,6 +262,46 @@ fn doctor_all_reads_each_checkouts_status_once() {
     );
     let twice: Vec<_> = counted.iter().filter(|(_, n)| **n > 1).collect();
     assert!(twice.is_empty(), "{twice:?}");
+}
+
+/// `doctor` judges and `doctor --fix` settles a member's file permissions
+/// from the record and each file's metadata: no git it starts in a member
+/// checkout of any workspace reads a file's attributes or content.
+#[test]
+fn doctor_judges_and_settles_permissions_without_reading_attributes_or_content() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let w = weave();
+    let file = common::under(&w.sibling, &Repo::App.rel_path()).join("README");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let primary = w.sb.place_root(&a());
+    let is_project_repo =
+        |dir: &Path| dir.parent().and_then(Path::file_name) == Some("projects".as_ref());
+    let scanned = |at: &Path, args: &[&str]| -> Vec<(&'static str, PathBuf)> {
+        ["check-attr", "hash-object"]
+            .into_iter()
+            .flat_map(|command| {
+                started_per_dir(&w.sb, at, args, command)
+                    .into_keys()
+                    .filter(|dir| !is_project_repo(dir))
+                    .map(move |dir| (command, dir))
+            })
+            .collect()
+    };
+
+    assert_eq!(scanned(&primary, &["doctor", "--all"]), vec![]);
+    assert!(
+        kinds(&w.sb, &primary, &["--all"])
+            .iter()
+            .any(|(kind, ww)| kind == "member-permissions" && ww.ends_with("w2")),
+        "fixture check: doctor --all did not judge the read-only file"
+    );
+    assert_eq!(scanned(&w.sibling, &["doctor", "--fix"]), vec![]);
+    assert_ne!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o200,
+        0,
+        "fixture check: doctor --fix did not settle the read-only file"
+    );
 }
 
 /// A bare `rwv doctor` in the primary starts no git in any checkout of a

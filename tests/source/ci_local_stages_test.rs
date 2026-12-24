@@ -841,6 +841,10 @@ fn ci_local_beside_a_stub_wine_script() -> (tempfile::TempDir, PathBuf) {
     std::fs::create_dir_all(&scripts).unwrap();
     let ci_local = scripts.join("ci-local.sh");
     common::copy_executable(&ci_local_sh(), &ci_local);
+    common::copy_executable(
+        &repo_root().join("scripts/stage-env.sh"),
+        &scripts.join("stage-env.sh"),
+    );
     common::write_executable(&scripts.join("nextest-pinned.sh"), STUB_NEXTEST_PINNED);
     let wine = scripts.join("windows-wine.sh");
     common::write_executable(
@@ -1667,6 +1671,10 @@ fn ci_local_beside_a_stub_floor_script() -> (tempfile::TempDir, PathBuf) {
     std::fs::create_dir_all(&bin).unwrap();
     let ci_local = scripts.join("ci-local.sh");
     common::copy_executable(&ci_local_sh(), &ci_local);
+    common::copy_executable(
+        &repo_root().join("scripts/stage-env.sh"),
+        &scripts.join("stage-env.sh"),
+    );
     for (path, body) in [
         (
             scripts.join("nextest-pinned.sh"),
@@ -2157,8 +2165,9 @@ fn the_kill_matrix_stage_alone_turns_the_cells_on() {
 #[test]
 fn the_gate_turns_the_fsync_switch_off_for_every_stage_but_the_kill_matrix() {
     let script = std::fs::read_to_string(ci_local_sh()).unwrap();
+    let stage_env = std::fs::read_to_string(repo_root().join("scripts/stage-env.sh")).unwrap();
     assert_eq!(
-        script.matches("\"RWV_TEST_FSYNC=0\"").count(),
+        stage_env.matches("\"RWV_TEST_FSYNC=0\"").count(),
         1,
         "the stage environment sets it once"
     );
@@ -3083,18 +3092,6 @@ impl Hold {
         std::fs::write(&path, "").unwrap();
         Hold(path)
     }
-
-    fn wait_until_held(&self) {
-        let started = self.0.with_extension("started");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while !started.exists() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the first run never reached its stub cargo"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-    }
 }
 
 impl Drop for Hold {
@@ -3103,7 +3100,33 @@ impl Drop for Hold {
     }
 }
 
+/// Stamps the name a watcher gives its run only once the held stub `cargo`
+/// has started, and a moment after: a held run reaches its stage before its
+/// lock names it, long enough before that a second run started in between
+/// reads the lock unnamed.
+const STUB_DATE_AFTER_HELD_CARGO: &str = "#!/bin/sh\n\
+if [ -n \"${CI_LOCAL_TEST_HOLD_FILE:-}\" ]; then\n\
+    while [ -e \"$CI_LOCAL_TEST_HOLD_FILE\" ] && [ ! -e \"$CI_LOCAL_TEST_HOLD_FILE.started\" ]; do sleep 0.01; done\n\
+    sleep 0.2\n\
+fi\n\
+echo '2000-01-01 00:00:00'\n";
+
+fn wait_until_named(run_lock: &Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !std::fs::read_to_string(run_lock).is_ok_and(|name| name.contains(", running ")) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the first run never named itself in {}",
+            run_lock.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Returns once the lock on the run's target directory names the run: a
+/// second run reads its refusal from that name.
 fn start_held_run(fixture: &Path, stubs: &Path, hold: &Hold) -> std::process::Child {
+    write_stub(stubs, "date", STUB_DATE_AFTER_HELD_CARGO);
     let child = script_command(
         &ci_local_sh(),
         fixture,
@@ -3115,7 +3138,7 @@ fn start_held_run(fixture: &Path, stubs: &Path, hold: &Hold) -> std::process::Ch
     .stderr(std::process::Stdio::piped())
     .spawn()
     .expect("ci-local.sh should start");
-    hold.wait_until_held();
+    wait_until_named(&fixture.join("target/.rwv-gate-run"));
     child
 }
 

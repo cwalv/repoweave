@@ -87,9 +87,21 @@ pub struct Held {
 pub enum HeldWhy {
     EditedAndMoved,
     InTheWay,
+    /// In the way, and hidden from the VCS's own status.
+    IgnoredInTheWay,
     NotCompared,
     Unresolved,
     TakenInPart,
+}
+
+impl std::fmt::Display for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.path)?;
+        match self.why {
+            HeldWhy::IgnoredInTheWay => f.write_str(" (ignored)"),
+            _ => Ok(()),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -321,7 +333,7 @@ impl std::fmt::Display for Why {
             ),
             Self::Busy(BusyBy::VcsMark) => f.write_str("the VCS marks it in use"),
             Self::EditsHeld(held) => {
-                let paths: Vec<&str> = held.iter().map(|h| h.path.as_str()).collect();
+                let paths: Vec<String> = held.iter().map(Held::to_string).collect();
                 write!(
                     f,
                     "edits stand on paths it would write: {}",
