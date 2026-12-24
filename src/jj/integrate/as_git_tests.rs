@@ -183,13 +183,13 @@ fn differs(ours: &Made, gits: &Made) -> Option<Differs> {
     }
 }
 
-/// Each kind of difference over `cases`, by whose merge, how
-/// many there are and which case of them is the smallest.
-fn compare(cases: &[Case]) -> BTreeMap<(Differs, By), (usize, String)> {
+/// The cases of `cases` that differ, by how and by whose merge, the smallest
+/// first.
+fn compare(cases: &[Case]) -> BTreeMap<(Differs, By), Vec<String>> {
     let compared = Compared::new();
     let trees = |case: &Case| case.each_ref().map(|files| compared.tree(files));
     let trees: Vec<_> = cases.iter().map(trees).collect();
-    let mut found: BTreeMap<(Differs, By), (usize, String)> = BTreeMap::new();
+    let mut found: BTreeMap<(Differs, By), Vec<String>> = BTreeMap::new();
     for (n, gits) in compared.gits(&trees).iter().enumerate() {
         let (ours, by) = compared.ours(trees[n]);
         let Some(how) = differs(&ours, gits) else {
@@ -201,11 +201,10 @@ fn compare(cases: &[Case]) -> BTreeMap<(Differs, By), (usize, String)> {
             compared.shown(&ours),
             compared.shown(gits),
         );
-        let (count, smallest) = found.entry((how, by)).or_default();
-        *count += 1;
-        if smallest.is_empty() || said.len() < smallest.len() {
-            *smallest = said;
-        }
+        found.entry((how, by)).or_default().push(said);
+    }
+    for said in found.values_mut() {
+        said.sort_by_key(String::len);
     }
     found
 }
@@ -295,13 +294,12 @@ fn a_text_both_sides_changed_merges_as_git_merges_it_but_for_the_known_cases() {
         ((Differs::CleanWithOtherText, By::Jj), 3),
         ((Differs::StopsWhereGitIsClean, By::Gix), 1),
     ]);
-    for (kind, (count, smallest)) in &found {
-        println!("{kind:?}: {count} of {}\n{smallest}", cases.len());
+    for (kind, said) in &found {
+        println!("{kind:?}: {} of {}", said.len(), cases.len());
+        println!("{}", said.join("\n"));
     }
-    let counts: BTreeMap<_, _> = found
-        .iter()
-        .map(|(kind, (count, _))| (*kind, *count))
-        .collect();
+    let count = |(kind, said): (&_, &Vec<String>)| (*kind, said.len());
+    let counts: BTreeMap<_, _> = found.iter().map(count).collect();
     assert_eq!(counts, known);
 }
 
