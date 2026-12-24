@@ -31,7 +31,7 @@ integrations hardlink_reference_members_test::deleting_a_seat_leaves_the_files_a
 integrations hardlink_reference_members_test::leaving_reference_gives_a_seat_private_writable_copies_and_leaves_the_other_read_only	rwv-nuq38.2: a new checkout's files are written in full, not shared with another seat's; Linux only
 process workweave_index_concurrency_test::two_concurrent_creates_list_both_workweaves	rwv-x9bpl.20: two creates at once in one clone; fails now and then
 
-# The test is wrong on one system.
+# The test is wrong on one system, or with a newer cargo.
 weave add_remove_test::adopt_of_a_clone_whose_remote_renamed_its_default_names_the_new_one	the test's own setup fails: that git's fetch moves origin/HEAD to the renamed branch itself; Mac only, on the git engine too
 lib jj::converting_tests::a_conflict_is_shown_in_each_files_own_form_and_stays_one	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian; Linux only
 lib jj::converting_tests::a_file_is_written_by_the_attributes_of_the_commit_moved_to	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian; Linux only
@@ -39,6 +39,8 @@ lib jj::converting_tests::a_filter_that_fails_stops_a_move_before_anything_moves
 lib jj::converting_tests::a_repair_killed_at_any_point_is_finished_by_the_next_open	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian; Linux only
 lib jj::converting_tests::ten_rounds_of_moves_leave_git_rwv_and_a_users_own_jj_finding_nothing_changed	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian; Linux only
 lib jj::converting_tests::what_a_users_own_jj_stored_or_wrote_unconverted_is_repaired_once	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian; Linux only
+sync converted_files_test::an_abort_puts_converted_files_back_as_git_writes_them	rwv-x9bpl.20: the fixture reads UTF-16 as big endian, glibc writes little endian; Linux only, on the git engine too
+weave case_equivalence_test::an_occupant_s_name_comes_only_from_a_directory_listing	rwv-1obc0.47: the compile probe looks in release/deps, where a newer cargo puts nothing; on the git engine too
 docs scenarios_test::install_false_on_a_host_missing_a_toolchain	the git the test leaves on PATH does not find git-upload-pack; Mac only, on the git engine too
 
 # Other, not worse: a write cut short.
