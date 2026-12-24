@@ -459,6 +459,54 @@ fn a_rename_that_met_more_than_a_change_is_told() {
     }
 }
 
+/// `main` deletes `d/moved` and renames the rest of `d`. The feature renamed
+/// `d/moved` inside `d`, so it stands where nothing else is left.
+#[test]
+fn a_file_renamed_in_a_directory_that_moved_without_it_is_told_as_deleted() {
+    let compared = Compared::new();
+    let [kept, moved, old] = ["k", "m", "o"].map(|what| lines_of(what, 20, 20));
+    let edited = |text: &String| format!("first\n{text}");
+    for (with_old, moved_now) in [
+        (true, moved.clone()),
+        (false, moved.clone()),
+        (true, edited(&moved)),
+        (false, edited(&moved)),
+    ] {
+        let of = |own: &[(&str, &String)], old: (&str, &String)| -> Files {
+            let named = own.iter().chain(with_old.then_some(&old));
+            files(
+                &named
+                    .map(|(at, text)| (*at, (*text).clone()))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let base = of(&[("d/k", &kept), ("d/moved", &moved)], ("old", &old));
+        let main = of(&[("e/k", &kept)], ("old", &edited(&old)));
+        let feature = of(&[("d/k", &kept), ("d/new", &moved_now)], ("renamed", &old));
+        let merged = of(
+            &[("e/k", &kept), ("d/new", &moved_now)],
+            ("renamed", &edited(&old)),
+        );
+        let case = [base, main, feature];
+        assert_eq!(standing(&compared, &case), [merged.clone(), merged]);
+        let to = "d/new".to_owned();
+        let expected = [
+            Renamed::Deleted {
+                path: "d/moved".to_owned(),
+                to: to.clone(),
+                deleted: IntegratedSide::Here,
+            },
+            Renamed::LeftBehind {
+                path: to,
+                dir: "d".to_owned(),
+                moved_to: "e".to_owned(),
+                moved: IntegratedSide::Here,
+            },
+        ];
+        assert_eq!(placed(&compared, &case), expected);
+    }
+}
+
 #[test]
 fn a_rename_that_met_a_change_or_nothing_is_not_told() {
     let compared = Compared::new();
