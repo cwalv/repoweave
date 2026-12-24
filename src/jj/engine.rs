@@ -1,16 +1,18 @@
 //! One jj session on a checkout: jj's state brought up to what git did since,
 //! one transaction, and the checkout brought to what the transaction made.
 
-use super::present::merges::Stop;
+use super::change::{CheckoutChange, Edits, Shown, Stand, Stop, StoreChange};
+use super::hold::Hold;
 use super::present::names::{self, Names};
 use super::present::{
-    config, converting, dotjj, head, index, modes, sparse, status, stops, unsupported,
+    config, converting, dotjj, head, index, merges, modes, sparse, status, stops, unsupported,
 };
-use super::records::Stored;
+use super::write::Said;
 use super::{
-    changed_history, commit_id, failed, gix_at, oid, other_versions, reach, refit, OrFailed,
+    changed_history, commit_id, failed, gix_at, oid, other_versions, pending, reach, refit, write,
+    OrFailed,
 };
-use crate::vcs::{CommitId, Held, HeldWhy, On, RecordKey, VcsError, Why};
+use crate::vcs::{CommitId, Held, HeldWhy, On, VcsError};
 use jj_lib::backend::{
     CopyId, FileId, MillisSinceEpoch, Signature, SymlinkId, Timestamp, TreeValue,
 };
@@ -32,16 +34,17 @@ use jj_lib::repo::{ReadonlyRepo, Repo};
 use jj_lib::repo_path::{RepoPath, RepoPathBuf};
 use jj_lib::settings::UserSettings;
 use jj_lib::transaction::Transaction;
-use jj_lib::working_copy::SnapshotOptions;
+use jj_lib::working_copy::{LockedWorkingCopy, SnapshotOptions};
 use jj_lib::workspace::{
     DefaultWorkspaceLoaderFactory, LockedWorkspace, Workspace, WorkspaceLoaderFactory,
 };
 use pollster::FutureExt as _;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub(super) const TAKE_IN: &str = "rwv: take in what git did";
+pub(super) const HEAL: &str = "rwv: take in what jj did";
 
 pub(super) type JjId = jj_lib::backend::CommitId;
 
@@ -58,9 +61,17 @@ pub(super) struct Session {
     pub(super) repo: Arc<ReadonlyRepo>,
     pub(super) ws: Workspace,
     dir: PathBuf,
+    /// The store's locks, let go with the last session on it. `None` in one
+    /// that only reads.
+    hold: Option<Hold>,
+    /// Where its own checkout stood when opened, or last written.
+    stood: Option<On>,
+    /// What was staged then in a checkout stopped on a conflict, where it is
+    /// the resolution.
+    pub(super) resolved: Option<index::Entries>,
 }
 
-/// Where a transaction leaves the checkout it was made in.
+/// Where a session's own checkout goes.
 pub(super) struct Settle {
     pub(super) to: On,
     pub(super) moves: Vec<head::RefMove>,
@@ -70,13 +81,22 @@ pub(super) struct Settle {
     /// stands on: a conflicted commit, or a merge not yet made. jj's working
     /// copy is that commit itself, so jj's own rule for HEAD, the first parent
     /// of the working copy, is git's for a stop.
-    pub(super) files: Option<Commit>,
-    pub(super) stop: Option<Stop>,
+    pub(super) files: Option<CommitId>,
+    /// What the stop there shows git, where jj's own reading of `files` is not
+    /// git's.
+    pub(super) shows: Option<merges::Stop>,
     /// The commit the files were last brought to, where HEAD's branch moved
     /// on without them.
     pub(super) files_at: Option<CommitId>,
     /// Commits a rewrite left behind, hidden from jj where nothing holds them.
     pub(super) leaves: Vec<CommitId>,
+    pub(super) copies: Vec<(CommitId, Option<CommitId>)>,
+    pub(super) edits: Edits,
+    pub(super) stop: Stop,
+    pub(super) clears: Vec<String>,
+    pub(super) takes: Option<CommitId>,
+    /// It follows a move the user made.
+    pub(super) unlogged: bool,
 }
 
 impl Settle {
@@ -86,9 +106,41 @@ impl Settle {
             moves: Vec::new(),
             message: None,
             files: None,
-            stop: None,
+            shows: None,
             files_at: None,
             leaves: Vec::new(),
+            copies: Vec::new(),
+            edits: Edits::Carried,
+            stop: Stop::Stays,
+            clears: Vec::new(),
+            takes: None,
+            unlogged: false,
+        }
+    }
+
+    fn of(self, dir: &Path, was: &On, unfilled: bool) -> StoreChange {
+        StoreChange {
+            refs: self.moves,
+            checkouts: vec![CheckoutChange {
+                dir: dir.to_path_buf(),
+                from: Stand {
+                    files: self.files_at,
+                    unfilled,
+                    ..Stand::of(was)
+                },
+                to: Stand {
+                    files: self.files,
+                    ..Stand::of(&self.to)
+                },
+                edits: self.edits,
+                stop: self.stop,
+                clears: self.clears,
+                shows: self.shows.as_ref().map(Shown::of),
+                takes: self.takes,
+            }],
+            copies: self.copies,
+            hides: self.leaves,
+            unlogged: self.unlogged,
         }
     }
 }
@@ -147,8 +199,6 @@ pub(super) fn home_unless_bare(repo: &gix::Repository) -> Result<Option<PathBuf>
     Ok(main.workdir().map(Path::to_path_buf))
 }
 
-/// Serializes this process's sessions on one store; jj merges what other
-/// processes do meanwhile.
 pub(super) fn workspace_name(repo: &gix::Repository) -> WorkspaceNameBuf {
     match repo.git_dir() == repo.common_dir() {
         true => WorkspaceName::DEFAULT.to_owned(),
@@ -171,16 +221,94 @@ impl Session {
     /// Open the checkout at `dir`, making it a jj workspace where it is none,
     /// and take in what git did since jj last looked.
     pub(super) fn open(dir: &Path) -> Result<Self, VcsError> {
+        unsupported::at_open(&gix_at(dir)?, dir)?;
+        let mut session = Self::held(dir)?;
+        session.wait_for_jj_files()?;
+        refit::renew_unheld_record(&mut session.ws, &session.repo, &session.git)?;
+        session.stood = Some(head::on(&session.git)?);
+        let healed = session.heal()?;
+        session.take_in()?;
+        if healed {
+            session.sign_off()?;
+        }
+        session.stands()?;
+        Ok(session)
+    }
+
+    /// Bring the checkout to an operation of rwv's, so that the next session
+    /// knows it as left by one.
+    fn sign_off(&mut self) -> Result<(), VcsError> {
+        self.repo = self.transaction().commit(HEAL).block_on().or_failed(HEAL)?;
+        self.ws
+            .start_working_copy_mutation()
+            .block_on()
+            .or_failed(HEAL)?
+            .finish(self.repo.op_id().clone())
+            .block_on()
+            .or_failed(HEAL)
+    }
+
+    /// Open the store of the checkout `home` alone, for what moves no checkout:
+    /// git's refs are taken in, and no checkout's HEAD or files are looked at.
+    pub(super) fn of_store(home: &Path) -> Result<Self, VcsError> {
+        let mut session = Self::held(home)?;
+        session.import_refs()?;
+        Ok(session)
+    }
+
+    /// Open the store to read it as jj's last operation left it, with no lock
+    /// taken. A store jj does not know yet is made its own first.
+    pub(super) fn to_read(git: &gix::Repository) -> Result<Self, VcsError> {
+        let home = home_of(git)?;
+        let made = home.join(".jj").join("repo").exists();
+        if !made || pending::is_half_made(git.common_dir()) {
+            return Self::of_store(&home);
+        }
+        other_versions::refuse_a_newer(&home)?;
+        let git = gix_at(&home)?;
+        let ws = load(&settings(&git)?, &home)?;
+        let loader = ws.repo_loader();
+        let heads = loader
+            .op_heads_store()
+            .get_op_heads()
+            .block_on()
+            .or_failed("open jj's store")?;
+        let [head, ..] = heads.as_slice() else {
+            return Err(failed("open jj's store", "it names no operation"));
+        };
+        let op = loader
+            .load_operation(head)
+            .block_on()
+            .or_failed("open jj's store")?;
+        let repo = loader
+            .load_at(&op)
+            .block_on()
+            .or_failed("open jj's store")?;
+        Ok(Self {
+            git,
+            repo,
+            ws,
+            dir: home,
+            hold: None,
+            stood: None,
+            resolved: None,
+        })
+    }
+
+    /// The workspace at `dir`, the store's locks taken first: from here to the
+    /// load, this may write to `.jj`.
+    fn held(dir: &Path) -> Result<Self, VcsError> {
+        let hold = pending::enter(&gix_at(dir)?)?;
         let git = gix_at(dir)?;
         unsupported::at_open(&git, dir)?;
         let settings = settings(&git)?;
         let home = home_of(&git)?;
         other_versions::refuse_a_newer(&home)?;
         let name = workspace_name(&git);
-        super::pending::unmake_half_made(&home, git.common_dir())?;
-        super::pending::unmake_half_made(dir, git.git_dir())?;
+        pending::unmake_half_made(&hold, &home, git.common_dir())?;
+        pending::unmake_half_made(&hold, dir, git.git_dir())?;
         if !home.join(".jj").join("repo").exists() {
-            let _making = super::pending::Making::begin(git.common_dir())?;
+            let _making = pending::Making::begin(git.common_dir())?;
             Workspace::init_external_git(
                 &settings,
                 &home,
@@ -192,9 +320,10 @@ impl Session {
             dotjj::hide(&home)?;
             dotjj::hide_keep_refs(git.common_dir())?;
         }
+        hold.with_jj()?;
         changed_history::renew_index(&git, &home)?;
         if !dir.join(".jj").exists() {
-            let _making = super::pending::Making::begin(git.git_dir())?;
+            let _making = pending::Making::begin(git.git_dir())?;
             let repo = latest(&load(&settings, &home)?, &git, &home)?;
             let repo = forget_gone(repo, &name)?;
             Workspace::init_workspace_with_existing_repo(
@@ -211,41 +340,58 @@ impl Session {
         } else {
             refit::link_to_store(dir, &home)?;
         }
-        let mut ws = load(&settings, dir)?;
+        let ws = load(&settings, dir)?;
         refit::record_place(ws.repo_loader(), &name, dir)?;
         let repo = latest(&ws, &git, &home)?;
         let repo = other_versions::put_heads_back(repo, &git)?;
-        refit::renew_unheld_record(&mut ws, &repo, &git)?;
-        let healed = converting::heal(&mut ws, dir)?;
-        let mut session = Self {
+        Ok(Self {
             git,
             repo,
             ws,
             dir: dir.to_path_buf(),
-        };
-        session.take_in()?;
-        if healed {
-            session.sign_off()?;
-        }
-        Ok(session)
+            hold: Some(hold),
+            stood: None,
+            resolved: None,
+        })
     }
 
-    /// Bring the checkout to an operation of rwv's, so that the next session
-    /// knows it as left by one.
-    fn sign_off(&mut self) -> Result<(), VcsError> {
-        const WHAT: &str = "take in what jj did";
-        self.repo = self
-            .transaction()
-            .commit(format!("rwv: {WHAT}"))
+    pub(super) fn hold(&self) -> Result<Hold, VcsError> {
+        self.hold
+            .clone()
+            .ok_or_else(|| failed("write to the store", "it was opened to be read"))
+    }
+
+    pub(super) fn import_refs(&mut self) -> Result<(), VcsError> {
+        let mut tx = self.transaction();
+        git::import_refs(tx.repo_mut(), &import_options())
             .block_on()
-            .or_failed(WHAT)?;
-        self.ws
-            .start_working_copy_mutation()
+            .or_failed("take in git's refs")?;
+        tx.repo_mut()
+            .rebase_descendants()
             .block_on()
-            .or_failed(WHAT)?
-            .finish(self.repo.op_id().clone())
-            .block_on()
-            .or_failed(WHAT)
+            .or_failed("take in git's refs")?;
+        self.hide_let_go(tx.repo_mut(), None)?;
+        if tx.repo().has_changes() {
+            self.repo = tx
+                .commit("rwv: take in git's refs")
+                .block_on()
+                .or_failed("take in git's refs")?;
+        }
+        Ok(())
+    }
+
+    fn stands(&mut self) -> Result<(), VcsError> {
+        self.stood = Some(head::on(&self.git)?);
+        self.resolved = match stops::kind(self.git.git_dir()) {
+            Some(_) => Some(index::staged(&index::open(&self.git)?)),
+            None => None,
+        };
+        Ok(())
+    }
+
+    /// Whether its checkout still stood where `seen` says when opened.
+    pub(super) fn stood_on(&self, seen: &On) -> bool {
+        self.stood.as_ref() == Some(seen)
     }
 
     pub(super) fn dir(&self) -> &Path {
@@ -259,7 +405,7 @@ impl Session {
     /// Import git's refs and this checkout's HEAD, and snapshot its files.
     fn take_in(&mut self) -> Result<(), VcsError> {
         let name = self.name();
-        let mut tx = self.repo.start_transaction();
+        let mut tx = self.transaction();
         git::import_refs(tx.repo_mut(), &import_options())
             .block_on()
             .or_failed("take in git's refs")?;
@@ -340,23 +486,13 @@ impl Session {
     /// Whether `wc` is the commit a stop put in jj, as a snapshot may have
     /// rewritten it: its change, on its parent.
     fn is_copy_of_a_stop(&self, wc: &Commit) -> Result<bool, VcsError> {
+        // One that does not read says so where the stop it is of still stands.
         let state = super::integrate::read_state(self.git.git_dir());
-        let Some(stood) = state.and_then(|state| state.stood) else {
+        let Some(stood) = state.ok().flatten().and_then(|state| state.stood) else {
             return Ok(false);
         };
         let copy = self.commit(&stood.copy)?;
         Ok(wc.change_id() == copy.change_id() && wc.parent_ids() == copy.parent_ids())
-    }
-
-    fn hide_copy_of_a_stop(
-        &self,
-        repo: &mut jj_lib::repo::MutableRepo,
-        wc: &Commit,
-    ) -> Result<(), VcsError> {
-        if self.is_copy_of_a_stop(wc)? {
-            hide(repo, wc.id());
-        }
-        Ok(())
     }
 
     /// The working copy `wc`, where it is a stop's copy and the stop ended
@@ -418,8 +554,10 @@ impl Session {
 
     /// The files as jj tracks them: HEAD's, and those a git user staged.
     pub(super) fn snapshot(&mut self) -> Result<(), VcsError> {
+        self.wait_for_jj_files()?;
         let name = self.name();
         let wc = self.wc()?;
+        let mut tx = self.transaction();
         let mut locked = self
             .ws
             .start_working_copy_mutation()
@@ -428,7 +566,6 @@ impl Session {
         let (tree, amended) = read_files(&self.git, &mut locked, &wc)?;
         let mut stands = wc.clone();
         if tree.tree_ids_and_labels() != wc.tree().tree_ids_and_labels() {
-            let mut tx = self.repo.start_transaction();
             tx.set_is_snapshot(true);
             let now = tx
                 .repo_mut()
@@ -464,6 +601,21 @@ impl Session {
             .or_failed("snapshot the files")
     }
 
+    /// Try jj's lock on the checkout's files, all else let go between two
+    /// tries: a `jj` command that has it may be waiting for the store.
+    pub(super) fn wait_for_jj_files(&mut self) -> Result<(), VcsError> {
+        let hold = self.hold()?;
+        let mut waited = false;
+        write::patiently(&hold, || {
+            write::try_jj_files(&self.dir).inspect_err(|_| waited = true)
+        })?;
+        if waited {
+            self.catch_up()?;
+            self.ws = load(&settings(&self.git)?, &self.dir)?;
+        }
+        Ok(())
+    }
+
     /// jj's commit of the checkout's files.
     pub(super) fn wc(&self) -> Result<Commit, VcsError> {
         let id = self
@@ -475,374 +627,32 @@ impl Session {
     }
 
     pub(super) fn transaction(&self) -> Transaction {
-        self.repo.start_transaction()
+        let mut tx = self.repo.start_transaction();
+        tx.set_workspace_name(self.ws.workspace_name());
+        label(&mut tx, crate::oplog::running::label());
+        tx
     }
 
-    /// [`Session::write_files`], written down first so that a kill part way is
-    /// finished by whoever opens the checkout next. The caller ends it with
-    /// [`super::pending::end`] once what it records is written too.
-    pub(super) fn settle(
-        &mut self,
-        tx: Transaction,
-        what: &str,
-        settle: Settle,
-        record: Option<(RecordKey, Stored)>,
-    ) -> Result<(), VcsError> {
-        let was = head::on(&self.git)?;
-        super::pending::begin(
-            self.git.git_dir(),
-            Some((&was, &settle.to)),
-            &settle.moves,
-            settle.files.is_some(),
-            record,
-        )?;
-        let git_dir = self.git.git_dir().to_path_buf();
-        let written = self.write_files(tx, what, settle);
-        if written.is_err() {
-            super::pending::end(&git_dir);
-        }
-        written
-    }
-
-    /// Put git, then jj, then the files where `settle` says, all of it under
-    /// `what` in jj's operation log.
-    ///
-    /// The order is the `jj` command's: refs, the operation, the files, and
-    /// the index last, so its stat data is that of the files written.
-    pub(super) fn write_files(
-        &mut self,
-        mut tx: Transaction,
-        what: &str,
-        settle: Settle,
-    ) -> Result<(), VcsError> {
-        let name = self.name();
-        let was = head::on(&self.git)?;
-        let before = self.wc()?;
-        let files_at = match index::never_written(&self.git) {
-            true => None,
-            false => settle.files_at.as_ref().or(was.commit()).cloned(),
+    /// Bring this checkout, and the branches named, to where `settle` says.
+    pub(super) fn settle(&mut self, settle: Settle, said: Said<'_>) -> Result<(), VcsError> {
+        let said = Said {
+            log: settle.message.clone(),
+            ..said
         };
-        let old_head = match &files_at {
-            Some(at) => self.commit(at)?.tree(),
-            None => self.repo.store().empty_merged_tree(),
-        };
-        let new_head = match settle.to.commit() {
-            Some(at) => self.commit_by(tx.repo(), &jj_id(at))?,
-            None => self.repo.store().root_commit().block_on(),
-        };
-        let stands_on = settle.files.clone().unwrap_or_else(|| new_head.clone());
-        let carried = carry(&before.tree(), &old_head, &stands_on.tree())?;
-        let Some(carried) = carried else {
-            return Err(VcsError::refused(&self.dir, Why::Moved));
-        };
-        let in_the_way = self.in_the_way(&files_at, &settle)?;
-        if !in_the_way.is_empty() {
-            return Err(VcsError::refused(&self.dir, Why::EditsHeld(in_the_way)));
-        }
-        self.hold_file_set(&settle)?;
-        converting::prepare(&self.ws, &before.tree(), &carried)?;
-        let index_from = index_entries(&self.git, files_at.as_ref())?;
-
-        let repo = tx.repo_mut();
-        let wc = match carried.tree_ids() == stands_on.tree_ids() {
-            true if settle.files.is_some() && stands_on.id() != new_head.id() => {
-                repo.edit(name.clone(), &stands_on)
-                    .block_on()
-                    .or_failed("stand jj on the conflict")?;
-                stands_on.clone()
-            }
-            true => repo
-                .check_out(name.clone(), &stands_on)
-                .block_on()
-                .or_failed("stand jj on the result")?,
-            false => {
-                let wc = repo
-                    .new_commit(vec![stands_on.id().clone()], carried)
-                    .set_change_id(before.change_id().clone())
-                    .set_predecessors(vec![before.id().clone()])
-                    .write()
-                    .block_on()
-                    .or_failed("carry the edits")?;
-                repo.record_abandoned_commit(&before);
-                repo.set_wc_commit(name.clone(), wc.id().clone())
-                    .or_failed("carry the edits")?;
-                wc
-            }
-        };
-        for m in &settle.moves {
-            self.tell_jj(repo, m)?;
-        }
-        repo.set_git_head_target(
-            &name,
-            match settle.to.commit() {
-                Some(at) => RefTarget::normal(jj_id(at)),
-                None => RefTarget::absent(),
-            },
-        );
-        repo.rebase_descendants()
-            .block_on()
-            .or_failed("settle jj's view")?;
-        for left in &settle.leaves {
-            hide(repo, &jj_id(left));
-        }
-        self.hide_copy_of_a_stop(repo, &before)?;
-        git::export_refs(repo).or_failed("settle jj's view")?;
-
-        let moves_in_place = settle.to.branch().is_some() && settle.to.branch() == was.branch();
-        let message = settle.message.as_deref().unwrap_or(what);
-        head::move_refs(&self.dir, &settle.moves, message)?;
-        if !moves_in_place {
-            let from = head::on(&self.git)?;
-            let from = match was.branch() == from.branch() {
-                true => was.clone(),
-                false => from,
-            };
-            head::attach(&self.git, &from, &settle.to, settle.message.as_deref())?;
-        }
-        self.repo = tx
-            .commit(what)
-            .block_on()
-            .or_failed("commit jj's operation")?;
-        let stats = self
-            .ws
-            .check_out(self.repo.op_id().clone(), None, &wc)
-            .block_on()
-            .or_failed("write the files")?;
-        if stats.skipped_files > 0 {
-            return Err(failed(
-                "write the files",
-                format!("{} files stand in the way", stats.skipped_files),
-            ));
-        }
-        self.git = gix_at(&self.dir)?;
-        match &settle.files {
-            None => index::bring(
-                &self.git,
-                &index_from,
-                &index_entries(&self.git, settle.to.commit())?,
-            ),
-            Some(files) => match &settle.stop {
-                None => index::reset(
-                    &self.git,
-                    &split(&self.git, &files.tree(), self.repo.as_ref())?.0,
-                ),
-                Some(stop) => {
-                    super::checkout::leave(&self.git, &self.dir, stop)?;
-                    let merged = index::entries_of_tree(&self.git, stop.tree)?;
-                    index::reset_unmerged(&self.git, &merged, &stop.stages)
-                }
-            },
-        }
-    }
-
-    /// Have jj write, of the files `settle` brings, those git would write.
-    pub(super) fn hold_file_set(&mut self, settle: &Settle) -> Result<(), VcsError> {
-        let (gains, conflicts) = self.brought(settle)?;
-        self.hold_files(&gains, &conflicts)
-    }
-
-    /// What `settle` leaves in the checkout: the files that are merged, and
-    /// the versions of each path in conflict.
-    fn brought(
-        &self,
-        settle: &Settle,
-    ) -> Result<(index::Entries, BTreeMap<String, index::Stages>), VcsError> {
-        match (&settle.files, &settle.stop) {
-            (Some(_), Some(stop)) => Ok((
-                index::entries_of_tree(&self.git, stop.tree)?,
-                stop.stages.clone(),
-            )),
-            (Some(files), None) => split(&self.git, &files.tree(), self.repo.as_ref()),
-            (None, _) => Ok((
-                index_entries(&self.git, settle.to.commit())?,
-                Default::default(),
-            )),
-        }
-    }
-
-    fn hold_files(
-        &mut self,
-        gains: &index::Entries,
-        conflicts: &BTreeMap<String, index::Stages>,
-    ) -> Result<(), VcsError> {
-        let state = index::open(&self.git)?;
-        let set = sparse::FileSet::of(&self.git, &state, gains, conflicts)?;
-        let stands = self.wc()?;
-        let mut locked = self
-            .ws
-            .start_working_copy_mutation()
-            .block_on()
-            .or_failed("lock jj's working copy")?;
-        if !set.hold(locked.locked_wc(), &stands)? {
-            return Ok(());
-        }
-        // Whatever jj has no record of, its command reads again, unconverted.
-        snapshot_tracked(&self.git, &mut locked, &index::staged(&state))?;
-        let op = locked.locked_wc().old_operation_id().clone();
-        locked.finish(op).block_on().or_failed("write the files")
-    }
-
-    /// The files the move adds that something git does not track stands in
-    /// place of: jj would leave each as it is and say only how many.
-    pub(super) fn in_the_way(
-        &self,
-        from: &Option<CommitId>,
-        settle: &Settle,
-    ) -> Result<Vec<Held>, VcsError> {
-        let (mut gains, conflicts) = self.brought(settle)?;
-        // No file that stands there holds what a stop leaves.
-        let written = (gix::index::entry::Mode::FILE, self.git.object_hash().null());
-        gains.extend(conflicts.into_keys().map(|path| (path, written)));
-        self.in_the_way_of(&index_entries(&self.git, from.as_ref())?, gains)
-    }
-
-    /// [`Session::in_the_way`], of a move from the files `have` to `gains`.
-    pub(super) fn in_the_way_of(
-        &self,
-        have: &index::Entries,
-        gains: index::Entries,
-    ) -> Result<Vec<Held>, VcsError> {
-        let state = index::open(&self.git)?;
-        let staged = index::staged(&state);
-        let added = |path: &&String| {
-            !have.contains_key(*path)
-                && !staged.contains_key(*path)
-                && names::occupied(&self.dir, path)
-        };
-        let added: Vec<&String> = gains.keys().filter(added).collect();
-        if added.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut held = BTreeSet::new();
-        let names = Names::new(&self.dir, have.keys().chain(staged.keys()));
-        for path in added {
-            if index::stored(&self.git, &state, path)?.as_ref() == gains.get(path) {
-                continue;
-            }
-            held.extend(names.in_the_way(path));
-            // The path is to take the file of another that stays, whose edit nothing would hold.
-            if let Some(other) = names.owner(path).filter(|other| gains.contains_key(*other)) {
-                let edited = index::stored(&self.git, &state, other)?.as_ref() != have.get(other);
-                if names.is_spelled(path) && edited {
-                    held.insert(path.clone());
-                }
-            }
-        }
-        let why = HeldWhy::InTheWay;
-        let held = held.into_iter().map(|path| Held { path, why });
-        status::telling_ignored(&self.git, held.collect())
-    }
-
-    /// Advance the branch the checkout is on to `id`, a commit of what it
-    /// already holds: no file is written, and what else is staged stays.
-    pub(super) fn committed(
-        &mut self,
-        id: &CommitId,
-        moved: &head::RefMove,
-        message: &str,
-        record: Option<(RecordKey, Stored)>,
-    ) -> Result<(), VcsError> {
-        let name = self.name();
-        let was = head::on(&self.git)?;
-        let to = match was.branch() {
-            Some(branch) => On::Branch {
-                name: branch.clone(),
-                tip: Some(id.clone()),
-            },
-            None => On::Detached { at: id.clone() },
-        };
-        super::pending::begin(
-            self.git.git_dir(),
-            Some((&was, &to)),
-            std::slice::from_ref(moved),
-            false,
-            record,
-        )?;
-        let before = self.wc()?;
-        let made = self.commit(id)?;
-        let mut tx = self.transaction();
-        let repo = tx.repo_mut();
-        self.tell_jj(repo, moved)?;
-        let wc = repo
-            .new_commit(vec![made.id().clone()], before.tree())
-            .set_change_id(before.change_id().clone())
-            .set_predecessors(vec![before.id().clone()])
-            .write()
-            .block_on()
-            .or_failed("commit")?;
-        repo.record_abandoned_commit(&before);
-        repo.set_wc_commit(name.clone(), wc.id().clone())
-            .or_failed("commit")?;
-        repo.set_git_head_target(&name, RefTarget::normal(made.id().clone()));
-        repo.rebase_descendants()
-            .block_on()
-            .or_failed("settle jj's view")?;
-        git::export_refs(repo).or_failed("settle jj's view")?;
-        head::move_refs(&self.dir, std::slice::from_ref(moved), message)?;
-        self.repo = tx
-            .commit("rwv: commit")
-            .block_on()
-            .or_failed("commit jj's operation")?;
-        let locked = self
-            .ws
-            .start_working_copy_mutation()
-            .block_on()
-            .or_failed("lock jj's working copy")?;
-        locked
-            .finish(self.repo.op_id().clone())
-            .block_on()
-            .or_failed("commit")
-    }
-
-    /// Take the files back to HEAD's commit, tracked edits discarded.
-    pub(super) fn discard_edits(&mut self) -> Result<(), VcsError> {
-        let name = self.name();
-        let wc = self.wc()?;
-        let at = head::on(&self.git)?;
-        let onto = match at.commit() {
-            Some(at) => self.commit(at)?,
-            None => self.repo.store().root_commit().block_on(),
-        };
-        let gains = index_entries(&self.git, at.commit())?;
-        let state = index::open(&self.git)?;
-        let mut unresolved = index::unmerged(&state);
-        sparse::clear_left_out(&self.git, unresolved.keys())?;
-        unresolved.retain(|_, stages| sparse::is_pointer(stages));
-        self.hold_files(&gains, &unresolved)?;
-        converting::prepare(&self.ws, &wc.tree(), &onto.tree())?;
-        let mut tx = self.transaction();
-        tx.repo_mut().record_abandoned_commit(&wc);
-        let clean = tx
-            .repo_mut()
-            .check_out(name, &onto)
-            .block_on()
-            .or_failed("discard the edits")?;
-        tx.repo_mut()
-            .rebase_descendants()
-            .block_on()
-            .or_failed("discard the edits")?;
-        self.repo = tx
-            .commit("rwv: discard the edits")
-            .block_on()
-            .or_failed("discard the edits")?;
-        self.ws
-            .check_out(self.repo.op_id().clone(), None, &clean)
-            .block_on()
-            .or_failed("discard the edits")?;
-        Ok(())
+        let stood = self.stood.as_ref();
+        let stood = stood.ok_or_else(|| failed("move a checkout", "its store alone is open"))?;
+        let change = settle.of(&self.dir, stood, index::never_written(&self.git));
+        self.write(&change, said)?;
+        self.stands()
     }
 
     /// Fill the empty checkout just made at `dir`, standing `on`.
     pub(super) fn born(dir: &Path, on: &On) -> Result<(), VcsError> {
-        let git = gix_at(dir)?;
-        let was = head::on(&git)?;
-        if was != *on {
-            head::attach(&git, &was, on, None)?;
-        }
-        let mut session = Self::open(dir)?;
-        session.discard_edits()?;
-        let entries = index_entries(&git, on.commit())?;
-        index::reset(&gix_at(dir)?, &entries)
+        let settle = Settle {
+            edits: Edits::Dropped,
+            ..Settle::at(on.clone())
+        };
+        Self::open(dir)?.settle(settle, Said::of("rwv: make a checkout"))
     }
 
     /// Forget this checkout as a jj workspace; its directory goes next.
@@ -877,26 +687,8 @@ impl Session {
         moves: &[head::RefMove],
         leaves: &[CommitId],
     ) -> Result<(), VcsError> {
-        let mut tx = self.transaction();
-        let repo = tx.repo_mut();
-        for m in moves {
-            self.tell_jj(repo, m)?;
-        }
-        repo.rebase_descendants()
-            .block_on()
-            .or_failed("settle jj's view")?;
-        for left in leaves {
-            hide(repo, &jj_id(left));
-        }
-        git::export_refs(repo).or_failed("settle jj's view")?;
-        head::move_refs_marked(&self.dir, moves, what)?;
-        if tx.repo().has_changes() {
-            self.repo = tx
-                .commit(what)
-                .block_on()
-                .or_failed("commit jj's operation")?;
-        }
-        Ok(())
+        self.write(&StoreChange::of_refs(moves, leaves), Said::of(what))
+            .map_err(Into::into)
     }
 
     /// Record in jj's view a branch this session moves in git itself, so that
@@ -954,6 +746,51 @@ pub(super) fn refuse_conflicted(
     Ok(())
 }
 
+/// Have `tx` say which log entry and verb it is of.
+pub(super) fn label(tx: &mut Transaction, by: Option<String>) {
+    if let Some(by) = by {
+        tx.set_attribute("rwv".to_owned(), by);
+    }
+}
+
+/// What stands where a move from the files `have` to `gains` adds one, and is
+/// no file git tracks: jj would leave each as it is and say only how many.
+pub(super) fn in_the_way(
+    git: &gix::Repository,
+    state: &gix::index::File,
+    have: &index::Entries,
+    gains: &index::Entries,
+) -> Result<Vec<Held>, VcsError> {
+    let top = git.workdir().expect("a checkout has files");
+    let staged = index::staged(state);
+    let added = |path: &&String| {
+        !have.contains_key(*path) && !staged.contains_key(*path) && names::occupied(top, path)
+    };
+    let added: Vec<&String> = gains.keys().filter(added).collect();
+    if added.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut files = index::Files::of(git, state)?;
+    let mut held = BTreeSet::new();
+    let names = Names::new(top, have.keys().chain(staged.keys()));
+    for path in added {
+        if files.entry(path)?.as_ref() == gains.get(path) {
+            continue;
+        }
+        held.extend(names.in_the_way(path));
+        // The path is to take the file of another that stays, whose edit nothing would hold.
+        if let Some(other) = names.owner(path).filter(|other| gains.contains_key(*other)) {
+            let edited = files.entry(other)?.as_ref() != have.get(other);
+            if names.is_spelled(path) && edited {
+                held.insert(path.clone());
+            }
+        }
+    }
+    let why = HeldWhy::InTheWay;
+    let held = held.into_iter().map(|path| Held { path, why });
+    status::telling_ignored(git, held.collect())
+}
+
 /// The files as they stand, tracked as in `on` and as git's index says, and
 /// whether that is other than jj's own state of them now holds.
 fn read_files(
@@ -967,10 +804,10 @@ fn read_files(
         None => index::Entries::new(),
     };
     let unresolved = index::unmerged(&state);
-    let set = sparse::FileSet::of(git, &state, &held, &unresolved)?;
+    let set = sparse::FileSet::of(git, &state, &held, &unresolved, &Default::default())?;
     set.hold(locked.locked_wc(), on)?;
     let staged = index::staged(&state);
-    let tree = snapshot_tracked(git, locked, &staged)?;
+    let tree = snapshot_tracked(git, locked.locked_wc(), &staged)?;
     let pointers = staged
         .iter()
         .chain(&held)
@@ -983,10 +820,32 @@ fn read_files(
     as_staged(git, tree, unread, &staged)
 }
 
-/// jj's snapshot of the files it tracks and of those `staged`.
-fn snapshot_tracked(
+/// Have jj hold the files git's index of its checkout says it holds, on the
+/// tree of `on`.
+pub(super) fn hold_what_git_holds(
     git: &gix::Repository,
-    locked: &mut LockedWorkspace<'_>,
+    files: &mut dyn LockedWorkingCopy,
+    on: &Commit,
+) -> Result<(), VcsError> {
+    let state = index::open(git)?;
+    let (held, _) = split(git, &on.tree())?;
+    let set = sparse::FileSet::of(
+        git,
+        &state,
+        &held,
+        &index::unmerged(&state),
+        &Default::default(),
+    )?;
+    if set.hold(files, on)? {
+        snapshot_tracked(git, files, &index::staged(&state))?;
+    }
+    Ok(())
+}
+
+/// jj's snapshot of the files it tracks and of those `staged`.
+pub(super) fn snapshot_tracked(
+    git: &gix::Repository,
+    files: &mut dyn LockedWorkingCopy,
     staged: &index::Entries,
 ) -> Result<MergedTree, VcsError> {
     let tracked: Vec<RepoPathBuf> = staged
@@ -1008,8 +867,7 @@ fn snapshot_tracked(
         force_tracking_matcher: &NothingMatcher,
         max_new_file_size: u64::MAX,
     };
-    let (tree, _) = locked
-        .locked_wc()
+    let (tree, _) = files
         .snapshot(&options)
         .block_on()
         .or_failed("snapshot the files")?;
@@ -1078,6 +936,7 @@ fn forget_gone(
         return Ok(repo);
     }
     let mut tx = repo.start_transaction();
+    tx.set_workspace_name(name);
     tx.repo_mut()
         .remove_workspace(name)
         .block_on()
@@ -1109,6 +968,9 @@ pub(super) fn read_store(git: &gix::Repository) -> Result<Option<String>, VcsErr
     let Some(home) = home_unless_bare(git)?.filter(|home| home.join(".jj").exists()) else {
         return Ok(None);
     };
+    if pending::is_half_made(git.common_dir()) {
+        return Ok(None);
+    }
     if let Some(newer) = other_versions::written_by_a_newer(&home) {
         return Ok(Some(newer));
     }
@@ -1160,7 +1022,7 @@ pub(super) fn index_entries(
     }
 }
 
-fn index_entry(value: &TreeValue) -> Option<(gix::index::entry::Mode, gix::ObjectId)> {
+pub(super) fn index_entry(value: &TreeValue) -> Option<(gix::index::entry::Mode, gix::ObjectId)> {
     use gix::index::entry::Mode;
     let id = |bytes: &[u8]| gix::ObjectId::from_bytes_or_panic(bytes);
     Some(match value {
@@ -1204,7 +1066,6 @@ pub(super) fn tree_value(
 pub(super) fn split(
     git: &gix::Repository,
     tree: &MergedTree,
-    _repo: &dyn Repo,
 ) -> Result<
     (
         index::Entries,
@@ -1344,7 +1205,7 @@ mod tests {
         .block_on()
         .unwrap();
 
-        let (merged, conflicts) = split(&session.git, &octopus, session.repo.as_ref()).unwrap();
+        let (merged, conflicts) = split(&session.git, &octopus).unwrap();
         let blob = |at: &str| {
             gix::ObjectId::from_hex(git(dir, &["rev-parse", &format!("{at}:f")]).as_bytes())
                 .unwrap()

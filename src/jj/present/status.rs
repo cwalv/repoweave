@@ -326,7 +326,9 @@ pub(in crate::jj) fn telling_ignored(
         return Ok(held);
     }
     let paths: Vec<String> = in_the_way.iter().map(|(path, _)| path.clone()).collect();
-    let ignored: BTreeSet<String> = uncompared(repo, &paths)?.ignored.into_iter().collect();
+    // Rules that cannot be read hide nothing.
+    let hidden = uncompared(repo, &paths).map(|uncompared| uncompared.ignored);
+    let ignored: BTreeSet<String> = hidden.unwrap_or_default().into_iter().collect();
     for (path, held) in &mut in_the_way {
         if ignored.contains(path) {
             held.why = HeldWhy::IgnoredInTheWay;

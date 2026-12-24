@@ -1,5 +1,5 @@
 //! What jj does not do and git's own code does in its place, each by name.
-//! `capture` keeps what it stores as git objects with git too; nothing else in
+//! `log_ref` keeps what it stores as git objects with git too; nothing else in
 //! this engine starts a git or opens a repository on the git backend.
 
 use crate::fetch_claim::FetchClaim;
@@ -111,7 +111,12 @@ pub(super) fn register_a_checkout(
     dir: &Path,
     on: &ResolvedRevisionId,
 ) -> Result<(), VcsError> {
-    running_git::add_worktree_without_files(store, dir, on)
+    let held = super::hold::told();
+    let env: Vec<_> = held
+        .iter()
+        .map(|(name, held)| (*name, held.as_str()))
+        .collect();
+    running_git::add_worktree_without_files(store, dir, on, &env)
 }
 
 pub(super) fn repair_a_registration(
@@ -143,7 +148,12 @@ pub(super) fn left_out_by_sparse_rules(
     let mut asked = paths.join("\0");
     asked.push('\0');
     let args = ["sparse-checkout", "check-rules", "-z"];
-    let kept = running_git::run_bytes(&args, top, asked.as_bytes(), &[])?;
+    let held = super::hold::told();
+    let env: Vec<_> = held
+        .iter()
+        .map(|(name, held)| (*name, held.as_str()))
+        .collect();
+    let kept = running_git::run_bytes(&args, top, asked.as_bytes(), &env)?;
     let kept: HashSet<&[u8]> = kept.split(|b| *b == 0).collect();
     Ok(paths
         .iter()

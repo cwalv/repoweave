@@ -186,7 +186,9 @@ impl LockedCopy {
             false => {
                 let rest = without(&tree, &waits).map_err(not_written)?;
                 let first = self.inner.check_out(&below.holding(&rest)).await?;
+                below.parted()?;
                 below.make_way(&waits, &rest, &tree).map_err(not_written)?;
+                below.parted()?;
                 both(&first, &self.inner.check_out(to).await?)
             }
         };
@@ -198,7 +200,9 @@ impl LockedCopy {
             let written = without(&tree, &shared.shadowed).map_err(not_written)?;
             let rest = without(&written, &shared.unsure).map_err(not_written)?;
             self.stand_on(&written).await?;
+            below.parted()?;
             self.inner.check_out(&below.holding(&rest)).await?;
+            below.parted()?;
             let again = self.inner.check_out(&below.holding(&written)).await?;
             stats.skipped_files += again.skipped_files;
             self.stand_on(&tree).await?;
@@ -225,6 +229,11 @@ impl LockedCopy {
 }
 
 impl Below {
+    /// Between two of the moves one write of the files comes to.
+    fn parted(&self) -> Result<(), CheckoutError> {
+        crate::jj::write::step("store-files-parted", &self.dir).map_err(not_written)
+    }
+
     /// Remove what stands where `to` has the files `waits` and is no loss: a
     /// file that holds the same, and empty directories. The files now stand as
     /// `rest` has them.

@@ -175,6 +175,8 @@ pub(crate) mod test_env;
 pub(crate) mod test_home;
 #[cfg(feature = "test-pause")]
 pub use liveness::pid_reads_gone;
+#[cfg(feature = "test-pause")]
+pub use liveness::{beside, Running, Runs, Who};
 pub mod lock;
 pub mod lock_commit;
 pub mod lock_driver;
@@ -237,6 +239,7 @@ pub(crate) mod test_pause;
 pub(crate) mod tool_program;
 pub mod trash;
 pub mod uncommitted;
+pub mod undo;
 pub mod unmerged;
 pub(crate) mod unrecorded;
 pub mod update;

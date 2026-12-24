@@ -23,6 +23,7 @@ use std::process::Stdio;
 
 mod argv;
 mod backup;
+pub(crate) use backup::taken_back_name;
 mod bracket;
 pub(crate) use bracket::{HOLD_FILE, MARKER_FILE};
 pub(crate) use checkout_record::RECORD_FILE;
@@ -90,7 +91,7 @@ pub(crate) mod shared {
         };
     }
     pub(crate) use super::backup::{
-        mark_of_name, name_for as backup_name_for, slot as backup_slot, taken_back_name, BackupRef,
+        mark_of_name, name_for as backup_name_for, slot as backup_slot, BackupRef,
     };
     pub(crate) use super::bring::seam_conflict_kind;
     pub(crate) use super::conflict_markers::{halves, DEFAULT_SIZE};
@@ -128,8 +129,6 @@ pub(crate) mod shared {
     }
 
     pub(crate) mod running_git {
-        pub(crate) use super::super::scratch::Scratch;
-        pub(crate) use super::super::whole_state::snapshot;
         pub(crate) use super::super::GitVcs;
 
         pub(crate) fn run_bytes(
@@ -160,8 +159,14 @@ pub(crate) mod shared {
             store: &std::path::Path,
             dest: &std::path::Path,
             at: &crate::vcs::ResolvedRevisionId,
+            env: &[(&str, &str)],
         ) -> Result<(), crate::vcs::VcsError> {
-            let mut run = |argv: &super::super::Argv, dir: &std::path::Path| GitVcs::run(argv, dir);
+            let mut run = |argv: &super::super::Argv, dir: &std::path::Path| {
+                let words = argv.clone().into_words();
+                let words: Vec<&str> = words.iter().map(String::as_str).collect();
+                let said = GitVcs::run_bytes_in(&words, dir, &[], env)?;
+                Ok(String::from_utf8_lossy(&said).into_owned())
+            };
             GitVcs.add_detached_worktree(
                 store,
                 dest,

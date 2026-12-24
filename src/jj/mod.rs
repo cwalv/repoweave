@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod blobs_tests;
 mod by_git;
-mod capture;
+mod change;
 mod changed_history;
 #[cfg(test)]
 mod changed_history_tests;
@@ -14,11 +14,13 @@ mod checkout;
 mod converting_tests;
 mod engine;
 mod history;
+mod hold;
 mod integrate;
 mod let_go;
 mod listed;
 #[cfg(test)]
 mod listed_tests;
+mod log_ref;
 mod moved_elsewhere;
 #[cfg(test)]
 mod moved_elsewhere_tests;
@@ -33,12 +35,12 @@ mod pointer_tests;
 mod present;
 mod project;
 mod reach;
+mod recording;
 mod records;
 mod refit;
 #[cfg(test)]
 mod refit_tests;
 mod restore;
-#[cfg_attr(not(test), expect(dead_code, reason = "no verb reverts yet"))]
 mod revert;
 mod set_aside;
 #[cfg(test)]
@@ -50,13 +52,19 @@ mod store;
 mod store_tests;
 #[cfg(all(test, unix))]
 mod unconverted_tests;
+pub(crate) mod undo;
 #[cfg(test)]
 mod unsupported_tests;
+mod write;
+#[cfg(test)]
+mod write_tests;
 
+pub(crate) use crate::oplog::running::unlogged;
 use crate::vcs::{
     Action, Checkout, CommitId, CommitIn, Identity, OpenFailure, ProjectStore, Spelling, Store,
     Vcs, VcsError,
 };
+pub(crate) use recording::{logged, Logs};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -88,7 +96,7 @@ impl<T, E: Into<anyhow::Error>> OrFailed<T> for Result<T, E> {
 /// The repository at `dir`. Comparing a file means making the object git would
 /// store for it, which a verb that only reads keeps in memory.
 pub(super) fn gix_at(dir: &Path) -> Result<gix::Repository, VcsError> {
-    let repo = gix::open(dir).map_err(|e| {
+    let mut repo = gix::open(dir).map_err(|e| {
         let mut why = format!("{:#}", anyhow::Error::from(e));
         if let Some(file) = present::config::unreadable_file(dir) {
             why = format!("{why}, in file {}", file.display());
@@ -96,6 +104,7 @@ pub(super) fn gix_at(dir: &Path) -> Result<gix::Repository, VcsError> {
         VcsError::unreadable(dir.to_path_buf(), why)
     })?;
     present::head::refuse_reftable(&repo, dir)?;
+    hold::tell_programs_of(&mut repo)?;
     Ok(match crate::engine::only_reads() {
         true => repo.with_object_memory(),
         false => repo,

@@ -2,7 +2,7 @@
 //! bookmark is ordinary work.
 
 use super::engine::{home_unless_bare, jj_id, linked_workspace_name, load, rwv_id, settings};
-use super::{changed_history, failed, let_go, other_versions, OrFailed};
+use super::{changed_history, failed, let_go, other_versions, pending, OrFailed};
 use crate::vcs::{CommitId, CommitInfo, History, ListedCommit, Range, StoreOps as _, VcsError};
 use futures::StreamExt as _;
 use jj_lib::backend::TreeId;
@@ -40,6 +40,9 @@ impl Log {
         let Some(home) = home.filter(|home| home.join(".jj").join("repo").exists()) else {
             return Ok(None);
         };
+        if pending::is_half_made(git.common_dir()) {
+            return Ok(None);
+        }
         other_versions::refuse_a_newer(&home)?;
         let ws = load(&settings(git)?, &home)?;
         let jj = ws.repo_loader().clone();

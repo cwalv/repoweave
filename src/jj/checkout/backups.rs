@@ -2,7 +2,7 @@
 //! one.
 
 use super::carry::{merge_onto, read_plan};
-use super::unfinished::{Then, WholeEnd, WholeWrite};
+use super::unfinished::{stand_whole, Kind, WholeEnd, WholeWrite};
 use super::whole::{self, Beside, Whole};
 use super::JjCheckout;
 use crate::git::shared::checkout_record::{self, StoredHold};
@@ -10,7 +10,8 @@ use crate::git::shared::restore_backup::{
     checkouts, chosen_paths, conflicted_refused, known_paths, named_by_record, put,
     sole_home_by_mark, Blob, Rec, State,
 };
-use crate::git::shared::{backup_named, mark_of_name, taken_back_name, BackupRef, RwvRef};
+use crate::git::shared::{backup_named, mark_of_name, BackupRef, RwvRef};
+use crate::jj::change::Stand;
 use crate::jj::engine::Session;
 use crate::jj::present::head::{self, RefMove};
 use crate::jj::present::index;
@@ -54,15 +55,15 @@ pub(in crate::jj) fn guard(
     names: &[BackupName],
 ) -> Result<Vec<BackupGuard>, VcsError> {
     let mut held: Vec<(String, BackupHeld)> = Vec::new();
+    let cut_short = pending::left(repo.common_dir())?;
     for (dir, private_dir) in checkouts(repo.common_dir()) {
-        if let Some(whole) = pending::whole_standing(&private_dir) {
-            for name in names {
-                let tip = head::tip(repo, &ref_of(name.as_str()))?;
-                if whole.needs(name.as_str(), tip.as_ref()) {
-                    let state = HeldState::Interrupted(whole.operation());
-                    let by = dir.clone();
-                    held.push((name.as_str().to_owned(), BackupHeld { by, state }));
-                }
+        if let Some(left) = &cut_short {
+            let there = left.in_checkout(repo.common_dir(), &private_dir).is_some();
+            let named = |name: &&BackupName| left.refs().any(|at| at == ref_of(name.as_str()));
+            for name in names.iter().filter(named).filter(|_| there) {
+                let state = HeldState::Interrupted(left.operation());
+                let by = dir.clone();
+                held.push((name.as_str().to_owned(), BackupHeld { by, state }));
             }
         }
         let Some(record) = checkout_record::read(&private_dir)? else {
@@ -322,7 +323,7 @@ impl JjCheckout {
         else {
             return Ok(None);
         };
-        let Some(renamed) = taken_back_name(name) else {
+        let Some(renamed) = name.taken_back() else {
             return Ok(None);
         };
         let repo = gix_at(&self.dir)?;
@@ -408,20 +409,44 @@ impl JjCheckout {
         let write = WholeWrite {
             kept: kept.backup().tip.id().clone(),
             target,
-            then: Then::Restored {
-                backup: BackupRef {
-                    name: name.as_str().to_owned(),
-                    commit: tip.as_str().to_owned(),
-                },
-                taken_back: taken_back.map(|name| name.as_str().to_owned()),
-                whole: end,
+            kind: Kind::Restore,
+            point: name.clone(),
+            to: Stand {
+                files: end.as_ref().map(|end| end.detach_at.clone()),
+                ..Stand::of(&view.on)
             },
         };
-        let out = write
-            .run(&at)?
+        let backup = BackupRef {
+            name: name.as_str().to_owned(),
+            commit: tip.as_str().to_owned(),
+        };
+        let (out, taken_back) = write
+            .run(&at, |out| {
+                let taken_back = taken_back.filter(|_| out.left.is_empty());
+                let moves = match &taken_back {
+                    Some(to)
+                        if head::tip(&repo, &ref_of(name.as_str()))?.as_ref() == Some(&tip) =>
+                    {
+                        let step =
+                            |name: &str, from: Option<&CommitId>, to: Option<&CommitId>| RefMove {
+                                name: ref_of(name),
+                                from: from.cloned(),
+                                to: to.cloned(),
+                            };
+                        vec![
+                            step(to.as_str(), None, Some(&tip)),
+                            step(name.as_str(), Some(&tip), None),
+                        ]
+                    }
+                    _ => Vec::new(),
+                };
+                if let Some(end) = &end {
+                    stand_whole(&at, &backup, end)?;
+                    crate::test_pause::point("restorebackup-recorded");
+                }
+                Ok((taken_back, moves))
+            })?
             .expect("a restore leaves what changed and writes the rest");
-        let taken_back = write.restored(&at, &out)?;
-        pending::end(&self.private_dir);
         drop(Session::open(&self.dir)?);
         let after = super::read(&self.dir)?;
         let mut effects = vec![effect, self.effect(&view.on, &after.on)];

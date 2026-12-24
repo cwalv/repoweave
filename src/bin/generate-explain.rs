@@ -600,6 +600,11 @@ fn verbs() -> Vec<Verb> {
             schema: Some(schema_backup),
         },
         Verb {
+            name: "undo",
+            summary: "take a finished verb back in every repo it changed, from its entry in the operation log",
+            schema: None,
+        },
+        Verb {
             name: "branch",
             summary: "create a weave branch, record how a weave branch is used, list the weave branches with their records, rename one, or delete one",
             schema: Some(schema_branch),

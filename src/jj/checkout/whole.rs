@@ -7,8 +7,8 @@ use crate::git::shared::whole_state::{
     INTENT_TO_ADD, NEXT_COMMIT, RESTORE_TARGET, STAGE, UNBORN, WHOLE_STATE,
 };
 use crate::git::shared::{mark_of_name, BackupRef, RwvRef};
+use crate::jj::change::Shown;
 use crate::jj::present::filters::Converter;
-use crate::jj::present::merges::Stop;
 use crate::jj::present::names::Names;
 use crate::jj::present::{config, index, modes, sparse, status};
 use crate::jj::{commit_id, failed, gix_at, oid, records, OrFailed};
@@ -366,7 +366,7 @@ pub(super) fn write(
     dir: &Path,
     (from, to): (&State, &State),
     out: &mut Wrote,
-    between: impl FnOnce(),
+    between: impl FnOnce() -> Result<(), VcsError>,
 ) -> Result<(), VcsError> {
     let repo = gix_at(dir)?;
     let files = differing(&from.files, &to.files);
@@ -393,7 +393,7 @@ pub(super) fn write(
         !(only_recorded && outside.contains(path) && !sparse::stands(dir, path))
     });
     write_files(&repo, dir, &files, (from, to), out)?;
-    between();
+    between()?;
     let stands = now(&repo)?;
     let recs = classify(&recs, &uncompared, &stands.recs, &from.recs, &to.recs, out);
     let mut changes = Vec::new();
@@ -407,11 +407,7 @@ pub(super) fn write(
                 index::Versions::Unmerged([stage(base)?, stage(ours)?, stage(theirs)?])
             }
         };
-        let as_the_file = match to.recs.get(&path) {
-            Some(Rec::Entry(blob)) => to.files.get(&path) == Some(blob),
-            _ => false,
-        } && !out.left.contains_key(&path);
-        changes.push((path, versions, as_the_file));
+        changes.push((path, versions));
     }
     index::put_versions(&gix_at(dir)?, &changes)
 }
@@ -436,6 +432,7 @@ fn write_files(
     let is_attributes = |path: &str| path.rsplit('/').next() == Some(".gitattributes");
     present.sort_by_key(|path| !is_attributes(path));
     let attributes = present.iter().take_while(|p| is_attributes(p)).count();
+    let mut written = 0;
     for some in [&present[..attributes], &present[attributes..]] {
         if some.is_empty() {
             continue;
@@ -450,6 +447,8 @@ fn write_files(
                 out.left.insert((*path).clone(), LeftWhy::ChangedSince);
                 continue;
             }
+            written += 1;
+            crate::test_pause::point(&format!("carry-file-{written}"));
             let (mode, id) = entry(&to.files[*path])?;
             write_file(repo, &mut converter, &dir.join(path), path, mode, id)?;
         }
@@ -462,24 +461,26 @@ fn write_files(
 pub(in crate::jj) fn leave(
     repo: &gix::Repository,
     dir: &Path,
-    stop: &Stop,
+    shown: &Shown,
 ) -> Result<(), VcsError> {
-    if stop.left.is_empty() {
+    let left = shown.left()?;
+    if left.is_empty() {
         return Ok(());
     }
-    let merged = index::entries_of_tree(repo, stop.tree)?;
-    let has_a_file = |path: &&String| stop.left.get(*path).is_none_or(|left| left.file.is_some());
-    let stopped_on = stop.stages.keys().filter(has_a_file);
+    let merged = index::entries_of_tree(repo, shown.tree()?)?;
+    let stages = shown.stages()?;
+    let has_a_file = |path: &&String| left.get(*path).is_none_or(Option::is_some);
+    let stopped_on = stages.keys().filter(has_a_file);
     let names = Names::new(dir, merged.keys().chain(stopped_on));
     let here = |path: &String| index::cut_off_by(dir, path).is_none() && !names.is_shadowed(path);
-    for (path, _) in stop.left.iter().filter(|(_, left)| left.file.is_none()) {
+    for (path, _) in left.iter().filter(|(_, file)| file.is_none()) {
         if here(path) {
             remove_file(dir, path)?;
         }
     }
     let mut converter = Converter::of_checkout(repo)?;
-    for (path, left) in &stop.left {
-        if let Some((mode, id)) = left.file.filter(|_| here(path)) {
+    for (path, file) in &left {
+        if let Some((mode, id)) = file.filter(|_| here(path)) {
             write_file(repo, &mut converter, &dir.join(path), path, mode, id)?;
         }
     }

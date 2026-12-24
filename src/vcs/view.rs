@@ -205,6 +205,9 @@ pub struct Interrupted {
     /// The restore point an interrupted restore-point restore was putting back: that
     /// restore, run again, finishes it.
     pub restoring: Option<super::BackupName>,
+    /// Whether whoever settles it puts back what it wrote, rather than do the
+    /// rest.
+    pub put_back: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
