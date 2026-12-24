@@ -40,6 +40,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -59,6 +60,17 @@ def git(*args):
 def die(msg):
     print(f"mutants-on-diff: {msg}", file=sys.stderr)
     sys.exit(2)
+
+
+def remove_abandoned(cache):
+    """Removes the work folders of runs that no longer live."""
+    for name in os.listdir(cache):
+        if not name.startswith("mutants-"):
+            continue
+        try:
+            os.kill(int(open(os.path.join(cache, name, "pid")).read()), 0)
+        except (OSError, ValueError):
+            shutil.rmtree(os.path.join(cache, name), ignore_errors=True)
 
 
 def module_filter(files):
@@ -148,11 +160,24 @@ def main():
         pin = run([os.path.join(REPO, "scripts", pinned)], stdout=subprocess.PIPE).stdout.strip()
         if pin:
             env["PATH"] = pin + os.pathsep + env["PATH"]
-    cache = env.get("RWV_MUTANTS_WORK") or os.path.join(env.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "rwv", "mutants-work")
+    target = env.get("CARGO_TARGET_DIR")
+    if target:
+        cache = os.path.join(os.path.dirname(os.path.realpath(target)), "mutants-work")
+    else:
+        cache = os.path.join(env.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "rwv", "mutants-work")
+        env["CARGO_TARGET_DIR"] = os.path.join(cache, "target")
     os.makedirs(cache, exist_ok=True)
-    env.setdefault("CARGO_TARGET_DIR", os.path.join(cache, "target"))
-    out = os.path.realpath(args.out or tempfile.mkdtemp(prefix="mutants-", dir=cache))
-    os.makedirs(out, exist_ok=True)
+    remove_abandoned(cache)
+    if args.out:
+        out = os.path.realpath(args.out)
+        os.makedirs(out, exist_ok=True)
+    else:
+        out = tempfile.mkdtemp(prefix="mutants-", dir=cache)
+        atexit.register(shutil.rmtree, out, True)
+    with open(os.path.join(out, "pid"), "w") as f:
+        f.write(str(os.getpid()))
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda *_: sys.exit(143))
 
     tree = os.path.join(out, "tree")
     atexit.register(shutil.rmtree, tree, True)
@@ -190,6 +215,7 @@ def main():
            "--test-tool", "nextest", *feat, "--", "-E", filterset, "--no-tests=pass", "--fail-fast"]
     cut_off = False
     proc = subprocess.Popen(cmd, cwd=tree, env=env, start_new_session=True)
+    atexit.register(lambda: proc.poll() is None and os.killpg(proc.pid, 15))
     try:
         proc.wait(timeout=args.limit * 60)
     except subprocess.TimeoutExpired:
