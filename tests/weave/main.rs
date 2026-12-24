@@ -22,6 +22,8 @@ mod happy_path_output_test;
 mod init_test;
 mod interior_projects_segment_is_addressable_test;
 mod invocation_relative_paths_test;
+#[cfg(all(feature = "jj-engine", feature = "test-pause"))]
+mod jj_killed_checkout_test;
 mod leave_test;
 mod linked_checkout_kill_test;
 mod manifest_named_member_scan_test;

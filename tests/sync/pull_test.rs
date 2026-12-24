@@ -252,7 +252,6 @@ fn upstream_commits_the_generated_file(weave: &Weave) -> String {
     common::git_in(forge, &["rev-parse", "HEAD"])
 }
 
-#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_pull_killed_after_it_took_a_generated_file_out_of_its_way_is_named_by_doctor_and_run_again_to_the_upstream(
 ) {
@@ -261,7 +260,14 @@ fn a_pull_killed_after_it_took_a_generated_file_out_of_its_way_is_named_by_docto
     let generated = weave.project().join(format!("{PROJECT}.code-workspace"));
     let mut command = common::rwv_std();
     command.args(["pull"]).current_dir(&weave.primary);
-    let held = common::pause::Paused::spawn(command, "advance-marked", &weave.parent.join("pause"))
+    let once_it_went = match common::ENGINE {
+        "jj" => {
+            command.env("RWV_TEST_PAUSE_IN", weave.project());
+            "store-checked"
+        }
+        _ => "advance-marked",
+    };
+    let held = common::pause::Paused::spawn(command, once_it_went, &weave.parent.join("pause"))
         .unwrap_or_else(|e| panic!("{e}"));
     held.kill();
     assert!(

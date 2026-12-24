@@ -60,6 +60,7 @@ impl ProjectStore for JjVcs {
     ) -> Result<(RecordsAdvance, Effect), VcsError> {
         let name = RawRefName::new(RECORDS_BRANCH);
         let mut session = super::engine::Session::of_store(&super::store::home(s.as_ref())?)?;
+        crate::test_pause::point("records-write");
         let moved = session.move_refs(
             "rwv: records",
             &[head::RefMove::branch(&name, expected, Some(to))],

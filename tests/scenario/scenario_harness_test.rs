@@ -9995,7 +9995,6 @@ fn a_manifest_of_an_earlier_release_in_history_is_read_through_the_migration() {
     runner::run(scenarios::schema_history()).assert_fully_decided_green();
 }
 
-#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_verb_killed_at_a_write_is_diagnosed_and_its_rerun_completes() {
     for verb in scenarios::CrashVerb::ALL {

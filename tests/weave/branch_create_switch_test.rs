@@ -1230,7 +1230,6 @@ fn a_switch_away_from_a_branch_whose_set_branch_committed_the_generated_file_aut
     assert_eq!(common::git_in(&project, &["status", "--porcelain"]), "");
 }
 
-#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_switch_killed_after_it_took_a_generated_file_out_of_its_way_leaves_a_state_the_next_verb_settles(
 ) {
@@ -1251,9 +1250,15 @@ fn a_switch_killed_after_it_took_a_generated_file_out_of_its_way_leaves_a_state_
     succeed(&["switch", "main"], &root);
     let mut command = common::rwv_std();
     command.args(["switch", "env-x"]).current_dir(&root);
-    let held =
-        common::pause::Paused::spawn(command, "switch-marked", &ws._tmp.path().join("pause"))
-            .unwrap_or_else(|e| panic!("{e}"));
+    let once_it_went = match common::ENGINE {
+        "jj" => {
+            command.env("RWV_TEST_PAUSE_IN", &project);
+            "store-checked"
+        }
+        _ => "switch-marked",
+    };
+    let held = common::pause::Paused::spawn(command, once_it_went, &ws._tmp.path().join("pause"))
+        .unwrap_or_else(|e| panic!("{e}"));
     held.kill();
     assert!(
         !generated.exists(),

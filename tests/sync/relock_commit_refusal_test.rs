@@ -191,7 +191,6 @@ fn abort_after_a_refused_phase3_relock_leaves_no_staged_lock() {
 /// A landing killed after its relock is written and before it is committed,
 /// then an edit to rwv.lock made by hand: abort puts the relock back and
 /// keeps the hand edit in the restore point it names, so no version is lost.
-#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_edit_to_an_uncommitted_relock_is_kept_in_the_backup_abort_names() {
     let weave = weave();
@@ -208,9 +207,20 @@ fn an_edit_to_an_uncommitted_relock_is_kept_in_the_backup_abort_names() {
     let mut land = common::rwv_std();
     land.args(["land", "--history", "linear", "--allow-member-change", LIB])
         .current_dir(&s1);
-    common::pause::Paused::spawn(land, "commit-marked", &pause)
+    let once_it_is_written = match common::ENGINE {
+        "jj" => {
+            land.env("RWV_TEST_PAUSE_IN", &project);
+            "store-noted"
+        }
+        _ => "commit-marked",
+    };
+    common::pause::Paused::spawn(land, once_it_is_written, &pause)
         .expect("the landing reaches its relock commit")
         .kill();
+    let written = std::fs::read_to_string(project.join("rwv.lock")).unwrap();
+    assert_ne!(written, committed, "the kill came after the relock");
+    let head = common::git_in(&project, &["show", "HEAD:rwv.lock"]);
+    assert_eq!(head, committed.trim_end(), "and before its commit");
     let edited = format!("{}\n", committed.trim_end()).replace('{', "{ ");
     // raw lock bytes: a hand edit made after the kill, not a lock the builder composes
     std::fs::write(project.join("rwv.lock"), &edited).unwrap();

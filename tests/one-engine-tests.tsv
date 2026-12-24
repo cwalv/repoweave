@@ -84,6 +84,7 @@ vcs jj_unstorable_edit_test	jj	none: only jj's commit of the files stores an edi
 vcs jj_write_race_test	jj	holds: sync crash_matrix_test (the kill at each step; not a git commit, an editor's save or a jj command beside the write)
 vcs undo_on_git_test	git	holds: vcs jj_undo_test (the undo of a landing the log holds; the git build keeps no log, so this test is the refusal)
 vcs vcs_errors_claims_test::git_that_stops_starting_mid_run_is_vcs_failed_with_the_operating_systems_account	git	none: an update already at its pins starts no git
+weave jj_killed_checkout_test	jj	holds: weave linked_checkout_kill_test (a making and a removal killed, and what a person did there since; git finishes each as it was recorded and names it in status)
 weave leave_test::a_write_cut_short_in_a_checkout_refuses_until_it_is_finished	git	holds: lib jj::leave_tests::a_write_cut_short_is_ended_before_the_store_goes (the write is ended and nothing is lost; the jj engine ends it itself, so nothing refuses)
 weave leave_test::on_jj	jj	holds: weave leave_test::a_repository_that_is_left_keeps_its_edits_and_worktrees_and_loses_rwvs_log (what stays and what of rwv's goes; not the commits only jj lists, the log's entries or the lock on the store, which only the jj engine makes)
 
@@ -147,13 +148,8 @@ promise: what a killed write kept for itself in the git directory goes with the 
   sync land_drift_test::a_killed_verbs_scratch_is_swept_by_the_next_call_and_a_running_ones_is_left
   sync land_drift_test::a_refresh_killed_with_its_index_copy_written_leaves_nothing_after_the_next
   sync land_drift_test::a_refresh_leaves_a_running_refreshs_index_copy_alone
-promise: a verb killed before it writes the branch record says so in status, and is ended by running it again or by the line it prints	git	gap: no test kills one between the branch and its record
-  scenario scenario_harness_test::a_verb_killed_at_a_write_is_diagnosed_and_its_rerun_completes
 promise: a branch record whose branch went before a kill is dropped by the next deletion	git	holds: weave branch_records_test::a_stale_entry_goes_with_the_next_deletion_whatever_branch_it_names (the stale record; not the kill that leaves it)
   kill_matrix kill_matrix_test::a_stale_record_is_dropped_by_the_next_deletion_rule
-promise: a generated file taken out of a move's way is there again after a kill and the next verb	git	gap: the file goes before the engine's write begins, and no test kills between the two
-  sync pull_test::a_pull_killed_after_it_took_a_generated_file_out_of_its_way_is_named_by_doctor_and_run_again_to_the_upstream
-  weave branch_create_switch_test::a_switch_killed_after_it_took_a_generated_file_out_of_its_way_leaves_a_state_the_next_verb_settles
 promise: an edit made as a verb begins to write a checkout is kept, and the verb says what it left	git	holds: vcs jj_write_race_test::an_edit_saved_where_a_landing_is_about_to_write_stops_it_with_nothing_written (a file saved; not one deleted, nor what lock and doctor --fix say)
   scenario scenario_harness_test::a_verb_whose_drift_refresh_is_left_in_place_offers_doctor_fix_and_no_commit
   sync land_drift_test::a_declined_file_write_leaves_the_index_entries_and_records_nothing
@@ -193,8 +189,6 @@ promise: a killed abort is ended by the abort run again	git	holds: vcs jj_log_te
   scenario scenario_harness_test::an_abort_killed_putting_a_carried_branch_back_is_rerun
 promise: what a landing had done before it was killed is reported once by its continue	git	gap: no test reads what the continue says of a replay that was done before the kill
   sync land_reports_resume_test::a_landing_killed_after_its_first_rebase_reports_that_rebase_once_when_continued
-promise: an edit to a lock file that a landing wrote and had not committed is in the restore point abort names	git	gap: no test edits rwv.lock between the kill and the abort
-  sync relock_commit_refusal_test::an_edit_to_an_uncommitted_relock_is_kept_in_the_backup_abort_names
 promise: a sync and a landing keep a starting state only of the repositories they move	git	gap: by the design core says which, the same on both engines; no test looks while one runs
   scenario scenario_harness_test::sync_and_land_file_nothing_in_a_member_they_do_not_move
 promise: a checkout a person moved after a kill is left where they have it and named, and the rest of the operation is ended	git	holds: vcs jj_undo_test::a_landing_killed_after_its_first_repo_and_a_commit_by_hand_in_the_second_is_aborted_around_it (a commit by hand, then abort; not a switch, nor continue, sync or member move)
@@ -219,19 +213,19 @@ promise: a set-aside of edits killed at any step is ended by its flag	git	holds:
 promise: a checkout whose making was killed is made whole	git	holds: lib jj::placing_tests::a_create_killed_as_files_are_placed_is_put_back_or_finished_and_spares_the_sibling
   weave linked_checkout_kill_test::a_create_killed_after_its_files_are_written_is_finished_as_its_record
   weave linked_checkout_kill_test::a_create_killed_between_placed_paths_is_finished_as_its_record
-promise: a checkout whose making was killed is named by status and doctor	git	gap: no test asks either after such a kill
+promise: a checkout whose making was killed is named by status and doctor	git	gap: neither does; doctor names the workweave's directory alone, as one without a marker, and gives no line to run
   weave linked_checkout_kill_test::a_killed_create_is_reported_by_status_and_doctor_before_any_fix_finishes_it
-promise: what a person did since in a checkout whose making was killed is kept	git	gap: no test edits or commits there between the kill and the next verb
+promise: what a person did since in a checkout whose making was killed is kept	git	holds: weave jj_killed_checkout_test::what_was_done_in_a_checkout_since_its_making_was_killed_is_kept
   weave linked_checkout_kill_test::a_killed_create_whose_head_moved_is_left_for_the_operator
   weave linked_checkout_kill_test::an_edit_made_in_a_killed_create_is_kept_and_the_record_written_again
-promise: the abort of a landing killed as it made a member's checkout takes that checkout away	git	gap: no test kills a landing there
+promise: the abort of a landing killed as it made a member's checkout takes that checkout away	git	gap: it does not; abort says every repo is back as it was and leaves the checkout, its files absent and staged as deleted, or where its branch was made refuses and prints the way out
   scenario scenario_harness_test::abort_over_a_half_made_member_checkout
 promise: a removal killed part way is ended by running the delete again	git	holds: weave linked_checkout_kill_test::a_delete_killed_once_a_members_files_went_is_finished_by_running_it_again
   weave linked_checkout_kill_test::a_delete_run_again_finishes_the_removal_a_kill_cut_short
-promise: a removal killed part way is named by doctor, and left where another operation began it	git	gap: no test asks doctor after such a kill
+promise: a removal killed part way is named by doctor, and left where another operation began it	git	holds: weave jj_killed_checkout_test::a_removal_killed_once_the_checkouts_files_went_is_named_by_doctor_and_ended_by_the_delete (killed before that, the checkout stands whole; doctor_fix_elsewhere_leaves_a_removal_a_landing_began_to_that_landing has the other half)
   sync deletion_rule_test::doctor_fix_elsewhere_leaves_a_removal_another_operation_began
   weave linked_checkout_kill_test::a_killed_remove_is_reported_by_doctor_as_a_remove
-promise: what a person did since in a checkout whose removal was killed is kept	git	gap: by the design the checkout goes in one rename, so none stands half removed; no test kills just before it and edits
+promise: what a person did since in a checkout whose removal was killed is kept	git	holds: weave jj_killed_checkout_test::what_was_done_in_a_checkout_since_its_removal_was_killed_is_kept (after a delete; what_was_done_in_a_checkout_since_a_retire_was_killed_removing_it_is_kept has the same after a landing)
   sync deletion_rule_test::abort_after_a_killed_removal_keeps_an_edit_made_since_in_the_backup_it_names
   weave linked_checkout_kill_test::a_killed_remove_whose_head_moved_is_left_for_the_operator
   weave linked_checkout_kill_test::an_edit_made_in_a_killed_remove_is_kept_before_the_removal_finishes

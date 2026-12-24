@@ -967,6 +967,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         };
         recording::made_instead(&self.common_dir, dir, &said, &at, known_as.as_deref())?;
         made?;
+        crate::test_pause::point_in("create-added", dir);
         let (to, moves, ref_origin) = match on {
             Birth::Detached(at) => (
                 On::Detached {
@@ -1063,6 +1064,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
                 copies = waiting::let_go(&session)?;
                 session.forget_workspace()?;
             }
+            crate::test_pause::point_in("remove-marked", &dir);
             crate::trash::move_out_and_delete(&dir).or_failed("remove a checkout")?;
             std::fs::remove_dir_all(&private).or_failed("remove a checkout")
         })?;
