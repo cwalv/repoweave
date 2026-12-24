@@ -14909,10 +14909,11 @@ mod fix_manifest_tests {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
 
-    /// The status fails under this setting while staging still runs, so only
-    /// the read stands between the rewrite and the operator's file. A write
-    /// that fails puts the old text back in a file of its own, so the file is
-    /// watched through a second link to it.
+    /// On the git engine the status fails under a setting while staging still
+    /// runs, so only the read stands between the rewrite and the operator's
+    /// file; the jj engine asks git for no status, and reads the index itself.
+    /// A write that fails puts the old text back in a file of its own, so the
+    /// file is watched through a second link to it.
     #[test]
     fn a_project_repo_that_does_not_read_has_no_manifest_written() {
         let tmp = crate::tempdir().unwrap();
@@ -14923,10 +14924,18 @@ mod fix_manifest_tests {
         git(dir, &["add", "."]);
         git(dir, &["commit", "-q", "-m", "old"]);
         let head = git(dir, &["rev-parse", "HEAD"]);
-        git(
-            dir,
-            &["config", "status.showUntrackedFiles", "no-such-setting"],
-        );
+        let index = dir.join(".git/index");
+        let good = std::fs::read(&index).unwrap();
+        let unread_by = if cfg!(feature = "jj-engine") {
+            std::fs::write(&index, "not an index").unwrap();
+            "read the index"
+        } else {
+            git(
+                dir,
+                &["config", "status.showUntrackedFiles", "no-such-setting"],
+            );
+            "status.showuntrackedfiles"
+        };
 
         let link = tmp.path().join(".git/the-same-file");
         std::fs::hard_link(&manifest, &link).unwrap();
@@ -14944,10 +14953,8 @@ mod fix_manifest_tests {
         let Err(e) = fixed else {
             panic!("a failed read was taken for a checkout in no operation");
         };
-        assert!(
-            format!("{e:#}").contains("status.showuntrackedfiles"),
-            "{e:#}"
-        );
+        assert!(format!("{e:#}").contains(unread_by), "{e:#}");
+        std::fs::write(&index, good).unwrap();
         std::fs::write(&link, "written through the link\n").unwrap();
         assert_eq!(
             std::fs::read_to_string(&manifest).unwrap(),
