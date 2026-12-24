@@ -21,6 +21,7 @@ true	suite	unix
 kill	suite	unix
 id	suite	unix
 ps	suite	unix
+sleep	suite	unix
 mkfifo	suite	unix
 perl	suite	unix
 go	tool_matrix	any
