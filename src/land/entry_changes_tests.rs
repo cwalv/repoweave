@@ -99,6 +99,7 @@ fn asked(base: &str, feature: &str, target: &str) -> BTreeMap<String, Vec<&'stat
         our_lock: None,
         their_lock: None,
         base_lock: None,
+        unsettled: Unsettled::default(),
         history: PinHistory::default(),
         relocked: BTreeMap::new(),
     };

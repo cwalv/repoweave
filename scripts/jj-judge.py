@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Judges the log of a suite run against the failures already known.
 
-A failure that tests/jj-known-failures.tsv does not list for the run's engine and
+A failure that tests/known-failures.tsv does not list for the run's engine and
 system is new and stops a landing, and so does a listed one that passed. Which is
 which is decided here, never by a person comparing by hand.
 
@@ -24,6 +24,7 @@ The list, one test a line: `<binary> <test>`, the engine (jj, git, both), the sy
 (linux, macos, both), when it fails (always, sometimes) and the cause, with tabs
 between; `lib` is the binary of a unit test. `sometimes` is only for a test whose issue,
 which the cause then begins with, holds one failure of it that was read and explained.
+Lines that begin with `stops` or `content` are the scenario harness's own and passed over.
 
 A test that holds or kills rwv at a step only the git engine has, or counts the git it
 starts, says nothing about jj when it fails there: rwv never comes to that step and ends
@@ -37,6 +38,7 @@ import pathlib
 import re
 import sys
 
+OF_THE_HARNESS = ("stops", "content")
 ENGINES, SYSTEMS, WHENS = ("jj", "git"), ("linux", "macos"), ("always", "sometimes")
 PASSED = ("PASS", "LEAK")
 STILL_RUNNING = ("SLOW", "START", "TERMINATING")
@@ -61,6 +63,8 @@ def rows(path, wrong):
         if not line.strip() or line.startswith("#"):
             continue
         cells = line.split("\t")
+        if cells[0].split(" ")[0] in OF_THE_HARNESS:
+            continue
         bad = None
         if len(cells) != 5 or not all(cell.strip() for cell in cells):
             bad = f"has {len(cells)} columns, not 5 with something in each"
@@ -197,7 +201,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--engine", choices=ENGINES, required=True)
     parser.add_argument("--system", choices=SYSTEMS, required=True)
-    parser.add_argument("--known", type=pathlib.Path, default=REPO / "tests/jj-known-failures.tsv")
+    parser.add_argument("--known", type=pathlib.Path, default=REPO / "tests/known-failures.tsv")
     parser.add_argument("--src", type=pathlib.Path, default=REPO / "src")
     parser.add_argument("logs", type=pathlib.Path, nargs="+", metavar="log")
     options = parser.parse_args()

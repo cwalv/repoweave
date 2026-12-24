@@ -12390,8 +12390,60 @@ pub fn landing_stops_where_the_landed_lock_does_not_read() -> Scenario {
     )
 }
 
-/// `lib`'s `main` as a branch operand: the declared-elsewhere branch the
-/// pushed range still declares.
+/// The same stop with the lock left moved aside: `rwv abort` ends the
+/// landing, keeping the move in a restore point that the printed restore
+/// brings back.
+pub fn landing_stopped_where_the_landed_lock_does_not_read_is_aborted() -> Scenario {
+    scenario(
+        "landing stopped where the landed lock does not read is aborted",
+        vec![
+            create("seat"),
+            Step::commit(&ww("seat"), Repo::App, "feat-app"),
+            Step::rwv_paused(
+                &ww("seat"),
+                &["land", "--history", "linear"],
+                "aligning-target",
+                "aligning",
+            ),
+            Step::git(&a(), Repo::Proj, &["mv", "rwv.lock", "rwv.lock.aside"]),
+            Step::release("aligning").expect(Exit::refuses_kind(RefusalKind::OpParked)),
+            Step::rwv(&ww("seat"), &["land", "--continue"])
+                .expect(Exit::refuses(Repo::Proj, State::EditsDirty))
+                .claim(Claim::OutputContains(
+                    "`rwv abort` to roll the whole op back",
+                )),
+            Step::rwv(&ww("seat"), &["abort"])
+                .expect(Exit::Succeeds)
+                .may_rewind(&[Repo::App])
+                .may_restore(&[Repo::App, Repo::Proj])
+                .claim(Claim::OutputContains(
+                    "projects/proj: what abort discarded is kept as restore point main/aborted-working-copy",
+                ))
+                .claim(Claim::OutputContains(
+                    "projects/proj: this brings the discarded edits back: rwv -C ",
+                ))
+                .claim(Claim::Lacks {
+                    at: a(),
+                    repo: Repo::App,
+                    rev: "main",
+                    mark: "feat-app",
+                }),
+            Step::git(&a(), Repo::Proj, &["status", "--porcelain"])
+                .claim(Claim::OutputLacks("rwv.lock")),
+            Step::rwv_printed_within(
+                &a(),
+                "rwv -C ",
+                "restore-point restore projects/proj main/aborted-working-copy",
+            )
+            .expect(Exit::Succeeds),
+            Step::git(&a(), Repo::Proj, &["status", "--porcelain"])
+                .claim(Claim::OutputContains("rwv.lock.aside")),
+            Step::rwv(&ww("seat"), &["abort"])
+                .expect(Exit::refuses_kind(RefusalKind::NoOpRecorded)),
+        ],
+    )
+}
+
 const LIB_MAIN: &str = "local/remotes/lib:main";
 
 /// `main-diverged-after-member-change` with `dev` holding a commit of its own
@@ -16318,10 +16370,10 @@ fn text_merged_port(shape: PortedText) -> Vec<Step> {
 /// `main`'s commit adds a `[workweave]` table between the members and the
 /// integrations, the feature's adds another after them: git merges the two
 /// into a file with two `[workweave]` tables. The port stops with `rwv.toml`
-/// unmerged and this branch's text in place; the printed staging of a
-/// resolution and the printed continue commit it, and the printed abort puts
-/// the checkout back. A member's field the resolution changes is not ported:
-/// the continue keeps this branch's.
+/// unmerged and git's text merge in place. The printed `--keep working`
+/// refuses while the file does not parse, naming the line, and the stop
+/// stands; once it is edited, it commits the file as it stands, a member's
+/// field the edit changes included, and leaves the working copy as it was.
 pub fn cherry_pick_two_tables_stop() -> Scenario {
     let mut steps = text_merged_port(PortedText::TwoTables);
     if MERGES_BY_MEANING {
@@ -16353,6 +16405,16 @@ pub fn cherry_pick_two_tables_stop() -> Scenario {
             &["diff", "--name-only", "--diff-filter=U"],
         )
         .claim(Claim::OutputLacks("rwv.toml")),
+        Step::rwv_printed_holding(&ww("p"), "rwv ", "--keep working")
+            .expect(Exit::refuses_kind(RefusalKind::OpParked))
+            .claim(Claim::OutputContains("duplicate key `workweave`"))
+            .claim(Claim::OutputContains("line "))
+            .claim(Claim::OutputLacks("ported")),
+        Step::rwv(&ww("p"), &["cherry-pick", "--continue"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked))
+            .claim(Claim::OutputContains(
+                "the check's stop at rwv.toml stands until --keep settles it",
+            )),
         Step::hand_edit(
             &ww("p"),
             Repo::Proj,
@@ -16381,8 +16443,13 @@ pub fn cherry_pick_two_tables_stop() -> Scenario {
             .claim(Claim::OutputContains(
                 "[workweave]\nlink = [\"a\"]\ncopy = [\"b\"]",
             ))
-            .claim(Claim::OutputContains("branch = \"stable-app\""))
-            .claim(Claim::OutputLacks("hand-app")),
+            .claim(Claim::OutputContains("branch = \"hand-app\"")),
+        Step::git(
+            &ww("p"),
+            Repo::Proj,
+            &["diff", "--exit-code", "HEAD", "--", "rwv.toml"],
+        )
+        .expect(Exit::Succeeds),
         Step::git(&ww("p"), Repo::Proj, &["show", "HEAD:port-table.txt"])
             .claim(Claim::OutputLine("port-table")),
     ]);
@@ -24521,6 +24588,12 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
                 .claim(Claim::OutputContains(
                     "took rwv.toml as it stands in the working copy",
                 )),
+            Step::git(
+                at,
+                Repo::Proj,
+                &["diff", "--exit-code", "HEAD", "--", "rwv.toml"],
+            )
+            .expect(Exit::Succeeds),
         ]
     };
     let (name, steps) = match how {
@@ -25460,11 +25533,12 @@ pub fn an_entry_both_sides_changed(shape: BothChanged, taking_in: TakingIn) -> S
 
 /// A criss-cross: the workweave sets `lib`'s `recurse-submodules` and merges
 /// `main` in, `main` merges the workweave's first commit by hand, then sets
-/// it back. The two have two merge bases, and git's merge takes `main`'s
-/// setting back: no check stops it, whichever base git lists first.
-pub fn two_merge_bases_leave_the_text_merge_unchecked() -> Scenario {
+/// it back. The two have two merge bases, which merged by their values hold
+/// the workweave's setting, so git's merge taking `main`'s setting back is
+/// the merge of the values and no check stops it.
+pub fn a_text_merge_over_two_merge_bases_is_checked_against_their_merged_values() -> Scenario {
     scenario(
-        "two merge bases leave the text merge unchecked",
+        "a text merge over two merge bases is checked against their merged values",
         vec![
             create("w"),
             Step::rwv(
@@ -26324,6 +26398,11 @@ pub fn vcs_continue_mid_rebase(stop: MidRebase, then: AfterHandContinue) -> Scen
             Step::rwv(&ww("w"), &["land", "--continue"])
                 .expect(Exit::Succeeds)
                 .may_strand(&[Repo::App, Repo::Proj])
+                .claim(Claim::LeftOutInReflogs {
+                    at: ww("w"),
+                    repo: Repo::App,
+                    reflogs: &["proj--w", "HEAD"],
+                })
                 .claim(Claim::PinsReplayed {
                     at: a(),
                     rev: "main",
@@ -26350,6 +26429,11 @@ pub fn vcs_continue_mid_rebase(stop: MidRebase, then: AfterHandContinue) -> Scen
             Step::rwv(&ww("w"), &["land", "--continue"])
                 .expect(Exit::Succeeds)
                 .may_strand(&[Repo::App, Repo::Proj])
+                .claim(Claim::LeftOutInReflogs {
+                    at: ww("w"),
+                    repo: Repo::Proj,
+                    reflogs: &["proj--w", "HEAD"],
+                })
                 .claim(Claim::PinsReplayed {
                     at: a(),
                     rev: "main",
@@ -28365,6 +28449,102 @@ pub fn a_sync_continued_after_its_relock_keeps_it() -> Scenario {
     scenario("stack: a sync continued after its relock keeps it", steps)
 }
 
+/// `w1` holds an `app` commit its lock does not pin, so its sync writes a
+/// relock commit; `w2`'s carry stops on a conflict, the operator ends the
+/// carry's rebase with `git rebase --abort`, and `rwv sync --continue` runs.
+/// Every pin of the locks it leaves resolves to a commit `app` holds.
+pub fn a_sync_continued_after_its_carry_was_aborted_with_git_pins_what_app_holds() -> Scenario {
+    let steps = vec![
+        Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+        create("w1"),
+        Step::commit(&ww("w1"), Repo::App, "w1-app"),
+        Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::commit(&ww("w1"), Repo::App, "w1-unpinned"),
+        dependent_of(&ww("w1"), "w2", "proj--w1"),
+        Step::git(
+            &ww("w1"),
+            Repo::App,
+            &["merge", "--ff-only", "-q", "proj--w1"],
+        ),
+        Step::hand_edit(&ww("w1"), Repo::App, "README", "app", "beta"),
+        Step::git(&ww("w1"), Repo::App, &["commit", "-qam", "w2-app"]),
+        Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w1"), &["switch", "proj--w1"]).expect(Exit::Succeeds),
+        Step::hand_edit(&a(), Repo::App, "README", "app", "alpha"),
+        Step::git(&a(), Repo::App, &["commit", "-qam", "main-app"]),
+        Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w1"), &["sync"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked))
+            .claim(Claim::OutputContains("carrying 'w2' along")),
+        Step::git(&ww("w1"), Repo::App, &["rebase", "--abort"]),
+        Step::rwv(&ww("w1"), &["sync", "--continue"])
+            .expect(Exit::refuses_kind(RefusalKind::ReplayUnrecorded)),
+    ];
+    scenario(
+        "stack: a sync continued after its carry was aborted with git pins what app holds",
+        steps,
+    )
+}
+
+/// `w3` onto `w2` onto `w1`; `w3`'s carry stops on a conflict, the operator
+/// ends its rebase with `git rebase --abort`, and `rwv sync --continue`
+/// refuses. With `relock`, `w1` holds an `app` commit its lock does not pin;
+/// with `update_refs`, `app` rebases with `rebase.updateRefs`. Every pin of
+/// the locks stays a commit `app` holds.
+pub fn a_three_level_carry_aborted_with_git_leaves_no_pin_app_lacks(
+    relock: bool,
+    update_refs: bool,
+) -> Scenario {
+    let mut steps = vec![
+        Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+        create("w1"),
+        Step::commit(&ww("w1"), Repo::App, "w1-app"),
+        Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+    ];
+    if relock {
+        steps.push(Step::commit(&ww("w1"), Repo::App, "w1-unpinned"));
+    }
+    steps.push(dependent_of(&ww("w1"), "w2", "proj--w1"));
+    if relock {
+        steps.push(Step::git(
+            &ww("w1"),
+            Repo::App,
+            &["merge", "--ff-only", "-q", "proj--w1"],
+        ));
+    }
+    steps.extend([
+        Step::commit(&ww("w1"), Repo::App, "w2-app"),
+        Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        dependent_of(&ww("w1"), "w3", "w2"),
+        Step::hand_edit(&ww("w1"), Repo::App, "README", "app", "beta"),
+        Step::git(&ww("w1"), Repo::App, &["commit", "-qam", "w3-app"]),
+        Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w1"), &["switch", "proj--w1"]).expect(Exit::Succeeds),
+    ]);
+    if update_refs {
+        steps.push(Step::git(
+            &ww("w1"),
+            Repo::App,
+            &["config", "rebase.updateRefs", "true"],
+        ));
+    }
+    steps.extend([
+        Step::hand_edit(&a(), Repo::App, "README", "app", "alpha"),
+        Step::git(&a(), Repo::App, &["commit", "-qam", "main-app"]),
+        Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w1"), &["sync"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked))
+            .claim(Claim::OutputContains("carrying 'w3' along")),
+        Step::git(&ww("w1"), Repo::App, &["rebase", "--abort"]),
+        Step::rwv(&ww("w1"), &["sync", "--continue"])
+            .expect(Exit::refuses_kind(RefusalKind::ReplayUnrecorded)),
+    ]);
+    scenario(
+        "stack: a three-level carry aborted with git leaves no pin app lacks",
+        steps,
+    )
+}
+
 /// `a-sync-continued-after-its-relock-keeps-it`, with a commit made in
 /// `w1`'s project repo during the stop: the project branch `w2` was composed
 /// on before the stop no longer sits on `w1`'s project tip, so the continued
@@ -28600,10 +28780,9 @@ pub enum BeforeTheCarry {
 }
 
 /// `w1`'s sync or landing stops carrying `w2`, whose `app` commit conflicts
-/// with `main`'s, after rwv wrote `w1`'s project tip or once the operator
-/// finished the carry's replay by hand; `rwv abort` reads every tip as the
-/// operation's own and puts `w1` and `w2` back as they were.
-pub fn abort_after_a_carry_stop(before: BeforeTheCarry) -> Scenario {
+/// with `main`'s, after rwv wrote `w1`'s project tip, or once the operator
+/// finished the carry's replay by hand taking `w2`'s side.
+fn a_carry_stop(before: BeforeTheCarry) -> Vec<Step> {
     let landing = !matches!(
         before,
         BeforeTheCarry::SyncRelocked | BeforeTheCarry::FinishedByHand
@@ -28669,7 +28848,18 @@ pub fn abort_after_a_carry_stop(before: BeforeTheCarry) -> Scenario {
             ),
         ]);
     }
-    let w1_app = if unpinned { "w1-unpinned" } else { "w1-app" };
+    steps
+}
+
+/// [`a_carry_stop`]: `rwv abort` reads every tip as the operation's own and
+/// puts `w1` and `w2` back as they were.
+pub fn abort_after_a_carry_stop(before: BeforeTheCarry) -> Scenario {
+    let mut steps = a_carry_stop(before);
+    let w1_app = if matches!(before, BeforeTheCarry::SyncRelocked) {
+        "w1-unpinned"
+    } else {
+        "w1-app"
+    };
     let abort = match before {
         BeforeTheCarry::FinishedByHand => {
             Step::rwv(&ww("w1"), &["abort"]).claim(Claim::OutputContains(
@@ -30713,6 +30903,61 @@ pub fn a_rebase_that_stops_without_a_conflict_is_not_reported_as_one() -> Scenar
     ]);
     scenario(
         "stack: a rebase that stops without a conflict is not reported as one",
+        steps,
+    )
+}
+
+/// What follows the `git rebase --quit` of
+/// [`a_rebase_left_by_a_quit_where_it_failed_to_commit_is_aborted`].
+#[derive(Debug, Clone, Copy)]
+pub enum AfterTheQuit {
+    Continue,
+    Abort,
+}
+
+/// `stack-carried`, `w1`'s rebase stopped by a signer that fails, and the
+/// operator leaves it with `git rebase --quit`: git keeps the pick it could
+/// not commit standing as a cherry-pick, the rebase's own and not the
+/// operator's. `rwv sync --continue` refuses, naming `rwv abort`, and the
+/// abort cancels the pick and puts everything back.
+pub fn a_rebase_left_by_a_quit_where_it_failed_to_commit_is_aborted(
+    then: AfterTheQuit,
+) -> Scenario {
+    let mut steps = stack_on_a_seat();
+    steps.extend(main_moves_app("main-app"));
+    steps.extend([
+        Step::git(&ww("w1"), Repo::App, &["config", "commit.gpgsign", "true"]),
+        Step::git(&ww("w1"), Repo::App, &["config", "gpg.program", "false"]),
+        Step::rwv(&ww("w1"), &["sync"]).expect(Exit::refuses_kind(RefusalKind::OpParked)),
+        Step::git(&ww("w1"), Repo::App, &["rebase", "--quit"]),
+    ]);
+    if let AfterTheQuit::Continue = then {
+        steps.push(
+            Step::rwv(&ww("w1"), &["sync", "--continue"])
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .claim(Claim::OutputContains("rwv abort")),
+        );
+    }
+    steps.extend([
+        Step::rwv(&ww("w1"), &["abort"])
+            .expect(Exit::Succeeds)
+            .may_rewind(&[Repo::App])
+            .may_restore(&[Repo::App, Repo::Proj]),
+        Step::git(&ww("w1"), Repo::App, &["symbolic-ref", "--short", "HEAD"])
+            .claim(Claim::OutputLine("proj--w1")),
+        Step::git(
+            &ww("w1"),
+            Repo::App,
+            &["log", "--format=%s", "-1", "proj--w1"],
+        )
+        .expect(Exit::Succeeds)
+        .claim(Claim::OutputLine("w1-app")),
+        Step::git(&ww("w1"), Repo::App, &["status", "--porcelain"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks(".txt")),
+    ]);
+    scenario(
+        "stack: a rebase left by a quit where it failed to commit is aborted",
         steps,
     )
 }
@@ -35608,5 +35853,91 @@ pub fn a_commit_made_after_a_delete_judged_the_clone_keeps_it() -> Scenario {
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputLine("made-meanwhile")),
         ],
+    )
+}
+
+/// `rwv sync --continue` at [`a_carry_stop`] finished by hand: `w2` is
+/// carried to the commit the operator's own continue made, which keeps
+/// `w2`'s side of the conflict, and its project branch pins it; the commit
+/// that resolution replaced stays in the reflogs git's own rebase leaves it
+/// in.
+fn continued_carrying_the_resolution() -> Vec<Step> {
+    let mut continued = Step::rwv(&ww("w1"), &["sync", "--continue"])
+        .expect(Exit::Succeeds)
+        .resolved_by_hand(&[Repo::App])
+        .may_rewind(&[Repo::App])
+        .claim(Claim::OutputContains("carried 'w2' along"))
+        .claim(Claim::OnBranch {
+            at: ww("w1"),
+            repo: Repo::App,
+            branch: "proj--w1",
+        })
+        .claim(Claim::PinsReplayed {
+            at: ww("w1"),
+            rev: "w2",
+            member: Repo::App,
+            subject: "w2-app",
+            reached_from: "w2",
+        });
+    // On jj its own refs still hold the commit the resolution replaced.
+    if cfg!(not(feature = "jj-engine")) {
+        continued = continued.claim(Claim::LeftOutInReflogs {
+            at: ww("w1"),
+            repo: Repo::App,
+            reflogs: &["w2", "HEAD"],
+        });
+    }
+    vec![
+        continued,
+        Step::git(&ww("w1"), Repo::App, &["show", "w2:README"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLine("beta")),
+        Step::git(
+            &ww("w1"),
+            Repo::App,
+            &["merge-base", "--is-ancestor", "main", "w2"],
+        )
+        .expect(Exit::Succeeds),
+    ]
+}
+
+pub fn a_carry_finished_by_hand_then_continued_carries_its_resolution() -> Scenario {
+    let mut steps = a_carry_stop(BeforeTheCarry::FinishedByHand);
+    steps.extend(continued_carrying_the_resolution());
+    scenario(
+        "stack: a carry finished by hand, then continued, carries its resolution",
+        steps,
+    )
+}
+
+/// The first `--continue` killed as it is about to put `app` back on `w1`'s
+/// branch from the commit the operator's continue made, the carry's record
+/// already written: the next `--continue` ends as an unkilled one does.
+pub fn a_carry_finished_by_hand_continued_again_after_a_kill_carries_its_resolution() -> Scenario {
+    let mut steps = a_carry_stop(BeforeTheCarry::FinishedByHand);
+    steps.extend([
+        Step::rwv_paused(
+            &ww("w1"),
+            &["sync", "--continue"],
+            match cfg!(feature = "jj-engine") {
+                true => "store-index",
+                false => "switch-marked",
+            },
+            "continued",
+        ),
+        Step::git(&ww("w1"), Repo::App, &["show", "HEAD:README"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLine("beta"))
+            .claim(Claim::WriteMarked {
+                at: ww("w1"),
+                repo: Repo::App,
+            }),
+        Step::git(&ww("w1"), Repo::App, &["symbolic-ref", "-q", "HEAD"]).expect(Exit::Code(1)),
+        Step::kill("continued"),
+    ]);
+    steps.extend(continued_carrying_the_resolution());
+    scenario(
+        "stack: a carry finished by hand, continued again after a kill, carries its resolution",
+        steps,
     )
 }

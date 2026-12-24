@@ -906,6 +906,7 @@ pub(super) fn integrate(
         unsupported::names_in(&git, Some(&start), commit, std::iter::empty())?;
     }
     blobs::before_integrating(&git, &start, &how)?;
+    record_finished_outside(&at)?;
     let session = at.open(seen)?;
     let key = how.key().clone();
     match how {
@@ -1265,6 +1266,29 @@ pub(super) fn finished_outside(dir: &Path) -> Result<Option<Outcome>, VcsError> 
         parents == expected,
         still_placed(&git, &state, &tip)?,
     )))
+}
+
+/// [`record_finished_outside`] where that integration ran detached, so its
+/// state tells its result from `HEAD`: called before anything moves `HEAD`.
+pub(super) fn record_detached_finished_outside(at: &At<'_>) -> Result<(), VcsError> {
+    if read_state(at.private_dir)?.is_some_and(|state| state.branch.is_none()) {
+        record_finished_outside(at)?;
+    }
+    Ok(())
+}
+
+/// Write the record of an integration the operator finished with git itself,
+/// while the state [`finished_outside`] reads it from still stands: an
+/// integration starting in the checkout replaces that state.
+fn record_finished_outside(at: &At<'_>) -> Result<(), VcsError> {
+    let Some(previous) = read_state(at.private_dir)? else {
+        return Ok(());
+    };
+    let recorded = records::record(at.common_dir, &previous.key)?;
+    if let Some(outcome) = recorded.and_then(|record| record.done) {
+        records::write_record(at.common_dir, &previous.key, &outcome)?;
+    }
+    Ok(())
 }
 
 /// What `state` holds as placed that `tip` still has there: a later commit or

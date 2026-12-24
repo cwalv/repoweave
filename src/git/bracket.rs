@@ -1017,7 +1017,7 @@ mod led {
     /// Waits for one line on fd 9, then runs git with fd 9 closed. Exits 125
     /// without running git if the line never comes.
     #[cfg(unix)]
-    const HANDSHAKE: &str = "IFS= read -r _ <&9 || exit 125; exec 9<&-; exec git \"$@\"";
+    const HANDSHAKE: &str = "IFS= read -r _ <&9 || exit 125; exec 9<&-; exec \"$0\" \"$@\"";
 
     /// On Windows the child runs in a job of its own that is killed when the
     /// job's last handle closes, so a kill of rwv ends it and what it started;

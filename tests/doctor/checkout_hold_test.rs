@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::process::Output;
 #[cfg(unix)]
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::common;
 
@@ -270,20 +270,23 @@ fn kill_while_git_runs(w: &Weave) -> PathBuf {
         .current_dir(&w.root)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !started.exists() {
-        assert!(Instant::now() < deadline, "the hook never ran");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    common::waiting::wait_until_ready(
+        &mut lock,
+        Duration::from_secs(60),
+        "the hook ran",
+        || started.exists(),
+        common::waiting::piped_output,
+    );
     lock.kill().unwrap();
     lock.wait().unwrap();
     std::fs::write(&say, "say\n").unwrap();
     while !said.exists() {
         assert!(
-            Instant::now() < deadline,
+            std::time::Instant::now() < deadline,
             "the hook did not outlive its own output once rwv was gone"
         );
         std::thread::sleep(Duration::from_millis(20));
@@ -330,13 +333,16 @@ fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after
     assert!(!fixed.contains("abandoned"), "{fixed}");
 
     std::fs::write(&go, "go\n").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     let doctor = loop {
         let doctor = said(&w.run(&["doctor"]));
         if !doctor.contains("checkout-busy") {
             break doctor;
         }
-        assert!(Instant::now() < deadline, "git never exited: {doctor}");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "git never exited: {doctor}"
+        );
         std::thread::sleep(Duration::from_millis(50));
     };
     assert!(doctor.contains("checkout-interrupted keyless"), "{doctor}");
@@ -713,15 +719,17 @@ fn a_mark_a_killed_git_leaves_reads_busy_until_it_is_removed_as_doctor_says() {
         .current_dir(&project)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .process_group(0)
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !started.exists() {
-        assert!(Instant::now() < deadline, "the hook never ran");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    common::waiting::wait_until_ready(
+        &mut git,
+        Duration::from_secs(60),
+        "the hook ran",
+        || started.exists(),
+        common::waiting::piped_output,
+    );
     let group = nix::unistd::Pid::from_raw(i32::try_from(git.id()).unwrap());
     nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL).unwrap();
     git.wait().unwrap();

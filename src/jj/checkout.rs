@@ -664,6 +664,7 @@ impl JjCheckout {
         if session.as_ref().is_some_and(|s| !s.stood_on(&plan.seen.on)) {
             return Err(self.refused(Why::Moved, &self.view()?));
         }
+        integrate::record_detached_finished_outside(&self.at()?)?;
         let repo = gix_at(&self.dir)?;
         let what = match &plan.to {
             BringTo::BranchTip { .. } => "rwv: bring the files to the branch",

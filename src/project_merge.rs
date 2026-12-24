@@ -11,6 +11,7 @@ use crate::activate::ActivateOptions;
 use crate::diagnosis::{ChoiceId, Form, Report, State};
 use crate::lock_merge::{merge_pins, Held, MergedPins, Parent, PinFinding, PinMerge, Reach};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
+use crate::merge_base::MergeBase;
 use crate::op_state::{self, RefMove};
 use crate::refusal::RefusalKind;
 use crate::renamed_files::RenamedInOutput;
@@ -90,12 +91,9 @@ pub(crate) fn member_merges_planned(
     let Ok(manifest) = Manifest::from_toml_str(&text) else {
         return Ok(None);
     };
-    let base = history
-        .merge_bases(&sides.first, &sides.second)?
-        .into_iter()
-        .next();
+    let base_held =
+        MergeBase::of(vcs, views, dir, &sides.first, &sides.second)?.map(|base| base.held());
     let held = |commit: &CommitId| crate::unmerged::held_at(vcs, dir, commit);
-    let base_held = base.as_ref().map(held).transpose()?;
     let (first, second) = (held(&sides.first)?, held(&sides.second)?);
     let merged_declared: BTreeMap<RepoPath, String> = manifest
         .iter_entries()
@@ -690,12 +688,7 @@ impl ProjectMerge<'_> {
         let vcs = project_vcs();
         let vcs = vcs.as_ref();
         let repo = crate::workspace::project_rel_path(self.project);
-        let base = views
-            .store_handle(vcs, &dir)?
-            .history()
-            .merge_bases(&sides.first, &sides.second)?
-            .into_iter()
-            .next();
+        let base = MergeBase::of(vcs, views, &dir, &sides.first, &sides.second)?;
         let merged = self.read_merged(vcs, views, &dir, sides, &repo)?;
         let Some(text) = merged.file(vcs, views, &dir, Manifest::FILE_NAME)? else {
             return Err(unparseable_result(
@@ -715,7 +708,7 @@ impl ProjectMerge<'_> {
                         views,
                         &repo,
                         &dir,
-                        (base.as_ref(), sides.incoming(self.head)),
+                        (sides, self.head),
                         &self.resume,
                     )?;
                     self.start(vcs, views, &dir, sides)?;
@@ -734,7 +727,7 @@ impl ProjectMerge<'_> {
         }
 
         let held = |commit: &CommitId| crate::unmerged::held_at(vcs, &dir, commit);
-        let base_held = base.as_ref().map(held).transpose()?;
+        let base_held = base.as_ref().map(MergeBase::held);
         let (first_held, second_held) = (held(&sides.first)?, held(&sides.second)?);
         let merged_declared: BTreeMap<RepoPath, String> = manifest
             .iter_entries()
@@ -799,7 +792,7 @@ impl ProjectMerge<'_> {
                     views,
                     &repo,
                     &dir,
-                    (base.as_ref(), sides.incoming(self.head)),
+                    (sides, self.head),
                     &self.resume,
                 )?;
             }
@@ -992,14 +985,9 @@ impl ProjectMerge<'_> {
             let text = merged
                 .file(vcs, views, dir, Manifest::FILE_NAME)?
                 .unwrap_or_default();
-            let differs =
-                match crate::manifest_conflict::sides_to_check(vcs, views, dir, held, incoming)? {
-                    Some(recorded) => {
-                        crate::manifest_conflict::text_merge_differs(&recorded, &text)?
-                    }
-                    None => false,
-                };
-            if !differs {
+            let recorded =
+                crate::manifest_conflict::sides_to_check(vcs, views, dir, held, incoming)?;
+            if !crate::manifest_conflict::text_merge_differs(&recorded, &text)? {
                 return Ok(merged);
             }
         }
@@ -1294,27 +1282,26 @@ fn unparseable_result_saying(
     judging.judge(vcs).refused()
 }
 
-/// Refuse to start, in the checkout at `dir`, the merge of `incoming`
-/// whose base is `base`, where a path it writes stands there untracked: the
-/// merge would refuse to overwrite it.
+/// Refuse to start, in the checkout at `dir`, the merge of `sides` into
+/// `head`'s, where a path it writes stands there untracked: the merge would
+/// refuse to overwrite it.
 fn refuse_untracked_in_the_way(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     repo: impl std::fmt::Display,
     dir: &Path,
-    (base, incoming): (Option<&CommitId>, &CommitId),
+    (sides, head): (&Sides, Parent),
     resume: &str,
 ) -> anyhow::Result<()> {
-    let Some(base) = base else {
+    let incoming = sides.incoming(head);
+    let store = views.store_handle(vcs, dir)?;
+    let bases = store.history().merge_bases(&sides.first, &sides.second)?;
+    let Some(base) = bases.first() else {
         return Ok(());
     };
     let tracked = views.tracked(vcs, dir)?;
     let mut in_the_way = Vec::new();
-    for path in views
-        .store_handle(vcs, dir)?
-        .history()
-        .changed_paths(base, incoming)?
-    {
+    for path in store.history().changed_paths(base, incoming)? {
         if dir.join(&path).exists() && !tracked.holds(&path) {
             in_the_way.push(path);
         }
@@ -1524,16 +1511,13 @@ pub(crate) fn replayed_tip_differs(
     let Some(tip) = manifest_text_at(vcs, views, dir, views.head(vcs, dir)?.id()) else {
         return Ok(None);
     };
-    let Some(sides) = crate::manifest_conflict::sides_to_check(
+    let sides = crate::manifest_conflict::sides_to_check(
         vcs,
         views,
         dir,
         &rebase.intent.from,
         &rebase.intent.onto,
-    )?
-    else {
-        return Ok(None);
-    };
+    )?;
     Ok(crate::manifest_conflict::check_tip(&sides, &tip)?.map(|lines| (rebase.intent, lines)))
 }
 

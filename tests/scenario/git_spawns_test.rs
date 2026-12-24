@@ -64,9 +64,7 @@ fn the_trace_holds_each_git_a_command_starts_and_every_rwv_appends_to_it() {
         .collect();
     assert_eq!(
         both.iter()
-            .map(|line| line
-                .split_once('\t')
-                .map_or(line.as_str(), |(_, args)| args))
+            .map(|line| line.splitn(3, '\t').nth(2).unwrap_or_default())
             .map(str::to_owned)
             .collect::<Vec<_>>(),
         [status.lines(), listed.lines()].concat(),
@@ -170,4 +168,138 @@ fn creating_a_seat_starts_a_fixed_number_of_git_per_member_and_none_in_a_sibling
         siblings.push(ww(name));
     }
     sb.withhold(None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn on_a_mac_rwv_status_asks_apples_go_between_once_and_starts_the_git_it_names() {
+    if needs_trace() {
+        return;
+    }
+    const GO_BETWEEN: &str = "/usr/bin/git";
+    let asked = common::cleared_env::command(GO_BETWEEN)
+        .arg("--exec-path")
+        .output()
+        .unwrap();
+    if !asked.status.success() {
+        common::report_skip("this Mac has no command line tools behind /usr/bin/git");
+        return;
+    }
+    let real =
+        std::path::Path::new(String::from_utf8(asked.stdout).unwrap().trim_end()).join("git");
+    let sb = project_with_two_workweaves();
+    let started = common::spawn_count::started_with_path(
+        &sb,
+        &ww("w1"),
+        &["status"],
+        &sb.root.join("status"),
+        Some("/usr/bin:/bin:/usr/sbin:/sbin".as_ref()),
+    );
+    let lines = started.lines();
+    let through_go_between: Vec<&str> = started
+        .programs()
+        .into_iter()
+        .zip(&lines)
+        .filter(|(program, _)| *program == GO_BETWEEN)
+        .map(|(_, args)| args.as_str())
+        .collect();
+    assert_eq!(
+        through_go_between,
+        ["--exec-path"],
+        "rwv status starts the go-between once, to ask it where git is"
+    );
+    let rest: Vec<&str> = started
+        .programs()
+        .into_iter()
+        .filter(|program| *program != GO_BETWEEN)
+        .collect();
+    assert!(
+        rest.len() > 1,
+        "rwv status started {} other git",
+        rest.len()
+    );
+    assert!(
+        rest.iter()
+            .all(|program| std::path::Path::new(program) == real),
+        "every other git starts from {}: {rest:?}",
+        real.display()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_git_of_the_users_first_on_path_is_the_git_every_start_runs() {
+    if needs_trace() {
+        return;
+    }
+    let sb = project_with_two_workweaves();
+    let found = common::cleared_env::command("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap();
+    let git = String::from_utf8(found.stdout).unwrap().trim().to_owned();
+    let own = sb.root.join("own-bin");
+    let ran = sb.root.join("own-git-ran");
+    std::fs::create_dir_all(&own).unwrap();
+    common::write_executable(
+        &own.join("git"),
+        format!(
+            "#!/bin/sh\necho ran >> '{}'\nexec '{git}' \"$@\"\n",
+            ran.display()
+        ),
+    );
+    let mut path = std::ffi::OsString::from(&own);
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap());
+    let started = common::spawn_count::started_with_path(
+        &sb,
+        &ww("w1"),
+        &["status"],
+        &sb.root.join("status"),
+        Some(&path),
+    );
+    common::spawn_count::some_git_started(started.total(), "rwv status");
+    assert!(
+        started.programs().iter().all(|program| *program == "git"),
+        "each git is left for PATH to find: {:?}",
+        started.programs()
+    );
+    assert_eq!(
+        std::fs::read_to_string(&ran).unwrap().lines().count(),
+        started.total(),
+        "each git rwv starts is the one first on PATH"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_first_on_path_holding_a_link_to_a_git_is_the_git_rwv_uses() {
+    if needs_trace() {
+        return;
+    }
+    let sb = project_with_two_workweaves();
+    let found = common::cleared_env::command("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap();
+    let git = String::from_utf8(found.stdout).unwrap().trim().to_owned();
+    let linked = sb.root.join("linked-bin");
+    std::fs::create_dir_all(&linked).unwrap();
+    std::os::unix::fs::symlink(&git, linked.join("git")).unwrap();
+    let mut path = std::ffi::OsString::from(&linked);
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap());
+    let started = common::spawn_count::started_with_path(
+        &sb,
+        &ww("w1"),
+        &["status"],
+        &sb.root.join("status"),
+        Some(&path),
+    );
+    common::spawn_count::some_git_started(started.total(), "rwv status");
+    assert!(
+        started.programs().iter().all(|program| *program == "git"),
+        "the link to {git} first on PATH is left for PATH to find, never swapped: {:?}",
+        started.programs()
+    );
 }

@@ -36,7 +36,7 @@ fn liveness_child() {
             if let Ok(daemon) = std::env::var(CHILD_DAEMON) {
                 #[expect(
                     clippy::zombie_processes,
-                    reason = "the holder ends before the process it leaves behind"
+                    reason = "left running on purpose: a process the holder leaves behind holds no lock"
                 )]
                 let left = common::cleared_env::command("sleep")
                     .arg("600")

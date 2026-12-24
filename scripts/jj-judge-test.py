@@ -17,6 +17,7 @@ weave a_test::linux_only\tboth\tlinux\talways\ta cause
 weave a_test::git_only\tgit\tboth\talways\ta cause
 weave a_test::sometimes\tjj\tboth\tsometimes\trwv-1.3: two at once
 lib unit::tests::known\tjj\tboth\talways\ta cause
+stops land/merge/member/replay/nothing/abort\tjj\tboth\talways\trwv-1.4: read by the harness
 """
 ALL = {
     "weave a_test::always": "FAIL",

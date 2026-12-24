@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The suite on the jj engine, or on git, judged by a list and never by a person comparing by
-# hand. A failure tests/jj-known-failures.tsv does not list for this engine and system is new
+# hand. A failure tests/known-failures.tsv does not list for this engine and system is new
 # and stops a landing, and so does a listed one that passed.
 #
 # usage: jj-suite.sh [--engine jj|git] [--threads N] [--keep-going] <parts> [<nextest args>]

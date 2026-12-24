@@ -600,3 +600,53 @@ fn a_discarded_operations_step_records_are_named_and_released_by_doctor() {
         transcript(&out)
     );
 }
+
+/// A stop whose project checkout directory was deleted by hand: `rwv abort`
+/// refuses, naming `rwv workweave delete` as the way out, and that verb
+/// removes the workweave and its record once the member's own rebase, which
+/// delete refuses on its own account, is ended.
+#[test]
+fn a_stop_whose_project_checkout_is_gone_is_ended_by_deleting_its_workweave() {
+    let parked = park();
+    std::fs::remove_dir_all(&parked.seat.project).unwrap();
+
+    let out = rwv(&parked.seat.root, &["abort"]);
+    let stderr = common::cli::refused(&out, RefusalKind::ForeignTip);
+    assert!(
+        stderr.contains("workweave delete s1 --project app"),
+        "abort must name the way out:\n{}",
+        transcript(&out)
+    );
+
+    let delete = [
+        "workweave",
+        "delete",
+        "s1",
+        "--project",
+        PROJECT,
+        "--discard-uncommitted",
+        "--discard-unlanded",
+    ];
+    let out = rwv(&parked.primary.root, &delete);
+    let stderr = common::cli::refused(&out, State::EditsMidOperation);
+    let lib = parked.seat.lib.display();
+    for way in [
+        format!("git -C {lib} rebase --abort"),
+        format!("git -C {lib} rebase --continue"),
+        "abandon the operation in progress, then run the same `rwv workweave delete` again"
+            .to_owned(),
+        "finish the operation in progress, then run the same `rwv workweave delete` again"
+            .to_owned(),
+    ] {
+        assert!(
+            stderr.contains(&way),
+            "the refusal must name `{way}`:\n{}",
+            transcript(&out)
+        );
+    }
+
+    common::git_in(&parked.seat.lib, &["rebase", "--abort"]);
+    succeed(&parked.primary.root, &delete);
+    assert!(!parked.seat.root.exists());
+    assert!(!parked.primary.root.join(".rwv-op-lease").exists());
+}

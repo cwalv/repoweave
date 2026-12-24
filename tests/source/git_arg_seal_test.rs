@@ -59,7 +59,7 @@ fn the_harness_can_compile_a_legal_use_of_the_module() {
             pub fn legal(p: &std::path::Path) -> Option<std::io::Result<std::process::Output>> {
                 let dest = argv::GitArg::from_path(p, "destination path").ok()?;
                 Some(
-                    argv::GitCommand::new()
+                    argv::GitCommand::new(|_| {})
                         .args(argv::Argv::from(["clone", "--quiet"]).text("url").path(&dest))
                         .args(["--progress"])
                         .env("GIT_TERMINAL_PROMPT", "0")
@@ -144,7 +144,7 @@ fn a_command_takes_no_argument_but_an_argv() {
         "`GitCommand::args` takes `Into<Argv>`, which a `&Path` is not",
         r#"
         pub fn spawn(p: &std::path::Path) {
-            let _ = argv::GitCommand::new().args(p);
+            let _ = argv::GitCommand::new(|_| {}).args(p);
         }
         "#,
     );
@@ -153,7 +153,7 @@ fn a_command_takes_no_argument_but_an_argv() {
         "`GitCommand` has no `arg` that takes `AsRef<OsStr>`",
         r#"
         pub fn spawn(p: &std::path::Path) {
-            let _ = argv::GitCommand::new().arg(p);
+            let _ = argv::GitCommand::new(|_| {}).arg(p);
         }
         "#,
     );

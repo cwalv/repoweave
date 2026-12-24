@@ -125,12 +125,14 @@ src/clone.rs	pin none	tests/doctor/benign_staleness_test.rs	1
 src/clone.rs	pin unreachable	tests/doctor/benign_staleness_test.rs	1
 src/clone.rs	project-dir-occupied	tests/docs/doc_claims_legacy_manifest_test.rs	1
 src/commit_guard.rs	edits commit mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/commit_identity.rs	(untokened:environment-passthrough)	-	1
+src/commit_identity.rs	(untokened:owed)	-	1
 src/deletion.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	2
 src/deletion.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/deletion.rs	protected declared	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/deletion.rs	protected declared mode	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/deletion.rs	target dependents	tests/kill_matrix/kill_matrix_test.rs	1
-src/diagnosis.rs	edits mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/diagnosis.rs	edits mid-operation	tests/doctor/unreadable_op_record_test.rs	2
 src/diagnosis.rs	unparseable-project unknown key	-	1
 src/durable_file.rs	claim-left-standing	-	1
 src/durable_file.rs	filesystem-without-exclusive-publish	tests/weave/workweave_test.rs	1
@@ -138,13 +140,13 @@ src/engine.rs	(untokened:internal-invariant)	-	1
 src/engine.rs	operation-on-other-engine	tests/sync/engine_choice_test.rs	1
 src/explain.rs	ambiguous-explain-token	-	1
 src/explain.rs	no-explain-entry	tests/docs/explain_schema_test.rs	4
-src/feature_sync.rs	(untokened:environment-passthrough)	-	7
+src/feature_sync.rs	(untokened:environment-passthrough)	-	6
 src/feature_sync.rs	(untokened:owed)	-	1
 src/feature_sync.rs	checkout in another workspace	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/feature_sync.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	4
 src/feature_sync.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/feature_sync.rs	op-in-progress	tests/docs/refusal_arrival_test.rs	1
-src/feature_sync.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	3
+src/feature_sync.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	4
 src/feature_sync.rs	pin not on declared branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/feature_sync.rs	pin off lineage	tests/scenario/one_run_landing_test.rs	2
 src/feature_sync.rs	pin taken for one run	tests/scenario/one_run_take_test.rs	2
@@ -267,7 +269,7 @@ src/op_state.rs	(untokened:internal-invariant)	-	10
 src/op_state.rs	dead-op-lease	-	2
 src/op_state.rs	no-op-recorded	tests/docs/refusal_arrival_test.rs	1
 src/op_state.rs	op-acquisition-raced	-	4
-src/op_state.rs	op-in-progress	tests/docs/refusal_arrival_test.rs	1
+src/op_state.rs	op-in-progress	tests/docs/refusal_arrival_test.rs	2
 src/op_state.rs	resume-contradicts-record	tests/kill_matrix/kill_matrix_test.rs	1
 src/op_state.rs	unreadable-op-lease	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/op_state.rs	unreadable-op-record	tests/doctor/unreadable_op_record_test.rs	1
@@ -379,7 +381,7 @@ src/sync.rs	clone-topology	tests/doctor/provenance_test.rs	1
 src/sync.rs	dropped-repo-has-unique-commits	tests/doctor/state_hygiene_test.rs	5
 src/sync.rs	edits dirty	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/sync.rs	edits drift left in place	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/sync.rs	foreign-tip	tests/scenario/scenario_harness_test/scenarios.rs	5
+src/sync.rs	foreign-tip	tests/doctor/unreadable_op_record_test.rs	5
 src/sync.rs	head-not-on-branch	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/sync.rs	history not fast-forward	tests/scenario/one_run_landing_test.rs	1
 src/sync.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	5
@@ -400,7 +402,7 @@ src/sync_recurse.rs	head-not-on-branch	tests/scenario/scenario_harness_test/scen
 src/uncommitted.rs	edits carry interrupted	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/uncommitted.rs	edits dirty	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/uncommitted.rs	edits drift left in place	tests/scenario/scenario_harness_test/scenarios.rs	4
-src/uncommitted.rs	edits mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	3
+src/uncommitted.rs	edits mid-operation	tests/doctor/unreadable_op_record_test.rs	3
 src/uncommitted.rs	edits moved and edited	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/uncommitted.rs	edits set back	tests/sync/land_drift_test.rs	2
 src/uncommitted.rs	edits submodule behind	tests/scenario/scenario_harness_test/scenarios.rs	1

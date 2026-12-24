@@ -1,5 +1,5 @@
 //! Counts the git an rwv command starts, from the trace a `test-pause` build
-//! writes to `RWV_TEST_GIT_TRACE`: one line of arguments per start, appended,
+//! writes to `RWV_TEST_GIT_TRACE`: one line per start, appended,
 //! so every rwv sharing the file adds to it. The count comes from the binary,
 //! never from a clock, so two measurements of one command in one state agree.
 //!
@@ -27,14 +27,22 @@ pub fn some_git_started(started: usize, what: impl std::fmt::Display) {
     );
 }
 
-/// The directory and arguments of every git one rwv command started, in
-/// order.
+/// The program, directory and arguments of every git one rwv command
+/// started, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Started(Vec<(String, String)>);
+pub struct Started(Vec<(String, String, String)>);
 
 impl Started {
     pub fn lines(&self) -> Vec<String> {
-        self.0.iter().map(|(_, args)| args.clone()).collect()
+        self.0.iter().map(|(_, _, args)| args.clone()).collect()
+    }
+
+    /// The program each start ran, in order.
+    pub fn programs(&self) -> Vec<&str> {
+        self.0
+            .iter()
+            .map(|(program, _, _)| program.as_str())
+            .collect()
     }
 
     pub fn total(&self) -> usize {
@@ -48,18 +56,18 @@ impl Started {
         let named = root.to_string_lossy();
         self.0
             .iter()
-            .filter(|(dir, args)| {
+            .filter(|(_, dir, args)| {
                 under.contains(&repoweave::path_spelling::CanonicalPath::of(Path::new(dir)))
                     || args.contains(named.as_ref())
             })
-            .map(|(_, args)| args.as_str())
+            .map(|(_, _, args)| args.as_str())
             .collect()
     }
 
     /// How many times each distinct argument list was started, most first.
     pub fn tally(&self) -> Vec<(usize, &str)> {
         let mut by_args: BTreeMap<&str, usize> = BTreeMap::new();
-        for (_, args) in &self.0 {
+        for (_, _, args) in &self.0 {
             *by_args.entry(args.as_str()).or_default() += 1;
         }
         let mut rows: Vec<(usize, &str)> = by_args.into_iter().map(|(a, n)| (n, a)).collect();
@@ -79,9 +87,23 @@ impl Started {
 /// given the same file appends to, and return what is in the file after it:
 /// the git this run started, from a fresh file.
 pub fn started_by(sb: &Sandbox, at: &Place, args: &[&str], trace: &Path) -> Started {
+    started_with_path(sb, at, args, trace, None)
+}
+
+/// [`started_by`] with rwv's `PATH` set to `path` where one is given.
+pub fn started_with_path(
+    sb: &Sandbox,
+    at: &Place,
+    args: &[&str],
+    trace: &Path,
+    path: Option<&std::ffi::OsStr>,
+) -> Started {
     let _ = std::fs::remove_file(trace);
-    let out = sb
-        .rwv_command(&sb.place_root(at), args)
+    let mut command = sb.rwv_command(&sb.place_root(at), args);
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    let out = command
         .env("RWV_TEST_GIT_TRACE", trace)
         .output()
         .unwrap_or_else(|e| panic!("rwv {args:?} failed to start: {e}"));
@@ -96,8 +118,9 @@ pub fn started_by(sb: &Sandbox, at: &Place, args: &[&str], trace: &Path) -> Star
             .unwrap_or_default()
             .lines()
             .map(|line| {
-                let (dir, args) = line.split_once('\t').unwrap_or(("", line));
-                (dir.to_owned(), args.to_owned())
+                let mut fields = line.splitn(3, '\t');
+                let mut next = || fields.next().unwrap_or_default().to_owned();
+                (next(), next(), next())
             })
             .collect(),
     )

@@ -3596,6 +3596,10 @@ pub fn judge_dirty_checkouts(
         let at = &checkout.at;
         let held = match at.held_by_operation(vcs, views) {
             Ok(Some(stopped)) => {
+                let stopped = match deleting {
+                    Some(_) => stopped.by_verb("workweave delete"),
+                    None => stopped,
+                };
                 report.add(stopped.judge(vcs));
                 continue;
             }
@@ -3642,22 +3646,35 @@ pub fn judge_dirty_checkouts(
 
 /// Each checkout in a workweave stopped in a VCS operation, judged: only that
 /// operation's own continue or abort ends it, so no discard flag lifts it.
+/// `by_operator` where `rwv workweave delete` refuses, which then offers
+/// ending each operation and running it again.
 pub fn judge_mid_operation_checkouts(
     project_vcs: &dyn Vcs,
     views: &crate::views::Views,
     workweave_dir: &Path,
     project: &ProjectName,
     manifest: &Manifest,
+    by_operator: bool,
 ) -> anyhow::Result<Vec<crate::diagnosis::Judged>> {
     let mut busy = Vec::new();
     for checkout in checkouts_in(project_vcs, views, workweave_dir, project, manifest)? {
         let vcs = checkout.vcs.as_deref().unwrap_or(project_vcs);
         if views.handle(vcs, &checkout.at.dir).is_ok() {
             let stopped = checkout.at.held_by_operation(vcs, views)?;
-            busy.extend(stopped.map(|stopped| stopped.judge(vcs)));
+            busy.extend(stopped.map(|stopped| match by_operator {
+                true => stopped.by_verb("workweave delete").judge(vcs),
+                false => stopped.judge(vcs),
+            }));
         }
     }
     Ok(busy)
+}
+
+fn operation_lost_its_project_checkout(
+    workweave_dir: &Path,
+) -> anyhow::Result<Option<crate::op_state::OwnerRecord>> {
+    Ok(crate::op_state::read_owner(workweave_dir)?
+        .filter(|record| !project_dir(workweave_dir, &record.project).exists()))
 }
 
 /// A checkout in a workweave: whether the manifest names it, and its backend,
@@ -5592,8 +5609,13 @@ fn delete_workweave_inner_at(
     }
 
     // Refuse before the dirty/unlanded checks so a mid-op delete reports the
-    // in-flight op. No override: `rwv abort` is the way to clear a stale record.
-    if workweave_dir.exists() && matches!(deleter, Deleter::Operator) {
+    // in-flight op. No override, except an operation whose project checkout is
+    // gone: abort cannot restore that, so the workweave's end is its end.
+    let lost_operation = match workweave_dir.exists() && matches!(deleter, Deleter::Operator) {
+        true => operation_lost_its_project_checkout(&workweave_dir)?,
+        false => None,
+    };
+    if lost_operation.is_none() && workweave_dir.exists() && matches!(deleter, Deleter::Operator) {
         crate::op_state::check_no_op_in_progress(&[workweave_dir.as_path()])?;
     }
 
@@ -5606,6 +5628,7 @@ fn delete_workweave_inner_at(
             &workweave_dir,
             project,
             &manifest,
+            matches!(deleter, Deleter::Operator),
         )? {
             refusals.add(line);
         }
@@ -5986,6 +6009,21 @@ fn delete_workweave_inner_at(
              prune the stale entry",
             name.as_str()
         );
+    }
+    if let Some(record) = &lost_operation {
+        for leased in record
+            .target
+            .iter()
+            .map(|t| t.as_path().to_path_buf())
+            .chain(
+                record
+                    .take_in
+                    .iter()
+                    .flat_map(crate::op_state::TakeInRecord::in_place_workspaces),
+            )
+        {
+            crate::op_state::clear_lease_owned_by(&leased, &workweave_dir);
+        }
     }
     views.waited();
 

@@ -62,7 +62,7 @@ fn land_over_a_marked_bare_target_refuses_naming_the_state_and_moves_nothing() {
     let said = refusal(&weave.seat, &["land"]);
 
     assert!(
-        said.contains(&weave.clone.display().to_string())
+        common::names_path(&said, &weave.clone)
             && said.contains("is recorded as having none")
             && said.contains("rwv doctor --fix"),
         "{said}"
@@ -94,7 +94,7 @@ fn land_over_a_target_whose_index_does_not_read_refuses_with_the_read_failure() 
     let said = refusal(&weave.seat, &["land"]);
 
     assert!(
-        said.contains(&weave.clone.display().to_string()) && said.contains("index"),
+        common::names_path(&said, &weave.clone) && said.contains("index"),
         "{said}"
     );
     assert_no_edits_judgement(&said);
@@ -113,7 +113,7 @@ fn land_from_a_source_whose_index_does_not_read_refuses_with_the_read_failure() 
     let said = refusal(&weave.seat, &["land", "--retire"]);
 
     assert!(
-        said.contains(&member.display().to_string()) && said.contains("index"),
+        common::names_path(&said, &member) && said.contains("index"),
         "{said}"
     );
     assert_no_edits_judgement(&said);
@@ -132,7 +132,7 @@ fn land_retire_over_an_unlisted_checkout_that_does_not_read_refuses_with_the_rea
     let said = refusal(&weave.seat, &["land", "--retire"]);
 
     assert!(
-        said.contains(&stray.display().to_string()) && said.contains("index"),
+        common::names_path(&said, &stray) && said.contains("index"),
         "{said}"
     );
     assert_no_edits_judgement(&said);
@@ -250,7 +250,7 @@ fn workweave_delete_over_a_member_that_does_not_read_refuses_whatever_it_discard
         );
 
         assert!(
-            said.contains(&member.display().to_string()) && said.contains(UNREAD_BY),
+            common::names_path(&said, &member) && said.contains(UNREAD_BY),
             "{said}"
         );
         assert_no_edits_judgement(&said);

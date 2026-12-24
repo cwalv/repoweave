@@ -11,6 +11,7 @@ use crate::diagnosis::{Report, State};
 use crate::fetch::{fetch_repos, FetchedRepoOutput};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoKey, RepoOperand, RepoPath};
 use crate::member_selection::MemberSelection;
+use crate::merge_base::MergeBase;
 use crate::merge_upstream::{Flags, Op};
 use crate::op_state::{OpVerb, TakeInRecord};
 use crate::parallel::OutputMode;
@@ -754,13 +755,8 @@ fn merge_project(
             crate::project_merge::PinsToMerge {
                 root: ctx.active_path(),
                 manifest: &Manifest::from_path(&dir.join(Manifest::FILE_NAME))?,
-                base: views
-                    .store_handle(&*vcs, dir)?
-                    .history()
-                    .merge_bases(&sides.first, &sides.second)?
-                    .first()
-                    .map(held)
-                    .transpose()?,
+                base: MergeBase::of(vcs.as_ref(), views, dir, &sides.first, &sides.second)?
+                    .map(|base| base.held()),
                 ours: held(&sides.second)?,
                 theirs: held(&sides.first)?,
                 other: "the upstream",

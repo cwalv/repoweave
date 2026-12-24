@@ -1378,10 +1378,7 @@ impl Carrier<'_> {
         let dir = self.repos.dir(&RepoKey::Project);
         let vcs = self.repos.vcs(&RepoKey::Project)?;
         let sides = if base == onto {
-            match crate::manifest_conflict::sides_to_check(vcs.as_ref(), views, &dir, from, onto)? {
-                Some(sides) => sides,
-                None => return Ok(None),
-            }
+            crate::manifest_conflict::sides_to_check(vcs.as_ref(), views, &dir, from, onto)?
         } else {
             crate::manifest_conflict::sides_at(vcs.as_ref(), views, &dir, Some(base), from, onto)
         };
@@ -1497,6 +1494,9 @@ impl Carrier<'_> {
             onto: onto.clone(),
             reuses: None,
         };
+        if *repo == RepoKey::Project {
+            self.member_replays(views, rebases)?;
+        }
         let step = self.journal(views, carrying.clone())?;
         crate::op_state::journal_attach(self.workspace, &dir, None)?;
         Self::detach(views, vcs.as_ref(), &dir, from, &step)?;

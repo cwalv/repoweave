@@ -423,9 +423,18 @@ fn stopped(at: &Layout, reftable: bool) -> Result<Option<Stopped>, VcsError> {
     let sequence_began = std::fs::read_to_string(private("sequencer/head"))
         .ok()
         .and_then(|text| CommitId::parse(text.trim()).ok());
+    let rebase_head = std::fs::read_to_string(private("REBASE_HEAD"))
+        .ok()
+        .and_then(|text| CommitId::parse(text.trim()).ok());
     let ours =
         super::integrate::read_state(at.private_dir)?.filter(|s| match (s.operation, kind) {
             (Operation::Replay, StoppedKind::Replay) => onto.is_some() && s.onto == onto,
+            // `git rebase --quit` where the rebase could not commit a pick
+            // leaves that pick standing as a cherry-pick, its CHERRY_PICK_HEAD
+            // and REBASE_HEAD naming the same commit.
+            (Operation::Replay, StoppedKind::Copy) => {
+                at_commit.is_some() && at_commit == rebase_head
+            }
             (Operation::Merge, StoppedKind::Merge) => {
                 at_commit.as_ref().is_some_and(|at| s.sources.contains(at))
             }

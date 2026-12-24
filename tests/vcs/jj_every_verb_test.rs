@@ -814,7 +814,7 @@ fn kind_of(thing: &str, new: &Option<String>) -> Option<&'static str> {
             "rwv-settled" | "rwv-jj-integration" | "rwv-jj-records" | "rwv-landings" => {
                 return None
             }
-            ".rwv-op" | ".rwv-op-lease" => return None,
+            ".rwv-op" | ".rwv-op-lease" | ".rwv-op.running" => return None,
             _ if file.starts_with("rwv-replayed-") => return None,
             // An integration makes it again.
             ".rwv-owned-digests" => return None,

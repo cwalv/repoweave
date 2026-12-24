@@ -196,7 +196,7 @@ use scratch::Scratch;
 /// elsewhere cannot assemble one, so `error[E0603]` answers "did anyone spell
 /// a git command outside the seam" without a text scan having to.
 fn git_command() -> GitCommand {
-    GitCommand::new().on_start(crate::test_pause::git_started)
+    GitCommand::new(crate::test_pause::git_started)
 }
 
 impl From<NotUtf8> for VcsError {
@@ -3011,6 +3011,10 @@ impl Vcs for GitVcs {
             }
             Action::SetIdentity => return Some(Spelling(
                 "git config --global user.name <name> && git config --global user.email <email>"
+                    .to_owned(),
+            )),
+            Action::SetCheckoutIdentity => return Some(Spelling(
+                "git -C <checkout> config user.name <name>\n  git -C <checkout> config user.email <email>"
                     .to_owned(),
             )),
             Action::FollowNested(paths) => {

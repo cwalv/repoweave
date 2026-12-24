@@ -253,6 +253,11 @@ pub(crate) fn run(
         crate::member_url::merge_refusal(&mut refusals, e)?;
     }
     refusals.into_result()?;
+    let project_repo_vcs = project_vcs();
+    crate::commit_identity::require(
+        VERB,
+        [(project_repo_vcs.as_ref(), loaded.project_dir.as_path())],
+    )?;
 
     let vcs_of = |t| vcs_for(t);
     for path in &changes.added {

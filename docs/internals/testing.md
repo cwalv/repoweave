@@ -156,17 +156,23 @@ says which: one profile per kind, named `kind-<kind>`, whose `default-filter`
 selects its tests.
 
 - `unit`: the library, binary and example targets and the `source` binary,
-  in-process tests and structural pins.
+  in-process tests and structural pins, but for the tests that take seconds
+  and cannot be made cheaper. The pre-push hook runs this kind on
+  every push, so a unit test stays well under three seconds.
 - `contract`: one verb against a fixture, the other area binaries (`docs`,
   `doctor`, `integrations`, `process`, `sync`, `test_pause_build`, `vcs`,
-  `weave`) but for their `e2e_` modules.
+  `weave`) but for their `e2e_` modules, and the slow library and `source`
+  tests `unit` leaves out, each named in both kinds' filters.
 - `e2e`: a workflow of several verbs, or the docs' recipes run verbatim, the
   `scenario`, `kill_matrix` and `tool_matrix` binaries and every module whose
   name starts `e2e_`.
 
-A kind selects by binary and by module prefix, never by a list of tests: a
-new file in an area binary takes the area's kind, and a file that runs a
-workflow end to end takes the `e2e_` prefix. `cargo nextest run --profile
+A kind selects by binary and by module prefix, and by a list of tests only
+for those slow tests: a new file in an area binary takes the area's
+kind, and a file that runs a workflow end to end takes the `e2e_` prefix. A
+test that waits a fixed budget or bound is given a test-sized one through the
+knob it reads before it is moved out of `unit`, where that leaves it seconds of
+tolerance on a loaded host. `cargo nextest run --profile
 kind-contract` runs one kind, and `scripts/test-kinds.sh --filter
 unit,contract` prints the filterset of several, for `-E`. The full gate's
 `test-kinds` stage runs `scripts/test-kinds.sh --check` over the suite's
@@ -317,6 +323,29 @@ defect it guards:
   `--no-fail-fast` stops at the first failing test, leaving every later one
   unrun rather than green.
 
+### Mutating a landing's diff
+
+`scripts/mutants-on-diff.py --base <rev> [--rev <rev>]` writes a fault into
+each source line the diff changed, one build per fault, and runs the unit
+tests of the touched modules. It is run by hand on the machine that builds
+fast before a change lands, not by CI or `scripts/ci-local.sh`. The cargo-mutants
+release is `.config/mutants-version`, installed by `scripts/mutants-pinned.sh`
+as nextest's is. The fault is in the source, never behind an environment
+variable: many tests start rwv with a cleared environment, so a variable does
+not arrive and the run would say that nothing catches the guard.
+
+A missed mutant is reported as one of two results. *Never run*: no line of
+its span ran under the chosen tests, so the test is missing or not chosen
+(`--also` names more tests). *Ran, no test failed*: the line ran and every
+test passed with the fault in. A survivor in code that refuses, keeps or
+restores needs a test or a written reason before the change lands; elsewhere it
+is a note. A build killed by signal 9 is no result and is run again.
+
+cargo-mutants makes no fault of an `if` condition or of a closure's result,
+only of operators, match guards, function results and struct fields; a guard
+written as `if !xs.all(f) { return None }` is not tried and needs a test of
+its own.
+
 A mutation that stays green is a finding, not a pass. Green has exactly
 three explanations, and the recorded evidence must say which:
 
@@ -457,8 +486,8 @@ Gates, scans, and summaries are tested like the code they guard:
 
 ## The gate and its tiers
 
-`scripts/ci-local.sh` with no argument is the full gate, and it is what CI,
-the release gate and the pre-push hook run. Its stages run lint-first: `fmt`,
+`scripts/ci-local.sh` with no argument is the full gate, and it is what CI
+and the release gate run; the pre-push hook runs its quick kinds (below). Its stages run lint-first: `fmt`,
 `clippy`, `model-build`, `doc`, `drift`, the two cross-target checks,
 `test-kinds`, then the suite stages, so a lint, drift or kind red is reported
 before any suite pass. Gates on one host are not queued: each starts at once,
@@ -511,9 +540,10 @@ script:
   across all targets, its example binary included, which no test stage
   builds. A seat runs by itself any test file its change adds or names in an
   excluded binary. The full gate, the run with no argument, runs every default
-  stage once and is what the batch tip, the pre-push hook and CI run.
+  stage once and is what the batch tip and CI run.
 - `scripts/ci-local.sh --tier=release` runs every default stage and the
-  stages that otherwise run only when named: `kill-matrix`, `tool-matrix`,
+  stages that otherwise run only when named: `e2e-content`, `kill-matrix`,
+  `scenario-collisions`, `stop-crossing`, `tool-matrix`,
   `scale-matrix`, `git-floor`, `model-check`, `book`, `dist` and
   `docs-readers`.
 
@@ -525,13 +555,45 @@ what catch it. A tier run's terminal line names the tier and its stages, so
 its log never reads as a full gate's. `--tier` and `--stages` are refused
 together.
 
+`scripts/ci-local.sh --kinds=<kind>,...` runs the named kinds: `fmt`,
+`clippy`, `model-build`, `doc`, `drift`, `windows`, `apple`, `test-kinds`,
+`unit`, `contract`, `e2e`, `e2e-content`, `doctest`, `stop-kinds`, `autocrlf`,
+`no-test-pause`, `kill-matrix`, `scenario-collisions` and `stop-crossing`. `unit`, `contract` and `e2e` are the suite through the
+`kind-<kind>` profiles of `.config/nextest.toml`; `autocrlf` is the
+`test-ambient-autocrlf` stage; every other kind is the stage of its name. Each
+kind runs as its own run of the script, and a red does not stop the kinds
+after it. The run ends with one line per kind it was given: `passed-kind:
+<kind>`, `failed-kind: <kind>`, or `unrun-kind: <kind> <reason>` where the
+kind did not run or did not finish (a target not installed, no cargo-nextest,
+a run cut off by its bound or a signal, a refused run, a name that is no
+kind). It exits 0 only when every kind passed. `--kinds` is refused with
+`--tier` or `--stages`.
+
+`.githooks/pre-push` gates the tip of each pushed ref, once per distinct
+commit, with `scripts/ci-local.sh --kinds=fmt,clippy,model-build,doc,drift,unit`.
+The kinds it leaves out — `windows`, `apple`, `test-kinds`, `contract`, `e2e`,
+`doctest`, `stop-kinds`, `autocrlf` and `no-test-pause` — are GitHub's CI, which runs the
+full gate on every pushed commit; the hook's closing line names both lists. It
+gates the pushed commit, never the pushing tree, in a detached worktree outside
+the clone, so no weave `[workspace]` manifest is above it: one kept worktree
+per clone at `${XDG_CACHE_HOME:-$HOME/.cache}/rwv/pre-push/<key>`, which each
+push checks out at the pushed commit and cleans of everything but `target/`,
+and which builds incrementally (`CARGO_INCREMENTAL=1`, no compiler cache:
+sccache refuses incremental builds). Its `target/` grows to several GB. A push
+that finds the kept worktree held by another push, or cannot check it out,
+gates in a throwaway worktree under `${TMPDIR:-/tmp}` instead, built from
+nothing; the hold is a kernel lock on `<key>.lock`, so a killed push never
+leaves it held, and a killed push's `index.lock` or half-added worktree is
+cleared by the next. A version tag is refused unless GitHub's CI concluded
+`success` on the tagged commit, whatever the hook ran.
+
 Every run is bounded by `RWV_GATE_TIMEOUT_SECS`, default 10800 seconds. On
 expiry the script stops its own process group, prints the stage that was
 running and exits 124, a status no stage produces. It needs no `timeout`
 binary. A test that moves itself into a group of its own is outside the cut.
 
-Every stage that runs test code (`test-kinds`, `test`, `test-ambient-autocrlf`,
-`no-test-pause`, `test-inner`, `kill-matrix`, `tool-matrix`, `scale-matrix`
+Every stage that runs test code (`test-kinds`, `test`, `stop-kinds`, `test-ambient-autocrlf`,
+`no-test-pause`, `test-inner`, `e2e-content`, `kill-matrix`, `scenario-collisions`, `stop-crossing`, `tool-matrix`, `scale-matrix`
 and `git-floor`'s suite) runs it in a mount namespace where `$HOME` is
 read-only except the workspace root `cargo metadata` names, its target
 directory, `CARGO_HOME` and the stage's own temp dir. A test that writes the
@@ -551,7 +613,10 @@ the stage's temp dir holding a fixed git identity (`rwv test
 <test@rwv.invalid>`), with `XDG_CONFIG_HOME` beneath it. A git, XDG or
 identity variable set where the gate was started does not reach the suite,
 and an opt-in switch such as `RWV_E2E_INSTALL` does not either: opt-in tests
-run outside the gate. Where the namespace cannot be made (not Linux, no
+run outside the gate. One switch passes: `RWV_SCENARIO_MEMO_CHECK`, which
+changes no outcome, only makes the scenario harness ask every store and
+checkout again where it would answer from memory and fail where the two
+answers differ. Where the namespace cannot be made (not Linux, no
 `unshare` with `--map-user`, unprivileged user namespaces refused) the run
 prints one `NOTICE: gate isolation is off` line naming why and runs the suite
 without it.
@@ -560,7 +625,7 @@ without it.
 jj engine starts from the same cleared environment and fresh `HOME`; what it
 sets for itself (`PATH`, `TMPDIR`, `CARGO_TARGET_DIR`) is in the allowlist and
 passes. It ends by judging its log with `scripts/jj-judge.py`: a
-failure `tests/jj-known-failures.tsv` does not list for that engine and system is
+failure `tests/known-failures.tsv` does not list for that engine and system is
 red, and so is a listed one that passed. The head of that script says what else
 is red and what a line of the list holds. `jj-suite.sh all` runs the parts cheapest
 first, and once one is red it does not start `kill_matrix` and `scenario`, and names
@@ -602,6 +667,21 @@ The kill matrix is not in the full gate. `scripts/ci-local.sh
 `RWV_KILL_MATRIX=run`, without which the test that runs them returns at once
 and prints the stage that runs it. Run it before a release and when a change
 touches an operation's steps, pause points or abort.
+
+Nor is the content check. `scripts/ci-local.sh --stages=e2e-content` runs
+the e2e kind with `RWV_SCENARIO_CONTENT` set: every scenario step rwv runs is
+also held to keeping what a checkout holds uncommitted, and each checkout
+gets an untracked canary. It roughly doubles the scenario binary's time,
+which is why it is off by default; a scenario that fails with it on names the
+switch and the command that repeats that one test.
+
+Nor is the collision run. `scripts/ci-local.sh --stages=scenario-collisions`
+runs the scenario binary with `RWV_SCENARIO_COLLISIONS` set: each scenario
+runs once undisturbed, recording the paths each step of rwv's adds to a
+checkout, and again with an untracked file of other content put at each of
+those paths before the step, which must keep it or refuse over it. It doubles
+the scenario binary's time. The check it feeds, its canaries and what it cannot
+see are stated in `tests/common/scenario_content.rs`.
 
 Nor is the tool matrix. `scripts/ci-local.sh --stages=tool-matrix` runs the rows
 of `tests/tool_matrix` and sets `RWV_TOOL_MATRIX=run`, without which each row
@@ -674,7 +754,7 @@ the pinned mdbook pair (`scripts/build-book.sh --install`): the published book
 builds with nothing logged above INFO, and a book whose build logs an error
 fails. A missing tool fails the stage; CI's book job runs it.
 
-`--tier=release` is every default stage, `kill-matrix`, `tool-matrix`, `scale-matrix`, `git-floor`,
+`--tier=release` is every default stage, `e2e-content`, `kill-matrix`, `scenario-collisions`, `stop-crossing`, `tool-matrix`, `scale-matrix`, `git-floor`,
 `model-check`, `book` and `dist`, the gate to run before a release. The `dist`
 stage runs `dist generate --mode=ci --check` with the cargo-dist release
 `dist-workspace.toml` pins, which `scripts/dist-pinned.sh` fetches into a cache
@@ -751,6 +831,42 @@ Three modules carry it, and each has one job:
 The three modules, with the step builders both binaries share
 (`tests/common/scenario_steps.rs`), live under `tests/common/` because
 the `scenario` and `kill_matrix` binaries both run them.
+
+### Every stop crossed
+
+`tests/common/scenario_stops.rs` takes each stop a scenario reaches, a place
+whose operation record stands after a step, and tries what a person may do
+there (`git reset --hard`, each of `git rebase --skip`, `--abort`, `--quit` and
+`--continue`, `git merge --abort`, a commit by hand, a checkout of another
+branch, the checkout's directory deleted, one side taken with nothing staged,
+the replay finished with git, or nothing), then `--continue` or `rwv abort`, holding every invariant after
+each. The sandbox is copied aside at the stop and put back after every trial,
+so the scenario goes on from the stop as it stood. The module comment states
+how a stop's kind is told apart, what a way on is allowed, and what it does not
+try. The runner calls it after every step of the `scenario` binary, and it acts
+only where `RWV_STOP_CROSSING` asks:
+
+- `run`: every scenario crosses each kind of stop it reaches, at its first
+  stop of that kind. The `stop-crossing` stage runs it, only when named or by
+  the release tier, with `RWV_STOP_CENSUS` set, under which each scenario
+  records the kinds it reaches.
+- `chosen`: only the stops `tests/stop-kinds.tsv` names, one per kind, the
+  first test and scenario by name that reach it. The `stop-kinds` stage, a
+  default one, runs those tests alone. `scripts/stop-kinds.sh` writes the
+  file from a census. The `stop-crossing` stage writes it from the census of
+  its own run and fails where it then differs from the committed one, as the
+  drift stage does, so a scenario that reaches a new kind fails the release
+  tier until the file it left is committed.
+
+A crossing, or a content loss the content check finds, that fails for a fault
+filed of its own is a line of `tests/known-failures.tsv` beside those the suite's
+judge reads, in the same columns: `stops` or `content` and a key where a test's
+line has its binary and name, engine, system, when it fails, and the cause, which
+here begins with the tracker id of the fault. An `always` line whose test passes fails the run, so the line goes with
+the fix; a line for another engine or system than the run's is ignored. The
+`stops` keys are read by `tests/common/scenario_stops.rs`, the `content` keys by
+`tests/common/scenario_content.rs`, and `tests/common/known_failures.rs` holds
+the format.
 
 ### The kill matrix
 
@@ -878,7 +994,8 @@ to do, read only by the invariants:
   every constructor in `scenarios.rs`, a population read from the file
   itself, and fails on an rwv step expecting status 1 as a code and on a
   step with claims and no exit; a new constructor goes in that test's list,
-  which `every_scenario_constructor_is_in_the_list_the_scenario_binary_walks`, a source test, holds to the file.
+  which `every_scenario_constructor_is_walked`, a unit test in
+  `tests/source/` reading both files as text, holds to the file.
 - Its claims are facts about the state afterward: marks reachable from a
   ref, or not (`Lacks`), on a remote it names (`RemoteContains`, any remote, a fork or a
   mirror included), a pin containing a mark, a workweave gone, a line
@@ -924,9 +1041,9 @@ leaving a process waiting behind it. A point sits immediately before a
 compare-and-swap, so what the test changes while the process waits is what
 the compare then reads. `RWV_TEST_PAUSE_TRACE=<file>` appends the name of every
 point a process passes to `<file>`, which is how a test learns what a verb
-reaches without holding it. `RWV_TEST_GIT_TRACE=<file>` appends the directory and
-the arguments of every git the process starts, one start per line, which is how a
-test counts them, and says where they ran, without a clock. Every rwv given the same file appends to it, and
+reaches without holding it. `RWV_TEST_GIT_TRACE=<file>` appends the program, the
+directory and the arguments of every git the process starts, one start per line, which is how a
+test counts them, and says where they ran and which git ran, without a clock. Every rwv given the same file appends to it, and
 an rwv that git runs, such as the lock merge driver, inherits the variable. The trace is an
 instrument; only `workweave create` is held to a count, by the test named below. The harness is
 `tests/common/spawn_count.rs`: `started_by` runs one command with its git traced

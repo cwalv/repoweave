@@ -4956,6 +4956,27 @@ fn run_preconditions_after_acquire(
         &mut report,
     )?);
     report.into_result_beside(unjudged.map_or(Ok(()), Err))?;
+    {
+        let repos: Vec<(Box<dyn Vcs>, PathBuf)> = plan
+            .commits_in()
+            .into_iter()
+            .filter_map(|key| match key {
+                RepoKey::Project => {
+                    Some((crate::vcs::project_vcs(), cwd_project_dir.to_path_buf()))
+                }
+                RepoKey::Member(path) => cwd_project.manifest.get_entry(&path).map(|entry| {
+                    (
+                        vcs_for(entry.vcs_type),
+                        cwd_workspace_dir.join(path.as_path()),
+                    )
+                }),
+            })
+            .collect();
+        crate::commit_identity::require(
+            "land",
+            repos.iter().map(|(vcs, dir)| (vcs.as_ref(), dir.as_path())),
+        )?;
+    }
     if let Some((project_dir, workspace)) = dest {
         if let Ok(manifest) = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME)) {
             let mut checkouts: Vec<(PathBuf, Box<dyn Vcs>)> =
@@ -7366,14 +7387,14 @@ fn report_moves_made(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     let Some(owner) = op_state::read_owner(&ctx.owner_workspace_dir)? else {
         return Ok(());
     };
-    let mut made = crate::backup::replays_reported(views, &owner, &ctx.cwd_workspace_dir);
     let pre_op = pre_op_manifest(ctx)?;
-    made.extend(landing_remapped(
-        views,
-        ctx,
-        &owner.keyed_rebases(),
-        &pre_op,
-    )?);
+    for report in crate::backup::replays_reported(views, &owner, &ctx.cwd_workspace_dir) {
+        report_landing(ctx, report)?;
+    }
+    for (report, dropped) in landing_remapped(views, ctx, &owner.keyed_rebases(), &pre_op)? {
+        report_remapped(ctx, report, dropped)?;
+    }
+    let mut made = Vec::new();
     if !owner.keyed_carries().is_empty() {
         let feature = landing_feature(ctx)?;
         let target = target_name(ctx);
@@ -7391,7 +7412,7 @@ fn report_moves_made(ctx: &OpContext<'_>) -> anyhow::Result<()> {
             t: &target,
         };
         for carried in carrier.already_carried(views)? {
-            made.extend(carried_reports(carried));
+            report_carried(ctx, carried)?;
         }
     }
     made.extend(repinned_made(ctx, &owner, &pre_op)?);
@@ -7414,6 +7435,17 @@ fn report_renamed(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         }
     }
     ctx.handler.record_renamed(renamed);
+    Ok(())
+}
+
+/// Report a carry, and each pin its project replay re-mapped, saying of
+/// none that the commit it dropped is on the target: no carry looks.
+fn report_carried(ctx: &OpContext<'_>, carried: crate::stack::Carried) -> anyhow::Result<()> {
+    for report in carried_reports(carried) {
+        let dropped = matches!(report, op_state::LandingReport::Remapped { .. })
+            .then(|| "dropped the commit a replayed project commit pinned".to_owned());
+        report_remapped(ctx, report, dropped)?;
+    }
     Ok(())
 }
 
@@ -7539,19 +7571,53 @@ fn remap_landing(ctx: &OpContext<'_>, fix: Option<&str>) -> anyhow::Result<()> {
         Some(text) => Manifest::in_checkout(text, &ctx.cwd_project_dir)?,
         None => Manifest::from_path(&ctx.cwd_project_dir.join(Manifest::FILE_NAME))?,
     };
-    for report in landing_remapped(views, ctx, &rebases, &manifest)? {
-        report_landing(ctx, report)?;
+    for (report, dropped) in landing_remapped(views, ctx, &rebases, &manifest)? {
+        report_remapped(ctx, report, dropped)?;
     }
     Ok(())
 }
 
-/// The pins the re-map of the landing's project replay moved, as reported.
+/// Report `report`, a pin the re-map moved, saying `dropped` of the commit
+/// it was on where given, else what [`emit_landing_report`] says.
+fn report_remapped(
+    ctx: &OpContext<'_>,
+    report: op_state::LandingReport,
+    dropped: Option<String>,
+) -> anyhow::Result<()> {
+    let (op_state::LandingReport::Remapped { repo, was, now }, Some(dropped)) = (&report, &dropped)
+    else {
+        return report_landing(ctx, report);
+    };
+    let mut reported = ctx
+        .moved
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if reported.contains(&report) {
+        return Ok(());
+    }
+    reported.push(report.clone());
+    drop(reported);
+    if ctx.handler.emit_text() {
+        eprintln!(
+            "  {repo}: re-pinned {} -> {}: the rebase {dropped}",
+            was.short(),
+            now.short()
+        );
+    }
+    ctx.handler
+        .record_landing_report(LandingReportOutput::of(&report));
+    Ok(())
+}
+
+/// The pins the re-map of the landing's project replay moved, as reported,
+/// each with what to say of the commit it was on where that commit was left
+/// out.
 fn landing_remapped(
     views: &crate::views::Views,
     ctx: &OpContext<'_>,
     rebases: &[op_state::Keyed<op_state::Rebasing>],
     manifest: &Manifest,
-) -> anyhow::Result<Vec<op_state::LandingReport>> {
+) -> anyhow::Result<Vec<(op_state::LandingReport, Option<String>)>> {
     Ok(crate::remap::remapped_by_project_replay(
         ctx.project_vcs.as_ref(),
         views,
@@ -7562,10 +7628,22 @@ fn landing_remapped(
         &ctx.owner_workspace_dir,
     )?
     .into_iter()
-    .map(|moved| op_state::LandingReport::Remapped {
-        repo: RepoKey::Member(moved.member),
-        was: moved.was,
-        now: moved.now,
+    .map(|moved| {
+        let left_out =
+            crate::remap::left_out(views, &ctx.cwd_workspace_dir, manifest, rebases, &moved);
+        let dropped = left_out.map(|subject| {
+            format!(
+                "left out the commit a replayed project commit pinned, {} ({subject}), whose \
+                 change is not on the target",
+                moved.was.short()
+            )
+        });
+        let report = op_state::LandingReport::Remapped {
+            repo: RepoKey::Member(moved.member),
+            was: moved.was,
+            now: moved.now,
+        };
+        (report, dropped)
     })
     .collect())
 }
@@ -8080,9 +8158,7 @@ fn run_relock(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         }
     }
     for carried in carries.carried {
-        for report in carried_reports(carried) {
-            report_landing(ctx, report)?;
-        }
+        report_carried(ctx, carried)?;
     }
 
     Ok(())
@@ -11717,10 +11793,19 @@ fn name_unreached_rebased_backups(
 /// The command that shows restore point `name` of the repo `named` names, checked
 /// out at `dir`, from the workspace that holds it.
 pub(crate) fn backup_show(named: &RepoOperand, dir: &Path, name: &dyn std::fmt::Display) -> String {
+    restore_point_command("show", named, dir, name)
+}
+
+fn restore_point_command(
+    verb: &str,
+    named: &RepoOperand,
+    dir: &Path,
+    name: &dyn std::fmt::Display,
+) -> String {
     let depth = Path::new(&named.to_string()).components().count();
     let workspace = dir.ancestors().nth(depth).unwrap_or(dir);
     format!(
-        "rwv -C {} restore-point show {named} {name}",
+        "rwv -C {} restore-point {verb} {named} {name}",
         crate::workspace::quoted(workspace)
     )
 }
@@ -13880,6 +13965,7 @@ fn refuse_abort(
     }
     lines.extend(fixes(&source));
     lines.extend(fixes(&target));
+    lines.extend(record.and_then(|r| gone_project_way_out(r, project)));
     match unit {
         None => lines.extend(closing("rwv abort", &[&source, &target])),
         Some(unit) if unit.moved.is_empty() && unit.pinned.is_empty() => {
@@ -13931,6 +14017,31 @@ fn refuse_abort(
         RefusalKind::ForeignTip,
         "abort refused: a repo stands where abort cannot restore it"
     )
+}
+
+/// The line that ends an operation whose project checkout directory is gone:
+/// nothing there can be restored, so the workweave is deleted, and a primary
+/// weave is pruned or cloned again.
+fn gone_project_way_out(record: &op_state::OwnerRecord, project: &ProjectName) -> Option<String> {
+    let source = record.source.as_path();
+    if project_dir(source, project).exists() {
+        return None;
+    }
+    let ctx = WorkspaceContext::resolve_for_project(source, project).ok()?;
+    if ctx.primary_path() == source {
+        return Some(
+            "  the project's checkout is gone from this weave: `git worktree prune` in the \
+             repo it was made from ends the operation there, or clone the weave afresh"
+                .to_owned(),
+        );
+    }
+    let name = crate::naming::workweave_name_in(project, source.file_name()?.to_str()?)?;
+    Some(format!(
+        "  the project's checkout is gone from this workweave, so nothing there can be \
+         restored; delete the workweave, which ends the operation:\n\trwv -C {} workweave \
+         delete {name} --project {project}",
+        crate::workspace::quoted(ctx.primary_path())
+    ))
 }
 
 /// `rwv abort --leave-target`: restore the source, leave the target as it
@@ -14761,6 +14872,16 @@ fn report_restore(
     }
     let names: Vec<&crate::vcs::BackupName> = kept.iter().map(|kept| &kept.backup().name).collect();
     outln!("{}", kept_line(at, &what.unwrap_or_default(), &names));
+    for edits in kept
+        .iter()
+        .map(crate::vcs::BackupWitness::backup)
+        .filter(|kept| kept.mark == Some(crate::vcs::RestorePointMark::AbortedWorkingCopy))
+    {
+        outln!(
+            "  {label}: this brings the discarded edits back: {}",
+            restore_point_command("restore", named, &at.dir, &edits.name)
+        );
+    }
 }
 
 /// Report the line of `branch`, moved as a ref, as carried out, or as it

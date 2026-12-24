@@ -12,6 +12,7 @@ use crate::lock_merge::{merge_pins, Held, Parent, PinMerge, Reach};
 use crate::manifest::{
     History, LockFile, Manifest, ProjectName, RepoEntry, RepoKey, RepoOperand, RepoPath, Role,
 };
+use crate::merge_base::MergeBase;
 use crate::merge_upstream::Op;
 use crate::one_run_take::Standing;
 use crate::op_state::{OpVerb, SavepointKey, SyncFrom, TakeInRecord};
@@ -636,6 +637,22 @@ fn fresh(
             &format!("{}: already contains {}", sync.label(), sync.source_name()),
         );
         return Ok(());
+    }
+    {
+        let commits = |act: &Act| matches!(act, Act::Rebase(_) | Act::Carry { .. } | Act::Merge(_));
+        let members_commit = planned.members.iter().any(|m| commits(&m.act));
+        let mut repos: Vec<(&dyn Vcs, &Path)> = Vec::new();
+        if members_commit || commits(&planned.project) {
+            repos.push((sync.vcs.as_ref(), sync.dir.as_path()));
+        }
+        repos.extend(
+            planned
+                .members
+                .iter()
+                .filter(|m| commits(&m.act))
+                .map(|m| (m.vcs.as_ref(), m.dir.as_path())),
+        );
+        crate::commit_identity::require("sync", repos)?;
     }
     let repos = savepoint_repos(&sync, &take_in);
     let op = Op::begin(
@@ -1290,7 +1307,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         crate::project_merge::PinsToMerge {
             root: sync.ctx.active_path(),
             manifest: &ours,
-            base: base_commit.as_ref().map(held).transpose()?,
+            base: MergeBase::of(vcs, views, dir, &source, &head)?.map(|base| base.held()),
             ours: held(&head)?,
             theirs: held(&source)?,
             other: sync.source_name(),
@@ -2279,12 +2296,11 @@ fn act(
                 output,
                 &format!(
                     "{}: re-pinned {} to {} in the carried '{}': the rebase dropped the commit \
-                     it pinned, already on {}",
+                     it pinned",
                     moved.member,
                     moved.was.short(),
                     moved.now.short(),
                     carried.branch,
-                    sync.source_name()
                 ),
             );
         }
@@ -2547,9 +2563,13 @@ fn take_member(
     let attached = match views.on(vcs, dir)?.attached() {
         Some(attached) => attached.clone(),
         None => {
-            return Err(crate::untokened!(
-                EnvironmentPassthrough,
-                "{path}: left its branch during the sync"
+            return Err(crate::refusal::refusal(
+                RefusalKind::OpParked,
+                format!(
+                    "rwv sync: {path} left its branch during the sync; `{}` puts everything back \
+                     as it was",
+                    crate::op_state::abort_command_at(sync.ctx.active_path())
+                ),
             ))
         }
     };
@@ -3645,6 +3665,7 @@ fn remap(
         Some(text) => Manifest::in_checkout(text, &sync.dir)?,
         None => Manifest::from_path(&sync.dir.join(Manifest::FILE_NAME))?,
     };
+    let root = sync.ctx.active_path();
     for moved in crate::remap::remapped_by_project_replay(
         sync.vcs.as_ref(),
         views,
@@ -3654,14 +3675,24 @@ fn remap(
         &rebases,
         &op.workspace,
     )? {
+        let dropped = match crate::remap::left_out(views, root, &manifest, &rebases, &moved) {
+            Some(subject) => format!(
+                "left out the commit it pinned, {} ({subject}), whose change is not on {}",
+                moved.was.short(),
+                sync.source_name()
+            ),
+            None => format!(
+                "dropped the commit it pinned, already on {}",
+                sync.source_name()
+            ),
+        };
         say(
             output,
             &format!(
-                "{}: re-pinned {} to {}: the rebase dropped the commit it pinned, already on {}",
+                "{}: re-pinned {} to {}: the rebase {dropped}",
                 moved.member,
                 moved.was.short(),
                 moved.now.short(),
-                sync.source_name()
             ),
         );
     }

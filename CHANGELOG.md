@@ -16,6 +16,136 @@ files the move left behind still count as no edit. `rwv doctor --fix`, or the
 next command that writes there, brings them along. A script that ran `rwv
 status` to refresh a checkout runs `rwv doctor --fix` instead.
 
+### Fixed: `rwv lock --commit`, `update --remote --commit`, `land` and `sync` stop before writing when git has no author
+
+In a home with no git name or email, these verbs wrote what they could and then
+stopped half way: a modified `rwv.lock` left behind, a landing parked in its
+re-lock, a sync parked in the rebase with a message blaming an interrupted
+write. Each now checks, before it writes anything, that git names an author in
+every repository it will commit in, and refuses naming those repositories and
+the two `git config` commands to set `user.name` and `user.email` there. A run
+that has nothing to commit does not refuse. A step that git itself refuses now
+shows git's words instead of saying the write was interrupted.
+
+### Changed: `rwv workweave delete` names how to end a member's stopped rebase
+
+Where a member of the workweave stood stopped in a rebase, merge,
+cherry-pick or revert, `rwv workweave delete` refused with only `git status`
+to run there. It now also prints the command that abandons that operation in
+that member (`git -C <member> rebase --abort`, for a rebase) and the one that
+finishes it (`git -C <member> rebase --continue`), each followed by running
+the same `rwv workweave delete` again.
+
+### Fixed: `rwv abort` ends a landing stopped where you had moved a file
+
+Where a landing stopped after it moved its target, and you had renamed or
+moved a file there with `git mv` (`rwv.lock` moved aside, for one),
+`rwv abort` failed with git's "Entry 'rwv.lock' would be overwritten by
+merge", the operation stood, and `rwv land --continue` refused on your edit,
+so nothing ended it. `rwv abort` now keeps that edit in the checkout's
+`aborted-working-copy` restore point and puts the checkout back, ending the
+operation. Wherever abort keeps a working copy's edits, it now also prints the
+`rwv restore-point restore` command that brings them back.
+
+### Fixed: `--continue` after you finish a carry's rebase with git keeps your resolution
+
+When `rwv sync` or `rwv land` stopped on a conflict while carrying a dependent
+branch along (a workweave whose target is the branch you were syncing), and
+you resolved it and finished the rebase yourself with `git rebase --continue`,
+the next `rwv sync --continue` refused with `replay-unrecorded`, and the commit
+holding your resolution was left on no branch, where only git's reflog
+reached it; a following `rwv abort` did not keep it either. `--continue` now
+takes the commit your own continue made as the carry's result: the dependent
+branch moves to it and its lock pins it, as it does when you let `--continue`
+run the rebase on. The commit your resolution replaced is left out, as git's
+own rebase leaves it.
+
+### Fixed: a landing asks before it changes a member's entry where the histories crossed
+
+Where your workweave and its target had each merged the other's work before,
+so that they share more than one merge base, `rwv land` judged what you changed
+against only one of those bases. A setting the target had changed and you set
+back, such as a member's role, could land on the target with no
+`target member changes` refusal and no `--allow-member-change` asked for. rwv
+now merges those bases first, by their values, as git does before it merges
+the two sides, and judges your changes against that. Where the bases
+themselves set an entry differently, any difference you would land there is
+asked about. The same base is used for the lock's pins, for the check of a
+landing stopped on a conflict, and for the check of an `rwv.toml` that git
+merged with no conflict, which with more than one merge base was not checked
+at all and now is.
+
+### Fixed: a stopped operation whose project checkout was deleted can be ended
+
+When the project's checkout directory of a workweave was deleted while
+`rwv land` or `rwv sync` stood stopped, `rwv abort` refused and nothing else
+ended the operation. `rwv workweave delete <name>` now deletes that workweave
+and the operation with it, and `rwv abort`'s refusal names that command. In
+the primary weave, where there is no workweave to delete, it names `git
+worktree prune` or a fresh clone. A member stopped in its own rebase still
+refuses the delete until that rebase is ended.
+
+### Faster on a Mac whose `git` is Apple's `/usr/bin/git`
+
+On a Mac with Apple's command line tools, `/usr/bin/git` is a stand-in that
+looks up the developer tools every time it starts, then runs the real git.
+rwv starts git dozens of times in one command, so most of the wait was that
+lookup. rwv now asks `/usr/bin/git` once for where the real git is (`git
+--exec-path`) and starts that git directly: `rwv status` in a weave of six
+members takes about a third of the time it did. A git found before
+`/usr/bin/git` on your `PATH`, such as Homebrew's or a script or link of your
+own, is used exactly as before, and where the real git cannot be found rwv
+uses `/usr/bin/git` as it always did. Hooks git runs for rwv no longer see
+the `SDKROOT`, `CPATH`, `LIBRARY_PATH` and `MANPATH` the stand-in sets; Apple's
+own tools a hook calls, such as `cc` and `make`, set them for themselves.
+
+### Fixed: `rwv abort` ends an operation whose rebase was left with `git rebase --quit` where it could not commit
+
+When a rebase `rwv sync` ran stopped because git could not write a commit (a
+signer that fails, for example) and the rebase was then left with `git rebase
+--quit`, git kept the pick it was making as a cherry-pick in progress. `rwv
+abort` refused it as a cherry-pick the operation had not started, `rwv sync
+--continue` refused without naming a way out, and nothing ended the
+operation. `rwv abort` now cancels that pick as the rebase's own and puts
+everything back, and the refusal of `--continue` names `rwv abort`.
+
+### Fixed: a commit left out after `git reset --hard` or `git rebase --skip` is no longer called "already on" the target
+
+When a `rwv sync` or `rwv land` stopped on a conflict and the stop was ended
+with `git reset --hard` or `git rebase --skip`, `--continue` said the dropped
+commit was "already on main" (or on the target) without looking. Now it says
+so only where the commit's change is found there; otherwise it names the commit
+it left out, by id and subject, so `git cherry-pick` can bring it back.
+
+### Fixed: a carried dependent's re-pin no longer claims its dropped commit is on the target
+
+The re-pin line for a carried dependent, in sync and in a landing's relock,
+said "already on" for a commit nobody had looked for. It now says only that
+the rebase dropped the commit it pinned.
+
+### Fixed: `rwv sync --continue` goes on after a stop finished with git, with a dependent carried
+
+A stop ended the way git says (resolve, `git add`, `git rebase --continue`) was
+refused by `rwv sync --continue` with "no complete record of its replay" when a
+branch checked out nowhere landed into the one being synced. The record of the
+finished stop is now kept, and the sync goes on.
+
+### Fixed: `rwv abort` and `--continue` refuse while another process still runs the operation
+
+`rwv abort` beside a running `rwv land` or `rwv sync` said it had put everything
+back, and the running verb then went on and finished. A second `--continue`
+drove the same operation twice. Both now refuse while the verb runs, naming it,
+the workspace, and the process and host that hold it; a verb that was killed
+holds nothing, so `rwv abort` still ends what it left.
+
+### Fixed: `--keep working` at an `rwv.toml` stop takes the file as it stands
+
+`rwv cherry-pick --continue --keep working` rewrote `rwv.toml` after taking it,
+losing an edit made by hand at the stop. It now commits the file exactly as it
+stands in the working copy and leaves it alone. At every `rwv.toml` stop (sync,
+land, pull, cherry-pick), `--keep working` refuses, naming the line, when the
+file does not parse, and changes nothing.
+
 ### `rwv --version` from a `cargo build` in a checkout names no commit
 
 A binary built with `cargo build` or `cargo install --path` inside a checkout
@@ -25,6 +155,15 @@ sets `RWV_DESCRIBE = "off"`, so a new commit no longer rebuilds the whole crate.
 `RWV_DESCRIBE=on cargo install --path .` names the commit. Release binaries and `cargo install --git` name it as before,
 and the release workflow refuses to publish an archive whose `rwv --version`
 does not end in the release tag.
+
+### Fixed: a refused `rwv sync --continue` no longer leaves the project checkout on a replayed lock
+
+When a stack of three or more branches stopped on a conflict in a member, the
+rebase was ended with `git rebase --abort`, and `rwv sync --continue` then
+refused with `replay-unrecorded`, the project checkout was left detached on a
+replayed commit whose `rwv.lock` pinned a member commit no branch reaches. The
+refusal is now made before the project checkout is touched, so it stays on its
+branch; `rwv abort` ends the operation as the refusal says.
 
 ### `rwv abort` names each removed checkout it does not make again
 

@@ -1002,6 +1002,20 @@ const ALLOWLIST: &[Allowed] = &[
             file inside the verb's own regeneration.",
     },
     Allowed {
+        file: "op_state.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "clear_owner: removes .rwv-op.running, the lock file \
+            liveness::beside names for the owner record, just before the \
+            record itself. Its path is derived from OwnerRecord::path_in, not \
+            passed in, and it holds only the pid and host of the process that \
+            runs the operation: rwv-internal bookkeeping, never user data. It \
+            goes wherever the record goes, under the record's own \
+            preconditions (StatePath::remove, audited under state_file.rs), so \
+            the next operation makes a lock file of its own.",
+    },
+    Allowed {
         file: "state_file.rs",
         pattern: "remove_file",
         count: 1,

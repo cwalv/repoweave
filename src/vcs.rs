@@ -1151,7 +1151,22 @@ impl fmt::Display for VcsError {
                 self.in_the_way().unwrap_or_default().join(", ")
             ),
             Self::Refused { repo, refusal } => {
-                write!(f, "rwv did not write {}: {}", repo.display(), refusal.why)?;
+                let step_failed = match (&refusal.why, &refusal.now) {
+                    (Why::Interrupted, Some(Now::Checkout(view))) => view
+                        .interrupted
+                        .as_ref()
+                        .and_then(|interrupted| interrupted.failed.as_ref()),
+                    _ => None,
+                };
+                match step_failed {
+                    Some(failed) => write!(
+                        f,
+                        "rwv did not finish writing {}: a step of the write failed, and the VCS said: {}",
+                        repo.display(),
+                        failed.vcs_said.trim()
+                    )?,
+                    None => write!(f, "rwv did not write {}: {}", repo.display(), refusal.why)?,
+                }
                 match (&refusal.why, &refusal.now) {
                     (Why::Interrupted, Some(Now::Checkout(view))) => match &view.interrupted {
                         Some(interrupted) => {

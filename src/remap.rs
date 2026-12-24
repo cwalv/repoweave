@@ -833,6 +833,45 @@ pub(crate) fn remapped_by_project_replay(
     ))
 }
 
+/// The subject of `moved.was`, the commit its member's rebase among
+/// `rebases` dropped, unless the commit that rebase replayed onto was looked
+/// in and carries an equivalent change: `None` only then.
+pub(crate) fn left_out(
+    views: &crate::views::Views,
+    root: &Path,
+    manifest: &Manifest,
+    rebases: &[Keyed<Rebasing>],
+    moved: &Remapped,
+) -> Option<String> {
+    let repo = RepoKey::Member(moved.member.clone());
+    let looked = || -> Option<(bool, String)> {
+        let vcs = vcs_for(manifest.get_entry(&moved.member)?.vcs_type);
+        let rebase = &rebases.iter().rev().find(|r| r.intent.repo == repo)?.intent;
+        let store = views
+            .store_handle(vcs.as_ref(), &root.join(moved.member.as_path()))
+            .ok()?;
+        let history = store.history();
+        let found = history
+            .patch_equivalents(
+                std::slice::from_ref(&moved.was),
+                &crate::vcs::Range::beyond(&rebase.onto, &rebase.from),
+            )
+            .ok()?;
+        let subject = history
+            .commit(&moved.was)
+            .ok()
+            .flatten()
+            .map(|info| info.summary)
+            .unwrap_or_default();
+        Some((!found.matched.is_empty(), subject))
+    };
+    match looked() {
+        Some((true, _)) => None,
+        Some((false, subject)) => Some(subject),
+        None => Some(String::new()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -640,6 +640,7 @@ pub(super) fn bring(
             edits: EditsOutcome::None,
         });
     }
+    super::integrate::record_detached_finished_outside(dir, at.private_dir)?;
     let to = plan.to.clone();
     let (mut bracket, _now) = Bracket::open(
         dir,

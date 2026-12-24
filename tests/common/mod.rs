@@ -11,10 +11,12 @@ pub mod jj_command;
 pub mod jj_person;
 pub mod job;
 pub mod json_schema;
+pub mod known_failures;
 pub mod pause;
 pub mod records;
 pub mod refusal_census;
 pub mod savepoint;
+pub mod scenario_content;
 pub mod scenario_doc;
 pub mod scenario_invariants;
 pub mod scenario_runner;
@@ -27,6 +29,7 @@ pub mod surfacing_invariants;
 pub mod test_home;
 pub mod unchanged;
 pub mod unreadable;
+pub mod waiting;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -1985,4 +1988,10 @@ pub fn verbatim_placement(dir: &std::path::Path) -> &'static str {
         let _ = std::fs::remove_file(leftover);
     }
     mode
+}
+
+/// Whether `said` holds `path`, whichever separator either is spelled with.
+pub fn names_path(said: &str, path: &std::path::Path) -> bool {
+    let slashed = |text: &str| text.replace('\\', "/");
+    slashed(said).contains(&slashed(&path.display().to_string()))
 }

@@ -132,6 +132,10 @@ fn pinned_nextest() -> String {
 /// under test: nothing to put on `PATH`.
 const STUB_NEXTEST_PINNED: &str = "#!/bin/sh\nexit 0\n";
 
+/// Stands in for `scripts/check-tools.sh` beside a copy of the script under
+/// test, which the real one cannot find its list from.
+const STUB_CHECK_TOOLS: &str = "#!/bin/sh\nexit 0\n";
+
 /// Writes `body`, a `#!` script, as the stub `cargo` in `dir`, answering
 /// `cargo metadata` before anything in `body` runs.
 fn write_cargo_stub(dir: &Path, body: impl AsRef<str>) {
@@ -163,6 +167,22 @@ exit 1\n";
 const STUB_TEST_KINDS: &str = "#!/bin/sh\n\
 printf 'STUB_TEST_KINDS: %s\\n' \"$*\"\n";
 
+/// Stands in for the checkout's own `scripts/stop-kinds.sh`, which the
+/// stop-crossing stage runs from the working directory: it logs its argv.
+const STUB_STOP_KINDS: &str = "#!/bin/sh\n\
+printf 'STUB_STOP_KINDS: %s\\n' \"$*\"\n";
+
+/// A fixture's `tests/stop-kinds.tsv`: two kinds, one test reaching both, and
+/// another reaching one.
+const STOP_KINDS_TSV: &str = "# written by scripts/stop-kinds.sh\n\
+sync rebase member replay\tscenario_harness_test::b\tb\n\
+land none none relock\tscenario_harness_test::a\ta\n\
+sync merge member replay\tscenario_harness_test::a\ta\n";
+
+const STOP_KINDS_HEADER: &str = "==> cargo nextest run --config-file .config/nextest.toml --release --no-fail-fast \
+     --features test-pause --test scenario -E test(=scenario_harness_test::a) | test(=scenario_harness_test::b) \
+     (one stop of each kind tests/stop-kinds.tsv names, crossed)";
+
 const TEST_KINDS_HEADER: &str =
     "==> every test in exactly one kind (scripts/test-kinds.sh --check --release --features test-pause)";
 
@@ -178,6 +198,11 @@ fn stub_bin_dir() -> tempfile::TempDir {
         ("rustup", STUB_RUSTUP),
         ("systemd-run", STUB_SYSTEMD_RUN),
         ("unshare", STUB_UNSHARE_REFUSED),
+        ("go", "#!/bin/sh\nexit 0\n"),
+        ("node", "#!/bin/sh\nexit 0\n"),
+        ("npm", "#!/bin/sh\nexit 0\n"),
+        ("pnpm", "#!/bin/sh\nexit 0\n"),
+        ("uv", "#!/bin/sh\nexit 0\n"),
     ] {
         let path = dir.path().join(name);
         common::write_executable(&path, body);
@@ -215,6 +240,9 @@ fn fixture_repo() -> tempfile::TempDir {
     .unwrap();
     std::fs::create_dir_all(root.join("scripts")).unwrap();
     common::write_executable(&root.join("scripts/test-kinds.sh"), STUB_TEST_KINDS);
+    common::write_executable(&root.join("scripts/stop-kinds.sh"), STUB_STOP_KINDS);
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::write(root.join("tests/stop-kinds.tsv"), STOP_KINDS_TSV).unwrap();
     std::fs::write(root.join(".gitignore"), "/target/\n").unwrap();
     common::git_in(root, &["init", "-q", "--initial-branch=main"]);
     common::git_in(root, &["config", "user.email", "test@test.com"]);
@@ -305,6 +333,7 @@ const HEADERS_IN_ORDER: &[&str] = &[
     TEST_KINDS_HEADER,
     "==> cargo nextest run --config-file .config/nextest.toml --release --no-fail-fast --features test-pause",
     "==> cargo test --release --no-fail-fast --features test-pause --doc",
+    STOP_KINDS_HEADER,
     AMBIENT_AUTOCRLF_HEADER,
     NO_TEST_PAUSE_HEADER,
 ];
@@ -379,7 +408,7 @@ fn assert_cargo_headers_agree_with_invocations(stdout: &str) {
 /// `assert_eq!` has nothing to object to. Only the comparison count catches
 /// the drop.
 #[test]
-#[should_panic(expected = "expected 14 header/invocation comparisons")]
+#[should_panic(expected = "expected 15 header/invocation comparisons")]
 fn header_invocation_floor_catches_a_header_the_position_scan_never_finds() {
     let stdout = "\n==> cargo check\nSTUB_CARGO: check\n\
 \n==> cargo check --locked --all-targets --target x86_64-pc-windows-msvc\nSTUB_CARGO: check --locked --all-targets --target x86_64-pc-windows-msvc\n\
@@ -514,7 +543,7 @@ fn stages_flag_naming_every_default_stage_explicitly_gets_the_full_run_line() {
     let out = run_ci_local(
         fixture.path(),
         stub.path(),
-        &["--stages=drift,fmt,doc,model-build,clippy,no-test-pause,test-ambient-autocrlf,test,test-kinds,apple,windows"],
+        &["--stages=drift,fmt,doc,model-build,clippy,no-test-pause,test-ambient-autocrlf,stop-kinds,test,test-kinds,apple,windows"],
         &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
     );
     assert!(out.status.success(), "{}", stderr_of(&out));
@@ -846,6 +875,7 @@ fn ci_local_beside_a_stub_wine_script() -> (tempfile::TempDir, PathBuf) {
         &scripts.join("stage-env.sh"),
     );
     common::write_executable(&scripts.join("nextest-pinned.sh"), STUB_NEXTEST_PINNED);
+    common::write_executable(&scripts.join("check-tools.sh"), STUB_CHECK_TOOLS);
     let wine = scripts.join("windows-wine.sh");
     common::write_executable(
         &wine,
@@ -1018,7 +1048,7 @@ fn run_recording_git_config(
     (seen, out)
 }
 
-/// The default run's second `cargo nextest run` reads `core.autocrlf=true` from a
+/// The default run's third `cargo nextest run` reads `core.autocrlf=true` from a
 /// system config of the stage's own, which is gone once it is done; the
 /// others are given none.
 #[test]
@@ -1026,13 +1056,17 @@ fn the_ambient_autocrlf_stage_runs_the_suite_under_a_system_config_that_converts
     let fixture = fixture_repo();
     let (seen, out) = run_recording_git_config(fixture.path(), &[], "0");
     assert!(out.status.success(), "{}", stderr_of(&out));
-    let [plain, ambient, unfeatured] = &seen[..] else {
+    let [plain, stop_kinds, ambient, unfeatured] = &seen[..] else {
         panic!(
-            "expected three `cargo nextest run` runs; the stub saw {:?}",
+            "expected four `cargo nextest run` runs; the stub saw {:?}",
             seen.iter().map(|s| &s.argv).collect::<Vec<_>>()
         );
     };
-    for (stage, run) in [("test", plain), ("no-test-pause", unfeatured)] {
+    for (stage, run) in [
+        ("test", plain),
+        ("stop-kinds", stop_kinds),
+        ("no-test-pause", unfeatured),
+    ] {
         assert_eq!(
             run.system, None,
             "the {stage} stage must not set a system config"
@@ -1271,6 +1305,7 @@ fn every_cargo_test_runs_with_tmpdir_behind_a_symlink_inside_the_handed_one() {
     let test_stages = [
         "test",
         "test (doctests)",
+        "stop-kinds",
         "test-ambient-autocrlf",
         "no-test-pause",
     ];
@@ -1681,6 +1716,10 @@ fn ci_local_beside_a_stub_floor_script() -> (tempfile::TempDir, PathBuf) {
             STUB_NEXTEST_PINNED.to_owned(),
         ),
         (
+            scripts.join("check-tools.sh"),
+            STUB_CHECK_TOOLS.to_owned(),
+        ),
+        (
             scripts.join("git-floor.sh"),
             format!(
                 "#!/bin/sh\nif [ \"$1\" = --print-release ]; then echo 2.43.0; else echo '{}'; fi\n",
@@ -1889,7 +1928,7 @@ fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
         ),
         (
             "release",
-            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,test-ambient-autocrlf,no-test-pause,kill-matrix,tool-matrix,scale-matrix,git-floor,model-check,book,dist,docs-readers).",
+            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,stop-kinds,test-ambient-autocrlf,no-test-pause,e2e-content,kill-matrix,scenario-collisions,stop-crossing,tool-matrix,scale-matrix,git-floor,model-check,book,dist,docs-readers).",
         ),
     ] {
         let fixture = fixture_repo();
@@ -2048,7 +2087,7 @@ fn every_suite_run_in_every_stage_runs_to_the_end_past_a_failing_test() {
         &ci_local,
         fixture.path(),
         stub.path(),
-        &["--stages=test,test-ambient-autocrlf,no-test-pause,test-inner,git-floor,kill-matrix,tool-matrix"],
+        &["--stages=test,stop-kinds,test-ambient-autocrlf,no-test-pause,test-inner,git-floor,kill-matrix,stop-crossing,tool-matrix"],
         &[],
     );
     assert!(out.status.success(), "{}", stderr_of(&out));
@@ -2058,7 +2097,7 @@ fn every_suite_run_in_every_stage_runs_to_the_end_past_a_failing_test() {
         .filter_map(|line| line.strip_prefix("STUB_CARGO: "))
         .filter(|argv| argv.starts_with("nextest run ") || argv.starts_with("test "))
         .collect();
-    assert_eq!(runs.len(), 8, "seven suite runs and the doctests: {runs:?}");
+    assert_eq!(runs.len(), 10, "nine suite runs and the doctests: {runs:?}");
     for run in runs {
         assert!(run.contains(" --no-fail-fast"), "{run}");
     }
@@ -2094,6 +2133,196 @@ fn only_the_named_stage_and_the_release_tier_run_the_kill_matrix() {
             stdout_of(&out)
         );
     }
+}
+
+const SCENARIO_COLLISIONS_HEADER: &str = "--test scenario (each scenario again, with collisions)";
+
+const E2E_CONTENT_HEADER: &str = "(with the content check on)";
+
+/// The content check doubles the scenario binary, so no default run and no
+/// tier but release reaches it, and it alone turns the check on.
+#[test]
+fn only_the_named_stage_and_the_release_tier_run_e2e_with_the_content_check() {
+    let stub = stub_bin_dir();
+    for (args, runs) in [
+        (&[][..], false),
+        (&["--tier=seat"][..], false),
+        (&["--tier=release"][..], true),
+        (&["--stages=e2e-content"][..], true),
+    ] {
+        let fixture = fixture_repo();
+        let (_scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+        let out = run_script(
+            &ci_local,
+            fixture.path(),
+            stub.path(),
+            args,
+            &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
+        );
+        assert!(out.status.success(), "{args:?}: {}", stderr_of(&out));
+        assert_eq!(
+            stdout_of(&out).contains(E2E_CONTENT_HEADER),
+            runs,
+            "{args:?}:\n{}",
+            stdout_of(&out)
+        );
+    }
+    let script = std::fs::read_to_string(ci_local_sh()).unwrap();
+    assert_eq!(
+        script.matches("env RWV_SCENARIO_CONTENT=1 ").count(),
+        1,
+        "one stage turns the content check on"
+    );
+}
+
+/// The collision run doubles the scenario binary, so no default run and no
+/// tier but release reaches it, and it alone turns the collisions on.
+#[test]
+fn only_the_named_stage_and_the_release_tier_run_the_scenario_collisions() {
+    let stub = stub_bin_dir();
+    for (args, runs) in [
+        (&[][..], false),
+        (&["--tier=seat"][..], false),
+        (&["--tier=release"][..], true),
+        (&["--stages=scenario-collisions"][..], true),
+    ] {
+        let fixture = fixture_repo();
+        let (_scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+        let out = run_script(
+            &ci_local,
+            fixture.path(),
+            stub.path(),
+            args,
+            &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
+        );
+        assert!(out.status.success(), "{args:?}: {}", stderr_of(&out));
+        assert_eq!(
+            stdout_of(&out).contains(SCENARIO_COLLISIONS_HEADER),
+            runs,
+            "{args:?}:\n{}",
+            stdout_of(&out)
+        );
+    }
+    let script = std::fs::read_to_string(ci_local_sh()).unwrap();
+    assert_eq!(
+        script.matches("env RWV_SCENARIO_COLLISIONS=1 ").count(),
+        1,
+        "one stage turns the collisions on"
+    );
+}
+
+const STOP_CROSSING_HEADER: &str =
+    "--test scenario (every kind of stop each scenario reaches, crossed)";
+
+/// The whole crossing costs minutes, so no default run and no tier but
+/// release reaches it; it checks the committed census against its own.
+#[test]
+fn only_the_named_stage_and_the_release_tier_run_the_whole_crossing() {
+    let stub = stub_bin_dir();
+    for (args, runs) in [
+        (&[][..], false),
+        (&["--tier=seat"][..], false),
+        (&["--tier=release"][..], true),
+        (&["--stages=stop-crossing"][..], true),
+    ] {
+        let fixture = fixture_repo();
+        let (_scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+        let out = run_script(
+            &ci_local,
+            fixture.path(),
+            stub.path(),
+            args,
+            &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
+        );
+        assert!(out.status.success(), "{args:?}: {}", stderr_of(&out));
+        let stdout = stdout_of(&out);
+        assert_eq!(
+            stdout.contains(STOP_CROSSING_HEADER),
+            runs,
+            "{args:?}:\n{stdout}"
+        );
+        assert_eq!(
+            stdout
+                .lines()
+                .any(|line| line.starts_with("STUB_STOP_KINDS: ")),
+            runs,
+            "{args:?}:\n{stdout}"
+        );
+    }
+}
+
+/// One stop of each kind is in the full gate, and the seat tier, which runs no
+/// scenario binary, leaves it out.
+#[test]
+fn the_full_gate_and_the_release_tier_cross_one_stop_of_each_kind() {
+    let stub = stub_bin_dir();
+    for (args, runs) in [
+        (&[][..], true),
+        (&["--tier=seat"][..], false),
+        (&["--tier=release"][..], true),
+        (&["--stages=stop-kinds"][..], true),
+    ] {
+        let fixture = fixture_repo();
+        let (_scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+        let out = run_script(
+            &ci_local,
+            fixture.path(),
+            stub.path(),
+            args,
+            &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
+        );
+        assert!(out.status.success(), "{args:?}: {}", stderr_of(&out));
+        assert_eq!(
+            stdout_of(&out).contains(STOP_KINDS_HEADER),
+            runs,
+            "{args:?}:\n{}",
+            stdout_of(&out)
+        );
+    }
+}
+
+#[test]
+fn the_stop_kinds_stage_refuses_where_the_census_file_is_missing() {
+    let fixture = fixture_repo();
+    std::fs::remove_file(fixture.path().join("tests/stop-kinds.tsv")).unwrap();
+    let stub = stub_bin_dir();
+    let out = run_ci_local(fixture.path(), stub.path(), &["--stages=stop-kinds"], &[]);
+    assert!(!out.status.success(), "{}", stdout_of(&out));
+    assert!(
+        stderr_of(&out).contains(
+            "tests/stop-kinds.tsv is missing; scripts/ci-local.sh --stages=stop-crossing writes it"
+        ),
+        "{}",
+        stderr_of(&out)
+    );
+}
+
+/// Only the two crossing stages turn crossing on, each its own way.
+#[test]
+fn only_the_crossing_stages_turn_the_crossing_on() {
+    let script = std::fs::read_to_string(ci_local_sh()).unwrap();
+    for (stage, setting) in [
+        (
+            "stop-kinds",
+            "env RWV_STOP_CROSSING=chosen RWV_STOP_CHOSEN=\"$stop_kinds\" ",
+        ),
+        (
+            "stop-crossing",
+            "env RWV_STOP_CROSSING=run RWV_STOP_CENSUS=\"$stop_census\" ",
+        ),
+    ] {
+        let body = script
+            .split(&format!("if run_stage {stage}; then"))
+            .nth(1)
+            .and_then(|rest| rest.split("\nfi\n").next())
+            .unwrap_or_else(|| panic!("a {stage} stage"));
+        assert!(body.contains(setting), "{stage}:\n{body}");
+    }
+    assert_eq!(
+        script.matches("env RWV_STOP_CROSSING=").count(),
+        2,
+        "{script}"
+    );
 }
 
 /// The book needs mdbook, which the suite does not, so only the release
@@ -3111,23 +3340,21 @@ if [ -n \"${CI_LOCAL_TEST_HOLD_FILE:-}\" ]; then\n\
 fi\n\
 echo '2000-01-01 00:00:00'\n";
 
-fn wait_until_named(run_lock: &Path) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while !std::fs::read_to_string(run_lock).is_ok_and(|name| name.contains(", running ")) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the first run never named itself in {}",
-            run_lock.display()
-        );
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+fn wait_until_named(child: &mut std::process::Child, run_lock: &Path) {
+    common::waiting::wait_until_ready(
+        child,
+        std::time::Duration::from_secs(60),
+        &format!("the first run named itself in {}", run_lock.display()),
+        || std::fs::read_to_string(run_lock).is_ok_and(|name| name.contains(", running ")),
+        common::waiting::piped_output,
+    );
 }
 
 /// Returns once the lock on the run's target directory names the run: a
 /// second run reads its refusal from that name.
 fn start_held_run(fixture: &Path, stubs: &Path, hold: &Hold) -> std::process::Child {
     write_stub(stubs, "date", STUB_DATE_AFTER_HELD_CARGO);
-    let child = script_command(
+    let mut child = script_command(
         &ci_local_sh(),
         fixture,
         stubs,
@@ -3138,7 +3365,7 @@ fn start_held_run(fixture: &Path, stubs: &Path, hold: &Hold) -> std::process::Ch
     .stderr(std::process::Stdio::piped())
     .spawn()
     .expect("ci-local.sh should start");
-    wait_until_named(&fixture.join("target/.rwv-gate-run"));
+    wait_until_named(&mut child, &fixture.join("target/.rwv-gate-run"));
     child
 }
 
@@ -3750,4 +3977,606 @@ fn every_docs_reader_names_a_seat_tier_binary() {
         lines += 1;
     }
     assert!(lines > 0, "the readers list is empty");
+}
+
+/// The lines a `--kinds` run accounts for its kinds with, in the order printed.
+fn kind_lines(stdout: &str) -> Vec<&str> {
+    stdout
+        .lines()
+        .filter(|line| {
+            ["passed-kind: ", "failed-kind: ", "unrun-kind: "]
+                .iter()
+                .any(|prefix| line.starts_with(prefix))
+        })
+        .collect()
+}
+
+#[test]
+fn kinds_run_each_named_kind_once_and_name_each_on_a_line_of_its_own() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds=drift,fmt,fmt"], &[]);
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        ["passed-kind: drift", "passed-kind: fmt"],
+        "{stdout}"
+    );
+    assert_eq!(
+        stdout.matches("STUB_CARGO: fmt --all -- --check").count(),
+        1,
+        "{stdout}"
+    );
+    assert_eq!(
+        stdout
+            .matches("STUB_CARGO: run --release --features test-pause --quiet --example generate-explain")
+            .count(),
+        1,
+        "{stdout}"
+    );
+    assert_eq!(stdout.matches("All checks passed").count(), 1, "{stdout}");
+    assert_eq!(
+        stdout.trim_end().lines().last().unwrap_or(""),
+        "All checks passed (kinds: drift,fmt).",
+        "{stdout}"
+    );
+}
+
+#[test]
+fn the_suite_kinds_run_the_suite_through_their_profiles_and_stages() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &["--kinds=e2e,unit,contract,autocrlf,doctest,no-test-pause"],
+        &[],
+    );
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    let suite_runs: Vec<&str> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("STUB_CARGO: nextest run "))
+        .collect();
+    assert_eq!(
+        suite_runs,
+        [
+            "--config-file .config/nextest.toml --profile kind-e2e --release --no-fail-fast --features test-pause",
+            "--config-file .config/nextest.toml --profile kind-unit --release --no-fail-fast --features test-pause",
+            "--config-file .config/nextest.toml --profile kind-contract --release --no-fail-fast --features test-pause",
+            "--config-file .config/nextest.toml --release --no-fail-fast --features test-pause",
+            "--config-file .config/nextest.toml --no-fail-fast --test test_pause_build --run-ignored all",
+        ],
+        "{stdout}"
+    );
+    assert_eq!(
+        stdout
+            .matches("STUB_CARGO: test --release --no-fail-fast --features test-pause --doc")
+            .count(),
+        1,
+        "{stdout}"
+    );
+    assert!(stdout.contains(AMBIENT_AUTOCRLF_HEADER), "{stdout}");
+    assert!(stdout.contains(NO_TEST_PAUSE_HEADER), "{stdout}");
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "passed-kind: e2e",
+            "passed-kind: unit",
+            "passed-kind: contract",
+            "passed-kind: autocrlf",
+            "passed-kind: doctest",
+            "passed-kind: no-test-pause"
+        ],
+        "{stdout}"
+    );
+}
+
+/// Each kind is a profile `.config/nextest.toml` declares, writing its JUnit.
+#[test]
+fn every_suite_kind_is_a_nextest_profile() {
+    let config = std::fs::read_to_string(repo_root().join(".config/nextest.toml")).unwrap();
+    for kind in ["unit", "contract", "e2e"] {
+        assert!(
+            config.contains(&format!("\n[profile.kind-{kind}]\n")),
+            "no kind-{kind} profile"
+        );
+        assert!(
+            config.contains(&format!(
+                "\n[profile.kind-{kind}.junit]\npath = \"junit.xml\"\n"
+            )),
+            "kind-{kind} writes no JUnit"
+        );
+    }
+}
+
+#[test]
+fn a_deselection_leaves_its_tests_out_of_the_suite_kinds_alone() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let filterset =
+        "binary_id(=repoweave) & test(=a::b) | binary_id(=repoweave::sync) & test(=c::d)";
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &[
+            "--kinds=fmt,unit,contract,e2e",
+            &format!("--deselect={filterset}"),
+        ],
+        &[],
+    );
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    let suite_runs: Vec<&str> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("STUB_CARGO: nextest run "))
+        .collect();
+    let left_out = format!("-E not ({filterset})");
+    assert_eq!(
+        suite_runs,
+        ["unit", "contract", "e2e"].map(|kind| format!(
+            "--config-file .config/nextest.toml --profile kind-{kind} --release --no-fail-fast --features test-pause {left_out}"
+        )),
+        "{stdout}"
+    );
+    assert_eq!(
+        stdout.matches("STUB_CARGO: fmt --all -- --check").count(),
+        1,
+        "{stdout}"
+    );
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "passed-kind: fmt",
+            "passed-kind: unit",
+            "passed-kind: contract",
+            "passed-kind: e2e"
+        ],
+        "{stdout}"
+    );
+}
+
+#[test]
+fn a_deselection_is_refused_without_kinds_or_stages_and_when_empty() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    for (args, refusal) in [
+        (
+            &["--deselect=test(=a)"][..],
+            "--deselect is for --kinds and --stages only",
+        ),
+        (
+            &["--tier=seat", "--deselect=test(=a)"][..],
+            "--deselect is for --kinds and --stages only",
+        ),
+        (
+            &["--kinds=unit", "--deselect="][..],
+            "--deselect names no filterset",
+        ),
+    ] {
+        let out = run_ci_local(fixture.path(), stub.path(), args, &[]);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(
+            stderr_of(&out).contains(refusal),
+            "{args:?}: {}",
+            stderr_of(&out)
+        );
+        assert!(
+            !stdout_of(&out).contains("STUB_CARGO:"),
+            "{args:?}: {}",
+            stdout_of(&out)
+        );
+    }
+}
+
+#[test]
+fn a_red_kind_is_a_failed_kind_line_and_the_kinds_after_it_still_run() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    write_cargo_stub(
+        stub.path(),
+        "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\n[ \"$1\" = fmt ] && exit 1\nexit 0\n",
+    );
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds=fmt,drift"], &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", stdout_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        ["failed-kind: fmt", "passed-kind: drift"],
+        "{stdout}"
+    );
+    assert!(!stdout.contains("All checks passed"), "{stdout}");
+}
+
+#[test]
+fn a_run_killed_after_its_first_kind_still_shows_that_kinds_line() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    write_cargo_stub(
+        stub.path(),
+        "#!/bin/sh\n[ \"$1\" = clippy ] && kill -KILL \"$RWV_GATE_WATCHED\"\nexit 0\n",
+    );
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds=fmt,clippy"], &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.lines().any(|line| line == "passed-kind: fmt"),
+        "{stderr}"
+    );
+    assert!(!stdout_of(&out).contains("passed-kind: fmt"));
+}
+
+#[test]
+fn a_kind_whose_stage_was_ended_by_a_signal_is_an_unrun_kind_not_a_red_one() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    write_cargo_stub(
+        stub.path(),
+        "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\n[ \"$1\" = fmt ] && kill -TERM $$\nexit 0\n",
+    );
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds=fmt,drift"], &[]);
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        ["unrun-kind: fmt ended by hand", "passed-kind: drift"],
+        "{stdout}"
+    );
+}
+
+#[test]
+fn a_red_cheap_kind_holds_back_e2e_and_autocrlf_as_unrun_kinds() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    write_cargo_stub(
+        stub.path(),
+        "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\n[ \"$1\" = fmt ] && exit 1\nexit 0\n",
+    );
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &["--kinds=fmt,drift,e2e,autocrlf"],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stdout_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "failed-kind: fmt",
+            "passed-kind: drift",
+            "unrun-kind: e2e not started: the cheaper kind fmt is red",
+            "unrun-kind: autocrlf not started: the cheaper kind fmt is red",
+        ],
+        "{stdout}"
+    );
+}
+
+/// A red cheap kind holds back only the dear kinds named after it.
+#[test]
+fn kinds_run_in_the_order_given_so_a_red_cheap_kind_holds_back_only_what_follows_it() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    write_cargo_stub(
+        stub.path(),
+        "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\n[ \"$1\" = fmt ] && exit 1\nexit 0\n",
+    );
+    let e2e_run = "STUB_CARGO: nextest run --config-file .config/nextest.toml --profile kind-e2e";
+
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds=e2e,fmt"], &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", stdout_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        ["passed-kind: e2e", "failed-kind: fmt"],
+        "{stdout}"
+    );
+    let e2e_at = stdout.find(e2e_run).expect("e2e ran");
+    let fmt_at = stdout
+        .find("STUB_CARGO: fmt --all -- --check")
+        .expect("fmt ran");
+    assert!(
+        e2e_at < fmt_at,
+        "e2e, named first, ran after fmt:\n{stdout}"
+    );
+
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds=fmt,e2e"], &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", stdout_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "failed-kind: fmt",
+            "unrun-kind: e2e not started: the cheaper kind fmt is red",
+        ],
+        "{stdout}"
+    );
+    assert!(!stdout.contains(e2e_run), "{stdout}");
+}
+
+/// A target the host lacks is the gate's own fault, not a red: no check ran.
+#[test]
+fn a_cross_check_whose_target_is_missing_is_an_unrun_kind() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &["--kinds=windows,apple"],
+        &[
+            ("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "0"),
+            ("CI_LOCAL_TEST_APPLE_TARGET_INSTALLED", "1"),
+        ],
+    );
+    assert!(!out.status.success(), "{}", stdout_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "unrun-kind: windows x86_64-pc-windows-msvc not installed — rustup target add x86_64-pc-windows-msvc",
+            "passed-kind: apple",
+        ],
+        "{stdout}"
+    );
+    assert!(!stdout.contains("All checks passed"), "{stdout}");
+}
+
+/// A program the suite starts that is missing stops the run before any suite
+/// stage, with the check's own words.
+#[test]
+fn a_run_with_a_program_the_suite_starts_missing_runs_no_stage() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let (scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+    common::write_executable(
+        &scripts.path().join("scripts/check-tools.sh"),
+        "#!/bin/sh\necho \"check-tools: not on PATH: one two (asked for: $*)\" >&2\nexit 1\n",
+    );
+    let out = run_script(
+        &ci_local,
+        fixture.path(),
+        stub.path(),
+        &["--stages=test"],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stderr_of(&out));
+    assert!(
+        stderr_of(&out).contains("not on PATH: one two (asked for: suite)"),
+        "{}",
+        stderr_of(&out)
+    );
+    assert!(
+        !stdout_of(&out).contains("STUB_CARGO"),
+        "{}",
+        stdout_of(&out)
+    );
+}
+
+#[test]
+fn a_suite_kind_with_no_cargo_nextest_is_an_unrun_kind() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let (scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+    common::write_executable(
+        &scripts.path().join("scripts/nextest-pinned.sh"),
+        "#!/bin/sh\necho 'no cargo-nextest here' >&2\nexit 1\n",
+    );
+    let out = run_script(
+        &ci_local,
+        fixture.path(),
+        stub.path(),
+        &["--kinds=fmt,unit"],
+        &[],
+    );
+    assert!(!out.status.success(), "{}", stdout_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "passed-kind: fmt",
+            "unrun-kind: unit scripts/nextest-pinned.sh provided no cargo-nextest"
+        ],
+        "{stdout}"
+    );
+}
+
+#[test]
+fn kinds_with_tier_or_stages_is_refused_naming_both_and_runs_nothing() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    for args in [
+        ["--kinds=fmt", "--tier=seat"],
+        ["--tier=seat", "--kinds=fmt"],
+        ["--stages=fmt", "--kinds=fmt"],
+        ["--kinds=fmt", "--stages=fmt"],
+    ] {
+        let out = run_ci_local(fixture.path(), stub.path(), &args, &[]);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let stderr = stderr_of(&out);
+        assert!(
+            stderr.contains(&format!(
+                "conflicting stage selectors: {} and {} (pass one --tier, one --stages or one --kinds)",
+                args[0], args[1]
+            )),
+            "{args:?}: {stderr}"
+        );
+        let stdout = stdout_of(&out);
+        assert!(!stdout.contains("STUB_CARGO:"), "{args:?}: {stdout}");
+        assert_eq!(
+            kind_lines(&stdout),
+            ["unrun-kind: fmt the run was refused before any kind ran"],
+            "{args:?}: {stdout}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_kind_or_an_empty_list_is_refused_before_any_kind_runs() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds=fmt,bogus"], &[]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr_of(&out).contains(
+            "unknown kind: bogus (valid: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,unit,contract,e2e,e2e-content,doctest,stop-kinds,autocrlf,no-test-pause,kill-matrix,scenario-collisions,stop-crossing)"
+        ),
+        "{}",
+        stderr_of(&out)
+    );
+    let stdout = stdout_of(&out);
+    assert!(!stdout.contains("STUB_CARGO:"), "{stdout}");
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "unrun-kind: fmt the run was refused before any kind ran",
+            "unrun-kind: bogus is not a kind of this gate (kinds: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,unit,contract,e2e,e2e-content,doctest,stop-kinds,autocrlf,no-test-pause,kill-matrix,scenario-collisions,stop-crossing)",
+        ],
+        "{stdout}"
+    );
+
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds="], &[]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr_of(&out).contains("--kinds names no kind"),
+        "{}",
+        stderr_of(&out)
+    );
+    assert!(
+        !stdout_of(&out).contains("STUB_CARGO:"),
+        "{}",
+        stdout_of(&out)
+    );
+}
+
+/// A kind the bound cuts off did not finish, and the kinds after it never
+/// began: neither is a red.
+#[test]
+fn a_kind_cut_off_at_the_bound_and_the_kinds_after_it_are_unrun() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    write_cargo_stub(
+        stub.path(),
+        "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\ncase \"$*\" in *kind-unit*) sleep 600 & wait ;; esac\nexit 0\n",
+    );
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &["--kinds=fmt,unit,e2e"],
+        &[("RWV_GATE_TIMEOUT_SECS", "15")],
+    );
+    assert_eq!(out.status.code(), Some(124), "{}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "passed-kind: fmt",
+            "unrun-kind: unit the run was stopped by a signal or its bound before this kind finished",
+            "unrun-kind: e2e never reached: the run was stopped by a signal or its bound",
+        ],
+        "{stdout}"
+    );
+}
+
+/// The kinds the script declares, in its `KINDS=(...)` line.
+fn kinds_declared() -> Vec<String> {
+    let script = std::fs::read_to_string(ci_local_sh()).unwrap();
+    script
+        .lines()
+        .find_map(|line| line.strip_prefix("KINDS=(")?.strip_suffix(')'))
+        .expect("ci-local.sh declares KINDS=(...) on one line")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The commands a stub-driven run reached, sorted, with the three suite
+/// kinds' profile runs folded into the one whole-suite run they partition.
+fn commands_reached(stdout: &str) -> Vec<String> {
+    let mut commands = Vec::new();
+    let mut folded = Vec::new();
+    for line in stdout.lines() {
+        if !(line.starts_with("STUB_CARGO: ") || line.starts_with("STUB_TEST_KINDS: ")) {
+            continue;
+        }
+        match line.split_once(" --profile kind-") {
+            Some((before, rest)) => {
+                let (kind, after) = rest.split_once(' ').unwrap_or((rest, ""));
+                folded.push((kind.to_owned(), format!("{before} {after}")));
+            }
+            None => commands.push(line.to_owned()),
+        }
+    }
+    let mut kinds: Vec<&str> = folded.iter().map(|(kind, _)| kind.as_str()).collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["contract", "e2e", "unit"], "{stdout}");
+    assert!(
+        folded.windows(2).all(|pair| pair[0].1 == pair[1].1),
+        "the suite kinds ran with different arguments: {folded:?}"
+    );
+    commands.push(folded[0].1.clone());
+    commands.sort();
+    commands
+}
+
+/// The kinds the no-argument gate, the pre-push hook and CI never reach: the
+/// release tier runs them, and a kind or stage named alone.
+const KINDS_OUTSIDE_THE_GATE: &[&str] = &[
+    "e2e-content",
+    "kill-matrix",
+    "scenario-collisions",
+    "stop-crossing",
+];
+
+/// The no-argument gate runs exactly what `--kinds` over every kind but the
+/// ones outside it runs: a stage the gate runs in no kind, or a kind
+/// reaching a command the gate does not run, fails here.
+#[test]
+fn the_no_argument_gate_runs_exactly_the_union_of_the_kinds() {
+    let kinds = kinds_declared();
+    assert!(
+        KINDS_OUTSIDE_THE_GATE
+            .iter()
+            .all(|outside| kinds.iter().any(|kind| kind == outside)),
+        "{kinds:?}"
+    );
+    let gate_kinds: Vec<&str> = kinds
+        .iter()
+        .map(String::as_str)
+        .filter(|kind| !KINDS_OUTSIDE_THE_GATE.contains(kind))
+        .collect();
+    let stub = stub_bin_dir();
+
+    let fixture = fixture_repo();
+    let gate = run_ci_local(fixture.path(), stub.path(), &[], &[]);
+    assert!(gate.status.success(), "{}", stderr_of(&gate));
+    let gate_stdout = stdout_of(&gate);
+    assert!(!gate_stdout.contains(KILL_MATRIX_HEADER), "{gate_stdout}");
+    assert!(
+        !gate_stdout.contains(SCENARIO_COLLISIONS_HEADER),
+        "{gate_stdout}"
+    );
+    assert!(!gate_stdout.contains(E2E_CONTENT_HEADER), "{gate_stdout}");
+    assert!(!gate_stdout.contains(STOP_CROSSING_HEADER), "{gate_stdout}");
+
+    let fixture = fixture_repo();
+    let union = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &[&format!("--kinds={}", gate_kinds.join(","))],
+        &[],
+    );
+    assert!(union.status.success(), "{}", stderr_of(&union));
+    let union_stdout = stdout_of(&union);
+
+    let mut from_gate: Vec<String> = gate_stdout
+        .lines()
+        .filter(|line| line.starts_with("STUB_CARGO: ") || line.starts_with("STUB_TEST_KINDS: "))
+        .map(str::to_owned)
+        .collect();
+    from_gate.sort();
+    assert_eq!(
+        commands_reached(&union_stdout),
+        from_gate,
+        "--kinds={}:\n{union_stdout}",
+        gate_kinds.join(",")
+    );
 }

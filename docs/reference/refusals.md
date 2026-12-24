@@ -140,6 +140,14 @@ The others follow.
 | `submodule behind` | move each listed submodule to the commit its member records | VCS action (git: `git -C <checkout> submodule update --checkout -- <paths>`) | the checkout | the commit it stood at stays in its store |
 | `submodule behind`, for `rwv workweave delete` | C13: commit your edits, or set them aside | `rwv workweave delete <ww> --discard-uncommitted` | the primary | both keep edits |
 | `mid-operation` | C32: finish or abandon the operation in progress first | VCS action (git: `git -C <checkout> status`) | the checkout | rwv moves nothing until it ends |
+| `mid-operation`, for `rwv workweave delete` | abandon the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> rebase --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
+| `mid-operation`, for `rwv workweave delete` | abandon the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> merge --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
+| `mid-operation`, for `rwv workweave delete` | abandon the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> cherry-pick --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
+| `mid-operation`, for `rwv workweave delete` | abandon the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> revert --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
+| `mid-operation`, for `rwv workweave delete` | finish the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> rebase --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
+| `mid-operation`, for `rwv workweave delete` | finish the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> merge --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
+| `mid-operation`, for `rwv workweave delete` | finish the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> cherry-pick --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
+| `mid-operation`, for `rwv workweave delete` | finish the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> revert --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
 | `rwv.toml or rwv.lock uncommitted` | C5: record it: the lock, and `rwv.toml` as it stands | `rwv lock --commit` | a workspace with the branch checked out | records only |
 | `rwv.toml or rwv.lock uncommitted`, for `rwv switch` | C30: return the project repo to a branch, or start one carrying the edits | `rwv branch create <W> --target <T>`; `rwv branch create <W> --declared` | here | moves only what alignment moves |
 | `rwv.toml or rwv.lock uncommitted`, for `rwv branch create` | C30: return the project repo to a branch, or start one carrying the edits | `rwv branch create <W> --target <T>`; `rwv branch create <W> --declared` | here | moves only what alignment moves |
@@ -634,6 +642,14 @@ there.
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
 | C32: finish or abandon the operation in progress first | VCS action (git: `git -C <checkout> status`) | the checkout | rwv moves nothing until it ends |
+| abandon the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> rebase --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
+| abandon the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> merge --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
+| abandon the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> cherry-pick --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
+| abandon the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> revert --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
+| finish the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> rebase --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
+| finish the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> merge --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
+| finish the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> cherry-pick --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
+| finish the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> revert --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
 
 ### `edits/rwv.toml or rwv.lock uncommitted`
 
@@ -2603,19 +2619,20 @@ that runs during it. Those
 are the verbs that only read (`rwv status`, `rwv log`, `rwv doctor`, `rwv
 restore-point list`, `rwv branch list`, `rwv workweave list`), `rwv doctor --fix`,
 whose repairs leave the operation's starting states and record as they stand, the
-operation's own `--continue`, and `rwv abort`. Every other verb refuses before
-it reads or writes anything.
+operation's own `--continue`, and `rwv abort`; those two refuse while a process
+still runs the operation. Every other verb refuses before it reads or writes
+anything.
 
 **Why.** An operation in flight is rewriting the very repos another verb would
 read or move, and saved where each of them stood. The op record persists across a crash — there is no
-auto-expiry, because a stale record and a live one are indistinguishable from
-outside.
+auto-expiry. Its `--continue` or `rwv abort` beside the process still running it
+would drive or undo what that process is doing, and it would go on.
 
 **Exits.** Two, and the message names both: resume with `--continue` from the
 owning workspace once the cause is resolved, or `rwv abort`, which rolls the
 whole operation back or, where it cannot, refuses before anything moves, naming
-what is in the way and the command that ends the operation. Waiting is only an exit if the operation is genuinely still
-running.
+what is in the way and the command that ends the operation. Where a process still
+runs the operation, the message says so instead, and the exit is to let it end.
 
 **Where this sits.** [Stops and abort](../explanation/joints/stops-and-abort.md).
 

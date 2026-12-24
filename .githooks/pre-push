@@ -1,7 +1,7 @@
 #!/bin/sh
-# Pre-push hook: gate the tip of each pushed ref with the same checks as CI.
-# A commit already gated in the same push is skipped; interior commits of a
-# pushed stack are never gated.
+# Pre-push hook: gate the tip of each pushed ref with the quick kinds of
+# scripts/ci-local.sh. A commit already gated in the same push is skipped;
+# interior commits of a pushed stack are never gated.
 # Install with: git config core.hooksPath .githooks
 set -e
 
@@ -76,24 +76,81 @@ done <<EOF
 $refs
 EOF
 
-# The gate certifies the COMMIT being pushed, so it runs in a throwaway
-# detached worktree of that commit — never against the working tree the push
-# happens from, whose contents and surroundings prove nothing about the
-# commit. Under ${TMPDIR:-/tmp} no ancestor directory carries a [workspace]
-# manifest, so the member builds standalone: the same shape CI builds, and
-# immune to whatever workspace the pushing checkout happens to sit inside.
-gate_dir=""
+# The quick kinds run here; GitHub's CI runs the full gate, the kinds below
+# included.
+hook_kinds=fmt,clippy,model-build,doc,drift,unit
+ci_only_kinds=windows,apple,test-kinds,contract,e2e,doctest,stop-kinds,autocrlf,no-test-pause
+
+# Git exports GIT_DIR to a hook run from a linked worktree. Every git below
+# that runs in a gate folder would otherwise act on the pushing checkout.
+common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
+
+# The gate certifies the COMMIT being pushed, so it runs in a detached
+# worktree of that commit, never in the working tree the push happens from.
+# Outside the clone no ancestor directory carries the weave's [workspace]
+# manifest, so the member builds standalone, the shape CI builds. The kept
+# worktree, one per clone, keeps its target/ between pushes; a push that finds
+# it held by another push builds in a throwaway one instead.
+kept_root="${XDG_CACHE_HOME:-$HOME/.cache}/rwv/pre-push"
+kept_dir=""
+throwaway_dir=""
 cleanup() {
-  if [ -n "$gate_dir" ]; then
-    rm -rf "$gate_dir"
-    git worktree prune
+  if [ -n "$throwaway_dir" ]; then
+    rm -rf "$throwaway_dir"
+    git -C "$common_dir" worktree prune
   fi
 }
 trap cleanup EXIT
 
-# An empty RUSTC_WRAPPER tells cargo "no wrapper": sccache is a speed knob
-# when installed, never a precondition. CARGO_INCREMENTAL=0 keeps the compile
-# units cacheable — sccache does not cache incremental compilation.
+# The lock is the kernel's, on descriptor 9, so it ends with this process
+# however that ends. No gate inherits it: a compiler cache server a gate
+# starts outlives the push.
+hold_kept_dir() {
+  mkdir -p "$kept_root" 2>/dev/null || return 1
+  kept_root=$(cd -P "$kept_root" && pwd) || return 1
+  kept_dir="$kept_root/$(printf '%s' "$common_dir" | git hash-object --stdin | cut -c1-16)"
+  : 2>/dev/null >>"$kept_dir.lock" || return 1
+  exec 9>>"$kept_dir.lock"
+  if command -v flock >/dev/null 2>&1; then
+    flock -n 9 || return 1
+  elif command -v perl >/dev/null 2>&1; then
+    perl -MFcntl=:flock -e 'open(my $fd, ">&=", 9) or exit 2; flock($fd, LOCK_EX | LOCK_NB) or exit 1' || return 1
+  else
+    return 1
+  fi
+}
+
+kept_dir_is_ours() {
+  [ "$(git -C "$kept_dir" rev-parse --show-toplevel 2>/dev/null)" = "$kept_dir" ] &&
+    [ "$(git -C "$kept_dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$common_dir" ]
+}
+
+# Under the lock, an index.lock in the kept worktree is a killed push's, and
+# so is a registration git left locked while it was adding the worktree.
+check_out_kept_dir() {
+  if ! kept_dir_is_ours; then
+    rm -rf "$kept_dir"
+    git -C "$common_dir" worktree unlock "$kept_dir" 2>/dev/null || true
+    git -C "$common_dir" worktree prune
+    git -C "$common_dir" worktree add --detach --quiet "$kept_dir" "$1" || return 1
+  fi
+  kept_git_dir=$(git -C "$kept_dir" rev-parse --path-format=absolute --git-dir) || return 1
+  rm -f "$kept_git_dir/index.lock"
+  git -C "$kept_dir" checkout --quiet --force --detach "$1" || return 1
+  git -C "$kept_dir" clean -ffdxq -e /target
+}
+
+kept_held=""
+if hold_kept_dir; then
+  kept_held=1
+else
+  exec 9>&-
+fi
+
+# An empty RUSTC_WRAPPER tells cargo "no wrapper". The kept worktree builds
+# incrementally, which sccache refuses to wrap; the throwaway one builds from
+# nothing, where sccache, when installed, serves what other builds compiled.
 rustc_wrapper=""
 if command -v sccache >/dev/null 2>&1; then
   rustc_wrapper=sccache
@@ -107,17 +164,39 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   case " $gated " in *" $commit "*) continue ;; esac
   gated="$gated $commit"
 
-  gate_dir=$(mktemp -d "${TMPDIR:-/tmp}/repoweave-pre-push.XXXXXX")
-  git worktree add --detach --quiet "$gate_dir" "$commit"
-  echo "pre-push: gating $commit with the full scripts/ci-local.sh."
-  echo "pre-push: cold build in a clean worktree — expect MINUTES of silence."
-  echo "pre-push: this is the gate running, not a hang. Do not interrupt."
-  (cd "$gate_dir" && CARGO_INCREMENTAL=0 RUSTC_WRAPPER="$rustc_wrapper" ./scripts/ci-local.sh)
-  rm -rf "$gate_dir"
-  git worktree prune
-  gate_dir=""
+  if [ -n "$kept_held" ] && check_out_kept_dir "$commit"; then
+    echo "pre-push: gating $commit with scripts/ci-local.sh --kinds=$hook_kinds"
+    if [ -d "$kept_dir/target" ]; then
+      echo "pre-push: in $kept_dir, the worktree this clone keeps, building on its target/."
+    else
+      echo "pre-push: in $kept_dir, the worktree this clone keeps, built from nothing on this first push: minutes of silence are the gate running. Later pushes build on it and are quick."
+    fi
+    (cd "$kept_dir" && CARGO_TARGET_DIR="$kept_dir/target" CARGO_INCREMENTAL=1 RUSTC_WRAPPER= \
+      ./scripts/ci-local.sh --kinds="$hook_kinds") 9>&-
+  else
+    if [ -n "$kept_held" ]; then
+      echo "pre-push: $kept_dir could not be checked out at $commit; using a throwaway worktree."
+    elif [ -n "$kept_dir" ]; then
+      echo "pre-push: another push holds $kept_dir; using a throwaway worktree."
+    else
+      echo "pre-push: $kept_root cannot hold a worktree; using a throwaway one."
+    fi
+    throwaway_dir=$(mktemp -d "${TMPDIR:-/tmp}/repoweave-pre-push.XXXXXX")
+    git -C "$common_dir" worktree add --detach --quiet "$throwaway_dir" "$commit"
+    echo "pre-push: gating $commit with scripts/ci-local.sh --kinds=$hook_kinds"
+    echo "pre-push: in $throwaway_dir, a throwaway worktree, built from nothing: minutes of silence are the gate running."
+    (cd "$throwaway_dir" && CARGO_TARGET_DIR="$throwaway_dir/target" CARGO_INCREMENTAL=0 RUSTC_WRAPPER="$rustc_wrapper" \
+      ./scripts/ci-local.sh --kinds="$hook_kinds") 9>&-
+    rm -rf "$throwaway_dir"
+    git -C "$common_dir" worktree prune
+    throwaway_dir=""
+  fi
 done <<EOF
 $refs
 EOF
 
-echo "pre-push: all checks passed"
+if [ -n "$gated" ]; then
+  echo "pre-push: all checks passed: $hook_kinds ran on each pushed commit; GitHub's CI runs the rest of the full gate: $ci_only_kinds"
+else
+  echo "pre-push: all checks passed: no pushed ref names a commit to gate"
+fi

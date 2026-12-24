@@ -1,10 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
 
 use repoweave::diagnosis::State;
 use repoweave::refusal::RefusalKind;
 
+use super::scenario_content::{self, Pass, Verdict, Watch};
 use super::scenario_invariants::{
     self, Allowance, LockSite, Record, RemoteWrite, Snapshot, Violation,
 };
@@ -12,6 +13,9 @@ use super::scenario_sandbox::{
     Machine, Place, Remote, RemoteKind, Repo, Sandbox, Seed, Unreachable,
 };
 use crate::common::pause::Paused;
+
+#[path = "scenario_stops.rs"]
+pub mod scenario_stops;
 
 /// What the owner of a remote does to it from outside every machine — a forge
 /// merging or deleting a branch, a colleague pushing — performed as plain git
@@ -651,6 +655,23 @@ pub enum Claim {
     /// [`Claim::TipsAsCaptured`] without each repo's HEAD, working-tree
     /// state, files and tree: the branches only.
     BranchesAsCaptured(&'static str),
+    /// The step left at least one commit of `repo` that a ref reached before
+    /// it out of every ref, with no patch-equivalent reachable, and each such
+    /// commit is reached from an entry of one of `reflogs`, read in the
+    /// checkout of `repo` at `at` (`HEAD` is that checkout's own), as git's
+    /// own rebase leaves the commit a resolution replaced.
+    LeftOutInReflogs {
+        at: Place,
+        repo: Repo,
+        reflogs: &'static [&'static str],
+    },
+    /// A write of rwv's is marked as begun in the checkout of `repo` at
+    /// `at`: its git directory holds rwv's marker, or its store's the note
+    /// of the write on jj.
+    WriteMarked {
+        at: Place,
+        repo: Repo,
+    },
     /// The checkout of `repo` at `at` is on `branch`.
     OnBranch {
         at: Place,
@@ -1400,6 +1421,13 @@ impl Step {
         self.may_strand(repos)
     }
 
+    pub fn may_drop(mut self, paths: &[&str]) -> Step {
+        self.allow
+            .may_drop
+            .extend(paths.iter().map(|p| (*p).to_owned()));
+        self
+    }
+
     pub fn may_restore(mut self, repos: &[Repo]) -> Step {
         self.allow.may_restore.extend_from_slice(repos);
         self
@@ -1488,7 +1516,8 @@ impl Report {
     pub fn assert_green(&self) {
         assert!(
             self.violations.is_empty() && self.unmet.is_empty(),
-            "expected a green run:\n{self}"
+            "expected a green run:\n{self}{}",
+            scenario_content::repeat_line().unwrap_or_default()
         );
         assert!(!self.ran.is_empty(), "a green run ran no steps:\n{self}");
         self.announce_unchecked();
@@ -1594,8 +1623,73 @@ fn seeded(scenario: &mut Scenario) {
 
 pub fn run(mut scenario: Scenario) -> Report {
     seeded(&mut scenario);
-    let sandbox = Sandbox::new(scenario.seed.clone());
-    run_in(&sandbox, scenario)
+    let steps = || std::iter::once(Step::new_machine(Machine::A)).chain(scenario.steps.clone());
+    let collisions = scenario_content::collisions_wanted();
+    if !scenario_content::content_wanted() {
+        let sandbox = Sandbox::new(scenario.seed.clone());
+        return match run_watched(&sandbox, scenario.name, steps(), Watch::off(&sandbox)) {
+            Ran::Through(report, _) => report,
+            Ran::StartOver(_) => unreachable!("a watch that is off never starts over"),
+        };
+    }
+    let through = |withheld: &mut BTreeSet<usize>,
+                   watch: &dyn Fn(&Sandbox, BTreeSet<usize>) -> Watch<'_>| loop {
+        let sandbox = Sandbox::new(scenario.seed.clone());
+        match run_watched(
+            &sandbox,
+            scenario.name,
+            steps(),
+            watch(&sandbox, withheld.clone()),
+        ) {
+            Ran::Through(report, first) => break (report, first),
+            Ran::StartOver(indices) => {
+                let before = withheld.len();
+                withheld.extend(indices);
+                assert!(
+                    withheld.len() > before,
+                    "scenario {}: a step went otherwise again with nothing more to withhold",
+                    scenario.name
+                );
+            }
+        }
+    };
+    let mut withheld = BTreeSet::new();
+    let (report, first) = if collisions {
+        through(&mut withheld, &|sb, w| Watch::recording(sb, w))
+    } else {
+        through(&mut withheld, &|sb, w| Watch::fresh(sb, w))
+    };
+    let mut report = known_losses_labeled(report);
+    let Some(first) = first else {
+        return report;
+    };
+    let (collided, _) = through(&mut withheld, &|sb, w| {
+        Watch::colliding(sb, first.clone(), w)
+    });
+    let already = |label: &str, v: &Violation| {
+        report.violations.iter().any(|(was, seen)| {
+            was == label
+                && match (v, seen) {
+                    (Violation::ContentLost(lost), Violation::ContentLost(seen)) => lost == seen,
+                    _ => v.invariant() == seen.invariant(),
+                }
+        })
+    };
+    let new: Vec<(String, Violation)> = collided
+        .violations
+        .into_iter()
+        .filter(|(label, v)| !already(label, v))
+        .map(|(label, v)| (format!("collision run: {label}"), v))
+        .collect();
+    report.violations.extend(new);
+    report
+        .unmet
+        .extend(collided.unmet.into_iter().filter_map(|(label, why)| {
+            label
+                .strip_prefix(KNOWN_LOSS_LABEL)
+                .map(|label| (format!("collision run: {label}"), why))
+        }));
+    report
 }
 
 pub fn run_in(sandbox: &Sandbox, scenario: Scenario) -> Report {
@@ -1611,6 +1705,45 @@ pub fn check_in(sandbox: &Sandbox, name: &'static str, steps: Vec<Step>) -> Repo
 }
 
 fn run_steps(sandbox: &Sandbox, name: &'static str, steps: impl Iterator<Item = Step>) -> Report {
+    let watch = if scenario_content::content_wanted() {
+        Watch::plain(sandbox)
+    } else {
+        Watch::off(sandbox)
+    };
+    match run_watched(sandbox, name, steps, watch) {
+        Ran::Through(report, _) => known_losses_labeled(report),
+        Ran::StartOver(_) => {
+            unreachable!("a watch over a sandbox the caller built never starts over")
+        }
+    }
+}
+
+fn known_losses_labeled(mut report: Report) -> Report {
+    for (label, _) in &mut report.unmet {
+        if let Some(step) = label.strip_prefix(KNOWN_LOSS_LABEL) {
+            *label = step.to_owned();
+        }
+    }
+    report
+}
+
+enum Ran {
+    Through(Report, Option<scenario_content::FirstRun>),
+    /// A step went otherwise over what was planted, in a sandbox that starts
+    /// over with nothing planted before each of these steps.
+    StartOver(Vec<usize>),
+}
+
+/// What an unmet line about a known loss is labeled with before the run's
+/// caller takes it: the one kind of unmet line a collision run counts.
+const KNOWN_LOSS_LABEL: &str = "known loss: ";
+
+fn run_watched(
+    sandbox: &Sandbox,
+    name: &'static str,
+    steps: impl Iterator<Item = Step>,
+    mut watch: Watch<'_>,
+) -> Ran {
     let mut report = Report {
         name,
         ..Report::default()
@@ -1628,54 +1761,99 @@ fn run_steps(sandbox: &Sandbox, name: &'static str, steps: impl Iterator<Item = 
         holds_captured: BTreeMap::new(),
     };
     let mut before = scenario_invariants::snapshot(sandbox);
-    for step in steps {
-        let unmoved: Vec<(Captured, Place, String)> = step
-            .expect
-            .claims
-            .iter()
-            .filter_map(|claim| match claim {
-                Claim::LocalStateUnchanged(at) => {
-                    Some((Captured::Checkouts, at.clone(), run.local_state(at)))
-                }
-                Claim::WorkspaceStateKept(at) => {
-                    Some((Captured::StateFile, at.clone(), run.state_file_identity(at)))
-                }
-                _ => None,
-            })
-            .collect();
-        run.last_code = None;
-        run.kept_the_printed_lines = false;
-        let (succeeded, printed) = run.perform(&step.action);
-        let output = sandbox.unrooted(&printed);
-        if step.action.runs_rwv() && !run.kept_the_printed_lines {
-            run.last_rwv_output = output.clone();
-            run.last_rwv_raw = printed.clone();
+    let mut losses = Vec::new();
+    let mut held_from = 0;
+    let steps: Vec<Step> = steps.collect();
+    for (index, step) in steps.iter().cloned().enumerate() {
+        if run.held.is_empty() {
+            held_from = index;
         }
-        let after = scenario_invariants::snapshot(sandbox);
+        watch.before_step(
+            index,
+            &step.label,
+            step.action.runs_rwv() && !matches!(step.action, Action::Release(_)),
+            run.held.is_empty(),
+        );
+        let printed_before = (run.last_rwv_output.clone(), run.last_rwv_raw.clone());
+        let (succeeded, printed, after, unmet) = loop {
+            let unmoved: Vec<(Captured, Place, String)> = step
+                .expect
+                .claims
+                .iter()
+                .filter_map(|claim| match claim {
+                    Claim::LocalStateUnchanged(at) => {
+                        Some((Captured::Checkouts, at.clone(), run.local_state(at)))
+                    }
+                    Claim::WorkspaceStateKept(at) => {
+                        Some((Captured::StateFile, at.clone(), run.state_file_identity(at)))
+                    }
+                    _ => None,
+                })
+                .collect();
+            run.last_code = None;
+            run.kept_the_printed_lines = false;
+            let (succeeded, printed) = run.perform(&step.action);
+            let output = sandbox.unrooted(&printed);
+            if step.action.runs_rwv() && !run.kept_the_printed_lines {
+                run.last_rwv_output = output.clone();
+                run.last_rwv_raw = printed.clone();
+            }
+            let after = scenario_invariants::snapshot(sandbox);
+            let mut unmet = Vec::new();
+            let outcome = Outcome {
+                by_rwv: step.action.runs_rwv(),
+                succeeded,
+                code: run.last_code,
+                output: &output,
+            };
+            if let Err(why) = outcome.meets(step.expect.exit) {
+                unmet.push((step.label.clone(), why));
+            }
+            if step.action.runs_rwv() {
+                if let Some(line) = unbound_placeholder_line(&output) {
+                    unmet.push((
+                        step.label.clone(),
+                        format!("a printed line holds a placeholder the judgment binds:\n{line}"),
+                    ));
+                }
+            }
+            for claim in &step.expect.claims {
+                if let Err(why) = run.holds(claim, &before, &after, &output, &unmoved) {
+                    unmet.push((step.label.clone(), why));
+                }
+            }
+            if unmet.is_empty() {
+                break (succeeded, printed, after, unmet);
+            }
+            let runs_again =
+                run.held.is_empty() && !matches!(step.action, Action::Release(_) | Action::Kill(_));
+            let untouched = runs_again && after == before;
+            match watch.went_otherwise(index, &step.label, &output, untouched) {
+                None => break (succeeded, printed, after, unmet),
+                Some(Verdict::StartOver) => return Ran::StartOver(vec![held_from]),
+                Some(Verdict::StartOverThrough(through)) => {
+                    return Ran::StartOver((0..=through).collect())
+                }
+                Some(Verdict::RunAgain) => {
+                    (run.last_rwv_output, run.last_rwv_raw) = printed_before.clone();
+                    if let Action::RwvPaused { handle, .. } = &step.action {
+                        let _ = std::fs::remove_dir_all(sandbox.root.join("pause").join(handle));
+                    }
+                }
+            }
+        };
+        let by_hand = !step.action.runs_rwv() || run.kept_the_printed_lines;
+        for lost in watch.after_step(by_hand, &step.allow.may_drop) {
+            losses.push((step.label.clone(), lost));
+        }
         for violation in scenario_invariants::check(sandbox, &before, &after, &step.allow) {
             report.violations.push((step.label.clone(), violation));
         }
-        let outcome = Outcome {
-            by_rwv: step.action.runs_rwv(),
-            succeeded,
-            code: run.last_code,
-            output: &output,
-        };
-        if let Err(why) = outcome.meets(step.expect.exit) {
-            report.unmet.push((step.label.clone(), why));
-        }
-        if step.action.runs_rwv() {
-            if let Some(line) = unbound_placeholder_line(&output) {
-                report.unmet.push((
-                    step.label.clone(),
-                    format!("a printed line holds a placeholder the judgment binds:\n{line}"),
-                ));
-            }
-        }
-        for claim in &step.expect.claims {
-            if let Err(why) = run.holds(claim, &after, &output, &unmoved) {
-                report.unmet.push((step.label.clone(), why));
-            }
+        report.unmet.extend(unmet);
+        if run.held.is_empty() {
+            let crossed = scenario_stops::cross(sandbox, name, &step, &steps[index + 1..], &after);
+            report.violations.extend(crossed.violations);
+            report.unmet.extend(crossed.unmet);
         }
         report.ran.push(StepRecord {
             label: step.label,
@@ -1691,8 +1869,28 @@ fn run_steps(sandbox: &Sandbox, name: &'static str, steps: impl Iterator<Item = 
             "the scenario ended with this process still held".to_owned(),
         ));
     }
+    let pass = watch.pass();
+    if watch.is_on() {
+        for (label, why) in
+            scenario_content::known(scenario_content::known_losses(), name, pass, &mut losses)
+        {
+            report
+                .unmet
+                .push((format!("{KNOWN_LOSS_LABEL}{label}"), why));
+        }
+    }
+    report.violations.extend(
+        losses
+            .into_iter()
+            .map(|(label, lost)| (label, Violation::ContentLost(lost))),
+    );
+    if pass == Pass::Collision {
+        report
+            .unmet
+            .retain(|(label, _)| label.starts_with(KNOWN_LOSS_LABEL));
+    }
     report.marks = std::mem::take(&mut run.marks);
-    report
+    Ran::Through(report, watch.first_run())
 }
 
 /// The placeholders a judgment always binds from what it judged: one left
@@ -2907,6 +3105,7 @@ impl Run<'_> {
     fn holds(
         &self,
         claim: &Claim,
+        before: &Snapshot,
         after: &Snapshot,
         output: &str,
         unmoved: &[(Captured, Place, String)],
@@ -3402,6 +3601,61 @@ impl Run<'_> {
                         "restore points not as captured as {name}:\n{}",
                         off.join("\n")
                     ))
+                }
+            }
+            Claim::LeftOutInReflogs { at, repo, reflogs } => {
+                let dir = sb.checkout(at, *repo);
+                let lines = |args: &[&str]| -> Vec<String> {
+                    String::from_utf8_lossy(&sb.git(&dir, args).stdout)
+                        .lines()
+                        .map(str::to_owned)
+                        .collect()
+                };
+                let mut entries = Vec::new();
+                for reflog in *reflogs {
+                    entries.extend(lines(&["log", "-g", "--format=%H", reflog]));
+                }
+                let mut rev_list = vec!["rev-list"];
+                rev_list.extend(entries.iter().map(String::as_str));
+                let kept: BTreeSet<String> = if entries.is_empty() {
+                    BTreeSet::new()
+                } else {
+                    lines(&rev_list).into_iter().collect()
+                };
+                let left_out: Vec<String> = scenario_invariants::stranded(sb, before, after, &[])
+                    .into_iter()
+                    .filter_map(|violation| match violation {
+                        Violation::Stranded { repo: of, commit } if of == *repo => Some(commit),
+                        _ => None,
+                    })
+                    .collect();
+                let unkept: Vec<&String> = left_out.iter().filter(|c| !kept.contains(*c)).collect();
+                if left_out.is_empty() {
+                    Err(format!("the step left no commit of {} out", repo.name()))
+                } else if unkept.is_empty() {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "{}: no entry of {reflogs:?} reaches {unkept:?}, left out by the step",
+                        repo.name()
+                    ))
+                }
+            }
+            Claim::WriteMarked { at, repo } => {
+                let dir = sb.checkout(at, *repo);
+                let marker = match super::ENGINE {
+                    "jj" => {
+                        let common = sb.git_ok(&dir, &["rev-parse", "--git-common-dir"]);
+                        PathBuf::from(common.trim()).join("rwv-store-writing")
+                    }
+                    _ => sb
+                        .git_ok(&dir, &["rev-parse", "--git-path", "rwv-marker"])
+                        .into(),
+                };
+                if dir.join(&marker).exists() {
+                    Ok(())
+                } else {
+                    Err(format!("no write is marked in {}", repo.name()))
                 }
             }
             Claim::LocalStateUnchanged(at) => {

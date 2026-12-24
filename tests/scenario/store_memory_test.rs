@@ -4,6 +4,7 @@
 
 use crate::common;
 
+use common::scenario_content::contents;
 use common::scenario_invariants::snapshot;
 use common::scenario_sandbox::{Machine, Place, RemoteKind, Repo, Sandbox, Seed, Store};
 use common::store_memory;
@@ -53,10 +54,12 @@ fn a_new_object_and_no_ref_moved_is_answered_from_memory() {
     snapshot(&sandbox);
     sandbox.git_with_stdin(&dir, &["hash-object", "-w", "--stdin"], b"new\n");
     let asked = store_memory::asked();
+    let remembered = store_memory::answered_from_memory();
 
     snapshot(&sandbox);
 
     assert_eq!(store_memory::asked(), asked);
+    assert!(store_memory::answered_from_memory() > remembered);
 }
 
 #[test]
@@ -145,14 +148,12 @@ fn a_linked_worktrees_head_moved_with_no_ref_moved_is_asked_again() {
     assert!(store_memory::asked() > asked);
 }
 
-#[test]
-fn a_checkouts_index_changed_alone_is_asked_again() {
-    let sandbox = Sandbox::new(Seed::default());
+fn cloned_checkout(sandbox: &Sandbox) -> std::path::PathBuf {
     let machine = Machine::A;
     let checkout = sandbox.checkout(&Place::Primary(machine), Repo::Proj);
     std::fs::create_dir_all(sandbox.weave_root(machine).join("projects")).unwrap();
     std::fs::create_dir_all(checkout.parent().unwrap()).unwrap();
-    let from = origin(&sandbox);
+    let from = origin(sandbox);
     sandbox.git_ok(
         &sandbox.weave_root(machine),
         &[
@@ -162,6 +163,13 @@ fn a_checkouts_index_changed_alone_is_asked_again() {
             checkout.to_str().unwrap(),
         ],
     );
+    checkout
+}
+
+#[test]
+fn a_checkouts_index_changed_alone_is_asked_again() {
+    let sandbox = Sandbox::new(Seed::default());
+    let checkout = cloned_checkout(&sandbox);
     snapshot(&sandbox);
     let lock = sandbox.git_ok(&checkout, &["hash-object", "-w", "rwv.lock"]);
     let unmerged: String = (1..=3)
@@ -177,4 +185,51 @@ fn a_checkouts_index_changed_alone_is_asked_again() {
     snapshot(&sandbox);
 
     assert!(store_memory::asked() > asked);
+}
+
+#[test]
+fn a_working_files_content_changed_alone_is_asked_again() {
+    let sandbox = Sandbox::new(Seed::default());
+    let checkout = cloned_checkout(&sandbox);
+    std::fs::write(checkout.join("notes.txt"), "first\n").unwrap();
+    let before = contents(&sandbox);
+    std::fs::write(checkout.join("notes.txt"), "other\n").unwrap();
+    let asked = store_memory::asked();
+
+    let after = contents(&sandbox);
+
+    assert!(store_memory::asked() > asked);
+    assert_ne!(before, after);
+}
+
+#[test]
+fn a_checked_out_branch_moved_with_no_index_change_is_asked_again() {
+    let sandbox = Sandbox::new(Seed::default());
+    let checkout = cloned_checkout(&sandbox);
+    let branch = sandbox.git_ok(&checkout, &["symbolic-ref", "HEAD"]);
+    let moved = branch_with_a_loose_commit(&sandbox, &checkout);
+    let before = contents(&sandbox);
+    sandbox.git_ok(&checkout, &["update-ref", branch.trim(), &moved]);
+    let asked = store_memory::asked();
+
+    let after = contents(&sandbox);
+
+    assert!(store_memory::asked() > asked);
+    assert_ne!(before, after);
+}
+
+#[test]
+fn an_unchanged_checkout_is_answered_from_memory() {
+    let sandbox = Sandbox::new(Seed::default());
+    let checkout = cloned_checkout(&sandbox);
+    std::fs::write(checkout.join("notes.txt"), "first\n").unwrap();
+    let before = contents(&sandbox);
+    let asked = store_memory::asked();
+    let remembered = store_memory::answered_from_memory();
+
+    let after = contents(&sandbox);
+
+    assert_eq!(store_memory::asked(), asked);
+    assert!(store_memory::answered_from_memory() > remembered);
+    assert_eq!(before, after);
 }

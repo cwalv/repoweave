@@ -1107,10 +1107,14 @@ fn adopt_of_a_clone_whose_remote_renamed_its_default_names_the_new_one() {
 
     common::git_in(&bare, &["branch", "-m", "main", "trunk"]);
     common::git_in(&clone, &["fetch", "-q", "--prune", "origin"]);
-    assert!(
-        common::git_in(&clone, &["symbolic-ref", "refs/remotes/origin/HEAD"])
-            .contains("refs/remotes/origin/main"),
-        "fixture: the clone's record of the default still names the renamed branch"
+    // git 2.48 and later moves this record on a fetch; earlier ones leave it here.
+    common::git_in(
+        &clone,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
     );
 
     let out = rwv()

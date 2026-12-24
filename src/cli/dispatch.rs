@@ -443,9 +443,9 @@ fn writes_project(command: Option<&Commands>) -> bool {
 }
 
 /// The directory a `rwv workweave delete` names, where the index of the
-/// weave at `root` records it and nothing stands there: deleting that
-/// workweave ends what it holds, a lease on the workspace it runs in
-/// included.
+/// weave at `root` records it and nothing stands there, or where its project
+/// checkout is gone: deleting that workweave ends what it holds, a lease on
+/// the workspace it runs in included.
 fn gone_workweave_deleted(command: Option<&Commands>, root: &Path) -> Option<PathBuf> {
     let Some(Commands::Workweave {
         action: Some(WorkweaveAction::Delete { name, project, .. }),
@@ -468,8 +468,10 @@ fn gone_workweave_deleted(command: Option<&Commands>, root: &Path) -> Option<Pat
             let name = WorkweaveName::spelled_in(&candidate, name).ok()?;
             let recorded =
                 crate::workweave_index::lookup_raw(&primary, &candidate, &name).ok()??;
-            (recorded.as_path().symlink_metadata().is_err())
-                .then(|| recorded.as_path().to_path_buf())
+            let project_gone = crate::workspace::project_dir(recorded.as_path(), &candidate)
+                .symlink_metadata()
+                .is_err();
+            project_gone.then(|| recorded.as_path().to_path_buf())
         })
 }
 
@@ -1389,6 +1391,7 @@ pub fn run() -> anyhow::Result<()> {
 
     if let Some((invoked, project, abandon)) = continued(cli.command.as_ref()) {
         let ctx = WorkspaceContext::resolve_invocation(origin_dir, None)?;
+        crate::op_state::hold_to_continue(ctx.active_path())?;
         crate::op_own_writes::finish_on_continue(
             views,
             &ctx,
@@ -2201,6 +2204,7 @@ pub fn run() -> anyhow::Result<()> {
                     sync::run_discard_unreadable_record(&ctx, output)?;
                 }
             } else {
+                crate::op_state::refuse_while_running(ctx.active_path())?;
                 let of = crate::op_state::resolve_to_owner(ctx.active_path())
                     .ok()
                     .flatten();

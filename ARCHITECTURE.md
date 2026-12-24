@@ -144,6 +144,7 @@ machinery with the others through the modules below.
 | `lineage` (`src/lineage.rs`) | The lineage rule: `judge_by_history` returns a `Verdict`, passing when the receiving branch contains the work's base, the newest commit of its first-parent chain a lock in the target's history pinned. `PinHistory` is every pin each member had through every parent. |
 | `verbs::meaning` (`src/verbs/meaning.rs`) | The merge of `rwv.toml` and `rwv.lock` by meaning, pure and for any number of sides: `merge` for both files' text, and the rule for one member, whose url, branch and commit are one value. What both sides decided differently comes back as a `Question`. |
 | `lock_merge` (`src/lock_merge.rs`) | `merge_pins`, that rule over the pins and declared branches of a merge whose `rwv.toml` is already merged, which every verb that joins two project histories reads. |
+| `merge_base` (`src/merge_base.rs`) | `MergeBase`, the one base two project commits are judged against: their merge base's `rwv.toml` and lock, or, where they have several, those bases merged by their values first, as the VCS merges them, with each entry they set apart marked unsettled. Read where a landing judges the target's entries, where a project merge relocks, and where a text merge of `rwv.toml` is checked. |
 | `lock_driver` (`src/lock_driver.rs`) | The lock merge driver the VCS runs for `rwv.lock` in a merge rwv does not make, its setup, and the refusals that hold every verb off a project whose setup or lock it leaves unsettled. |
 | `project_merge` (`src/project_merge.rs`) | The project merge: computed as a tree first (`History::merge`), the member set read from it, members merged, dropped checkouts pruned after every member merged, the project commit written last with the relock. |
 | `stack`, `remap` (`src/stack.rs`, `src/remap.rs`) | Dependents carried along a rewrite of their target's branches, parents first and all composed before any branch moves; and the pins of a rebased project branch mapped through the member rebases. |
@@ -628,7 +629,7 @@ exit status, by formats git documents for machines (`push --porcelain`,
 `rev-parse --verify --quiet`), or by the repository's state, and
 `tests/source/git_backend_reads_no_wording_test.rs` fails on any stderr text it
 matches. A `#[cfg(test)]` fixture that spawns git outside
-that constructor inherits `GIT_DIR` when the suite runs under the pre-push
+that constructor inherits `GIT_DIR` when the suite runs under a git
 hook; `git_command_in_test` builds the same command for one. A remote is held the same way — it crosses
 the seam as a `RemoteHandle`, which only a backend constructs and which
 displays but does not give its name back, and no trait method accepts text for

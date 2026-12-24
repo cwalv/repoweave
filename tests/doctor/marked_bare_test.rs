@@ -147,7 +147,7 @@ fn a_verb_that_opens_the_clone_refuses_with_the_clone_and_the_fix() {
     ] {
         let said = refusal_of(dir, &args);
         assert!(
-            said.contains(&weave.clone.display().to_string()) && said.contains("rwv doctor --fix"),
+            common::names_path(&said, &weave.clone) && said.contains("rwv doctor --fix"),
             "rwv {args:?} in {dir:?}: {said}"
         );
         assert!(!said.contains("must be run in a work tree"), "{said}");

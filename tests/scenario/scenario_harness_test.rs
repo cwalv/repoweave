@@ -86,6 +86,12 @@ fn a_landing_stops_at_alignment_where_the_landed_lock_does_not_read_and_continue
 }
 
 #[test]
+fn a_landing_stopped_where_the_landed_lock_does_not_read_is_ended_by_abort_keeping_the_edit() {
+    runner::run(scenarios::landing_stopped_where_the_landed_lock_does_not_read_is_aborted())
+        .assert_fully_decided_green();
+}
+
+#[test]
 fn the_printed_reset_of_a_diverged_main_leaves_the_expected_branch_and_its_pin() {
     runner::run(scenarios::main_diverged_reset_leaves_the_expected_branch())
         .assert_fully_decided_green();
@@ -1627,6 +1633,8 @@ every_scenario!(
     a_dependent_moved_as_its_carry_moves(scenarios::MovedAsCarried::AbortThenSync),
     a_dependent_moved_as_its_carry_moves(scenarios::MovedAsCarried::CarryAgainLanding),
     abort_after_a_carry_stop(scenarios::BeforeTheCarry::FinishedByHand),
+    a_carry_finished_by_hand_then_continued_carries_its_resolution,
+    a_carry_finished_by_hand_continued_again_after_a_kill_carries_its_resolution,
     stack_at_the_tip_under_update_refs,
     stack_carry_stopped_under_update_refs,
     a_landing_into_a_dependent_waits_on_its_stopped_carry(scenarios::StoppedCarryEnds::Abort),
@@ -1651,6 +1659,9 @@ every_scenario!(
     a_landing_killed_after_its_carry_continues,
     a_landing_resumed_after_its_target_moved_past_a_carry,
     a_carry_left_by_a_quit_is_unrecorded,
+    a_sync_continued_after_its_carry_was_aborted_with_git_pins_what_app_holds,
+    a_three_level_carry_aborted_with_git_leaves_no_pin_app_lacks(true, false),
+    a_three_level_carry_aborted_with_git_leaves_no_pin_app_lacks(false, true),
     a_project_carry_follows_its_member_recomposed_across_a_stop,
     siblings_at_one_commit_are_carried_to_one_commit,
     a_landing_resumed_after_its_carry_judges_an_entry_changed_since,
@@ -1663,6 +1674,8 @@ every_scenario!(
     a_sync_killed_after_journaling_a_composed_carry_continues,
     a_sync_resumed_after_its_carry_moved_reports_the_carry,
     a_rebase_that_stops_without_a_conflict_is_not_reported_as_one,
+    a_rebase_left_by_a_quit_where_it_failed_to_commit_is_aborted(scenarios::AfterTheQuit::Continue),
+    a_rebase_left_by_a_quit_where_it_failed_to_commit_is_aborted(scenarios::AfterTheQuit::Abort),
     a_verb_killed_after_its_relock_commit_is_aborted("land", "linear", "relock-committed"),
     a_verb_killed_after_its_relock_commit_is_aborted("sync", "linear", "sync-relock-committed"),
     a_sync_killed_before_a_savepoint_is_filed_is_aborted_after_continue,
@@ -1788,7 +1801,7 @@ every_scenario!(
         scenarios::BothChanged::AlreadyUpstream,
         scenarios::TakingIn::LandLinear
     ),
-    two_merge_bases_leave_the_text_merge_unchecked,
+    a_text_merge_over_two_merge_bases_is_checked_against_their_merged_values,
     a_sync_onto_an_emptied_manifest_refuses,
     a_replay_rwv_settled_still_checks_its_tip(scenarios::TipVerb::Sync),
     a_replay_rwv_settled_still_checks_its_tip(scenarios::TipVerb::Land),
@@ -2180,6 +2193,7 @@ every_scenario!(
     main_diverged_still_stops_on_an_undeclared_path,
     main_diverged_reset_leaves_the_expected_branch,
     landing_stops_where_the_landed_lock_does_not_read,
+    landing_stopped_where_the_landed_lock_does_not_read_is_aborted,
     main_diverged_conflicting_held,
     main_diverged_conflicting_copied,
     main_diverged_conflicting_published,
@@ -8152,6 +8166,24 @@ fn an_abort_after_a_carry_finished_by_hand_reads_its_tip_as_its_own() {
     .assert_fully_decided_green();
 }
 
+/// A carry the operator finished with git's own continue is taken as it
+/// stands by `--continue`, which carries the dependent to that commit.
+#[test]
+fn a_carry_finished_by_hand_then_continued_carries_its_resolution() {
+    runner::run(scenarios::a_carry_finished_by_hand_then_continued_carries_its_resolution())
+        .assert_fully_decided_green();
+}
+
+/// The same, with the first `--continue` killed once the carry's record is
+/// written and before the checkout moves off its tip.
+#[test]
+fn a_carry_finished_by_hand_continued_again_after_a_kill_carries_its_resolution() {
+    runner::run(
+        scenarios::a_carry_finished_by_hand_continued_again_after_a_kill_carries_its_resolution(),
+    )
+    .assert_fully_decided_green();
+}
+
 #[test]
 fn a_dependent_carried_onto_a_merged_project_pins_what_it_inherits() {
     runner::run(scenarios::a_dependent_carried_onto_a_merged_project_pins_what_it_inherits())
@@ -8471,6 +8503,30 @@ fn a_sync_continued_after_its_relock_keeps_it() {
 }
 
 #[test]
+fn a_sync_continued_after_its_carry_was_aborted_with_git_pins_what_app_holds() {
+    runner::run(
+        scenarios::a_sync_continued_after_its_carry_was_aborted_with_git_pins_what_app_holds(),
+    )
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_three_level_carry_aborted_with_git_after_a_relock_leaves_no_pin_app_lacks() {
+    runner::run(
+        scenarios::a_three_level_carry_aborted_with_git_leaves_no_pin_app_lacks(true, false),
+    )
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_three_level_carry_aborted_with_git_under_update_refs_leaves_no_pin_app_lacks() {
+    runner::run(
+        scenarios::a_three_level_carry_aborted_with_git_leaves_no_pin_app_lacks(false, true),
+    )
+    .assert_fully_decided_green();
+}
+
+#[test]
 fn a_sync_continued_after_its_project_tip_moved_recomposes_the_project_carry() {
     runner::run(
         scenarios::a_sync_continued_after_its_project_tip_moved_recomposes_the_project_carry(),
@@ -8559,6 +8615,28 @@ fn sync_continue_refuses_a_tip_amended_during_a_stop() {
 fn a_rebase_that_stops_without_a_conflict_is_not_reported_as_one() {
     runner::run(scenarios::a_rebase_that_stops_without_a_conflict_is_not_reported_as_one())
         .assert_fully_decided_green();
+}
+
+#[cfg(not(feature = "jj-engine"))]
+#[test]
+fn a_rebase_left_by_a_quit_where_it_failed_to_commit_is_aborted() {
+    runner::run(
+        scenarios::a_rebase_left_by_a_quit_where_it_failed_to_commit_is_aborted(
+            scenarios::AfterTheQuit::Abort,
+        ),
+    )
+    .assert_fully_decided_green();
+}
+
+#[cfg(not(feature = "jj-engine"))]
+#[test]
+fn a_rebase_left_by_a_quit_where_it_failed_to_commit_refuses_continue_naming_abort() {
+    runner::run(
+        scenarios::a_rebase_left_by_a_quit_where_it_failed_to_commit_is_aborted(
+            scenarios::AfterTheQuit::Continue,
+        ),
+    )
+    .assert_fully_decided_green();
 }
 
 #[test]
@@ -9472,9 +9550,11 @@ fn a_sync_onto_an_emptied_manifest_refuses() {
 }
 
 #[test]
-fn two_merge_bases_leave_the_text_merge_unchecked() {
-    runner::run(scenarios::two_merge_bases_leave_the_text_merge_unchecked())
-        .assert_fully_decided_green();
+fn a_text_merge_over_two_merge_bases_is_checked_against_their_merged_values() {
+    runner::run(
+        scenarios::a_text_merge_over_two_merge_bases_is_checked_against_their_merged_values(),
+    )
+    .assert_fully_decided_green();
 }
 
 #[test]

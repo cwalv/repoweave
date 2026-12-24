@@ -199,9 +199,13 @@ them:
   <repo-path>: canceled the rebase in progress
   <repo-path>: canceled the rebase in progress and restored
   <repo-path>: what abort discarded is kept as restore point <slot>[, <slot>] (<outcome>); this shows it: rwv -C <workspace> restore-point show <repo-path> <slot> [<slot>...]
+  <repo-path>: this brings the discarded edits back: rwv -C <workspace> restore-point restore <repo-path> <branch>/aborted-working-copy
   <repo-path>: left stopped in a merge, which this operation never starts there
   <repo-path>: what the operation rebased is kept as restore point <branch>/rebased-<id>; this shows it: rwv -C <workspace> restore-point show <repo-path> <branch>/rebased-<id>
 ```
+
+Where abort kept a working copy's edits, the line after names the command
+that puts them back in that checkout.
 
 The last form names a restore point the operation made before it rebased a branch
 that still holds a commit no branch reaches once abort has restored, such as

@@ -73,7 +73,10 @@ taken by value, and entries and `history` are never ported, so neither is
 compared. The stop stands until `rwv cherry-pick --continue --keep text-merge` marks
 that text merge resolved as the VCS made it, or `--keep working` marks
 `rwv.toml` as it stands in the working copy resolved; nothing marked resolved
-by hand settles it. `rwv abort` puts every repo back. A step the VCS refuses once the port has started (an untracked file in
+by hand settles it. With `--keep working` the port's commit holds that file
+byte for byte, entries and `history` included, and the working copy is left
+as it is; a file that does not read as a manifest is refused with the
+parser's error, naming the line, and nothing changes. `rwv abort` puts every repo back. A step the VCS refuses once the port has started (an untracked file in
 a member's way, a hook) also holds the op (`op-parked`), naming what failed.
 
 `--continue` rechecks every repo the port moves before it moves anything: a

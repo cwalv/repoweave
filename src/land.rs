@@ -12,6 +12,7 @@ use crate::lock_merge::Held;
 use crate::manifest::{
     History, LockFile, Manifest, ProjectName, RepoEntry, RepoKey, RepoOperand, RepoPath, Role,
 };
+use crate::merge_base::{MergeBase, Unsettled};
 use crate::op_state::{CreatedRef, LeftBehind, Moves};
 use crate::project_merge::PinsToMerge;
 use crate::records::{BranchName, Mode, Record, Store};
@@ -124,6 +125,32 @@ pub struct Plan {
     /// The branches `W` landed into for one run whose landing `T` does not
     /// hold, where the landing moves what `W` landed there.
     pub as_own: BTreeSet<String>,
+}
+
+impl Plan {
+    /// The repos the landing commits in: each it composes by a rebase or a
+    /// merge, and the project repo when it records a pin there.
+    pub fn commits_in(&self) -> BTreeSet<RepoKey> {
+        let following = |key: &RepoKey| match key {
+            RepoKey::Member(path) => self
+                .receiving
+                .get(path)
+                .is_some_and(|r| matches!(r.moves, crate::op_state::Moves::Follows { .. })),
+            RepoKey::Project => false,
+        };
+        let mut repos: BTreeSet<RepoKey> = self
+            .rewritten
+            .iter()
+            .map(|(key, _)| key)
+            .filter(|key| !following(key))
+            .cloned()
+            .collect();
+        repos.extend(self.merged.iter().cloned());
+        if !self.relocked.is_empty() {
+            repos.insert(RepoKey::Project);
+        }
+        repos
+    }
 }
 
 /// A receiving branch `U`, its tip as the landing read it (the newer of it
@@ -662,7 +689,7 @@ fn target_checkout(
 
 /// The inputs a landing judges its members against: `W`'s `rwv.toml` and
 /// lock, `T`'s at its tip, and their merge base's, `None` where it cannot be
-/// read.
+/// read, with the entries of it a merge of several bases leaves unsettled.
 pub(crate) struct Sides {
     pub(crate) ours: Manifest,
     pub(crate) theirs: Manifest,
@@ -670,6 +697,7 @@ pub(crate) struct Sides {
     pub(crate) our_lock: Option<LockFile>,
     pub(crate) their_lock: Option<LockFile>,
     pub(crate) base_lock: Option<LockFile>,
+    unsettled: Unsettled,
     pub(crate) history: PinHistory,
     relocked: BTreeMap<RepoPath, CommitId>,
 }
@@ -686,23 +714,17 @@ impl Sides {
         target_tip: &CommitId,
         theirs: Manifest,
     ) -> anyhow::Result<Self> {
-        let base_commit = views
-            .store_handle(vcs, dir)?
-            .history()
-            .merge_bases(head, target_tip)?
-            .into_iter()
-            .next();
+        let base = MergeBase::of(vcs, views, dir, head, target_tip)?;
         Ok(Self {
             ours,
             theirs,
-            base: base_commit.as_ref().and_then(|b| manifest_at(vcs, dir, b)),
+            base: base.as_ref().and_then(MergeBase::manifest),
             our_lock: lock_at(vcs, dir, head)?,
             their_lock: lock_at(vcs, dir, target_tip)?,
-            base_lock: base_commit
-                .as_ref()
-                .map(|b| lock_at(vcs, dir, b))
-                .transpose()?
-                .flatten(),
+            base_lock: base.as_ref().and_then(|base| base.lock().cloned()),
+            unsettled: base
+                .map(|base| base.unsettled().clone())
+                .unwrap_or_default(),
             history: PinHistory::of(views, vcs, dir, target_tip)?.since(head),
             relocked: BTreeMap::new(),
         })
@@ -734,6 +756,14 @@ impl Sides {
             ours,
             held(self.their_lock.as_ref(), Some(&self.theirs)),
         )
+    }
+
+    /// The base's `rwv.toml` as `path`'s declared branch is judged against:
+    /// none where the merge of several bases leaves that branch unsettled.
+    fn base_of_branch(&self, path: &RepoPath) -> Option<&Manifest> {
+        self.base
+            .as_ref()
+            .filter(|_| self.unsettled.settles(&member_field(path, "branch")))
     }
 
     fn our_pin(&self, path: &RepoPath) -> Option<CommitId> {
@@ -825,8 +855,7 @@ impl Sides {
         };
         let ours = declared(&self.ours);
         let unchanged_here = self
-            .base
-            .as_ref()
+            .base_of_branch(path)
             .is_some_and(|base| declared(base) == ours);
         if unchanged_here {
             declared(&self.theirs).or(ours)
@@ -1465,7 +1494,7 @@ fn composed(
         Some(mode),
         &sides.ours,
         Some(&sides.theirs),
-        sides.base.as_ref(),
+        sides.base_of_branch(path),
     )?;
     let crate::push_branch::NewerOfBranchAndUpstream::Tip(tip) =
         crate::push_branch::newer_of_branch_and_upstream(
@@ -1492,7 +1521,8 @@ fn composed(
 /// not hold, each member `W` removed, and each backward pin of a member the
 /// landing does not compose, judged where `into` names the branch it lands
 /// into and its mode. Where the merge base's `rwv.toml` cannot be read, every
-/// difference counts as `W`'s.
+/// difference counts as `W`'s, as does every difference in an entry the merge
+/// of several bases leaves unsettled.
 fn entry_changes(
     views: &crate::views::Views,
     project: &ProjectName,
@@ -1501,6 +1531,8 @@ fn entry_changes(
     into: Option<(&str, Mode)>,
 ) -> Vec<Changed> {
     let mut changes: Vec<Changed> = Vec::new();
+    let settled =
+        |path: &RepoPath, field: &str| sides.unsettled.settles(&member_field(path, field));
     for (path, theirs) in sides.theirs.iter_entries() {
         let was = sides.base.as_ref().and_then(|b| b.get_entry(path));
         match sides.ours.get_entry(path) {
@@ -1509,7 +1541,10 @@ fn entry_changes(
                     was.map(|was| changed_fields(was, ours).iter().map(|f| f.name).collect());
                 let mut fields: Vec<FieldChange> = changed_fields(theirs, ours)
                     .into_iter()
-                    .filter(|f| changed_here.as_ref().is_none_or(|set| set.contains(f.name)))
+                    .filter(|f| {
+                        !settled(path, f.name)
+                            || changed_here.as_ref().is_none_or(|set| set.contains(f.name))
+                    })
                     .collect();
                 fields.extend(backward_pin(views, into, sides, path, ours, source_root));
                 if !fields.is_empty() {
@@ -1520,18 +1555,24 @@ fn entry_changes(
                     });
                 }
             }
-            None if sides.base.is_none() || was.is_some() => changes.push(Changed {
-                repo: RepoOperand::Member(path.clone()),
-                fields: Vec::new(),
-                removed: Some(theirs.clone()),
-            }),
+            None if sides.base.is_none()
+                || was.is_some()
+                || !sides.unsettled.settles(&member_entry(path)) =>
+            {
+                changes.push(Changed {
+                    repo: RepoOperand::Member(path.clone()),
+                    fields: Vec::new(),
+                    removed: Some(theirs.clone()),
+                })
+            }
             None => {}
         }
     }
-    let changed_here = sides
-        .base
-        .as_ref()
-        .is_none_or(|base| base.history != sides.ours.history);
+    let changed_here = !sides.unsettled.settles(&["history"])
+        || sides
+            .base
+            .as_ref()
+            .is_none_or(|base| base.history != sides.ours.history);
     if changed_here && sides.ours.history != sides.theirs.history {
         changes.push(Changed {
             repo: RepoOperand::Project(project.clone()),
@@ -1544,6 +1585,16 @@ fn entry_changes(
         });
     }
     changes
+}
+
+/// The keys of `path`'s entry in `rwv.toml`.
+fn member_entry(path: &RepoPath) -> [&str; 2] {
+    ["repositories", path.as_str()]
+}
+
+/// The keys of `field` of `path`'s entry in `rwv.toml`.
+fn member_field<'a>(path: &'a RepoPath, field: &'a str) -> [&'a str; 3] {
+    ["repositories", path.as_str(), field]
 }
 
 /// The refusal of the names `--allow-member-change` gives that match none
@@ -1672,12 +1723,7 @@ pub fn rejudge_resolved(
             .judge(vcs)
             .refused());
     };
-    let base_commit = views
-        .store_handle(vcs, &dir)?
-        .history()
-        .merge_bases(&head, resumed.target_tip)?
-        .into_iter()
-        .next();
+    let base = MergeBase::of_manifest(vcs, views, &dir, &head, resumed.target_tip)?;
     let staged = views
         .handle(vcs, &dir)?
         .next_commit_version(Manifest::FILE_NAME)?;
@@ -1714,10 +1760,13 @@ pub fn rejudge_resolved(
     let sides = Sides {
         ours,
         theirs,
-        base: base_commit.as_ref().and_then(|b| manifest_at(vcs, &dir, b)),
+        base: base.as_ref().and_then(MergeBase::manifest),
         our_lock: None,
         their_lock: None,
         base_lock: None,
+        unsettled: base
+            .map(|base| base.unsettled().clone())
+            .unwrap_or_default(),
         history: PinHistory::of(views, vcs, &dir, resumed.target_tip)?.since(&head),
         relocked: BTreeMap::new(),
     };
@@ -1946,7 +1995,7 @@ fn plan_added_member(
         Some(as_mode),
         &sides.ours,
         Some(&sides.theirs),
-        sides.base.as_ref(),
+        sides.base_of_branch(path),
     ) else {
         return Ok(true);
     };
@@ -2258,7 +2307,7 @@ fn judge_member(
         Some(as_mode),
         &sides.ours,
         Some(&sides.theirs),
-        sides.base.as_ref(),
+        sides.base_of_branch(path),
     ) else {
         return Ok(());
     };
@@ -3466,5 +3515,441 @@ mod holds_both_tests {
             &commit(3),
             [Some(&a), None],
         ));
+    }
+}
+
+#[cfg(test)]
+mod several_bases_tests {
+    use super::*;
+    use std::process::Stdio;
+
+    const ROLES: [&str; 4] = ["owned", "fork", "dependency", "reference"];
+    const BRANCHES: [&str; 3] = ["main", "dev", "rel"];
+    const HISTORIES: [Option<&str>; 3] = [None, Some("linear"), Some("merge")];
+    const MEMBERS: usize = 3;
+
+    #[derive(Clone, PartialEq)]
+    struct Entries {
+        history: usize,
+        members: [Option<(usize, usize)>; MEMBERS],
+    }
+
+    impl Entries {
+        fn text(&self) -> String {
+            let mut text = String::new();
+            if let Some(history) = HISTORIES[self.history] {
+                text.push_str(&format!("history = \"{history}\"\n"));
+            }
+            for (n, member) in self.members.iter().enumerate() {
+                if let Some((role, branch)) = member {
+                    text.push_str(&format!(
+                        "\n[repositories.\"local/m{n}\"]\ntype = \"git\"\nurl = \
+                         \"https://example.com/m{n}.git\"\nbranch = \"{}\"\nrole = \"{}\"\n",
+                        BRANCHES[*branch], ROLES[*role]
+                    ));
+                }
+            }
+            text
+        }
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n as u64) as usize
+        }
+    }
+
+    struct Repo {
+        dir: tempfile::TempDir,
+        made: usize,
+    }
+
+    impl Repo {
+        fn new() -> Self {
+            let dir = crate::tempdir().unwrap();
+            let repo = Self { dir, made: 0 };
+            repo.git(&["init", "-q", "-b", "main"], None);
+            repo
+        }
+
+        fn path(&self) -> &Path {
+            self.dir.path()
+        }
+
+        fn git(&self, args: &[&str], input: Option<&str>) -> String {
+            let mut child = crate::git::git_command_in_test()
+                .args(["-c", "user.name=T", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(self.path())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("run git");
+            if let Some(input) = input {
+                use std::io::Write;
+                child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(input.as_bytes())
+                    .unwrap();
+            }
+            drop(child.stdin.take());
+            let out = child.wait_with_output().unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        }
+
+        fn commit(
+            &mut self,
+            parents: &[(&CommitId, &Entries)],
+            entries: &Entries,
+        ) -> (CommitId, Entries) {
+            let blob = self.git(&["hash-object", "-w", "--stdin"], Some(&entries.text()));
+            let tree = self.git(
+                &["mktree"],
+                Some(&format!("100644 blob {blob}\t{}\n", Manifest::FILE_NAME)),
+            );
+            self.made += 1;
+            let message = format!("c{}", self.made);
+            let mut args = vec!["commit-tree".to_owned(), tree];
+            for (parent, _) in parents {
+                args.push("-p".to_owned());
+                args.push(parent.as_str().to_owned());
+            }
+            args.extend(["-m".to_owned(), message]);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let id = CommitId::parse(&self.git(&args, None)).unwrap();
+            (id, entries.clone())
+        }
+
+        fn edited(
+            &mut self,
+            rng: &mut Rng,
+            from: &(CommitId, Entries),
+            edits: usize,
+        ) -> (CommitId, Entries) {
+            let mut at = from.clone();
+            for _ in 0..edits {
+                let mut entries = at.1.clone();
+                let n = rng.below(MEMBERS);
+                match rng.below(5) {
+                    0 => entries.history = rng.below(HISTORIES.len()),
+                    1 if n == MEMBERS - 1 => {
+                        entries.members[n] = match entries.members[n] {
+                            Some(_) => None,
+                            None => Some((rng.below(ROLES.len()), rng.below(BRANCHES.len()))),
+                        }
+                    }
+                    2 => {
+                        if let Some((_, branch)) = &mut entries.members[n] {
+                            *branch = rng.below(BRANCHES.len());
+                        }
+                    }
+                    _ => {
+                        if let Some((role, _)) = &mut entries.members[n] {
+                            *role = rng.below(ROLES.len());
+                        }
+                    }
+                }
+                at = self.commit(&[(&at.0, &at.1)], &entries);
+            }
+            at
+        }
+
+        fn merged(
+            &mut self,
+            rng: &mut Rng,
+            parents: &[&(CommitId, Entries)],
+        ) -> (CommitId, Entries) {
+            let pick = |rng: &mut Rng| &parents[rng.below(parents.len())].1;
+            let mut entries = pick(rng).clone();
+            entries.history = pick(rng).history;
+            for n in 0..MEMBERS {
+                entries.members[n] = pick(rng).members[n].map(|_| {
+                    let holding: Vec<(usize, usize)> =
+                        parents.iter().filter_map(|p| p.1.members[n]).collect();
+                    (
+                        holding[rng.below(holding.len())].0,
+                        holding[rng.below(holding.len())].1,
+                    )
+                });
+            }
+            let parents: Vec<(&CommitId, &Entries)> =
+                parents.iter().map(|p| (&p.0, &p.1)).collect();
+            self.commit(&parents, &entries)
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Shape {
+        OneBase,
+        TwoBases,
+        ThreeBases,
+        TwoBasesOverTwo,
+    }
+
+    /// A feature `W` and its target `T` of `shape`, and how many merge bases
+    /// they have.
+    fn history(
+        repo: &mut Repo,
+        rng: &mut Rng,
+        shape: Shape,
+    ) -> ((CommitId, Entries), (CommitId, Entries), usize) {
+        let start = Entries {
+            history: rng.below(HISTORIES.len()),
+            members: std::array::from_fn(|_| {
+                Some((rng.below(ROLES.len()), rng.below(BRANCHES.len())))
+            }),
+        };
+        let root = repo.commit(&[], &start);
+        let line = |repo: &mut Repo, rng: &mut Rng, from: &(CommitId, Entries)| {
+            let edits = 1 + rng.below(2);
+            repo.edited(rng, from, edits)
+        };
+        let (ours, theirs, bases) = match shape {
+            Shape::OneBase => (line(repo, rng, &root), line(repo, rng, &root), 1),
+            Shape::TwoBases | Shape::TwoBasesOverTwo => {
+                let (a, b) = match shape {
+                    Shape::TwoBases => (line(repo, rng, &root), line(repo, rng, &root)),
+                    _ => {
+                        let (a0, b0) = (line(repo, rng, &root), line(repo, rng, &root));
+                        let a = repo.merged(rng, &[&a0, &b0]);
+                        let b = repo.merged(rng, &[&b0, &a0]);
+                        (line(repo, rng, &a), line(repo, rng, &b))
+                    }
+                };
+                (repo.merged(rng, &[&a, &b]), repo.merged(rng, &[&b, &a]), 2)
+            }
+            Shape::ThreeBases => {
+                let (a, b, c) = (
+                    line(repo, rng, &root),
+                    line(repo, rng, &root),
+                    line(repo, rng, &root),
+                );
+                (
+                    repo.merged(rng, &[&a, &b, &c]),
+                    repo.merged(rng, &[&c, &a, &b]),
+                    3,
+                )
+            }
+        };
+        let (edits_ours, edits_theirs) = (rng.below(3), rng.below(3));
+        (
+            repo.edited(rng, &ours, edits_ours),
+            repo.edited(rng, &theirs, edits_theirs),
+            bases,
+        )
+    }
+
+    fn named(changes: &[Changed]) -> BTreeSet<String> {
+        changes
+            .iter()
+            .flat_map(|change| {
+                let repo = change.repo.to_string();
+                let mut names: Vec<String> = change
+                    .fields
+                    .iter()
+                    .map(|field| format!("{repo} {}", field.name))
+                    .collect();
+                if change.removed.is_some() {
+                    names.push(format!("{repo} removed"));
+                }
+                names
+            })
+            .collect()
+    }
+
+    /// What `landed` changes of `theirs`, named as [`named`] names them.
+    fn landed_changes(
+        project: &ProjectName,
+        theirs: &Manifest,
+        landed: &Manifest,
+    ) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        for (path, entry) in theirs.iter_entries() {
+            match landed.get_entry(path) {
+                Some(now) => names.extend(
+                    changed_fields(entry, now)
+                        .iter()
+                        .map(|field| format!("{path} {}", field.name)),
+                ),
+                None => {
+                    names.insert(format!("{path} removed"));
+                }
+            }
+        }
+        if landed.history != theirs.history {
+            names.insert(format!("{} history", RepoOperand::Project(project.clone())));
+        }
+        names
+    }
+
+    fn manifest(entries: &Entries) -> Manifest {
+        Manifest::from_toml_str(&entries.text()).unwrap()
+    }
+
+    /// Histories of each shape whose `rwv.toml` the VCS merges with no
+    /// conflict: the entries the landing asks about are exactly those the
+    /// VCS's merge changes on the target, and the text merge agrees with the
+    /// merge of the values. The judgment against the first merge base alone
+    /// misses some, so the histories reach the case.
+    #[test]
+    fn a_landing_asks_about_exactly_what_it_changes_with_one_two_or_three_merge_bases() {
+        let views = &crate::views::Views::new();
+        let vcs = crate::git::git_vcs();
+        let vcs = vcs.as_ref();
+        let project = ProjectName::new("p").unwrap();
+        let mut repo = Repo::new();
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let mut tally: BTreeMap<String, [usize; 3]> = BTreeMap::new();
+        for shape in [
+            Shape::OneBase,
+            Shape::TwoBases,
+            Shape::ThreeBases,
+            Shape::TwoBasesOverTwo,
+        ] {
+            for _ in 0..24 {
+                let (w, t, bases) = history(&mut repo, &mut rng, shape);
+                let dir = repo.path().to_path_buf();
+                let store = views.store_handle(vcs, &dir).unwrap();
+                let found = store.history().merge_bases(&w.0, &t.0).unwrap();
+                assert_eq!(found.len(), bases, "{shape:?}");
+                let merge = store
+                    .history()
+                    .merge(
+                        &t.0,
+                        &w.0,
+                        &crate::vcs::DerivedContentPolicy::keep_incoming(w.0.clone()),
+                    )
+                    .unwrap();
+                let counts = tally.entry(format!("{shape:?}")).or_default();
+                if !merge.conflicts.is_empty() {
+                    continue;
+                }
+                counts[0] += 1;
+                let text = store
+                    .history()
+                    .text(&merge.tree, Manifest::FILE_NAME)
+                    .unwrap()
+                    .unwrap();
+                let landed = Manifest::from_toml_str(&text).unwrap();
+                let (ours, theirs) = (manifest(&w.1), manifest(&t.1));
+                let changed = landed_changes(&project, &theirs, &landed);
+                let sides = Sides::read(vcs, views, &dir, ours.clone(), &w.0, &t.0, theirs.clone())
+                    .unwrap();
+                let asked = named(&entry_changes(views, &project, &sides, &dir, None));
+                assert_eq!(
+                    asked,
+                    changed,
+                    "{shape:?}\n--- W\n{}\n--- T\n{}\n--- landed\n{text}",
+                    w.1.text(),
+                    t.1.text()
+                );
+                let checked =
+                    crate::manifest_conflict::sides_to_check(vcs, views, &dir, &t.0, &w.0).unwrap();
+                assert!(checked.base.is_some());
+                assert!(
+                    !crate::manifest_conflict::text_merge_differs(&checked, &text).unwrap(),
+                    "{shape:?}\n--- W\n{}\n--- T\n{}\n--- landed\n{text}",
+                    w.1.text(),
+                    t.1.text()
+                );
+                if !changed.is_empty() {
+                    counts[1] += 1;
+                }
+                let first_only = Sides {
+                    base: manifest_at(vcs, &dir, &found[0]),
+                    unsettled: Unsettled::default(),
+                    ..Sides::read(vcs, views, &dir, ours, &w.0, &t.0, theirs).unwrap()
+                };
+                if named(&entry_changes(views, &project, &first_only, &dir, None)) != changed {
+                    counts[2] += 1;
+                }
+            }
+        }
+        eprintln!("clean merges, changing the target, misjudged by the first base: {tally:?}");
+        for (shape, [clean, changing, misjudged]) in &tally {
+            assert!(*clean >= 5 && *changing >= 3, "{shape}: {tally:?}");
+            if shape != "OneBase" {
+                assert!(*misjudged >= 1, "{shape}: {tally:?}");
+            } else {
+                assert_eq!(*misjudged, 0, "{tally:?}");
+            }
+        }
+    }
+
+    /// The two bases set `m0`'s role apart, so the VCS's merge of the two
+    /// tips stops on it: a resolution keeping `W`'s role is asked about,
+    /// though one base holds it, and one keeping `T`'s is not.
+    #[test]
+    fn a_resolution_of_an_entry_the_bases_leave_unsettled_is_asked_about() {
+        let views = &crate::views::Views::new();
+        let vcs = crate::git::git_vcs();
+        let vcs = vcs.as_ref();
+        let project = ProjectName::new("p").unwrap();
+        let mut repo = Repo::new();
+        let start = Entries {
+            history: 0,
+            members: [Some((0, 0)), Some((0, 0)), None],
+        };
+        let with_role = |role: usize| Entries {
+            members: [Some((role, 0)), Some((0, 0)), None],
+            ..start.clone()
+        };
+        let root = repo.commit(&[], &start);
+        let a = repo.commit(&[(&root.0, &root.1)], &with_role(1));
+        let b = repo.commit(&[(&root.0, &root.1)], &with_role(2));
+        let w = repo.commit(&[(&a.0, &a.1), (&b.0, &b.1)], &with_role(1));
+        let t = repo.commit(&[(&b.0, &b.1), (&a.0, &a.1)], &with_role(2));
+        let dir = repo.path().to_path_buf();
+        let base = crate::merge_base::MergeBase::of(vcs, views, &dir, &w.0, &t.0)
+            .unwrap()
+            .unwrap();
+        assert!(!base
+            .unsettled()
+            .settles(&["repositories", "local/m0", "role"]));
+        assert!(base
+            .unsettled()
+            .settles(&["repositories", "local/m1", "role"]));
+        let merge = views
+            .store_handle(vcs, &dir)
+            .unwrap()
+            .history()
+            .merge(
+                &t.0,
+                &w.0,
+                &crate::vcs::DerivedContentPolicy::keep_incoming(w.0.clone()),
+            )
+            .unwrap();
+        assert_eq!(merge.conflicts, vec![Manifest::FILE_NAME.to_owned()]);
+        let asked = |resolved: &Entries| {
+            let sides = Sides::read(
+                vcs,
+                views,
+                &dir,
+                manifest(resolved),
+                &w.0,
+                &t.0,
+                manifest(&t.1),
+            )
+            .unwrap();
+            named(&entry_changes(views, &project, &sides, &dir, None))
+        };
+        assert_eq!(
+            asked(&with_role(1)),
+            BTreeSet::from(["local/m0 role".to_owned()])
+        );
+        assert!(asked(&with_role(2)).is_empty());
     }
 }
