@@ -6,6 +6,17 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Fixed: `rwv land` refuses while a member that holds your work has no checkout
+
+With a member's folder deleted from a workweave, `rwv land` landed the project
+and exited 0, but not the member's commits: the target's `rwv.lock` could pin a
+commit that only the feature's branch held, which nobody else could fetch after
+a push. The landing now refuses before it writes anything, naming the member
+and `rwv update`, which brings the checkout back on the feature's branch with
+its commits; the next `rwv land` lands them. A member the feature holds nothing
+of still lands with its checkout absent. The commits themselves were never lost:
+the feature's branch kept them, after `rwv land --retire` too.
+
 ### Fixed: pnpm no longer rebuilds `node_modules` at every `rwv materialize`
 
 With pnpm 10.34 the `lockfileDir:` that `rwv` writes into `pnpm-workspace.yaml`

@@ -191,6 +191,12 @@ with the rest; one line per member names the pin it took. A member whose relock
 would move its pin backward refuses as `pin` `backwards`; one with no pin as
 `pin` `none`.
 
+A member whose checkout is gone from the source refuses as `workweave-drift`
+where the feature holds a commit of it that has not landed: the pin the feature
+moved, or, for an `owned` or `fork` member, the tip of the feature's branch.
+`rwv update` brings the checkout back on that branch. A member the feature
+holds nothing of lands with its checkout absent.
+
 **The target's checkouts.** A receiving branch holding commits beyond the
 target's pin that no live lock and no remote reaches refuses as `pin`
 `unpinned`, naming `rwv lock --commit` in the target's workspace: the landing

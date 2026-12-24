@@ -1179,6 +1179,11 @@ still holds for it, and moves or deletes no branch:
 A registration of a removed checkout directory is dropped first, unless it is
 locked. `rwv update` run in the workweave takes the same path.
 
+**As a refusal.** `rwv land` refuses with this token, writing nothing, when a
+member's checkout is gone from the workspace it runs in and the feature holds
+a commit of that member that has not landed. The refusal names each such member,
+the commit, and `rwv update`, after which `rwv land` lands it.
+
 #### `missing`
 
 **Error. Auto-fixable.** No checkout is at the member's slot: nothing is there,

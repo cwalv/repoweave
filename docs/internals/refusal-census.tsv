@@ -189,6 +189,7 @@ src/land.rs	target member changes	tests/scenario/scenario_harness_test/scenarios
 src/land.rs	target mode changed	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/land.rs	target no target	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/land.rs	unparseable-project at	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/land.rs	workweave-drift	tests/scenario/land_without_checkout_test.rs	1
 src/landing_claim.rs	claim-owner-unreachable	-	1
 src/landing_claim.rs	claim-unopenable	-	1
 src/landing_claim.rs	claim-unreadable	tests/sync/land_test.rs	2
@@ -437,7 +438,7 @@ src/workweave.rs	unreadable-marker	tests/weave/weave_root_identity_test.rs	1
 src/workweave.rs	unrecognized-root-entries	tests/weave/workweave_delete_unlisted_checkout_test.rs	1
 src/workweave.rs	unregistered-workweave	-	1
 src/workweave.rs	unremovable-entries	tests/weave/refusal_repair_test.rs	1
-src/workweave.rs	workweave-drift	-	2
+src/workweave.rs	workweave-drift	tests/scenario/land_without_checkout_test.rs	2
 src/workweave_index.rs	project-dir-missing	tests/weave/refusal_repair_test.rs	1
 src/workweave_index.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave_index.rs	unreadable-workweave-index	tests/scenario/scenario_harness_test/scenarios.rs	2
