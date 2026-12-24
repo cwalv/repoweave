@@ -20,6 +20,7 @@ struct Eco {
     manifest: &'static str,
     text: &'static str,
     rival: Option<&'static str>,
+    nested: &'static [(&'static str, &'static str)],
 }
 
 const NPM: Eco = Eco {
@@ -28,6 +29,13 @@ const NPM: Eco = Eco {
     manifest: "package.json",
     text: "{\"name\": \"m\", \"version\": \"1.0.0\"}\n",
     rival: None,
+    nested: &[
+        (
+            "package.json",
+            "{\"name\": \"m\", \"version\": \"1.0.0\", \"workspaces\": [\"apps/*\", \"packages/*\"]}\n",
+        ),
+        ("packages/inner/package.json", "{\"name\": \"inner\", \"version\": \"1.0.0\"}\n"),
+    ],
 };
 const PNPM: Eco = Eco {
     integration: "pnpm-workspaces",
@@ -35,6 +43,16 @@ const PNPM: Eco = Eco {
     manifest: "package.json",
     text: "{\"name\": \"m\", \"version\": \"1.0.0\"}\n",
     rival: Some("npm-workspaces"),
+    nested: &[
+        (
+            "pnpm-workspace.yaml",
+            "packages:\n  - apps/*\n  - packages/*\n",
+        ),
+        (
+            "packages/inner/package.json",
+            "{\"name\": \"inner\", \"version\": \"1.0.0\"}\n",
+        ),
+    ],
 };
 const UV: Eco = Eco {
     integration: "uv-workspace",
@@ -42,12 +60,19 @@ const UV: Eco = Eco {
     manifest: "pyproject.toml",
     text: "[project]\nname = \"m\"\nversion = \"0.1.0\"\n",
     rival: None,
+    nested: &[],
 };
 
 fn remote(tmp: &Path, eco: &Eco, name: &str) -> String {
     let work = tmp.join("src").join(name);
     std::fs::create_dir_all(&work).unwrap();
     std::fs::write(work.join(eco.manifest), eco.text).unwrap();
+    if name == "one" {
+        for (file, text) in eco.nested {
+            std::fs::create_dir_all(work.join(file).parent().unwrap()).unwrap();
+            std::fs::write(work.join(file), text).unwrap();
+        }
+    }
     common::git_in(&work, &["init", "--initial-branch=main"]);
     common::git_in(&work, &["config", "user.email", "test@test.com"]);
     common::git_in(&work, &["config", "user.name", "Test"]);
@@ -217,6 +242,48 @@ fn a_missing_checkout_refuses_and_names_the_way_back(eco: &'static Eco) {
     ]);
 }
 
+fn a_nested_glob_with_an_absent_directory_is_the_tools_business(eco: &'static Eco) {
+    let weave = Weave::new(eco);
+    let (ok, text) = weave.rwv(&["materialize"]);
+    assert!(
+        ok && weave.tool_ran(),
+        "a member whose own workspaces name a directory it lacks is not refused:\n{text}"
+    );
+}
+
+fn an_entry_in_no_member_or_inside_a_present_one_is_the_tools_business(eco: &'static Eco) {
+    let weave = Weave::new(eco);
+    let project = weave.ws.join("projects/app");
+    let (file, from, to) = match eco.integration {
+        "npm-workspaces" => (
+            "package.json",
+            "\"workspaces\": [",
+            "\"workspaces\": [\"elsewhere/none\", \"github/acme/one/none/*\", ",
+        ),
+        "pnpm-workspaces" => (
+            "pnpm-workspace.yaml",
+            "packages:",
+            "packages:\n  - elsewhere/none\n  - github/acme/one/none/*",
+        ),
+        _ => (
+            "pyproject.toml",
+            "members = [",
+            "members = [\"elsewhere/none\", \"github/acme/one/none\", ",
+        ),
+    };
+    let text = std::fs::read_to_string(project.join(file)).unwrap();
+    assert!(
+        text.contains(from),
+        "fixture: {file} holds `{from}`:\n{text}"
+    );
+    std::fs::write(project.join(file), text.replacen(from, to, 1)).unwrap();
+    let (ok, text) = weave.rwv(&["materialize"]);
+    assert!(
+        ok && weave.tool_ran(),
+        "entries the operator wrote that name no member's missing checkout are not refused:\n{text}"
+    );
+}
+
 fn a_missing_manifest_refuses_and_names_the_way_on(eco: &'static Eco) {
     let weave = Weave::new(eco);
     std::fs::remove_file(weave.ws.join("github/acme/two").join(eco.manifest)).unwrap();
@@ -264,4 +331,29 @@ fn uv_a_missing_checkout_refuses() {
 #[test]
 fn uv_a_missing_manifest_refuses() {
     a_missing_manifest_refuses_and_names_the_way_on(&UV);
+}
+
+#[test]
+fn npm_a_nested_glob_with_an_absent_directory_runs_the_hook() {
+    a_nested_glob_with_an_absent_directory_is_the_tools_business(&NPM);
+}
+
+#[test]
+fn pnpm_a_nested_glob_with_an_absent_directory_runs_the_hook() {
+    a_nested_glob_with_an_absent_directory_is_the_tools_business(&PNPM);
+}
+
+#[test]
+fn npm_an_operators_own_entries_run_the_hook() {
+    an_entry_in_no_member_or_inside_a_present_one_is_the_tools_business(&NPM);
+}
+
+#[test]
+fn pnpm_an_operators_own_entries_run_the_hook() {
+    an_entry_in_no_member_or_inside_a_present_one_is_the_tools_business(&PNPM);
+}
+
+#[test]
+fn uv_an_operators_own_entries_run_the_hook() {
+    an_entry_in_no_member_or_inside_a_present_one_is_the_tools_business(&UV);
 }
