@@ -199,3 +199,65 @@ fn pull_works_or_refuses_cleanly_without_an_identity() {
         &[project_of(f.root()), f.root().join(LIB)],
     );
 }
+
+fn refusal_of(f: &Fixture, args: &[&str], dir: &Path, repo: &Path) -> String {
+    let out = f.run_anonymously(args, dir);
+    let said = cli::describe(&out);
+    assert!(
+        !out.status.success(),
+        "`rwv {}` succeeded:\n{said}",
+        args.join(" ")
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    for want in [
+        "config user.name",
+        "config user.email",
+        &repo.display().to_string(),
+    ] {
+        assert!(stderr.contains(want), "no `{want}` in:\n{said}");
+    }
+    assert!(
+        !stderr.contains("interrupted"),
+        "blames an interruption:\n{said}"
+    );
+    stderr
+}
+
+#[test]
+fn lock_commit_refuses_naming_the_repo_and_both_settings() {
+    let f = fixture();
+    let seat = f.seat("s1");
+    commit_file(&seat.join(LIB), "feature.txt");
+    refusal_of(&f, &["lock", "--commit"], &seat, &project_of(&seat));
+}
+
+#[test]
+fn land_refuses_naming_the_repo_and_both_settings() {
+    let f = fixture();
+    let seat = f.seat("s1");
+    commit_file(&seat.join(LIB), "feature.txt");
+    refusal_of(&f, &["land"], &seat, &project_of(&seat));
+}
+
+#[test]
+fn sync_refuses_naming_the_repos_it_replays_in() {
+    let f = fixture();
+    let seat = f.seat("s1");
+    commit_file(&seat.join(LIB), "seat.txt");
+    commit_file(&f.root().join(LIB), "primary.txt");
+    let said = refusal_of(&f, &["sync"], &seat, &seat.join(LIB));
+    assert!(
+        said.contains(&project_of(&seat).display().to_string()),
+        "{said}"
+    );
+}
+
+#[test]
+fn lock_commit_with_nothing_to_commit_does_not_refuse() {
+    let f = fixture();
+    let seat = f.seat("s1");
+    commit_file(&seat.join(LIB), "feature.txt");
+    cli::succeed(&["lock", "--commit"], &seat);
+    let out = f.run_anonymously(&["lock", "--commit"], &seat);
+    assert!(out.status.success(), "{}", cli::describe(&out));
+}
