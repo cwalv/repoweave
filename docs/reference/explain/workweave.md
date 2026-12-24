@@ -210,7 +210,9 @@ Refuses, before it changes anything, if:
 - Any checkout under the workweave is **stopped mid-operation** (a rebase,
   merge, cherry-pick or bisect), or the workspace records an operation (`edits`
   `mid-operation`). No discard flag lifts it: the operation's own continue, or
-  `rwv abort`, ends it.
+  `rwv abort`, ends it. An operation whose project checkout directory is gone
+  is ended by this delete, since abort cannot restore it; a member stopped in
+  its own rebase still refuses.
 - A store nested in a checkout (a submodule's) **holds what no remote is
   confirmed to have** (`dropped-repo-has-unique-commits`), or a remote does not
   answer (`remotes-unconfirmed`). Push it, or pass `--discard-unpublished`.

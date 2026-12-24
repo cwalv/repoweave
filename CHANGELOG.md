@@ -21,6 +21,16 @@ landing stopped on a conflict, and for the check of an `rwv.toml` that git
 merged with no conflict, which with more than one merge base was not checked
 at all and now is.
 
+### Fixed: a stopped operation whose project checkout was deleted can be ended
+
+When the project's checkout directory of a workweave was deleted while
+`rwv land` or `rwv sync` stood stopped, `rwv abort` refused and nothing else
+ended the operation. `rwv workweave delete <name>` now deletes that workweave
+and the operation with it, and `rwv abort`'s refusal names that command. In
+the primary weave, where there is no workweave to delete, it names `git
+worktree prune` or a fresh clone. A member stopped in its own rebase still
+refuses the delete until that rebase is ended.
+
 ### Faster on a Mac whose `git` is Apple's `/usr/bin/git`
 
 On a Mac with Apple's command line tools, `/usr/bin/git` is a stand-in that

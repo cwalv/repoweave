@@ -3640,9 +3640,11 @@ pub fn judge_mid_operation_checkouts(
     Ok(busy)
 }
 
-fn operation_lost_its_project_checkout(workweave_dir: &Path) -> anyhow::Result<bool> {
+fn operation_lost_its_project_checkout(
+    workweave_dir: &Path,
+) -> anyhow::Result<Option<crate::op_state::OwnerRecord>> {
     Ok(crate::op_state::read_owner(workweave_dir)?
-        .is_some_and(|record| !project_dir(workweave_dir, &record.project).exists()))
+        .filter(|record| !project_dir(workweave_dir, &record.project).exists()))
 }
 
 /// A checkout in a workweave: whether the manifest names it, and its backend,
@@ -5560,10 +5562,11 @@ fn delete_workweave_inner_at(
     // Refuse before the dirty/unlanded checks so a mid-op delete reports the
     // in-flight op. No override, except an operation whose project checkout is
     // gone: abort cannot restore that, so the workweave's end is its end.
-    if workweave_dir.exists()
-        && matches!(deleter, Deleter::Operator)
-        && !operation_lost_its_project_checkout(&workweave_dir)?
-    {
+    let lost_operation = match workweave_dir.exists() && matches!(deleter, Deleter::Operator) {
+        true => operation_lost_its_project_checkout(&workweave_dir)?,
+        false => None,
+    };
+    if lost_operation.is_none() && workweave_dir.exists() && matches!(deleter, Deleter::Operator) {
         crate::op_state::check_no_op_in_progress(&[workweave_dir.as_path()])?;
     }
 
@@ -5945,6 +5948,16 @@ fn delete_workweave_inner_at(
              prune the stale entry",
             name.as_str()
         );
+    }
+    if let Some(record) = &lost_operation {
+        for leased in record.target.iter().map(CanonicalPath::as_path).chain(
+            record
+                .take_in
+                .iter()
+                .flat_map(crate::op_state::TakeInRecord::in_place_workspaces),
+        ) {
+            crate::op_state::clear_lease_owned_by(leased, &workweave_dir);
+        }
     }
     views.waited();
 
