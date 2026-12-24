@@ -13877,20 +13877,22 @@ fn refuse_abort(
 }
 
 /// The line that ends an operation whose project checkout directory is gone:
-/// nothing there can be restored, so the workweave is deleted, and a primary
-/// weave is pruned or cloned again.
+/// nothing there can be restored, so a workweave is deleted and a primary
+/// weave has the project's repo cloned back, which rwv holds no URL for.
 fn gone_project_way_out(record: &op_state::OwnerRecord, project: &ProjectName) -> Option<String> {
     let source = record.source.as_path();
-    if project_dir(source, project).exists() {
+    let dir = project_dir(source, project);
+    if dir.exists() {
         return None;
     }
-    let ctx = WorkspaceContext::resolve_for_project(source, project).ok()?;
+    let ctx = WorkspaceContext::resolve_unbound(source).ok()?;
     if ctx.primary_path() == source {
-        return Some(
-            "  the project's checkout is gone from this weave: `git worktree prune` in the \
-             repo it was made from ends the operation there, or clone the weave afresh"
-                .to_owned(),
-        );
+        return Some(format!(
+            "  the project's checkout is gone from this weave and rwv holds no URL for its \
+             repo; clone it back from where you keep it, then abort again:\n\tgit clone \
+             <the project repo's URL> {}\n\trwv abort",
+            crate::workspace::quoted(&dir)
+        ));
     }
     let name = crate::naming::workweave_name_in(project, source.file_name()?.to_str()?)?;
     Some(format!(
