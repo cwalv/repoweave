@@ -5554,6 +5554,10 @@ fn delete_workweave_inner_at(
     }
     let manifest = load_manifest(ws_root, project)?;
     let workweave_dir = workweave_dir.to_path_buf();
+    for (trash, _) in crate::trash::abandoned(vec![workweave_dir.clone()], &[]) {
+        crate::trash::empty(&trash)
+            .with_context(|| format!("failed to empty {}", trash.display()))?;
+    }
 
     // Tier-0 topology precondition: refuse when a per-repo checkout inside
     // the workweave is itself a canonical store with foreign dependents.

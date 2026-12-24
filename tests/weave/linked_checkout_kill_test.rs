@@ -369,6 +369,72 @@ fn a_delete_run_again_finishes_the_removal_a_kill_cut_short() {
     assert!(!checkout.exists(), "{said}");
 }
 
+/// A workweave delete killed once its first member's files went to the trash
+/// is finished by running it again: nothing the kill left at the workweave's
+/// root keeps the rerun from removing the rest.
+#[test]
+fn a_delete_killed_once_a_members_files_went_is_finished_by_running_it_again() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    let created = common::rwv_std()
+        .args(["workweave", "create", "--project", "web-app", "w"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    let seat = tmp.path().join(".workweaves/web-app--w");
+    let once_its_files_went = match common::ENGINE {
+        "jj" => "tree-trashed",
+        _ => "remove-marked",
+    };
+    killed_at(
+        &ws,
+        tmp.path(),
+        &["workweave", "delete", "--project", "web-app", "w"],
+        once_its_files_went,
+    );
+
+    let (deleted, said) = run(&ws, &["workweave", "delete", "--project", "web-app", "w"]);
+
+    assert!(deleted, "{said}");
+    assert!(!seat.exists(), "{said}");
+}
+
+/// A retiring land killed once its first member's files went to the trash is
+/// finished by `rwv land --continue`.
+#[test]
+fn a_retire_killed_once_a_members_files_went_is_finished_by_continuing_the_land() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    std::fs::write(ws.join(".rwv-active"), "web-app\n").unwrap();
+    common::pin_every_member(&ws);
+    let project = ws.join("projects/web-app");
+    common::git_in(&project, &["add", "rwv.lock"]);
+    common::commit_staged(&project, "pin members");
+    let created = common::rwv_std()
+        .args(["workweave", "create", "--project", "web-app", "w"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    let seat = tmp.path().join(".workweaves/web-app--w");
+    let once_its_files_went = match common::ENGINE {
+        "jj" => "tree-trashed",
+        _ => "remove-marked",
+    };
+    killed_at(
+        &seat,
+        tmp.path(),
+        &["land", "--retire"],
+        once_its_files_went,
+    );
+
+    let (continued, said) = run(&seat, &["land", "--continue"]);
+
+    assert!(continued, "{said}");
+    assert!(!seat.exists(), "{said}");
+}
+
 /// A create killed between two placed paths: a reference member whose
 /// primary's files are read-only has them linked, one at a time, where the
 /// backend declares an update leaves a linked file alone.

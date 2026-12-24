@@ -1417,7 +1417,11 @@ fn an_undo_killed_inside_its_first_repo_s_write_leaves_the_log_and_the_repos_agr
         "store-marked",
         "store-refs",
         "store-head",
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|step| [(step, false), (step, true)])
+    {
+        let (step, undoing) = step;
         let l = Landing::new();
         run_ok(&l, &["land"]);
         let landed = id(&last(&l));
@@ -1425,22 +1429,220 @@ fn an_undo_killed_inside_its_first_repo_s_write_leaves_the_log_and_the_repos_agr
         let stood = git(&proj, &["rev-parse", "main"]);
         held(&l, &landed, &proj, step).kill();
         commit(&l.app, "by-hand.txt", "by hand\n");
-        let next = at_primary(&l, &["lock"]);
+        let next = match undoing {
+            false => at_primary(&l, &["lock"]),
+            true => at_primary(&l, &["undo", &landed]),
+        };
         let told = said(&next).matches("an rwv undo (log entry").count();
         if told > 1 {
             disagree.push(format!(
-                "killed at {step}: the cut-short undo is told of {told} times\n{}",
+                "killed at {step}, then undoing {undoing}: the cut-short undo is told of {told} times\n{}",
                 said(&next)
             ));
         }
         let undone = git(&proj, &["rev-parse", "main"]) != stood;
-        let in_log = entries_of(&l).iter().any(|e| e["verb"] == "undo");
+        let log = entries_of(&l);
+        let in_log = log.iter().any(|e| {
+            let taken_back = |by: &Value| by["head"]["takes_back"] == e["head"]["id"];
+            e["verb"] == "undo" && !log.iter().any(taken_back)
+        });
         if undone != in_log {
             disagree.push(format!(
-                "killed at {step}: the first repo is undone: {undone}, the log has the undo: {in_log}\n{}",
+                "killed at {step}, then undoing {undoing}: the first repo is undone: {undone}, the log has an undo that stands: {in_log}\n{}",
                 said(&next)
             ));
         }
     }
     assert!(disagree.is_empty(), "{}", disagree.join("\n\n"));
+}
+
+/// What an undo of a landing killed at a point, a commit by hand on main of
+/// the repo it writes second, and the next writing verb came to.
+struct Killed {
+    l: Landing,
+    said: String,
+    /// Main of the repo the undo writes first: before the landing, after the
+    /// kill, and at the end.
+    first: [String; 3],
+}
+
+fn killed_then_a_commit_by_hand(point: &str) -> Killed {
+    let l = Landing::new();
+    let (proj, app) = (project(&l), l.app.clone());
+    let at = |dir: &Path| git(dir, &["rev-parse", "main"]);
+    let before = at(&proj);
+    run_ok(&l, &["land"]);
+    let landed = id(&last(&l));
+    let mut cmd = l.rwv(&["undo", &landed]);
+    cmd.current_dir(primary(&l));
+    let dir = primary(&l).parent().unwrap().join("hold-killed-undo");
+    Paused::spawn(cmd, point, &dir)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .kill();
+    let killed = at(&proj);
+    commit(&app, "by-hand.txt", "by hand\n");
+    let next = at_primary(&l, &["lock"]);
+    let said = said(&next);
+    assert!(next.status.success(), "{point}: {said}");
+    let first = [before, killed, at(&proj)];
+    Killed { l, said, first }
+}
+
+/// Every entry of the log has ended or is taken back by one that has; the
+/// verbs of those taken back, which never ended themselves.
+fn assert_all_settled(l: &Landing, said: &str) -> Vec<String> {
+    let log = entries_of(l);
+    let mut taken_back = Vec::new();
+    for entry in &log {
+        let by_an_ended =
+            |by: &Value| by["head"]["takes_back"] == entry["head"]["id"] && stands(by) == "ended";
+        match (stands(entry) == "ended", log.iter().any(by_an_ended)) {
+            (true, _) => {}
+            (false, true) => taken_back.push(entry["verb"].as_str().unwrap().to_owned()),
+            (false, false) => panic!("{entry}\n{said}"),
+        }
+    }
+    taken_back
+}
+
+fn assert_all_ended_and_the_commit_by_hand_stands(k: &Killed) {
+    let listed = git(&k.l.app, &["ls-tree", "--name-only", "main"]);
+    assert!(
+        listed.lines().any(|n| n == "by-hand.txt"),
+        "{listed}\n{}",
+        k.said
+    );
+    ok(&at_primary(&k.l, &["lock"]));
+}
+
+#[test]
+fn an_undo_killed_after_its_first_repo_and_a_commit_by_hand_in_the_second_is_settled() {
+    let k = killed_then_a_commit_by_hand("undo-part-made");
+    let said = &k.said;
+    assert_eq!(
+        k.first[1], k.first[0],
+        "the kill left the first repo undone: {said}"
+    );
+    assert_ne!(k.first[2], k.first[0], "and settling took it back: {said}");
+    assert_eq!(said.matches("was moved since").count(), 1, "{said}");
+    assert!(
+        said.contains("github/acme/app: main was moved since, to "),
+        "{said}"
+    );
+    assert!(said.contains("and stays there"), "{said}");
+    assert!(!said.contains("refs/heads"), "{said}");
+    assert_eq!(assert_all_settled(&k.l, said), ["undo"], "{said}");
+    assert_all_ended_and_the_commit_by_hand_stands(&k);
+}
+
+#[test]
+fn an_undo_killed_after_both_repos_and_a_commit_by_hand_in_one_is_settled() {
+    let k = killed_then_a_commit_by_hand("undo-ended");
+    assert_eq!(
+        assert_all_settled(&k.l, &k.said),
+        Vec::<String>::new(),
+        "{}",
+        k.said
+    );
+    assert_all_ended_and_the_commit_by_hand_stands(&k);
+}
+
+#[test]
+fn an_undo_killed_after_its_first_repo_leaves_a_checkout_that_moved_and_its_branch() {
+    let l = Landing::new();
+    let proj = project(&l);
+    let before = git(&proj, &["rev-parse", "main"]);
+    run_ok(&l, &["land"]);
+    let landed = id(&last(&l));
+    let mut cmd = l.rwv(&["undo", &landed]);
+    cmd.current_dir(primary(&l));
+    let dir = primary(&l).parent().unwrap().join("hold-killed-undo");
+    Paused::spawn(cmd, "undo-part-made", &dir)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .kill();
+    git(&proj, &["checkout", "-q", "--detach"]);
+    let next = at_primary(&l, &["lock"]);
+    let said = said(&next);
+    assert!(
+        !next.status.success() && said.contains("alignment project detached"),
+        "the verb's own refusal, after settling: {said}"
+    );
+    assert!(said.contains("main stays where its checkout is"), "{said}");
+    assert_eq!(
+        git(&proj, &["rev-parse", "main"]),
+        before,
+        "the branch stays with its checkout: {said}"
+    );
+    assert_eq!(git(&proj, &["rev-parse", "HEAD"]), before, "{said}");
+    assert!(
+        git(&proj, &["status", "--porcelain"]).is_empty(),
+        "no edits show: {said}"
+    );
+    assert_eq!(assert_all_settled(&l, &said), ["undo"], "{said}");
+    ok(&at_primary(&l, &["switch", "main"]));
+    ok(&at_primary(&l, &["lock"]));
+}
+
+#[test]
+fn an_undo_killed_after_its_first_repo_leaves_a_checkout_on_another_branch_and_the_record_migrates()
+{
+    let l = Landing::new();
+    let proj = project(&l);
+    let before = git(&proj, &["rev-parse", "main"]);
+    run_ok(&l, &["land"]);
+    let landed = id(&last(&l));
+    let mut cmd = l.rwv(&["undo", &landed]);
+    cmd.current_dir(primary(&l));
+    let dir = primary(&l).parent().unwrap().join("hold-killed-undo");
+    Paused::spawn(cmd, "undo-part-made", &dir)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .kill();
+    git(&proj, &["checkout", "-q", "-b", "elsewhere", &before]);
+    let first = at_primary(&l, &["lock"]);
+    let said = said(&first);
+    assert!(
+        !first.status.success() && said.contains("unmigrated"),
+        "{said}"
+    );
+    assert_eq!(assert_all_settled(&l, &said), ["undo"], "{said}");
+    ok(&at_primary(&l, &["doctor", "--migrate"]));
+    ok(&at_primary(&l, &["lock"]));
+}
+
+#[test]
+fn a_landing_killed_after_its_first_repo_and_a_commit_by_hand_in_the_second_is_aborted_around_it() {
+    let l = Landing::new();
+    let (proj, app) = (project(&l), l.app.clone());
+    let at = |dir: &Path| git(dir, &["rev-parse", "main"]);
+    let before = [at(&proj), at(&app)];
+    l.held_at("store-published").kill();
+    let after_kill = [at(&proj), at(&app)];
+    let written = [after_kill[0] != before[0], after_kill[1] != before[1]];
+    let (second, name) = match written {
+        [true, false] => (&app, "github/acme/app"),
+        [false, true] => (&proj, "projects/proj"),
+        other => panic!("one repo was to be written: {other:?}"),
+    };
+    commit(second, "by-hand.txt", "by hand\n");
+    let aborted = l.rwv(&["abort"]).output().unwrap();
+    let said = said(&aborted);
+    assert!(aborted.status.success(), "{said}");
+    let first_back = match written {
+        [true, false] => at(&proj) == before[0],
+        _ => at(&app) == before[1],
+    };
+    assert!(
+        first_back,
+        "the repo the landing wrote is taken back: {said}"
+    );
+    let listed = git(second, &["ls-tree", "--name-only", "main"]);
+    assert!(
+        listed.lines().any(|n| n == "by-hand.txt"),
+        "{listed}\n{said}"
+    );
+    assert!(
+        said.contains("where something other than this landing moved it"),
+        "{said} ({name})"
+    );
+    assert_all_settled(&l, &said);
 }

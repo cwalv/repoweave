@@ -74,6 +74,9 @@ pub(super) struct Changes {
     pub(super) checkouts_gone: Vec<CheckoutGone>,
     pub(super) still_held: Vec<StillHeld>,
     pub(super) still_on: Vec<StillOn>,
+    /// What an undo never finished found moved by somebody else since, and
+    /// leaves where it stands.
+    pub(super) left: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -385,19 +388,31 @@ fn one_move(
     Ok(Some(Move { moved, trees }))
 }
 
+/// What an undo never finished says of what it leaves where somebody else
+/// moved it.
+fn left_alone(why: &[Refused]) -> Vec<String> {
+    why.iter().map(Refused::left_standing).collect()
+}
+
 fn moves(
     git: &gix::Repository,
     home: &Session,
     recorded: &Recorded,
     undo: Undo<'_>,
-) -> Result<Vec<Move>, NotReverted> {
-    let (mut found, mut refused) = (Vec::new(), Vec::new());
+) -> Result<(Vec<Move>, Vec<String>), NotReverted> {
+    let (mut found, mut refused, mut left) = (Vec::new(), Vec::new(), Vec::new());
     for of in &recorded.refs {
-        let one = one_move(git, home, recorded, undo, of);
-        found.extend(unless_refused(one, &mut refused)?.flatten());
+        match one_move(git, home, recorded, undo, of) {
+            Err(NotReverted::Refused(why))
+                if undo.unfinished && why.iter().all(Refused::is_somebody_elses) =>
+            {
+                left.extend(left_alone(&why));
+            }
+            one => found.extend(unless_refused(one, &mut refused)?.flatten()),
+        }
     }
     unless_any(refused)?;
-    Ok(found)
+    Ok((found, left))
 }
 
 /// The undone commits each checkout of `staying` holds.
@@ -616,6 +631,19 @@ struct Checkouts {
     staying: Vec<(PathBuf, On)>,
     going: Vec<Bring>,
     gone: Vec<CheckoutGone>,
+    left: Vec<String>,
+    /// The branches of the checkouts left, which stay with them.
+    left_branches: Vec<String>,
+}
+
+/// The branches the checkout `reg` is, or was said to be, on.
+fn branches_of(reg: &Registered, recorded: &Recorded) -> Result<Vec<String>, VcsError> {
+    let name = workspace_name(&gix_at(&reg.dir)?).as_str().to_owned();
+    let said = recorded.checkouts.get(&name);
+    let said = said.into_iter().flat_map(|s| [s.left(), s.before()]);
+    let on = said.filter_map(|on| on.as_ref()?.branch());
+    let held = reg.holds.iter().chain(on);
+    Ok(held.map(|b| format!("{HEADS}{b}")).collect())
 }
 
 fn checkouts(
@@ -635,7 +663,15 @@ fn checkouts(
     let mut refused = Vec::new();
     for reg in &here {
         let one = one_checkout(git, home, (recorded, moves), undo, (reg, &here), &mut all);
-        unless_refused(one, &mut refused)?;
+        match one {
+            Err(NotReverted::Refused(why))
+                if undo.unfinished && why.iter().all(Refused::is_somebody_elses) =>
+            {
+                all.left.extend(left_alone(&why));
+                all.left_branches.extend(branches_of(reg, recorded)?);
+            }
+            one => drop(unless_refused(one, &mut refused)?),
+        }
     }
     for (name, states) in &recorded.checkouts {
         if all.names.contains(name) || undo.apart.contains(name) {
@@ -694,6 +730,10 @@ fn one_checkout(
         }
         let tip = head::tip(git, &format!("{HEADS}{branch}"))?;
         if own.is_none() && tip.as_ref() != to.commit() {
+            if undo.unfinished {
+                let (name, at) = (format!("{HEADS}{branch}"), tip);
+                return Err(Refused::RefMoved { name, at }.into());
+            }
             let why = format!("it moves a checkout on {branch}, and not {branch}");
             return Err(failed("read a log entry", why).into());
         }
@@ -733,8 +773,27 @@ pub(super) fn survey(store: &dyn StoreOps, undo: Undo<'_>) -> Result<Survey, Not
     let mut home = at_home(store)?;
     let git = gix_at(&common_dir)?;
     let recorded = Recorded::read(undo.changes)?;
-    let moves = moves(&git, &home, &recorded, undo)?;
-    let checkouts = checkouts(&git, &home, &recorded, &moves, undo)?;
+    let (mut moves, mut left) = moves(&git, &home, &recorded, undo)?;
+    let checkouts = loop {
+        let found = checkouts(&git, &home, &recorded, &moves, undo)?;
+        let stays: Vec<String> = moves
+            .iter()
+            .filter(|m| found.left_branches.contains(&m.moved.name))
+            .map(|m| m.moved.name.clone())
+            .collect();
+        if stays.is_empty() {
+            break found;
+        }
+        moves.retain(|m| !stays.contains(&m.moved.name));
+        let said = |n: &String| {
+            format!(
+                "{} stays where its checkout is",
+                n.strip_prefix(HEADS).unwrap_or(n)
+            )
+        };
+        left.extend(stays.iter().map(said));
+    };
+    left.extend(checkouts.left.iter().cloned());
     reload(&mut home)?;
     let (mut bring, mut refused) = (checkouts.going, Vec::new());
     for b in &mut bring {
@@ -754,9 +813,15 @@ pub(super) fn survey(store: &dyn StoreOps, undo: Undo<'_>) -> Result<Survey, Not
         records: records.keys().cloned().collect(),
         records_left,
         checkouts_gone: checkouts.gone,
+        left,
     };
     let gone = !changes.checkouts_gone.is_empty();
-    if moves.is_empty() && bring.is_empty() && !gone && records.is_empty() {
+    if moves.is_empty()
+        && bring.is_empty()
+        && !gone
+        && records.is_empty()
+        && changes.left.is_empty()
+    {
         return Err(Refused::AlreadyUndone.into());
     }
     Ok(Survey {

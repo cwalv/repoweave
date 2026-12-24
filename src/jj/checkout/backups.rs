@@ -368,7 +368,23 @@ impl JjCheckout {
             return Err(self.refused(Why::Stopped, &view));
         }
         let repo = gix_at(&self.dir)?;
-        let tip = whole::backup_tip(&repo, name)?;
+        let tip = whole::backup_tip(&repo, name).map_err(|gone| {
+            if !pending::put_back_in(&self.dir) {
+                return gone;
+            }
+            let edits_back = format!("the edits are in {} again", self.dir.display());
+            match gone {
+                VcsError::Failed { what, detail, ran } => VcsError::Failed {
+                    what,
+                    detail: format!("{detail}; {edits_back}"),
+                    ran,
+                },
+                other => failed(
+                    format!("read restore point {name}"),
+                    format!("{other:#}; {edits_back}"),
+                ),
+            }
+        })?;
         let held = whole::read(&repo, &tip)?;
         let now = whole::now(&repo)?;
         let mut to = self.restored_state(&view, what, &held, &now)?;

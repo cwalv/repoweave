@@ -5572,6 +5572,16 @@ fn a_killed_carry_whose_backup_lost_its_name_is_put_back_with_its_edits() {
     assert!(said.contains("is put back as it was before"), "{said}");
     let now = ["notes.txt", "README.md"].map(|file| read(&f.ww_lib.join(file)));
     assert_eq!(now, edited, "{said}");
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    let last = String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .last()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        last.contains("the edits are in") && last.contains("again"),
+        "the last line says the edits are back: {said}"
+    );
 }
 
 /// A carry held by its branch moving again, its restore point's ref then

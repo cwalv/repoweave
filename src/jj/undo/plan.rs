@@ -73,6 +73,20 @@ impl Plan {
         )
     }
 
+    /// What the plan leaves where somebody else moved it, by repo.
+    pub(crate) fn left_to_others(&self) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        for repo in &self.repos {
+            for line in &repo.changes.left {
+                let line = format!("{}: {line}", repo.name);
+                if !lines.contains(&line) {
+                    lines.push(line);
+                }
+            }
+        }
+        lines
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.leaving.is_empty()
             && self.repos.is_empty()

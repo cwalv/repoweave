@@ -22,7 +22,7 @@ use crate::vcs::{
 };
 use gix::index::entry::Mode;
 use serde::{Deserialize, Serialize};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 /// In a checkout's git directory: what a write is replacing there.
@@ -34,6 +34,12 @@ const GIVEN_UP: &str = "rwv-store-given-up";
 thread_local! {
     /// Whether what is settled is part of a verb whose whole is told of at once.
     static TOLD_AS_A_WHOLE: Cell<bool> = const { Cell::new(false) };
+    static PUT_BACK_BY_THIS_CALL: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether this call put a killed write back in the checkout at `dir`.
+pub(super) fn put_back_in(dir: &Path) -> bool {
+    PUT_BACK_BY_THIS_CALL.with_borrow(|all| all.iter().any(|put| same_place(put, dir)))
 }
 
 /// Do `settle`, whose caller tells of all it settles with [`cut_short`]. A
@@ -893,6 +899,14 @@ impl Note {
         } else {
             keep_what_a_stop_left(hold, self)?;
             put_back(hold, self)?;
+            PUT_BACK_BY_THIS_CALL.with_borrow_mut(|all| {
+                all.extend(
+                    self.checkouts
+                        .iter()
+                        .map(|was| was.dir.clone())
+                        .filter(|dir| !left.contains(dir)),
+                )
+            });
         }
         Ok(Settled {
             finished,

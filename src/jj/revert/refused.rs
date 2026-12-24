@@ -116,6 +116,49 @@ impl Refused {
     }
 }
 
+impl Refused {
+    /// Whether this is what somebody else moved or made since, which an undo
+    /// that was never finished leaves where it stands, and not something of
+    /// the undo's own that it cannot put back.
+    pub(in crate::jj) fn is_somebody_elses(&self) -> bool {
+        match self {
+            Self::RefMoved { .. }
+            | Self::LaterOverlaps { .. }
+            | Self::LaterShared { .. }
+            | Self::CheckoutMoved { .. }
+            | Self::CheckoutRemoved { .. }
+            | Self::CheckoutRemade { .. } => true,
+            Self::Published { .. }
+            | Self::RecordChanged { .. }
+            | Self::CheckoutMade { .. }
+            | Self::BranchHeld { .. }
+            | Self::Stopped { .. }
+            | Self::EditsHeld { .. }
+            | Self::HoldsEdits { .. }
+            | Self::CommitGone { .. }
+            | Self::AlreadyUndone => false,
+        }
+    }
+
+    /// What an undo that was never finished says of what it left where
+    /// somebody else moved it.
+    pub(in crate::jj) fn left_standing(&self) -> String {
+        match self {
+            Self::RefMoved { name, at: Some(at) } => {
+                format!(
+                    "{} was moved since, to {}, and stays there",
+                    branch(name),
+                    at.short()
+                )
+            }
+            Self::RefMoved { name, at: None } => {
+                format!("{} was deleted since, and stays so", branch(name))
+            }
+            other => format!("{other}, and stays there"),
+        }
+    }
+}
+
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

@@ -406,9 +406,12 @@ pub(crate) fn undo(
 /// the whole of `entry`.
 pub(super) fn take_back(primary: &Path, entry: &Entry, changes: &[Change]) -> anyhow::Result<()> {
     let back = inverse(changes);
-    let steps = plan(primary, &entry.head.id, &back, &Judged::Unfinished, true)?
-        .map_err(plan::all)?
-        .steps()?;
+    let plan =
+        plan(primary, &entry.head.id, &back, &Judged::Unfinished, true)?.map_err(plan::all)?;
+    plan.left_to_others()
+        .iter()
+        .for_each(|line| eprintln!("rwv: {line}"));
+    let steps = plan.steps()?;
     let who = Who::this_process(&entry.head.workspaces[0]);
     let mut by = begin(primary, ("abort", Vec::new()), who, entry, &steps)?;
     run(primary, by.entry(), steps).map_err(|(e, _)| e)?;
@@ -578,6 +581,10 @@ pub(super) fn finish(primary: &Path, writing: &mut Writing) -> anyhow::Result<Se
     let changes = entry.changes();
     let of = entry.head.takes_back.as_ref().unwrap_or(&entry.head.id);
     if let Ok(plan) = plan(primary, of, &changes, &Judged::Itself, true)? {
+        if !plan.left_to_others().is_empty() {
+            take_back(primary, &entry, &changes)?;
+            return Ok(Settled::TakenBack);
+        }
         hold_parts(primary, &entry)?;
         if run(primary, &entry, plan.steps()?).is_ok() {
             end(primary, writing)?;
