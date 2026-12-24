@@ -107,6 +107,54 @@ pub(crate) fn tool_missing_issue<I: crate::integration::DrivesTool>(
     })
 }
 
+/// Refuses an install hook whose authored member list names a member the
+/// tool would not find: an entry whose manifest is absent, or whose checkout
+/// is. A glob entry is held to the directory its literal prefix names.
+pub(crate) fn require_listed_members_present(
+    ctx: &crate::integration::IntegrationContext,
+    integration: &str,
+    listed: &[String],
+    manifest: &str,
+) -> anyhow::Result<()> {
+    for entry in listed.iter().filter(|e| !e.starts_with('!')) {
+        let segments: Vec<&str> = entry.split('/').filter(|s| *s != ".").collect();
+        let literal: Vec<&str> = segments
+            .iter()
+            .copied()
+            .take_while(|s| !s.contains(['*', '?', '[', '{']))
+            .collect();
+        if literal.is_empty() {
+            continue;
+        }
+        let dir = ctx.workspace_root().join(literal.join("/"));
+        let manifest_absent = literal.len() == segments.len() && !dir.join(manifest).exists();
+        let (missing, way_on) = if !dir.is_dir() {
+            (
+                "its checkout".to_string(),
+                "`rwv update` clones a member whose checkout is missing".to_string(),
+            )
+        } else if manifest_absent && ctx.active_repos().any(|(rp, _)| rp.as_str() == entry) {
+            (
+                manifest.to_string(),
+                format!(
+                    "restore {manifest} in it, or `rwv member remove {entry}` if the member should go"
+                ),
+            )
+        } else if manifest_absent {
+            (manifest.to_string(), format!("restore {manifest} there"))
+        } else {
+            continue;
+        };
+        return Err(crate::untokened!(
+            IntegrationChannel,
+            "{integration} lists `{entry}` as a workspace member but {missing} is missing, \
+             so the install hook did not run and the lock stays as it was; {way_on}, \
+             then `rwv materialize`"
+        ));
+    }
+    Ok(())
+}
+
 /// Run an install hook's tool from the weave root `root`, or `Ok(None)` without
 /// spawning anything when `tool` is not on `PATH`.
 ///

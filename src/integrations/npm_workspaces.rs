@@ -128,6 +128,14 @@ fn member_globs(ws: Option<&serde_json::Value>) -> Option<Vec<String>> {
     )
 }
 
+fn listed_workspaces(package_json: &Path) -> Vec<String> {
+    std::fs::read_to_string(package_json)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|pkg| member_globs(pkg.get("workspaces")))
+        .unwrap_or_default()
+}
+
 impl DrivesTool for NpmWorkspaces {
     const TOOL: Tool = Tool::new("npm");
 }
@@ -316,6 +324,12 @@ impl Integration for NpmWorkspaces {
         // Run from workspace_root: the symlink at the root points at the
         // canonical package.json in output_dir, and workspace member
         // paths are resolved relative to the symlink location.
+        super::require_listed_members_present(
+            ctx,
+            self.name(),
+            &listed_workspaces(&ctx.output_dir().join("package.json")),
+            "package.json",
+        )?;
         let locked = super::installs_locked(ctx)?;
         let (args, command): (&[&str], &str) = if locked {
             if !ctx.output_dir().join("package-lock.json").is_file() {

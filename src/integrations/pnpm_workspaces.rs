@@ -420,6 +420,13 @@ impl Integration for PnpmWorkspaces {
         };
         require_lockfile_dir_support(&program)?;
 
+        let listed = read_pnpm_packages_globs(&ctx.output_dir().join("pnpm-workspace.yaml"));
+        super::require_listed_members_present(
+            ctx,
+            self.name(),
+            &listed.unwrap_or_default(),
+            "package.json",
+        )?;
         let locked = super::installs_locked(ctx)?;
         let (args, command): (&[&str], &str) = if locked {
             if !ctx.output_dir().join("pnpm-lock.yaml").is_file() {

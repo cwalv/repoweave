@@ -20,6 +20,18 @@ or with `CI=true`, which also removes files you put in `node_modules` by hand.
 `rwv doctor` reports a `pnpm-workspace.yaml` that has no `virtualStoreDir:` as drift,
 and `rwv doctor --fix` writes it.
 
+### Fixed: an install hook refuses a member list that names a member whose checkout or manifest is gone
+
+With a member's checkout deleted, or only its `package.json` or `pyproject.toml`,
+`rwv materialize` and `rwv activate` ran `npm`, `pnpm` or `uv` over a workspace
+list that still named it. The tool dropped the member from its lock and rwv said
+done, warning only about drift in the workspace file. The hook now checks first:
+where a listed member's checkout or manifest is missing it does not run the
+tool, leaves every file as it was, and fails like any failed install hook,
+naming the member and the way on (`rwv update` for a missing checkout; restore
+the manifest, or `rwv member remove` the member, for a missing manifest). A hook
+turned off with `install = false` is unaffected.
+
 ### Fixed: `rwv lock --commit`, `update --remote --commit`, `land` and `sync` stop before writing when git has no author
 
 In a home with no git name or email, these verbs wrote what they could and then

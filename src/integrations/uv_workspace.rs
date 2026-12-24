@@ -627,6 +627,12 @@ impl Integration for UvWorkspace {
         // Runs from workspace_root for the same reason as the other ecosystem
         // hooks (activation symlinks are in place there so uv sees the
         // workspace the user sees).
+        let listed = std::fs::read_to_string(ctx.output_dir().join("pyproject.toml"))
+            .ok()
+            .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
+            .and_then(|doc| toml_array_strings(&doc, &["tool", "uv", "workspace", "members"]))
+            .unwrap_or_default();
+        super::require_listed_members_present(ctx, self.name(), &listed, "pyproject.toml")?;
         let locked = super::installs_locked(ctx)?;
         let (args, command): (&[&str], &str) = if locked {
             if !ctx.output_dir().join("uv.lock").is_file() {
