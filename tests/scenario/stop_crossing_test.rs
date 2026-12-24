@@ -11,8 +11,8 @@ use common::scenario_runner::{self as runner, Exit, Scenario, Step};
 use common::scenario_sandbox::{Repo, Sandbox, Seed};
 use common::scenario_steps::{a, create, ww};
 
-/// A seat whose last commit to `app` and main's both change `x.txt`, stopped
-/// by a linear sync on that conflict.
+/// A seat with two commits to `app`, the first changing `x.txt` as main's last
+/// does, the second adding `y.txt`, stopped by a linear sync on that conflict.
 fn stopped_sync() -> Sandbox {
     let seed = || Seed::default().history("linear");
     let sb = Sandbox::new(seed());
@@ -24,6 +24,7 @@ fn stopped_sync() -> Sandbox {
             steps: vec![
                 create("w"),
                 Step::commit_file(&ww("w"), Repo::App, "seat-x", "x.txt", "seat\n"),
+                Step::commit_file(&ww("w"), Repo::App, "seat-y", "y.txt", "seat\n"),
                 Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
                 Step::commit_file(&a(), Repo::App, "main-x", "x.txt", "main\n"),
                 Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
@@ -92,6 +93,12 @@ fn a_stop_is_crossed_by_its_kind_and_the_sandbox_is_put_back_as_it_stood() {
         (Act::RebaseSkip, Way::Continue),
         (Act::CheckoutDeleted, Way::Abort),
         (Act::OneSideTaken, Way::Abort),
+        (Act::StagedThenSaved, Way::Continue),
+        (Act::StagedThenSaved, Way::Abort),
+        (Act::EmptyInTheWay, Way::Continue),
+        (Act::EmptyInTheWay, Way::Abort),
+        (Act::BeginningInTheWay, Way::Continue),
+        (Act::BeginningInTheWay, Way::Abort),
     ] {
         assert!(
             ran.iter().any(|t| t.act == act && t.way == way),
@@ -102,6 +109,16 @@ fn a_stop_is_crossed_by_its_kind_and_the_sandbox_is_put_back_as_it_stood() {
         !ran.iter().any(|t| t.act == Act::MergeAbort),
         "git refuses a merge abort in a rebase, so its ways on are nothing at all's"
     );
+    assert!(
+        !ran.iter().any(|t| t.act == Act::DetachedLook),
+        "git refuses a switch in a rebase"
+    );
+    let failed: Vec<&String> = ran
+        .iter()
+        .filter(|t| t.failed())
+        .map(|t| &t.label)
+        .collect();
+    assert!(failed.is_empty(), "{failed:?}");
     let after = tree(&sb.root);
     let moved: Vec<&String> = before
         .keys()

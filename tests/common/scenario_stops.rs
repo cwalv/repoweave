@@ -32,6 +32,15 @@
 //! An action git refuses changes nothing, so its ways on are those of nothing
 //! at all, and are not run again.
 //!
+//! Three deeds put down texts of their own, each conflict of the stop resolved
+//! first so that `--continue` goes past it: a file staged as one text and
+//! saved as another, and an untracked file, empty or holding the beginning of
+//! the one to come, where the way on writes a file. What the way on writes is
+//! learned by running it once with nothing in its way, and where it adds no
+//! file there is no such trial. After each run of rwv each of those texts
+//! must stand at its path, as the file or staged, or be held at that path by a
+//! commit, or by a restore point that what rwv printed names.
+//!
 //! Where the content check of `tests/common/scenario_content.rs` is on, each
 //! rwv run of a trial is held to it as well: no file content a checkout held
 //! before the run is lost by it. A person's own git action is not, as that
@@ -39,19 +48,22 @@
 //!
 //! A way on is held to what the step that reached the stop was allowed, but
 //! stranding, and to what the scenario's own later steps that end the
-//! operation declare. Beyond that a continue may strand in the
-//! stopped repo after a commit by hand or a replay finished with git, as a
-//! resolution replaces the commit it resolves, and after `git reset --hard` or `git rebase --skip`, which leave
+//! operation declare. Beyond that a continue may strand in the stopped repo
+//! after a commit by hand, a replay finished with git, or a conflict resolved
+//! for one of those three deeds, as a resolution replaces the commit it
+//! resolves, and after `git reset --hard` or `git rebase --skip`, which leave
 //! the stopped commit out under git's own `--continue` too. A continue may
-//! move back the pin of a member checked out on another branch, as the relock
-//! records where a checkout stands, and every pin where a resolution in the
-//! project repo chose the lock. After a checkout of another branch at a stop in
-//! a replay, either way on may strand in that repo, since git leaves the
-//! commit in the reflog only, too; what rwv prints must then name each commit
-//! it left out. What rwv says of a
-//! commit it left out is held instead: a line saying a re-pin dropped a commit
-//! already on the target must find that commit's change in the new pin. An
-//! abort may put any repo back and move any pin back.
+//! move back the pin of a member checked out on another branch or commit, as
+//! the relock records where a checkout stands, and every pin where a
+//! resolution in the project repo chose the lock. After a checkout of another
+//! branch at a stop in a replay, either way on may strand in that repo, since
+//! git leaves the commit in the reflog only, too; what rwv prints must then
+//! name each commit it left out. A checkout of another branch or commit may
+//! itself strand in that repo what only its detached HEAD held, as it does with
+//! git alone, where git's warning names the commit. What rwv says of a commit
+//! it left out is held instead: a line saying a re-pin dropped a commit already
+//! on the target must find that commit's change in the new pin. An abort may
+//! put any repo back and move any pin back.
 //!
 //! What it does not try: deleting the checkout where it is a primary's clone,
 //! which holds that machine's only store of the repo; a stop while a process
@@ -663,6 +675,22 @@ fn first_in_this_sandbox(root: &Path, kind: &Kind) -> bool {
         .insert((root.to_path_buf(), kind.clone()))
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Program {
+    Git,
+    Rwv,
+}
+
+impl Program {
+    /// The characters of a commit's id it prints at the least.
+    fn id_width(self) -> usize {
+        match self {
+            Program::Git => 7,
+            Program::Rwv => 12,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Ran {
     violations: Vec<(String, Violation)>,
@@ -684,9 +712,10 @@ impl Ran {
         after
     }
 
-    /// Each commit of `repo` a ref reached before an rwv run and none reaches
-    /// after it, which what the run printed, `said`, does not name: a commit
-    /// rwv leaves out is named where it is left.
+    /// Each commit of `repo` a ref reached before a run of `by` and none
+    /// reaches after it, which what the run printed, `said`, does not name: a
+    /// commit left out is named where it is left.
+    #[allow(clippy::too_many_arguments)]
     fn unnamed(
         &mut self,
         sandbox: &Sandbox,
@@ -694,6 +723,7 @@ impl Ran {
         after: &Snapshot,
         repo: Option<Repo>,
         label: &str,
+        by: Program,
         said: &str,
     ) {
         for left in scenario_invariants::stranded(sandbox, before, after, &[]) {
@@ -704,10 +734,12 @@ impl Ran {
             else {
                 continue;
             };
-            if Some(*in_repo) == repo && !said.contains(&commit[..12]) {
+            if Some(*in_repo) == repo && !said.contains(&commit[..by.id_width()]) {
                 self.unmet.push((
                     label.to_owned(),
-                    format!("rwv left {commit} out, and what it printed names it nowhere:\n{said}"),
+                    format!(
+                        "{by:?} left {commit} out, and what it printed names it nowhere:\n{said}"
+                    ),
                 ));
             }
         }
@@ -942,8 +974,27 @@ fn trial(
         sandbox,
         format!("{label} [{}]", acted.said),
         at_stop,
-        &by_hand,
+        &Allowance {
+            may_strand: stop
+                .acted_on
+                .filter(|_| looks_elsewhere(act))
+                .into_iter()
+                .collect(),
+            ..by_hand.clone()
+        },
     );
+    if looks_elsewhere(act) {
+        let git = Program::Git;
+        ran.unnamed(
+            sandbox,
+            at_stop,
+            &before,
+            stop.acted_on,
+            label,
+            git,
+            &acted.printed,
+        );
+    }
     let Some(mut args) = way_args(&stop.kind.verb, way) else {
         ran.unmet.push((
             label.to_owned(),
@@ -976,7 +1027,8 @@ fn trial(
             &allow,
         );
         if act == Act::CheckoutOther {
-            ran.unnamed(sandbox, &before, &after, stop.acted_on, label, &said);
+            let rwv = Program::Rwv;
+            ran.unnamed(sandbox, &before, &after, stop.acted_on, label, rwv, &said);
         }
         before = after;
         said_all.push_str(&format!("$ rwv {}\n{said}", args.join(" ")));
@@ -1078,7 +1130,7 @@ fn way_allowance(allowed: &Allowed, stop: &Stop, act: Act, way: Way) -> Allowanc
             if resolved && acted_on.is_some_and(Repo::is_project) {
                 allow.may_rewind.extend(Repo::MEMBERS);
             }
-            if act == Act::CheckoutOther {
+            if looks_elsewhere(act) {
                 allow.may_rewind.extend(acted_on);
             }
             if checked_out_at_a_replay {
@@ -1189,9 +1241,16 @@ fn resolves(act: Act) -> bool {
     )
 }
 
+/// Whether `act` takes the checkout to another commit, where git warns of
+/// each commit only its detached HEAD held, by name, and leaves it in the reflog.
+fn looks_elsewhere(act: Act) -> bool {
+    matches!(act, Act::CheckoutOther | Act::DetachedLook)
+}
+
 #[derive(Default)]
 struct Acted {
     said: String,
+    printed: String,
     refused: bool,
     texts: Vec<Text>,
 }
@@ -1223,7 +1282,7 @@ fn resolve(sandbox: &Sandbox, stop: &Stop) -> Option<Acted> {
             return Some(Acted {
                 said: said.join("; "),
                 refused: true,
-                texts: Vec::new(),
+                ..Acted::default()
             });
         }
     }
@@ -1322,6 +1381,7 @@ fn perform(sandbox: &Sandbox, stop: &Stop, act: Act, writes: &Writes) -> Option<
         let out = sandbox.git(&checkout, args);
         Acted {
             said: format!("git {}: {:?}", args.join(" "), out.status.code()),
+            printed: self::said(&out),
             refused: !out.status.success(),
             texts: Vec::new(),
         }
@@ -1391,7 +1451,7 @@ fn perform(sandbox: &Sandbox, stop: &Stop, act: Act, writes: &Writes) -> Option<
                     .collect::<Vec<_>>()
                     .join("; "),
                 refused: steps[0].refused,
-                texts: Vec::new(),
+                ..Acted::default()
             }
         }
         Act::StagedThenSaved => staged_then_saved(sandbox, stop, writes)?,

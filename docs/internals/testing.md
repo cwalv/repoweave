@@ -813,8 +813,10 @@ the `scenario` and `kill_matrix` binaries both run them.
 whose operation record stands after a step, and tries what a person may do
 there (`git reset --hard`, each of `git rebase --skip`, `--abort`, `--quit` and
 `--continue`, `git merge --abort`, a commit by hand, a checkout of another
-branch, the checkout's directory deleted, one side taken with nothing staged,
-the replay finished with git, or nothing), then `--continue` or `rwv abort`, holding every invariant after
+branch, a detached look at another commit, the checkout's directory deleted, one
+side taken with nothing staged, the replay finished with git, a file staged as
+one text and saved as another, an untracked file where the way on writes one, or
+nothing), then `--continue` or `rwv abort`, holding every invariant after
 each. The sandbox is copied aside at the stop and put back after every trial,
 so the scenario goes on from the stop as it stood. The module comment states
 how a stop's kind is told apart, what a way on is allowed, and what it does not
