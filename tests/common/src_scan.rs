@@ -4,14 +4,17 @@
 //! claims to pin, and drifts with it silently. These helpers hand a test the
 //! production lines of `src/` — comment lines dropped, `#[cfg(test)]`-gated
 //! items skipped by brace depth so a fixture quoting a forbidden shape is not
-//! read as a live use.
+//! read as a live use. A gated `mod <name>;` takes its file along, and what that
+//! declares, unless an ungated declaration reaches the file too; the module tree
+//! decides it, never a file's name.
 //!
 //! Residue, for anyone extending this: the comment filter is line-leading
 //! `//` only. A `/* … */` block and a trailing `// …` after code are both
 //! scanned as production text, so a needle sitting in one is a false positive
 //! a caller has to notice.
 
-use std::path::{Path, PathBuf};
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
 
 /// The crate's `src/` directory.
 pub fn src_dir() -> PathBuf {
@@ -33,17 +36,131 @@ impl SourceLine {
     }
 }
 
+/// A `mod <name>;` line, with what the attributes above it say.
+pub struct Declaration {
+    pub name: String,
+    pub path: Option<String>,
+    /// Each `cfg` attribute, as written.
+    pub cfgs: Vec<String>,
+}
+
+impl Declaration {
+    fn is_for_tests(&self) -> bool {
+        self.cfgs.iter().any(|cfg| gates_a_test(cfg))
+    }
+}
+
+fn gates_a_test(line: &str) -> bool {
+    line.starts_with("#[cfg(test)]") || line.starts_with("#[cfg(all(test,")
+}
+
+/// Every module `text` declares in a file of its own.
+pub fn declarations(text: &str) -> Vec<Declaration> {
+    let decl = regex::Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;").unwrap();
+    let path_attr = regex::Regex::new(r#"^\s*#\[path\s*=\s*"([^"]+)"\]"#).unwrap();
+    let mut out = Vec::new();
+    let (mut path, mut cfgs) = (None, Vec::new());
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(c) = path_attr.captures(line) {
+            path = Some(c[1].to_string());
+        } else if trimmed.starts_with("#[cfg(") {
+            cfgs.push(trimmed.to_string());
+        } else if let Some(c) = decl.captures(line) {
+            out.push(Declaration {
+                name: c[1].to_string(),
+                path: path.take(),
+                cfgs: std::mem::take(&mut cfgs),
+            });
+        } else if !trimmed.starts_with("#[") {
+            (path, cfgs) = (None, Vec::new());
+        }
+    }
+    out
+}
+
+/// Where rustc looks for a module declared in `file`: beside a `main.rs`,
+/// `lib.rs` or `mod.rs`, in a directory named after any other file, and
+/// relative to the declaring file's own directory for a `#[path]`.
+pub fn files_of(file: &Path, declared: &Declaration) -> Vec<PathBuf> {
+    let dir = file.parent().expect("a source file has a directory");
+    if let Some(path) = &declared.path {
+        return vec![dir.join(path)];
+    }
+    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let base = match stem {
+        "main" | "lib" | "mod" => dir.to_path_buf(),
+        _ => dir.join(stem),
+    };
+    let name = &declared.name;
+    vec![
+        base.join(format!("{name}.rs")),
+        base.join(name).join("mod.rs"),
+    ]
+}
+
+/// `path` with its `.` and `..` components folded away, by spelling alone.
+pub fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Of `files`, those a `#[cfg(test)]` declaration reaches and no declaration
+/// without one does. A file nothing declares is a root, never one of these.
+fn for_tests_only(files: &[PathBuf]) -> BTreeSet<PathBuf> {
+    let mut declared = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(file).expect("read source file");
+        for one in declarations(&text) {
+            let candidates = files_of(file, &one).into_iter().map(|at| lexical(&at));
+            let found = candidates.filter(|at| files.contains(at));
+            declared.extend(found.map(|at| (file, at, one.is_for_tests())));
+        }
+    }
+    let reached = |mut open: Vec<PathBuf>, through_test_gates: bool| {
+        let mut found = BTreeSet::new();
+        while let Some(file) = open.pop() {
+            if found.insert(file.clone()) {
+                let from = declared.iter().filter(|(by, ..)| **by == file);
+                let from = from.filter(|(.., for_tests)| through_test_gates || !for_tests);
+                open.extend(from.map(|(_, at, _)| at.clone()));
+            }
+        }
+        found
+    };
+    let is_root = |file: &&PathBuf| !declared.iter().any(|(_, at, _)| at == *file);
+    let in_production = reached(files.iter().filter(is_root).cloned().collect(), false);
+    let gated = declared.iter().filter(|(.., for_tests)| *for_tests);
+    let in_tests = reached(gated.map(|(_, at, _)| at.clone()).collect(), true);
+    &in_tests - &in_production
+}
+
 /// Every production line under `src/`, in a stable file order.
 pub fn production_lines() -> Vec<SourceLine> {
-    let src = src_dir();
+    production_lines_in(&src_dir())
+}
+
+/// [`production_lines`], of another directory of sources.
+pub fn production_lines_in(src: &Path) -> Vec<SourceLine> {
     let mut files = Vec::new();
-    collect_rust_files(&src, &mut files);
+    collect_rust_files(src, &mut files);
     files.sort();
+    let for_tests = for_tests_only(&files);
+    files.retain(|file| !for_tests.contains(file));
 
     let mut out = Vec::new();
     for file in &files {
         let rel = file
-            .strip_prefix(&src)
+            .strip_prefix(src)
             .expect("walked path is under src/")
             .to_string_lossy()
             .replace('\\', "/");
@@ -69,24 +186,37 @@ pub fn pause_points() -> std::collections::BTreeSet<String> {
 /// Every line under `src/` inside a `#[cfg(test)]`-gated item: the lines
 /// [`production_lines`] leaves out, comments included.
 pub fn test_region_lines() -> Vec<SourceLine> {
-    let src = src_dir();
+    test_region_lines_in(&src_dir())
+}
+
+/// [`test_region_lines`], of another directory of sources.
+pub fn test_region_lines_in(src: &Path) -> Vec<SourceLine> {
     let mut files = Vec::new();
-    collect_rust_files(&src, &mut files);
+    collect_rust_files(src, &mut files);
     files.sort();
+    let for_tests = for_tests_only(&files);
 
     let mut out = Vec::new();
     for file in &files {
         let rel = file
-            .strip_prefix(&src)
+            .strip_prefix(src)
             .expect("walked path is under src/")
             .to_string_lossy()
             .replace('\\', "/");
         let text = std::fs::read_to_string(file).expect("read source file");
+        if for_tests.contains(file) {
+            out.extend(text.lines().enumerate().map(|(n, text)| SourceLine {
+                file: rel.clone(),
+                line: n + 1,
+                text: text.to_string(),
+            }));
+            continue;
+        }
         let lines: Vec<&str> = text.lines().collect();
         let mut i = 0;
         while i < lines.len() {
             let trimmed = lines[i].trim_start();
-            if trimmed.starts_with("#[cfg(test)]") || trimmed.starts_with("#[cfg(all(test,") {
+            if gates_a_test(trimmed) {
                 let end = end_of_gated_item(&lines, i + 1);
                 out.extend((i..end).map(|n| SourceLine {
                     file: rel.clone(),
@@ -118,7 +248,7 @@ fn scan(rel: &str, text: &str, out: &mut Vec<SourceLine>) {
     let mut i = 0;
     while i < lines.len() {
         let trimmed = lines[i].trim_start();
-        if trimmed.starts_with("#[cfg(test)]") || trimmed.starts_with("#[cfg(all(test,") {
+        if gates_a_test(trimmed) {
             i = end_of_gated_item(&lines, i + 1);
             continue;
         }

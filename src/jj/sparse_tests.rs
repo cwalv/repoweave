@@ -55,7 +55,7 @@ struct Sparse {
 impl Sparse {
     fn new(rules: &[&str]) -> Self {
         let root = crate::tempdir().unwrap();
-        let top = std::fs::canonicalize(root.path()).unwrap();
+        let top = crate::path_spelling::resolve(root.path()).unwrap();
         let dir = top.join("r");
         std::fs::create_dir(&dir).unwrap();
         git(&dir, &["init", "-q", "-b", "main"]);
@@ -574,10 +574,12 @@ fn a_write_that_fails_at_any_step_leaves_jj_the_file_set_it_had() {
 /// objects, which nothing names, and jj's pins of its own.
 fn all_but_objects(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut found = everything(dir);
-    found.retain(|path, _| {
-        let own = [".git/objects", ".git/refs/jj/keep", ".jj"];
-        !own.iter().any(|within| path.starts_with(dir.join(within)))
-    });
+    let own = [".git/objects", ".git/refs/jj/keep", ".jj"].map(|within| dir.join(within));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "every path here is a join onto `dir`, so the prefix is lexical by construction"
+    )]
+    found.retain(|path, _| !own.iter().any(|within| path.starts_with(within)));
     found
 }
 

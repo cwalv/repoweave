@@ -2,7 +2,7 @@
 //! entry; what a person does on those between the rounds, and what `rwv undo`
 //! and `rwv abort` then do.
 
-use super::jj_log_test::{conflicting, entries_of, primary, project, run, stands};
+use super::jj_log_test::{conflicting, entries_of, primary, project, run};
 use super::jj_write_race_test::{git, write, Landing, APP};
 use crate::common::cleared_env;
 use crate::common::cli::describe;

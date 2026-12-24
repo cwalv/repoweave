@@ -1736,29 +1736,29 @@ disposable = [
     }
 
     #[derive(Debug, Clone, Copy, PartialEq)]
-    enum Comes {
-        ToBoth,
-        ToFirst,
-        ToSecond,
-        ToAsking,
+    enum ComesTo {
+        Both,
+        First,
+        Second,
+        Asking,
     }
 
     /// What two edits of one member come to, judged from the edits alone.
-    fn comes(first: &Edit, second: &Edit) -> Comes {
+    fn comes(first: &Edit, second: &Edit) -> ComesTo {
         use Edit::*;
         let further = |a: &str, b: &str| match (b.starts_with(a), a.starts_with(b)) {
-            (true, _) => Comes::ToSecond,
-            (_, true) => Comes::ToFirst,
-            _ => Comes::ToAsking,
+            (true, _) => ComesTo::Second,
+            (_, true) => ComesTo::First,
+            _ => ComesTo::Asking,
         };
         let placed = |edit: &Edit| matches!(edit, Move(_) | Back | Branch(_) | Track(_));
         match (first, second) {
-            _ if first == second => Comes::ToBoth,
+            _ if first == second => ComesTo::Both,
             (Move(a), Move(b)) => further(a, b),
             (Add(a), Add(b)) => further(&a.pin, &b.pin),
-            (Note(_), _) | (_, Note(_)) => Comes::ToBoth,
-            (Role(_), other) | (other, Role(_)) if placed(other) => Comes::ToBoth,
-            _ => Comes::ToAsking,
+            (Note(_), _) | (_, Note(_)) => ComesTo::Both,
+            (Role(_), other) | (other, Role(_)) if placed(other) => ComesTo::Both,
+            _ => ComesTo::Asking,
         }
     }
 
@@ -1813,17 +1813,17 @@ disposable = [
                 let (first, second) = (edits[0].get(name), edits[1].get(name));
                 let comes = match (first, second) {
                     (Some(first), Some(second)) => comes(first, second),
-                    _ => Comes::ToBoth,
+                    _ => ComesTo::Both,
                 };
-                if comes == Comes::ToAsking {
+                if comes == ComesTo::Asking {
                     to_ask.insert(name.clone());
                     continue;
                 }
-                if let Some(first) = first.filter(|_| comes != Comes::ToSecond) {
+                if let Some(first) = first.filter(|_| comes != ComesTo::Second) {
                     apply(&mut wanted, name, first);
                 }
-                let again = comes == Comes::ToBoth && first == second;
-                if let Some(second) = second.filter(|_| comes != Comes::ToFirst && !again) {
+                let again = comes == ComesTo::Both && first == second;
+                if let Some(second) = second.filter(|_| comes != ComesTo::First && !again) {
                     apply(&mut wanted, name, second);
                 }
             }

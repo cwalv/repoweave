@@ -129,7 +129,13 @@ fn made_between(
         let Some(tip) = tip else { continue };
         let commits = between(git, &Some(tip.clone()), &earlier_new)?;
         let moved_here = |other: &str| moved.iter().any(|m| m.moved.name == other);
-        let held = reached_by(git, &[HEADS, REMOTES], &[tip.clone()], &None, moved_here)?;
+        let held = reached_by(
+            git,
+            &[HEADS, REMOTES],
+            std::slice::from_ref(&tip),
+            &None,
+            moved_here,
+        )?;
         if commits.is_empty() || held.is_some() || found.iter().any(|m| m.tip == tip) {
             continue;
         }
@@ -1040,15 +1046,15 @@ impl Prepared {
         checkouts.map(|c| c.dir.clone()).collect()
     }
 
-    /// What is lost sight of is held for the entry `by` first, then all that
-    /// moves is written as one change, and last the records. jj's id of the
-    /// operation is given where one was made.
+    #[cfg(test)]
     pub(super) fn make(self, by: &str) -> Result<Option<String>, NotReverted> {
         self.make_noting(by, &mut false)
     }
 
-    /// [`Prepared::make`], saying in `wrote` whether anything of the store
-    /// may have been written when it fails.
+    /// What is lost sight of is held for the entry `by` first, then all that
+    /// moves is written as one change, and last the records. jj's id of the
+    /// operation is given where one was made. Where it fails, `wrote` says
+    /// whether anything of the store may have been written.
     pub(super) fn make_noting(
         self,
         by: &str,
@@ -1628,7 +1634,7 @@ mod tests {
         stands(&seat, "seat", &f.base, "");
         assert!(!seat.join("added").exists());
         assert_eq!(read(&seat, "moved"), lines("base", "end"));
-        assert_eq!(done.changes.brought, [seat.clone()]);
+        assert_eq!(done.changes.brought, std::slice::from_ref(&seat));
         agrees(&[&f.home, &seat], &done);
     }
 
@@ -2381,7 +2387,7 @@ mod tests {
         let log = crate::oplog::Log::at(dir.clone());
         let mut ids: Vec<_> = (0..2).map(|_| finished(&log)).collect();
         ids.sort();
-        log_ref::hold(&f.home, &ids[0], &[f.unseen.clone()]).unwrap();
+        log_ref::hold(&f.home, &ids[0], std::slice::from_ref(&f.unseen)).unwrap();
         log_ref::hold(&f.home, &ids[1], &[f.base.clone(), f.next.clone()]).unwrap();
         let held = |id: &String| git(&f.home, &["rev-parse", &format!("refs/rwv/log/{id}")]);
         let last_copies = [held(&ids[0])];

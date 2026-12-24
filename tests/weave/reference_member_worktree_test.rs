@@ -66,7 +66,8 @@ fn commit_file(repo: &Path, filename: &str, content: &str, msg: &str) -> String 
 }
 
 /// Everything about the canonical clone a workweave could disturb: its HEAD,
-/// every ref, its working tree and its status.
+/// every ref but those jj and the operation log keep commits by, its working
+/// tree and its status.
 #[derive(Debug, PartialEq, Eq)]
 struct CanonicalFingerprint {
     head: String,
@@ -81,7 +82,12 @@ fn fingerprint(canonical: &Path) -> CanonicalFingerprint {
         head: common::git_in(canonical, &["rev-parse", "HEAD"]),
         refs: common::git_in(
             canonical,
-            &["for-each-ref", "--format=%(refname) %(objectname)"],
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "--exclude=refs/jj/",
+                "--exclude=refs/rwv/log/",
+            ],
         ),
         worktree_file: std::fs::read_to_string(canonical.join("REF")).unwrap_or_default(),
         status: common::git_in(canonical, &["status", "--porcelain"]),

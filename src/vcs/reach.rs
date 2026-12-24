@@ -192,6 +192,7 @@ impl StoreView {
     }
 
     /// Every commit a ref names, or a checkout on no branch stands on.
+    #[cfg(feature = "jj-engine")]
     pub(crate) fn named_commits(&self) -> Vec<CommitId> {
         commits_of(&self.every_ref())
     }

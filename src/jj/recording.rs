@@ -806,7 +806,7 @@ fn refuse_unsettled(log: &Log) -> anyhow::Result<()> {
         let killed = |head: &entry::Head| {
             head.stands == Stands::Open && log.runs(&head.id) == crate::liveness::Runs::No
         };
-        if left.why.head.as_ref().is_none_or(killed) {
+        if left.why.head.as_deref().is_none_or(killed) {
             crate::refuse!(RefusalKind::UnreadableLogEntry, "{left}");
         }
     }

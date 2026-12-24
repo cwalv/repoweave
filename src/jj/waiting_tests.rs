@@ -85,7 +85,7 @@ fn copies(dir: &Path, main: &str) -> Copied {
 impl Seat {
     fn new(base: Files<'_>, ahead: Files<'_>, topic: &[(&str, Files<'_>)]) -> Self {
         let root = crate::tempdir().unwrap();
-        let top = std::fs::canonicalize(root.path()).unwrap();
+        let top = crate::path_spelling::resolve(root.path()).unwrap();
         let (home, dir, twin) = (top.join("home"), top.join("side"), top.join("twin"));
         std::fs::create_dir(&home).unwrap();
         git(&home, &["init", "-q", "-b", "main"]);

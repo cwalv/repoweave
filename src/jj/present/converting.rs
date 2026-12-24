@@ -174,7 +174,7 @@ impl Converting {
             .await
             .map_err(|e| unread(e.into()))?;
         let file = self
-            .convert(|converter| converter.to_file(at, &stored))
+            .convert(|converter| converter.written(at, &stored))
             .map_err(|e| unread(e.into()))?;
         Ok(Box::pin(futures::io::Cursor::new(file)))
     }
@@ -282,7 +282,7 @@ impl Backend for Converting {
                 return Ok(FileId::from_bytes(held.as_bytes()));
             }
             let stored = self
-                .convert(|converter| converter.to_git(at, &mut InPlace(contents)))
+                .convert(|converter| converter.stored(at, &mut InPlace(contents)))
                 .map_err(unwritten)?;
             self.real()
                 .write_file(path, &mut futures::io::Cursor::new(stored))
@@ -615,9 +615,9 @@ impl LockedCopy {
             };
             // A clean program takes a file with markers for new content, which would end the
             // conflict, so the markers are looked for before one runs.
-            let mut now = parse(&converter.to_git_unfiltered(path, &mut &bytes[..])?)?;
+            let mut now = parse(&converter.stored_unfiltered(path, &mut &bytes[..])?)?;
             if now.is_resolved() {
-                now = parse(&converter.to_git(path, &mut &bytes[..])?)?;
+                now = parse(&converter.stored(path, &mut &bytes[..])?)?;
             }
             let value = match now.into_resolved() {
                 Ok(None) => Merge::absent(),
@@ -672,7 +672,7 @@ impl LockedCopy {
             if stands && conversion.converter.rewrites(path)? {
                 let what = format!("write the conflict in {path}");
                 let shown = std::fs::read(&file).or_failed(&what)?;
-                let converted = conversion.converter.to_file(path, &shown)?;
+                let converted = conversion.converter.written(path, &shown)?;
                 std::fs::write(&file, converted).or_failed(&what)?;
             }
         }
@@ -888,7 +888,7 @@ pub(in crate::jj) fn prepare(
             continue;
         };
         let stored = index::text(&git, gix::ObjectId::from_bytes_or_panic(id.as_bytes()))?;
-        let converted = converter.to_file(&path, &stored)?;
+        let converted = converter.written(&path, &stored)?;
         if converter.runs_a_program(&path)? {
             let what = format!("write {path}");
             if ready.dir.is_none() {
@@ -973,7 +973,7 @@ pub(in crate::jj) fn repairs(ws: &Workspace, dir: &Path) -> Result<Repairs, VcsE
                 .is_some_and(|entry| seen.is_some_and(|seen| seen.size != entry.stat.size));
             if of_another_size
                 && converter
-                    .to_git(&path, &mut &file[..])
+                    .stored(&path, &mut &file[..])
                     .is_ok_and(|now| now == stored)
             {
                 found.push(Repair {
@@ -987,12 +987,12 @@ pub(in crate::jj) fn repairs(ws: &Workspace, dir: &Path) -> Result<Repairs, VcsE
             continue;
         }
         let is_what_git_stores = converter
-            .to_git(&path, &mut &file[..])
+            .stored(&path, &mut &file[..])
             .map_or(true, |stored| stored == file);
         if !is_what_git_stores {
             continue;
         }
-        let converted = converter.to_file(&path, &file)?;
+        let converted = converter.written(&path, &file)?;
         if converted == file {
             continue;
         }

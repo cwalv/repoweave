@@ -96,11 +96,16 @@ impl ScratchRoot {
                 Ok(inside) => spelled_out(&weave.join(inside)),
                 Err(_) => spelled_out(path),
             };
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a path is mirrored by its spelling, so what lies above it is asked of the spelling"
+            )]
             let beside = path
                 .ancestors()
                 .take_while(|at| !weave.starts_with(at))
-                .last();
-            if let Some(beside) = beside.filter(|at| !at.starts_with(&weave) && at.exists()) {
+                .last()
+                .filter(|at| !at.starts_with(&weave) && at.exists());
+            if let Some(beside) = beside {
                 link(beside, &mirrored(beside))?;
             }
         }

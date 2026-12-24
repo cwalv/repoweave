@@ -12,7 +12,7 @@ const LISTED: [&str; 1] = ["jj/by_git.rs"];
 fn only_the_named_files_of_the_jj_engine_run_git() {
     let runs_git: Vec<_> = production_lines()
         .into_iter()
-        .filter(|line| line.file.starts_with("jj/") && !line.file.ends_with("tests.rs"))
+        .filter(|line| line.file.starts_with("jj/"))
         .filter(|line| RUNS_GIT.iter().any(|needle| line.text.contains(needle)))
         .collect();
     let elsewhere: Vec<String> = runs_git

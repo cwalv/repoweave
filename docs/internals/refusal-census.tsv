@@ -178,8 +178,8 @@ src/integrations/static_files.rs	(untokened:integration-channel)	-	1
 src/integrations/uv_workspace.rs	(untokened:integration-channel)	-	3
 src/jj/recording.rs	unreadable-log-entry	tests/weave/leave_test.rs	1
 src/jj/undo.rs	undo-failed	-	1
-src/land.rs	(bare)	-	1
 src/land.rs	(untokened:internal-invariant)	-	1
+src/land.rs	(untokened:owed)	-	1
 src/land.rs	alignment unaligned	-	1
 src/land.rs	history not fast-forward	tests/scenario/one_run_landing_test.rs	1
 src/land.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1

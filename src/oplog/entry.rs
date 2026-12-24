@@ -409,7 +409,7 @@ impl Read {
     pub(crate) fn named(self, file: &Path) -> Read {
         let head = match &self {
             Read::Entry(entry) => Some(&entry.head),
-            Read::Unreadable(why) => why.head.as_ref(),
+            Read::Unreadable(why) => why.head.as_deref(),
         };
         match head.filter(|head| file.file_stem() != Some(OsStr::new(&head.id))) {
             Some(head) => Read::Unreadable(Why {
@@ -426,7 +426,7 @@ impl Read {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Why {
     /// The head, where that can be read and believed.
-    pub(crate) head: Option<Head>,
+    pub(crate) head: Option<Box<Head>>,
     /// The release that wrote it, where it says so.
     pub(crate) release: Option<String>,
     pub(crate) detail: String,
@@ -523,8 +523,8 @@ fn versioned<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, Why> {
         .get("release")
         .and_then(|r| r.as_str())
         .map(str::to_owned);
-    let why = |head, detail| Why {
-        head,
+    let why = |head: Option<Head>, detail| Why {
+        head: head.map(Box::new),
         release: release.clone(),
         detail,
     };

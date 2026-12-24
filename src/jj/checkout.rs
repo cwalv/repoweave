@@ -1234,7 +1234,7 @@ impl CheckoutOps for JjCheckout {
         let staged = index::staged(&index::open(&repo)?);
         let mut outcomes = Vec::new();
         for (path, captured) in changes {
-            let name = path.to_string_lossy().replace('\\', "/");
+            let name = crate::path_spelling::weave_relative(path);
             if staged.get(&name) != committed.get(&name) {
                 outcomes.push(DiscardOutcome::HoldsUncapturedChange);
                 continue;

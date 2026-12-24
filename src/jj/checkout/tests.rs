@@ -1071,6 +1071,30 @@ fn a_discarded_change_puts_a_converted_file_back_as_git_writes_it() {
 
 #[cfg(unix)]
 #[test]
+fn a_backslash_in_a_name_is_no_directory_to_a_stage_or_a_discard() {
+    let f = Fixture::new();
+    let name = r"odd\name";
+    put_file(&f.seat, name, "committed\n");
+    git(&f.seat, &["add", name]);
+    git(&f.seat, &["commit", "-qm", "an odd name"]);
+    let staged = crate::vcs::Staging::Content {
+        path: Path::new(name),
+        bytes: b"staged\n",
+    };
+    f.open().stage(staged).unwrap();
+    assert_eq!(git(&f.seat, &["show", &format!(":{name}")]), "staged");
+    assert_eq!(git(&f.seat, &["ls-files", "odd"]), "");
+    git(&f.seat, &["reset", "-q"]);
+
+    put_file(&f.seat, name, "generated\n");
+    let changes = [(Path::new(name), &b"generated\n"[..])];
+    let (outcomes, _) = f.open().discard_captured(&changes).unwrap();
+    assert_eq!(outcomes, [DiscardOutcome::Discarded]);
+    assert_eq!(text(&f.seat, name).as_deref(), Some("committed\n"));
+}
+
+#[cfg(unix)]
+#[test]
 fn a_discard_reads_and_writes_nothing_through_a_linked_directory() {
     let f = Fixture::new();
     let away = LinkedAway::of(&f);

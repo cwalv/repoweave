@@ -33,7 +33,7 @@ fn checkouts(l: &Landing) -> Vec<PathBuf> {
     all
 }
 
-fn files_below(top: &Path, dir: &Path, all: &mut World) {
+fn files_below(dir: &Path, all: &mut World) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let at = entry.unwrap().path();
         let name = at.file_name().unwrap().to_str().unwrap();
@@ -41,7 +41,7 @@ fn files_below(top: &Path, dir: &Path, all: &mut World) {
             continue;
         }
         if at.is_dir() {
-            files_below(top, &at, all);
+            files_below(&at, all);
         } else {
             let text = String::from_utf8_lossy(&std::fs::read(&at).unwrap()).into_owned();
             all.insert(format!("content {}", at.display()), text);
@@ -57,7 +57,7 @@ pub(super) fn all(l: &Landing) -> World {
         all.insert(format!("index {}", dir.display()), index);
         let status = git(&dir, &["status", "--porcelain"]);
         all.insert(format!("status {}", dir.display()), status);
-        files_below(&dir, &dir, &mut all);
+        files_below(&dir, &mut all);
     }
     all
 }
@@ -1293,6 +1293,10 @@ fn a_file_changed_after_an_undo_planned_to_put_it_back_keeps_what_was_written() 
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test acting as the process that drives the pause"
+)]
 #[test]
 fn an_undo_killed_after_the_entry_it_takes_back_was_taken_back_is_withdrawn() {
     for landing_instead in [false, true] {

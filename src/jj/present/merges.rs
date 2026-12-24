@@ -271,7 +271,7 @@ impl<'r> Merger<'r> {
                 if code != Some(0) {
                     let how = match &ended {
                         Ok(out) => out.status.to_string(),
-                        Err(e) => e.to_string(),
+                        Err(e) => format!("{e:#}"),
                     };
                     let said = format!("{path}: merge driver {} failed: {how}\n", driver.name);
                     self.said.push_str(&said);

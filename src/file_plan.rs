@@ -127,8 +127,13 @@ impl Draft {
 
     /// Have the directory at `path` gone where nothing is to stand in it.
     pub(crate) fn remove_empty_folder(&mut self, path: &Path) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "every path of a plan is a join onto one root, so the prefix is lexical by construction"
+        )]
+        let is_within = |file: &FileChange| file.path.starts_with(path);
         let mut drafted = self.files.iter().filter(|file| file.new.is_some());
-        if drafted.any(|file| file.path.starts_with(path)) || path.is_symlink() {
+        if drafted.any(is_within) || path.is_symlink() {
             return;
         }
         let Ok(mut entries) = std::fs::read_dir(path) else {

@@ -71,9 +71,8 @@ fn the_next_command_that_writes_says_whether_it_finished_a_restore_or_put_it_bac
             &weave.ws,
         ));
         assert_eq!(weave.read("b.txt"), EDITED, "{point}: {said}");
-        assert_eq!(
+        assert!(
             weave.backup_names().contains(&taken_back(&name)),
-            true,
             "{point}: {said}"
         );
     }

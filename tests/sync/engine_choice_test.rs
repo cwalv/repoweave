@@ -102,7 +102,7 @@ mod in_a_build_with_both {
     }
 
     fn landed(s: &Stopped) {
-        let shown = common::git_in(&s.primary.join(APP), &["show", "main:shared.txt"]);
+        let shown = common::git_in(s.primary.join(APP), &["show", "main:shared.txt"]);
         assert_eq!(shown, "both");
         assert!(!s.seat.join(".rwv-op").exists());
     }

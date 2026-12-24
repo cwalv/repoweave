@@ -1493,7 +1493,7 @@ mod tests {
                 .unwrap()
         };
         assert!(merged.is_empty(), "{merged:?}");
-        let [base_stage, ours_stage, theirs_stage] = conflicts["f"].clone();
+        let [base_stage, ours_stage, theirs_stage] = conflicts["f"];
         assert_eq!(base_stage.unwrap().1, blob("base"));
         assert_eq!(ours_stage.unwrap().1, blob(sides[0].as_str()));
         assert_eq!(theirs_stage.unwrap().1, blob(sides[1].as_str()));

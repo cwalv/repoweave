@@ -1225,6 +1225,32 @@ fn discard_captured_change_discards_a_change_the_working_file_is_all_of() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_backslash_in_a_name_is_no_directory_to_a_stage_or_a_discard() {
+    let repo = init_repo();
+    let at = repo.path();
+    let name = r"odd\name";
+    fs::write(at.join(name), "committed").unwrap();
+    common::git_in(at, &["add", "--", name]);
+    common::git_in(at, &["commit", "-qm", "an odd name"]);
+    let open = git_vcs().open(at).unwrap();
+    let staged = repoweave::vcs::Staging::Content {
+        path: Path::new(name),
+        bytes: b"staged",
+    };
+    open.stage(staged).unwrap();
+    assert_eq!(common::git_in(at, &["show", &format!(":{name}")]), "staged");
+    assert_eq!(common::git_in(at, &["ls-files", "odd"]), "");
+    common::git_in(at, &["reset", "-q"]);
+
+    fs::write(at.join(name), "generated").unwrap();
+    let changes = [(Path::new(name), &b"generated"[..])];
+    let (outcomes, _) = open.discard_captured(&changes).unwrap();
+    assert_eq!(outcomes, [DiscardOutcome::Discarded]);
+    assert_eq!(fs::read_to_string(at.join(name)).unwrap(), "committed");
+}
+
 /// A byte the caller did not capture is never discarded: not one the working
 /// file gained since, and not a staged version the working file does not show.
 #[test]

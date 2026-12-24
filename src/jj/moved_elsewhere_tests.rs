@@ -47,7 +47,7 @@ pub(super) fn two_checkouts() -> Two {
 
 pub(super) fn two_checkouts_of(then: impl FnOnce(&Path, &Path)) -> Two {
     let tmp = crate::tempdir().unwrap();
-    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let root = crate::path_spelling::resolve(tmp.path()).unwrap();
     let (home, side) = (root.join("home"), root.join("side"));
     std::fs::create_dir(&home).unwrap();
     git(&home, &["init", "-q", "-b", "main"]);

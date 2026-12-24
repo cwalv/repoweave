@@ -161,7 +161,11 @@ fn a_commit_a_branch_held_and_only_the_log_holds_now_is_stranded() {
             log_holds(&sandbox, &dir, &[&side], "one round");
             sandbox.git_ok(&dir, &["update-ref", "-d", held_at]);
         };
-        assert_eq!(stranded_by(&sandbox, gone), [side.clone()], "{held_at}");
+        assert_eq!(
+            stranded_by(&sandbox, gone),
+            std::slice::from_ref(&side),
+            "{held_at}"
+        );
         sandbox.git_ok(&dir, &["update-ref", "-d", LOG]);
     }
 }

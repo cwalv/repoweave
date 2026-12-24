@@ -10,9 +10,9 @@
 //!
 //! **Why this is structural rather than behavioral.** A message that spelled
 //! `origin` in core and one that got it from the backend render byte-identical
-//! against the git backend, which is the only backend that exists — so no
+//! against either backend, since both name a remote as git does — so no
 //! assertion on output can tell them apart. The distinguishing input would be
-//! a second backend naming its remote something else, and there is none to
+//! a backend naming its remote something else, and there is none to
 //! drive. That is what licenses reading the source instead.
 //!
 //! **Scope, and therefore the blind spots.** This reads non-comment lines of
@@ -30,9 +30,10 @@ use crate::common;
 
 use common::src_scan;
 
-/// The backend module. It owns the remote's name; spelling it there is the
-/// whole point of having a seam.
-const BACKEND_MODULE: &str = "git.rs";
+/// The backend modules that name what git keeps: the git engine's, and the jj
+/// engine's face to git. They own the remote's name; spelling it there is the
+/// whole point of having a seam. The rest of the jj engine is read like core.
+const BACKEND_MODULES: [&str; 2] = ["git.rs", "jj/present/"];
 
 /// The name git gives a repo's first remote. Written here rather than imported
 /// because the backend holds it privately — which is the property this test
@@ -68,7 +69,8 @@ fn is_word_byte(b: u8) -> bool {
 fn core_does_not_spell_a_remote_name() {
     let mut failures = Vec::new();
     for line in src_scan::production_lines() {
-        if line.file == BACKEND_MODULE || !spells_the_remote_name(&line.text) {
+        let owns_it = BACKEND_MODULES.iter().any(|at| line.file.starts_with(at));
+        if owns_it || !spells_the_remote_name(&line.text) {
             continue;
         }
         failures.push(format!("{}: {}", line.site(), line.text.trim()));

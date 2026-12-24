@@ -22,6 +22,7 @@
 //! in — the dep-info file cargo writes beside it, listing every source file
 //! that binary compiled — and must find this file.
 
+use crate::common::src_scan::{declarations, files_of, lexical, Declaration};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -34,23 +35,6 @@ fn rel(root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/")
-}
-
-/// `path` with its `.` and `..` components folded away, by spelling alone:
-/// the same file reached through `tests/<area>/../common` and through
-/// `tests/common` is one entry.
-fn lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -67,48 +51,6 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// A `mod <name>;` line and the `#[path]` attribute above it, if any.
-fn declarations(text: &str) -> Vec<(String, Option<String>)> {
-    let decl = regex::Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;").unwrap();
-    let path_attr = regex::Regex::new(r#"^\s*#\[path\s*=\s*"([^"]+)"\]"#).unwrap();
-    let mut out = Vec::new();
-    let mut pending_path = None;
-    for line in text.lines() {
-        if let Some(c) = path_attr.captures(line) {
-            pending_path = Some(c[1].to_string());
-            continue;
-        }
-        if let Some(c) = decl.captures(line) {
-            out.push((c[1].to_string(), pending_path.take()));
-            continue;
-        }
-        if !line.trim_start().starts_with("#[") {
-            pending_path = None;
-        }
-    }
-    out
-}
-
-/// Where rustc looks for `mod name;` declared in `file`: beside a `main.rs`
-/// or `mod.rs`, in a directory named after any other file, and relative to
-/// the declaring file's own directory for a `#[path]`.
-fn resolve(file: &Path, name: &str, path_attr: Option<&str>) -> Vec<PathBuf> {
-    let dir = file.parent().expect("a source file has a directory");
-    if let Some(p) = path_attr {
-        return vec![dir.join(p)];
-    }
-    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let base = if stem == "main" || stem == "mod" {
-        dir.to_path_buf()
-    } else {
-        dir.join(stem)
-    };
-    vec![
-        base.join(format!("{name}.rs")),
-        base.join(name).join("mod.rs"),
-    ]
-}
-
 #[derive(Default)]
 struct Walk {
     /// Each file a binary reaches, and the binaries that reach it.
@@ -116,7 +58,13 @@ struct Walk {
     missing: Vec<String>,
 }
 
-fn walk_binary(binary: &str, root_file: &Path, walk: &mut Walk, root: &Path) {
+fn walk_binary(
+    binary: &str,
+    root_file: &Path,
+    walk: &mut Walk,
+    root: &Path,
+    follows: fn(&Declaration) -> bool,
+) {
     let mut stack = vec![root_file.to_path_buf()];
     let mut seen = BTreeSet::new();
     while let Some(file) = stack.pop() {
@@ -130,8 +78,8 @@ fn walk_binary(binary: &str, root_file: &Path, walk: &mut Walk, root: &Path) {
             .insert(binary.to_string());
         let text = std::fs::read_to_string(&file)
             .unwrap_or_else(|e| panic!("{} is readable: {e}", file.display()));
-        for (name, path_attr) in declarations(&text) {
-            let candidates = resolve(&file, &name, path_attr.as_deref());
+        for declared in declarations(&text).iter().filter(|one| follows(one)) {
+            let (name, candidates) = (&declared.name, files_of(&file, declared));
             match candidates.iter().find(|c| c.is_file()) {
                 Some(found) => stack.push(found.clone()),
                 None => walk.missing.push(format!(
@@ -167,11 +115,11 @@ fn binaries(tests: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-fn walk(root: &Path) -> Walk {
+fn walk(root: &Path, follows: fn(&Declaration) -> bool) -> Walk {
     let tests = root.join("tests");
     let mut walk = Walk::default();
     for (name, file) in binaries(&tests) {
-        walk_binary(&name, &file, &mut walk, root);
+        walk_binary(&name, &file, &mut walk, root, follows);
     }
     walk
 }
@@ -180,7 +128,7 @@ fn findings(root: &Path) -> Vec<String> {
     let tests = root.join("tests");
     let common = tests.join("common");
     let fixtures = tests.join("fixtures");
-    let walk = walk(root);
+    let walk = walk(root, |_| true);
     let mut out = walk.missing.clone();
     for (_, file) in binaries(&tests) {
         if file.parent() == Some(tests.as_path()) {
@@ -264,6 +212,12 @@ fn compiled_into_this_binary(root: &Path, binary: &str) -> BTreeSet<PathBuf> {
         .collect()
 }
 
+/// Whether this build has the engine the module `declared` is for.
+fn is_in_this_build(declared: &Declaration) -> bool {
+    let needs_jj = |cfg: &String| cfg.contains("feature = \"jj-engine\"");
+    cfg!(feature = "jj-engine") || !declared.cfgs.iter().any(needs_jj)
+}
+
 #[test]
 fn the_walk_agrees_with_what_rustc_compiled_into_this_binary() {
     let root = member_root();
@@ -271,7 +225,7 @@ fn the_walk_agrees_with_what_rustc_compiled_into_this_binary() {
         .split_once("::")
         .expect("this test is a module of an area binary");
     let this_file = root.join("tests").join(binary).join(format!("{module}.rs"));
-    let walk = walk(&root);
+    let walk = walk(&root, is_in_this_build);
     let walked: BTreeSet<PathBuf> = walk
         .reached
         .iter()

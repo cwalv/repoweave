@@ -125,18 +125,11 @@ fn a_partial_clone_without_trees_is_refused() {
 
 #[test]
 fn a_reftable_repository_is_refused_and_leaves_no_jj_behind() {
-    let probe = crate::tempdir().unwrap();
-    let out = git_command_in_test()
-        .args(["init", "-q", "--ref-format=reftable"])
-        .current_dir(probe.path())
-        .output()
-        .unwrap();
-    if !out.status.success() {
-        crate::report_skip("git before 2.45 creates no reftable repository");
-        return;
+    let storages = crate::git::ref_storages().into_iter();
+    for reftable in storages.filter(|init| !init.is_empty()) {
+        let (_root, dir) = repo(reftable);
+        refused_at_open(&dir, "reftable");
     }
-    let (_root, dir) = repo(&["--ref-format=reftable"]);
-    refused_at_open(&dir, "reftable");
 }
 
 #[cfg(unix)]

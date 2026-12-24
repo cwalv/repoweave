@@ -937,7 +937,9 @@ pub(super) fn jj_new(dir: &Path, path: &str, resolved: Option<&str>) {
     });
 }
 
-const STOPS: [(&str, fn(&Twins) -> Integrated, &[&str]); 3] = [
+type Stops = fn(&Twins) -> Integrated;
+
+const STOPS: [(&str, Stops, &[&str]); 3] = [
     ("merge", Twins::merge, &["merge", "--continue"]),
     ("replay", Twins::replay, &["rebase", "--continue"]),
     ("copy", Twins::copy, &["cherry-pick", "--continue"]),

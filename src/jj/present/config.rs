@@ -191,7 +191,7 @@ pub(in crate::jj) fn set_upstream(
         ] {
             match value {
                 Some(value) => {
-                    file.set_raw_value_by("branch", Some(branch.into()), key.to_owned(), value)
+                    file.set_raw_value_by("branch", Some(branch.into()), key, value)
                         .map_err(|e| failed(format!("set branch.{branch}.{key}"), e))?;
                 }
                 None => {
@@ -218,7 +218,7 @@ pub(in crate::jj) fn add_remote(common_dir: &Path, name: &str, url: &str) -> Res
             ("url", url.to_owned()),
             ("fetch", format!("+refs/heads/*:refs/remotes/{name}/*")),
         ] {
-            file.set_raw_value_by("remote", Some(name.into()), key.to_owned(), value.as_str())
+            file.set_raw_value_by("remote", Some(name.into()), key, value.as_str())
                 .map_err(|e| failed(format!("set remote.{name}.{key}"), e))?;
         }
         Ok(())
@@ -235,7 +235,7 @@ pub(in crate::jj) fn repoint_remote(
         if file.string_by("remote", Some(name.into()), "url").is_none() {
             return Err(failed(format!("repoint remote {name}"), "no such remote"));
         }
-        file.set_raw_value_by("remote", Some(name.into()), "url".to_owned(), url)
+        file.set_raw_value_by("remote", Some(name.into()), "url", url)
             .map(drop)
             .map_err(|e| failed(format!("set remote.{name}.url"), e))
     })

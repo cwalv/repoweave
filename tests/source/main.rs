@@ -95,6 +95,7 @@ mod selection_witness_seal_test;
 mod skip_report_visibility_test;
 mod source_classification_single_read_test;
 mod spawned_cargo_cache_server_test;
+mod src_scan_test;
 mod state_file_publish_audit_test;
 mod state_path_seal_test;
 mod stdout_single_writer_test;

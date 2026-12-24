@@ -293,7 +293,7 @@ impl<'r> Converter<'r> {
         self.honoured(path)?;
         if is_file(mode) && self.asks_git(path)? {
             let stored = index::text(&self.git, id)?;
-            self.to_file(path, &stored)?;
+            self.written(path, &stored)?;
         }
         Ok(())
     }
@@ -326,7 +326,7 @@ impl<'r> Converter<'r> {
         }
         let top = self.git.workdir().expect("a checkout has files");
         let file = std::fs::read(top.join(path)).or_failed(&format!("read {path}"))?;
-        let holds = self.blob_id(&file)? == entry.id && self.to_git(path, &mut &file[..]).is_err();
+        let holds = self.blob_id(&file)? == entry.id && self.stored(path, &mut &file[..]).is_err();
         Ok(holds.then_some(entry.id))
     }
 
@@ -381,7 +381,7 @@ impl<'r> Converter<'r> {
         path: &str,
         held: &[u8],
     ) -> Result<bool, VcsError> {
-        let Ok(converted) = self.to_git(path, &mut &held[..]) else {
+        let Ok(converted) = self.stored(path, &mut &held[..]) else {
             return Ok(false);
         };
         if converted == held {
@@ -393,14 +393,14 @@ impl<'r> Converter<'r> {
         if !reads_as_utf16 && self.comes_back(path, held) {
             return Ok(false);
         }
-        let again = self.to_git(path, &mut &converted[..]);
+        let again = self.stored(path, &mut &converted[..]);
         Ok(again.is_ok_and(|again| again == converted) || self.comes_back(path, &converted))
     }
 
     /// Whether git stores `stored` again for the file it writes of it.
     fn comes_back(&mut self, path: &str, stored: &[u8]) -> bool {
-        self.to_file(path, stored)
-            .and_then(|file| self.to_git(path, &mut &file[..]))
+        self.written(path, stored)
+            .and_then(|file| self.stored(path, &mut &file[..]))
             .is_ok_and(|again| again == stored)
     }
 
@@ -415,7 +415,7 @@ impl<'r> Converter<'r> {
     }
 
     /// What git stores for the file `path`, which holds `from`.
-    pub(in crate::jj) fn to_git(
+    pub(in crate::jj) fn stored(
         &mut self,
         path: &str,
         mut from: &mut dyn Read,
@@ -483,8 +483,8 @@ impl<'r> Converter<'r> {
         Ok(out)
     }
 
-    /// [`Converter::to_git`] with no filter program run.
-    pub(in crate::jj) fn to_git_unfiltered(
+    /// [`Converter::stored`] with no filter program run.
+    pub(in crate::jj) fn stored_unfiltered(
         &mut self,
         path: &str,
         from: &mut dyn Read,
@@ -492,14 +492,14 @@ impl<'r> Converter<'r> {
         self.look_above(path)?;
         let ours = std::mem::take(&mut self.options.drivers);
         let gixs = std::mem::take(&mut self.pipeline.options_mut().drivers);
-        let done = self.to_git(path, from);
+        let done = self.stored(path, from);
         self.options.drivers = ours;
         self.pipeline.options_mut().drivers = gixs;
         done
     }
 
     /// What git writes to the file `path` where it stores `stored`.
-    pub(in crate::jj) fn to_file(
+    pub(in crate::jj) fn written(
         &mut self,
         path: &str,
         stored: &[u8],
@@ -620,7 +620,7 @@ impl<'r> Converter<'r> {
         file_reads::is_read(&at);
         let mut file = std::fs::File::open(&at).or_failed(&format!("read {path}"))?;
         // A file git cannot store reads as edited in `git status` too.
-        let Ok(stored) = self.to_git(path, &mut file) else {
+        let Ok(stored) = self.stored(path, &mut file) else {
             return Ok(Some(false));
         };
         Ok((self.blob_id(&stored)? != entry.id).then_some(false))

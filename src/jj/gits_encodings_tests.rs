@@ -194,7 +194,7 @@ fn a_file_its_encoding_does_not_read_is_named_with_what_to_do_and_git_refuses_it
 
         let opened = gix::open(&repo.dir).unwrap();
         let mut converter = Converter::of_checkout(&opened).unwrap();
-        let refused = format!("{:#}", converter.to_git("f", &mut &bytes[..]).unwrap_err());
+        let refused = format!("{:#}", converter.stored("f", &mut &bytes[..]).unwrap_err());
         for part in [
             "store f as git does: git cannot store it either",
             &format!("working-tree-encoding={name}: "),
@@ -417,8 +417,8 @@ fn where_no_git_is_installed_the_refusal_names_the_file() {
         let git = super::gix_at(std::path::Path::new(&dir)).unwrap();
         let mut converter = Converter::of_checkout(&git).unwrap();
         for done in [
-            converter.to_git("f.latin", &mut &b"h\xe9\n"[..]),
-            converter.to_file("f.latin", "h\u{e9}\n".as_bytes()),
+            converter.stored("f.latin", &mut &b"h\xe9\n"[..]),
+            converter.written("f.latin", "h\u{e9}\n".as_bytes()),
         ] {
             let refused = format!("{:#}", done.unwrap_err());
             assert!(refused.contains(" f.latin as git does"), "{refused}");

@@ -241,6 +241,7 @@ fn an_unfinishable_keyless_commit_is_named_by_doctor_and_ended_by_abandon_interr
 /// `rwv lock --commit` killed while the git it leads runs a pre-commit hook.
 /// The hook then writes to its standard output and error, as hooks do, and
 /// waits on the FIFO this returns; writing a line to it lets git end.
+#[cfg(not(feature = "jj-engine"))]
 #[cfg(unix)]
 fn kill_while_git_runs(w: &Weave) -> PathBuf {
     let started = w.scratch.join("hook-started");
@@ -293,6 +294,7 @@ fn kill_while_git_runs(w: &Weave) -> PathBuf {
 /// The rwv a commit runs under killed while git runs, held in a hook: busy
 /// while git runs, naming that process, and interrupted, naming the verb
 /// that finishes it, once git has exited.
+#[cfg(not(feature = "jj-engine"))]
 #[cfg(unix)]
 #[test]
 fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after() {
@@ -408,6 +410,7 @@ impl Weave {
             .unwrap_or_else(|e| panic!("the lock commit reaches its marker: {e}"))
     }
 
+    #[cfg(not(feature = "jj-engine"))]
     fn marker(&self) -> PathBuf {
         self.project().join(".git").join("rwv-marker")
     }

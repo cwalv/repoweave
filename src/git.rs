@@ -2854,7 +2854,9 @@ impl GitVcs {
         // (path, attribute, value) triples, one per queried path.
         let fields = nul_terminated_fields(&attrs);
         Ok(fields
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .filter(|triple| {
                 triple[2] == DERIVED_CONTENT_DRIVER_NAME || triple[2] == RWV_MERGE_DRIVER_NAME
             })
@@ -4510,7 +4512,7 @@ fn executable_bit_matches(_meta: &std::fs::Metadata, _executable: bool) -> bool 
 }
 
 impl GitVcs {
-    pub(super) fn add_worktree(
+    fn add_worktree(
         &self,
         store: &Path,
         dest: &Path,
@@ -4583,7 +4585,7 @@ impl GitVcs {
         Ok(RefOrigin::Authored)
     }
 
-    pub(super) fn add_detached_worktree(
+    fn add_detached_worktree(
         &self,
         store: &Path,
         dest: &Path,

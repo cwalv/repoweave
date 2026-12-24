@@ -842,7 +842,7 @@ fn ignore_rules_that_cannot_be_read_change_the_wording_and_nothing_else() {
             "directory" => std::fs::create_dir(&rules).unwrap(),
             _ => {
                 std::fs::write(&rules, "new/c\n").unwrap();
-                std::fs::set_permissions(&rules, std::fs::Permissions::from_mode(0)).unwrap();
+                std::fs::set_permissions(&rules, std::fs::Permissions::from_mode(0o000)).unwrap();
             }
         }
         let configured = |f: &Fixture| {

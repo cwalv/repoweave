@@ -19,7 +19,7 @@ pub(super) struct Pushed {
 /// A clone on `main` with all it holds on its remote, taken in by rwv.
 pub(super) fn pushed() -> Pushed {
     let tmp = crate::tempdir().unwrap();
-    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let root = crate::path_spelling::resolve(tmp.path()).unwrap();
     let home = root.join("home");
     git(&root, &["init", "-q", "--bare", "-b", "main", "origin"]);
     git(&root, &["init", "-q", "-b", "main", "home"]);

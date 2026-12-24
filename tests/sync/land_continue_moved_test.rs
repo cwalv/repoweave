@@ -244,7 +244,9 @@ fn a_continue_after_another_tool_dropped_the_replay_and_committed_refuses() {
     assert_branch_back_and_checkout_left(&ww, &c_ww, &foreign);
 }
 
-/// Another tool moves the checkout elsewhere while the replay stands.
+/// Another tool moves the checkout elsewhere while the replay stands: here onto
+/// the commit the replay stopped on, where the jj engine reads the stop as
+/// standing still, so its abort puts the checkout back too.
 #[test]
 fn a_continue_after_another_tool_moved_the_checkout_refuses() {
     let tmp = common::tempdir().unwrap();
@@ -253,9 +255,12 @@ fn a_continue_after_another_tool_moved_the_checkout_refuses() {
     git_ok(&ww.server_dir, &["rebase", "--quit"]);
     git_ok(&ww.server_dir, &["checkout", "-qf", "--detach", &before]);
 
-    let foreign = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
+    let stands = match common::ENGINE {
+        "jj" => &c_ww,
+        _ => &before,
+    };
     assert_refused_naming_the_move(&ww, &primary, &before);
-    assert_branch_back_and_checkout_left(&ww, &c_ww, &foreign);
+    assert_branch_back_and_checkout_left(&ww, &c_ww, stands);
 }
 
 /// A merge stopped the same way: another tool drops it, detaches and commits.

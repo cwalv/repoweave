@@ -24,7 +24,7 @@ impl Two {
         write(&theirs, MINE[1], "landed\n");
         git(&theirs, &["add", "."]);
         git(&theirs, &["commit", "-qm", "the other landing"]);
-        let seats = [l.seat.canonicalize().unwrap(), other];
+        let seats = [repoweave::path_spelling::resolve(&l.seat).unwrap(), other];
         Self { l, seats }
     }
 

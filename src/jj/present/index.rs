@@ -801,7 +801,7 @@ impl<'r> Files<'r> {
             return Ok(nested.map(|id| (Mode::COMMIT, id)));
         }
         let mut file = std::fs::File::open(&at).or_failed("read a file")?;
-        let id = blob(&self.converter.to_git(path, &mut file)?)?;
+        let id = blob(&self.converter.stored(path, &mut file)?)?;
         let mode = modes::of_file(self.repo, &meta, held_mode(self.index, path));
         Ok(Some((mode, id)))
     }
@@ -812,7 +812,7 @@ impl<'r> Files<'r> {
         path: &str,
         stored: &[u8],
     ) -> Result<Vec<u8>, VcsError> {
-        self.converter.to_file(path, stored)
+        self.converter.written(path, stored)
     }
 
     /// The blob git would store for the file at `path`, stored.
@@ -873,7 +873,7 @@ pub(in crate::jj) fn stage(
             }
         }
         Staging::Content { path, bytes } => {
-            let path = path.to_string_lossy().replace('\\', "/");
+            let path = crate::path_spelling::weave_relative(path);
             let mode = staged(&index)
                 .get(&path)
                 .map_or(Mode::FILE, |(mode, _)| *mode);

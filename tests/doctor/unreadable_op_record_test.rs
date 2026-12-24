@@ -533,6 +533,7 @@ fn ended_by_the_lines_its_refusal_prints_in_order(
 /// branch reaches: here the member's tip, which its branch has since left,
 /// with the operation's starting states and the restore point the landing took already
 /// dropped.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_discarded_operations_step_records_are_named_and_released_by_doctor() {
     let parked = park();

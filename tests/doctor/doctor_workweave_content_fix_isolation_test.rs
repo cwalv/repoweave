@@ -178,8 +178,9 @@ fn snapshot_walk(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Snap>) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        // `.git/` is excluded — see `snapshot` doc.
-        if path.file_name().map(|n| n == ".git").unwrap_or(false) {
+        // `.git/` is excluded — see `snapshot` doc — and so is jj's store, which a
+        // clone's checkouts share as they share `.git/`.
+        if path.file_name().is_some_and(|n| n == ".git" || n == ".jj") {
             continue;
         }
         let rel = path.strip_prefix(root).unwrap().to_path_buf();

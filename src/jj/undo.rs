@@ -185,7 +185,7 @@ impl Step {
                 slot.make().map_err(|e| may_have_written(e.into()))?;
                 hold_role(&slot.dir);
             }
-            Part::File(file) => file.make().map_err(|e| may_have_written(e.into()))?,
+            Part::File(file) => file.make().map_err(may_have_written)?,
         }
         crate::test_pause::point("undo-part-made");
         Ok(())

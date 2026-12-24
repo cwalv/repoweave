@@ -710,11 +710,11 @@ pub fn run_status(
             let held = seen.and_then(|_| {
                 let stopped = at.held_by_operation(&*vcs, views);
                 let found = stopped.and_then(|stopped| match stopped {
-                    Some(stopped) => Ok(Some(DriftAsFound::Held(stopped))),
+                    Some(stopped) => Ok(Some(DriftAsFound::Held(Box::new(stopped)))),
                     None => at.drift_as_found(&*vcs, views),
                 });
                 match found {
-                    Ok(Some(DriftAsFound::Held(held))) => Some(Some(held)),
+                    Ok(Some(DriftAsFound::Held(held))) => Some(Some(*held)),
                     Ok(Some(DriftAsFound::Refreshable(reading))) => {
                         moved.insert(repo_abs.clone(), reading);
                         Some(None)

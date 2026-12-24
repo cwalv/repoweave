@@ -188,7 +188,7 @@ impl Log {
         let entries = seeing.entries.into_iter().filter(|e| open(&e.head));
         let entries = entries.map(|e| OpenEntry::Entry(Box::new(e)));
         let unreadable = seeing.unreadable.into_iter();
-        let unreadable = unreadable.filter(|u| u.why.head.as_ref().is_none_or(open));
+        let unreadable = unreadable.filter(|u| u.why.head.as_deref().is_none_or(open));
         Ok(entries
             .chain(unreadable.map(OpenEntry::Unreadable))
             .collect())
@@ -635,7 +635,7 @@ impl Writing {
 }
 
 fn heads<'a>(entries: &'a [Entry], unreadable: &'a [Unreadable]) -> Vec<&'a Head> {
-    let foreign = unreadable.iter().filter_map(|u| u.why.head.as_ref());
+    let foreign = unreadable.iter().filter_map(|u| u.why.head.as_deref());
     entries.iter().map(|e| &e.head).chain(foreign).collect()
 }
 

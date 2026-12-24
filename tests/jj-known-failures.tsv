@@ -2,72 +2,17 @@
 # says the rule: a failure this list lacks stops a landing, and so does a line whose test passes.
 # A line is `<binary> <test>`, the engine (jj, git, both), the system (linux, macos, both), when it fails
 # (always, sometimes) and the cause, with tabs between; a test that fails for two reasons has two lines.
-# The cause names the issue that mends it, where one does, and else why nothing is to be mended.
+# The cause names the issue that mends it, or else what of the system the test asks for and does not get.
 # `sometimes` only where that issue holds one failure of the test, read and explained.
 # A test that never got what it asks for, a pause point, a kill or a count of git that only the git
 # engine has, is not listed here: a cfg mark leaves it out of the jj build, and tests/one-engine-tests.tsv names it.
-# "Other, not worse": rwv comes to a right end by another way on jj, and nothing is to be mended.
+# Neither is one where jj comes to a right end by another way: the test says there what jj does.
 
 # rwv says or does something wrong; each has its issue.
 sync land_drift_test::a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes	jj	both	always	rwv-x9bpl.29: a cut-short carry's restore point whose ref was deleted is not named as unanchored
+scenario scenario_harness_test::sync_continue_refuses_a_member_moved_mid_merge_with_no_record_of_where_it_stood	jj	both	always	rwv-nuq38.11: with git's log of moves cleared, the continue is refused in one line that names no way on; abort works
+scenario scenario_harness_test::cherry_pick_continue_refuses_a_member_moved_mid_copy_with_no_record_of_where_it_stood	jj	both	always	rwv-nuq38.11: with git's log of moves cleared, the copy is made as git cherry-pick --continue makes it, undoing the commit another put under it
 
 # The test is wrong on one system.
 weave add_remove_test::adopt_of_a_clone_whose_remote_renamed_its_default_names_the_new_one	both	macos	always	the fixture asks for an origin/HEAD that names a branch gone from the remote, and the git here mends it when it fetches
 docs scenarios_test::install_false_on_a_host_missing_a_toolchain	both	macos	always	the git the test leaves on PATH does not find git-upload-pack
-
-# Other, not worse: a write cut short.
-sync land_drift_test::a_carry_killed_before_its_file_writes_is_finished_onto_the_branch	jj	both	always	a killed carry is put back whole by the next command that writes there, and its flag then carries it
-scenario scenario_harness_test::a_carry_killed_while_writing_is_named_interrupted_and_the_flag_finishes_it	jj	both	always	a killed carry is put back whole by the next command that writes there, and its flag then carries it
-scenario scenario_harness_test::a_save_made_while_the_carry_writes_stands_as_a_conflict_with_the_carried_version	jj	both	always	a carry whose files are saved while it runs writes nothing, and says so; run again, it carries the saves too
-sync land_drift_test::a_carry_killed_with_its_git_inside_a_file_write_is_finished_by_the_flag	jj	both	always	no git writes the files of a carry, so none outlives a killed rwv
-sync backup_restore_test::a_killed_restore_names_the_command_that_finishes_it	jj	both	always	a killed restore is finished by whichever command writes there next
-sync land_drift_test::a_carry_stopped_by_an_unwritable_directory_names_its_finish_and_its_walk_away	jj	both	always	a carry that cannot write a file is put back whole, and says which; run again, it finishes
-
-# Other, not worse: git's own machinery is broken or used on purpose, and jj does not use it.
-scenario scenario_harness_test::a_carry_replay_that_fails_without_a_conflict_leaves_the_checkout_on_its_branch	jj	both	always	no git runs the rebase, so a pre-rebase hook cannot fail it
-sync land_drift_test::a_record_that_cannot_be_written_never_fails_the_landing	jj	both	always	no git moves the ref, so a reference-transaction hook cannot refuse it
-sync land_drift_test::a_failed_listing_of_uncompared_files_holds_the_merge_first_and_on_a_rerun	jj	both	always	no git lists the files, so a git that fails to cannot hold the merge
-vcs vcs_errors_claims_test::git_that_stops_starting_mid_run_is_vcs_failed_with_the_operating_systems_account	jj	both	always	an update already at its pins starts no git
-doctor checkout_hold_test::a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after	jj	both	always	the commit is made without git, so no hook outlives a killed rwv
-scenario scenario_harness_test::a_landing_whose_rebase_plan_gained_a_commit_refuses	jj	both	always	a line only git runs in the rebase plan is named, and rwv does not go on over it
-doctor unreadable_op_record_test::a_discarded_operations_step_records_are_named_and_released_by_doctor	jj	both	always	a stopped landing files no step records here
-kill_matrix kill_matrix_test::the_cells_are_exactly_where_the_shapes_reach_the_points	jj	both	always	it holds the table of the git engine's pause points against the run, and jj reaches few of them
-
-# Other, not worse: what a stop looks like, and who may go on from it.
-scenario scenario_harness_test::a_carry_left_by_a_quit_refuses_its_continue_as_unrecorded	jj	both	always	a stop left with git rebase --quit is refused in other words; abort puts all back
-sync land_continue_moved_test::a_continue_after_another_tool_moved_the_checkout_refuses	jj	both	always	HEAD was put back on the stop's own commit, so the stop still stands; the continue refuses all the same
-scenario scenario_harness_test::a_land_stop_merge_after_resolving_the_project_stop_aborts_keeping_what_the_operation_did_not_make	jj	both	always	the commit stays on the branch, named, and is not moved to a restore point
-scenario scenario_harness_test::sync_continue_refuses_a_member_moved_mid_merge_with_no_record_of_where_it_stood	jj	both	always	with git's log of moves cleared, the continue is refused in one line that names no way on; abort works
-scenario scenario_harness_test::cherry_pick_continue_refuses_a_member_moved_mid_copy_with_no_record_of_where_it_stood	jj	both	always	with git's log of moves cleared, the copy is made as git cherry-pick --continue makes it, undoing the commit another put under it
-sync land_drift_test::a_carry_held_by_its_branch_checked_out_elsewhere_carries_on_once_freed	jj	both	always	the checkout holds its branch throughout, so git refuses the second worktree the test makes
-sync land_drift_test::a_hand_refresh_after_the_first_reading_voids_the_drift_before_the_write	jj	both	always	files taken from the moved branch by hand are its content, and the rest follows
-
-# Other, not worse: jj's own store beside git's.
-docs doc_claims_exit_cost_test::leaving_rwv_by_the_documented_steps_leaves_only_the_two_named_traces	jj	both	always	refs/jj/keep/* are jj's own refs
-weave reference_member_worktree_test::deleting_a_workweave_leaves_a_dirty_canonical_clone_untouched	jj	both	always	refs/jj/keep/* are jj's own refs
-weave reference_member_worktree_test::land_lands_an_owned_commit_past_a_detached_reference_member	jj	both	always	refs/jj/keep/* are jj's own refs
-weave reference_member_worktree_test::land_retire_with_a_reference_member_retires_the_workweave	jj	both	always	refs/jj/keep/* are jj's own refs
-weave workweave_registry_test::the_index_lives_in_the_clone_and_leaves_the_project_checkout_untouched	jj	both	always	.jj/ stands in the checkout, ignored
-doctor doctor_workweave_content_fix_isolation_test::doctor_fix_from_workweave_leaves_primary_project_dir_byte_identical	jj	both	always	a clone's checkouts share its .jj store, so a write in one adds to it
-
-# Refused by name: a repository only the git engine takes.
-sync land_drift_test::drift_at_a_name_that_is_not_utf8_is_exited_by_the_printed_stash	jj	linux	always	a path that is not UTF-8
-sync land_drift_test::drift_beside_a_name_that_is_not_utf8_is_read_and_refreshed	jj	linux	always	a path that is not UTF-8
-sync land_drift_test::a_move_under_a_checkout_with_an_emptied_log_is_held_on_reftable	jj	both	always	refs in the reftable format
-
-# The test reads the word "git" in rwv's own line, which says "jj" here.
-sync land_drift_test::the_printed_stash_and_its_pop_end_the_hold_unless_the_setting_forbids_an_entry	jj	both	always	rwv's own output
-
-# The source rules the jj engine's files do not keep yet.
-source backslash_respelling_has_one_home_test::a_backslash_is_respelled_only_where_the_path_spellings_live	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
-source commit_id_short_width_test::no_commit_id_is_abbreviated_outside_commit_id_short	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
-source common_helper_census_test::every_common_pub_item_has_a_consumer	both	both	always	rwv-1obc0.26: the scan does not know that tests/common/jj_command.rs is only for the jj engine
-source core_remote_name_literal_test::core_does_not_spell_a_remote_name	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
-source error_alternate_flag_test::errors_are_printed_with_the_alternate_flag	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
-source manifest_edit_advice_test::no_advice_sends_the_operator_to_edit_rwv_toml	both	both	always	rwv-1obc0.26: the rule takes "respell" in a test of names for advice to edit rwv.toml
-source reftable_is_made_through_the_gate_test::every_file_that_makes_a_repository_on_a_named_ref_format_names_its_gate	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
-source refusal_census_test::no_error_is_minted_without_its_class	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
-source repin_writers_test::every_commit_of_a_staged_change_goes_through_the_record_writer	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
-source savepoint_refs_have_one_owner_test::the_ref_namespace_is_spelled_only_in_its_backend	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
-source symlink_strategy_test::platform_symlink_calls_have_one_owner	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
-source test_binary_layout_test::the_walk_agrees_with_what_rustc_compiled_into_this_binary	git	both	always	rwv-1obc0.26: the walk does not know that tests/common/jj_command.rs is only for the jj engine

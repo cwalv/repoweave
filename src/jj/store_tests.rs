@@ -370,7 +370,9 @@ fn commits_are_taken_from_another_store() {
     let (store, from) = (store_at(&here), store_at(&there));
     assert!(git_fails(&here, &["cat-file", "-e", theirs.as_str()]));
 
-    store.take_from(from.as_ref(), &[theirs.clone()]).unwrap();
+    store
+        .take_from(from.as_ref(), std::slice::from_ref(&theirs))
+        .unwrap();
 
     git(&here, &["cat-file", "-e", theirs.as_str()]);
     store.take_from(store.as_ref(), &[theirs]).unwrap();
@@ -379,11 +381,11 @@ fn commits_are_taken_from_another_store() {
 fn store_jj_links(checkout: &Path) -> PathBuf {
     let workspace = checkout.join(".jj");
     let link = std::fs::read_to_string(workspace.join("repo")).unwrap();
-    std::fs::canonicalize(workspace.join(link)).unwrap()
+    crate::path_spelling::resolve(&workspace.join(link)).unwrap()
 }
 
 fn jj_store_of(home: &Path) -> PathBuf {
-    std::fs::canonicalize(home.join(".jj").join("repo")).unwrap()
+    crate::path_spelling::resolve(&home.join(".jj").join("repo")).unwrap()
 }
 
 #[test]
@@ -720,7 +722,7 @@ fn a_checkout_its_repos_hook_refuses_is_told_what_the_hook_said_and_leaves_nothi
     )
     .unwrap_err();
 
-    let stood = std::fs::canonicalize(&at).unwrap();
+    let stood = crate::path_spelling::resolve(&at).unwrap();
     let null = "0".repeat(40);
     assert_eq!(
         refused.hook_said(),

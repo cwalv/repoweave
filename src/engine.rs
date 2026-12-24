@@ -83,6 +83,7 @@ pub(crate) fn set_access(access: Access) {
     ACCESS.store(access as u8, Ordering::Relaxed);
 }
 
+#[cfg(feature = "jj-engine")]
 pub(crate) fn only_reads() -> bool {
     ACCESS.load(Ordering::Relaxed) != Access::Writes as u8
 }

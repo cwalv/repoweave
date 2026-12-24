@@ -73,6 +73,7 @@ fn an_unreadable_git_entry_stops_update_and_removing_the_member_directory_clears
 /// is a `vcs-failed` one: `what` names the command attempted and `detail` is
 /// the operating system's account, and it is not read as a checkout whose
 /// records do not read (whose exit would delete a healthy checkout).
+#[cfg(not(feature = "jj-engine"))]
 #[cfg(unix)]
 #[test]
 fn git_that_stops_starting_mid_run_is_vcs_failed_with_the_operating_systems_account() {

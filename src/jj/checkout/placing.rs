@@ -239,7 +239,7 @@ fn holding(dir: &Path, wanted: &[&ShareableFile]) -> Result<Vec<ShareableFile>, 
         let Ok(bytes) = std::fs::read(&at) else {
             continue;
         };
-        if index::blob_id(&bytes)?.to_hex().to_string() == file.identity.minted() {
+        if index::blob_id(&bytes)?.to_hex() == *file.identity.minted() {
             held.push((*file).clone());
         }
     }

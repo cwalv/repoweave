@@ -25,7 +25,7 @@
 //! 1. A qualified reference elsewhere in `tests/` — `common::NAME` for a
 //!    `mod.rs` item, `(common::)?MODULE::NAME` for a submodule item.
 //! 2. A bare `NAME` in a file that provably imports it by name through a
-//!    `use common::…;` statement — the shape every submodule item is
+//!    `use common::…;` or `use crate::common::…;` statement — the shape every submodule item is
 //!    actually called through once brought into scope, since nothing here
 //!    calls a submodule item through its qualified path at the call site.
 //! 3. A bare `NAME` elsewhere in the item's *own* declaring file — the
@@ -131,13 +131,13 @@ fn parse_items(corpus: &Corpus, prefix: &str) -> Vec<Item> {
     out
 }
 
-/// Every `use common::…;` statement in `corpus`, resolved to the bare names
+/// Every `use common::…;` or `use crate::common::…;` statement in `corpus`, resolved to the bare names
 /// it binds: file → {name → 1-based line of the `use`}. Handles both the
 /// single-name (`use common::mod::name;`) and brace (`use
 /// common::mod::{a, b as c};`) forms, and `use` statements that wrap across
 /// lines.
 fn use_common_imports(corpus: &Corpus) -> BTreeMap<String, BTreeMap<String, usize>> {
-    let use_re = RegexBuilder::new(r"use\s+common::(.*?);")
+    let use_re = RegexBuilder::new(r"use\s+(?:crate::)?common::(.*?);")
         .dot_matches_new_line(true)
         .build()
         .unwrap();

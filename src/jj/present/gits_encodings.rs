@@ -145,7 +145,7 @@ pub(super) fn tell_of_a_stored_form(
     let file = std::fs::read(top.join(path)).or_failed(&format!("read {path}"))?;
     let is_stored_form = file == index::text(git, entry.id)?
         && converter
-            .to_file(path, &file)
+            .written(path, &file)
             .is_ok_and(|written| written != file);
     if is_stored_form {
         eprintln!("{}", stored_form(top, path));

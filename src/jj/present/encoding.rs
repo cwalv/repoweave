@@ -64,7 +64,7 @@ impl Utf {
     /// `bytes` as UTF-8, or `None` where git refuses them too.
     pub(in crate::jj) fn decode(self, bytes: &[u8]) -> Option<String> {
         const MARK: u32 = 0xFEFF;
-        if bytes.len() % self.unit() != 0 {
+        if !bytes.len().is_multiple_of(self.unit()) {
             return None;
         }
         if bytes.is_empty() {

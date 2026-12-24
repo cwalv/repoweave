@@ -811,7 +811,10 @@ fn the_index_lives_in_the_clone_and_leaves_the_project_checkout_untouched() {
     );
     assert_eq!(
         common::git_in(&project_dir, &["status", "--porcelain", "--ignored"]),
-        "",
+        match common::ENGINE {
+            "jj" => "!! .jj/",
+            _ => "",
+        },
         "the project checkout holds no index file, ignored or not"
     );
     assert!(

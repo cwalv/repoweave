@@ -47,7 +47,7 @@ pub(super) fn of(repo: &gix::Repository) -> Result<Store, VcsError> {
 /// [`of`], where a write a kill cut short stays as it is.
 pub(super) fn as_it_stands(repo: &gix::Repository) -> Result<JjStore, VcsError> {
     let common_dir = repo.common_dir().to_path_buf();
-    let common_dir = std::fs::canonicalize(&common_dir).unwrap_or(common_dir);
+    let common_dir = crate::path_spelling::resolve(&common_dir).unwrap_or(common_dir);
     let opened_at = match home_unless_bare(repo)? {
         Some(home) if home.join(".git").is_file() => home,
         _ => common_dir.clone(),
@@ -226,7 +226,7 @@ impl JjStore {
         if !registrations.contains(&CanonicalPath::of(private)) {
             return Err(failed(
                 "remove a checkout",
-                &format!(
+                format!(
                     "its git directory {} is not this store's",
                     private.display()
                 ),
@@ -244,7 +244,7 @@ impl JjStore {
         if !points_back {
             return Err(failed(
                 "remove a checkout",
-                &format!(
+                format!(
                     "its git directory {} does not point back at it",
                     private.display()
                 ),
@@ -967,7 +967,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         };
         recording::made_instead(&self.common_dir, dir, &said, &at, known_as.as_deref())?;
         made?;
-        let (to, moves, origin) = match on {
+        let (to, moves, ref_origin) = match on {
             Birth::Detached(at) => (
                 On::Detached {
                     at: at.id().clone(),
@@ -979,7 +979,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
                 let name = found.name().clone();
                 let repo = self.repo()?;
                 let tip = head::tip(&repo, &format!("{HEADS}{name}"))?;
-                let (origin, moves) = match &tip {
+                let (ref_origin, moves) = match &tip {
                     Some(_) => (RefOrigin::Adopted, Vec::new()),
                     None => {
                         let start = found.start().id();
@@ -989,7 +989,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
                     }
                 };
                 let tip = Some(tip.unwrap_or_else(|| found.start().id().clone()));
-                (On::Branch { name, tip }, moves, Some(origin))
+                (On::Branch { name, tip }, moves, Some(ref_origin))
             }
         };
         let effect = moves
@@ -1016,7 +1016,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         let mut effects = vec![Effect::Checkouts(registered(&self.repo()?)?)];
         effects.extend(effect);
         Ok(crate::vcs::Born {
-            ref_origin: origin,
+            ref_origin,
             effect: Effect::Many(effects),
             placed,
         })

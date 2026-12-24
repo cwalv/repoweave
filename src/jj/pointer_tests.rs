@@ -34,7 +34,9 @@ fn point(dir: &Path, at: &str) {
 impl Moved {
     fn new(checked_out: bool) -> Self {
         let root = crate::tempdir().unwrap();
-        let dir = std::fs::canonicalize(root.path()).unwrap().join("r");
+        let dir = crate::path_spelling::resolve(root.path())
+            .unwrap()
+            .join("r");
         let sub = dir.join("sub");
         std::fs::create_dir_all(&sub).unwrap();
         git(&dir, &["init", "-q", "-b", "main"]);

@@ -2984,6 +2984,7 @@ fn run_this_cell(name: &str) {
 
 /// The declared points the shape's verb passes in `phase`, read from the
 /// trace of one run of it.
+#[cfg(not(feature = "jj-engine"))]
 fn traced(shape: &Shape, phase: Phase) -> std::collections::BTreeSet<String> {
     let at = (shape.at)();
     let mut steps = (shape.setup)();
@@ -3090,6 +3091,13 @@ pub(super) struct Row {
     /// before the shape's own state exists (a record being written, a scratch
     /// taken, a claim not yet waited on) is the case; a point after the
     /// shape's drift, stop or abort plan has taken effect gets a cell.
+    #[cfg_attr(
+        feature = "jj-engine",
+        expect(
+            dead_code,
+            reason = "the one test that reads it is of the git engine alone"
+        )
+    )]
     pub same_as: &'static [&'static str],
     /// The point is passed only when two processes, or two threads of one,
     /// meet at the same instant, or a sweep lands in the middle of a write:
@@ -4488,8 +4496,10 @@ fn a_stale_record_is_dropped_by_the_next_deletion_rule() {
 }
 
 /// Every shape, phase and point the shape's verb passes.
+#[cfg(not(feature = "jj-engine"))]
 type Reached = (String, String, String);
 
+#[cfg(not(feature = "jj-engine"))]
 fn discovered() -> std::collections::BTreeSet<Reached> {
     let jobs: Vec<Box<dyn FnOnce() -> Vec<Reached> + Send>> = SHAPES
         .iter()
@@ -4537,6 +4547,7 @@ fn discovered() -> std::collections::BTreeSet<Reached> {
 /// A shape that starts reaching a point gains no cell on its own: this fails
 /// until the row lists it, and until a row stops listing a shape that no
 /// longer reaches the point.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn the_cells_are_exactly_where_the_shapes_reach_the_points() {
     let found = discovered();

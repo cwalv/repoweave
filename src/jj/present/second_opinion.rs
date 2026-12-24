@@ -28,12 +28,14 @@ use std::sync::{Mutex, PoisonError};
 
 const WHAT: &str = "ask about a merge in conflict";
 
+type SideKept = Box<dyn Fn(&str) -> Option<Side> + Send + Sync>;
+
 /// What goes before gix.
 pub(in crate::jj) struct First {
     /// The side a path both changed keeps, by the driver of rwv's it names.
     /// Where there is none the path stays in conflict: rwv's drivers are not
     /// run from here.
-    pub(in crate::jj) side_kept: Box<dyn Fn(&str) -> Option<Side> + Send + Sync>,
+    pub(in crate::jj) side_kept: SideKept,
     /// The members' histories, where the store is a project's: its `rwv.toml`
     /// and `rwv.lock` then merge by meaning, before any driver is looked at.
     pub(in crate::jj) members: Option<Box<dyn Reach + Send + Sync>>,

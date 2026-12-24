@@ -1007,7 +1007,7 @@ fn refuse_unconverted(
     let store = views.store_handle(vcs, dir)?;
     store
         .refuse_unconverted(brought)
-        .map_err(|e| anyhow::anyhow!("{repo}: {e:#}"))
+        .map_err(|e| crate::untokened!(Owed, "{repo}: {e:#}"))
 }
 
 /// Judge every refusal the landing owes beyond what [`resolve`] judged, and

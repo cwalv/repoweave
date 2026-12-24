@@ -297,12 +297,12 @@ fn an_entry_reads_open_stopped_or_ended_by_its_rounds_and_how_many_are_written()
     land.end_round(at_a_stop()).unwrap();
     assert_eq!(reads(), Stands::Stopped);
     assert_eq!(log.states().unwrap()[&id], State::Stopped);
-    assert_eq!(open_ids(&log), [id.clone()]);
+    assert_eq!(open_ids(&log), std::slice::from_ref(&id));
 
     let mut again = log.resume(&id).unwrap();
     again.record(every_kind()).unwrap();
     assert_eq!(reads(), Stands::Open, "the second round is begun");
-    assert_eq!(open_ids(&log), [id.clone()]);
+    assert_eq!(open_ids(&log), std::slice::from_ref(&id));
     again.end_round(Ends::Whole).unwrap();
     assert_eq!(reads(), Stands::Ended);
     assert_eq!(log.entry(&id).unwrap().rounds.len(), 2);
@@ -548,7 +548,7 @@ fn an_open_or_stopped_entry_goes_back_by_an_abort_which_is_an_entry_too() {
         assert_eq!(state(&land), State::GoingBack { by: by.clone() });
         assert_eq!(
             open_ids(&log),
-            [by.clone()],
+            std::slice::from_ref(&by),
             "the abort is the one to finish"
         );
         let why = log.resume(&land).map(drop).unwrap_err();
@@ -641,7 +641,7 @@ fn a_file_with_no_head_to_read_is_open_everywhere_and_nothing_begins_beside_it()
         assert_eq!(kind_of(&why), Some(RefusalKind::UnreadableLogEntry));
     }
     assert_eq!(log.discard_unreadable("elsewhere").unwrap().len(), 3);
-    assert_eq!(open_ids(&log), [land.clone()]);
+    assert_eq!(open_ids(&log), std::slice::from_ref(&land));
     finished(&log, undo_of("abort", &land));
 }
 

@@ -11713,7 +11713,8 @@ pub enum MergeKilledAt {
 }
 
 /// The carry or set-aside is killed once it has pointed the checkout at the
-/// tip its files hold. Every verb judging the checkout then names it, the
+/// tip its files hold, where the jj engine puts it back as it was before. On
+/// git, every verb judging the checkout then names it, the
 /// carry `carry interrupted` and the set-aside `set back`, offering no
 /// commit; `git status` there shows the edits alone; and the printed merge
 /// carries them onto the branch: the conflicted file holds one set of
@@ -11724,11 +11725,26 @@ pub fn moved_and_edited_interrupted(at_point: MergeKilledAt) -> Scenario {
         MergeKilledAt::CarryWriting => "--merge-edited-drift",
     };
     let (point, judged, named) = match at_point {
+        MergeKilledAt::CarryWriting if common::ENGINE == "jj" => (
+            "carry-writing",
+            State::EditsMovedAndEdited,
+            "what it wrote is put back as it was before",
+        ),
         MergeKilledAt::CarryWriting => (
             "carry-writing",
             State::EditsCarryInterrupted,
             "the carry's restore point is",
         ),
+    };
+    let killed = Step::git(&me, Repo::Lib, &["status", "--porcelain"]);
+    let killed = match common::ENGINE {
+        "jj" => killed
+            .claim(Claim::OutputContains("MM edited.txt"))
+            .claim(Claim::OutputContains("MM other.txt")),
+        _ => killed
+            .claim(Claim::OutputContains(" M edited.txt"))
+            .claim(Claim::OutputContains(" M other.txt"))
+            .claim(Claim::OutputLacks("stale.txt")),
     };
     scenario(
         match at_point {
@@ -11762,10 +11778,7 @@ pub fn moved_and_edited_interrupted(at_point: MergeKilledAt) -> Scenario {
             Step::hand_edit(&me, Repo::Lib, "other.txt", "one", "ONE"),
             Step::rwv_paused(&me, &["doctor", "--fix", flag, LIB], point, "merging"),
             Step::kill("merging"),
-            Step::git(&me, Repo::Lib, &["status", "--porcelain"])
-                .claim(Claim::OutputContains(" M edited.txt"))
-                .claim(Claim::OutputContains(" M other.txt"))
-                .claim(Claim::OutputLacks("stale.txt")),
+            killed,
             Step::rwv(&me, &["land"])
                 .expect(Exit::refuses(Repo::Lib, judged))
                 .claim(Claim::OutputContains(named))
@@ -11811,8 +11824,27 @@ pub fn moved_and_edited_interrupted(at_point: MergeKilledAt) -> Scenario {
 /// a file read stale, after rwv has read the checkout and pointed it at the
 /// tip its files hold: git merges each as an edit, so neither is
 /// overwritten, and the stale file's save stands conflicted beside the move.
+/// The jj engine's merge writes nothing over a save and says so, and run again
+/// takes the saves along.
 pub fn moved_and_edited_second_reading() -> Scenario {
     let me = ww("me");
+    let released = Step::release("merging");
+    let again =
+        Step::rwv(&me, &["doctor", "--fix", "--merge-edited-drift", LIB]).expect(Exit::Succeeds);
+    let (released, again, moved) = match common::ENGINE {
+        "jj" => (
+            released.expect(Exit::Findings).claim(Claim::OutputContains(
+                "running it again takes the save along",
+            )),
+            again.claim(Claim::OutputContains("stale.txt did not merge")),
+            Step::git(&me, Repo::Lib, &["show", ":0:edited.txt"]),
+        ),
+        _ => (
+            released.expect(Exit::refuses(Repo::Lib, State::EditsCarryInterrupted)),
+            again.claim(Claim::OutputContains("changed after the carry stopped")),
+            Step::git(&me, Repo::Lib, &["show", ":2:edited.txt"]),
+        ),
+    };
     scenario(
         "moved and edited, saves made while the merge runs",
         vec![
@@ -11858,10 +11890,8 @@ pub fn moved_and_edited_second_reading() -> Scenario {
                 "two",
                 "a line saved during the run",
             ),
-            Step::release("merging").expect(Exit::refuses(Repo::Lib, State::EditsCarryInterrupted)),
-            Step::rwv(&me, &["doctor", "--fix", "--merge-edited-drift", LIB])
-                .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains("changed after the carry stopped")),
+            released,
+            again,
             Step::git(
                 &me,
                 Repo::Lib,
@@ -11884,8 +11914,7 @@ pub fn moved_and_edited_second_reading() -> Scenario {
                     "edited.txt",
                 ],
             ),
-            Step::git(&me, Repo::Lib, &["show", ":2:edited.txt"])
-                .claim(Claim::OutputContains("FIVE")),
+            moved.claim(Claim::OutputContains("FIVE")),
         ],
     )
 }
@@ -26391,7 +26420,8 @@ pub enum LandStopCommit {
 /// as the operation's own, keeping no tip. Typed at `app`'s stop, with no
 /// stop of the landing's standing in the project repo and nothing written
 /// over it, the commit is not the operation's: abort leaves it where it
-/// stands, and cancels `app`'s stop keeping its files as a restore point.
+/// stands, and cancels `app`'s stop keeping its files as a restore point. The
+/// jj engine leaves one typed on a merge the operator concluded there too.
 pub fn a_commit_typed_at_a_land_stop_is_not_the_operations_own(
     history: &'static str,
     typed: LandStopCommit,
@@ -26487,6 +26517,14 @@ pub fn a_commit_typed_at_a_land_stop_is_not_the_operations_own(
                 .claim(Claim::OutputLine("operator-own")),
         ]);
         return scenario("a commit typed at a member's land stop, aborted", steps);
+    }
+    if common::ENGINE == "jj" && history == "merge" {
+        steps.extend([
+            left_where_it_stands(abort, "projects/proj: left at "),
+            Step::git(&ww("w"), Repo::Proj, &["log", "-1", "--format=%s"])
+                .claim(Claim::OutputLine("operator-own")),
+        ]);
+        return scenario("a commit typed on a concluded merge, aborted", steps);
     }
     steps.extend([
         abort.claim(Claim::OutputContains(
@@ -30143,7 +30181,8 @@ pub fn a_dependent_moved_as_its_carry_moves(then: MovedAsCarried) -> Scenario {
 /// `stack-carry-conflict` stopped on `w2` in `app`, and the operator leaves
 /// the replay with `git rebase --quit`: the checkout is detached on `main`'s
 /// work with no record of what became of `w2`'s commit, so `--continue`
-/// refuses `replay-unrecorded` rather than moving `w2` there, and `rwv
+/// refuses, `replay-unrecorded` or on the jj engine for want of the stop's
+/// resolution, rather than moving `w2` there, and `rwv
 /// abort` keeps the quit's conflicted edits as a restore point and puts everything
 /// back.
 pub fn a_carry_left_by_a_quit_is_unrecorded() -> Scenario {
@@ -30162,10 +30201,15 @@ pub fn a_carry_left_by_a_quit_is_unrecorded() -> Scenario {
         Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
         Step::rwv(&ww("w1"), &["sync"]).expect(Exit::refuses_kind(RefusalKind::OpParked)),
         Step::git(&ww("w1"), Repo::App, &["rebase", "--quit"]),
-        Step::rwv(&ww("w1"), &["sync", "--continue"])
-            .expect(Exit::refuses_kind(RefusalKind::ReplayUnrecorded))
-            .claim(Claim::OutputLacks("--take-as-finished"))
-            .claim(Claim::LocalStateUnchanged(ww("w1"))),
+        match common::ENGINE {
+            "jj" => Step::rwv(&ww("w1"), &["sync", "--continue"])
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .claim(Claim::OutputContains("holds no resolution of the stop")),
+            _ => Step::rwv(&ww("w1"), &["sync", "--continue"])
+                .expect(Exit::refuses_kind(RefusalKind::ReplayUnrecorded)),
+        }
+        .claim(Claim::OutputLacks("--take-as-finished"))
+        .claim(Claim::LocalStateUnchanged(ww("w1"))),
         Step::rwv(&ww("w1"), &["abort"])
             .expect(Exit::Succeeds)
             .may_rewind(&[Repo::App])

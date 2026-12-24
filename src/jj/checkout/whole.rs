@@ -592,11 +592,13 @@ pub(super) fn write_file(
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(failed(what, e)),
             _ => {}
         }
-        return std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(&held), at).or_failed(&what);
+        let target = Path::new(std::ffi::OsStr::from_bytes(&held));
+        let kind = crate::symlink::LinkTarget::on_disk(&at.with_file_name("").join(target));
+        return crate::symlink::create(target, at, kind).or_failed(&what);
     }
     let bytes = match mode {
         Mode::SYMLINK => held,
-        _ => converter.to_file(path, &held)?,
+        _ => converter.written(path, &held)?,
     };
     crate::durable_file::replace(at, &bytes).or_failed(&what)?;
     modes::set(repo, at, mode == Mode::FILE_EXECUTABLE).or_failed(&what)

@@ -182,11 +182,7 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         let dir = tmp.path();
         let ids = make(dir, commits);
-        let number = |id: &str| {
-            ids.iter()
-                .position(|known| known.to_string() == id)
-                .unwrap()
-        };
+        let number = |id: &str| ids.iter().position(|known| known == id).unwrap();
         let mut found = Vec::new();
         for graph in [false, true] {
             if graph {
@@ -299,11 +295,7 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         let dir = tmp.path();
         let ids = make(dir, &commits);
-        let number = |id: &str| {
-            ids.iter()
-                .position(|known| known.to_string() == id)
-                .unwrap()
-        };
+        let number = |id: &str| ids.iter().position(|known| known == id).unwrap();
         let (mut asked, mut wrong) = (0, Vec::new());
         for graph in [false, true] {
             if graph {
@@ -373,7 +365,10 @@ mod tests {
             opened_at: dir.join(".git"),
         };
         let (ours, theirs) = (commit_id(ids[3]), commit_id(ids[4]));
-        assert_eq!(history.merge_bases(&ours, &theirs).unwrap(), [ours.clone()]);
+        assert_eq!(
+            history.merge_bases(&ours, &theirs).unwrap(),
+            std::slice::from_ref(&ours)
+        );
         let derived = DerivedContentPolicy::keep_target_side();
         let merged = history.merge(&ours, &theirs, &derived).unwrap();
         assert!(merged.conflicts.is_empty(), "{merged:?}");
@@ -464,9 +459,9 @@ mod tests {
             let found = gix::traverse::commit::Simple::new([ids[tip]], counted)
                 .hide(holders.iter().map(|n| ids[*n]))
                 .unwrap()
-                .map(|info| info.unwrap().id)
-                .count();
-            assert_eq!(found, left);
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(found.len(), left);
             let read = read.borrow().len();
             println!(
                 "without {holders:?}: {read} of {} commits read",

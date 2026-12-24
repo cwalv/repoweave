@@ -262,8 +262,10 @@ fn stopped_on_a_conflict(w: &Weave) {
         false => u16::from_le_bytes,
     };
     let wide: Vec<u16> = read("f.u16")
-        .chunks_exact(2)
-        .map(|unit| order([unit[0], unit[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|unit| order(*unit))
         .collect();
     let wide = String::from_utf16(&wide).unwrap();
     assert!(wide.contains("\n<<<<<<< "), "{wide:?}");

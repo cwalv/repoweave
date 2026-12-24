@@ -4,6 +4,7 @@
 use super::{blobs, index};
 use crate::jj::{failed, OrFailed};
 use crate::liveness::{self, LockedFile};
+use crate::path_spelling::{resolve, CanonicalPath};
 use crate::state_file::StateFile;
 use crate::vcs::{CommitId, VcsError};
 use gix::bstr::{BStr, ByteSlice};
@@ -38,7 +39,7 @@ pub(in crate::jj) fn without_file_locks(
     repo: &gix::Repository,
     dir: &Path,
 ) -> Result<(), VcsError> {
-    let common_dir = crate::path_spelling::CanonicalPath::of(repo.common_dir()).into_path_buf();
+    let common_dir = CanonicalPath::of(repo.common_dir()).into_path_buf();
     let lock = StateFile::StoreLock.in_dir(&common_dir);
     let (file, at) = match std::fs::File::open(lock.reported()) {
         Ok(file) => (file, lock.reported()),
@@ -108,7 +109,7 @@ pub(in crate::jj) fn at_open(repo: &gix::Repository, dir: &Path) -> Result<(), V
     if config.string("core.worktree").is_some() {
         let stands_here = repo
             .workdir()
-            .and_then(|workdir| Some((workdir.canonicalize().ok()?, dir.canonicalize().ok()?)))
+            .and_then(|workdir| Some((resolve(workdir).ok()?, resolve(dir).ok()?)))
             .is_some_and(|(workdir, here)| workdir == here);
         if !stands_here {
             return Err(refusal(

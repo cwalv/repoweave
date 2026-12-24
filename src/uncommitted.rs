@@ -1299,7 +1299,7 @@ pub struct JudgedCheckout {
 /// The drift of a checkout, to a verb that writes nothing there.
 pub enum DriftAsFound {
     /// It holds every verb that writes there.
-    Held(Judging),
+    Held(Box<Judging>),
     /// The next verb that writes there refreshes it.
     Refreshable(DriftReading),
 }
@@ -1456,7 +1456,9 @@ impl JudgedCheckout {
                 found.held_once_refreshed(vcs, views)?
             }
         };
-        Ok(held.filter(holds_every_write).map(DriftAsFound::Held))
+        Ok(held
+            .filter(holds_every_write)
+            .map(|held| DriftAsFound::Held(Box::new(held))))
     }
 
     /// What it holds, for a verb that judges many checkouts before it writes

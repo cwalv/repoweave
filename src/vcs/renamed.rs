@@ -82,6 +82,7 @@ impl Renamed {
     }
 
     /// The paths it says are there.
+    #[cfg(feature = "jj-engine")]
     pub(crate) fn stands(&self) -> Vec<&str> {
         match self {
             Self::TwoWays { here, incoming, .. } => vec![here, incoming],

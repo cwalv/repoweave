@@ -14,12 +14,17 @@
 #   gap: <what>                                nothing holds the same on the other engine and something should
 #   cost: <what is counted>                    it counts what one engine's work costs, and promises nothing else
 
+docs doc_claims_exit_cost_test::leaving_rwv_by_the_documented_steps_leaves_only_the_two_named_traces	git	holds: weave leave_test::a_repository_that_is_left_keeps_its_edits_and_worktrees_and_loses_rwvs_log (by `rwv leave`; the steps done by hand leave jj's own refs)
 doctor standalone_member_repair_test::a_clone_with_a_commit_jj_made_on_no_branch_is_not_replaced	jj	holds: doctor standalone_member_repair_test::refuses_while_the_clone_holds_commits_the_canonical_clone_lacks
+doctor unreadable_op_record_test::a_discarded_operations_step_records_are_named_and_released_by_doctor	git	none: a stopped landing files no step records
 doctor unreadable_status_test::workweave_create_refuses_over_a_parent_checkout_that_does_not_read_and_leaves_nothing	jj	holds: doctor unreadable_status_test::workweave_create_says_a_parent_checkout_did_not_read
 doctor unreadable_status_test::workweave_create_says_a_parent_checkout_did_not_read	git	holds: doctor unreadable_status_test::workweave_create_refuses_over_a_parent_checkout_that_does_not_read_and_leaves_nothing
+kill_matrix kill_matrix_test::the_cells_are_exactly_where_the_shapes_reach_the_points	git	none: it holds the table of the git engine's pause points against a run
 lib jj	jj	none: unit tests of code built only with the engine; the git engine's code has its own unit tests beside it
 lib oplog	jj	none: unit tests of the operation log, which only a build with the engine writes
 scenario scenario_harness_test::a_carry_met_by_a_save_says_so	jj	holds: scenario scenario_harness_test::a_save_made_while_the_carry_writes_stands_as_a_conflict_with_the_carried_version (the save is kept; the git engine takes it along and has nothing to say)
+scenario scenario_harness_test::a_carry_replay_that_fails_without_a_conflict_leaves_the_checkout_on_its_branch	git	none: no git runs the rebase, so a pre-rebase hook cannot fail it
+scenario scenario_harness_test::a_landing_whose_rebase_plan_gained_a_commit_refuses	git	holds: lib jj::integrate::replay_tests::a_refused_plan_git_then_ran_reads_as_the_git_engine_reads_it (rwv names the line that only git runs, and goes on once git ran it)
 scenario scenario_harness_test::an_untracked_file_in_the_way_of_the_merge_is_named	git	holds: scenario scenario_harness_test::an_untracked_file_in_the_way_of_a_merge_with_no_conflict_is_named (the refusal, the file with its own text, and the printed continue once it is gone; there is no stop at an rwv.toml that does not parse to come first)
 scenario scenario_harness_test::cherry_pick_a_key_the_text_merge_moved_aborts	git	holds: scenario scenario_harness_test::cherry_pick_stopped_in_the_project_repo_is_put_back_by_abort (the printed abort of a port stopped in the project repo; the stop is at another file, since rwv.toml merges by meaning)
 scenario scenario_harness_test::cherry_pick_two_tables_stop_aborts	git	holds: scenario scenario_harness_test::cherry_pick_stopped_in_the_project_repo_is_put_back_by_abort (the printed abort of a port stopped in the project repo; the stop is at another file, since rwv.toml merges by meaning)
@@ -27,6 +32,7 @@ scenario scenario_harness_test::text_merge_setting_moved_by_hand	git	holds: scen
 scenario scenario_harness_test::text_merge_setting_moved_concluded_outside	git	holds: scenario scenario_harness_test::replayed_tip_amended (the same check's stop, at a tip a person's git replayed: a commit made past rwv is refused)
 scenario scenario_harness_test::text_merge_setting_moved_edited_then_kept_as_text	git	holds: scenario scenario_harness_test::replayed_tip_keep_text_merge_edited (the same check's stop, at a tip a person's git replayed: the edit is left in the checkout, where the git engine refuses)
 scenario scenario_harness_test::text_merge_setting_moved_kept_as_text	git	holds: scenario scenario_harness_test::replayed_tip_keep_text_merge (the same check's stop, at a tip a person's git replayed: --keep text-merge keeps the text)
+sync backup_restore_test::a_killed_restore_names_the_command_that_finishes_it	git	holds: sync jj_killed_restore_test::the_next_command_that_writes_says_whether_it_finished_a_restore_or_put_it_back (named by each verb that reads, and ended by the next that writes, whichever that is)
 sync backup_restore_test::a_version_staged_during_the_restore_is_left_and_named	git	holds: sync backup_restore_test::git_stages_nothing_during_the_restore_and_does_after_it
 sync backup_restore_test::git_stages_nothing_during_the_restore_and_does_after_it	jj	holds: sync backup_restore_test::a_version_staged_during_the_restore_is_left_and_named
 sync engine_choice_test::a_build_without_the_engine_an_operation_names_refuses_to_take_it_up	git	holds: sync engine_choice_test::in_a_build_with_both
@@ -36,11 +42,25 @@ sync jj_commit_on_no_branch_test	jj	holds: scenario scenario_harness_test::a_sto
 sync jj_killed_restore_test	jj	holds: sync backup_restore_test::a_killed_restore_is_finished_by_the_same_command_and_holds_its_backups_meanwhile (the kill and the rerun; not what a reader or an abort says meanwhile)
 sync jj_renamed_test	jj	none: on git each of these renames is a conflict, so the verb stops at it and names the path; only jj merges on, and says so afterwards
 sync jj_signing_test	jj	holds: scenario scenario_harness_test::a_rebase_that_stops_without_a_conflict_is_not_reported_as_one (the failed signer and the abort; not the continue with every commit signed)
+sync land_drift_test::a_carry_held_by_its_branch_checked_out_elsewhere_carries_on_once_freed	git	holds: sync land_drift_test::a_carrys_branch_is_checked_out_nowhere_else_while_it_runs (git itself refuses the second checkout, so the carry is not held)
+sync land_drift_test::a_carry_killed_inside_its_file_writes_is_put_back_and_carried_by_the_flag	jj	holds: sync land_drift_test::a_carry_killed_with_its_git_inside_a_file_write_is_finished_by_the_flag
+sync land_drift_test::a_carry_killed_with_its_git_inside_a_file_write_is_finished_by_the_flag	git	holds: sync land_drift_test::a_carry_killed_inside_its_file_writes_is_put_back_and_carried_by_the_flag
+sync land_drift_test::a_carry_stopped_by_an_unwritable_directory_names_its_finish_and_its_walk_away	git	holds: sync land_drift_test::a_carry_that_cannot_write_a_file_is_put_back_whole_and_carries_once_it_can (it is put back at once, so there is nothing to walk away from)
+sync land_drift_test::a_carry_that_cannot_write_a_file_is_put_back_whole_and_carries_once_it_can	jj	holds: sync land_drift_test::a_carry_stopped_by_an_unwritable_directory_names_its_finish_and_its_walk_away
+sync land_drift_test::a_carrys_branch_is_checked_out_nowhere_else_while_it_runs	jj	holds: sync land_drift_test::a_carry_held_by_its_branch_checked_out_elsewhere_carries_on_once_freed
+sync land_drift_test::a_checkout_holding_a_name_that_is_not_utf8_is_refused_by_that_name	jj	none: the git engine takes such a checkout
+sync land_drift_test::a_failed_listing_of_uncompared_files_holds_the_merge_first_and_on_a_rerun	git	none: no git lists the files, so a git that fails to cannot hold the merge
 sync land_drift_test::a_file_a_declined_refresh_never_wrote_is_held_after_a_hand_add	git	holds: sync land_drift_test::a_file_write_declined_part_way_is_finished_by_the_printed_choice
+sync land_drift_test::a_hand_refresh_after_the_first_reading_is_the_moves_content_and_the_rest_follows	jj	holds: sync land_drift_test::a_hand_refresh_after_the_first_reading_voids_the_drift_before_the_write
+sync land_drift_test::a_hand_refresh_after_the_first_reading_voids_the_drift_before_the_write	git	holds: sync land_drift_test::a_hand_refresh_after_the_first_reading_is_the_moves_content_and_the_rest_follows
 sync land_drift_test::a_killed_carry_whose_backup_lost_its_name_is_put_back_with_its_edits	jj	holds: sync land_drift_test::a_walk_away_from_a_carry_whose_backup_lost_its_name_names_it_again
+sync land_drift_test::a_move_under_a_checkout_with_an_emptied_log_is_held_on_reftable	git	none: the jj engine takes no such repository, and says so in vcs jj_unopened_checkout_test::a_repository_whose_refs_are_in_reftable_is_refused_by_name
 sync land_drift_test::a_project_manifest_left_conflicted_by_the_merge_is_unresolved	git	holds: sync land_drift_test::both_notes_stand_in_a_project_manifest_edited_while_its_branch_moved
+sync land_drift_test::a_record_that_cannot_be_written_never_fails_the_landing	git	none: no git moves the ref, so a reference-transaction hook cannot refuse it
 sync land_drift_test::a_walk_away_from_a_carry_whose_backup_lost_its_name_names_it_again	git	holds: sync land_drift_test::a_killed_carry_whose_backup_lost_its_name_is_put_back_with_its_edits
 sync land_drift_test::both_notes_stand_in_a_project_manifest_edited_while_its_branch_moved	jj	holds: sync land_drift_test::a_project_manifest_left_conflicted_by_the_merge_is_unresolved
+sync land_drift_test::drift_at_a_name_that_is_not_utf8_is_exited_by_the_printed_stash	git	none: the jj engine takes no such checkout, and says so in sync land_drift_test::a_checkout_holding_a_name_that_is_not_utf8_is_refused_by_that_name
+sync land_drift_test::drift_beside_a_name_that_is_not_utf8_is_read_and_refreshed	git	none: the jj engine takes no such checkout, and says so in sync land_drift_test::a_checkout_holding_a_name_that_is_not_utf8_is_refused_by_that_name
 sync status_of_a_moved_checkout_test::status_leaves_a_refresh_killed_after_its_files_to_the_next_writing_verb	git	holds: vcs jj_moved_checkout_test::verbs_that_only_read_name_a_write_a_kill_cut_short_and_lock_settles_it
 sync status_of_a_moved_checkout_test::status_leaves_a_refresh_killed_before_its_files_to_the_next_writing_verb	git	holds: vcs jj_moved_checkout_test::verbs_that_only_read_name_a_write_a_kill_cut_short_and_lock_settles_it
 vcs jj_changed_checkout_test	jj	none: git keeps no commit of a checkout's files that a command in another checkout could change
@@ -63,6 +83,7 @@ vcs jj_unopened_checkout_test	jj	holds: doctor unreadable_status_test::workweave
 vcs jj_unstorable_edit_test	jj	none: only jj's commit of the files stores an edit no one committed; the git engine leaves it in its file
 vcs jj_write_race_test	jj	holds: sync crash_matrix_test (the kill at each step; not a git commit, an editor's save or a jj command beside the write)
 vcs undo_on_git_test	git	holds: vcs jj_undo_test (the undo of a landing the log holds; the git build keeps no log, so this test is the refusal)
+vcs vcs_errors_claims_test::git_that_stops_starting_mid_run_is_vcs_failed_with_the_operating_systems_account	git	none: an update already at its pins starts no git
 weave leave_test::a_write_cut_short_in_a_checkout_refuses_until_it_is_finished	git	holds: lib jj::leave_tests::a_write_cut_short_is_ended_before_the_store_goes (the write is ended and nothing is lost; the jj engine ends it itself, so nothing refuses)
 weave leave_test::on_jj	jj	holds: weave leave_test::a_repository_that_is_left_keeps_its_edits_and_worktrees_and_loses_rwvs_log (what stays and what of rwv's goes; not the commits only jj lists, the log's entries or the lock on the store, which only the jj engine makes)
 
@@ -87,6 +108,7 @@ promise: where the disk has no file locks, a checkout another rwv is writing in 
   kill_matrix kill_matrix_test::a_landing_beside_a_held_checkout_on_a_filesystem_without_locks_refuses_it_as_busy
 promise: a git that outlives the rwv that started it keeps the checkout it writes in	git	gap: by the design rwv writes the files itself, so no git goes on writing them once it is killed; no test looks
   doctor checkout_hold_test::a_backup_restore_over_a_checkout_whose_git_still_runs_refuses_busy
+  doctor checkout_hold_test::a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after
 promise: of two rwv that both find a killed write, one ends it	git	gap: by the design each takes the store's lock before it ends one; no test starts two
   doctor checkout_hold_test::two_recoverers_of_one_killed_write_never_both_write
 promise: two writes of the branch records at once are both kept	git	gap: by the design the branch moves only from where it was read, under the store's lock, and is read again where it moved; no test has two writers

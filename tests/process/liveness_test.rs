@@ -34,6 +34,10 @@ fn liveness_child() {
         "hold" => {
             let _held = Running::hold_beside(&state).expect("the holder holds its file");
             if let Ok(daemon) = std::env::var(CHILD_DAEMON) {
+                #[expect(
+                    clippy::zombie_processes,
+                    reason = "the holder ends before the process it leaves behind"
+                )]
                 let left = common::cleared_env::command("sleep")
                     .arg("600")
                     .stdin(Stdio::null())

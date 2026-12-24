@@ -1472,6 +1472,7 @@ fn an_edit_saved_as_the_refresh_starts_is_kept_and_landing_again_holds_the_check
 /// The checkout takes part of the move by hand after the landing first read
 /// it: read again before the write, it no longer shows the move under it, and
 /// nothing is written, the path the move added included.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_hand_refresh_after_the_first_reading_voids_the_drift_before_the_write() {
     let f = fixture();
@@ -1487,6 +1488,33 @@ fn a_hand_refresh_after_the_first_reading_voids_the_drift_before_the_write() {
     let stderr = left_in_place(&out, "a path changed after it was read");
     assert!(!stderr.contains("refreshed drift"), "{stderr}");
     assert_eq!(read(&f.ww_lib.join("new.txt")), None, "{stderr}");
+}
+
+/// The checkout takes part of the move by hand after the landing first read
+/// it: what was taken is the moved tip's content, so the landing brings the
+/// rest and lands.
+#[cfg(feature = "jj-engine")]
+#[test]
+fn a_hand_refresh_after_the_first_reading_is_the_moves_content_and_the_rest_follows() {
+    let f = fixture();
+    f.move_with("ww/project", |elsewhere| {
+        std::fs::write(elsewhere.join("notes.txt"), "three\n").unwrap();
+        std::fs::write(elsewhere.join("new.txt"), "new\n").unwrap();
+    });
+    let held = held_landing(&f, "drift-read");
+    common::git_in(&f.ww_lib, &["checkout", "HEAD", "--", "notes.txt"]);
+
+    let out = held.release();
+
+    let said = common::cli::describe(&out);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("refreshed drift"), "{said}");
+    assert_eq!(
+        read(&f.ww_lib.join("notes.txt")).as_deref(),
+        Some("three\n")
+    );
+    assert_eq!(read(&f.ww_lib.join("new.txt")).as_deref(), Some("new\n"));
+    assert_eq!(common::git_in(&f.ww_lib, &["status", "--porcelain"]), "");
 }
 
 /// Moves `ww/project` adding `path` as a tracked file and runs `prepare` in
@@ -1978,6 +2006,10 @@ fn a_refresh_leaves_a_running_refreshs_index_copy_alone() {
 
 /// Every file of the checkout, less what the engine keeps there.
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "every path here is a join onto `checkout`, so the prefix is lexical by construction"
+)]
 fn files_of(checkout: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
     let mut found = common::unchanged::everything(checkout);
     found.retain(|path, _| !path.starts_with(checkout.join(".jj")));
@@ -2957,14 +2989,11 @@ fn a_carry_runs_no_post_checkout_hook() {
     );
 }
 
-/// A carry stopped by a directory nothing may write is interrupted, offering
-/// its finish and its walk-away; once the directory is writable the printed
-/// walk-away puts back what the edits held there.
+/// `notes.txt` and `sub/x` both moved and edited, and the merge of them run
+/// while nothing may write in `sub`.
 #[cfg(unix)]
-#[test]
-fn a_carry_stopped_by_an_unwritable_directory_names_its_finish_and_its_walk_away() {
+fn carried_over_a_directory_nothing_may_write(f: &Fixture) -> std::process::Output {
     use std::os::unix::fs::PermissionsExt;
-    let f = fixture();
     std::fs::create_dir_all(f.ww_lib.join("sub")).unwrap();
     commit_file(&f.ww_lib, "sub/x", "x\n", "sub");
     f.move_with("ww/project", |elsewhere| {
@@ -2979,6 +3008,20 @@ fn a_carry_stopped_by_an_unwritable_directory_names_its_finish_and_its_walk_away
     let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    out
+}
+
+/// A carry stopped by a directory nothing may write is interrupted, offering
+/// its finish and its walk-away; once the directory is writable the printed
+/// walk-away puts back what the edits held there.
+#[cfg(not(feature = "jj-engine"))]
+#[cfg(unix)]
+#[test]
+fn a_carry_stopped_by_an_unwritable_directory_names_its_finish_and_its_walk_away() {
+    let f = fixture();
+
+    let out = carried_over_a_directory_nothing_may_write(&f);
+
     let stderr = common::cli::refused(&out, State::EditsCarryInterrupted);
     assert!(
         stderr.contains("rwv doctor --fix --merge-edited-drift"),
@@ -2988,6 +3031,36 @@ fn a_carry_stopped_by_an_unwritable_directory_names_its_finish_and_its_walk_away
     assert!(out.status.success(), "{}", common::cli::describe(&out));
     assert_eq!(read(&f.ww_lib.join("notes.txt")).as_deref(), Some("mine\n"));
     assert_eq!(read(&f.ww_lib.join("sub/x")).as_deref(), Some("x edited\n"));
+}
+
+/// A carry that a directory nothing may write stops is put back whole, naming
+/// the file; run again once the directory is writable, it carries the edits.
+#[cfg(unix)]
+#[cfg(feature = "jj-engine")]
+#[test]
+fn a_carry_that_cannot_write_a_file_is_put_back_whole_and_carries_once_it_can() {
+    let f = fixture();
+
+    let out = carried_over_a_directory_nothing_may_write(&f);
+
+    let said = common::cli::describe(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("sub/x"), "{said}");
+    assert_eq!(read(&f.ww_lib.join("notes.txt")).as_deref(), Some("mine\n"));
+    assert_eq!(read(&f.ww_lib.join("sub/x")).as_deref(), Some("x edited\n"));
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
+    let said = common::cli::describe(&out);
+    assert!(on_branch(&f.ww_lib), "{said}");
+    for (file, mine, moved) in [
+        ("notes.txt", "mine", "three"),
+        ("sub/x", "x edited", "x moved"),
+    ] {
+        let held = read(&f.ww_lib.join(file)).unwrap();
+        assert!(
+            held.contains(mine) && held.contains(moved),
+            "{said}\n{held}"
+        );
+    }
 }
 
 /// Something untracked where the move adds a file or a directory holds the
@@ -3341,6 +3414,7 @@ fn a_landing_refused_before_its_target_lists_no_drift_as_edits() {
 
 /// A tracked name that is not UTF-8 beside drift elsewhere: the drift is
 /// read and refreshed, and an edit beside it is judged as any other.
+#[cfg(not(feature = "jj-engine"))]
 #[cfg(target_os = "linux")]
 #[test]
 fn drift_beside_a_name_that_is_not_utf8_is_read_and_refreshed() {
@@ -3367,6 +3441,7 @@ fn drift_beside_a_name_that_is_not_utf8_is_read_and_refreshed() {
 /// Drift at a name that is not UTF-8 cannot be read: every verb refuses with
 /// no commit, offering the stash that keeps every difference, and once that
 /// has run as printed the verb proceeds.
+#[cfg(not(feature = "jj-engine"))]
 #[cfg(target_os = "linux")]
 #[test]
 fn drift_at_a_name_that_is_not_utf8_is_exited_by_the_printed_stash() {
@@ -3401,6 +3476,40 @@ fn drift_at_a_name_that_is_not_utf8_is_exited_by_the_printed_stash() {
 
     assert!(out.status.success(), "{}", common::cli::describe(&out));
     assert_eq!(std::fs::read(f.ww_lib.join(odd)).unwrap(), b"x2\n".to_vec());
+}
+
+/// A name that is not UTF-8 is one the jj engine does not take: every verb
+/// that reads the checkout names the file and the engine that takes it, and
+/// writes nothing.
+#[cfg(target_os = "linux")]
+#[cfg(feature = "jj-engine")]
+#[test]
+fn a_checkout_holding_a_name_that_is_not_utf8_is_refused_by_that_name() {
+    use std::os::unix::ffi::OsStrExt;
+    let f = fixture();
+    let odd = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
+    std::fs::write(f.ww_lib.join(odd), "x\n").unwrap();
+    common::git_in(&f.ww_lib, &["add", "-A"]);
+    common::git_in(&f.ww_lib, &["commit", "-q", "-m", "odd name"]);
+    f.move_with("ww/project", |elsewhere| {
+        std::fs::write(elsewhere.join(odd), "x2\n").unwrap();
+    });
+    let before = common::git_in(&f.ww_lib, &["status", "--porcelain"]);
+
+    for verb in ["lock", "land"] {
+        let said = common::cli::describe(&common::cli::run(&[verb], &f.ww));
+        assert!(
+            said.contains(r#""caf\xe9.txt", which is not UTF-8"#),
+            "{said}"
+        );
+        assert!(said.contains("the git engine handles it"), "{said}");
+    }
+
+    assert_eq!(std::fs::read(f.ww_lib.join(odd)).unwrap(), b"x\n".to_vec());
+    assert_eq!(
+        common::git_in(&f.ww_lib, &["status", "--porcelain"]),
+        before
+    );
 }
 
 /// With the set-back record gone, the `dirty` refusal's commit, made on the
@@ -4885,6 +4994,7 @@ fn an_ignored_file_where_the_move_adds_one_is_moved_aside_then_merged() {
 
 /// `rwv` run in `dir` with a `git` first on `PATH` that fails every listing
 /// of ignored files and passes every other call to the real one.
+#[cfg(not(feature = "jj-engine"))]
 #[cfg(unix)]
 fn run_with_ignored_listing_failing(f: &Fixture, args: &[&str], dir: &Path) -> String {
     let bin = f.scratch.join("failing-git");
@@ -4920,6 +5030,7 @@ fn run_with_ignored_listing_failing(f: &Fixture, args: &[&str], dir: &Path) -> S
 /// The files the VCS does not compare cannot be listed: the merge holds the
 /// checkout on its first run and on a rerun from set back, writing nothing,
 /// and says why; once the listing works the merge finishes.
+#[cfg(not(feature = "jj-engine"))]
 #[cfg(unix)]
 #[test]
 fn a_failed_listing_of_uncompared_files_holds_the_merge_first_and_on_a_rerun() {
@@ -5336,6 +5447,7 @@ fn take_files_as_edits_writes_nothing_to_a_recorded_checkout() {
 }
 
 /// Whether the installed git creates repositories on the reftable ref storage.
+#[cfg(not(feature = "jj-engine"))]
 fn makes_reftable() -> bool {
     let version = common::git_in(Path::new("."), &["version"]);
     let release: Vec<u32> = version
@@ -5354,6 +5466,7 @@ fn makes_reftable() -> bool {
 /// On the reftable ref storage, which keeps no log file per worktree, a
 /// checkout whose own log was emptied while the branch's log kept the move
 /// is held as one, with no commit offered, as on the files storage.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_move_under_a_checkout_with_an_emptied_log_is_held_on_reftable() {
     if !makes_reftable() {
@@ -5621,7 +5734,7 @@ fn the_printed_stash_and_its_pop_end_the_hold_unless_the_setting_forbids_an_entr
             let stderr = common::cli::refused(&out, State::EditsDriftLeftInPlace);
             assert!(stderr.contains("core.logAllRefUpdates"), "{stderr}");
             let printed = stderr
-                .split("VCS action (git: `")
+                .split(&format!("VCS action ({}: `", common::ENGINE))
                 .nth(1)
                 .and_then(|rest| rest.split('`').next())
                 .unwrap_or_else(|| panic!("no VCS action printed:\n{stderr}"));
@@ -5810,17 +5923,21 @@ fn doctor_fix_names_a_set_back_carrys_backup_again() {
 }
 
 /// A carry killed once it has marked itself writing, before any file is
-/// written: the checkout reads `carry interrupted`, and the flag finishes it
-/// onto the branch, the edit carried.
+/// written: the checkout reads `carry interrupted`, or on the jj engine is put
+/// back as it was, and the flag finishes it onto the branch, the edit carried.
 #[test]
 fn a_carry_killed_before_its_file_writes_is_finished_onto_the_branch() {
     let f = fixture();
     edited_against_a_move(&f);
     held_at(&f, &f.ww, &merge(&f.ww_lib), "carry-writing").kill();
+    let judged = match common::ENGINE {
+        "jj" => State::EditsMovedAndEdited,
+        _ => State::EditsCarryInterrupted,
+    };
 
     for verb in [&["land"][..], &["lock"], &["doctor", "--fix"]] {
         let out = common::cli::run(verb, &f.ww);
-        common::cli::refused(&out, State::EditsCarryInterrupted);
+        common::cli::refused(&out, judged);
     }
     let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
@@ -5915,6 +6032,7 @@ fn killed_at(f: &Fixture, args: &[&str], point: &str) {
 /// `args` held at `point` inside the git it leads, then that git's process
 /// group and rwv both killed: the write ends where it stands, with no git
 /// left to finish it.
+#[cfg(not(feature = "jj-engine"))]
 #[cfg(unix)]
 fn killed_with_its_git_at(f: &Fixture, args: &[&str], point: &str) {
     let held = held_at(f, &f.ww, args, point);
@@ -5998,6 +6116,7 @@ fn a_carry_killed_at_each_step_is_finished_by_the_flag() {
 /// A carry whose git is killed with it inside its file writes is finished
 /// by the flag run again: the file it was writing reads as changed after
 /// the stop, a conflict whose edited version the restore point keeps.
+#[cfg(not(feature = "jj-engine"))]
 #[cfg(unix)]
 #[test]
 fn a_carry_killed_with_its_git_inside_a_file_write_is_finished_by_the_flag() {
@@ -6012,9 +6131,38 @@ fn a_carry_killed_with_its_git_inside_a_file_write_is_finished_by_the_flag() {
     cut_short_inside_a_file_write(&f, &said);
 }
 
+/// A carry killed once it has written one of its files is put back whole by
+/// the flag run again, which then carries both edits.
+#[cfg(feature = "jj-engine")]
+#[test]
+fn a_carry_killed_inside_its_file_writes_is_put_back_and_carried_by_the_flag() {
+    let f = fixture();
+    edited_against_a_move(&f);
+    held_at(&f, &f.ww, &merge(&f.ww_lib), "carry-file-1").kill();
+
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
+
+    let said = common::cli::describe(&out);
+    assert!(
+        said.contains("what it wrote is put back as it was before"),
+        "{said}"
+    );
+    assert!(on_branch(&f.ww_lib), "{said}");
+    let notes = read(&f.ww_lib.join("notes.txt")).unwrap();
+    assert!(
+        notes.contains("mine") && notes.contains("three"),
+        "{said}\n{notes}"
+    );
+    assert_eq!(
+        read(&f.ww_lib.join("README.md")).as_deref(),
+        Some("init\nmy readme edit\n")
+    );
+}
+
 /// What the flag run again says of a carry whose git died inside its write
 /// of notes.txt: the file reads as changed after the stop, a conflict whose
 /// edited version the restore point keeps.
+#[cfg(not(feature = "jj-engine"))]
 fn cut_short_inside_a_file_write(f: &Fixture, said: &str) {
     assert!(
         said.contains("notes.txt changed after the carry stopped, or was left part-written"),
@@ -6295,6 +6443,7 @@ fn a_landing_records_a_clean_unrecorded_target_checkout() {
 
 /// A record the VCS refuses to write is named, the checkout is left as it
 /// was, and the landing goes on.
+#[cfg(not(feature = "jj-engine"))]
 #[cfg(unix)]
 #[test]
 fn a_record_that_cannot_be_written_never_fails_the_landing() {
@@ -6534,6 +6683,7 @@ fn a_carry_held_by_its_branch_gone_carries_on_once_the_branch_is_back() {
 /// A carry whose branch was checked out elsewhere while it ran stops; once
 /// the branch is taken out of there and the conflict is resolved, the same
 /// command carries on.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_carry_held_by_its_branch_checked_out_elsewhere_carries_on_once_freed() {
     let f = fixture();
@@ -6559,4 +6709,27 @@ fn a_carry_held_by_its_branch_checked_out_elsewhere_carries_on_once_freed() {
     );
     resolve_notes(&f);
     the_same_command_carries_on(&f, &said, &stood);
+}
+
+/// A carry keeps its checkout on its branch throughout, so while it runs git
+/// checks that branch out nowhere else, and the carry ends undisturbed.
+#[cfg(feature = "jj-engine")]
+#[test]
+fn a_carrys_branch_is_checked_out_nowhere_else_while_it_runs() {
+    let f = fixture();
+    let other = f.scratch.join("holds-the-branch");
+    let said = carry_held_by(&f, |f| {
+        let added = crate::common::cleared_env::command("git")
+            .args(["worktree", "add", "-q"])
+            .arg(&other)
+            .arg("ww/project")
+            .current_dir(&f.primary_lib)
+            .output()
+            .unwrap();
+        let refused = String::from_utf8_lossy(&added.stderr).into_owned();
+        assert!(refused.contains("is already used by worktree"), "{refused}");
+    });
+    assert!(said.contains("notes.txt did not merge"), "{said}");
+    assert!(on_branch(&f.ww_lib), "{said}");
+    assert!(!other.exists(), "{said}");
 }

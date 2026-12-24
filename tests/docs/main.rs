@@ -12,6 +12,7 @@ mod doc_claims_adopt_pin_test;
 mod doc_claims_bazel_overlay_test;
 mod doc_claims_cli_md_test;
 mod doc_claims_clone_test;
+#[cfg(not(feature = "jj-engine"))]
 mod doc_claims_exit_cost_test;
 mod doc_claims_explain_test;
 mod doc_claims_intent_verbs_test;

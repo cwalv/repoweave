@@ -662,6 +662,7 @@ fn a_file_and_a_directory_trade_places_both_ways() {
 /// the command that finishes it, wherever its interruption is reported. A
 /// restore of another restore point refuses rather than finishing it, and the
 /// command named finishes it.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_killed_restore_names_the_command_that_finishes_it() {
     let weave = Weave::new();

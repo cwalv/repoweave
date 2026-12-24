@@ -654,7 +654,7 @@ fn in_a_repo_the_record_is_ignored_where_no_commit_sees_it() {
         return;
     }
     let init = |root: &Path| {
-        common::git_in(&root.join(PROJECT), &["init", "-q"]);
+        common::git_in(root.join(PROJECT), &["init", "-q"]);
     };
     let files = plan_then_lock("", &[], init);
     let last = files.changes().pop().unwrap().path;

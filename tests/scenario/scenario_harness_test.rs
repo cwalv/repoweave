@@ -7421,6 +7421,7 @@ fn a_landing_whose_rebase_plan_was_edited_is_taken_as_finished() {
         .assert_fully_decided_green();
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_landing_whose_rebase_plan_gained_a_commit_refuses() {
     for ends in [
@@ -8419,6 +8420,7 @@ fn a_carry_reports_the_pins_it_re_mapped_in_a_landing() {
         .assert_fully_decided_green();
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_carry_replay_that_fails_without_a_conflict_leaves_the_checkout_on_its_branch() {
     runner::run(

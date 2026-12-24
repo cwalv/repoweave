@@ -2809,11 +2809,10 @@ pub fn run() -> anyhow::Result<()> {
             // Exec. Never returns on success; on error, the two documented
             // rwv-side surfaces (unknown verb, exec failure). Successful
             // dispatch exits the process from within `dispatch_external`,
-            // so the Ok arm is `Infallible` — the empty match is how the
-            // type-checker proves that arm is unreachable.
-            let never =
-                plugins::dispatch_external(verb, &plugin_args, origin_dir, resolution.as_ref())?;
-            match never {}
+            // so the Ok arm is `Infallible` and the pattern needs no other.
+            let Err(not_dispatched) =
+                plugins::dispatch_external(verb, &plugin_args, origin_dir, resolution.as_ref());
+            return Err(not_dispatched);
         }
     }
 

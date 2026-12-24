@@ -806,7 +806,7 @@ fn each_utf_encoding_reads_and_writes_the_files_git_does() {
         assert_eq!(stored().unwrap().1.to_string(), blob, "{encoding}");
         let by_rwv = super::present::filters::Converter::of_checkout(&gix)
             .unwrap()
-            .to_file(&name, text.as_bytes())
+            .written(&name, text.as_bytes())
             .unwrap();
         assert_eq!(
             by_rwv.escape_ascii().to_string(),

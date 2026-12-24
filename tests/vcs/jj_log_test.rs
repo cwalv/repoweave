@@ -14,7 +14,7 @@ use std::process::Output;
 pub(super) type World = BTreeMap<String, String>;
 
 pub(super) fn primary(l: &Landing) -> PathBuf {
-    l.w.workspace.canonicalize().unwrap()
+    repoweave::path_spelling::resolve(&l.w.workspace).unwrap()
 }
 
 fn read_file(at: &Path) -> Option<String> {
@@ -552,7 +552,7 @@ fn a_landing_stopped_in_its_retire_keeps_only_its_own_workspace() {
     let left = stopped.entries();
     assert_eq!(left.len(), 1);
     assert_eq!(stands(&left[0]), "stopped");
-    let seat = l.seat.canonicalize().unwrap();
+    let seat = repoweave::path_spelling::resolve(&l.seat).unwrap();
     assert_eq!(
         left[0]["head"]["workspaces"],
         serde_json::json!([seat.to_str().unwrap()])

@@ -512,11 +512,11 @@ mod tests {
             log.write_again(&kept()).unwrap().ids.is_empty(),
             "it is there"
         );
-        assert_eq!(written_again(&kept()).ids, [id.clone()]);
+        assert_eq!(written_again(&kept()).ids, std::slice::from_ref(&id));
         assert_eq!(log.entry(&id).unwrap(), *writing.entry());
         writing.end_round(Ends::Whole).unwrap();
         hold_part(b.path(), writing.entry(), "b").unwrap();
-        assert_eq!(written_again(&kept()).ids, [id.clone()]);
+        assert_eq!(written_again(&kept()).ids, std::slice::from_ref(&id));
         assert_eq!(log.entry(&id).unwrap(), *writing.entry());
 
         let without_b = written_again(&parts(a.path()).unwrap());

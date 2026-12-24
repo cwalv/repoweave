@@ -736,6 +736,12 @@ fn model(files: &Files) -> Model {
             roots.push((parts[1].to_string(), file.clone()));
         }
     }
+    let item = regex::Regex::new(
+        r#"^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:async|unsafe|const|extern(?:\s+"[^"]*")?)\s+)*(fn|mod)\s+(\w+)"#,
+    )
+    .expect("the item pattern compiles");
+    let path_attr =
+        regex::Regex::new(r#"^#\[path="([^"]+)"\]$"#).expect("the path pattern compiles");
     for (binary, root) in roots {
         if !files.contains_key(&root) {
             continue;
@@ -744,12 +750,8 @@ fn model(files: &Files) -> Model {
             files,
             binary,
             model: &mut model,
-            item: regex::Regex::new(
-                r#"^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:async|unsafe|const|extern(?:\s+"[^"]*")?)\s+)*(fn|mod)\s+(\w+)"#,
-            )
-            .expect("the item pattern compiles"),
-            path_attr: regex::Regex::new(r#"^#\[path="([^"]+)"\]$"#)
-                .expect("the path pattern compiles"),
+            item: item.clone(),
+            path_attr: path_attr.clone(),
             visited: BTreeSet::new(),
         };
         walk.file(&root, &[], BOTH, None);

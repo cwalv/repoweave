@@ -94,7 +94,9 @@ impl Fixture {
 
     fn with(at_first: impl FnOnce(&Path), comes_in: impl FnOnce(&Path)) -> Self {
         let root = crate::tempdir().unwrap();
-        let dir = root.path().canonicalize().unwrap().join("repo");
+        let dir = crate::path_spelling::resolve(root.path())
+            .unwrap()
+            .join("repo");
         std::fs::create_dir(&dir).unwrap();
         git(&dir, &["init", "-q", "-b", "main"]);
         put(&dir, "f", &lines(&[]));

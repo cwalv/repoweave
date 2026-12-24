@@ -13,7 +13,10 @@ use common::src_scan::{production_lines, SourceLine};
 use std::collections::BTreeSet;
 
 fn in_seam(file: &str) -> bool {
-    file == "git.rs" || file.starts_with("git/") || file == "vcs.rs" || file.starts_with("vcs/")
+    ["git.rs", "vcs.rs"].contains(&file)
+        || ["git/", "vcs/", "jj/"]
+            .iter()
+            .any(|dir| file.starts_with(dir))
 }
 
 fn sites(needle: &str) -> Vec<SourceLine> {
