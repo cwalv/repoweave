@@ -154,3 +154,45 @@ fn a_landing_carrying_a_dependent_past_a_reset_never_says_already_on() {
         "a landing carrying a dependent past a reset never says already on",
     );
 }
+
+/// The same carry stop, `w1` holding a commit past its pin, reached by a
+/// landing killed after its relock commit and continued: the resumed landing reports the carry's re-pin from what
+/// its earlier run made, and never says the dropped commit is on the target.
+#[test]
+fn a_resumed_landing_carrying_a_dependent_past_a_reset_never_says_already_on() {
+    green(
+        "a resumed landing carrying a dependent past a reset never says already on",
+        vec![
+            Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+            create("w1"),
+            Step::commit(&ww("w1"), Repo::App, "w1-app"),
+            Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::commit(&ww("w1"), Repo::App, "w1-unpinned"),
+            dependent_of(&ww("w1"), "w2", "proj--w1"),
+            Step::git(
+                &ww("w1"),
+                Repo::App,
+                &["merge", "--ff-only", "-q", "proj--w1"],
+            ),
+            Step::commit_file(&ww("w1"), Repo::App, "readme-w2", "README", "app in w2\n"),
+            Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv(&ww("w1"), &["switch", "proj--w1"]).expect(Exit::Succeeds),
+            Step::commit_file(&a(), Repo::App, "readme-main", "README", "app on main\n"),
+            Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv_paused(&ww("w1"), &["land"], "relock-committed", "relocking"),
+            Step::kill("relocking"),
+            Step::rwv(&ww("w1"), &["land", "--continue"])
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .may_strand(&[Repo::Proj])
+                .may_rewind(&[Repo::App])
+                .claim(Claim::OutputContains("carrying 'w2' along")),
+            Step::git(&ww("w1"), Repo::App, &["reset", "-q", "--hard"]),
+            Step::rwv(&ww("w1"), &["land", "--continue"])
+                .expect(Exit::Succeeds)
+                .may_strand(&[Repo::App, Repo::Proj])
+                .may_rewind(&[Repo::App])
+                .claim(Claim::OutputContains("re-pinned"))
+                .claim(Claim::OutputLacks("already on")),
+        ],
+    );
+}
