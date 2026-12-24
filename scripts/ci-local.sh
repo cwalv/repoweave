@@ -4,7 +4,7 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,unit,contract,e2e,e2e-content,doctest,kill-matrix,scenario-collisions,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,stop-kinds,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,unit,contract,e2e,e2e-content,doctest,kill-matrix,scenario-collisions,stop-crossing,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI and the release gate invoke. .githooks/pre-push runs
@@ -15,7 +15,7 @@
 # test-kinds builds the suite and runs scripts/test-kinds.sh --check over it:
 # every test is in exactly one of the kinds .config/nextest.toml declares.
 # kill-matrix runs only when named, or by --tier=release, which is every default
-# stage, kill-matrix, tool-matrix, scale-matrix, git-floor, model-check, book and dist: kill-matrix runs tests/kill_matrix's cells,
+# stage, kill-matrix, stop-crossing, tool-matrix, scale-matrix, git-floor, model-check, book and dist: kill-matrix runs tests/kill_matrix's cells,
 # each verb killed at each pause point it passes and then continued and
 # aborted, which take about a quarter of an hour. Run it before a release and when a change touches an
 # operation's steps, pause points or abort. The test stages do not run those
@@ -26,6 +26,16 @@
 # second time with an untracked file put at every path a step of rwv's adds to
 # a checkout, which that step must keep or refuse over. It doubles the scenario
 # binary's time, which is why the test stages leave it out.
+# stop-kinds runs the scenario binary's tests that tests/stop-kinds.tsv names,
+# with RWV_STOP_CROSSING=chosen: each of those scenarios crosses the one stop
+# of each kind the file assigns it, with every action a person may take there
+# and both ways on, and holds every invariant after each. It runs once, not
+# in the ambient-autocrlf pass. The stop-crossing stage writes the file.
+# stop-crossing runs only when named, or by --tier=release: the scenario binary
+# with RWV_STOP_CROSSING=run, every scenario crossing each kind of stop it
+# reaches, and with RWV_STOP_CENSUS set, after which scripts/stop-kinds.sh
+# writes tests/stop-kinds.tsv from that census and the stage fails where the
+# file then differs from the committed one, as the drift stage does.
 # tool-matrix runs only when named, or by --tier=release: it runs tests/tool_matrix's
 # rows, each ecosystem tool's mutating verbs run for real against a weave and a
 # workweave built through rwv verbs, with the surfacing invariants checked after.
@@ -414,8 +424,8 @@ if [ -z "${RUST_TEST_THREADS:-}" ]; then
 fi
 export RUST_TEST_THREADS
 
-ALL_STAGES=(fmt clippy model-build doc drift windows apple test-kinds test test-ambient-autocrlf no-test-pause)
-OPT_IN_STAGES=(test-inner test-docs unit contract e2e e2e-content doctest kill-matrix scenario-collisions tool-matrix scale-matrix windows-wine git-floor model-check book dist docs-readers)
+ALL_STAGES=(fmt clippy model-build doc drift windows apple test-kinds test stop-kinds test-ambient-autocrlf no-test-pause)
+OPT_IN_STAGES=(test-inner test-docs unit contract e2e e2e-content doctest kill-matrix scenario-collisions stop-crossing tool-matrix scale-matrix windows-wine git-floor model-check book dist docs-readers)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
 SEAT_STAGES=(fmt clippy model-build doc drift no-test-pause test-inner)
 TIERS=(fixup docs seat release)
@@ -423,9 +433,9 @@ FIXUP_STAGES=(fmt clippy model-build doc drift)
 DOCS_STAGES=(drift test-docs)
 DOCS_TIER_PATHS=(docs/)
 TEST_INNER_EXCLUDED_BINARIES=(scenario kill_matrix tool_matrix)
-KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract e2e e2e-content doctest autocrlf no-test-pause kill-matrix scenario-collisions)
+KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract e2e e2e-content doctest stop-kinds autocrlf no-test-pause kill-matrix scenario-collisions stop-crossing)
 CHEAP_KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract)
-HELD_BACK_KINDS=(e2e e2e-content autocrlf)
+HELD_BACK_KINDS=(e2e e2e-content stop-kinds autocrlf)
 
 join_by_comma() {
     local IFS=,
@@ -500,7 +510,7 @@ kinds_stopped() {
     exit "$1"
 }
 
-RELEASE_STAGES=("${ALL_STAGES[@]}" e2e-content kill-matrix scenario-collisions tool-matrix scale-matrix git-floor model-check book dist docs-readers)
+RELEASE_STAGES=("${ALL_STAGES[@]}" e2e-content kill-matrix scenario-collisions stop-crossing tool-matrix scale-matrix git-floor model-check book dist docs-readers)
 
 valid_shard() {
     case "$1" in
@@ -712,7 +722,7 @@ header() {
     printf '\n==> %s\n' "$1"
 }
 
-for suite_stage in test-kinds test test-ambient-autocrlf no-test-pause test-inner test-docs unit contract e2e e2e-content kill-matrix scenario-collisions tool-matrix git-floor; do
+for suite_stage in test-kinds test stop-kinds test-ambient-autocrlf no-test-pause test-inner test-docs unit contract e2e e2e-content kill-matrix scenario-collisions stop-crossing tool-matrix git-floor; do
     if run_stage "$suite_stage"; then
         nextest_dir="$("$(dirname "$0")/nextest-pinned.sh")" || {
             note_unrun "scripts/nextest-pinned.sh provided no cargo-nextest"
@@ -1167,6 +1177,17 @@ if run_stage test; then
     [ "$suite_status" -eq 0 ] || exit "$suite_status"
 fi
 
+if run_stage stop-kinds; then
+    stop_kinds="tests/stop-kinds.tsv"
+    if [ ! -f "$stop_kinds" ]; then
+        printf 'stop-kinds: %s is missing; scripts/ci-local.sh --stages=stop-crossing writes it\n' "$stop_kinds" >&2
+        exit 1
+    fi
+    stop_tests="$(grep -v '^#' "$stop_kinds" | cut -f2 | LC_ALL=C sort -u | awk '{ printf "%stest(=%s)", sep, $0; sep = " | " }')"
+    header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]} --test scenario -E $stop_tests (one stop of each kind $stop_kinds names, crossed)"
+    with_symlinked_tmpdir env RWV_STOP_CROSSING=chosen RWV_STOP_CHOSEN="$stop_kinds" NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" --test scenario -E "$stop_tests"
+fi
+
 if run_stage test-ambient-autocrlf; then
     header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]}${shard_args[*]:+ ${shard_args[*]}} (ambient core.autocrlf=true, as Git for Windows installs it)"
     # GIT_CONFIG_SYSTEM, not GIT_CONFIG_GLOBAL: the system tier is where Git
@@ -1258,6 +1279,29 @@ fi
 if run_stage scenario-collisions; then
     header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]} --test scenario (each scenario again, with collisions)"
     with_symlinked_tmpdir env RWV_SCENARIO_COLLISIONS=1 NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" --test scenario
+fi
+
+if run_stage stop-crossing; then
+    header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]} --test scenario (every kind of stop each scenario reaches, crossed)"
+    # The census goes in the target directory, which a test may write under
+    # the gate's isolation, as it may not write the rest of HOME.
+    stop_metadata="$(cargo metadata --format-version 1 --no-deps --offline)" || stop_metadata=""
+    if ! [[ "$stop_metadata" =~ \"target_directory\":\"([^\"]*)\" ]]; then
+        printf 'stop-crossing: `cargo metadata` named no target directory to keep the census in\n' >&2
+        exit 1
+    fi
+    mkdir -p "${BASH_REMATCH[1]}"
+    stop_census="$(mktemp -d "${BASH_REMATCH[1]}/rwv-stop-census.XXXXXX")"
+    crossing_status=0
+    with_symlinked_tmpdir env RWV_STOP_CROSSING=run RWV_STOP_CENSUS="$stop_census" NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" --test scenario || crossing_status=$?
+    header "tests/stop-kinds.tsv is the census of the crossing (scripts/stop-kinds.sh, then git diff)"
+    scripts/stop-kinds.sh "$stop_census" || crossing_status=1
+    if ! git diff --quiet -- tests/stop-kinds.tsv; then
+        printf 'stop-crossing: tests/stop-kinds.tsv is not the census of this run; the census is written there: commit it\n' >&2
+        crossing_status=1
+    fi
+    rm -rf "$stop_census"
+    [ "$crossing_status" -eq 0 ] || exit "$crossing_status"
 fi
 
 if run_stage tool-matrix; then

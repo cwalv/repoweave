@@ -543,7 +543,7 @@ script:
   stage once and is what the batch tip and CI run.
 - `scripts/ci-local.sh --tier=release` runs every default stage and the
   stages that otherwise run only when named: `e2e-content`, `kill-matrix`,
-  `scenario-collisions`, `tool-matrix`,
+  `scenario-collisions`, `stop-crossing`, `tool-matrix`,
   `scale-matrix`, `git-floor`, `model-check`, `book`, `dist` and
   `docs-readers`.
 
@@ -557,8 +557,8 @@ together.
 
 `scripts/ci-local.sh --kinds=<kind>,...` runs the named kinds: `fmt`,
 `clippy`, `model-build`, `doc`, `drift`, `windows`, `apple`, `test-kinds`,
-`unit`, `contract`, `e2e`, `e2e-content`, `doctest`, `autocrlf`,
-`no-test-pause`, `kill-matrix` and `scenario-collisions`. `unit`, `contract` and `e2e` are the suite through the
+`unit`, `contract`, `e2e`, `e2e-content`, `doctest`, `stop-kinds`, `autocrlf`,
+`no-test-pause`, `kill-matrix`, `scenario-collisions` and `stop-crossing`. `unit`, `contract` and `e2e` are the suite through the
 `kind-<kind>` profiles of `.config/nextest.toml`; `autocrlf` is the
 `test-ambient-autocrlf` stage; every other kind is the stage of its name. Each
 kind runs as its own run of the script, and a red does not stop the kinds
@@ -572,7 +572,7 @@ kind). It exits 0 only when every kind passed. `--kinds` is refused with
 `.githooks/pre-push` gates the tip of each pushed ref, once per distinct
 commit, with `scripts/ci-local.sh --kinds=fmt,clippy,model-build,doc,drift,unit`.
 The kinds it leaves out — `windows`, `apple`, `test-kinds`, `contract`, `e2e`,
-`doctest`, `autocrlf` and `no-test-pause` — are GitHub's CI, which runs the
+`doctest`, `stop-kinds`, `autocrlf` and `no-test-pause` — are GitHub's CI, which runs the
 full gate on every pushed commit; the hook's closing line names both lists. It
 gates the pushed commit, never the pushing tree, in a detached worktree outside
 the clone, so no weave `[workspace]` manifest is above it: one kept worktree
@@ -592,8 +592,8 @@ expiry the script stops its own process group, prints the stage that was
 running and exits 124, a status no stage produces. It needs no `timeout`
 binary. A test that moves itself into a group of its own is outside the cut.
 
-Every stage that runs test code (`test-kinds`, `test`, `test-ambient-autocrlf`,
-`no-test-pause`, `test-inner`, `e2e-content`, `kill-matrix`, `scenario-collisions`, `tool-matrix`, `scale-matrix`
+Every stage that runs test code (`test-kinds`, `test`, `stop-kinds`, `test-ambient-autocrlf`,
+`no-test-pause`, `test-inner`, `e2e-content`, `kill-matrix`, `scenario-collisions`, `stop-crossing`, `tool-matrix`, `scale-matrix`
 and `git-floor`'s suite) runs it in a mount namespace where `$HOME` is
 read-only except the workspace root `cargo metadata` names, its target
 directory, `CARGO_HOME` and the stage's own temp dir. A test that writes the
@@ -726,7 +726,7 @@ the pinned mdbook pair (`scripts/build-book.sh --install`): the published book
 builds with nothing logged above INFO, and a book whose build logs an error
 fails. A missing tool fails the stage; CI's book job runs it.
 
-`--tier=release` is every default stage, `e2e-content`, `kill-matrix`, `scenario-collisions`, `tool-matrix`, `scale-matrix`, `git-floor`,
+`--tier=release` is every default stage, `e2e-content`, `kill-matrix`, `scenario-collisions`, `stop-crossing`, `tool-matrix`, `scale-matrix`, `git-floor`,
 `model-check`, `book` and `dist`, the gate to run before a release. The `dist`
 stage runs `dist generate --mode=ci --check` with the cargo-dist release
 `dist-workspace.toml` pins, which `scripts/dist-pinned.sh` fetches into a cache
@@ -803,6 +803,36 @@ Three modules carry it, and each has one job:
 The three modules, with the step builders both binaries share
 (`tests/common/scenario_steps.rs`), live under `tests/common/` because
 the `scenario` and `kill_matrix` binaries both run them.
+
+### Every stop crossed
+
+`tests/common/scenario_stops.rs` takes each stop a scenario reaches, a place
+whose operation record stands after a step, and tries what a person may do
+there (`git reset --hard`, each of `git rebase --skip`, `--abort`, `--quit` and
+`--continue`, `git merge --abort`, a commit by hand, a checkout of another
+branch, the checkout's directory deleted, one side taken with nothing staged,
+the replay finished with git, or nothing), then `--continue` or `rwv abort`, holding every invariant after
+each. The sandbox is copied aside at the stop and put back after every trial,
+so the scenario goes on from the stop as it stood. The module comment states
+how a stop's kind is told apart, what a way on is allowed, and what it does not
+try. The runner calls it after every step of the `scenario` binary, and it acts
+only where `RWV_STOP_CROSSING` asks:
+
+- `run`: every scenario crosses each kind of stop it reaches, at its first
+  stop of that kind. The `stop-crossing` stage runs it, only when named or by
+  the release tier, with `RWV_STOP_CENSUS` set, under which each scenario
+  records the kinds it reaches.
+- `chosen`: only the stops `tests/stop-kinds.tsv` names, one per kind, the
+  first test and scenario by name that reach it. The `stop-kinds` stage, a
+  default one, runs those tests alone. `scripts/stop-kinds.sh` writes the
+  file from a census. The `stop-crossing` stage writes it from the census of
+  its own run and fails where it then differs from the committed one, as the
+  drift stage does, so a scenario that reaches a new kind fails the release
+  tier until the file it left is committed.
+
+A crossing that fails for a fault filed of its own is listed in
+`KNOWN_FAILURES`, by kind, action and way on, and by scenario where needed;
+one that passes fails the run, so the entry goes with the fix.
 
 ### The kill matrix
 
