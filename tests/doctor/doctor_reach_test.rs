@@ -10,6 +10,7 @@ use crate::common;
 use common::scenario_runner::{self as runner, Exit, Scenario, Step};
 use common::scenario_sandbox::{Machine, Place, Repo, Sandbox, SecondProject, Seed};
 use common::scenario_steps::{a, create, ww};
+use common::spawn_count::some_git_started;
 use repoweave::path_spelling::CanonicalPath;
 
 struct Weave {
@@ -186,10 +187,7 @@ fn edit_member(root: &Path, repo: Repo) {
 fn a_bare_doctor_in_a_seat_runs_no_git_in_a_sibling_seat_or_another_projects_workweave() {
     let w = weave();
     let ran = git_ran_in(&w.sb, &w.seat, &["doctor"]);
-    assert!(
-        started_under(&ran, &w.seat) > 0,
-        "doctor read nothing in its own seat: {ran:?}"
-    );
+    some_git_started(started_under(&ran, &w.seat), "doctor in its own seat");
     assert_eq!(started_under(&ran, &w.sibling), 0, "{ran:?}");
     assert_eq!(started_under(&ran, &w.other_project), 0, "{ran:?}");
 }
@@ -223,9 +221,6 @@ fn doctor_all_finds_a_defect_in_a_sibling_seat_and_in_another_project() {
     edit_member(&w.other_project, Repo::Lib);
     let primary = w.sb.place_root(&a());
 
-    let ran = git_ran_in(&w.sb, &primary, &["doctor", "--all"]);
-    assert!(started_under(&ran, &w.sibling) > 0, "{ran:?}");
-    assert!(started_under(&ran, &w.other_project) > 0, "{ran:?}");
     let found = kinds(&w.sb, &primary, &["--all"]);
     let drift_in = |dir: &Path| {
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
@@ -243,6 +238,10 @@ fn doctor_all_finds_a_defect_in_a_sibling_seat_and_in_another_project() {
             .any(|(kind, workweave)| kind == "working-tree-drift" && !workweave.is_empty()),
         "{bare:?}"
     );
+    let ran = git_ran_in(&w.sb, &primary, &["doctor", "--all"]);
+    for there in [&w.sibling, &w.other_project] {
+        some_git_started(started_under(&ran, there), there.display());
+    }
     let ran = git_ran_in(&w.sb, &primary, &["doctor"]);
     assert_eq!(started_under(&ran, &w.other_project), 0, "{ran:?}");
 }
@@ -254,6 +253,7 @@ fn doctor_all_reads_each_checkouts_status_once() {
     edit_member(&w.sibling, Repo::App);
     let primary = w.sb.place_root(&a());
     let counted = statuses_per_dir(&w.sb, &primary, &["doctor", "--all"]);
+    some_git_started(counted.len(), "a status by doctor --all");
     assert!(
         counted
             .keys()
@@ -487,6 +487,7 @@ fn a_run_opens_the_clone_that_keeps_the_index_once() {
     let project = primary.join("projects").join("proj");
     let ran = git_ran_in(&w.sb, &w.seat, &["doctor"]);
     let in_project = started_under(&ran, &project);
+    some_git_started(in_project, project.display());
     assert!(
         (1..40).contains(&in_project),
         "{in_project} git started in the primary's project clone"
