@@ -208,8 +208,14 @@ fn waits(
     }
     let (common_dir, git_dir) = (repo.common_dir(), repo.git_dir());
     let left = super::pending::left(common_dir)?;
-    if let Some((cut_short, to)) = left.and_then(|left| left.in_checkout(common_dir, git_dir)) {
-        let to = to.map_or_else(|| head::on(repo), Ok)?;
+    if let Some((cut_short, ends)) = left.and_then(|left| left.in_checkout(common_dir, git_dir)) {
+        // A write put back was killed before it moved HEAD or a ref, so a move
+        // it was to follow is still there to be followed after it.
+        let followed = match cut_short.put_back {
+            true => moved_elsewhere::moved_to(repo, dir)?,
+            false => None,
+        };
+        let to = followed.or(ends).map_or_else(|| head::on(repo), Ok)?;
         return Ok(Some((Some(cut_short), to)));
     }
     Ok(moved_elsewhere::moved_to(repo, dir)?.map(|to| (None, to)))
