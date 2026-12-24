@@ -32,6 +32,11 @@
 //! An action git refuses changes nothing, so its ways on are those of nothing
 //! at all, and are not run again.
 //!
+//! Where the content check of `tests/common/scenario_content.rs` is on, each
+//! rwv run of a trial is held to it as well: no file content a checkout held
+//! before the run is lost by it. A person's own git action is not, as that
+//! check holds no plain git step.
+//!
 //! A way on is held to what the step that reached the stop was allowed, but
 //! stranding, and to what the scenario's own later steps that end the
 //! operation declare. Beyond that a continue may strand in the
@@ -75,6 +80,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Mutex;
 
+use crate::common::scenario_content;
 use crate::common::scenario_invariants::{self, Allowance, Record, Snapshot, Violation};
 use crate::common::scenario_sandbox::{Place, Repo, Sandbox};
 
@@ -1264,7 +1270,18 @@ fn trial(
     let mut taken: Vec<Vec<String>> = Vec::new();
     let mut said_all = String::new();
     for run in 1..=RUNS {
+        let contents_before =
+            scenario_content::content_wanted().then(|| scenario_content::contents(sandbox));
         let (code, said, raw) = rwv(sandbox, &root, &args);
+        if let Some(contents_before) = &contents_before {
+            let contents_after = scenario_content::contents(sandbox);
+            for lost in scenario_content::lost(sandbox, contents_before, &contents_after, &[]) {
+                ran.violations.push((
+                    format!("{label} [rwv {}]", args.join(" ")),
+                    Violation::ContentLost(lost),
+                ));
+            }
+        }
         ran.untrue(sandbox, &stop.place, label, &said);
         let after = ran.held(
             sandbox,
