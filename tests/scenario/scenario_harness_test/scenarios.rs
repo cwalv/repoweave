@@ -27866,10 +27866,9 @@ pub enum BeforeTheCarry {
 }
 
 /// `w1`'s sync or landing stops carrying `w2`, whose `app` commit conflicts
-/// with `main`'s, after rwv wrote `w1`'s project tip or once the operator
-/// finished the carry's replay by hand; `rwv abort` reads every tip as the
-/// operation's own and puts `w1` and `w2` back as they were.
-pub fn abort_after_a_carry_stop(before: BeforeTheCarry) -> Scenario {
+/// with `main`'s, after rwv wrote `w1`'s project tip, or once the operator
+/// finished the carry's replay by hand taking `w2`'s side.
+fn a_carry_stop(before: BeforeTheCarry) -> Vec<Step> {
     let landing = !matches!(
         before,
         BeforeTheCarry::SyncRelocked | BeforeTheCarry::FinishedByHand
@@ -27935,7 +27934,18 @@ pub fn abort_after_a_carry_stop(before: BeforeTheCarry) -> Scenario {
             ),
         ]);
     }
-    let w1_app = if unpinned { "w1-unpinned" } else { "w1-app" };
+    steps
+}
+
+/// [`a_carry_stop`]: `rwv abort` reads every tip as the operation's own and
+/// puts `w1` and `w2` back as they were.
+pub fn abort_after_a_carry_stop(before: BeforeTheCarry) -> Scenario {
+    let mut steps = a_carry_stop(before);
+    let w1_app = if matches!(before, BeforeTheCarry::SyncRelocked) {
+        "w1-unpinned"
+    } else {
+        "w1-app"
+    };
     let abort = match before {
         BeforeTheCarry::FinishedByHand => {
             Step::rwv(&ww("w1"), &["abort"]).claim(Claim::OutputContains(
@@ -34795,5 +34805,45 @@ pub fn a_commit_made_after_a_delete_judged_the_clone_keeps_it() -> Scenario {
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputLine("made-meanwhile")),
         ],
+    )
+}
+
+
+/// [`a_carry_stop`] finished by hand, then `rwv sync --continue`: `w2` is
+/// carried to the commit the operator's own continue made, which keeps
+/// `w2`'s side of the conflict, and its project branch pins it.
+pub fn a_carry_finished_by_hand_then_continued_carries_its_resolution() -> Scenario {
+    let mut steps = a_carry_stop(BeforeTheCarry::FinishedByHand);
+    steps.extend([
+        Step::rwv(&ww("w1"), &["sync", "--continue"])
+            .expect(Exit::Succeeds)
+            .resolved_by_hand(&[Repo::App])
+            .may_rewind(&[Repo::App])
+            .claim(Claim::OutputContains("carried 'w2' along"))
+            .claim(Claim::OnBranch {
+                at: ww("w1"),
+                repo: Repo::App,
+                branch: "proj--w1",
+            })
+            .claim(Claim::PinsReplayed {
+                at: ww("w1"),
+                rev: "w2",
+                member: Repo::App,
+                subject: "w2-app",
+                reached_from: "w2",
+            }),
+        Step::git(&ww("w1"), Repo::App, &["show", "w2:README"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLine("beta")),
+        Step::git(
+            &ww("w1"),
+            Repo::App,
+            &["merge-base", "--is-ancestor", "main", "w2"],
+        )
+        .expect(Exit::Succeeds),
+    ]);
+    scenario(
+        "stack: a carry finished by hand, then continued, carries its resolution",
+        steps,
     )
 }

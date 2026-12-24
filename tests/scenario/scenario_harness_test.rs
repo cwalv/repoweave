@@ -1497,6 +1497,7 @@ every_scenario!(
     a_dependent_moved_as_its_carry_moves(scenarios::MovedAsCarried::AbortThenSync),
     a_dependent_moved_as_its_carry_moves(scenarios::MovedAsCarried::CarryAgainLanding),
     abort_after_a_carry_stop(scenarios::BeforeTheCarry::FinishedByHand),
+    a_carry_finished_by_hand_then_continued_carries_its_resolution,
     stack_at_the_tip_under_update_refs,
     stack_carry_stopped_under_update_refs,
     a_landing_into_a_dependent_waits_on_its_stopped_carry(scenarios::StoppedCarryEnds::Abort),
@@ -7994,6 +7995,14 @@ fn an_abort_after_a_carry_finished_by_hand_reads_its_tip_as_its_own() {
     .assert_fully_decided_green();
 }
 
+/// A carry the operator finished with git's own continue is taken as it
+/// stands by `--continue`, which carries the dependent to that commit.
+#[test]
+fn a_carry_finished_by_hand_then_continued_carries_its_resolution() {
+    runner::run(scenarios::a_carry_finished_by_hand_then_continued_carries_its_resolution())
+        .assert_fully_decided_green();
+}
+
 #[test]
 fn a_dependent_carried_onto_a_merged_project_pins_what_it_inherits() {
     runner::run(scenarios::a_dependent_carried_onto_a_merged_project_pins_what_it_inherits())
@@ -10204,3 +10213,4 @@ fn a_commit_made_after_a_delete_judged_the_clone_keeps_it() {
     runner::run(scenarios::a_commit_made_after_a_delete_judged_the_clone_keeps_it())
         .assert_fully_decided_green();
 }
+
