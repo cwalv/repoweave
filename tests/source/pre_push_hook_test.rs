@@ -169,7 +169,10 @@ fn fixture_repo() -> tempfile::TempDir {
         .output()
         .unwrap();
     assert!(listed.status.success(), "{listed:?}");
-    for rel in String::from_utf8_lossy(&listed.stdout).lines() {
+    for rel in String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter(|rel| !matches!(*rel, "scripts/nextest-pinned.sh" | "scripts/test-kinds.sh"))
+    {
         let to = root.join(rel);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         common::copy_executable(&repo_root().join(rel), &to);
