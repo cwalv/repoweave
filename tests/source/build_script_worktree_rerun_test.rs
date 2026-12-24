@@ -39,10 +39,15 @@ fn write_probe_crate(dir: &Path) {
 /// `cargo build -v` in `dir`, isolated to `target_dir` so it cannot collide
 /// with the target directory the test binary itself was built into.
 fn cargo_build_verbose(dir: &Path, target_dir: &Path) -> Output {
+    cargo_build_verbose_with(dir, target_dir, &[])
+}
+
+fn cargo_build_verbose_with(dir: &Path, target_dir: &Path, envs: &[(&str, &str)]) -> Output {
     crate::common::cleared_env::command("cargo")
         .args(["build", "-v"])
         .current_dir(dir)
         .env("CARGO_TARGET_DIR", target_dir)
+        .envs(envs.iter().copied())
         .output()
         .expect("cargo build failed to start")
 }
@@ -211,5 +216,55 @@ fn a_crate_inside_an_enclosing_repository_is_not_described_as_it() {
     assert_eq!(
         described(&own, &root.path().join("target-own")).as_deref(),
         Some("own-tag")
+    );
+}
+
+/// With `RWV_DESCRIBE = "off"` in the crate's `.cargo/config.toml`, as this
+/// repository sets it, a commit leaves the crate Fresh and the build embeds no
+/// describe. The environment overrides the file, and a value other than `on`
+/// or `off` fails the build naming both.
+#[test]
+fn describe_off_in_the_config_watches_nothing_in_git() {
+    let root = common::tempdir().expect("tempdir");
+    let own = root.path().join("own");
+    write_probe_crate(&own);
+    std::fs::create_dir_all(own.join(".cargo")).unwrap();
+    std::fs::write(
+        own.join(".cargo/config.toml"),
+        "[env]\nRWV_DESCRIBE = \"off\"\n",
+    )
+    .unwrap();
+    common::git_in(&own, &["init", "-q"]);
+    common::git_in(&own, &["add", "-A"]);
+    common::git_in(&own, &["commit", "-q", "-m", "init"]);
+    common::git_in(&own, &["tag", "own-tag"]);
+
+    let target_dir = root.path().join("target");
+    assert_eq!(described(&own, &target_dir), None);
+
+    std::fs::write(own.join("marker"), "").unwrap();
+    common::git_in(&own, &["add", "-A"]);
+    common::git_in(&own, &["commit", "-q", "-m", "move head"]);
+    let after_commit = cargo_build_verbose(&own, &target_dir);
+    let after_commit_log = String::from_utf8_lossy(&after_commit.stderr);
+    assert!(
+        after_commit.status.success()
+            && after_commit_log.contains("Fresh buildrs-worktree-probe")
+            && !after_commit_log.contains("build-script-build`"),
+        "with RWV_DESCRIBE off, a commit re-ran the build script:\n{after_commit_log}"
+    );
+
+    let on = cargo_build_verbose_with(&own, &target_dir, &[("RWV_DESCRIBE", "on")]);
+    let on_log = String::from_utf8_lossy(&on.stderr);
+    assert!(
+        on.status.success() && on_log.contains("build-script-build`"),
+        "RWV_DESCRIBE=on in the environment did not override the config:\n{on_log}"
+    );
+
+    let wrong = cargo_build_verbose_with(&own, &target_dir, &[("RWV_DESCRIBE", "yes")]);
+    let wrong_log = String::from_utf8_lossy(&wrong.stderr);
+    assert!(
+        !wrong.status.success() && wrong_log.contains(r#"it must be "on" or "off""#),
+        "RWV_DESCRIBE=yes should fail the build naming both values:\n{wrong_log}"
     );
 }
