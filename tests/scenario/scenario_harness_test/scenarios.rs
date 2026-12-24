@@ -7795,30 +7795,48 @@ pub fn a_landing_stopped_on_a_member_conflict_prints_the_way_on() -> Scenario {
 /// The VCS replays a recorded resolution of `rwv.toml` and stages it, so the
 /// merge a sync makes stops with nothing unmerged: the sync stops as at any
 /// conflict, naming the continue and the abort, and the continue concludes.
+/// The jj engine replays no recorded resolution: `rwv.toml` stays in conflict
+/// until a side is named.
 pub fn a_replayed_recorded_resolution_stops_the_sync_as_a_conflict() -> Scenario {
+    let mut steps = vec![
+        create("w"),
+        Step::rwv(&ww("w"), &["member", "set-role", LIB, "fork"]).expect(Exit::Succeeds),
+        Step::rwv(&a(), &["member", "set-role", LIB, "reference"]).expect(Exit::Succeeds),
+        Step::git(&ww("w"), Repo::Proj, &["config", "rerere.enabled", "true"]),
+        Step::git(
+            &ww("w"),
+            Repo::Proj,
+            &["config", "rerere.autoupdate", "true"],
+        ),
+        Step::git(&ww("w"), Repo::Proj, &["merge", "--no-edit", "main"]).expect(Exit::Code(1)),
+        Step::git(&ww("w"), Repo::Proj, &["checkout", "--ours", "rwv.toml"]),
+        Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
+        Step::git(&ww("w"), Repo::Proj, &["commit", "--no-edit"]),
+        Step::git(&ww("w"), Repo::Proj, &["reset", "--hard", "HEAD~1"]),
+        Step::rwv(&ww("w"), &["sync", "--history", "merge"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked))
+            .claim(Claim::OutputContains("rwv sync --continue"))
+            .claim(Claim::OutputContains("rwv abort")),
+    ];
+    match MERGES_BY_MEANING {
+        true => steps.extend([
+            Step::git(&ww("w"), Repo::Proj, &["ls-files", "-u", "--", "rwv.toml"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("rwv.toml")),
+            Step::rwv(&ww("w"), &["sync", "--continue"])
+                .expect(Exit::refuses_kind(RefusalKind::OpParked)),
+            Step::rwv(&ww("w"), &["sync", "--continue", "--keep", "incoming"])
+                .expect(Exit::Succeeds),
+            Step::git(&ww("w"), Repo::Proj, &["show", "HEAD:rwv.toml"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("role = \"reference\""))
+                .claim(Claim::OutputLacks("role = \"fork\"")),
+        ]),
+        false => steps.push(Step::rwv(&ww("w"), &["sync", "--continue"]).expect(Exit::Succeeds)),
+    }
     scenario(
         "a replayed recorded resolution stops the sync as a conflict",
-        vec![
-            create("w"),
-            Step::rwv(&ww("w"), &["member", "set-role", LIB, "fork"]).expect(Exit::Succeeds),
-            Step::rwv(&a(), &["member", "set-role", LIB, "reference"]).expect(Exit::Succeeds),
-            Step::git(&ww("w"), Repo::Proj, &["config", "rerere.enabled", "true"]),
-            Step::git(
-                &ww("w"),
-                Repo::Proj,
-                &["config", "rerere.autoupdate", "true"],
-            ),
-            Step::git(&ww("w"), Repo::Proj, &["merge", "--no-edit", "main"]).expect(Exit::Code(1)),
-            Step::git(&ww("w"), Repo::Proj, &["checkout", "--ours", "rwv.toml"]),
-            Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
-            Step::git(&ww("w"), Repo::Proj, &["commit", "--no-edit"]),
-            Step::git(&ww("w"), Repo::Proj, &["reset", "--hard", "HEAD~1"]),
-            Step::rwv(&ww("w"), &["sync", "--history", "merge"])
-                .expect(Exit::refuses_kind(RefusalKind::OpParked))
-                .claim(Claim::OutputContains("rwv sync --continue"))
-                .claim(Claim::OutputContains("rwv abort")),
-            Step::rwv(&ww("w"), &["sync", "--continue"]).expect(Exit::Succeeds),
-        ],
+        steps,
     )
 }
 
@@ -24171,6 +24189,7 @@ fn merged_by_meaning(how: TextMerge) -> Option<Scenario> {
         T::SettingMovedPull => &["pull", "--merge-upstream"],
         T::SettingMoved
         | T::SettingMovedKeptAsTextConverted
+        | T::SettingMovedKeepsAComment
         | T::SettingMovedBesideAListBothChanged => &["sync", "--history", "merge"],
         _ => return None,
     };
@@ -24179,6 +24198,11 @@ fn merged_by_meaning(how: TextMerge) -> Option<Scenario> {
         steps.extend(fork_and_docs(&at));
         match how {
             T::SettingMovedPull => steps.push(pushed()),
+            T::SettingMovedKeepsAComment => steps.extend(copy(
+                &a(),
+                "[repositories]\n",
+                "# MAIN-NOTE\n[repositories]\n",
+            )),
             T::SettingMovedKeptAsTextConverted => steps.push(
                 Step::git(&at, Repo::Proj, &["config", "core.autocrlf", "true"])
                     .expect(Exit::Succeeds),
@@ -24208,6 +24232,7 @@ fn merged_by_meaning(how: TextMerge) -> Option<Scenario> {
         T::SettingMovedBesideAListBothChanged => shown
             .claim(Claim::OutputContains("\"0-main.env\""))
             .claim(Claim::OutputContains("\"z-w.env\"")),
+        T::SettingMovedKeepsAComment => shown.claim(Claim::OutputContains("# MAIN-NOTE")),
         _ => shown,
     });
     Some(scenario(
