@@ -89,6 +89,7 @@ fn started_in(all: &[Started], checkout: &Path) -> usize {
     all.iter().filter(|s| in_checkout(s, checkout)).count()
 }
 
+#[cfg(not(feature = "jj-engine"))]
 fn topology_probes_in(all: &[Started], checkout: &Path) -> usize {
     all.iter()
         .filter(|s| in_checkout(s, checkout))
@@ -128,6 +129,7 @@ fn materialize_and_integration_set_enabled_start_no_git_in_any_member() {
     }
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn member_set_role_reads_the_member_it_names_and_no_other() {
     let w = weave();
@@ -143,6 +145,7 @@ fn member_set_role_reads_the_member_it_names_and_no_other() {
     }
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn status_asks_each_checkouts_topology_once() {
     let w = weave();

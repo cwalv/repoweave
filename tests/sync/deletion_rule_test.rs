@@ -1279,6 +1279,7 @@ fn abort_makes_again_the_checkouts_a_stopped_retire_removed() {
 /// A retire killed as it removes the member's checkout, then an edit the
 /// operator makes there, then `rwv abort`: the checkout is back at its
 /// pre-op tip, and the edit is in the restore point the abort reports.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 #[cfg(feature = "test-pause")]
 fn abort_after_a_killed_removal_keeps_an_edit_made_since_in_the_backup_it_names() {
@@ -1329,6 +1330,7 @@ fn abort_after_a_killed_removal_keeps_an_edit_made_since_in_the_backup_it_names(
 /// keyed to its landing: `rwv doctor --fix` in another workspace reports it,
 /// naming the operation and the workspace that holds it, and leaves it for
 /// that landing's own `--continue` or `rwv abort`.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 #[cfg(feature = "test-pause")]
 fn doctor_fix_elsewhere_leaves_a_removal_another_operation_began() {

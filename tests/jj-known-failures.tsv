@@ -5,7 +5,7 @@
 # The cause names the issue that mends it, where one does, and else why nothing is to be mended.
 # `sometimes` only where that issue holds one failure of the test, read and explained.
 # A test that never got what it asks for, a pause point, a kill or a count of git that only the git
-# engine has, is not listed here but in tests/jj-left-out.tsv.
+# engine has, is not listed here: a cfg mark leaves it out of the jj build, and tests/one-engine-tests.tsv names it.
 # "Other, not worse": rwv comes to a right end by another way on jj, and nothing is to be mended.
 
 # rwv says or does something wrong; each has its issue.

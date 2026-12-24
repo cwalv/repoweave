@@ -11,9 +11,9 @@
 use crate::common;
 use common::scenario_sandbox::Repo;
 use common::scenario_steps::{a, ww};
-use common::spawn_count::{
-    project_with_two_workweaves, reported_commands, some_git_started, started_by, table,
-};
+#[cfg(not(feature = "jj-engine"))]
+use common::spawn_count::some_git_started;
+use common::spawn_count::{project_with_two_workweaves, reported_commands, started_by, table};
 
 fn needs_trace() -> bool {
     if cfg!(feature = "test-pause") {
@@ -23,6 +23,7 @@ fn needs_trace() -> bool {
     true
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn the_trace_holds_each_git_a_command_starts_and_every_rwv_appends_to_it() {
     if needs_trace() {

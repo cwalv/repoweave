@@ -33802,6 +33802,7 @@ pub enum CrashVerb {
 }
 
 impl CrashVerb {
+    #[cfg(not(feature = "jj-engine"))]
     pub const ALL: [CrashVerb; 5] = [
         CrashVerb::BranchCreate,
         CrashVerb::BranchRename,

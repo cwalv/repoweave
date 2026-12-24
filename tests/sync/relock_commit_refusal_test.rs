@@ -191,6 +191,7 @@ fn abort_after_a_refused_phase3_relock_leaves_no_staged_lock() {
 /// A landing killed after its relock is written and before it is committed,
 /// then an edit to rwv.lock made by hand: abort puts the relock back and
 /// keeps the hand edit in the restore point it names, so no version is lost.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_edit_to_an_uncommitted_relock_is_kept_in_the_backup_abort_names() {
     let weave = weave();

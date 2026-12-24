@@ -3,7 +3,7 @@
 # hand. A failure tests/jj-known-failures.tsv does not list for this engine and system is new
 # and stops a landing, and so does a listed one that passed.
 #
-# usage: jj-suite.sh [--engine jj|git] [--threads N] [--write-left-out] [--keep-going] <parts> [<nextest args>]
+# usage: jj-suite.sh [--engine jj|git] [--threads N] [--keep-going] <parts> [<nextest args>]
 #
 # The parts are --lib and --test <binary>, or `all`; without one, it is a single nextest run. They
 # run cheapest first, and the costly two, kill_matrix and scenario, are not started once a part
@@ -13,27 +13,25 @@
 # Runs on Linux and macOS, from the gate's cleared environment (scripts/stage-env.sh) with a
 # fresh HOME holding the gate's identity; what this script sets for itself passes. Logs go to
 # <seat>/.seat/. scripts/jj-judge.py judges each, and judges a saved one again with no build:
-# its head says what is red, what a line of the list holds, and which tests it leaves out by
-# itself. --write-left-out writes the names of those into tests/jj-left-out.tsv.
+# its head says what is red and what a line of the list holds.
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"
-engine=jj threads= keep_going= judge=()
+engine=jj threads= keep_going=
 while [ $# -gt 0 ]; do
   case "$1" in
     --engine) engine=$2; shift 2 ;;
     --threads) threads=$2; shift 2 ;;
     --keep-going) keep_going=1; shift ;;
-    --write-left-out) judge+=(--write-left-out); shift ;;
     *) break ;;
   esac
 done
-[ $# -gt 0 ] || { sed -n '2,18p' "$0"; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,16p' "$0"; exit 2; }
 case "$(uname -s)" in
   Darwin) system=macos ;;
   Linux) system=linux ;;
   *) echo "jj-suite.sh: runs on Linux and macOS, not on $(uname -s)" >&2; exit 2 ;;
 esac
-judge+=(--engine "$engine" --system "$system")
+judge=(--engine "$engine" --system "$system")
 python3 -I "$repo/scripts/jj-judge-test.py" || exit 1
 seat="$(cd "$repo/../../.." && pwd -P)"; out=$seat/.seat; mkdir -p "$out"
 [ -d /opt/homebrew/opt/rustup/bin ] && PATH=/opt/homebrew/opt/rustup/bin:$PATH

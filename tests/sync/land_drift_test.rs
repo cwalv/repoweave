@@ -1387,6 +1387,7 @@ fn held_landing(f: &Fixture, point: &str) -> common::pause::Paused {
 
 /// The workweave with the landing killed in it aborted, so the verbs that
 /// refuse while a landing is recorded run.
+#[cfg(not(feature = "jj-engine"))]
 fn without_the_killed_landing(f: &Fixture) {
     let out = common::cli::run(&["abort"], &f.ww);
     assert!(out.status.success(), "{}", common::cli::describe(&out));
@@ -1426,6 +1427,7 @@ fn left_in_place(out: &std::process::Output, why: &str) -> String {
     stderr
 }
 
+#[cfg(not(feature = "jj-engine"))]
 fn source_head(f: &Fixture) -> String {
     common::git_in(&f.primary_lib, &["rev-parse", "HEAD"])
 }
@@ -1434,6 +1436,7 @@ fn source_head(f: &Fixture) -> String {
 /// nothing is written, the landing names the drift left in place and offers
 /// to land again, and landing again finds the file both moved and edited,
 /// which holds the whole checkout.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_edit_saved_as_the_refresh_starts_is_kept_and_landing_again_holds_the_checkout() {
     let f = fixture();
@@ -1489,6 +1492,7 @@ fn a_hand_refresh_after_the_first_reading_voids_the_drift_before_the_write() {
 /// Moves `ww/project` adding `path` as a tracked file and runs `prepare` in
 /// the source checkout; then lands, `put` putting something at the path while
 /// the landing is about to write. That something is kept, and the drift left.
+#[cfg(not(feature = "jj-engine"))]
 fn put_where_the_move_adds_a_file_as_the_refresh_starts(
     path: &str,
     then: State,
@@ -1516,6 +1520,7 @@ fn put_where_the_move_adds_a_file_as_the_refresh_starts(
     assert_eq!(path_state(&f.ww_lib, &[path]), before, "{stderr}");
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_ignored_file_put_where_the_move_adds_one_as_the_refresh_starts_is_kept() {
     put_where_the_move_adds_a_file_as_the_refresh_starts(
@@ -1534,6 +1539,7 @@ fn an_ignored_file_put_where_the_move_adds_one_as_the_refresh_starts_is_kept() {
     );
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_ignored_directory_put_where_the_move_adds_a_file_as_the_refresh_starts_is_kept() {
     put_where_the_move_adds_a_file_as_the_refresh_starts(
@@ -1555,6 +1561,7 @@ fn an_ignored_directory_put_where_the_move_adds_a_file_as_the_refresh_starts_is_
     );
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_untracked_file_put_where_the_move_adds_one_as_the_refresh_starts_is_kept() {
     put_where_the_move_adds_a_file_as_the_refresh_starts(
@@ -1567,6 +1574,7 @@ fn an_untracked_file_put_where_the_move_adds_one_as_the_refresh_starts_is_kept()
 
 /// A stale file deleted while the refresh is about to write stays deleted:
 /// git's merge counts a missing file as up to date and would write it again.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_file_deleted_as_the_refresh_starts_stays_deleted() {
     let f = fixture();
@@ -1594,6 +1602,7 @@ fn a_file_deleted_as_the_refresh_starts_stays_deleted() {
 /// Another process holding the index when the refresh writes: the landing
 /// says the write failed, with git's account, and landing again once the
 /// index is free refreshes and lands.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_write_that_fails_is_named_and_landing_again_refreshes() {
     let f = fixture();
@@ -1633,6 +1642,7 @@ fn a_write_that_fails_is_named_and_landing_again_refreshes() {
 
 /// The branch moved again while the refresh was about to write: nothing is
 /// written or recorded, and landing again refreshes to the newer tip.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_second_move_as_the_refresh_starts_is_left_for_the_next_landing() {
     let f = fixture();
@@ -1725,6 +1735,7 @@ fn unresolved_conflicts_leave_the_drift_and_resolving_them_then_landing_again_la
 /// that one takes its index entry alone. A file write declined leaves that
 /// index entry as it was and records nothing, so the next landing still
 /// reads it as drift and resets it.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_declined_file_write_leaves_the_index_entries_and_records_nothing() {
     let f = fixture();
@@ -1810,6 +1821,7 @@ fn holds_every_shape(f: &Fixture) -> bool {
 /// killed between the two leaves every index entry at the old tip beside
 /// files holding HEAD's content, which still reads as drift whatever the
 /// move did to each path: the next verb writes the entries.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_refresh_killed_between_its_writes_still_reads_as_drift() {
     let f = fixture();
@@ -1847,6 +1859,7 @@ fn drift_scratch(repo: &Path) -> Vec<String> {
 
 /// A refresh killed while its copy of the index stands in the git dir: the
 /// next refresh removes what it left and finishes the refresh.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_refresh_killed_with_its_index_copy_written_leaves_nothing_after_the_next() {
     let f = fixture();
@@ -1869,6 +1882,7 @@ fn a_refresh_killed_with_its_index_copy_written_leaves_nothing_after_the_next() 
 /// owner: a verb killed holding one leaves only what the next verb's call
 /// sweeps, and a verb still running keeps its own while another verb, kept
 /// out of the checkout by the running one's hold, runs beside it.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_killed_verbs_scratch_is_swept_by_the_next_call_and_a_running_ones_is_left() {
     let f = fixture();
@@ -1939,6 +1953,7 @@ fn a_refresh_runs_on_a_filesystem_with_no_file_locks() {
 
 /// A second refresh while the first stands with its index copy written
 /// leaves that copy alone: the first's write still runs through it.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_refresh_leaves_a_running_refreshs_index_copy_alone() {
     let f = fixture();
@@ -2085,6 +2100,7 @@ fn an_index_lock_taken_between_the_writes_reads_as_drift() {
 /// The operator stages an edit of one moved file between the refresh's two
 /// writes: that file alone is held as moved and edited; every path the move
 /// added, deleted or swapped still reads as drift.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_edit_staged_between_the_writes_is_the_only_one_held() {
     let f = fixture();
@@ -2113,6 +2129,7 @@ fn an_edit_staged_between_the_writes_is_the_only_one_held() {
 /// A second verb run while the first stands between its two writes finds
 /// the checkout held by a live rwv call and writes nothing there; the first
 /// then finishes its own refresh.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_verb_run_between_another_refreshs_writes_leaves_the_checkout_to_it() {
     let f = fixture();
@@ -2137,6 +2154,7 @@ fn a_verb_run_between_another_refreshs_writes_leaves_the_checkout_to_it() {
 
 /// An edit refused beside drift whose refresh was declined is listed with no
 /// choice: committing there would commit the old tip's content with it.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_edit_beside_drift_left_in_place_is_offered_no_commit() {
     let f = fixture();
@@ -2257,6 +2275,7 @@ fn a_move_turning_a_directory_into_a_file_is_refreshed_whole() {
 /// the fix names the drift left in place and its route; running that route
 /// finds the file both moved and edited and writes nothing to the checkout,
 /// and the saved file is kept throughout.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn doctor_fix_names_a_declined_write_and_running_it_again_holds_the_checkout() {
     let f = fixture();
@@ -4311,6 +4330,7 @@ fn a_file_a_declined_refresh_never_wrote_is_held_after_a_hand_add() {
 /// reading tells from an edit, so it is held as moved and edited, and the
 /// printed merge, the first move's change being part of the second tip,
 /// brings the checkout to that tip.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_refresh_killed_between_its_writes_then_a_second_move_offers_no_commit() {
     let f = fixture();
@@ -4404,6 +4424,7 @@ fn a_refresh_killed_between_its_writes_then_a_second_move_offers_no_commit() {
 /// started nor where it was bringing the checkout, so the next verb writes
 /// nothing there and every version stands: the first move's content the
 /// file holds, and the second move's other files as they were left.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_file_the_second_move_puts_back_after_a_killed_refresh_is_left_as_it_stands() {
     let f = fixture();
@@ -4435,6 +4456,7 @@ fn a_file_the_second_move_puts_back_after_a_killed_refresh_is_left_as_it_stands(
 /// it from there, and every version stands: the file the second move put back
 /// reads as an edit holding the first move's content, and the rest is
 /// refreshed.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_unfinishable_refresh_is_ended_by_abandon_interrupted_with_no_version_lost() {
     let f = fixture();
@@ -5449,6 +5471,7 @@ fn a_branch_rewritten_under_a_checkout_is_held_with_no_commit_offered() {
 /// killed between its writes, then files reading executable as on a mount
 /// that records none, is finished by the next verb, not held as edited.
 #[cfg(unix)]
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_killed_refresh_where_the_checkout_reads_no_exec_bit_is_finished() {
     use std::os::unix::fs::PermissionsExt;
@@ -5489,6 +5512,7 @@ fn index_entry(repo: &Path, path: &str) -> String {
 /// A landing killed between the refresh's two writes, then one moved file
 /// staged by hand: the files that are still unstaged are the refresh's to
 /// finish, with no commit offered that would record the move's reverse.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_hand_add_of_one_file_after_a_refresh_killed_between_its_writes_is_finished_by_the_next_verb() {
     let f = fixture();
@@ -5855,6 +5879,7 @@ fn a_cut_short_carry_whose_restore_point_ref_is_gone_prints_no_empty_name() {
 
 /// Every pause point of a carry's steps, the pause point inside its file
 /// writes included.
+#[cfg(not(feature = "jj-engine"))]
 const CARRY_POINTS: [&str; 11] = [
     "carry-backup",
     "carry-marked",
@@ -5934,6 +5959,7 @@ fn private_file(repo: &Path, name: &str) -> PathBuf {
 /// file writes, the git it leads finishes them where git outlives rwv; on
 /// Windows git runs in a job that ends with rwv, so the write is cut short
 /// with it, as when both are killed.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_carry_killed_at_each_step_is_finished_by_the_flag() {
     for point in CARRY_POINTS {
@@ -6008,6 +6034,7 @@ fn cut_short_inside_a_file_write(f: &Fixture, said: &str) {
 /// A carry killed at each step after its restore point exists is walked away from
 /// by restoring that restore point whole: the edits stand as they did before the
 /// carry, the checkout set back off its branch, and no marker left.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_carry_killed_at_each_step_is_walked_away_from_by_its_backup() {
     for point in &CARRY_POINTS[1..] {
@@ -6137,6 +6164,7 @@ fn a_killed_set_aside_is_named_with_its_flag_and_that_flag_clears_it() {
     );
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_killed_bring_up_is_named_with_doctor_fix_and_that_clears_it() {
     let f = fixture();
@@ -6215,6 +6243,7 @@ fn a_set_aside_killed_once_marked_is_finished_by_its_flag_with_nothing_lost() {
     a_set_aside_killed_at("setaside-marked");
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_set_aside_killed_once_its_edits_are_taken_out_is_finished_by_its_flag() {
     a_set_aside_killed_at("setaside-taken-out");
@@ -6225,6 +6254,7 @@ fn a_set_aside_killed_once_moved_is_finished_by_its_flag() {
     a_set_aside_killed_at("setaside-moved");
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_set_aside_killed_once_recorded_is_finished_by_its_flag() {
     a_set_aside_killed_at("setaside-recorded");

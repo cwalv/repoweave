@@ -50,6 +50,7 @@ fn weave_of(tmp: &Path, role: &str) -> PathBuf {
 }
 
 /// The checkout a standing create or remove marker names, in either store.
+#[cfg(not(feature = "jj-engine"))]
 fn marked_checkout(ws: &Path) -> PathBuf {
     for store in [ws.join("github/org/repo"), ws.join("projects/web-app")] {
         let Ok(keys) = std::fs::read_dir(store.join(".git/rwv-linked")) else {
@@ -68,6 +69,7 @@ fn marked_checkout(ws: &Path) -> PathBuf {
     panic!("no create or remove marker stands under {}", ws.display());
 }
 
+#[cfg(not(feature = "jj-engine"))]
 fn no_marker_stands(ws: &Path) -> bool {
     [ws.join("github/org/repo"), ws.join("projects/web-app")]
         .iter()
@@ -82,6 +84,7 @@ fn no_marker_stands(ws: &Path) -> bool {
 }
 
 /// What `file` holds in each restore point `store` keeps.
+#[cfg(not(feature = "jj-engine"))]
 fn backed_up(store: &Path, file: &str) -> Vec<String> {
     common::git_in(
         store,
@@ -101,6 +104,7 @@ fn backed_up(store: &Path, file: &str) -> Vec<String> {
     .collect()
 }
 
+#[cfg(not(feature = "jj-engine"))]
 fn store_of(ws: &Path, checkout: &Path) -> PathBuf {
     if checkout.ends_with("github/org/repo") {
         ws.join("github/org/repo")
@@ -146,6 +150,7 @@ fn run(ws: &Path, args: &[&str]) -> (bool, String) {
     )
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_killed_create_is_reported_by_status_and_doctor_before_any_fix_finishes_it() {
     let tmp = common::tempdir().unwrap();
@@ -190,6 +195,7 @@ fn a_killed_create_is_reported_by_status_and_doctor_before_any_fix_finishes_it()
     assert!(!again.contains("interrupted-checkout-write"), "{again}");
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_killed_remove_is_reported_by_doctor_as_a_remove() {
     let tmp = common::tempdir().unwrap();
@@ -218,6 +224,7 @@ fn a_killed_remove_is_reported_by_doctor_as_a_remove() {
     assert!(checkout.exists(), "{doctor}");
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_edit_made_in_a_killed_create_is_kept_and_the_record_written_again() {
     let tmp = common::tempdir().unwrap();
@@ -251,6 +258,7 @@ fn an_edit_made_in_a_killed_create_is_kept_and_the_record_written_again() {
     );
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_killed_create_whose_head_moved_is_left_for_the_operator() {
     let tmp = common::tempdir().unwrap();
@@ -279,6 +287,7 @@ fn a_killed_create_whose_head_moved_is_left_for_the_operator() {
     );
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_edit_made_in_a_killed_remove_is_kept_before_the_removal_finishes() {
     let tmp = common::tempdir().unwrap();
@@ -308,6 +317,7 @@ fn an_edit_made_in_a_killed_remove_is_kept_before_the_removal_finishes() {
     );
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_killed_remove_whose_head_moved_is_left_for_the_operator() {
     let tmp = common::tempdir().unwrap();
@@ -344,6 +354,7 @@ fn a_killed_remove_whose_head_moved_is_left_for_the_operator() {
 /// A workweave delete killed while it removed one of the workweave's
 /// checkouts is finished by running it again: the removal it began is its own
 /// row's write, and the rerun takes it up before it removes the rest.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_delete_run_again_finishes_the_removal_a_kill_cut_short() {
     let tmp = common::tempdir().unwrap();
@@ -439,6 +450,7 @@ fn a_retire_killed_once_a_members_files_went_is_finished_by_continuing_the_land(
 /// primary's files are read-only has them linked, one at a time, where the
 /// backend declares an update leaves a linked file alone.
 #[cfg(target_os = "linux")]
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_create_killed_between_placed_paths_is_finished_as_its_record() {
     use std::os::unix::fs::PermissionsExt;
@@ -482,6 +494,7 @@ fn a_create_killed_between_placed_paths_is_finished_as_its_record() {
 
 /// A create killed once its missing files are written, or once its placed
 /// paths are verified, is finished by `rwv doctor --fix` as its record.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_create_killed_after_its_files_are_written_is_finished_as_its_record() {
     for point in ["create-filled", "create-verified"] {

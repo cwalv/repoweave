@@ -252,6 +252,7 @@ fn upstream_commits_the_generated_file(weave: &Weave) -> String {
     common::git_in(forge, &["rev-parse", "HEAD"])
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_pull_killed_after_it_took_a_generated_file_out_of_its_way_is_named_by_doctor_and_run_again_to_the_upstream(
 ) {

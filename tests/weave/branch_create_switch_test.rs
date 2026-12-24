@@ -1230,6 +1230,7 @@ fn a_switch_away_from_a_branch_whose_set_branch_committed_the_generated_file_aut
     assert_eq!(common::git_in(&project, &["status", "--porcelain"]), "");
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_switch_killed_after_it_took_a_generated_file_out_of_its_way_leaves_a_state_the_next_verb_settles(
 ) {

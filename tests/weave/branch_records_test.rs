@@ -657,6 +657,7 @@ fn a_remote_becomes_a_records_remote_by_each_of_gits_push_settings() {
     }
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_lost_compare_and_swap_rereads_and_applies_the_write_to_what_the_winner_wrote() {
     if !cfg!(feature = "test-pause") {

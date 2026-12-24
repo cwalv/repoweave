@@ -6,7 +6,8 @@
 //! engine's build and not the other's, so no log of the other engine holds its
 //! name. The list says, for each such test or module of tests, which engine has
 //! it and what holds the same on the other: a test that does, or in words why
-//! nothing has to.
+//! nothing has to. Tests that show one promise stand under it, and the promise
+//! says it once for all of them.
 //!
 //! This reads source and runs nothing of either engine. Each binary's module
 //! tree is walked from `src/lib.rs` and every `tests/<area>/main.rs` through
@@ -369,6 +370,18 @@ struct Model {
     tests: Vec<TestFn>,
     marked: BTreeMap<(String, String), Marked>,
     problems: Vec<String>,
+}
+
+impl Model {
+    /// The test `path` names in `binary`, or every test of the module it names.
+    fn tests_of<'a>(&'a self, binary: &'a str, path: &'a str) -> impl Iterator<Item = &'a TestFn> {
+        self.tests.iter().filter(move |t| {
+            t.binary == binary
+                && t.path
+                    .strip_prefix(path)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+        })
+    }
 }
 
 struct Mark {
@@ -749,27 +762,65 @@ struct Line {
     binary: String,
     path: String,
     engine: Option<Engine>,
+}
+
+struct Answer {
+    number: usize,
+    engine: Option<Engine>,
     counterpart: String,
 }
 
-fn parse_list(list: &str, out: &mut Vec<String>) -> Vec<Line> {
-    let mut lines = Vec::new();
+#[derive(Default)]
+struct List {
+    lines: Vec<Line>,
+    answers: Vec<Answer>,
+}
+
+const PROMISE: &str = "promise: ";
+
+fn parse_list(list: &str, out: &mut Vec<String>) -> List {
+    let mut read = List::default();
+    let mut promises: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut open: Option<(usize, Option<Engine>)> = None;
+    let mut bare: BTreeSet<usize> = BTreeSet::new();
     for (index, raw) in list.lines().enumerate() {
         let number = index + 1;
         if raw.trim().is_empty() || raw.starts_with('#') {
             continue;
         }
+        let mut line = |what: &str, engine: Option<Engine>, out: &mut Vec<String>| {
+            match what
+            .split_once(' ')
+        {
+            Some((binary, path)) if !path.contains([' ', '\t']) => read.lines.push(Line {
+                number,
+                binary: binary.to_string(),
+                path: path.to_string(),
+                engine,
+            }),
+            _ => out.push(format!(
+                "{LIST}:{number}: a test is `<binary> <test or module>`, with one space between and nothing after"
+            )),
+        }
+        };
+        if let Some(test) = raw.strip_prefix("  ") {
+            match open {
+                Some((promise, engine)) => {
+                    bare.remove(&promise);
+                    line(test, engine, out);
+                }
+                None => out.push(format!(
+                    "{LIST}:{number}: a line that begins with two spaces names a test of the promise above it, and there is none"
+                )),
+            }
+            continue;
+        }
+        open = None;
         let columns: Vec<&str> = raw.split('\t').collect();
         let [what, engine, counterpart] = columns[..] else {
             out.push(format!(
-                "{LIST}:{number}: a line is `<binary> <test or module>`, the engine that has it, and what holds the same on the other, with tabs between; this has {} columns",
+                "{LIST}:{number}: a line is `<binary> <test or module>` or `{PROMISE}<words>`, the engine that has it, and what holds the same on the other, with tabs between; this has {} columns",
                 columns.len()
-            ));
-            continue;
-        };
-        let Some((binary, path)) = what.split_once(' ') else {
-            out.push(format!(
-                "{LIST}:{number}: the first column is `<binary> <test or module>`, with one space between"
             ));
             continue;
         };
@@ -783,33 +834,73 @@ fn parse_list(list: &str, out: &mut Vec<String>) -> Vec<Line> {
                 None
             }
         };
-        lines.push(Line {
+        if let Some(promise) = what.strip_prefix(PROMISE) {
+            if let Some(first) = promises.insert(promise, number) {
+                out.push(format!(
+                    "{LIST}:{number}: this promise is already said at line {first}; put its tests there"
+                ));
+            }
+            open = Some((number, engine));
+            bare.insert(number);
+        } else {
+            line(what, engine, out);
+        }
+        read.answers.push(Answer {
             number,
-            binary: binary.to_string(),
-            path: path.to_string(),
             engine,
             counterpart: counterpart.to_string(),
         });
     }
-    lines
+    for number in bare {
+        out.push(format!(
+            "{LIST}:{number}: no test stands under this promise; name them below it, each after two spaces"
+        ));
+    }
+    read
+}
+
+fn answered(model: &Model, answer: &Answer) -> Result<(), String> {
+    let said = &answer.counterpart;
+    if ["none: ", "gap: ", "cost: "].iter().any(|kind| {
+        said.strip_prefix(kind)
+            .is_some_and(|w| !w.trim().is_empty())
+    }) {
+        return Ok(());
+    }
+    let Some(named) = said.strip_prefix("holds: ") else {
+        return Err(
+            "the last column is `holds: <binary> <test>`, `none: <why>`, `gap: <what should hold it>` or \
+             `cost: <what is counted>`"
+                .to_string(),
+        );
+    };
+    let mut words = named.split_whitespace();
+    let (Some(binary), Some(path)) = (words.next(), words.next()) else {
+        return Err("`holds:` is followed by `<binary> <test>`".to_string());
+    };
+    let named_tests: Vec<&TestFn> = model.tests_of(binary, path).collect();
+    if named_tests.is_empty() {
+        return Err(format!(
+            "`holds: {named}` names no test or module of tests in binary `{binary}`"
+        ));
+    }
+    match answer.engine.map(Engine::other) {
+        Some(stands_in) if !named_tests.iter().any(|t| t.present.on(stands_in)) => Err(format!(
+            "`holds: {named}` is itself left out of the {} engine's build, the engine it is to stand in for",
+            stands_in.word()
+        )),
+        _ => Ok(()),
+    }
 }
 
 fn findings(files: &Files, list: &str) -> Vec<String> {
     let model = model(files);
     let mut out = model.problems.clone();
-    let lines = parse_list(list, &mut out);
+    let List { lines, answers } = parse_list(list, &mut out);
 
-    let holds_tests = |binary: &str, path: &str| {
-        model
-            .tests
-            .iter()
-            .any(|t| t.binary == binary && t.path.starts_with(&format!("{path}::")))
-    };
-
-    let mut listed: BTreeMap<(String, String), &Line> = BTreeMap::new();
+    let mut listed: BTreeMap<(&str, &str), &Line> = BTreeMap::new();
     for line in &lines {
-        let key = (line.binary.clone(), line.path.clone());
-        if let Some(first) = listed.insert(key, line) {
+        if let Some(first) = listed.insert((&line.binary, &line.path), line) {
             out.push(format!(
                 "{LIST}:{}: `{} {}` is already listed at line {}",
                 line.number, line.binary, line.path, first.number
@@ -817,104 +908,101 @@ fn findings(files: &Files, list: &str) -> Vec<String> {
         }
     }
 
+    let mut named_in_its_module: BTreeSet<(&str, &str)> = BTreeSet::new();
     for ((binary, path), marked) in &model.marked {
-        if !marked.is_test && !holds_tests(binary, path) {
+        let engine = marked.engine;
+        let other = engine.other();
+        let tests: Vec<&TestFn> = model
+            .tests_of(binary, path)
+            .filter(|t| t.present.on(engine))
+            .collect();
+        if tests.is_empty() {
             continue;
         }
-        let engine = marked.engine;
-        match listed.get(&(binary.clone(), path.clone())) {
-            None => out.push(format!(
+        let as_a_whole = listed.contains_key(&(binary.as_str(), path.as_str()));
+        let (named, unnamed): (Vec<&TestFn>, Vec<&TestFn>) = tests
+            .into_iter()
+            .partition(|t| listed.contains_key(&(t.binary.as_str(), t.path.as_str())));
+        if !marked.is_test {
+            for test in &named {
+                if as_a_whole {
+                    out.push(format!(
+                        "{LIST}:{}: `{binary} {}` is in `{binary} {path}`, which is listed as a whole; name the one or the other",
+                        listed[&(test.binary.as_str(), test.path.as_str())].number,
+                        test.path
+                    ));
+                }
+                named_in_its_module.insert((&test.binary, &test.path));
+            }
+        }
+        let missing: Vec<&str> = if as_a_whole {
+            Vec::new()
+        } else if named.is_empty() {
+            vec![path]
+        } else {
+            unnamed.iter().map(|t| t.path.as_str()).collect()
+        };
+        for path in missing {
+            out.push(format!(
                 "{}:{}: `{}` leaves `{binary} {path}` out of the {} engine's build, and {LIST} has no line for it; \
-                 add `{binary} {path}<TAB>{}<TAB>holds: <binary> <test that holds the same on {}>` \
-                 or `{binary} {path}<TAB>{}<TAB>none: <why nothing has to hold it on {}>`",
+                 add `  {binary} {path}` under the promise it shows, \
+                 or `{binary} {path}<TAB>{}<TAB>holds: <binary> <test that holds the same on {}>`",
                 marked.file,
                 marked.line,
                 marked.mark,
-                engine.other().word(),
+                other.word(),
                 engine.word(),
-                engine.other().word(),
-                engine.word(),
-                engine.other().word(),
-            )),
-            Some(line) => {
-                if let Some(said) = line.engine {
-                    if said != engine {
-                        out.push(format!(
-                            "{LIST}:{}: `{binary} {path}` is left out of the {} engine's build by `{}` at {}:{}, so the {} engine HAS it; this line says {}",
-                            line.number,
-                            engine.other().word(),
-                            marked.mark,
-                            marked.file,
-                            marked.line,
-                            engine.word(),
-                            said.word()
-                        ));
-                    }
-                }
-            }
+                other.word(),
+            ));
         }
     }
 
     for line in &lines {
         let key = (line.binary.clone(), line.path.clone());
-        let Some(marked) = model.marked.get(&key) else {
-            out.push(format!(
-                "{LIST}:{}: no cfg mark leaves `{} {}` out of an engine's build; delete the line, or mend the name",
-                line.number, line.binary, line.path
-            ));
-            continue;
-        };
-        if !marked.is_test && !holds_tests(&line.binary, &line.path) {
-            out.push(format!(
-                "{LIST}:{}: `{} {}` is marked at {}:{} and holds no test; delete the line",
-                line.number, line.binary, line.path, marked.file, marked.line
-            ));
-            continue;
-        }
-        let stands_in = marked.engine.other();
-        if let Some(words) = line
-            .counterpart
-            .strip_prefix("none: ")
-            .or_else(|| line.counterpart.strip_prefix("gap: "))
-        {
-            if words.trim().is_empty() {
+        let has = match model.marked.get(&key) {
+            Some(marked) if model.tests_of(&line.binary, &line.path).next().is_none() => {
                 out.push(format!(
-                    "{LIST}:{}: `none:` and `gap:` are followed by words",
-                    line.number
-                ));
-            }
-        } else if let Some(named) = line.counterpart.strip_prefix("holds: ") {
-            let mut words = named.split_whitespace();
-            let (Some(binary), Some(path)) = (words.next(), words.next()) else {
-                out.push(format!(
-                    "{LIST}:{}: `holds:` is followed by `<binary> <test>`",
-                    line.number
+                    "{LIST}:{}: `{} {}` is marked at {}:{} and holds no test; delete the line",
+                    line.number, line.binary, line.path, marked.file, marked.line
                 ));
                 continue;
-            };
-            let under = format!("{path}::");
-            let matches: Vec<&TestFn> = model
-                .tests
-                .iter()
-                .filter(|t| t.binary == binary && (t.path == path || t.path.starts_with(&under)))
-                .collect();
-            if matches.is_empty() {
-                out.push(format!(
-                    "{LIST}:{}: `holds: {named}` names no test or module of tests in binary `{binary}`",
-                    line.number
-                ));
-            } else if !matches.iter().any(|t| t.present.on(stands_in)) {
-                out.push(format!(
-                    "{LIST}:{}: `holds: {named}` is itself left out of the {} engine's build, the engine it is to stand in for",
-                    line.number,
-                    stands_in.word()
-                ));
             }
-        } else {
+            Some(marked) => marked.engine,
+            None if named_in_its_module.contains(&(line.binary.as_str(), line.path.as_str())) => {
+                let test = model
+                    .tests_of(&line.binary, &line.path)
+                    .next()
+                    .expect("the module holds it");
+                if test.present.jj {
+                    Engine::Jj
+                } else {
+                    Engine::Git
+                }
+            }
+            None => {
+                out.push(format!(
+                    "{LIST}:{}: no cfg mark leaves `{} {}` out of an engine's build; delete the line, or mend the name",
+                    line.number, line.binary, line.path
+                ));
+                continue;
+            }
+        };
+        if line.engine.is_some_and(|said| said != has) {
             out.push(format!(
-                "{LIST}:{}: the last column starts `holds: <binary> <test>`, `none: <why>` or `gap: <what should hold it>`",
-                line.number
+                "{LIST}:{}: `{} {}` is left out of the {} engine's build, so the {} engine HAS it; this line says {}",
+                line.number,
+                line.binary,
+                line.path,
+                has.other().word(),
+                has.word(),
+                has.other().word()
             ));
+        }
+    }
+
+    for answer in &answers {
+        if let Err(why) = answered(&model, answer) {
+            out.push(format!("{LIST}:{}: {why}", answer.number));
         }
     }
     out
@@ -1100,7 +1188,7 @@ fn a_mark_with_no_line_is_red_and_says_the_line_to_add() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
         found[0].starts_with("tests/area/main.rs:2: ")
-            && found[0].contains("add `area jj_only_test<TAB>jj<TAB>holds: "),
+            && found[0].contains("or `area jj_only_test<TAB>jj<TAB>holds: "),
         "{}",
         found[0]
     );
@@ -1185,6 +1273,7 @@ fn a_column_this_cannot_read_is_red() {
         "area jj_only_test\tgit\tnone: x\n",
         "area jj_only_test\tjj\tbecause\n",
         "area jj_only_test\tjj\tnone: \n",
+        "area jj_only_test\tjj\tcost: \n",
     ] {
         assert!(!findings(&files, line).is_empty(), "{line}");
     }
@@ -1205,4 +1294,103 @@ fn a_mark_on_a_macro_call_is_red_and_one_on_a_helper_is_not() {
         "#[cfg(feature = \"jj-engine\")]\nuse std::fmt;\n#[cfg(feature = \"jj-engine\")]\nconst X: u8 = 1;\n#[cfg(feature = \"jj-engine\")]\nmacro_rules! m { () => {} }\n",
     );
     assert!(findings(&helpers, JJ_ONLY_LINE).is_empty());
+}
+
+#[test]
+fn a_promise_names_the_tests_that_show_it_and_answers_once_for_them() {
+    let mark = "#[cfg(not(feature = \"jj-engine\"))]\n#[test]\n";
+    let files = one_file_binary(&format!(
+        "{mark}fn one() {{}}\n{mark}fn two() {{}}\n#[test]\nfn on_both() {{}}\n"
+    ));
+    let of = |list: &str| findings(&files, &format!("{JJ_ONLY_LINE}{list}"));
+    let promise = "promise: nothing is lost\tgit\t";
+    let (one, two) = ("  area left_out_test::one\n", "  area left_out_test::two\n");
+    for answer in [
+        "holds: area jj_only_test::a_jj_test (in part)",
+        "gap: no test looks",
+        "cost: git's",
+    ] {
+        let found = of(&format!("{promise}{answer}\n{one}{two}"));
+        assert!(found.is_empty(), "{answer}: {found:?}");
+    }
+    for (list, said) in [
+        (
+            format!("{promise}gap: x\n{one}"),
+            "`  area left_out_test::two` under the promise",
+        ),
+        (
+            format!("{promise}gap: x\n{one}{two}{two}"),
+            "is already listed at line 4",
+        ),
+        (
+            format!("{promise}gap: x\n{one}{two}  area left_out_test::on_both\n"),
+            "no cfg mark leaves",
+        ),
+        (
+            format!("{promise}because\n{one}{two}"),
+            "the last column is",
+        ),
+        (
+            format!("{promise}holds: area left_out_test::one\n{one}{two}"),
+            "itself left out of the jj engine's build",
+        ),
+        (
+            format!("{promise}gap: x\n{one}{promise}gap: x\n{two}"),
+            "already said at line 2",
+        ),
+        (
+            format!("{promise}gap: x\n{one}{two}promise: more\tgit\tgap: x\n"),
+            "no test stands under this promise",
+        ),
+        (
+            format!("{promise}gap: x\n{one}{two}  area\n"),
+            "with one space between and nothing after",
+        ),
+    ] {
+        let found = of(&list);
+        assert!(
+            found.len() == 1 && found[0].contains(said),
+            "{list}: {found:?}"
+        );
+    }
+    let found = of(&format!("{one}{promise}gap: x\n{one}{two}"));
+    assert!(
+        found.len() == 1 && found[0].contains("there is none"),
+        "{found:?}"
+    );
+    let found = of(&format!("promise: nothing is lost\tjj\tgap: x\n{one}{two}"));
+    assert!(
+        found.len() == 2 && found[0].contains("so the git engine HAS it"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_marked_module_is_listed_as_a_whole_or_by_each_of_its_tests() {
+    let files = tree(&[
+        LIB,
+        (
+            "tests/area/main.rs",
+            "#[cfg(not(feature = \"jj-engine\"))]\nmod git_only_test;\n",
+        ),
+        (
+            "tests/area/git_only_test.rs",
+            "#[test]\nfn one() {}\n#[test]\nfn two() {}\n",
+        ),
+    ]);
+    let whole = "area git_only_test\tgit\tgap: x\n";
+    let one = "area git_only_test::one\tgit\tgap: x\n";
+    let two = "promise: y\tgit\tgap: x\n  area git_only_test::two\n";
+    assert!(findings(&files, whole).is_empty());
+    assert!(findings(&files, &format!("{one}{two}")).is_empty());
+    let found = findings(&files, one);
+    assert!(
+        found.len() == 1 && found[0].contains("leaves `area git_only_test::two` out"),
+        "{found:?}"
+    );
+    let found = findings(&files, &format!("{whole}{one}"));
+    assert!(
+        found.len() == 1 && found[0].contains("listed as a whole"),
+        "{found:?}"
+    );
 }

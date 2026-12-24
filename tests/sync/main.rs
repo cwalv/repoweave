@@ -34,6 +34,7 @@ mod jj_killed_restore_test;
 mod jj_renamed_test;
 #[cfg(all(feature = "jj-engine", unix))]
 mod jj_signing_test;
+#[cfg(not(feature = "jj-engine"))]
 mod keyless_recovery_test;
 mod land_abort_abandon_test;
 mod land_continue_moved_test;
@@ -42,6 +43,7 @@ mod land_envelope_derivation_test;
 mod land_ff_advance_decline_chain_test;
 mod land_json_test;
 mod land_memberless_project_test;
+#[cfg(not(feature = "jj-engine"))]
 mod land_reports_resume_test;
 mod land_test;
 mod late_added_member_test;

@@ -568,13 +568,18 @@ them as not run; `--keep-going` runs every part whatever happens.
 
 A test that a `cfg` mark on the jj engine leaves out of one engine's build is not in that
 engine's run, so the judge cannot name it; `tests/one-engine-tests.tsv` names each such test or
-module of tests, the engine that has it, and either the test that holds the same on the other
-engine, in words why nothing has to (`none`), or in words what should hold it and does not (`gap`). `tests/source/one_engine_tests_are_listed_test.rs` reads the
-marks and the list from source and needs no build of either engine: it is red, naming file, line
-and the line to add, for a mark with no line, a line with no mark, a counterpart that does not
-exist or that the engine it stands for leaves out as well, and a mark it cannot read.
-`tests/jj-left-out.tsv` is another list: tests that run on both and whose failure on jj says
-nothing about jj.
+module of tests, the engine that has it, and what holds the same on the other engine: a test
+that does (`holds`), in words why nothing has to (`none`), in words what should and does not
+(`gap`), or that it only counts what one engine's work costs (`cost`). Several tests that show
+one thing stand under one `promise:` line, which says that thing and answers once for them.
+`tests/source/one_engine_tests_are_listed_test.rs` reads the marks and the list from source and
+needs no build of either engine: it is red, naming file, line and the line to add, for a mark
+with no line, a line with no mark, a promise with no test, a counterpart that does not exist or
+that the engine it stands for leaves out as well, and a mark it cannot read.
+
+A test that waits for a step only the git engine has, or counts the git rwv starts, fails on jj
+and says nothing about it. The judge tells such a failure from any other and is red for it under
+a head of its own: the test gets a mark and a place in that list.
 
 `scripts/ci-local.sh --test-shard=K/N` runs the K-th of N shares of the suite in
 every stage that runs it (`test`, `test-ambient-autocrlf`, `git-floor`), for a

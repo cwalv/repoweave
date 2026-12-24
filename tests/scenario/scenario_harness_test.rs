@@ -1061,6 +1061,7 @@ fn a_retire_keeps_the_only_store_of_a_landed_submodule_commit() {
         .assert_fully_decided_green();
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn sync_and_land_file_nothing_in_a_member_they_do_not_move() {
     runner::run(scenarios::sync_and_land_file_nothing_in_a_member_they_do_not_move())
@@ -7258,29 +7259,33 @@ fn concurrent_landings_merge_by_pull_merge_upstream_and_publish() {
     runner::run(scenarios::concurrent_landing_merge_upstream()).assert_fully_decided_green();
 }
 
-holding_rwv! {
-    /// Eight creates and a retire's drop race on one machine's records
-    /// branch; every lost compare-and-swap retries and no record is lost.
-    fn records_written_at_once_on_one_machine_are_all_kept_and_drops_retry_against_the_winner() {
-        runner::run(scenarios::records_local_writers()).assert_green();
-    }
+/// Eight creates and a retire's drop race on one machine's records
+/// branch; every lost compare-and-swap retries and no record is lost.
+#[cfg(not(feature = "jj-engine"))]
+#[test]
+fn records_written_at_once_on_one_machine_are_all_kept_and_drops_retry_against_the_winner() {
+    runner::run(scenarios::records_local_writers()).assert_green();
 }
 
-holding_rwv! {
-    /// A step of a landing cut short is named by doctor, left by its
-    /// `--fix`, and ended by the landing's `--continue` doctor names.
-    fn an_interrupted_step_is_ended_by_the_continue_doctor_names() {
-        runner::run(scenarios::an_interrupted_step_is_ended_as_doctor_names("land --continue"))
-            .assert_green();
-    }
+/// A step of a landing cut short is named by doctor, left by its
+/// `--fix`, and ended by the landing's `--continue` doctor names.
+#[cfg(not(feature = "jj-engine"))]
+#[test]
+fn an_interrupted_step_is_ended_by_the_continue_doctor_names() {
+    runner::run(scenarios::an_interrupted_step_is_ended_as_doctor_names(
+        "land --continue",
+    ))
+    .assert_green();
 }
 
-holding_rwv! {
-    /// The same step ended by the abort doctor names.
-    fn an_interrupted_step_is_ended_by_the_abort_doctor_names() {
-        runner::run(scenarios::an_interrupted_step_is_ended_as_doctor_names("abort"))
-            .assert_green();
-    }
+/// The same step ended by the abort doctor names.
+#[cfg(not(feature = "jj-engine"))]
+#[test]
+fn an_interrupted_step_is_ended_by_the_abort_doctor_names() {
+    runner::run(scenarios::an_interrupted_step_is_ended_as_doctor_names(
+        "abort",
+    ))
+    .assert_green();
 }
 
 holding_rwv! {
@@ -7291,13 +7296,13 @@ holding_rwv! {
     }
 }
 
-holding_rwv! {
-    /// A drop racing `branch create` keeps the record: the branch exists
-    /// before its record is written, and a re-record of the same value still
-    /// moves the records branch under the drop's compare-and-swap.
-    fn a_drop_racing_a_create_keeps_the_created_branchs_record() {
-        runner::run(scenarios::records_drop_races_create()).assert_fully_decided_green();
-    }
+/// A drop racing `branch create` keeps the record: the branch exists
+/// before its record is written, and a re-record of the same value still
+/// moves the records branch under the drop's compare-and-swap.
+#[cfg(not(feature = "jj-engine"))]
+#[test]
+fn a_drop_racing_a_create_keeps_the_created_branchs_record() {
+    runner::run(scenarios::records_drop_races_create()).assert_fully_decided_green();
 }
 
 holding_rwv! {
@@ -7403,6 +7408,7 @@ fn a_landing_whose_replay_record_was_deleted_is_taken_as_finished() {
         .assert_fully_decided_green();
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_landing_killed_in_a_record_line_is_taken_as_finished() {
     runner::run(scenarios::a_landing_killed_in_a_record_line_is_taken_as_finished())
@@ -7674,6 +7680,7 @@ fn workweave_delete_refreshes_plain_drift_and_judges_only_the_edit_left() {
     .assert_fully_decided_green();
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_verb_whose_drift_refresh_is_left_in_place_offers_doctor_fix_and_no_commit() {
     runner::run(scenarios::plain_drift_changed_before_a_verb_refreshes())
@@ -8195,6 +8202,7 @@ fn an_abort_over_a_carry_left_by_a_quit_keeps_its_edits() {
     runner::run(scenarios::abort_over_a_carry_left_by_a_quit()).assert_fully_decided_green();
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_abort_killed_putting_a_carried_branch_back_is_rerun() {
     runner::run(scenarios::abort_a_carried_stack_killed_putting_it_back())
@@ -9985,6 +9993,7 @@ fn a_manifest_of_an_earlier_release_in_history_is_read_through_the_migration() {
     runner::run(scenarios::schema_history()).assert_fully_decided_green();
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_verb_killed_at_a_write_is_diagnosed_and_its_rerun_completes() {
     for verb in scenarios::CrashVerb::ALL {
@@ -10288,23 +10297,27 @@ fn a_prescribed_subject_matches_its_line_with_trailing_text_but_not_a_longer_wor
     assert!(!subject_matches("", "b-lib"));
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn abort_over_a_half_made_member_checkout() {
     runner::run(scenarios::abort_over_a_half_made_member_checkout()).assert_fully_decided_green();
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_landing_whose_member_replay_is_killed_names_the_interrupted_write() {
     runner::run(scenarios::a_landing_whose_member_replay_is_killed_names_the_interrupted_write())
         .assert_fully_decided_green();
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_landing_whose_project_replay_is_killed_names_the_interrupted_write() {
     runner::run(scenarios::a_landing_whose_project_replay_is_killed_names_the_interrupted_write())
         .assert_fully_decided_green();
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_landing_whose_project_replay_is_killed_in_a_record_line_names_the_interrupted_write() {
     runner::run(
@@ -10313,6 +10326,7 @@ fn a_landing_whose_project_replay_is_killed_in_a_record_line_names_the_interrupt
     .assert_fully_decided_green();
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_change_made_after_a_delete_judged_keeps_it() {
     for what in [
@@ -10343,6 +10357,7 @@ fn a_claim_whose_lock_is_held_is_waited_on_though_its_operation_is_not_recorded(
     .assert_fully_decided_green();
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_commit_made_after_a_delete_judged_the_clone_keeps_it() {
     runner::run(scenarios::a_commit_made_after_a_delete_judged_the_clone_keeps_it())

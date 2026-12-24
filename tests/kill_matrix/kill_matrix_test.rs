@@ -4442,6 +4442,7 @@ fn every_shape_aborts_and_continues_once_after_a_doctor_fix_elsewhere() {
     }
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_stale_record_is_dropped_by_the_next_deletion_rule() {
     let mut steps = linear_seat();
@@ -4644,6 +4645,7 @@ fn without_the_stage_the_cells_return_at_once_naming_it() {
 /// refuses naming the two exits, the abort restores every other checkout and
 /// names that one, and `--abandon-interrupted` on either ends the write where
 /// it stands.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_write_the_operator_moved_after_a_kill_is_named_and_abandoned() {
     let shape = shape("land_linear");
@@ -4693,6 +4695,7 @@ fn a_write_the_operator_moved_after_a_kill_is_named_and_abandoned() {
 /// refuses over it has already restored every other checkout and keeps the
 /// operation's record, and the abort with `--abandon-interrupted` keeps what
 /// the write held as a restore point that `rwv restore-point list` shows.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_refused_abort_restores_the_rest_and_an_abandon_keeps_a_restore_point() {
     let shape = shape("land_linear");
@@ -4759,6 +4762,7 @@ fn a_refused_abort_restores_the_rest_and_an_abandon_keeps_a_restore_point() {
 /// `--continue` names that write first and `--abandon-interrupted` on it ends
 /// the write; the abort's mark on the record then refuses the continue as
 /// contradicting it, and `rwv abort` finishes rolling back.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_continue_after_an_abort_stopped_at_a_moved_write_meets_the_write_then_the_mark() {
     let shape = shape("land_linear");
@@ -4817,6 +4821,7 @@ fn a_continue_after_an_abort_stopped_at_a_moved_write_meets_the_write_then_the_m
 /// write cannot be finished, so the `--continue` refuses naming
 /// `--abandon-interrupted`, the abort refuses naming the same, and the abort
 /// with it ends the write where it stands and restores everything else.
+#[cfg(not(feature = "jj-engine"))]
 fn the_operator_moves_a_checkout_killed_inside(
     id: &'static str,
     point: &'static str,
@@ -4863,6 +4868,7 @@ fn the_operator_moves_a_checkout_killed_inside(
     assert!(failed.is_empty(), "{failed}");
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_member_reset_the_operator_moved_after_a_kill_is_named_and_abandoned() {
     the_operator_moves_a_checkout_killed_inside(
@@ -4873,6 +4879,7 @@ fn a_member_reset_the_operator_moved_after_a_kill_is_named_and_abandoned() {
     );
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_project_reset_the_operator_moved_after_a_kill_is_named_and_abandoned() {
     the_operator_moves_a_checkout_killed_inside(
@@ -4883,6 +4890,7 @@ fn a_project_reset_the_operator_moved_after_a_kill_is_named_and_abandoned() {
     );
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_follow_the_operator_moved_after_a_kill_is_named_and_abandoned() {
     the_operator_moves_a_checkout_killed_inside(
@@ -4893,6 +4901,7 @@ fn a_follow_the_operator_moved_after_a_kill_is_named_and_abandoned() {
     );
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_carrys_detach_the_operator_moved_after_a_kill_is_named_and_abandoned() {
     the_operator_moves_a_checkout_killed_inside(
@@ -4906,6 +4915,7 @@ fn a_carrys_detach_the_operator_moved_after_a_kill_is_named_and_abandoned() {
 /// A sync whose replay's VCS process is killed between its two picks, as
 /// `RWV_TEST_KILL_VCS` kills it: the sync stops naming its continue and its
 /// abort, the checkout reads as a replay cut short, and `ending` ends it.
+#[cfg(not(feature = "jj-engine"))]
 fn a_replay_killed_between_its_picks(ending: Step) {
     let shape = shape("sync_linear");
     let mut steps = (shape.setup)();
@@ -4936,6 +4946,7 @@ fn a_replay_killed_between_its_picks(ending: Step) {
     assert!(failed.is_empty(), "{failed}");
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_replay_killed_between_its_picks_is_finished_by_its_continue() {
     a_replay_killed_between_its_picks(
@@ -4945,6 +4956,7 @@ fn a_replay_killed_between_its_picks_is_finished_by_its_continue() {
     );
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_replay_killed_between_its_picks_is_put_back_by_abort() {
     a_replay_killed_between_its_picks(
@@ -4963,6 +4975,7 @@ fn a_replay_killed_between_its_picks_is_put_back_by_abort() {
 /// refuses naming that write and that process, and writes nothing, then
 /// lands once the write ends. `withheld` runs every process as on a
 /// filesystem with no advisory locks, where the holder's pid decides.
+#[cfg(not(feature = "jj-engine"))]
 fn a_landing_beside_a_held_checkout(withheld: bool) {
     let shape = shape("land_linear");
     let env = |step: Step| match withheld {
@@ -4999,11 +5012,13 @@ fn a_landing_beside_a_held_checkout(withheld: bool) {
     assert!(failed.is_empty(), "{failed}");
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_landing_beside_a_checkout_another_process_writes_refuses_it_as_busy() {
     a_landing_beside_a_held_checkout(false);
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_landing_beside_a_held_checkout_on_a_filesystem_without_locks_refuses_it_as_busy() {
     a_landing_beside_a_held_checkout(true);
@@ -5046,6 +5061,7 @@ fn a_landing_into_a_checkout_the_vcs_marks_in_use_refuses_before_it_writes() {
 /// A landing killed inside its advance, then another verb's `--continue`:
 /// the verb is refused, and the landing's cut-short write is left for its own
 /// `--continue` or abort.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_wrong_verbs_continue_leaves_the_operations_writes() {
     let shape = shape("land_linear");

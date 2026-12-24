@@ -18,13 +18,11 @@ weave a_test::git_only\tgit\tboth\talways\ta cause
 weave a_test::sometimes\tjj\tboth\tsometimes\trwv-1.3: two at once
 lib unit::tests::known\tjj\tboth\talways\ta cause
 """
-LEFT_OUT = "# the head\nweave a_test::waits\tjj\tboth\n"
 ALL = {
     "weave a_test::always": "FAIL",
     "weave a_test::linux_only": "FAIL",
     "weave a_test::git_only": "PASS",
     "weave a_test::sometimes": "PASS",
-    "weave a_test::waits": "WAITS",
     "weave a_test::good": "PASS",
 }
 SAID = {
@@ -66,15 +64,14 @@ class Judge(unittest.TestCase):
         (self.dir / "src/git").mkdir(parents=True)
         (self.dir / "src/git/steps.rs").write_text('const A: [&str; 2] = ["git-step", "both-step"];\n')
         (self.dir / "src/land.rs").write_text('const B: [&str; 2] = ["our-step", "both-step"];\n')
-        self.known, self.left_out = self.dir / "known.tsv", self.dir / "left-out.tsv"
+        self.known = self.dir / "known.tsv"
         self.known.write_text(KNOWN)
-        self.left_out.write_text(LEFT_OUT)
 
-    def judge(self, text, *more, engine="jj", system="linux"):
+    def judge(self, text, engine="jj", system="linux"):
         (self.dir / "log").write_text(text)
         out = subprocess.run(
             [sys.executable, "-I", JUDGE, "--engine", engine, "--system", system, "--known", self.known,
-             "--left-out", self.left_out, "--src", self.dir / "src", *more, self.dir / "log"],
+             "--src", self.dir / "src", self.dir / "log"],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         )
         self.said = out.stdout
@@ -95,10 +92,6 @@ class Judge(unittest.TestCase):
 
     def test_a_run_that_is_as_listed_is_green(self):
         self.assertEqual(self.judge(log(ALL)), 0, self.said)
-        self.assertEqual(
-            self.under("a step only the git engine has, or a count of git; nothing said about jj"),
-            ["weave a_test::waits"],
-        )
 
     def test_an_unlisted_failure_is_new(self):
         for status in ("FAIL", "TIMEOUT", "SIGABRT"):
@@ -112,7 +105,7 @@ class Judge(unittest.TestCase):
                             "known failures that pass now", ["weave a_test::always"])
 
     def test_a_listed_test_that_did_not_run_is_neither(self):
-        self.assertEqual(self.judge(log({**ALL, "weave a_test::always": "SKIP", "weave a_test::waits": "SKIP"})), 0, self.said)
+        self.assertEqual(self.judge(log({**ALL, "weave a_test::always": "SKIP"})), 0, self.said)
 
     def test_now_and_then_is_green_either_way(self):
         self.assertEqual(self.judge(log({**ALL, "weave a_test::sometimes": "FAIL"})), 0, self.said)
@@ -123,23 +116,23 @@ class Judge(unittest.TestCase):
         self.assertEqual(self.judge(log({**ALL, "weave a_test::linux_only": "PASS"}), system="macos"), 0, self.said)
 
     def test_a_line_of_another_engine_says_nothing_here(self):
-        on_git = {**ALL, "weave a_test::always": "PASS", "weave a_test::git_only": "FAIL", "weave a_test::waits": "PASS"}
+        on_git = {**ALL, "weave a_test::always": "PASS", "weave a_test::git_only": "FAIL"}
         self.assertEqual(self.judge(log(on_git), engine="git"), 0, self.said)
         self.assert_red(log({**on_git, "weave a_test::always": "FAIL"}), "NEW failures",
                         ["FAIL  weave a_test::always"], engine="git")
-        self.assert_red(log({**on_git, "weave a_test::waits": "WAITS"}), "NEW failures",
-                        ["FAIL  weave a_test::waits"], engine="git")
+        self.assert_red(log({**on_git, "weave a_test::good": "WAITS"}), "NEW failures",
+                        ["FAIL  weave a_test::good"], engine="git")
 
     def test_a_listed_name_that_is_gone_is_red(self):
-        for gone in ("weave a_test::always", "weave a_test::sometimes", "weave a_test::waits"):
+        for gone in ("weave a_test::always", "weave a_test::sometimes"):
             tests = {test: status for test, status in ALL.items() if test != gone}
             self.assert_red(log(tests), "listed names no binary that ran has", [gone])
 
     def test_a_run_that_shows_less_than_it_should_is_red(self):
         for text, said in (
             ("error: could not compile `repoweave`\n", "NO SUMMARY"),
-            (log(ALL, meant=9), "CUT SHORT: 6 of 9"),
-            (log(ALL, ran=7), "NOT ALL NAMED: the log names 6 of the 7"),
+            (log(ALL, meant=9), "CUT SHORT: 5 of 9"),
+            (log(ALL, ran=7), "NOT ALL NAMED: the log names 5 of the 7"),
             (log(ALL, skipped=4), "NOT ALL NAMED"),
             (log(ALL) + "\nNO SUMMARY: the build or the run failed\n", "NO SUMMARY"),
         ):
@@ -152,40 +145,18 @@ class Judge(unittest.TestCase):
         self.assertIn("NOTHING RAN", self.said)
         self.assertEqual(self.judge(nothing + log(ALL)), 1, self.said)
 
-    def test_one_more_left_out_is_red(self):
-        for status in ("WAITS", "COUNTS"):
-            self.assert_red(log({**ALL, "weave a_test::good": status}),
-                            "left out, and not in left-out.tsv", ["weave a_test::good"])
-            self.assertIn("--write-left-out", self.said)
-            self.assertEqual(self.under("NEW failures"), [])
-
-    def test_one_fewer_left_out_is_red(self):
-        for status in ("PASS", "FAIL"):
-            self.assert_red(log({**ALL, "weave a_test::waits": status}),
-                            "in left-out.tsv, and not left out", ["weave a_test::waits"])
-
-    def test_a_listed_test_that_is_left_out_is_red(self):
-        self.assert_red(log({**ALL, "weave a_test::always": "WAITS"}),
-                        "listed though they say nothing about jj", ["weave a_test::always"])
+    def test_a_test_that_waits_for_the_git_engine_is_red_listed_or_not(self):
+        for test in ("weave a_test::good", "weave a_test::always", "weave a_test::sometimes"):
+            for status in ("WAITS", "COUNTS"):
+                self.assert_red(log({**ALL, test: status}),
+                                "waits for a step only the git engine has, or counts its git; nothing said about jj",
+                                [test])
+                self.assertIn("tests/one-engine-tests.tsv", self.said)
+                self.assertEqual(self.under("NEW failures"), [])
 
     def test_a_step_rwv_itself_has_is_a_failure_like_any(self):
         for status in ("WAITS FOR OURS", "WAITS FOR BOTH'S"):
             self.assert_red(log({**ALL, "weave a_test::good": status}), "NEW failures", ["FAIL  weave a_test::good"])
-
-    def test_the_names_left_out_are_written_for_what_ran_here(self):
-        self.left_out.write_text(LEFT_OUT + "weave a_test::gone\tjj\tboth\nsync b_test::not_run\tjj\tlinux\n")
-        now = log({**ALL, "weave a_test::waits": "PASS", "weave a_test::good": "COUNTS"})
-        self.assertEqual(self.judge(now, "--write-left-out"), 0, self.said)
-        self.assertEqual(
-            self.left_out.read_text(),
-            "# the head\nsync b_test::not_run\tjj\tlinux\nweave a_test::gone\tjj\tmacos\n"
-            "weave a_test::good\tjj\tlinux\nweave a_test::waits\tjj\tmacos\n",
-        )
-        self.assertEqual(self.judge(now), 0, self.said)
-
-    def test_a_run_cut_short_writes_no_names(self):
-        self.assertEqual(self.judge(log({**ALL, "weave a_test::good": "WAITS"}, meant=9), "--write-left-out"), 1)
-        self.assertEqual(self.left_out.read_text(), LEFT_OUT)
 
     def test_each_run_of_a_log_is_judged(self):
         bad = log({**ALL, "weave a_test::good": "FAIL"})
@@ -204,7 +175,6 @@ class Judge(unittest.TestCase):
             ("weave b_test::b\tjj\tboth\toften\ta cause", "does not say when: often"),
             ("weave b_test::b\tjj\tboth\tsometimes\tit comes and goes", "needs the issue"),
             ("weave a_test::always\tboth\tlinux\talways\ta cause", "weave a_test::always jj linux is listed twice"),
-            ("weave a_test::waits\tjj\tlinux\talways\ta cause", "weave a_test::waits jj linux is a known failure too"),
         ):
             self.known.write_text(KNOWN + line + "\n")
             self.assertEqual(self.judge(log(ALL)), 2, self.said)

@@ -4,7 +4,7 @@
 //! ended, each naming what ends it; and a keyless write no verb can finish
 //! ended by `rwv doctor --fix --abandon-interrupted`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Output;
 #[cfg(unix)]
 use std::time::{Duration, Instant};
@@ -50,6 +50,7 @@ impl Weave {
     }
 
     /// `rwv lock --commit`, held once its commit's marker is written.
+    #[cfg(not(feature = "jj-engine"))]
     fn held_lock_commit(&self) -> common::pause::Paused {
         let mut lock = common::rwv_std();
         lock.args(["lock", "--commit"]).current_dir(&self.root);
@@ -59,6 +60,7 @@ impl Weave {
 }
 
 /// Kill `held` and return once its process reads gone to the next verb.
+#[cfg(not(feature = "jj-engine"))]
 fn killed(held: common::pause::Paused) {
     let pid = held.pid();
     held.kill();
@@ -136,6 +138,7 @@ fn weave() -> Weave {
 /// A writer holding the project checkout: status and doctor read it busy,
 /// naming the write and the process; nothing reads interrupted; `doctor
 /// --fix` writes nothing there; and the writer then finishes.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_checkout_a_live_rwv_writes_reads_busy_and_is_left_to_it() {
     let w = weave();
@@ -159,7 +162,7 @@ fn a_checkout_a_live_rwv_writes_reads_busy_and_is_left_to_it() {
         doctor.contains(&format!(
             "{}{}; run this again",
             std::path::MAIN_SEPARATOR,
-            Path::new("projects").join(PROJECT).display()
+            std::path::Path::new("projects").join(PROJECT).display()
         )),
         "the busy checkout is named in the host's spelling: {doctor}"
     );
@@ -179,6 +182,7 @@ fn a_checkout_a_live_rwv_writes_reads_busy_and_is_left_to_it() {
 /// it had staged: no verb can finish it, so doctor names both the verb that
 /// finishes such a write and `--abandon-interrupted`, and that flag ends it,
 /// leaving the checkout as it stands, after which the lock commits cleanly.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_unfinishable_keyless_commit_is_named_by_doctor_and_ended_by_abandon_interrupted() {
     let w = weave();
@@ -344,6 +348,7 @@ fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after
 
 /// Two readers of a marker whose writer is gone both read interrupted:
 /// neither probe makes the other read busy.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn two_readers_of_a_dead_marker_both_read_interrupted() {
     let w = weave();
@@ -393,6 +398,7 @@ impl Weave {
         out
     }
 
+    #[cfg(not(feature = "jj-engine"))]
     fn held_lock_commit_lockless(&self) -> common::pause::Paused {
         let mut lock = common::rwv_std();
         lock.args(["lock", "--commit"])
@@ -409,6 +415,7 @@ impl Weave {
 
 /// On a filesystem with no advisory locks the marker's holder decides: busy
 /// while that process runs on this host, interrupted once it is killed.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn with_no_file_locks_a_live_holder_reads_busy_and_a_killed_one_interrupted() {
     let w = weave();
@@ -432,6 +439,7 @@ fn with_no_file_locks_a_live_holder_reads_busy_and_a_killed_one_interrupted() {
 /// never shown gone from here: doctor reads busy naming the host and
 /// `--release-unreachable-claims`, abandoning writes nothing, and the
 /// release makes the write read interrupted, for the flag that ends it.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_holder_on_another_host_reads_busy_until_released_then_interrupted() {
     let w = weave();
@@ -519,6 +527,7 @@ fn the_release_flag_help_names_the_checkout_hold_it_releases() {
 /// The writer killed, then two recoverers at once: one ends the write, the
 /// other reads it busy or finds nothing left to do; neither writes over the
 /// other, and no write stands after.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn two_recoverers_of_one_killed_write_never_both_write() {
     let w = weave();
@@ -597,6 +606,7 @@ fn a_job_a_hook_leaves_running_holds_nothing_once_git_exits() {
 /// still runs refuses busy, naming that process, and writes nothing: it
 /// never reads the write as cut short and offers no walk-away.
 #[cfg(unix)]
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_backup_restore_over_a_checkout_whose_git_still_runs_refuses_busy() {
     let w = weave();

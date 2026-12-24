@@ -1335,6 +1335,7 @@ fn a_retire_stopped_after_the_landing_over_an_untracked_file_says_where_it_goes(
 /// name. Each run is held at the first removal it makes and killed there, and
 /// the next finishes that removal, so the third one's is the unlisted
 /// checkout's.
+#[cfg(not(feature = "jj-engine"))]
 #[cfg(feature = "test-pause")]
 fn stop_the_retire_past_the_unlisted_removal(
     weave: &Weave,
@@ -1353,6 +1354,7 @@ fn stop_the_retire_past_the_unlisted_removal(
 }
 
 #[cfg(feature = "test-pause")]
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn abort_names_an_unlisted_checkout_it_does_not_make_again_and_its_restore_point() {
     let weave = weave();
@@ -1404,6 +1406,7 @@ fn abort_names_an_unlisted_checkout_it_does_not_make_again_and_its_restore_point
 }
 
 #[cfg(feature = "test-pause")]
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn abort_names_an_unlisted_checkout_holding_nothing_to_keep_without_a_restore_point() {
     let weave = weave();

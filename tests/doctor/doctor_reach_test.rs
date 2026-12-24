@@ -10,6 +10,7 @@ use crate::common;
 use common::scenario_runner::{self as runner, Exit, Scenario, Step};
 use common::scenario_sandbox::{Machine, Place, Repo, Sandbox, SecondProject, Seed};
 use common::scenario_steps::{a, create, ww};
+#[cfg(not(feature = "jj-engine"))]
 use common::spawn_count::some_git_started;
 use repoweave::path_spelling::CanonicalPath;
 
@@ -84,6 +85,7 @@ fn git_ran_in(sb: &Sandbox, at: &Path, args: &[&str]) -> Vec<PathBuf> {
 }
 
 /// How many `git status` each directory had run in it by `rwv <args>` at `at`.
+#[cfg(not(feature = "jj-engine"))]
 fn statuses_per_dir(
     sb: &Sandbox,
     at: &Path,
@@ -149,6 +151,7 @@ fn started_per_dir(
     counted
 }
 
+#[cfg(not(feature = "jj-engine"))]
 fn started_under(dirs: &[PathBuf], root: &Path) -> usize {
     let root = CanonicalPath::of(root);
     dirs.iter()
@@ -183,6 +186,7 @@ fn edit_member(root: &Path, repo: Repo) {
 
 /// A bare `rwv doctor` in a seat starts no git in a sibling seat of its project
 /// or in any workweave of another project, and does read the seat.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_bare_doctor_in_a_seat_runs_no_git_in_a_sibling_seat_or_another_projects_workweave() {
     let w = weave();
@@ -214,6 +218,7 @@ fn a_bare_doctor_in_a_seat_reports_the_seats_own_defect() {
 /// finds a defect planted in a sibling seat and one planted in another
 /// project's workweave; a bare run there finds neither and starts no git in
 /// either.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn doctor_all_finds_a_defect_in_a_sibling_seat_and_in_another_project() {
     let w = weave();
@@ -247,6 +252,7 @@ fn doctor_all_finds_a_defect_in_a_sibling_seat_and_in_another_project() {
 }
 
 /// `--all` reads each checkout's edits once, whichever of its scans asks.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn doctor_all_reads_each_checkouts_status_once() {
     let w = weave();
@@ -480,6 +486,7 @@ fn doctor_all_in_a_seat_is_the_whole_weave() {
 /// The clone that keeps a project's workweave index is opened once per run,
 /// not once per workweave read: opening it for each read started 65 git in this
 /// fixture, once started 23.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_run_opens_the_clone_that_keeps_the_index_once() {
     let w = weave();

@@ -482,6 +482,7 @@ fn a_refused_destination_commit_parks_the_move_with_nothing_written_and_both_way
 /// operator then switches by hand: the commit cannot be finished, so the
 /// move's `--continue` refuses naming `--abandon-interrupted` on itself, and
 /// that line, run as printed, ends the write.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_moved_checkout_after_a_kill_is_abandoned_by_the_printed_continue() {
     let w = weave();

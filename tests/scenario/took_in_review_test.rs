@@ -8,6 +8,7 @@ use crate::common::scenario_runner as runner;
 use crate::common::scenario_sandbox as sandbox;
 use common::scenario_steps::{a, create, dependent_of, main_moves_app, ww, APP};
 use repoweave::diagnosis::State;
+#[cfg(not(feature = "jj-engine"))]
 use repoweave::refusal::RefusalKind;
 use runner::{Claim, Exit, Scenario, Step};
 use sandbox::{Repo, Seed};
@@ -191,6 +192,7 @@ fn a_reopened_left_dependent_keeps_what_it_took_in() {
 
 /// The parent's landing held after its first rebase: the left child's landing
 /// into it refuses while the parent's operation stands, as before.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_child_lands_into_its_parent_only_once_the_parents_landing_ends() {
     let mut steps = left_child();
@@ -213,6 +215,7 @@ fn a_child_lands_into_its_parent_only_once_the_parents_landing_ends() {
 /// and its members not: the left child's sync refuses to take that in, naming
 /// the parent's operation; once it ends, the child's sync carries its own
 /// work onto the landed tip.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_child_takes_nothing_in_from_a_parent_mid_landing() {
     let mut steps = left_child();
@@ -239,6 +242,7 @@ fn a_child_takes_nothing_in_from_a_parent_mid_landing() {
     runner::run(scenario("a child syncs mid parent landing", steps)).assert_green();
 }
 
+#[cfg(not(feature = "jj-engine"))]
 fn left_child_landed() -> Vec<Step> {
     let mut steps = left_child();
     steps.push(
@@ -252,6 +256,7 @@ fn left_child_landed() -> Vec<Step> {
 
 /// The left child's own sync, killed after its member carry ran, aborted:
 /// every tip as it was; the rerun carries its own work.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_left_childs_sync_killed_then_aborted_puts_every_tip_back() {
     let mut steps = left_child_landed();

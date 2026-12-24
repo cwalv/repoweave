@@ -5,17 +5,18 @@ A failure that tests/jj-known-failures.tsv does not list for the run's engine an
 system is new and stops a landing, and so does a listed one that passed. Which is
 which is decided here, never by a person comparing by hand.
 
-usage: jj-judge.py --engine jj|git --system linux|macos [--write-left-out] <log>...
+usage: jj-judge.py --engine jj|git --system linux|macos <log>...
 
 The log is one `cargo nextest run --status-level all` wrote; scripts/jj-suite.sh
 judges its own runs with this, and a saved log can be judged again with no build. A
 log of several runs is judged run by run.
 
-Exits 0 where nothing below was found, 1 with each named, 2 where a list does not read,
+Exits 0 where nothing below was found, 1 with each named, 2 where the list does not read,
 3 where the one thing found is that the arguments name no test:
   a failure not listed for this engine and system;
   a test listed as failing always that passed (one that did not run is neither);
   a listed name the binaries that ran no longer have;
+  a test on the jj engine that waits for a step of the git engine, or counts its git;
   a run that built nothing, ran nothing, was cut short, or whose log does not name
   every test its summary counts.
 
@@ -24,14 +25,12 @@ The list, one test a line: `<binary> <test>`, the engine (jj, git, both), the sy
 between; `lib` is the binary of a unit test. `sometimes` is only for a test whose issue,
 which the cause then begins with, holds one failure of it that was read and explained.
 
-Some tests hold or kill rwv at a step only the git engine has, or count the git it
-starts. On jj rwv never comes there and ends as if nothing were asked of it, so their
-failure says nothing about jj. The run shows which they are: the first thing that went
+A test that holds or kills rwv at a step only the git engine has, or counts the git it
+starts, says nothing about jj when it fails there: rwv never comes to that step and ends
+as if nothing were asked of it. The run shows which they are: the first thing that went
 wrong is a pause point or a kill whose name src/ holds in src/git.rs and src/git/ alone,
-or a count that found no git at all. They are left out, printed by name, and must be the
-ones tests/jj-left-out.tsv keeps, or a new fault that ends the same way would go unseen:
-one more or one fewer among the tests that ran is red. --write-left-out first writes the
-names this log shows into that file, and leaves those of tests that did not run.
+or a count that found no git at all. Each is red under a head of its own: it belongs in
+the git build alone, by a cfg mark and a line in tests/one-engine-tests.tsv.
 """
 import argparse
 import pathlib
@@ -57,14 +56,14 @@ def spread(word, all_of_them):
     return all_of_them if word == "both" else (word,)
 
 
-def rows(path, columns, wrong):
+def rows(path, wrong):
     for number, line in enumerate(path.read_text().splitlines(), 1):
         if not line.strip() or line.startswith("#"):
             continue
         cells = line.split("\t")
         bad = None
-        if len(cells) != columns or not all(cell.strip() for cell in cells):
-            bad = f"has {len(cells)} columns, not {columns} with something in each"
+        if len(cells) != 5 or not all(cell.strip() for cell in cells):
+            bad = f"has {len(cells)} columns, not 5 with something in each"
         elif len(cells[0].split(" ")) != 2:
             bad = "does not begin with `<binary> <test>`"
         elif cells[1] not in (*ENGINES, "both"):
@@ -77,45 +76,22 @@ def rows(path, columns, wrong):
             yield number, cells
 
 
-def read_lists(known_path, left_out_path):
-    """Both lists, each by (test, engine, system); exits 2 where a line does not read."""
-    wrong, known, left_out = [], {}, set()
-    for number, (test, engine, system, when, cause) in rows(known_path, 5, wrong):
+def read_list(path):
+    """The list, by (test, engine, system); exits 2 where a line does not read."""
+    wrong, known = [], {}
+    for number, (test, engine, system, when, cause) in rows(path, wrong):
         if when not in WHENS:
-            wrong.append(f"{known_path}:{number}: the line does not say when: {when}")
+            wrong.append(f"{path}:{number}: the line does not say when: {when}")
         if when == "sometimes" and not re.match(r"rwv-\w+(\.\d+)*: ", cause):
-            wrong.append(f"{known_path}:{number}: `sometimes` needs the issue that explains one failure")
+            wrong.append(f"{path}:{number}: `sometimes` needs the issue that explains one failure")
         for key in ((test, e, s) for e in spread(engine, ENGINES) for s in spread(system, SYSTEMS)):
             if key in known:
-                wrong.append(f"{known_path}:{number}: {' '.join(key)} is listed twice")
+                wrong.append(f"{path}:{number}: {' '.join(key)} is listed twice")
             known[key] = when
-    for number, (test, engine, system) in rows(left_out_path, 3, wrong):
-        for key in ((test, e, s) for e in spread(engine, ENGINES) for s in spread(system, SYSTEMS)):
-            if key in known:
-                wrong.append(f"{left_out_path}:{number}: {' '.join(key)} is a known failure too")
-            if key in left_out:
-                wrong.append(f"{left_out_path}:{number}: {' '.join(key)} is kept twice")
-            left_out.add(key)
     if wrong:
         print("\n".join(wrong))
         sys.exit(2)
-    return known, left_out
-
-
-def kept_after(run, known, left_out, options):
-    """`left_out` with what `run` says of its own engine and system in place of what stood."""
-    here = lambda tests: {(test, options.engine, options.system) for test in tests}
-    said_by_run = run.status.keys() | {test for test, _, _ in left_out if run.lacks(test)}
-    return left_out - here(said_by_run) | here(run.unsaid) - known.keys()
-
-
-def write_left_out(path, left_out):
-    head = [line for line in path.read_text().splitlines() if line.startswith("#")]
-    lines = []
-    for test, engine in sorted({key[:2] for key in left_out}):
-        systems = [s for s in SYSTEMS if (test, engine, s) in left_out]
-        lines.append("\t".join((test, engine, "both" if len(systems) == len(SYSTEMS) else systems[0])))
-    path.write_text("\n".join(head + lines) + "\n")
+    return known
 
 
 class SaysNothingAboutJj:
@@ -192,10 +168,8 @@ def head(what, names):
     return bool(names)
 
 
-def judge(run, log, known, left_out, options):
-    here = lambda keys: {t for t, e, s in keys if (e, s) == (options.engine, options.system)}
-    when = {t: known[t, options.engine, options.system] for t in here(known)}
-    kept = here(left_out)
+def judge(run, log, known, options):
+    when = {t: w for (t, e, s), w in known.items() if (e, s) == (options.engine, options.system)}
     print(run.summary)
     print(f"log: {log}")
     for trouble in run.trouble:
@@ -206,45 +180,31 @@ def judge(run, log, known, left_out, options):
         bool(run.trouble),
         head("known failures that pass now",
              [t for t, w in when.items() if w == "always" and t in run.status and not run.failed(t)]),
+        head("waits for a step only the git engine has, or counts its git; nothing said about jj", run.unsaid),
     ]
-    head("a step only the git engine has, or a count of git; nothing said about jj", run.unsaid)
-    red.append(head("listed though they say nothing about jj", run.unsaid & when.keys()))
-    apart = [
-        head(f"left out, and not in {options.left_out.name}", run.unsaid - kept),
-        head(f"in {options.left_out.name}, and not left out", {t for t in kept if t in run.status} - run.unsaid),
-    ]
-    if any(apart):
-        print("  Read why each is there or gone. Then write the names anew: jj-suite.sh --write-left-out"
-              " with the same arguments, or jj-judge.py --write-left-out with this log.")
+    if run.unsaid:
+        print("  Read why. Then leave it out of the jj build by a cfg mark, and give it a place in"
+              " tests/one-engine-tests.tsv, whose head says how.")
     if not run.trouble:
-        red.append(head("listed names no binary that ran has", [t for t in when.keys() | kept if run.lacks(t)]))
+        red.append(head("listed names no binary that ran has", [t for t in when if run.lacks(t)]))
     red.append(head("NEW failures", [
         f"{s}  {t}" for t, s in run.status.items() if run.failed(t) and t not in when and t not in run.unsaid
     ]))
-    return any(red + apart)
+    return any(red)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--engine", choices=ENGINES, required=True)
     parser.add_argument("--system", choices=SYSTEMS, required=True)
-    parser.add_argument("--write-left-out", action="store_true")
     parser.add_argument("--known", type=pathlib.Path, default=REPO / "tests/jj-known-failures.tsv")
-    parser.add_argument("--left-out", type=pathlib.Path, default=REPO / "tests/jj-left-out.tsv")
     parser.add_argument("--src", type=pathlib.Path, default=REPO / "src")
     parser.add_argument("logs", type=pathlib.Path, nargs="+", metavar="log")
     options = parser.parse_args()
-    known, left_out = read_lists(options.known, options.left_out)
+    known = read_list(options.known)
     says_nothing = SaysNothingAboutJj(options.src)
     runs = [(log, run) for log in options.logs for run in runs_of(log, options.engine, says_nothing)]
-    if options.write_left_out:
-        if any(run.trouble for _, run in runs):
-            print(f"{options.left_out.name} is left as it was: a log below holds no whole run")
-        else:
-            for _, run in runs:
-                left_out = kept_after(run, known, left_out, options)
-            write_left_out(options.left_out, left_out)
-    red = any([judge(run, log, known, left_out, options) for log, run in runs])
+    red = any([judge(run, log, known, options) for log, run in runs])
     sys.exit(3 if all(run.trouble == [NOTHING_RAN] for _, run in runs) else red)
 
 

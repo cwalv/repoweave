@@ -11,9 +11,9 @@ use std::path::PathBuf;
 use crate::common;
 use common::scenario_sandbox::{Machine, Remote, Repo, Sandbox};
 use common::scenario_steps::{a, ww};
-use common::spawn_count::{
-    project_with_two_workweaves, run_below, some_git_started, spawned_by, Spawned,
-};
+#[cfg(not(feature = "jj-engine"))]
+use common::spawn_count::some_git_started;
+use common::spawn_count::{project_with_two_workweaves, run_below, spawned_by, Spawned};
 
 struct Weave {
     sb: Sandbox,
@@ -151,6 +151,7 @@ fn a_verb_for_one_project_starts_no_git_in_a_sibling_workweave() {
     }
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_verb_reads_the_member_a_project_shares_and_no_other_of_its_members() {
     let w = weave(true);
