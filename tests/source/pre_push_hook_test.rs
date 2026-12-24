@@ -172,6 +172,7 @@ fn fixture_repo() -> tempfile::TempDir {
         "#!/bin/sh\nexit 0\n",
     );
     write_executable(&root.join("scripts/test-kinds.sh"), "#!/bin/sh\nexit 0\n");
+    write_executable(&root.join("scripts/check-tools.sh"), "#!/bin/sh\nexit 0\n");
 
     std::fs::copy(
         repo_root().join(".gitattributes"),
