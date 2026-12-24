@@ -9,7 +9,10 @@ use gix::index::entry::Mode;
 use gix::merge::blob::builtin_driver::text::Labels;
 use gix::merge::blob::platform::{builtin_merge::Pick, DriverChoice, ResourceRef};
 use gix::merge::blob::{BuiltinDriver, Platform, Resolution, ResourceKind};
-use gix::merge::plumbing::tree::{apply_index_entries::RemovalMode, Options, TreatAsUnresolved};
+use gix::merge::plumbing::tree::{
+    apply_index_entries, apply_index_entries::RemovalMode, Conflict, Options, ResolutionFailure,
+    TreatAsUnresolved,
+};
 use jj_lib::conflicts::{choose_materialized_conflict_marker_len, MIN_CONFLICT_MARKER_LEN};
 use jj_lib::files::{merge_hunks, MergeOptions, MergeResult};
 use jj_lib::merge::Merge;
@@ -92,11 +95,19 @@ pub(in crate::jj) fn attributes_of<'r>(
     git: &'r gix::Repository,
     commit: &CommitId,
 ) -> Result<gix::AttributeStack<'r>, VcsError> {
-    let tree = git
-        .find_commit(oid(commit))
-        .or_failed("read a commit")?
-        .tree_id()
-        .or_failed("read a commit")?;
+    attributes_in(git, tree_of(git, commit)?)
+}
+
+fn tree_of(git: &gix::Repository, commit: &CommitId) -> Result<gix::ObjectId, VcsError> {
+    let commit = git.find_commit(oid(commit)).or_failed("read a commit")?;
+    Ok(commit.tree_id().or_failed("read a commit")?.detach())
+}
+
+/// The attributes `tree` declares.
+pub(in crate::jj) fn attributes_in(
+    git: &gix::Repository,
+    tree: gix::ObjectId,
+) -> Result<gix::AttributeStack<'_>, VcsError> {
     let state = match tree == gix::ObjectId::empty_tree(git.object_hash()) {
         true => gix::index::State::new(git.object_hash()),
         false => {
@@ -144,10 +155,18 @@ impl<'r> Merger<'r> {
         git: &'r gix::Repository,
         declared_in: &CommitId,
     ) -> Result<Self, VcsError> {
+        Self::by_attributes_in(git, tree_of(git, declared_in)?)
+    }
+
+    /// The attributes `tree` declares choose the drivers.
+    pub(in crate::jj) fn by_attributes_in(
+        git: &'r gix::Repository,
+        tree: gix::ObjectId,
+    ) -> Result<Self, VcsError> {
         let mut platform = git
             .merge_resource_cache(Default::default())
             .or_failed(WHAT)?;
-        platform.attr_stack = attributes_of(git, declared_in)?.detach();
+        platform.attr_stack = attributes_in(git, tree)?.detach();
         Ok(Self {
             git,
             platform,
@@ -305,11 +324,20 @@ impl<'r> Merger<'r> {
                 tree,
                 stages: BTreeMap::new(),
                 of_two_types: BTreeSet::new(),
+                unshown: false,
             });
         }
         let mut state = git.index_from_tree(&tree).or_failed(WHAT)?;
+        let mut left = merged.conflicts.iter().filter(|c| c.is_unresolved(how));
+        let unshown = left.any(|conflict| {
+            let mut alone = gix::index::State::clone(&state);
+            let one = std::slice::from_ref(conflict);
+            is_marked(conflict) || !apply_index_entries(one, how, &mut alone, RemovalMode::Mark)
+        });
         merged.index_changed_after_applying_conflicts(&mut state, how, RemovalMode::Prune);
-        apart(git, tree, index::unmerged(&state), [our_label, their_label])
+        let stages = index::unmerged(&state);
+        let made = apart(git, tree, stages, [our_label, their_label])?;
+        Ok(OfTrees { unshown, ..made })
     }
 }
 
@@ -320,6 +348,19 @@ pub(in crate::jj) struct OfTrees {
     pub(in crate::jj) stages: BTreeMap<String, Stages>,
     /// The paths of `stages` where a file met a link.
     pub(in crate::jj) of_two_types: BTreeSet<String>,
+    /// Whether gix tells of a conflict that is at none of `stages`, or that
+    /// they have only as text with its markers.
+    pub(in crate::jj) unshown: bool,
+}
+
+/// A file each side gave another name, whose changes clash: gix gives both
+/// names the one text with markers in it, not each side's own.
+fn is_marked(conflict: &Conflict) -> bool {
+    matches!(
+        &conflict.resolution,
+        Err(ResolutionFailure::OursRenamedTheirsRenamedDifferently { merged_blob: Some(made) })
+            if made.resolution == Resolution::Conflict
+    )
 }
 
 /// A file and a link at one path, set apart as git does: the link keeps the
@@ -355,6 +396,7 @@ fn apart(
         tree: index::write_tree(git, &held)?,
         stages,
         of_two_types,
+        unshown: false,
     })
 }
 
