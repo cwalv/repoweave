@@ -224,7 +224,10 @@ fn a_newer_jj_that_wrote_while_a_write_was_under_way_is_refused_and_the_write_pu
     let main = tip(&at, "main");
     let stands = || {
         let refs = git(&at.side, &["for-each-ref", "refs/heads"]);
-        (refs, git(&at.side, &["reflog", "show", "--all"]))
+        (
+            refs,
+            git(&at.side, &["log", "-g", "--all", "--format=%gD %gs"]),
+        )
     };
     let before = stands();
     let mut session = Session::open(&at.side).unwrap();

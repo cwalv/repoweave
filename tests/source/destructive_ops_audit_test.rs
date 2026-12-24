@@ -1265,14 +1265,12 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "jj/write.rs",
         pattern: "remove_file",
-        count: 2,
+        count: 1,
         callers: &[],
-        justification: "both run under the store's, git's and jj's locks after the \
-            note that puts them back. (1) the files the change names to \
-            clear, each held by a capture first and refused where a link \
-            stands above it. (2) an untracked file the change adds, only \
-            where the plan found it to hold the very bytes about to be \
-            written; the note keeps a second name of it.",
+        justification: "runs under the store's, git's and jj's locks after the note \
+            that puts it back: the files the change names to clear, each \
+            held by a capture first and refused where a link stands above \
+            it.",
     },
     Allowed {
         file: "jj/checkout.rs",
