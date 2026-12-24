@@ -602,7 +602,8 @@ fn a_discarded_operations_step_records_are_named_and_released_by_doctor() {
 
 /// A stop whose project checkout directory was deleted by hand: `rwv abort`
 /// refuses, naming `rwv workweave delete` as the way out, and that verb
-/// removes the workweave and its record.
+/// removes the workweave and its record once the member's own rebase, which
+/// delete refuses on its own account, is ended.
 #[test]
 fn a_stop_whose_project_checkout_is_gone_is_ended_by_deleting_its_workweave() {
     let parked = park();
@@ -616,6 +617,7 @@ fn a_stop_whose_project_checkout_is_gone_is_ended_by_deleting_its_workweave() {
         transcript(&out)
     );
 
+    common::git_in(&parked.seat.lib, &["rebase", "--abort"]);
     succeed(
         &parked.primary.root,
         &[
