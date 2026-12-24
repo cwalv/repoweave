@@ -20,6 +20,8 @@ pub(super) struct StoreChange {
     pub(super) copies: Vec<(CommitId, Option<CommitId>)>,
     /// Commits left behind, hidden from jj where nothing holds them.
     pub(super) hides: Vec<CommitId>,
+    /// Commits on no branch that jj goes on listing.
+    pub(super) lists: Vec<CommitId>,
     /// No verb's change: a user's own move followed, or one whose writer tells
     /// the log itself.
     pub(super) unlogged: bool,
@@ -123,8 +125,12 @@ pub(super) struct Stand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Edits {
-    /// They go along, on the new files.
+    /// They go along, on the new files. One in conflict with them refuses the
+    /// change.
     Carried,
+    /// They go along, and a file in conflict with them holds both versions,
+    /// unmerged in the index.
+    Along,
     Dropped,
     /// No file and no index entry is written: HEAD moves under them.
     Stay,

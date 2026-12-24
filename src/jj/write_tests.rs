@@ -53,6 +53,11 @@ pub(super) fn at_step(name: &str) -> Result<(), VcsError> {
     due.map_or(Ok(()), |run| run())
 }
 
+/// The steps this thread has passed, in order; one passed twice stands twice.
+pub(super) fn passed() -> Vec<String> {
+    PASSED.with_borrow(Clone::clone)
+}
+
 /// Every file under `dir`, the store's among them, by its content.
 pub(super) fn everything(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut found = BTreeMap::new();

@@ -78,6 +78,9 @@ pub enum StateFile {
     /// Replaced, in a checkout's private directory, by an integration jj made
     /// that stops there, and removed when it ends.
     JjIntegration,
+    /// Replaced, in a checkout's private directory, by each write that shows
+    /// another commit in conflict there, and removed when none waits any more.
+    Waits,
     /// Replaced, by a writer holding [`StateFile::OneRunTakesClaim`], and
     /// removed with its last take.
     OneRunTakes,
@@ -88,6 +91,7 @@ pub enum StateFile {
 const STORE_LOCK_FILE: &str = "rwv-store.lock";
 const STORE_NOTE_FILE: &str = "rwv-store-writing";
 const JJ_INTEGRATION_FILE: &str = "rwv-jj-integration";
+const WAITS_FILE: &str = "rwv-waits";
 
 /// Files in rwv's namespace that rwv reads and rewrites but does not own: an
 /// operator authors them and may hold the only copy of what they mean. They
@@ -95,7 +99,7 @@ const JJ_INTEGRATION_FILE: &str = "rwv-jj-integration";
 pub const OPERATOR_AUTHORED: [&str; 1] = [crate::manifest::Manifest::FILE_NAME];
 
 impl StateFile {
-    pub const ALL: [StateFile; 24] = [
+    pub const ALL: [StateFile; 25] = [
         StateFile::OwnedDigests,
         StateFile::ActiveProject,
         StateFile::WorkweaveMarker,
@@ -118,6 +122,7 @@ impl StateFile {
         StateFile::StoreLock,
         StateFile::StoreNote,
         StateFile::JjIntegration,
+        StateFile::Waits,
         StateFile::OneRunTakes,
         StateFile::OneRunTakesClaim,
     ];
@@ -146,6 +151,7 @@ impl StateFile {
             StateFile::StoreLock => STORE_LOCK_FILE,
             StateFile::StoreNote => STORE_NOTE_FILE,
             StateFile::JjIntegration => JJ_INTEGRATION_FILE,
+            StateFile::Waits => WAITS_FILE,
             StateFile::OneRunTakes => crate::one_run_take::TAKES_FILE,
             StateFile::OneRunTakesClaim => crate::one_run_take::TAKES_CLAIM_FILE,
         }

@@ -2,6 +2,10 @@
 //! operations; what makes a member read as plain git to a git user is below
 //! `present`.
 
+#[cfg_attr(not(test), expect(dead_code, reason = "no verb asks yet"))]
+mod along;
+#[cfg(test)]
+mod along_tests;
 #[cfg(test)]
 mod blobs_tests;
 mod by_git;
@@ -55,6 +59,10 @@ mod unconverted_tests;
 pub(crate) mod undo;
 #[cfg(test)]
 mod unsupported_tests;
+#[cfg_attr(not(test), expect(dead_code, reason = "no verb asks yet"))]
+mod waiting;
+#[cfg(test)]
+mod waiting_tests;
 mod write;
 #[cfg(test)]
 mod write_tests;

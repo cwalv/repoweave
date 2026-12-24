@@ -1258,6 +1258,29 @@ const ALLOWLIST: &[Allowed] = &[
             caller captured of it and nothing of it is staged.",
     },
     Allowed {
+        file: "jj/waiting_tests.rs",
+        pattern: "\"--hard\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: what a git user does to a checkout that waits, \
+            in a fixture repository in the test's own temp dir.",
+    },
+    Allowed {
+        file: "jj/waiting_tests.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: drops the refs jj itself keeps the copies with, in \
+            a fixture repository, so that rwv's own is all that holds them.",
+    },
+    Allowed {
+        file: "jj/waiting_tests.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "test-only: a file a fixture commit deletes.",
+    },
+    Allowed {
         file: "jj/write_tests.rs",
         pattern: "remove_file",
         count: 4,
