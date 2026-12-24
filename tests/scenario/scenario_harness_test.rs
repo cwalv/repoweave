@@ -9331,6 +9331,10 @@ fn a_removed_rwv_toml_stops_as_unparseable() {
     }
 }
 
+/// The jj engine merges `rwv.toml` by meaning, so no merge is held back over a
+/// text that does not parse, and it takes a file that holds what the merge adds:
+/// `a_merge_takes_an_untracked_file_that_holds_what_it_adds` in `src/jj` holds that.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_untracked_file_in_the_way_of_the_merge_is_named() {
     runner::run(scenarios::an_untracked_file_in_the_way_of_the_merge_is_named())

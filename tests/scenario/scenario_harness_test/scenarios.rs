@@ -24771,6 +24771,7 @@ fn replayed_by_git(start: &[&str]) -> Vec<Step> {
             ],
         )
         .expect(Exit::Succeeds)
+        .may_rewind(&[Repo::App, Repo::Lib])
         .may_strand(&[Repo::Proj]),
     );
     steps
@@ -32486,7 +32487,8 @@ pub enum OffTheReplayedTip {
 /// discard: moved off by hand, the `--continue` finishes with the fix in the
 /// replayed tip. Otherwise the checkout was attached elsewhere by hand, so
 /// the printed `rwv abort` leaves it where it stands, says so, and puts the
-/// branch the replay wrote back at its starting state.
+/// branch the replay wrote back at its starting state. Where git finished the
+/// replay, the refusal of a commit on top names no replayed tip.
 pub fn a_fix_is_not_carried_off_the_replayed_tip(
     taking_in: TakingIn,
     moved: OffTheReplayedTip,
@@ -32495,7 +32497,10 @@ pub fn a_fix_is_not_carried_off_the_replayed_tip(
     let (args, says): (&[&str], &'static str) = match moved {
         OffTheReplayedTip::CommitOnTop => (
             &["commit", "-q", "--only", "--allow-empty", "-m", "hand"],
-            "a commit made after the replay",
+            match MERGES_BY_MEANING {
+                true => "is not the tip the replay wrote",
+                false => "a commit made after the replay",
+            },
         ),
         OffTheReplayedTip::AnotherBranch => (
             &["checkout", "-q", "-b", "side"],
@@ -32667,9 +32672,7 @@ pub fn an_untracked_file_in_the_way_of_the_merge_is_named() -> Scenario {
         Step::git(&a(), Repo::Proj, &["checkout", "proj--w", "--", "new.txt"]),
         Step::git(&a(), Repo::Proj, &["commit", "-qm", "a adds new.txt"]),
         Step::git(&ww("w"), Repo::Proj, &["reset", "-q", "HEAD~1"]).may_strand(&[Repo::Proj]),
-        Step::hand_edit(&ww("w"), Repo::Proj, "new.txt", "new\n", "mine\n"),
     ];
-    steps.extend(notes_for_git(&ww("w")));
     steps.extend(adds_a_copies(&a()));
     steps.push(Step::commit(&a(), Repo::Proj, "a-proj"));
     steps.extend(adds_w_copies(&ww("w")));
@@ -32681,9 +32684,11 @@ pub fn an_untracked_file_in_the_way_of_the_merge_is_named() -> Scenario {
             .claim(Claim::OutputContains("rwv sync --continue"))
             .claim(Claim::LocalStateUnchanged(ww("w"))),
         Step::git(&ww("w"), Repo::Proj, &["clean", "-fq", "--", "new.txt"]),
+        stops_unparseable(
+            Step::rwv(&ww("w"), &["sync", "--continue"]),
+            "the merge is in progress",
+        ),
     ]);
-    let stop = stopped_on_git_s_merge(&mut steps, &ww("w"), &["sync", "--continue"], "main");
-    steps.extend([stops_unparseable(stop, "the merge is in progress")]);
     steps.extend(aborted_to_the_workweaves_own(&ww("w"), &[]));
     scenario("an untracked file in the way of the merge is named", steps)
 }
