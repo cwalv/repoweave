@@ -1029,7 +1029,7 @@ impl State {
             Self::EditsDriftLeftInPlace => &StateRow {
                 axis: Axis::Edits,
                 name: "drift left in place",
-                means: "the checkout's branch moved under it from another checkout, and the \
+                means: "the checkout's branch moved without its files, by a move made in another checkout or by a bare ref update in this one, and the \
                         refresh that brings it to its commit wrote none of these paths, listed, \
                         for the reason named: a path changed after it was read or something \
                         on disk was in the way, the branch moved again, the checkout holds \
@@ -1065,7 +1065,7 @@ impl State {
             Self::EditsMovedAndEdited => &StateRow {
                 axis: Axis::Edits,
                 name: "moved and edited",
-                means: "the checkout's branch moved under it from another checkout, and each \
+                means: "the checkout's branch moved without its files, by a move made in another checkout or by a bare ref update in this one, and each \
                         listed file was changed both by that move and by an uncommitted edit \
                         here, or stands where the move puts a file or directory of its own. \
                         Nothing in the checkout is refreshed or recorded while such a file \
@@ -2258,7 +2258,7 @@ impl State {
                     ),
                     Meets(&["update", "status"], "report it"),
                 ],
-                offers: &[Form::C19, Form::C15, Form::C25, Form::C11SetBranch],
+                offers: &[Form::C19, Form::C15, Form::C25, Form::C11SetBranchOther],
                 verb_offers: &[("cherry-pick", Form::C25AtCherryPick)],
             },
             Self::PinBehind => &StateRow {
@@ -3689,6 +3689,7 @@ pub enum Form {
     C10Adopt,
     C11SetBranch,
     C11SetBranchNew,
+    C11SetBranchOther,
     C11SetUrl,
     C11SetRole,
     C11SetRecurseSubmodules,
@@ -3846,7 +3847,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 152] = [
+    pub const ALL: [Form; 153] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3871,6 +3872,7 @@ impl Form {
         Self::C10Adopt,
         Self::C11SetBranch,
         Self::C11SetBranchNew,
+        Self::C11SetBranchOther,
         Self::C11SetUrl,
         Self::C11SetRole,
         Self::C11SetRecurseSubmodules,
@@ -4160,6 +4162,12 @@ impl Form {
             Self::C11SetBranch => &FormRow {
                 choice: C::C11,
                 steps: &[Rwv("rwv member set-branch <m> <b>")],
+                at: W::WithBranch,
+                shipped: true,
+            },
+            Self::C11SetBranchOther => &FormRow {
+                choice: C::C11,
+                steps: &[Rwv("rwv member set-branch <m> <branch>")],
                 at: W::WithBranch,
                 shipped: true,
             },

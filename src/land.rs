@@ -2506,7 +2506,7 @@ fn judge_member(
                         head.short(),
                         tip.short()
                     ))
-                    .only_forms(&[Form::C25, Form::C11SetBranch])
+                    .only_forms(&[Form::C25, Form::C11SetBranchOther])
                     .judge(vcs),
             );
             return Ok(());

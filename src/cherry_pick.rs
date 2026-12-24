@@ -1061,7 +1061,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
                                 .checkout(&mdir)
                                 .bind("<m>", path)
                                 .by_verb(VERB)
-                                .only_forms(&[Form::C11SetBranch, Form::C25AtCherryPick])
+                                .only_forms(&[Form::C11SetBranchOther, Form::C25AtCherryPick])
                                 .judge(mvcs),
                         );
                     } else {
