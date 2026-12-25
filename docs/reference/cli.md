@@ -14,6 +14,12 @@ ceiling) runs from there. Relative path arguments elsewhere on the command line
 resolve against this directory, and an [external command](#external-commands)
 starts in it.
 
+A path that goes through a link names the workspace the link leads to. Where that
+link stands in the place of a workweave and leads to another, `rwv land --retire`,
+the `rwv land --continue` of such a landing and `rwv member remove --delete` refuse
+and name both, typed with `-C` or in a shell that went there; every other verb
+acts on the one it leads to.
+
 ```
 rwv -C /path/to/weave status
 rwv -C /path/to/workweave resolve

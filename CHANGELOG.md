@@ -206,6 +206,15 @@ link.
 A file saved in the clone while its remotes were being asked was deleted with it.
 The removal now refuses and keeps the clone.
 
+### Fixed: a deletion typed in the place of one workweave no longer takes another
+
+Where a workweave had been moved away and a link to another one stood in its
+place, `rwv land --retire` typed there retired the other, and `rwv member remove
+--delete` took its checkout. Both now refuse, and so does the `rwv land
+--continue` of a landing that retires: they name the two places and how to run the
+command for the one or the other. It is the same where the link leads to a
+workweave of another weave. Every other verb goes on in the one it leads to.
+
 ### Fixed: finishing a removal that was cut short leaves files you put there since
 
 Where a kill stopped rwv part way through removing a checkout, and you had

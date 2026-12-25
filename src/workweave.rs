@@ -344,6 +344,70 @@ pub(crate) fn refuse_in_a_linked_workweave(
     }
 }
 
+/// Refuse a deletion from the workspace at `root` where `typed`, the way there
+/// as the operator spelled it, goes through a link that stands in the place of
+/// another workweave. `rerun` is the command that deletes there all the same.
+pub(crate) fn refuse_in_the_place_of_another(
+    typed: &Path,
+    root: &Path,
+    rerun: &str,
+) -> anyhow::Result<()> {
+    let there = CanonicalPath::of(root);
+    let mut way = PathBuf::new();
+    for part in typed.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                way.pop();
+            }
+            part => way.push(part),
+        }
+    }
+    let link = way
+        .ancestors()
+        .filter_map(|at| Some((CanonicalPath::of(at.parent()?), at.file_name()?)))
+        .filter(|(folder, _)| !there.contains(folder))
+        .map(|(folder, name)| folder.as_path().join(name))
+        .find(|at| crate::vcs::is_a_link(at) && there.contains(&CanonicalPath::of(at)));
+    let Some(link) = link else { return Ok(()) };
+    if !is_anothers_place(&link, WorkweaveMarker::read(root).ok().flatten())? {
+        return Ok(());
+    }
+    crate::refuse!(
+        RefusalKind::StaleRegistryEntry,
+        "{}, in the place of another workweave. Nothing was changed. To delete from the workspace \
+         it leads to:\n  {rerun}\nTo delete from the workweave whose place it is, take the link \
+         away and put that workweave back first:\n  rm {}",
+        crate::vcs::a_link_stands(&link),
+        crate::workspace::quoted(&link)
+    )
+}
+
+/// Whether another workweave than the one `behind` marks was put at `link`. The
+/// index of that one's weave says so; of another weave's, the name does, or for
+/// two of one name the folder.
+fn is_anothers_place(link: &Path, behind: Option<WorkweaveMarker>) -> anyhow::Result<bool> {
+    let name = link.file_name().unwrap_or_default().to_string_lossy();
+    let mut same_name = false;
+    if let Some(behind) = behind {
+        let primary = behind.primary().as_path();
+        for id in registered_workweaves(primary) {
+            match LinkedPlace::of(primary, &id.project, &id.name)? {
+                Some(linked) if linked.link == link => return Ok(!linked.leads_home()),
+                _ => {}
+            }
+        }
+        let (project, own) = (behind.project().clone(), behind.name().clone());
+        same_name = WorkweaveId { project, name: own }.flat().as_str() == name;
+    }
+    let folder = link.parent().unwrap_or(link);
+    let beside = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let keeps_workweaves = folder.ends_with(".workweaves")
+        || beside
+            .map(|at| at.path())
+            .any(|at| !crate::vcs::is_a_link(&at) && WorkweaveMarker::path_in(&at).exists());
+    Ok(crate::naming::has_flat_address_shape(&name) && (!same_name || keeps_workweaves))
+}
+
 /// Refuse to act on what a link in the place of workweave `name` leads to,
 /// where that is not the workweave itself.
 pub(crate) fn refuse_another_in_its_place(

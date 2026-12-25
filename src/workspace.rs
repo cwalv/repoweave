@@ -53,6 +53,15 @@ pub fn acquire_origin_dir() -> anyhow::Result<PathBuf> {
     std::env::current_dir().context("failed to read current directory")
 }
 
+/// `cwd`, whose links the system has resolved, in the words of the shell's
+/// `PWD`. A program that started this one elsewhere may have left `PWD` naming
+/// its own directory, so it is taken only where it names this one.
+pub(crate) fn as_the_shell_spells_it(cwd: PathBuf, pwd: Option<std::ffi::OsString>) -> PathBuf {
+    pwd.map(PathBuf::from)
+        .filter(|pwd| pwd.is_absolute() && CanonicalPath::of(&cwd).same_directory(pwd))
+        .unwrap_or(cwd)
+}
+
 // ---------------------------------------------------------------------------
 // Context — where are we?
 // ---------------------------------------------------------------------------
@@ -5605,5 +5614,31 @@ mod tests {
             observe(&root).presented_project().map(ProjectName::as_str),
             Some("web-app")
         );
+    }
+
+    /// `/c/work` is how Git Bash spells `C:\work`: on Windows a path with no
+    /// drive is not absolute, and elsewhere it names nothing.
+    #[test]
+    fn a_pwd_is_the_spelling_only_where_it_is_absolute_and_names_the_cwd() {
+        let tmp = crate::tempdir().unwrap();
+        let cwd = tmp.path().join("real");
+        std::fs::create_dir_all(cwd.join("sub")).unwrap();
+        let link = tmp.path().join("link");
+        crate::symlink::create(&cwd, &link, crate::symlink::LinkTarget::Directory).unwrap();
+        let spelled = |pwd: &Path| as_the_shell_spells_it(cwd.clone(), Some(pwd.into()));
+
+        assert_eq!(spelled(&link), link);
+        for other in [
+            Path::new("/c/work"),
+            Path::new("link"),
+            Path::new("."),
+            Path::new(""),
+            &tmp.path().join("gone"),
+            &link.join("sub"),
+            tmp.path(),
+        ] {
+            assert_eq!(spelled(other), cwd, "PWD={}", other.display());
+        }
+        assert_eq!(as_the_shell_spells_it(cwd.clone(), None), cwd);
     }
 }
