@@ -1963,12 +1963,17 @@ weave, where the clone is the repo's only store, that is anything the store
 holds whose commits no remote-tracking branch of a remote it has reaches,
 each named: a branch, a tag, a [restore point](../explanation/destructive-operations.md),
 an operation's starting state, edits the VCS set aside, or a checked-out commit on
-no branch. Every submodule store the removal removes is asked the same,
-checked out or not: each inside the clone, and each a workweave's checkout
-keeps, which `rwv workweave delete` and `rwv land --retire` remove too. What
-it holds is named with the submodule's path, or, for a store with no
-checkout, the store's path. The remotes are fetched first, so the comparison
-is with what they hold now; a remote that does not answer is
+no branch. Every nested store the removal removes is asked the same,
+a submodule's, checked out or not, and that of a repository somebody cloned or
+made inside the checkout, in an ignored directory too: each inside the clone,
+and each a workweave's checkout keeps, which `rwv workweave delete` and `rwv
+land --retire` remove too. Edits and untracked files in one count as its commits do.
+Each is one line: the path of the nested repository, or, for a store with no checkout,
+the store's path; then how many commits, how many edited and untracked files, the first
+few by name, or why it could not be read. The remotes are asked first, so the comparison
+is with what they hold now (those of a clone made inside the checkout only for what its
+last fetch does not account for), and what a ref of a remote names, a tag's commit included, is
+that remote's; a remote that does not answer is
 [`remotes-unconfirmed`](#remotes-unconfirmed). In a workweave, it is also a
 worktree tip the canonical clone does not contain.
 
@@ -1977,7 +1982,8 @@ some work, removal destroys it, and no `rwv abort` recovers work that was
 never anywhere else. A restore point and a set-aside edit are the only copy by
 construction, so they count.
 
-**Exits.** Push the commits to their remote, or merge them somewhere that
+**Exits.** Move a clone somebody made inside the checkout out of it: nothing of
+it goes then. Push the commits to their remote, or merge them somewhere that
 survives; take back edits set aside and commit them; then re-run `rwv member
 remove --delete`. Where the project lists the repo, `rwv push` publishes its
 branches; where it no longer does (a member dropped from the lock, or a clone
@@ -1991,8 +1997,13 @@ work that is genuinely unwanted is deleted with the VCS (the branch or tag
 deleted, the set-aside edits dropped), so the loss is a deliberate act, or
 let go whole with `--discard-unpublished` (`rwv member remove <repo> --delete
 --discard-unpublished`, `rwv workweave delete <name> --discard-unpublished`,
-`rwv land --continue --discard-unpublished`), which lists what went; the
-refusal prints the line for the verb that met it. A retire this refuses
+`rwv land --continue --discard-unpublished`), which lists what went and keeps no
+restore point of it, the edits in a nested repository included; the
+refusal prints the line for the verb that met it, with the flags that run was given.
+Where the repositories inside a checkout could not be listed, the refusal names what did
+not read: mend it, or let it go with the same flag. A directory that is only closed to its
+owner is opened and listed; another user's refuses as
+[`unremovable-entries`](#unremovable-entries). A retire this refuses
 leaves the landing done and the workweave in place, and `rwv land
 --continue` retires it once nothing refuses. A
 landing or sync whose prune this refuses still completes and prints the
@@ -2020,20 +2031,22 @@ there is no incumbent whose files would give way.
 ### `remotes-unconfirmed`
 
 **Condition.** Removing a checkout would destroy a store — the clone in the
-primary weave, or a submodule store inside it or kept by a workweave's
-checkout — and fetching one of that store's remotes failed: the remote is
-offline, gone, or refused.
+primary weave, or a store nested in it or in a workweave's checkout — and one of that store's remotes did not answer: it is
+offline, gone, or refused. A clone somebody made inside a checkout is asked about only
+for a commit or a tag that no branch it last fetched has; the clones of a checkout have 20
+seconds for all their remotes together, and nobody is prompted for a password.
 
 **Why.** Whether the store holds what no remote has is read against what the
 remotes hold now. A remote that does not answer leaves that unknowable, and
-what it held as last fetched may no longer be there.
+what it held as last fetched may no longer be there. The refusal does not say that
+anything would be lost: rwv could not ask.
 
 **Exits.** Run the removal again once the remote answers. To remove the
 member and keep its clone on disk, run `rwv member remove <repo>` without
 `--delete`. For a remote gone for good, `--discard-unpublished` removes the
 store judged against the remote as last fetched; the refusal lists what the
 store holds against it before any consent, and prints the line for the verb
-that met it. A submodule store that holds only what it fetched, nothing made
+that met it. A submodule that holds only what it fetched, nothing made
 or set aside in it, is not asked and never meets this. A landing or sync that meets this skips the prune, keeps the
 checkout, and prints both removals.
 
@@ -2921,7 +2934,8 @@ workweave stays.
 **Condition.** A workweave being removed, by `rwv workweave delete` or by
 `rwv land --retire`, holds a directory another user owns that denies this one
 the read, write or search access emptying it needs: a cache a container
-wrote as root, say.
+wrote as root, say. A checkout being removed by itself, by `rwv member remove
+--delete` or a prune, refuses the same over one that it cannot list.
 
 **Why.** Removal is checked before anything is taken apart. A removal that
 stopped partway would leave a directory with its checkouts and marker gone and
@@ -2930,8 +2944,8 @@ owns is not refused: rwv grants itself the access and removes it, since the
 tree is going anyway.
 
 **Exits.** Remove the named directories, or give them to this user, then run
-the command the refusal names: `rwv workweave delete <name>` again, or
-`rwv land --continue` to finish a landing's retire. Or `rwv abort` the
+the command the refusal names: `rwv workweave delete <name>` or `rwv member
+remove <repo> --delete` again, or `rwv land --continue` to finish a landing's retire. Or `rwv abort` the
 landing, which keeps the workweave.
 
 ### `unaccepted-generated-content`

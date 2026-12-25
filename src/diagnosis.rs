@@ -2926,6 +2926,7 @@ impl State {
             only_forms: None,
             stopped: None,
             without: Vec::new(),
+            given: Vec::new(),
             bindings: BTreeMap::new(),
             command_paths: BTreeMap::new(),
             places: BTreeMap::new(),
@@ -5328,6 +5329,7 @@ pub struct Judging {
     only_forms: Option<Vec<Form>>,
     stopped: Option<StoppedKind>,
     without: Vec<ChoiceId>,
+    given: Vec<&'static str>,
     bindings: BTreeMap<&'static str, String>,
     command_paths: BTreeMap<&'static str, String>,
     places: BTreeMap<&'static str, PathBuf>,
@@ -5374,6 +5376,23 @@ impl Judging {
     pub fn by_verb(mut self, verb: &'static str) -> Self {
         self.verb = Some(verb);
         self
+    }
+
+    /// The flags the refusing verb was run with, which each line that runs it
+    /// again repeats.
+    pub fn given(mut self, flags: &[&'static str]) -> Self {
+        self.given = flags.to_vec();
+        self
+    }
+
+    fn with_given(&self, line: String) -> String {
+        let runs_it_again = self
+            .verb
+            .is_some_and(|verb| line.starts_with(&format!("rwv {verb} ")));
+        match runs_it_again {
+            true => format!("{line}{}", flags_after(&self.given)),
+            false => line,
+        }
     }
 
     /// Print only the forms of these choices. The state's row says what it can
@@ -5736,7 +5755,8 @@ impl Judging {
                 run: form
                     .lines(vcs, self.verb)
                     .iter()
-                    .map(|line| for_spelled_project(fill(line, &self.command_bindings())))
+                    .map(|line| fill(line, &self.command_bindings()))
+                    .map(|line| for_spelled_project(self.with_given(line)))
                     .map(|line| match self.addressed_to(*form) {
                         Some(workspace) => in_workspace(&line, workspace),
                         None if takes_away(&line) => crate::workspace::spelled_here(line),
@@ -5864,6 +5884,11 @@ fn fill(template: &str, bindings: &BTreeMap<&'static str, String>) -> String {
                 &text[at + placeholder.len()..]
             )
         })
+}
+
+/// `flags` as they follow a command.
+pub(crate) fn flags_after(flags: &[&str]) -> String {
+    flags.iter().map(|flag| format!(" {flag}")).collect()
 }
 
 /// `line`, spelled for the project this process spells its choices for.

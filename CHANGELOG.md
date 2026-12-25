@@ -22,6 +22,15 @@ for a clone to the other's, `--continue` or `rwv abort` could take the two for
 copies and remove the only clone. Both now refuse and ask you to take the link
 away.
 
+### Changed: `--discard-unpublished` lets the edits in a submodule go
+
+`rwv workweave delete`, `rwv land --continue` and `rwv member remove --delete`
+refused over edits or untracked files in a submodule whatever flag they were
+given. With `--discard-unpublished` they now remove them, with the commits no
+remote has, for good and with no restore point, and print what goes. A script
+that passes the flag already now loses such edits where it used to stop. The
+same goes for a clone inside a checkout.
+
 ### Fixed: `rwv adopt` keeps a clone that the two weaves share
 
 Where a folder of the other weave was a link to the same folder of this one, so
@@ -108,6 +117,54 @@ workweaves could be recorded at one directory, and deleting the one deleted the
 other even after the link was gone. Deleting either is now refused and
 `rwv doctor` reports it; `rwv doctor --fix` records each at its own directory
 again.
+
+### Fixed: `rwv workweave delete` no longer takes a clone you made inside a checkout
+
+A repository cloned or made inside a member's checkout went with the
+workweave, unpushed commits and all: without a word where the member ignored
+its directory, and under `--discard-uncommitted` with a line saying it was kept,
+though the restore point held none of it. `rwv workweave delete`, `rwv land
+--retire` and `rwv member remove --delete` now ask such a repository what they
+ask a submodule. They refuse while it holds commits, tags, stashes, edits or
+untracked files no remote has (`dropped-repo-has-unique-commits`), one line for
+each repository. A clone nobody worked in goes as before, offline too; so does a
+mirror, a shallow clone, or a clone jj made that nobody committed in. Only for a
+commit or a tag that no branch a clone fetched has are its remotes asked, and
+one they have goes as well. A remote that does not answer within 20 seconds, or
+that wants a password typed, refuses (`remotes-unconfirmed`): rwv could not ask.
+A rollback or abort that meets a repository with work in it keeps the checkout
+and names it.
+
+Some tools write into the repositories they clone, and those refuse now where
+the clone is inside a checkout, though nobody worked in it: bundler with a git
+gem in `vendor/bundle`, cargo with a git dependency and `CARGO_HOME` in the
+checkout, CMake's `FetchContent` with a patch step, meson's git wraps. So does
+one that a test run left under `target/`. Move the repository out of the
+checkout, or commit and publish what you want to keep, or let all of it go with
+`--discard-unpublished`; the refusal prints the line.
+
+### Fixed: the lines a refused removal prints repeat the flags you gave
+
+Where `rwv workweave delete` or `rwv land --continue` needed two discard flags,
+each refusal printed a line with only its own, so that following them led back
+to the first refusal. Every line now repeats the flags the run was given, those
+of `rwv member remove --delete` too.
+
+### Fixed: `rwv member remove --delete` over a directory closed to you
+
+A directory of yours in the checkout that its permissions keep you from listing
+stopped `rwv member remove --delete` half way: the member was out of `rwv.toml`
+and its checkout stayed. The checkout now goes, as it does with `rwv workweave
+delete`. Another user's directory that you may not list refuses before anything
+changes.
+
+### Fixed: finishing a removal that was cut short leaves files you put there since
+
+Where a kill stopped rwv part way through removing a checkout, and you had
+cleared the folder that was left and started something new in it,
+`rwv doctor --fix`, `rwv land --continue` and `rwv abort` deleted that too. They
+now leave a folder that is not empty and say to move it away; run again after
+that, each finishes as before.
 
 ## 0.28.2
 

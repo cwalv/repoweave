@@ -86,6 +86,12 @@ pub(super) enum Intent {
         /// The keep-first restore point of what the checkout held, where it held
         /// anything no branch does.
         kept: Option<CommitId>,
+        /// The stores in the checkout that were judged and may go with it, each
+        /// with the id of what its refs named.
+        #[serde(default)]
+        nested: Vec<(PathBuf, Vec<String>)>,
+        #[serde(default)]
+        nested_judged_at: Option<std::time::SystemTime>,
     },
     RestoreBackup {
         backup: super::backup::BackupRef,
@@ -783,8 +789,8 @@ impl Bracket {
     ) -> Result<Output, VcsError> {
         let words = command.words();
         let dir = self.dir.clone();
-        let kill_marker = super::integrate::test_kill_marker(&dir);
-        let out = led::run(command, input, kill_marker, |group| {
+        let ends = super::integrate::test_kill_marker(&dir).map(ending::At::Marked);
+        let out = led::run(command, input, ends, |group| {
             let mut marker = self.marker.clone().expect("a marker is published");
             marker.name_group(group);
             self.publish_as(marker, true)
@@ -847,6 +853,40 @@ impl Bracket {
     }
 }
 
+/// Run git in `repo` until `by`, when it is ended with all it started. It asks
+/// nobody for a password: nobody could finish typing one by then.
+pub(super) fn run_until(
+    args: &[&str],
+    repo: &Path,
+    input: Option<&[u8]>,
+    by: Instant,
+) -> Result<Vec<u8>, VcsError> {
+    let mut command = super::git_command();
+    command
+        .args(Argv::from(args.iter().copied()))
+        .current_dir(repo)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("SSH_ASKPASS_REQUIRE", "force")
+        .env("SSH_ASKPASS", "false");
+    let out = led::run(command, input, Some(ending::At::Time(by)), |_| Ok(()));
+    let out = out.map_err(|e| match e {
+        led::Failed::Io(source) => io(format!("failed to run git {}", args.join(" ")), source),
+        led::Failed::Vcs(e) => e,
+    })?;
+    if out.status.success() {
+        return Ok(out.stdout);
+    }
+    let said = match Instant::now() < by {
+        true => String::from_utf8_lossy(&out.stderr).into_owned(),
+        false => "no answer in time".to_owned(),
+    };
+    Err(VcsError::command_failed(
+        args.iter().map(|a| (*a).to_owned()).collect(),
+        repo,
+        said,
+    ))
+}
+
 /// VCS processes that lead their own group (Unix) or run in their own job
 /// (Windows), named to the caller before they run the VCS.
 mod led {
@@ -877,25 +917,18 @@ mod led {
     pub(super) fn run(
         command: GitCommand,
         input: Option<&[u8]>,
-        kill_marker: Option<std::path::PathBuf>,
+        ends: Option<super::ending::At>,
         named: impl FnOnce(u32) -> Result<(), VcsError>,
     ) -> Result<Output, Failed> {
         let (read_end, write_end) = std::io::pipe()?;
-        run_through(
-            command,
-            input,
-            kill_marker,
-            named,
-            read_end.into(),
-            write_end,
-        )
+        run_through(command, input, ends, named, read_end.into(), write_end)
     }
 
     #[cfg(unix)]
     pub(super) fn run_through(
         command: GitCommand,
         input: Option<&[u8]>,
-        kill_marker: Option<std::path::PathBuf>,
+        ends: Option<super::ending::At>,
         named: impl FnOnce(u32) -> Result<(), VcsError>,
         read_end: std::os::fd::OwnedFd,
         mut write_end: std::io::PipeWriter,
@@ -945,8 +978,8 @@ mod led {
         let _ = write_end.write_all(b"\n");
         drop(write_end);
         let group = nix::unistd::Pid::from_raw(child.id() as i32);
-        let killer = kill_marker.map(|marker| {
-            super::test_kill::watch(marker, move || {
+        let killer = ends.map(|at| {
+            super::ending::watch(at, move || {
                 let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
             })
         });
@@ -1027,7 +1060,7 @@ mod led {
     pub(super) fn run(
         command: GitCommand,
         input: Option<&[u8]>,
-        kill_marker: Option<std::path::PathBuf>,
+        ends: Option<super::ending::At>,
         named: impl FnOnce(u32) -> Result<(), VcsError>,
     ) -> Result<Output, Failed> {
         use std::io::Write;
@@ -1056,9 +1089,9 @@ mod led {
             return Err(Failed::Vcs(e));
         }
         job.resume(&child)?;
-        let killer = kill_marker.map(|marker| {
+        let killer = ends.map(|at| {
             let job = job.killer();
-            super::test_kill::watch(marker, move || job.kill())
+            super::ending::watch(at, move || job.kill())
         });
         let out = if let Some(bytes) = input {
             let mut stdin = child.stdin.take().expect("stdin is piped");
@@ -1159,7 +1192,7 @@ mod led {
                 let _ = limit(self.0, JOB_OBJECT_LIMIT(0));
             }
 
-            /// What ends every process of the job, for a test build's kill;
+            /// What ends every process of the job;
             /// it is used only while the job is open.
             pub(super) fn killer(&self) -> Killer {
                 Killer(self.0 .0 as isize)
@@ -1413,12 +1446,27 @@ mod tests {
     }
 }
 
-/// Test builds only: ends the VCS process tree a bracket runs once its kill
-/// line writes the marker, then removes the marker so the line ends.
-mod test_kill {
+/// Ends a VCS process with all it started, once its time comes.
+mod ending {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+
+    pub(super) enum At {
+        Time(std::time::Instant),
+        /// Test builds only: once the run's kill line writes this marker,
+        /// which is then removed so the line ends.
+        Marked(PathBuf),
+    }
+
+    impl At {
+        fn is_now(&self) -> bool {
+            match self {
+                Self::Time(at) => std::time::Instant::now() >= *at,
+                Self::Marked(marker) => marker.exists(),
+            }
+        }
+    }
 
     pub(super) struct Watch {
         stop: Arc<AtomicBool>,
@@ -1432,14 +1480,16 @@ mod test_kill {
         }
     }
 
-    pub(super) fn watch(marker: PathBuf, kill: impl FnOnce() + Send + 'static) -> Watch {
+    pub(super) fn watch(at: At, kill: impl FnOnce() + Send + 'static) -> Watch {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let thread = std::thread::spawn(move || {
             while !stopping.load(Ordering::SeqCst) {
-                if marker.exists() {
+                if at.is_now() {
                     kill();
-                    let _ = std::fs::remove_file(&marker);
+                    if let At::Marked(marker) = &at {
+                        let _ = std::fs::remove_file(marker);
+                    }
                     return;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));

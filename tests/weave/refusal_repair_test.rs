@@ -830,6 +830,37 @@ fn another_users_directory(workweave: &Path) -> PathBuf {
     dir
 }
 
+/// One in a checkout of the workweave, in a directory its repo ignores.
+#[cfg(unix)]
+#[test]
+fn a_checkout_with_another_users_directory_names_it_and_offers_no_flag() {
+    if !cfg!(feature = "test-pause") {
+        common::report_skip("a stand-in for another user's directory needs a test-pause build");
+        return;
+    }
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    let delete = ["workweave", "delete", "hotfix", "--project", "web-app"];
+    let create = ["workweave", "create", "--project", "web-app", "hotfix"];
+    let exclude = ws.join("github/org/repo/.git/info/exclude");
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    std::fs::write(exclude, "cache/\n").unwrap();
+    cli::succeed(&create, &ws);
+    let ww = tmp.path().join(".workweaves/web-app--hotfix");
+    let cache = another_users_directory(&ww.join("github/org/repo"));
+
+    let out = as_another_user(&delete, &ws);
+
+    let stderr = cli::refused(&out, RefusalKind::UnremovableEntries);
+    assert!(stderr.contains(&cache.display().to_string()), "{stderr}");
+    assert!(!stderr.contains("--discard-"), "{stderr}");
+    handed_back(&cache);
+    let rerun = printed_rerun(&stderr);
+    let words: Vec<&str> = rerun[1..].iter().map(String::as_str).collect();
+    cli::succeed(&words, &ws);
+    assert!(!ww.exists());
+}
+
 #[cfg(unix)]
 fn handed_back(dir: &Path) {
     use std::os::unix::fs::PermissionsExt;

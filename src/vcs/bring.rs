@@ -288,6 +288,8 @@ pub enum Why {
     /// The write is done, and a step after it failed: what the VCS said. The
     /// refusal's effect is what the write did.
     Unfinished(String),
+    /// Removing the checkout would remove what these stores in it hold.
+    HoldsNested(Vec<super::NestedHolds>),
     /// The spelling names different commits by different meanings.
     Ambiguous {
         spelled: Spelled,
@@ -342,6 +344,14 @@ impl std::fmt::Display for Why {
             Self::Replaced => f.write_str("the checkout was replaced"),
             Self::Unfinished(said) => {
                 write!(f, "it was written, and a step after it failed: {said}")
+            }
+            Self::HoldsNested(held) => {
+                write!(
+                    f,
+                    "a repository in it holds what no remote is known to have:{}\nPush it, or \
+                     move the repository out of the checkout",
+                    super::nested_lines(held)
+                )
             }
             Self::Unsupported => f.write_str("the VCS has no such move"),
             Self::Ambiguous { spelled, meanings } => write!(

@@ -54,12 +54,15 @@ Examples in the current tree:
   lifts the second.
 - `rwv member remove --delete` refuses to delete a checkout with uncommitted
   changes or commits no other clone reaches, a restore point holding such commits
-  included, or a submodule store it removes holding what no remote has, and
+  included, or a repository nested in it, a submodule's or a clone somebody put
+  there, holding commits or edits no remote has, and
   refuses to delete the canonical store while another project's manifest
   still references the repo. `rwv workweave delete` and `rwv land --retire`
-  ask the submodule stores of the checkouts they remove the same.
+  ask the repositories nested in the checkouts they remove the same.
   `--discard-unpublished` lets that go, listing it, and keeps no restore point: it
-  would go with the store.
+  would go with the store. It is the one flag of these verbs by which edits go for
+  good, and only those in a nested repository; `--discard-uncommitted` never
+  reaches into one.
 - `rwv sync --reset-to-target <repo>` moves only the repo it names, refuses
   one with uncommitted changes, a declared branch, or a branch another weave
   branch lands into, and keeps the tip it leaves as a restore point, listing the

@@ -48,6 +48,7 @@ use crate::vcs::{
 use crate::workspace::{project_dir, project_rel_dir, project_rel_path, WorkweaveMarker};
 use crate::workweave_index;
 use anyhow::Context;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Whether the checkout at `path` is a worktree whose link names a git
@@ -734,6 +735,34 @@ fn grant_removal_as(dir: &Path, euid: u32) -> Vec<PathBuf> {
     }
     denied.sort();
     denied
+}
+
+/// Open what under `dir` is closed to its removal, and refuse, having removed
+/// nothing of `what`, where another user's directory stays closed.
+pub(crate) fn open_for_removal(dir: &Path, what: &str, rerun: &str) -> anyhow::Result<()> {
+    const SHOWN: usize = 5;
+    let denied = grant_removal_under(dir);
+    if denied.is_empty() {
+        return Ok(());
+    }
+    let more = match denied.len().saturating_sub(SHOWN) {
+        0 => String::new(),
+        more => format!("\n  and {more} more"),
+    };
+    crate::refuse!(
+        RefusalKind::UnremovableEntries,
+        "cannot remove {what}: {} director(ies) in it belong to another \
+         user and deny this one the write it needs to empty them:\n  {}{more}\n\
+         Nothing was removed. Remove them, or give them to this user, then run \
+         `{rerun}`.",
+        denied.len(),
+        denied
+            .iter()
+            .take(SHOWN)
+            .map(|dir| dir.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\n  "),
+    );
 }
 
 pub fn prune_orphan_worktrees_for(
@@ -3838,7 +3867,7 @@ pub fn judge_dirty_checkouts(
     workweave_dir: &Path,
     project: &ProjectName,
     manifest: &Manifest,
-    deleting: Option<&WorkweaveName>,
+    deleting: Option<(&WorkweaveName, &[&'static str])>,
     report: &mut crate::diagnosis::Report,
 ) -> anyhow::Result<()> {
     let mut read = Ok(());
@@ -3848,7 +3877,7 @@ pub fn judge_dirty_checkouts(
         let held = match at.held_by_operation(vcs, views) {
             Ok(Some(stopped)) => {
                 let stopped = match deleting {
-                    Some(_) => stopped.by_verb("workweave delete"),
+                    Some((_, given)) => stopped.by_verb("workweave delete").given(given),
                     None => stopped,
                 };
                 report.add(stopped.judge(vcs));
@@ -3880,8 +3909,11 @@ pub fn judge_dirty_checkouts(
         if !checkout.in_manifest && says_nothing_more {
             judging = judging.subject("not a manifest member");
         }
-        if let Some(name) = deleting {
-            judging = judging.by_verb("workweave delete").bind("<ww>", name);
+        if let Some((name, given)) = deleting {
+            judging = judging
+                .by_verb("workweave delete")
+                .given(given)
+                .bind("<ww>", name);
             if matches!(
                 judging.judged_state(),
                 crate::diagnosis::State::EditsMovedAndEdited
@@ -3907,6 +3939,7 @@ pub fn judge_mid_operation_checkouts(
     project: &ProjectName,
     manifest: &Manifest,
     by_operator: bool,
+    given: &[&'static str],
 ) -> anyhow::Result<Vec<crate::diagnosis::Judged>> {
     let mut busy = Vec::new();
     for checkout in checkouts_in(project_vcs, views, workweave_dir, project, manifest)? {
@@ -3914,7 +3947,7 @@ pub fn judge_mid_operation_checkouts(
         if views.handle(vcs, &checkout.at.dir).is_ok() {
             let stopped = checkout.at.held_by_operation(vcs, views)?;
             busy.extend(stopped.map(|stopped| match by_operator {
-                true => stopped.by_verb("workweave delete").judge(vcs),
+                true => stopped.by_verb("workweave delete").given(given).judge(vcs),
                 false => stopped.judge(vcs),
             }));
         }
@@ -4483,6 +4516,7 @@ pub(crate) struct WorkweaveCheckout {
     path: PathBuf,
     ephemeral: EphemeralRefName,
     baseline_tips: Vec<ResolvedRevisionId>,
+    let_go: Vec<crate::vcs::NestedHolds>,
 }
 
 impl WorkweaveCheckout {
@@ -4510,6 +4544,16 @@ impl WorkweaveCheckout {
             ephemeral: EphemeralRefName::mint(&workweave.flat()),
             store,
             path,
+            let_go: Vec::new(),
+        }
+    }
+
+    /// With what the stores nested in it held as they were judged
+    /// ([`crate::vcs::LinkedCheckouts::remove_checkout_letting_go`]).
+    pub(crate) fn letting_go(self, stores: Vec<crate::vcs::NestedHolds>) -> Self {
+        Self {
+            let_go: stores,
+            ..self
         }
     }
 
@@ -4546,7 +4590,14 @@ pub(crate) fn release_checkout(
     releaser: Releaser,
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<Option<String>, VcsError> {
-    let removed = remove_checkout(vcs, views, &checkout.store, &checkout.path, key);
+    let removed = remove_checkout(
+        vcs,
+        views,
+        &checkout.store,
+        &checkout.path,
+        &checkout.let_go,
+        key,
+    );
     retire_lineage_branch(
         vcs,
         views,
@@ -4560,23 +4611,33 @@ pub(crate) fn release_checkout(
 }
 
 /// Remove the worktree at `path` from `store` as the operation step `key`,
-/// and drop its registration.
+/// with what the stores `let_go` in it hold, and drop its registration.
 fn remove_checkout(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     store: &Path,
     path: &Path,
+    let_go: &[crate::vcs::NestedHolds],
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<Option<String>, VcsError> {
     let removed = if path.exists() {
-        remove_linked(vcs, views, store, path, key).map(|removed| {
+        let held_only_repositories = views.checkout(vcs, path).is_ok_and(|view| {
+            view.on.branch().is_some()
+                && view.reported().count() == repositories_among(&view, path).len()
+        });
+        remove_linked_letting_go(vcs, views, store, path, let_go, key).map(|removed| {
             removed.kept.map(|kept| {
-                eprintln!(
-                    "rwv: what {} held that no branch does is kept as restore point {} \
-                     (`rwv restore-point list`)",
-                    path.display(),
-                    kept.name
-                );
+                let (name, path) = (&kept.name, path.display());
+                match held_only_repositories {
+                    true => eprintln!(
+                        "rwv: restore point {name} names the commit each repository inside {path} \
+                         stood on, and holds none of their files"
+                    ),
+                    false => eprintln!(
+                        "rwv: what {path} held that no branch does is kept as restore point \
+                         {name} (`rwv restore-point list`)"
+                    ),
+                }
                 kept.name.to_string()
             })
         })
@@ -4599,6 +4660,19 @@ pub(crate) fn remove_linked(
     path: &Path,
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<crate::vcs::Removed, VcsError> {
+    remove_linked_letting_go(vcs, views, store, path, &[], key)
+}
+
+/// [`remove_linked`], with consent to lose what the stores `let_go`, nested in
+/// the checkout, hold that no remote has.
+fn remove_linked_letting_go(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    store: &Path,
+    path: &Path,
+    let_go: &[crate::vcs::NestedHolds],
+    key: Option<&crate::vcs::RecordKey>,
+) -> Result<crate::vcs::Removed, VcsError> {
     let at = CanonicalPath::of(path);
     let standing = views
         .store(vcs, store)?
@@ -4611,7 +4685,7 @@ pub(crate) fn remove_linked(
         false => None,
     };
     let removed = views.linked(vcs, store, |linked| {
-        let removed = remove_through(linked, standing, seen, path, key)?;
+        let removed = remove_through(linked, standing, seen, path, let_go, key)?;
         let effect = removed.effect.clone();
         Ok((removed, effect))
     });
@@ -4627,6 +4701,7 @@ fn remove_through(
         std::sync::Arc<crate::vcs::CheckoutView>,
     )>,
     path: &Path,
+    let_go: &[crate::vcs::NestedHolds],
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<crate::vcs::Removed, VcsError> {
     {
@@ -4648,7 +4723,7 @@ fn remove_through(
                     effect: recovered,
                 });
             };
-            let removed = linked.remove_checkout(checkout, &seen, key)?;
+            let removed = linked.remove_checkout_letting_go(checkout, &seen, let_go, key)?;
             return Ok(crate::vcs::Removed {
                 kept: removed.kept,
                 effect: crate::vcs::Effect::Many(vec![recovered, removed.effect]),
@@ -4660,7 +4735,7 @@ fn remove_through(
                 effect: crate::vcs::Effect::none(),
             });
         };
-        linked.remove_checkout(checkout, &seen, key)
+        linked.remove_checkout_letting_go(checkout, &seen, let_go, key)
     }
 }
 
@@ -5152,7 +5227,11 @@ fn keep_work_before_discarding(
             continue;
         }
         let view = views.checkout(vcs.as_ref(), &worktree)?;
-        let edits = discard_uncommitted && !view.edits.is_empty();
+        let clones = match discard_uncommitted {
+            true => repositories_among(&view, &worktree),
+            false => Vec::new(),
+        };
+        let edits = discard_uncommitted && view.edits.len() > clones.len();
         let detached = discard_unlanded
             && match &view.on {
                 crate::vcs::On::Detached { at } => !crate::vcs::reached_by_no_branch(
@@ -5164,9 +5243,10 @@ fn keep_work_before_discarding(
                 .is_empty(),
                 crate::vcs::On::Branch { .. } => false,
             };
-        if edits || detached {
+        if edits || detached || !clones.is_empty() {
             discarded.push(DiscardPlan {
                 label,
+                clones,
                 worktree,
                 edits,
                 detached,
@@ -5176,12 +5256,22 @@ fn keep_work_before_discarding(
     Ok(discarded)
 }
 
+fn repositories_among(view: &crate::vcs::CheckoutView, worktree: &Path) -> Vec<String> {
+    view.reported()
+        .filter(|edit| !edit.is_tracked())
+        .map(|edit| edit.path.clone())
+        .filter(|path| crate::git::store_path_in(&worktree.join(path)).exists())
+        .collect()
+}
+
 /// A checkout whose removal discards what its delete consented to: its
 /// edits, the commits its detached HEAD holds that no branch reaches, or
 /// both, which the removal keeps first in one restore point.
 struct DiscardPlan {
     label: String,
     worktree: PathBuf,
+    /// The repositories put into it that its edits count.
+    clones: Vec<String>,
     edits: bool,
     detached: bool,
 }
@@ -5450,7 +5540,8 @@ pub(crate) fn delete_workweave_for_retire(
 /// Refuse the delete while a store nested in one of `workweave_dir`'s
 /// checkouts holds what no remote has, the way every removal of a checkout
 /// judges the stores it removes. A checkout no longer standing is judged by
-/// the stores its record keeps, which go with the record.
+/// the stores its record keeps, which go with the record. Gives each checkout
+/// with the stores in it that `discard` lets go.
 fn judge_nested_stores(
     views: &crate::views::Views,
     ws_root: &Path,
@@ -5459,9 +5550,9 @@ fn judge_nested_stores(
     manifest: &Manifest,
     cause: crate::sync::RemovalCause,
     discard: Option<DiscardUnpublishedConsent>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<HashMap<PathBuf, Vec<crate::vcs::NestedHolds>>> {
     let line_from = match cause {
-        crate::sync::RemovalCause::Retire => workweave_dir,
+        crate::sync::RemovalCause::Retire(_) => workweave_dir,
         _ => ws_root,
     };
     let mut checkouts: Vec<(String, PathBuf, PathBuf, Box<dyn Vcs>)> = vec![(
@@ -5482,6 +5573,7 @@ fn judge_nested_stores(
                 )
             }),
     );
+    let mut let_go = HashMap::new();
     for (label, checkout, canonical, vcs) in checkouts {
         if checkout.symlink_metadata().is_err() {
             if views.handle(vcs.as_ref(), &canonical).is_ok() {
@@ -5501,7 +5593,7 @@ fn judge_nested_stores(
         if !views.handle(vcs.as_ref(), &checkout).is_ok() {
             continue;
         }
-        crate::sync::judge_removed_stores(
+        let named = crate::sync::judge_removed_stores(
             vcs.as_ref(),
             views,
             &checkout,
@@ -5511,8 +5603,9 @@ fn judge_nested_stores(
             line_from,
             discard,
         )?;
+        let_go.insert(checkout, named);
     }
-    Ok(())
+    Ok(let_go)
 }
 
 /// Who deletes a workweave: whether an in-flight op record refuses the delete.
@@ -5753,28 +5846,19 @@ pub(crate) fn delete_line(
 /// The refusal for entries of a workweave's root that nothing declares
 /// disposable: it removes nothing, and names each way forward.
 fn refuse_unrecognized_entries(
-    ws_root: &Path,
-    project: &ProjectName,
     workweave_dir: &Path,
     name: &WorkweaveName,
     entries: &[String],
     deleter: &Deleter,
+    rerun: impl Fn(&[&'static str]) -> String,
 ) -> anyhow::Error {
-    let (consequence, resume, flagged) = match deleter {
-        Deleter::Operator => (
-            "Nothing was removed.",
-            delete_line(ws_root, project, name, ""),
-            delete_line(ws_root, project, name, " --discard-unrecognized"),
-        ),
+    let consequence = match deleter {
+        Deleter::Operator => "Nothing was removed.",
         Deleter::RetiringOp { .. } => {
-            let resume = crate::op_state::resume_command(crate::op_state::OpVerb::Land);
-            (
-                "--retire: the landing is done and the workweave was not deleted.",
-                resume.clone(),
-                format!("{resume} --discard-unrecognized"),
-            )
+            "--retire: the landing is done and the workweave was not deleted."
         }
     };
+    let (resume, flagged) = (rerun(&[]), rerun(&["--discard-unrecognized"]));
     crate::refusal::refusal(
         RefusalKind::UnrecognizedRootEntries,
         format!(
@@ -5849,6 +5933,21 @@ fn delete_workweave_inner_at(
     }
     let manifest = load_manifest(ws_root, project)?;
     let workweave_dir = workweave_dir.to_path_buf();
+    let given = crate::sync::given_flags(&[
+        ("--discard-uncommitted", discard_uncommitted.is_some()),
+        ("--discard-unlanded", discard_unlanded.is_some()),
+        ("--discard-unpublished", discard_unpublished.is_some()),
+        ("--discard-unrecognized", discard_unrecognized.is_some()),
+    ]);
+    let cause = match &deleter {
+        Deleter::Operator => crate::sync::RemovalCause::WorkweaveDelete(project, name, &given),
+        Deleter::RetiringOp { .. } => crate::sync::RemovalCause::Retire(&given),
+    };
+    let run_from = match &deleter {
+        Deleter::Operator => ws_root,
+        Deleter::RetiringOp { .. } => workweave_dir.as_path(),
+    };
+    let rerun = |adding: &[&'static str]| cause.line(run_from, "", adding);
 
     // Tier-0 topology precondition: refuse when a per-repo checkout inside
     // the workweave is itself a canonical store with foreign dependents.
@@ -5888,6 +5987,7 @@ fn delete_workweave_inner_at(
             project,
             &manifest,
             matches!(deleter, Deleter::Operator),
+            &given,
         )? {
             refusals.add(line);
         }
@@ -5900,7 +6000,7 @@ fn delete_workweave_inner_at(
             &workweave_dir,
             project,
             &manifest,
-            matches!(deleter, Deleter::Operator).then_some(name),
+            matches!(deleter, Deleter::Operator).then_some((name, &given)),
             &mut refusals,
         );
     }
@@ -5916,18 +6016,10 @@ fn delete_workweave_inner_at(
             for line in detached.lines() {
                 refusals.add(line.clone());
             }
-            refusals.note(match &deleter {
-                Deleter::Operator => {
-                    "`--discard-unlanded` keeps these commits as a restore point and removes \
-                     the workweave"
-                        .to_owned()
-                }
-                Deleter::RetiringOp { .. } => format!(
-                    "`{} --discard-unlanded` keeps these commits as a restore point and \
-                     removes the workweave",
-                    crate::op_state::resume_command(crate::op_state::OpVerb::Land)
-                ),
-            });
+            refusals.note(format!(
+                "`{}` keeps these commits as a restore point and removes the workweave",
+                rerun(&["--discard-unlanded"])
+            ));
         }
     }
     refusals.into_result_beside(read)?;
@@ -5940,24 +6032,20 @@ fn delete_workweave_inner_at(
     let discarding = discard_unrecognized.is_some();
     if !discarding && !root.unrecognized.is_empty() {
         return Err(refuse_unrecognized_entries(
-            ws_root,
-            project,
             &workweave_dir,
             name,
             &root.unrecognized,
             &deleter,
+            rerun,
         ));
     }
-    judge_nested_stores(
+    let let_go = judge_nested_stores(
         views,
         ws_root,
         &workweave_dir,
         project,
         &manifest,
-        match &deleter {
-            Deleter::Operator => crate::sync::RemovalCause::WorkweaveDelete(project, name),
-            Deleter::RetiringOp { .. } => crate::sync::RemovalCause::Retire,
-        },
+        cause,
         discard_unpublished,
     )?;
 
@@ -6014,34 +6102,8 @@ fn delete_workweave_inner_at(
     };
 
     if workweave_dir.exists() {
-        let denied = grant_removal_under(&workweave_dir);
-        if !denied.is_empty() {
-            const SHOWN: usize = 5;
-            let more = match denied.len().saturating_sub(SHOWN) {
-                0 => String::new(),
-                more => format!("\n  and {more} more"),
-            };
-            crate::refuse!(
-                RefusalKind::UnremovableEntries,
-                "cannot remove workweave `{}`: {} director(ies) in it belong to another \
-                 user and deny this one the write it needs to empty them:\n  {}{more}\n\
-                 Nothing was removed. Remove them, or give them to this user, then run \
-                 `{}`.",
-                name.as_str(),
-                denied.len(),
-                denied
-                    .iter()
-                    .take(SHOWN)
-                    .map(|dir| dir.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join("\n  "),
-                match &deleter {
-                    Deleter::Operator => delete_line(ws_root, project, name, ""),
-                    Deleter::RetiringOp { .. } =>
-                        crate::op_state::resume_command(crate::op_state::OpVerb::Land),
-                }
-            );
-        }
+        let what = format!("workweave `{name}`");
+        open_for_removal(&workweave_dir, &what, &rerun(&[]))?;
     }
 
     // A discard flag consents to losing work, never to losing it with no
@@ -6060,6 +6122,15 @@ fn delete_workweave_inner_at(
     } else {
         Vec::new()
     };
+    for plan in &discards {
+        for clone in &plan.clones {
+            eprintln!(
+                "rwv: {}: {clone} is a repository of its own, and goes: the restore point names the \
+                 commit it stands on and holds none of its files",
+                plan.label
+            );
+        }
+    }
     let mut kept: Vec<(PathBuf, String)> = Vec::new();
 
     // Adopt any living children BEFORE destroying the retiree. This re-points
@@ -6070,6 +6141,8 @@ fn delete_workweave_inner_at(
     if workweave_dir.exists() {
         adopt_children_of(views, &workweave_dir, ws_root, project);
     }
+
+    let let_go_in = |checkout: &Path| let_go.get(checkout).map_or(&[][..], Vec::as_slice);
 
     // Remove worktrees for each repo, collecting errors.
     let mut errors: Vec<String> = Vec::new();
@@ -6119,6 +6192,7 @@ fn delete_workweave_inner_at(
             views,
             repo_store.as_path(),
             &worktree_path,
+            let_go_in(&worktree_path),
             step.as_ref(),
         ) {
             Ok(backup) => {
@@ -6178,6 +6252,7 @@ fn delete_workweave_inner_at(
             views,
             &project_store,
             &project_worktree,
+            let_go_in(&project_worktree),
             step.as_ref(),
         ) {
             Ok(backup) => {
@@ -6197,12 +6272,7 @@ fn delete_workweave_inner_at(
     if !errors.is_empty() {
         let total = manifest.len() + 1;
         let failed = errors.len();
-        let resume = match &deleter {
-            Deleter::Operator => delete_line(ws_root, project, name, ""),
-            Deleter::RetiringOp { .. } => {
-                crate::op_state::resume_command(crate::op_state::OpVerb::Land)
-            }
-        };
+        let resume = rerun(&[]);
         return Err(crate::untokened!(
             Tally,
             "workweave delete completed with {failed} failure(s) out of {total} repo(s); the \

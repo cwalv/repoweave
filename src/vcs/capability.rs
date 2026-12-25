@@ -276,14 +276,29 @@ pub trait LinkedCheckouts: Send + Sync {
 
     /// Remove `c`, planned against `seen`. Its edits, next-commit record and
     /// a detached HEAD's commits no branch reaches are kept first, in one
-    /// reported restore point. Refuses `Interrupted` and `Busy`. `key` is the step
-    /// of the operation the removal is, which its marker names.
+    /// reported restore point. Refuses `Interrupted`, `Busy`, and `HoldsNested`
+    /// over a store in it that holds what no remote has. `key` is the step of
+    /// the operation the removal is, which its marker names.
     fn remove_checkout(
         &self,
         c: Checkout,
         seen: &CheckoutView,
         key: Option<&super::RecordKey>,
     ) -> Result<Removed, VcsError>;
+
+    /// [`LinkedCheckouts::remove_checkout`] where what each store of `let_go`
+    /// held was judged: the operator was named it and consented to losing it,
+    /// or a remote answered that it has it. Anything there since refuses.
+    fn remove_checkout_letting_go(
+        &self,
+        c: Checkout,
+        seen: &CheckoutView,
+        let_go: &[super::NestedHolds],
+        key: Option<&super::RecordKey>,
+    ) -> Result<Removed, VcsError> {
+        let _ = let_go;
+        self.remove_checkout(c, seen, key)
+    }
 
     /// Change the store's record of one checkout, with the store's
     /// checkouts after. Reopen the handle of the checkout named after any
@@ -386,10 +401,12 @@ pub trait NestedCheckouts: Send + Sync {
     /// is relative to `checkout`, or absolute where it lies outside it.
     ///
     /// For git: every gitlink entry of the index, at any depth, whose path
-    /// holds a repository, whether or not `.gitmodules` describes it, then
-    /// every repository under the `modules` directory of the checkout's git
-    /// dir and of each store found, and, where the checkout is its own store,
-    /// of each linked worktree's.
+    /// holds a repository, whether or not `.gitmodules` describes it; every
+    /// other repository in the checkout's files, ignored directories included,
+    /// a bare one the checkout tracks as files of its own left out; then every
+    /// repository under the `modules` directory of the checkout's git dir and
+    /// of each store found, and, where one is its own store, of each linked
+    /// worktree's.
     fn removed_with(&self, checkout: &Path) -> Result<Vec<NestedStore>, VcsError>;
 
     /// The stores this store keeps for its linked checkout at `checkout`,
@@ -404,12 +421,28 @@ pub trait NestedCheckouts: Send + Sync {
 /// A store a removal takes with the checkout it is nested in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NestedStore {
+    /// Where its files are, or the store where it has none.
     pub dir: PathBuf,
+    /// Where it opens.
+    pub store: PathBuf,
+    /// The checkout records it, rather than somebody having put it there.
+    pub is_submodule: bool,
+    pub goes: NestedGoes,
+    /// Its edits, where its files are none the VCS shows as a checkout of it.
+    ///
+    /// For git: a clone made by jj without `.git` beside its files.
+    pub edits: Option<Vec<String>>,
+}
+
+/// What of a nested store goes with the checkout it is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NestedGoes {
+    Store,
     /// Everything it holds came from its remotes and nothing was made in it:
     /// no commit its remotes lack, no ref but branches and remote copies, and
     /// a record of where its checkout stood that reaches back to its first
     /// entry and names only clones, checkouts and resets, each to a commit its
-    /// remote copies reach as last fetched. False where that record is
+    /// remote copies reach as last fetched. Not where that record is
     /// missing, expired in part, unreadable or names anything else; a commit,
     /// amend, merge, rebase, pull, cherry-pick or patch applied there counts
     /// as made in it.
@@ -417,5 +450,10 @@ pub struct NestedStore {
     /// For git: refs under `refs/heads/` and `refs/remotes/` alone, and the
     /// store's `logs/HEAD`, whose first entry's old id is the null id and
     /// each of whose messages begins `clone: `, `checkout: ` or `reset: `.
-    pub fetched_only: bool,
+    OnlyFetched,
+    /// The store stays; its files here go, and where it is on no branch the
+    /// record of the commit it stands on.
+    WorkingTree,
+    /// The VCS cannot read it, and why.
+    Unreadable(String),
 }

@@ -259,8 +259,8 @@ deletion rule keeps the branch, listed with its reason, and the exit status is
 record lands into, by ancestry: the project branch of that name, and in each
 member its branch for that target. `--delete-remote` and
 `--delete-remote-unlanded <repo>` extend the rule to the push branches. A member
-whose checkout keeps a submodule store is asked, before the store goes, whether it
-holds work no remote has (`dropped-repo-has-unique-commits`, `remotes-unconfirmed`,
+whose checkout holds a nested repository, a submodule's or a clone somebody made in it, is
+asked, before the repository goes, whether it holds commits or edits no remote has (`dropped-repo-has-unique-commits`, `remotes-unconfirmed`,
 `--discard-unpublished`). A workweave whose directory is already gone is deleted the same way.
 [The deletion rule](./deletion-rule.md) states all of it; see also
 [`rwv branch delete`](../../reference/cli.md#rwv-branch).

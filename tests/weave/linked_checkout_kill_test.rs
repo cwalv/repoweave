@@ -369,6 +369,67 @@ fn a_delete_run_again_finishes_the_removal_a_kill_cut_short() {
     assert!(!checkout.exists(), "{said}");
 }
 
+/// A person cleared the folder a killed removal left and started anew in it, so
+/// `verb`, run in the primary or the seat, is not to take it. Once it is moved
+/// away the same verb ends what the kill left.
+fn a_folder_started_anew_stays(killed: &[&str], verb: &[&str]) {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    std::fs::write(ws.join(".rwv-active"), "web-app\n").unwrap();
+    common::pin_every_member(&ws);
+    let project = ws.join("projects/web-app");
+    common::git_in(&project, &["add", "rwv.lock"]);
+    common::commit_staged(&project, "pin members");
+    let created = ["workweave", "create", "--project", "web-app", "w"];
+    let (made, said) = run(&ws, &created);
+    assert!(made, "{said}");
+    let seat = tmp.path().join(".workweaves/web-app--w");
+    let at = match killed[0] {
+        "land" => &seat,
+        _ => &ws,
+    };
+    killed_at(at, tmp.path(), killed, "remove-marked");
+    let checkout = marked_checkout(&ws);
+    std::fs::remove_dir_all(&checkout).unwrap();
+    std::fs::create_dir(&checkout).unwrap();
+    std::fs::write(checkout.join("new.txt"), "typed after the kill\n").unwrap();
+
+    let (refused, said) = run(at, verb);
+
+    assert!(!refused, "{said}");
+    let kept = std::fs::read_to_string(checkout.join("new.txt"));
+    assert_eq!(
+        kept.ok().as_deref(),
+        Some("typed after the kill\n"),
+        "{said}"
+    );
+    let words = "Move the directory away to keep its files";
+    assert!(said.contains(words), "{said}");
+    assert!(common::names_path(&said, &checkout), "{said}");
+    std::fs::rename(&checkout, tmp.path().join("moved")).unwrap();
+    let (ended, said) = run(at, verb);
+    assert!(ended || verb[0] == "doctor", "{said}");
+    assert!(no_marker_stands(&ws), "{said}");
+    let (_, doctor) = run(&ws, &["doctor"]);
+    assert!(!doctor.contains("interrupted"), "{doctor}");
+}
+
+#[test]
+fn a_folder_started_anew_after_a_killed_removal_stays_for_doctor() {
+    let delete = ["workweave", "delete", "--project", "web-app", "w"];
+    a_folder_started_anew_stays(&delete, &["doctor", "--fix"]);
+}
+
+#[test]
+fn a_folder_started_anew_after_a_killed_retire_stays_for_a_continued_land() {
+    a_folder_started_anew_stays(&["land", "--retire"], &["land", "--continue"]);
+}
+
+#[test]
+fn a_folder_started_anew_after_a_killed_retire_stays_for_an_abort() {
+    a_folder_started_anew_stays(&["land", "--retire"], &["abort"]);
+}
+
 /// A create killed between two placed paths: a reference member whose
 /// primary's files are read-only has them linked, one at a time, where the
 /// backend declares an update leaves a linked file alone.

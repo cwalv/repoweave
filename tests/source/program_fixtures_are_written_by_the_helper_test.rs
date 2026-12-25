@@ -44,6 +44,11 @@ const NOT_A_PROGRAM: &[(&str, &str, &str)] = &[
         "gives a directory the test made unreadable its owner's access back, so a removal can empty it",
     ),
     (
+        "tests/weave/nested_clone_removal_test.rs",
+        "set_permissions(dir, std::fs::Permissions::from_mode(mode))",
+        "closes a directory of a checkout to its owner, or opens it again",
+    ),
+    (
         "tests/common/mod.rs",
         "&& chmod 555 \\\"$2\\\"",
         "the helper itself: the copy and its mode are made by a child process",

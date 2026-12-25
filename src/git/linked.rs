@@ -371,6 +371,7 @@ pub(super) fn remove(
     common_dir: &Path,
     c: Checkout,
     seen: &CheckoutView,
+    nested: Vec<crate::vcs::NestedHolds>,
     step: Option<&RecordKey>,
 ) -> Result<Removed, VcsError> {
     let dir = c.dir().to_path_buf();
@@ -428,6 +429,8 @@ pub(super) fn remove(
         Intent::RemoveCheckout {
             dir: dir.clone(),
             kept: kept.as_ref().map(|k| k.tip.id().clone()),
+            nested: nested.into_iter().map(|n| (n.dir, n.tips)).collect(),
+            nested_judged_at: Some(std::time::SystemTime::now()),
         },
     ))?;
     crate::test_pause::point("remove-marked");
@@ -489,8 +492,30 @@ pub(super) fn recover(
     crate::vcs::refuse_through_a_link(dir, common_dir)?;
     match marker.intent.clone() {
         Intent::CreateCheckout { at, .. } => finish_create(run_in, dir, bracket, &marker, &at),
-        Intent::RemoveCheckout { kept, .. } => {
-            finish_remove((run_in, common_dir), dir, bracket, &marker, kept.as_ref())
+        Intent::RemoveCheckout {
+            kept,
+            nested,
+            nested_judged_at,
+            ..
+        } => {
+            let judge_nested = || {
+                let stores = super::nested::removed_with(dir)?;
+                crate::vcs::refuse_over_nested_since(
+                    &GitVcs,
+                    dir,
+                    &stores,
+                    &nested,
+                    nested_judged_at,
+                )
+            };
+            finish_remove(
+                (run_in, common_dir),
+                dir,
+                bracket,
+                &marker,
+                kept.as_ref(),
+                judge_nested,
+            )
         }
         Intent::BringUp { .. }
         | Intent::Advance { .. }
@@ -565,6 +590,7 @@ fn finish_remove(
     mut bracket: Bracket,
     marker: &Marker,
     k: Option<&CommitId>,
+    judge_nested: impl Fn() -> Result<(), VcsError>,
 ) -> Result<LinkedRecovered, VcsError> {
     let Some(record) = registered(run_in, dir)? else {
         let held = held_by_remove(run_in, marker, k)?;
@@ -582,6 +608,7 @@ fn finish_remove(
         if head != marker.start.tip || branch_of(dir) != marker.start.on {
             return Err(refused(dir, Why::Moved));
         }
+        judge_nested()?;
         let snapshot = whole_state::snapshot(dir, &[])?;
         let (working, next_commit) = match k {
             Some(k) => {
@@ -614,9 +641,17 @@ fn finish_remove(
             run_in,
         )?;
     } else {
+        if !holds_nothing(dir)? {
+            return Err(VcsError::Failed {
+                what: format!("remove the checkout at {}", dir.display()),
+                detail: "it stands without the `.git` file that links it to the repo. Move the \
+                         directory away to keep its files, then run this again"
+                    .to_owned(),
+                ran: false,
+            });
+        }
         if dir.exists() {
-            crate::workweave::remove_tree_outlasting_child_handles(dir)
-                .map_err(io(format!("failed to remove {}", dir.display())))?;
+            std::fs::remove_dir(dir).map_err(io(format!("failed to remove {}", dir.display())))?;
         }
         let registered_arg = GitArg::from_path(&record.path, "worktree path")?;
         led(

@@ -787,7 +787,9 @@ pub fn landing_prune_asks_a_submodule_store_inside_the_clone() -> Scenario {
                 .claim(Claim::OutputContains(
                     "local/remotes/app: prune in the target's workspace skipped",
                 ))
-                .claim(Claim::OutputContains("branch side in submodule sub"))
+                .claim(Claim::OutputContains(
+                    "submodule sub: 1 commit (branch side)",
+                ))
                 .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
             Step::rwv_printed_quoted(
                 &ww("w"),
@@ -795,7 +797,9 @@ pub fn landing_prune_asks_a_submodule_store_inside_the_clone() -> Scenario {
                 "member remove local/remotes/app --delete",
             )
             .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-            .claim(Claim::OutputContains("branch side in submodule sub"))
+            .claim(Claim::OutputContains(
+                "submodule sub: 1 commit (branch side)",
+            ))
             .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
             Step::git(
                 &a(),
@@ -973,14 +977,16 @@ pub fn store_removal_asks_a_submodule_store_with_no_checkout(left: SubmoduleLeft
         Step::rwv(&a(), &["member", "remove", APP, "--delete"])
             .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
             .claim(Claim::OutputContains(
-                "branch side in submodule .git/modules/sub",
+                "submodule .git/modules/sub: 1 commit (branch side)",
             ))
             .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
         Step::rwv_printed_quoted(&a(), "rwv member remove ", "--discard-unpublished")
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains(
-                "with what no remote is confirmed to hold: branch side in submodule \
-                 .git/modules/sub",
+                "with what no remote is confirmed to hold, for good, with no restore point:",
+            ))
+            .claim(Claim::OutputContains(
+                "submodule .git/modules/sub: 1 commit (branch side)",
             ))
             .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
     ]);
@@ -1347,7 +1353,7 @@ pub fn a_submodules_own_commit_is_kept_by_each_way_printed(way: SubmoduleCommitK
                 .claim(Claim::OutputLacks("+")),
             Step::rwv(&a(), &["workweave", "delete", "w"])
                 .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-                .claim(Claim::OutputContains("in submodule sub")),
+                .claim(Claim::OutputContains("submodule sub: 1 commit")),
         ]),
     }
     scenario(
@@ -1487,7 +1493,7 @@ pub fn a_moved_submodule_the_alignment_cannot_follow_is_left_with_a_line(
 
 /// Edits in a workweave checkout's submodule its member is told to ignore
 /// (`submodule.<name>.ignore = all`) still refuse the delete that would remove
-/// them, judged in the submodule itself, with choices run there.
+/// them, read in the submodule itself.
 pub fn workweave_delete_refuses_edits_in_an_ignored_submodule() -> Scenario {
     let mut steps = app_gains_a_submodule();
     steps.extend([
@@ -1502,9 +1508,9 @@ pub fn workweave_delete_refuses_edits_in_an_ignored_submodule() -> Scenario {
             .expect(Exit::Succeeds)
             .claim(Claim::OutputLacks("sub")),
         Step::rwv(&a(), &["workweave", "delete", "w"])
-            .expect(Exit::refuses(Repo::App, State::EditsDirty))
+            .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
             .claim(Claim::OutputContains(
-                "local/remotes/app in submodule sub: edits dirty",
+                "submodule sub: 1 edited file (README)",
             ))
             .claim(Claim::DirStands(
                 Machine::A,
@@ -1519,8 +1525,7 @@ pub fn workweave_delete_refuses_edits_in_an_ignored_submodule() -> Scenario {
 
 /// A submodule's checkout whose branch moved forward without its files holds
 /// only what a commit of that branch has, so the delete that removes it goes
-/// on; an edit beside that drift refuses it, offered a choice that runs in the
-/// submodule, which `rwv doctor --fix` does not refresh.
+/// on; an edit beside that drift refuses it, and is all that is named.
 pub fn workweave_delete_over_a_submodule_holding_drift(edited: bool) -> Scenario {
     let mut steps = app_gains_a_submodule();
     let in_sub = |args: &[&str]| {
@@ -1556,9 +1561,10 @@ pub fn workweave_delete_over_a_submodule_holding_drift(edited: bool) -> Scenario
             .expect(Exit::Succeeds)
             .claim(Claim::WorkweaveGone(ww("w"))),
         true => delete
-            .expect(Exit::refuses(Repo::App, State::EditsDriftLeftInPlace))
-            .claim(Claim::OutputContains("mine.txt"))
-            .claim(Claim::OutputContains("stash push"))
+            .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
+            .claim(Claim::OutputContains(
+                "submodule sub: 1 untracked file (mine.txt)",
+            ))
             .claim(Claim::OutputLacks("rwv doctor --fix"))
             .claim(Claim::DirStands(
                 Machine::A,
@@ -1625,7 +1631,7 @@ pub fn removal_counts_a_commit_only_a_detached_worktree_of_a_submodule_holds(
         removal
             .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
             .claim(Claim::OutputContains("the checked-out commit"))
-            .claim(Claim::OutputContains("in submodule sub"))
+            .claim(Claim::OutputContains("submodule sub: "))
             .claim(Claim::DirStands(Machine::A, stands)),
     ]);
     scenario(
@@ -1683,9 +1689,9 @@ pub fn removal_over_a_gitlink_no_gitmodules_describes(by: GitlinkRemovedBy) -> S
                 .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
                 .claim(Claim::OutputContains(match by {
                     GitlinkRemovedBy::MemberRemoveDeleteNamedWithANewline => {
-                        "in submodule \"in\\ner\""
+                        "submodule \"in\\ner\": "
                     }
-                    _ => "in submodule inner",
+                    _ => "submodule inner: ",
                 }))
                 .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
             Step::rwv_printed_quoted(&a(), "rwv member remove ", "--discard-unpublished")
@@ -1728,7 +1734,7 @@ pub fn checkout_removal_asks_the_submodule_stores_of_a_workweave(
     let mut steps = app_gains_a_submodule();
     steps.push(create("w"));
     steps.extend(submodule_side_branch(&ww("w")));
-    let held = "branch side in submodule sub";
+    let held = "submodule sub: 1 commit (branch side)";
     let gone = ".workweaves/proj--w/local/remotes/app";
     let (refused, discard) = match by {
         CheckoutRemovedBy::MemberRemoveDelete => (
@@ -34723,7 +34729,7 @@ pub fn j17_a_retire_stops_over_unpublished_nested_work() -> Journey {
         Step::git(&w, Repo::App, &["commit", "-qm", "bump sub"]),
         Step::rwv(&w, &["land", "--retire"])
             .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-            .claim(Claim::OutputContains("in submodule sub"))
+            .claim(Claim::OutputContains("submodule sub: "))
             .claim(Claim::OutputContains("rwv land --continue")),
         Step::git(
             &w,

@@ -21,6 +21,7 @@ mod capability;
 mod handle;
 mod history;
 mod integrate;
+mod nested;
 mod reach;
 mod restore;
 mod store_view;
@@ -40,8 +41,8 @@ pub use bring::{
 };
 pub use capability::{
     Birth, Born, CheckoutFiles, Declaration, DeclareIn, Holding, LinkedCheckouts, LinkedRecovered,
-    MergeDriver, NestedCheckouts, NestedFrom, NestedStore, Placed, Placer, Placing, ProjectStore,
-    RegistrationRepair, Removed, Repaired,
+    MergeDriver, NestedCheckouts, NestedFrom, NestedGoes, NestedStore, Placed, Placer, Placing,
+    ProjectStore, RegistrationRepair, Removed, Repaired,
 };
 pub use handle::{Checkout, CheckoutOps, Identity, Staging, Store, StoreId, StoreOps};
 pub use history::{
@@ -51,9 +52,13 @@ pub use integrate::{
     Authorship, Conclude, Integrated, Integration, MergeOrder, Merged, MessageFrom, NewCommit,
     Resumed, Rewrites, TreeFrom, VcsStop,
 };
+pub use nested::{
+    nested_lines, refuse_over_nested, refuse_over_nested_since, NestedEdit, NestedHolds,
+};
 pub use reach::{
-    held_by_no_remote, listed_backups, reached_by_no_branch, reached_by_remote,
-    refs_unreachable_from, stray_commits, summaries, unpushed_on, unpushed_on_each,
+    held_beyond, held_by_no_ref, held_by_no_remote, listed_backups, reached_by_no_branch,
+    reached_by_remote, refs_unreachable_from, stray_commits, summaries, unpushed_on,
+    unpushed_on_each, RemotesHold,
 };
 pub(crate) use restore::RestoreStep;
 pub use restore::{
@@ -63,7 +68,7 @@ pub use restore::{
 pub use store_view::{
     create_branch, destroy, BranchFacts, BranchMove, Effect, Expect, Kept, LinkedWrite,
     MoveWarrant, Named, OtherKind, OtherRef, Publish, RecordRelease, Registered, RemoteFacts,
-    RemoteRoles, SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
+    RemoteRefs, RemoteRoles, SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
 };
 pub use view::{
     Busy, BusyBy, CheckoutView, ConflictKind, Edit, EditKind, Hold, Holder, Interrupted,
@@ -1565,6 +1570,8 @@ pub enum HeldKind {
     CheckedOut,
     /// A ref in rwv's namespace that no key or restore point names.
     Unclaimed,
+    /// A commit the VCS keeps for its log and lists to its user.
+    Listed,
     Other,
 }
 
@@ -1579,6 +1586,7 @@ impl fmt::Display for HeldAlone {
             HeldKind::SetAsideEdits => f.write_str("edits set aside"),
             HeldKind::Savepoint => write!(f, "an operation's starting state {name}"),
             HeldKind::CheckedOut => write!(f, "the checked-out commit {name}"),
+            HeldKind::Listed => write!(f, "commit {name}"),
             HeldKind::Unclaimed | HeldKind::Other => f.write_str(name),
         }
     }
@@ -2149,13 +2157,6 @@ pub struct MovedTag {
     pub tag: String,
     pub from: String,
     pub to: String,
-}
-
-/// Whether a pruning fetch keeps the tip a remote rewrote a branch off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Superseded {
-    Kept,
-    Forgotten,
 }
 
 /// A local branch name arrived at through a *named* projection.

@@ -37,6 +37,7 @@ mod integrate;
 pub(crate) use integrate::INTEGRATION_FILE;
 mod linked;
 mod merge;
+mod nested;
 mod pick;
 mod place;
 mod project;
@@ -1805,44 +1806,6 @@ impl GitVcs {
         Self::run(args, dir).map(|s| s.trim().to_string())
     }
 
-    /// The administrative record through which `store` registers a worktree
-    /// at `checkout`, found from the record's own note of where its checkout
-    /// is, so it answers whether or not `checkout`'s link still resolves.
-    fn nested_stores(checkout: &Path) -> Result<Vec<PathBuf>, VcsError> {
-        let mut nested: Vec<PathBuf> = Vec::new();
-        let mut queue = std::collections::VecDeque::from([PathBuf::new()]);
-        while let Some(within) = queue.pop_front() {
-            for gitlink in Self::gitlinks(&checkout.join(&within))? {
-                let rel = within.join(gitlink);
-                if checkout.join(&rel).join(".git").symlink_metadata().is_ok() {
-                    nested.push(rel.clone());
-                    queue.push_back(rel);
-                }
-            }
-        }
-        let git_dir_of =
-            |dir: &Path| -> Result<PathBuf, VcsError> { Ok(topology::of(dir)?.git_dir.clone()) };
-        let own = git_dir_of(checkout)?;
-        let common = topology::of(checkout)?.common_dir.clone();
-        let mut pending = vec![own.clone()];
-        if CanonicalPath::of(&own) == CanonicalPath::of(&common) {
-            pending.extend(subdirectories(&common.join("worktrees")));
-        }
-        let mut seen = std::collections::HashSet::new();
-        for rel in &nested {
-            let git_dir = git_dir_of(&checkout.join(rel))?;
-            seen.insert(CanonicalPath::of(&git_dir));
-            pending.push(git_dir);
-        }
-        nested.extend(modules_beneath(pending, seen).into_iter().map(|store| {
-            match store.strip_prefix(checkout) {
-                Ok(rel) => rel.to_path_buf(),
-                Err(_) => store,
-            }
-        }));
-        Ok(nested)
-    }
-
     /// Undo the local branch a clone made of the remote's default, and its
     /// settings, from the tip the clone gave it. Git makes one even under
     /// `--no-checkout` and offers no way to decline it; with no file written
@@ -1867,6 +1830,9 @@ impl GitVcs {
         }
     }
 
+    /// The administrative record through which `store` registers a worktree
+    /// at `checkout`, found from the record's own note of where its checkout
+    /// is, so it answers whether or not `checkout`'s link still resolves.
     fn registration_dir(store: &Path, checkout: &Path) -> Result<Option<PathBuf>, VcsError> {
         let common = topology::of(&Self::work_dir_for_store(store))?
             .common_dir
@@ -2113,10 +2079,71 @@ impl GitVcs {
         }
     }
 
+    pub(super) fn refs_of_remote(
+        repo: &Path,
+        remote: &RemoteHandle,
+        by: Option<std::time::Instant>,
+    ) -> Result<crate::vcs::RemoteRefs, VcsError> {
+        let repo = &Self::work_dir_for_store(repo);
+        let ask = ["ls-remote", remote.name()];
+        let listing = match by {
+            Some(by) => String::from_utf8_lossy(&bracket::run_until(&ask, repo, None, by)?).into(),
+            None => Self::run(ask, repo)?,
+        };
+        let is_cut = Self::run(["rev-parse", "--is-shallow-repository"], repo)?.trim() == "true";
+        let copies = remote_tracking_namespace(remote);
+        let copied = match is_cut {
+            true => Self::run(["for-each-ref", "--format=%(refname)", &copies], repo)?,
+            false => String::new(),
+        };
+        let copied: std::collections::HashSet<&str> = copied
+            .lines()
+            .filter_map(|copy| copy.strip_prefix(&copies))
+            .collect();
+        let mut refs = crate::vcs::RemoteRefs::default();
+        for (id, name) in listing.lines().filter_map(|line| line.split_once('\t')) {
+            if let Some(branch) = name.strip_prefix(LOCAL_BRANCH_NAMESPACE) {
+                if !is_cut || copied.contains(branch) {
+                    refs.branches.extend(CommitId::parse(id));
+                }
+            }
+            refs.ids.insert(id.to_owned());
+        }
+        Ok(refs)
+    }
+
+    pub(super) fn bring_commits(
+        repo: &Path,
+        remote: &RemoteHandle,
+        ids: &[CommitId],
+        by: Option<std::time::Instant>,
+    ) -> Result<(), VcsError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let asked: String = ids.iter().map(|id| format!("{id}\n")).collect();
+        let args = [
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-auto-maintenance",
+            "--recurse-submodules=no",
+            "--refmap=",
+            "--stdin",
+            remote.name(),
+        ];
+        let (repo, asked) = (Self::work_dir_for_store(repo), asked.as_bytes());
+        match by {
+            Some(by) => bracket::run_until(&args, &repo, Some(asked), by),
+            None => Self::run_bytes_in(&args, &repo, asked, &[]),
+        }
+        .map(drop)
+    }
+
     pub(super) fn fetch_pruning(
         repo: &Path,
         only: Option<&[RemoteHandle]>,
-        superseded: crate::vcs::Superseded,
     ) -> Result<(PruningFetch, crate::vcs::Effect), VcsError> {
         let repo = Self::work_dir_for_store(repo);
         let repo = repo.as_path();
@@ -2207,22 +2234,20 @@ impl GitVcs {
                 ))
             }
         }
-        if superseded == crate::vcs::Superseded::Kept {
-            for (branch, from, to) in rewound {
-                let backup = Self::descends(repo, from, to).and_then(|descends| match descends {
-                    true => Ok(None),
-                    false => Self::record_superseded_tip(repo, branch, from).map(Some),
-                });
-                match backup {
-                    Ok(Some(entry)) => kept.push(crate::vcs::Effect::Backup { entry, kept: true }),
-                    Ok(None) => {}
-                    Err(cause) => {
-                        return Err(VcsError::after_write(
-                            repo,
-                            crate::vcs::Effect::Many(kept),
-                            cause,
-                        ))
-                    }
+        for (branch, from, to) in rewound {
+            let backup = Self::descends(repo, from, to).and_then(|descends| match descends {
+                true => Ok(None),
+                false => Self::record_superseded_tip(repo, branch, from).map(Some),
+            });
+            match backup {
+                Ok(Some(entry)) => kept.push(crate::vcs::Effect::Backup { entry, kept: true }),
+                Ok(None) => {}
+                Err(cause) => {
+                    return Err(VcsError::after_write(
+                        repo,
+                        crate::vcs::Effect::Many(kept),
+                        cause,
+                    ))
                 }
             }
         }
@@ -5002,22 +5027,13 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
     }
 
     fn removed_with(&self, checkout: &Path) -> Result<Vec<crate::vcs::NestedStore>, VcsError> {
-        Ok(GitVcs::nested_stores(checkout)?
-            .into_iter()
-            .map(|dir| nested_store(&checkout.join(&dir), dir))
-            .collect())
+        nested::removed_with(checkout)
     }
 
     fn kept_for(&self, checkout: &Path) -> Result<Vec<crate::vcs::NestedStore>, VcsError> {
-        Ok(match GitVcs::registration_dir(&self.run_in(), checkout)? {
-            Some(registration) => {
-                modules_beneath(vec![registration], std::collections::HashSet::new())
-                    .into_iter()
-                    .map(|dir| nested_store(&dir, dir.clone()))
-                    .collect()
-            }
-            None => Vec::new(),
-        })
+        Ok(GitVcs::registration_dir(&self.run_in(), checkout)?
+            .map(nested::kept_beside)
+            .unwrap_or_default())
     }
 }
 
@@ -5032,14 +5048,6 @@ fn module_data_holds(module_data: &Path, submodule: &RecordedSubmodule) -> bool 
             &source,
         )
         .is_ok()
-}
-
-fn nested_store(store: &Path, dir: PathBuf) -> crate::vcs::NestedStore {
-    crate::vcs::NestedStore {
-        dir,
-        fetched_only: GitVcs::holds_only_what_it_fetched_at(&GitVcs::work_dir_for_store(store))
-            .unwrap_or(false),
-    }
 }
 
 impl GitVcs {
@@ -5164,24 +5172,6 @@ impl GitVcs {
         )
         .map(|_| ())
     }
-}
-
-/// Every repository under the `modules` directory of each of `pending`, and
-/// of each one found, at any depth, but those `seen` names.
-fn modules_beneath(
-    mut pending: Vec<PathBuf>,
-    mut seen: std::collections::HashSet<CanonicalPath>,
-) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    while let Some(git_dir) = pending.pop() {
-        for store in module_stores(&git_dir.join("modules")) {
-            if seen.insert(CanonicalPath::of(&store)) {
-                found.push(store.clone());
-                pending.push(store);
-            }
-        }
-    }
-    found
 }
 
 fn subdirectories(dir: &Path) -> Vec<PathBuf> {
