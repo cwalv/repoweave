@@ -713,7 +713,7 @@ fn second_on_main() -> Seed {
 }
 
 /// Machine B holds `proj2` alone: adopting `proj` into B moves `app` and
-/// `docs`, and keeps B's `lib`, removing A's once the operation ends.
+/// `docs`; B's `lib` serves the project there, and A's stays where it is.
 fn adopt_into_b() -> Vec<Step> {
     vec![
         Step::empty_machine(Machine::B),
@@ -2205,7 +2205,7 @@ fn converged(shape: &Shape, point: &str) -> Vec<Step> {
         );
         steps.push(Step::rwv(&at, &["doctor", "--fix"]).expect(Exit::Succeeds));
     }
-    steps.extend(cleared_after_a_drop(shape));
+    steps.extend(left_clone_cleared(shape));
     steps.extend(ends_clean(shape, false));
     steps
 }
@@ -2230,19 +2230,30 @@ fn kept_by_a_reset(shape: &Shape) -> Vec<Step> {
 /// longer lists it: `rwv doctor --all` names it orphaned, and the removal
 /// with `--delete` its finding prints ends it. Run once the operation has
 /// ended forward.
-fn cleared_after_a_drop(shape: &Shape) -> Vec<Step> {
-    if shape.id != "sync_linear_dropping" {
-        return Vec::new();
+///
+/// An adoption leaves A's clone of a member B has one of, listed by no
+/// project either: the run that ends it prints the command that removes it.
+fn left_clone_cleared(shape: &Shape) -> Vec<Step> {
+    match shape.id {
+        "sync_linear_dropping" => vec![
+            Step::rwv(&a(), &["doctor", "--all"])
+                .expect(Exit::Findings)
+                .claim(Claim::OutputContains("orphaned-clone"))
+                .claim(Claim::OutputContains(
+                    "member remove local/remotes/docs --delete",
+                )),
+            Step::rwv(&a(), &["member", "remove", DOCS, "--delete"]).expect(Exit::Succeeds),
+        ],
+        "adopt" | "adopt_copying" => vec![Step::rwv_printed_quoted(
+            &a(),
+            "rm -rf ⟨sandbox⟩/machine-a/weave/local/remotes/lib",
+            "",
+        )
+        .expect(Exit::Succeeds)
+        .claim(Claim::DirGone(Machine::A, "weave/local/remotes/lib"))
+        .claim(Claim::DirStands(Machine::B, "weave/local/remotes/lib"))],
+        _ => Vec::new(),
     }
-    vec![
-        Step::rwv(&a(), &["doctor", "--all"])
-            .expect(Exit::Findings)
-            .claim(Claim::OutputContains("orphaned-clone"))
-            .claim(Claim::OutputContains(
-                "member remove local/remotes/docs --delete",
-            )),
-        Step::rwv(&a(), &["member", "remove", DOCS, "--delete"]).expect(Exit::Succeeds),
-    ]
 }
 
 fn rerun(shape: &Shape) -> Vec<Step> {
@@ -2266,7 +2277,7 @@ fn continued(shape: &Shape, phase: Phase, point: &str) -> Vec<Step> {
     if !recorded(shape, point) {
         steps.extend(rerun(shape));
         steps.extend(kept_by_a_reset(shape));
-        steps.extend(cleared_after_a_drop(shape));
+        steps.extend(left_clone_cleared(shape));
         steps.extend(ends_clean(shape, retires_its_seat(shape)));
         return steps;
     }
@@ -2282,7 +2293,7 @@ fn continued(shape: &Shape, phase: Phase, point: &str) -> Vec<Step> {
         _ => steps.push(finishing(shape)),
     }
     steps.extend(kept_by_a_reset(shape));
-    steps.extend(cleared_after_a_drop(shape));
+    steps.extend(left_clone_cleared(shape));
     steps.extend(ends_clean(shape, retires_its_seat(shape)));
     steps
 }
@@ -2471,7 +2482,7 @@ fn unkilled_with(shape: &Shape, with_bystander: bool) -> Vec<Step> {
     }
     steps.extend(rerun(shape));
     steps.extend(kept_by_a_reset(shape));
-    steps.extend(cleared_after_a_drop(shape));
+    steps.extend(left_clone_cleared(shape));
     steps
 }
 
@@ -2617,7 +2628,7 @@ fn steps_of(shape: &Shape, phase: Phase, point: &'static str, ending: Ending) ->
                 steps.extend((stop.fix)());
                 steps.push(finishing(shape));
                 steps.extend(kept_by_a_reset(shape));
-                steps.extend(cleared_after_a_drop(shape));
+                steps.extend(left_clone_cleared(shape));
                 steps.extend(ends_clean(shape, retires_its_seat(shape)));
             }
             None => steps.extend(continued(shape, phase, point)),
