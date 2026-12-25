@@ -144,6 +144,11 @@ checkout registered there, and names the link, where it leads and the way on. A
 checkout held by `git worktree lock` is left whole: its files used to go before
 git refused.
 
+Where such a link stood, `rwv workweave delete`, `rwv land --retire`, `rwv branch
+delete` and others printed `git worktree remove` for that place. Git follows the
+link and empties what it leads to, so no refusal names that command there any
+more: each names the link and how to go on once it is gone.
+
 A workweave whose own directory is a link is refused too, by
 `rwv workweave delete`, `rwv land --retire` and `rwv member remove --delete`.
 Where a link to another workweave stood there, `rwv workweave delete` deleted
