@@ -852,7 +852,7 @@ fn a_checkout_with_another_users_directory_names_it_and_offers_no_flag() {
     let out = as_another_user(&delete, &ws);
 
     let stderr = cli::refused(&out, RefusalKind::UnremovableEntries);
-    assert!(stderr.contains(&cache.display().to_string()), "{stderr}");
+    assert!(common::names_path(&stderr, &cache), "{stderr}");
     assert!(!stderr.contains("--discard-"), "{stderr}");
     handed_back(&cache);
     let rerun = printed_rerun(&stderr);

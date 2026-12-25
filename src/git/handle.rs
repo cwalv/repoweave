@@ -150,12 +150,19 @@ impl StoreOps for GitStore {
         GitVcs::fetch_pruning(&self.run_in(), only)
     }
 
+    fn fetched_from(
+        &self,
+        remote: &crate::vcs::RemoteHandle,
+    ) -> Result<crate::vcs::FetchedFrom, VcsError> {
+        super::fetched_from::where_now(&self.asks_in(), remote)
+    }
+
     fn ask_remote(
         &self,
         remote: &crate::vcs::RemoteHandle,
         by: Option<std::time::Instant>,
     ) -> Result<crate::vcs::RemoteRefs, VcsError> {
-        GitVcs::refs_of_remote(&self.run_in(), remote, by)
+        GitVcs::refs_of_remote(&self.asks_in(), remote, by)
     }
 
     fn bring_commits(
@@ -164,7 +171,7 @@ impl StoreOps for GitStore {
         ids: &[CommitId],
         by: Option<std::time::Instant>,
     ) -> Result<(), VcsError> {
-        GitVcs::bring_commits(&self.run_in(), remote, ids, by)
+        GitVcs::bring_commits(&self.asks_in(), remote, ids, by)
     }
 
     fn take_tags(
@@ -402,6 +409,15 @@ impl GitStore {
 }
 
 impl GitStore {
+    /// Where a remote is asked from: the store's own checkout, since each
+    /// checkout reads a relative url from its own top.
+    fn asks_in(&self) -> PathBuf {
+        match GitVcs::work_dir_for_store(&self.common_dir) {
+            home if home != self.common_dir => home,
+            _ => self.run_in(),
+        }
+    }
+
     /// Where git runs for the store: the checkout it was opened through,
     /// while that stands.
     pub(super) fn run_in(&self) -> PathBuf {

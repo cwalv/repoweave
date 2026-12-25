@@ -150,6 +150,10 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     fn drop_savepoints(&self, key: &SavepointKey, which: SavepointDrop)
         -> Result<Effect, VcsError>;
 
+    /// Where `remote` would be fetched from now, by the url the VCS makes of
+    /// the one recorded. Reaches no network.
+    fn fetched_from(&self, remote: &RemoteHandle) -> Result<super::FetchedFrom, VcsError>;
+
     /// What the refs of `remote` name, as it answers now. Writes nothing. With
     /// `by`, asking ends then, with every process it started, and nobody is
     /// asked for a password.

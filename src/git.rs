@@ -31,6 +31,7 @@ mod carry_edits;
 mod carry_plan;
 mod checkout_record;
 mod conflict_markers;
+mod fetched_from;
 mod handle;
 mod history;
 mod integrate;
@@ -688,10 +689,26 @@ pub fn store_path_in(dir: &Path) -> PathBuf {
 pub(crate) fn borrows_objects(borrower: &Path, lender: &Path) -> Result<bool, VcsError> {
     let objects = |clone: &Path| Ok::<_, VcsError>(topology::of(clone)?.common_dir.join("objects"));
     let (own, lent) = (objects(borrower)?, objects(lender)?);
-    if CanonicalPath::of(&own).same_directory(&lent) {
-        return Ok(true);
-    }
-    let list = own.join("info").join("alternates");
+    let is_lent = |dir: &Path| CanonicalPath::of(dir).same_directory(&lent);
+    Ok(is_lent(&own) || lenders_named_in(&own)?.iter().any(|dir| is_lent(dir)))
+}
+
+/// Whether the ref `name` of another repository says that it keeps what is
+/// there: not one of a checkout of its own, which goes with that, nor one jj
+/// has for what it hides.
+fn is_kept_for_all(name: &str) -> bool {
+    const NOT_KEPT: [&str; 4] = [
+        "refs/jj/",
+        "refs/worktree/",
+        "refs/bisect/",
+        "refs/rewritten/",
+    ];
+    name.starts_with("refs/") && !NOT_KEPT.iter().any(|kind| name.starts_with(kind))
+}
+
+/// Each object directory the one at `objects` names as one it reads out of.
+fn lenders_named_in(objects: &Path) -> Result<Vec<PathBuf>, VcsError> {
+    let list = objects.join("info").join("alternates");
     let unread = |detail: String| VcsError::Failed {
         what: format!("read {}", list.display()),
         detail,
@@ -699,21 +716,17 @@ pub(crate) fn borrows_objects(borrower: &Path, lender: &Path) -> Result<bool, Vc
     };
     let listed = match std::fs::read_to_string(&list) {
         Ok(listed) => listed,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(unread(format!("{e:#}"))),
     };
-    for line in listed
-        .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
-        if line.starts_with('"') {
-            return Err(unread(format!("it quotes a path: {line}")));
-        }
-        if CanonicalPath::of(&own.join(line)).same_directory(&lent) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let lines = listed.lines();
+    lines
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| match line.starts_with('"') {
+            true => Err(unread(format!("it quotes a path: {line}"))),
+            false => Ok(objects.join(line)),
+        })
+        .collect()
 }
 
 /// The git directory a checkout's `.git` entry names, and whether the checkout
@@ -2102,6 +2115,9 @@ impl GitVcs {
             .collect();
         let mut refs = crate::vcs::RemoteRefs::default();
         for (id, name) in listing.lines().filter_map(|line| line.split_once('\t')) {
+            if !is_kept_for_all(name) {
+                continue;
+            }
             if let Some(branch) = name.strip_prefix(LOCAL_BRANCH_NAMESPACE) {
                 if !is_cut || copied.contains(branch) {
                     refs.branches.extend(CommitId::parse(id));

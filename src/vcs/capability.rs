@@ -446,6 +446,13 @@ pub struct NestedStore {
     pub edits: Option<Vec<String>>,
 }
 
+impl NestedStore {
+    /// Whether the commits it holds go, as against its files alone.
+    pub fn has_a_store(&self) -> bool {
+        matches!(self.goes, NestedGoes::Store | NestedGoes::OnlyFetched)
+    }
+}
+
 /// What of a nested store goes with the checkout it is in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NestedGoes {

@@ -127,7 +127,9 @@ fetched: no ref but branches and remote-tracking branches, each reached by its
 remote-tracking branches as last fetched, and a record of where its checkout stood that
 names only clones, checkouts and resets to fetched commits. A submodule nothing was
 committed, set aside or tagged in is judged without reaching its remote, so deleting or
-retiring a workweave over an untouched submodule works with the network down. A repository
+retiring a workweave over an untouched submodule works with the network down. Neither
+exception holds for a remote that is a directory of this machine: it is always looked at,
+and one that is gone, or goes in the same removal, counts as no remote. A repository
 committed as a gitlink that `.gitmodules` does not describe is a store like any other, and
 so is each repository in the checkout's files, bare or not, whether or not the checkout
 ignores the directory it is in.

@@ -366,6 +366,10 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("push")
     }
 
+    fn fetched_from(&self, _remote: &RemoteHandle) -> Result<crate::vcs::FetchedFrom, VcsError> {
+        unsupported("fetched_from")
+    }
+
     fn ask_remote(
         &self,
         _remote: &RemoteHandle,

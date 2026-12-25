@@ -12,7 +12,7 @@ primary's clone of a member is the store every workweave's checkout is linked
 into, and a checkout can hold stores nested inside it (git: submodule clones, and any repository somebody made in its files).
 Everything such a store holds that no remote has is gone once it is removed.
 This page is the contract for the judgment that stands in front of every
-removal, in `src/sync.rs` (`plan_checkout_removal`, `judge_removed_stores`)
+removal, in `src/sync.rs` (`plan_checkout_removal`, `RemovalRun::judged`)
 and its callers.
 
 ## What the judgment asks
@@ -51,7 +51,7 @@ git's reason. Git reads past a repository it cannot read to the one around it, s
 counts only where git's root is the directory asked about. A clone jj made without `.git`
 beside its files is listed by its store below `.jj`, with the files no commit under
 `refs/jj/keep/` holds as they stand: jj takes edits in only when it next runs. That is read
-through a scratch index and object directory, and jj is not run. A store whose backend makes no nested checkouts has none to list. `judge_stores_kept_for_gone` runs that judgment, and the retire reads
+through a scratch index and object directory, and jj is not run. A store whose backend makes no nested checkouts has none to list. A `sync::Leaving` made for it lists its stores for that judgment, and the retire reads
 the branch the record has checked out through `StoreView::registration` in place
 of the workspace state that went with the directory.
 
@@ -79,7 +79,7 @@ included, which the removal goes on to read again to delete it.
 
 ## The order of the judgment
 
-`judge_removed_stores`, for the stores a removal removes:
+`RemovalRun::judged`, for the stores a run removes:
 
 0. **Leave out a store that holds only what it fetched.** A nested store for
    which `goes` is `NestedGoes::OnlyFetched`, as both lists report it (refs
@@ -103,6 +103,32 @@ included, which the removal goes on to read again to delete it.
    many such clones, and an untouched one goes with no network. Its questions share one
    deadline (`CLONES_ANSWER_WITHIN`), at which `bracket::run_until` ends git with every process it started,
    and they never prompt. With `--discard-unpublished` it is not asked.
+   The run is listed first (`sync::RemovalRun`): each checkout it removes with its private
+   directory and its nested stores, and the workweave's directory. All of a delete or a
+   retire is one run, so that no remote counts which a later checkout takes along.
+   `StoreOps::fetched_from` says where a remote would be fetched from: the url
+   as the VCS rewrites it (git: `remote get-url`, so `insteadOf` of every config counts and a
+   push url does not), a relative one read from where git reads it. For a directory of this
+   machine `vcs::RemotesLeft` looks at the store that opens there, not at the path: a clone
+   of a linked checkout has the store of the primary behind it, which stays. Such a remote
+   counts only where that store, and each it borrows objects from, is outside all the run
+   removes. One that is gone, goes too, or cannot be judged (a closed directory, a bundle)
+   loses its url in the view that is judged, so what was fetched from it is on no remote.
+   The others are always asked, first and with every flag. One with a cut history holds the
+   commits read in it and none before.
+   What a remote answers counts only by a ref that keeps it for everybody: not `HEAD`,
+   `refs/worktree/`, `refs/bisect/` or `refs/rewritten/`, which are one checkout's and go with
+   it, nor `refs/jj/`, where jj has what it hides.
+   Where a remote elsewhere is pushed to by another url than it is fetched from, or by a
+   second one, a push wrote its remote-tracking branches though the place fetched from may
+   never have had the commits. They settle nothing then, and it is asked as for what is left over.
+   What is left of a store after that is looked for in the run's pool (`vcs::Pool`): what
+   the remotes that stay hold of all the stores of the run. A commit is held where one of
+   those stores has both it and an id of the pool that reaches it. So a working clone of a
+   mirror goes with the mirror, while two clones that have only each other put nothing in,
+   and both are named. A remote that goes is never followed.
+   What the verb hands the engine is read as if no directory of this machine had been
+   fetched from: the engine looks again, when a checkout removed before may have held one.
 2. **A remote that did not answer refuses.** Without `--discard-unpublished` a
    store whose remotes could not all be confirmed refuses, even where what it
    holds cannot be read, as

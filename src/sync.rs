@@ -24,7 +24,7 @@ use crate::uncommitted::{Counting, JudgedCheckout, Uncommitted};
 use crate::vcs::{
     project_vcs, vcs_for, CommitId, ConflictOp, DerivedContentPolicy, HeldAlone, InTheWay,
     NestedGoes, NestedHolds, NestedStore, On, Range, RefSavepoint, RemoteHandle, RemoteRefs,
-    RemotesHold, ResolvedRevisionId, Spelled, Vcs, VcsError, VcsErrorOutput,
+    RemotesHold, RemotesLeft, ResolvedRevisionId, Spelled, Vcs, VcsError, VcsErrorOutput,
 };
 use crate::wire_token::wire_token;
 use crate::workspace::{
@@ -2602,19 +2602,19 @@ pub(crate) fn plan_checkout_removal(
         cause.rerun(ctx.active_path(), repo_path.as_str())
     ));
     report.into_result()?;
-    let let_go = judge_removed_stores(
-        vcs,
-        views,
-        &dest,
-        match removes_store {
-            true => StoresRemoved::OwnAndNested,
-            false => StoresRemoved::Nested,
-        },
-        repo_path.as_str(),
+    let by = Removing {
         cause,
-        ctx.active_path(),
+        workspace: ctx.active_path(),
         discard,
-    )?;
+    };
+    let removed = match removes_store {
+        true => StoresRemoved::OwnAndNested,
+        false => StoresRemoved::Nested,
+    };
+    let leaving = Leaving::standing(vcs, views, &dest, removed, repo_path.as_str(), by)?;
+    let run = RemovalRun::of(vec![leaving], &[]);
+    let let_go: Vec<Vec<NestedHolds>> = run.judged(views, by).collect::<Result<_, _>>()?;
+    let let_go = let_go.concat();
     let judged = |before: Option<Result<JudgedTree, VcsError>>| match before {
         Some(before) => before?.once_asked(
             vcs,
@@ -2756,13 +2756,109 @@ pub(crate) enum StoresRemoved {
     Nested,
 }
 
-/// Refuse removing the checkout at `dest` while a store its removal removes
-/// holds what no remote has, judged against its remotes as they answer now.
-/// A remote that does not answer refuses too: what it holds cannot be
-/// confirmed. `discard` lets both go, naming what goes. No remote is asked
-/// where the removal removes no store. Gives what each nested store holds that
-/// no remote is known to have as last fetched, all of it now answered for by a
-/// remote or let go by `discard`.
+/// What a run that removes checkouts is asked with.
+#[derive(Clone, Copy)]
+pub(crate) struct Removing<'a> {
+    pub(crate) cause: RemovalCause<'a>,
+    /// Where the lines a refusal prints run.
+    pub(crate) workspace: &'a Path,
+    /// Lets go of what no remote is confirmed to hold, naming it.
+    pub(crate) discard: Option<DiscardUnpublishedConsent>,
+}
+
+/// A checkout a run removes, and the stores that go with it.
+pub(crate) struct Leaving<'a> {
+    vcs: &'a dyn Vcs,
+    dest: PathBuf,
+    /// Where the store keeps what is of this checkout alone.
+    private_dir: Option<PathBuf>,
+    repo: &'a str,
+    removed: StoresRemoved,
+    stores: Vec<RemovedStore>,
+}
+
+impl<'a> Leaving<'a> {
+    /// The checkout that stands at `dest`.
+    pub(crate) fn standing(
+        vcs: &'a dyn Vcs,
+        views: &crate::views::Views,
+        dest: &Path,
+        removed: StoresRemoved,
+        repo: &'a str,
+        by: Removing,
+    ) -> anyhow::Result<Self> {
+        let stores = stores_removed_with(
+            vcs,
+            views,
+            dest,
+            removed,
+            repo,
+            by.cause,
+            by.workspace,
+            by.discard,
+        )?;
+        let handle = views.handle(vcs, dest).ok();
+        let private_dir = handle.and_then(|h| Some(h.private_dir().ok()?.to_path_buf()));
+        Ok(Self {
+            vcs,
+            dest: dest.to_path_buf(),
+            private_dir,
+            repo,
+            removed,
+            stores,
+        })
+    }
+
+    /// A linked checkout of `home` at `dest` that no longer stands: the stores
+    /// `home` keeps for it go with its record.
+    pub(crate) fn gone(
+        vcs: &'a dyn Vcs,
+        views: &crate::views::Views,
+        home: &Path,
+        dest: &Path,
+        repo: &'a str,
+        by: Removing,
+    ) -> anyhow::Result<Self> {
+        let situation = by.cause.situation();
+        let kept = views
+            .store_handle(vcs, home)
+            .and_then(|handle| match handle.nested() {
+                Some(nested) => nested.kept_for(dest),
+                None => Ok(Vec::new()),
+            });
+        let kept = match (kept, by.discard) {
+            (Ok(kept), _) => kept,
+            (Err(e), Some(_)) => {
+                eprintln!(
+                    "rwv: {repo}: removing the record of {} with the stores kept for it, which \
+                     could not be listed: {e:#}",
+                    dest.display()
+                );
+                Vec::new()
+            }
+            (Err(e), None) => crate::refuse!(
+                RefusalKind::DroppedRepoHasUniqueCommits,
+                "{}{repo}: {situation}, but the stores kept for its checkout could not be listed \
+                 ({e:#}), so whether they hold what no remote has cannot be told; or remove it \
+                 with them: `{}`",
+                by.cause.preface(),
+                by.cause.discarding(by.workspace, repo)
+            ),
+        };
+        let store = views.store(vcs, home).ok();
+        let private_dir = store.and_then(|s| s.registration(dest)?.private_dir.clone());
+        Ok(Self {
+            vcs,
+            dest: dest.to_path_buf(),
+            private_dir,
+            repo,
+            removed: StoresRemoved::Nested,
+            stores: kept.into_iter().map(RemovedStore::Nested).collect(),
+        })
+    }
+}
+
+/// Judge what the stores in the checkout at `dest`, removed alone, hold.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn judge_removed_stores(
     vcs: &dyn Vcs,
@@ -2774,14 +2870,19 @@ pub(crate) fn judge_removed_stores(
     workspace: &Path,
     discard: Option<DiscardUnpublishedConsent>,
 ) -> anyhow::Result<Vec<NestedHolds>> {
-    let stores = stores_removed_with(vcs, views, dest, removed, repo, cause, workspace, discard)?;
-    judge_stores(
-        vcs, views, dest, &stores, removed, repo, cause, workspace, discard,
-    )
+    let by = Removing {
+        cause,
+        workspace,
+        discard,
+    };
+    let leaving = Leaving::standing(vcs, views, dest, removed, repo, by)?;
+    let run = RemovalRun::of(vec![leaving], &[]);
+    let let_go: Vec<_> = run.judged(views, by).collect::<Result<_, _>>()?;
+    Ok(let_go.concat())
 }
 
-/// [`judge_removed_stores`] for a linked checkout of `store` at `checkout`
-/// that no longer stands: the stores `store` keeps for it go with its record.
+/// Judge what the stores `store` keeps for the checkout that is gone from
+/// `checkout`, removed alone, hold.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn judge_stores_kept_for_gone(
     vcs: &dyn Vcs,
@@ -2793,45 +2894,113 @@ pub(crate) fn judge_stores_kept_for_gone(
     workspace: &Path,
     discard: Option<DiscardUnpublishedConsent>,
 ) -> anyhow::Result<()> {
-    let situation = cause.situation();
-    let kept = views
-        .store_handle(vcs, store)
-        .and_then(|handle| match handle.nested() {
-            Some(nested) => nested.kept_for(checkout),
-            None => Ok(Vec::new()),
-        });
-    let kept = match (kept, discard) {
-        (Ok(kept), _) => kept,
-        (Err(e), Some(_)) => {
-            eprintln!(
-                "rwv: {repo}: removing the record of {} with the stores kept for it, which \
-                 could not be listed: {e:#}",
-                checkout.display()
-            );
-            Vec::new()
-        }
-        (Err(e), None) => crate::refuse!(
-            RefusalKind::DroppedRepoHasUniqueCommits,
-            "{}{repo}: {situation}, but the stores kept for its checkout could not be listed \
-             ({e:#}), so whether they hold what no remote has cannot be told; or remove it with \
-             them: `{}`",
-            cause.preface(),
-            cause.discarding(workspace, repo)
-        ),
-    };
-    let stores: Vec<RemovedStore> = kept.into_iter().map(RemovedStore::Nested).collect();
-    judge_stores(
-        vcs,
-        views,
-        checkout,
-        &stores,
-        StoresRemoved::Nested,
-        repo,
+    let by = Removing {
         cause,
         workspace,
         discard,
-    )
-    .map(drop)
+    };
+    let leaving = Leaving::gone(vcs, views, store, checkout, repo, by)?;
+    let run = RemovalRun::of(vec![leaving], &[]);
+    let judged = run.judged(views, by).collect::<Result<Vec<_>, _>>();
+    judged.map(drop)
+}
+
+/// Every checkout one run removes, listed before any of them is judged.
+pub(crate) struct RemovalRun<'a> {
+    checkouts: Vec<Leaving<'a>>,
+    removes: crate::vcs::RunRemoves,
+}
+
+impl<'a> RemovalRun<'a> {
+    /// `beside` is each other directory the run removes.
+    pub(crate) fn of(checkouts: Vec<Leaving<'a>>, beside: &[&Path]) -> Self {
+        let mut removes = crate::vcs::RunRemoves::default();
+        beside.iter().for_each(|dir| removes.add(dir));
+        for checkout in &checkouts {
+            removes.add(&checkout.dest);
+            checkout.private_dir.iter().for_each(|dir| removes.add(dir));
+            for store in &checkout.stores {
+                match store {
+                    RemovedStore::Nested(nested) if nested.has_a_store() => {
+                        removes.add(&checkout.dest.join(&nested.store));
+                    }
+                    RemovedStore::Nested(_) | RemovedStore::Own => {}
+                }
+            }
+        }
+        Self { checkouts, removes }
+    }
+
+    /// For each checkout, in the order they were listed, refuse while a store
+    /// its removal removes holds what no remote has, judged against its remotes
+    /// as they answer now, and what is left then against what those of every
+    /// store of the run hold. A remote that does not answer refuses too: what it
+    /// holds cannot be confirmed. Gives what each nested store holds that no
+    /// remote is known to have as last fetched, all of it now answered for by a
+    /// remote or let go by the person.
+    pub(crate) fn judged<'r>(
+        &'r self,
+        views: &'r crate::views::Views,
+        by: Removing<'r>,
+    ) -> impl Iterator<Item = anyhow::Result<Vec<NestedHolds>>> + 'r {
+        let ask = |checkout| ask_stores(views, checkout, &self.removes, by);
+        let mut asked: Vec<_> = self.checkouts.iter().map(ask).collect();
+        self.look_in_each_other(&mut asked);
+        let judge = move |(checkout, asked): (&'r Leaving, anyhow::Result<Vec<Asked>>)| {
+            judge_stores(views, checkout, asked?, by)
+        };
+        self.checkouts.iter().zip(asked).map(judge)
+    }
+
+    /// Look for what is left of a store in all the others.
+    fn look_in_each_other(&self, asked: &mut [anyhow::Result<Vec<Asked>>]) {
+        let is_left = |asked: &Asked| asked.holds.as_ref().is_ok_and(Holds::has_refs);
+        if !asked.iter().flatten().flatten().any(is_left) {
+            return;
+        }
+        let mut pool = crate::vcs::Pool::default();
+        let mut stores = Vec::new();
+        for (checkout, asked) in self.checkouts.iter().zip(&*asked) {
+            for (removed, asked) in checkout.stores.iter().zip(asked.iter().flatten()) {
+                let Some(at) = removed.store_in(&checkout.dest) else {
+                    continue;
+                };
+                let Ok(store) = checkout.vcs.open_store(&at) else {
+                    continue;
+                };
+                if let Ok(left) = RemotesLeft::read(&store, Some(&self.removes)) {
+                    let only_fetched = match removed {
+                        RemovedStore::Own => false,
+                        RemovedStore::Nested(nested) => !left.asks_of(nested),
+                    };
+                    pool.add(&left.view, &asked.remotes, only_fetched);
+                }
+                stores.push(store);
+            }
+        }
+        for (checkout, asked) in self.checkouts.iter().zip(asked) {
+            let Ok(asked) = asked else { continue };
+            for (removed, asked) in checkout.stores.iter().zip(asked) {
+                let refs = match &asked.holds {
+                    Ok(holds) if holds.has_refs() => holds.refs(),
+                    _ => continue,
+                };
+                let remotes = pool.count_for(&stores, &refs, asked.remotes.clone());
+                asked.holds = match removed {
+                    RemovedStore::Own => {
+                        own_holds(checkout.vcs, &checkout.dest, &self.removes, &remotes)
+                    }
+                    RemovedStore::Nested(nested) => Ok(Holds::of_nested(NestedHolds::read(
+                        checkout.vcs,
+                        &checkout.dest,
+                        Some(&self.removes),
+                        nested,
+                        &remotes,
+                    ))),
+                };
+            }
+        }
+    }
 }
 
 enum RemovedStore {
@@ -2840,8 +3009,43 @@ enum RemovedStore {
     Nested(NestedStore),
 }
 
+impl RemovedStore {
+    /// Where the store opens; `None` where only its files go.
+    fn store_in(&self, checkout: &Path) -> Option<PathBuf> {
+        match self {
+            Self::Own => Some(checkout.to_path_buf()),
+            Self::Nested(nested) => nested.has_a_store().then(|| checkout.join(&nested.store)),
+        }
+    }
+}
+
 /// What a store a removal removes holds that goes with it.
 struct Holds {
+    own: Vec<(HeldAlone, crate::vcs::Named)>,
+    nested: Vec<NestedHolds>,
+}
+
+impl Holds {
+    fn of_nested(holds: NestedHolds) -> Self {
+        Self {
+            own: Vec::new(),
+            nested: vec![holds],
+        }
+    }
+
+    fn has_refs(&self) -> bool {
+        !self.own.is_empty() || self.nested.iter().any(|nested| !nested.refs.is_empty())
+    }
+
+    fn refs(&self) -> Vec<(HeldAlone, crate::vcs::Named)> {
+        let nested = self.nested.iter().flat_map(|nested| &nested.refs);
+        self.own.iter().chain(nested).cloned().collect()
+    }
+}
+
+/// What all the stores that go with one checkout hold.
+#[derive(Default)]
+struct HeldAll {
     own: Vec<HeldAlone>,
     nested: Vec<NestedHolds>,
 }
@@ -2850,6 +3054,8 @@ struct Holds {
 struct Asked {
     /// Each remote that did not answer, and why.
     unanswered: Vec<String>,
+    /// What the others were found to hold.
+    remotes: RemotesHold,
     holds: anyhow::Result<Holds>,
     /// What a nested one holds against its remotes as last fetched.
     as_fetched: Option<NestedHolds>,
@@ -2859,33 +3065,27 @@ struct Asked {
 /// refusal named, as of its commits.
 const DISCARD_UNPUBLISHED_LETS_EDITS_GO: bool = true;
 
-/// Refuse the removal of `stores` from the checkout at `dest` while one holds
-/// what no remote has; with `discard`, name it all and let it go.
-#[allow(clippy::too_many_arguments)]
-fn judge_stores(
-    vcs: &dyn Vcs,
+/// Each store that goes with `checkout`, asked of its own remotes.
+fn ask_stores(
     views: &crate::views::Views,
-    dest: &Path,
-    stores: &[RemovedStore],
-    removed: StoresRemoved,
-    repo: &str,
-    cause: RemovalCause,
-    workspace: &Path,
-    discard: Option<DiscardUnpublishedConsent>,
-) -> anyhow::Result<Vec<NestedHolds>> {
-    let situation = cause.situation();
-    refuse_stopped_in(vcs, views, dest, stores, repo, &situation)?;
+    checkout: &Leaving,
+    run: &crate::vcs::RunRemoves,
+    by: Removing,
+) -> anyhow::Result<Vec<Asked>> {
+    let (vcs, dest, stores) = (checkout.vcs, &checkout.dest, &checkout.stores);
+    let (situation, discard) = (by.cause.situation(), by.discard);
+    refuse_stopped_in(vcs, views, dest, stores, checkout.repo, &situation)?;
     let jobs = crate::parallel::resolve_jobs(None);
     let by = std::time::Instant::now() + crate::test_pause::asking_limit(CLONES_ANSWER_WITHIN);
     let asked = crate::parallel::run_in_parallel(stores, jobs, |_, store| match store {
-        RemovedStore::Own => ask_own(vcs, views, dest),
+        RemovedStore::Own => ask_own(vcs, views, dest, run),
         RemovedStore::Nested(nested) => {
             let ask = match (nested.is_submodule, discard) {
                 (true, _) => Ask::EachRemote,
                 (false, None) => Ask::OfWhatIsLeft { by },
-                (false, Some(_)) => Ask::Nothing,
+                (false, Some(_)) => Ask::ThoseHere { by },
             };
-            ask_nested(vcs, dest, nested, ask)
+            ask_nested(vcs, dest, run, nested, ask)
         }
     });
     // The checkouts judged before stay as they were read, so that one saved
@@ -2896,16 +3096,40 @@ fn judge_stores(
             RemovedStore::Nested(nested) => views.may_have_moved(&dest.join(&nested.store)),
         }
     }
+    Ok(asked)
+}
+
+/// Refuse the removal of the stores that go with `checkout`, `asked` in their
+/// order, while one holds what no remote has; where they may be let go, name it
+/// all.
+fn judge_stores(
+    views: &crate::views::Views,
+    checkout: &Leaving,
+    asked: Vec<Asked>,
+    by: Removing,
+) -> anyhow::Result<Vec<NestedHolds>> {
+    let Leaving {
+        vcs,
+        dest,
+        repo,
+        removed,
+        stores,
+        ..
+    } = checkout;
+    let Removing {
+        cause,
+        workspace,
+        discard,
+    } = by;
+    let (vcs, repo, removed) = (*vcs, *repo, *removed);
+    let situation = cause.situation();
     let is_clone_unanswered = |(asked, store): (&Asked, &RemovedStore)| {
         let is_clone = matches!(store, RemovedStore::Nested(nested) if !nested.is_submodule);
         is_clone && !asked.unanswered.is_empty()
     };
     let clones_unasked = asked.iter().zip(stores).any(is_clone_unanswered);
     let mut unanswered = Vec::new();
-    let mut held = Holds {
-        own: Vec::new(),
-        nested: Vec::new(),
-    };
+    let mut held = HeldAll::default();
     let mut let_go = Vec::new();
     for asked in asked {
         unanswered.extend(asked.unanswered);
@@ -2924,7 +3148,7 @@ fn judge_stores(
                 ))
             }
         };
-        held.own.extend(found.own);
+        held.own.extend(found.own.into_iter().map(|(held, _)| held));
         held.nested.extend(found.nested);
     }
     held.nested.retain(|holds| !holds.is_empty());
@@ -3094,25 +3318,25 @@ fn refuse_stopped_in(
     stopped.into_result()
 }
 
-/// The remotes `store` records a url for, each with what it has now; or, of
-/// those that did not answer, why.
+/// `remotes` of `store`, each with what it has now; or, of those that did not
+/// answer, why.
 fn ask_remotes(
     store: &crate::vcs::Store,
-    view: &crate::vcs::StoreView,
+    remotes: &[RemoteHandle],
     by: Option<std::time::Instant>,
 ) -> Result<Vec<(RemoteHandle, RemoteRefs)>, Vec<String>> {
     let mut answers = Vec::new();
     let mut unanswered = Vec::new();
-    for remote in view.remotes.iter().filter(|r| !r.urls.is_empty()) {
-        match store.ask_remote(&remote.handle, by) {
-            Ok(refs) => answers.push((remote.handle.clone(), refs)),
+    for remote in remotes {
+        match store.ask_remote(remote, by) {
+            Ok(refs) => answers.push((remote.clone(), refs)),
             Err(VcsError::Failed { detail, .. }) => {
                 let cause: Vec<&str> = detail.lines().map(str::trim).collect();
                 let cause = cause.into_iter().filter(|l| !l.is_empty());
                 let cause = cause.collect::<Vec<_>>().join("; ");
-                unanswered.push(format!("{}: {cause}", remote.handle));
+                unanswered.push(format!("{remote}: {cause}"));
             }
-            Err(e) => unanswered.push(format!("{}: {e:#}", remote.handle)),
+            Err(e) => unanswered.push(format!("{remote}: {e:#}")),
         }
     }
     match unanswered.is_empty() {
@@ -3122,7 +3346,12 @@ fn ask_remotes(
 }
 
 /// The checkout's own store at `dest`, its remotes fetched as `rwv fetch` does.
-fn ask_own(vcs: &dyn Vcs, views: &crate::views::Views, dest: &Path) -> Asked {
+fn ask_own(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dest: &Path,
+    run: &crate::vcs::RunRemoves,
+) -> Asked {
     let mut unanswered = Vec::new();
     match crate::fetch::pruning_fetch(vcs, views, dest, None) {
         Ok(fetched) => {
@@ -3132,45 +3361,72 @@ fn ask_own(vcs: &dyn Vcs, views: &crate::views::Views, dest: &Path) -> Asked {
         Err(e) => unanswered.push(format!("its remotes: {e:#}")),
     }
     let mut remotes = RemotesHold::as_fetched();
+    let is_fetched = unanswered.is_empty();
     let mut held = || -> anyhow::Result<Holds> {
         let store = vcs.open_store(dest)?;
-        let view = store.view()?;
-        if unanswered.is_empty()
-            && !crate::vcs::held_beyond(&store, &view, &remotes)?
-                .refs
-                .is_empty()
-        {
-            match ask_remotes(&store, &view, None) {
-                Ok(answers) => remotes
-                    .answered
-                    .extend(answers.into_iter().flat_map(|(_, refs)| refs.ids)),
+        let left = RemotesLeft::read(&store, Some(run))?;
+        let mut ask = |some: &[RemoteHandle], remotes: &mut RemotesHold| -> anyhow::Result<()> {
+            match ask_remotes(&store, some, None) {
+                Ok(answers) => left.count(vcs, answers, remotes)?,
                 Err(causes) => unanswered.extend(causes),
             }
+            Ok(())
+        };
+        let cut: Vec<_> = left.cut.iter().map(|(remote, _)| remote.clone()).collect();
+        ask(&cut, &mut remotes)?;
+        let holds = own_holds(vcs, dest, run, &remotes)?;
+        if holds.own.is_empty() || !is_fetched {
+            return Ok(holds);
         }
-        let held = crate::vcs::held_beyond(&store, &view, &remotes)?;
-        Ok(Holds {
-            own: held.refs.into_iter().map(|(held, _)| held).collect(),
-            nested: Vec::new(),
-        })
+        let mut others = with_a_url(&left.view);
+        others.retain(|remote| !cut.contains(remote));
+        // What the fetch above took down counts beside what they answer.
+        let mut now = remotes.clone();
+        ask(&others, &mut now)?;
+        now.asked = cut.into_iter().collect();
+        remotes = now;
+        own_holds(vcs, dest, run, &remotes)
     };
     let holds = held();
     Asked {
         unanswered,
+        remotes,
         holds,
         as_fetched: None,
     }
 }
 
-/// Which remotes of a nested store are asked.
+/// What the checkout's own store at `dest` holds that `remotes` have not.
+fn own_holds(
+    vcs: &dyn Vcs,
+    dest: &Path,
+    run: &crate::vcs::RunRemoves,
+    remotes: &RemotesHold,
+) -> anyhow::Result<Holds> {
+    let store = vcs.open_store(dest)?;
+    let view = RemotesLeft::read(&store, Some(run))?.view;
+    Ok(Holds {
+        own: crate::vcs::held_beyond(&store, &view, remotes)?.refs,
+        nested: Vec::new(),
+    })
+}
+
+fn with_a_url(view: &crate::vcs::StoreView) -> Vec<RemoteHandle> {
+    let remotes = view.remotes.iter().filter(|r| !r.urls.is_empty());
+    remotes.map(|r| r.handle.clone()).collect()
+}
+
+/// Which remotes of a nested store are asked. One that is a directory of this
+/// machine always is, which takes no network.
+#[derive(Clone, Copy)]
 enum Ask {
     /// Each, however long it takes.
     EachRemote,
     /// Each, until `by`, and only where what was last fetched leaves something
     /// a remote may have.
-    OfWhatIsLeft {
-        by: std::time::Instant,
-    },
-    Nothing,
+    OfWhatIsLeft { by: std::time::Instant },
+    /// Those that are a directory of this machine alone, until `by`.
+    ThoseHere { by: std::time::Instant },
 }
 
 /// How long the clones in a checkout, asked side by side, have for an answer.
@@ -3179,42 +3435,76 @@ const CLONES_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs
 /// A store nested in the checkout at `dest`. Where `ask` has its remotes asked,
 /// they are asked what they have, and only where that does not settle it is it
 /// brought their branches' commits; none of its refs moves.
-fn ask_nested(vcs: &dyn Vcs, dest: &Path, nested: &NestedStore, ask: Ask) -> Asked {
+fn ask_nested(
+    vcs: &dyn Vcs,
+    dest: &Path,
+    run: &crate::vcs::RunRemoves,
+    nested: &NestedStore,
+    ask: Ask,
+) -> Asked {
+    let read = |remotes: &RemotesHold| NestedHolds::read(vcs, dest, Some(run), nested, remotes);
     let mut remotes = RemotesHold::as_fetched();
     let mut unanswered = Vec::new();
-    let as_fetched = NestedHolds::read(vcs, dest, nested, &remotes);
-    let read = |remotes: &RemotesHold| NestedHolds::read(vcs, dest, nested, remotes);
-    let mut holds = as_fetched.clone();
+    let mut holds = read(&remotes);
+    // The checkout's removal reads it once more, and by then a remote of this
+    // machine may be gone with a checkout removed before.
+    let as_fetched = NestedHolds::read(vcs, dest, None, nested, &remotes);
     let may_be_on_a_remote =
         |(held, _): &(HeldAlone, _)| held.kind != crate::vcs::HeldKind::SetAsideEdits;
-    let (asks, by) = match ask {
-        Ask::EachRemote => (true, None),
-        Ask::OfWhatIsLeft { by } => (as_fetched.refs.iter().any(may_be_on_a_remote), Some(by)),
-        Ask::Nothing => (false, None),
+    let by = match ask {
+        Ask::EachRemote => None,
+        Ask::OfWhatIsLeft { by } | Ask::ThoseHere { by } => Some(by),
     };
-    if asks && nested.goes == NestedGoes::Store && as_fetched.unread.is_none() {
+    if nested.has_a_store() && holds.unread.is_none() {
         let mut asked = || -> Result<(), Vec<String>> {
             let failed = |e: VcsError| vec![format!("its remotes: {e:#}")];
             let store = vcs.open_store(&dest.join(&nested.store)).map_err(failed)?;
-            let view = store.view().map_err(failed)?;
-            let answers = ask_remotes(&store, &view, by)?;
-            remotes.as_fetched = false;
-            remotes.answered = answers
-                .iter()
-                .flat_map(|(_, refs)| refs.ids.iter().cloned())
-                .collect();
-            holds = read(&remotes);
-            if holds.refs.is_empty() {
-                return Ok(());
+            let left = RemotesLeft::read(&store, Some(run)).map_err(failed)?;
+            let (here, elsewhere): (Vec<_>, Vec<_>) = with_a_url(&left.view)
+                .into_iter()
+                .partition(|remote| left.here.contains(remote));
+            if nested.goes == NestedGoes::Store && !left.unsettled.is_empty() {
+                remotes.asked.extend(left.unsettled.iter().cloned());
+                holds = read(&remotes);
             }
-            for (remote, refs) in &answers {
-                store
-                    .bring_commits(remote, &refs.branches, by)
-                    .map_err(|e| vec![format!("{remote}: {e:#}")])?;
-                remotes.brought.extend(refs.branches.iter().cloned());
+            let mut ask_of = |some: Vec<RemoteHandle>, holds: &mut NestedHolds| {
+                let answers = ask_remotes(&store, &some, by)?;
+                left.count(vcs, answers.clone(), &mut remotes)
+                    .map_err(failed)?;
+                let is_whole = |(remote, _): &&(RemoteHandle, RemoteRefs)| {
+                    !left.cut.iter().any(|(cut, _)| cut == remote)
+                };
+                let mut has = read(&remotes);
+                if !has.refs.is_empty() {
+                    for (remote, refs) in answers.iter().filter(is_whole) {
+                        store
+                            .bring_commits(remote, &refs.branches, by)
+                            .map_err(|e| vec![format!("{remote}: {e:#}")])?;
+                        remotes.brought.extend(refs.branches.iter().cloned());
+                    }
+                    has = read(&remotes);
+                }
+                *holds = has;
+                Ok(())
+            };
+            if !here.is_empty() {
+                // Named so where one of these gives no answer.
+                let unread = here.iter().chain(&left.unsettled);
+                holds = read(&RemotesHold {
+                    asked: unread.cloned().collect(),
+                    ..RemotesHold::as_fetched()
+                });
+                ask_of(here, &mut holds)?;
             }
-            holds = read(&remotes);
-            Ok(())
+            let asks = match ask {
+                Ask::EachRemote => nested.goes == NestedGoes::Store,
+                Ask::OfWhatIsLeft { .. } => holds.refs.iter().any(may_be_on_a_remote),
+                Ask::ThoseHere { .. } => false,
+            };
+            match asks && !elsewhere.is_empty() {
+                true => ask_of(elsewhere, &mut holds),
+                false => Ok(()),
+            }
         };
         if let Err(causes) = asked() {
             let dir = crate::path_spelling::weave_relative(&nested.dir);
@@ -3223,15 +3513,12 @@ fn ask_nested(vcs: &dyn Vcs, dest: &Path, nested: &NestedStore, ask: Ask) -> Ask
                 false => "clone",
             };
             unanswered.extend(causes.into_iter().map(|c| format!("{kind} {dir}: {c}")));
-            holds = as_fetched.clone();
         }
     }
     Asked {
         unanswered,
-        holds: Ok(Holds {
-            own: Vec::new(),
-            nested: vec![holds],
-        }),
+        remotes,
+        holds: Ok(Holds::of_nested(holds)),
         as_fetched: Some(as_fetched),
     }
 }
@@ -3360,7 +3647,7 @@ fn publishing(
 
 /// The ways to keep or let go of what a store holds that no remote has:
 /// publish it, commit what was set aside, and drop the restore points, named.
-fn publish_or_drop(repo_path: &str, held: &Holds, publishing: &Publishing) -> String {
+fn publish_or_drop(repo_path: &str, held: &HeldAll, publishing: &Publishing) -> String {
     let own = || held.own.iter();
     let backups: Vec<&str> = own()
         .filter(|h| h.kind == crate::vcs::HeldKind::Backup)
@@ -17190,6 +17477,7 @@ mod tests {
         let (ctx, store, _project) = primary_with_cloned_store(tmp.path());
         let inner = store.join("inner");
         init_repo(&inner);
+        git(&inner, &["commit", "--allow-empty", "-qm", "only here"]);
         git(&store, &["add", "inner"]);
         git(&store, &["commit", "-qm", "embed inner"]);
 
@@ -17200,9 +17488,10 @@ mod tests {
             &dropped(),
         )
         .expect_err("the nested repository is its own store and goes with the clone");
+        let msg = format!("{err:#}");
         assert!(
-            format!("{err:#}").contains("submodule inner: 1 commit (branch main)"),
-            "got:\n{err:#}"
+            msg.contains("submodule inner: ") && msg.contains("(branch main)\n"),
+            "got:\n{msg}"
         );
         assert!(store.exists());
     }
