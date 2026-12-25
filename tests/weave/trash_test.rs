@@ -45,6 +45,54 @@ fn a_removed_clone_leaves_neither_its_path_nor_the_trash() {
     assert!(!root.join("github/acme/.rwv-trash").exists(), "{said}");
 }
 
+/// Every file under `dir` with what it holds.
+#[cfg(unix)]
+fn files_of(dir: &Path) -> Vec<(std::path::PathBuf, String)> {
+    let mut files = Vec::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(at) = dirs.pop() {
+        for entry in std::fs::read_dir(&at).unwrap() {
+            let path = entry.unwrap().path();
+            match path.is_dir() {
+                true => dirs.push(path),
+                false => files.push((path.clone(), std::fs::read_to_string(&path).unwrap())),
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// The folder the link leads to holds a trash's own form too, as that of
+/// another weave does.
+#[cfg(unix)]
+#[test]
+fn a_link_named_as_the_trash_leads_to_nothing_that_goes() {
+    let ws = common::build_workspace("app", &[(LIB, "owned"), (OTHER, "owned")]);
+    let root = ws.workspace.clone();
+    let made = ["workweave", "create", "--project", "app", "ww"];
+    assert!(run(&root, &made).0);
+    let theirs = root.with_file_name("theirs");
+    std::fs::rename(abandon(&root).parent().unwrap(), &theirs).unwrap();
+    std::fs::write(theirs.join("photo"), "only here").unwrap();
+    let before = files_of(&theirs);
+    let seats = root.with_file_name(".workweaves");
+    for beside in [root.join("github/acme"), seats.clone()] {
+        std::os::unix::fs::symlink(&theirs, beside.join(".rwv-trash")).unwrap();
+    }
+
+    let fix = ["doctor", "--all", "--fix"];
+    let delete = ["workweave", "delete", "ww"];
+    let remove = ["member", "remove", LIB, "--delete"];
+    for args in [&fix[..], &delete[..], &remove[..]] {
+        let (ok, said) = run(&root, args);
+        assert!(ok, "{said}");
+        assert_eq!(files_of(&theirs), before, "{said}");
+    }
+    assert!(!root.join(LIB).exists());
+    assert!(!seats.join("app--ww").exists());
+}
+
 #[test]
 fn doctor_reports_what_a_killed_removal_left_and_fix_deletes_it() {
     let ws = common::build_workspace("app", &[(LIB, "owned")]);

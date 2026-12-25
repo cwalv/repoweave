@@ -244,6 +244,14 @@ way releases it when typed again. A claim whose workspace is not there to read i
 refused with the line that releases it, as a landing refuses it, and no longer
 with a way out into that missing folder.
 
+### Fixed: a link named `.rwv-trash` no longer has a removal empty what it leads to
+
+rwv moves what it removes into a folder `.rwv-trash` beside it, and empties that
+folder. Where a link of that name stood there, `rwv workweave delete`, `rwv land
+--retire` and `rwv member remove --delete` deleted everything in the folder it led
+to, and `rwv doctor --fix` could. The link and that folder are now left as they
+are, and what is removed is deleted where it stands.
+
 ### Fixed: `rwv member remove --delete` over a directory closed to you
 
 A directory of yours in the checkout that its permissions keep you from listing
