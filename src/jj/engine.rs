@@ -5,21 +5,24 @@ use super::change::{CheckoutChange, Edits, Shown, Stand, Stop, StoreChange};
 use super::changed_elsewhere::{Beside, Changed};
 use super::checkout::Fill;
 use super::hold::Hold;
+use super::moved_elsewhere::conflicts_of;
 use super::present::names::{self, Names};
 use super::present::second_opinion::{self, Decides};
+use super::present::unsettled::{self, Asked, AtOpen};
 use super::present::{
     blobs, config, converting, dotjj, head, index, merges, modes, sparse, status, stops,
     unsupported,
 };
+use super::three::{self, Settled};
 use super::write::Said;
 use super::{
     changed_history, commit_id, failed, gix_at, long_paths, oid, other_versions, pending, reach,
     refit, write, OrFailed,
 };
-use crate::vcs::{CommitId, Held, HeldWhy, On, VcsError};
+use crate::vcs::{CommitId, Edit, Held, HeldWhy, On, VcsError};
 use jj_lib::backend::{
-    BackendError, BackendResult, CopyId, FileId, MillisSinceEpoch, Signature, SymlinkId, Timestamp,
-    TreeValue,
+    BackendError, BackendResult, CopyId, FileId, MergedTreeValue, MillisSinceEpoch, Signature,
+    SymlinkId, Timestamp, TreeValue,
 };
 use jj_lib::commit::Commit;
 use jj_lib::config::{ConfigLayer, ConfigSource, StackedConfig};
@@ -883,22 +886,15 @@ pub(super) fn refuse_conflicted(
     from: Option<&CommitId>,
     to: &CommitId,
 ) -> Result<(), VcsError> {
-    let mut brought = vec![oid(to)];
+    let mut brought = vec![to.clone()];
     if let Some(from) = from {
         brought = reach::beyond(git, [oid(to)], [oid(from)], reach::Parents::All)?
-            .map(|info| Ok(info?.id))
+            .map(|info| Ok(commit_id(info?.id)))
             .collect::<Result<_, VcsError>>()?;
+        brought.reverse();
     }
-    for id in brought {
-        if is_conflicted(git, id)? {
-            return Err(failed(
-                format!("put {} on {branch}", commit_id(id).short()),
-                "jj holds it in conflict; resolve it, and put the resolution into it with \
-                 `jj squash`",
-            ));
-        }
-    }
-    Ok(())
+    let brought: Vec<Asked> = brought.into_iter().map(Asked::alone).collect();
+    unsettled::refuse(git, format!("put {} on {branch}", to.short()), &brought)
 }
 
 /// Have `tx` say which log entry and verb it is of.
@@ -1011,7 +1007,46 @@ fn read_files(
         .chain(set.outside())
         .filter(|path| !unresolved.contains_key(*path))
         .collect();
-    as_staged(git, tree, unread, &state, &staged)
+    let read = as_staged(git, tree, unread, &state, &staged)?;
+    Ok(match unedited_as_committed(git, on.store(), &read.0)? {
+        Some(files) => {
+            let other = files.tree_ids() != read.0.tree_ids();
+            (files, read.1 || other)
+        }
+        None => read,
+    })
+}
+
+/// `read`, the files as they stand, with each that git calls unedited as HEAD's
+/// commit has it: where jj holds that in conflict, git shows and writes one
+/// side of it, and files of its own beside it.
+fn unedited_as_committed(
+    git: &gix::Repository,
+    store: &Arc<jj_lib::store::Store>,
+    read: &MergedTree,
+) -> Result<Option<MergedTree>, VcsError> {
+    let head = head::on(git)?;
+    let Some(at) = head.commit() else {
+        return Ok(None);
+    };
+    if !is_conflicted(git, oid(at))? || stops::kind(git.git_dir()).is_some() {
+        return Ok(None);
+    }
+    let edits = status::edits(git, Some(at), false)?.into_iter();
+    let mut edits: BTreeSet<String> = edits.filter(Edit::is_tracked).map(|e| e.path).collect();
+    edits.extend(AtOpen::of(git, Some(at), &[at])?.strangers());
+    let made = store.get_commit(&jj_id(at)).or_failed("read a commit")?;
+    let mut differ = write::paths_between(&made.tree(), read)?;
+    let dir = git.workdir().expect("a checkout has files");
+    let is_edit = |path: &String| !unsettled::meeting_here(git, dir, [path], &edits).is_empty();
+    differ.retain(|(path, ..)| is_edit(path));
+    let sides = made.tree().tree_ids().num_sides();
+    let fits = |value: &MergedTreeValue| value.is_resolved() || value.num_sides() == sides;
+    if !differ.iter().all(|(_, _, value)| fits(value)) {
+        return Ok(None);
+    }
+    let edited = differ.into_iter().map(|(path, _, value)| (path, value));
+    with_values(&made.tree(), edited).map(Some)
 }
 
 /// Have jj hold the files git's index of its checkout says it holds, on the
@@ -1234,38 +1269,111 @@ fn latest(
     other_versions::load_at_head(ws.repo_loader(), Some(ws.workspace_name()), home)
 }
 
-/// The edits between `from` and `files`, on `to`; `None` where they overlap
-/// what changed.
+/// `tree` with nothing at `paths`.
+pub(super) fn without(tree: &MergedTree, paths: &BTreeSet<String>) -> Result<MergedTree, VcsError> {
+    let none = paths.iter().map(|path| (path.clone(), Merge::absent()));
+    let rest = with_values(tree, none)?;
+    match rest.has_conflict() {
+        true => rest.resolve().block_on().or_failed("read a tree"),
+        false => Ok(rest),
+    }
+}
+
+/// `tree` with these values, each settled or as `tree` has as many sides.
+pub(super) fn with_values(
+    tree: &MergedTree,
+    values: impl IntoIterator<Item = (String, MergedTreeValue)>,
+) -> Result<MergedTree, VcsError> {
+    const WHAT: &str = "write a tree";
+    let mut builder = MergedTreeBuilder::new(tree.clone());
+    for (path, value) in values {
+        let at = RepoPathBuf::from_internal_string(path).or_failed(WHAT)?;
+        builder.set_or_remove_merge(at, value).or_failed(WHAT)?;
+    }
+    builder.write_tree().block_on().or_failed(WHAT)
+}
+
+/// What becomes of edits brought from one tree to another.
+pub(super) enum Along {
+    Made(MergedTree),
+    /// These are at a file in conflict in one of the trees, or a folder over
+    /// or under one: no merge keeps all it has there.
+    Meet(BTreeSet<String>),
+    /// What changed meets them here.
+    Clash(Vec<String>),
+}
+
+/// The edits between `from` and `files`, on `to`.
 pub(super) fn carry(
     files: &MergedTree,
     from: &MergedTree,
     to: &MergedTree,
-) -> Result<Option<MergedTree>, VcsError> {
-    let resolved_in_the_index = files.has_conflict() && !to.has_conflict();
-    if resolved_in_the_index {
-        return Ok(Some(to.clone()));
-    }
-    let merged = along(files, from, to)?;
-    Ok((!merged.has_conflict() || to.has_conflict()).then_some(merged))
+) -> Result<Along, VcsError> {
+    Ok(match along(files, from, to)? {
+        Along::Made(tree) if tree.has_conflict() && !to.has_conflict() => {
+            Along::Clash(conflicts_of(&tree))
+        }
+        done => done,
+    })
 }
 
 /// The edits between `from` and `files`, on `to`, in conflict where they
-/// overlap what changed.
+/// overlap what changed and `to` is in none. A file in conflict that no edit
+/// meets is left out of the merge, and is as `to` has it.
 pub(super) fn along(
     files: &MergedTree,
     from: &MergedTree,
     to: &MergedTree,
-) -> Result<MergedTree, VcsError> {
+) -> Result<Along, VcsError> {
+    const WHAT: &str = "carry the edits";
     if files.tree_ids() == from.tree_ids() {
-        return Ok(to.clone());
+        return Ok(Along::Made(to.clone()));
     }
-    MergedTree::merge(Merge::from_vec(vec![
-        (to.clone(), "the checkout's new commit".to_owned()),
-        (from.clone(), "the commit the edits were made on".to_owned()),
-        (files.clone(), "the edits".to_owned()),
-    ]))
-    .block_on()
-    .or_failed("carry the edits")
+    if to.tree_ids() == from.tree_ids() {
+        return Ok(Along::Made(files.clone()));
+    }
+    let open: BTreeSet<String> = [to, from, files]
+        .into_iter()
+        .flat_map(conflicts_of)
+        .collect();
+    let between = write::paths_between(from, files)?;
+    let met = unsettled::meeting(between.iter().map(|(path, ..)| path), &open);
+    if !met.is_empty() {
+        return Ok(Along::Meet(met));
+    }
+    let settled =
+        |tree| Settled::without(tree, &open)?.ok_or_else(|| failed(WHAT, "a tree is in conflict"));
+    let terms = [settled(to)?, settled(from)?, settled(files)?];
+    let labels = [
+        "the checkout's new commit",
+        "the commit the edits were made on",
+        "the edits",
+    ];
+    let made = three::merge(terms.each_ref(), labels.map(str::to_owned), WHAT)?;
+    if open.is_empty() {
+        return Ok(Along::Made(made));
+    }
+    if to.has_conflict() {
+        if made.has_conflict() {
+            return Ok(Along::Clash(conflicts_of(&made)));
+        }
+        let edits = write::paths_between(terms[0].tree(), &made)?.into_iter();
+        let edits = edits.map(|(path, _, value)| (path, value));
+        return with_values(to, edits).map(Along::Made);
+    }
+    let as_there = write::paths_between(terms[0].tree(), to)?.into_iter();
+    let as_there = as_there.map(|(path, _, value)| (path, value));
+    with_values(&made, as_there).map(Along::Made)
+}
+
+/// The paths `files` has in conflict otherwise than `from` has them.
+pub(super) fn unresolved(files: &MergedTree, from: &MergedTree) -> Result<Vec<String>, VcsError> {
+    if !files.has_conflict() {
+        return Ok(Vec::new());
+    }
+    let between = write::paths_between(from, files)?.into_iter();
+    let held = between.filter(|(_, _, value)| !value.is_resolved());
+    Ok(held.map(|(path, ..)| path).collect())
 }
 
 pub(super) fn index_entries(

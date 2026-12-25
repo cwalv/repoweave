@@ -1080,7 +1080,9 @@ fn no_verb_puts_a_commit_jj_holds_in_conflict_on_a_branch() {
     });
     for refused in [advanced, merged.map(drop)] {
         let said = refused.unwrap_err().to_string();
-        assert!(said.contains("jj squash"), "{said}");
+        let holds = format!("jj holds {} in conflict in f. ", conflicted.short());
+        assert!(said.contains(&holds), "{said}");
+        assert!(said.contains("which is checked out nowhere"), "{said}");
     }
     assert_eq!(id(dir, "main"), before);
 }

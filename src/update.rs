@@ -1594,19 +1594,21 @@ fn make_pin_local(
             }
         }
     }
-    let found = resolve_pin(vcs, views, store, pin)
-        .map_err(anyhow::Error::from)
-        .and_then(|found| found.ok_or_else(|| crate::refusal::revision_not_found(store, pin)));
-    match found {
-        Ok(_) => reached,
-        Err(e) => {
+    match resolve_pin(vcs, views, store, pin) {
+        Ok(Some(_)) => reached,
+        Err(e) => MemberStep::Failed(anyhow::Error::from(e).context(format!(
+            "{}: could not look for {pin} in the canonical clone",
+            repo_path.as_str(),
+        ))),
+        Ok(None) => {
             let declared = crate::vcs::RawRefName::new(entry.branch.on_remote().branch());
             let rev = views
                 .store(vcs, store)
                 .ok()
                 .and_then(|view| view.on_remote(&url_remote, &declared))
                 .map_or_else(|| "<rev>".to_owned(), |tip| tip.id().to_string());
-            MemberStep::Failed(e.context(format!(
+            let missing = crate::refusal::revision_not_found(store, pin);
+            MemberStep::Failed(missing.context(format!(
                 "{repo}: {pin} is not on {url_remote} either; `rwv member pin {repo} {rev} \
                  --commit` pins a revision it holds",
                 repo = repo_path.as_str(),

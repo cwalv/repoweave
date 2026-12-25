@@ -83,7 +83,8 @@ dependent before anything moves:
   old tip are replayed onto the new one, its branch moving with this one's.
   One that holds work of its own and lacks this branch's tip cannot be carried
   and refuses as `target` `dependent lacks the tip`, offering to open it in a
-  workweave.
+  workweave. One with a commit that jj holds in conflict stays where it is,
+  reported with the command that settles the commit, and the others go.
 - one checked out where it cannot be left — outside a workspace, in a workspace
   where an operation stands, or in one that records no commit it took in for a
   repo the sync moves — refuses as `target` `dependent checked out elsewhere`,

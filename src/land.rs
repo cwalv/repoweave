@@ -1034,7 +1034,7 @@ fn refuse_unconverted(
 ) -> anyhow::Result<()> {
     let store = views.store_handle(vcs, dir)?;
     store
-        .refuse_unconverted(brought)
+        .refuse_unlandable(brought)
         .map_err(|e| crate::untokened!(Owed, "{repo}: {e:#}"))
 }
 
@@ -2546,7 +2546,7 @@ fn judge_member(
         }
     }
     if moved {
-        refuse_unconverted(views, vcs, dir, path, &Range::beyond(&head, &tip))?;
+        let judged = report.lines().len();
         judge_moved(
             views,
             landing,
@@ -2559,6 +2559,12 @@ fn judge_member(
             plan,
             report,
         )?;
+        let asked = refuse_unconverted(views, vcs, dir, path, &Range::beyond(&head, &tip));
+        let is_off_lineage = report.lines().len() > judged;
+        if is_off_lineage && asked.is_err() {
+            return Ok(());
+        }
+        asked?;
         let syncing = one_run_takes.syncing(landing);
         let scoped = |state: State| {
             state

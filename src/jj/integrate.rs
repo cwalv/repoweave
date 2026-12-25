@@ -6,7 +6,9 @@ use super::moved_elsewhere::conflicts_of;
 use super::present::head::{self, RefMove};
 use super::present::merges::{self, Left, Merged, Merger, Stop};
 use super::present::stops::{self, CopySequence, CopyStop, Pick, Recorded, ReplayStop, Step};
+use super::present::unsettled::{self, Asked};
 use super::present::{blobs, config, index, second_opinion, unconverted, unsupported};
+use super::three::{self, Settled};
 use super::write::Said;
 use super::{change, failed, oid, reach, records, OrFailed};
 use crate::git::shared::restore_backup::checkouts;
@@ -505,20 +507,14 @@ fn picked_name(session: &Session, commit: &Commit) -> Result<String, VcsError> {
 pub(super) fn resolve_derived(
     session: &Session,
     merged: MergedTree,
-    (base, ours, theirs): (&MergedTree, &MergedTree, &MergedTree),
+    [ours, base, theirs]: [&Settled; 3],
     labels @ [our_label, base_label, their_label]: [&str; 3],
     declared_in: &CommitId,
     side_kept: impl Fn(&str) -> Option<Side>,
 ) -> Result<AsGit, VcsError> {
     let git = &session.git;
-    let ids = (
-        engine::tree_id(base),
-        engine::tree_id(ours),
-        engine::tree_id(theirs),
-    );
-    let (Some(base_id), Some(ours_id), Some(theirs_id)) = ids else {
-        return as_jj(session, merged, labels);
-    };
+    let [ours_id, base_id, theirs_id] = [ours, base, theirs]
+        .map(|term| engine::tree_id(term.tree()).expect("a tree in no conflict is one"));
     let by_us = blobs::changes(git, Some(base_id), ours_id)?;
     let by_them = blobs::changes(git, Some(base_id), theirs_id)?;
     let of_theirs: BTreeMap<&str, index::Version> = by_them
@@ -758,6 +754,8 @@ pub(super) fn with_paths(
     Ok(MergedTree::new(store.clone(), ids, labels))
 }
 
+const MERGE: &str = "merge the two branches";
+
 /// The merge of what the commits `one` and `other` have in common, bases with
 /// several bases of their own included; empty where they have nothing.
 ///
@@ -769,10 +767,10 @@ fn common_tree(
     repo: &dyn Repo,
     one: &[jj_lib::backend::CommitId],
     other: &jj_lib::backend::CommitId,
-) -> Result<MergedTree, VcsError> {
-    let tree = |id| {
+) -> Result<Settled, VcsError> {
+    let settled = |id| {
         let commit = repo.store().get_commit(id).or_failed("read a commit")?;
-        Ok::<_, VcsError>(commit.tree())
+        Settled::at(&session.git, MERGE, &commit, None)
     };
     let bases = repo
         .index()
@@ -780,14 +778,15 @@ fn common_tree(
         .block_on()
         .or_failed("find a merge base")?;
     let Some((first, others)) = bases.split_first() else {
-        return Ok(repo.store().empty_merged_tree());
+        let empty = repo.store().empty_merged_tree();
+        return Ok(Settled::of(empty).expect("no files are in conflict"));
     };
-    let mut made = tree(first)?;
+    let mut made = settled(first)?;
     for (n, id) in others.iter().enumerate() {
         let base = common_tree(session, repo, &bases[..=n], id)?;
-        let terms = [made, base, tree(id)?].map(|tree| (tree, String::new()));
-        let merged = MergedTree::merge(Merge::from_vec(terms.to_vec()));
-        made = as_a_base(session, merged.block_on().or_failed("merge")?)?;
+        let next = settled(id)?;
+        let merged = three::merge([&made, &base, &next], Default::default(), MERGE)?;
+        made = as_a_base(session, merged)?;
     }
     Ok(made)
 }
@@ -796,9 +795,9 @@ fn common_tree(
 /// markers there, as git leaves them: no side has those lines, so a side that
 /// differs from the other there is asked for. Nothing merges with an `rwv.toml`
 /// the bases disagree on, and another file is as it was before both.
-fn as_a_base(session: &Session, tree: MergedTree) -> Result<MergedTree, VcsError> {
-    if !tree.has_conflict() {
-        return Ok(tree);
+fn as_a_base(session: &Session, tree: MergedTree) -> Result<Settled, VcsError> {
+    if let Some(settled) = Settled::of(tree.clone()) {
+        return Ok(settled);
     }
     let git = &session.git;
     let options = session.repo.store().merge_options();
@@ -815,7 +814,26 @@ fn as_a_base(session: &Session, tree: MergedTree) -> Result<MergedTree, VcsError
         };
         index::set(&mut held, &path, version);
     }
-    Ok(engine::tree_at(session, index::write_tree(git, &held)?))
+    let made = engine::tree_at(session, index::write_tree(git, &held)?);
+    Ok(Settled::of(made).expect("a tree git has is in no conflict"))
+}
+
+/// What `old` changed since `below`, made on `dest` by jj, and the three.
+fn made_again(
+    session: &Session,
+    [dest, below, old]: [&Commit; 3],
+    what: &str,
+) -> Result<(MergedTree, [Settled; 3]), VcsError> {
+    let tip = rwv_id(old.id());
+    let settled = |commit, tip| Settled::at(&session.git, what, commit, tip);
+    let terms = [
+        settled(dest, None)?,
+        settled(below, Some(&tip))?,
+        settled(old, None)?,
+    ];
+    let labels = [dest, below, old].map(Commit::conflict_label);
+    let made = three::merge(terms.each_ref(), labels, what)?;
+    Ok((made, terms))
 }
 
 /// `theirs` merged into `ours`, conflicts recorded.
@@ -826,27 +844,36 @@ pub(super) fn merged_tree(
     derived: &DerivedContentPolicy,
 ) -> Result<AsGit, VcsError> {
     let (a, b) = (session.commit(ours)?, session.commit(theirs)?);
-    let mut tx = session.transaction();
-    let repo = tx.repo_mut();
-    repo.index_commits(&[a.clone(), b.clone()])
-        .block_on()
-        .or_failed("read history")?;
-    let base = common_tree(session, repo, &[a.id().clone()], b.id())?;
-    let merged = MergedTree::merge(Merge::from_vec(vec![
-        (a.tree(), a.conflict_label()),
-        (base.clone(), "merged common ancestors".to_owned()),
-        (b.tree(), b.conflict_label()),
-    ]))
-    .block_on()
-    .or_failed("merge")?;
-    resolve_derived(
-        session,
-        merged,
-        (&base, &a.tree(), &b.tree()),
-        ["HEAD", "merged common ancestors", theirs.as_str()],
-        ours,
-        |driver| kept_side(derived, theirs, driver),
-    )
+    let bases = reach::merge_bases(&session.git, ours, theirs)?;
+    let labels = ["HEAD", "merged common ancestors", theirs.as_str()];
+    let holds_all = match (bases.contains(ours), bases.contains(theirs)) {
+        (true, _) => Some(&b),
+        (_, true) => Some(&a),
+        _ => None,
+    };
+    if let Some(holds_all) = holds_all {
+        return as_jj(session, holds_all.tree(), labels);
+    }
+    unsettled::refuse_terms(&session.git, MERGE, ours, theirs)?;
+    let (merged, terms) = {
+        let mut tx = session.transaction();
+        let repo = tx.repo_mut();
+        repo.index_commits(&[a.clone(), b.clone()])
+            .block_on()
+            .or_failed("read history")?;
+        let base = common_tree(session, repo, &[a.id().clone()], b.id())?;
+        let labels = [
+            a.conflict_label(),
+            "merged common ancestors".to_owned(),
+            b.conflict_label(),
+        ];
+        let settled = |commit| Settled::at(&session.git, MERGE, commit, None);
+        let terms = [settled(&a)?, base, settled(&b)?];
+        (three::merge(terms.each_ref(), labels, MERGE)?, terms)
+    };
+    resolve_derived(session, merged, terms.each_ref(), labels, ours, |driver| {
+        kept_side(derived, theirs, driver)
+    })
 }
 
 fn effect(state: &State, tip: &CommitId) -> Effect {
@@ -1115,6 +1142,21 @@ fn replay(
         mut recorded,
         left,
     } = progress;
+    let mut asked = Vec::new();
+    for step in &left {
+        if let Step::Pick(pick) = step {
+            let against = below(&session.commit(&pick.commit)?)?;
+            asked.push(Asked {
+                commit: pick.commit.clone(),
+                against: Some(rwv_id(against.id())),
+            });
+        }
+    }
+    unsettled::refuse(
+        &session.git,
+        "carry this branch's commits".to_owned(),
+        &asked,
+    )?;
     for (n, step) in left.iter().enumerate() {
         let id = match step {
             Step::Pick(pick) => &pick.commit,
@@ -1129,18 +1171,12 @@ fn replay(
         let old = session.commit(id)?;
         let below = below(&old)?;
         let dest = session.commit(&tip)?;
-        let tree = MergedTree::merge(Merge::from_vec(vec![
-            (dest.tree(), dest.conflict_label()),
-            (below.tree(), below.conflict_label()),
-            (old.tree(), old.conflict_label()),
-        ]))
-        .block_on()
-        .or_failed("replay a commit")?;
+        let (tree, terms) = made_again(&session, [&dest, &below, &old], "replay a commit")?;
         let name = picked_name(&session, &old)?;
         let merged = resolve_derived(
             &session,
             tree,
-            (&below.tree(), &dest.tree(), &old.tree()),
+            terms.each_ref(),
             ["HEAD", &format!("parent of {name}"), &name],
             &tip,
             |driver| kept_side(derived, id, driver),
@@ -1608,24 +1644,29 @@ fn copy(
     else {
         unreachable!("a copy's state is one");
     };
+    let what = || "copy these commits".to_owned();
+    unsettled::refuse(&session.git, what(), &[Asked::alone(stood.clone())])?;
+    let mut asked = Vec::new();
+    for id in &todo {
+        let against = copied_against(&session.commit(id)?, *mainline)?;
+        asked.push(Asked {
+            commit: id.clone(),
+            against: Some(rwv_id(against.id())),
+        });
+    }
+    unsettled::refuse(&session.git, what(), &asked)?;
     let mut tip = stood.clone();
     for (n, id) in todo.iter().enumerate() {
         let old = session.commit(id)?;
         let below = copied_against(&old, *mainline)?;
         let dest = session.commit(&tip)?;
-        let tree = MergedTree::merge(Merge::from_vec(vec![
-            (dest.tree(), dest.conflict_label()),
-            (below.tree(), below.conflict_label()),
-            (old.tree(), old.conflict_label()),
-        ]))
-        .block_on()
-        .or_failed("copy a commit")?;
+        let (tree, terms) = made_again(&session, [&dest, &below, &old], "copy a commit")?;
         let held = *conclude == Conclude::ByCore;
         let name = picked_name(&session, &old)?;
         let merged = resolve_derived(
             &session,
             tree,
-            (&below.tree(), &dest.tree(), &old.tree()),
+            terms.each_ref(),
             ["HEAD", &format!("parent of {name}"), &name],
             &tip,
             |driver| (held && driver == RWV_MERGE_DRIVER_NAME).then_some(Side::Ours),
@@ -2482,6 +2523,8 @@ pub(super) fn changed_tree(
 mod as_git_tests;
 #[cfg(test)]
 mod beside_git_tests;
+#[cfg(test)]
+mod carried_tests;
 #[cfg(test)]
 mod replay_tests;
 #[cfg(test)]

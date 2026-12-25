@@ -6,6 +6,18 @@ use super::{
     Annotation, Brought, CheckoutView, CommitId, Conflict, DerivedContentPolicy, Effect, RecordKey,
 };
 
+/// How one side of two comes to hold what the other brings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Joining {
+    /// The two are merged from what they both come of.
+    Merge,
+    /// The branch moves to the other side, or its own commits onto it.
+    Move,
+    /// The other side alone is copied onto the branch, its change taken
+    /// against its parent number `mainline`, or its first.
+    Copy { mainline: Option<usize> },
+}
+
 /// What to take into the branch the checkout is on, or, on a detached
 /// checkout, into HEAD. Every kind moves that one pointer only, and leaves
 /// what it rewrote in the record under its key.

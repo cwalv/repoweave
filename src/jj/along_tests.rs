@@ -351,6 +351,9 @@ fn a_branch_is_not_moved_to_a_commit_in_conflict() {
         &to.tree(),
     )
     .unwrap();
+    let super::engine::Along::Made(conflicted) = conflicted else {
+        panic!("nothing was in conflict before");
+    };
     assert!(conflicted.has_conflict());
     let mut tx = session.transaction();
     let made = tx
@@ -751,7 +754,7 @@ fn a_move_killed_at_any_of_its_stopping_points_is_ended_or_taken_back_by_the_nex
     }
     let test = "jj::along_tests::a_move_killed_at_any_of_its_stopping_points_is_ended_or_taken_back_by_the_next_open";
     let points = stopping_points();
-    let known = ["store-planned"]
+    let known = ["store-planned", "store-read"]
         .into_iter()
         .chain(STEPS.map(|(name, _)| name));
     assert_eq!(
@@ -935,6 +938,46 @@ fn undo_brings_back_files_and_index_as_the_move_found_them_and_undone_it_moves_t
         undone(&f, &again).unwrap_or_else(|e| panic!("{what}, and back: {e:?}"));
         assert_eq!(seen_as_stored(&f.dir), before, "{what}, and back");
     }
+}
+
+/// The checkout stands on a commit in conflict in `s`; the one it moves to, on
+/// top, settles that and changes the first line of `f`, whose last is edited.
+#[test]
+fn undo_brings_back_an_edit_onto_the_commit_in_conflict_it_was_made_on() {
+    let mut f = Fixture::first_line();
+    let git = gix::open(&f.dir).unwrap();
+    let ours = f.commit_on(&f.from, "s", "ours\n");
+    let theirs = f.commit_on(&f.from, "s", "theirs\n");
+    let sides = [&ours, &f.from, &theirs].map(|on| {
+        super::present::blobs::tree_of(&git, on)
+            .unwrap()
+            .to_string()
+    });
+    let who = "Ann <ann@example.com> 1700000000 +0000";
+    let open = format!(
+        "tree {}\nparent {}\nauthor {who}\ncommitter {who}\njj:trees {}\n\nopen\n",
+        sides[0],
+        f.from,
+        sides.join(" ")
+    );
+    let open = gix::prelude::Write::write_buf(&git, gix::objs::Kind::Commit, open.as_bytes());
+    let open = super::commit_id(open.unwrap());
+    f.git(&["merge", "-q", "--ff-only", open.as_str()]);
+    let settled = f.commit_on(&open, "s", "both\n");
+    f.to = f.commit_on(&settled, "f", &lines(&[(1, "in")]));
+    f.from = open;
+    f.edit("f", &lines(&[(9, "mine")])).git(&["add", "f"]);
+    f.edit("f", &lines(&[(8, "more"), (9, "mine")]));
+    let before = seen(&f.dir);
+    let (done, entry) = f.logged();
+    done.unwrap();
+    f.moved();
+    let both = lines(&[(1, "in"), (8, "more"), (9, "mine")]);
+    assert_eq!((f.read("f"), f.read("s")), (both, "both\n".to_owned()));
+
+    undone(&f, &entry.unwrap()).unwrap();
+
+    assert_eq!(seen(&f.dir), before);
 }
 
 #[test]

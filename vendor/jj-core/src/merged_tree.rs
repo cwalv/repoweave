@@ -70,6 +70,9 @@ pub struct MergedTree {
     store: Arc<Store>,
     tree_ids: Merge<TreeId>,
     labels: ConflictLabels,
+    /// The trees with a conflict in them that a merge not resolved yet was made
+    /// of; `None` for any other tree.
+    merge_of: Option<Vec<Merge<TreeId>>>,
 }
 
 impl fmt::Debug for MergedTree {
@@ -88,6 +91,7 @@ impl MergedTree {
             store,
             tree_ids: Merge::resolved(tree_id),
             labels: ConflictLabels::unlabeled(),
+            merge_of: None,
         }
     }
 
@@ -100,6 +104,7 @@ impl MergedTree {
             store,
             tree_ids,
             labels,
+            merge_of: None,
         }
     }
 
@@ -173,9 +178,10 @@ impl MergedTree {
     /// one, is asked about what is left.
     pub async fn resolve(self) -> BackendResult<Self> {
         let came = Arc::new(self.tree_ids.clone());
+        let conflicted = self.merge_of.unwrap_or_default();
         let mut merged = merge_trees(&self.store, &came, self.tree_ids).await?;
         if !merged.is_resolved()
-            && let Some(answer) = self.store.second_opinion(&came)?
+            && let Some(answer) = self.store.second_opinion(&came, &conflicted)?
         {
             merged = merge_trees(&self.store, &came, answer).await?;
         }
@@ -201,6 +207,7 @@ impl MergedTree {
             store: self.store,
             tree_ids: simplified,
             labels: simplified_labels,
+            merge_of: None,
         })
     }
 
@@ -403,6 +410,14 @@ impl MergedTree {
                 .all_equal()
         );
         let store = merge.first().0.store().clone();
+        let mut conflicted = Vec::new();
+        for (tree, _) in merge.iter() {
+            match &tree.merge_of {
+                Some(of) => conflicted.extend(of.iter().cloned()),
+                None if tree.has_conflict() => conflicted.push(tree.tree_ids.clone()),
+                None => {}
+            }
+        }
         let flattened_labels = ConflictLabels::from_merge(
             merge
                 .map(|(tree, label)| tree.labels_by_term(label))
@@ -414,7 +429,10 @@ impl MergedTree {
             .flatten();
 
         let (labels, tree_ids) = flattened_labels.simplify_with(&flattened_tree_ids);
-        Self::new(store, tree_ids, labels)
+        Self {
+            merge_of: Some(conflicted),
+            ..Self::new(store, tree_ids, labels)
+        }
     }
 }
 
@@ -1009,7 +1027,9 @@ mod tests {
     }
 
     type About = Box<
-        dyn Fn(&Arc<Store>, &Merge<TreeId>) -> BackendResult<Option<Merge<TreeId>>> + Send + Sync,
+        dyn Fn(&Arc<Store>, &Merge<TreeId>, &[Merge<TreeId>]) -> BackendResult<Option<Merge<TreeId>>>
+            + Send
+            + Sync,
     >;
 
     fn leaving(paths: &'static [&'static str], about: About) -> SecondOpinion {
@@ -1063,7 +1083,7 @@ mod tests {
         let count = asked.clone();
         set(
             &store,
-            Box::new(move |_, _| {
+            Box::new(move |_, _, _| {
                 count.fetch_add(1, Ordering::Relaxed);
                 Ok(None)
             }),
@@ -1077,7 +1097,7 @@ mod tests {
     #[test]
     fn test_second_opinion_not_asked_where_resolved() {
         let store = store();
-        set(&store, Box::new(|_, _| panic!("asked about a clean merge")));
+        set(&store, Box::new(|_, _, _| panic!("asked about a clean merge")));
         let clean = terms(
             &store,
             [&[("f", "new")], &[("f", "old")], &[("f", "old"), ("g", "g")]],
@@ -1094,7 +1114,7 @@ mod tests {
         let keep = got.clone();
         set(
             &store,
-            Box::new(move |_, merge| {
+            Box::new(move |_, merge, _| {
                 *keep.lock().unwrap() = Some(merge.clone());
                 Ok(None)
             }),
@@ -1105,13 +1125,37 @@ mod tests {
     }
 
     #[test]
+    fn test_second_opinion_gets_the_trees_in_conflict() {
+        let store = store();
+        let got = Arc::new(Mutex::new(None));
+        let keep = got.clone();
+        set(
+            &store,
+            Box::new(move |_, _, conflicted| {
+                *keep.lock().unwrap() = Some(conflicted.to_vec());
+                Ok(None)
+            }),
+        );
+        let of = |text| MergedTree::resolved(store.clone(), tree(&store, &[("f", text)]));
+        let merge = |terms: [MergedTree; 3]| {
+            let terms = terms.map(|tree| (tree, String::new()));
+            MergedTree::merge(Merge::from_vec(terms.to_vec())).block_on().unwrap()
+        };
+        let open = merge([of("a"), of("b"), of("c")]);
+        assert_eq!(got.lock().unwrap().take(), Some(vec![]));
+        let above = merge([of("a"), open.clone(), of("d")]);
+        assert_eq!(above.tree_ids().num_sides(), 2);
+        assert_eq!(got.lock().unwrap().take(), Some(vec![open.into_tree_ids()]));
+    }
+
+    #[test]
     fn test_second_opinion_resolves() {
         let store = store();
         let answer = tree(&store, &[("f", "both")]);
         let given = answer.clone();
         set(
             &store,
-            Box::new(move |_, _| Ok(Some(Merge::resolved(given.clone())))),
+            Box::new(move |_, _, _| Ok(Some(Merge::resolved(given.clone())))),
         );
         let resolved = resolve(&store, &conflicted(&store)).unwrap();
         assert_eq!(resolved.tree_ids(), &Merge::resolved(answer));
@@ -1124,7 +1168,7 @@ mod tests {
         // `f` stays a conflict, and `k` is left to be merged.
         set(
             &store,
-            Box::new(|store, _| {
+            Box::new(|store, _, _| {
                 Ok(Some(terms(
                     store,
                     [
@@ -1158,7 +1202,7 @@ mod tests {
                 keep.lock().unwrap().push(merge.clone());
                 Ok(false)
             }),
-            about: Box::new(|store, _| {
+            about: Box::new(|store, _, _| {
                 Ok(Some(terms(
                     store,
                     [
@@ -1183,7 +1227,7 @@ mod tests {
         let store = store();
         set(
             &store,
-            Box::new(|store, _| {
+            Box::new(|store, _, _| {
                 let sides: [&[(&str, &str)]; 5] =
                     [&[("f", "1")], &[], &[("f", "2")], &[], &[("f", "3")]];
                 Ok(Some(terms(store, sides)))
@@ -1197,7 +1241,7 @@ mod tests {
         let store = store();
         set(
             &store,
-            Box::new(|_, _| Err(BackendError::Unsupported("asked".to_owned()))),
+            Box::new(|_, _, _| Err(BackendError::Unsupported("asked".to_owned()))),
         );
         let failed = resolve(&store, &conflicted(&store)).unwrap_err();
         assert!(matches!(failed, BackendError::Unsupported(why) if why == "asked"));
@@ -1206,8 +1250,8 @@ mod tests {
     #[test]
     fn test_second_opinion_is_set_once() {
         let store = store();
-        set(&store, Box::new(|_, _| Ok(None)));
-        let again = leaving(&[], Box::new(|_, _| Ok(None)));
+        set(&store, Box::new(|_, _, _| Ok(None)));
+        let again = leaving(&[], Box::new(|_, _, _| Ok(None)));
         assert!(store.set_second_opinion(again).is_err());
     }
 
@@ -1248,7 +1292,7 @@ mod tests {
         let store = store();
         let asked = Arc::new(Mutex::new(vec![]));
         let keep = asked.clone();
-        let about: About = Box::new(move |_, merge| {
+        let about: About = Box::new(move |_, merge, _| {
             keep.lock().unwrap().push(merge.clone());
             Ok(None)
         });
@@ -1261,7 +1305,7 @@ mod tests {
     #[test]
     fn test_path_left_stays_left_in_the_answer() {
         let store = store();
-        let about: About = Box::new(|_, merge| Ok(Some(merge.clone())));
+        let about: About = Box::new(|_, merge, _| Ok(Some(merge.clone())));
         assert!(store.set_second_opinion(leaving(&["k"], about)).is_ok());
         let resolved = resolve(&store, &clean(&store)).unwrap();
         assert_eq!(resolved.tree_ids(), &clean_but_for_k(&store));
@@ -1278,7 +1322,7 @@ mod tests {
                 keep.lock().unwrap().push((merge.clone(), path));
                 Ok(false)
             }),
-            about: Box::new(|_, _| Ok(None)),
+            about: Box::new(|_, _, _| Ok(None)),
         };
         assert!(store.set_second_opinion(opinion).is_ok());
         let same_change = terms(

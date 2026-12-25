@@ -11,6 +11,8 @@ mod fetch_unconfirmed_cause_test;
 mod git_stdout_fidelity_test;
 #[cfg(feature = "jj-engine")]
 mod jj_changed_checkout_test;
+#[cfg(feature = "jj-engine")]
+mod jj_commit_in_conflict_test;
 #[cfg(all(feature = "jj-engine", unix))]
 mod jj_encoded_file_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]

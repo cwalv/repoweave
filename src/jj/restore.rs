@@ -6,9 +6,10 @@ use super::engine::{index_entries, Session, Settle};
 use super::present::head::{self, RefMove};
 use super::present::index;
 use super::present::names::Names;
+use super::present::unsettled::AtOpen;
 use super::store::{holders, JjStore};
 use super::write::Said;
-use super::{gix_at, integrate, long_paths, records};
+use super::{failed, gix_at, integrate, long_paths, records};
 use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
@@ -261,8 +262,8 @@ pub(super) fn plan(store: &JjStore, targets: Vec<RestoreTarget>) -> Result<Resto
     Ok(RestorePlan { lines, steps })
 }
 
-/// The files `to` has, and `from` or the index lacks, that something
-/// untracked stands in place of, ignored or not.
+/// What git does not track, ignored or not, in place of a file `to` has and
+/// `from` or the index lacks, or of one in conflict in either.
 pub(super) fn in_the_way(
     git: &gix::Repository,
     from: Option<&CommitId>,
@@ -276,10 +277,19 @@ pub(super) fn in_the_way(
     let top = git.workdir().expect("a checkout has files");
     let names = Names::new(top, have.keys());
     let added = index::entries_of(git, to)?.into_keys();
-    let found: BTreeSet<String> = added
+    let mut found: BTreeSet<String> = added
         .filter(|path| !have.contains_key(path))
         .flat_map(|path| names.strangers(&path))
         .collect();
+    for path in AtOpen::between(git, from, Some(to))?.strangers() {
+        let stands = top.join(&path).symlink_metadata();
+        let can_be_kept = |kind: std::fs::FileType| kind.is_file() || kind.is_symlink();
+        if !stands.is_ok_and(|meta| can_be_kept(meta.file_type())) {
+            let why = "it is neither a file nor a link, and no restore point holds it: move it out";
+            return Err(failed(format!("keep {}", top.join(&path).display()), why));
+        }
+        found.insert(path);
+    }
     Ok(found.into_iter().collect())
 }
 

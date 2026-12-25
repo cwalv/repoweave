@@ -94,7 +94,7 @@ src/check.rs	missing-lock-merge-driver config absent	-	1
 src/check.rs	repair-target-changed	tests/doctor/repair_target_changed_test.rs	2
 src/check.rs	unknown-finding-kind	-	1
 src/check.rs	unparseable-project malformed	tests/docs/doc_claims_upgrade_ladder_test.rs	1
-src/cherry_pick.rs	(untokened:owed)	-	4
+src/cherry_pick.rs	(untokened:owed)	-	5
 src/cherry_pick.rs	edits rwv.toml or rwv.lock uncommitted	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/cherry_pick.rs	head-not-on-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/cherry_pick.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
@@ -142,7 +142,7 @@ src/engine.rs	operation-on-other-engine	tests/sync/engine_choice_test.rs	1
 src/explain.rs	ambiguous-explain-token	-	1
 src/explain.rs	no-explain-entry	tests/docs/explain_schema_test.rs	4
 src/feature_sync.rs	(untokened:environment-passthrough)	-	6
-src/feature_sync.rs	(untokened:owed)	-	1
+src/feature_sync.rs	(untokened:owed)	-	2
 src/feature_sync.rs	checkout in another workspace	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/feature_sync.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	4
 src/feature_sync.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
@@ -215,6 +215,7 @@ src/lock_commit.rs	(untokened:owed)	-	1
 src/lock_driver.rs	(untokened:hook-input)	-	1
 src/lock_driver.rs	edits lock unresolved	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/log.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/manifest.rs	(untokened:environment-passthrough)	-	1
 src/manifest.rs	(untokened:internal-invariant)	-	1
 src/manifest.rs	(untokened:owed)	-	1
 src/manifest/edit.rs	(untokened:internal-invariant)	-	6
@@ -294,7 +295,7 @@ src/pins.rs	pin unpinned	tests/doctor/benign_staleness_test.rs	2
 src/plugins.rs	(untokened:environment-passthrough)	-	1
 src/plugins.rs	unknown-verb	tests/vcs/vcs_tool_floor_test.rs	2
 src/project_merge.rs	(untokened:internal-invariant)	-	5
-src/project_merge.rs	(untokened:owed)	-	1
+src/project_merge.rs	(untokened:owed)	-	2
 src/project_merge.rs	edits replay differs	tests/kill_matrix/kill_matrix_test.rs	1
 src/project_merge.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	1
 src/project_merge.rs	pin unmerged	tests/scenario/scenario_harness_test/scenarios.rs	1

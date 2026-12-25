@@ -17,7 +17,9 @@ use crate::refusal::RefusalKind;
 use crate::renamed_files::RenamedInOutput;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::DerivedContentPolicy;
-use crate::vcs::{project_vcs, vcs_for, CommitId, RawRefName, ResolvedRevisionId, Vcs, VcsError};
+use crate::vcs::{
+    project_vcs, vcs_for, CommitId, Joining, RawRefName, ResolvedRevisionId, Vcs, VcsError,
+};
 use crate::verbs::meaning::Why;
 use crate::workspace::{project_dir, WorkspaceContext};
 use std::collections::BTreeMap;
@@ -110,6 +112,46 @@ pub(crate) fn member_merges_planned(
         &merged_declared,
     );
     Ok(Some((manifest, merging)))
+}
+
+/// Refuse a merge of `merging` where a member's two sides come of a commit in
+/// conflict.
+pub(crate) fn refuse_unsettled_members(
+    views: &crate::views::Views,
+    root: &Path,
+    merging: &[MemberMerge],
+) -> anyhow::Result<()> {
+    for member in merging {
+        let (dir, vcs) = (
+            root.join(member.path.as_path()),
+            vcs_for(member.entry.vcs_type),
+        );
+        if !views.handle(&*vcs, &dir).is_ok() {
+            continue;
+        }
+        let head = views.head(&*vcs, &dir)?;
+        refuse_to_join(
+            (&*vcs, views, &dir),
+            &member.path,
+            (head.id(), &member.first),
+            Joining::Merge,
+        )?;
+    }
+    Ok(())
+}
+
+/// Refuse to bring `theirs` to `ours` in the checkout where a commit in
+/// conflict would come in, or be merged from.
+pub(crate) fn refuse_to_join(
+    (vcs, views, dir): (&dyn Vcs, &crate::views::Views, &Path),
+    what: &impl std::fmt::Display,
+    (ours, theirs): (&CommitId, &CommitId),
+    by: Joining,
+) -> anyhow::Result<()> {
+    views
+        .store_handle(vcs, dir)?
+        .refuse_to_join(ours, theirs, by)
+        .map_err(|e| crate::untokened!(Owed, "{what}: {e:#}"))
 }
 
 /// Where the merged files are read from.

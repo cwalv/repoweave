@@ -6,7 +6,7 @@ use crate::vcs::{CommitId, Range, Vcs as _, VcsError};
 
 fn judged(repo: &Repo, tip: &CommitId) -> Result<(), VcsError> {
     let store = JjVcs.open_store(&repo.dir).unwrap();
-    store.refuse_unconverted(&Range::beyond(tip, &repo.two))
+    store.refuse_unlandable(&Range::beyond(tip, &repo.two))
 }
 
 fn assert_refused(repo: &Repo, tip: &CommitId, commit: &CommitId, path: &str) {
@@ -167,5 +167,5 @@ fn a_clone_that_holds_no_parent_of_a_jj_commit_lets_it_through() {
     );
     let tip = CommitId::parse(&git(&shallow, &["rev-parse", "HEAD"])).unwrap();
     let store = JjVcs.open_store(&shallow).unwrap();
-    store.refuse_unconverted(&Range::only(&tip)).unwrap();
+    store.refuse_unlandable(&Range::only(&tip)).unwrap();
 }

@@ -13,7 +13,9 @@ published on crates.io, with these differences:
 - src/tree_merge.rs: a path that is not to be merged by its content stays a
   conflict.
 - src/merged_tree.rs: `MergedTree::resolve()` asks it, and takes a clean or a
-  less conflicted answer. Tests of this were added.
+  less conflicted answer. `MergedTree::merge_no_resolve()` keeps which of the
+  trees it merges have a conflict in them, for whoever is asked. Tests of this
+  were added.
 - Cargo.toml: an empty `[workspace]` table keeps the crate out of any workspace
   it stands in.
 - NOTICE: this file.

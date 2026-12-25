@@ -1744,6 +1744,40 @@ const ALLOWLIST: &[Allowed] = &[
             nothing of a person's can stand there.",
     },
     Allowed {
+        file: "jj/integrate/carried_tests.rs",
+        pattern: "\"checkout\"",
+        count: 6,
+        callers: &[],
+        justification: "test-only: stands on the next stack to carry, side to merge or \
+            branch for jj to move, in a \
+            repository the test made in its own temporary directory; \
+            nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/integrate/carried_tests.rs",
+        pattern: "\"clean\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: takes away what the last deed left untracked, in a repository the test made in its \
+            own temporary directory; nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/integrate/carried_tests.rs",
+        pattern: "remove_dir_all",
+        count: 1,
+        callers: &[],
+        justification: "test-only: puts an edit where a folder of the fixture stands, in a repository the test made in its \
+            own temporary directory; nothing of a person's can stand there.",
+    },
+    Allowed {
+        file: "jj/integrate/carried_tests.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "test-only: puts an edit where a file of the fixture stands, in a repository the test made in its \
+            own temporary directory; nothing of a person's can stand there.",
+    },
+    Allowed {
         file: "jj/integrate/replay_tests.rs",
         pattern: "\"--hard\"",
         count: 2,

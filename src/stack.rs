@@ -161,6 +161,9 @@ pub(crate) struct Stack {
     pub(crate) uncarried: Vec<Uncarried>,
     pub(crate) landed: Vec<Landed>,
     pub(crate) left: Vec<Left>,
+    /// Those not carried since a commit of theirs is in conflict, each said
+    /// with the way to settle it.
+    pub(crate) unsettled: Vec<String>,
 }
 
 /// The dependents a rewrite of `w`'s branches would carry, parents first, and
@@ -325,6 +328,15 @@ pub(crate) fn walk(
             } else {
                 None
             };
+            if why.is_none() {
+                if let Some(said) = unsettled(views, repos, &parent, &parent_moved, &tips)? {
+                    stack.unsettled.push(format!(
+                        "'{dependent}' is not carried along: {said}; then {}",
+                        carry_it_yourself(repos, &dependent)
+                    ));
+                    continue;
+                }
+            }
             match why {
                 Some(why) => stack.uncarried.push(Uncarried {
                     dependent,
@@ -345,6 +357,50 @@ pub(crate) fn walk(
         }
     }
     Ok(stack)
+}
+
+/// The first commit a dependent holds at `tips` beyond its parent's that is in
+/// conflict, said with its repo.
+fn unsettled(
+    views: &crate::views::Views,
+    repos: &Repos<'_>,
+    parent: &BranchName,
+    parent_moved: &[(RepoKey, CommitId)],
+    tips: &[(RepoKey, CommitId)],
+) -> anyhow::Result<Option<String>> {
+    for (repo, tip) in tips {
+        let (dir, vcs) = (repos.dir(repo), repos.vcs(repo)?);
+        let old = parent_moved.iter().find(|(moved, _)| moved == repo);
+        let old = match old {
+            Some((_, old)) => Some(old.clone()),
+            None => views
+                .store(vcs.as_ref(), &dir)?
+                .resolved_tip(&RawRefName::new(parent.as_str()))
+                .map(|tip| tip.id().clone()),
+        };
+        let Some(old) = old else { continue };
+        let store = views.store_handle(vcs.as_ref(), &dir)?;
+        let own = store
+            .history()
+            .commits(&crate::vcs::Range::beyond(tip, &old))?;
+        let own = own.into_iter().rev().filter(|c| c.parents.len() <= 1);
+        let own: Vec<CommitId> = own.map(|c| c.id).collect();
+        if let Some(said) = store.unsettled(&own, None)? {
+            return Ok(Some(format!("in {}, {said}", repos.label(repo))));
+        }
+    }
+    Ok(None)
+}
+
+fn carry_it_yourself(repos: &Repos<'_>, dependent: &BranchName) -> String {
+    let dependent = dependent.as_str();
+    let name = dependent
+        .strip_prefix(&format!("{}--", repos.project))
+        .unwrap_or(dependent);
+    format!(
+        "open it in a workweave and run `rwv sync` there:\n  rwv workweave create {name} --branch \
+         {dependent}"
+    )
 }
 
 /// Where a dependent checked out in another workspace is left rather than
@@ -1271,7 +1327,7 @@ impl Carrier<'_> {
             .map(|repo| self.repos.dir(&repo))
             .collect();
         views.waited_over(&waited_over);
-        let mut held = Vec::new();
+        let mut held = stack.unsettled.clone();
         for carry in &stack.carried {
             let mut tips = carry.tips.clone();
             tips.sort_by_key(|(repo, _)| *repo == RepoKey::Project);
@@ -1421,17 +1477,13 @@ impl Carrier<'_> {
                 crate::vcs::RecordRelease::All,
             )?;
         }
-        let dependent = carry.dependent.as_str();
-        let name = dependent
-            .strip_prefix(&format!("{}--", self.repos.project))
-            .unwrap_or(dependent);
         Ok(format!(
-            "{}: '{dependent}' is not carried along: replayed onto '{}', its rwv.toml differs \
-             from the merge of the values ({entry}); to carry it yourself, open it in a \
-             workweave and run `rwv sync` there:\n  rwv workweave create {name} --branch \
-             {dependent}",
+            "{}: '{}' is not carried along: replayed onto '{}', its rwv.toml differs from the \
+             merge of the values ({entry}); to carry it yourself, {}",
             self.repos.label(&RepoKey::Project),
-            carry.parent
+            carry.dependent,
+            carry.parent,
+            carry_it_yourself(&self.repos, &carry.dependent)
         ))
     }
 

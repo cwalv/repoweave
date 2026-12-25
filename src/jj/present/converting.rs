@@ -477,6 +477,22 @@ pub(in crate::jj) fn commit_holding(store: &Arc<Store>, tree: &MergedTree) -> Co
     Commit::new(store.clone(), root.id().clone(), data.into())
 }
 
+/// `found`, a snapshot on `was`, as a merge of as many sides: jj drops those
+/// left equal, and a file read again as in conflict has a value for each.
+fn with_the_sides_of(was: &MergedTree, found: &MergedTree) -> MergedTree {
+    let (sides, ids) = (was.tree_ids().num_sides(), found.tree_ids());
+    if ids.num_sides() >= sides {
+        return found.clone();
+    }
+    let mut ids: Vec<_> = ids.iter().cloned().collect();
+    ids.resize(sides * 2 - 1, ids[0].clone());
+    MergedTree::new(
+        found.store().clone(),
+        Merge::from_vec(ids),
+        was.labels().clone(),
+    )
+}
+
 fn files_in_conflict(tree: &MergedTree) -> BTreeSet<String> {
     tree.conflicts()
         .map(|(path, _)| path.as_internal_file_string().to_owned())
@@ -573,7 +589,7 @@ impl LockedCopy {
         found: MergedTree,
     ) -> Result<MergedTree, VcsError> {
         let was = &self.at;
-        let mut read = MergedTreeBuilder::new(found.clone());
+        let mut values = Vec::new();
         for path in &conversion.as_stored {
             let converter = &mut conversion.converter;
             if !converter.rewrites(path)? {
@@ -633,7 +649,16 @@ impl LockedCopy {
                 Err(now) if now == shown.unsimplified_ids => before,
                 Err(now) => before.with_new_file_ids(&now),
             };
-            read.set_or_remove_merge(at, value).or_failed(&what)?;
+            values.push((at, value));
+        }
+        let is_open = values.iter().any(|(_, value)| !value.is_resolved());
+        let mut read = MergedTreeBuilder::new(match is_open {
+            true => with_the_sides_of(was, &found),
+            false => found,
+        });
+        for (at, value) in values {
+            read.set_or_remove_merge(at, value)
+                .or_failed("read the conflicts")?;
         }
         read.write_tree().block_on().or_failed("read the conflicts")
     }

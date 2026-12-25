@@ -2,11 +2,11 @@
 //! them into its commit of the files, and leaves the files on disk for whoever
 //! opens the checkout next.
 
-use super::engine::{self, in_the_way, rwv_id, Session};
+use super::engine::{self, in_the_way, rwv_id, Along, Session};
 use super::moved_elsewhere::conflicts_of;
 use super::present::names::Names;
 use super::present::{converting, index, status};
-use super::write::{paths_between, refuse_unreplaceable};
+use super::write::{named_in_the_way, paths_between, refuse_unreplaceable};
 use super::{long_paths, other_versions, OrFailed};
 use crate::vcs::VcsError;
 use jj_lib::backend::CommitId;
@@ -76,7 +76,9 @@ impl Changed {
         left: &MergedTree,
         onto: &MergedTree,
     ) -> Result<Option<Self>, VcsError> {
-        let from = engine::along(&self.from, left, onto)?;
+        let Along::Made(from) = engine::along(&self.from, left, onto)? else {
+            return Err(super::failed(WHAT, "what they were is in conflict"));
+        };
         let is_all = from.tree_ids() == self.now.tree_ids();
         Ok((!is_all).then_some(Self { from, ..self }))
     }
@@ -90,7 +92,12 @@ impl Changed {
         if self.is_before_a_move {
             return Ok(Beside::Later);
         }
-        let both = engine::along(files, &self.from, &self.now.tree())?;
+        let now = self.now.tree();
+        let both = match engine::along(files, &self.from, &now)? {
+            Along::Made(both) => both,
+            Along::Meet(_) => return Ok(Beside::Theirs(paths(&self.from, &now)?)),
+            Along::Clash(paths) => return Ok(Beside::Theirs(paths)),
+        };
         let mut met = Vec::new();
         for path in conflicts_of(&both) {
             let at = RepoPathBuf::from_internal_string(path.as_str()).or_failed(WHAT)?;
@@ -259,10 +266,10 @@ impl Session {
         let stats = locked.check_out(to).block_on().or_failed(WHAT)?;
         match stats.skipped_files {
             0 => Ok(()),
-            left => Err(super::failed(
-                WHAT,
-                format!("{left} files stand in the way"),
-            )),
+            _ => {
+                let held = named_in_the_way(git, &to.tree(), &moved)?;
+                Err(super::failed(WHAT, held))
+            }
         }
     }
 }

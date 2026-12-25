@@ -2138,6 +2138,39 @@ fn unknown_keys(content: &str, document: &toml::Table) -> Vec<UnknownKey> {
         .collect()
 }
 
+/// `failed`, which `content` at `path` fails to parse with, or, where it holds
+/// the markers of a commit in conflict that is checked out there, the way out of
+/// that: no other remedy leads anywhere before.
+fn in_conflict_or(
+    failed: anyhow::Error,
+    content: &str,
+    path: &Path,
+    file: crate::vcs::Args,
+) -> anyhow::Error {
+    let settle = || {
+        let dir = path.parent()?;
+        let vcs = crate::vcs::project_vcs();
+        let checkout = vcs.open(dir).ok()?;
+        let at = checkout.at_rest().ok()??.commit()?.clone();
+        checkout.store().unsettled(&[at], None).ok()?
+    };
+    let has_markers = content.lines().any(|line| line.starts_with("<<<<<<<"));
+    let Some(settle) = has_markers.then(settle).flatten() else {
+        return failed;
+    };
+    let one_side = crate::vcs::spelled_in(
+        crate::vcs::project_vcs().as_ref(),
+        crate::vcs::Action::PutBackCommitted(file),
+        path.parent().unwrap_or(path),
+    );
+    let cause = failed.root_cause();
+    crate::untokened!(EnvironmentPassthrough, "{cause}").context(format!(
+        "it holds the markers of a conflict. Where an rwv command brought the files here, \
+         `rwv undo` takes that back. Or go on: `{one_side}` shows one side of it, \
+         which every command reads. {settle}"
+    ))
+}
+
 impl Manifest {
     /// The manifest's name inside a project directory.
     ///
@@ -2329,7 +2362,7 @@ impl Manifest {
                 path: Some(path.to_path_buf()),
                 ..unknown
             }),
-            Err(e) => e.context(format!(
+            Err(e) => in_conflict_or(e, &content, path, &[Self::FILE_NAME]).context(format!(
                 "failed to parse {} at {}",
                 Self::FILE_NAME,
                 path.display()
@@ -2814,6 +2847,7 @@ impl LockFile {
             return Err(refusal);
         }
         Self::from_json_str(&content)
+            .map_err(|e| in_conflict_or(e, &content, at, &[Self::FILE_NAME]))
             .with_context(|| format!("failed to parse rwv.lock at {shown}"))
     }
 

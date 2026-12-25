@@ -6,7 +6,10 @@ use super::integrate::{self, At, Fresh};
 use super::present::filters::Converter;
 use super::present::head::RefMove;
 use super::present::names::{self, Names};
-use super::present::{blobs, config, head, hooks, index, sparse, status, stops, unsupported};
+use super::present::unsettled::{but_jjs_own, AtOpen};
+use super::present::{
+    blobs, config, head, hooks, index, sparse, status, stops, unsettled, unsupported,
+};
 use super::write::{Recording, Said};
 use super::{gix_at, hold, moved_elsewhere, other_versions, records, set_aside, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
@@ -314,8 +317,9 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
             &on,
         )?,
     };
-    if stopped.is_some() {
-        status::marker_lines(&repo, on.commit(), &mut edits)?;
+    match stopped.is_some() {
+        true => status::marker_lines(&repo, on.commit(), &mut edits)?,
+        false => edits = but_jjs_own(&repo, on.commit(), edits)?,
     }
     let stop_stood = integrate::branch_at_stop(git_dir)?;
     let standing = standing(&repo, &on, &edits, stop_stood)?;
@@ -476,6 +480,14 @@ impl JjCheckout {
         }
     }
 
+    /// What a move from `from` to `to` cannot take along: what is somebody's
+    /// at a file jj holds in conflict in one of them.
+    fn meeting(&self, from: Option<&CommitId>, to: &CommitId) -> Result<Vec<Held>, VcsError> {
+        let git = gix_at(&self.dir)?;
+        let met = AtOpen::between(&git, from, Some(to))?.held();
+        status::telling_ignored(&git, met)
+    }
+
     /// Each edit or untracked file standing on a path that `changed` from
     /// `start`.
     fn blocking(
@@ -530,7 +542,10 @@ impl JjCheckout {
     ) -> Result<BringPlan, VcsError> {
         let repo = gix_at(&self.dir)?;
         let changed = blobs::changes_between(&repo, from, Some(target))?;
-        let held = self.blocking(seen, from, &changed)?;
+        let mut held = self.blocking(seen, from, &changed)?;
+        held.extend(self.meeting(from, target)?);
+        held.sort_by(|a, b| a.path.cmp(&b.path));
+        held.dedup_by(|a, b| a.path == b.path);
         Ok(BringPlan {
             seen: seen.clone(),
             to,
@@ -608,6 +623,12 @@ impl JjCheckout {
                 path,
                 why: HeldWhy::Unresolved,
             }));
+        }
+        for met in self.meeting(Some(files_at), tip)? {
+            if !held.iter().any(|held| held.path == met.path) {
+                writes.retain(|path| *path != met.path);
+                held.push(met);
+            }
         }
         Ok(BringPlan {
             seen: seen.clone(),
@@ -1184,8 +1205,13 @@ impl CheckoutOps for JjCheckout {
         records::keep_files(self.store.id(), &self.dir, seen, None, &[])
     }
 
-    fn refuse_unstorable_edits(&self, seen: &CheckoutView) -> Result<(), VcsError> {
+    fn refuse_edits_it_cannot_move(
+        &self,
+        seen: &CheckoutView,
+        to: &CommitId,
+    ) -> Result<(), VcsError> {
         let repo = gix_at(&self.dir)?;
+        unsettled::refuse_somebodys(&repo, seen.on.commit(), Some(to))?;
         let state = index::open(&repo)?;
         let mut converter = Converter::beside(&repo, &state)?;
         let mut files = index::Files::of(&repo, &state)?;

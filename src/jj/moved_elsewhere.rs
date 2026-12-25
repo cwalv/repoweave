@@ -4,14 +4,14 @@
 //! the checkout next.
 
 use super::changed_elsewhere::Changed;
-use super::engine::{self, in_the_way_between, jj_id, rwv_id, Session, Settle};
+use super::engine::{self, in_the_way_between, jj_id, rwv_id, Along, Session, Settle};
+use super::present::unsettled::{self, Asked};
 use super::present::{head, index, stops};
 use super::write::Said;
 use super::{commit_id, failed, gix_at, other_versions, pending, waiting, OrFailed};
 use crate::git::shared::checkout_record;
 use crate::vcs::{CommitId, Held, HeldWhy, On, RawRefName, VcsError, Why};
 use gix::bstr::ByteSlice as _;
-use jj_lib::merge::Merge;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::WorkspaceName;
@@ -252,7 +252,7 @@ impl Session {
     /// Bring the files, the index and HEAD to `to`, with the edits made since
     /// HEAD's commit. A refusal writes none of them, nor jj's record of them.
     /// `changed` is jj's commit of the files as it moved them along.
-    pub(super) fn follow(&mut self, to: On, changed: Option<Changed>) -> Result<(), VcsError> {
+    pub(super) fn follow(&mut self, to: On, mut changed: Option<Changed>) -> Result<(), VcsError> {
         let from = head::on(&self.git)?.commit().cloned();
         let left = match &from {
             Some(from) => self.commit(from)?,
@@ -263,40 +263,53 @@ impl Session {
             None => self.repo.store().root_commit().block_on(),
         };
         let onto = target.tree();
-        if onto.has_conflict() {
-            return Err(failed(
+        if let Some(at) = to.commit() {
+            unsettled::refuse(
+                &self.git,
                 format!("bring {} to where jj moved it", self.dir().display()),
-                format!(
-                    "the commit there is in conflict in {}; resolve it with jj first",
-                    conflicts_of(&onto).join(", ")
-                ),
-            ));
+                &[Asked::alone(at.clone())],
+            )?;
         }
+        unsettled::refuse_somebodys(&self.git, from.as_ref(), to.commit())?;
+        let files = self.files_since(&left, false)?;
+        let held = |paths: Vec<String>, why: HeldWhy| {
+            let held = paths.into_iter().map(|path| Held { path, why });
+            held.collect::<Vec<_>>()
+        };
+        let unresolved = engine::unresolved(&files, &left.tree())?;
+        if !unresolved.is_empty() && onto.tree_ids() != left.tree_ids() {
+            let held = held(unresolved, HeldWhy::Unresolved);
+            return Err(VcsError::refused(self.dir(), Why::EditsHeld(held)));
+        }
+        // What jj took for an edit may be what git writes for a commit in conflict.
+        let only_told = changed.take_if(|changed| {
+            changed.from.tree_ids() != left.tree_ids()
+                && (left.has_conflict() || changed.from.has_conflict())
+        });
         let changed = match changed {
             Some(changed) => changed.beyond_a_move(&left.tree(), &onto)?,
             None => None,
         };
-        let files = self.files_since(&left, false)?;
-        let carried = MergedTree::merge(Merge::from_vec(vec![
-            (onto, String::new()),
-            (left.tree(), String::new()),
-            (files, String::new()),
-        ]))
-        .block_on()
-        .or_failed("carry the edits")?;
+        let (carried, clash) = match engine::along(&files, &left.tree(), &onto)? {
+            Along::Made(carried) => (conflicts_of(&carried), Vec::new()),
+            Along::Clash(paths) => (Vec::new(), paths),
+            Along::Meet(edits) => {
+                let ends = (from.as_ref(), to.commit());
+                return Err(unsettled::edits_refused(
+                    &self.git,
+                    self.dir(),
+                    ends,
+                    &edits,
+                ));
+            }
+        };
         let settle = Settle {
             files_at: from.clone(),
             message: Some("rwv: follow a move jj made".to_owned()),
             unlogged: true,
             ..Settle::at(to.clone())
         };
-        let mut held: Vec<Held> = conflicts_of(&carried)
-            .into_iter()
-            .map(|path| Held {
-                path,
-                why: HeldWhy::EditedAndMoved,
-            })
-            .collect();
+        let mut held = held([carried, clash].concat(), HeldWhy::EditedAndMoved);
         held.extend(in_the_way_between(
             &self.git,
             &index::open(&self.git)?,
@@ -321,7 +334,7 @@ impl Session {
                 .block_on()
                 .or_failed("make the checkout a jj workspace again")?;
         }
-        let before = changed.clone().map(|changed| Changed {
+        let before = changed.clone().or(only_told).map(|changed| Changed {
             is_before_a_move: true,
             ..changed
         });

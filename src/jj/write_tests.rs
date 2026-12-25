@@ -2,12 +2,13 @@
 //! and what the next open makes of a write killed at each of its steps.
 
 use super::change::{Edits, NotWritten, StoreChange};
-use super::engine::{Session, Settle};
+use super::engine::{jj_id, Session, Settle};
 use super::hold::Hold;
 use super::present::head::{self, RefMove};
-use super::write::Said;
+use super::write::{named_in_the_way, Said};
 use super::{gix_at, jj_vcs, pending};
 use crate::vcs::{CommitId, On, RawRefName, VcsError, Why};
+use jj_lib::repo::Repo as _;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -962,6 +963,20 @@ fn refused_where_it_stands(f: &Fixture, e: &VcsError, what: Standing, case: &str
     );
     assert_eq!(id(&f.dir, "HEAD"), f.old, "{case}");
     assert_eq!(id(&f.dir, "main"), f.old, "{case}");
+}
+
+#[test]
+fn what_stands_in_the_way_of_a_file_is_named_by_the_files_that_could_not_be_written() {
+    for what in STANDING {
+        let f = Fixture::new();
+        let session = Session::open(&f.dir).unwrap();
+        let to = session.repo.store().get_commit(&jj_id(&f.next)).unwrap();
+        let (to, moved) = (to.tree(), ["new/c".to_owned()]);
+        let said = || named_in_the_way(&session.git, &to, &moved).unwrap();
+        assert!(!said().contains("new/c"), "{what:?}: {}", said());
+        stand(&f.dir, what);
+        assert_eq!(said(), "new/c in the way", "{what:?}");
+    }
 }
 
 #[test]

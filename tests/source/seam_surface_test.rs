@@ -144,10 +144,25 @@ const SEAM: &[Trait] = &[
                 Extra("where rwv's own files live beside a store, which is the backend's to know"),
             ),
             (
-                "refuse_unconverted",
+                "refuse_unlandable",
                 Extra(
                     "the commits of a landing that hold a file otherwise than the VCS stores \
-                     it, which only a backend another tool writes beside can have",
+                     it, or in conflict, which only a backend another tool writes beside can have",
+                ),
+            ),
+            (
+                "refuse_to_join",
+                Extra(
+                    "the commits one side would bring to the other, and those the two would be \
+                     merged from, where one is in conflict, which only a backend that keeps such \
+                     a commit can have",
+                ),
+            ),
+            (
+                "unsettled",
+                Extra(
+                    "the first of the commits a step would carry that is in conflict, which only \
+                     a backend that keeps such a commit can have",
                 ),
             ),
             (
@@ -212,7 +227,7 @@ const SEAM: &[Trait] = &[
                 Extra("the paths the VCS does not compare, asked of any path, which a view does not list"),
             ),
             (
-                "refuse_unstorable_edits",
+                "refuse_edits_it_cannot_move",
                 Extra(
                     "whether every edit can go along to another commit, asked before anything \
                      moves, since a view names an edit its backend cannot store like any other",

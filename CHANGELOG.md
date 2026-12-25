@@ -174,6 +174,63 @@ it, and `--discard-unrecognized` removes it with the workweave. A clone that is
 reached through a link, so that it may be another weave's, is left alone and the
 link is named.
 
+### Fixed: no answer to a conflict is lost where the commit below it is still in conflict
+
+`jj rebase` leaves a commit in conflict where it stands, and the answer may go
+into a commit of its own above it. On the jj engine the answer could then come
+out as the text from before either change, with exit 0, and a landing put that on
+the target. It happened
+
+- where `rwv sync`, `rwv land` or `rwv cherry-pick` carried both commits;
+- where two branches answered one commit in conflict and were merged, by a sync,
+  a landing, `rwv pull` or `rwv update --remote`;
+- to an answer not committed yet, in any verb that writes, once a `jj` command in
+  another checkout had moved the branch.
+
+What `main` says now could be lost the same way where `rwv sync` merged it into a
+branch whose own tip is in conflict, and so could an edit where `rwv switch`
+brought the checkout onto such a tip. `rwv cherry-pick` onto one could settle
+the conflict unasked. And where jj rebased a commit off one that holds
+`rwv.toml` in conflict, during a verb, rwv could settle a field of it to a value
+from before either change.
+
+They now refuse before anything moves, name the commit and its files, and print
+the `jj restore` that puts the answer into it and leaves what every commit above
+says. Where a commit above only has what git shows of the conflict, which may be
+an answer or not, both ways are printed. For a commit a remote or a tag has, no
+command is printed: to change it is to rewrite what others may have. A branch
+that lands into yours and holds such a commit is left where it stands and named,
+and the others are carried.
+
+Edits of a file that is in conflict where they were made, or where they would go,
+stay in it, and the refusal says how to keep them. So does a file git does not
+track or ignores that stands where such a file belongs; `rwv abort` keeps it in a
+restore point. Edits of other files go along, and so does a checkout nobody
+edited, with the files git shows the conflict in.
+A file counts however its name is spelled, where the file system takes the
+spellings for one, and in every checkout a command moves.
+
+An `rwv.toml` or `rwv.lock` in conflict stays so until somebody settles it. No
+command can read one that holds conflict markers, so a project is not brought
+onto such a commit; where the markers stand already, every command that needs the
+file names the way out.
+
+### Fixed: a file in conflict that a filter writes can be left
+
+On the jj engine, `rwv undo` of the command that had brought the files to a
+commit in conflict failed with `Conflict arity mismatch` where the file in
+conflict has a clean and smudge filter that changes each line. The file counts
+as unedited now, and goes with the commit as it does without a filter.
+
+### Fixed: `--continue` no longer writes over a file saved beside a settled conflict
+
+At a stop you answer a file, `git add` it, and the conflict's markers come back
+into it on disk, as with an editor's undo and save. On the jj engine
+`rwv sync --continue` then wrote what was staged over every file, and an edit
+nobody had staged was gone, in a file that was never in conflict too. It refuses
+now, names each such file, and says how to put it into the commit or keep it out.
+So do `rwv land` and `rwv cherry-pick`.
+
 ### Fixed: a tracked link reads as unchanged on Windows
 
 Windows keeps the target of a symbolic link with `\`, git records it with `/`.

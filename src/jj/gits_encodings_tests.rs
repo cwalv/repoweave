@@ -369,11 +369,11 @@ fn a_file_only_git_converts_that_a_jj_command_committed_as_it_stood_is_not_lande
     let raw = e.repo.users_jj().commit("raw");
 
     let store = JjVcs.open_store(&e.repo.dir).unwrap();
-    let refused = store.refuse_unconverted(&Range::beyond(&raw, &e.four));
+    let refused = store.refuse_unlandable(&Range::beyond(&raw, &e.four));
 
     let refused = format!("{:#}", refused.unwrap_err());
     assert!(refused.contains("it holds f.latin as "), "{refused}");
-    store.refuse_unconverted(&Range::only(&e.four)).unwrap();
+    store.refuse_unlandable(&Range::only(&e.four)).unwrap();
 }
 
 /// Git's own guard against an edit its index cannot show: an entry as new as

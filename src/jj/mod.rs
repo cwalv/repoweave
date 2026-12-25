@@ -69,6 +69,7 @@ mod sparse_tests;
 mod store;
 #[cfg(test)]
 mod store_tests;
+mod three;
 #[cfg(all(test, unix))]
 mod unconverted_tests;
 pub(crate) mod undo;

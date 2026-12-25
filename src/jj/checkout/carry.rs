@@ -18,7 +18,8 @@ use crate::jj::engine::{self, Session};
 use crate::jj::integrate::{paths_with_driver, resolve_derived, AsGit, At, Side};
 use crate::jj::present::merges::Left;
 use crate::jj::present::names::Names;
-use crate::jj::present::{head, index, sparse, status};
+use crate::jj::present::{blobs, head, index, sparse, status, unsettled};
+use crate::jj::three::{self, Settled};
 use crate::jj::{failed, gix_at, oid, recording, records, OrFailed};
 use crate::vcs::{
     BackupName, BackupSource, BringPlan, BringTo, Brought, Carried, CheckoutView, CommitId,
@@ -32,10 +33,8 @@ use jj_lib::conflicts::{
     materialize_merge_result_to_bytes, ConflictMarkerStyle, ConflictMaterializeOptions,
 };
 use jj_lib::merge::Merge;
-use jj_lib::merged_tree::MergedTree;
 use jj_lib::repo::Repo as _;
-use pollster::FutureExt as _;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Where a carry stands once its files are written.
@@ -87,35 +86,59 @@ fn blob_of(entry: &Entry) -> Blob {
     (entry.mode.clone(), entry.oid.clone())
 }
 
+/// The commits edits are merged between: the one they were made on, the one
+/// `onto` stands on, and the one whose attributes say how files merge.
+pub(super) struct Between<'c> {
+    pub(super) made_on: &'c CommitId,
+    pub(super) stands_on: Option<&'c CommitId>,
+    pub(super) declared_in: &'c CommitId,
+}
+
 /// `edits`, made on `from`, merged onto `onto`; the branch is the first side,
 /// so content a tool derives keeps its version.
 pub(super) fn merge_onto(
     session: &Session,
-    declared_in: &CommitId,
-    from: gix::ObjectId,
-    onto: gix::ObjectId,
-    edits: gix::ObjectId,
+    between: &Between<'_>,
+    [from, onto, edits]: [gix::ObjectId; 3],
+    refused: impl Fn(&CommitId, &BTreeSet<String>) -> VcsError,
 ) -> Result<Merged, VcsError> {
+    if onto == from {
+        return Ok(Merged {
+            tree: edits.to_hex().to_string(),
+            stages: BTreeMap::new(),
+            conflict_types: BTreeMap::new(),
+            beside: String::new(),
+        });
+    }
     let git = &session.git;
-    let [base, ours, theirs] = [from, onto, edits].map(|id| engine::tree_at(session, id));
+    let declared_in = between.declared_in;
+    let edited = blobs::changes(git, Some(from), edits)?.into_iter();
+    let edited: BTreeSet<String> = edited.map(|(path, ..)| path).collect();
+    let commits: Vec<&CommitId> = [between.made_on]
+        .into_iter()
+        .chain(between.stands_on)
+        .collect();
+    let apart = match unsettled::apart(git, &edited, &commits)? {
+        Ok(apart) => apart,
+        Err((at, met)) => return Err(refused(&at, &met)),
+    };
+    let terms = [onto, from, edits].map(|id| Settled::by_git(session, id, &apart));
     let labels = [
         "the branch",
         "the commit the edits were made on",
         "the edits",
     ];
-    let merged = MergedTree::merge(Merge::from_vec(vec![
-        (ours.clone(), labels[0].to_owned()),
-        (base.clone(), labels[1].to_owned()),
-        (theirs.clone(), labels[2].to_owned()),
-    ]))
-    .block_on()
-    .or_failed("carry the edits")?;
+    let merged = three::merge(
+        terms.each_ref(),
+        labels.map(str::to_owned),
+        "carry the edits",
+    )?;
     let AsGit {
         tree, stop, said, ..
     } = resolve_derived(
         session,
         merged,
-        (&base, &ours, &theirs),
+        terms.each_ref(),
         labels,
         declared_in,
         |driver| (driver == DERIVED_CONTENT_DRIVER_NAME).then_some(Side::Ours),
@@ -219,7 +242,7 @@ fn in_use_elsewhere(at: &At<'_>, branch: &RawRefName) -> Option<PathBuf> {
 
 /// Merge the files and the next commit, as they stand over `from`, each onto
 /// the tip of `branch`. Writes only objects no ref names.
-fn plan(
+fn plan_with_nothing_staged_as_at_the_tip(
     at: &At<'_>,
     seen: &CheckoutView,
     branch: &RawRefName,
@@ -239,6 +262,7 @@ fn plan(
     }
     let session = Session::open(at.dir)?;
     let git = &session.git;
+    unsettled::refuse_somebodys(git, Some(from), Some(&onto))?;
     let now = whole::now(git)?;
     let next: BTreeMap<String, Blob> = whole::next_commit(&now)
         .map(|(path, blob)| (path.clone(), blob.clone()))
@@ -255,8 +279,18 @@ fn plan(
     };
     let (from_tree, onto_tree) = (tree(from)?, tree(&onto)?);
     let (work_tree, next_tree) = (whole::tree_of(git, &work)?, whole::tree_of(git, &next)?);
-    let work_merge = merge_onto(&session, &onto, from_tree, onto_tree, work_tree)?;
-    let index_merge = merge_onto(&session, &onto, from_tree, onto_tree, next_tree)?;
+    let between = Between {
+        made_on: from,
+        stands_on: Some(&onto),
+        declared_in: &onto,
+    };
+    let merged = |edits| {
+        let refused = |_: &CommitId, met: &BTreeSet<String>| {
+            unsettled::edits_refused(git, at.dir, (Some(from), Some(&onto)), met)
+        };
+        merge_onto(&session, &between, [from_tree, onto_tree, edits], refused)
+    };
+    let (work_merge, index_merge) = (merged(work_tree)?, merged(next_tree)?);
     let listed = |tree: &str| -> Result<BTreeMap<String, Entry>, VcsError> {
         let id = gix::ObjectId::from_hex(tree.as_bytes()).or_failed("read a tree")?;
         Ok(entry_map(index::entries_of_tree(git, id)?))
@@ -640,7 +674,12 @@ impl JjCheckout {
                 return self.plan_branch_tip(seen, to, tip);
             }
             let start = self.carry_start(seen)?;
-            let planned = plan(&self.at()?, seen, &start.branch, &start.from)?;
+            let planned = plan_with_nothing_staged_as_at_the_tip(
+                &self.at()?,
+                seen,
+                &start.branch,
+                &start.from,
+            )?;
             return Ok(BringPlan {
                 seen: seen.clone(),
                 to,
@@ -735,7 +774,7 @@ impl JjCheckout {
         let mut effects = Vec::new();
         let stop = loop {
             let now = super::read(&self.dir)?;
-            let planned = plan(&at, &now, &branch, &from)
+            let planned = plan_with_nothing_staged_as_at_the_tip(&at, &now, &branch, &from)
                 .and_then(|planned| match planned.held.is_empty() {
                     true => Ok(planned),
                     false => Err(self.refused(Why::EditsHeld(planned.held), &now)),

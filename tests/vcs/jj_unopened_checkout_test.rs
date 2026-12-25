@@ -244,7 +244,7 @@ fn land_sync_and_lock_name_the_conflict_a_move_would_bring() {
         assert_unchanged(&before, &app, &said);
         assert_eq!(out.status.code(), Some(1), "{said}");
         assert!(
-            said.contains("in conflict in both.txt; resolve it with jj first"),
+            said.contains(" in conflict in both.txt. To settle it, "),
             "{said}"
         );
         assert!(!said.contains("edits dirty"), "{said}");

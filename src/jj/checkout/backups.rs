@@ -1,7 +1,7 @@
 //! Restore points read, anchored and restored in one checkout, and what holds
 //! one.
 
-use super::carry::{merge_onto, read_plan};
+use super::carry::{merge_onto, read_plan, Between};
 use super::unfinished::{stand_whole, Kind, WholeEnd, WholeWrite};
 use super::whole::{self, Beside, Whole};
 use super::JjCheckout;
@@ -14,7 +14,7 @@ use crate::git::shared::{backup_named, mark_of_name, BackupRef, RwvRef};
 use crate::jj::change::Stand;
 use crate::jj::engine::Session;
 use crate::jj::present::head::{self, RefMove};
-use crate::jj::present::index;
+use crate::jj::present::{index, unsettled};
 use crate::jj::{failed, gix_at, oid, pending, OrFailed};
 use crate::vcs::{
     Backup, BackupGuard, BackupHeld, BackupHistoryEntry, BackupName, BackupPath, BackupRead,
@@ -297,13 +297,29 @@ impl JjCheckout {
         let Some(from) = &held.files_at else {
             return Err(self.refused(Why::Unsupported, seen));
         };
-        let trees = |state: &State| match version {
-            Version::Working => whole::tree_of(&repo, &state.files),
-            Version::NextCommit => whole::tree_of(&repo, whole::next_commit(state)),
+        let files_in = |state: &State| match version {
+            Version::Working => state.files.clone(),
+            Version::NextCommit => whole::next_commit(state)
+                .map(|(path, blob)| (path.clone(), blob.clone()))
+                .collect(),
         };
+        let (of_kept, mut edits) = (files_in(kept), base.clone());
+        for path in &chosen {
+            put(&mut edits, path, of_kept.get(path));
+        }
         let from_tree = whole::tree_of(&repo, &base)?;
         let session = Session::open(&self.dir)?;
-        let merged = merge_onto(&session, from, from_tree, trees(now)?, trees(kept)?)?;
+        let between = Between {
+            made_on: from,
+            stands_on: seen.on.commit(),
+            declared_in: from,
+        };
+        let refused = |at: &CommitId, _: &BTreeSet<String>| {
+            unsettled::kept_edits_refused(&repo, &self.dir, (from, at))
+        };
+        let onto = whole::tree_of(&repo, &files_in(now))?;
+        let merged = [from_tree, onto, whole::tree_of(&repo, &edits)?];
+        let merged = merge_onto(&session, &between, merged, refused)?;
         let files = gix::ObjectId::from_hex(merged.tree.as_bytes()).or_failed("read a tree")?;
         let files = whole::blobs(index::entries_of_tree(&repo, files)?);
         for path in &chosen {

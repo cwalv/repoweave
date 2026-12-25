@@ -655,6 +655,12 @@ members' histories are given, are left to rwv the same way. Two entries that rea
 alike are why: a merge of lines, git's, gix's or jj's, can put a change of one
 member on another and call itself clean.
 
+Where jj rebases a commit onto or off one that holds a file in conflict, rwv is
+not asked about that file, nor about a rename to or from it: it stays in conflict
+wherever jj by itself would leave it so. The sides and the base of that conflict
+are terms of the merge like the others, and could settle to a text, or to a field
+of `rwv.toml`, that no commit holds.
+
 The text of any other file is merged by jj alone, and so are the trees. gix runs
 merge drivers, merges what git merges by no line, and finds the files a side
 renamed: where jj finds a conflict, a file renamed on one side is merged with

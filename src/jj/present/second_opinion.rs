@@ -5,6 +5,7 @@
 use super::blobs;
 use super::index::{self, Changes, Entries, Stages, Version};
 use super::merges::{self, Left, Merged, Merger};
+use super::unsettled;
 use crate::git::shared::RWV_MERGE_DRIVER_PREFIX;
 use crate::jj::engine::index_entry;
 use crate::jj::integrate::Side;
@@ -76,9 +77,9 @@ pub(in crate::jj) fn ask(
             )
             .map_err(|e| BackendError::Other(e.into()))
         }),
-        about: Box::new(move |_, merge| {
+        about: Box::new(move |_, merge, conflicted| {
             let (git, decides) = &*asked;
-            opinion(&git.to_thread_local(), merge, decides, &texts)
+            opinion(&git.to_thread_local(), (merge, conflicted), decides, &texts)
                 .map_err(|e| BackendError::Other(e.into()))
         }),
     };
@@ -168,20 +169,43 @@ impl Term {
     }
 }
 
+fn terms_of(git: &gix::Repository, merge: &Merge<TreeId>) -> Result<Vec<Term>, VcsError> {
+    let read = |id: &TreeId| Term::read(git, gix::ObjectId::from_bytes_or_panic(id.as_bytes()));
+    merge.iter().map(read).collect()
+}
+
+/// Those paths of a merge where one of the trees it is made of is in conflict,
+/// or at a folder over or under. The sides and the base of that conflict are
+/// terms of the merge like any other, and it could settle there to a text no
+/// commit holds: nobody is asked.
+fn shut(
+    git: &gix::Repository,
+    of: &Differing,
+    conflicted: &[Merge<TreeId>],
+) -> Result<BTreeSet<String>, VcsError> {
+    let mut open = BTreeSet::new();
+    for tree in conflicted {
+        open.extend(differing(&terms_of(git, tree)?).into_keys());
+    }
+    let mut shut = unsettled::meeting(of.keys(), &open);
+    shut.append(&mut open);
+    Ok(shut)
+}
+
 /// The terms of `merge`, each with what could be merged merged in it.
 fn opinion(
     git: &gix::Repository,
-    merge: &Merge<TreeId>,
+    (merge, conflicted): (&Merge<TreeId>, &[Merge<TreeId>]),
     decides: &Decides,
     texts: &MergeOptions,
 ) -> Result<Option<Merge<TreeId>>, VcsError> {
-    let terms = merge
-        .iter()
-        .map(|id| Term::read(git, gix::ObjectId::from_bytes_or_panic(id.as_bytes())))
-        .collect::<Result<Vec<_>, _>>()?;
-    let differing = differing(&terms);
+    let terms = terms_of(git, merge)?;
+    let mut differing = differing(&terms);
+    let shut = shut(git, &differing, conflicted)?;
+    differing.retain(|path, _| !shut.contains(path));
+    let pins_merge = !shut.contains(Manifest::FILE_NAME) && !shut.contains(LockFile::FILE_NAME);
     let members = match decides {
-        Decides::Every(first) => first.members.as_deref(),
+        Decides::Every(first) => first.members.as_deref().filter(|_| pins_merge),
         Decides::Manifest => None,
     };
     let (mut settled, mut held) = by_meaning(git, &terms, &differing, members)?;
@@ -212,7 +236,7 @@ fn opinion(
     let mut pairs = pairs.unwrap_or_default();
     pairs.retain(|pair| {
         let mut names = [&pair.from, &pair.to].into_iter();
-        names.all(|path| open(path) && !apart.contains(path))
+        names.all(|path| !shut.contains(path) && open(path) && !apart.contains(path))
     });
     let mut renamed = Vec::new();
     for pair in pairs {

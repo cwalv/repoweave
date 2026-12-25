@@ -22,6 +22,9 @@ pub(super) struct MovedEdits {
     /// All the checkout holds.
     pub(super) now: State,
     before: State,
+    /// Where the move found the checkout, where it holds just what the move
+    /// left it.
+    found_at: Option<(CommitId, CommitId)>,
     /// The paths that go back to what they held before.
     pub(super) back: BTreeSet<String>,
     /// The paths whose edit stands no more, and is in no commit that stays.
@@ -38,6 +41,7 @@ fn held<'s>(state: &'s State, path: &String) -> Holds<'s> {
 /// A whole state, and the files of the commit it stands on.
 struct Stood {
     state: State,
+    at: Option<CommitId>,
     on: Entries,
 }
 
@@ -47,6 +51,7 @@ impl Stood {
         Ok(Self {
             state: whole.state,
             on: index_entries(git, whole.files_at.as_ref())?,
+            at: whole.files_at,
         })
     }
 
@@ -59,6 +64,10 @@ fn is_edited(state: &State, on: &Entries, path: &String) -> bool {
     let committed = on.get(path).copied().map(whole::blob);
     let entry = committed.clone().map(Rec::Entry);
     held(state, path) != (committed.as_ref(), entry.as_ref())
+}
+
+fn same(one: &State, other: &State) -> bool {
+    differing(&one.files, &other.files).is_empty() && differing(&one.recs, &other.recs).is_empty()
 }
 
 /// Whether somebody changed `path` between two of the `moves` of one verb,
@@ -122,13 +131,30 @@ impl MovedEdits {
             let held = since.into_iter().map(edited_and_moved).collect();
             return Err(Refused::EditsHeld { dir, held }.into());
         }
+        let is_untouched = same(&now, &moves[0].0.state)
+            && moves
+                .windows(2)
+                .all(|pair| same(&pair[0].1.state, &pair[1].0.state));
+        let left_at = moves[0].0.at.clone().filter(|_| is_untouched);
         let (_, before) = moves.pop().expect("a checkout is moved at least once");
         Ok(Self {
             now,
+            found_at: left_at.zip(before.at),
             before: before.state,
             back,
             dropped,
         })
+    }
+
+    /// All the checkout held before, where it goes from the commit the moves
+    /// left it on to the one they found it on and nothing changed since.
+    pub(super) fn found_again(
+        &self,
+        was: Option<&CommitId>,
+        to: Option<&CommitId>,
+    ) -> Option<State> {
+        let (left, found) = self.found_at.as_ref()?;
+        (was == Some(left) && to == Some(found)).then(|| self.before.clone())
     }
 
     /// All the checkout comes to hold: the edits that go back whole, on the

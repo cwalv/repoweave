@@ -58,7 +58,9 @@ pub struct SecondOpinion {
     /// Whether the file at a path, changed on more than one side, is not to be
     /// merged by its content. It stays a conflict, for `about` to be asked.
     pub leaves: Box<dyn Fn(&Merge<TreeId>, &RepoPath) -> BackendResult<bool> + Send + Sync>,
-    /// Asked about a merge that can't be resolved.
+    /// Asked about a merge that can't be resolved, and given those of the trees
+    /// it was made of that had a conflict in them. The terms of the merge don't
+    /// tell: some may have cancelled out.
     ///
     /// `None` leaves the conflict as it is. Any other answer is either resolved
     /// or has as many terms as the merge it was asked about, each in the place
@@ -68,7 +70,9 @@ pub struct SecondOpinion {
     /// It must not call `MergedTree::resolve()` on the same store, which would
     /// ask it again.
     pub about: Box<
-        dyn Fn(&Arc<Store>, &Merge<TreeId>) -> BackendResult<Option<Merge<TreeId>>> + Send + Sync,
+        dyn Fn(&Arc<Store>, &Merge<TreeId>, &[Merge<TreeId>]) -> BackendResult<Option<Merge<TreeId>>>
+            + Send
+            + Sync,
     >,
 }
 
@@ -145,11 +149,12 @@ impl Store {
     pub(crate) fn second_opinion(
         self: &Arc<Self>,
         merge: &Merge<TreeId>,
+        conflicted: &[Merge<TreeId>],
     ) -> BackendResult<Option<Merge<TreeId>>> {
         let Some(asked) = self.second_opinion.get() else {
             return Ok(None);
         };
-        let answer = (asked.about)(self, merge)?;
+        let answer = (asked.about)(self, merge, conflicted)?;
         if let Some(answer) = &answer
             && !answer.is_resolved()
         {

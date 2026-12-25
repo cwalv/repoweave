@@ -24,7 +24,7 @@ use crate::set_history::Integration;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{
     project_vcs, vcs_for, BackupSource, CommitId, CommitSummary, ConflictOp, DerivedContentPolicy,
-    Edit, Range, RawRefName, Relation, ResolvedRevisionId, Spelled, Vcs, VcsError,
+    Edit, Joining, Range, RawRefName, Relation, ResolvedRevisionId, Spelled, Vcs, VcsError,
 };
 use crate::verbs::meaning::Why;
 use crate::workspace::{project_dir, project_rel_path, Checkout, WorkspaceContext};
@@ -1281,6 +1281,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         )?;
         report.extend(held.map(|held| held.judge(vcs)));
     }
+    project_act.refuse_unsettled(vcs, views, dir, &label, &head)?;
     if !resets_project && !sync.merging() {
         let receiving = [source.clone()];
         judge_push_branch(
@@ -1660,6 +1661,9 @@ fn plan_member(
         {
             member.act = Act::Merge(pin);
             judge_member_moves(views, &member, &attached, report)?;
+            member
+                .act
+                .refuse_unsettled(mvcs, views, &mdir, path, &head)?;
         }
         return Ok(Some(member));
     }
@@ -1947,6 +1951,9 @@ fn plan_member(
     if member.act != Act::Nothing {
         judge_member_moves(views, &member, &attached, report)?;
     }
+    member
+        .act
+        .refuse_unsettled(mvcs, views, &mdir, path, &head)?;
     Ok(Some(member))
 }
 
@@ -3382,6 +3389,18 @@ impl Act {
         self.replays_onto().is_some()
     }
 
+    fn brings(&self) -> Option<&CommitId> {
+        match self {
+            Act::Nothing => None,
+            Act::FastForward(to)
+            | Act::Follow(to)
+            | Act::Rebase(to)
+            | Act::Carry { onto: to, .. }
+            | Act::Merge(to)
+            | Act::Reset(to) => Some(to),
+        }
+    }
+
     /// The commit a replay writes anew onto, and the base it carries from
     /// where it has one; `None` where it replays nothing.
     fn replays_onto(&self) -> Option<(&CommitId, Option<&CommitId>)> {
@@ -3389,6 +3408,38 @@ impl Act {
             Act::Rebase(onto) => Some((onto, None)),
             Act::Carry { onto, base } => Some((onto, Some(base))),
             _ => None,
+        }
+    }
+
+    /// Refuse to write the commits of `head` anew where one is in conflict, to
+    /// merge from one, and to take one in.
+    fn refuse_unsettled(
+        &self,
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+        dir: &Path,
+        repo: &impl std::fmt::Display,
+        head: &CommitId,
+    ) -> anyhow::Result<()> {
+        if let Some(theirs) = self.brings() {
+            let by = match self {
+                Act::Merge(_) => Joining::Merge,
+                _ => Joining::Move,
+            };
+            crate::project_merge::refuse_to_join((vcs, views, dir), repo, (head, theirs), by)?;
+        }
+        let Some((onto, base)) = self.replays_onto() else {
+            return Ok(());
+        };
+        let store = views.store_handle(vcs, dir)?;
+        let own = store
+            .history()
+            .commits(&Range::beyond(head, base.unwrap_or(onto)))?;
+        let own = own.into_iter().rev().filter(|c| c.parents.len() <= 1);
+        let own: Vec<CommitId> = own.map(|c| c.id).collect();
+        match store.unsettled(&own, None)? {
+            Some(said) => Err(crate::untokened!(Owed, "{repo}: {said}")),
+            None => Ok(()),
         }
     }
 }

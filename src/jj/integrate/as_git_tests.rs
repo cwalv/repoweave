@@ -144,7 +144,8 @@ impl Compared {
         let merged = merged.block_on().unwrap();
         let declared_in = crate::jj::commit_id(session.git.head_id().unwrap().detach());
         let labels = ["ours", "base", "theirs"];
-        let sides = (&base, &ours, &theirs);
+        let sides = [&ours, &base, &theirs].map(|tree| Settled::of(tree.clone()).unwrap());
+        let sides = sides.each_ref();
         resolve_derived(session, merged, sides, labels, &declared_in, |_| None).unwrap()
     }
 

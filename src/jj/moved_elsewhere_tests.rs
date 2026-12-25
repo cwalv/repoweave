@@ -410,7 +410,8 @@ fn a_commit_jj_left_in_conflict_refuses_naming_the_file() {
     git(&at.side, &["commit", "-q", "--amend", "-am", "two"]);
     rebase_b_onto_main(&at);
     let said = refused(&at);
-    assert!(said.contains("in conflict in f;"), "{said}");
+    assert!(said.contains("in conflict in f."), "{said}");
+    assert!(said.contains(" restore --from @ --into "), "{said}");
 }
 
 #[test]

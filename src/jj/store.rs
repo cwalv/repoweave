@@ -6,6 +6,7 @@ use super::engine::{home_unless_bare, linked_workspace_name, workspace_name, Ses
 use super::history::JjHistory;
 use super::making::{self, Making};
 use super::present::head::{self, RefMove, HEADS};
+use super::present::unsettled::{self, Asked};
 use super::present::{blobs, config, hooks, stops, unconverted};
 use super::write::Said;
 use super::{
@@ -18,8 +19,8 @@ use crate::op_state::SavepointKey;
 use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::vcs::{
     BackupSource, BackupWitness, BranchFacts, BranchMove, CommitId, DestroyProof, Effect, Expect,
-    History, Kept, ListedCommit, MoveWarrant, Named, On, OtherKind, OtherRef, Publish, Range,
-    RawRefName, Registered, RemoteFacts, RemoteHandle, RemoteRoles, RestorePointMark,
+    History, Joining, Kept, ListedCommit, MoveWarrant, Named, On, OtherKind, OtherRef, Publish,
+    Range, RawRefName, Registered, RemoteFacts, RemoteHandle, RemoteRoles, RestorePointMark,
     SavepointDrop, SavepointFiling, Site, Store, StoreId, StoreOps, StoreView, Unclaimed, Upstream,
     VcsError, Why,
 };
@@ -972,8 +973,49 @@ impl StoreOps for JjStore {
         super::restore::restore(self, plan)
     }
 
-    fn refuse_unconverted(&self, range: &Range) -> Result<(), VcsError> {
-        unconverted::refuse(&self.repo()?, &self.history().commits(range)?)
+    fn refuse_unlandable(&self, range: &Range) -> Result<(), VcsError> {
+        let (git, mut brought) = (self.repo()?, self.history().commits(range)?);
+        unconverted::refuse(&git, &brought)?;
+        brought.reverse();
+        let asked: Vec<Asked> = brought.into_iter().map(|c| Asked::alone(c.id)).collect();
+        unsettled::refuse(&git, "land these commits".to_owned(), &asked)?;
+        for tip in &range.to {
+            for onto in &range.excluding {
+                unsettled::refuse_to_join(&git, "land these commits", tip, onto, Joining::Merge)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn refuse_to_join(
+        &self,
+        ours: &CommitId,
+        theirs: &CommitId,
+        by: Joining,
+    ) -> Result<(), VcsError> {
+        let what = format!("bring in {}", theirs.short());
+        unsettled::refuse_to_join(&self.repo()?, &what, ours, theirs, by)
+    }
+
+    fn unsettled(
+        &self,
+        carried: &[CommitId],
+        mainline: Option<usize>,
+    ) -> Result<Option<String>, VcsError> {
+        let git = self.repo()?;
+        let mut asked = Vec::new();
+        for commit in carried {
+            let read = git
+                .find_commit(super::oid(commit))
+                .or_failed("read a commit")?;
+            let nth = mainline.unwrap_or(1).saturating_sub(1);
+            let against = read.parent_ids().nth(nth).map(|id| commit_id(id.detach()));
+            asked.push(Asked {
+                commit: commit.clone(),
+                against,
+            });
+        }
+        unsettled::first_in(&git, &asked)
     }
 
     fn write_commit(&self, commit: crate::vcs::NewCommit<'_>) -> Result<CommitId, VcsError> {

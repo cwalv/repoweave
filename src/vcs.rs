@@ -51,8 +51,8 @@ pub use history::{
     Annotation, CommitInfo, ContentAt, History, Range, Relation, Spelled, SpelledBy,
 };
 pub use integrate::{
-    Authorship, Conclude, Integrated, Integration, MergeOrder, Merged, MessageFrom, NewCommit,
-    Resumed, Rewrites, TreeFrom, VcsStop,
+    Authorship, Conclude, Integrated, Integration, Joining, MergeOrder, Merged, MessageFrom,
+    NewCommit, Resumed, Rewrites, TreeFrom, VcsStop,
 };
 pub use leave::{
     BranchMade, InConflict, LeaveBlock, LeaveHeld, LeaveJudged, Leaving, Stays, UnfinishedVerb,

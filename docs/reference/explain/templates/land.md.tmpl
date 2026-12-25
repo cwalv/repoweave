@@ -281,7 +281,8 @@ explain sync`):
 - one checked out nowhere is carried along, its commits beyond the feature's
   old tip replayed onto the new one (`carried '<dep>' along`); one that holds
   work of its own and lacks the feature's tip refuses as `target` `dependent
-  lacks the tip`.
+  lacks the tip`. One with a commit that jj holds in conflict stays where it
+  is, reported with the command that settles the commit, and the others go.
 - one checked out where it cannot be left refuses as `target` `dependent
   checked out elsewhere`, and one known here only as a remote's copy the
   feature's tip lacks as `target` `dependent on another machine`; a copy the

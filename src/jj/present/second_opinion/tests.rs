@@ -5,13 +5,16 @@ use crate::manifest::{LockFile, Manifest, RepoPath, Role};
 use crate::vcs::CommitId;
 use crate::verbs::meaning::Reach;
 use futures::StreamExt as _;
+use jj_lib::backend::TreeId;
 use jj_lib::backend::TreeValue;
 use jj_lib::commit::Commit;
 use jj_lib::merge::Merge;
+use jj_lib::merged_tree::MergedTree;
 use jj_lib::ref_name::RefName;
 use jj_lib::repo::{MutableRepo, Repo as _};
 use jj_lib::repo_path::RepoPathBuf;
 use jj_lib::rewrite::rebase_commit;
+use jj_lib::store::Store;
 use pollster::FutureExt as _;
 use std::path::Path;
 
@@ -462,7 +465,7 @@ fn a_store_that_is_not_gits_asks_nobody() {
     ask(&store, &git, Decides::Every(first())).unwrap();
     let nobody = jj_lib::store::SecondOpinion {
         leaves: Box::new(|_, _| Ok(false)),
-        about: Box::new(|_, _| Ok(None)),
+        about: Box::new(|_, _, _| Ok(None)),
     };
     assert!(store.set_second_opinion(nobody).is_ok());
 }
@@ -825,7 +828,7 @@ fn an_edit_of_one_member_is_not_carried_onto_another_that_reads_alike() {
     let onto = CommitId::parse(&git(weave.dir(), &["rev-parse", "main"])).unwrap();
     let onto = session.commit(&onto).unwrap();
     let carried = crate::jj::engine::carry(&edited.tree(), &from.tree(), &onto.tree()).unwrap();
-    assert!(carried.is_none());
+    assert!(matches!(carried, crate::jj::engine::Along::Clash(_)));
     assert!(by_stock_jj(&weave, toml).is_some(), "the text merges");
 }
 
@@ -893,4 +896,124 @@ fn a_stop_at_rwv_toml_marks_only_what_is_asked() {
         "github/x/lib owned",
     ];
     assert_eq!(theirs, kept);
+}
+
+/// A tree of `files`, written to `session`'s store.
+fn tree_of(session: &Session, files: &[(&str, &str)]) -> TreeId {
+    let entry = |(name, text): &(&str, &str)| gix::objs::tree::Entry {
+        mode: gix::objs::tree::EntryKind::Blob.into(),
+        filename: (*name).into(),
+        oid: session.git.write_blob(text).unwrap().detach(),
+    };
+    let entries = files.iter().map(entry).collect();
+    let tree = session.git.write_object(gix::objs::Tree { entries });
+    TreeId::from_bytes(tree.unwrap().as_bytes())
+}
+
+/// What `store` makes of `own`, a commit above one in conflict of `below`, put
+/// on `new`; the one in conflict too.
+fn carried(
+    store: &std::sync::Arc<Store>,
+    below: [&TreeId; 3],
+    [new, own]: [&TreeId; 2],
+) -> [MergedTree; 2] {
+    let tree = |id: &TreeId| {
+        (
+            MergedTree::resolved(store.clone(), id.clone()),
+            String::new(),
+        )
+    };
+    let merge = |terms| {
+        MergedTree::merge(Merge::from_vec(terms))
+            .block_on()
+            .unwrap()
+    };
+    let below = merge(below.map(tree).to_vec());
+    let above = merge(vec![tree(new), (below.clone(), String::new()), tree(own)]);
+    [below, above]
+}
+
+/// Put on another commit, a commit above one that holds `rwv.toml` in conflict
+/// says what a person's own jj makes of it, or stays in conflict.
+#[test]
+fn an_rwv_toml_in_conflict_below_is_settled_nowhere_that_jj_leaves_open() {
+    let toml = Manifest::FILE_NAME;
+    let text = |role: usize, history: usize| {
+        let role = [Role::Owned, Role::Fork][role];
+        let history = ["linear", "merge", "ff-only"][history];
+        manifest_of(&[("app", role, Some(history))])
+    };
+    let texts: Vec<_> = (0..6).map(|n| text(n / 3, n % 3)).collect();
+    let weave = Weave::new(&[(toml, &texts[0])]);
+    let session = weave.session();
+    let trees: Vec<_> = texts
+        .iter()
+        .map(|text| tree_of(&session, &[(toml, text)]))
+        .collect();
+    let jjs = stock(weave.dir());
+    let mut left_open = 0;
+    for below in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [2, 1, 3], [4, 0, 5]] {
+        for (new, own) in (0..36).map(|n| (n / 6, n % 6)) {
+            let made = |store| {
+                let below = below.map(|n: usize| &trees[n]);
+                carried(store, below, [&trees[new], &trees[own]])
+            };
+            let ([_, by_jj], [open, by_rwv]) = (made(jjs.store()), made(session.repo.store()));
+            assert!(open.has_conflict(), "{below:?}");
+            match by_rwv.has_conflict() {
+                true => left_open += 1,
+                false => assert_eq!(
+                    by_rwv.tree_ids(),
+                    by_jj.tree_ids(),
+                    "{below:?} put on {new}, above it {own}"
+                ),
+            }
+        }
+    }
+    assert!(left_open > 0);
+}
+
+#[test]
+fn an_rwv_toml_merges_by_meaning_above_a_commit_with_another_file_in_conflict() {
+    let toml = Manifest::FILE_NAME;
+    let [base, main, topic] = a_member_added_after(None);
+    let weave = Weave::new(&[(toml, &base)]);
+    let session = weave.session();
+    let tree = |f, text: &str| tree_of(&session, &[("f", f), (toml, text)]);
+    let below = [
+        &tree("a\n", &base),
+        &tree("b\n", &base),
+        &tree("c\n", &base),
+    ];
+    let store = session.repo.store();
+    let [open, above] = carried(store, below, [&tree("a\n", &main), &tree("d\n", &topic)]);
+    assert!(open.has_conflict());
+    let right = manifest_of(&[
+        ("app", Role::Fork, Some("merge")),
+        ("docs", Role::Owned, None),
+    ]);
+    let at = |path| {
+        let path = RepoPathBuf::from_internal_string(path).unwrap();
+        above.path_value(&path).block_on().unwrap()
+    };
+    assert!(!at("f").is_resolved());
+    let merged = tree_of(&session, &[(toml, &right)]);
+    let merged = MergedTree::resolved(store.clone(), merged);
+    let toml = RepoPathBuf::from_internal_string(toml).unwrap();
+    assert_eq!(
+        at(Manifest::FILE_NAME),
+        merged.path_value(&toml).block_on().unwrap()
+    );
+}
+
+#[test]
+fn a_file_in_conflict_below_is_not_settled_by_a_rename_of_it() {
+    let weave = Weave::new(&[("beside", "beside\n")]);
+    let session = weave.asking(first());
+    let text = |n: usize| lines(&[]).replace("line 5\n", &format!("line 5 as {n}\n"));
+    let f = [0, 1, 2].map(|n| tree_of(&session, &[("f", &text(n))]));
+    let renamed = tree_of(&session, &[("h", &text(2))]);
+    let store = session.repo.store();
+    let [open, above] = carried(store, f.each_ref(), [&f[0], &renamed]);
+    assert!(open.has_conflict() && above.has_conflict());
 }

@@ -265,9 +265,34 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     ) -> Result<crate::vcs::Restored, VcsError>;
 
     /// Refuse `range`, the commits a landing brings, where one holds a file
-    /// otherwise than the VCS stores it, naming the commit and the path. Only
-    /// a backend whose repositories another tool writes too has any.
-    fn refuse_unconverted(&self, _range: &crate::vcs::Range) -> Result<(), VcsError> {
+    /// otherwise than the VCS stores it, or in conflict, or where the two sides
+    /// of the range come of one in conflict, naming the commit and the path.
+    /// Only a backend whose repositories another tool writes too has any.
+    fn refuse_unlandable(&self, _range: &crate::vcs::Range) -> Result<(), VcsError> {
+        Ok(())
+    }
+
+    /// The first of `carried`, lowest first, that is in conflict or takes its
+    /// change against a commit that is, its parent number `mainline` or its
+    /// first, said with the way to settle it. Commits are not carried over one:
+    /// what those above it say there can be lost.
+    fn unsettled(
+        &self,
+        _carried: &[CommitId],
+        _mainline: Option<usize>,
+    ) -> Result<Option<String>, VcsError> {
+        Ok(None)
+    }
+
+    /// Refuse to bring `theirs` to `ours` where a commit it brings is in
+    /// conflict, or one of the three they would be merged of, naming it and the
+    /// way to settle it: such a merge can come out as a text nobody gave it.
+    fn refuse_to_join(
+        &self,
+        _ours: &CommitId,
+        _theirs: &CommitId,
+        _by: crate::vcs::Joining,
+    ) -> Result<(), VcsError> {
         Ok(())
     }
 
@@ -346,9 +371,14 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// [`RecoverHow::Abandon`] leave the checkout as it stands.
     fn recover(&self, seen: &CheckoutView, how: RecoverHow) -> Result<Recovered, VcsError>;
 
-    /// Refuse the first edit `seen` shows that this backend has to store to
-    /// move the checkout to another commit, and cannot.
-    fn refuse_unstorable_edits(&self, seen: &CheckoutView) -> Result<(), VcsError>;
+    /// Refuse what `seen` shows, or no view does, that this backend cannot
+    /// take along to the commit `to`: an edit it cannot store, or a file that
+    /// stands where one of the two commits is in conflict.
+    fn refuse_edits_it_cannot_move(
+        &self,
+        seen: &CheckoutView,
+        to: &CommitId,
+    ) -> Result<(), VcsError>;
 
     /// Keep the checkout's whole state as a restore point before a destructive verb:
     /// every file, untracked ones included and ignored ones not, and every

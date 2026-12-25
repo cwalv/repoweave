@@ -46,6 +46,8 @@ sync backup_restore_test::git_stages_nothing_during_the_restore_and_does_after_i
 sync engine_choice_test::a_build_without_the_engine_an_operation_names_refuses_to_take_it_up	git	holds: sync engine_choice_test::in_a_build_with_both
 sync engine_choice_test::in_a_build_with_both	jj	holds: sync engine_choice_test::a_build_without_the_engine_an_operation_names_refuses_to_take_it_up
 sync land_drift_test::a_second_move_after_a_killed_refresh_ends_in_both_moves_and_only_the_typed_edits	jj	holds: sync land_drift_test::a_refresh_killed_between_its_writes_then_a_second_move_offers_no_commit (and a_file_the_second_move_puts_back_after_a_killed_refresh_is_left_as_it_stands, where the second move undoes the first)
+sync files_beside_a_settled_stop_test::once_the_answer_stands_again_the_command_goes_on_and_the_rest_stays_as_saved	jj	none: it goes on from a refusal only the jj engine makes; git refuses any edit not staged in a rebase, and commits what is staged in a copy
+sync files_beside_a_settled_stop_test::what_stands_there_goes_into_the_commit_or_is_set_aside_and_comes_back	jj	none: it types what a refusal only the jj engine makes names
 sync ignored_in_the_way_test	jj	none: git overwrites an ignored file in a merge or a rebase and the git engine does the same; only the jj engine leaves it alone and says so
 sync jj_commit_on_no_branch_test	jj	holds: scenario scenario_harness_test::a_store_removal_runs_its_printed_untracked_commit_and_then_goes_through
 sync jj_killed_restore_test	jj	holds: sync backup_restore_test::a_killed_restore_is_finished_by_the_same_command_and_holds_its_backups_meanwhile (the kill and the rerun; not what a reader or an abort says meanwhile)
@@ -74,6 +76,7 @@ sync land_drift_test::drift_beside_a_name_that_is_not_utf8_is_read_and_refreshed
 sync status_of_a_moved_checkout_test::status_leaves_a_refresh_killed_after_its_files_to_the_next_writing_verb	git	holds: vcs jj_moved_checkout_test::verbs_that_only_read_name_a_write_a_kill_cut_short_and_lock_settles_it
 sync status_of_a_moved_checkout_test::status_leaves_a_refresh_killed_before_its_files_to_the_next_writing_verb	git	holds: vcs jj_moved_checkout_test::verbs_that_only_read_name_a_write_a_kill_cut_short_and_lock_settles_it
 vcs jj_changed_checkout_test	jj	none: git keeps no commit of a checkout's files that a command in another checkout could change
+vcs jj_commit_in_conflict_test	jj	none: git holds no commit in conflict; only `jj` leaves one
 vcs jj_encoded_file_test	jj	none: on the git engine git converts every file itself, whatever its encoding
 vcs jj_every_verb_test	jj	none: what the operation log holds of each verb, and only the jj engine writes that log
 vcs jj_landed_content_test	jj	none: a commit made by git is converted by git as it is made; only a tool that converts nothing makes a commit holding a file as it stood on disk

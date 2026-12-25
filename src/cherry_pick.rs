@@ -18,12 +18,13 @@ use crate::manifest::{
 use crate::merge_upstream::Op;
 use crate::op_state::{MemberPick, OpVerb, PickRecord, SavepointKey, TakeInRecord};
 use crate::parallel::OutputMode;
+use crate::project_merge::refuse_to_join;
 use crate::records::Record;
 use crate::refusal::RefusalKind;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{
-    project_vcs, vcs_for, Annotation, CommitId, CommitInfo, Edit, Range, ResolvedRevisionId,
-    Spelled, Vcs, VcsError,
+    project_vcs, vcs_for, Annotation, CommitId, CommitInfo, Edit, Joining, Range,
+    ResolvedRevisionId, Spelled, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, WorkspaceContext};
 use anyhow::Context;
@@ -817,6 +818,10 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
     let p1s = pins_of(lock_at(vcs, views, dir, &commit)?.as_ref());
 
     let head = views.head(vcs, dir)?.id().clone();
+    let by = Joining::Copy {
+        mainline: args.mainline,
+    };
+    refuse_to_join((vcs, views, dir), &label, (&head, &commit), by)?;
     let ours = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
     let our_lock = lock_at(vcs, views, dir, &head)?;
     let our_pins = pins_of(our_lock.as_ref());
@@ -1041,6 +1046,24 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
                     &live,
                     &mut report,
                 )? {
+                    let store = views.store_handle(member.vcs, member.dir)?;
+                    if let Some(said) = store.unsettled(&pick.commits, pick.mainline)? {
+                        return Err(crate::untokened!(
+                            Owed,
+                            "{path}: {said}. {} pins the commits as they are now, so copy those \
+                             that makes onto this branch yourself, then run `rwv cherry-pick {} \
+                             --except {path}`",
+                            commit.short(),
+                            args.rev
+                        ));
+                    }
+                    if let Some(first) = pick.commits.first() {
+                        let by = Joining::Copy {
+                            mainline: pick.mainline,
+                        };
+                        let ends = (&pick.start, first);
+                        refuse_to_join((member.vcs, views, member.dir), path, ends, by)?;
+                    }
                     if !pick.base_not_held.is_empty() {
                         const SHOWN: usize = 10;
                         let shown = &pick.base_not_held[..pick.base_not_held.len().min(SHOWN)];

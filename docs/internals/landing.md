@@ -156,8 +156,12 @@ merged manifest.
 
 A commit of the project's or a moved or entering member's range that holds a
 file otherwise than the VCS stores it refuses, naming the repo, the commit and
-the path (`StoreOps::refuse_unconverted`). Only a backend whose repositories
-another tool writes beside it has any to refuse.
+the path (`StoreOps::refuse_unlandable`). Only a backend whose repositories
+another tool writes beside it has any to refuse. The same question refuses a
+commit in conflict there, with the way to settle it: a landing that rebases
+would carry the commits above it, and one that merges would put it on `T`. So it
+does one in conflict that `T` holds and the source lacks, or that both come of,
+and, for a merge, the tip of either.
 
 The source's pins are `W`'s committed lock overlaid with `Plan::relocked`,
 which `Sides::relocks` selects before any judgment from the checkouts ahead of

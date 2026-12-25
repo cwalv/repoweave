@@ -1651,7 +1651,8 @@ impl Aligner {
             return Err(e);
         }
         if edits.is_none() {
-            Self::refuse_unstorable_edits(views, m, plan).with_context(|| repo.to_string())?;
+            Self::refuse_edits_that_cannot_move(views, m, plan)
+                .with_context(|| repo.to_string())?;
             if self.may_leave(m, &off) {
                 return Ok(Vec::new());
             }
@@ -1661,17 +1662,19 @@ impl Aligner {
         Ok(judged)
     }
 
-    /// Refuse an edit that the move to the plan's commit cannot carry because
-    /// the backend cannot store it.
-    fn refuse_unstorable_edits(
+    /// Refuse an edit that the backend cannot carry to the plan's commit.
+    fn refuse_edits_that_cannot_move(
         views: &crate::views::Views,
         m: &Member<'_>,
         plan: &Plan,
     ) -> anyhow::Result<()> {
-        let to = Self::destination(views, m, plan)?;
-        if to.is_some_and(|to| views.head(m.vcs, m.dir).is_ok_and(|from| from != to)) {
+        let Some(to) = Self::destination(views, m, plan)? else {
+            return Ok(());
+        };
+        if views.head(m.vcs, m.dir).is_ok_and(|from| from != to) {
             let seen = views.checkout(m.vcs, m.dir)?;
-            views.handle(m.vcs, m.dir)?.refuse_unstorable_edits(&seen)?;
+            let checkout = views.handle(m.vcs, m.dir)?;
+            checkout.refuse_edits_it_cannot_move(&seen, to.id())?;
         }
         Ok(())
     }

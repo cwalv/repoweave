@@ -24,7 +24,7 @@ use crate::skipped::SkippedEffect;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::update::{update_members, MemberOutcomeOutput};
 use crate::vcs::{
-    project_vcs, vcs_for, CommitId, Range, RawRefName, ResolvedRevisionId, Spelled, Vcs,
+    project_vcs, vcs_for, CommitId, Joining, Range, RawRefName, ResolvedRevisionId, Spelled, Vcs,
 };
 use crate::verbs::meaning::Why;
 use crate::workspace::{project_dir, project_rel_path, Checkout, Resolution, WorkspaceContext};
@@ -763,24 +763,30 @@ fn merge_project(
                 verb: "pull",
             }
             .judge(views, &|_, _, why| why == Why::TakenBack, &mut report);
-            if let (Some(lineage), Some((merged, merging))) = (
-                &lineage,
-                crate::project_merge::member_merges_planned(
-                    vcs.as_ref(),
-                    views,
-                    dir,
-                    &sides,
-                    &crate::vcs::DerivedContentPolicy::keep_incoming(sides.first.clone()),
-                )?,
-            ) {
-                lineage.judge_member_merges(
-                    views,
-                    ctx.active_path(),
-                    &merged,
-                    &merging,
-                    &path,
-                    &mut report,
-                )?;
+            crate::project_merge::refuse_to_join(
+                (vcs.as_ref(), views, dir),
+                &path,
+                (&sides.second, &sides.first),
+                Joining::Merge,
+            )?;
+            if let Some((merged, merging)) = crate::project_merge::member_merges_planned(
+                vcs.as_ref(),
+                views,
+                dir,
+                &sides,
+                &crate::vcs::DerivedContentPolicy::keep_incoming(sides.first.clone()),
+            )? {
+                crate::project_merge::refuse_unsettled_members(views, ctx.active_path(), &merging)?;
+                if let Some(lineage) = &lineage {
+                    lineage.judge_member_merges(
+                        views,
+                        ctx.active_path(),
+                        &merged,
+                        &merging,
+                        &path,
+                        &mut report,
+                    )?;
+                }
             }
             report.into_result()?;
             began = Op::begin(

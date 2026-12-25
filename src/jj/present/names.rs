@@ -151,6 +151,29 @@ impl<'a> Names<'a> {
         }
     }
 
+    /// How the disk lists what stands at `path`, as far as the first part that
+    /// is no directory.
+    pub(in crate::jj) fn spelled(&self, path: &str) -> Option<String> {
+        self.disk.spelled(path)
+    }
+
+    /// Whether one of the two is the other or a folder over it, as the disk
+    /// has them. Where neither stands, `folds` says whether it takes names that
+    /// differ in case for one.
+    pub(in crate::jj) fn meet(&self, one: &str, other: &str, folds: bool) -> bool {
+        let within = |path: &str, of: &str| {
+            let rest = path.strip_prefix(of);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        let meet = |one: &str, other: &str| within(one, other) || within(other, one);
+        meet(one, other)
+            || match (self.spelled(one), self.spelled(other)) {
+                (Some(one), Some(other)) => meet(&one, &other),
+                (None, None) => folds && meet(&folded(one), &folded(other)),
+                _ => false,
+            }
+    }
+
     pub(in crate::jj) fn is_spelled(&self, path: &str) -> bool {
         self.disk.spelled(path).as_deref() == Some(path)
     }

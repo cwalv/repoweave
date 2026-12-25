@@ -20,7 +20,8 @@ use crate::renamed_files::RenamedInOutput;
 use crate::selector::RepoFilter;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{
-    vcs_for, LocalRefName, On, RawRefName, Relation, ResolvedRevisionId, Spelled, Vcs, VcsError,
+    vcs_for, Joining, LocalRefName, On, RawRefName, Relation, ResolvedRevisionId, Spelled, Vcs,
+    VcsError,
 };
 use crate::workspace::{
     member_checkout_dir, Checkout, MemberCheckout, Resolution, WorkspaceContext,
@@ -1847,6 +1848,14 @@ fn settle_diverged(
                 && views.checkout(vcs, dir).is_ok_and(|seen| {
                     crate::take_in::stopped_in(&seen, crate::vcs::StoppedKind::Merge)
                 });
+            if !merging_its_tip {
+                crate::project_merge::refuse_to_join(
+                    (vcs, views, dir),
+                    &item.repo_path,
+                    (d.local.id(), tip.id()),
+                    Joining::Merge,
+                )?;
+            }
             match &d.site {
                 Site::Checkout(_) if merging_its_tip => {}
                 Site::Checkout(_) => {

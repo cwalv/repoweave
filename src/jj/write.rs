@@ -8,14 +8,14 @@ use super::change::{CheckoutChange, Edits, Holding, NotWritten, Stand, Stop, Sto
 use super::checkout::whole::{self, Beside};
 use super::engine::{self, index_entries, jj_id, load, rwv_id, workspace_name, JjId, Session};
 use super::hold::{Hold, Made};
-use super::moved_elsewhere::conflicts_of;
 use super::pending::{FileWas, Goes, Note, Writes, Writing};
 use super::present::converting::Repairs;
 use super::present::head::{self, RefMove};
 use super::present::merges;
 use super::present::names::Names;
 use super::present::sparse::{self, FileSet};
-use super::present::{blobs, converting, index, stops};
+use super::present::unsettled::AtOpen;
+use super::present::{blobs, converting, index, stops, unsettled};
 use super::records::{self, Stored};
 use super::{checkout, failed, gix_at, integrate, other_versions, pending, waiting, OrFailed};
 use crate::git::shared::restore_backup::{differing, Rec, State};
@@ -85,6 +85,47 @@ pub(super) fn step(name: &str, dir: &Path) -> Result<(), VcsError> {
     #[cfg(test)]
     super::write_tests::at_step(name)?;
     Ok(())
+}
+
+/// Which of `moved` the files of `to` could not be written for: something else
+/// stands there, or where a folder over it would be.
+pub(super) fn named_in_the_way(
+    git: &gix::Repository,
+    to: &MergedTree,
+    moved: &[String],
+) -> Result<String, VcsError> {
+    let top = git.workdir().expect("a checkout has files");
+    let state = index::open(git)?;
+    let mut disk = index::Files::of(git, &state)?;
+    let mut held = BTreeSet::new();
+    for path in moved {
+        if let Some(above) = index::cut_off_by(top, path) {
+            held.insert(above.to_owned());
+            continue;
+        }
+        let Ok(stands) = top.join(path).symlink_metadata() else {
+            continue;
+        };
+        let at = jj_lib::repo_path::RepoPathBuf::from_internal_string(path.as_str())
+            .or_failed("read a path")?;
+        let goes = git_entry(&to.path_value(&at).block_on().or_failed("read a tree")?);
+        let is_it = match goes {
+            Some(Some(goes)) if stands.is_file() || stands.is_symlink() => {
+                disk.entry(path)? == Some(goes)
+            }
+            Some(Some((mode, _))) => mode == Mode::COMMIT,
+            Some(None) => true,
+            None => false,
+        };
+        if !is_it {
+            held.insert(path.clone());
+        }
+    }
+    let held: Vec<String> = held.into_iter().collect();
+    Ok(match held.is_empty() {
+        true => "something stood in the way and is gone; run this again".to_owned(),
+        false => format!("{} in the way", held.join(", ")),
+    })
 }
 
 /// What `failed` comes to once `writing` is put back.
@@ -291,6 +332,37 @@ pub(super) fn unresolved(dir: &Path, paths: Vec<String>) -> NotWritten {
     held_edits(dir, paths, crate::vcs::HeldWhy::Unresolved)
 }
 
+/// Refuse where a file of `files`, those of the stopped checkout `dir`, stands
+/// otherwise than it is staged: a write of what is staged would replace it.
+fn refuse_other_than_staged(
+    git: &gix::Repository,
+    dir: &Path,
+    files: &MergedTree,
+) -> Result<(), VcsError> {
+    let state = index::open(git)?;
+    let (mut stands, open) = engine::split(git, files)?;
+    let mut disk = index::Files::of(git, &state)?;
+    for path in open.into_keys() {
+        index::set(&mut stands, &path, disk.stored(&path)?);
+    }
+    let others = index::differing(&stands, &index::staged(&state));
+    if others.is_empty() {
+        return Ok(());
+    }
+    let others: Vec<_> = others
+        .iter()
+        .map(|path| unsettled::pathspec(path))
+        .collect();
+    let (others, typed) = (others.join(" "), crate::workspace::quoted(dir));
+    let why = format!(
+        "not as staged: {others}. The commit takes what is staged, and that would be written over \
+         what stands there. Save a file again as it was staged, or put what stands there into the \
+         commit: `git -C {typed} add -- {others}`. To keep it out: `git -C {typed} stash push \
+         --keep-index -- {others}`, and `git -C {typed} stash pop` at the end. Then go on again"
+    );
+    Err(failed(format!("go on in {}", dir.display()), why))
+}
+
 fn held_edits(dir: &Path, paths: Vec<String>, why: crate::vcs::HeldWhy) -> NotWritten {
     NotWritten::Held(Holding::Edits {
         dir: dir.to_path_buf(),
@@ -329,6 +401,44 @@ fn as_files(
     let labels = merged.labels().clone();
     let files = integrate::with_paths(session, merged, labels, &whole, &BTreeMap::new())?;
     Ok((files, stages))
+}
+
+/// The files that a move from `from`, in conflict, to `goal` finds and only git
+/// reads there: the sides of the conflict, and what git shows in a folder where
+/// jj holds a file in conflict. Jj has none of them to take away. One that is
+/// not as `from` has it stays.
+fn gits_sides(
+    git: &gix::Repository,
+    state: &gix::index::File,
+    from: Option<&CommitId>,
+    goal: &index::Goal,
+) -> Result<Vec<String>, VcsError> {
+    let Some(from) = from.filter(|_| git.workdir().is_some()) else {
+        return Ok(Vec::new());
+    };
+    if !engine::is_conflicted(git, super::oid(from))? {
+        return Ok(Vec::new());
+    }
+    let onto = goal.files(git)?;
+    let shown = index::entries_of(git, from)?;
+    let names = Names::new(git.workdir().expect("a checkout has files"), shown.keys());
+    let open = unsettled::files_of(git, from)?.into_iter();
+    let folders: Vec<String> = open
+        .filter_map(|path| Some(format!("{}/", names.spelled(&path)?)))
+        .collect();
+    let is_in_open = |path: &str| folders.iter().any(|folder| path.starts_with(folder));
+    let mut files = index::Files::of(git, state)?;
+    let mut left = Vec::new();
+    for (path, entry) in &shown {
+        if names.is_shadowed(path) {
+            continue;
+        }
+        let is_a_side = unsettled::is_a_side(path) && !onto.contains_key(path);
+        if (is_a_side || is_in_open(path)) && files.entry(path)?.as_ref() == Some(entry) {
+            left.push(path.clone());
+        }
+    }
+    Ok(left)
 }
 
 /// The file jj writes for a conflict at `path` of `tree`, stored.
@@ -435,6 +545,7 @@ impl Session {
             .collect::<Result<Vec<_>, _>>()?;
         let afters: Vec<_> = planned.iter().map(Planned::after).collect();
         let tx = self.view_of(&self.repo.clone(), change, &afters)?;
+        step("store-read", self.dir())?;
         for p in &planned {
             p.refuse_what_moved()?;
         }
@@ -605,7 +716,11 @@ impl Session {
             self.fill(&mut planned, &after)?;
             let mut moved = paths_between(&before.tree(), &after.tree())?;
             moved.retain(|(_, was, goes)| !is_submodule(was) && !is_submodule(goes));
-            let tracked = index::paths(&index::open(&planned.git)?);
+            let mut tracked = index::paths(&index::open(&planned.git)?);
+            // One in conflict is jj's, and git's index may not have it.
+            if let Some(from) = change.from.files() {
+                tracked.extend(unsettled::files_of(&planned.git, from)?);
+            }
             let names = Names::new(&change.dir, &tracked);
             planned.fileless = names.fileless(moved.iter().map(|(path, ..)| path));
             let moves: BTreeSet<&str> = moved.iter().map(|(path, ..)| path.as_str()).collect();
@@ -698,6 +813,9 @@ impl Session {
         }
         let gains = || planned.goal.files(git);
         planned.set = Some(FileSet::of(git, &state, gains, &conflicts, &cleared)?);
+        if matches!(change.edits, Edits::Carried | Edits::Along) {
+            cleared.extend(gits_sides(git, &state, change.from.files(), &planned.goal)?);
+        }
         planned.clears.extend(cleared);
         Ok(())
     }
@@ -744,21 +862,51 @@ impl Session {
                 (tree, edited || !before.description().is_empty())
             }
             Edits::Carried | Edits::Along => {
+                // Where a merge stops, what is in conflict is its own.
+                if !was_stopped && change.stop != Stop::Begins {
+                    let ends = (change.from.files(), change.to.files());
+                    unsettled::refuse_somebodys(&planned.git, ends.0, ends.1)?;
+                }
                 let from = commit(change.from.files())?.tree();
                 let (files, onto) = (before.tree(), onto.tree());
-                let carried = if files.has_conflict() && !was_stopped {
+                let unresolved_here = engine::unresolved(&files, &from)?;
+                let state = index::open(&planned.git)?;
+                let is_as_committed =
+                    files.tree_ids() == from.tree_ids() && index::unmerged(&state).is_empty();
+                let carried = if is_as_committed {
+                    onto.clone()
+                } else if !unresolved_here.is_empty() && !was_stopped {
                     if from.tree_ids() != onto.tree_ids() {
-                        return Err(unresolved(&change.dir, conflicts_of(&files)));
+                        return Err(unresolved(&change.dir, unresolved_here));
                     }
                     files
-                } else if change.edits == Edits::Along {
-                    let merged = engine::along(&files, &from, &onto)?;
-                    let (files, conflicts) = as_files(self, &change.dir, merged)?;
-                    unmerged = conflicts;
-                    files
+                } else if !unresolved_here.is_empty() && !onto.has_conflict() {
+                    refuse_other_than_staged(&planned.git, &change.dir, &files)?;
+                    onto.clone()
                 } else {
-                    engine::carry(&files, &from, &onto)?
-                        .ok_or_else(|| edited_and_moved(&change.dir, &files, &from, &onto))?
+                    let is_along = change.edits == Edits::Along;
+                    let brought = match is_along {
+                        true => engine::along(&files, &from, &onto)?,
+                        false => engine::carry(&files, &from, &onto)?,
+                    };
+                    match brought {
+                        engine::Along::Made(merged) if is_along => {
+                            let (files, conflicts) = as_files(self, &change.dir, merged)?;
+                            unmerged = conflicts;
+                            files
+                        }
+                        engine::Along::Made(files) => files,
+                        engine::Along::Meet(edits) => {
+                            let ends = (change.from.files(), change.to.files());
+                            let dir = &change.dir;
+                            return Err(
+                                unsettled::edits_refused(&self.git, dir, ends, &edits).into()
+                            );
+                        }
+                        engine::Along::Clash(_) => {
+                            return Err(edited_and_moved(&change.dir, &files, &from, &onto))
+                        }
+                    }
                 };
                 let edited = carried.tree_ids() != onto.tree_ids();
                 let described = !before.description().is_empty() && !was_stopped;
@@ -1126,6 +1274,40 @@ impl Planned<'_> {
         }
     }
 
+    /// Refuse what is somebody's at a file in conflict and came there since the
+    /// change was made: a change that drops the edits holds what it keeps.
+    fn refuse_what_came_to_a_conflict(
+        &self,
+        disk: &mut index::Files<'_>,
+    ) -> Result<(), NotWritten> {
+        let (change, git) = (self.change, &self.git);
+        if change.edits == Edits::Converted || change.stop == Stop::Begins {
+            return Ok(());
+        }
+        let (from, to) = (change.from.files(), change.to.files());
+        if change.edits != Edits::Dropped {
+            return match stops::kind(git.git_dir()) {
+                Some(_) => Ok(()),
+                None => Ok(unsettled::refuse_somebodys(git, from, to)?),
+            };
+        }
+        let mut loose = AtOpen::between(git, from, to)?.strangers();
+        if let Some(takes) = change.takes.as_ref().filter(|_| !loose.is_empty()) {
+            let kept = index_entries(git, Some(takes))?;
+            let mut stands = BTreeSet::new();
+            for path in loose {
+                if disk.entry(&path)?.as_ref() != kept.get(&path) {
+                    stands.insert(path);
+                }
+            }
+            loose = stands;
+        }
+        match loose.is_empty() {
+            true => Ok(()),
+            false => Err(unsettled::edits_refused(git, &change.dir, (from, to), &loose).into()),
+        }
+    }
+
     /// Whether everything about to be written stands as it was read, is
     /// nobody's work, and can be replaced.
     fn refuse_what_moved(&self) -> Result<(), NotWritten> {
@@ -1135,6 +1317,7 @@ impl Planned<'_> {
         };
         let state = index::open(git)?;
         let mut disk = index::Files::of(git, &state)?;
+        self.refuse_what_came_to_a_conflict(&mut disk)?;
         let untracked = match change.edits {
             Edits::Carried | Edits::Along | Edits::Whole => self.in_the_way(&state)?,
             _ => Vec::new(),
@@ -1324,10 +1507,10 @@ impl Planned<'_> {
             let state = index::open(&self.git)?;
             let held = self.in_the_way(&state)?;
             return Err(match held.is_empty() {
-                true => failed(
-                    WHAT,
-                    format!("{} files stand in the way", stats.skipped_files),
-                ),
+                true => {
+                    let moved: Vec<String> = self.files.iter().map(|f| f.path.clone()).collect();
+                    failed(WHAT, named_in_the_way(&self.git, &after.tree(), &moved)?)
+                }
                 false => VcsError::refused(&self.change.dir, Why::EditsHeld(held)),
             });
         }

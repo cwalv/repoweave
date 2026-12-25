@@ -92,7 +92,9 @@ Designed: `id`, `view`, `history`, `display_names`, `move_branch`, `set_takes_in
 - `repoint_remote`: a remote pointed at the url its repository moved to, as a moved weave needs.
 - `nested`: checkouts nested in the store's checkouts, a capability as linked ones are.
 - `shared_dir`: where rwv's own files live beside a store, which is the backend's to know.
-- `refuse_unconverted`: the commits of a landing that hold a file otherwise than the VCS stores it, which only a backend another tool writes beside can have.
+- `refuse_unlandable`: the commits of a landing that hold a file otherwise than the VCS stores it, or in conflict, which only a backend another tool writes beside can have.
+- `refuse_to_join`: refuses where a commit one side would bring to the other is in conflict, or, for an act that merges the two or copies one onto the other, one of the three it is merged of is, said with the way to settle it. No merge of three trees is made of one in conflict: its sides and its base count there beside the other two, a text can cancel out that nobody took back, and what comes out may be the text from before both. On the jj engine `src/jj/three.rs` makes every such merge, of three trees each known to be in no conflict, and the planners of sync, land, pull, update and cherry-pick ask before anything moves. For edits it is asked per file: those that meet a file in conflict in the commit they leave or go onto are refused, and the others are merged with the files in conflict left out.
+- `unsettled`: the first of the commits a step would carry that is in conflict, or takes its change against one that is, said with the command that settles it. Sync, cherry-pick and the carrying of dependents ask before anything moves, and `integrate` and `resume` ask the same before they write.
 - `write_commit`: a commit written with no ref moved, for a branch to take by a move.
 - `compose_rewrites`: an operation record's rewrites composed with core's own, kept whole.
 
@@ -105,7 +107,7 @@ Designed: `dir`, `store`, `is_store_home`, `resolve`, `view`, `plan_bring`, `bri
 - `files_stand_at_head`: whether a checkout at rest has its files at the commit it stands on, by its own record of its moves and without the edits a view lists, since judging that a member needs no drift refresh would otherwise cost every member a status.
 - `picks`: a version of a conflicted path read region by region as the VCS marks them.
 - `uncompared`: the paths the VCS does not compare, asked of any path, which a view does not list.
-- `refuse_unstorable_edits`: whether every edit can go along to another commit, asked before anything moves, since a view names an edit its backend cannot store like any other.
+- `refuse_edits_it_cannot_move`: whether every edit can go along to another commit, asked before anything moves, since a view names an edit its backend cannot store like any other. It refuses as well what stands where one of the two commits is in conflict and is somebody's, a file git does not track or ignores among it: git may show no file there, while jj has it as its own and takes it away with the commit. What git has of the commit there is nobody's, and so is a file that is to the byte what jj writes for the conflict; where that cannot be told it is an edit. The write asks the same again, and so do an undo's plan, a checkout that follows a branch jj moved, and an abort, which keeps it in a restore point.
 - `tracked`: what a checkout writes for each tracked file, which settling and placing read.
 - `place`: files placed over an existing checkout's own, verified and repaired.
 - `release_unreachable`: a hold whose holder this host cannot check, taken over.

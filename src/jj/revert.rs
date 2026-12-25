@@ -8,11 +8,10 @@ mod refused;
 
 use super::change::{CheckoutChange, Edits, NotWritten, Stand, Stop, StoreChange};
 use super::checkout::whole::{self, Beside};
-use super::engine::{self, index_entries, rwv_id, workspace_name, Session};
-use super::moved_elsewhere::conflicts_of;
+use super::engine::{self, index_entries, rwv_id, workspace_name, Along, Session};
 use super::present::filters::Converter;
 use super::present::head::{self, RefMove, HEADS};
-use super::present::{index, stops};
+use super::present::{index, stops, unsettled};
 use super::store::registered;
 use super::write::{self, Said};
 use super::{
@@ -414,7 +413,7 @@ fn since(
 }
 
 /// `later` as they would be on `to`: each one's change made there again.
-fn carried(
+pub(super) fn carried(
     home: &Session,
     name: &str,
     to: &CommitId,
@@ -425,7 +424,12 @@ fn carried(
     for id in later {
         let commit = home.commit(id)?;
         let parent = home.commit(&rwv_id(&commit.parent_ids()[0]))?.tree();
-        let Some(tree) = engine::carry(&commit.tree(), &parent, &onto)? else {
+        let settled = [&commit.tree(), &parent, &onto].map(|tree| !tree.has_conflict());
+        let carried = match settled {
+            [true, true, true] => Some(engine::carry(&commit.tree(), &parent, &onto)?),
+            _ => None,
+        };
+        let Some(Along::Made(tree)) = carried else {
             return Err(Refused::LaterOverlaps {
                 name: name.to_owned(),
                 commit: id.clone(),
@@ -692,6 +696,9 @@ fn judge_files(home: &Session, b: &mut Bring) -> Result<Vec<EditsDropped>, NotRe
     if git.git_dir().join("index.lock").exists() {
         return Err(VcsError::refused(&b.dir, Why::Busy(BusyBy::VcsMark)).into());
     }
+    if !b.stopped {
+        unsettled::refuse_somebodys(&git, b.was.commit(), b.to.commit())?;
+    }
     let left = index_entries(&git, b.was.commit())?;
     let gains = entries_of(&git, &b.onto)?;
     let writes = index::differing(&left, &gains);
@@ -728,40 +735,56 @@ fn judge_files(home: &Session, b: &mut Bring) -> Result<Vec<EditsDropped>, NotRe
     if !staged_there.is_empty() {
         return Err(refused(staged_there));
     }
-    let was = tree_of(home, &b.was)?;
-    let mut files = files_of(home, &b.session)?.tree();
+    let ends = (b.was.commit(), b.to.commit());
     if let Some(moved) = &moved {
-        let back = moved.back.iter();
-        let committed = back.map(|path| (path.clone(), left.get(path).copied()));
-        let labels = files.labels().clone();
-        let committed = committed.collect();
-        files = integrate::with_paths(home, files, labels, &committed, &Default::default())?;
-        if files.has_conflict() {
-            let unresolved = |path| Held {
-                path,
-                why: HeldWhy::Unresolved,
-            };
-            return Err(refused(
-                conflicts_of(&files).into_iter().map(unresolved).collect(),
-            ));
+        if let Some(found) = moved.found_again(ends.0, ends.1) {
+            b.whole = Some((moved.now.clone(), found));
+            return Ok(Vec::new());
         }
     }
-    if let Some(brought) = engine::carry(&files, &was, &b.onto)? {
-        let Some((moved, kept)) = moved.zip(b.kept.last()) else {
-            return Ok(Vec::new());
-        };
-        let went = (&entries_of(&git, &files)?, &entries_of(&git, &brought)?);
-        let to = moved.brought(went, (&left, &gains));
-        let dropped = EditsDropped {
-            dir: b.dir.clone(),
-            paths: moved.dropped,
-            kept: kept.before.clone(),
-        };
-        b.whole = Some((moved.now, to));
-        return Ok(match dropped.paths.is_empty() {
-            true => Vec::new(),
-            false => vec![dropped],
-        });
+    let was = tree_of(home, &b.was)?;
+    let mut edited = write::paths_between(&was, &files_of(home, &b.session)?.tree())?;
+    edited.retain(|(path, ..)| !goes_back(path));
+    let unresolved = edited.iter().filter(|(_, _, value)| !value.is_resolved());
+    let unresolved: Vec<Held> = unresolved
+        .map(|(path, ..)| Held {
+            path: path.clone(),
+            why: HeldWhy::Unresolved,
+        })
+        .collect();
+    if !unresolved.is_empty() && was.tree_ids() != b.onto.tree_ids() {
+        return Err(refused(unresolved));
+    }
+    let edits: Vec<String> = edited.iter().map(|(path, ..)| path.clone()).collect();
+    let values = edited.into_iter().map(|(path, _, value)| (path, value));
+    let files = engine::with_values(&was, values)?;
+    match engine::carry(&files, &was, &b.onto)? {
+        Along::Made(brought) => {
+            let Some((moved, kept)) = moved.zip(b.kept.last()) else {
+                return Ok(Vec::new());
+            };
+            let dropped = EditsDropped {
+                dir: b.dir.clone(),
+                paths: moved.dropped.clone(),
+                kept: kept.before.clone(),
+            };
+            if !was.has_conflict() && !b.onto.has_conflict() {
+                let went = (&entries_of(&git, &files)?, &entries_of(&git, &brought)?);
+                let to = moved.brought(went, (&left, &gains));
+                b.whole = Some((moved.now, to));
+            } else if !moved.back.is_empty() {
+                let held = moved.back.into_iter().chain(edits);
+                return Err(refused(held.map(edited_and_moved).collect()));
+            }
+            return Ok(match dropped.paths.is_empty() {
+                true => Vec::new(),
+                false => vec![dropped],
+            });
+        }
+        Along::Meet(met) => {
+            return Err(unsettled::edits_refused(&git, &b.dir, ends, &met).into());
+        }
+        Along::Clash(_) => {}
     }
     let mut overlapping = Vec::new();
     let mut on_disk = index::Files::of(&git, &state)?;
@@ -780,12 +803,12 @@ fn tree_of(home: &Session, on: &On) -> Result<MergedTree, VcsError> {
     }
 }
 
-fn git_tree(tree: &MergedTree) -> Result<gix::ObjectId, VcsError> {
-    engine::tree_id(tree).ok_or_else(|| failed("read a tree", "it is in conflict"))
-}
-
+/// The files of `tree` but those in conflict there.
 fn entries_of(git: &gix::Repository, tree: &MergedTree) -> Result<index::Entries, VcsError> {
-    index::entries_of_tree(git, git_tree(tree)?)
+    match engine::tree_id(tree) {
+        Some(id) => index::entries_of_tree(git, id),
+        None => Ok(engine::split(git, tree)?.0),
+    }
 }
 
 /// jj's commit of the files of `session`'s checkout, read through `home`.
@@ -1515,11 +1538,14 @@ mod tests {
                 session.commit(&self.next).unwrap(),
             );
             let base = session.commit(&self.base).unwrap();
-            let tree = engine::carry(&old.tree(), &base.tree(), &next.tree());
+            let tree = engine::carry(&old.tree(), &base.tree(), &next.tree()).unwrap();
+            let Along::Made(tree) = tree else {
+                panic!("a conflict");
+            };
             let to = integrate::write(
                 &session,
                 integrate::Fresh {
-                    tree: tree.unwrap().expect("no conflict"),
+                    tree,
                     parents: vec![self.next.clone()],
                     message: "two\n".to_owned(),
                     like: Some(two.clone()),

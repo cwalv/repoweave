@@ -3,7 +3,7 @@
 //! no branch reaches, which jj's own index does not list.
 
 use super::engine::{self, Session};
-use super::present::{blobs, index};
+use super::present::{blobs, index, unsettled};
 use super::{commit_id, gix_at, integrate, oid, reach, OrFailed};
 use crate::git::shared::COPIED_FROM;
 use crate::vcs::{
@@ -531,7 +531,9 @@ impl History for JjHistory {
         let repo = self.repo()?;
         self.held_by(&repo, &[from, to])?;
         let changed = blobs::changes_between(&repo, Some(from), Some(to))?;
-        Ok(changed.into_iter().map(|(path, ..)| path).collect())
+        let mut paths = unsettled::open_otherwise(&repo, from, to)?;
+        paths.extend(changed.into_iter().map(|(path, ..)| path));
+        Ok(paths.into_iter().collect())
     }
 
     fn diff(&self, from: &CommitId, to: &CommitId) -> Result<String, VcsError> {
