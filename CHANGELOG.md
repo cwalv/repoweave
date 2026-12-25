@@ -6,6 +6,22 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Changed: `rwv adopt` no longer removes the other weave's clone
+
+Where this weave already had a member's clone, `rwv adopt` removed the incoming
+one once it had compared commits, branches and edits. What it did not compare
+went with the clone: files git ignores, such as a `.env`, work in submodules, and
+commits that this weave's clone only borrowed from it. It now leaves every such
+clone where it stands and prints the command that removes it, for when you need
+nothing in it. Where this weave's clone borrows objects from it, or a link leads
+to it, it says so and prints no command. When it refuses has not changed. In
+`--json`, `kept` now means that both clones stay.
+
+Where a link put there after an adoption had stopped led from one weave's place
+for a clone to the other's, `--continue` or `rwv abort` could take the two for
+copies and remove the only clone. Both now refuse and ask you to take the link
+away.
+
 ### Fixed: `rwv adopt` keeps a clone that the two weaves share
 
 Where a folder of the other weave was a link to the same folder of this one, so

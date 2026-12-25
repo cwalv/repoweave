@@ -77,8 +77,8 @@ pub struct AdoptedMemberOutput {
 pub enum MemberClone {
     /// The incoming clone moved here.
     Moved,
-    /// This weave's clone stood here already and stays; the incoming one,
-    /// holding nothing it lacks, was removed.
+    /// This weave's clone stood here already and serves the member; the
+    /// incoming one stays where it stood.
     Kept,
     /// A link in the weave the project came from leads to this weave's clone,
     /// so the two are one, which stays.
@@ -144,8 +144,8 @@ pub fn run_adopt(
     let left = plan
         .left
         .iter()
-        .map(|path| Ok((path, take_leave(&dest, &plan.source, path)?)))
-        .collect::<anyhow::Result<Vec<_>>>()?;
+        .map(|path| (path, name_the_one_left(&dest, &plan.source, path)))
+        .collect::<Vec<_>>();
     drop(diverted);
     if output.is_json() {
         let envelope = envelope(&dest, &plan, &left);
@@ -154,29 +154,49 @@ pub fn run_adopt(
     Ok(())
 }
 
-/// Remove the clone `source` has at `path`, unless it is this weave's own, and
-/// say what became of it.
-fn take_leave(dest: &Path, source: &Path, path: &RepoPath) -> anyhow::Result<MemberClone> {
+/// Name the clone `source` has at `path`, which adopt never removes, and say
+/// how this weave holds the member.
+fn name_the_one_left(dest: &Path, source: &Path, path: &RepoPath) -> MemberClone {
     let incoming = source.join(path.as_path());
-    let became = MemberClone::left_behind(dest, source, path);
-    match became {
-        MemberClone::Shared => outln!(
+    let held = MemberClone::left_behind(dest, source, path);
+    if held == MemberClone::Shared {
+        outln!(
             "rwv {VERB}: {path}: {} leads to this weave's clone, which serves it and stays",
             incoming.display()
-        ),
-        _ => {
-            if incoming.exists() {
-                remove_tree(&incoming)?;
-                prune(&incoming, source);
-            }
-            outln!(
-                "rwv {VERB}: {path}: this weave's clone serves it; the incoming clone at {}, \
-                 which holds nothing it lacks, is removed",
-                incoming.display()
-            );
-        }
+        );
+        return held;
     }
-    Ok(became)
+    let serves = format!("rwv {VERB}: {path}: this weave's clone serves it");
+    if incoming.symlink_metadata().is_err() {
+        outln!("{serves}");
+        return held;
+    }
+    if let Some(link) = crate::vcs::link_on_the_way(&incoming) {
+        outln!(
+            "{serves}; the incoming clone stays: {}",
+            crate::vcs::a_link_stands(&link)
+        );
+        return held;
+    }
+    let stays = format!(
+        "{serves}; the incoming clone at {} stays",
+        incoming.display()
+    );
+    match crate::git::borrows_objects(&dest.join(path.as_path()), &incoming) {
+        Ok(false) => outln!(
+            "{stays}. Once you need nothing in it, `rm -rf {}` removes it",
+            crate::workspace::quoted(&incoming)
+        ),
+        Ok(true) => outln!(
+            "{stays}. This weave's clone borrows objects from it, so it must not be removed as it \
+             stands: commits here would go with it"
+        ),
+        Err(e) => outln!(
+            "{stays}. Whether this weave's clone borrows objects from it could not be read, so \
+             find that out before you remove it: {e:#}"
+        ),
+    }
+    held
 }
 
 fn envelope(dest: &Path, plan: &AdoptPlan, left: &[(&RepoPath, MemberClone)]) -> AdoptJsonOutput {
@@ -463,9 +483,9 @@ fn judge(dest: &Path, args: &[PathBuf]) -> anyhow::Result<AdoptPlan> {
                 crate::refuse!(
                     RefusalKind::CloneTopology,
                     "rwv {VERB}: this weave's clone at {} is the one {project} will use for \
-                     {path}, and the incoming clone at {} goes when the adoption ends, which \
-                     would leave the checkouts these workweaves hold of it linking nowhere. Land \
-                     and retire each, then adopt again:\n{}",
+                     {path}, while the checkouts these workweaves hold of it link to the \
+                     incoming clone at {}, which stays there. Land and retire each, then adopt \
+                     again:\n{}",
                     at.display(),
                     incoming.display(),
                     seats
@@ -808,11 +828,18 @@ fn move_whole(from: &Path, to: &Path, root: &Path, copied: fn()) -> anyhow::Resu
             ))
         }
         (true, true) => {
-            if !same_tree(from, to)? {
+            let one = CanonicalPath::of(to).same_directory(from);
+            if one || !same_tree(from, to)? {
+                let way_on = match one {
+                    true => "are one directory, which a link leads to; take the link away",
+                    false => {
+                        "stand and differ; keep what you need of the one in the other and move \
+                         that one aside"
+                    }
+                };
                 crate::refuse!(
                     RefusalKind::AdoptPoolOccupied,
-                    "rwv {VERB}: both {} and {} stand and differ; keep what you need of the one in \
-                     the other and move that one aside, then run `{}` or `rwv abort` again",
+                    "rwv {VERB}: both {} and {} {way_on}, then run `{}` or `rwv abort` again",
                     from.display(),
                     to.display(),
                     crate::op_state::resume_command(OpVerb::Adopt)
