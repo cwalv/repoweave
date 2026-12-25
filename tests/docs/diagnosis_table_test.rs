@@ -408,7 +408,7 @@ fn a_printed_choice_carries_the_id_of_the_form_it_came_from() {
 /// no other: a dirty `sync` is not offered a `workweave delete`.
 #[test]
 fn a_verbs_own_form_prints_only_for_that_verb() {
-    let delete_form = "rwv workweave delete seat --discard-uncommitted";
+    let delete_form = "rwv workweave delete seat --project proj --discard-uncommitted";
     let own = printed_rwv_lines(State::EditsDirty, Some("workweave delete"));
     assert!(
         own.iter().any(|line| line == delete_form),

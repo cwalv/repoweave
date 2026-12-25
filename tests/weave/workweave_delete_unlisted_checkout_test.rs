@@ -193,7 +193,7 @@ fn delete_refuses_over_untracked_work_in_a_checkout_no_member_covers() {
         "the refusal must print the state's choice"
     );
     assert!(
-        stderr.contains("    rwv workweave delete s1 --discard-uncommitted\n"),
+        stderr.contains("    rwv workweave delete s1 --project app --discard-uncommitted\n"),
         "the refusal must offer the delete that waives the loss as a form of the state's choice:\n{stderr}"
     );
     assert!(

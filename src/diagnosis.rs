@@ -4355,7 +4355,9 @@ impl Form {
             },
             Self::C13WorkweaveDelete => &FormRow {
                 choice: C::C13,
-                steps: &[Rwv("rwv workweave delete <ww> --discard-uncommitted")],
+                steps: &[Rwv(
+                    "rwv workweave delete <ww> --project <project> --discard-uncommitted",
+                )],
                 at: W::Primary,
                 shipped: true,
             },

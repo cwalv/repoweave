@@ -166,6 +166,12 @@ cleared the folder that was left and started something new in it,
 now leave a folder that is not empty and say to move it away; run again after
 that, each finishes as before.
 
+### Fixed: the `--discard-uncommitted` line of `rwv workweave delete` names its project too
+
+0.28.2 made every printed `rwv workweave delete` line carry `--project`, but for
+the first refusal over edits, which left it out where the project was the active
+one. It now names it there as well.
+
 ## 0.28.2
 
 ### Upgrade: from 0.28.0 or 0.28.1 to this release

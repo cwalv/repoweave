@@ -3913,7 +3913,8 @@ pub fn judge_dirty_checkouts(
             judging = judging
                 .by_verb("workweave delete")
                 .given(given)
-                .bind("<ww>", name);
+                .bind("<ww>", name)
+                .bind("<project>", project);
             if matches!(
                 judging.judged_state(),
                 crate::diagnosis::State::EditsMovedAndEdited
