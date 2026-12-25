@@ -822,3 +822,151 @@ fn a_sync_that_rebases_refuses_over_an_ignored_file_and_leaves_it() {
     assert_eq!(read(&member, "gen.lock"), "mine\n", "{said}");
     assert_eq!(git(&member, &["rev-parse", "HEAD"]), tip, "{said}");
 }
+
+fn subjects(checkout: &Path) -> Vec<String> {
+    let log = git(checkout, &["log", "--format=%s"]);
+    log.lines().map(str::to_owned).collect()
+}
+
+#[track_caller]
+fn assert_holds_once(checkout: &Path, subject: &str, during: &str) {
+    let all = subjects(checkout);
+    let times = all.iter().filter(|s| *s == subject).count();
+    assert_eq!(times, 1, "{subject}, {during}: {all:?}");
+}
+
+/// A commit on the primary's `main`, in its lock, for a seat to take in.
+fn move_main(l: &Landing) {
+    write(&l.app, "main.txt", "main\n");
+    git(&l.app, &["add", "main.txt"]);
+    git(&l.app, &["commit", "-qm", "main moved"]);
+    let mut lock = l.rwv(&["lock", "--commit"]);
+    ok(&lock.current_dir(&l.w.workspace).output().unwrap());
+}
+
+#[test]
+fn a_git_commit_made_in_a_seat_while_its_sync_writes_leaves_both() {
+    for step in AROUND {
+        let l = Landing::new();
+        move_main(&l);
+        let member = l.seat.join(APP);
+        let mut sync = l.rwv(&["sync"]);
+        sync.env("RWV_TEST_PAUSE_IN", &member);
+        let hold = l.w.workspace.parent().unwrap().join("hold");
+        let held = Paused::spawn(sync, step, &hold).unwrap_or_else(|e| panic!("{e}"));
+        write(&member, "mine.txt", "mine\n");
+        let commit = || try_git(&member, &["commit", "-qam", "mine"]);
+        let first = commit();
+
+        let out = held.release();
+
+        if !first.status.success() {
+            let said = String::from_utf8_lossy(&first.stderr);
+            assert!(said.contains("index.lock"), "{step}: {said}");
+            ok(&commit());
+        }
+        if !out.status.success() {
+            let on = l.rwv(&["sync", "--continue"]).output().unwrap();
+            if !on.status.success() {
+                ok(&l.rwv(&["abort"]).output().unwrap());
+                ok(&l.rwv(&["sync"]).output().unwrap());
+            }
+        }
+        for subject in ["the landing", "mine", "main moved"] {
+            assert_holds_once(&member, subject, step);
+        }
+        assert_eq!(read(&member, "mine.txt"), "mine\n", "{step}");
+        assert_eq!(read(&member, "main.txt"), "main\n", "{step}");
+        assert_eq!(git(&member, &["status", "--porcelain"]), "", "{step}");
+    }
+}
+
+#[test]
+fn a_sync_of_another_seat_waits_for_a_landing_that_writes_and_both_end() {
+    let l = Landing::new();
+    let other = seat_of(&l.w, "other");
+    let member = other.join(APP);
+    write(&member, "other.txt", "other\n");
+    git(&member, &["add", "other.txt"]);
+    git(&member, &["commit", "-qm", "the other seat"]);
+    move_main(&l);
+    let landing = l.held_at("store-files");
+    let sync = || {
+        let mut sync = common::rwv_std();
+        sync.args(["sync"]).current_dir(&other);
+        sync
+    };
+    let hold = l.w.workspace.parent().unwrap().join("hold-sync");
+    let waiting = Paused::spawn(sync(), "store-waited-for", &hold);
+    let waiting = waiting.unwrap_or_else(|e| panic!("{e}"));
+
+    ok(&landing.release());
+    ok(&waiting.release());
+    ok(&sync().output().unwrap());
+
+    l.assert_landed("beside a sync");
+    for subject in ["the landing", "the other seat", "main moved"] {
+        assert_holds_once(&member, subject, "beside a landing");
+    }
+    assert_eq!(git(&member, &["status", "--porcelain"]), "");
+}
+
+/// Git's library makes a ref's lock file; a kill inside the move leaves it, as
+/// a killed git does.
+#[test]
+fn a_ref_lock_a_kill_left_is_named_and_once_it_is_gone_the_landing_ends_either_way() {
+    for end in [&["land", "--continue"][..], &["abort"]] {
+        let l = Landing::new();
+        let before = l.stands();
+        l.held_at("store-marked").kill();
+        let lock = l.app.join(".git/refs/heads/main.lock");
+        std::fs::write(&lock, "").unwrap();
+
+        let refused = l.rwv(end).output().unwrap();
+        let said = common::cli::describe(&refused);
+        assert!(!refused.status.success(), "{said}");
+        assert!(said.contains("main.lock"), "{said}");
+        std::fs::remove_file(&lock).unwrap();
+        ok(&l.rwv(end).output().unwrap());
+
+        match end {
+            ["abort"] => assert_eq!(l.stands(), before),
+            _ => l.assert_landed("once the lock file is gone"),
+        }
+        assert_eq!(l.status(), "", "{end:?}");
+    }
+}
+
+#[test]
+fn a_cherry_pick_killed_after_any_repo_moved_is_put_back_by_abort() {
+    for point in ["cherry-pick-member-copied", "cherry-pick-project-committed"] {
+        let l = Landing::new();
+        ok(&l.rwv(&["lock", "--commit"]).output().unwrap());
+        let other = seat_of(&l.w, "other");
+        let stands = || {
+            [APP, "projects/proj"].map(|repo| {
+                let at = other.join(repo);
+                let head = git(&at, &["rev-parse", "HEAD"]);
+                let branch = git(&at, &["symbolic-ref", "HEAD"]);
+                (head, branch, git(&at, &["status", "--porcelain"]))
+            })
+        };
+        let before = stands();
+        let pick = || {
+            let mut pick = common::rwv_std();
+            pick.args(["cherry-pick", "proj--seat"]).current_dir(&other);
+            pick
+        };
+        let hold = l.w.workspace.parent().unwrap().join("hold");
+        let held = Paused::spawn(pick(), point, &hold);
+        held.unwrap_or_else(|e| panic!("{e}")).kill();
+        assert_ne!(stands(), before, "{point}: nothing had moved");
+
+        let mut abort = common::rwv_std();
+        ok(&abort.args(["abort"]).current_dir(&other).output().unwrap());
+
+        assert_eq!(stands(), before, "{point}");
+        ok(&pick().output().unwrap());
+        assert_holds_once(&other.join(APP), "the landing", point);
+    }
+}
