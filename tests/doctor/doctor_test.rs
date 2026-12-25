@@ -366,7 +366,7 @@ files = ["turbo.json"]
         .current_dir(&root)
         .assert()
         .success()
-        .stdout(predicate::str::contains(format!(
+        .stdout(common::saying(format!(
             "[warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: {}; \
              run rwv doctor --fix to regenerate",
             project_dir.join("my-app.code-workspace").display()
@@ -1708,7 +1708,7 @@ fn doctor_fix_does_not_error_on_legacy_marker_with_no_project() {
 
     let legacy_marker = format!(
         "primary: {}\n",
-        repoweave::path_spelling::resolve(&root).unwrap().display()
+        common::native(repoweave::path_spelling::resolve(&root).unwrap())
     );
     std::fs::write(ww_dir.join(".rwv-workweave"), &legacy_marker).unwrap();
 
@@ -2630,7 +2630,7 @@ fn a_release_on_one_target_leaves_every_other_unreadable_claim() {
     assert!(release.exists(), "another target's claim stands: {text}");
     assert!(elsewhere.exists(), "another project's claim stands: {text}");
     assert!(
-        text.contains(&release.display().to_string()),
+        common::names_path(&text, &release),
         "the claim left is still reported: {text}"
     );
 }

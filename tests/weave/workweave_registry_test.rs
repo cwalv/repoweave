@@ -85,9 +85,7 @@ fn create_records_workweave_in_the_index() {
     );
     assert_eq!(
         idx["workweaves"]["feat"]["parent"].as_str().unwrap(),
-        repoweave::path_spelling::resolve(&ws)
-            .unwrap()
-            .to_string_lossy(),
+        common::native(repoweave::path_spelling::resolve(&ws).unwrap()),
         "a workweave created from the primary records the primary as its parent"
     );
     let recorded_path = idx["workweaves"]["feat"]["path"]
@@ -97,9 +95,9 @@ fn create_records_workweave_in_the_index() {
     let ww_dir = weaveroot.join("web-app--feat");
     assert_eq!(
         recorded_path,
-        repoweave::path_spelling::resolve(&ww_dir)
-            .unwrap_or_else(|_| ww_dir.clone())
-            .to_string_lossy()
+        common::native(
+            repoweave::path_spelling::resolve(&ww_dir).unwrap_or_else(|_| ww_dir.clone())
+        )
     );
 }
 
@@ -140,9 +138,7 @@ fn a_symlinked_container_is_recorded_canonicalized() {
     let container = idx["basedir"].as_str().unwrap();
     assert_eq!(
         container,
-        repoweave::path_spelling::resolve(&real)
-            .unwrap()
-            .to_string_lossy()
+        common::native(repoweave::path_spelling::resolve(&real).unwrap())
     );
 
     let placement = idx["workweaves"]["feat"]["path"].as_str().unwrap();
@@ -179,9 +175,7 @@ fn set_container_records_a_symlinked_path_canonicalized() {
     let idx = read_index(&ws, "web-app");
     assert_eq!(
         idx["basedir"].as_str().unwrap(),
-        repoweave::path_spelling::resolve(&real)
-            .unwrap()
-            .to_string_lossy()
+        common::native(repoweave::path_spelling::resolve(&real).unwrap())
     );
 }
 
@@ -723,12 +717,15 @@ fn the_rebuild_carries_the_earlier_release_container_into_the_basedir() {
     let stdout = String::from_utf8_lossy(&migrated.stdout);
     let carried = repoweave::path_spelling::resolve(&seats).unwrap();
     assert!(
-        stdout.contains(&format!("new workweaves go in {}", carried.display())),
+        common::says(
+            &stdout,
+            &format!("new workweaves go in {}", carried.display())
+        ),
         "{stdout}"
     );
     assert_eq!(
         read_index(&ws, "web-app")["basedir"].as_str(),
-        Some(carried.to_string_lossy().as_ref())
+        Some(common::native(&carried).as_str())
     );
 
     rwv()
@@ -898,10 +895,8 @@ fn per_workweave_dir_override_lands_and_records_absolute_path() {
 
     let idx = read_index(&ws, "web-app");
     let recorded_path = idx["workweaves"]["feat"]["path"].as_str().unwrap();
-    let expected = repoweave::path_spelling::resolve(&custom)
-        .unwrap_or_else(|_| custom.clone())
-        .to_string_lossy()
-        .into_owned();
+    let expected = repoweave::path_spelling::resolve(&custom).unwrap_or_else(|_| custom.clone());
+    let expected = common::native(expected);
     assert_eq!(recorded_path, expected);
 
     // Even though the workweave lives outside the container, list / delete
@@ -1508,10 +1503,8 @@ fn basedir_places_one_workweave_under_it_and_records_the_path() {
         "workweave must land at <basedir>/<project>--<name>"
     );
     let idx = read_index(&ws, "web-app");
-    let expected = repoweave::path_spelling::resolve(&placed)
-        .unwrap_or_else(|_| placed.clone())
-        .to_string_lossy()
-        .into_owned();
+    let expected = repoweave::path_spelling::resolve(&placed).unwrap_or_else(|_| placed.clone());
+    let expected = common::native(expected);
     assert_eq!(
         idx["workweaves"]["feat"]["path"].as_str().unwrap(),
         expected
@@ -1597,10 +1590,8 @@ fn set_default_create_basedir_verb_records_the_basedir() {
 
     let idx = read_index(&ws, "web-app");
     let recorded = idx["basedir"].as_str().unwrap();
-    let expected = repoweave::path_spelling::resolve(&alt)
-        .unwrap_or_else(|_| alt.clone())
-        .to_string_lossy()
-        .into_owned();
+    let expected = repoweave::path_spelling::resolve(&alt).unwrap_or_else(|_| alt.clone());
+    let expected = common::native(expected);
     assert_eq!(recorded, expected);
 
     // Subsequent workweave create lands in the recorded container.

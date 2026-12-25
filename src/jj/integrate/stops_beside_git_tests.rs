@@ -184,10 +184,11 @@ fn files(dir: &Path) -> BTreeMap<String, String> {
     fn walk(top: &Path, dir: &Path, found: &mut BTreeMap<String, String>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let at = entry.unwrap().path();
-            let path = at.strip_prefix(top).unwrap().to_str().unwrap().to_owned();
-            if [".git", ".jj"].contains(&path.as_str()) {
+            let path = at.strip_prefix(top).unwrap();
+            if [".git", ".jj"].map(Path::new).contains(&path) {
                 continue;
             }
+            let path = path.to_str().unwrap().to_owned();
             let kind = at.symlink_metadata().unwrap();
             if kind.is_symlink() {
                 let to = std::fs::read_link(&at).unwrap();

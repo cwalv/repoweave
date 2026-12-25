@@ -255,7 +255,7 @@ fn a_checkout_that_waits_on_a_conflict_refuses_and_nothing_goes() {
     assert_eq!(out.status.code(), Some(1), "{said}");
     let named = format!("the checkout at {} stopped on a conflict", seat.display());
     assert!(
-        said.contains(&named) && said.contains("Nothing was changed."),
+        common::says(&said, &named) && said.contains("Nothing was changed."),
         "{said}"
     );
     assert_unchanged(&before, weave.root().parent().unwrap(), &said);
@@ -361,7 +361,7 @@ mod on_jj {
         }
         for dir in [&home, &seat] {
             let gone = format!("{} is removed", dir.join(".jj").display());
-            assert!(said.contains(&gone), "{gone}\n{said}");
+            assert!(common::says(&said, &gone), "{gone}\n{said}");
         }
         assert!(
             said.contains("jj's log of operations went with it"),

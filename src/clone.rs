@@ -367,7 +367,10 @@ mod tests {
 
     #[test]
     fn resolve_source_passes_through_file_urls() {
-        let url = format!("file://{}", std::env::temp_dir().join("repo.git").display());
+        let url = format!(
+            "file://{}",
+            crate::spelled::native(std::env::temp_dir().join("repo.git"))
+        );
         assert_eq!(resolve_source(&url).unwrap().to_string(), url);
     }
 

@@ -278,7 +278,7 @@ fn minting_a_project_over_an_occupied_path_refuses() {
         "the refusal must say what happened: {stderr}"
     );
     assert!(
-        stderr.contains(&ws.join("projects").join("chatly").display().to_string()),
+        common::names_path(&stderr, &ws.join("projects").join("chatly")),
         "the refusal must name the occupied path: {stderr}"
     );
 }
@@ -504,7 +504,7 @@ fn a_confusable_sibling_warns_at_mint_and_is_still_created() {
             "one entry cannot answer to two spellings, so the mint must refuse: {stderr}"
         );
         assert!(
-            stderr.contains(&ws.join("projects").join("Chatly").display().to_string()),
+            common::names_path(&stderr, &ws.join("projects").join("Chatly")),
             "the refusal must name the path that was asked for: {stderr}"
         );
         assert!(

@@ -981,10 +981,9 @@ fn a_standalone_member_beside_an_unnamed_repo_prints_lines_that_run_as_printed()
     let printed = printed_lines(&stderr);
     assert_eq!(printed.len(), 2, "{stderr}");
     assert!(
-        printed
-            .iter()
-            .all(|line| !line.contains("not a manifest member")
-                && !line.contains(extra.to_str().unwrap())),
+        printed.iter().all(
+            |line| !line.contains("not a manifest member") && !common::names_path(line, &extra)
+        ),
         "{stderr}"
     );
     run_each_line_verbatim(&printed, &ws);

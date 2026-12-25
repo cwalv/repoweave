@@ -95,11 +95,11 @@ fn a_parked_land_survives_the_weave_and_its_container_moving() {
         "{marker}"
     );
     let listed = must(&primary, &["workweave", "list"]);
-    assert!(listed.contains(seat.to_str().unwrap()), "{listed}");
+    assert!(common::names_path(&listed, &seat), "{listed}");
 
     let aborted = must(&seat, &["abort"]);
     assert!(
-        !aborted.contains(sandbox.join("ws").to_str().unwrap()),
+        !common::names_path(&aborted, &sandbox.join("ws")),
         "{aborted}"
     );
     let status = must(&seat, &["status"]);

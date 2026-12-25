@@ -1,5 +1,6 @@
 use super::engine::Session;
 use super::jj_vcs;
+use super::long_paths::is_beyond_git;
 use jj_lib::config::StackedConfig;
 use jj_lib::default_backend_factories::{
     default_backend_factories, default_working_copy_factories,
@@ -34,7 +35,7 @@ fn of_length(root: &Path, length: usize) -> PathBuf {
     let left = length - root.to_str().unwrap().len() - 1;
     let dir = root.join("d".repeat(left - 2)).join("c");
     std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
-    assert_eq!(dir.to_str().unwrap().len(), length);
+    assert_eq!(dir.as_os_str().len(), length);
     dir
 }
 
@@ -119,4 +120,100 @@ fn a_store_is_made_as_jj_makes_it_and_either_opens_the_others() {
     }
     a_plain_jj_opens(&ours);
     Session::open(&jjs).unwrap();
+}
+
+#[test]
+fn a_path_is_beyond_git_by_its_file_or_by_a_directory_git_would_make() {
+    let tmp = crate::tempdir().unwrap();
+    let top = crate::path_spelling::resolve(tmp.path()).unwrap();
+    let below = top.to_str().unwrap().encode_utf16().count() + 1;
+    let up_to = |whole: usize, unit: &str| unit.repeat(whole - below);
+
+    assert!(!is_beyond_git(&top, &up_to(259, "f")));
+    assert!(is_beyond_git(&top, &up_to(260, "f")));
+    assert!(!is_beyond_git(&top, &up_to(259, "\u{e9}")));
+    assert!(!is_beyond_git(&top, &format!("{}/f", up_to(247, "d"))));
+    let dir = up_to(248, "d");
+    assert!(is_beyond_git(&top, &format!("{dir}/f")));
+    std::fs::create_dir(top.join(&dir)).unwrap();
+    assert!(!is_beyond_git(&top, &format!("{dir}/f")));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_write_git_could_not_read_is_refused_by_gits_setting_and_sparse_set() {
+    let tmp = crate::tempdir().unwrap();
+    let repo = tmp.path().join("r");
+    repo_at(&repo);
+    let long = |dir: &str| format!("{dir}/{}", "f".repeat(240));
+    let paths = ["short".to_owned(), long("in"), long("out"), long("out2")];
+    let refused = |paths: &[String]| {
+        let done = super::long_paths::refuse_beyond_git(&repo, &repo, paths.iter());
+        done.err().map(|e| e.to_string())
+    };
+
+    let said = refused(&paths).expect("unset is off");
+    assert!(said.contains(&format!("{} and 2 more", paths[1])), "{said}");
+    assert_eq!(refused(&paths[..1]), None);
+
+    git(
+        &repo,
+        &["sparse-checkout", "set", "--no-cone", "/*", "!/out*/"],
+    );
+    let said = refused(&paths).expect("one is in the sparse set");
+    assert!(said.contains(&paths[1]) && !said.contains("more"), "{said}");
+    assert_eq!(refused(&paths[2..]), None);
+
+    git(&repo, &["config", "core.longpaths", "true"]);
+    assert_eq!(refused(&paths), None);
+}
+
+/// `jj new <to>`, run by a person in `dir`.
+#[cfg(windows)]
+fn users_jj_new(dir: &Path, to: &str) {
+    use jj_lib::repo::Repo as _;
+    let backends = default_backend_factories();
+    let copies = default_working_copy_factories();
+    let loader = DefaultWorkspaceLoaderFactory.create(dir).unwrap();
+    let mut ws = loader.load(&settings(), &backends, &copies).unwrap();
+    let repo = ws.load_at_head().block_on().unwrap();
+    let to = jj_lib::backend::CommitId::try_from_hex(to).unwrap();
+    let to = repo.store().get_commit(&to).unwrap();
+    let mut tx = repo.start_transaction();
+    let name = ws.workspace_name().to_owned();
+    let made = tx.repo_mut().check_out(name.clone(), &to);
+    let made = made.block_on().unwrap();
+    jj_lib::git::reset_head(tx.repo_mut(), &name, dir, (None, &made))
+        .block_on()
+        .unwrap();
+    tx.repo_mut().rebase_descendants().block_on().unwrap();
+    let repo = tx.commit("new empty commit").block_on().unwrap();
+    ws.check_out(repo.op_id().clone(), None, &made)
+        .block_on()
+        .unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn a_long_file_a_users_jj_wrote_unconverted_is_converted_where_it_stands() {
+    let tmp = crate::tempdir().unwrap();
+    let dir = crate::path_spelling::resolve(tmp.path()).unwrap().join("r");
+    repo_at(&dir);
+    let long = dir.join("f".repeat(240));
+    git(&dir, &["config", "core.longpaths", "true"]);
+    git(&dir, &["switch", "-q", "-c", "long"]);
+    std::fs::write(dir.join(".gitattributes"), "* text eol=crlf\n").unwrap();
+    std::fs::write(&long, "long\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "long"]);
+    let to = super::gix_at(&dir).unwrap().head_id().unwrap().to_string();
+    git(&dir, &["switch", "-q", "-"]);
+    Session::open(&dir).unwrap();
+    git(&dir, &["config", "core.longpaths", "false"]);
+
+    users_jj_new(&dir, &to);
+    assert_eq!(std::fs::read(&long).unwrap(), b"long\n");
+    Session::open(&dir).unwrap();
+
+    assert_eq!(std::fs::read(&long).unwrap(), b"long\r\n");
 }

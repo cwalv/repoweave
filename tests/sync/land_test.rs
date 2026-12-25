@@ -709,15 +709,17 @@ fn land_refuses_when_target_has_uncommitted_changes() {
     let stderr = String::from_utf8_lossy(&err_output.stderr);
     let target = primary.root.display();
     assert!(
-        stderr.contains(&format!(
-            "rwv land: {SERVER_PATH} in {target}: edits dirty\n"
-        )),
+        common::says(
+            &stderr,
+            &format!("rwv land: {SERVER_PATH} in {target}: edits dirty\n")
+        ),
         "refusal must name the dirty-target precondition; got:\n{stderr}"
     );
     assert!(
-        stderr.contains(&format!(
-            "rwv land: projects/web-app in {target}: edits dirty\n"
-        )),
+        common::says(
+            &stderr,
+            &format!("rwv land: projects/web-app in {target}: edits dirty\n")
+        ),
         "refusal must list the dirty repos; got:\n{stderr}"
     );
 

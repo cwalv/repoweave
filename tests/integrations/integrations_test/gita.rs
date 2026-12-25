@@ -243,10 +243,9 @@ fn repos_csv_paths_use_workspace_root_not_output_dir() {
 
     let repos_csv = std::fs::read_to_string(output_dir.join("gita/repos.csv")).unwrap();
     let ws_prefix = workspace_root.to_string_lossy();
-    let out_prefix = output_dir.to_string_lossy();
     // Repo paths must point to workspace_root (where repos live), not output_dir
     assert!(
-        repos_csv.contains(&*ws_prefix),
+        crate::common::says(&repos_csv, &ws_prefix),
         "repos.csv should contain workspace_root path: {}",
         repos_csv
     );
@@ -255,7 +254,7 @@ fn repos_csv_paths_use_workspace_root_not_output_dir() {
     for line in &data_lines {
         let path_field = line.split(',').next().unwrap();
         assert!(
-            !path_field.starts_with(&*out_prefix),
+            !crate::common::names_path(path_field, output_dir),
             "repo path should not start with output_dir: {}",
             line
         );
@@ -316,7 +315,7 @@ fn csv_escaping_roundtrips_path_with_comma() {
     let path_field = &records[0][0];
     assert_eq!(
         path_field,
-        common::under(root, "github/owner/with,comma").to_string_lossy(),
+        crate::common::native(common::under(root, "github/owner/with,comma")),
         "path field should hold the comma-repo path whole"
     );
     // And the name field (basename) should be correct too.

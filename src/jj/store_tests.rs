@@ -117,8 +117,8 @@ fn a_checkout_is_named_by_its_path_as_this_system_spells_it() {
     let tmp = crate::tempdir().unwrap();
     let (home, _) = repo_with_commit(tmp.path(), "home");
     let side = tmp.path().join("side");
-    let at = side.to_str().unwrap();
-    git(&home, &["worktree", "add", "-q", "-b", "side", at]);
+    let add = ["worktree", "add", "-q", "-b", "side"];
+    git(&home, &[&add[..], &[side.to_str().unwrap()]].concat());
     for opened in [&home, &side] {
         let repo = super::gix_at(opened).unwrap();
         let named = super::store::registered(&repo).unwrap();

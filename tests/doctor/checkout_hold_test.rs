@@ -164,11 +164,14 @@ fn a_checkout_a_live_rwv_writes_reads_busy_and_is_left_to_it() {
     }
     assert!(doctor.contains("checkout-busy rwv"), "{doctor}");
     assert!(
-        doctor.contains(&format!(
-            "{}{}; run this again",
-            std::path::MAIN_SEPARATOR,
-            std::path::Path::new("projects").join(PROJECT).display()
-        )),
+        common::says(
+            &doctor,
+            &format!(
+                "{}{}; run this again",
+                std::path::MAIN_SEPARATOR,
+                std::path::Path::new("projects").join(PROJECT).display()
+            )
+        ),
         "the busy checkout is named in the host's spelling: {doctor}"
     );
     assert!(!fixed.contains("abandoned"), "{fixed}");
@@ -743,10 +746,8 @@ fn a_mark_a_killed_git_leaves_reads_busy_until_it_is_removed_as_doctor_says() {
     assert!(mark.exists(), "fixture check: the killed git left its mark");
 
     let busy = findings(&w.run(&["doctor", "--json"]), "checkout-busy");
-    let at = repoweave::path_spelling::resolve(&project)
-        .unwrap()
-        .display()
-        .to_string();
+    let at =
+        repoweave::path_spelling::wire_path(&repoweave::path_spelling::resolve(&project).unwrap());
     assert_eq!(busy, vec![("vcs-mark".to_owned(), at)], "{busy:?}");
     let text = said(&w.run(&["doctor"]));
     assert!(

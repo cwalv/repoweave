@@ -299,7 +299,7 @@ fn held(dir: &Path) -> BTreeMap<String, Option<String>> {
 
 fn said<T>(root: &Path, outcome: anyhow::Result<T>) -> Option<String> {
     let error = format!("{:#}", outcome.err()?);
-    let error = error.replace(root.to_str().unwrap(), "<root>");
+    let error = common::path_as(&error, root, "<root>");
     Some(error.replace(std::path::MAIN_SEPARATOR, "/"))
 }
 

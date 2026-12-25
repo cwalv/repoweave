@@ -14,7 +14,7 @@ use super::engine::Session;
 use super::hold::{self, Hold, Made};
 use super::present::head::{self, RefMove};
 use super::present::{index, stops};
-use super::{gix_at, recording, records, OrFailed};
+use super::{gix_at, long_paths, recording, records, OrFailed};
 use crate::git::shared::restore_backup::checkouts;
 use crate::state_file::{StateFile, StatePath};
 use crate::vcs::{
@@ -177,6 +177,13 @@ impl<'h> Writing<'h> {
                 format!("write to {}", common_dir.display()),
                 "another write to it is not done",
             ));
+        }
+        for (w, c) in checkouts.iter().zip(&change.checkouts) {
+            // A file converted again stands there already.
+            if c.edits != Edits::Converted {
+                let written = w.files.iter().filter(|file| file.goes != Goes::Away);
+                long_paths::refuse_beyond_git(&w.dir, &w.dir, written.map(|file| &file.path))?;
+            }
         }
         let record = key
             .and_then(|key| records::record_file(common_dir, key))

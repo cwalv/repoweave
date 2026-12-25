@@ -499,7 +499,7 @@ fn a_below_floor_bridge_line_names_the_checkout_holding_the_state() {
         let manifest = held.join("rwv.toml").display().to_string();
         let reached = String::from_utf8_lossy(&ran.stdout)
             .lines()
-            .any(|l| l.contains("unmigrated/below-floor") && l.contains(&manifest));
+            .any(|l| l.contains("unmigrated/below-floor") && common::says(l, &manifest));
         assert!(
             reached,
             "`{line}` does not reach the state at {manifest}:\n{}",
@@ -565,7 +565,10 @@ fn a_name_pinned_lock_prints_its_bridge_in_the_checkout_holding_it() {
     let ran = common::run_advised(&line, tmp.path());
     let said = common::cli::refused(&ran, RefusalKind::Unmigrated);
     assert!(
-        said.contains(&format!("{}: unmigrated below-floor", lock.display())),
+        common::says(
+            &said,
+            &format!("{}: unmigrated below-floor", lock.display())
+        ),
         "`{line}` does not reach {}:\n{said}",
         lock.display()
     );

@@ -1238,7 +1238,7 @@ mod tests {
             Some(crate::refusal::RefusalKind::ClaimLeftStanding)
         );
         let said = format!("{refused:#}");
-        assert!(said.contains(&path.display().to_string()), "{said}");
+        assert!(crate::spelled::names_path(&said, &path), "{said}");
         assert!(said.contains("a rerun removes the claim again"), "{said}");
     }
 

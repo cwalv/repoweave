@@ -322,8 +322,9 @@ fn workweave_create_refuses_over_a_parent_checkout_that_does_not_read_and_leaves
 
     let said = refusal(&weave.primary, &["workweave", "create", "second"]);
 
+    let clone = repoweave::path_spelling::printed_path(&weave.clone);
     assert!(
-        said.contains(&format!("read the index of {}", weave.clone.display())),
+        common::says(&said, &format!("read the index of {}", clone.display())),
         "{said}"
     );
     assert_eq!(stands(), before, "{said}");

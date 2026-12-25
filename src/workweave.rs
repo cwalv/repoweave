@@ -6974,7 +6974,7 @@ mod tests {
 
         assert!(copy.exists(), "{said}");
         assert!(
-            said.contains(&format!("{} stays", copy.display())),
+            crate::spelled::says(&said, &format!("{} stays", copy.display())),
             "{said}"
         );
         assert!(said.contains("differs from"), "{said}");
@@ -7379,8 +7379,7 @@ mod tests {
 
     #[test]
     fn claude_hook_input_deserializes_fully() {
-        let wt_path = std::env::temp_dir().join("wt");
-        let wt_str = wt_path.to_str().unwrap();
+        let wt_str = crate::spelled::native(std::env::temp_dir().join("wt"));
         let json = serde_json::json!({
             "cwd": "/home/user/ws",
             "branch_name": "feat/new-thing",
@@ -7397,7 +7396,7 @@ mod tests {
             input.hook_event_name,
             Some(crate::setup::HookEvent::WorktreeCreate)
         );
-        assert_eq!(input.worktree_path.as_deref(), Some(wt_str));
+        assert_eq!(input.worktree_path.as_deref(), Some(wt_str.as_str()));
     }
 
     #[test]

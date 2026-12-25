@@ -5,11 +5,11 @@ use super::Slot;
 use crate::jj::log_ref;
 use crate::jj::making::{self, Making};
 use crate::jj::present::head::{self, HEADS};
-use crate::jj::present::{status, stops};
+use crate::jj::present::{index, status, stops};
 use crate::jj::recording::{name_for, store_of};
 use crate::jj::revert::{self, checkout_name, NotReverted, Prepared, Published, Refused, Undo};
 use crate::jj::store::registered;
-use crate::jj::{checkout, failed, gix_at, JjVcs, OrFailed};
+use crate::jj::{checkout, failed, gix_at, long_paths, JjVcs, OrFailed};
 use crate::oplog::entry::{Entry, Seen};
 use crate::oplog::Change;
 use crate::path_spelling::CanonicalPath;
@@ -521,6 +521,11 @@ fn slots(
                 }
             }
             continue;
+        }
+        if let Some(at) = on.commit() {
+            let files = index::entries_of(&git, at)?;
+            let none = index::Entries::new();
+            long_paths::refuse_move_beyond_git(common_dir, dir, &none, &files)?;
         }
         let name = name_for(common_dir, dir, &leaving, &coming);
         if name != one.name {

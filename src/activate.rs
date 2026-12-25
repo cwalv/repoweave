@@ -4027,7 +4027,10 @@ mod tests {
         .to_string();
 
         assert!(
-            msg.contains(&format!("{} (a regular file)", root.join("gita").display())),
+            crate::spelled::says(
+                &msg,
+                &format!("{} (a regular file)", root.join("gita").display())
+            ),
             "the refusal must name the file standing where a directory belongs: {msg}"
         );
     }
@@ -4310,7 +4313,7 @@ mod tests {
             named,
             vec![
                 ledger_path(&dir).to_string(),
-                manifest_path.display().to_string()
+                crate::spelled::native(&manifest_path)
             ]
         );
         assert_eq!(
@@ -5504,7 +5507,7 @@ mod tests {
                 .expect_err("drift with no consent must refuse")
                 .to_string();
             assert!(
-                msg.contains(&tmp.path().join("Cargo.lock").display().to_string()),
+                crate::spelled::names_path(&msg, &tmp.path().join("Cargo.lock")),
                 "the refusal is the loss list the override is read against: {msg}"
             );
             assert!(

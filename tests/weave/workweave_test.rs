@@ -181,10 +181,7 @@ fn workweave_create_on_a_filesystem_without_exclusive_publish_refuses_first() {
         &out,
         repoweave::refusal::RefusalKind::FilesystemWithoutExclusivePublish,
     );
-    assert!(
-        stderr.contains(&weaveroot.display().to_string()),
-        "{stderr}"
-    );
+    assert!(common::names_path(&stderr, &weaveroot), "{stderr}");
     assert_eq!(std::fs::read_dir(&weaveroot).unwrap().count(), 0);
     assert_eq!(branches(), before);
 }
@@ -2086,7 +2083,7 @@ fn create_and_list_say_where_the_workweave_is() {
     let listed = String::from_utf8(listed).unwrap();
     assert_eq!(
         listed.trim_end(),
-        format!("where-am-i\t{}", path.display()),
+        format!("where-am-i\t{}", common::native(path)),
         "list prints name, a tab, the path"
     );
 

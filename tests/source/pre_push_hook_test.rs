@@ -742,8 +742,10 @@ fn a_push_finding_the_kept_folder_busy_gates_in_a_throwaway_one() {
         in_use.exists(),
         "the busy push cleaned the other push's folder"
     );
-    assert!(!common::git_in(fixture.path(), &["worktree", "list"])
-        .contains(&throwaway.display().to_string()));
+    assert!(!common::names_path(
+        &common::git_in(fixture.path(), &["worktree", "list"]),
+        &throwaway
+    ));
 }
 
 #[test]

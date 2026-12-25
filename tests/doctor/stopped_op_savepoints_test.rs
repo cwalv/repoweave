@@ -857,7 +857,7 @@ fn a_forget_that_releases_nothing_says_so() {
     );
     let text = common::cli::describe(&out);
     assert!(
-        text.contains("released nothing") && text.contains(&*never.to_string_lossy()),
+        text.contains("released nothing") && common::names_path(&text, &never),
         "{text}"
     );
 }

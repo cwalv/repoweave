@@ -688,12 +688,7 @@ fn materialize_over_an_unreadable_record_names_the_lock_it_records() {
         .find(|line| line.starts_with("[recorded]"))
         .unwrap_or_else(|| panic!("{text}"));
     assert!(
-        recorded.contains(
-            &Path::new("web-app")
-                .join("Cargo.lock")
-                .display()
-                .to_string()
-        ),
+        common::names_path(recorded, &Path::new("web-app").join("Cargo.lock")),
         "{recorded}"
     );
     assert!(recorded.contains("edit of yours"), "{recorded}");

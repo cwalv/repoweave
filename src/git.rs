@@ -8059,7 +8059,7 @@ mod peer_registration_tests {
         };
         assert!(stderr.starts_with("fatal: failed to read"), "{stderr}");
         assert!(
-            stderr.contains(&fx.named_commondir_of_peer().display().to_string()),
+            crate::spelled::names_path(&stderr, &fx.named_commondir_of_peer()),
             "the file that stayed empty is named: {stderr}"
         );
     }

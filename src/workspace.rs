@@ -3183,7 +3183,10 @@ mod tests {
             root.join(".rwv-active").display().to_string(),
             "rwv doctor --fix".to_owned(),
         ] {
-            assert!(msg.contains(&needle), "missing `{needle}`: {msg}");
+            assert!(
+                crate::spelled::says(&msg, &needle),
+                "missing `{needle}`: {msg}"
+            );
         }
         assert!(
             !msg.contains("rwv activate"),
@@ -3798,11 +3801,11 @@ mod tests {
         let msg = format!("{err}");
         let canon = resolve(&dir).unwrap();
         assert!(
-            msg.contains(&canon.join(WORKWEAVE_MARKER_FILE).display().to_string()),
+            crate::spelled::names_path(&msg, &canon.join(WORKWEAVE_MARKER_FILE)),
             "must name the marker: {msg}"
         );
         assert!(
-            msg.contains(&dangling.display().to_string()),
+            crate::spelled::names_path(&msg, &dangling),
             "must name the dangling primary: {msg}"
         );
         assert!(
@@ -3860,11 +3863,11 @@ mod tests {
         let msg = format!("{err}");
         let canon = resolve(&dir).unwrap();
         assert!(
-            msg.contains(&canon.join(WORKWEAVE_MARKER_FILE).display().to_string()),
+            crate::spelled::names_path(&msg, &canon.join(WORKWEAVE_MARKER_FILE)),
             "must name the marker: {msg}"
         );
         assert!(
-            msg.contains(&canon.join(ACTIVE_PROJECT_FILE).display().to_string()),
+            crate::spelled::names_path(&msg, &canon.join(ACTIVE_PROJECT_FILE)),
             "must name the pointer: {msg}"
         );
         assert!(
@@ -3915,11 +3918,11 @@ mod tests {
         let canon = resolve(&dir).unwrap();
         assert!(msg.contains("not a weave root"), "unexpected error: {msg}");
         assert!(
-            msg.contains(&canon.join(WORKWEAVE_MARKER_FILE).display().to_string()),
+            crate::spelled::names_path(&msg, &canon.join(WORKWEAVE_MARKER_FILE)),
             "must name the marker: {msg}"
         );
         assert!(
-            msg.contains(&dangling.display().to_string()),
+            crate::spelled::names_path(&msg, &dangling),
             "must name the dangling primary: {msg}"
         );
         assert!(
@@ -5486,7 +5489,7 @@ mod tests {
             "rwv doctor --fix".to_string(),
         ] {
             assert!(
-                err.contains(&expected),
+                crate::spelled::says(&err, &expected),
                 "the refusal must name {expected}; got: {err}"
             );
         }
@@ -5542,7 +5545,7 @@ mod tests {
             .to_string();
 
         assert!(
-            err.contains(&gone.display().to_string()),
+            crate::spelled::names_path(&err, &gone),
             "the refusal must name the value that does not verify; got: {err}"
         );
         assert!(

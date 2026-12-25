@@ -386,10 +386,10 @@ fn a_relative_creation_root_is_named_by_the_absolute_path_under_c() {
         &outside,
     );
     assert!(
-        stderr.contains(&format!(
-            "the root '{}' does not exist",
-            ws.join("repos").display()
-        )),
+        common::says(
+            &stderr,
+            &format!("the root '{}' does not exist", ws.join("repos").display())
+        ),
         "{stderr}"
     );
 }
@@ -423,10 +423,10 @@ fn a_windows_looking_creation_root_is_relative_on_unix() {
         &outside,
     );
     assert!(
-        stderr.contains(&format!(
-            "the root '{}' does not exist",
-            ws.join(r"C:\x").display()
-        )),
+        common::says(
+            &stderr,
+            &format!("the root '{}' does not exist", ws.join(r"C:\x").display())
+        ),
         "{stderr}"
     );
 }
@@ -764,7 +764,7 @@ fn a_dirty_repo_outranks_an_unreadable_one_in_the_same_refusal() {
         "a checkout that could not be read is not judged dirty:\n{stderr}"
     );
     assert!(
-        stderr.contains(&server.display().to_string()),
+        common::names_path(&stderr, &server),
         "precondition: the unreadable half is present too:\n{stderr}"
     );
     assert_eq!(
@@ -899,7 +899,7 @@ fn a_landing_judges_the_edits_of_both_sides_in_one_refusal() {
             primary.display()
         ),
     ] {
-        assert!(stderr.contains(&line), "expected {line:?}:\n{stderr}");
+        assert!(common::says(&stderr, &line), "expected {line:?}:\n{stderr}");
     }
     assert_routes_to(&stderr, "edits");
 }

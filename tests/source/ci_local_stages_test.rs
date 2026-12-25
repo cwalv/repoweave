@@ -1492,7 +1492,7 @@ fn a_compiler_cache_server_is_started_under_the_handed_tmpdir_not_the_per_run_on
     assert!(out.status.success(), "{}", stderr_of(&out));
     assert_eq!(
         std::fs::read_to_string(&log).unwrap_or_default(),
-        format!("--start-server {}\n", handed.path().display()),
+        format!("--start-server {}\n", common::native(handed.path())),
         "the server must start once, under the handed TMPDIR"
     );
 }
@@ -1589,7 +1589,7 @@ fn every_compile_of_a_run_first_ensures_the_cache_server_under_the_outer_tmpdir(
         ],
     );
     assert!(out.status.success(), "{}", stderr_of(&out));
-    let outer = handed.path().display().to_string();
+    let outer = common::native(handed.path());
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     let lines: Vec<&str> = logged.lines().collect();
     assert_eq!(
@@ -1672,7 +1672,7 @@ fn a_cache_a_cargo_config_names_is_started_under_the_handed_tmpdir() {
         &["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"],
     );
     assert!(out.status.success(), "{}", stderr_of(&out));
-    let outer = handed.path().display().to_string();
+    let outer = common::native(handed.path());
     assert_eq!(
         seen.first().map(String::as_str),
         Some(format!("--start-server | {outer}").as_str()),
@@ -2645,11 +2645,14 @@ fn the_model_check_stage_runs_the_model_only_inside_a_capped_scope() {
     let listed = std::fs::read_to_string(logs.join("lines")).expect("the listed lines");
     assert_eq!(
         listed,
-        format!("{CAPPED_SCOPE}3600 {} lines release\n", model.display())
+        format!(
+            "{CAPPED_SCOPE}3600 {} lines release\n",
+            common::native(&model)
+        )
     );
     let ran = std::fs::read_to_string(logs.join("1.log")).expect("the first line's log");
     assert!(
-        ran.starts_with(&format!("{CAPPED_SCOPE}3600 {} ", model.display())),
+        ran.starts_with(&format!("{CAPPED_SCOPE}3600 {} ", common::native(&model))),
         "{ran}"
     );
     assert!(
@@ -3432,10 +3435,13 @@ fn a_second_run_on_a_held_target_directory_refuses_naming_the_first() {
     assert_eq!(second.status.code(), Some(1), "{}", stderr_of(&second));
     let said = stderr_of(&second);
     assert!(
-        said.contains(&format!(
-            "another run holds {}",
-            fixture.path().join("target").display()
-        )) && said.contains(&format!("pid {}", first.id())),
+        common::says(
+            &said,
+            &format!(
+                "another run holds {}",
+                fixture.path().join("target").display()
+            )
+        ) && said.contains(&format!("pid {}", first.id())),
         "{said}"
     );
     assert!(

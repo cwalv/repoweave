@@ -6489,7 +6489,7 @@ fn dc27_envelope_routes_once_per_kind_last_and_changes_nothing() {
             repoweave::path_spelling::command_word(&raw)
         ),
     ] {
-        assert!(stderr.contains(&line), "expected {line:?}:\n{stderr}");
+        assert!(common::says(&stderr, &line), "expected {line:?}:\n{stderr}");
     }
     let routes: Vec<&str> = stderr
         .lines()

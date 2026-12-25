@@ -23,7 +23,8 @@
 //! all three come back empty:
 //!
 //! 1. A qualified reference elsewhere in `tests/` — `common::NAME` for a
-//!    `mod.rs` item, `(common::)?MODULE::NAME` for a submodule item.
+//!    `mod.rs` item and one `mod.rs` re-exports by `pub use MODULE::…;`,
+//!    `(common::)?MODULE::NAME` for a submodule item.
 //! 2. A bare `NAME` in a file that provably imports it by name through a
 //!    `use common::…;` or `use crate::common::…;` statement — the shape every submodule item is
 //!    actually called through once brought into scope, since nothing here
@@ -39,8 +40,8 @@
 //! fabricate consumers out of unrelated identifiers and comments.
 //!
 //! **What this cannot see**, and therefore does not vouch for: a consumer
-//! reached through a re-export or an alias two hops removed from its `use`
-//! line; a name quoted in a string literal (counted the same as a real
+//! reached through an alias, or a re-export other than `mod.rs`'s own, two
+//! hops removed from its `use` line; a name quoted in a string literal (counted the same as a real
 //! reference, in the rare case one collides); and anything outside `tests/`
 //! entirely — this does not read `src/`, because nothing there can `mod
 //! common;`.
@@ -180,6 +181,20 @@ fn use_common_imports(corpus: &Corpus) -> BTreeMap<String, BTreeMap<String, usiz
     out
 }
 
+/// Whether `mod_rs` has a `pub use MODULE::…;` that names `item`.
+fn is_re_exported(mod_rs: &str, module: &str, item: &str) -> bool {
+    let named = format!(
+        r"(?s)^pub use {}::[^;]*\b{}\b[^;]*;",
+        regex::escape(module),
+        regex::escape(item)
+    );
+    RegexBuilder::new(&named)
+        .multi_line(true)
+        .build()
+        .unwrap()
+        .is_match(mod_rs)
+}
+
 fn is_comment(line: &str) -> bool {
     line.trim_start().starts_with("//")
 }
@@ -235,11 +250,20 @@ fn zero_consumer_items<'a>(corpus: &Corpus, items: &'a [Item]) -> Vec<&'a Item> 
     for item in items {
         let qualified_pattern = match &item.qualifier {
             None => format!(r"\bcommon::{}\b", regex::escape(&item.name)),
-            Some(q) => format!(
-                r"\b(?:common::)?{}::{}\b",
-                regex::escape(q),
-                regex::escape(&item.name)
-            ),
+            Some(q) => {
+                let name = regex::escape(&item.name);
+                let (dir, _) = item.file.rsplit_once('/').unwrap();
+                let re_exported = corpus
+                    .get(&format!("{dir}/mod.rs"))
+                    .is_some_and(|mod_rs| is_re_exported(mod_rs, q, &item.name));
+                let from_common = if re_exported {
+                    format!("|common::{name}")
+                } else {
+                    String::new()
+                };
+                let q = regex::escape(q);
+                format!(r"\b(?:(?:common::)?{q}::{name}{from_common})\b")
+            }
         };
         let qualified_re = Regex::new(&qualified_pattern).unwrap();
         let qualified = count_matches(&lines, &qualified_re, &item.file, item.decl_line);
@@ -412,6 +436,35 @@ fn a_bare_reference_behind_a_use_import_counts_as_a_consumer() {
          actually called through, since nothing there names a submodule item \
          by its qualified path at the call site: {:?}",
         zero.iter().map(|i| i.name.as_str()).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_helper_mod_rs_re_exports_is_consumed_by_the_name_it_has_there() {
+    let mut corpus = Corpus::new();
+    for (path, text) in [
+        (
+            "tests/common/mod.rs",
+            "pub use spelled::{\n    says, unsaid,\n};\n",
+        ),
+        (
+            "tests/common/spelled.rs",
+            "pub fn says() {}\npub fn unsaid() {}\npub fn kept_in() {}\n",
+        ),
+        (
+            "tests/other_test.rs",
+            "fn f() {\n    common::says();\n    common::kept_in();\n}\n",
+        ),
+    ] {
+        corpus.insert(path.to_string(), text.to_string());
+    }
+
+    let items = parse_items(&corpus, "tests/common/");
+    let zero = zero_consumer_items(&corpus, &items);
+
+    assert_eq!(
+        zero.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(),
+        vec!["unsaid", "kept_in"]
     );
 }
 

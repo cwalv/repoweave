@@ -140,6 +140,25 @@ fn a_file_added_elsewhere_comes_in_but_not_over_one_git_does_not_track() {
     assert!(heads(&at).contains(&theirs));
 }
 
+#[cfg(windows)]
+#[test]
+fn a_file_from_elsewhere_that_git_would_not_read_waits_for_gits_setting() {
+    let at = edited(true);
+    let long = "n".repeat(240);
+    squash_from_home(&at, &long, "from home\n");
+    let before = heads(&at);
+
+    let refused = Session::open(&at.side).err().expect("it is refused");
+
+    let refused = refused.to_string();
+    assert!(refused.contains("core.longpaths true"), "{refused}");
+    assert_eq!(heads(&at), before);
+    assert!(!at.side.join(&long).exists());
+    git(&at.side, &["config", "core.longpaths", "true"]);
+    open(&at);
+    assert_eq!(read(&at.side, &long).trim_end(), "from home");
+}
+
 #[test]
 fn what_is_staged_stays_staged() {
     let at = edited(false);

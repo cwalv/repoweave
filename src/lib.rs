@@ -182,6 +182,10 @@ pub(crate) mod liveness;
 #[cfg(feature = "jj-engine")]
 pub(crate) mod oplog;
 #[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/common/spelled.rs"]
+pub(crate) mod spelled;
+#[cfg(test)]
 pub(crate) mod test_env;
 #[cfg(test)]
 #[path = "../tests/common/test_home.rs"]

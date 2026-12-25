@@ -168,9 +168,8 @@ impl Weave {
         let out = rwv.output().unwrap();
         let text = [out.stdout, out.stderr].map(|text| String::from_utf8(text).unwrap());
         let code = out.status.code().unwrap();
-        let at = self.top.display().to_string();
         let said = format!("$ {} {args:?} -> {code}\n{}", dir.display(), text.concat());
-        let said = blanked(&said.replace(&at, "<top>").replace('\\', "/"));
+        let said = blanked(&common::path_as(&said, &self.top, "<top>").replace('\\', "/"));
         self.said.push_str(&said);
         (code, said)
     }
@@ -472,10 +471,9 @@ fn a_link_above_the_weave_is_in_nothing_said_or_recorded() {
         w.assert_marked(&ww);
         let marker = std::fs::read_to_string(ww.join(".rwv-workweave")).unwrap();
         let index = std::fs::read_to_string(common::index_file_of(project)).unwrap();
-        let at = w.top.display().to_string();
         assert!(!marker.contains("home/weave"), "{marker}");
         assert!(!index.contains("home/"), "{index}");
-        (w.said.replace(&at, "<top>"), marker.replace(&at, "<top>"))
+        [&w.said, &marker].map(|text| common::path_as(text, &w.top, "<top>"))
     };
     let (plain, linked) = (said(false), said(true));
     assert_eq!(linked, plain);

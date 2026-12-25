@@ -374,7 +374,10 @@ fn a_name_pinned_lock_refuses_every_writer_naming_the_bridge_and_its_result_read
     let out = cli::run(&["doctor", "--migrate"], &root);
     let said = cli::refused(&out, repoweave::refusal::RefusalKind::Unmigrated);
     assert!(
-        said.contains(&format!("{}: unmigrated below-floor", path.display())),
+        common::says(
+            &said,
+            &format!("{}: unmigrated below-floor", path.display())
+        ),
         "{said}"
     );
 
@@ -428,7 +431,7 @@ fn a_sync_in_a_workweave_refuses_a_newer_rwvs_working_lock_in_the_primary_before
         );
         assert!(
             said.contains("written by a newer rwv than this one")
-                && said.contains(&project.join("rwv.lock").display().to_string()),
+                && common::names_path(&said, &project.join("rwv.lock")),
             "{args:?}: {said}"
         );
         assert_eq!(

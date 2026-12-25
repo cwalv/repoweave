@@ -286,7 +286,7 @@ fn edits_a_checkout_that_is_gone_had_are_on_a_branch_after() {
     assert!(held
         .stays
         .iter()
-        .any(|s| s.what == side.display().to_string()));
+        .any(|s| s.what == crate::spelled::native(&side)));
 }
 
 #[test]
@@ -597,10 +597,7 @@ fn what_a_write_cut_short_had_set_aside_stays_and_is_named() {
 
     assert!(given_up.join("1/side/f0").exists() && aside.join("f0").exists());
     let named: Vec<_> = held.stays.iter().map(|stays| stays.what.clone()).collect();
-    assert_eq!(
-        named,
-        [&given_up, &aside].map(|dir| dir.display().to_string())
-    );
+    assert_eq!(named, [&given_up, &aside].map(crate::spelled::native));
 }
 
 #[test]
@@ -680,7 +677,7 @@ fn a_jj_store_of_somebody_elses_in_a_worktree_stays() {
     let held = leave(&at.home);
 
     assert!(side.join(".jj/repo/op_store").is_dir());
-    let dotjj = side.join(".jj").display().to_string();
+    let dotjj = crate::spelled::native(side.join(".jj"));
     assert!(
         held.stays.iter().any(|stays| stays.what == dotjj),
         "{held:?}"

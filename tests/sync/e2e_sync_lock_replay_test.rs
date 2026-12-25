@@ -582,7 +582,7 @@ fn land_rebase_with_clean_cwd_but_corrupt_source_names_the_source_directory() {
         "the refusal must direct the operator at `rwv doctor --migrate`; got:\n{stderr}"
     );
     assert!(
-        !stderr.contains(&ww.project_dir.display().to_string()),
+        !common::names_path(&stderr, &ww.project_dir),
         "the refusal must not blame ww's directory — ww's own .gitattributes is clean; \
          got:\n{stderr}"
     );

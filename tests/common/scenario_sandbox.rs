@@ -520,12 +520,13 @@ impl Sandbox {
     /// claim can find or miss.
     ///
     /// On Windows the root reaches output natively, `/`-separated (git, and
-    /// `--json`'s wire paths) and with its separators doubled (a native path
-    /// in JSON), and each path below the mask is given `/` separators, so a
+    /// `--json`'s wire paths), that after one more `/` (a file URL) and with its
+    /// separators doubled (a native path in JSON), and each path below the mask is given `/` separators, so a
     /// claim spells a sandbox path one way on every platform.
     pub fn unrooted(&self, text: &str) -> String {
         let native = self.root.to_string_lossy();
         let mut spellings = vec![
+            common::url_path(&self.root),
             native.replace('\\', r"\\"),
             native.to_string(),
             native.replace('\\', "/"),

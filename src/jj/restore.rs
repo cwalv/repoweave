@@ -2,13 +2,13 @@
 //! checkout and branch put back to a starting state, and an account of each.
 
 use super::change::{Edits, Stop};
-use super::engine::{Session, Settle};
+use super::engine::{index_entries, Session, Settle};
 use super::present::head::{self, RefMove};
 use super::present::index;
 use super::present::names::Names;
 use super::store::{holders, JjStore};
 use super::write::Said;
-use super::{gix_at, integrate, records};
+use super::{gix_at, integrate, long_paths, records};
 use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
@@ -189,6 +189,11 @@ pub(super) fn plan(store: &JjStore, targets: Vec<RestoreTarget>) -> Result<Resto
                                 freed.push(dir.to_path_buf());
                             }
                             let to = saved.commit().cloned().expect("it names a commit");
+                            if writes {
+                                let from = index_entries(&at, seen.on.commit())?;
+                                let back = index::entries_of(&at, &to)?;
+                                long_paths::refuse_move_beyond_git(dir, dir, &from, &back)?;
+                            }
                             let step = match writes {
                                 true => RestoreStep::Checkout {
                                     key: target.key.clone(),

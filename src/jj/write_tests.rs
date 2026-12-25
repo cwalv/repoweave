@@ -269,7 +269,10 @@ fn write_as_a_program(part: &serde_json::Value) {
 fn assert_refused_by_its_caller(out: &Path, dir: &Path) {
     let said = std::fs::read_to_string(out).expect("the program ran");
     assert!(said.contains(&std::process::id().to_string()), "{said}");
-    assert!(said.contains(dir.join(".git").to_str().unwrap()), "{said}");
+    assert!(
+        crate::spelled::names_path(&said, &dir.join(".git")),
+        "{said}"
+    );
 }
 
 #[cfg(unix)]
@@ -498,7 +501,7 @@ fn an_index_lock_someone_else_holds_refuses_the_write_and_stays() {
     let started = Instant::now();
     let e = f.advance().unwrap_err();
     assert!(matches!(refused(&e), Some(Why::Busy(_))), "{e:#}");
-    assert!(format!("{e:?}").contains(f.dir.to_str().unwrap()));
+    assert!(crate::spelled::names_path(&format!("{e:#}"), &f.dir));
     assert!(started.elapsed() < Duration::from_secs(5));
     assert_eq!(std::fs::read_to_string(f.lock()).unwrap(), "git's");
     std::fs::remove_file(f.lock()).unwrap();

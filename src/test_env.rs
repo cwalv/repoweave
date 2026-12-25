@@ -130,7 +130,7 @@ mod tests {
         let message = inside_weave(&nested).expect("a root under projects/ is refused");
         assert!(message.contains("is inside a weave"), "{message}");
         assert!(
-            message.contains(&*weave.path().to_string_lossy()),
+            crate::spelled::names_path(&message, weave.path()),
             "{message}"
         );
         let bare = crate::tempdir().unwrap();

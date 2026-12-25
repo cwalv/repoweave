@@ -100,10 +100,7 @@ fn a_temp_root_inside_a_weave_is_refused() {
         .cloned()
         .expect("a formatted message");
     assert!(message.contains("is inside a weave"), "{message}");
-    assert!(
-        message.contains(&weave.path().display().to_string()),
-        "{message}"
-    );
+    assert!(common::names_path(&message, weave.path()), "{message}");
 }
 
 #[test]

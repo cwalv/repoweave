@@ -718,7 +718,7 @@ fn a_seat_that_synced_what_is_undone_is_named_and_its_landing_brings_it_back() {
     ok(&out);
     let undone = id(&last(&l));
     let text = said(&out);
-    let holds = |seat: &Path| text.contains(&format!("{} holds", seat.display()));
+    let holds = |seat: &Path| crate::common::says(&text, &format!("{} holds", seat.display()));
     assert!(holds(&other) && !holds(&l.seat), "{text}");
     assert_eq!(git(&other.join(APP), &["rev-parse", "HEAD"]), held);
 
@@ -761,7 +761,7 @@ fn a_landing_that_brings_back_what_was_undone_names_the_entry_that_took_it_out()
     let out = run(&l, &["undo"]);
     ok(&out);
     assert!(
-        said(&out).contains(&format!("{} holds", other.display())),
+        crate::common::says(&said(&out), &format!("{} holds", other.display())),
         "{}",
         said(&out)
     );

@@ -183,11 +183,7 @@ fn census(root: &Path) -> Census {
     walk(&root.join("tests"), &mut files);
     files.sort();
     for path in files {
-        let rel = path
-            .strip_prefix(root)
-            .unwrap()
-            .to_string_lossy()
-            .replace('\\', "/");
+        let rel = repoweave::path_spelling::weave_relative(path.strip_prefix(root).unwrap());
         if OWNERS.contains(&rel.as_str()) {
             continue;
         }

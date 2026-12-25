@@ -42,10 +42,13 @@ fn an_unreadable_git_entry_stops_update_and_removing_the_member_directory_clears
         );
         let text = stderr_of(&stopped);
         assert!(
-            text.contains(&format!(
-                "{} is meant to be a checkout and its records do not read",
-                lib.display()
-            )),
+            common::says(
+                &text,
+                &format!(
+                    "{} is meant to be a checkout and its records do not read",
+                    lib.display()
+                )
+            ),
             "{spelling}: {text}"
         );
 
@@ -115,7 +118,7 @@ fn git_that_stops_starting_mid_run_is_vcs_failed_with_the_operating_systems_acco
         assert!(!out.status.success(), "{}", common::cli::describe(&out));
         let text = stderr_of(&out);
         assert!(text.contains("failed to spawn git"), "{detail}: {text}");
-        assert!(text.contains(detail), "{detail}: {text}");
+        assert!(common::says(&text, detail), "{detail}: {text}");
         assert!(!text.contains("records do not read"), "{detail}: {text}");
     }
 }

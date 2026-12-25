@@ -505,21 +505,25 @@ fn ended_by_the_lines_its_refusal_prints_in_order(
     );
     let stderr = stderr_of(&last);
     assert!(
-        stderr.contains(&format!(
-            "{}: left stopped in a rebase",
-            parked.seat.lib.display()
-        )),
+        common::says(
+            &stderr,
+            &format!("{}: left stopped in a rebase", parked.seat.lib.display())
+        ),
         "the discard must name the member it leaves mid-rebase:\n{stderr}"
     );
     assert!(
-        stderr.lines().any(|line| line
-            .trim()
-            .starts_with(&format!("{}: starting state ", parked.seat.lib.display()))
-            && (line.contains("is still at") || line.contains("has moved from"))),
+        stderr.lines().any(|line| common::says(
+            line,
+            &format!("{}: starting state ", parked.seat.lib.display())
+        ) && (line.contains("is still at")
+            || line.contains("has moved from"))),
         "each starting state the discard lists says whether what it holds still stands:\n{stderr}"
     );
     assert!(
-        stderr.contains(&format!("{}: starting state ", parked.seat.lib.display())),
+        common::says(
+            &stderr,
+            &format!("{}: starting state ", parked.seat.lib.display())
+        ),
         "the primary's doctor --fix keeps the starting states of the record that stands, and \
          the discard lists them:\n{stderr}"
     );
@@ -629,7 +633,7 @@ fn a_stop_whose_project_checkout_is_gone_is_ended_by_deleting_its_workweave() {
     ];
     let out = rwv(&parked.primary.root, &delete);
     let stderr = common::cli::refused(&out, State::EditsMidOperation);
-    let lib = parked.seat.lib.display();
+    let lib = repoweave::path_spelling::command_word(&parked.seat.lib);
     for way in [
         format!("git -C {lib} rebase --abort"),
         format!("git -C {lib} rebase --continue"),
@@ -639,7 +643,7 @@ fn a_stop_whose_project_checkout_is_gone_is_ended_by_deleting_its_workweave() {
             .to_owned(),
     ] {
         assert!(
-            stderr.contains(&way),
+            common::says(&stderr, &way),
             "the refusal must name `{way}`:\n{}",
             transcript(&out)
         );

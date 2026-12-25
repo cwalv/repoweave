@@ -1336,7 +1336,7 @@ fn a_lock_pinned_by_name_is_an_earlier_releases_not_a_newer_ones() {
         "a name where a commit id belongs is an earlier release's, not a newer one's: {said}"
     );
     assert!(
-        said.contains(&lock_path.display().to_string()) && said.contains("rwv 0.27.2"),
+        common::names_path(&said, &lock_path) && said.contains("rwv 0.27.2"),
         "{said}"
     );
 }

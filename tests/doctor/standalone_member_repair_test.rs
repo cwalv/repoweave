@@ -429,7 +429,7 @@ fn a_clone_that_cannot_be_renamed_stays_and_is_named() {
 
     assert_eq!(code, Some(1), "{out}");
     let named = format!("failed to move the full clone at {}", weave.clone.display());
-    assert!(out.contains(&named), "{out}");
+    assert!(common::says(&out, &named), "{out}");
     assert!(tree_bytes(&weave.clone) == bytes_before, "{out}");
     assert!(!aside(&weave).exists(), "{out}");
 }

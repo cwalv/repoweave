@@ -905,10 +905,10 @@ fn add_local_path_refuses_rather_than_fabricate_main_when_origin_head_is_unset()
         .unwrap()
         .join(repo_path);
     assert!(
-        stderr.contains(&format!(
-            "then re-run `rwv member add --adopt {}`",
-            adopted.display()
-        )),
+        common::says(
+            &stderr,
+            &format!("then re-run `rwv member add --adopt {}`", adopted.display())
+        ),
         "refusal must name the re-run that registers this clone, got: {stderr}"
     );
 
@@ -1010,7 +1010,10 @@ fn refused_for_its_default(workspace: &Path, url: &str, repo_path: &str) -> (Str
     );
     let clone = common::under(workspace, repo_path);
     assert!(
-        stderr.contains(&format!("kept the clone it made at {}", clone.display())),
+        common::says(
+            &stderr,
+            &format!("kept the clone it made at {}", clone.display())
+        ),
         "the re-run works in the clone the add keeps:\n{stderr}"
     );
     (stderr, clone)

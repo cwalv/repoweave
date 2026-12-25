@@ -460,7 +460,7 @@ fn resolve_inside_a_workspace_prints_the_root_and_writes_nothing() {
         .current_dir(ws.join("github"))
         .assert()
         .success()
-        .stdout(predicate::str::contains(
+        .stdout(common::saying(
             repoweave::path_spelling::resolve(&ws)
                 .unwrap()
                 .to_string_lossy()

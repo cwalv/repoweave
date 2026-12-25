@@ -692,10 +692,13 @@ fn abort_refuses_a_journaled_replay_whose_stop_carries_no_key() {
     let out = rwv().arg("abort").current_dir(&ws.root).output().unwrap();
     let stderr = common::cli::refused(&out, RefusalKind::ForeignTip);
     assert!(
-        stderr.contains(&format!(
-            "{SERVER_PATH}: finish or cancel the rebase in progress at {}",
-            ws.server_dir.components().collect::<PathBuf>().display()
-        )),
+        common::says(
+            &stderr,
+            &format!(
+                "{SERVER_PATH}: finish or cancel the rebase in progress at {}",
+                ws.server_dir.components().collect::<PathBuf>().display()
+            )
+        ),
         "{stderr}"
     );
     assert!(
@@ -885,10 +888,10 @@ fn abort_restores_around_a_held_checkout_keeps_the_op_and_the_rerun_ends_it() {
         "{stderr}"
     );
     assert!(
-        stderr.contains(&format!(
-            "wait for what holds {} to end",
-            ws.project_dir.display()
-        )) && stderr.contains("rerun:\n\trwv abort"),
+        common::says(
+            &stderr,
+            &format!("wait for what holds {} to end", ws.project_dir.display())
+        ) && stderr.contains("rerun:\n\trwv abort"),
         "the choice names the wait and the rerun:\n{stderr}"
     );
 

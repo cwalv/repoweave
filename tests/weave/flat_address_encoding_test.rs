@@ -510,10 +510,13 @@ fn a_legacy_nested_workweave_is_reported_with_the_retire_remedy() {
         "the remedy must be retire-and-recreate: {combined}"
     );
     assert!(
-        !combined.contains(&format!(
-            "{}: directory under workweaves parent has no",
-            nested.parent().unwrap().display()
-        )),
+        !common::says(
+            &combined,
+            &format!(
+                "{}: directory under workweaves parent has no",
+                nested.parent().unwrap().display()
+            )
+        ),
         "the stray-directory report must not stand beside it: {combined}"
     );
 }

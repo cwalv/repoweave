@@ -31,7 +31,10 @@ fn a_hook_is_started_by_its_path_everywhere_but_on_windows() {
     for text in ["#!/bin/sh\n", "exit 0\n"] {
         let hook = hook_in(dir.path(), "pre-commit", text);
         let (command, way_out) = start(&hook, &[Path::new(r"a\b")], false);
-        assert_eq!(words(&command), [hook.to_str().unwrap(), r"a\b"]);
+        assert_eq!(
+            words(&command),
+            [crate::spelled::native(&hook).as_str(), r"a\b"]
+        );
         assert_eq!(way_out, None);
     }
 }
@@ -73,7 +76,10 @@ fn a_hook_with_no_interpreter_line_is_started_itself_on_windows() {
     for text in ["MZ a program", "echo no interpreter\n", "#", ""] {
         let hook = hook_in(dir.path(), "pre-commit", text);
         let (command, way_out) = start(&hook, &[Path::new(r"C:\w\a")], true);
-        assert_eq!(words(&command), [hook.to_str().unwrap(), "C:/w/a"]);
+        assert_eq!(
+            words(&command),
+            [crate::spelled::native(&hook).as_str(), "C:/w/a"]
+        );
         assert_eq!(way_out, Some(NO_INTERPRETER), "{text}");
     }
 }
@@ -191,12 +197,11 @@ fn a_hook_after_the_deed_is_heard_of_where_it_did_not_run_each_way() {
             let Some(said) = said else { continue };
             let head = format!(
                 "rwv: the post-commit hook in {} did not run, which changes nothing: ",
-                dir.path().display()
+                crate::spelled::native(dir.path())
             );
             assert!(said.starts_with(&head), "{said}");
-            let hook = Path::new("hooks").join("post-commit").display().to_string();
-            let hook = hook.replace('\\', "/");
-            assert!(said.replace('\\', "/").contains(&hook), "{said}");
+            let hook = Path::new("hooks").join("post-commit");
+            assert!(crate::spelled::names_path(&said, &hook), "{said}");
         }
     }
 }
@@ -217,7 +222,7 @@ fn a_shell_that_does_not_start_on_windows_is_named_with_the_way_out() {
         "did not start",
         NO_SHELL,
     ] {
-        assert!(said.contains(part), "{part}: {said}");
+        assert!(crate::spelled::says(&said, part), "{part}: {said}");
     }
     assert!(!ran(false).unwrap_err().to_string().contains(NO_SHELL));
 }

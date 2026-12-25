@@ -147,7 +147,8 @@ fn a_checkout_that_fits_its_store_is_not_rewritten_however_the_link_is_spelled()
     let at = two_checkouts();
     let link = at.side.join(".jj").join("repo");
     let store = at.home.join(".jj").join("repo");
-    std::fs::write(&link, store.to_str().unwrap()).unwrap();
+    let spelled = crate::spelled::native(&store);
+    std::fs::write(&link, &spelled).unwrap();
     let places = store.join("workspace_store").join("index");
     let written = |file: &Path| std::fs::metadata(file).unwrap().modified().unwrap();
     let before = (written(&link), written(&places));
@@ -156,10 +157,7 @@ fn a_checkout_that_fits_its_store_is_not_rewritten_however_the_link_is_spelled()
     drop(Session::open(&at.home).unwrap());
 
     assert_eq!((written(&link), written(&places)), before);
-    assert_eq!(
-        std::fs::read_to_string(&link).unwrap(),
-        store.to_str().unwrap()
-    );
+    assert_eq!(std::fs::read_to_string(&link).unwrap(), spelled);
 }
 
 /// The store put back from a backup without its `.jj`, whose operations then
@@ -182,7 +180,7 @@ fn a_store_restored_under_a_newer_jj_opens_once_jjs_is_moved_where_it_says() {
             Err(e) => format!("{e:#}"),
         };
         let moved = format!("mv {} {}\n", jjs.display(), aside.display());
-        assert!(said.contains(&moved), "{said}");
+        assert!(crate::spelled::says(&said, &moved), "{said}");
     }
 
     std::fs::rename(&jjs, &aside).unwrap();

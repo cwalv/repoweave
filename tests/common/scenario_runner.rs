@@ -4135,7 +4135,7 @@ pub fn end_state(sb: &Sandbox) -> String {
             }
         }
     }
-    let mut text = text.replace(sb.root.to_string_lossy().as_ref(), "<sandbox>");
+    let mut text = crate::common::path_as(&text, &sb.root, "<sandbox>");
     while let Some(at) = text
         .match_indices("Merge ")
         .map(|(at, _)| at + "Merge ".len())

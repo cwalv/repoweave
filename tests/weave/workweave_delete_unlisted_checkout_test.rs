@@ -387,7 +387,7 @@ fn doctor_offers_no_verb_for_an_unlisted_clone_that_does_not_read_until_it_does(
     let told = doctor();
     for stray in &strays {
         let named = format!("{}: a clone no rwv.toml here lists", stray.display());
-        assert!(told.contains(&named), "{named}:\n{told}");
+        assert!(common::says(&told, &named), "{named}:\n{told}");
     }
     assert_eq!(offers(&told), 0, "{told}");
 

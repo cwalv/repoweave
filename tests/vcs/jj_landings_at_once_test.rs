@@ -169,8 +169,8 @@ fn the_entry_lets_the_target_go_before_the_claim_does() {
         let entry = entries_of(&two.l).pop().unwrap();
         assert_ne!(stands(&entry), "ended", "{args:?}");
         let workspaces = entry["head"]["workspaces"].as_array().unwrap();
-        let seat = seat.to_str().unwrap();
-        assert_eq!(workspaces, &[seat], "{args:?}");
+        let named = workspaces.iter().map(|w| Path::new(w.as_str().unwrap()));
+        assert!(named.eq([seat.as_path()]), "{args:?}: {workspaces:?}");
         let claims = primary(&two.l).join("projects/proj/.git/rwv-landings");
         assert!(claims.exists(), "{args:?}");
         ok(&held.release());

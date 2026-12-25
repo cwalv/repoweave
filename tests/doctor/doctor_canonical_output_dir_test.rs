@@ -192,7 +192,7 @@ fn every_integration_names_the_canonical_path_for_an_inactive_project() {
             canonical.display()
         );
         assert!(
-            report.contains(&expected),
+            common::says(&report, &expected),
             "{integration} should report `{file}` missing at the canonical path.\n\
              expected line: {expected}\n\
              got:\n{report}"
@@ -229,7 +229,7 @@ fn no_finding_names_the_weave_root_view_of_an_inactive_project() {
             common::under(&f.ws, file).display()
         );
         assert!(
-            !report.contains(&root_view),
+            !common::says(&report, &root_view),
             "a content finding named the weave-root view of `{file}`, which for an \
              inactive project is either a path that does not exist or another \
              project's file.\ngot:\n{report}"
@@ -239,7 +239,7 @@ fn no_finding_names_the_weave_root_view_of_an_inactive_project() {
             common::under(&f.ws, file).display()
         );
         assert!(
-            !report.contains(&root_drift),
+            !common::says(&report, &root_drift),
             "a content finding named the weave-root view of `{file}` as DRIFT — \
              that reads the active project's inode.\ngot:\n{report}"
         );
@@ -278,10 +278,13 @@ fn an_inactive_project_is_not_verified_against_the_active_project_s_file() {
         ("uv-workspace", "pyproject.toml"),
     ] {
         assert!(
-            report.contains(&format!(
-                "{integration} managed file missing: {}",
-                common::under(&f.ws, "projects/beta").join(file).display()
-            )),
+            common::says(
+                &report,
+                &format!(
+                    "{integration} managed file missing: {}",
+                    common::under(&f.ws, "projects/beta").join(file).display()
+                )
+            ),
             "beta's `{file}` is absent and must be reported; alpha's copy \
              satisfies beta's config, so through the root view this finding \
              disappears entirely.\ngot:\n{report}"
@@ -387,15 +390,15 @@ fn doctor_in_a_workweave_names_the_canonical_path_for_an_absent_file() {
         canonical.display()
     );
     assert!(
-        report.contains(&expected),
+        common::says(&report, &expected),
         "doctor in a workweave should name the canonical path.\n\
          expected line: {expected}\ngot:\n{report}"
     );
     assert!(
-        !report.contains(&format!(
-            "managed file missing: {}",
-            ww.join("Cargo.lock").display()
-        )),
+        !common::says(
+            &report,
+            &format!("managed file missing: {}", ww.join("Cargo.lock").display())
+        ),
         "doctor named the weave-root view, which the correct binding never reads.\n\
          got:\n{report}"
     );

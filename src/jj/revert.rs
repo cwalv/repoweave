@@ -16,7 +16,8 @@ use super::present::{index, stops};
 use super::store::registered;
 use super::write::{self, Said};
 use super::{
-    commit_id, failed, gix_at, integrate, log_ref, oid, pending, reach, records, OrFailed,
+    commit_id, failed, gix_at, integrate, log_ref, long_paths, oid, pending, reach, records,
+    OrFailed,
 };
 use crate::git::shared::restore_backup::State;
 use crate::oplog::Change;
@@ -699,6 +700,7 @@ fn judge_files(home: &Session, b: &mut Bring) -> Result<Vec<EditsDropped>, NotRe
     for path in writes.iter().filter(|path| gains.contains_key(*path)) {
         converter.refuse_unhonored(path, gains[path])?;
     }
+    long_paths::refuse_move_beyond_git(&b.dir, &b.dir, &left, &gains)?;
     let moved = match b.kept.is_empty() {
         true => None,
         false => Some(MovedEdits::of(&git, &b.kept, &left, &gains)?),
@@ -2862,7 +2864,7 @@ mod tests {
         let by = f.undoing(&entry);
         // What pins the commits of a change nobody sees yet, and the undo's own.
         let held = |path: &PathBuf| {
-            let path = path.to_string_lossy();
+            let path = crate::path_spelling::wire_path(path);
             let pins = ["/refs/jj/keep/", "/.jj/repo/store/extra/", by.id.as_str()];
             pins.iter().any(|pin| path.contains(pin))
         };

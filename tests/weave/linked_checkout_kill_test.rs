@@ -170,11 +170,11 @@ fn a_killed_create_is_reported_by_status_and_doctor_before_any_fix_finishes_it()
 
     let named = checkout.display().to_string();
     assert!(
-        status.contains(&named) && status.contains("rwv doctor --fix"),
+        common::says(&status, &named) && status.contains("rwv doctor --fix"),
         "{status}"
     );
     assert!(
-        doctor.contains("interrupted-checkout-write create") && doctor.contains(&named),
+        doctor.contains("interrupted-checkout-write create") && common::says(&doctor, &named),
         "{doctor}"
     );
     assert!(!doctor_ok, "{doctor}");
@@ -218,7 +218,7 @@ fn a_killed_remove_is_reported_by_doctor_as_a_remove() {
 
     assert!(
         doctor.contains("interrupted-checkout-write remove")
-            && doctor.contains(&checkout.display().to_string()),
+            && common::names_path(&doctor, &checkout),
         "{doctor}"
     );
     assert!(checkout.exists(), "{doctor}");
@@ -279,7 +279,7 @@ fn a_killed_create_whose_head_moved_is_left_for_the_operator() {
     let said = doctor_fix(&ws);
 
     assert!(!no_marker_stands(&ws), "{said}");
-    assert!(said.contains(&checkout.display().to_string()), "{said}");
+    assert!(common::names_path(&said, &checkout), "{said}");
     assert_eq!(common::git_in(&checkout, &["rev-parse", "HEAD"]), head);
     assert_eq!(
         std::fs::read_to_string(checkout.join("README")).unwrap(),
@@ -483,7 +483,7 @@ fn a_folder_started_anew_stays(killed: &[&str], verb: &[&str]) {
     );
     let words = "Move the directory away to keep its files";
     assert!(said.contains(words), "{said}");
-    assert!(said.contains(&checkout.display().to_string()), "{said}");
+    assert!(common::names_path(&said, &checkout), "{said}");
     std::fs::rename(&checkout, tmp.path().join("moved")).unwrap();
     let (ended, said) = run(at, verb);
     assert!(ended || verb[0] == "doctor", "{said}");

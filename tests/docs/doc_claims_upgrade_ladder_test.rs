@@ -621,10 +621,13 @@ fn lock_member_pin_without_commit_leaves_a_lock_the_next_landing_refuses() {
     common::git_in(&seat_lib, &["add", "feature.txt"]);
     common::commit_staged(&seat_lib, "feature");
     let refused_on_the_lock = |out: &Output| {
-        String::from_utf8_lossy(&out.stderr).contains(&format!(
-            "projects/{PROJECT} in {}: edits dirty\n    rwv.lock\n",
-            primary.display()
-        ))
+        common::says(
+            &String::from_utf8_lossy(&out.stderr),
+            &format!(
+                "projects/{PROJECT} in {}: edits dirty\n    rwv.lock\n",
+                primary.display()
+            ),
+        )
     };
     let out = rwv(&weave.seat, &["land"]);
     assert_eq!(
@@ -812,13 +815,12 @@ fn digests_a_workweaves_doctor_reports_its_own_record() {
     let doctor = said(&weave.seat, &["doctor"]);
     assert!(
         doctor.contains("unmigrated/digests-format")
-            && doctor.contains(
+            && common::names_path(
+                &doctor,
                 &Path::new(&format!("{PROJECT}--feat"))
                     .join("projects")
                     .join(PROJECT)
                     .join(".rwv-owned-digests")
-                    .display()
-                    .to_string()
             ),
         "{doctor}"
     );

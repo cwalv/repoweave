@@ -209,7 +209,7 @@ fn external_verb_does_not_see_global_addressing_flags() {
     assert!(stdout.contains("[arg1]"), "arg1 not passed: {stdout}");
     assert!(!stdout.contains("-C"), "-C leaked to plugin: {stdout}");
     assert!(
-        !stdout.contains(ws.to_string_lossy().as_ref()),
+        !common::names_path(&stdout, &ws),
         "workspace path leaked to plugin: {stdout}"
     );
 }

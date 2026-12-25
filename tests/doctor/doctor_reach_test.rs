@@ -517,7 +517,7 @@ fn doctor_fix_all_in_a_seat_refuses_and_each_line_it_prints_runs() {
     for root in [&primary, &w.sibling, &w.seat] {
         let path = managed(root).display().to_string();
         assert!(
-            before.iter().any(|m| m.contains(&path)),
+            before.iter().any(|m| common::says(m, &path)),
             "{path}: {before:?}"
         );
         assert!(!managed(root).exists());
@@ -583,14 +583,14 @@ fn doctor_fix_all_in_a_seat_refuses_and_each_line_it_prints_runs() {
     assert!(
         after
             .iter()
-            .any(|m| m.contains(&managed(&w.sibling).display().to_string())),
+            .any(|m| common::names_path(m, &managed(&w.sibling))),
         "{after:?}"
     );
     assert!(
         !after
             .iter()
-            .any(|m| m.contains(&managed(&primary).display().to_string())
-                || m.contains(&managed(&w.seat).display().to_string())),
+            .any(|m| common::names_path(m, &managed(&primary))
+                || common::names_path(m, &managed(&w.seat))),
         "{after:?}"
     );
 }

@@ -278,7 +278,7 @@ fn what_was_done_in_a_checkout_since_an_undo_was_killed_making_it_again_is_kept(
                 assert!(out.status.success(), "{said}");
                 let app = weave.app();
                 let used = format!("{} was used since", app.display());
-                assert!(said.contains(&used), "{said}");
+                assert!(common::says(&said, &used), "{said}");
                 let edits = common::git_in(&app, &["status", "--porcelain"]);
                 assert_eq!(edits, "M README\n?? mine.txt", "{said}");
                 assert_eq!(
@@ -343,7 +343,7 @@ fn an_undo_refuses_to_make_a_checkout_where_a_person_works_in_a_half_made_one() 
     assert!(!out.status.success(), "{said}");
     weave.assert_kept(None, &said);
     weave.assert_its_log_stands(&said);
-    assert!(said.contains(&weave.app().display().to_string()), "{said}");
+    assert!(common::names_path(&said, &weave.app()), "{said}");
 }
 
 /// With a commit made since on the branch it moved, the undo cannot be finished,
@@ -365,7 +365,10 @@ fn a_half_made_checkout_that_holds_a_persons_file_does_not_go_with_an_undo_taken
         weave.assert_kept(None, &said);
         weave.assert_its_log_stands(&said);
         let app = weave.app().display().to_string();
-        assert!(said.contains(&app) && said.contains("mine.txt"), "{said}");
+        assert!(
+            common::says(&said, &app) && said.contains("mine.txt"),
+            "{said}"
+        );
         assert!(!said.contains("commit --all"), "{said}");
     }
 }
@@ -382,7 +385,7 @@ fn a_removal_killed_once_the_checkouts_files_went_is_named_by_doctor_and_ended_b
     for at in [weave.primary(), &weave.seat] {
         let said = describe(&run(&["doctor"], at));
         let what = format!("a removal moved out of {} and was cut short", app.display());
-        assert!(said.contains(&what), "{said}");
+        assert!(common::says(&said, &what), "{said}");
         assert!(said.contains("doctor --fix"), "{said}");
     }
 
@@ -404,7 +407,7 @@ fn doctor_fix_elsewhere_leaves_a_removal_a_landing_began_to_that_landing() {
 
     let said = describe(&run(&["doctor", "--fix"], weave.primary()));
 
-    assert!(said.contains(&app.display().to_string()), "{said}");
+    assert!(common::names_path(&said, &app), "{said}");
     for ends in ["land --continue", "abort"] {
         assert!(said.contains(&format!("rwv -C {seat} {ends}")), "{said}");
     }
@@ -526,7 +529,7 @@ fn a_checkout_whose_making_was_killed_is_named_by_status_and_doctor() {
         let app = weave.app().display().to_string();
         for verb in ["status", "doctor"] {
             let said = weave.says(&[verb]);
-            if !said.contains(&app) || !said.contains("rwv doctor --fix") {
+            if !common::says(&said, &app) || !said.contains("rwv doctor --fix") {
                 wrong.push(format!("{point}, rwv {verb}: {said}"));
             }
         }
@@ -621,12 +624,12 @@ fn a_checkout_that_only_lacked_the_end_of_its_making_is_whole_and_nobody_is_told
     let app = weave.app().display().to_string();
     let named = format!("{app}: a create");
     let said = weave.says(&["status"]);
-    assert!(!said.contains(&named), "{said}");
+    assert!(!common::says(&said, &named), "{said}");
     assert!(weave.lock().exists(), "{said}");
 
     let said = weave.says(&["workweave", "create", "--project", "proj", "other"]);
 
-    assert!(!said.contains(&app), "{said}");
+    assert!(!common::says(&said, &app), "{said}");
     assert!(!weave.lock().exists(), "{said}");
     let edits = common::git_in(weave.app(), &["status", "--porcelain"]);
     assert_eq!(edits, "", "{said}");
@@ -652,7 +655,10 @@ fn an_undo_of_a_create_killed_making_a_checkout_takes_it_away_or_names_what_stan
             weave.assert_kept(None, &said);
             weave.assert_its_log_stands(&said);
             let app = weave.app().display().to_string();
-            assert!(said.contains(&app) && said.contains("mine.txt"), "{said}");
+            assert!(
+                common::says(&said, &app) && said.contains("mine.txt"),
+                "{said}"
+            );
         }
     }
 }
@@ -690,13 +696,13 @@ fn a_checkout_made_whole_is_whole_wherever_a_person_moved_its_head() {
         let head = weave.moved_since("create-whole", moves);
         let named = format!("{}: a create", weave.app().display());
         let said = weave.says(&["status"]);
-        assert!(!said.contains(&named), "{moves:?}: {said}");
+        assert!(!common::says(&said, &named), "{moves:?}: {said}");
 
         let other = &["workweave", "create", "--project", "proj", "other"];
         for next in [&["doctor", "--fix"][..], other] {
             let said = format!("{moves:?}, {next:?}: {}", weave.says(next));
 
-            assert!(!said.contains(&named), "{said}");
+            assert!(!common::says(&said, &named), "{said}");
             assert_eq!(weave.head(), head, "{said}");
             assert!(!weave.app().join("README").exists(), "{said}");
         }
@@ -755,8 +761,7 @@ fn a_half_made_checkout_a_person_unlocked_is_left_to_them() {
 #[test]
 fn a_lock_a_person_set_says_nothing_of_a_making_and_stays() {
     let without_paths = |weave: &Weave, said: String| {
-        let root = weave.primary().parent().unwrap().display().to_string();
-        said.replace(&root, "<root>")
+        common::path_as(&said, weave.primary().parent().unwrap(), "<root>")
     };
     let lock = ["worktree", "lock", "--reason", "usb disk", "."];
     let weave = Weave::with_a_seat();
@@ -828,7 +833,7 @@ fn the_git_engine_takes_nothing_of_a_checkout_the_jj_engine_was_killed_making() 
         weave.assert_kept(None, &said);
         assert!(!said.contains("commit --all"), "{said}");
         let seat = weave.seat.display().to_string();
-        assert!(verb[0] != "doctor" || said.contains(&seat), "{said}");
+        assert!(verb[0] != "doctor" || common::says(&said, &seat), "{said}");
     }
 }
 
@@ -857,6 +862,6 @@ fn the_edits_an_undo_was_killed_before_putting_back_are_put_back_or_named() {
         let readme = weave.holds("README");
         assert_eq!(readme == TYPED, !is_moved, "{readme:?}: {said}");
         let named = format!("what {} held before", weave.app().display());
-        assert_eq!(said.contains(&named), is_moved, "{said}");
+        assert_eq!(common::says(&said, &named), is_moved, "{said}");
     }
 }

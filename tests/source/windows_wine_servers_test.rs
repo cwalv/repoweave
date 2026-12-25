@@ -390,10 +390,13 @@ fn a_wineserver_an_ended_run_left_is_stopped_before_the_run_starts_its_own() {
     let out = fixture.run(&[]);
     assert!(out.status.success(), "{}", stderr_of(&out));
     assert!(
-        stderr_of(&out).contains(&format!(
-            "windows-wine: stopped the wineserver an ended run left on {}",
-            fixture.prefix(1).display()
-        )),
+        common::says(
+            &stderr_of(&out),
+            &format!(
+                "windows-wine: stopped the wineserver an ended run left on {}",
+                fixture.prefix(1).display()
+            )
+        ),
         "{}",
         stderr_of(&out)
     );
@@ -413,10 +416,13 @@ fn a_run_killed_outright_leaves_servers_the_next_run_stops() {
     assert!(out.status.success(), "{}", stderr_of(&out));
     for slot in 0..JOBS {
         assert!(
-            stderr_of(&out).contains(&format!(
-                "stopped the wineserver an ended run left on {}",
-                fixture.prefix(slot).display()
-            )),
+            common::says(
+                &stderr_of(&out),
+                &format!(
+                    "stopped the wineserver an ended run left on {}",
+                    fixture.prefix(slot).display()
+                )
+            ),
             "{}",
             stderr_of(&out)
         );
@@ -432,7 +438,7 @@ fn a_wineserver_that_will_not_stop_is_refused_naming_the_command_that_stops_it()
     assert_eq!(out.status.code(), Some(1), "{}", stderr_of(&out));
     let prefix = fixture.prefix(0);
     assert!(
-        stderr_of(&out).contains(&format!(
+        common::says(&stderr_of(&out), &format!(
             "windows-wine: wineserver -p failed on {p}; stop the server there with WINEPREFIX={p} wineserver -k",
             p = prefix.display()
         )),
@@ -452,11 +458,14 @@ fn a_second_run_on_the_cache_is_refused_and_leaves_the_first_runs_servers() {
 
     assert_eq!(second.status.code(), Some(1), "{}", stderr_of(&second));
     assert!(
-        stderr_of(&second).contains(&format!(
-            "windows-wine: another run holds {} (pid {},",
-            fixture.target.join("windows-wine").display(),
-            first.id()
-        )),
+        common::says(
+            &stderr_of(&second),
+            &format!(
+                "windows-wine: another run holds {} (pid {},",
+                fixture.target.join("windows-wine").display(),
+                first.id()
+            )
+        ),
         "{}",
         stderr_of(&second)
     );

@@ -2610,7 +2610,7 @@ fn a_set_back_checkout_with_a_left_index_lock_names_it_and_offers_no_choice_that
     let out = common::cli::run(&["land"], &f.ww);
 
     let stderr = common::cli::refused(&out, State::EditsSetBack);
-    assert!(stderr.contains(&lock.display().to_string()), "{stderr}");
+    assert!(common::names_path(&stderr, &lock), "{stderr}");
     assert!(
         stderr.contains("remove the lock on the VCS's record of the checkout"),
         "{stderr}"
@@ -2618,7 +2618,7 @@ fn a_set_back_checkout_with_a_left_index_lock_names_it_and_offers_no_choice_that
     assert!(!stderr.contains("set-aside-edited-drift"), "{stderr}");
     let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     let stderr = common::cli::refused(&out, State::EditsSetBack);
-    assert!(stderr.contains(&lock.display().to_string()), "{stderr}");
+    assert!(common::names_path(&stderr, &lock), "{stderr}");
     std::fs::remove_file(&lock).unwrap();
     let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     let said = common::cli::describe(&out);
@@ -3275,11 +3275,20 @@ fn a_carry_held_off_a_file_another_process_locks_finishes_once_it_is_let_go() {
         .open(f.ww_lib.join("spare.txt"))
         .unwrap();
 
+    let stands = || {
+        let refs = common::git_in(&f.ww_lib, &["for-each-ref"]);
+        (refs, read(&f.ww_lib.join("notes.txt")))
+    };
+    let before = stands();
+
     let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(!out.status.success(), "{said}");
     assert!(said.contains("spare.txt"), "{said}");
+    if cfg!(feature = "jj-engine") {
+        assert_eq!(stands(), before, "{said}");
+    }
     drop(locked);
     let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     let said = common::cli::describe(&out);
@@ -3300,7 +3309,8 @@ fn a_carry_held_off_a_file_another_process_locks_finishes_once_it_is_let_go() {
 /// with `core.longpaths` on, it finishes. Git refuses the path itself, so the
 /// row holds under Wine too, whose own calls take any length. Git names the
 /// first directory past its 248-character limit for creating one, which
-/// moves with the length of the temporary directory's path.
+/// moves with the length of the temporary directory's path. The jj engine could
+/// write the path, and refuses as git does: git would read it as deleted.
 #[cfg(windows)]
 #[test]
 fn a_carry_held_off_a_path_too_long_finishes_once_core_longpaths_is_set() {
@@ -3325,6 +3335,14 @@ fn a_carry_held_off_a_path_too_long_finishes_once_core_longpaths_is_set() {
     let said = common::cli::describe(&out);
     assert!(!out.status.success(), "{said}");
     assert!(said.contains(&deep[0]), "{said}");
+    #[cfg(feature = "jj-engine")]
+    {
+        let lib = repoweave::path_spelling::command_word(&f.primary_lib);
+        let way_out = format!("`git -C {lib} config core.longpaths true`");
+        assert!(said.contains(&way_out), "no {way_out} in:\n{said}");
+        assert_eq!(read(&f.ww_lib.join("notes.txt")).as_deref(), Some("mine\n"));
+        assert!(!f.ww_lib.join(&deep[0]).exists(), "{said}");
+    }
     common::git_in(&f.ww_lib, &["config", "core.longpaths", "true"]);
     let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     let said = common::cli::describe(&out);
@@ -4501,10 +4519,9 @@ fn a_refresh_killed_between_its_writes_then_a_second_move_offers_no_commit() {
         .find(|l| l.contains("can no longer finish"))
         .unwrap_or_else(|| panic!("the abandonment is not printed:\n{said}"));
     assert!(
-        abandoned.contains(
+        common::names_path(
+            abandoned,
             &repoweave::path_spelling::native_relative("github/acme/lib")
-                .display()
-                .to_string()
         ) && abandoned.contains("so it is abandoned"),
         "{abandoned}"
     );

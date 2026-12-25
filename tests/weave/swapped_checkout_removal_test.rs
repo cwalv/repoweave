@@ -79,7 +79,7 @@ fn names_the_link_and_leads_out(said: &str, weave: &Weave, link: &Path, to: &Pat
         to.display()
     );
     for named in [checkout.display().to_string(), stands] {
-        assert!(said.contains(&named), "{named}: {said}");
+        assert!(common::says(said, &named), "{named}: {said}");
     }
     assert!(link.is_symlink(), "{said}");
     let (_, way_on) = said.split_once("Nothing behind it was touched").unwrap();
@@ -91,7 +91,7 @@ fn names_the_link_and_leads_out(said: &str, weave: &Weave, link: &Path, to: &Pat
     }
     let registered = common::git_in(weave.of.workspace.join(LIB), &["worktree", "list"]);
     assert!(
-        !registered.contains(&checkout.display().to_string()),
+        !common::names_path(&registered, &checkout),
         "{registered}\n{said}"
     );
 }
@@ -185,7 +185,7 @@ fn a_link_above_is_seen(before_the_seats: impl Fn(&Path), after_the_swap: impl F
 
     assert_eq!(held(&weave.others()), before, "{said}");
     let stands = format!("{}, leading to {}", link.display(), to.display());
-    assert!(said.contains(&stands), "{stands}: {said}");
+    assert!(common::says(&said, &stands), "{stands}: {said}");
 }
 
 #[test]
@@ -250,7 +250,7 @@ const DELETE: &[&str] = &["workweave", "delete", "--project", "proj", "seat"];
 /// leads, and run the commands it prints.
 fn follow_the_way_on(said: &str, link: &Path, to: &Path) {
     let stands = format!("{}, leading to {}", link.display(), to.display());
-    assert!(said.contains(&stands), "{said}");
+    assert!(common::says(said, &stands), "{said}");
     for command in said.lines().map(str::trim) {
         let words: Vec<&str> = command.split(' ').collect();
         match words[..] {
@@ -354,7 +354,7 @@ fn doctor_keeps_the_record_of_a_workweave_a_link_stands_for() {
         assert!(!deleted.status.success(), "{}", describe(&deleted));
         assert!(!said.contains("pruned stale registry entry"), "{said}");
         let link = format!("a link stands at {}", place.display());
-        assert!(said.contains(&link), "{to:?}: {said}");
+        assert!(common::says(&said, &link), "{to:?}: {said}");
         let after = to.join(".rwv-workweave").exists().then(|| marker(&to));
         assert_eq!(after, before, "{to:?}: {said}");
         std::fs::remove_file(&place).unwrap();
@@ -363,7 +363,7 @@ fn doctor_keeps_the_record_of_a_workweave_a_link_stands_for() {
     let listed = describe(&run(&["workweave", "list"], primary));
     for name in ["proj--seat", "proj--other"] {
         let at = weave.seat.with_file_name(name).display().to_string();
-        assert!(listed.contains(&at), "{listed}");
+        assert!(common::says(&listed, &at), "{listed}");
     }
 }
 
@@ -393,9 +393,8 @@ fn a_directory_recorded_for_two_is_the_ones_its_marker_names(own: &str) {
         let project = repoweave::manifest::ProjectName::new("proj").unwrap();
         let index = repoweave::workweave_index::index_path(primary, &project).unwrap();
         let index = PathBuf::from(index.to_string());
-        let quoted = |path: &Path| format!("\"{}\"", path.display());
         let released = std::fs::read_to_string(&index).unwrap();
-        let released = released.replace(&quoted(&place), &quoted(&to));
+        let released = common::path_as(&released, &place, to.to_str().unwrap());
         std::fs::write(&index, released).unwrap();
         let marker = std::fs::read(to.join(".rwv-workweave")).unwrap();
         let before = with_an_ignored_file(&to.join(LIB));
@@ -438,7 +437,7 @@ fn a_directory_recorded_for_two_is_the_ones_its_marker_names(own: &str) {
         assert_eq!(std::fs::read(to.join(".rwv-workweave")).unwrap(), marker);
         assert_eq!(held(&to.join(LIB)), before, "{gone}: {said}");
         let listed = describe(&run(&["workweave", "list"], primary));
-        assert!(listed.contains(&to.display().to_string()), "{listed}");
+        assert!(common::names_path(&listed, &to), "{listed}");
         succeed(&["land", "--retire"], &to);
     }
 }
@@ -471,7 +470,7 @@ fn a_link_to_another_weaves_workweave_of_the_same_name_is_not_called_a_move() {
     assert!(!out.status.success(), "{said}");
     assert!(!said.contains("mv "), "{said}");
     let whose = others.of.workspace.display().to_string();
-    assert!(said.contains(&whose), "{said}");
+    assert!(common::says(&said, &whose), "{said}");
     follow_the_way_on(&said, &weave.seat, &others.seat);
     assert_eq!(held(&others.seat.join(LIB)), before, "{said}");
 }
@@ -615,6 +614,6 @@ fn a_killed_removal_is_not_finished_through_a_link() {
         let at = weave.seat.join(LIB).display().to_string();
         let by_git = !weave.of.workspace.join(LIB).join(".jj").exists();
         let recorded = next == REMOVE || by_git;
-        assert!(!recorded || said.contains(&at), "{next:?}: {said}");
+        assert!(!recorded || common::says(&said, &at), "{next:?}: {said}");
     }
 }

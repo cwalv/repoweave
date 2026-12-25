@@ -169,10 +169,9 @@ fn prime_reads_the_manifest_of_the_checkout_it_runs_in() {
     let workweave = run(&["prime"], &weave.workweave);
     let stderr = String::from_utf8_lossy(&workweave.stderr);
     assert!(
-        stderr.contains(
+        common::names_path(
+            &stderr,
             &common::under(&weave.workweave, "projects/app/rwv.toml")
-                .display()
-                .to_string()
         ) && names_the_line(&stderr),
         "{}",
         text(&workweave)

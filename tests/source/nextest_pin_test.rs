@@ -118,13 +118,16 @@ fn a_cargo_nextest_of_another_release_is_not_used_and_the_pinned_one_is_built_in
         let case = run(on_path, None, &[]);
         assert!(case.out.status.success(), "{on_path:?}: {}", stderr(&case));
         let prefix = case.cache.join(pinned());
-        assert_eq!(stdout(&case), format!("{}\n", prefix.join("bin").display()));
+        assert_eq!(
+            stdout(&case),
+            format!("{}\n", common::native(prefix.join("bin")))
+        );
         assert_eq!(
             case.cargo_log,
             format!(
                 "install cargo-nextest --locked --version {} --root {}\n",
                 pinned(),
-                prefix.display()
+                common::native(&prefix)
             ),
             "{on_path:?}"
         );
@@ -149,7 +152,7 @@ fn a_build_already_in_the_cache_is_not_built_again() {
     assert!(out.status.success());
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        format!("{}\n", prefix.join("bin").display())
+        format!("{}\n", common::native(prefix.join("bin")))
     );
     assert!(!log.exists(), "cargo ran");
 }

@@ -108,7 +108,10 @@ fn a_project_moves_in_with_its_clone_and_its_workweave() {
     let marker = std::fs::read_to_string(seat.join(".rwv-workweave")).unwrap();
     let here = repoweave::path_spelling::resolve(&dest).unwrap();
     assert!(
-        marker.contains(&format!("\"primary\": {:?}", here.to_string_lossy())),
+        common::says(
+            &marker,
+            &format!("\"primary\": {:?}", here.to_string_lossy())
+        ),
         "{marker}"
     );
     for checkout in ["projects/tools", LIB] {

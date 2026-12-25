@@ -217,7 +217,7 @@ fn an_op_whose_leased_workspace_refuses_writes_nothing_in_either() {
         &other,
     );
     assert_refused(&outcome);
-    assert!(outcome.contains(&other.display().to_string()), "{outcome}");
+    assert!(common::names_path(&outcome, &other), "{outcome}");
     assert_eq!(listing(&ws), ["projects"]);
     assert_eq!(listing(&other), ["projects"]);
 }
@@ -444,11 +444,14 @@ fn where_neither_mode_is_made_the_op_refuses_by_name_and_leaves_nothing() {
         "{outcome}"
     );
     assert!(
-        outcome.contains(&format!(
-            "Move what holds {} (a workspace, or the project clone whose store it is) to a \
+        common::says(
+            &outcome,
+            &format!(
+                "Move what holds {} (a workspace, or the project clone whose store it is) to a \
              filesystem that makes hard links",
-            workspace.display()
-        )),
+                workspace.display()
+            )
+        ),
         "the refusal must say what to do: {outcome}"
     );
     let left: Vec<String> = std::fs::read_dir(&workspace)

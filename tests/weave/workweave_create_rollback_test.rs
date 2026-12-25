@@ -165,7 +165,7 @@ impl Weave {
 }
 
 fn names(said: &str, at: &Path) -> bool {
-    said.contains(&at.display().to_string())
+    common::names_path(said, at)
 }
 
 /// Every file and link under `dir`, relative to it.
@@ -274,7 +274,7 @@ fn a_clone_is_kept(making: &str) {
         let mine = std::fs::read_to_string(clone.join("mine.txt"));
         assert!(mine.is_ok_and(|text| text.contains(TYPED)), "{said}");
         let stays = format!("{} stays", checkout.display());
-        assert!(said.contains(&stays), "{said}");
+        assert!(common::says(&said, &stays), "{said}");
         let named = format!("clone {nest}: 1 commit (branch main)");
         assert!(said.contains(&named), "{said}");
         let away = weave.of.workspace.with_file_name("moved-out");
@@ -334,7 +334,7 @@ fn a_checkout_that_cannot_be_looked_at_stays() {
     let mine = std::fs::read_to_string(weave.at(APP).join("mine.txt"));
     assert!(mine.is_ok_and(|text| text.contains(TYPED)), "{said}");
     let named = format!("{} stays", weave.at(APP).display());
-    assert!(said.contains(&named), "{said}");
+    assert!(common::says(&said, &named), "{said}");
     assert!(!weave.at(LIB).exists(), "{said}");
 }
 
@@ -402,6 +402,35 @@ fn a_create_that_fails_late_with_nobody_there_leaves_nothing() {
     weave.nothing_is_left(&said);
 }
 
+/// A file whose path git takes in the primary and not in the workweave, whose
+/// own path is longer: the create names it and leaves nothing, and goes through
+/// once git takes long paths there.
+#[cfg(windows)]
+#[test]
+fn a_create_over_a_path_too_long_for_git_leaves_nothing_until_it_is_let() {
+    let weave = Weave::new("owned");
+    let lib = weave.store(LIB);
+    let length = |dir: &Path| dir.to_str().unwrap().len();
+    let long = "f".repeat(255 - length(&lib) - 1);
+    assert!(
+        length(&weave.at(LIB).join(&long)) >= 260,
+        "fixture check: the path is past the limit in the workweave"
+    );
+    std::fs::write(lib.join(&long), "long\n").unwrap();
+    common::git_in(&lib, &["add", "."]);
+    common::git_in(&lib, &["commit", "-qm", "long"]);
+    succeed(&["lock", "--commit"], &weave.of.workspace);
+
+    let said = weave.create_fails();
+
+    assert!(said.contains(&long), "{said}");
+    weave.nothing_is_left(&said);
+    common::git_in(&lib, &["config", "core.longpaths", "true"]);
+    succeed(CREATE, &weave.of.workspace);
+    let made = std::fs::read_to_string(weave.at(LIB).join(&long)).unwrap();
+    assert_eq!(made.trim_end(), "long");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_copy_cut_short_with_nobody_there_leaves_nothing() {
@@ -444,7 +473,7 @@ fn what_a_person_saved_at_the_root_stays_when_the_create_fails_late() {
             "{file}: {said}"
         );
         let named = format!("{} stays", weave.at(named).display());
-        assert!(said.contains(&named), "{named}: {said}");
+        assert!(common::says(&said, &named), "{named}: {said}");
     }
     let alike = ["NOTES.md", "etc/env", "shared", ".rwv-workweave"];
     for made in alike.map(|made| weave.at(made)) {
@@ -516,7 +545,7 @@ fn nothing_goes_through_a_link(making: &str, link: &str, to: &Path, deeds: &str)
     let at = weave.at(link);
     assert!(at.is_symlink(), "{said}");
     let named = format!("{} stays", at.display());
-    assert!(said.contains(&named), "{said}");
+    assert!(common::says(&said, &named), "{said}");
     weave.leads_out(&said);
     assert_eq!(spaces.map(member_files), before, "{said}");
 }
@@ -600,7 +629,7 @@ fn nothing_goes_through_a_link_at_the_root(making: &str, to: &str, exit: &str) {
     );
     assert!(seat.is_symlink(), "{said}");
     assert!(
-        said.contains(&format!("{} stays", seat.display())),
+        common::says(&said, &format!("{} stays", seat.display())),
         "{said}"
     );
     let of_members = member_files(&to);
@@ -686,7 +715,10 @@ fn a_checkout_a_person_locked_stays_whole() {
     let app = weave.at(APP);
     let mine = std::fs::read_to_string(app.join("mine.txt"));
     assert!(mine.is_ok_and(|text| text.contains(TYPED)), "{said}");
-    assert!(said.contains(&format!("{} stays", app.display())), "{said}");
+    assert!(
+        common::says(&said, &format!("{} stays", app.display())),
+        "{said}"
+    );
     assert!(said.contains("worktree unlock"), "{said}");
     std::fs::rename(app.join("mine.txt"), weave.store("mine.txt")).unwrap();
     weave.leads_out(&said);
@@ -711,7 +743,7 @@ fn a_link_put_where_a_create_copies_stays() {
     let at = weave.at("etc/env");
     assert!(at.is_symlink(), "{said}");
     let named = format!("{} stays", at.display());
-    assert!(said.contains(&named), "{said}");
+    assert!(common::says(&said, &named), "{said}");
     assert!(source.exists(), "{said}");
     let index = weave.store(PROJECT).join(".git/rwv-workweave-index");
     std::fs::remove_dir(index).unwrap();
@@ -784,7 +816,7 @@ fn a_link_to_the_primarys_own_file_where_a_copy_goes_is_not_written_through() {
     );
     let link = format!("a link stands at {}", at.display());
     assert!(
-        said.contains(&link) && said.contains("was not copied"),
+        common::says(&said, &link) && said.contains("was not copied"),
         "{said}"
     );
 }

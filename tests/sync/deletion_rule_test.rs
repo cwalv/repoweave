@@ -958,8 +958,8 @@ fn land_retire_deletes_what_landed_into_the_target_it_names() {
         Some(
             format!(
                 "{} is gone; continue in {}",
-                ww.display(),
-                w.workspace.display()
+                common::native(&ww),
+                common::native(&w.workspace)
             )
             .as_str()
         ),
@@ -1363,10 +1363,10 @@ fn doctor_fix_elsewhere_leaves_a_removal_another_operation_began() {
     assert!(ww.join(LIB).join("work.txt").exists(), "{fixed}");
     assert!(
         fixed.contains("interrupted-checkout-write remove")
-            && fixed.contains(&format!(
-                "a step of operation {op}, held in {}",
-                ww.display()
-            )),
+            && common::says(
+                &fixed,
+                &format!("a step of operation {op}, held in {}", ww.display())
+            ),
         "{fixed}"
     );
     assert!(

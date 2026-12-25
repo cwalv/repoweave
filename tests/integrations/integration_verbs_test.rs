@@ -349,7 +349,7 @@ fn gita_repos_csv_is_generated_per_weave_and_never_tracked() {
         .join("proj--seat");
     let seat_project = seat.join("projects").join(&w.project_name);
     let csv = std::fs::read_to_string(seat_project.join("gita/repos.csv")).unwrap();
-    assert!(csv.contains(&*seat.to_string_lossy()), "{csv}");
+    assert!(common::names_path(&csv, &seat), "{csv}");
     assert_eq!(
         git_in(
             &seat_project,

@@ -110,7 +110,7 @@ fn a_file_that_stands_as_git_stores_it_is_named_with_the_way_on_and_left() {
     let stands = format!("{NAME} stands as git stores it");
     assert!(said.contains(&stands), "{said}");
     let (_, way_on) = said.split_once("To have git write it, ").unwrap();
-    let file = format!("delete '{}' and run", app.join(NAME).display());
+    let file = format!("delete '{}' and run", common::native(app.join(NAME)));
     assert!(way_on.starts_with(&file), "{said}");
     let command = way_on.split('`').nth(1).unwrap();
     assert_eq!(std::fs::read(app.join(NAME)).unwrap(), stored);

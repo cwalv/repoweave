@@ -181,7 +181,7 @@ fn add_refuses_a_plain_path_to_a_bare_remote_and_names_both_spellings() {
     assert_routes_to(&stderr, "unresolvable-repo-source");
     assert!(
         stderr.contains(&format!("`rwv member add {}`", common::file_url(&bare)))
-            && stderr.contains(&format!("`rwv member add --adopt {path}`")),
+            && common::says(&stderr, &format!("`rwv member add --adopt {path}`")),
         "the refusal must name the file:// spelling and --adopt:\n{stderr}"
     );
     assert_eq!(project_files(&ws), before);
@@ -410,14 +410,7 @@ fn update_of_a_manifest_url_that_is_a_plain_path_clears_once_it_is_spelled_file(
         .expect("the refusal names the file:// spelling");
     assert_eq!(spelled, common::file_url(&bare));
     let text = std::fs::read_to_string(&manifest).unwrap();
-    std::fs::write(
-        &manifest,
-        text.replace(
-            &format!("url = '{}'", bare.display()),
-            &format!("url = \"{spelled}\""),
-        ),
-    )
-    .unwrap();
+    std::fs::write(&manifest, common::path_as(&text, &bare, spelled)).unwrap();
 
     let followed = common::rwv()
         .arg("update")

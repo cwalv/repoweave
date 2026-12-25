@@ -215,7 +215,7 @@ fn write_whole(
 }
 
 fn busy(common_dir: &Path, git_dir: &Path) -> Option<Busy> {
-    let mark = git_dir.join("index.lock");
+    let mark = printed_path(git_dir).join("index.lock");
     let meta = mark.symlink_metadata().ok()?;
     if hold::goes_with_the_store(common_dir, &mark) {
         return None;

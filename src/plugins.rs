@@ -635,7 +635,7 @@ mod tests {
         let err = exec_failure_error("example", &plugin, io_err).to_string();
         assert!(err.contains("rwv-example"), "err: {err}");
         assert!(
-            err.contains(&plugin.path().display().to_string()),
+            crate::spelled::names_path(&err, plugin.path()),
             "err: {err}"
         );
         // io::Error's Display carries the errno-derived prose ("permission denied").

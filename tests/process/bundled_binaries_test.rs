@@ -694,10 +694,13 @@ fn a_user_rwv_each_script_stops_the_install_and_survives_byte_for_byte() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
     assert!(
-        stderr.contains(&format!(
-            "{} exists and is not a repoweave binary",
-            user_file.display()
-        )) && stderr.contains("rename it to another verb")
+        common::says(
+            &stderr,
+            &format!(
+                "{} exists and is not a repoweave binary",
+                user_file.display()
+            )
+        ) && stderr.contains("rename it to another verb")
             && stderr.contains("rwv-myeach"),
         "{stderr}"
     );

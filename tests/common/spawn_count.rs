@@ -58,7 +58,7 @@ impl Started {
             .iter()
             .filter(|(_, dir, args)| {
                 under.contains(&repoweave::path_spelling::CanonicalPath::of(Path::new(dir)))
-                    || args.contains(named.as_ref())
+                    || crate::common::says(args, named.as_ref())
             })
             .map(|(_, _, args)| args.as_str())
             .collect()

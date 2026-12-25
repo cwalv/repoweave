@@ -1083,12 +1083,15 @@ fn an_unreadable_marker_in_a_workweave_tree_is_replaced_by_the_printed_clone() {
     let said = common::cli::refused(&refused, repoweave::refusal::RefusalKind::UnreadableMarker);
     assert!(!said.contains("standalone"), "{said}");
     assert!(
-        said.contains(&format!(
-            "linked to the stores of the weave at {}",
-            repoweave::path_spelling::resolve(&primary)
-                .unwrap()
-                .display()
-        )),
+        common::says(
+            &said,
+            &format!(
+                "linked to the stores of the weave at {}",
+                repoweave::path_spelling::resolve(&primary)
+                    .unwrap()
+                    .display()
+            )
+        ),
         "{said}"
     );
     let printed = "rwv clone <the project's url>";

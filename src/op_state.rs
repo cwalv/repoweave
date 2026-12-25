@@ -5140,7 +5140,7 @@ mod tests {
                 "land in progress (taking in the work, started {elapsed} ago) at {dir}.\n\
                  Rerun with `rwv land --continue` after resolving; or {ABORT_ROLLS_BACK}.",
                 elapsed = elapsed_since(&record.started_at),
-                dir = dir.display(),
+                dir = crate::spelled::native(dir),
             )
         );
     }
@@ -5184,8 +5184,8 @@ mod tests {
                  workspace ({dir}) is leased to it. Owner workspace: {owner}.\n\
                  Rerun with `rwv land --continue` after resolving; or {ABORT_ROLLS_BACK}.",
                 elapsed = elapsed_since(&record.started_at),
-                dir = lease_dir.display(),
-                owner = owner_dir.display(),
+                dir = crate::spelled::native(lease_dir),
+                owner = crate::spelled::native(owner_dir),
             )
         );
     }
@@ -5216,8 +5216,8 @@ mod tests {
                 "{dir} is leased to op dangling-op, but its owner workspace {owner} records \
                  no such op, so nothing can resume or abort it. `rwv doctor --fix` run in \
                  {dir} releases the lease.",
-                dir = dir.display(),
-                owner = owner.display(),
+                dir = crate::spelled::native(dir),
+                owner = crate::spelled::native(owner),
             )
         );
     }

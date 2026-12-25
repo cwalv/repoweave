@@ -894,7 +894,7 @@ fn a_workweave_with_another_users_directory_is_deleted_by_the_rerun_the_refusal_
     );
 
     let stderr = cli::refused(&out, RefusalKind::UnremovableEntries);
-    assert!(stderr.contains(&cache.display().to_string()), "{stderr}");
+    assert!(common::names_path(&stderr, &cache), "{stderr}");
     assert!(
         ww.join(".rwv-workweave").exists(),
         "nothing was removed:\n{stderr}"

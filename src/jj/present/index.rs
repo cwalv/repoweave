@@ -804,7 +804,7 @@ impl<'r> Files<'r> {
             }
         };
         if meta.is_symlink() {
-            let target = std::fs::read_link(&at).or_failed("read a link")?;
+            let target = std::fs::read_link(&at).or_failed(&format!("read {path}"))?;
             let id = blob(target.as_os_str().as_encoded_bytes())?;
             return Ok(Some((Mode::SYMLINK, id)));
         }
@@ -814,7 +814,7 @@ impl<'r> Files<'r> {
                 .and_then(|r| r.head_id().ok().map(|id| id.detach()));
             return Ok(nested.map(|id| (Mode::COMMIT, id)));
         }
-        let mut file = std::fs::File::open(&at).or_failed("read a file")?;
+        let mut file = std::fs::File::open(&at).or_failed(&format!("read {path}"))?;
         let stored = match self.for_a_commit {
             true => self.converter.stored_to_commit(path, &mut file)?,
             false => self.converter.stored(path, &mut file)?,

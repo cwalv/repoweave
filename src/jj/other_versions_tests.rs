@@ -80,7 +80,7 @@ fn a_view_with_a_field_of_a_newer_jj_is_refused_and_nothing_is_written() {
 
     for dir in [&at.home, &at.side] {
         let said = refused(&at, dir);
-        assert!(said.contains(&at.home.display().to_string()), "{said}");
+        assert!(crate::spelled::names_path(&said, &at.home), "{said}");
         assert!(said.contains(&by[..12]), "{said}");
         assert!(said.contains("view field 14"), "{said}");
         assert!(said.contains("jj 0.48.0"), "{said}");
@@ -328,7 +328,7 @@ fn a_verb_that_only_reads_names_the_checkouts_whose_heads_are_dropped_and_writes
 
     for dir in [&at.home, &at.side] {
         let said = store_waits(dir).unwrap();
-        assert!(said.contains(&at.side.display().to_string()), "{said}");
+        assert!(crate::spelled::names_path(&said, &at.side), "{said}");
         assert!(said.contains("older than 0.45"), "{said}");
         unchanged::assert_unchanged(&before, at.home.parent().unwrap(), &said);
     }

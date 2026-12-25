@@ -23,6 +23,7 @@ pub mod scenario_runner;
 pub mod scenario_sandbox;
 pub mod scenario_steps;
 pub mod spawn_count;
+pub mod spelled;
 pub mod src_scan;
 pub mod store_memory;
 pub mod surfacing_invariants;
@@ -31,6 +32,9 @@ pub mod unchanged;
 pub mod unreadable;
 pub mod waiting;
 
+use repoweave::path_spelling;
+#[allow(unused_imports)]
+pub use spelled::{names_path, native, path_as, saying, says};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -1782,7 +1786,7 @@ pub fn assert_weave_line(stdout: &str, root: impl AsRef<std::path::Path>) {
         .unwrap_or_else(|| panic!("context display has no `Weave:` line:\n{stdout}"));
     assert_eq!(
         named,
-        root.as_ref().display().to_string(),
+        native(root),
         "the `Weave:` line must name the weave root in the operator spelling"
     );
 }
@@ -1807,7 +1811,7 @@ pub fn operator_path_stdout(path: impl AsRef<std::path::Path>) -> String {
 /// somebody else's finding rather than a false red here. Off Windows no path
 /// carries the prefix, and the second assertion cannot fail.
 pub fn assert_names_operator_path(text: &str, path: impl AsRef<std::path::Path>) {
-    let plain = path.as_ref().display().to_string();
+    let plain = native(path);
     assert!(
         text.contains(&plain),
         "the message must name {plain} in the operator spelling; got:\n{text}"
@@ -1988,10 +1992,4 @@ pub fn verbatim_placement(dir: &std::path::Path) -> &'static str {
         let _ = std::fs::remove_file(leftover);
     }
     mode
-}
-
-/// Whether `said` holds `path`, whichever separator either is spelled with.
-pub fn names_path(said: &str, path: &std::path::Path) -> bool {
-    let slashed = |text: &str| text.replace('\\', "/");
-    slashed(said).contains(&slashed(&path.display().to_string()))
 }

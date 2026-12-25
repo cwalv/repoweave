@@ -1,6 +1,7 @@
 //! What `rwv undo` refuses or holds that nothing else asserts: later commits
 //! another branch reaches, a directory in the place of a checkout to come
-//! back, and what every repo holds before the first one changes.
+//! back, what every repo holds before the first one changes, and on Windows a
+//! path git would not read, there and in an abort and a sync.
 
 use super::jj_log_test::{entries_of, primary, project, run, run_ok};
 use super::jj_undo_test::{at_primary, refused, said};
@@ -256,4 +257,93 @@ fn an_undo_goes_over_a_repository_whose_remote_has_it_all() {
     ok(&l.rwv(&["undo"]).current_dir(&at).output().unwrap());
 
     assert!(!nest.exists());
+}
+
+/// A file git would not read, past its limit with `core.longpaths` off, that
+/// `back` is to write into the seat: it is refused by name with nothing moved,
+/// and goes through once git reads such paths.
+#[cfg(windows)]
+fn waits_for_long_paths(l: &Landing, long: &str, back: impl Fn() -> std::process::Output) {
+    let file = l.seat.join(APP).join(long);
+    assert!(!file.exists(), "fixture check: the file is to come back");
+    git(&l.app, &["config", "core.longpaths", "false"]);
+    let holds = || {
+        let points = git(&l.app, &["for-each-ref", "refs/rwv/backup"]);
+        let file = std::fs::read(l.seat.join(APP).join("a.txt")).ok();
+        (stood(l), points, file)
+    };
+    let before = holds();
+
+    let out = back();
+
+    let told = describe(&out);
+    assert_eq!(out.status.code(), Some(1), "{told}");
+    assert!(told.contains(&format!("write {long}")), "{told}");
+    assert!(told.contains("config core.longpaths true"), "{told}");
+    assert!(!told.contains("undo-failed"), "begun: {told}");
+    assert_eq!(holds(), before, "{told}");
+    assert!(!file.exists(), "{told}");
+
+    git(&l.app, &["config", "core.longpaths", "true"]);
+    ok(&back());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "long\n");
+}
+
+/// A landing whose seat holds a file past git's limit, and the file.
+#[cfg(windows)]
+fn with_a_long_path() -> (Landing, String) {
+    let l = Landing::new();
+    let long = format!("{}/long.txt", vec!["d".repeat(60); 4].join("/"));
+    git(&l.app, &["config", "core.longpaths", "true"]);
+    commit(&l.app, &long, "long\n");
+    ok(&at_primary(&l, &["lock", "--commit"]));
+    run_ok(&l, &["sync"]);
+    assert!(l.seat.join(APP).join(&long).exists());
+    (l, long)
+}
+
+#[cfg(windows)]
+#[test]
+fn an_undo_that_writes_a_path_too_long_for_git_moves_nothing_until_it_is_let() {
+    let (l, long) = with_a_long_path();
+    git(&l.app, &["rm", "-q", &long]);
+    pinned(&l, "theirs.txt");
+    run_ok(&l, &["sync"]);
+    let sync = last_id(&l, "sync");
+    waits_for_long_paths(&l, &long, || at_primary(&l, &["undo", &sync]));
+}
+
+#[cfg(windows)]
+#[test]
+fn an_undo_that_makes_a_checkout_with_a_path_too_long_moves_nothing_until_it_is_let() {
+    let (l, long) = with_a_long_path();
+    run_ok(&l, &["land", "--retire"]);
+    let land = last_id(&l, "land");
+    waits_for_long_paths(&l, &long, || at_primary(&l, &["undo", &land]));
+}
+
+#[cfg(windows)]
+#[test]
+fn an_abort_that_writes_a_path_too_long_for_git_moves_nothing_until_it_is_let() {
+    let (l, long) = with_a_long_path();
+    git(&l.app, &["rm", "-q", &long]);
+    pinned(&l, "a.txt");
+    let stopped = run(&l, &["sync"]);
+    assert!(!stopped.status.success(), "{}", describe(&stopped));
+    waits_for_long_paths(&l, &long, || run(&l, &["abort"]));
+}
+
+/// Such a file that stands already stops no write beside it.
+#[cfg(windows)]
+#[test]
+fn a_path_too_long_that_stands_in_the_seat_stops_no_sync() {
+    let (l, long) = with_a_long_path();
+    pinned(&l, "theirs.txt");
+    git(&l.app, &["config", "core.longpaths", "false"]);
+
+    run_ok(&l, &["sync"]);
+
+    let seat = l.seat.join(APP);
+    assert!(seat.join("theirs.txt").exists());
+    assert_eq!(std::fs::read_to_string(seat.join(long)).unwrap(), "long\n");
 }

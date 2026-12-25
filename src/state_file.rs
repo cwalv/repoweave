@@ -387,7 +387,7 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         let marker = StateFile::WorkweaveMarker.in_dir(tmp.path());
         let located = tmp.path().join(StateFile::WorkweaveMarker.file_name());
-        assert_eq!(marker.to_string(), located.display().to_string());
+        assert_eq!(marker.to_string(), crate::spelled::native(&located));
         assert_eq!(marker.wire(), WirePath::of(&located));
     }
 }

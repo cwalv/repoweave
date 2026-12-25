@@ -774,9 +774,10 @@ fn short(state: &Option<String>) -> String {
 }
 
 fn lines(moves: &Moves, l: &Landing) -> String {
-    let root = root(l).display().to_string();
+    let root = root(l);
     let line = |(thing, (old, new)): (&String, &(Option<String>, Option<String>))| {
-        format!("      {thing}: {} => {}\n", short(old), short(new)).replace(&root, "~")
+        let line = format!("      {thing}: {} => {}\n", short(old), short(new));
+        common::path_as(&line, &root, "~")
     };
     moves.iter().map(line).collect()
 }
@@ -1327,12 +1328,12 @@ fn an_undo_names_the_ignored_files_that_go_with_a_checkout() {
 
     let (code, said) = undo(&f, &["--dry-run"]);
     assert_eq!(code, Some(0), "{said}");
-    assert!(said.contains(&goes), "{said}");
+    assert!(common::says(&said, &goes), "{said}");
     assert!(app.join(".env").exists(), "{said}");
 
     let (code, said) = undo(&f, &[]);
     assert_eq!(code, Some(0), "{said}");
-    assert!(said.contains(&goes), "{said}");
+    assert!(common::says(&said, &goes), "{said}");
     assert!(!app.exists(), "{said}");
 }
 
@@ -1378,7 +1379,7 @@ fn a_delete_undone_where_the_workweave_was_made_again_names_what_has_the_old_edi
     let (_, said) = undo(&f, &[deleted]);
 
     let left = format!("the edits that {} held: it was made again", app.display());
-    assert!(said.contains(&left), "{said}");
+    assert!(common::says(&said, &left), "{said}");
     let (_, name) = said.split_once("Restore point ").expect(&said);
     let (name, _) = name.split_once(" has them").unwrap();
     f.at_primary(&["restore-point", "show", APP, name]);

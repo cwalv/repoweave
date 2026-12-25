@@ -659,8 +659,10 @@ fn a_refused_url_add_names_the_clone_it_keeps_and_the_command_that_removes_it() 
         "the clone is kept for a re-run"
     );
     assert!(
-        stderr.contains(&format!("kept the clone it made at {}", clone.display()))
-            && stderr.contains(&format!("`rwv member add {beta_url}` reuses it"))
+        common::says(
+            &stderr,
+            &format!("kept the clone it made at {}", clone.display())
+        ) && stderr.contains(&format!("`rwv member add {beta_url}` reuses it"))
             && stderr.contains(&format!(
                 "`rwv member remove {beta} --delete` in the primary weave"
             )),
@@ -690,10 +692,13 @@ fn a_url_add_refused_over_a_malformed_setting_names_the_fix_before_the_remove() 
     let clone = common::under(&weave.ws, &beta);
     assert!(
         clone.join(".git").is_dir()
-            && stderr.contains(&format!(
-                "kept the clone it made at {}: once the cause below is fixed",
-                clone.display()
-            )),
+            && common::says(
+                &stderr,
+                &format!(
+                    "kept the clone it made at {}: once the cause below is fixed",
+                    clone.display()
+                )
+            ),
         "{stderr}"
     );
 
@@ -728,16 +733,21 @@ fn a_refused_url_add_in_a_workweave_names_its_worktree_and_its_clone() {
     let clone = common::under(&weave.ws, &beta);
     assert!(worktree.join(".git").is_file() && clone.join(".git").is_dir());
     assert!(
-        stderr.contains(&format!(
-            "kept the checkout it made at {}: once the cause below is fixed",
-            worktree.display()
-        )) && stderr.contains(&format!(
+        common::says(
+            &stderr,
+            &format!(
+                "kept the checkout it made at {}: once the cause below is fixed",
+                worktree.display()
+            )
+        ) && stderr.contains(&format!(
             "`rwv member remove {beta} --delete` in this workweave"
-        )) && stderr.contains(&format!("kept the clone it made at {}", clone.display()))
-            && stderr.contains(&format!(
-                "`rwv member remove {beta} --delete` in the primary weave removes it once that \
+        )) && common::says(
+            &stderr,
+            &format!("kept the clone it made at {}", clone.display())
+        ) && stderr.contains(&format!(
+            "`rwv member remove {beta} --delete` in the primary weave removes it once that \
                  checkout is removed"
-            )),
+        )),
         "{stderr}"
     );
 
@@ -807,10 +817,10 @@ fn a_refused_adopt_in_a_workweave_names_only_the_worktree_it_made() {
 
     let worktree = common::under(&workweave, &beta);
     assert!(
-        stderr.contains(&format!(
-            "kept the checkout it made at {}",
-            worktree.display()
-        )),
+        common::says(
+            &stderr,
+            &format!("kept the checkout it made at {}", worktree.display())
+        ),
         "{stderr}"
     );
     assert!(
@@ -866,8 +876,8 @@ fn a_refused_add_new_takes_back_its_upstream_and_its_member() {
     assert!(!member.exists() && !weave.ws.join("local/acme").exists());
     assert!(root.is_dir(), "the root existed before the add");
     assert!(
-        stderr.contains(&format!("removed {}", upstream.display()))
-            && stderr.contains(&format!("removed {}", member.display())),
+        common::says(&stderr, &format!("removed {}", upstream.display()))
+            && common::says(&stderr, &format!("removed {}", member.display())),
         "{stderr}"
     );
 }
@@ -915,7 +925,7 @@ fn a_detached_upstream_refuses_add_new_naming_the_upstream_to_repair() {
     let member = common::under(&weave.ws, "local/acme/fresh");
     assert!(!out.status.success(), "{stderr}");
     assert!(
-        stderr.contains(&format!("removed {}", member.display())) && !member.exists(),
+        common::says(&stderr, &format!("removed {}", member.display())) && !member.exists(),
         "fixture: the refused add took back the member it cloned; {stderr}"
     );
     assert!(

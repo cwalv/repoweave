@@ -192,7 +192,7 @@ fn activate_materialize_and_workweave_create_report_a_missing_managed_file_alike
         );
         assert_eq!(
             named,
-            path.display().to_string(),
+            common::native(&path),
             "`{verb}` should name the file in the checkout it acted on"
         );
         assert!(!path.exists(), "`{verb}` authors nothing");

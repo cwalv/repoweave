@@ -83,7 +83,7 @@ fn what_only_jj_listed_when_the_copy_was_made_is_named_with_the_branch_that_keep
         assert!(named.is_some_and(|line| line.contains(subject)), "{said}");
         let home = at.home.display();
         let keep = format!("\n    git -C {home} branch kept-{id} {id}\n");
-        assert!(said.contains(&keep), "{said}");
+        assert!(crate::spelled::says(&said, &keep), "{said}");
     }
     assert_eq!(said.matches(" branch kept-").count(), 2, "{said}");
 }

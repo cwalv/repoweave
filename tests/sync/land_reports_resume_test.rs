@@ -108,14 +108,13 @@ fn fixture() -> Fixture {
 fn reports(out: &std::process::Output, root: &Path) -> Vec<String> {
     let json: serde_json::Value = serde_json::from_slice(&out.stdout)
         .unwrap_or_else(|e| panic!("{e}: {}", common::cli::describe(out)));
-    let root = root.to_str().unwrap();
     let hex = regex::Regex::new(r"[0-9a-f]{7,40}").unwrap();
     json["reports"]
         .as_array()
         .expect("a `reports` array")
         .iter()
         .map(|report| {
-            let text = report.to_string().replace(root, "<root>");
+            let text = common::path_as(&report.to_string(), root, "<root>");
             hex.replace_all(&text, "<id>").into_owned()
         })
         .collect()

@@ -7,7 +7,7 @@ use super::moved_elsewhere::conflicts_of;
 use super::present::names::Names;
 use super::present::{converting, index, status};
 use super::write::{paths_between, refuse_unreplaceable};
-use super::{other_versions, OrFailed};
+use super::{long_paths, other_versions, OrFailed};
 use crate::vcs::VcsError;
 use jj_lib::backend::CommitId;
 use jj_lib::commit::Commit;
@@ -106,12 +106,16 @@ impl Changed {
         let (have, gains) = (engine::split(git, files)?.0, engine::split(git, &both)?.0);
         let held = in_the_way(git, &index::open(git)?, &have, &gains)?;
         let mut held: Vec<String> = held.into_iter().map(|held| held.path).collect();
-        let names = Names::new(git.workdir().expect("a checkout has files"), have.keys());
+        let top = git.workdir().expect("a checkout has files");
+        let names = Names::new(top, have.keys());
         let is_anothers = |path: &&String| {
             let other = names.owner(path).filter(|other| *other != path.as_str());
             !have.contains_key(*path) && other.is_some_and(|other| gains.contains_key(other))
         };
         held.extend(gains.keys().filter(is_anothers).cloned());
+        if held.is_empty() {
+            long_paths::refuse_move_beyond_git(top, top, &have, &gains)?;
+        }
         Ok(match held.is_empty() {
             true => Beside::Both(both),
             false => Beside::Theirs(held),

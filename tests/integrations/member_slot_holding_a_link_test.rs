@@ -268,7 +268,7 @@ fn a_member_path_holding_a_link_is_reported_missing_and_doctor_fix_makes_the_che
                 .display(),
             target.display()
         );
-        assert!(said.contains(&line), "missing `{line}` in:\n{said}");
+        assert!(common::says(&said, &line), "missing `{line}` in:\n{said}");
     }
     assert!(
         out.status.success(),

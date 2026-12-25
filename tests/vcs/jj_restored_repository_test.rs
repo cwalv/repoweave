@@ -256,7 +256,7 @@ fn a_verb_that_reads_between_the_move_and_the_last_step_writes_nothing_and_names
             .filter(|line| line.contains("`rwv doctor --fix`"));
         let named: Vec<&str> = named.collect();
         assert_eq!(named.len(), 1, "{said}");
-        assert!(named[0].contains(&dir.display().to_string()), "{said}");
+        assert!(common::names_path(named[0], &dir), "{said}");
     }
 }
 

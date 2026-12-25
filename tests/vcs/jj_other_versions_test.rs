@@ -45,7 +45,7 @@ fn a_head_an_old_jj_dropped_is_named_once_by_status_and_put_back_by_a_write_else
         let said = common::cli::describe(&common::cli::run(args, &seat));
         assert_unchanged(&before, root, &said);
         assert_eq!(said.matches("older than 0.45").count(), 1, "{said}");
-        assert!(said.contains(&app.display().to_string()), "{said}");
+        assert!(common::names_path(&said, &app), "{said}");
     }
 
     common::cli::succeed(
@@ -125,7 +125,10 @@ fn doctor_names_a_jj_on_path_older_than_0_45_and_no_other() {
 
     let old = found(Some("jj 0.44.0")).expect("an old jj is named");
     assert_eq!(old["installed"], "0.44.0");
-    assert_eq!(old["absolute_path"], jj.display().to_string());
+    assert_eq!(
+        old["absolute_path"],
+        repoweave::path_spelling::wire_path(&jj)
+    );
     assert_eq!(found(Some("jj 0.45.0")), None);
     assert_eq!(found(Some("no version")), None);
     assert_eq!(found(None), None);

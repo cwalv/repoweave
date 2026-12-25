@@ -1344,7 +1344,7 @@ mod tests {
             crate::refusal::kind_of(&refused),
             Some(RefusalKind::ClaimUnopenable)
         );
-        assert!(format!("{refused:#}").contains(&guard.display().to_string()));
+        assert!(crate::spelled::names_path(&format!("{refused:#}"), &guard));
         let reported = unopenable_in(&tmp.path().join("claims"));
         assert_eq!(
             reported.iter().map(|c| &c.file).collect::<Vec<_>>(),
