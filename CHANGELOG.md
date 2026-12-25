@@ -6,6 +6,17 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Fixed: deleting a workweave whose landing had stopped no longer leaves the landing's claim behind
+
+A landing that stopped in a workweave whose project checkout was then lost is
+ended by `rwv workweave delete`, but the claim that landing held on its target
+branch stayed. `rwv lock --commit`, `rwv push`, `rwv switch` and the other verbs
+that move a branch then refused, naming a `rwv land --continue` or `rwv abort`
+to run in the folder just deleted. The delete now releases that landing's claim,
+and one killed on the way releases it when typed again. A claim whose workspace
+is not there to read is refused with the line that releases it, as a landing
+refuses it, and no longer with a way out into that missing folder.
+
 ### Changed: `rwv abort` and `rwv restore-point show` say how to reach an earlier or a single version
 
 The slots `rwv abort` keeps work in hold one value, and a second abort took the

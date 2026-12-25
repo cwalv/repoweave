@@ -6691,6 +6691,17 @@ fn delete_workweave_inner_at(
         })?;
     }
 
+    if matches!(deleter, Deleter::Operator) {
+        crate::test_pause::point("workweave-delete-folder-removed");
+        crate::landing_claim::LandingClaim::release_owned_by(
+            project_vcs.as_ref(),
+            views,
+            &project_dir(ws_root, project),
+            &workweave_dir,
+        )?;
+        crate::test_pause::point("workweave-delete-claim-released");
+    }
+
     // Retire the registry entry. Best-effort: a delete that removes the
     // on-disk directory but fails to update the index leaves a stale entry
     // that doctor will prune on the next round; that is strictly worse than

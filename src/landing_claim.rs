@@ -337,6 +337,9 @@ pub fn refuse_moving_claimed(
     }
     refuse_claimed_in(
         &claims_dir(vcs, views, project_dir)?,
+        crate::workspace::enclosing_weaves(project_dir, crate::workspace::WeaveSearch::AbovePath)
+            .next()
+            .unwrap_or(project_dir),
         project,
         branches,
         own,
@@ -366,6 +369,7 @@ pub fn refuse_committing_on_claimed(
 
 fn refuse_claimed_in(
     dir: &Path,
+    here: &Path,
     project: &ProjectName,
     branches: &[(RepoKey, String)],
     own: Option<&OpId>,
@@ -390,6 +394,7 @@ fn refuse_claimed_in(
                 why: format!("{e:#}"),
             },
         };
+        let owner_unreachable = matches!(judged, Standing::Unreachable(_));
         let holder = match judged {
             Standing::Dead(_) => continue,
             Standing::Live(holder) | Standing::Unreachable(holder) => {
@@ -431,6 +436,14 @@ fn refuse_claimed_in(
         else {
             continue;
         };
+        if owner_unreachable {
+            return Err(owner_unreachable_refusal(
+                &holder,
+                &format!("an operation landing into '{branch}'"),
+                "this runs",
+                here,
+            ));
+        }
         crate::refuse!(
             RefusalKind::StateClaimHeld,
             "an operation landing into '{branch}' holds it: op {op}, recorded in {owner}. If it \
@@ -813,20 +826,14 @@ fn take_within(
         }
         if Instant::now() >= deadline {
             match blocking {
-                Standing::Unreachable(holder) => crate::refuse!(
-                    RefusalKind::ClaimOwnerUnreachable,
-                    "another operation moving '{target}' holds it: op {op}, recorded in {owner}, \
-                     which is not here to read, so whether that operation still stands cannot be \
-                     told from here. If it runs where {owner} is, end it there. If it is gone, \
-                     this, run here, releases its claim, and then this landing runs:\n  {release}",
-                    op = holder.op,
-                    owner = holder.owner.as_path().display(),
-                    release = if holder.owner.as_path().is_dir() {
-                        crate::workspace::rwv_line(owner, "doctor --fix")
-                    } else {
-                        crate::op_state::forget_gone_workspace_line(owner, holder.owner.as_path())
-                    },
-                ),
+                Standing::Unreachable(holder) => {
+                    return Err(owner_unreachable_refusal(
+                        &holder,
+                        &format!("another operation moving '{target}'"),
+                        "this landing runs",
+                        owner,
+                    ))
+                }
                 Standing::Live(holder) | Standing::Dead(holder) => crate::refuse!(
                     RefusalKind::StateClaimHeld,
                     "another operation moving '{target}' holds it: op {op}, recorded in {owner}. \
@@ -902,6 +909,33 @@ fn unopenable_refusal(moving: &str, file: &Path, why: &str) -> anyhow::Error {
              user, or make the file readable to this one. If what stands there is not a file, \
              rwv did not put it there: remove it. Then rerun.",
             file = file.display()
+        ),
+    )
+}
+
+/// The refusal for a claim whose owner is not here to read: what holds it, and
+/// the line, run in the workspace `here`, that releases it.
+fn owner_unreachable_refusal(
+    holder: &Holder,
+    moving: &str,
+    then: &str,
+    here: &Path,
+) -> anyhow::Error {
+    let owner = holder.owner.as_path();
+    let release = if owner.is_dir() {
+        crate::workspace::rwv_line(here, "doctor --fix")
+    } else {
+        crate::op_state::forget_gone_workspace_line(here, owner)
+    };
+    crate::refusal::refusal(
+        RefusalKind::ClaimOwnerUnreachable,
+        format!(
+            "{moving} holds it: op {op}, recorded in {owner}, which is not here to read, so \
+             whether that operation still stands cannot be told from here. If it runs where \
+             {owner} is, end it there. If it is gone, this, run here, releases its claim, and \
+             then {then}:\n  {release}",
+            op = holder.op,
+            owner = owner.display(),
         ),
     )
 }
@@ -1288,7 +1322,7 @@ mod tests {
         let p = ProjectName::new("p").unwrap();
         let app = RepoKey::Member(crate::manifest::RepoPath::new("app").unwrap());
         let check = |repo: &RepoKey, branch: &str, own: Option<&OpId>| {
-            refuse_claimed_in(&dir, &p, &[(repo.clone(), branch.to_owned())], own)
+            refuse_claimed_in(&dir, &dir, &p, &[(repo.clone(), branch.to_owned())], own)
         };
         assert!(refused(check(&RepoKey::Project, "main", None)));
         assert!(refused(check(&app, "trunk", None)));
@@ -1382,7 +1416,7 @@ mod tests {
         let (dir, path) = claims_on(tmp.path(), "main");
         std::fs::create_dir_all(path.dir()).unwrap();
         std::fs::write(path.reported(), b"garbage").unwrap();
-        let refused = refuse_claimed_in(&dir, &p, &main, None).unwrap_err();
+        let refused = refuse_claimed_in(&dir, &dir, &p, &main, None).unwrap_err();
         assert_eq!(
             crate::refusal::kind_of(&refused),
             Some(RefusalKind::ClaimUnreadable)
@@ -1392,14 +1426,19 @@ mod tests {
         std::fs::remove_file(path.reported()).unwrap();
 
         std::fs::create_dir_all(path.reported()).unwrap();
-        let refused = refuse_claimed_in(&dir, &p, &main, None).unwrap_err();
+        let refused = refuse_claimed_in(&dir, &dir, &p, &main, None).unwrap_err();
         assert_eq!(
             crate::refusal::kind_of(&refused),
             Some(RefusalKind::ClaimUnopenable)
         );
-        assert!(
-            refuse_claimed_in(&dir, &p, &[(RepoKey::Project, "other".to_owned())], None).is_ok()
-        );
+        assert!(refuse_claimed_in(
+            &dir,
+            &dir,
+            &p,
+            &[(RepoKey::Project, "other".to_owned())],
+            None
+        )
+        .is_ok());
     }
 
     #[test]
@@ -1412,6 +1451,7 @@ mod tests {
         crate::op_state::clear_all_at(&owner);
         let p = ProjectName::new("p").unwrap();
         assert!(!refused(refuse_claimed_in(
+            &dir,
             &dir,
             &p,
             &[(RepoKey::Project, "main".to_owned())],
@@ -1429,6 +1469,7 @@ mod tests {
         std::fs::write(dir.join("stray"), b"x").unwrap();
         assert_eq!(claim_dirs(&dir).unwrap(), vec![path.dir().to_path_buf()]);
         assert!(refused(refuse_claimed_in(
+            &dir,
             &dir,
             &ProjectName::new("p").unwrap(),
             &[(RepoKey::Project, "main".to_owned())],
@@ -1632,6 +1673,32 @@ mod tests {
         assert!(!path.exists());
     }
 
+    #[test]
+    fn a_release_by_owner_removes_the_claims_of_that_owner_and_no_others() {
+        let tmp = crate::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let vcs = crate::vcs::project_vcs();
+        vcs.init_repo(&repo).unwrap();
+        let views = crate::views::Views::new();
+        let (one, two) = (tmp.path().join("one"), tmp.path().join("two"));
+        let claim_on = |target: &str, op: OpId, owner: &Path| {
+            let path = claim_path(vcs.as_ref(), &views, &repo, &p(), target).unwrap();
+            std::mem::forget(take_within(path, &p(), target, &op, owner, Duration::ZERO).unwrap());
+        };
+        claim_on("main", op(1), &one);
+        claim_on("next", op(2), &two);
+
+        let released = LandingClaim::release_owned_by(vcs.as_ref(), &views, &repo, &one).unwrap();
+
+        assert_eq!(released.len(), 1);
+        let path_of = |target: &str| claim_path(vcs.as_ref(), &views, &repo, &p(), target).unwrap();
+        assert!(!path_of("main").exists());
+        assert_eq!(
+            Holder::parse(&path_of("next").read().unwrap()).unwrap().op,
+            op(2)
+        );
+    }
+
     fn holder(op: OpId, owner: &Path) -> Holder {
         Holder::new(op, CanonicalPath::of(owner))
     }
@@ -1810,6 +1877,29 @@ mod tests {
     }
 
     #[test]
+    fn a_move_of_a_branch_a_claim_of_an_unreachable_owner_holds_is_refused_as_a_takeover_is() {
+        let tmp = crate::tempdir().unwrap();
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("projects")).unwrap();
+        let (dir, path) = claims_on(tmp.path(), "main");
+        drop(take_within(path, &p(), "main", &op(1), &elsewhere, Duration::ZERO).unwrap());
+        std::fs::remove_dir_all(&elsewhere).unwrap();
+        let here = tmp.path().join("here");
+        std::fs::create_dir_all(here.join("projects")).unwrap();
+        let main = [(RepoKey::Project, "main".to_owned())];
+
+        let refused = refuse_claimed_in(&dir, &here, &p(), &main, None).unwrap_err();
+
+        assert!(crate::refusal::kind_of(&refused) == Some(RefusalKind::ClaimOwnerUnreachable));
+        let said = format!("{refused:#}");
+        assert!(
+            said.contains("doctor --fix --forget-gone-workspace"),
+            "{said}"
+        );
+        assert!(!said.contains("--continue"), "{said}");
+    }
+
+    #[test]
     fn an_unreadable_claim_is_never_taken_over_and_the_consented_fix_releases_it() {
         let tmp = crate::tempdir().unwrap();
         let path = claim_in(tmp.path());
@@ -1875,7 +1965,7 @@ mod tests {
         assert_eq!(path.read().unwrap(), theirs);
 
         let main = [(RepoKey::Project, "main".to_owned())];
-        let moved = refuse_claimed_in(&dir, &p(), &main, None).unwrap_err();
+        let moved = refuse_claimed_in(&dir, &dir, &p(), &main, None).unwrap_err();
         assert_eq!(
             crate::refusal::kind_of(&moved),
             Some(RefusalKind::ClaimUnreadable)
