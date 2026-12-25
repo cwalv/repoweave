@@ -22,7 +22,7 @@ use crate::set_history::Integration;
 use crate::status::{compute_relation, LockRelation};
 use crate::uncommitted::{Counting, JudgedCheckout, Uncommitted};
 use crate::vcs::{
-    project_vcs, vcs_for, CommitId, ConflictOp, Copies, DerivedContentPolicy, HeldAlone, InTheWay,
+    project_vcs, vcs_for, CommitId, ConflictOp, DerivedContentPolicy, HeldAlone, InTheWay,
     NestedGoes, NestedHolds, NestedStore, On, Range, RefSavepoint, RemoteHandle, RemoteRefs,
     RemotesHold, RemotesLeft, ResolvedRevisionId, Spelled, Vcs, VcsError, VcsErrorOutput,
 };
@@ -2922,14 +2922,11 @@ impl<'a> RemovalRun<'a> {
                     continue;
                 };
                 if let Ok(left) = RemotesLeft::read(&store, Some(&self.removes)) {
-                    let copies = match removed {
-                        RemovedStore::Nested(nested) if !left.asks_of(nested) => {
-                            Copies::OnlyFetched
-                        }
-                        RemovedStore::Own if asked.is_fetched => Copies::FetchedNow,
-                        RemovedStore::Own | RemovedStore::Nested(_) => Copies::LastFetched,
+                    let only_fetched = match removed {
+                        RemovedStore::Own => false,
+                        RemovedStore::Nested(nested) => !left.asks_of(nested),
                     };
-                    pool.add(&left.view, &asked.remotes, copies);
+                    pool.add(&left.view, &asked.remotes, only_fetched);
                 }
                 stores.push(store);
             }
@@ -3017,8 +3014,6 @@ struct Asked {
     unanswered: Vec<String>,
     /// What the others were found to hold.
     remotes: RemotesHold,
-    /// Whether its remote-tracking branches were fetched just now.
-    is_fetched: bool,
     holds: anyhow::Result<Holds>,
     /// What a nested one holds against its remotes as last fetched.
     as_fetched: Option<NestedHolds>,
@@ -3324,40 +3319,57 @@ fn ask_own(
         Err(e) => unanswered.push(format!("its remotes: {e:#}")),
     }
     let mut remotes = RemotesHold::as_fetched();
-    let is_fetched = unanswered.is_empty();
-    let mut held = || -> anyhow::Result<Holds> {
-        let store = vcs.open_store(dest)?;
-        let left = RemotesLeft::read(&store, Some(run))?;
-        let mut ask = |some: &[RemoteHandle], remotes: &mut RemotesHold| -> anyhow::Result<()> {
-            match ask_remotes(&store, some, None) {
-                Ok(answers) => left.count(vcs, answers, remotes)?,
-                Err(causes) => unanswered.extend(causes),
-            }
-            Ok(())
+    let mut holds = own_holds(vcs, dest, run, &remotes);
+    // The fetch drops only a branch its settings have it look for, so what is
+    // there now is asked for as well.
+    if unanswered.is_empty() {
+        let mut asked = || -> Result<(), Vec<String>> {
+            let failed = |e: VcsError| vec![format!("its remotes: {e:#}")];
+            let store = vcs.open_store(dest).map_err(failed)?;
+            let left = RemotesLeft::read(&store, Some(run)).map_err(failed)?;
+            let all = with_a_url(&left.view);
+            count_answers(vcs, &store, &left, all, None, &mut remotes, |remotes| {
+                holds = own_holds(vcs, dest, run, remotes);
+                holds.as_ref().is_ok_and(Holds::has_refs)
+            })
         };
-        let cut: Vec<_> = left.cut.iter().map(|(remote, _)| remote.clone()).collect();
-        ask(&cut, &mut remotes)?;
-        let holds = own_holds(vcs, dest, run, &remotes)?;
-        if holds.own.is_empty() || !is_fetched {
-            return Ok(holds);
-        }
-        let mut others = with_a_url(&left.view);
-        others.retain(|remote| !cut.contains(remote));
-        // What the fetch above took down counts beside what they answer.
-        let mut now = remotes.clone();
-        ask(&others, &mut now)?;
-        now.asked = cut.into_iter().collect();
-        remotes = now;
-        own_holds(vcs, dest, run, &remotes)
-    };
-    let holds = held();
+        unanswered.extend(asked().err().into_iter().flatten());
+    }
     Asked {
         unanswered,
         remotes,
-        is_fetched,
         holds,
         as_fetched: None,
     }
+}
+
+/// Have `remotes` count what each of `some`, remotes of `store`, answers now.
+/// Only where `is_left` says that this leaves something is the store brought
+/// their branches' commits, and `is_left` asked again.
+fn count_answers(
+    vcs: &dyn Vcs,
+    store: &crate::vcs::Store,
+    left: &RemotesLeft,
+    some: Vec<RemoteHandle>,
+    by: Option<std::time::Instant>,
+    remotes: &mut RemotesHold,
+    mut is_left: impl FnMut(&RemotesHold) -> bool,
+) -> Result<(), Vec<String>> {
+    let answers = ask_remotes(store, &some, by)?;
+    left.count(vcs, answers.clone(), remotes)
+        .map_err(|e| vec![format!("its remotes: {e:#}")])?;
+    if !is_left(remotes) {
+        return Ok(());
+    }
+    let is_cut = |remote: &RemoteHandle| left.cut.iter().any(|(cut, _)| cut == remote);
+    for (remote, refs) in answers.iter().filter(|(remote, _)| !is_cut(remote)) {
+        store
+            .bring_commits(remote, &refs.branches, by)
+            .map_err(|e| vec![format!("{remote}: {e:#}")])?;
+        remotes.brought.extend(refs.branches.iter().cloned());
+    }
+    is_left(remotes);
+    Ok(())
 }
 
 /// What the checkout's own store at `dest` holds that `remotes` have not.
@@ -3432,24 +3444,10 @@ fn ask_nested(
                 holds = read(&remotes);
             }
             let mut ask_of = |some: Vec<RemoteHandle>, holds: &mut NestedHolds| {
-                let answers = ask_remotes(&store, &some, by)?;
-                left.count(vcs, answers.clone(), &mut remotes)
-                    .map_err(failed)?;
-                let is_whole = |(remote, _): &&(RemoteHandle, RemoteRefs)| {
-                    !left.cut.iter().any(|(cut, _)| cut == remote)
-                };
-                let mut has = read(&remotes);
-                if !has.refs.is_empty() {
-                    for (remote, refs) in answers.iter().filter(is_whole) {
-                        store
-                            .bring_commits(remote, &refs.branches, by)
-                            .map_err(|e| vec![format!("{remote}: {e:#}")])?;
-                        remotes.brought.extend(refs.branches.iter().cloned());
-                    }
-                    has = read(&remotes);
-                }
-                *holds = has;
-                Ok(())
+                count_answers(vcs, &store, &left, some, by, &mut remotes, |remotes| {
+                    *holds = read(remotes);
+                    !holds.refs.is_empty()
+                })
             };
             if !here.is_empty() {
                 // Named so where one of these gives no answer.
@@ -3482,7 +3480,6 @@ fn ask_nested(
     Asked {
         unanswered,
         remotes,
-        is_fetched: false,
         holds: Ok(Holds::of_nested(holds)),
         as_fetched: Some(as_fetched),
     }

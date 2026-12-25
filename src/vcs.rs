@@ -59,7 +59,7 @@ pub use nested::{
 pub use reach::{
     all_reached, held_beyond, held_by_no_ref, held_by_no_remote, listed_backups,
     reached_by_no_branch, reached_by_remote, refs_unreachable_from, stray_commits, summaries,
-    unpushed_on, unpushed_on_each, Copies, Pool, RemotesHold,
+    unpushed_on, unpushed_on_each, Pool, RemotesHold,
 };
 pub(crate) use restore::RestoreStep;
 pub use restore::{

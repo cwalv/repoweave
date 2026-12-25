@@ -93,7 +93,9 @@ included, which the removal goes on to read again to delete it.
 1. **Ask the remotes, then judge.** The clone's own store is fetched through
    `fetch::pruning_fetch`, which keeps the superseded tips it sees. A nested one is
    never fetched that way: in a mirror a pruning fetch overwrites the refs somebody
-   made. `StoreOps::ask_remote` reads what each remote's refs name (git:
+   made. Its pruning drops only the branches its settings have it look for, so the clone's
+   own remotes are then asked too, and none of their remote-tracking branches counts.
+   `StoreOps::ask_remote` reads what each remote's refs name (git:
    `ls-remote`), and only where that does not settle it `StoreOps::bring_commits`
    brings the tips of the remote's branches, moving no ref; into a shallow store, only
    those it has a copy of, since any other would bring the history it was cut from.
@@ -126,8 +128,7 @@ included, which the removal goes on to read again to delete it.
    What is left of a store after that is looked for in the run's pool (`vcs::Pool`): what
    the remotes that stay hold of all the stores of the run. A commit is held where one of
    those stores has both it and an id of the pool that reaches it. What a remote answered in
-   this run counts for every store, the branches the clone's own store has just fetched
-   included. What was merely last fetched counts for a store that only fetched what it holds:
+   this run counts for every store. What was merely last fetched counts for a store that only fetched what it holds:
    another store may have heard since that the remote dropped it. So a working clone of a
    mirror goes with the mirror, while two clones that have only each other put nothing in,
    and both are named. A remote that goes is never followed.

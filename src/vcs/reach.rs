@@ -526,17 +526,6 @@ fn descendants_of(
     found
 }
 
-/// What a store brings to a [`Pool`] by its branches of remotes not asked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Copies {
-    /// They were fetched by the run itself.
-    FetchedNow,
-    /// They are as last fetched, whenever that was.
-    LastFetched,
-    /// So is all else the store has: nobody worked in it.
-    OnlyFetched,
-}
-
 /// What the remotes that stay hold of all the stores one run removes, each
 /// asked by the store that has it for a remote.
 #[derive(Debug, Default)]
@@ -551,20 +540,17 @@ pub struct Pool {
 
 impl Pool {
     /// Add what the remotes of the store `view` is of hold, counted as
-    /// `remotes` and `copies` say.
-    pub fn add(&mut self, view: &StoreView, remotes: &RemotesHold, copies: Copies) {
+    /// `remotes` says. Those of a store that `only_fetched` had all of it.
+    pub fn add(&mut self, view: &StoreView, remotes: &RemotesHold, only_fetched: bool) {
         let id = |id: CommitId| id.as_str().to_owned();
         self.answered.extend(remotes.answered.iter().cloned());
         self.answered
             .extend(remotes.brought.iter().cloned().map(id));
         self.without_history
             .extend(remotes.without_history.iter().cloned());
-        let unasked = copies_of_the_unasked(view, remotes).map(id);
-        match copies {
-            Copies::FetchedNow => self.answered.extend(unasked),
-            Copies::LastFetched | Copies::OnlyFetched => self.last_fetched.extend(unasked),
-        }
-        if copies == Copies::OnlyFetched {
+        self.last_fetched
+            .extend(copies_of_the_unasked(view, remotes).map(id));
+        if only_fetched {
             let all = view.every_ref().into_iter();
             self.last_fetched.extend(all.map(|(_, named)| match named {
                 Named::Commit(commit) => id(commit),
