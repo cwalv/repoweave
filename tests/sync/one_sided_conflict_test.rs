@@ -279,7 +279,8 @@ mod after_jj_new {
             let out = rwv(&["abort"], &w.seat);
             let said = describe(&out);
             assert!(out.status.success(), "{history}: {said}");
-            assert_eq!(std::fs::read(w.app().join("f")).unwrap(), b"own\n");
+            let back = std::fs::read_to_string(w.app().join("f")).unwrap();
+            assert_eq!(back.trim_end(), "own", "{history}: {said}");
             let kept = "proj--seat/aborted-working-copy";
             assert!(said.contains(kept), "{history}: {said}");
             let held = format!("refs/rwv/backup/{kept}:f");

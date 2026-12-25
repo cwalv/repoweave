@@ -11,7 +11,9 @@
 # every part whatever happens, for a whole picture. The part scenario also crosses the stops
 # tests/stop-kinds.tsv names, one of each kind, as the gate's stop-kinds stage does on git.
 # --autocrlf runs them under a system-tier core.autocrlf=true, which Git for Windows' installer
-# sets, as the gate's test-ambient-autocrlf stage does on git; the same list judges it.
+# sets, as the gate's test-ambient-autocrlf stage does on git; the same list judges it. Whatever
+# the parts, a run first asks, by the tests of gate_ground_test, whether the engine and the
+# config it names are the ones its tests start.
 #
 # Runs on Linux and macOS, from the gate's cleared environment (scripts/stage-env.sh) with a
 # fresh HOME holding the gate's identity; what this script sets for itself passes. Logs go to
@@ -29,7 +31,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ $# -gt 0 ] || { sed -n '2,19p' "$0"; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,21p' "$0"; exit 2; }
 case "$(uname -s)" in
   Darwin) system=macos ;;
   Linux) system=linux ;;
@@ -56,10 +58,13 @@ tmp="$(cd "${TMPDIR:-/tmp}" && pwd -P)/rwv-suite-$(basename "$seat")-$engine"; m
 features=test-pause; [ "$engine" = jj ] && features=jj-engine,test-pause
 . "$repo/scripts/stage-env.sh"
 stage_env "$tmp"
+ground=engine-$engine
 if [ -n "$autocrlf" ]; then
   printf '[core]\n\tautocrlf = true\n' > "$tmp/autocrlf.gitconfig"
   stage_cleared+=("RWV_GATE_AMBIENT_GIT_CONFIG=$tmp/autocrlf.gitconfig")
+  ground+=,autocrlf
 fi
+stage_cleared+=("RWV_GATE_GROUND=$ground")
 cd "$repo" || exit 1
 parts=0 red=0 ran= not_run=() crossing=()
 run() {
@@ -73,6 +78,8 @@ run() {
     *) ran=1 red=1 ;;
   esac
 }
+# Every run first asks whether the ground it says it lays reached the tests, whichever parts follow.
+run --test source -E 'test(/^gate_ground_test::/)'; ran=
 named=" " rest=()
 while [ $# -gt 0 ]; do
   case "$1" in

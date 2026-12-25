@@ -447,7 +447,7 @@ fn a_pwd_that_does_not_name_the_directory_changes_nothing() {
 fn a_link_above_the_weave_is_in_nothing_said_or_recorded() {
     let said = |through_the_link: bool| {
         let mut w = Weave::new(Layout::Plain);
-        let home = w.top.join("home");
+        let home = w.top.join("by-a-link");
         link(&w.top, &home);
         let pwd = |dir: &Path| {
             let typed = home.join(dir.strip_prefix(home.parent().unwrap()).unwrap());
@@ -471,8 +471,8 @@ fn a_link_above_the_weave_is_in_nothing_said_or_recorded() {
         w.assert_marked(&ww);
         let marker = std::fs::read_to_string(ww.join(".rwv-workweave")).unwrap();
         let index = std::fs::read_to_string(common::index_file_of(project)).unwrap();
-        assert!(!marker.contains("home/weave"), "{marker}");
-        assert!(!index.contains("home/"), "{index}");
+        assert!(!marker.contains("by-a-link"), "{marker}");
+        assert!(!index.contains("by-a-link"), "{index}");
         [&w.said, &marker].map(|text| common::path_as(text, &w.top, "<top>"))
     };
     let (plain, linked) = (said(false), said(true));
