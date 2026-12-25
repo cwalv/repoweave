@@ -104,7 +104,7 @@ fn standing_at(path: &Path) -> FetchedFrom {
                 why,
             }),
         });
-    found.unwrap_or_else(|| FetchedFrom::Gone(path.to_path_buf()))
+    found.unwrap_or_else(|| FetchedFrom::NoneThere(path.to_path_buf()))
 }
 
 fn look(at: &Path) -> Result<Option<FetchedFrom>, String> {

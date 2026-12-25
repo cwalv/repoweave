@@ -3008,6 +3008,14 @@ struct HeldAll {
     nested: Vec<NestedHolds>,
 }
 
+impl HeldAll {
+    /// Whether what a remote here has may show once its folder is back.
+    fn waits_for_a_remote(&self) -> bool {
+        let mut left = self.nested.iter().filter(|holds| !holds.refs.is_empty());
+        left.any(|holds| holds.lost.iter().any(|lost| lost.may_come_back))
+    }
+}
+
 /// One store, asked of its remotes.
 struct Asked {
     /// Each remote that did not answer, and why.
@@ -3189,8 +3197,12 @@ fn judge_stores(
     }
     if !held.nested.is_empty() {
         goes.push(format!(
-            "what repositories inside its checkout hold is on no remote, and there would be no \
-             restore point of it:{nested}\n"
+            "what repositories inside its checkout hold is on no remote{}, and there would be no \
+             restore point of it:{nested}\n",
+            match held.waits_for_a_remote() {
+                true => " that is there now",
+                false => "",
+            }
         ));
     }
     let separator = match held.nested.is_empty() {
@@ -3211,9 +3223,12 @@ fn judge_stores(
             workspace,
             repo
         ),
-        match held.nested.is_empty() {
-            true => "remove it with them",
-            false => "let all of it go for good",
+        match (held.nested.is_empty(), held.waits_for_a_remote()) {
+            (true, _) => "remove it with them",
+            (false, false) => "let all of it go for good",
+            (false, true) => {
+                "where such a folder is gone for good, let everything listed above go with it"
+            }
         },
         cause.discarding(workspace, repo)
     );
@@ -3637,6 +3652,9 @@ fn publish_or_drop(repo_path: &str, held: &HeldAll, publishing: &Publishing) -> 
     if !held.nested.is_empty() {
         let any = |is: fn(&NestedHolds) -> bool| held.nested.iter().any(is);
         let mut kept = Vec::new();
+        if held.waits_for_a_remote() {
+            kept.push("mount or bring back a remote's folder where no repository stands now");
+        }
         if any(|h| h.unread.is_none()) {
             kept.push(
                 "commit what you keep in a repository inside the checkout and publish it to its \
