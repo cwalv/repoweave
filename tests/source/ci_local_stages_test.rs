@@ -3148,6 +3148,48 @@ fn the_stages_that_are_not_the_suite_run_in_the_first_shard_only() {
     );
 }
 
+/// The stages a run's terminal line says it ran.
+fn stages_said(stdout: &str) -> Vec<String> {
+    let line = stdout
+        .lines()
+        .find(|line| line.starts_with("All checks passed"))
+        .unwrap_or_else(|| panic!("no terminal line: {stdout}"));
+    let (_, stages) = line.split_once("stages: ").expect(line);
+    stages
+        .trim_end_matches(").")
+        .split(',')
+        .map(|stage| stage.trim().to_owned())
+        .collect()
+}
+
+/// Of the default stages, the suite's run in every shard and each other one in
+/// exactly one, `stop-kinds` in the last, which the first has no time for.
+#[test]
+fn the_shards_run_every_default_stage_between_them_and_none_but_the_suites_twice() {
+    let script = std::fs::read_to_string(repo_root().join("scripts/ci-local.sh")).unwrap();
+    let whole = script
+        .lines()
+        .find_map(|line| line.strip_prefix("ALL_STAGES=(")?.strip_suffix(')'))
+        .expect("the script lists its default stages on one line");
+    let suite = sharded_suite();
+    for count in [2, 3, 6] {
+        let ran: Vec<Vec<String>> = (1..=count)
+            .map(|k| stages_said(&stdout_of(&run_shard(&suite, &format!("{k}/{count}"), &[]))))
+            .collect();
+        for stage in whole.split(' ') {
+            let holds = |stages: &&Vec<String>| stages.iter().any(|ran| ran == stage);
+            let shards = ran.iter().filter(holds).count();
+            let expected = match stage {
+                "test" | "test-ambient-autocrlf" => count,
+                _ => 1,
+            };
+            assert_eq!(shards, expected, "{stage} in {count} shards: {ran:?}");
+        }
+        let last = ran.last().unwrap();
+        assert!(last.contains(&"stop-kinds".to_owned()), "{last:?}");
+    }
+}
+
 /// A red fmt, clippy, doc or drift is reported before the suite runs: the
 /// lint stages come first, so a red among them ends the gate before any
 /// `cargo test`.

@@ -153,7 +153,8 @@
 # by a hash of its binary and name, with no list kept anywhere. The doctests,
 # which nextest does not run, are the first share's. The
 # other stages are not shares of anything and run once: with no --tier or
-# --stages, shard 1 runs them all and shards 2 to N run only the suite stages;
+# --stages, shard 1 runs them all but stop-kinds, which shard N runs, and the
+# shards between run only the suite stages;
 # an explicit --tier or --stages names what runs in every shard, which is how
 # one job carries the other stages beside the shares. The kill-matrix stage is
 # one test and is not split. A run with no --test-shard is the whole suite.
@@ -692,9 +693,17 @@ case "$selector" in
         ;;
 esac
 
-SUITE_STAGES=(test test-ambient-autocrlf)
-if [ -n "$test_shard" ] && [ -z "$selector" ] && [ "${test_shard%/*}" != 1 ]; then
-    stages_csv="$(join_by_comma "${SUITE_STAGES[@]}")"
+if [ -n "$test_shard" ] && [ -z "$selector" ] && [ "$test_shard" != 1/1 ]; then
+    shard_stages=()
+    for stage in "${ALL_STAGES[@]}"; do
+        case "$stage" in
+            test | test-ambient-autocrlf) ;;
+            stop-kinds) [ "${test_shard%/*}" = "${test_shard#*/}" ] || continue ;;
+            *) [ "${test_shard%/*}" = 1 ] || continue ;;
+        esac
+        shard_stages+=("$stage")
+    done
+    stages_csv="$(join_by_comma "${shard_stages[@]}")"
 fi
 
 if [ -n "$kinds_given" ]; then

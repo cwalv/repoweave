@@ -30,8 +30,9 @@ jobs:
         # macOS runs the suite as six jobs, each one share of every test
         # (scripts/ci-local.sh --test-shard): one job on its 3 cores did not
         # finish inside the bound, and of twelve some never got a machine.
-        # Shard 1 also runs every stage that is not the suite. Changing the
-        # count means changing this list only.
+        # Shard 1 also runs every stage that is not the suite, but stop-kinds,
+        # which the last one runs. Changing the count means changing this list
+        # only.
         include:
           - os: ubuntu-latest
           - os: macos-latest
