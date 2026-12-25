@@ -370,23 +370,20 @@ fn left_in_workspace(
     let [held_at] = holders.as_slice() else {
         return Ok(None);
     };
-    let Some(workspace) = held_at.parent().and_then(Path::parent) else {
+    let Some(workspace) =
+        crate::workspace::workspace_of_checkout([repos.primary], repos.project, held_at)
+    else {
         return Ok(None);
     };
-    if CanonicalPath::of(&crate::records::project_repo(workspace, repos.project))
-        != CanonicalPath::of(held_at)
-    {
-        return Ok(None);
-    }
-    let inside = CanonicalPath::of(workspace);
+    let inside = CanonicalPath::of(&workspace);
     if !checked_out
         .iter()
-        .all(|c| inside.contains(&CanonicalPath::of(c)))
+        .all(|c| c == held_at || inside.contains(&CanonicalPath::of(c)))
     {
         return Ok(None);
     }
-    if crate::op_state::read_owner(workspace)?.is_some()
-        || crate::op_state::read_lease(workspace)?.is_some()
+    if crate::op_state::read_owner(&workspace)?.is_some()
+        || crate::op_state::read_lease(&workspace)?.is_some()
     {
         return Ok(None);
     }
@@ -410,7 +407,7 @@ fn left_in_workspace(
             .commits(&crate::vcs::Range::beyond(tip, took))?
             .len();
     }
-    Ok(leaves_with(own).then(|| (workspace.to_path_buf(), own)))
+    Ok(leaves_with(own).then_some((workspace, own)))
 }
 
 /// Whether a dependent checked out in another workspace that holds `own`

@@ -3287,16 +3287,20 @@ fn refuse_taking_in_mid_operation(sync: &Sync<'_>) -> anyhow::Result<()> {
         .store(sync.vcs.as_ref(), &sync.dir)
         .map(|view| view.holders(&source))?
     {
-        let Some(workspace) = checkout.parent().and_then(Path::parent) else {
+        let Some(workspace) = crate::workspace::workspace_of_checkout(
+            [sync.ctx.primary_path()],
+            &sync.project,
+            &checkout,
+        ) else {
             continue;
         };
-        if crate::path_spelling::CanonicalPath::of(workspace) == own {
+        if crate::path_spelling::CanonicalPath::of(&workspace) == own {
             continue;
         }
-        let Some(record) = crate::op_state::read_owner(workspace)? else {
+        let Some(record) = crate::op_state::read_owner(&workspace)? else {
             continue;
         };
-        let at = crate::workspace::quoted(workspace);
+        let at = crate::workspace::quoted(&workspace);
         crate::refuse!(
             RefusalKind::OpInProgress,
             "rwv sync: '{source}' is in the middle of `rwv {verb}` at {at}, which has moved part \

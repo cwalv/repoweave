@@ -118,10 +118,17 @@
           ]
         },
         {
-          "description": "This weave's clone stood here already and stays; the incoming one, holding nothing it lacks, was removed.",
+          "description": "This weave's clone stood here already and serves the member; the incoming one stays where it stood.",
           "type": "string",
           "enum": [
             "kept"
+          ]
+        },
+        {
+          "description": "A link in the weave the project came from leads to this weave's clone, so the two are one, which stays.",
+          "type": "string",
+          "enum": [
+            "shared"
           ]
         }
       ]

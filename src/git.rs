@@ -843,6 +843,40 @@ pub fn store_path_in(dir: &Path) -> PathBuf {
     dir.join(GIT_DIR_ENTRY_NAME)
 }
 
+/// Whether the clone at `borrower` reads objects out of the one at `lender`.
+/// `objects/info/alternates` names a directory a line, a relative one from
+/// `objects`; a line git would unquote is an error here.
+pub(crate) fn borrows_objects(borrower: &Path, lender: &Path) -> Result<bool, VcsError> {
+    let objects = |clone: &Path| Ok::<_, VcsError>(topology::of(clone)?.common_dir.join("objects"));
+    let (own, lent) = (objects(borrower)?, objects(lender)?);
+    if CanonicalPath::of(&own).same_directory(&lent) {
+        return Ok(true);
+    }
+    let list = own.join("info").join("alternates");
+    let unread = |detail: String| VcsError::Failed {
+        what: format!("read {}", list.display()),
+        detail,
+        ran: false,
+    };
+    let listed = match std::fs::read_to_string(&list) {
+        Ok(listed) => listed,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(unread(format!("{e:#}"))),
+    };
+    for line in listed
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        if line.starts_with('"') {
+            return Err(unread(format!("it quotes a path: {line}")));
+        }
+        if CanonicalPath::of(&own.join(line)).same_directory(&lent) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The git directory a checkout's `.git` entry names, and whether the checkout
 /// owns it.
 #[derive(Debug, Clone, PartialEq, Eq)]

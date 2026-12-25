@@ -5633,7 +5633,7 @@ impl Judging {
         let workspace = holders
             .into_iter()
             .next()
-            .and_then(|checkout| Some(checkout.parent()?.parent()?.to_path_buf()));
+            .and_then(|checkout| crate::workspace::workspace_beside(views, project_dir, &checkout));
         match workspace {
             Some(workspace) => self.dependents_workspace = Some(workspace),
             None => self.without.extend([ChoiceId::C35, ChoiceId::C36]),

@@ -152,6 +152,19 @@ impl WorkweaveIndex {
         here.pop()
     }
 
+    /// The first workspace above `parent`, itself included, that is no
+    /// workweave recorded here.
+    pub(crate) fn top_above(&self, parent: &CanonicalPath) -> CanonicalPath {
+        let mut at = parent;
+        for _ in 0..self.workweaves.len() {
+            match self.workweaves.values().find(|other| other.path == *at) {
+                Some(above) => at = &above.parent,
+                None => break,
+            }
+        }
+        at.clone()
+    }
+
     /// The workweaves recorded at one directory with `name`, itself among them,
     /// or none where `name` is there alone.
     pub(crate) fn sharing_with(&self, name: &WorkweaveName) -> Vec<&WorkweaveName> {
@@ -384,6 +397,14 @@ pub(crate) fn read_current(
             rebuild = rebuild_command(primary_root),
         ),
     }
+}
+
+/// The index kept in `shared`, the directory a clone shares with its
+/// worktrees, for a reader that has yet to find the primary: `None` where
+/// there is none or it does not read, which [`read`] says why.
+pub(crate) fn kept_in(shared: &Path) -> Option<WorkweaveIndex> {
+    let path = StateFile::WorkweaveIndex.in_dir(shared);
+    crate::known_schema::from_json(&path.read_to_string().ok()?).ok()
 }
 
 /// The verb that rebuilds an unreadable index of the primary at

@@ -25,7 +25,12 @@ For each project named:
    - A member this weave already holds a clone of, declared with the same url,
      keeps this weave's clone. The incoming clone must hold nothing this weave's
      clone lacks (`adopt-pool-differs`), and no workweave may link to it
-     (`clone-topology`); it is removed once the operation ends.
+     (`clone-topology`). It stays where it is, with everything in it: `adopt`
+     names it and, for when you need nothing in it, the command that removes it.
+     Where this weave's clone borrows objects from it, or a link leads to it,
+     `adopt` says that instead and prints no command. Where the link leads to this
+     weave's clone, the two are one: the clone and the link stay as they are, and
+     neither refusal applies.
    - A member that another project of the other weave also lists moves only
      when that project is adopted in the same run (`adopt-shared-member`).
    - A member the other weave never cloned stays missing; `rwv update --project
@@ -70,8 +75,9 @@ project is activated.
 the adoption is done, and what its steps print goes to stderr: the `source`
 weave; each of the `projects` with the directory it came `from` and the one it
 is in now (`to`); each of the `members` with the `clone` this weave now holds
-for it (`moved`, the incoming clone moved here, or `kept`, this weave's own,
-the incoming one removed) and where the incoming clone stood (`from`); the
+for it (`moved`, the incoming clone moved here; `kept`, this weave's own, the
+incoming one left where it stood; or `shared`, this weave's own, which the other weave
+reached through a link) and where the incoming clone stood (`from`); the
 `workweaves` re-pointed at this weave; and the project the adoption
 `activated`, absent where one was active already.
 
@@ -108,8 +114,8 @@ rwv abort
   incoming member to where its url places it, then adopt again.
 - `adopt-pool-differs` — the incoming clone holds something this weave's clone
   lacks.
-- `clone-topology` — a workweave links to an incoming clone this weave's clone
-  stands in for; land and retire it first.
+- `clone-topology` — a workweave links to an incoming clone that this weave's
+  clone serves in place of; land and retire it first.
 - `adopt-workweave-unverified` — a listed workweave does not verify; run `rwv -C
   <other weave> doctor --fix` first. Where its registered directory is gone, run
   `rwv doctor --fix` inside it if it moved, which records it where it stands, or

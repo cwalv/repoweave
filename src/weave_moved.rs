@@ -74,20 +74,6 @@ struct Located {
     checkouts: usize,
 }
 
-fn old_root_of(
-    index: &crate::workweave_index::WorkweaveIndex,
-    entry: &crate::workweave_index::IndexedWorkweave,
-) -> CanonicalPath {
-    let mut at = entry.parent.clone();
-    for _ in 0..index.workweaves.len() {
-        match index.workweaves.values().find(|other| other.path == at) {
-            Some(parent) => at = parent.parent.clone(),
-            None => break,
-        }
-    }
-    at
-}
-
 fn rebased(
     path: &CanonicalPath,
     from: &CanonicalPath,
@@ -229,7 +215,7 @@ pub fn carry(primary_root: &Path) -> anyhow::Result<Carry> {
             continue;
         };
         for (name, entry) in &index.workweaves {
-            let old_root = old_root_of(&index, entry);
+            let old_root = index.top_above(&entry.parent);
             if old_root == primary || is_workspace_root(old_root.as_path()) {
                 continue;
             }

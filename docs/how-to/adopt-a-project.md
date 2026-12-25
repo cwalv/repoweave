@@ -27,14 +27,20 @@ is its `.rwv-active` if it named `tools`.
 ## When this weave already has the member
 
 If a project here already has `github/acme/lib` from the same url, this weave
-keeps its own clone, and the incoming one is removed once everything else has
-moved:
+uses its own clone. The incoming one stays where it is, with everything in it,
+and `adopt` prints the command that removes it:
 
 ```text
-rwv adopt: github/acme/lib: this weave's clone serves it; the incoming clone at /home/me/old-weave/github/acme/lib, which holds nothing it lacks, is removed
+rwv adopt: github/acme/lib: this weave's clone serves it; the incoming clone at /home/me/old-weave/github/acme/lib stays. Once you need nothing in it, `rm -rf /home/me/old-weave/github/acme/lib` removes it
 ```
 
-That needs the incoming clone to hold nothing this weave's clone lacks: the
+Look through it before you run that: files git ignores, such as a `.env`, are
+only there. Where this weave's clone borrows objects from it, as one made with
+`git clone --shared` does, it must not be removed as it stands, and `adopt` says
+so and prints no command. It prints none either where the other weave reaches
+the clone through a link, which it names: the clone may be in use elsewhere.
+
+The incoming clone must hold nothing this weave's clone lacks: the
 commit `tools`'s `rwv.lock` pins, every branch, no uncommitted edit, nothing
 set aside. Otherwise `adopt` refuses before anything moves
 (`adopt-pool-differs`) and names what is missing. Bring it across, or let it
@@ -42,6 +48,14 @@ go from the incoming clone, then run `rwv adopt` again. A workweave of `tools`
 that links to the incoming clone refuses too (`clone-topology`): land and
 retire it first. A path here that holds a different repository refuses as
 `adopt-pool-occupied`.
+
+Where the two weaves share the clone, because a link in the other one leads to
+the clone here, there is nothing to bring across and nothing to remove. The
+clone stays, with everything in it, and so does the link:
+
+```text
+rwv adopt: github/acme/lib: /home/me/old-weave/github/acme/lib leads to this weave's clone, which serves it and stays
+```
 
 ## Projects that share a member
 

@@ -3405,8 +3405,7 @@ fn adopt_in_place(
     let named_by_dir = matches!(placement, Placement::Dir(_));
     let way_out = Exit::from_directory(placement);
     let primary = CanonicalPath::of(primary_root);
-    let in_this_clone =
-        crate::workspace::relation_primary(dir, project)?.as_ref() == Some(&primary);
+    let in_this_clone = crate::workspace::is_linked_into(dir, project, primary_root)?;
     let recorded = recorded_name_at(primary_root, project, dir)?;
     let taken_by = |held: &WorkweaveName| {
         occupied_by_another_workweave(
@@ -6604,15 +6603,15 @@ pub fn linked_workspace_roots(
     project: &ProjectName,
 ) -> Vec<PathBuf> {
     let primary = CanonicalPath::of(ws_root);
-    let depth = project_rel_dir(project).components().count();
     views
         .store(project_vcs().as_ref(), &project_dir(ws_root, project))
         .map(|view| view.checkout_dirs())
         .unwrap_or_default()
         .iter()
-        .filter_map(|checkout| checkout.ancestors().nth(depth))
+        .filter_map(|checkout| {
+            crate::workspace::workspace_of_checkout([ws_root], project, checkout)
+        })
         .filter(|root| CanonicalPath::of(root) != primary)
-        .map(Path::to_path_buf)
         .collect()
 }
 

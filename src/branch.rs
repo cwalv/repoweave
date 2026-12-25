@@ -1818,21 +1818,17 @@ impl ExistingBranches {
         if asked.is_empty() {
             return Ok(Self(std::collections::BTreeSet::new()));
         }
-        let store = crate::workweave::store_behind(vcs, views, dir);
-        let home =
-            crate::workspace::enclosing_weaves(&store, crate::workspace::WeaveSearch::AbovePath)
-                .find_map(|root| {
-                    Some((crate::workspace::project_name_from_dir(root, &store)?, root))
-                });
+        let home = crate::workspace::project_at(dir).and_then(|(project, root)| {
+            let primary = crate::workspace::primary_behind(views, root, &project)?;
+            Some((project, primary))
+        });
         match home {
-            Some((project, primary)) => {
-                Self::read(vcs, views, &ProjectName::new(project)?, primary, asked)
-            }
+            Some((project, primary)) => Self::read(vcs, views, &project, &primary, asked),
             None => Err(crate::untokened!(
                 InternalInvariant,
                 "{} is no project checkout: its store {} is not a weave's project repo",
                 dir.display(),
-                store.display()
+                crate::workweave::store_behind(vcs, views, dir).display()
             )),
         }
     }

@@ -2705,10 +2705,13 @@ mod root_identity;
 pub use root_identity::{PrimaryIdentity, WeaveRootIdentity, WorkweaveIdentity};
 
 mod reconcile;
-pub(crate) use reconcile::relation_primary;
 pub use reconcile::{
     disagreement_at, reconcile_invocation, reparent, require_agreement, restore_marker_of_entry,
     Disagreement, Policy,
+};
+pub(crate) use reconcile::{
+    is_linked_into, primary_behind, project_at, relation_primary, workspace_beside,
+    workspace_of_checkout,
 };
 
 // ---------------------------------------------------------------------------

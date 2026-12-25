@@ -497,6 +497,11 @@ fn adopt_corpus() -> Vec<(&'static str, Value)> {
                         clone: MemberClone::Kept,
                         from: path("/old/github/acme/lib"),
                     },
+                    AdoptedMemberOutput {
+                        path: "github/acme/shared".to_owned(),
+                        clone: MemberClone::Shared,
+                        from: path("/old/github/acme/shared"),
+                    },
                 ],
                 workweaves: vec![path("/.workweaves/tools--seat")],
                 activated: None,

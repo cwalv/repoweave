@@ -173,7 +173,7 @@ const ALLOWLIST: &[Allowed] = &[
         file: "adopt.rs",
         pattern: "remove_dir_all",
         count: 2,
-        callers: &[("remove_adopted_dir", 4)],
+        callers: &[("remove_adopted_dir", 3)],
         justification: "remove_adopted_dir, its one caller of remove_dir_all, \
             tried once and again after making read-only files writable, so a \
             reference member's tree goes on Windows too. Its callers: \
@@ -181,16 +181,12 @@ const ALLOWLIST: &[Allowed] = &[
             stand: the old one goes only after same_tree reads the two as \
             holding the same entries, bytes, permissions and link targets, so \
             the removal loses nothing the other copy lacks; differing ones \
-            refuse. (2) move_whole, a staging copy a killed run left: rwv made \
+            refuse, and so do two paths that a link makes one directory. (2) \
+            move_whole, a staging copy a killed run left: rwv made \
             it under its own dot-name beside the destination, and the original \
             it copies still stands. (3) move_whole, the original once its copy \
             reads back as the same tree under same_tree and has been renamed \
-            into place. (4) run_adopt, an incoming clone this weave's clone \
-            stands in for, after the operation ends: judge refused before \
-            anything moved unless pool_lacks found nothing the incoming clone \
-            holds that this weave's clone lacks (pin, HEAD, every branch tip \
-            and other ref, no edits, nothing set aside, no restore point) and no \
-            workweave links to it.",
+            into place.",
     },
     Allowed {
         file: "clone.rs",

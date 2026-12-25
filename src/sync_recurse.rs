@@ -33,6 +33,7 @@ impl Node {
 fn tree(
     views: &crate::views::Views,
     vcs: &dyn Vcs,
+    primary: &Path,
     project_dir: &Path,
     project: &ProjectName,
     branch: &str,
@@ -46,10 +47,11 @@ fn tree(
         if seen.contains(&dependent) {
             continue;
         }
-        let at = holding(views, vcs, project_dir, project, &dependent)?;
+        let at = holding(views, vcs, primary, project_dir, project, &dependent)?;
         below.push(tree(
             views,
             vcs,
+            primary,
             project_dir,
             project,
             &dependent,
@@ -70,6 +72,7 @@ fn tree(
 fn holding(
     views: &crate::views::Views,
     vcs: &dyn Vcs,
+    primary: &Path,
     project_dir: &Path,
     project: &ProjectName,
     branch: &str,
@@ -78,11 +81,7 @@ fn holding(
         .store(vcs, project_dir)
         .map(|view| view.holders(&RawRefName::new(branch)))?;
     Ok(held.into_iter().find_map(|checkout| {
-        let workspace = checkout.parent()?.parent()?.to_path_buf();
-        (crate::path_spelling::CanonicalPath::of(&crate::records::project_repo(
-            &workspace, project,
-        )) == crate::path_spelling::CanonicalPath::of(&checkout))
-        .then_some(workspace)
+        crate::workspace::workspace_of_checkout([primary], project, &checkout)
     }))
 }
 
@@ -173,6 +172,7 @@ pub fn run(ctx: &WorkspaceContext, jobs: usize) -> anyhow::Result<()> {
     let root = tree(
         views,
         vcs.as_ref(),
+        ctx.primary_path(),
         &project_dir,
         &project,
         &branch,

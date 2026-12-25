@@ -270,6 +270,14 @@ that field the index is the authority a marker is restored from, and a change
 of parent (`workspace::reparent`) writes the index first: a stop between the
 two writes is carried forward to the new parent by the next verb.
 
+The relation names the clone by its resolved path, which is no place in the
+weave where the primary's `projects/` or `projects/<project>` is a link. The
+workspace a project checkout belongs to is therefore asked of
+`workspace_of_checkout` (`src/workspace/reconcile.rs`): the recorded primary
+where its `projects/<project>` is that directory, and only else the workspace
+the path names. The primary is asked of the index first, by following parents,
+and of the marker after it.
+
 **The index records no ownership.** What rwv may delete is decided by the
 deletion rule (`src/deletion.rs`) from the branch records and the refs
 themselves, never from a record that rwv created a ref; the index carries no

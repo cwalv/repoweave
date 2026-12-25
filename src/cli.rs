@@ -247,7 +247,7 @@ pub enum Commands {
 
     /// Move a project of another weave, with its clones, into this one
     ///
-    /// Its workweaves are re-pointed at this weave. A member this weave already holds a clone of keeps that clone, and the incoming clone, which must hold nothing it lacks, is removed. `rwv abort` puts everything back.
+    /// Its workweaves are re-pointed at this weave. A member this weave already holds a clone of keeps that clone, which must lack nothing the incoming one holds; the incoming clone stays where it is, for you to remove. `rwv abort` puts everything back.
     #[command(arg_required_else_help = true)]
     Adopt {
         /// Each project to adopt, by its directory in the other weave: `<weave>/projects/<name>`. Projects that share a member are adopted in one run

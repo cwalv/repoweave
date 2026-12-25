@@ -6,6 +6,33 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Changed: `rwv adopt` no longer removes the other weave's clone
+
+Where this weave already had a member's clone, `rwv adopt` removed the incoming
+one once it had compared commits, branches and edits. What it did not compare
+went with the clone: files git ignores, such as a `.env`, work in submodules, and
+commits that this weave's clone only borrowed from it. It now leaves every such
+clone where it stands and prints the command that removes it, for when you need
+nothing in it. Where this weave's clone borrows objects from it, or a link leads
+to it, it says so and prints no command. When it refuses has not changed. In
+`--json`, `kept` now means that both clones stay.
+
+Where a link put there after an adoption had stopped led from one weave's place
+for a clone to the other's, `--continue` or `rwv abort` could take the two for
+copies and remove the only clone. Both now refuse and ask you to take the link
+away.
+
+### Fixed: `rwv adopt` keeps a clone that the two weaves share
+
+Where a folder of the other weave was a link to the same folder of this one, so
+that both weaves used one clone, `rwv adopt` took the clone for a second copy,
+said that it held nothing this weave's clone lacks, and removed it: the only
+clone, with its unpushed commits, its edits and the files git ignores. It now
+sees that the two are one and leaves the clone and the link as they are. A
+workweave linked to the shared clone, or an edit in it, no longer refuses the
+adoption, nor does a clone that no project of this weave lists yet. `--json`
+says `shared` for such a member.
+
 ### Fixed: a repair sees ignored files whatever git is told to show
 
 With `status.showUntrackedFiles = no` in a person's git config, git lists no
@@ -48,6 +75,22 @@ touched it: its store does not know that the commit it stands at is published.
 Where a tag or a remote's branch in the canonical clone's copy of the submodule
 holds that commit, `rwv sync`, `land`, `pull` and `update` now move the
 submodule with its member and say so.
+
+### Fixed: the project repo can be kept on another disk, behind a link
+
+Where the primary's `projects/<project>`, or its whole `projects/`, was a link,
+`rwv land` and `rwv workweave delete` refused with no way on. With
+`projects/<project>` a link, `rwv status` and `rwv sync` could fail in the
+primary too. With `projects/` a link, a verb in a workweave took the folder the
+link leads into for its weave: it rewrote the workweave's marker to that folder
+and cloned members there, and `rwv sync` took in the primary's branch while an
+operation stood half done on it. These verbs now work as they do without the
+link, and write only inside the weave. A workweave whose marker was rewritten is
+put right by the next verb you run in it. Members already cloned beside the real
+`projects/` stay there, and are yours to delete.
+
+Run them at the weave's root, in a workweave, or with `rwv -C <weave>`. From
+inside the linked folder itself, rwv still sees only where the link leads.
 
 ### Fixed: `rwv push --dry-run` no longer has git pack the repositories it fetches in
 

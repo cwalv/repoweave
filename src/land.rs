@@ -657,11 +657,7 @@ fn target_checkout(
         return Ok(Ok(None));
     };
     let at = crate::path_spelling::CanonicalPath::of(checkout);
-    let root = checkout
-        .parent()
-        .and_then(Path::parent)
-        .filter(|root| crate::path_spelling::CanonicalPath::of(&project_dir(root, project)) == at)
-        .map(Path::to_path_buf);
+    let root = crate::workspace::workspace_of_checkout([ctx.primary_path()], project, checkout);
     let recorded =
         crate::sync::recorded_workweaves_sharing(ctx.primary_path(), ctx.active_path(), project)?;
     let raw = || {

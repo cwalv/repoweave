@@ -26,16 +26,17 @@ struct Weave {
 impl Weave {
     fn new(app_role: &str) -> Self {
         let of = common::build_workspace("proj", &[(APP, app_role), (LIB, "owned")]);
-        let seat = of
-            .workspace
-            .parent()
-            .unwrap()
-            .join(".workweaves/proj--seat");
+        let beside = of.workspace.parent().unwrap();
+        let seat = common::under(beside, ".workweaves/proj--seat");
         Self { of, seat }
     }
 
     fn store(&self, repo: &str) -> PathBuf {
-        self.of.workspace.join(repo)
+        common::under(&self.of.workspace, repo)
+    }
+
+    fn at(&self, file: &str) -> PathBuf {
+        common::under(&self.seat, file)
     }
 
     /// Have `deeds` run in the checkout of `repo` as it is made, by a shell
@@ -78,7 +79,7 @@ impl Weave {
     /// Require that `file` of `repo` holds what was typed, in its checkout or
     /// in a restore point, and that `said` names which.
     fn keeps_and_names(&self, repo: &str, file: &str, said: &str) {
-        let checkout = self.seat.join(repo);
+        let checkout = self.at(repo);
         if std::fs::read_to_string(checkout.join(file)).is_ok_and(|text| text.contains(TYPED)) {
             assert!(names(said, &checkout), "{checkout:?} is not named: {said}");
             return;
@@ -107,7 +108,7 @@ impl Weave {
             log.lines()
                 .find_map(|line| line.strip_suffix(" mine").map(str::to_owned))
         };
-        let checkout = self.seat.join(repo);
+        let checkout = self.at(repo);
         found(&self.store(repo), &["--branches", "--glob=refs/rwv/backup"]).or_else(|| {
             checkout
                 .join(".git")
@@ -314,9 +315,9 @@ fn a_checkout_whose_restore_point_cannot_be_written_stays() {
 
     writable_again(&refs);
     weave.keeps_and_names(APP, "mine.txt", &said);
-    assert!(!weave.seat.join(LIB).exists(), "{said}");
-    let mine = weave.seat.join(APP).join("mine.txt");
-    std::fs::rename(mine, weave.of.workspace.join("mine.txt")).unwrap();
+    assert!(!weave.at(LIB).exists(), "{said}");
+    let mine = weave.at(APP).join("mine.txt");
+    std::fs::rename(mine, weave.store("mine.txt")).unwrap();
     weave.leads_out(&said);
 }
 
@@ -330,11 +331,11 @@ fn a_checkout_that_cannot_be_looked_at_stays() {
 
     let said = weave.create_fails();
 
-    let mine = std::fs::read_to_string(weave.seat.join(APP).join("mine.txt"));
+    let mine = std::fs::read_to_string(weave.at(APP).join("mine.txt"));
     assert!(mine.is_ok_and(|text| text.contains(TYPED)), "{said}");
-    let named = format!("{} stays", weave.seat.join(APP).display());
+    let named = format!("{} stays", weave.at(APP).display());
     assert!(said.contains(&named), "{said}");
-    assert!(!weave.seat.join(LIB).exists(), "{said}");
+    assert!(!weave.at(LIB).exists(), "{said}");
 }
 
 #[test]
@@ -348,10 +349,11 @@ fn a_file_saved_beside_the_checkouts_of_a_failed_create_stays() {
 
     let said = weave.create_fails();
 
-    let notes = ["github/acme/notes.txt", "notes.txt"].map(PathBuf::from);
-    assert_eq!(everything_in(&weave.seat), notes, "{said}");
+    let notes = ["github/acme/notes.txt", "notes.txt"];
+    let there = everything_in(&weave.seat);
+    assert_eq!(there, notes.map(PathBuf::from), "{said}");
     for note in notes {
-        let note = weave.seat.join(note);
+        let note = weave.at(note);
         assert!(names(&said, &note), "{note:?} is not named: {said}");
         std::fs::remove_file(note).unwrap();
     }
@@ -378,10 +380,10 @@ fn writes_at_the_root(weave: &Weave, deeds: &str) {
         &["commit", "-qm", "what a create copies and links"],
     );
     for dir in ["conf/deep", "etc", "shared"] {
-        std::fs::create_dir_all(weave.of.workspace.join(dir)).unwrap();
+        std::fs::create_dir_all(weave.store(dir)).unwrap();
     }
     for file in ["conf/a", "conf/deep/b", "etc/env", "shared/s"] {
-        std::fs::write(weave.of.workspace.join(file), "copied\n").unwrap();
+        std::fs::write(weave.store(file), "copied\n").unwrap();
     }
     weave.meanwhile(PROJECT, deeds);
 }
@@ -406,7 +408,7 @@ fn a_copy_cut_short_with_nobody_there_leaves_nothing() {
     use std::os::unix::fs::PermissionsExt;
     let weave = Weave::new("owned");
     writes_at_the_root(&weave, "exit 0");
-    let sealed = weave.of.workspace.join("conf/deep/b");
+    let sealed = weave.store("conf/deep/b");
     std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000)).unwrap();
 
     let said = weave.create_fails();
@@ -436,16 +438,16 @@ fn what_a_person_saved_at_the_root_stays_when_the_create_fails_late() {
 
     assert!(said.contains("record workweave"), "{said}");
     for (file, named) in mine {
-        let text = std::fs::read_to_string(weave.seat.join(file));
+        let text = std::fs::read_to_string(weave.at(file));
         assert!(
             text.is_ok_and(|text| text.contains(TYPED)),
             "{file}: {said}"
         );
-        let named = format!("{} stays", weave.seat.join(named).display());
+        let named = format!("{} stays", weave.at(named).display());
         assert!(said.contains(&named), "{named}: {said}");
     }
     let alike = ["NOTES.md", "etc/env", "shared", ".rwv-workweave"];
-    for made in alike.map(|made| weave.seat.join(made)) {
+    for made in alike.map(|made| weave.at(made)) {
         assert!(made.symlink_metadata().is_err(), "{made:?}: {said}");
     }
     let index = weave.store(PROJECT).join(".git/rwv-workweave-index");
@@ -460,7 +462,7 @@ fn a_file_saved_where_a_create_links_stays() {
 
     let said = weave.create_fails();
 
-    let shared = weave.seat.join("shared");
+    let shared = weave.at("shared");
     let text = std::fs::read_to_string(&shared).unwrap_or_default();
     assert!(text.contains(TYPED), "{said}");
     assert!(names(&said, &shared), "{said}");
@@ -469,6 +471,7 @@ fn a_file_saved_where_a_create_links_stays() {
 
 /// Give the primary's clone of each member a file git ignores and one saved
 /// but not committed.
+#[cfg(unix)]
 fn work_in_the_primary(weave: &Weave) {
     for repo in [APP, LIB] {
         let store = weave.store(repo);
@@ -479,6 +482,7 @@ fn work_in_the_primary(weave: &Weave) {
 }
 
 /// Every file and link of each member in `workspace`, but the store's own.
+#[cfg(unix)]
 fn member_files(workspace: &Path) -> Vec<PathBuf> {
     let files = everything_in(&workspace.join("github"));
     let of_store = |file: &PathBuf| file.iter().any(|part| part == ".git" || part == ".jj");
@@ -487,6 +491,7 @@ fn member_files(workspace: &Path) -> Vec<PathBuf> {
 
 /// `deeds`, run while the checkout of `making` is made, put a link at `link`
 /// under the seat: the rollback takes nothing out through it.
+#[cfg(unix)]
 fn nothing_goes_through_a_link(making: &str, link: &str, to: &Path, deeds: &str) {
     let weave = Weave::new("owned");
     work_in_the_primary(&weave);
@@ -508,7 +513,7 @@ fn nothing_goes_through_a_link(making: &str, link: &str, to: &Path, deeds: &str)
     let still = common::git_in(weave.store(LIB), &["worktree", "list"]);
     assert!(still.starts_with(linked.trim_end()), "{still}\n{said}");
     assert_eq!(weave.restore_points(LIB), Vec::<String>::new(), "{said}");
-    let at = weave.seat.join(link);
+    let at = weave.at(link);
     assert!(at.is_symlink(), "{said}");
     let named = format!("{} stays", at.display());
     assert!(said.contains(&named), "{said}");
@@ -552,6 +557,7 @@ fn a_link_put_in_the_place_of_a_directory_of_checkouts_is_not_followed() {
 
 /// The seat itself moved away by `making`'s hook, with a link to `to` in its
 /// place: whatever `to` holds stays, rwv's own files too.
+#[cfg(unix)]
 fn nothing_goes_through_a_link_at_the_root(making: &str, to: &str, exit: &str) {
     let weave = Weave::new("owned");
     writes_at_the_root(&weave, "exit 0");
@@ -677,12 +683,12 @@ fn a_checkout_a_person_locked_stays_whole() {
 
     let said = weave.create_fails();
 
-    let app = weave.seat.join(APP);
+    let app = weave.at(APP);
     let mine = std::fs::read_to_string(app.join("mine.txt"));
     assert!(mine.is_ok_and(|text| text.contains(TYPED)), "{said}");
     assert!(said.contains(&format!("{} stays", app.display())), "{said}");
     assert!(said.contains("worktree unlock"), "{said}");
-    std::fs::rename(app.join("mine.txt"), weave.of.workspace.join("mine.txt")).unwrap();
+    std::fs::rename(app.join("mine.txt"), weave.store("mine.txt")).unwrap();
     weave.leads_out(&said);
 }
 
@@ -696,13 +702,13 @@ fn a_commit_made_in_a_detached_checkout_then_moved_away_is_kept() {
 #[test]
 fn a_link_put_where_a_create_copies_stays() {
     let weave = Weave::new("owned");
-    let source = weave.of.workspace.join("etc/env");
+    let source = weave.store("etc/env");
     let link = format!("ln -s '{}' ../../etc/env", source.display());
     writes_at_the_root(&weave, &format!("{UNRECORDABLE}; mkdir ../../etc; {link}"));
 
     let said = weave.create_fails();
 
-    let at = weave.seat.join("etc/env");
+    let at = weave.at("etc/env");
     assert!(at.is_symlink(), "{said}");
     let named = format!("{} stays", at.display());
     assert!(said.contains(&named), "{said}");
@@ -751,7 +757,7 @@ fn copies(weave: &Weave, entries: &[&str], tracked: &[(&str, &str)], deeds: &str
 }
 
 fn write_in_primary(weave: &Weave, file: &str, text: &str) -> PathBuf {
-    let at = weave.of.workspace.join(file);
+    let at = weave.store(file);
     std::fs::create_dir_all(at.parent().unwrap()).unwrap();
     std::fs::write(&at, text).unwrap();
     at
@@ -769,7 +775,7 @@ fn a_link_to_the_primarys_own_file_where_a_copy_goes_is_not_written_through() {
 
     let said = describe(&succeed(CREATE, &weave.of.workspace));
 
-    let at = weave.seat.join(".env");
+    let at = weave.at(".env");
     assert!(at.is_symlink(), "{said}");
     assert_eq!(
         std::fs::read_to_string(&primary).unwrap(),
@@ -794,7 +800,7 @@ fn a_dangling_link_where_a_copy_goes_is_not_written_through() {
 
     let said = describe(&succeed(CREATE, &weave.of.workspace));
 
-    let at = weave.seat.join(".env");
+    let at = weave.at(".env");
     assert_eq!(std::fs::read_link(&at).unwrap(), gone, "{said}");
     assert!(!gone.exists(), "{said}");
     assert_eq!(
@@ -816,7 +822,7 @@ fn a_link_above_where_a_copy_goes_is_not_written_through() {
 
     let said = describe(&succeed(CREATE, &weave.of.workspace));
 
-    assert!(weave.seat.join("conf").is_symlink(), "{said}");
+    assert!(weave.at("conf").is_symlink(), "{said}");
     assert_eq!(
         std::fs::read_to_string(&primary).unwrap(),
         PRIMARYS,
@@ -837,13 +843,13 @@ fn a_linked_directory_inside_a_copied_directory_is_not_written_through() {
 
     let said = describe(&succeed(CREATE, &weave.of.workspace));
 
-    assert!(weave.seat.join("conf/sub").is_symlink(), "{said}");
+    assert!(weave.at("conf/sub").is_symlink(), "{said}");
     assert_eq!(
         std::fs::read_to_string(&primary).unwrap(),
         PRIMARYS,
         "{said}"
     );
-    let plain = std::fs::read_to_string(weave.seat.join("conf/plain"));
+    let plain = std::fs::read_to_string(weave.at("conf/plain"));
     assert_eq!(plain.unwrap(), "copied\n", "{said}");
     assert!(said.contains("was not copied"), "{said}");
 }
@@ -861,7 +867,7 @@ fn a_tracked_link_the_primary_has_too_is_copied_in_silence() {
 
     let said = describe(&succeed(CREATE, &weave.of.workspace));
 
-    let at = weave.seat.join(entry).join("l");
+    let at = weave.at(entry).join("l");
     assert_eq!(std::fs::read_link(at).unwrap(), Path::new("f"), "{said}");
     assert!(!said.contains("was not copied"), "{said}");
 }
@@ -879,7 +885,7 @@ fn a_file_a_hook_wrote_where_a_copy_goes_is_written_over() {
 
     succeed(CREATE, &weave.of.workspace);
 
-    let copied = std::fs::read_to_string(weave.seat.join(".env"));
+    let copied = std::fs::read_to_string(weave.at(".env"));
     assert_eq!(copied.unwrap(), PRIMARYS);
 }
 
@@ -893,11 +899,11 @@ fn a_tracked_file_edited_in_the_primary_is_written_over_by_the_copy() {
         &[("conf/f", "committed\n")],
         "",
     );
-    let edited = weave.of.workspace.join(tracked);
+    let edited = weave.store(tracked);
     std::fs::write(edited, "edited in the primary\n").unwrap();
 
     succeed(CREATE, &weave.of.workspace);
 
-    let copied = std::fs::read_to_string(weave.seat.join(tracked));
+    let copied = std::fs::read_to_string(weave.at(tracked));
     assert_eq!(copied.unwrap(), "edited in the primary\n");
 }
