@@ -136,6 +136,7 @@ Designed: `state`, `install`, `declare`, `merging_commits`.
 - `recorded`: the nested checkouts a workspace records.
 - `holds`: whether a store's copy holds a nested checkout's commit.
 - `create`: a nested checkout made from the local copy or upstream.
+- `standing`: where a nested checkout stands against the commit its workspace records.
 - `follow`: a nested checkout moved to the commit its workspace records.
 - `discard`: a nested checkout's creation undone.
 - `fetch`: a recorded commit fetched into the local copy.

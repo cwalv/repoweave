@@ -1284,6 +1284,79 @@ pub fn a_non_recursing_members_moved_submodule_is_offered_its_update() -> Scenar
     )
 }
 
+/// A way the refusal over a commit made in a submodule on no branch prints.
+#[derive(Debug, Clone, Copy)]
+pub enum SubmoduleCommitKept {
+    OnABranch,
+    InTheMember,
+}
+
+/// A commit made in a workweave's submodule on no branch: each way the
+/// delete's refusal prints, run as printed, keeps the commit by a name.
+pub fn a_submodules_own_commit_is_kept_by_each_way_printed(way: SubmoduleCommitKept) -> Scenario {
+    let mut steps = app_gains_a_submodule();
+    steps.extend([
+        create("w"),
+        Step::git(
+            &ww("w"),
+            Repo::App,
+            &[
+                "-C",
+                "sub",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "by-hand",
+            ],
+        ),
+        Step::rwv(&a(), &["workweave", "delete", "w"])
+            .expect(Exit::refuses(Repo::App, State::EditsSubmoduleElsewhere)),
+    ]);
+    match way {
+        SubmoduleCommitKept::OnABranch => steps.extend([
+            Step::rwv_printed_filling(&a(), "git -C ", "/sub branch ", &[("<branch>", "mine")])
+                .expect(Exit::Succeeds),
+            Step::git(
+                &ww("w"),
+                Repo::App,
+                &["-C", "sub", "push", "-q", "-u", "origin", "mine"],
+            )
+            .pushes(Remote::origin(Repo::Lib), "mine"),
+            Step::rwv(&a(), &["workweave", "delete", "w"])
+                .expect(Exit::refuses(Repo::App, State::EditsSubmoduleElsewhere)),
+            Step::rwv_printed_holding(&a(), "git -C ", "submodule update --checkout -- sub")
+                .expect(Exit::Succeeds),
+            Step::rwv(&a(), &["workweave", "delete", "w"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::RemoteContains {
+                    remote: Remote::origin(Repo::Lib),
+                    branch: "mine",
+                    mark: "by-hand",
+                }),
+        ]),
+        SubmoduleCommitKept::InTheMember => steps.extend([
+            Step::rwv_printed_filling(
+                &a(),
+                "git -C ",
+                "commit -m <message> -- sub",
+                &[("<message>", "move-sub")],
+            )
+            .expect(Exit::Succeeds),
+            Step::git(&ww("w"), Repo::App, &["submodule", "status"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputLacks("+")),
+            Step::rwv(&a(), &["workweave", "delete", "w"])
+                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
+                .claim(Claim::OutputContains("in submodule sub")),
+        ]),
+    }
+    scenario(
+        "a submodule's own commit is kept by each way printed",
+        steps,
+    )
+}
+
 /// What keeps a submodule's checkout where it stands when its member moves.
 #[derive(Debug, Clone, Copy)]
 pub enum SubmoduleKept {
@@ -1295,7 +1368,8 @@ pub enum SubmoduleKept {
 
 /// A submodule on a branch, holding edits, or recording a commit nothing
 /// here holds is left where it stands by a sync's alignment, with a line
-/// naming why and the line that moves it, which runs as printed.
+/// naming why and the line that moves it, or for commits only its checkout holds
+/// the line that puts them on a branch, which runs as printed.
 pub fn a_moved_submodule_the_alignment_cannot_follow_is_left_with_a_line(
     kept: SubmoduleKept,
 ) -> Scenario {
@@ -1342,7 +1416,7 @@ pub fn a_moved_submodule_the_alignment_cannot_follow_is_left_with_a_line(
                     ],
                 ),
             ]);
-            "which nothing else in its store holds"
+            "no branch, tag or remote's copy holds"
         }
         SubmoduleKept::CommitHeldNowhereHere => "is held nowhere here",
     };
@@ -1362,7 +1436,7 @@ pub fn a_moved_submodule_the_alignment_cannot_follow_is_left_with_a_line(
         Step::rwv(&ww("w"), &["sync"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains(
-                "submodule left behind the commit its member records",
+                "local/remotes/app/sub: submodule left where it stands",
             ))
             .claim(Claim::OutputContains(why)),
     );
@@ -1384,12 +1458,28 @@ pub fn a_moved_submodule_the_alignment_cannot_follow_is_left_with_a_line(
             Step::git(&ww("w"), Repo::App, &["-C", "sub", "fetch", "-q", "origin"]),
         ]);
     }
-    steps.extend([
-        Step::rwv_printed_quoted(&ww("w"), "git -C ", "checkout --detach")
-            .expect(Exit::Succeeds)
-            .may_strand(&[Repo::Lib]),
+    steps.push(
+        match kept {
+            SubmoduleKept::OnACommitOnlyItHolds => Step::rwv_printed_quoted_filling(
+                &ww("w"),
+                "git -C ",
+                " branch ",
+                &[("<branch>", "mine")],
+            ),
+            _ => Step::rwv_printed_quoted(&ww("w"), "git -C ", "checkout --detach"),
+        }
+        .expect(Exit::Succeeds),
+    );
+    if let SubmoduleKept::OnACommitOnlyItHolds = kept {
+        steps.push(
+            Step::rwv(&ww("w"), &["update"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("sub: submodule moved to")),
+        );
+    }
+    steps.push(
         Step::git(&ww("w"), Repo::App, &["diff", "--quiet", "--", "sub"]).expect(Exit::Succeeds),
-    ]);
+    );
     scenario(
         "a moved submodule the alignment cannot follow is left with a line",
         steps,

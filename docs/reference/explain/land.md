@@ -303,6 +303,7 @@ the landing.
 | `edits` | `set back` | for a checkout whose edits it judges |
 | `edits` | `carry interrupted` | for a checkout whose edits it judges |
 | `edits` | `submodule behind` | for a checkout whose edits it judges |
+| `edits` | `submodule at another commit` | for a checkout whose edits it judges |
 | `edits` | `mid-operation` | for a repo it would rebase or fast-forward; with `--retire`, for every checkout in the workweave, whatever its discard flags |
 | `edits` | `commit mid-operation` | as it starts |
 | `edits` | `replay differs` | when it first reads what the replay produced |

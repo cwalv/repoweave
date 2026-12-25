@@ -54,6 +54,7 @@ mod root_identity_resolution_test;
 mod runtime_name_resolution_test;
 mod selector_test;
 mod setup_test;
+mod submodule_standing_test;
 mod submodule_update_test;
 mod swapped_checkout_removal_test;
 mod symlinked_root_identity_test;

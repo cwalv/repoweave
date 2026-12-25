@@ -3449,6 +3449,70 @@ pub enum SubmoduleCheckout {
     Declined,
 }
 
+/// Where a nested checkout stands that is not at the commit its workspace
+/// records for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NestedStanding {
+    pub at: CommitId,
+    /// How many commits it has that the recorded one lacks, and how many it
+    /// lacks; none where its store lacks the recorded one.
+    pub apart: Option<(usize, usize)>,
+    /// Whether a branch, a tag or a remote's copy of a branch in its store
+    /// holds the commit it stands at, or a tag or a remote's copy in the
+    /// canonical clone's copy of its repository does.
+    pub is_named: bool,
+    /// The operation it is stopped in, which a move would take HEAD from under.
+    pub stopped: Option<MidOperation>,
+}
+
+impl NestedStanding {
+    /// Whether the recorded commit has all that this one has.
+    pub fn is_behind(&self) -> bool {
+        matches!(self.apart, Some((0, _)))
+    }
+
+    /// Whether moving it to the recorded commit would leave a commit that
+    /// nothing names.
+    pub fn would_lose_commits(&self) -> bool {
+        !self.is_named && !self.is_behind()
+    }
+}
+
+impl std::fmt::Display for NestedStanding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let commits = |n: usize| match n {
+            1 => "1 commit".to_owned(),
+            n => format!("{n} commits"),
+        };
+        match self.apart {
+            Some((0, behind)) => write!(f, "{} behind the recorded one", commits(behind))?,
+            Some((beyond, 0)) => write!(f, "{} beyond the recorded one", commits(beyond))?,
+            Some((beyond, behind)) => write!(
+                f,
+                "parted from the recorded one, {} beyond it and {} behind it",
+                commits(beyond),
+                commits(behind)
+            )?,
+            None => write!(
+                f,
+                "at {}, and its store lacks the recorded one",
+                self.at.short()
+            )?,
+        }
+        if let Some(op) = self.stopped {
+            return write!(f, "; a {} is in progress in it", op.operation());
+        }
+        match self.would_lose_commits() {
+            true => write!(
+                f,
+                "; no branch, tag or remote's copy holds {}",
+                self.at.short()
+            ),
+            false => Ok(()),
+        }
+    }
+}
+
 /// What [`NestedCheckouts::follow`] came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmoduleFollow {
@@ -3457,9 +3521,15 @@ pub enum SubmoduleFollow {
     /// Its checkout was moved, detached, to the recorded commit; its own
     /// submodules' copies are under `module_data`.
     Moved { module_data: PathBuf },
-    /// Its checkout was left where it stands: `why`, and `follow`, the VCS
-    /// line that moves it by hand.
-    Left { why: String, follow: String },
+    /// Its checkout was left where it stands: `why`, and `by_hand`, the VCS
+    /// line that moves it, that first gives its commits a name where the move
+    /// would leave them none, or that says how the operation in progress in
+    /// it ends.
+    Left {
+        standing: NestedStanding,
+        why: String,
+        by_hand: String,
+    },
 }
 
 /// What [`NestedCheckouts::create`] came to.

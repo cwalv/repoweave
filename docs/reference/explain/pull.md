@@ -164,6 +164,7 @@ rwv pull --repo github/acme/server
 | `edits` | `set back` | for a checkout whose edits it judges |
 | `edits` | `carry interrupted` | for a checkout whose edits it judges |
 | `edits` | `submodule behind` | for a checkout whose edits it judges |
+| `edits` | `submodule at another commit` | for a checkout whose edits it judges |
 | `edits` | `mid-operation` | for a shared member as `dirty` is |
 | `edits` | `commit mid-operation` | as it starts |
 | `edits` | `replay differs` | with `--merge-upstream`, when it first reads what the replay produced |

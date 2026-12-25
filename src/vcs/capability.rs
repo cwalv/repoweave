@@ -5,9 +5,9 @@
 
 use super::{
     Backup, Checkout, CheckoutView, CommitId, Effect, FileChange, FoundBranch, LockDriverSetup,
-    RawRefName, RecordedSubmodule, RecordsAdvance, RecordsPublish, RecordsSite, RecoverHow,
-    RefOrigin, RegistrationPrune, RemoteHandle, ResolvedRevisionId, ShareableFile, Store,
-    SubmoduleBirth, SubmoduleFollow, VcsError,
+    NestedStanding, RawRefName, RecordedSubmodule, RecordsAdvance, RecordsPublish, RecordsSite,
+    RecoverHow, RefOrigin, RegistrationPrune, RemoteHandle, ResolvedRevisionId, ShareableFile,
+    Store, SubmoduleBirth, SubmoduleFollow, VcsError,
 };
 use std::path::{Path, PathBuf};
 
@@ -344,12 +344,21 @@ pub trait NestedCheckouts: Send + Sync {
         from: NestedFrom<'_>,
     ) -> Result<SubmoduleBirth, VcsError>;
 
+    /// Where `nested`'s checkout in `workspace` stands, read without reaching
+    /// any remote; `None` where it has none or stands at the recorded commit.
+    fn standing(
+        &self,
+        workspace: &Path,
+        nested: &RecordedSubmodule,
+    ) -> Result<Option<NestedStanding>, VcsError>;
+
     /// Move `nested`'s checkout in `workspace` to the commit `workspace`
     /// records for it, as the VCS's own update does for a checkout on no
     /// branch with no edits; content it lacks comes from the copy under
     /// `module_data` and from nothing else. A checkout on a branch, holding
-    /// edits, standing on a commit nothing else holds, or whose recorded
-    /// commit is held nowhere here is left, with why.
+    /// edits, stopped in an operation, standing on a commit neither the
+    /// recorded one nor a name holds, or whose recorded commit is held nowhere
+    /// here is left, with why.
     ///
     /// For git: `checkout --detach` in the submodule, after a fetch of the
     /// commit from its copy under `module_data`'s `modules` where its own

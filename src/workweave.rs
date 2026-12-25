@@ -3896,6 +3896,7 @@ pub fn judge_dirty_checkouts(
             crate::diagnosis::State::EditsDirty
                 | crate::diagnosis::State::EditsUnresolved
                 | crate::diagnosis::State::EditsSubmoduleBehind
+                | crate::diagnosis::State::EditsSubmoduleElsewhere
         );
         if !checkout.in_manifest && says_nothing_more {
             judging = judging.subject("not a manifest member");

@@ -223,6 +223,7 @@ regenerating from their source of record.
 | `edits` | `set back` | for a checkout whose edits it judges |
 | `edits` | `carry interrupted` | for a checkout whose edits it judges |
 | `edits` | `submodule behind` | for a checkout whose edits it judges |
+| `edits` | `submodule at another commit` | for a checkout whose edits it judges |
 | `edits` | `mid-operation` | for a repo it would rebase or fast-forward |
 | `edits` | `lock unresolved` | wherever it judges it |
 | `edits` | `commit mid-operation` | as it starts |

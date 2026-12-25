@@ -407,6 +407,7 @@ src/uncommitted.rs	edits drift left in place	tests/scenario/scenario_harness_tes
 src/uncommitted.rs	edits mid-operation	tests/doctor/unreadable_op_record_test.rs	3
 src/uncommitted.rs	edits moved and edited	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/uncommitted.rs	edits set back	tests/sync/land_drift_test.rs	2
+src/uncommitted.rs	edits submodule at another commit	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/uncommitted.rs	edits submodule behind	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/uncommitted.rs	edits unresolved	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/undo.rs	already-undone	-	2
@@ -450,6 +451,7 @@ src/workweave.rs	edits dirty	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	edits drift left in place	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	edits moved and edited	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	edits set back	tests/sync/land_drift_test.rs	1
+src/workweave.rs	edits submodule at another commit	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	edits submodule behind	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	edits unresolved	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	missing-canonical-clone	tests/weave/leave_test.rs	2

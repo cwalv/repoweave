@@ -1335,6 +1335,26 @@ fn a_non_recursing_members_moved_submodule_is_offered_its_update() {
 }
 
 #[test]
+fn a_submodules_own_commit_put_on_a_branch_and_published_is_kept() {
+    runner::run(
+        scenarios::a_submodules_own_commit_is_kept_by_each_way_printed(
+            scenarios::SubmoduleCommitKept::OnABranch,
+        ),
+    )
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_submodules_own_commit_recorded_in_its_member_is_kept() {
+    runner::run(
+        scenarios::a_submodules_own_commit_is_kept_by_each_way_printed(
+            scenarios::SubmoduleCommitKept::InTheMember,
+        ),
+    )
+    .assert_fully_decided_green();
+}
+
+#[test]
 fn a_landing_prune_asks_a_submodule_store_inside_the_clone() {
     runner::run(scenarios::landing_prune_asks_a_submodule_store_inside_the_clone())
         .assert_fully_decided_green();
@@ -2401,6 +2421,10 @@ every_scenario!(
     landing_prune_refuses_a_store_holding(scenarios::StoreHolds::TaggedCommit),
     landing_prune_asks_a_submodule_store_inside_the_clone,
     a_non_recursing_members_moved_submodule_is_offered_its_update,
+    a_submodules_own_commit_is_kept_by_each_way_printed(scenarios::SubmoduleCommitKept::OnABranch),
+    a_submodules_own_commit_is_kept_by_each_way_printed(
+        scenarios::SubmoduleCommitKept::InTheMember
+    ),
     a_moved_submodule_is_followed_by_the_alignment(scenarios::FollowedBy::Sync),
     a_moved_submodule_is_followed_by_the_alignment(scenarios::FollowedBy::Land),
     a_moved_submodule_is_followed_by_the_alignment(scenarios::FollowedBy::Pull),

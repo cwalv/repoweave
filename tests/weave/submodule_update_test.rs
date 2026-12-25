@@ -8,7 +8,7 @@ use repoweave::manifest::Manifest;
 
 use crate::common;
 
-const PROJECT: &str = "proj";
+pub(super) const PROJECT: &str = "proj";
 const SUB: &str = "libs/sub";
 const NESTED: &str = "libs/sub/deep";
 
@@ -16,16 +16,16 @@ const NESTED: &str = "libs/sub/deep";
 /// that to a submodule unless told otherwise.
 const FILE_PROTOCOL: &[(&str, &str)] = &[("protocol.file.allow", "always")];
 
-struct Weave {
+pub(super) struct Weave {
     _tmp: tempfile::TempDir,
-    primary: PathBuf,
-    upstream_app: PathBuf,
+    pub(super) primary: PathBuf,
+    pub(super) upstream_app: PathBuf,
     upstream_sub: PathBuf,
 }
 
 /// Upstream repositories `app`, recording `sub` at [`SUB`], which records
 /// `deep`, and a primary with an empty project [`PROJECT`].
-fn weave() -> Weave {
+pub(super) fn weave() -> Weave {
     let tmp = common::tempdir().unwrap();
     let upstream = tmp.path().join("upstream");
     let deep = upstream.join("deep");
@@ -59,7 +59,7 @@ impl Weave {
     }
 
     /// `rwv member add` the upstream app; returns its member path.
-    fn add(&self) -> String {
+    pub(super) fn add(&self) -> String {
         rwv(
             &self.primary,
             &["member", "add", &common::file_url(&self.upstream_app)],
@@ -69,11 +69,11 @@ impl Weave {
         member.as_str().to_owned()
     }
 
-    fn canonical(&self, member: &str) -> PathBuf {
+    pub(super) fn canonical(&self, member: &str) -> PathBuf {
         self.primary.join(member)
     }
 
-    fn lock_and_commit(&self) {
+    pub(super) fn lock_and_commit(&self) {
         self.lock_and_commit_with(&[]);
     }
 
@@ -95,7 +95,7 @@ impl Weave {
         assert!(is_empty(&canonical.join(SUB)));
     }
 
-    fn seat(&self, name: &str) -> PathBuf {
+    pub(super) fn seat(&self, name: &str) -> PathBuf {
         rwv(
             &self.primary,
             &["workweave", "create", "--project", PROJECT, name],
@@ -107,7 +107,7 @@ impl Weave {
             .join(format!("{PROJECT}--{name}"))
     }
 
-    fn set_skip(&self, member: &str) {
+    pub(super) fn set_skip(&self, member: &str) {
         let path = self.project_dir().join("rwv.toml");
         let text = std::fs::read_to_string(&path).unwrap();
         let entry = format!("[repositories.\"{member}\"]\n");
@@ -122,7 +122,7 @@ impl Weave {
     }
 }
 
-fn init_repo(path: &Path, files: &[&str]) {
+pub(super) fn init_repo(path: &Path, files: &[&str]) {
     std::fs::create_dir_all(path).unwrap();
     git(path, &["init", "-b", "main"]);
     for file in files {
@@ -132,11 +132,11 @@ fn init_repo(path: &Path, files: &[&str]) {
     git(path, &["commit", "-m", "initial"]);
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     common::git_in_configured(dir, FILE_PROTOCOL, args)
 }
 
-fn rwv_output(cwd: &Path, args: &[&str]) -> (bool, String) {
+pub(super) fn rwv_output(cwd: &Path, args: &[&str]) -> (bool, String) {
     let output = common::rwv()
         .envs(common::git_config_env(FILE_PROTOCOL))
         .env("GIT_AUTHOR_NAME", "Test")
@@ -155,7 +155,7 @@ fn rwv_output(cwd: &Path, args: &[&str]) -> (bool, String) {
     (output.status.success(), text)
 }
 
-fn rwv(cwd: &Path, args: &[&str]) -> String {
+pub(super) fn rwv(cwd: &Path, args: &[&str]) -> String {
     let (ok, text) = rwv_output(cwd, args);
     assert!(ok, "rwv {args:?} in {} failed:\n{text}", cwd.display());
     text

@@ -53,6 +53,7 @@ tables, `[integrations]` and `[workweave]`, port as content.
 | `edits` | `set back` | for a checkout whose edits it judges |
 | `edits` | `carry interrupted` | for a checkout whose edits it judges |
 | `edits` | `submodule behind` | for a checkout whose edits it judges |
+| `edits` | `submodule at another commit` | for a checkout whose edits it judges |
 | `edits` | `mid-operation` | for a repo the port moves |
 | `edits` | `rwv.toml or rwv.lock uncommitted` | for the project repo, before anything moves |
 | `edits` | `commit mid-operation` | as it starts |

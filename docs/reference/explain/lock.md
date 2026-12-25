@@ -228,6 +228,7 @@ rwv lock --dirty
 | `edits` | `set back` | for a checkout whose edits it judges |
 | `edits` | `carry interrupted` | for a checkout whose edits it judges |
 | `edits` | `submodule behind` | for a checkout whose edits it judges |
+| `edits` | `submodule at another commit` | for a checkout whose edits it judges |
 | `edits` | `mid-operation` | for a member not where it would put it or read it |
 | `edits` | `commit mid-operation` | with `--commit`, as it commits the project repo |
 | `name` | `no-such-branch` | with `--commit`, for a declared branch a hand edit named that exists nowhere |

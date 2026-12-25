@@ -4,7 +4,8 @@
 
 use crate::diagnosis::{ChoiceId, Form, Judged, Judging, Report, State};
 use crate::vcs::{
-    CheckoutView, CommitId, Edit, Held, Holds, LeftBehind, PathStanding, SetBack, Vcs, VcsError,
+    CheckoutView, CommitId, Edit, Held, Holds, LeftBehind, NestedStanding, PathStanding, SetBack,
+    Vcs, VcsError,
 };
 use crate::views::Views;
 use schemars::JsonSchema;
@@ -1796,17 +1797,15 @@ pub fn settle_project_drift(
 }
 
 /// Edits nothing else the checkout holds keeps from a commit: a submodule
-/// that only stands behind, or the files a commit or a set-aside takes.
+/// that only stands at another commit, or the files a commit or a set-aside
+/// takes.
 fn dirty(vcs: &dyn Vcs, views: &Views, repo: &str, dir: &Path, edits: &[Edit]) -> Judging {
     let files: Vec<&str> = edits.iter().map(|edit| edit.path.as_str()).collect();
-    let behind = submodules_behind(vcs, views, dir);
-    if files.iter().all(|file| behind.iter().any(|b| b == file)) {
-        return State::EditsSubmoduleBehind
-            .of(repo)
-            .bind_list("<paths>", &files)
-            .listing(files);
-    }
     let reference = crate::settle::Listing::of(dir).is_reference();
+    let apart = submodules_apart(vcs, views, dir, &files);
+    if apart.len() == files.len() {
+        return submodules(vcs, views, repo, dir, &apart, reference);
+    }
     let mut judging = State::EditsDirty.of(repo);
     if reference {
         judging = judging.bind("<m>", repo);
@@ -1817,9 +1816,79 @@ fn dirty(vcs: &dyn Vcs, views: &Views, repo: &str, dir: &Path, edits: &[Edit]) -
         .listing(files)
 }
 
-/// The paths of `dir`'s submodules whose checkout stands at a commit other
-/// than the one `dir` records and holds no edits of its own.
-fn submodules_behind(vcs: &dyn Vcs, views: &Views, dir: &Path) -> Vec<String> {
+/// The submodules of `dir` that `apart` holds, each at a commit other than the
+/// one `dir` records: moving one there is offered only where that leaves none
+/// of its commits without a name, and before recording where it stands, which
+/// undoes the move where it was the member that moved. While an operation is
+/// in progress in one, ending it is all that is offered.
+fn submodules(
+    vcs: &dyn Vcs,
+    views: &Views,
+    repo: &str,
+    dir: &Path,
+    apart: &[(String, NestedStanding)],
+    reference: bool,
+) -> Judging {
+    let listed = apart
+        .iter()
+        .map(|(path, stands)| format!("{path}: {stands}"));
+    let paths_where = |is: fn(&NestedStanding) -> bool| -> Vec<&String> {
+        let found = apart.iter().filter(|(_, stands)| is(stands));
+        found.map(|(path, _)| path).collect()
+    };
+    if let Some((path, _)) = apart.iter().find(|(_, stands)| stands.stopped.is_some()) {
+        return State::EditsSubmoduleElsewhere
+            .of(repo)
+            .bind_path("<submodule>", &dir.join(path))
+            .listing(listed)
+            .only_forms(&[Form::EndSubmoduleOperation]);
+    }
+    let movable = paths_where(|stands| !stands.would_lose_commits());
+    let ahead = paths_where(|stands| !stands.is_behind());
+    if ahead.is_empty() {
+        return State::EditsSubmoduleBehind
+            .of(repo)
+            .bind_list("<paths>", movable)
+            .listing(listed);
+    }
+    let mut judging = State::EditsSubmoduleElsewhere
+        .of(repo)
+        .bind_list("<ahead>", ahead)
+        .listing(listed);
+    let mut forms = Vec::new();
+    match apart.iter().find(|(_, stands)| stands.would_lose_commits()) {
+        Some((path, stands)) => {
+            let checkout = dir.join(path);
+            judging = judging
+                .bind_path("<submodule>", &checkout)
+                .bind("<sha>", &stands.at);
+            let seen = views.store(vcs, &checkout);
+            if let Some([remote]) = seen.as_ref().ok().map(|seen| seen.remotes.as_slice()) {
+                judging = judging.bind("<remote>", &remote.handle);
+            }
+            forms.push(Form::BranchSubmodule);
+        }
+        None => forms.push(Form::C13WorkweaveDelete),
+    }
+    if !movable.is_empty() {
+        judging = judging.bind_list("<paths>", movable);
+        forms.push(Form::FollowSubmodule);
+    }
+    if !reference {
+        forms.push(Form::RecordSubmodule);
+    }
+    judging.only_forms(&forms)
+}
+
+/// Of `files`, the submodules of `dir` whose checkout stands at a commit other
+/// than the one `dir` records and holds no edits of its own, or is stopped in
+/// an operation.
+fn submodules_apart(
+    vcs: &dyn Vcs,
+    views: &Views,
+    dir: &Path,
+    files: &[&str],
+) -> Vec<(String, NestedStanding)> {
     let Ok(store) = views.store_handle(vcs, dir) else {
         return Vec::new();
     };
@@ -1830,18 +1899,18 @@ fn submodules_behind(vcs: &dyn Vcs, views: &Views, dir: &Path) -> Vec<String> {
         .recorded(dir)
         .unwrap_or_default()
         .into_iter()
+        .filter(|submodule| files.contains(&submodule.path.as_str()))
         .filter(|submodule| {
             let checkout = dir.join(&submodule.path);
             views.handle(vcs, &checkout).is_ok()
-                && views
-                    .head(vcs, &checkout)
-                    .is_ok_and(|head| *head.id() != submodule.commit)
-                && views
-                    .checkout(vcs, &checkout)
-                    .map(|view| view.reported_paths())
-                    .is_ok_and(|edits| edits.is_empty())
+                && views.checkout(vcs, &checkout).is_ok_and(|view| {
+                    view.mid_operation().is_some() || view.reported_paths().is_empty()
+                })
         })
-        .map(|submodule| submodule.path)
+        .filter_map(|submodule| {
+            let standing = nested.standing(dir, &submodule).ok()??;
+            Some((submodule.path, standing))
+        })
         .collect()
 }
 

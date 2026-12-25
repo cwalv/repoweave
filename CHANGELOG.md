@@ -6,6 +6,41 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Fixed: a commit made in a submodule is no longer called "behind", nor is a command named that loses it
+
+A commit made in a member's submodule where git leaves you, on no branch, was
+reported as `edits submodule behind`, and the one way named was `git submodule
+update --checkout`. That moved the submodule off the commit, which then had no
+name, and the next `rwv workweave delete` removed it without a word. The line
+`rwv sync`, `land`, `pull` and `update` print for a submodule they leave alone
+named a `git checkout --detach` that did the same. Both now say how many
+commits the submodule is beyond the recorded one, or behind it, or that the two
+have parted. A submodule whose commits no branch, tag or remote's copy holds
+gets a command that puts them on a branch, to publish, or one that records them
+in the member and asks for them to be published; a stash that holds them does
+not count, since it goes when it is taken back. The move is offered only where
+a name, or the recorded commit, keeps every commit, and stands before
+recording, which undoes the member's own move where it was the member that
+moved. `submodule behind` is said only where the recorded commit has all the
+submodule has; the rest is the new state `edits submodule at another commit`.
+
+### Fixed: a submodule stopped in a rebase or bisect is left alone
+
+`rwv update`, and the end of `rwv sync`, `land` and `pull`, moved a submodule
+to its recorded commit in the middle of a bisect, or named a command that does,
+and the bisect then judged the wrong commit. A submodule with a rebase, merge,
+cherry-pick, revert or bisect in progress now stays where it stands: the line
+names the operation and asks for it to be ended first.
+
+### Changed: a submodule follows its member back off a published commit
+
+A member that took a submodule back to an earlier commit, or over to another
+line, left the submodule of an existing workweave behind, though nobody had
+touched it: its store does not know that the commit it stands at is published.
+Where a tag or a remote's branch in the canonical clone's copy of the submodule
+holds that commit, `rwv sync`, `land`, `pull` and `update` now move the
+submodule with its member and say so.
+
 ### Fixed: `rwv push --dry-run` no longer has git pack the repositories it fetches in
 
 The fetch of a dry run could start git's automatic maintenance, which in

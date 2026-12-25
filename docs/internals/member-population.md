@@ -490,14 +490,18 @@ runs (`rwv update`, and the alignment of `sync`, `land` and `pull` once their
 record is gone) calls `follow_submodules` in `src/share.rs` for each member
 checkout of the workspace that recurses: `NestedCheckouts::follow` moves a
 populated submodule, on no branch and clean by its own status, standing on a
-commit another ref of its store holds, to the commit its member records,
-fetched only from the copy under the canonical store, and walks its own
-submodules after. Anything else is left with a line naming why and the
-backend's line that moves it. A submodule left behind is judged `edits`
-`submodule behind` by `diagnosis::dirty`.
+commit the recorded one or a name holds, and stopped in no operation, to the
+commit its member records, fetched only from the copy under the canonical store, and walks its
+own submodules after. Anything else is left with a line saying where it
+stands, why, and the backend's line that moves it, or that puts its commits on
+a branch where the move would leave them without a name, or that shows how the
+operation it is stopped in ends. One left is judged
+`edits` `submodule behind` or `submodule at another commit` by `dirty` in
+`src/uncommitted.rs`; both go by `NestedCheckouts::standing`.
 
 **The capability.** `StoreOps::nested()` hands out `NestedCheckouts`, `None`
-for a backend that makes no nested checkouts. Its six methods:
+for a backend that makes no nested checkouts. Its methods for
+population:
 
 - `recorded`: every submodule a workspace records, with its name, path,
   recorded commit, and whether git declines it. A name that could leave
@@ -509,6 +513,13 @@ for a backend that makes no nested checkouts. Its six methods:
   the rest written, then given the remotes of the copy it was made from, or
   from upstream (`NestedFrom::Upstream`) with everything nested in it.
 - `discard`: the undo.
+- `standing`: where a made checkout stands against its recorded commit: how
+  many commits beyond it and behind it, whether a name holds the commit it
+  stands at, and the operation it is stopped in. For git a name is a ref under
+  `refs/heads`, `refs/tags` or `refs/remotes` of its store, or under the last
+  two in the canonical clone's `modules` copy: a workweave's submodule store is
+  cloned from that copy, so it has the copy's branches as its remote's and not
+  what the copy fetched.
 - `follow`: the move of a made checkout to its recorded commit, or why it is
   left.
 - `fetch`: a recorded commit into the copy. It and an upstream `create` are

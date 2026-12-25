@@ -525,6 +525,7 @@ pub enum State {
     EditsSetBack,
     EditsCarryInterrupted,
     EditsSubmoduleBehind,
+    EditsSubmoduleElsewhere,
     EditsMidOperation,
     EditsLockFilesUncommitted,
     EditsLockUnresolved,
@@ -884,7 +885,7 @@ pub fn refusals_table(verb: &str) -> Option<String> {
 }
 
 impl State {
-    pub const ALL: [State; 91] = [
+    pub const ALL: [State; 92] = [
         Self::EditsDirty,
         Self::EditsDriftLeftInPlace,
         Self::EditsMovedAndEdited,
@@ -892,6 +893,7 @@ impl State {
         Self::EditsSetBack,
         Self::EditsCarryInterrupted,
         Self::EditsSubmoduleBehind,
+        Self::EditsSubmoduleElsewhere,
         Self::EditsMidOperation,
         Self::EditsLockFilesUncommitted,
         Self::EditsLockUnresolved,
@@ -1148,13 +1150,37 @@ impl State {
             Self::EditsSubmoduleBehind => &StateRow {
                 axis: Axis::Edits,
                 name: "submodule behind",
-                means: "each listed submodule's checkout stands at a commit other than the one \
-                        its member records, and holds no edits of its own: the member's \
+                means: "each listed submodule's checkout stands at an earlier commit than the one \
+                        its member records, by as many commits as listed, and holds no edits of \
+                        its own: the member's \
                         history moved the submodule and its checkout was not moved with it, as \
                         for a member that does not recurse into its submodules. Committing it \
                         would record the commit the checkout stands at, undoing the move",
                 refused_by: &[Every(&JUDGES_EDITS)],
                 offers: &[Form::FollowSubmodule],
+                verb_offers: &[("workweave delete", Form::C13WorkweaveDelete)],
+            },
+            Self::EditsSubmoduleElsewhere => &StateRow {
+                axis: Axis::Edits,
+                name: "submodule at another commit",
+                means: "a listed submodule's checkout has commits that the one its member records \
+                        lacks, or has an operation in progress, and none is listed for edits \
+                        of its own: a commit was made or checked out in \
+                        it, or the member moved to another commit without it. Each is listed with \
+                        how many commits it is beyond the recorded one and behind it, and whether \
+                        no branch, tag or remote's copy holds the one it stands at. Moving such a \
+                        submodule to the recorded commit would leave its commits without a name, \
+                        so that is not offered for it. Where it was the member that moved, \
+                        recording the commit the submodule stands at undoes that move. A rebase, \
+                        merge, cherry-pick, revert or bisect in progress in a submodule is named, \
+                        and nothing else is offered until it ends",
+                refused_by: &[Every(&JUDGES_EDITS)],
+                offers: &[
+                    Form::EndSubmoduleOperation,
+                    Form::BranchSubmodule,
+                    Form::FollowSubmodule,
+                    Form::RecordSubmodule,
+                ],
                 verb_offers: &[("workweave delete", Form::C13WorkweaveDelete)],
             },
             Self::EditsMidOperation => &StateRow {
@@ -3018,6 +3044,9 @@ pub enum ChoiceId {
     TakeBackSetAside,
     WalkAwayFromCarry,
     FollowSubmodule,
+    BranchSubmodule,
+    RecordSubmodule,
+    EndSubmoduleOperation,
     CommitEdits,
     NameLandedOn,
     MergeBranchIn,
@@ -3513,8 +3542,28 @@ impl ChoiceId {
             },
             Self::FollowSubmodule => &ChoiceRow {
                 id: None,
-                phrase: "move each listed submodule to the commit its member records",
-                keeps_work: "the commit it stood at stays in its store",
+                phrase: "move each submodule named to the commit its member records",
+                keeps_work: "the recorded commit, or a branch, a tag or a remote's copy in its \
+                             store or the canonical clone's copy of it, holds the commit it \
+                             stood at",
+            },
+            Self::BranchSubmodule => &ChoiceRow {
+                id: None,
+                phrase: "put the submodule's commits that no branch or tag holds on a branch, \
+                         and publish it",
+                keeps_work: "the branch holds them",
+            },
+            Self::RecordSubmodule => &ChoiceRow {
+                id: None,
+                phrase: "record in the member, in place of the commit it records now, the one \
+                         each submodule named stands at, and publish that one from the \
+                         submodule: no other clone can check it out before",
+                keeps_work: "the submodule stays on its commit, and the member's commit names it",
+            },
+            Self::EndSubmoduleOperation => &ChoiceRow {
+                id: None,
+                phrase: "finish or abandon the operation in progress in the submodule first",
+                keeps_work: "nothing moves the submodule until it ends",
             },
             Self::FreeBranchThenMerge => &ChoiceRow {
                 id: None,
@@ -3820,6 +3869,9 @@ pub enum Form {
     TakeBackSetAside,
     WalkAwayFromCarry,
     FollowSubmodule,
+    BranchSubmodule,
+    RecordSubmodule,
+    EndSubmoduleOperation,
     NameLandedOn,
     MergeBranchIn,
     WorkInFeature,
@@ -3865,7 +3917,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 152] = [
+    pub const ALL: [Form; 155] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3994,6 +4046,9 @@ impl Form {
         Self::TakeBackSetAside,
         Self::WalkAwayFromCarry,
         Self::FollowSubmodule,
+        Self::BranchSubmodule,
+        Self::RecordSubmodule,
+        Self::EndSubmoduleOperation,
         Self::NameLandedOn,
         Self::MergeBranchIn,
         Self::WorkInFeature,
@@ -4862,6 +4917,42 @@ impl Form {
             Self::FollowSubmodule => &FormRow {
                 choice: C::FollowSubmodule,
                 steps: &[Do(Action::FollowNested(&["<paths>"]))],
+                at: W::Checkout,
+                shipped: true,
+            },
+            Self::BranchSubmodule => &FormRow {
+                choice: C::BranchSubmodule,
+                steps: &[
+                    Do(Action::Within {
+                        nested: "<submodule>",
+                        action: &Action::CreateBranch {
+                            name: "<branch>",
+                            at: "<sha>",
+                        },
+                    }),
+                    Do(Action::Within {
+                        nested: "<submodule>",
+                        action: &Action::PublishBranch {
+                            remote: "<remote>",
+                            branch: "<branch>",
+                        },
+                    }),
+                ],
+                at: W::Checkout,
+                shipped: true,
+            },
+            Self::RecordSubmodule => &FormRow {
+                choice: C::RecordSubmodule,
+                steps: &[Do(Action::RecordNested(&["<ahead>"]))],
+                at: W::Checkout,
+                shipped: true,
+            },
+            Self::EndSubmoduleOperation => &FormRow {
+                choice: C::EndSubmoduleOperation,
+                steps: &[Do(Action::Within {
+                    nested: "<submodule>",
+                    action: &Action::ShowEdits,
+                })],
                 at: W::Checkout,
                 shipped: true,
             },
