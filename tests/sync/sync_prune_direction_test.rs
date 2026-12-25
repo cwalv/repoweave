@@ -1040,7 +1040,7 @@ fn a_sync_keeps_a_dropped_checkout_whose_submodule_store_holds_what_no_remote_ha
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(
         stderr.contains(&format!("{EXTRA}: prune skipped"))
-            && stderr.contains("branch side in submodule sub"),
+            && stderr.contains("submodule sub: 1 commit (branch side)"),
         "{stderr}"
     );
     assert!(seat_sub.is_dir());
@@ -1051,6 +1051,37 @@ fn a_sync_keeps_a_dropped_checkout_whose_submodule_store_holds_what_no_remote_ha
         .unwrap_or_else(|| panic!("the prune names the removal that lets it go: {stderr}"));
     let args: Vec<&str> = removal.split_whitespace().skip(1).collect();
     succeed(&s1, &args);
+    assert!(!common::under(&s1, EXTRA).exists());
+}
+
+#[test]
+fn a_sync_keeps_a_dropped_checkout_that_holds_a_clone_no_remote_has_the_work_of() {
+    let weave = weave();
+    add_and_commit(&weave.root, &weave.extra_url, "owned");
+    let s1 = seat(&weave, &weave.root, "s1");
+    let clone = common::under(&weave.root, EXTRA);
+    std::fs::write(clone.join(".git/info/exclude"), "scratch/\n").unwrap();
+    let nest = common::under(&s1, EXTRA).join("scratch/nest");
+    std::fs::create_dir_all(nest.parent().unwrap()).unwrap();
+    common::git_in(
+        &s1,
+        &["clone", "-q", &weave.extra_url, nest.to_str().unwrap()],
+    );
+    commit_note(&nest, "only here\n");
+    drop_and_commit(&weave.root, "drop extra");
+
+    let out = run(&s1, &["sync"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{EXTRA}: prune skipped"))
+            && stderr.contains("clone scratch/nest: 1 commit (branch main)"),
+        "{stderr}"
+    );
+    assert!(nest.is_dir());
+
+    common::git_in(&nest, &["push", "-q", "origin", "HEAD:refs/heads/work"]);
+    succeed(&s1, &["member", "remove", EXTRA, "--delete"]);
     assert!(!common::under(&s1, EXTRA).exists());
 }
 

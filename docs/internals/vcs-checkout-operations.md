@@ -229,8 +229,10 @@ that ends it.
 - **`remove_checkout`** keeps first, in one reported backup, what the checkout holds that
   no branch does: its edits, its next-commit record, and a detached HEAD's commits no
   branch reaches. Every verb that removes a checkout has already refused or taken the
-  operator's consent to discard, so the call takes no consent of its own. It refuses
-  `Interrupted` and `Busy`.
+  operator's consent to discard, so the call takes no consent of its own but for what a
+  repository nested in the checkout holds that no remote has, which no backup keeps: it
+  refuses `HoldsNested` over one, unless the caller names it to
+  `remove_checkout_letting_go`. It refuses `Interrupted` and `Busy`.
 - **`repair_registrations`** is one atomic write per variant of `RegistrationRepair`
   (`DropGone`, `ReleaseHold`, `Reattach`, `RegisterInPlace`, `RecordMoved`), each
   re-checking inside the call that the registration is still as it was read. Reopen the

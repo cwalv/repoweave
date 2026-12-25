@@ -1720,7 +1720,7 @@ fn deleting_a_workweave_removed_by_hand_asks_the_submodule_stores_its_records_ke
         &out,
         repoweave::refusal::RefusalKind::DroppedRepoHasUniqueCommits,
     );
-    assert!(stderr.contains("branch side in submodule"), "{stderr}");
+    assert!(stderr.contains("1 commit (branch side)"), "{stderr}");
     assert!(kept.is_dir());
 
     let discard = stderr

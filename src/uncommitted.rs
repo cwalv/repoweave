@@ -462,6 +462,20 @@ fn drift_in(
     })
 }
 
+/// The edits `view`, read of the checkout at `dir`, reports, but those that only
+/// say its branch moved under it: a commit already has their content.
+pub(crate) fn edits_beside_drift(vcs: &dyn Vcs, dir: &Path, view: &CheckoutView) -> Vec<Edit> {
+    let drift = drift_in(vcs, &Views::new(), dir, view);
+    less_drift(view, &drift)
+}
+
+fn less_drift(view: &CheckoutView, drift: &Result<DriftReading, crate::cause::Cause>) -> Vec<Edit> {
+    view.reported()
+        .filter(|edit| !drift.as_ref().is_ok_and(|d| d.refreshes(&edit.path)))
+        .cloned()
+        .collect()
+}
+
 /// What [`refresh_drift`] replaced in one checkout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refreshed {
@@ -1472,12 +1486,8 @@ impl JudgedCheckout {
     ) -> Result<Uncommitted, VcsError> {
         let view = views.checkout(vcs, &self.dir)?;
         let drift = drift_in(vcs, views, &self.dir, &view);
-        let counted = view
-            .reported()
-            .filter(|edit| counting.counts(edit))
-            .filter(|edit| !drift.as_ref().is_ok_and(|d| d.refreshes(&edit.path)))
-            .cloned()
-            .collect();
+        let mut counted = less_drift(&view, &drift);
+        counted.retain(|edit| counting.counts(edit));
         Ok(Uncommitted {
             at: self.clone(),
             view,

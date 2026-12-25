@@ -9,7 +9,7 @@ use crate::registry::CloneUrl;
 use crate::vcs::{
     Action, CloneCheckout, CommitId, CommitIn, Effect, Identity, MovedTag, PruningFetch, Publish,
     RecordsPublish, RegistrationRepair, RemoteHandle, Repaired, ResolvedRevisionId, Spelling,
-    Store, StoreOps, Superseded, Vcs as _, VcsError,
+    Store, StoreOps, Vcs as _, VcsError,
 };
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
@@ -50,9 +50,23 @@ pub(super) fn fetch(
     at: &Path,
     _claim: &FetchClaim,
     only: Option<&[RemoteHandle]>,
-    superseded: Superseded,
 ) -> Result<(PruningFetch, Effect), VcsError> {
-    running_git::fetch_pruning(at, only, superseded)
+    running_git::fetch_pruning(at, only)
+}
+
+pub(super) fn refs_of_remote(
+    at: &Path,
+    remote: &RemoteHandle,
+) -> Result<crate::vcs::RemoteRefs, VcsError> {
+    running_git::refs_of_remote(at, remote)
+}
+
+pub(super) fn bring_commits(
+    at: &Path,
+    remote: &RemoteHandle,
+    ids: &[CommitId],
+) -> Result<(), VcsError> {
+    running_git::bring_commits(at, remote, ids)
 }
 
 pub(super) fn take_tags(

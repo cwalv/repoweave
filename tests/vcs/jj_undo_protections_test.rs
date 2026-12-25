@@ -7,7 +7,7 @@ use super::jj_undo_test::{at_primary, refused, said};
 use super::jj_write_race_test::{git, ok, write, Landing, APP};
 use crate::common::cli::describe;
 use crate::common::pause::Paused;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn commit(dir: &Path, path: &str, text: &str) {
     write(dir, path, text);
@@ -204,4 +204,56 @@ fn a_removal_of_the_clone_names_the_entry_whose_undo_goes_with_it_and_no_undo_of
     assert!(state.contains("cannot be undone"), "{list}");
     let undo = refused(&at_home(&["undo"]), "not-undone");
     assert!(!undo.contains(&format!("rwv undo {delete}")), "{undo}");
+}
+
+/// A workweave the log's last entry made, and where a repository in it that its
+/// member ignores would stand.
+fn made_with_a_place_for_a_clone(l: &Landing, at: &Path) -> PathBuf {
+    write(&l.app, ".git/info/exclude", "scratch/\n");
+    let create = ["workweave", "create", "--project", "proj", "other"];
+    ok(&l.rwv(&create).current_dir(at).output().unwrap());
+    let made = l.seat.with_file_name("proj--other");
+    let nest = made.join(APP).join("scratch/nest");
+    std::fs::create_dir_all(&nest).unwrap();
+    git(&nest, &["init", "-q", "-b", "main"]);
+    nest
+}
+
+/// What an undo would remove with the checkout it takes back, and no entry of
+/// the log holds: a repository somebody made there since.
+#[test]
+fn an_undo_leaves_a_checkout_that_holds_a_repository_nothing_else_has() {
+    let l = Landing::new();
+    let at = primary(&l);
+    let nest = made_with_a_place_for_a_clone(&l, &at);
+    commit(&nest, "work.txt", "only here\n");
+
+    let out = l.rwv(&["undo"]).current_dir(&at).output().unwrap();
+
+    let said = describe(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("clone scratch/nest: 1 commit (branch main)"),
+        "{said}"
+    );
+    assert!(nest.join("work.txt").exists(), "{said}");
+}
+
+/// Its remote names the commit by a tag alone, which the store does not record
+/// of a remote, so the removal goes by what the plan was answered.
+#[test]
+fn an_undo_goes_over_a_repository_whose_remote_has_it_all() {
+    let l = Landing::new();
+    let at = primary(&l);
+    let nest = made_with_a_place_for_a_clone(&l, &at);
+    commit(&nest, "work.txt", "published\n");
+    let remote = at.with_file_name("nest-remote.git");
+    let remote = remote.to_str().unwrap();
+    git(&nest, &["init", "-q", "--bare", remote]);
+    git(&nest, &["remote", "add", "origin", remote]);
+    git(&nest, &["push", "-q", "origin", "HEAD:refs/tags/rel"]);
+
+    ok(&l.rwv(&["undo"]).current_dir(&at).output().unwrap());
+
+    assert!(!nest.exists());
 }

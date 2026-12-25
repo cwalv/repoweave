@@ -5,7 +5,7 @@
 use super::{
     AbsentRemote, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History,
     MovedTag, PruningFetch, Publish, RawRefName, RemoteHandle, RestorePointMark, SavepointDrop,
-    SavepointFiling, Spelled, StoreView, Superseded, ToolReadiness, Unclaimed, Upstream, VcsError,
+    SavepointFiling, Spelled, StoreView, ToolReadiness, Unclaimed, Upstream, VcsError,
 };
 use super::{
     Annotation, BackupGuard, BackupName, BackupRead, BackupReading, BackupRestore, BringPlan,
@@ -157,17 +157,23 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     fn drop_savepoints(&self, key: &SavepointKey, which: SavepointDrop)
         -> Result<Effect, VcsError>;
 
+    /// What the refs of `remote` name, as it answers now. Writes nothing.
+    fn ask_remote(&self, remote: &RemoteHandle) -> Result<super::RemoteRefs, VcsError>;
+
+    /// Bring the store the commits `ids`, which `remote` answered that it has,
+    /// moving no ref and recording nothing.
+    fn bring_commits(&self, remote: &RemoteHandle, ids: &[CommitId]) -> Result<(), VcsError>;
+
     /// Fetch `only`'s remotes (every remote, when `only` is `None`), pruning
     /// what each no longer has and updating only remote-tracking branches:
     /// no local branch and no checkout moves. A copy whose new tip does not
     /// descend from its old one keeps the old tip as a restore point marked
-    /// superseded where `superseded` is `Kept`. `claim` is the proof that no
-    /// other rwv fetches into this store meanwhile.
+    /// superseded. `claim` is the proof that no other rwv fetches into this
+    /// store meanwhile.
     fn fetch(
         &self,
         claim: &crate::fetch_claim::FetchClaim,
         only: Option<&[RemoteHandle]>,
-        superseded: Superseded,
     ) -> Result<(PruningFetch, Effect), VcsError>;
 
     /// Move each of `tags` to the commit its remote has, which a fetch left

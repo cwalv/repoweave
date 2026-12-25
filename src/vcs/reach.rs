@@ -114,7 +114,7 @@ impl StoreView {
     }
 
     /// Every ref, and every checkout on no branch, with what it names.
-    fn every_ref(&self) -> Vec<(HeldAlone, Named)> {
+    pub(super) fn every_ref(&self) -> Vec<(HeldAlone, Named)> {
         let held = |kind, name: &str| HeldAlone {
             kind,
             name: name.to_owned(),
@@ -165,6 +165,7 @@ impl StoreView {
             let kind = match other.kind {
                 OtherKind::Tag => HeldKind::Tag,
                 OtherKind::SetAsideEdits => HeldKind::SetAsideEdits,
+                OtherKind::Listed => HeldKind::Listed,
                 OtherKind::Other => HeldKind::Other,
             };
             let name = match &other.names {
@@ -392,65 +393,155 @@ pub fn unpushed_on_each(
         .collect())
 }
 
-/// Everything `store` holds whose commits no branch of a remote it records a
-/// url for reaches, as last fetched: each ref outside those remotes' copies,
-/// each checkout on no branch, and each commit the VCS lists that no ref
-/// holds. A ref naming an object that is no commit
-/// counts whatever the remotes hold. Empty when every commit the store holds
-/// is on a remote.
+/// What a store's remotes count as holding.
+#[derive(Debug, Clone, Default)]
+pub struct RemotesHold {
+    /// Their branches as last fetched, too.
+    pub as_fetched: bool,
+    /// The id each of their refs names, as they answered just now.
+    pub answered: HashSet<String>,
+    /// Commits of theirs the store was brought since.
+    pub brought: Vec<CommitId>,
+}
+
+impl RemotesHold {
+    pub fn as_fetched() -> Self {
+        Self {
+            as_fetched: true,
+            ..Self::default()
+        }
+    }
+}
+
+/// What a store holds that no remote has, and how many commits only that
+/// reaches.
+#[derive(Debug, Clone, Default)]
+pub struct HeldBeyond {
+    pub refs: Vec<(HeldAlone, Named)>,
+    pub commits: usize,
+}
+
+/// [`held_beyond`] the remotes as last fetched, by name.
 pub fn held_by_no_remote(store: &Store, view: &StoreView) -> Result<Vec<HeldAlone>, VcsError> {
+    let held = held_beyond(store, view, &RemotesHold::as_fetched())?;
+    let mut seen = HashSet::new();
+    Ok(held
+        .refs
+        .into_iter()
+        .map(|(held, _)| held)
+        .filter(|held| seen.insert(held.clone()))
+        .collect())
+}
+
+/// Everything `store` holds whose commits nothing `remotes` hold reaches: each
+/// ref outside the copies of a remote it records a url for, each checkout on
+/// no branch, and each commit the VCS lists that no ref holds. A ref whose
+/// commit a remote names holds nothing alone, whatever either calls it, and
+/// nor does what it reaches. A ref naming an object that is no commit counts
+/// unless a remote names that object.
+pub fn held_beyond(
+    store: &Store,
+    view: &StoreView,
+    remotes: &RemotesHold,
+) -> Result<HeldBeyond, VcsError> {
     let fetched = view.remotes.iter().filter(|r| !r.urls.is_empty());
-    let counted: Vec<CommitId> = fetched
+    let copy_names: HashSet<String> = fetched
         .clone()
-        .flat_map(|r| r.copies.values().cloned())
-        .collect();
-    let counted_names: HashSet<String> = fetched
         .flat_map(|r| r.copies.keys().map(move |b| format!("{}/{b}", r.handle)))
         .collect();
     let candidates: Vec<(HeldAlone, Named)> = everything_held(store, view)?
         .into_iter()
-        .filter(|(held, _)| {
-            held.kind != HeldKind::RemoteCopy || !counted_names.contains(&held.name)
-        })
+        .filter(|(held, _)| held.kind != HeldKind::RemoteCopy || !copy_names.contains(&held.name))
         .collect();
-    let unreached = unreached(store, &candidates, counted)?;
+    let mut counted = remotes.brought.clone();
+    counted.extend(
+        commits_of(&candidates)
+            .into_iter()
+            .filter(|tip| remotes.answered.contains(tip.as_str())),
+    );
+    if remotes.as_fetched {
+        counted.extend(fetched.flat_map(|r| r.copies.values().cloned()));
+    }
+    let mut unreached = unreached(store, &candidates, counted)?;
+    // The refs a log keeps name every commit it ever wrote, blank ones too.
+    let kept = view.others.values().filter(|o| o.kind == OtherKind::Listed);
+    let kept: HashSet<&CommitId> = kept.filter_map(|other| other.names.commit()).collect();
+    let mut blank = HashSet::new();
+    for tip in &kept {
+        if let Some(commit) = unreached.get(*tip) {
+            if commit.message.is_empty() && is_blank(store, commit)? {
+                blank.insert(*tip);
+            }
+        }
+    }
+    unreached.retain(|id, _| !blank.contains(id));
+    let has_child: HashSet<&CommitId> = unreached.values().flat_map(|c| &c.parents).collect();
+    let only_stands_for = |kind| matches!(kind, HeldKind::CheckedOut | HeldKind::Listed);
     let held_tips: HashSet<&CommitId> = candidates
         .iter()
-        .filter(|(held, _)| held.kind != HeldKind::CheckedOut)
+        .filter(|(held, _)| !only_stands_for(held.kind))
         .filter_map(|(_, named)| match named {
-            Named::Commit(tip) if unreached.contains(tip) => Some(tip),
+            Named::Commit(tip) if unreached.contains_key(tip) => Some(tip),
             _ => None,
         })
         .collect();
-    let mut seen = HashSet::new();
-    Ok(candidates
+    let refs = candidates
         .iter()
         .filter(|(held, named)| match named {
-            Named::Object { .. } => true,
+            Named::Object { id, .. } => !remotes.answered.contains(id),
             Named::Commit(tip) => {
-                unreached.contains(tip)
-                    && (held.kind != HeldKind::CheckedOut || !held_tips.contains(tip))
+                unreached.contains_key(tip)
+                    && (!only_stands_for(held.kind) || !held_tips.contains(tip))
+                    && (!kept.contains(tip)
+                        || held.kind != HeldKind::Listed
+                        || !has_child.contains(tip))
             }
         })
-        .map(|(held, _)| held.clone())
-        .filter(|held| seen.insert(held.clone()))
-        .collect())
+        .cloned()
+        .collect();
+    Ok(HeldBeyond {
+        refs,
+        commits: unreached.len(),
+    })
+}
+
+/// Whether `commit` changes nothing its only parent, or none, holds.
+fn is_blank(store: &Store, commit: &CommitInfo) -> Result<bool, VcsError> {
+    let history = store.history();
+    match commit.parents.as_slice() {
+        [] => Ok(history.files(&commit.id)?.is_empty()),
+        [parent] => Ok(history.changed_paths(parent, &commit.id)?.is_empty()),
+        _ => Ok(false),
+    }
+}
+
+/// How many commits `at` reaches that no ref of `store` does.
+pub fn held_by_no_ref(store: &Store, view: &StoreView, at: &CommitId) -> Result<usize, VcsError> {
+    let refs = view.every_ref();
+    let excluding = refs
+        .into_iter()
+        .filter(|(held, _)| held.kind != HeldKind::CheckedOut)
+        .filter_map(|(_, named)| match named {
+            Named::Commit(tip) => Some(tip),
+            Named::Object { .. } => None,
+        })
+        .collect();
+    let range = Range {
+        to: vec![at.clone()],
+        excluding,
+        ..Range::default()
+    };
+    Ok(store.history().commits(&range)?.len())
 }
 
 fn unreached(
     store: &Store,
     refs: &[(HeldAlone, Named)],
     excluding: Vec<CommitId>,
-) -> Result<HashSet<CommitId>, VcsError> {
-    let to: BTreeSet<CommitId> = refs
-        .iter()
-        .filter_map(|(_, named)| match named {
-            Named::Commit(tip) => Some(tip.clone()),
-            Named::Object { .. } => None,
-        })
-        .collect();
+) -> Result<HashMap<CommitId, CommitInfo>, VcsError> {
+    let to: BTreeSet<CommitId> = commits_of(refs).into_iter().collect();
     if to.is_empty() {
-        return Ok(HashSet::new());
+        return Ok(HashMap::new());
     }
     let range = Range {
         to: to.into_iter().collect(),
@@ -461,7 +552,7 @@ fn unreached(
         .history()
         .commits(&range)?
         .into_iter()
-        .map(|c| c.id)
+        .map(|c| (c.id.clone(), c))
         .collect())
 }
 
@@ -519,7 +610,7 @@ pub fn unreachable_from(
     let mut names: Vec<HeldAlone> = mine
         .into_iter()
         .filter(|(_, named)| match named {
-            Named::Commit(tip) => absent.contains(tip) || unreached.contains(tip),
+            Named::Commit(tip) => absent.contains(tip) || unreached.contains_key(tip),
             Named::Object { id, .. } => !their_objects.contains(id),
         })
         .map(|(held, _)| held)

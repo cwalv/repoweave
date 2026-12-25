@@ -651,9 +651,9 @@ pub enum Commands {
         /// workweave delete --discard-unlanded` does: each is kept as a restore point first
         #[arg(long)]
         discard_unlanded: bool,
-        /// With `--continue`, retire the workweave even if a store nested in one of its
-        /// checkouts holds what no remote is confirmed to have, as `rwv workweave delete
-        /// --discard-unpublished` does
+        /// With `--continue`, retire the workweave even if a repository nested in one of its
+        /// checkouts holds what no remote is confirmed to have, edits included, for good, as
+        /// `rwv workweave delete --discard-unpublished` does
         #[arg(long)]
         discard_unpublished: bool,
         /// With `--continue`, retire the workweave even if its root holds entries nothing

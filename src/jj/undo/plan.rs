@@ -13,7 +13,7 @@ use crate::jj::{checkout, failed, gix_at, JjVcs, OrFailed};
 use crate::oplog::entry::{Entry, Seen};
 use crate::oplog::Change;
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::{CommitId, On, RawRefName, Registered, VcsError};
+use crate::vcs::{CommitId, NestedHolds, On, RawRefName, Registered, VcsError};
 use std::path::{Path, PathBuf};
 
 /// How the entry whose changes are planned stands, which decides what may be
@@ -320,17 +320,18 @@ struct Slots {
     edits_left: Vec<EditsLeft>,
 }
 
-/// Why the checkout `reg`, which is to go, cannot.
-fn cannot_go(
+/// What each repository in the checkout `reg`, which is to go, holds that may
+/// go with it; or why it cannot.
+fn may_go(
     repo: &str,
     reg: &Registered,
     said: &Said,
     judged: &Judged,
-) -> Result<Option<Obstacle>, VcsError> {
+) -> Result<Result<Vec<NestedHolds>, Obstacle>, VcsError> {
     let dir = reg.dir.clone();
     let in_repo = |why| {
         let repo = repo.to_owned();
-        Ok(Some(Obstacle::InRepo { repo, why }))
+        Ok(Err(Obstacle::InRepo { repo, why }))
     };
     if let Some((_, making)) = half_made(reg) {
         let paths = making::put_in(&dir)?;
@@ -338,7 +339,7 @@ fn cannot_go(
             return in_repo(Refused::NotFinished { dir, paths });
         }
         return match making.is_as_registered(&dir)? {
-            true => Ok(None),
+            true => Ok(Ok(Vec::new())),
             false => in_repo(Refused::CheckoutMoved { dir }),
         };
     }
@@ -381,7 +382,7 @@ fn cannot_go(
         &dir,
         None,
     );
-    Ok(nested.err().map(|e| Obstacle::Nested {
+    Ok(nested.map_err(|e| Obstacle::Nested {
         why: format!("{e:#}"),
     }))
 }
@@ -438,6 +439,7 @@ fn slots(
         dir: dir.to_path_buf(),
         on: on.clone(),
         held: held.clone(),
+        let_go: Vec::new(),
     };
     let all = said(changes)?;
     for one in &all {
@@ -455,11 +457,14 @@ fn slots(
                     return Err(failed(what, "its HEAD names nothing"));
                 };
                 found.apart.push(name.clone());
-                match reg.gone {
-                    true => {}
-                    false => obstacles.extend(cannot_go(repo, reg, one, judged)?),
+                let mut leaves = slot(name, dir, &on, &one.takes);
+                if !reg.gone {
+                    match may_go(repo, reg, one, judged)? {
+                        Ok(let_go) => leaves.let_go = let_go,
+                        Err(obstacle) => obstacles.push(obstacle),
+                    }
                 }
-                found.leaving.push(slot(name, dir, &on, &one.takes));
+                found.leaving.push(leaves);
             }
             (_, Some(_)) => {
                 let whole = named.filter(|(_, reg)| !reg.gone && !is_half_made(reg));

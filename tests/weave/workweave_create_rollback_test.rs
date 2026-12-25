@@ -252,6 +252,48 @@ fn a_commit_made_in_a_whole_detached_checkout_while_a_later_one_fails_is_kept() 
     a_commit_is_kept("reference", LIB, &format!("cd ../app; {COMMIT}; exit 1"));
 }
 
+/// A repository a person clones into the checkout of the app while the checkout
+/// of `making` is made, and commits in: it stays whole and is named, whether or
+/// not the app ignores the directory it is in.
+fn a_clone_is_kept(making: &str) {
+    for nest in ["scratch/nest", "nest"] {
+        let weave = Weave::new("owned");
+        let exclude = weave.store(APP).join(".git/info/exclude");
+        std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+        std::fs::write(exclude, "scratch/\n").unwrap();
+        let from = weave.store(LIB);
+        let from = from.display();
+        let clone = format!("git clone -q '{from}' {nest} && cd {nest}");
+        weave.meanwhile(making, &format!("cd ../app; {clone}; {COMMIT}; exit 1"));
+
+        let said = weave.create_fails();
+
+        let checkout = weave.seat.join(APP);
+        let clone = checkout.join(nest);
+        let mine = std::fs::read_to_string(clone.join("mine.txt"));
+        assert!(mine.is_ok_and(|text| text.contains(TYPED)), "{said}");
+        let stays = format!("{} stays", checkout.display());
+        assert!(said.contains(&stays), "{said}");
+        let named = format!("clone {nest}: 1 commit (branch main)");
+        assert!(said.contains(&named), "{said}");
+        let away = weave.of.workspace.with_file_name("moved-out");
+        std::fs::rename(&clone, &away).unwrap();
+        weave.leads_out(&said);
+        let kept = common::git_in(&away, &["log", "-1", "--format=%s"]);
+        assert_eq!(kept, "mine");
+    }
+}
+
+#[test]
+fn a_clone_made_in_a_checkout_whose_hook_then_fails_is_kept() {
+    a_clone_is_kept(APP);
+}
+
+#[test]
+fn a_clone_made_in_a_whole_checkout_while_a_later_one_fails_is_kept() {
+    a_clone_is_kept(LIB);
+}
+
 #[cfg(unix)]
 fn writable_again(dir: &Path) {
     use std::os::unix::fs::PermissionsExt;

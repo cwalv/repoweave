@@ -256,6 +256,8 @@ impl JjStore {
 
     fn read(&self) -> Result<StoreView, VcsError> {
         let repo = self.repo()?;
+        // There no checkout of git's has a log that lists what `refs/jj/` keeps.
+        let is_a_clone_of_jjs = self.common_dir.ends_with(Path::new(".jj/repo/store/git"));
         let config = repo.config_snapshot();
         let settings = Settings {
             file: config.plumbing(),
@@ -329,7 +331,17 @@ impl JjStore {
             } else if name.starts_with(&format!("{RWV_REF_ROOT}/")) {
                 self.keep_ref(&repo, &mut kept, &name, id);
             } else if name.starts_with("refs/jj/") {
-                continue;
+                if !is_a_clone_of_jjs {
+                    continue;
+                }
+                if let Named::Commit(at) = named(&repo, id) {
+                    let other = OtherRef {
+                        kind: OtherKind::Listed,
+                        name: at.short().to_owned(),
+                        names: Named::Commit(at),
+                    };
+                    view.others.insert(name, other);
+                }
             } else {
                 let (kind, shown) = match name.strip_prefix("refs/tags/") {
                     Some(tag) => (OtherKind::Tag, tag.to_owned()),
@@ -802,9 +814,16 @@ impl StoreOps for JjStore {
         &self,
         claim: &crate::fetch_claim::FetchClaim,
         only: Option<&[RemoteHandle]>,
-        superseded: crate::vcs::Superseded,
     ) -> Result<(crate::vcs::PruningFetch, Effect), VcsError> {
-        by_git::fetch(&self.run_in()?, claim, only, superseded)
+        by_git::fetch(&self.run_in()?, claim, only)
+    }
+
+    fn ask_remote(&self, remote: &RemoteHandle) -> Result<crate::vcs::RemoteRefs, VcsError> {
+        by_git::refs_of_remote(&self.run_in()?, remote)
+    }
+
+    fn bring_commits(&self, remote: &RemoteHandle, ids: &[CommitId]) -> Result<(), VcsError> {
+        by_git::bring_commits(&self.run_in()?, remote, ids)
     }
 
     fn take_tags(
@@ -1060,6 +1079,16 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         &self,
         c: crate::vcs::Checkout,
         seen: &crate::vcs::CheckoutView,
+        key: Option<&crate::vcs::RecordKey>,
+    ) -> Result<crate::vcs::Removed, VcsError> {
+        self.remove_checkout_letting_go(c, seen, &[], key)
+    }
+
+    fn remove_checkout_letting_go(
+        &self,
+        c: crate::vcs::Checkout,
+        seen: &crate::vcs::CheckoutView,
+        let_go: &[crate::vcs::NestedHolds],
         _key: Option<&crate::vcs::RecordKey>,
     ) -> Result<crate::vcs::Removed, VcsError> {
         let dir = c.dir().to_path_buf();
@@ -1069,6 +1098,10 @@ impl crate::vcs::LinkedCheckouts for JjStore {
             return Err(failed("remove a checkout", "the store lives in it"));
         }
         self.require_registration_of(&dir, &private)?;
+        if let Some(nested) = self.nested() {
+            let stores = nested.removed_with(&dir)?;
+            crate::vcs::refuse_over_nested(&super::JjVcs, &dir, &stores, let_go)?;
+        }
         let _hold = super::pending::enter(&self.repo()?)?;
         if private.join("locked").exists() {
             return Err(match Making::of(&private) {

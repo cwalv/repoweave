@@ -57,7 +57,7 @@ Each flag lifts one clause and names what it gives up:
 | `--discard-uncommitted` | the dirt refusal | each checkout's uncommitted edits as a commit on its HEAD, then the restore point |
 | `--delete-remote` | nothing: it also deletes each push branch of what belongs that has landed on the target's remote-tracking branch | its tip, locally |
 | `--delete-remote-unlanded <repo>` | the landed condition on that repo's push branch, an open pull request head included; needs `--discard-unlanded`; never the push branch of a declared-mode project branch (record it as a feature first) | its tip, as a restore point; leased to the fetched tip |
-| `--discard-unpublished` | the stores' refusal below | nothing: it goes with the store, and lists what went |
+| `--discard-unpublished` | the stores' refusal below, over the edits in a nested repository too | nothing: it goes with the store, for good, and lists what went |
 
 No flag lifts clause 2 or 4. A pinned branch survives `--discard-unlanded`, and a branch
 with dependents is refused outright, since its dependents would be left targeting
@@ -111,36 +111,50 @@ refuses.
 A member's checkout is a worktree of a store, and so is each submodule inside a
 checkout. Removing the checkout in the primary weave destroys the store, since the clone
 is the repo's only copy. In a workweave, the worktree goes and the shared store stays,
-but a submodule store a workweave's checkout keeps goes with it. In both cases nothing
+but a submodule store a workweave's checkout keeps goes with it, and so does a repository
+somebody cloned or made inside the checkout. In both cases nothing
 else holds what the store holds that no remote has.
 
-So before it removes a store, rwv asks **every store it removes**, a submodule store
-checked out or not included, what it holds that no remote-tracking branch of a remote the
+So before it removes a store, rwv asks **every store it removes**, what it holds that no remote-tracking branch of a remote the
 store has reaches: a branch, a tag, a restore point, an operation's starting state, edits the VCS set
-aside, a checked-out commit on no branch. It first fetches those remotes, so the answer
-is what the remotes hold now. The exception is a nested store that holds only what it
+aside, a checked-out commit on no branch. What one of the remotes names itself, by a tag
+no branch reaches or a branch of its own, is no store's alone. It asks the remotes first,
+so the answer is what they hold now; a nested repository's own refs stay as they are while
+it is asked. The exception is a nested store that holds only what it
 fetched: no ref but branches and remote-tracking branches, each reached by its
 remote-tracking branches as last fetched, and a record of where its checkout stood that
 names only clones, checkouts and resets to fetched commits. A submodule nothing was
 committed, set aside or tagged in is judged without reaching its remote, so deleting or
 retiring a workweave over an untouched submodule works with the network down. A repository
-committed as a gitlink that `.gitmodules` does not describe is a store like any other.
+committed as a gitlink that `.gitmodules` does not describe is a store like any other, and
+so is each repository in the checkout's files, bare or not, whether or not the checkout
+ignores the directory it is in.
+
+What such a repository has not committed counts too: an edit or an untracked file in one
+refuses as its commits do. Files that repository itself ignores do not count. A linked
+worktree of a repository outside the checkout is asked for its edits, and for the commits
+its detached HEAD stands on that no ref reaches, since every other commit stays where that
+repository is. One rwv cannot read counts as holding something. An operation stopped in
+one refuses whatever the flags, until its own continue or abort ends it.
+
 The removal refuses before it changes anything in two cases:
 
 - **`dropped-repo-has-unique-commits`**: the store holds work no remote has. The refusal
-  names each item, with the submodule's path where it is inside one. Publish or merge the
-  work, take back set-aside edits, or drop a restore point you do not want with
+  names each item, and gives each nested repository a line: its path, how many commits,
+  how many edited and untracked files, the first few by name. Publish or merge the work, take back set-aside edits, or drop a restore point you do not want with
   `rwv restore-point drop`.
 - **`remotes-unconfirmed`**: a remote did not answer, so the comparison cannot be made.
   Run the removal again when it answers, or remove the member and keep its clone with
   `rwv member remove <repo>` without `--delete`.
 
 `--discard-unpublished` lets the removal go on with the work no remote holds, judged
-against the remotes as last fetched, and lists what went. On `rwv land` it is accepted only
+against the remotes as last fetched, and lists what went. In a nested repository it lets
+the edits go too, for good: the one flag of the removal verbs that does. What appears in
+such a repository after the list is printed refuses, since nobody consented to it. On `rwv land` it is accepted only
 with `--continue`, at the retire stop that listed what the stores hold; anywhere else it is
 refused (`inapplicable-flag`). No restore point is kept for it,
 because the restore point would be inside the store being removed. A removal that touches no
-submodule store asks no remote at all.
+store asks no remote at all.
 
 A sync or landing that would prune a member the new entries drop, and meets either
 refusal, still completes. A sync or pull that adds a member makes its checkout only after

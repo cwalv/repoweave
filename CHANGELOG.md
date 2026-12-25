@@ -107,6 +107,32 @@ other even after the link was gone. Deleting either is now refused and
 `rwv doctor` reports it; `rwv doctor --fix` records each at its own directory
 again.
 
+### Fixed: `rwv workweave delete` no longer takes a clone you made inside a checkout
+
+A repository cloned or made inside a member's checkout went with the
+workweave, unpushed commits and all: without a word where the member ignored
+its directory, and under `--discard-uncommitted` with a line saying it was kept,
+though the restore point held none of it. `rwv workweave delete`, `rwv land
+--retire` and `rwv member remove --delete` now ask such a repository what they
+ask a submodule. They refuse while it holds commits, tags, stashes, edits or
+untracked files no remote has (`dropped-repo-has-unique-commits`), one line for
+each repository. A repository whose commits are all on its remote, a tag no
+branch reaches included, goes as before; so does a mirror, a shallow clone or a
+clone jj made. A rollback or abort that meets one keeps the checkout and
+names it. A repository a test run left under `target/` counts too.
+
+`--discard-unpublished` now also lets go the edits in a nested repository, a
+submodule's included, for good and with no restore point. Edits in a submodule
+used to refuse under every flag.
+
+### Fixed: finishing a removal that was cut short leaves files you put there since
+
+Where a kill stopped rwv part way through removing a checkout, and you had
+cleared the folder that was left and started something new in it,
+`rwv doctor --fix`, `rwv land --continue` and `rwv abort` deleted that too. They
+now leave a folder that is not empty and say to move it away; run again after
+that, each finishes as before.
+
 ### Changed: `rwv status` leaves a checkout whose branch moved as it stands
 
 Where something outside a checkout had moved its branch, `rwv status` used to

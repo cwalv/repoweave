@@ -9,7 +9,7 @@
 
 When a verb removes a checkout, it may remove an object store with it: the
 primary's clone of a member is the store every workweave's checkout is linked
-into, and a checkout can hold stores nested inside it (git: submodule clones).
+into, and a checkout can hold stores nested inside it (git: submodule clones, and any repository somebody made in its files).
 Everything such a store holds that no remote has is gone once it is removed.
 This page is the contract for the judgment that stands in front of every
 removal, in `src/sync.rs` (`plan_checkout_removal`, `judge_removed_stores`)
@@ -117,13 +117,22 @@ recorded, so the same line finishes a run that was killed.
 
 `NestedCheckouts::removed_with`, reached through the store's `StoreOps::nested`,
 lists every store nested in a checkout at any depth, checked out or not: each gitlink of the index whose path holds a repository,
-whether or not the submodule file describes it, then each repository under the
-checkout's `modules` directory and each found store's, and where the checkout is
+whether or not the submodule file describes it, each other repository in the
+checkout's files (`src/git/nested.rs` walks them, ignored directories included, and
+leaves out a bare one the checkout tracks as files of its own), then each repository under
+the checkout's `modules` directory and each found store's, and where the checkout is
 its own store, each linked worktree's. A checkout that no longer stands has no
 index to read: a workweave whose directory is gone is judged by the stores its
 store keeps for its record (`NestedCheckouts::kept_for`, git: every repository
 under the `modules` directory of the worktree registration), which go with the
-record. A store whose backend makes no nested checkouts has none to list. `judge_stores_kept_for_gone` runs that judgment, and the retire reads
+record. Each is listed with what of it goes (`NestedGoes`): the store; the store, holding
+only what it fetched; the working tree alone, for a linked worktree and a checkout whose
+store lies outside, whose edits and detached HEAD are asked for; or nothing readable, with
+git's reason. Git reads past a repository it cannot read to the one around it, so an answer
+counts only where git's root is the directory asked about. A clone jj made without `.git`
+beside its files is listed by its store below `.jj`, with the files no commit under
+`refs/jj/keep/` holds as they stand: jj takes edits in only when it next runs. That is read
+through a scratch index and object directory, and jj is not run. A store whose backend makes no nested checkouts has none to list. `judge_stores_kept_for_gone` runs that judgment, and the retire reads
 the branch the record has checked out through `StoreView::registration` in place
 of the workspace state that went with the directory.
 
@@ -131,45 +140,71 @@ A workweave checkout that is itself a standalone store, with no primary-side
 clone to compare against, is refused (`clone-topology`, `RefusalKind::CloneTopology`) rather than removed:
 nothing has established that its objects exist anywhere else.
 
+### The engine's own refusal
+
+`LinkedCheckouts::remove_checkout` asks the same of every store `removed_with` lists,
+through `vcs::refuse_over_nested`, and refuses `Why::HoldsNested` before it writes
+anything. It asks no remote, so it judges against the remotes as last fetched, and a
+rollback, an abort or a prune that judged nothing keeps the checkout and names the
+repository. A verb that judged first hands what it read, `NestedHolds` for each store as
+last fetched, to `remove_checkout_letting_go`: all of it is by then answered for by a remote
+or consented to. What the engine reads that is not in it, a ref elsewhere, an edited file with
+another size or time, a repository made since, refuses. git's removal marker names each
+judged store with what its refs named, and when it was judged, so finishing a removal a
+kill cut short refuses only over what is newer. A removal that moves the repo's own clone
+away (`Removal::Store`) calls `refuse_over_nested` itself.
+
+The walk reads each directory of the checkout once, `target` and `node_modules`
+included, which the removal goes on to read again to delete it.
+
 ## The order of the judgment
 
 `judge_removed_stores`, for the stores a removal removes:
 
 0. **Leave out a store that holds only what it fetched.** A nested store for
-   which `NestedStore::fetched_only` is true, as both lists report it (refs
+   which `goes` is `NestedGoes::OnlyFetched`, as both lists report it (refs
    only branches and remote-tracking branches, and a record of where its checkout stood that
    reaches back to its first entry and names only clones, checkouts and resets
-   to commits its remote-tracking branches reach) is neither fetched nor judged:
+   to commits its remote-tracking branches reach) is not asked for its commits, only for its edits:
    no remote's answer changes what removing it loses. The answer is false where
    the record is missing, expired in part, or names anything else. A commit,
    amend, merge, rebase, pull, cherry-pick or patch counts as made in it. The
    clone's own store is never excused this way.
-1. **Fetch every store, then judge.** `refresh_remotes` runs a pruning fetch
-   into each store: the clone's own through `fetch::pruning_fetch`, which keeps
-   the superseded tips it sees, and a nested store through
-   `fetch::refreshing_fetch`, which writes only remote-tracking branches and
-   forgets them, since nothing rwv can drop may be left in a store about to be
-   removed. A remote that did not answer is named (`remote`, cause).
+1. **Ask the remotes, then judge.** The clone's own store is fetched through
+   `fetch::pruning_fetch`, which keeps the superseded tips it sees. A nested one is
+   never fetched that way: in a mirror a pruning fetch overwrites the refs somebody
+   made. `StoreOps::ask_remote` reads what each remote's refs name (git:
+   `ls-remote`), and only where that does not settle it `StoreOps::bring_commits`
+   brings the tips of the remote's branches, moving no ref; into a shallow store, only
+   those it has a copy of, since any other would bring the history it was cut from.
+   Stores are asked side by side. A remote that did not answer is named (`remote`, cause).
 2. **A remote that did not answer refuses.** Without `--discard-unpublished` a
    store whose remotes could not all be confirmed refuses, even where what it
    holds cannot be read, as
    `remotes-unconfirmed` (`RefusalKind::RemotesUnconfirmed`), because what it
    holds that no remote has cannot be told. What a remote has is judged against
    the remotes as they answer now, never against a stale fetch.
-3. **Read what is held.** `vcs::reach::held_by_no_remote` is read for each store; a
+3. **Read what is held.** `vcs::reach::held_beyond` is read for each store, against
+   what its remotes answered (`RemotesHold`): a ref is the store's own where no remote
+   names its commit and no branch of one reaches it. A nested checkout's edits are
+   those `uncommitted::edits_beside_drift` leaves: what a moved branch left behind is in
+   a commit. A
    store that cannot be listed or read refuses as
    `dropped-repo-has-unique-commits` (`RefusalKind::DroppedRepoHasUniqueCommits`)
    rather than being assumed empty.
 4. **Refuse what is held.** Anything held refuses as
-   `dropped-repo-has-unique-commits`, naming each item (and the nested store it
-   is in) and the ways to keep it: publish it, commit what was set aside, put a
+   `dropped-repo-has-unique-commits`, naming each item of the clone's own store, one
+   line for each nested one (`vcs::nested_lines`, which past five lines folds only those
+   with nothing but edits), and the ways to keep it: publish it, commit what was set aside, put a
    commit on no branch on one, drop
    the backups it names (`rwv restore-point drop`), or remove with
    `--discard-unpublished`.
 5. **`--discard-unpublished` removes both**, and a list of stores that could not
    be listed refuses without it (`dropped-repo-has-unique-commits`) and is
    removed with it. It lets a removal go past an
-   unconfirmed remote and past held items, and names what goes on stderr. It is
+   unconfirmed remote and past held items, a nested repository's edits included
+   (`DISCARD_UNPUBLISHED_LETS_EDITS_GO`), and names what goes on stderr. An operation
+   stopped in a nested checkout refuses under it too. It is
    `DiscardUnpublishedConsent`, minted only from that flag in `src/cli/consent.rs`
    (`from_flag`, `pub(in crate::cli)`), so no removal path carries the consent
    without the operator having typed the flag; nothing else discards.
@@ -201,7 +236,7 @@ way to remove it.
 
 ## What it does not judge
 
-- Edits in the working tree: the checkout's view is read beside it, which refuses
+- Edits in the checkout's own working tree: its view is read beside it, which refuses
   with its own state (`JudgedCheckout::held_by_edits_alone`), with the store variant of the
   choices where the removal removes a store.
 - Whether a branch's commits are landed. That is the deletion rule

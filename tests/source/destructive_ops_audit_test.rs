@@ -485,7 +485,11 @@ const ALLOWLIST: &[Allowed] = &[
         file: "git/linked.rs",
         pattern: "\"worktree\", \"remove\"",
         count: 4,
-        callers: &[("remove_linked", 4), ("drop_gone", 4)],
+        callers: &[
+            ("remove_linked", 3),
+            ("remove_linked_letting_go", 2),
+            ("drop_gone", 4),
+        ],
         justification: "remove_checkout and its recover, under the bracket \
             in the store's shared state. NOTE the `--force`: git removes a \
             DIRTY worktree, so the removal keeps first, in one reported \
@@ -496,8 +500,13 @@ const ALLOWLIST: &[Allowed] = &[
             planned against. recover finishes a killed removal only where \
             HEAD stands where the marker read it (else `Moved`), and keeps \
             first anything written since the keep-first restore point, path by \
-            path, before deleting it. Every caller reaches it through \
-            workweave::remove_linked: (1) workweave::release_checkout, the \
+            path, before deleting it. A repository nested in the checkout, \
+            whose content no restore point keeps, refuses it while that \
+            holds what no remote has; only the callers of \
+            workweave::remove_linked_letting_go, (1) and (2) here, hand in \
+            the ones the operator was named and consented to lose. Every \
+            other caller reaches it through workweave::remove_linked, which \
+            hands in none: (1) workweave::release_checkout, the \
             one release of a workweave's member checkout, from \
             delete_workweave's member loop behind the dirty refusal unless \
             --discard-uncommitted and the detached-commits refusal unless \

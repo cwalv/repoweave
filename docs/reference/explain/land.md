@@ -110,8 +110,9 @@ nothing could be landed into. Then, under an op record:
    was the directory the verb ran in, the last line names the workspace to
    continue in. Entries of the workweave's root that nothing declares
    disposable stop the retire after the landing, listed, with the workweave
-   in place (`unrecognized-root-entries`); so does a submodule store holding
-   what no remote is confirmed to have. `rwv land --continue` retires it once
+   in place (`unrecognized-root-entries`); so does a store nested in a
+   checkout, a submodule's or a clone's somebody made there, holding what no
+   remote is confirmed to have. `rwv land --continue` retires it once
    nothing refuses, or with the flag the stop names. An untracked file in a
    checkout stops it as `edits` `dirty`, listing each path: generated output a
    repo should never hold goes in that repo's `.gitignore`, and work to keep
@@ -479,8 +480,8 @@ rwv land --continue [--allow-member-change <repo>]... [--keep <yours|incoming|te
   detached HEAD or a branch, is refused whatever the flags: move it out of the
   workweave.
 - `--discard-unpublished` — with `--continue`, only at a retire stopped over
-  what a submodule store of its checkouts holds that no remote is confirmed to
-  have: retire it anyway, as `rwv workweave delete --discard-unpublished` does.
+  what a repository nested in its checkouts holds that no remote is confirmed to
+  have, edits included: retire it anyway, with no restore point of it, as `rwv workweave delete --discard-unpublished` does.
   Anywhere else it is refused (`inapplicable-flag`).
 
 Run `rwv land --help` for the full clap surface.

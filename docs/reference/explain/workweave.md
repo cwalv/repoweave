@@ -215,9 +215,14 @@ Refuses, before it changes anything, if:
   `rwv abort`, ends it. An operation whose project checkout directory is gone
   is ended by this delete, since abort cannot restore it; a member stopped in
   its own rebase still refuses.
-- A store nested in a checkout (a submodule's) **holds what no remote is
-  confirmed to have** (`dropped-repo-has-unique-commits`), or a remote does not
-  answer (`remotes-unconfirmed`). Push it, or pass `--discard-unpublished`.
+- A repository nested in a checkout (a submodule's, or one somebody cloned or
+  made inside it, in an ignored directory too) **holds what no remote is
+  confirmed to have**, edits and untracked files included
+  (`dropped-repo-has-unique-commits`), or a remote does not answer
+  (`remotes-unconfirmed`). Commit and push it, move the repository out of the
+  checkout, or pass `--discard-unpublished`. The refusal names each repository
+  in one line: how many commits, edited files and untracked files, the first
+  few by name.
 - The workweave's branch is a feature other branches' records land into
   (`target` `dependents`), or is checked out in another workspace (`checkout`).
   Land the feature with `rwv land --retire`, which records each dependent as
@@ -264,8 +269,10 @@ declared branch never belongs, so `main` and a release line's member branches
 are never touched. When anything survives the exit status is **3**, and
 `--json` lists what survived and why.
 
-**`--discard-unpublished`** waives the nested-store refusal, listing what goes;
-no restore point is kept, since it would go with the store.
+**`--discard-unpublished`** waives the nested-repository refusal for all of them
+at once, listing what goes, commits and edits alike. It is the one flag here by
+which edits go for good: no restore point is kept, since it would go with the
+repository. What appears in one after the list is printed refuses.
 
 **`--discard-uncommitted`** waives the `edits` `dirty` refusal; **`--discard-unlanded`**
 waives the detached-commits refusal and lifts clause 1 for every branch of the

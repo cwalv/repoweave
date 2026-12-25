@@ -63,6 +63,9 @@ pub enum OtherKind {
     Tag,
     /// Uncommitted edits the VCS keeps aside from the working copy.
     SetAsideEdits,
+    /// One that only keeps a commit another tool lists to its user (git: a
+    /// `refs/jj/keep/` ref).
+    Listed,
     Other,
 }
 
@@ -75,6 +78,26 @@ pub enum Named {
         id: String,
         kind: String,
     },
+}
+
+/// What the refs of a remote name, as it answered.
+#[derive(Debug, Clone, Default)]
+pub struct RemoteRefs {
+    /// The tip of each of its branches; in a store with a cut history, of each
+    /// the store has a copy of, since any other brings the history it was made
+    /// without.
+    pub branches: Vec<CommitId>,
+    /// The id of everything a ref of it names, and of what a tag object tags.
+    pub ids: std::collections::HashSet<String>,
+}
+
+impl Named {
+    pub fn commit(&self) -> Option<&CommitId> {
+        match self {
+            Self::Commit(id) => Some(id),
+            Self::Object { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

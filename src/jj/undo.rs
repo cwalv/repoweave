@@ -41,6 +41,8 @@ pub(super) struct Slot {
     /// The commit all its files and its index are kept as, where they are not
     /// what `on` has.
     pub(super) held: Option<CommitId>,
+    /// What each repository in it held as the undo was planned, which may go.
+    pub(super) let_go: Vec<crate::vcs::NestedHolds>,
 }
 
 impl Slot {
@@ -142,7 +144,10 @@ impl Slot {
         if let Some(goes) = self.came_since(&seen)? {
             say(goes)?;
         }
-        if let Some(kept) = linked.remove_checkout(checkout, &seen, None)?.kept {
+        if let Some(kept) = linked
+            .remove_checkout_letting_go(checkout, &seen, &self.let_go, None)?
+            .kept
+        {
             eprintln!(
                 "rwv: what {} held is kept as restore point {} (`rwv restore-point list`)",
                 self.dir.display(),

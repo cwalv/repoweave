@@ -196,7 +196,7 @@ pub(crate) fn pruning_fetch(
         if let Some(absent) = add {
             views.store_write(vcs, dir, |store, _| store.add_remote(absent))?;
         }
-        fetch_under(claim, vcs, views, dir, None, crate::vcs::Superseded::Kept)
+        fetch_under(claim, vcs, views, dir, None)
     })
 }
 
@@ -274,11 +274,10 @@ fn fetch_under(
     views: &crate::views::Views,
     dir: &Path,
     only: Option<&[crate::vcs::RemoteHandle]>,
-    superseded: crate::vcs::Superseded,
 ) -> anyhow::Result<Fetched> {
     let before = views.store(vcs, dir)?;
     let (mut fetch, effect) = views.store_write(vcs, dir, |store, _| {
-        let (fetch, effect) = store.fetch(claim, only, superseded)?;
+        let (fetch, effect) = store.fetch(claim, only)?;
         Ok(((fetch, effect.clone()), effect))
     })?;
     let tags = settle_moved_tags(
@@ -350,26 +349,6 @@ impl TagMoveOutput {
     }
 }
 
-/// A pruning fetch of every remote of the repo at `dir` that writes nothing
-/// but its remote-tracking branches.
-pub(crate) fn refreshing_fetch(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-) -> anyhow::Result<Fetched> {
-    FetchClaim::hold(vcs, views, dir, |claim| {
-        views.waited_over(&[dir.to_path_buf()]);
-        fetch_under(
-            claim,
-            vcs,
-            views,
-            dir,
-            None,
-            crate::vcs::Superseded::Forgotten,
-        )
-    })
-}
-
 /// A pruning fetch of only the remotes `remotes` names.
 pub(crate) fn pruning_fetch_of(
     vcs: &dyn Vcs,
@@ -379,14 +358,7 @@ pub(crate) fn pruning_fetch_of(
 ) -> anyhow::Result<Fetched> {
     FetchClaim::hold(vcs, views, dir, |claim| {
         views.waited_over(&[dir.to_path_buf()]);
-        fetch_under(
-            claim,
-            vcs,
-            views,
-            dir,
-            Some(remotes),
-            crate::vcs::Superseded::Kept,
-        )
+        fetch_under(claim, vcs, views, dir, Some(remotes))
     })
 }
 

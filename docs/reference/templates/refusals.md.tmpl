@@ -438,12 +438,16 @@ holds whose commits no remote-tracking branch of a remote it has reaches,
 each named: a branch, a tag, a [restore point](../explanation/destructive-operations.md),
 an operation's starting state, edits the VCS set aside, a checked-out commit on
 no branch, or a commit on no branch that the VCS lists all the same (jj: one on no
-bookmark). Every submodule store the removal removes is asked the same,
-checked out or not: each inside the clone, and each a workweave's checkout
-keeps, which `rwv workweave delete` and `rwv land --retire` remove too. What
-it holds is named with the submodule's path, or, for a store with no
-checkout, the store's path. The remotes are fetched first, so the comparison
-is with what they hold now; a remote that does not answer is
+bookmark). Every nested store the removal removes is asked the same,
+a submodule's, checked out or not, and that of a repository somebody cloned or
+made inside the checkout, in an ignored directory too: each inside the clone,
+and each a workweave's checkout keeps, which `rwv workweave delete` and `rwv
+land --retire` remove too. Edits and untracked files in one count as its commits do.
+Each is one line: the path of the nested repository, or, for a store with no checkout,
+the store's path; then how many commits, how many edited and untracked files, the first
+few by name, or why it could not be read. The remotes are asked first, so the comparison
+is with what they hold now, and what a ref of a remote names, a tag's commit included, is
+that remote's; a remote that does not answer is
 [`remotes-unconfirmed`](#remotes-unconfirmed). In a workweave, it is also a
 worktree tip the canonical clone does not contain.
 
@@ -467,7 +471,8 @@ work that is genuinely unwanted is deleted with the VCS (the branch or tag
 deleted, the set-aside edits dropped), so the loss is a deliberate act, or
 let go whole with `--discard-unpublished` (`rwv member remove <repo> --delete
 --discard-unpublished`, `rwv workweave delete <name> --discard-unpublished`,
-`rwv land --continue --discard-unpublished`), which lists what went; the
+`rwv land --continue --discard-unpublished`), which lists what went and keeps no
+restore point of it, the edits in a nested repository included; the
 refusal prints the line for the verb that met it. A retire this refuses
 leaves the landing done and the workweave in place, and `rwv land
 --continue` retires it once nothing refuses. A
@@ -547,8 +552,7 @@ undo --list` lists all of them.
 ### `remotes-unconfirmed`
 
 **Condition.** Removing a checkout would destroy a store — the clone in the
-primary weave, or a submodule store inside it or kept by a workweave's
-checkout — and fetching one of that store's remotes failed: the remote is
+primary weave, or a store nested in it or in a workweave's checkout — and one of that store's remotes did not answer: it is
 offline, gone, or refused.
 
 **Why.** Whether the store holds what no remote has is read against what the
@@ -560,7 +564,7 @@ member and keep its clone on disk, run `rwv member remove <repo>` without
 `--delete`. For a remote gone for good, `--discard-unpublished` removes the
 store judged against the remote as last fetched; the refusal lists what the
 store holds against it before any consent, and prints the line for the verb
-that met it. A submodule store that holds only what it fetched, nothing made
+that met it. A nested store that holds only what it fetched, nothing made
 or set aside in it, is not asked and never meets this. A landing or sync that meets this skips the prune, keeps the
 checkout, and prints both removals.
 

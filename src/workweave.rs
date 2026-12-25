@@ -48,6 +48,7 @@ use crate::vcs::{
 use crate::workspace::{project_dir, project_rel_dir, project_rel_path, WorkweaveMarker};
 use crate::workweave_index;
 use anyhow::Context;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Whether the checkout at `path` is a worktree whose link names a git
@@ -4509,6 +4510,7 @@ pub(crate) struct WorkweaveCheckout {
     path: PathBuf,
     ephemeral: EphemeralRefName,
     baseline_tips: Vec<ResolvedRevisionId>,
+    let_go: Vec<crate::vcs::NestedHolds>,
 }
 
 impl WorkweaveCheckout {
@@ -4536,6 +4538,16 @@ impl WorkweaveCheckout {
             ephemeral: EphemeralRefName::mint(&workweave.flat()),
             store,
             path,
+            let_go: Vec::new(),
+        }
+    }
+
+    /// With what the stores nested in it held as they were judged
+    /// ([`crate::vcs::LinkedCheckouts::remove_checkout_letting_go`]).
+    pub(crate) fn letting_go(self, stores: Vec<crate::vcs::NestedHolds>) -> Self {
+        Self {
+            let_go: stores,
+            ..self
         }
     }
 
@@ -4572,7 +4584,14 @@ pub(crate) fn release_checkout(
     releaser: Releaser,
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<Option<String>, VcsError> {
-    let removed = remove_checkout(vcs, views, &checkout.store, &checkout.path, key);
+    let removed = remove_checkout(
+        vcs,
+        views,
+        &checkout.store,
+        &checkout.path,
+        &checkout.let_go,
+        key,
+    );
     retire_lineage_branch(
         vcs,
         views,
@@ -4586,23 +4605,33 @@ pub(crate) fn release_checkout(
 }
 
 /// Remove the worktree at `path` from `store` as the operation step `key`,
-/// and drop its registration.
+/// with what the stores `let_go` in it hold, and drop its registration.
 fn remove_checkout(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     store: &Path,
     path: &Path,
+    let_go: &[crate::vcs::NestedHolds],
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<Option<String>, VcsError> {
     let removed = if path.exists() {
-        remove_linked(vcs, views, store, path, key).map(|removed| {
+        let held_only_repositories = views.checkout(vcs, path).is_ok_and(|view| {
+            view.on.branch().is_some()
+                && view.reported().count() == repositories_among(&view, path).len()
+        });
+        remove_linked_letting_go(vcs, views, store, path, let_go, key).map(|removed| {
             removed.kept.map(|kept| {
-                eprintln!(
-                    "rwv: what {} held that no branch does is kept as restore point {} \
-                     (`rwv restore-point list`)",
-                    path.display(),
-                    kept.name
-                );
+                let (name, path) = (&kept.name, path.display());
+                match held_only_repositories {
+                    true => eprintln!(
+                        "rwv: restore point {name} names the commit each repository inside {path} \
+                         stood on, and holds none of their files"
+                    ),
+                    false => eprintln!(
+                        "rwv: what {path} held that no branch does is kept as restore point \
+                         {name} (`rwv restore-point list`)"
+                    ),
+                }
                 kept.name.to_string()
             })
         })
@@ -4625,6 +4654,19 @@ pub(crate) fn remove_linked(
     path: &Path,
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<crate::vcs::Removed, VcsError> {
+    remove_linked_letting_go(vcs, views, store, path, &[], key)
+}
+
+/// [`remove_linked`], with consent to lose what the stores `let_go`, nested in
+/// the checkout, hold that no remote has.
+fn remove_linked_letting_go(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    store: &Path,
+    path: &Path,
+    let_go: &[crate::vcs::NestedHolds],
+    key: Option<&crate::vcs::RecordKey>,
+) -> Result<crate::vcs::Removed, VcsError> {
     let at = CanonicalPath::of(path);
     let standing = views
         .store(vcs, store)?
@@ -4637,7 +4679,7 @@ pub(crate) fn remove_linked(
         false => None,
     };
     let removed = views.linked(vcs, store, |linked| {
-        let removed = remove_through(linked, standing, seen, path, key)?;
+        let removed = remove_through(linked, standing, seen, path, let_go, key)?;
         let effect = removed.effect.clone();
         Ok((removed, effect))
     });
@@ -4653,6 +4695,7 @@ fn remove_through(
         std::sync::Arc<crate::vcs::CheckoutView>,
     )>,
     path: &Path,
+    let_go: &[crate::vcs::NestedHolds],
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<crate::vcs::Removed, VcsError> {
     {
@@ -4674,7 +4717,7 @@ fn remove_through(
                     effect: recovered,
                 });
             };
-            let removed = linked.remove_checkout(checkout, &seen, key)?;
+            let removed = linked.remove_checkout_letting_go(checkout, &seen, let_go, key)?;
             return Ok(crate::vcs::Removed {
                 kept: removed.kept,
                 effect: crate::vcs::Effect::Many(vec![recovered, removed.effect]),
@@ -4686,7 +4729,7 @@ fn remove_through(
                 effect: crate::vcs::Effect::none(),
             });
         };
-        linked.remove_checkout(checkout, &seen, key)
+        linked.remove_checkout_letting_go(checkout, &seen, let_go, key)
     }
 }
 
@@ -5181,7 +5224,11 @@ fn keep_work_before_discarding(
             continue;
         }
         let view = views.checkout(vcs.as_ref(), &worktree)?;
-        let edits = discard_uncommitted && !view.edits.is_empty();
+        let clones = match discard_uncommitted {
+            true => repositories_among(&view, &worktree),
+            false => Vec::new(),
+        };
+        let edits = discard_uncommitted && view.edits.len() > clones.len();
         let detached = discard_unlanded
             && match &view.on {
                 crate::vcs::On::Detached { at } => !crate::vcs::reached_by_no_branch(
@@ -5193,9 +5240,10 @@ fn keep_work_before_discarding(
                 .is_empty(),
                 crate::vcs::On::Branch { .. } => false,
             };
-        if edits || detached {
+        if edits || detached || !clones.is_empty() {
             discarded.push(DiscardPlan {
                 label,
+                clones,
                 worktree,
                 edits,
                 detached,
@@ -5205,12 +5253,22 @@ fn keep_work_before_discarding(
     Ok(discarded)
 }
 
+fn repositories_among(view: &crate::vcs::CheckoutView, worktree: &Path) -> Vec<String> {
+    view.reported()
+        .filter(|edit| !edit.is_tracked())
+        .map(|edit| edit.path.clone())
+        .filter(|path| crate::git::store_path_in(&worktree.join(path)).exists())
+        .collect()
+}
+
 /// A checkout whose removal discards what its delete consented to: its
 /// edits, the commits its detached HEAD holds that no branch reaches, or
 /// both, which the removal keeps first in one restore point.
 struct DiscardPlan {
     label: String,
     worktree: PathBuf,
+    /// The repositories put into it that its edits count.
+    clones: Vec<String>,
     edits: bool,
     detached: bool,
 }
@@ -5479,7 +5537,8 @@ pub(crate) fn delete_workweave_for_retire(
 /// Refuse the delete while a store nested in one of `workweave_dir`'s
 /// checkouts holds what no remote has, the way every removal of a checkout
 /// judges the stores it removes. A checkout no longer standing is judged by
-/// the stores its record keeps, which go with the record.
+/// the stores its record keeps, which go with the record. Gives each checkout
+/// with the stores in it that `discard` lets go.
 fn judge_nested_stores(
     views: &crate::views::Views,
     ws_root: &Path,
@@ -5488,7 +5547,7 @@ fn judge_nested_stores(
     manifest: &Manifest,
     cause: crate::sync::RemovalCause,
     discard: Option<DiscardUnpublishedConsent>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<HashMap<PathBuf, Vec<crate::vcs::NestedHolds>>> {
     let line_from = match cause {
         crate::sync::RemovalCause::Retire => workweave_dir,
         _ => ws_root,
@@ -5511,6 +5570,7 @@ fn judge_nested_stores(
                 )
             }),
     );
+    let mut let_go = HashMap::new();
     for (label, checkout, canonical, vcs) in checkouts {
         if checkout.symlink_metadata().is_err() {
             if views.handle(vcs.as_ref(), &canonical).is_ok() {
@@ -5530,7 +5590,7 @@ fn judge_nested_stores(
         if !views.handle(vcs.as_ref(), &checkout).is_ok() {
             continue;
         }
-        crate::sync::judge_removed_stores(
+        let named = crate::sync::judge_removed_stores(
             vcs.as_ref(),
             views,
             &checkout,
@@ -5540,8 +5600,9 @@ fn judge_nested_stores(
             line_from,
             discard,
         )?;
+        let_go.insert(checkout, named);
     }
-    Ok(())
+    Ok(let_go)
 }
 
 /// Who deletes a workweave: whether an in-flight op record refuses the delete.
@@ -5965,7 +6026,7 @@ fn delete_workweave_inner_at(
             &deleter,
         ));
     }
-    judge_nested_stores(
+    let let_go = judge_nested_stores(
         views,
         ws_root,
         &workweave_dir,
@@ -6081,6 +6142,15 @@ fn delete_workweave_inner_at(
     } else {
         Vec::new()
     };
+    for plan in &discards {
+        for clone in &plan.clones {
+            eprintln!(
+                "rwv: {}: {clone} is a repository of its own, and goes: the restore point names the \
+                 commit it stands on and holds none of its files",
+                plan.label
+            );
+        }
+    }
     let mut kept: Vec<(PathBuf, String)> = Vec::new();
 
     // Adopt any living children BEFORE destroying the retiree. This re-points
@@ -6091,6 +6161,8 @@ fn delete_workweave_inner_at(
     if workweave_dir.exists() {
         adopt_children_of(views, &workweave_dir, ws_root, project);
     }
+
+    let let_go_in = |checkout: &Path| let_go.get(checkout).map_or(&[][..], Vec::as_slice);
 
     // Remove worktrees for each repo, collecting errors.
     let mut errors: Vec<String> = Vec::new();
@@ -6140,6 +6212,7 @@ fn delete_workweave_inner_at(
             views,
             repo_store.as_path(),
             &worktree_path,
+            let_go_in(&worktree_path),
             step.as_ref(),
         ) {
             Ok(backup) => {
@@ -6199,6 +6272,7 @@ fn delete_workweave_inner_at(
             views,
             &project_store,
             &project_worktree,
+            let_go_in(&project_worktree),
             step.as_ref(),
         ) {
             Ok(backup) => {

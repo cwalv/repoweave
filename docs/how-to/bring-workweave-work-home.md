@@ -64,8 +64,10 @@ Add `--json` for a machine-readable envelope. To read a workweave from outside i
   included.
 - Under `--retire` (and in `rwv workweave delete`), a submodule of a member whose
   commits no remote is confirmed to hold, or whose remote does not answer,
-  refuses with `remotes-unconfirmed`; rerun when the remote answers, or pass
-  `--discard-unpublished` to retire anyway, which lists what no remote holds.
+  refuses (`dropped-repo-has-unique-commits`, `remotes-unconfirmed`), and so does a
+  clone somebody made inside the checkout, edits in either included. Publish the work, or
+  rerun when the remote answers; or pass `--discard-unpublished` to retire anyway, which
+  lists what goes and keeps no restore point of it.
 - In the target's workspace, a receiving branch holding commits its lock does
   not record, and no other lock or remote holds, refuses (`pin` `unpinned`).
   The refusal names the target's workspace and prints its choices addressed

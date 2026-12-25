@@ -150,9 +150,23 @@ impl StoreOps for GitStore {
         &self,
         _claim: &crate::fetch_claim::FetchClaim,
         only: Option<&[crate::vcs::RemoteHandle]>,
-        superseded: crate::vcs::Superseded,
     ) -> Result<(crate::vcs::PruningFetch, Effect), VcsError> {
-        GitVcs::fetch_pruning(&self.run_in(), only, superseded)
+        GitVcs::fetch_pruning(&self.run_in(), only)
+    }
+
+    fn ask_remote(
+        &self,
+        remote: &crate::vcs::RemoteHandle,
+    ) -> Result<crate::vcs::RemoteRefs, VcsError> {
+        GitVcs::refs_of_remote(&self.run_in(), remote)
+    }
+
+    fn bring_commits(
+        &self,
+        remote: &crate::vcs::RemoteHandle,
+        ids: &[CommitId],
+    ) -> Result<(), VcsError> {
+        GitVcs::bring_commits(&self.run_in(), remote, ids)
     }
 
     fn take_tags(
@@ -307,8 +321,20 @@ impl crate::vcs::LinkedCheckouts for GitStore {
         seen: &CheckoutView,
         key: Option<&crate::vcs::RecordKey>,
     ) -> Result<crate::vcs::Removed, VcsError> {
+        self.remove_checkout_letting_go(c, seen, &[], key)
+    }
+
+    fn remove_checkout_letting_go(
+        &self,
+        c: Checkout,
+        seen: &CheckoutView,
+        let_go: &[crate::vcs::NestedHolds],
+        key: Option<&crate::vcs::RecordKey>,
+    ) -> Result<crate::vcs::Removed, VcsError> {
         let dir = c.dir().to_path_buf();
-        let removed = super::linked::remove(&self.run_in(), &self.common_dir, c, seen, key);
+        let nested = super::nested::removed_with(&dir)?;
+        let nested = crate::vcs::refuse_over_nested(&GitVcs, &dir, &nested, let_go)?;
+        let removed = super::linked::remove(&self.run_in(), &self.common_dir, c, seen, nested, key);
         super::topology::forget(&dir);
         removed
     }

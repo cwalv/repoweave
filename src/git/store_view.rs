@@ -241,6 +241,10 @@ impl GitVcs {
                     (OtherKind::Tag, name.to_owned())
                 } else if refname == "refs/stash" {
                     (OtherKind::SetAsideEdits, String::new())
+                } else if refname.starts_with("refs/jj/keep/") {
+                    let short = |id: &CommitId| id.short().to_owned();
+                    let name = names.commit().map_or_else(|| refname.clone(), short);
+                    (OtherKind::Listed, name)
                 } else {
                     (OtherKind::Other, refname.clone())
                 };
@@ -1607,7 +1611,7 @@ mod tests {
             &GitVcs,
             &crate::views::Views::new(),
             &clone,
-            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Superseded::Kept)?),
+            |claim| Ok(store(&clone).fetch(claim, None)?),
         )
         .unwrap();
         view.apply(&fetched);
@@ -1654,7 +1658,7 @@ mod tests {
             &GitVcs,
             &crate::views::Views::new(),
             &clone,
-            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Superseded::Kept)?),
+            |claim| Ok(store(&clone).fetch(claim, None)?),
         )
         .unwrap();
         let Effect::Many(effects) = &fetched else {
@@ -1716,7 +1720,7 @@ mod tests {
             &GitVcs,
             &crate::views::Views::new(),
             &clone,
-            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Superseded::Kept)?),
+            |claim| Ok(store(&clone).fetch(claim, None)?),
         );
         std::fs::remove_file(&blocker).unwrap();
         let refusal = match failed.unwrap_err().downcast::<VcsError>() {

@@ -22,6 +22,7 @@ mod handle;
 mod history;
 mod integrate;
 mod leave;
+mod nested;
 mod reach;
 mod renamed;
 mod restore;
@@ -42,8 +43,8 @@ pub use bring::{
 };
 pub use capability::{
     Birth, Born, CheckoutFiles, Declaration, DeclareIn, Holding, LinkedCheckouts, LinkedRecovered,
-    MergeDriver, NestedCheckouts, NestedFrom, NestedStore, Placed, Placer, Placing, ProjectStore,
-    RegistrationRepair, Removed, Repaired,
+    MergeDriver, NestedCheckouts, NestedFrom, NestedGoes, NestedStore, Placed, Placer, Placing,
+    ProjectStore, RegistrationRepair, Removed, Repaired,
 };
 pub use handle::{Checkout, CheckoutOps, Identity, Staging, Store, StoreId, StoreOps};
 pub use history::{
@@ -56,9 +57,13 @@ pub use integrate::{
 pub use leave::{
     BranchMade, InConflict, LeaveBlock, LeaveHeld, LeaveJudged, Leaving, Stays, UnfinishedVerb,
 };
+pub use nested::{
+    nested_lines, refuse_over_nested, refuse_over_nested_since, NestedEdit, NestedHolds,
+};
 pub use reach::{
-    held_by_no_remote, listed_backups, reached_by_no_branch, reached_by_remote, stray_commits,
-    summaries, unpushed_on, unpushed_on_each, unreachable_from,
+    held_beyond, held_by_no_ref, held_by_no_remote, listed_backups, reached_by_no_branch,
+    reached_by_remote, stray_commits, summaries, unpushed_on, unpushed_on_each, unreachable_from,
+    RemotesHold,
 };
 pub use renamed::{told, IntegratedSide, Renamed, RenamedOutput};
 pub(crate) use restore::RestoreStep;
@@ -69,7 +74,7 @@ pub use restore::{
 pub use store_view::{
     create_branch, destroy, BranchFacts, BranchMove, Effect, Expect, Kept, LinkedWrite,
     MoveWarrant, Named, OtherKind, OtherRef, Publish, RecordRelease, Registered, RemoteFacts,
-    RemoteRoles, SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
+    RemoteRefs, RemoteRoles, SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
 };
 pub use view::{
     Busy, BusyBy, CheckoutView, ConflictKind, Edit, EditKind, Hold, Holder, Interrupted,
@@ -2214,13 +2219,6 @@ pub struct MovedTag {
     pub tag: String,
     pub from: String,
     pub to: String,
-}
-
-/// Whether a pruning fetch keeps the tip a remote rewrote a branch off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Superseded {
-    Kept,
-    Forgotten,
 }
 
 /// A local branch name arrived at through a *named* projection.

@@ -86,6 +86,12 @@ pub(super) enum Intent {
         /// The keep-first restore point of what the checkout held, where it held
         /// anything no branch does.
         kept: Option<CommitId>,
+        /// The stores in the checkout that were judged and may go with it, each
+        /// with the id of what its refs named.
+        #[serde(default)]
+        nested: Vec<(PathBuf, Vec<String>)>,
+        #[serde(default)]
+        nested_judged_at: Option<std::time::SystemTime>,
     },
     RestoreBackup {
         backup: super::backup::BackupRef,

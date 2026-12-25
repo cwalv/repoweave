@@ -474,13 +474,14 @@ Every guard runs before the manifest is written, so a refused delete leaves
   restore-point list` shows them; `rwv restore-point drop <repo> <name>` drops the ones that
   are not wanted), an operation's starting state (`rwv doctor --fix` keeps one no
   operation holds as a restore point), edits the VCS set aside, or a checked-out
-  commit on no branch; each submodule store inside the clone is asked the
-  same, and what it holds is named with the submodule's path. In a workweave,
+  commit on no branch; each repository nested in the clone, a submodule's or
+  one somebody made inside it, is asked the same, its edits and untracked files
+  count too, and one line names it with what it holds. In a workweave,
   a worktree tip the canonical clone does not contain. Because edits set aside
   in the primary's clone go with it, the uncommitted-changes refusal there
   offers only to commit them;
-- before that question, the clone's remotes, and each submodule's, are
-  fetched, so it is asked of the remotes as they are; a remote that does not
+- before that question, the clone's remotes are fetched and each nested
+  repository's are asked, so the answer is of the remotes as they are; a remote that does not
   answer refuses (`remotes-unconfirmed`), and `rwv member remove <path>`
   without `--delete` removes the member and keeps the clone. For a remote gone
   for good, `--discard-unpublished` removes the clone judged against the remote
@@ -489,8 +490,9 @@ Every guard runs before the manifest is written, so a refused delete leaves
 `--discard-unpublished` removes the clone with what its stores, nested ones
 included, hold that no remote is confirmed to have, a remote that does not
 answer counting as having nothing more than it last gave. Each such thing is
-listed before the clone goes. No restore point is kept, because it would go
-with the store.
+listed before the clone goes. The edits in a nested repository go too, for good;
+those of the clone itself still refuse. No restore point is kept, because it
+would go with the store.
 
 A local branch whose commits a remote reaches holds nothing alone, so it does
 not refuse the delete: its name and the upstream configured for it go with
