@@ -504,6 +504,12 @@ pub fn lock(
     crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
     if commit.is_some() {
         let vcs = crate::vcs::project_vcs();
+        crate::landing_claim::refuse_committing_on_claimed(
+            vcs.as_ref(),
+            views,
+            &project_dir,
+            &project,
+        )?;
         let seen =
             views.finish_own_in(vcs.as_ref(), &project_dir, crate::vcs::Operation::Commit)?;
         crate::vcs::refuse_interrupted(&project_dir, (*seen).clone())?;

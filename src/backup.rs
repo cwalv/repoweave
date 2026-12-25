@@ -630,12 +630,12 @@ pub fn run_show(
             }
             outln!("restore point {}:", backup.name);
         }
-        print_shown(backup);
+        print_shown(backup, operand);
     }
     Ok(())
 }
 
-fn print_shown(backup: &ShownRestorePointOutput) {
+fn print_shown(backup: &ShownRestorePointOutput, operand: &RepoOperand) {
     if !backup.history.is_empty() {
         outln!("restore point {} has held, newest first:", backup.name);
         for entry in &backup.history {
@@ -659,6 +659,18 @@ fn print_shown(backup: &ShownRestorePointOutput) {
         };
         let carried = if p.carried { " (carried)" } else { "" };
         outln!("{}  {how}{carried}", p.path);
+    }
+    if !backup.paths.is_empty() {
+        let name = &backup.name;
+        outln!(
+            "put paths back: {}\nprint one version of a path: {}",
+            crate::workspace::spelled_here(format!(
+                "rwv restore-point restore {operand} {name} -- <path>..."
+            )),
+            crate::workspace::spelled_here(format!(
+                "rwv restore-point show {operand} {name} -- <path>"
+            ))
+        );
     }
     if !backup.held.is_empty() {
         outln!("commits it holds that no branch reaches:");

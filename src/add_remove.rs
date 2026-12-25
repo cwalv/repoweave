@@ -466,7 +466,14 @@ pub fn run_add(
             );
             let replace = match ctx.checkout {
                 Checkout::Workweave { .. } if dest.exists() => {
-                    format!("{remove} here and then in the primary weave, which holds the clone")
+                    let in_primary = crate::workspace::spelled_at(
+                        ctx.primary_path(),
+                        format!("rwv member remove {repo_path} --delete"),
+                    );
+                    format!(
+                        "{remove} here and then `{in_primary}` in the primary weave, which \
+                         holds the clone"
+                    )
                 }
                 _ => remove,
             };
@@ -644,6 +651,7 @@ pub fn run_add(
             &manifest_path,
             &repo_path,
             &format!("rwv member add {url}"),
+            ctx.primary_path(),
         )
     })?;
     Ok(())
@@ -1035,6 +1043,7 @@ pub fn run_add_adopt(
             &manifest_path,
             &repo_path,
             &format!("rwv member add --adopt {}", path.display()),
+            ctx.primary_path(),
         )
     })?;
     Ok(())
@@ -1210,6 +1219,7 @@ impl AddLeftovers {
         manifest_path: &Path,
         repo_path: &RepoPath,
         rerun: &str,
+        primary: &Path,
     ) -> anyhow::Error {
         let registered = Manifest::from_path(manifest_path)
             .map(|m| m.contains_repo(repo_path))
@@ -1219,6 +1229,10 @@ impl AddLeftovers {
         }
         let remove =
             crate::workspace::spelled_here(format!("rwv member remove {repo_path} --delete"));
+        let remove_in_primary = crate::workspace::spelled_at(
+            primary,
+            format!("rwv member remove {repo_path} --delete"),
+        );
         let mut lines = Vec::new();
         for made in self.made.into_iter().rev() {
             match made {
@@ -1254,8 +1268,8 @@ impl AddLeftovers {
             };
             lines.push(format!(
                 "kept the clone it made at {}: once the cause below is fixed, \
-                 `{rerun}` reuses it, or `{remove}` in the primary \
-                 weave removes it{after_worktree}",
+                 `{rerun}` reuses it, or `{remove_in_primary}` in the \
+                 primary weave removes it{after_worktree}",
                 clone.display()
             ));
         }
@@ -2315,6 +2329,7 @@ pub fn run_add_new(
             &manifest_path,
             &repo_path,
             &format!("rwv member add {address} --new"),
+            ctx.primary_path(),
         )
     })?;
     Ok(())
@@ -2412,6 +2427,7 @@ mod tests {
             &tmp.path().join("rwv.toml"),
             &RepoPath::new("local/owner/repo").unwrap(),
             "rwv member add local/owner/repo --new",
+            tmp.path(),
         );
 
         std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(writable)).unwrap();

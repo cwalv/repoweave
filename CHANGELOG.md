@@ -6,6 +6,36 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Changed: `rwv abort` and `rwv restore-point show` say how to reach an earlier or a single version
+
+The slots `rwv abort` keeps work in hold one value, and a second abort took the
+name again without a word that the first one's work was still reachable. Each
+slot an abort keeps now gets a line, where the slot had held something before,
+with the command that lists every value it has held:
+`rwv restore-point show <repo> <name> --history`. A slot's first abort prints
+no such line.
+
+`rwv restore-point show` of a restore point listed the paths that differ and
+nothing of what to do about them. It now ends with the command that puts paths
+back, `rwv restore-point restore <repo> <name> -- <path>...`, and the one that
+prints a path's version, `rwv restore-point show <repo> <name> -- <path>`.
+
+### Fixed: `rwv branch set-history` and `rwv lock --commit` refuse a branch a stopped landing holds
+
+A landing that stopped holds its target branch, and every other verb that moves
+that branch refuses and names the landing. These two did not where the branch
+was checked out by plain git in another workspace, and committed on it. They
+now refuse the same way, naming the landing and the two ways to end it,
+`rwv land --continue` and `rwv abort`.
+
+### Fixed: a refused `rwv member add` in a workweave names the right command for the primary weave
+
+Typed from outside the workweave (`rwv -C <workweave> member add ...`), a refused
+add printed the same `rwv -C <workweave> member remove ... --delete` for the
+clone in the primary weave as for the workweave's checkout, so following it
+removed the checkout and left the clone. The line for the primary weave is now
+addressed to the primary weave.
+
 ### Changed: `rwv each` picks its repos without reading any of them
 
 It ran the whole `rwv status` first, a second of CPU and a git process per

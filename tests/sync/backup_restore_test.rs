@@ -226,6 +226,14 @@ fn show_lists_what_differs_and_prints_each_version() {
     let listing = succeed(&["restore-point", "show", ALPHA, &kept], &weave.ws);
     assert!(listing.contains("a.txt  the file differs"), "{listing}");
     assert!(listing.contains("b.txt  the file differs"), "{listing}");
+    assert!(
+        listing.contains(&format!(
+            "put paths back: rwv restore-point restore {ALPHA} {kept} -- <path>..."
+        )) && listing.contains(&format!(
+            "print one version of a path: rwv restore-point show {ALPHA} {kept} -- <path>"
+        )),
+        "{listing}"
+    );
     let working = succeed(
         &["restore-point", "show", ALPHA, &kept, "--", "a.txt"],
         &weave.ws,

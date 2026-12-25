@@ -343,6 +343,27 @@ pub fn refuse_moving_claimed(
     )
 }
 
+/// [`refuse_moving_claimed`] for the branch the project repo at `project_dir`
+/// stands on, which a commit made there moves.
+pub fn refuse_committing_on_claimed(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+    project: &ProjectName,
+) -> anyhow::Result<()> {
+    let Some(branch) = crate::branch::checked_out(vcs, views, project_dir)? else {
+        return Ok(());
+    };
+    refuse_moving_claimed(
+        vcs,
+        views,
+        project_dir,
+        project,
+        &[(RepoKey::Project, branch)],
+        None,
+    )
+}
+
 fn refuse_claimed_in(
     dir: &Path,
     project: &ProjectName,

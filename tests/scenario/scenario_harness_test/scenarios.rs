@@ -12519,6 +12519,7 @@ pub fn landing_stopped_where_the_landed_lock_does_not_read_is_aborted() -> Scena
                 .claim(Claim::OutputContains(
                     "projects/proj: this brings the discarded edits back: rwv -C ",
                 ))
+                .claim(Claim::OutputLacks("held something else before this abort"))
                 .claim(Claim::Lacks {
                     at: a(),
                     repo: Repo::App,
@@ -19592,6 +19593,52 @@ pub fn a_verb_refuses_a_branch_a_stopped_landing_claims(verb: ClaimedMove) -> Sc
                 .claim(Claim::OutputLacks("w-app")),
         ],
     )
+}
+
+#[derive(Clone, Copy)]
+pub enum ClaimedCommit {
+    SetHistory,
+    LockCommit,
+}
+
+impl ClaimedCommit {
+    pub const ALL: [ClaimedCommit; 2] = [ClaimedCommit::SetHistory, ClaimedCommit::LockCommit];
+
+    fn args(self) -> &'static [&'static str] {
+        match self {
+            ClaimedCommit::SetHistory => &["branch", "set-history", "merge"],
+            ClaimedCommit::LockCommit => &["lock", "--commit"],
+        }
+    }
+}
+
+/// A landing of the project repo alone into `main` is stopped holding its
+/// claim, and `main` is then checked out by plain git in the primary. A verb
+/// that commits on it refuses, naming the landing and the abort that ends it,
+/// and moves nothing; once the landing is aborted the verb goes ahead.
+pub fn a_commit_refuses_a_branch_a_stopped_landing_claims(verb: ClaimedCommit) -> Scenario {
+    let mut steps = vec![create("w")];
+    steps.extend(main_checked_out_nowhere());
+    steps.extend([
+        Step::commit(&ww("w"), Repo::Proj, "w-proj"),
+        Step::rwv_paused(&ww("w"), &["land"], "composed", "landing"),
+        Step::kill("landing"),
+        Step::git(&a(), Repo::Proj, &["switch", "-q", "main"]),
+        Step::git(&a(), Repo::App, &["switch", "-q", "main"]),
+        Step::git(&a(), Repo::Lib, &["switch", "-q", "main"]),
+        Step::rwv(&a(), verb.args())
+            .expect(Exit::refuses_kind(RefusalKind::StateClaimHeld))
+            .claim(Claim::OutputContains("landing into 'main' holds it"))
+            .claim(Claim::OutputContains("rwv abort"))
+            .claim(Claim::LocalStateUnchanged(a())),
+        Step::rwv_printed(&ww("w"), "rwv abort")
+            .expect(Exit::Succeeds)
+            .may_strand(&[Repo::Proj])
+            .may_rewind(&[Repo::App, Repo::Proj])
+            .may_restore(&[Repo::App, Repo::Proj]),
+        Step::rwv(&a(), verb.args()).expect(Exit::Succeeds),
+    ]);
+    scenario("a commit refuses a branch a stopped landing claims", steps)
 }
 
 /// `main` is checked out nowhere, and a landing into it, which moves `app`'s
@@ -27125,6 +27172,14 @@ pub fn a_second_abort_leaves_the_first_ones_keep_in_each_slots_history(
             ))
             .claim(Claim::OutputLacks("local/remotes/lib"))
     };
+    let second_abort = || {
+        aborted().claim(Claim::OutputContains(
+            "local/remotes/app: proj--w/aborted-working-copy held something else before this \
+             abort",
+        ))
+    };
+    let first_abort =
+        || aborted().claim(Claim::OutputLacks("held something else before this abort"));
     let history_of = |repo: Repo, slot: &'static str, shows: &'static str| {
         Step::git(
             &at,
@@ -27148,10 +27203,16 @@ pub fn a_second_abort_leaves_the_first_ones_keep_in_each_slots_history(
         Step::hand_edit(&at, Repo::App, "README", "beta", "resolved-by-hand"),
         Step::git(&at, Repo::App, &["add", "README"]),
         Step::commit(&at, Repo::Lib, "first-hand"),
-        aborted(),
+        first_abort(),
         stopped(),
         Step::commit(&at, Repo::Lib, "second-hand"),
-        aborted(),
+        second_abort(),
+        Step::rwv_printed_within(&at, "rwv -C ", "proj--w/aborted-working-copy --history")
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains(
+                "restore point proj--w/aborted-working-copy has held, newest first:",
+            ))
+            .claim(Claim::OutputInOrder(&["rwv abort", "rwv abort"])),
         Step::git(&at, Repo::Lib, &["log", "-2", "--format=%s"])
             .claim(Claim::OutputLine("second-hand"))
             .claim(Claim::OutputLine("first-hand")),

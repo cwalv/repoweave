@@ -2155,6 +2155,8 @@ every_scenario!(
     a_continued_retire_releases_the_target_first,
     a_landing_records_its_op_before_it_claims,
     a_switch_refuses_to_align_a_member_onto_a_claimed_branch,
+    a_commit_refuses_a_branch_a_stopped_landing_claims(scenarios::ClaimedCommit::SetHistory),
+    a_commit_refuses_a_branch_a_stopped_landing_claims(scenarios::ClaimedCommit::LockCommit),
     an_unreadable_op_record_is_ended_by_its_verb,
     an_unreadable_workweave_index_is_rebuilt_by_doctor("garbage{"),
     an_unreadable_workweave_index_is_rebuilt_by_doctor("{\"workweaves\":{},\"future\":1}"),
@@ -4469,6 +4471,22 @@ const _: () = assert!(
     scenarios::ClaimedMove::ALL.len() == 7,
     "a new ClaimedMove needs its case in a_verb_refuses_a_branch_a_stopped_landing_claims"
 );
+
+const _: () = assert!(
+    scenarios::ClaimedCommit::ALL.len() == 2,
+    "a new ClaimedCommit needs its case in a_commit_refuses_a_branch_a_stopped_landing_claims"
+);
+
+cases! {
+    /// Each rwv verb that commits on a branch a stopped landing claims refuses,
+    /// naming the abort that ends it.
+    holding fn a_commit_refuses_a_branch_a_stopped_landing_claims(verb: scenarios::ClaimedCommit) {
+        runner::run(scenarios::a_commit_refuses_a_branch_a_stopped_landing_claims(verb))
+            .assert_fully_decided_green();
+    }
+    set_history: (scenarios::ClaimedCommit::SetHistory);
+    lock_commit: (scenarios::ClaimedCommit::LockCommit);
+}
 
 cases! {
     /// Each rwv verb that would move, delete, rename, re-point or publish a

@@ -69,11 +69,12 @@ On Windows, a resume or an abort can refuse as `claim-left-standing`: rwv remove
 
 A branch the landing moved without a checkout is put back once every checkout is restored, from the tip it holds, while nothing has it checked out; one the landing created is deleted.
 
-`rwv abort` never discards a commit or an edit without keeping it first, from whichever workspace you run it in, and it does not ask whose it is: a commit you made at a stop, whether or not `--continue` ran after it, a conflict resolution you staged or `--continue` committed, and the operation's own replayed commits are kept alike. It keeps them in slots: one per branch, `<branch>/aborted`, for the tip it reset the branch from, and one per checkout, `<branch>/aborted-working-copy`, for the working copy it discarded there. Each repository it keeps something for has a line naming the slots and the command that shows what they hold, and a second line where a working copy's edits were kept:
+`rwv abort` never discards a commit or an edit without keeping it first, from whichever workspace you run it in, and it does not ask whose it is: a commit you made at a stop, whether or not `--continue` ran after it, a conflict resolution you staged or `--continue` committed, and the operation's own replayed commits are kept alike. It keeps them in slots: one per branch, `<branch>/aborted`, for the tip it reset the branch from, and one per checkout, `<branch>/aborted-working-copy`, for the working copy it discarded there. Each repository it keeps something for has a line naming the slots and the command that shows what they hold, a second line where a working copy's edits were kept, and, for a slot that had held a value before, a line naming the command that lists every value it has held:
 
 ```
   local/remotes/app: what abort discarded is kept as restore point feat/aborted-working-copy, feat/aborted (canceled the rebase in progress and restored); this shows it: rwv -C <workspace> restore-point show local/remotes/app feat/aborted-working-copy feat/aborted
   local/remotes/app: this brings the discarded edits back: rwv -C <workspace> restore-point restore local/remotes/app feat/aborted-working-copy
+  local/remotes/app: feat/aborted-working-copy held something else before this abort; this lists every value it has held: rwv -C <workspace> restore-point show local/remotes/app feat/aborted-working-copy --history
 ```
 
 The first printed command shows what the slots hold that neither the starting state nor any branch or remote-tracking branch reaches. The second, printed where abort kept a working copy's edits, puts them back in that checkout.

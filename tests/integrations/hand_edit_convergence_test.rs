@@ -303,7 +303,9 @@ fn add_in_a_workweave_over_an_entry_for_another_url_lands_after_the_named_delete
     assert!(
         stderr.contains(&format!(
             "If replacing it is what's intended, first run `rwv member remove {beta} --delete` here \
-             and then in the primary weave, which holds the clone."
+             and then `rwv -C {} member remove {beta} --delete` in the primary weave, which \
+             holds the clone.",
+            common::native(&weave.ws)
         )),
         "{stderr}"
     );
@@ -313,6 +315,53 @@ fn add_in_a_workweave_over_an_entry_for_another_url_lands_after_the_named_delete
     succeed(&["member", "add", &replacement], &workweave);
     assert!(clones(&weave.ws.join(&beta), &replacement));
     assert!(workweave.join(&beta).join(".git").is_file());
+}
+
+/// Typed from outside both weaves, the two lines a refused add prints are
+/// each addressed to the workspace they name: the primary's takes the clone
+/// out of the primary weave, the workweave's takes out only the workweave's.
+#[test]
+fn add_typed_outside_a_workweave_prints_each_removal_addressed_to_its_own_workspace() {
+    let weave = Weave::new();
+    let workweave = weave.workweave("feat");
+    let beta = placed("beta");
+    succeed(&["member", "add", &weave.origin("beta")], &workweave);
+    let replacement = crate_origin(&weave.tmp.path().join("elsewhere"), "beta");
+    let outside = weave.tmp.path();
+
+    let out = run(
+        &[
+            "-C",
+            workweave.to_str().unwrap(),
+            "member",
+            "add",
+            &replacement,
+        ],
+        outside,
+    );
+    let stderr = stderr_of(&out);
+    assert!(!out.status.success(), "{stderr}");
+    let in_workweave = common::advised_command(
+        &stderr,
+        &format!("rwv -C {} member remove", common::native(&workweave)),
+    );
+    let in_primary = common::advised_command(
+        &stderr,
+        &format!("rwv -C {} member remove", common::native(&weave.ws)),
+    );
+
+    let first = common::run_advised(&in_workweave, outside);
+    assert!(first.status.success(), "{}", describe(&first));
+    assert!(
+        !workweave.join(&beta).exists() && weave.ws.join(&beta).join(".git").is_dir(),
+        "the workweave's line removes the workweave's checkout and leaves the primary's clone"
+    );
+    let second = common::run_advised(&in_primary, outside);
+    assert!(second.status.success(), "{}", describe(&second));
+    assert!(
+        !weave.ws.join(&beta).exists(),
+        "the primary's line removes the primary's clone"
+    );
 }
 
 /// The weave root's top-level symlinks.
@@ -745,8 +794,9 @@ fn a_refused_url_add_in_a_workweave_names_its_worktree_and_its_clone() {
             &stderr,
             &format!("kept the clone it made at {}", clone.display())
         ) && stderr.contains(&format!(
-            "`rwv member remove {beta} --delete` in the primary weave removes it once that \
-                 checkout is removed"
+            "`rwv -C {} member remove {beta} --delete` in the primary weave removes it once \
+             that checkout is removed",
+            common::native(&weave.ws)
         )),
         "{stderr}"
     );

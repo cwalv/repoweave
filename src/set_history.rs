@@ -117,6 +117,12 @@ pub fn run(
     let views = &crate::views::Views::new();
     let loaded = Loaded::open(views, ctx)?;
     let key = key_of(&loaded.project, &loaded.manifest, request.repo.as_ref())?;
+    crate::landing_claim::refuse_committing_on_claimed(
+        crate::vcs::project_vcs().as_ref(),
+        views,
+        &loaded.project_dir,
+        &loaded.project,
+    )?;
     let authored =
         crate::manifest_commit::authored_across(views, ctx, &loaded.project, &[&loaded.manifest]);
     crate::manifest_commit::judge(views, &loaded.project_dir)?;

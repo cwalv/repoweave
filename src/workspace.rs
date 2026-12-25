@@ -725,6 +725,12 @@ pub(crate) fn spelled_here(command: String) -> String {
     }
 }
 
+/// `command`, an `rwv` command line, spelled for the project this invocation
+/// ran for and addressed to `workspace`.
+pub(crate) fn spelled_at(workspace: &Path, command: String) -> String {
+    addressed(workspace, &crate::diagnosis::for_spelled_project(command))
+}
+
 /// `rwv <args>` as a line for the operator to run against `workspace`.
 pub(crate) fn rwv_line(workspace: &Path, args: &str) -> String {
     addressed(workspace, &format!("rwv {args}"))

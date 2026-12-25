@@ -15945,6 +15945,28 @@ fn report_restore(
     }
     let names: Vec<&crate::vcs::BackupName> = kept.iter().map(|kept| &kept.backup().name).collect();
     outln!("{}", kept_line(at, &what.unwrap_or_default(), &names));
+    for slot in kept
+        .iter()
+        .map(crate::vcs::BackupWitness::backup)
+        .filter(|kept| {
+            matches!(
+                kept.mark,
+                Some(
+                    crate::vcs::RestorePointMark::Aborted
+                        | crate::vcs::RestorePointMark::AbortedWorkingCopy
+                )
+            )
+        })
+    {
+        if held_before(views, at, &slot.name) {
+            outln!(
+                "  {label}: {} held something else before this abort; this lists every value \
+                 it has held: {}",
+                slot.name,
+                restore_point_command("show", named, &at.dir, &format!("{} --history", slot.name))
+            );
+        }
+    }
     for edits in kept
         .iter()
         .map(crate::vcs::BackupWitness::backup)
@@ -15955,6 +15977,22 @@ fn report_restore(
             restore_point_command("restore", named, &at.dir, &edits.name)
         );
     }
+}
+
+/// Whether the restore point slot `name` of the checkout `at` has held a
+/// value before its current one.
+fn held_before(views: &crate::views::Views, at: &RepoAt, name: &crate::vcs::BackupName) -> bool {
+    use crate::vcs::{BackupRead, BackupReading};
+    let Ok(checkout) = views.handle(at.vcs.as_ref(), &at.dir) else {
+        return false;
+    };
+    let Ok(seen) = views.checkout(at.vcs.as_ref(), &at.dir) else {
+        return false;
+    };
+    matches!(
+        checkout.read_backup(&seen, name, BackupRead::History),
+        Ok(BackupReading::History(entries)) if entries.len() > 1
+    )
 }
 
 /// Report the line of `branch`, moved as a ref, as carried out, or as it
