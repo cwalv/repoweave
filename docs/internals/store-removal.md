@@ -70,8 +70,9 @@ last fetched, to `remove_checkout_letting_go`: all of it is by then answered for
 or consented to. What the engine reads that is not in it, a ref elsewhere, an edited file with
 another size or time, a repository made since, refuses. git's removal marker names each
 judged store with what its refs named, and when it was judged, so finishing a removal a
-kill cut short refuses only over what is newer. A removal that moves the repo's own clone
-away (`Removal::Store`) calls `refuse_over_nested` itself.
+kill cut short refuses only over what is newer. The verb that finishes it judges what
+stands first, and hands that to `recover_letting_go` the same way. A removal that moves
+the repo's own clone away (`Removal::Store`) calls `refuse_over_nested` itself.
 
 The walk reads each directory of the checkout once, `target` and `node_modules`
 included, which the removal goes on to read again to delete it.

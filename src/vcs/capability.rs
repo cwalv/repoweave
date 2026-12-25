@@ -314,6 +314,18 @@ pub trait LinkedCheckouts: Send + Sync {
     /// still runs. The effect holds the store's checkouts after, and the
     /// restore point a finish kept.
     fn recover(&self, dir: &Path, how: RecoverHow) -> Result<(LinkedRecovered, Effect), VcsError>;
+
+    /// [`LinkedCheckouts::recover`] finishing it, where what each store of
+    /// `let_go` held was judged as for
+    /// [`LinkedCheckouts::remove_checkout_letting_go`].
+    fn recover_letting_go(
+        &self,
+        dir: &Path,
+        let_go: &[super::NestedHolds],
+    ) -> Result<(LinkedRecovered, Effect), VcsError> {
+        let _ = let_go;
+        self.recover(dir, RecoverHow::Resolve)
+    }
 }
 
 /// Where a nested checkout's repository comes from.

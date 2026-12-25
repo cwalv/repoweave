@@ -4661,9 +4661,9 @@ fn remove_checkout(
 
 /// Remove the checkout at `path` from `store` as the operation step `key`,
 /// first finishing a create or remove of it a kill interrupted where that
-/// step's marker names it; one another call's marker names refuses
-/// `Interrupted`. What it held that no branch does is kept in the restore point the
-/// answer names.
+/// step's marker names it, or a remove no operation began where `key` is
+/// `None`; any other refuses `Interrupted`. What it held that no branch does is
+/// kept in the restore point the answer names.
 pub(crate) fn remove_linked(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -4717,7 +4717,9 @@ fn remove_through(
 ) -> Result<crate::vcs::Removed, VcsError> {
     {
         if let Some(stopped) = standing {
-            if !same_op(stopped.key.as_ref(), key) {
+            let is_removal = stopped.operation == crate::vcs::Operation::RemoveCheckout;
+            let is_nobodys = stopped.key.is_none() && key.is_none() && is_removal;
+            if !is_nobodys && !same_op(stopped.key.as_ref(), key) {
                 return Err(VcsError::Refused {
                     repo: path.to_path_buf(),
                     refusal: Box::new(crate::vcs::Refusal {
@@ -4727,7 +4729,15 @@ fn remove_through(
                     }),
                 });
             }
-            let (_, recovered) = linked.recover(path, crate::vcs::RecoverHow::Resolve)?;
+            let (ended, recovered) = linked.recover_letting_go(path, let_go)?;
+            if let (true, crate::vcs::LinkedRecovered::Finished { kept, held }) =
+                (is_removal, ended)
+            {
+                return Ok(crate::vcs::Removed {
+                    kept: kept.or(held.map(|backup| *backup)),
+                    effect: recovered,
+                });
+            }
             let Some((checkout, seen)) = seen else {
                 return Ok(crate::vcs::Removed {
                     kept: None,
@@ -6278,11 +6288,11 @@ fn delete_workweave_inner_at(
             repo_store.as_path(),
             &worktree_path,
         )?;
-        views.recover_linked(
+        views.recover_linked_letting_go(
             vcs.as_ref(),
             repo_store.as_path(),
             &worktree_path,
-            crate::vcs::RecoverHow::Resolve,
+            let_go_in(&worktree_path),
         )?;
         if worktree_path.exists() && checkout.in_manifest {
             require_saved(vcs.as_ref(), views, &worktree_path, step.as_ref())?;

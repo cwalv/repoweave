@@ -352,7 +352,26 @@ impl crate::vcs::LinkedCheckouts for GitStore {
         dir: &Path,
         how: crate::vcs::RecoverHow,
     ) -> Result<(crate::vcs::LinkedRecovered, Effect), VcsError> {
-        let recovered = super::linked::recover(&self.run_in(), &self.common_dir, dir, how);
+        self.recovered(dir, how, &[])
+    }
+
+    fn recover_letting_go(
+        &self,
+        dir: &Path,
+        let_go: &[crate::vcs::NestedHolds],
+    ) -> Result<(crate::vcs::LinkedRecovered, Effect), VcsError> {
+        self.recovered(dir, crate::vcs::RecoverHow::Resolve, let_go)
+    }
+}
+
+impl GitStore {
+    fn recovered(
+        &self,
+        dir: &Path,
+        how: crate::vcs::RecoverHow,
+        let_go: &[crate::vcs::NestedHolds],
+    ) -> Result<(crate::vcs::LinkedRecovered, Effect), VcsError> {
+        let recovered = super::linked::recover(&self.run_in(), &self.common_dir, dir, how, let_go);
         if !matches!(
             recovered,
             Ok(crate::vcs::LinkedRecovered::NothingInterrupted)
@@ -375,9 +394,7 @@ impl crate::vcs::LinkedCheckouts for GitStore {
         }
         Ok((recovered, Effect::Many(effects)))
     }
-}
 
-impl GitStore {
     /// The store's checkouts as it records them now.
     fn checkouts_now(&self) -> Result<Effect, VcsError> {
         Ok(Effect::Checkouts(GitVcs::registered(&self.run_in())?))

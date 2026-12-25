@@ -251,6 +251,10 @@ const SEAM: &[Trait] = &[
             ),
             ("repair_registrations", Designed),
             ("recover", Designed),
+            (
+                "recover_letting_go",
+                Extra("a removal cut short finished with consent to lose what named nested stores hold"),
+            ),
         ],
     ),
     (

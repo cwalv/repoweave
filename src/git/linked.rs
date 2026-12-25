@@ -476,6 +476,7 @@ pub(super) fn recover(
     common_dir: &Path,
     dir: &Path,
     how: RecoverHow,
+    let_go: &[crate::vcs::NestedHolds],
 ) -> Result<LinkedRecovered, VcsError> {
     let run_in = outside_of(dir, run_in, common_dir);
     let key = key_dir(common_dir, dir)?;
@@ -506,6 +507,7 @@ pub(super) fn recover(
                     &stores,
                     &nested,
                     nested_judged_at,
+                    let_go,
                 )
             };
             finish_remove(

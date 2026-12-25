@@ -751,15 +751,59 @@ fn removing_the_member_from_a_workweave_asks_for_a_clone_in_it() {
 /// `rwv delete` with `flags`, held where it is about to delete the app's checkout.
 #[cfg(feature = "test-pause")]
 fn held_before_deleting(weave: &Weave, flags: &[&str]) -> crate::common::pause::Paused {
-    let mut delete = common::rwv_std();
-    delete
-        .args(DELETE)
-        .args(flags)
-        .current_dir(weave.primary())
+    let delete = [DELETE, flags].concat();
+    held_in_the_app(weave, &delete, weave.primary(), "remove-marked")
+}
+
+/// `rwv args` run at `cwd`, held at `point` in the app's checkout.
+#[cfg(feature = "test-pause")]
+fn held_in_the_app(
+    weave: &Weave,
+    args: &[&str],
+    cwd: &Path,
+    point: &str,
+) -> crate::common::pause::Paused {
+    let mut rwv = common::rwv_std();
+    rwv.args(args)
+        .current_dir(cwd)
         .env("RWV_TEST_PAUSE_IN", weave.app());
-    let hold = weave.outside().join("hold");
-    crate::common::pause::Paused::spawn(delete, "remove-marked", &hold)
-        .unwrap_or_else(|e| panic!("{e}"))
+    let hold = weave.outside().join(format!("hold-{point}"));
+    crate::common::pause::Paused::spawn(rwv, point, &hold).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Take from the mark of the app's cut removal what 0.28.2 wrote none of: the
+/// repositories in the checkout, and when they were judged.
+#[cfg(feature = "test-pause")]
+fn as_0_28_2_marked_it(weave: &Weave) {
+    let store = common::under(weave.primary(), APP).join(".git");
+    let mut pending = vec![store];
+    let mut marks = 0;
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if !text.contains("\"nested_judged_at\"") {
+                continue;
+            }
+            let mut mark: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let intent = mark["intent"].as_object_mut().unwrap();
+            let removal = match intent.values_mut().next().unwrap() {
+                serde_json::Value::Object(removal) => removal,
+                _ => intent,
+            };
+            assert!(removal.remove("nested").is_some(), "{text}");
+            assert!(removal.remove("nested_judged_at").is_some(), "{text}");
+            std::fs::write(&path, mark.to_string()).unwrap();
+            marks += 1;
+        }
+    }
+    assert_eq!(marks, 1);
 }
 
 #[cfg(feature = "test-pause")]
@@ -781,6 +825,104 @@ fn a_killed_removal_ends_with_the_clone_it_had_consent_for() {
     let nest = weave.clone_at(IGNORED);
     commit(&nest, "work.txt", TYPED);
     held_before_deleting(&weave, &["--discard-unpublished"]).kill();
+    weave.goes(&weave.delete(&["--discard-unpublished"]));
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn the_line_printed_over_a_cut_removal_ends_it() {
+    let removals: [(&[&str], bool); 2] = [
+        (DELETE, false),
+        (&["member", "remove", "--delete", APP], true),
+    ];
+    for (remove, in_the_seat) in removals {
+        for (by_0_28_2, worked_in_since) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let weave = Weave::with_a_seat();
+            let nest = weave.clone_at(IGNORED);
+            commit(&nest, "work.txt", TYPED);
+            let at = match in_the_seat {
+                true => &weave.seat,
+                false => weave.primary(),
+            };
+            let let_go = [remove, &["--discard-unpublished"]].concat();
+            held_in_the_app(&weave, &let_go, at, "remove-marked").kill();
+            if by_0_28_2 {
+                as_0_28_2_marked_it(&weave);
+            }
+            if worked_in_since {
+                commit(&nest, "since.txt", TYPED);
+                let fixed = describe(&run(&["doctor", "--fix"], weave.primary()));
+                assert!(nest.join("since.txt").exists(), "{fixed}");
+                assert!(fixed.contains("clone scratch/nest: "), "{fixed}");
+            }
+            let first = format!("rwv {}", remove.join(" "));
+            typed_as_printed(&first, at, &weave.app(), &["--discard-unpublished"]);
+        }
+    }
+}
+
+/// 0.28.2 asked nobody about clones, so nothing says which it was deleting.
+#[cfg(feature = "test-pause")]
+#[test]
+fn clones_a_removal_of_0_28_2_left_in_pieces_go_by_the_printed_line() {
+    let weave = Weave::with_a_seat();
+    let (one, two) = (weave.clone_at("scratch/one"), weave.clone_at("scratch/two"));
+    held_before_deleting(&weave, &[]).kill();
+    as_0_28_2_marked_it(&weave);
+    std::fs::remove_file(one.join("base.txt")).unwrap();
+    std::fs::remove_file(two.join(".git/HEAD")).unwrap();
+    let first = format!("rwv {}", DELETE.join(" "));
+    let flags = ["--discard-unpublished"];
+    typed_as_printed(&first, weave.primary(), &weave.seat, &flags);
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn a_retire_cut_short_ends_by_the_lines_it_prints() {
+    for by_0_28_2 in [false, true] {
+        let weave = Weave::with_a_seat();
+        let nest = weave.clone_at(IGNORED);
+        commit(&nest, "work.txt", TYPED);
+        let refused = run(&["land", "--retire"], &weave.seat);
+        assert!(!refused.status.success(), "{}", describe(&refused));
+        let let_go = ["land", "--continue", "--discard-unpublished"];
+        held_in_the_app(&weave, &let_go, &weave.seat, "remove-marked").kill();
+        if by_0_28_2 {
+            as_0_28_2_marked_it(&weave);
+        }
+        commit(&nest, "since.txt", TYPED);
+        let abandon = "rwv land --continue --abandon-interrupted";
+        let out = run(&["land", "--continue"], &weave.seat);
+        weave.stays(&out, &nest, &[abandon]);
+        let flags = ["--discard-unpublished"];
+        typed_as_printed(abandon, &weave.seat, &weave.seat, &flags);
+    }
+}
+
+/// The consent is for what the run named, not for what came while it went on.
+#[cfg(feature = "test-pause")]
+#[test]
+fn work_made_once_a_cut_removal_is_taken_up_stays() {
+    let weave = Weave::with_a_seat();
+    let nest = weave.clone_at(IGNORED);
+    commit(&nest, "work.txt", TYPED);
+    held_before_deleting(&weave, &["--discard-unpublished"]).kill();
+    as_0_28_2_marked_it(&weave);
+    let let_go = [DELETE, &["--discard-unpublished"]].concat();
+    let held = held_in_the_app(&weave, &let_go, weave.primary(), "recover-marked");
+    commit(&nest, "since.txt", TYPED);
+    let later = weave.clone_at("scratch/later");
+    std::fs::write(later.join("base.txt"), TYPED).unwrap();
+    let out = held.release();
+    weave.stays(
+        &out,
+        &nest,
+        &["clone scratch/nest: 2 commits (branch main)"],
+    );
+    let edited = "clone scratch/later: 1 edited file (base.txt)";
+    weave.stays(&out, &later, &[edited]);
     weave.goes(&weave.delete(&["--discard-unpublished"]));
 }
 

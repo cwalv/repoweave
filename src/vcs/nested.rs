@@ -245,13 +245,15 @@ pub fn refuse_over_nested(
 
 /// [`refuse_over_nested`] in a checkout whose removal was cut short once
 /// `judged` were read there: of a store's commits, those none of the ids beside
-/// it name; of its edits, the files written after `then`.
+/// it name; of its edits, the files written after `then`; and of those, what
+/// `let_go`, judged since, did not hold.
 pub fn refuse_over_nested_since(
     vcs: &dyn Vcs,
     checkout: &Path,
     stores: &[NestedStore],
     judged: &[(PathBuf, Vec<String>)],
     then: Option<SystemTime>,
+    let_go: &[NestedHolds],
 ) -> Result<(), VcsError> {
     let since = |mut holds: NestedHolds| {
         let Some((_, tips)) = judged.iter().find(|(dir, _)| *dir == holds.dir) else {
@@ -271,7 +273,9 @@ pub fn refuse_over_nested_since(
     };
     refuse_what_holds(
         checkout,
-        read_each(vcs, checkout, stores).into_iter().map(since),
+        read_each(vcs, checkout, stores)
+            .into_iter()
+            .map(|holds| since(holds).since(let_go)),
     )
 }
 
