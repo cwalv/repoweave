@@ -85,7 +85,7 @@ reached through a link) and where the incoming clone stood (`from`); the
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.28.1/docs/reference/schemas/adopt.json (`rwv explain adopt --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.2/docs/reference/schemas/adopt.json (`rwv explain adopt --schema` prints it in full)
 
 ## Exit codes
 

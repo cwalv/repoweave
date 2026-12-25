@@ -393,7 +393,7 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | `not on declared branch` | C19: wait until the PR lands or its branch is deleted, then rerun | — | nowhere | nothing changes |
 | `not on declared branch` | C15: copy these commits onto `<b>` | VCS action (git: `git -C <checkout> cherry-pick -x <ids>`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
 | `not on declared branch` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
-| `not on declared branch` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| `not on declared branch` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <branch>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 | `not on declared branch`, for `rwv cherry-pick` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit`; then rerun with `--except <m>` | here | re-pins by name; restore point for a checkout on no branch |
 | `unreachable` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | `unreachable` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
@@ -816,7 +816,7 @@ State an earlier release wrote, which this release does not read until `rwv doct
 
 #### `op-record-schema`
 
-**Error. Migrated by `rwv doctor --migrate`.** A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier release wrote: a record with no schema or in schema 8, 9 or 10, a lease with no schema. See [`op-record-schema`](./migrations.md#op-record-schema).
+**Error. Migrated by `rwv doctor --migrate`.** A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier release wrote: a record with no schema or in schema 8, 9, 10 or 11, a lease with no schema. See [`op-record-schema`](./migrations.md#op-record-schema).
 
 #### `starting-state-refs`
 
@@ -1188,6 +1188,11 @@ still holds for it, and moves or deletes no branch:
 
 A registration of a removed checkout directory is dropped first, unless it is
 locked. `rwv update` run in the workweave takes the same path.
+
+**As a refusal.** `rwv land` refuses with this token, writing nothing, when a
+member's checkout is gone from the workspace it runs in and the feature holds
+a commit of that member that has not landed. The refusal names each such member,
+the commit, and `rwv update`, after which `rwv land` lands it.
 
 #### `missing`
 
@@ -1753,11 +1758,15 @@ A member's checkout, or the project repo's, is not where the checked-out project
 ### `record-drift`
 
 What the VCS records for a repo's paths does not match its HEAD tree. Where the
-branch the checkout is on was moved forward from outside it (for git, by
-`git update-ref` run in another worktree of the same store), the record still
-holds the old tip's content (for git, the index entries). Read path by path, as
+branch the checkout is on was moved forward without its files (for git, by
+`git update-ref`, run in another worktree of the same store or in the checkout
+itself), the record still holds the old tip's content (for git, the index
+entries). Read path by path, as
 [Shared-refs drift](../explanation/joints/shared-refs-drift.md) describes; one
-checkout can carry both sub-kinds.
+checkout can carry both sub-kinds. In `--json`, the finding carries `moved`:
+the commit the files stand at (`from`), the branch's tip (`to`) and how many
+commits the tip is ahead (`ahead`), or `null` where the branch did not move
+under the checkout.
 
 #### `safe-to-fix`
 
@@ -1798,7 +1807,7 @@ the VCS action that merges it back (for git, `git stash apply`).
 ### `working-tree-drift`
 
 A repo's working-tree files do not match its HEAD tree. Read path by path, as
-for `record-drift`.
+for `record-drift`. The finding carries `moved` as `record-drift` does.
 
 #### `safe-to-fix`
 

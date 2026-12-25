@@ -871,6 +871,50 @@ row!(
     &[]
 );
 
+/// A second `rwv materialize` with nothing changed runs pnpm without a
+/// terminal and leaves what is in `node_modules` where it is.
+fn pnpm_second_materialize_row(layout: Layout, name: &str) {
+    if !stage_enabled(name) {
+        return;
+    }
+    require_tools(Eco::Pnpm);
+    let host = Host::new();
+    let ws = host.build_weave(Eco::Pnpm, true);
+    let root = match layout {
+        Layout::Primary => ws.clone(),
+        Layout::Workweave => {
+            host.rwv_ok(&["workweave", "create", "w"], &ws);
+            host.tmp.path().join(".workweaves").join("demo--w")
+        }
+    };
+    host.rwv_ok(&["materialize"], &root);
+    let modules = root.join("projects").join(PROJECT).join("node_modules");
+    let marker = modules.join("kept-by-the-operator");
+    std::fs::write(&marker, "").unwrap();
+
+    let out = host.rwv(&["materialize"], &root);
+    assert!(
+        out.status.success(),
+        "{name}: the second materialize failed:\n{}",
+        text_of(&out)
+    );
+    assert!(
+        marker.exists(),
+        "{name}: the second materialize rebuilt node_modules:\n{}",
+        text_of(&out)
+    );
+}
+
+#[test]
+fn pnpm_second_materialize_primary() {
+    pnpm_second_materialize_row(Layout::Primary, "pnpm_second_materialize_primary");
+}
+
+#[test]
+fn pnpm_second_materialize_workweave() {
+    pnpm_second_materialize_row(Layout::Workweave, "pnpm_second_materialize_workweave");
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Second {
     Npm,
@@ -1312,6 +1356,62 @@ locked_without_a_lock!(cargo_locked_without_a_lock, Eco::Cargo);
 locked_without_a_lock!(uv_locked_without_a_lock, Eco::Uv);
 locked_without_a_lock!(npm_locked_without_a_lock, Eco::Npm);
 locked_without_a_lock!(pnpm_locked_without_a_lock, Eco::Pnpm);
+
+/// A member whose checkout is gone is not installed over: `rwv materialize`
+/// fails naming it, the lock stays as it was, and `rwv update` brings the
+/// checkout back so that the next `rwv materialize` keeps the member in the lock.
+fn listed_member_missing_row(eco: Eco, name: &str) {
+    if !stage_enabled(name) {
+        return;
+    }
+    require_tools(eco);
+    let host = Host::new();
+    let ws = host.build_weave(eco, true);
+    let lock = ws.join("projects").join(PROJECT).join(eco.lock());
+    let before = std::fs::read(&lock)
+        .unwrap_or_else(|e| panic!("{name}: {} after building the weave: {e}", lock.display()));
+    assert!(
+        String::from_utf8_lossy(&before).contains("lib"),
+        "{name}: the lock names lib before the checkout goes"
+    );
+
+    std::fs::remove_dir_all(member_dir(&ws, "lib")).unwrap();
+    let out = host.rwv(&["materialize"], &ws);
+    let text = text_of(&out);
+    assert!(
+        !out.status.success()
+            && text.contains("local/acme/lib")
+            && text.contains("its checkout is missing")
+            && text.contains("rwv update"),
+        "{name}: materialize refuses, naming the member and the way back:\n{text}"
+    );
+    assert!(
+        std::fs::read(&lock).unwrap() == before,
+        "{name}: the refused `rwv materialize` rewrote {}",
+        eco.lock()
+    );
+
+    host.rwv_ok(&["update"], &ws);
+    host.rwv_ok(&["materialize"], &ws);
+    let after = std::fs::read_to_string(&lock).unwrap();
+    assert!(
+        after.contains("lib"),
+        "{name}: the lock still names lib after `rwv update`:\n{after}"
+    );
+}
+
+macro_rules! listed_member_missing {
+    ($name:ident, $eco:expr) => {
+        #[test]
+        fn $name() {
+            listed_member_missing_row($eco, stringify!($name));
+        }
+    };
+}
+
+listed_member_missing!(uv_listed_member_missing, Eco::Uv);
+listed_member_missing!(npm_listed_member_missing, Eco::Npm);
+listed_member_missing!(pnpm_listed_member_missing, Eco::Pnpm);
 
 /// Returning at once builds nothing: the run is given a temp root that does
 /// not exist, where any weave it began would fail to be made.

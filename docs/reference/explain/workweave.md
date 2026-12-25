@@ -214,7 +214,10 @@ Refuses, before it changes anything, if:
   `mid-operation`). No discard flag lifts it: the operation's own continue, or
   `rwv abort`, ends it. An operation whose project checkout directory is gone
   is ended by this delete, since abort cannot restore it; a member stopped in
-  its own rebase still refuses.
+  its own rebase still refuses. After a stopped `rwv land`, the next landing
+  into that branch waits, then refuses as `claim-owner-unreachable`, and
+  prints the `rwv doctor --fix --forget-gone-workspace <dir>` line that
+  releases the landing's claim.
 - A repository nested in a checkout (a submodule's, or one somebody cloned or
   made inside it, in an ignored directory too) **holds what no remote is
   confirmed to have**, edits and untracked files included
@@ -374,14 +377,14 @@ push`):
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.28.1/docs/reference/schemas/workweave.json (`rwv explain workweave --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.2/docs/reference/schemas/workweave.json (`rwv explain workweave --schema` prints it in full)
 
 `list` — one workweave per line to stdout: its name, a tab, and its absolute
 path. With `--json` it emits one envelope whose `workweaves` array carries each
 workweave's `name`, `path` and `branch` (the branch its project repo is on,
 null when that repo is detached or cannot be read):
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.28.1/docs/reference/schemas/workweave-list.json (`rwv explain workweave --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.2/docs/reference/schemas/workweave-list.json (`rwv explain workweave --schema` prints it in full)
 
 ## Exit codes
 

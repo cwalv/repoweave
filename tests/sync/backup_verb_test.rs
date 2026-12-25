@@ -696,7 +696,7 @@ fn list_runs_mid_operation_and_drop_and_prune_do_not() {
             "{{\"id\": \"20991231T000001Z\", \"verb\": \"sync\", \"history\": null, \
              \"project\": \"demo\", \"source\": \"{root}\", \"target\": \"{root}\", \
              \"retire\": false, \"phase\": \"replay\", \
-             \"backends\": {{\"(project)\": \"git\"}}, \"engine\": \"{ENGINE}\", \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": null}}",
+             \"backends\": {{\"(project)\": \"git\"}}, \"engine\": \"{ENGINE}\", \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": null}}",
             root = common::json_escaped(&weave.ws),
         ),
     )

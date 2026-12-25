@@ -460,7 +460,10 @@ pub fn run_add(
         settings.refuse_if_disagrees(existing, &repo_path)?;
         let declared = resolve_to_clone_info(&existing.url)?.url;
         if !declared.names_same_remote(&clone_url) {
-            let remove = format!("`rwv member remove {repo_path} --delete`");
+            let remove = format!(
+                "`{}`",
+                crate::workspace::spelled_here(format!("rwv member remove {repo_path} --delete"))
+            );
             let replace = match ctx.checkout {
                 Checkout::Workweave { .. } if dest.exists() => {
                     format!("{remove} here and then in the primary weave, which holds the clone")
@@ -1214,6 +1217,8 @@ impl AddLeftovers {
         if registered {
             return err;
         }
+        let remove =
+            crate::workspace::spelled_here(format!("rwv member remove {repo_path} --delete"));
         let mut lines = Vec::new();
         for made in self.made.into_iter().rev() {
             match made {
@@ -1236,7 +1241,7 @@ impl AddLeftovers {
         if let Some(worktree) = &self.worktree {
             lines.push(format!(
                 "kept the checkout it made at {}: once the cause below is fixed, \
-                 `{rerun}` reuses it, or `rwv member remove {repo_path} --delete` in this \
+                 `{rerun}` reuses it, or `{remove}` in this \
                  workweave removes it",
                 worktree.display()
             ));
@@ -1249,7 +1254,7 @@ impl AddLeftovers {
             };
             lines.push(format!(
                 "kept the clone it made at {}: once the cause below is fixed, \
-                 `{rerun}` reuses it, or `rwv member remove {repo_path} --delete` in the primary \
+                 `{rerun}` reuses it, or `{remove}` in the primary \
                  weave removes it{after_worktree}",
                 clone.display()
             ));
@@ -1602,9 +1607,9 @@ pub fn run_remove(
         if checkout.exists() {
             eprintln!(
                 "The clone at '{}' stays on disk, where `rwv doctor --all` reports it as \
-                 orphaned-clone; `rwv member remove {} --delete` removes it",
+                 orphaned-clone; `{}` removes it",
                 checkout.display(),
-                repo_path.as_str()
+                crate::workspace::spelled_here(format!("rwv member remove {repo_path} --delete"))
             );
         }
     }

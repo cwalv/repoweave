@@ -6,8 +6,8 @@
 #
 # Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,jj-build,model-build,doc,drift,windows,apple,test-kinds,test,stop-kinds,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,unit,contract,e2e,e2e-content,doctest,kill-matrix,scenario-collisions,stop-crossing,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
 #
-# With no argument, runs all stages in the order above but the last four — the
-# full gate, which CI and the release gate invoke. .githooks/pre-push runs
+# With no argument, runs the default stages (fmt through no-test-pause, in the
+# order of the usage line) — the full gate, which CI and the release gate invoke. .githooks/pre-push runs
 # --kinds=fmt,clippy,model-build,doc,drift,unit and leaves the rest to CI.
 # jj-build lints the build with the jj engine, as it would ship and with
 # test-pause. The suite stages run rwv on git's.
@@ -17,7 +17,9 @@
 # test-kinds builds the suite and runs scripts/test-kinds.sh --check over it:
 # every test is in exactly one of the kinds .config/nextest.toml declares.
 # kill-matrix runs only when named, or by --tier=release, which is every default
-# stage, kill-matrix, stop-crossing, tool-matrix, scale-matrix, git-floor, model-check, book and dist: kill-matrix runs tests/kill_matrix's cells,
+# stage, then e2e-content, kill-matrix, scenario-collisions, stop-crossing,
+# tool-matrix, scale-matrix, git-floor, model-check, book, dist and
+# docs-readers: kill-matrix runs tests/kill_matrix's cells,
 # each verb killed at each pause point it passes and then continued and
 # aborted, which take about a quarter of an hour. Run it before a release and when a change touches an
 # operation's steps, pause points or abort. The test stages do not run those
@@ -127,7 +129,9 @@
 # test stage runs after the suite.
 #
 # --kinds=<kind>,... runs the named kinds, each as its own run of this script
-# with --stages naming that kind's stage, in the order given, past a red.
+# with --stages naming that kind's stage, in the order given. A red among the
+# cheap kinds holds back the e2e, e2e-content, stop-kinds and autocrlf kinds
+# named after it, each reported unrun-kind; every other kind still runs.
 # Every kind but autocrlf is the stage of its name; autocrlf is
 # test-ambient-autocrlf. It then prints one line per kind it was given:
 # passed-kind: <kind>, failed-kind: <kind>, or unrun-kind: <kind> <reason>
@@ -187,8 +191,8 @@
 # a host with fewer): half the cores leaves room for another gate beside this
 # one. A caller's own RUST_TEST_THREADS wins. nextest does not run doctests;
 # the test stage runs them with `cargo test --doc`. A test running over 60
-# seconds is reported SLOW; no test is cut short, the run's own bound is the
-# one clock.
+# seconds is reported SLOW; one that runs for twenty minutes is ended and
+# fails, the kill matrix's binary after an hour.
 #
 # The whole run is bounded: RWV_GATE_TIMEOUT_SECS seconds (default 10800, three
 # hours), the one clock the gate has, since no wait inside a test ends on one.

@@ -27,6 +27,7 @@ mod emptied_membership_test;
 mod enabled_not_a_boolean_refusal_test;
 mod hand_edit_convergence_test;
 mod hardlink_reference_members_test;
+mod hook_listed_member_missing_test;
 mod hook_pin_survival_test;
 mod hook_rejection_hint_test;
 mod hook_tool_missing_test;

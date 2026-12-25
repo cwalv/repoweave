@@ -89,7 +89,7 @@ what else is `kept` and why, each `.jj` that was `removed`, and why jj's store w
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.28.1/docs/reference/schemas/leave.json (`rwv explain leave --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.2/docs/reference/schemas/leave.json (`rwv explain leave --schema` prints it in full)
 
 ## Exit codes
 

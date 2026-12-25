@@ -1877,3 +1877,154 @@ fn what_is_typed_while_a_delete_discards_edits_is_in_the_restore_point_or_stays(
         assert_eq!(out.status.success(), !lib.exists(), "{said}");
     }
 }
+
+const OTHER: &str = "q";
+
+/// A second project in the weave, presented there, listing the members of
+/// [`PROJECT`], with a workweave `feat` of its own: that workweave.
+fn beside_a_presented_project(w: &common::PushWorkspace) -> PathBuf {
+    let ws = &w.workspace;
+    let dir = ws.join("projects").join(OTHER);
+    common::git_in(
+        ws,
+        &[
+            "clone",
+            "-q",
+            &common::file_url(project_dir(ws)),
+            &dir.to_string_lossy(),
+        ],
+    );
+    common::git_in(&dir, &["config", "user.email", "test@test.com"]);
+    common::git_in(&dir, &["config", "user.name", "Test"]);
+    common::record_trunk(&dir);
+    succeed(&["workweave", "create", "--project", OTHER, "feat"], ws);
+    succeed(&["activate", OTHER], ws);
+    let theirs = ws.parent().unwrap().join(".workweaves").join("q--feat");
+    assert!(theirs.exists());
+    theirs
+}
+
+/// The one command `out` prints that starts with `verb` and holds `holding`,
+/// run in `dir` as printed.
+fn run_printed(out: &std::process::Output, verb: &str, holding: &str, dir: &Path) {
+    let said = describe(out);
+    let printed: std::collections::BTreeSet<&str> = said
+        .split(['`', '\n'])
+        .map(str::trim)
+        .filter(|line| line.starts_with(verb) && line.contains(holding))
+        .collect();
+    assert_eq!(printed.len(), 1, "{printed:?}\n{said}");
+    run_line(printed.first().unwrap(), dir);
+}
+
+/// A refused delete of a project the weave does not present prints lines that
+/// delete that project's workweave, never the presented one's of that name.
+#[test]
+fn a_refused_deletes_printed_line_names_its_project() {
+    for (put_there, flag) in [
+        ("keep.txt", "--discard-unrecognized"),
+        ("github/o/lib/typed.txt", "--discard-uncommitted"),
+    ] {
+        let w = weave(&[LIB]);
+        let ww = create_workweave(&w.workspace, "feat");
+        let theirs = beside_a_presented_project(&w);
+        std::fs::write(common::under(&ww, put_there), "typed\n").unwrap();
+        let delete = ["workweave", "delete", "feat", "--project", PROJECT];
+
+        let out = run(&delete, &w.workspace);
+
+        assert!(!out.status.success(), "{}", describe(&out));
+        run_printed(&out, "rwv workweave delete", flag, &w.workspace);
+        assert!(theirs.join("projects").join(OTHER).exists(), "{flag}");
+        assert!(!ww.exists(), "{flag}");
+    }
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn a_stopped_deletes_printed_line_names_its_project() {
+    let w = weave(&[APP, LIB]);
+    let ww = create_workweave(&w.workspace, "feat");
+    let theirs = beside_a_presented_project(&w);
+
+    let out = with_a_deed_while_it_removes(&DELETE, (&w.workspace, &ww), || {
+        commit_in(&ww.join(LIB), "work.txt");
+    });
+
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    run_printed(&out, "rwv workweave delete", "feat", &w.workspace);
+    assert!(theirs.join("projects").join(OTHER).exists());
+    assert!(!ww.exists());
+}
+
+/// The line that deletes the clone a removed member leaves names the project
+/// it was removed from: the presented project's entry stands.
+#[test]
+fn the_line_that_deletes_a_removed_members_clone_names_its_project() {
+    let w = weave(&[LIB]);
+    beside_a_presented_project(&w);
+
+    let out = succeed(
+        &["member", "remove", LIB, "--project", PROJECT],
+        &w.workspace,
+    );
+
+    run_printed(
+        &out,
+        "rwv member remove",
+        "--delete --project p",
+        &w.workspace,
+    );
+    let theirs = w.workspace.join("projects").join(OTHER).join("rwv.toml");
+    let listed = std::fs::read_to_string(theirs).unwrap();
+    assert!(listed.contains(LIB), "{listed}");
+}
+
+#[test]
+fn the_lines_a_published_branch_is_given_up_by_name_their_project() {
+    let w = weave(&[LIB]);
+    a_published_feature_retired(&w, "linear", true);
+    beside_a_presented_project(&w);
+
+    let out = run(
+        &["branch", "delete", TOPIC, "--project", PROJECT],
+        &w.workspace,
+    );
+
+    let said = describe(&out);
+    let printed: Vec<&str> = said
+        .lines()
+        .filter_map(|line| line.strip_prefix("    rwv "))
+        .collect();
+    assert!(!printed.is_empty(), "{said}");
+    for line in printed {
+        assert!(line.contains("--project p"), "{line}\n{said}");
+    }
+}
+
+/// Typed in another weave with `-C`, a refused delete prints a line that,
+/// run as printed where it was typed, deletes the workweave it was typed for
+/// and not the one of that name in the weave stood in.
+#[test]
+fn a_line_that_deletes_names_the_weave_it_was_typed_for() {
+    for (put_there, flag) in [
+        ("keep.txt", "--discard-unrecognized"),
+        ("github/o/lib/typed.txt", "--discard-uncommitted"),
+    ] {
+        let (meant, stood_in) = (weave(&[LIB]), weave(&[LIB]));
+        let ww = create_workweave(&meant.workspace, "feat");
+        let theirs = create_workweave(&stood_in.workspace, "feat");
+        std::fs::write(common::under(&ww, put_there), "typed\n").unwrap();
+        let root = meant.workspace.to_string_lossy().into_owned();
+
+        let out = run(
+            &["-C", &root, "workweave", "delete", "feat"],
+            &stood_in.workspace,
+        );
+
+        assert!(!out.status.success(), "{}", describe(&out));
+        run_printed(&out, "rwv ", flag, &stood_in.workspace);
+        assert!(!ww.exists(), "{flag}");
+        assert!(project_dir(&theirs).exists(), "{flag}");
+    }
+}

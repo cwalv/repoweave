@@ -39,8 +39,11 @@ moves, and all of them are reported together. Then, under an op record:
 (its declared branch, url, role, `history` or `recurse-submodules`, or the
 member added or removed) or to the top-level `history` is reported
 `not-ported`, with the parent's value, the commit's and this branch's, and the
-setter that would port it. This branch keeps its own. The other top-level
-tables, `[integrations]` and `[workweave]`, port as content.
+setter that would port it. This branch keeps its own. A continue reports the
+same way each one changed by hand in the resolved `rwv.toml`, which it sets
+back to this branch's, after keeping that file in a restore point it names.
+The other top-level tables, `[integrations]` and
+`[workweave]`, port as content.
 
 ## Refusals
 
@@ -184,7 +187,7 @@ told in one line of text too.
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.28.1/docs/reference/schemas/cherry-pick.json (`rwv explain cherry-pick --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.2/docs/reference/schemas/cherry-pick.json (`rwv explain cherry-pick --schema` prints it in full)
 
 ## Exit codes
 

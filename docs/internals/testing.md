@@ -158,7 +158,8 @@ selects its tests.
 - `unit`: the library, binary and example targets and the `source` binary,
   in-process tests and structural pins, but for the tests that take seconds
   and cannot be made cheaper. The pre-push hook runs this kind on
-  every push, so a unit test stays well under three seconds.
+  every push, so a unit test is cheap; the ones that are not are named in
+  both kinds' filters, beside the other slow library tests.
 - `contract`: one verb against a fixture, the other area binaries (`docs`,
   `doctor`, `integrations`, `process`, `sync`, `test_pause_build`, `vcs`,
   `weave`) but for their `e2e_` modules, and the slow library and `source`
@@ -561,8 +562,9 @@ together.
 `no-test-pause`, `kill-matrix`, `scenario-collisions` and `stop-crossing`. `unit`, `contract` and `e2e` are the suite through the
 `kind-<kind>` profiles of `.config/nextest.toml`; `autocrlf` is the
 `test-ambient-autocrlf` stage; every other kind is the stage of its name. Each
-kind runs as its own run of the script, and a red does not stop the kinds
-after it. The run ends with one line per kind it was given: `passed-kind:
+kind runs as its own run of the script. A red among the cheap kinds holds
+back `e2e`, `e2e-content`, `stop-kinds` and `autocrlf` named after it, each
+reported `unrun-kind`; every other kind still runs. The run ends with one line per kind it was given: `passed-kind:
 <kind>`, `failed-kind: <kind>`, or `unrun-kind: <kind> <reason>` where the
 kind did not run or did not finish (a target not installed, no cargo-nextest,
 a run cut off by its bound or a signal, a refused run, a name that is no
@@ -784,8 +786,9 @@ the pinned mdbook pair (`scripts/build-book.sh --install`): the published book
 builds with nothing logged above INFO, and a book whose build logs an error
 fails. A missing tool fails the stage; CI's book job runs it.
 
-`--tier=release` is every default stage, `e2e-content`, `kill-matrix`, `scenario-collisions`, `stop-crossing`, `tool-matrix`, `scale-matrix`, `git-floor`,
-`model-check`, `book` and `dist`, the gate to run before a release. The `dist`
+`--tier=release` is every default stage, then `e2e-content`, `kill-matrix`,
+`scenario-collisions`, `stop-crossing`, `tool-matrix`, `scale-matrix`,
+`git-floor`, `model-check`, `book`, `dist` and `docs-readers`, the gate to run before a release. The `dist`
 stage runs `dist generate --mode=ci --check` with the cargo-dist release
 `dist-workspace.toml` pins, which `scripts/dist-pinned.sh` fetches into a cache
 outside the repository; a `release.yml` that differs from what dist generates
@@ -811,8 +814,8 @@ repository and outside the stages' mount namespace. nextest reads
 weave root and not this repository, so the gate passes `--config-file
 .config/nextest.toml` (a run without it takes nextest's defaults, which list
 every passing test). The profile runs every test to the end, reports a test over 60
-seconds as SLOW and never stops one: the gate's own `RWV_GATE_TIMEOUT_SECS` is
-the one clock. nextest puts each test in a process group of its own, which the timeout's
+seconds as SLOW, ends one that runs for twenty minutes and fails it, and gives the
+kill matrix's binary an hour; `RWV_GATE_TIMEOUT_SECS` bounds the whole run. nextest puts each test in a process group of its own, which the timeout's
 group signal does not reach, so on Linux each suite stage also runs in a pid
 namespace (`unshare --pid --fork --kill-child --mount-proc`, made beside the
 mount namespace): when the stage's process ends, the kernel kills everything in
@@ -868,8 +871,10 @@ the `scenario` and `kill_matrix` binaries both run them.
 whose operation record stands after a step, and tries what a person may do
 there (`git reset --hard`, each of `git rebase --skip`, `--abort`, `--quit` and
 `--continue`, `git merge --abort`, a commit by hand, a checkout of another
-branch, the checkout's directory deleted, one side taken with nothing staged,
-the replay finished with git, or nothing), then `--continue` or `rwv abort`, holding every invariant after
+branch, a detached look at another commit, the checkout's directory deleted, one
+side taken with nothing staged, the replay finished with git, a file staged as
+one text and saved as another, an untracked file where the way on writes one, or
+nothing), then `--continue` or `rwv abort`, holding every invariant after
 each. The sandbox is copied aside at the stop and put back after every trial,
 so the scenario goes on from the stop as it stood. The module comment states
 how a stop's kind is told apart, what a way on is allowed, and what it does not

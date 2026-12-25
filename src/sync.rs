@@ -2381,9 +2381,9 @@ impl<'a> RemovalCause<'a> {
                 self.rerun(workspace, repo)
             ),
             Self::RemoveDelete { .. } => format!(
-                "Run it again once the remote answers; or keep the clone: `rwv member remove \
-                 {repo}`, without `--delete`, removes the member and leaves its clone on disk\
-                 {or_discard}"
+                "Run it again once the remote answers; or keep the clone: `{}`, without \
+                 `--delete`, removes the member and leaves its clone on disk{or_discard}",
+                crate::workspace::spelled_here(format!("rwv member remove {repo}"))
             ),
             Self::WorkweaveDelete(..) | Self::Retire(_) | Self::Undo { .. } => format!(
                 "Once the remote answers, {}{or_discard}",
@@ -3763,8 +3763,11 @@ fn publish_or_drop(
     if !backups.is_empty() {
         ways.push(format!(
             "drop the restore points you do not keep (`rwv restore-point list` shows them; \
-             `rwv restore-point drop {repo_path} {}`)",
-            backups.join(" ")
+             `{}`)",
+            crate::workspace::spelled_here(format!(
+                "rwv restore-point drop {repo_path} {}",
+                backups.join(" ")
+            ))
         ));
     }
     if own().any(|h| h.kind == crate::vcs::HeldKind::Savepoint) {
@@ -3773,11 +3776,10 @@ fn publish_or_drop(
                 .to_owned(),
         );
     } else if own().any(|h| h.kind == crate::vcs::HeldKind::Unclaimed) {
-        ways.push(
-            "keep a ref in rwv's namespace that rwv did not file as a restore point \
-             (`rwv doctor --fix --drop-unrecognized-refs`)"
-                .to_owned(),
-        );
+        ways.push(format!(
+            "keep a ref in rwv's namespace that rwv did not file as a restore point (`{}`)",
+            crate::workspace::spelled_here("rwv doctor --fix --drop-unrecognized-refs".to_owned())
+        ));
     }
     if own().next().is_some() {
         ways.push(
@@ -4840,7 +4842,12 @@ fn fail_on_stranded_checkouts(verb: op_state::OpVerb, stranded: &[&str]) -> anyh
         list = stranded.join("\n  "),
         removals = stranded
             .iter()
-            .map(|path| format!("  rwv member remove {path} --delete"))
+            .map(|path| {
+                crate::workspace::spelled_here(format!(
+                    "rwv member remove {path} --delete"
+                ))
+            })
+            .map(|line| format!("  {line}"))
             .collect::<Vec<_>>()
             .join("\n"),
     ))
@@ -4875,12 +4882,13 @@ fn announce_completion(ctx: &OpContext<'_>) {
                 if let Checkout::Workweave {
                     dir,
                     name: crate::workspace::WorkweaveNameRecord::Recorded(name),
+                    project,
                     ..
                 } = &ctx.cwd_ctx.checkout
                 {
                     eprintln!(
                         "workweave {name} remains at {}; end it with: rwv workweave delete {name} \
-                         (or land with --retire)",
+                         --project {project} (or land with --retire)",
                         dir.as_path().display()
                     );
                 }
@@ -14634,20 +14642,22 @@ fn refuse_abort(
 }
 
 /// The line that ends an operation whose project checkout directory is gone:
-/// nothing there can be restored, so the workweave is deleted, and a primary
-/// weave is pruned or cloned again.
+/// nothing there can be restored, so a workweave is deleted and a primary
+/// weave has the project's repo cloned back, which rwv holds no URL for.
 fn gone_project_way_out(record: &op_state::OwnerRecord, project: &ProjectName) -> Option<String> {
     let source = record.source.as_path();
-    if project_dir(source, project).exists() {
+    let dir = project_dir(source, project);
+    if dir.exists() {
         return None;
     }
-    let ctx = WorkspaceContext::resolve_for_project(source, project).ok()?;
+    let ctx = WorkspaceContext::resolve_unbound(source).ok()?;
     if ctx.primary_path() == source {
-        return Some(
-            "  the project's checkout is gone from this weave: `git worktree prune` in the \
-             repo it was made from ends the operation there, or clone the weave afresh"
-                .to_owned(),
-        );
+        return Some(format!(
+            "  the project's checkout is gone from this weave and rwv holds no URL for its \
+             repo; clone it back from where you keep it, then abort again:\n\tgit clone \
+             <the project repo's URL> {}\n\trwv abort",
+            crate::workspace::quoted(&dir)
+        ));
     }
     let name = crate::naming::workweave_name_in(project, source.file_name()?.to_str()?)?;
     Some(format!(

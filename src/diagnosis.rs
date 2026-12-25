@@ -1032,7 +1032,7 @@ impl State {
             Self::EditsDriftLeftInPlace => &StateRow {
                 axis: Axis::Edits,
                 name: "drift left in place",
-                means: "the checkout's branch moved under it from another checkout, and the \
+                means: "the checkout's branch moved without its files, by a move made in another checkout or by a bare ref update in this one, and the \
                         refresh that brings it to its commit wrote none of these paths, listed, \
                         for the reason named: a path changed after it was read or something \
                         on disk was in the way, the branch moved again, the checkout holds \
@@ -1068,7 +1068,7 @@ impl State {
             Self::EditsMovedAndEdited => &StateRow {
                 axis: Axis::Edits,
                 name: "moved and edited",
-                means: "the checkout's branch moved under it from another checkout, and each \
+                means: "the checkout's branch moved without its files, by a move made in another checkout or by a bare ref update in this one, and each \
                         listed file was changed both by that move and by an uncommitted edit \
                         here, or stands where the move puts a file or directory of its own. \
                         Nothing in the checkout is refreshed or recorded while such a file \
@@ -2285,7 +2285,7 @@ impl State {
                     ),
                     Meets(&["update", "status"], "report it"),
                 ],
-                offers: &[Form::C19, Form::C15, Form::C25, Form::C11SetBranch],
+                offers: &[Form::C19, Form::C15, Form::C25, Form::C11SetBranchOther],
                 verb_offers: &[("cherry-pick", Form::C25AtCherryPick)],
             },
             Self::PinBehind => &StateRow {
@@ -3772,6 +3772,7 @@ pub enum Form {
     C10Adopt,
     C11SetBranch,
     C11SetBranchNew,
+    C11SetBranchOther,
     C11SetUrl,
     C11SetRole,
     C11SetRecurseSubmodules,
@@ -3935,7 +3936,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 158] = [
+    pub const ALL: [Form; 159] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3960,6 +3961,7 @@ impl Form {
         Self::C10Adopt,
         Self::C11SetBranch,
         Self::C11SetBranchNew,
+        Self::C11SetBranchOther,
         Self::C11SetUrl,
         Self::C11SetRole,
         Self::C11SetRecurseSubmodules,
@@ -4255,6 +4257,12 @@ impl Form {
             Self::C11SetBranch => &FormRow {
                 choice: C::C11,
                 steps: &[Rwv("rwv member set-branch <m> <b>")],
+                at: W::WithBranch,
+                shipped: true,
+            },
+            Self::C11SetBranchOther => &FormRow {
+                choice: C::C11,
+                steps: &[Rwv("rwv member set-branch <m> <branch>")],
                 at: W::WithBranch,
                 shipped: true,
             },
@@ -5875,6 +5883,7 @@ impl Judging {
                     .map(|line| for_spelled_project(self.with_given(line)))
                     .map(|line| match self.addressed_to(*form) {
                         Some(workspace) => in_workspace(&line, workspace),
+                        None if takes_away(&line) => crate::workspace::spelled_here(line),
                         None => line,
                     })
                     .collect(),
@@ -6006,14 +6015,31 @@ pub(crate) fn flags_after(flags: &[&str]) -> String {
     flags.iter().map(|flag| format!(" {flag}")).collect()
 }
 
-/// `line`, an `rwv` command, with `--project <project>` added where its verb
-/// takes the flag and the line does not give it.
+/// `line`, spelled for the project this process spells its choices for.
 pub(crate) fn for_spelled_project(line: String) -> String {
     crate::refusal::choices_spelled_for()
         .and_then(|project| spelled_for_project(&line, project))
         .unwrap_or(line)
 }
 
+/// Whether `line`, an `rwv` command, deletes, discards or resets something
+/// it finds by a name another workspace or project may hold too.
+pub(crate) fn takes_away(line: &str) -> bool {
+    [
+        " delete ",
+        " remove ",
+        " --delete",
+        " --discard-",
+        " --reset-to-",
+        " --drop-",
+        " --whole",
+    ]
+    .iter()
+    .any(|word| line.contains(word))
+}
+
+/// `line`, an `rwv` command, with `--project <project>` added where its verb
+/// takes the flag and the line does not give it.
 fn spelled_for_project(line: &str, project: &crate::manifest::ProjectName) -> Option<String> {
     use clap::CommandFactory;
     let words = line.strip_prefix("rwv ")?;
@@ -6553,6 +6579,10 @@ pub fn choices(
                     .lines(vcs, None)
                     .iter()
                     .map(|line| for_spelled_project(fill(line, bindings)))
+                    .map(|line| match takes_away(&line) {
+                        true => crate::workspace::spelled_here(line),
+                        false => line,
+                    })
                     .collect(),
             }
         })

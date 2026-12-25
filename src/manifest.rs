@@ -1220,7 +1220,7 @@ impl fmt::Display for UnknownManifestKeys {
         }
         write!(
             f,
-            "{} takes no {}: a typo, or {}; `rwv doctor --fix --drop-unknown-keys` removes it, \
+            "{} takes no {}: a typo, or {}; `{}` removes it, \
              keeping the checkout as a restore point",
             Manifest::FILE_NAME,
             self.keys
@@ -1231,7 +1231,8 @@ impl fmt::Display for UnknownManifestKeys {
                 })
                 .collect::<Vec<_>>()
                 .join(", "),
-            written_by_a_newer_rwv()
+            written_by_a_newer_rwv(),
+            crate::workspace::spelled_here("rwv doctor --fix --drop-unknown-keys".to_owned())
         )?;
         let setters: Vec<String> = self.keys.iter().filter_map(UnknownKey::setter).collect();
         if !setters.is_empty() {

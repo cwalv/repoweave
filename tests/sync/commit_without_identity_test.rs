@@ -212,15 +212,14 @@ fn refusal_of(f: &Fixture, args: &[&str], dir: &Path, repo: &Path) -> String {
         args.join(" ")
     );
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    for want in [
-        "config user.name",
-        "config user.email",
-        &repoweave::path_spelling::printed_path(repo)
-            .display()
-            .to_string(),
-    ] {
-        assert!(common::says(&stderr, want), "no `{want}` in:\n{said}");
+    for want in ["config user.name", "config user.email"] {
+        assert!(stderr.contains(want), "no `{want}` in:\n{said}");
     }
+    assert!(
+        common::names_path(&stderr, repo),
+        "no `{}` in:\n{said}",
+        repo.display()
+    );
     assert!(
         !stderr.contains("interrupted"),
         "blames an interruption:\n{said}"

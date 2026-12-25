@@ -51,7 +51,7 @@ marked `serde(default)` in `TakeInRecord` read as empty when absent.
 
 ```json
 {
-  "schema": 11,
+  "schema": 12,
   "release": "0.27.0",
   "id": "1779769917405921588",
   "verb": "land",
@@ -84,7 +84,7 @@ Declared as `WireOwnerRecord`, the flat shape `OwnerRecord` is written as.
 
 | Field | Description |
 |---|---|
-| `schema` | The record schema, `11`. A record carrying another, or none, is refused as `unreadable-op-record` |
+| `schema` | The record schema, `12`. A record carrying one an earlier release wrote, or none, is refused as `unmigrated`; any other as `unreadable-op-record` |
 | `release` | The rwv release that wrote the record |
 | `id` | Unique operation identifier (nanosecond wall-clock string). Shared with savepoint refs and lease files |
 | `verb` | Which top-level verb started this op: `sync`, `land`, `pull`, `update-remote`, `cherry-pick`, `member-move` or `adopt` |

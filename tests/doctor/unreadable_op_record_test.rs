@@ -93,11 +93,8 @@ fn stderr_of(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-/// A primary weave with one member and a seat forked from it. Both commit to
-/// the same file of the member and the primary relocks, so the seat's
-/// `land` replays the primary's project repo onto the seat and parks on
-/// the member's rebase conflict.
-fn park() -> Parked {
+/// A primary weave with one member and its upstream, the project repo committed.
+fn primary_weave() -> (tempfile::TempDir, Side, PathBuf) {
     let tmp = common::tempdir().unwrap();
     let upstream = tmp.path().join("upstream/owner/lib");
     std::fs::create_dir_all(&upstream).unwrap();
@@ -130,6 +127,15 @@ fn park() -> Parked {
     common::pin_every_member(&primary.root);
     common::git_in(&primary.project, &["add", "-A"]);
     common::git_in(&primary.project, &["commit", "-m", "initial"]);
+    (tmp, primary, upstream)
+}
+
+/// A primary weave with one member and a seat forked from it. Both commit to
+/// the same file of the member and the primary relocks, so the seat's
+/// `land` replays the primary's project repo onto the seat and parks on
+/// the member's rebase conflict.
+fn park() -> Parked {
+    let (tmp, primary, _upstream) = primary_weave();
 
     succeed(
         &primary.root,
@@ -653,4 +659,69 @@ fn a_stop_whose_project_checkout_is_gone_is_ended_by_deleting_its_workweave() {
     succeed(&parked.primary.root, &delete);
     assert!(!parked.seat.root.exists());
     assert!(!parked.primary.root.join(".rwv-op-lease").exists());
+}
+
+/// A stop in the primary weave whose project checkout directory was deleted:
+/// `rwv abort` prints the clone that puts the repo back and the abort that
+/// then ends the operation, and both run as printed once the URL is filled in.
+#[test]
+fn a_primary_stop_whose_project_checkout_is_gone_is_ended_by_cloning_it_back() {
+    let (tmp, primary, upstream) = primary_weave();
+    commit_file(&primary.lib, "c.txt", "primary\n", "primary: lib");
+    succeed(&primary.root, &["lock"]);
+    common::git_in(&primary.project, &["add", "rwv.lock"]);
+    common::git_in(&primary.project, &["commit", "-m", "primary: relock"]);
+    commit_file(&upstream, "c.txt", "upstream\n", "upstream: lib");
+    let out = rwv(
+        &primary.root,
+        &[
+            "update",
+            "--remote",
+            "--repo",
+            LIB,
+            "--merge-upstream",
+            "--commit",
+        ],
+    );
+    assert!(
+        !out.status.success() && primary.root.join(".rwv-op").exists(),
+        "the member conflict must stop the update:\n{}",
+        transcript(&out)
+    );
+    let kept = tmp.path().join("kept-project.git");
+    common::git_in(
+        tmp.path(),
+        &[
+            "clone",
+            "--bare",
+            &primary.project.to_string_lossy(),
+            &kept.to_string_lossy(),
+        ],
+    );
+
+    std::fs::remove_dir_all(&primary.project).unwrap();
+    let out = rwv(&primary.root, &["abort"]);
+    let stderr = common::cli::refused(&out, RefusalKind::ForeignTip);
+    let clone_line = stderr
+        .lines()
+        .find(|line| line.trim_start().starts_with("git clone "))
+        .unwrap_or_else(|| panic!("abort must print the clone:\n{}", transcript(&out)));
+    assert!(
+        stderr.contains("\n\trwv abort"),
+        "abort must print the abort that follows:\n{}",
+        transcript(&out)
+    );
+
+    let url_filled_in = clone_line
+        .trim()
+        .replace("<the project repo's URL>", &kept.to_string_lossy());
+    let words: Vec<&str> = url_filled_in.split_whitespace().skip(1).collect();
+    assert_eq!(
+        words.last().copied(),
+        Some(&*repoweave::path_spelling::command_word(&primary.project)),
+        "the printed clone targets the project's directory"
+    );
+    common::git_in(tmp.path(), &words);
+    succeed(&primary.root, &["abort"]);
+    assert!(!primary.root.join(".rwv-op").exists());
 }

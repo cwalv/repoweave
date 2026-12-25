@@ -66,7 +66,9 @@ pub struct CherryPickJsonOutput {
     /// Each member `--except` left out, with the tip recorded for it.
     pub excepted: Vec<ExceptedOutput>,
     /// Each change to a member entry or the top-level `history` the commit
-    /// made that the port leaves to its setter.
+    /// made that the port leaves to its setter. With `--continue`, each one
+    /// the resolved `rwv.toml` makes by hand, which the port sets back:
+    /// `parent` and `here` are this branch's value, `rev` the resolved one.
     pub not_ported: Vec<NotPortedOutput>,
     /// Each `owned` or `fork` member whose range starts past commits this
     /// branch holds no copy of, which the port does not bring.
@@ -370,8 +372,8 @@ fn pick(
     }
 }
 
-/// One change `<rev>` made to an entry or the top-level `history`, left to
-/// its setter.
+/// One change `<rev>`, or a hand resolution, made to an entry or the
+/// top-level `history`, left to its setter.
 struct NotPorted {
     repo: String,
     field: String,
@@ -380,6 +382,8 @@ struct NotPorted {
     here: Option<String>,
     form: Option<(Form, &'static str)>,
     role: Option<String>,
+    /// The branch an added member declares, which its add takes no flag for.
+    branch: Option<String>,
 }
 
 impl NotPorted {
@@ -393,10 +397,10 @@ impl NotPorted {
         }
     }
 
-    fn render(&self, vcs: &dyn Vcs) -> String {
+    fn render(&self, vcs: &dyn Vcs, made_in: &str) -> String {
         let shown = |v: &Option<String>| v.clone().unwrap_or_else(|| "none".to_owned());
         let mut text = format!(
-            "rwv {VERB}: {}: not-ported {}: {} -> {} in the commit; here {}\n",
+            "rwv {VERB}: {}: not-ported {}: {} -> {} in {made_in}; here {}\n",
             self.repo,
             self.field,
             shown(&self.parent),
@@ -417,6 +421,14 @@ impl NotPorted {
                 bindings.insert("<role>", role.clone());
             }
             text.push_str(&crate::diagnosis::next_text(vcs, &[form], &bindings));
+            if let Some(branch) = &self.branch {
+                bindings.insert("<b>", branch.clone());
+                text.push_str(&crate::diagnosis::next_text(
+                    vcs,
+                    &[Form::C11SetBranch],
+                    &bindings,
+                ));
+            }
         }
         text
     }
@@ -466,6 +478,7 @@ fn not_ported(
                         here: here_value,
                         form: Some(setter_of(field.name, now.history.is_none())),
                         role: None,
+                        branch: None,
                     });
                 }
             }
@@ -477,6 +490,7 @@ fn not_ported(
                 here: here.map(|h| h.url.to_string()),
                 form: Some((Form::C11MemberAdd, "<url>")),
                 role: Some(now.role.to_string()),
+                branch: Some(now.branch.to_string()),
             }),
             (Some(was), None) => out.push(NotPorted {
                 repo: path.to_string(),
@@ -486,6 +500,7 @@ fn not_ported(
                 here: here.map(|h| h.url.to_string()),
                 form: here.map(|_| (Form::C11MemberRemove, "<m>")),
                 role: None,
+                branch: None,
             }),
             (None, None) => {}
         }
@@ -504,9 +519,38 @@ fn not_ported(
                 (Form::C11SetTopHistory, "<h>")
             }),
             role: None,
+            branch: None,
         });
     }
     out
+}
+
+/// Each change a hand resolution of `rwv.toml` made to a member entry or the
+/// top-level `history` that the port sets back to `ours`. A value `theirs`
+/// holds came with the picked commit's text and is not one.
+fn set_back(
+    label: &str,
+    ours: &Manifest,
+    theirs: &Manifest,
+    resolved: &Manifest,
+) -> Vec<NotPorted> {
+    let whole = |change: &NotPorted| ["added", "removed"].contains(&change.field.as_str());
+    let from_theirs = not_ported(label, theirs, resolved, ours);
+    let mut changes = not_ported(label, ours, resolved, ours);
+    changes.retain(|change| {
+        from_theirs.iter().any(|other| {
+            other.repo == change.repo
+                && (other.field == change.field || whole(other) || whole(change))
+        })
+    });
+    changes
+}
+
+/// Whether `text`, made from `resolved`, lacks a line of it that `theirs`, the
+/// picked commit's own text, does not hold either.
+fn drops_a_line(resolved: &str, text: &str, theirs: &str) -> bool {
+    let kept: BTreeSet<&str> = text.lines().chain(theirs.lines()).collect();
+    resolved.lines().any(|line| !kept.contains(line))
 }
 
 /// What the run is to do, judged whole before anything moves.
@@ -604,7 +648,7 @@ fn fresh(
     let report_not_ported = |reported: &mut CherryPickJsonOutput| {
         for change in &plan.not_ported {
             if output == OutputMode::Text {
-                eprint!("{}", change.render(vcs));
+                eprint!("{}", change.render(vcs, "the commit"));
             }
             reported.not_ported.push(change.output());
         }
@@ -643,7 +687,8 @@ fn fresh(
         pick: Some(plan.record.clone()),
         ..TakeInRecord::default()
     };
-    let repos = savepoint_repos(here, &plan.record);
+    let ours = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
+    let repos = savepoint_repos(here, &ours, &plan.record);
     views.waited();
     let op = Op::begin(
         views,
@@ -657,18 +702,19 @@ fn fresh(
     act(here, &op, plan.record, false, output, reported)
 }
 
-/// The repos the port moves: the project repo and each member it copies
-/// onto.
-fn savepoint_repos(here: &Here<'_>, record: &PickRecord) -> Vec<(PathBuf, Box<dyn Vcs>)> {
+/// The repos the port moves: the project repo and each member of `ours` it
+/// copies onto.
+fn savepoint_repos(
+    here: &Here<'_>,
+    ours: &Manifest,
+    record: &PickRecord,
+) -> Vec<(PathBuf, Box<dyn Vcs>)> {
     let mut repos: Vec<(PathBuf, Box<dyn Vcs>)> = vec![(here.dir.clone(), project_vcs())];
-    let Ok(manifest) = Manifest::from_path(&here.dir.join(Manifest::FILE_NAME)) else {
-        return repos;
-    };
     for pick in record.members.iter().filter(|m| !m.commits.is_empty()) {
         let RepoKey::Member(path) = &pick.repo else {
             continue;
         };
-        if let Some(entry) = manifest.get_entry(path) {
+        if let Some(entry) = ours.get_entry(path) {
             repos.push((here.member_dir(path), vcs_for(entry.vcs_type)));
         }
     }
@@ -1039,7 +1085,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
                                 .checkout(&mdir)
                                 .bind("<m>", path)
                                 .by_verb(VERB)
-                                .only_forms(&[Form::C11SetBranch, Form::C25AtCherryPick])
+                                .only_forms(&[Form::C11SetBranchOther, Form::C25AtCherryPick])
                                 .judge(mvcs),
                         );
                     } else {
@@ -1868,7 +1914,7 @@ fn act(
         })
         .collect();
     result?;
-    let made = commit_project(here, op, &ours, &pre_head, &mut record, output)?;
+    let made = commit_project(here, op, &ours, &pre_head, &mut record, output, reported)?;
     reported.commit = made.as_ref().map(ToString::to_string);
     if reported.carried.is_empty() {
         let before = pins_of(lock_at(here.vcs.as_ref(), views, &here.dir, &pre_head)?.as_ref());
@@ -1898,7 +1944,7 @@ fn act(
             }),
     );
     let run = crate::update::align_after(views, here.ctx, 1, output, VERB, changed.as_deref());
-    let repos = savepoint_repos(here, &record);
+    let repos = savepoint_repos(here, &ours, &record);
     let run = run?;
     run.tail?;
     reported.renamed = op.finish(views, &repos);
@@ -2066,6 +2112,7 @@ fn commit_project(
     pre_head: &CommitId,
     record: &mut PickRecord,
     output: OutputMode,
+    reported: &mut CherryPickJsonOutput,
 ) -> anyhow::Result<Option<CommitId>> {
     let views = here.views;
     let vcs = here.vcs.as_ref();
@@ -2094,6 +2141,7 @@ fn commit_project(
         }
     };
     conflicted.retain(|p| p != LockFile::FILE_NAME);
+    let settled_by_hand = !applied && !conflicted.iter().any(|p| p == Manifest::FILE_NAME);
 
     let manifest_path = dir.join(Manifest::FILE_NAME);
     let ours_text = views
@@ -2123,9 +2171,11 @@ fn commit_project(
     }
     if ported.conflicted.is_empty() {
         conflicted.retain(|p| p != Manifest::FILE_NAME);
-        let settled = with_tables(ours, &theirs, &ported.taken);
-        let (settled_text, _) = Manifest::edit_text(&ours_text, |m| *m = settled)?;
-        crate::durable_file::replace(&manifest_path, settled_text.as_bytes())?;
+        if !settled_by_hand {
+            let settled = with_tables(ours, &theirs, &ported.taken);
+            let (settled_text, _) = Manifest::edit_text(&ours_text, |m| *m = settled)?;
+            crate::durable_file::replace(&manifest_path, settled_text.as_bytes())?;
+        }
     } else if applied && differs.is_empty() && conflicted.iter().any(|p| p == Manifest::FILE_NAME) {
         crate::durable_file::replace(&manifest_path, ours_text.as_bytes())?;
     }
@@ -2149,11 +2199,12 @@ fn commit_project(
     }
     let lock = crate::lock::with_pins(ours, held_lock.as_ref(), pins.iter().map(|(p, c)| (p, c)));
     crate::lock::write_lock_in(views, &lock, dir)?;
-    let settled_files: Vec<&str> = if conflicted.iter().any(|p| p == Manifest::FILE_NAME) {
-        vec![LockFile::FILE_NAME]
-    } else {
-        vec![Manifest::FILE_NAME, LockFile::FILE_NAME]
-    };
+    let settled_files: Vec<&str> =
+        if settled_by_hand || conflicted.iter().any(|p| p == Manifest::FILE_NAME) {
+            vec![LockFile::FILE_NAME]
+        } else {
+            vec![Manifest::FILE_NAME, LockFile::FILE_NAME]
+        };
     views.stage(vcs, dir, crate::vcs::Staging::Add(&settled_files))?;
 
     if !conflicted.is_empty() {
@@ -2212,35 +2263,74 @@ fn commit_project(
         ));
     }
 
-    if !ported.conflicted.is_empty() {
-        let mut resolved = match Manifest::from_path(&manifest_path) {
-            Ok(resolved) => resolved,
-            Err(error) => {
-                return Err(crate::project_merge::unparseable_result(
-                    vcs,
-                    &label,
-                    dir,
-                    (
-                        &crate::op_state::resume_command(OpVerb::CherryPick),
-                        crate::project_merge::Produced::ResolvedCopy,
-                    ),
-                    &error,
-                ))
-            }
+    if settled_by_hand || !ported.conflicted.is_empty() {
+        let resume = crate::op_state::resume_command(OpVerb::CherryPick);
+        let unreadable = |error: &dyn std::fmt::Display| {
+            crate::project_merge::unparseable_result(
+                vcs,
+                &label,
+                dir,
+                (&resume, crate::project_merge::Produced::ResolvedCopy),
+                error,
+            )
         };
+        let staged = views
+            .handle(vcs, dir)?
+            .next_commit_version(Manifest::FILE_NAME)?
+            .ok_or_else(|| unreadable(&crate::project_merge::NO_MANIFEST_STAGED))?;
+        let resolved = Manifest::in_checkout(&staged, dir).map_err(|error| unreadable(&error))?;
+        crate::project_merge::refuse_unparseable_working_manifest(
+            vcs, &label, dir, &resume, &staged,
+        )?;
         if !crate::op_state::manifest_kept_working(&op.workspace) {
-            resolved.history = ours.history;
-            resolved.keep_repositories_of(ours);
-            if resolved.declares_same(ours) {
-                crate::durable_file::replace(&manifest_path, ours_text.as_bytes())?;
+            let hold = |m: &mut Manifest| {
+                m.history = ours.history;
+                m.keep_repositories_of(ours);
+            };
+            let (text, _) = Manifest::edit_text(&staged, hold)?;
+            if settled_by_hand {
+                let changes = set_back(&label, ours, &theirs, &resolved);
+                for change in &changes {
+                    if output == OutputMode::Text {
+                        eprint!("{}", change.render(vcs, "the resolved rwv.toml"));
+                    }
+                    reported.not_ported.push(change.output());
+                }
+                let theirs_text =
+                    text_at(vcs, views, dir, &commit, Manifest::FILE_NAME).unwrap_or_default();
+                if !changes.is_empty() || drops_a_line(&staged, &text, &theirs_text) {
+                    if let Some(kept) = views.keep_edits(vcs, dir)? {
+                        let name = &kept.backup().name;
+                        eprintln!(
+                            "rwv {VERB}: {label}: rwv.toml as you resolved it is kept in restore \
+                             point {name}, shown by:\n  {}",
+                            crate::diagnosis::for_spelled_project(format!(
+                                "rwv restore-point show {label} {name} --next-commit -- {}",
+                                Manifest::FILE_NAME
+                            ))
+                        );
+                    }
+                }
+            }
+            let saved_since = views
+                .checkout(vcs, dir)?
+                .edits
+                .iter()
+                .any(|edit| edit.path == Manifest::FILE_NAME && edit.file);
+            if saved_since {
+                views.stage(
+                    vcs,
+                    dir,
+                    crate::vcs::Staging::Content {
+                        path: Path::new(Manifest::FILE_NAME),
+                        bytes: text.as_bytes(),
+                    },
+                )?;
             } else {
-                Manifest::edit_file(&manifest_path, |m| {
-                    m.history = ours.history;
-                    m.keep_repositories_of(ours);
-                })?;
+                Manifest::edit_file(&manifest_path, hold)?;
+                views.stage(vcs, dir, crate::vcs::Staging::Add(&[Manifest::FILE_NAME]))?;
             }
         }
-        views.stage(vcs, dir, crate::vcs::Staging::Add(&[Manifest::FILE_NAME]))?;
     }
 
     let paths: Vec<String> = views
@@ -2273,11 +2363,7 @@ fn commit_project(
             );
         }
     }
-    views.stage(
-        vcs,
-        dir,
-        crate::vcs::Staging::Add(&[Manifest::FILE_NAME, LockFile::FILE_NAME]),
-    )?;
+    views.stage(vcs, dir, crate::vcs::Staging::Add(&[LockFile::FILE_NAME]))?;
     let copied = views
         .store_handle(vcs, dir)?
         .history()
@@ -2363,4 +2449,47 @@ fn info_of(
             repo: dir.to_path_buf(),
             id: commit.to_string(),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(app: &str) -> Manifest {
+        Manifest::from_toml_str(&format!("[repositories]\n{app}")).unwrap()
+    }
+
+    fn app(branch: &str, role: &str) -> String {
+        format!(
+            "[repositories.\"github/acme/app\"]\ntype = \"git\"\n\
+             url = \"https://github.com/acme/app.git\"\nbranch = \"{branch}\"\nrole = \"{role}\"\n"
+        )
+    }
+
+    #[test]
+    fn a_resolution_is_named_for_what_neither_side_holds() {
+        let (stable, main) = (app("stable", "owned"), app("main", "owned"));
+        for (ours, theirs, resolved, named) in [
+            (stable.as_str(), main.as_str(), stable.as_str(), &[][..]),
+            (&stable, &main, &main, &[]),
+            (&stable, &main, &app("stable", "fork"), &["role"]),
+            (&stable, &main, &app("main", "fork"), &["role"]),
+            (&stable, &main, &app("other", "owned"), &["branch"]),
+            (&stable, &main, "", &["removed"]),
+            (&stable, "", "", &[]),
+            (&stable, "", &app("stable", "fork"), &["role"]),
+            ("", &main, &main, &[]),
+            ("", &main, &app("main", "fork"), &["added"]),
+            ("", "", &main, &["added"]),
+        ] {
+            let changes = set_back(
+                "projects/p",
+                &manifest(ours),
+                &manifest(theirs),
+                &manifest(resolved),
+            );
+            let fields: Vec<&str> = changes.iter().map(|c| c.field.as_str()).collect();
+            assert_eq!(fields, named, "{ours}\n{theirs}\n{resolved}");
+        }
+    }
 }

@@ -24,8 +24,8 @@ are the unit kind of the touched modules: a guard reached only through a spawned
 rwv, or only by a test of another module, shows as "never run" until --also
 names those tests.
 
-Not part of CI and not part of scripts/ci-local.sh: run it on the machine that
-builds fast (`vm --cmd 'scripts/mutants-on-diff.py --base <rev>'`). The run is
+Not part of CI and not part of scripts/ci-local.sh: run it by hand, on a machine
+that builds fast. The run is
 cut off after --limit minutes (default 60); the mutants not reached are listed.
 The build runs without debug info and with CARGO_BUILD_JOBS=4 (set either in the
 environment to change it): linking many test binaries at once exhausts memory.

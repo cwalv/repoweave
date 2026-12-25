@@ -1188,9 +1188,15 @@ pub fn judge(
             plan.merged_ranges.push((RepoKey::Project, merge));
         }
     }
+    let mut without_checkout = Vec::new();
     for (path, entry) in sides.ours.iter_entries() {
         let mdir = source_root.join(path.as_path());
         let mvcs = vcs_for(entry.vcs_type);
+        if !mdir.exists() {
+            let unlanded = unlanded_without_checkout(views, landing, &sides, path, entry, as_mode)?;
+            without_checkout.extend(unlanded.map(|commit| (path, commit)));
+            continue;
+        }
         if !views.handle(&*mvcs, &mdir).is_ok() || off_alignment.contains(path) {
             continue;
         }
@@ -1264,10 +1270,113 @@ pub fn judge(
             report,
         )?;
     }
-    match inapplicable {
-        Some(refused) => Err(refused),
-        None => Ok(plan),
+    if let Some(refused) = inapplicable {
+        return Err(refused);
     }
+    refuse_without_checkout(landing, &without_checkout)?;
+    Ok(plan)
+}
+
+/// The commit `W` holds of `path`, a member it has no checkout of, that the
+/// landing would leave out of the member's receiving branch: the pin `W`
+/// moved, else the tip of `W`'s branch of an `owned` or `fork` member. Read in
+/// the primary's clone, which holds both; where that is gone too, a pin `W`
+/// moved cannot be told to be landed, and counts.
+fn unlanded_without_checkout(
+    views: &crate::views::Views,
+    landing: &Landing,
+    sides: &Sides,
+    path: &RepoPath,
+    entry: &RepoEntry,
+    as_mode: Mode,
+) -> anyhow::Result<Option<CommitId>> {
+    use crate::push_branch::NewerOfBranchAndUpstream as Newer;
+    let vcs = vcs_for(entry.vcs_type);
+    let vcs = vcs.as_ref();
+    let clone = landing.primary.join(path.as_path());
+    let has_clone = views.handle(vcs, &clone).is_ok();
+    let moves_branches = matches!(entry.role, Role::Owned | Role::Fork);
+
+    let mut settled: Vec<CommitId> = [sides.their_pin(path), sides.base_pin(path)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut held: Vec<CommitId> = sides.our_pin(path).into_iter().collect();
+    if has_clone {
+        let receiving = match moves_branches {
+            true => crate::feature_sync::receiving_branch(
+                path,
+                landing.target.as_str(),
+                Some(as_mode),
+                &sides.ours,
+                Some(&sides.theirs),
+                sides.base_of_branch(path),
+            ),
+            false => sides.merged_declared(path).map(RawRefName::new),
+        };
+        if let Some(receiving) = receiving {
+            let home = home_remote(views, entry, vcs, &clone);
+            match crate::push_branch::newer_of_branch_and_upstream(
+                vcs,
+                views,
+                &clone,
+                &receiving,
+                home.as_ref(),
+            )? {
+                Newer::Tip(tip) => settled.push(tip.id().clone()),
+                Newer::Nowhere => {}
+                Newer::Diverged {
+                    local,
+                    upstream_tip,
+                    ..
+                } => settled.extend([local.id().clone(), upstream_tip.id().clone()]),
+            }
+        }
+        if moves_branches {
+            let branch = RawRefName::new(landing.feature.as_str());
+            let tip = views.store(vcs, &clone)?.resolved_tip(&branch);
+            held.extend(tip.map(|tip| tip.id().clone()));
+        }
+    }
+    let reached = |commit: &CommitId| {
+        settled.contains(commit)
+            || has_clone
+                && settled.iter().any(|by| {
+                    views
+                        .store_handle(vcs, &clone)
+                        .and_then(|store| store.history().is_ancestor(commit, by))
+                        .unwrap_or(false)
+                })
+    };
+    Ok(held.into_iter().find(|commit| !reached(commit)))
+}
+
+fn refuse_without_checkout(
+    landing: &Landing,
+    members: &[(&RepoPath, CommitId)],
+) -> anyhow::Result<()> {
+    if members.is_empty() {
+        return Ok(());
+    }
+    let lines: Vec<String> = members
+        .iter()
+        .map(|(path, commit)| {
+            format!(
+                "{path}: it has no checkout in {}, and '{}' holds {} of it, which has not \
+                 landed in '{}'",
+                landing.source.display(),
+                landing.feature,
+                commit.short(),
+                landing.target
+            )
+        })
+        .collect();
+    crate::refuse!(
+        RefusalKind::WorkweaveDrift,
+        "{}\n`{}` brings missing checkouts back; then land again",
+        lines.join("\n"),
+        crate::workspace::rwv_line(&landing.source, "update"),
+    )
 }
 
 /// Each member the landing leaves on its branch whose pin `W` changed since
@@ -2482,7 +2591,7 @@ fn judge_member(
                         head.short(),
                         tip.short()
                     ))
-                    .only_forms(&[Form::C25, Form::C11SetBranch])
+                    .only_forms(&[Form::C25, Form::C11SetBranchOther])
                     .judge(vcs),
             );
             return Ok(());

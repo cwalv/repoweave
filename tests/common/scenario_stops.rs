@@ -32,6 +32,17 @@
 //! An action git refuses changes nothing, so its ways on are those of nothing
 //! at all, and are not run again.
 //!
+//! Three deeds put down texts of their own, each conflict of the stop resolved
+//! first so that `--continue` goes past it: a file staged as one text and
+//! saved as another, and an untracked file, empty or holding the beginning of
+//! the one to come, where the way on writes a file. What the way on writes is
+//! learned by running it once with nothing in its way, and where it adds no
+//! file there is no such trial. After each run of rwv each of those texts
+//! must stand at its path, as the file or staged, or be held at that path by a
+//! commit, or by a restore point that what rwv printed names. A cherry-pick
+//! ports no member entry and no `history`, so its commit holds a staged
+//! `rwv.toml` that differs from it in those alone.
+//!
 //! Where the content check of `tests/common/scenario_content.rs` is on, each
 //! rwv run of a trial is held to it as well: no file content a checkout held
 //! before the run is lost by it. A person's own git action is not, as that
@@ -39,19 +50,22 @@
 //!
 //! A way on is held to what the step that reached the stop was allowed, but
 //! stranding, and to what the scenario's own later steps that end the
-//! operation declare. Beyond that a continue may strand in the
-//! stopped repo after a commit by hand or a replay finished with git, as a
-//! resolution replaces the commit it resolves, and after `git reset --hard` or `git rebase --skip`, which leave
+//! operation declare. Beyond that a continue may strand in the stopped repo
+//! after a commit by hand, a replay finished with git, or a conflict resolved
+//! for one of those three deeds, as a resolution replaces the commit it
+//! resolves, and after `git reset --hard` or `git rebase --skip`, which leave
 //! the stopped commit out under git's own `--continue` too. A continue may
-//! move back the pin of a member checked out on another branch, as the relock
-//! records where a checkout stands, and every pin where a resolution in the
-//! project repo chose the lock. After a checkout of another branch at a stop in
-//! a replay, either way on may strand in that repo, since git leaves the
-//! commit in the reflog only, too; what rwv prints must then name each commit
-//! it left out. What rwv says of a
-//! commit it left out is held instead: a line saying a re-pin dropped a commit
-//! already on the target must find that commit's change in the new pin. An
-//! abort may put any repo back and move any pin back.
+//! move back the pin of a member checked out on another branch or commit, as
+//! the relock records where a checkout stands, and every pin where a
+//! resolution in the project repo chose the lock. After a checkout of another
+//! branch at a stop in a replay, either way on may strand in that repo, since
+//! git leaves the commit in the reflog only, too; what rwv prints must then
+//! name each commit it left out. A checkout of another branch or commit may
+//! itself strand in that repo what only its detached HEAD held, as it does with
+//! git alone, where git's warning names the commit. What rwv says of a commit
+//! it left out is held instead: a line saying a re-pin dropped a commit already
+//! on the target must find that commit's change in the new pin. An abort may
+//! put any repo back and move any pin back.
 //!
 //! What it does not try: deleting the checkout where it is a primary's clone,
 //! which holds that machine's only store of the repo; a stop while a process
@@ -124,10 +138,14 @@ pub enum Act {
     CheckoutDeleted,
     OneSideTaken,
     FinishedWithGit,
+    StagedThenSaved,
+    EmptyInTheWay,
+    BeginningInTheWay,
+    DetachedLook,
     Nothing,
 }
 
-const ACTS: [Act; 12] = [
+const ACTS: [Act; 16] = [
     Act::ResetHard,
     Act::RebaseSkip,
     Act::RebaseAbort,
@@ -139,6 +157,10 @@ const ACTS: [Act; 12] = [
     Act::CheckoutDeleted,
     Act::OneSideTaken,
     Act::FinishedWithGit,
+    Act::StagedThenSaved,
+    Act::EmptyInTheWay,
+    Act::BeginningInTheWay,
+    Act::DetachedLook,
     Act::Nothing,
 ];
 
@@ -156,6 +178,12 @@ impl fmt::Display for Act {
             Act::CheckoutDeleted => "the checkout's directory deleted",
             Act::OneSideTaken => "one side taken with nothing staged",
             Act::FinishedWithGit => "finished with git",
+            Act::StagedThenSaved => "a file staged as one text, then saved as another",
+            Act::EmptyInTheWay => "an empty untracked file where the way on writes one",
+            Act::BeginningInTheWay => {
+                "an untracked file where the way on writes one, holding the beginning of it"
+            }
+            Act::DetachedLook => "git switch --detach to the oldest commit",
             Act::Nothing => "nothing at all",
         })
     }
@@ -202,6 +230,10 @@ impl Act {
             Act::CheckoutDeleted => "checkout-deleted",
             Act::OneSideTaken => "one-side-taken",
             Act::FinishedWithGit => "finished-with-git",
+            Act::StagedThenSaved => "staged-then-saved",
+            Act::EmptyInTheWay => "empty-in-the-way",
+            Act::BeginningInTheWay => "beginning-in-the-way",
+            Act::DetachedLook => "detached-look",
             Act::Nothing => "nothing",
         }
     }
@@ -440,13 +472,18 @@ pub fn trials(
     copy_tree(&sandbox.root, &copy);
     let mut done = Vec::new();
     for stop in &stops {
+        let writes = [Way::Continue, Way::Abort].map(|way| {
+            let writes = Writes::of(sandbox, stop, way);
+            put_back(&copy, &sandbox.root);
+            writes
+        });
         for act in ACTS {
-            for way in [Way::Continue, Way::Abort] {
+            for (way, writes) in [Way::Continue, Way::Abort].into_iter().zip(&writes) {
                 let label = format!(
                     "{step}; stop {} at {:?}: {act}, then {way}",
                     stop.kind, stop.place
                 );
-                let ran = trial(sandbox, stop, act, way, allowed, at_stop, &label);
+                let ran = trial(sandbox, stop, act, way, writes, allowed, at_stop, &label);
                 put_back(&copy, &sandbox.root);
                 if let Some(ran) = ran {
                     done.push(Trial {
@@ -655,6 +692,22 @@ fn first_in_this_sandbox(root: &Path, kind: &Kind) -> bool {
         .insert((root.to_path_buf(), kind.clone()))
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Program {
+    Git,
+    Rwv,
+}
+
+impl Program {
+    /// The characters of a commit's id it prints at the least.
+    fn id_width(self) -> usize {
+        match self {
+            Program::Git => 7,
+            Program::Rwv => 12,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Ran {
     violations: Vec<(String, Violation)>,
@@ -676,9 +729,10 @@ impl Ran {
         after
     }
 
-    /// Each commit of `repo` a ref reached before an rwv run and none reaches
-    /// after it, which what the run printed, `said`, does not name: a commit
-    /// rwv leaves out is named where it is left.
+    /// Each commit of `repo` a ref reached before a run of `by` and none
+    /// reaches after it, which what the run printed, `said`, does not name: a
+    /// commit left out is named where it is left.
+    #[allow(clippy::too_many_arguments)]
     fn unnamed(
         &mut self,
         sandbox: &Sandbox,
@@ -686,6 +740,7 @@ impl Ran {
         after: &Snapshot,
         repo: Option<Repo>,
         label: &str,
+        by: Program,
         said: &str,
     ) {
         for left in scenario_invariants::stranded(sandbox, before, after, &[]) {
@@ -696,10 +751,12 @@ impl Ran {
             else {
                 continue;
             };
-            if Some(*in_repo) == repo && !said.contains(&commit[..12]) {
+            if Some(*in_repo) == repo && !said.contains(&commit[..by.id_width()]) {
                 self.unmet.push((
                     label.to_owned(),
-                    format!("rwv left {commit} out, and what it printed names it nowhere:\n{said}"),
+                    format!(
+                        "{by:?} left {commit} out, and what it printed names it nowhere:\n{said}"
+                    ),
                 ));
             }
         }
@@ -746,19 +803,214 @@ impl Ran {
     }
 }
 
+/// What a way on writes from the stop where nothing is in its way, each
+/// conflict there resolved first: the files it adds to a checkout's tree and
+/// those it changes, the stopped checkout's first.
+#[derive(Default)]
+struct Writes {
+    added: Vec<ToWrite>,
+    changed: Vec<ToWrite>,
+}
+
+struct ToWrite {
+    place: Place,
+    repo: Repo,
+    path: String,
+    text: Vec<u8>,
+}
+
+impl Writes {
+    fn of(sandbox: &Sandbox, stop: &Stop, way: Way) -> Writes {
+        let Some(args) = way_args(&stop.kind.verb, way) else {
+            return Writes::default();
+        };
+        if resolve(sandbox, stop).is_none_or(|resolved| resolved.refused) {
+            return Writes::default();
+        }
+        let before = scenario_content::contents(sandbox);
+        rwv(sandbox, &sandbox.place_root(&stop.place), &args);
+        let after = scenario_content::contents(sandbox);
+        let read = |filter: &str| {
+            let mut found: Vec<ToWrite> =
+                scenario_content::written_paths(sandbox, &before, &after, filter)
+                    .into_iter()
+                    .filter(|written| !derived(&written.path))
+                    .filter_map(|written| {
+                        let file = sandbox
+                            .checkout(&written.place, written.repo)
+                            .join(&written.path);
+                        Some(ToWrite {
+                            text: std::fs::read(file).ok()?,
+                            place: written.place,
+                            repo: written.repo,
+                            path: written.path,
+                        })
+                    })
+                    .collect();
+            found.sort_by_key(|to| !stop.stands_in(&to.place, to.repo));
+            found
+        };
+        Writes {
+            added: read("A"),
+            changed: read("M"),
+        }
+    }
+}
+
+impl Stop {
+    fn stands_in(&self, place: &Place, repo: Repo) -> bool {
+        self.place == *place && self.acted_on == Some(repo)
+    }
+}
+
+fn derived(path: &str) -> bool {
+    path.rsplit('/')
+        .next()
+        .is_some_and(|name| name == "rwv.lock" || name.starts_with(".rwv-"))
+}
+
+/// A text a deed left in a checkout, as its file or as its staged version.
+struct Text {
+    place: Place,
+    repo: Repo,
+    path: String,
+    staged: bool,
+    blob: String,
+    /// The way on commits the text with the member entries and `history` of
+    /// `rwv.toml` set, as a port of another branch's commit does.
+    sets_entries: bool,
+}
+
+/// The lines of an `rwv.toml` but the keys of its member entries, those
+/// entries' headers and `history`. A comment stays wherever it stands.
+fn without_entries(manifest: &str) -> Vec<&str> {
+    let mut in_entry = false;
+    manifest
+        .lines()
+        .filter(|line| {
+            if line.starts_with('[') {
+                in_entry = line.starts_with("[repositories.");
+            }
+            line.starts_with('#') || !(in_entry || line.starts_with("history"))
+        })
+        .collect()
+}
+
+impl Text {
+    fn staged(sandbox: &Sandbox, place: &Place, repo: Repo, path: &str) -> Text {
+        let staged = format!(":{path}");
+        Text {
+            place: place.clone(),
+            repo,
+            path: path.to_owned(),
+            staged: true,
+            blob: sandbox.git_ok(&sandbox.checkout(place, repo), &["rev-parse", &staged]),
+            sets_entries: false,
+        }
+    }
+
+    fn saved(sandbox: &Sandbox, place: &Place, repo: Repo, path: &str) -> Text {
+        Text {
+            place: place.clone(),
+            repo,
+            path: path.to_owned(),
+            staged: false,
+            blob: sandbox.git_ok(&sandbox.checkout(place, repo), &["hash-object", "--", path]),
+            sets_entries: false,
+        }
+    }
+
+    /// Whether the checkout holds the text at its path, as the file or staged.
+    fn in_place(&self, sandbox: &Sandbox) -> bool {
+        let checkout = sandbox.checkout(&self.place, self.repo);
+        let holds = |args: &[&str]| {
+            let out = sandbox.git(&checkout, args);
+            out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == self.blob
+        };
+        holds(&["hash-object", "--", &self.path])
+            || holds(&["rev-parse", "--verify", "-q", &format!(":{}", self.path)])
+    }
+
+    /// Whether the checked-out commit holds the text but for the entries the
+    /// way on sets.
+    fn committed_with_entries_set(&self, sandbox: &Sandbox) -> bool {
+        if !self.sets_entries {
+            return false;
+        }
+        let checkout = sandbox.checkout(&self.place, self.repo);
+        let text = |at: &str| sandbox.git_ok(&checkout, &["cat-file", "blob", at]);
+        let committed = text(&format!("HEAD:{}", self.path));
+        without_entries(&committed) == without_entries(&text(&self.blob))
+    }
+
+    /// Why the text is lost, or `None` where it still stands in its place, a
+    /// commit holds it at its path, or a restore point does that `said` names.
+    fn lost(&self, sandbox: &Sandbox, said: &str) -> Option<String> {
+        if self.in_place(sandbox) || self.committed_with_entries_set(sandbox) {
+            return None;
+        }
+        let what = if self.staged { "staged" } else { "saved" };
+        let gone = format!(
+            "the text {what} at {} in {} of {:?}",
+            self.path,
+            self.repo.name(),
+            self.place
+        );
+        let mut unnamed = Vec::new();
+        for store in sandbox.ref_stores(self.repo) {
+            let holds = |revs: &[&str]| {
+                let mut args = vec!["log", "--full-history", "-m", "--raw", "--no-abbrev"];
+                args.push("--format=");
+                args.extend(revs);
+                args.extend(["--", &self.path]);
+                let out = sandbox.git(&store, &args);
+                String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .any(|line| line.split_whitespace().nth(3) == Some(self.blob.as_str()))
+            };
+            if holds(&["--exclude=refs/rwv/*", "--all"]) {
+                return None;
+            }
+            let points = sandbox.git_ok(
+                &store,
+                &["for-each-ref", "--format=%(refname)", RESTORE_POINTS],
+            );
+            for point in points.lines().filter(|point| holds(&[*point])) {
+                let name = point.strip_prefix(RESTORE_POINTS).unwrap_or(point);
+                if said.contains(name) {
+                    return None;
+                }
+                unnamed.push(name.to_owned());
+            }
+        }
+        Some(if unnamed.is_empty() {
+            format!("{gone} is neither there nor held by a commit or a restore point")
+        } else {
+            format!(
+                "{gone} is held by the restore point {} alone, which rwv named nowhere",
+                unnamed.join(", ")
+            )
+        })
+    }
+}
+
+const RESTORE_POINTS: &str = "refs/rwv/backup/";
+
 /// The most rwv runs one trial takes, its way on and those it printed.
 const RUNS: usize = 4;
 
+#[allow(clippy::too_many_arguments)]
 fn trial(
     sandbox: &Sandbox,
     stop: &Stop,
     act: Act,
     way: Way,
+    writes: &Writes,
     allowed: &Allowed,
     at_stop: &Snapshot,
     label: &str,
 ) -> Option<Ran> {
-    let acted = perform(sandbox, stop, act)?;
+    let mut acted = perform(sandbox, stop, act, writes)?;
     if acted.refused {
         return None;
     }
@@ -771,8 +1023,27 @@ fn trial(
         sandbox,
         format!("{label} [{}]", acted.said),
         at_stop,
-        &by_hand,
+        &Allowance {
+            may_strand: stop
+                .acted_on
+                .filter(|_| looks_elsewhere(act))
+                .into_iter()
+                .collect(),
+            ..by_hand.clone()
+        },
     );
+    if looks_elsewhere(act) {
+        let git = Program::Git;
+        ran.unnamed(
+            sandbox,
+            at_stop,
+            &before,
+            stop.acted_on,
+            label,
+            git,
+            &acted.printed,
+        );
+    }
     let Some(mut args) = way_args(&stop.kind.verb, way) else {
         ran.unmet.push((
             label.to_owned(),
@@ -805,11 +1076,21 @@ fn trial(
             &allow,
         );
         if act == Act::CheckoutOther {
-            ran.unnamed(sandbox, &before, &after, stop.acted_on, label, &said);
+            let rwv = Program::Rwv;
+            ran.unnamed(sandbox, &before, &after, stop.acted_on, label, rwv, &said);
         }
         before = after;
         said_all.push_str(&format!("$ rwv {}\n{said}", args.join(" ")));
         taken.push(args.clone());
+        for lost in acted
+            .texts
+            .iter()
+            .filter_map(|t| t.lost(sandbox, &said_all))
+        {
+            ran.unmet
+                .push((label.to_owned(), format!("{lost}:\n{said_all}")));
+        }
+        acted.texts.retain(|t| t.lost(sandbox, &said_all).is_none());
         match code {
             Some(0) => return Some(ran),
             Some(1 | 3) if !record_stands(sandbox, &stop.place) => return Some(ran),
@@ -842,6 +1123,7 @@ fn trial(
                     &before,
                     &by_hand,
                 );
+                acted.texts.retain(|t| t.lost(sandbox, &said_all).is_none());
                 taken.push(std::iter::once("git".to_owned()).chain(words).collect());
             }
             None if !taken.iter().any(|words| aborts(words)) => {
@@ -888,7 +1170,8 @@ fn way_allowance(allowed: &Allowed, stop: &Stop, act: Act, way: Way) -> Allowanc
     match way {
         Way::Continue => {
             let mut allow = allowed.continued.clone();
-            let resolved = matches!(act, Act::CommitByHand | Act::FinishedWithGit);
+            let resolved = matches!(act, Act::CommitByHand | Act::FinishedWithGit)
+                || (stop.kind.replay != "none" && resolves(act));
             if resolved || matches!(act, Act::ResetHard | Act::RebaseSkip) {
                 allow.may_strand.extend(acted_on);
                 allow.may_rewind.extend(acted_on);
@@ -896,7 +1179,7 @@ fn way_allowance(allowed: &Allowed, stop: &Stop, act: Act, way: Way) -> Allowanc
             if resolved && acted_on.is_some_and(Repo::is_project) {
                 allow.may_rewind.extend(Repo::MEMBERS);
             }
-            if act == Act::CheckoutOther {
+            if looks_elsewhere(act) {
                 allow.may_rewind.extend(acted_on);
             }
             if checked_out_at_a_replay {
@@ -998,17 +1281,149 @@ fn said(out: &std::process::Output) -> String {
     )
 }
 
+/// Whether `act` resolves each conflict of the stop before what it is named
+/// for, so that `--continue` goes past the stop.
+fn resolves(act: Act) -> bool {
+    matches!(
+        act,
+        Act::StagedThenSaved | Act::EmptyInTheWay | Act::BeginningInTheWay
+    )
+}
+
+/// Whether `act` takes the checkout to another commit, where git warns of
+/// each commit only its detached HEAD held, by name, and leaves it in the reflog.
+fn looks_elsewhere(act: Act) -> bool {
+    matches!(act, Act::CheckoutOther | Act::DetachedLook)
+}
+
+#[derive(Default)]
 struct Acted {
     said: String,
+    printed: String,
     refused: bool,
+    texts: Vec<Text>,
+}
+
+fn unmerged(sandbox: &Sandbox, checkout: &Path) -> Vec<String> {
+    sandbox
+        .git_ok(checkout, &["diff", "--name-only", "--diff-filter=U"])
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Take the replayed side of each conflict of the stop and stage it, or
+/// `None` where the stop has no checkout to act on.
+fn resolve(sandbox: &Sandbox, stop: &Stop) -> Option<Acted> {
+    let checkout = sandbox.checkout(&stop.place, stop.acted_on?);
+    let unmerged = unmerged(sandbox, &checkout);
+    if unmerged.is_empty() {
+        return Some(Acted::default());
+    }
+    let mut said = Vec::new();
+    for words in [&["checkout", "--theirs", "--"][..], &["add", "--"][..]] {
+        let mut args = words.to_vec();
+        args.extend(unmerged.iter().map(String::as_str));
+        let out = sandbox.git(&checkout, &args);
+        said.push(format!("git {}: {:?}", args.join(" "), out.status.code()));
+        if !out.status.success() {
+            return Some(Acted {
+                said: said.join("; "),
+                refused: true,
+                ..Acted::default()
+            });
+        }
+    }
+    Some(Acted {
+        said: said.join("; "),
+        ..Acted::default()
+    })
+}
+
+/// Save one text of a file, stage it, and save another: a file that was in
+/// conflict, else one the way on changes there, else the first tracked.
+fn staged_then_saved(sandbox: &Sandbox, stop: &Stop, writes: &Writes) -> Option<Acted> {
+    let repo = stop.acted_on?;
+    let checkout = sandbox.checkout(&stop.place, repo);
+    let in_conflict = unmerged(sandbox, &checkout);
+    let mut acted = resolve(sandbox, stop)?;
+    if acted.refused {
+        return Some(acted);
+    }
+    let changed = writes
+        .changed
+        .iter()
+        .filter(|to| stop.stands_in(&to.place, to.repo))
+        .map(|to| to.path.clone());
+    let tracked = sandbox.git_ok(&checkout, &["ls-files"]);
+    let path = in_conflict
+        .into_iter()
+        .chain(changed)
+        .chain(tracked.lines().map(str::to_owned))
+        .find(|path| {
+            !derived(path)
+                && std::fs::symlink_metadata(checkout.join(path))
+                    .is_ok_and(|meta| meta.is_file() && !meta.permissions().readonly())
+        })?;
+    let file = checkout.join(&path);
+    let stood = std::fs::read(&file).expect("a tracked file reads");
+    let save = |line: &str| {
+        std::fs::write(&file, [&stood[..], line.as_bytes()].concat()).expect("the file is saved");
+    };
+    save("# staged by hand\n");
+    sandbox.git_ok(&checkout, &["add", "--", &path]);
+    acted.texts.push(Text {
+        sets_entries: stop.kind.verb == "cherry-pick" && path == "rwv.toml",
+        ..Text::staged(sandbox, &stop.place, repo, &path)
+    });
+    save("# saved after staging\n");
+    acted
+        .texts
+        .push(Text::saved(sandbox, &stop.place, repo, &path));
+    acted.said = format!("{}; {path} staged, then saved otherwise", acted.said);
+    Some(acted)
+}
+
+/// Put an untracked file where the way on writes one, holding of the text to
+/// come what `beginning` leaves.
+fn put_in_the_way(
+    sandbox: &Sandbox,
+    stop: &Stop,
+    writes: &Writes,
+    beginning: impl Fn(&[u8]) -> &[u8],
+) -> Option<Acted> {
+    let mut acted = resolve(sandbox, stop)?;
+    if acted.refused {
+        return Some(acted);
+    }
+    let (to, file) = writes.added.iter().find_map(|to| {
+        let file = sandbox.checkout(&to.place, to.repo).join(&to.path);
+        let free = std::fs::symlink_metadata(&file).is_err();
+        (free && beginning(&to.text) != to.text).then_some((to, file))
+    })?;
+    std::fs::create_dir_all(file.parent().expect("a file in a checkout"))
+        .expect("the file's directory is made");
+    std::fs::write(&file, beginning(&to.text)).expect("the untracked file is saved");
+    acted
+        .texts
+        .push(Text::saved(sandbox, &to.place, to.repo, &to.path));
+    acted.said = format!(
+        "{}; {} saved in {} of {:?}",
+        acted.said,
+        to.path,
+        to.repo.name(),
+        to.place
+    );
+    Some(acted)
 }
 
 /// Perform `act` at the stop, or `None` where it has nothing to act on.
-fn perform(sandbox: &Sandbox, stop: &Stop, act: Act) -> Option<Acted> {
+fn perform(sandbox: &Sandbox, stop: &Stop, act: Act, writes: &Writes) -> Option<Acted> {
     if act == Act::Nothing {
         return Some(Acted {
             said: act.to_string(),
-            refused: false,
+            ..Acted::default()
         });
     }
     let checkout = sandbox.checkout(&stop.place, stop.acted_on?);
@@ -1016,7 +1431,9 @@ fn perform(sandbox: &Sandbox, stop: &Stop, act: Act) -> Option<Acted> {
         let out = sandbox.git(&checkout, args);
         Acted {
             said: format!("git {}: {:?}", args.join(" "), out.status.code()),
+            printed: self::said(&out),
             refused: !out.status.success(),
+            texts: Vec::new(),
         }
     };
     Some(match act {
@@ -1048,7 +1465,7 @@ fn perform(sandbox: &Sandbox, stop: &Stop, act: Act) -> Option<Acted> {
                     "{} removed",
                     sandbox.unrooted(&checkout.display().to_string())
                 ),
-                refused: false,
+                ..Acted::default()
             }
         }
         Act::OneSideTaken => {
@@ -1084,7 +1501,17 @@ fn perform(sandbox: &Sandbox, stop: &Stop, act: Act) -> Option<Acted> {
                     .collect::<Vec<_>>()
                     .join("; "),
                 refused: steps[0].refused,
+                ..Acted::default()
             }
+        }
+        Act::StagedThenSaved => staged_then_saved(sandbox, stop, writes)?,
+        Act::EmptyInTheWay => put_in_the_way(sandbox, stop, writes, |_| &[])?,
+        Act::BeginningInTheWay => put_in_the_way(sandbox, stop, writes, |text| {
+            &text[..text.len().div_ceil(2)]
+        })?,
+        Act::DetachedLook => {
+            let roots = sandbox.git_ok(&checkout, &["rev-list", "--max-parents=0", "HEAD"]);
+            git(&["switch", "--detach", roots.lines().last()?])
         }
         Act::Nothing => unreachable!("nothing at all is performed above"),
     })

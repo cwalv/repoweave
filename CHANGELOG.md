@@ -6,6 +6,13 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Upgrade: finish or abort an operation in progress first
+
+A landing or a sync begun with an earlier rwv is ended with that rwv: `rwv land
+--continue`, `rwv sync --continue` or `rwv abort`. This release refuses such an
+operation as `unmigrated`, and `rwv doctor --migrate` prints the line that
+discards its record where that rwv is gone, which moves nothing back.
+
 ### Fixed: `rwv member remove --delete` leaves a clone that is another's too
 
 Where a link led to the clone, `rwv member remove --delete` deleted it even when
@@ -389,9 +396,7 @@ then ends the removal. So does `rwv member remove --delete` in a workweave.
 Where `rwv workweave delete` or `rwv land --continue` needed two discard flags,
 each refusal printed a line with only its own, so that following them led back
 to the first refusal. Every line now repeats the flags the run was given, those
-of `rwv member remove --delete` too. The `--discard-uncommitted` line of the
-first refusal over edits names its project as well, which was left out where the
-project was the active one.
+of `rwv member remove --delete` too.
 
 ### Fixed: `rwv member remove --delete` over a directory closed to you
 
@@ -419,49 +424,55 @@ files the move left behind still count as no edit. `rwv doctor --fix`, or the
 next command that writes there, brings them along. A script that ran `rwv
 status` to refresh a checkout runs `rwv doctor --fix` instead.
 
-### Fixed: `rwv lock --commit`, `update --remote --commit`, `land` and `sync` stop before writing when git has no author
+### Fixed: a half-made checkout is offered its repair, not a commit
 
-In a home with no git name or email, these verbs wrote what they could and then
-stopped half way: a modified `rwv.lock` left behind, a landing parked in its
-re-lock, a sync parked in the rebase with a message blaming an interrupted
-write. Each now checks, before it writes anything, that git names an author in
-every repository it will commit in, and refuses naming those repositories and
-the two `git config` commands to set `user.name` and `user.email` there. A run
-that has nothing to commit does not refuse. A step that git itself refuses now
-shows git's words instead of saying the write was interrupted.
+Where rwv was killed making a member's checkout, the files it had not written
+yet read as deleted, and `rwv lock`, `rwv land` and others offered `git commit
+--all`, which would have recorded those deletions. They now name `rwv doctor
+--fix`, which finishes the checkout. `rwv abort` names a checkout it leaves
+standing, and no longer says that everything is back where one is left.
 
-### Changed: `rwv workweave delete` names how to end a member's stopped rebase
+## 0.28.2
 
-Where a member of the workweave stood stopped in a rebase, merge,
-cherry-pick or revert, `rwv workweave delete` refused with only `git status`
-to run there. It now also prints the command that abandons that operation in
-that member (`git -C <member> rebase --abort`, for a rebase) and the one that
-finishes it (`git -C <member> rebase --continue`), each followed by running
-the same `rwv workweave delete` again.
+### Upgrade: from 0.28.0 or 0.28.1 to this release
 
-### Fixed: `rwv abort` ends a landing stopped where you had moved a file
+[Upgrade to a new rwv](docs/how-to/upgrade-rwv.md) holds the steps that hold for every release; these are the ones this release adds. `rwv.toml`, `rwv.lock`, the markers, the workweave index, `.rwv-owned-digests` and `refs/rwv/*` keep the form they have in 0.28.1. From 0.28.0, read 0.28.1's Upgrade section first.
 
-Where a landing stopped after it moved its target, and you had renamed or
-moved a file there with `git mv` (`rwv.lock` moved aside, for one),
-`rwv abort` failed with git's "Entry 'rwv.lock' would be overwritten by
-merge", the operation stood, and `rwv land --continue` refused on your edit,
-so nothing ended it. `rwv abort` now keeps that edit in the checkout's
-`aborted-working-copy` restore point and puts the checkout back, ending the
-operation. Wherever abort keeps a working copy's edits, it now also prints the
-`rwv restore-point restore` command that brings them back.
+1. **pnpm.** Where `pnpm-workspaces` is on, run `rwv doctor --fix` first: it writes and commits `virtualStoreDir: node_modules/.pnpm` into `pnpm-workspace.yaml`, and until it has, `rwv materialize` only reports the drift and pnpm rebuilds as before. A workweave takes the file in with `rwv sync` once it is on its target. Then run `CI=true pnpm install` at the root of the primary and of each workweave that has a `node_modules`, or `pnpm install` at a terminal. pnpm rebuilds the project's and each member's `node_modules` once, removing files you put there by hand. Delete `projects/<project>/projects/<project>/node_modules`, which pnpm wrote in the project repo under 0.28 and nothing uses.
+2. **After `rwv sync --target <b>`.** Once this release has taken a branch in that way, a plain `rwv sync` that would replay its commits, and `rwv land`, refuse until `<b>` has landed in your target: run `rwv land` in `<b>`'s workweave first, or `rwv sync --target <b>` again to go on building on it. [Building on another workweave's unlanded branch](docs/how-to/bring-workweave-work-home.md#building-on-another-workweaves-unlanded-branch) has the other ways on. A branch taken in under 0.28 left no record: there both verbs do as they did in 0.28, and `--taken-own` and `--taken-landed` refuse it.
+3. **A stopped operation.** This release writes `.rwv-op` in record schema 11 and does not read an earlier one. Finish or abort every stopped operation (`--continue` or `rwv abort`) with the release that began it before you upgrade. Upgraded already? Nothing is lost: every verb run there refuses and changes nothing, so that release can still end it. Without it, `rwv doctor --migrate` prints the `rwv -C <workspace> abort --discard-unreadable-record` line, which moves nothing back and lists what it leaves.
 
-### Fixed: `--continue` after you finish a carry's rebase with git keeps your resolution
+### New: `--taken-own <b>` and `--taken-landed <b>` say what became of a branch you took in
 
-When `rwv sync` or `rwv land` stopped on a conflict while carrying a dependent
-branch along (a workweave whose target is the branch you were syncing), and
-you resolved it and finished the rebase yourself with `git rebase --continue`,
-the next `rwv sync --continue` refused with `replay-unrecorded`, and the commit
-holding your resolution was left on no branch, where only git's reflog
-reached it; a following `rwv abort` did not keep it either. `--continue` now
-takes the commit your own continue made as the carry's result: the dependent
-branch moves to it and its lock pins it, as it does when you let `--continue`
-run the rebase on. The commit your resolution replaced is left out, as git's
-own rebase leaves it.
+rwv sees only the landings its own verbs make in this weave. Where `<b>` was abandoned, rewritten by git, squashed or rebase-merged on a host, or landed from another machine, say which is true. `--taken-own <b>`, on `rwv sync` and `rwv land`, makes what your branch shares with `<b>` your branch's own work. `rwv sync --taken-landed <b>` takes `<b>` as landed: it carries only your own commits and keeps the tip that held the rest in a restore point the output names (`taken-kept` in the `--json` `reports`). `rwv abort` puts the take back.
+
+### New: `rwv doctor --json` says where a moved branch left its files
+
+A `record-drift` or `working-tree-drift` finding carries `moved`: the commit the
+files stand at (`from`), the branch's tip (`to`) and how many commits the tip is
+ahead (`ahead`), or `null` where the branch did not move under the checkout.
+
+### Changed: a plain `rwv sync` or `rwv land` refuses while your branch holds another branch's unlanded work
+
+A plain `rwv sync`, which before replayed the commits of a branch you took in with `rwv sync --target <b>`, now refuses while `<b>` has not landed in your target, as `pin` `taken for one run`. `rwv sync --target <b>` takes in another weave branch for one run, and `rwv land --target <b>` lands into one. Neither was recorded, so once `<b>` landed in your target rewritten, by a rebase that resolved conflicts, your next plain `rwv sync` or `rwv land` replayed the old copies as your own and stopped on conflicts in files you had settled. Both are now recorded, with the project clone.
+
+- **After `rwv sync --target <b>`**: until `<b>` lands in your target, a plain `rwv sync` that would replay its commits, and `rwv land`, refuse as `pin` `taken for one run`, listing them. While `<b>` stands they offer landing it first, and the sync offers taking it in again with `rwv sync --target <b>`, merging the target in with `rwv sync --from <T>`, and `--reset-to-target`. Once `<b>` has landed in your target, `rwv sync` carries only your own commits, those beyond what you took in, and so does a later `--target <b>` onto what `<b>` landed.
+- **After `rwv land --target <b>`**: once `<b>` has landed in your target, `rwv sync` carries only what you made since, and `rwv land` refuses as `pin` `off lineage` until it has. Until then, and where `<b>` gave the work up before it landed, the work is still yours: a sync replays it and a landing lands it, each saying so, and nothing refuses.
+
+### Changed: a refused `rwv land --target <T>` prints `rwv sync --target <T>`
+
+`rwv land --target <T>` that refuses as `pin` `off lineage` or as `history` `not fast-forward` now prints `rwv sync --target <T>`, which takes in the branch it lands into, where it printed `rwv sync`.
+
+### Fixed: `rwv land` refuses while a member that holds your work has no checkout
+
+With a member's folder deleted from a workweave, `rwv land` landed the project
+and exited 0, but not the member's commits: the target's `rwv.lock` could pin a
+commit that only the feature's branch held, which nobody else could fetch after
+a push. The landing now refuses before it writes anything, naming the member
+and `rwv update`, which brings the checkout back on the feature's branch with
+its commits; the next `rwv land` lands them. A member the feature holds nothing
+of still lands with its checkout absent. The commits themselves were never lost:
+the feature's branch kept them, after `rwv land --retire` too.
 
 ### Fixed: a landing asks before it changes a member's entry where the histories crossed
 
@@ -478,29 +489,54 @@ landing stopped on a conflict, and for the check of an `rwv.toml` that git
 merged with no conflict, which with more than one merge base was not checked
 at all and now is.
 
-### Fixed: a stopped operation whose project checkout was deleted can be ended
+### Fixed: `rwv land` onto a branch a member the feature adds already has
 
-When the project's checkout directory of a workweave was deleted while
-`rwv land` or `rwv sync` stood stopped, `rwv abort` refused and nothing else
-ended the operation. `rwv workweave delete <name>` now deletes that workweave
-and the operation with it, and `rwv abort`'s refusal names that command. In
-the primary weave, where there is no workweave to delete, it names `git
-worktree prune` or a fresh clone. A member stopped in its own rebase still
-refuses the delete until that rebase is ended.
+A member only the feature lists, whose declared branch already exists, was landed
+by its pin alone: the branch stayed where it was, and the landing then reported
+the pin as off it. The landing now moves that branch as it does a listed
+member's, by fast-forward or by the target's history, and `rwv abort` puts it
+back. A `dependency` or `reference` member whose declared branch does not reach
+its pin refuses before anything moves.
 
-### Faster on a Mac whose `git` is Apple's `/usr/bin/git`
+### Fixed: a pin put back by name lands for a member the feature adds
 
-On a Mac with Apple's command line tools, `/usr/bin/git` is a stand-in that
-looks up the developer tools every time it starts, then runs the real git.
-rwv starts git dozens of times in one command, so most of the wait was that
-lookup. rwv now asks `/usr/bin/git` once for where the real git is (`git
---exec-path`) and starts that git directly: `rwv status` in a weave of six
-members takes about a third of the time it did. A git found before
-`/usr/bin/git` on your `PATH`, such as Homebrew's or a script or link of your
-own, is used exactly as before, and where the real git cannot be found rwv
-uses `/usr/bin/git` as it always did. Hooks git runs for rwv no longer see
-the `SDKROOT`, `CPATH`, `LIBRARY_PATH` and `MANPATH` the stand-in sets; Apple's
-own tools a hook calls, such as `cc` and `make`, set them for themselves.
+`rwv land` recorded a member the feature adds at its checkout even where
+`rwv member pin <m> <rev> --commit` had put the pin back behind it, and moved
+the member's declared branch to that checkout too. The pin now lands at `<rev>`
+where the feature had pinned the checkout's commits before, and the declared
+branch fast-forwards to `<rev>`; one that has diverged from it refuses as `pin`
+`not on declared branch`. Work the feature never locked is still recorded.
+
+### Changed: `rwv member pin`, `update` and `status` list the commits behind a pin off its declared branch
+
+Where a pin is not on the member's declared branch (`pin` `not on declared branch`), `rwv member pin`, `rwv update` and `rwv status` list the commits the pin holds that the branch lacks, oldest first, and fill them into the `cherry-pick` line they offer, where it printed `<ids>`.
+
+### Fixed: `rwv status` no longer offers to declare the branch a member already has
+
+For a pin off the member's declared branch, `rwv status` offered `rwv member set-branch <member> main` with `main` the branch the member already declares: the line exited 0 and changed nothing. It now leaves the branch for you to name.
+
+### Fixed: `rwv lock --commit`, `update --remote --commit`, `land` and `sync` stop before writing when git has no author
+
+In a home with no git name or email, these verbs wrote what they could and then
+stopped half way: a modified `rwv.lock` left behind, a landing parked in its
+re-lock, a sync parked in the rebase with a message blaming an interrupted
+write. Each now checks, before it writes anything, that git names an author in
+every repository it will commit in, and refuses naming those repositories and
+the two `git config` commands to set `user.name` and `user.email` there. A run
+that has nothing to commit does not refuse. A step that git itself refuses now
+shows git's words instead of saying the write was interrupted.
+
+### Changed: a stopped operation an earlier release left says that release can still end it
+
+When an operation an earlier release left stopped meets this one, every verb refuses as `unmigrated` `op-record-schema` and changes nothing. The refusal, and the choice `rwv doctor --migrate` prints, now say first that the release that wrote the record can still end it whole, with `--continue` or `rwv abort`, and that the discard `rwv -C <workspace> abort --discard-unreadable-record` is for where that release cannot be had, since it moves nothing back.
+
+### Fixed: `--continue` keeps a conflict resolution you finished with git while a dependent branch was carried
+
+`rwv sync` and `rwv land` carry along a branch that lands into the one being moved and is checked out nowhere. Where such a run stopped on a conflict and you resolved it and finished the rebase yourself with `git rebase --continue`, the next `--continue` refused with `replay-unrecorded` or "no complete record of its replay", and the commit holding your resolution was left on no branch, where only git's reflog reached it; a following `rwv abort` did not keep it either. `--continue` now takes the commit your own continue made as the carry's result: the dependent branch moves to it and its lock pins it, as it does when you let `--continue` run the rebase on, and the sync goes on. The commit your resolution replaced is left out, as git's own rebase leaves it.
+
+### Fixed: `--continue` no longer says a commit you dropped is "already on" the target
+
+After a stop ended with `git reset --hard` or `git rebase --skip`, `rwv sync --continue` and `rwv land --continue` said the dropped commit was "already on main" (or on the target) without looking. They now say so only where its change is found there, and otherwise name the commit left out, by id and subject, so `git cherry-pick` can bring it back. For a dependent branch carried along, the re-pin line in sync and in a landing's relock says only that the rebase dropped the commit it pinned.
 
 ### Fixed: `rwv abort` ends an operation whose rebase was left with `git rebase --quit` where it could not commit
 
@@ -512,26 +548,20 @@ abort` refused it as a cherry-pick the operation had not started, `rwv sync
 operation. `rwv abort` now cancels that pick as the rebase's own and puts
 everything back, and the refusal of `--continue` names `rwv abort`.
 
-### Fixed: a commit left out after `git reset --hard` or `git rebase --skip` is no longer called "already on" the target
+### Fixed: `rwv abort` ends a landing stopped where you had moved a file
 
-When a `rwv sync` or `rwv land` stopped on a conflict and the stop was ended
-with `git reset --hard` or `git rebase --skip`, `--continue` said the dropped
-commit was "already on main" (or on the target) without looking. Now it says
-so only where the commit's change is found there; otherwise it names the commit
-it left out, by id and subject, so `git cherry-pick` can bring it back.
+Where a landing stopped after it moved its target, and you had renamed or
+moved a file there with `git mv` (`rwv.lock` moved aside, for one),
+`rwv abort` failed with git's "Entry 'rwv.lock' would be overwritten by
+merge", the operation stood, and `rwv land --continue` refused on your edit,
+so nothing ended it. `rwv abort` now keeps that edit in the checkout's
+`aborted-working-copy` restore point and puts the checkout back, ending the
+operation. Wherever abort keeps a working copy's edits, it now also prints the
+`rwv restore-point restore` command that brings them back.
 
-### Fixed: a carried dependent's re-pin no longer claims its dropped commit is on the target
+### Changed: `rwv abort` names each removed checkout it does not make again
 
-The re-pin line for a carried dependent, in sync and in a landing's relock,
-said "already on" for a commit nobody had looked for. It now says only that
-the rebase dropped the commit it pinned.
-
-### Fixed: `rwv sync --continue` goes on after a stop finished with git, with a dependent carried
-
-A stop ended the way git says (resolve, `git add`, `git rebase --continue`) was
-refused by `rwv sync --continue` with "no complete record of its replay" when a
-branch checked out nowhere landed into the one being synced. The record of the
-finished stop is now kept, and the sync goes on.
+An aborted operation makes again the checkouts it had removed. One it cannot, such as a linked checkout no manifest names that a stopped `land --retire` removed, is now named, with the restore points holding what it held. `rwv abort` ends with "every repo the operation moved is back as it was", where it said "everything the operation moved".
 
 ### Fixed: `rwv abort` and `--continue` refuse while another process still runs the operation
 
@@ -541,6 +571,14 @@ drove the same operation twice. Both now refuse while the verb runs, naming it,
 the workspace, and the process and host that hold it; a verb that was killed
 holds nothing, so `rwv abort` still ends what it left.
 
+### Fixed: a stopped operation whose project checkout was deleted can be ended
+
+When the project's checkout directory of a workweave was deleted while
+`rwv land` or `rwv sync` stood stopped, `rwv abort` refused and nothing else
+ended the operation. `rwv workweave delete <name>` now deletes that workweave
+and the operation with it, and `rwv abort`'s refusal names that command. After a stopped `rwv land`, the next landing into that branch waits, then refuses as `claim-owner-unreachable`, and prints the `rwv doctor --fix --forget-gone-workspace <dir>` line that releases the landing's claim. In the primary weave, where there is no workweave to delete, `rwv abort`'s refusal names the `git clone` that puts the project's repo back at `projects/<project>`, and `rwv abort` then ends the operation; rwv holds no URL for that repo, so the line leaves it for you. A member stopped in its own rebase still
+refuses the delete until that rebase is ended.
+
 ### Fixed: `--keep working` at an `rwv.toml` stop takes the file as it stands
 
 `rwv cherry-pick --continue --keep working` rewrote `rwv.toml` after taking it,
@@ -549,15 +587,22 @@ stands in the working copy and leaves it alone. At every `rwv.toml` stop (sync,
 land, pull, cherry-pick), `--keep working` refuses, naming the line, when the
 file does not parse, and changes nothing.
 
-### `rwv --version` from a `cargo build` in a checkout names no commit
+### Fixed: `rwv cherry-pick --continue` keeps what you wrote into `rwv.toml` at the stop
 
-A binary built with `cargo build` or `cargo install --path` inside a checkout
-of the repository prints `rwv <version> (checkout build, no commit recorded;
-build with RWV_DESCRIBE=on to record it)`: the repository's `.cargo/config.toml`
-sets `RWV_DESCRIBE = "off"`, so a new commit no longer rebuilds the whole crate.
-`RWV_DESCRIBE=on cargo install --path .` names the commit. Release binaries and `cargo install --git` name it as before,
-and the release workflow refuses to publish an archive whose `rwv --version`
-does not end in the release tag.
+A cherry-pick stopped on a conflict in `rwv.toml`. You resolved it to your
+branch's side, added a comment, marked it resolved and continued: rwv said
+"ported" and put your branch's old file back, so the comment was in no commit
+and no file. The same happened to any edit of `rwv.toml` made while the
+cherry-pick was stopped on another project file. The continue now commits the
+`rwv.toml` you marked resolved, sets only what a cherry-pick never ports, the
+member entries and `history`, back to your branch's, reporting each one you
+changed by hand as `not-ported` with the verb that makes the change, and leaves
+every other line as you wrote it. A member you added by hand is taken out with
+the comments in and above its entry. Whenever it sets something of yours back,
+the `rwv.toml` you resolved is first kept in a restore point, and the output
+prints the line that shows it. As with every other file, an edit you saved after `git
+add`, or never added, is not in the commit and stays in the file; `--continue`
+used to write over it or commit it.
 
 ### Fixed: a refused `rwv sync --continue` no longer leaves the project checkout on a replayed lock
 
@@ -568,22 +613,6 @@ replayed commit whose `rwv.lock` pinned a member commit no branch reaches. The
 refusal is now made before the project checkout is touched, so it stays on its
 branch; `rwv abort` ends the operation as the refusal says.
 
-### `rwv abort` names each removed checkout it does not make again
-
-An aborted operation makes again the checkouts it had removed. One it cannot,
-such as a linked checkout no manifest names that a stopped `land --retire`
-removed, is now named, with the restore points holding what it held. The
-operation record keeps those names, so it is record schema 11: finish or abort
-a stopped operation before upgrading, or end it with
-`rwv abort --discard-unreadable-record`. A record 0.28 left is reported as
-`unmigrated` / `op-record-schema`, and `rwv doctor --migrate` prints that line.
-
-### `rwv doctor --json` says where a moved branch left its files
-
-A `record-drift` or `working-tree-drift` finding carries `moved`: the commit the
-files stand at (`from`), the branch's tip (`to`) and how many commits the tip is
-ahead (`ahead`), or `null` where the branch did not move under the checkout.
-
 ### Fixed: a workweave removal stopped by a change made meanwhile can go on
 
 Where a checkout changed after `rwv land --retire` had judged it, its removal
@@ -592,38 +621,25 @@ same, and `rwv land --continue` then failed for want of it. The project's
 checkout now stays while a member's does. `rwv land --retire` and `rwv workweave
 delete` name the checkout that changed and the command that goes on.
 
-### Fixed: a half-made checkout is offered its repair, not a commit
+### Fixed: a printed line that deletes names the project it means
 
-Where rwv was killed making a member's checkout, the files it had not written
-yet read as deleted, and `rwv lock`, `rwv land` and others offered `git commit
---all`, which would have recorded those deletions. They now name `rwv doctor
---fix`, which finishes the checkout. `rwv abort` names a checkout it leaves
-standing, and no longer says that everything is back where one is left.
+`rwv workweave delete feat --project p` that refused or stopped printed `rwv
+workweave delete feat` as the way on. With another project active that has a
+`feat` too, that line deleted the other project's workweave. Every `rwv
+workweave delete` line now carries `--project`. The other lines that delete,
+discard or reset (`rwv member remove`, `rwv branch delete`, `--discard-*`,
+`--reset-to-*`, the `rwv doctor --fix --drop-*` consents) carry it when you ran
+the verb with `--project` for a project that is not the active one, and carry
+`-C` when you ran it with `-C` or `-w` from another workspace.
 
-### Fixed: `rwv doctor --all` no longer reads the attributes of every tracked file
+### Changed: `rwv workweave delete` names how to end a member's stopped rebase
 
-Judging a checkout's permissions listed its tracked files and also asked the VCS
-for each one's attributes, which only placing files needs. Doctor paid that scan
-in every member of every workspace. It now reads each path and its kind alone.
-`rwv explain doctor` says what doctor reads of a file, and how to recover one
-whose edit kept its size and timestamps.
-
-### Fixed: a tag the remote moved no longer fails `rwv fetch`
-
-A member whose upstream moved a tag made every later `rwv fetch` fail, and with
-it `rwv push`. The moved tag is now taken and reported, or kept where a lock pins
-the commit the repo holds it at; `--json` lists both under `moved_tags`. A remote
-that could not be fetched is reported with all of git's lines, not only its
-first, which named the URL and not the cause.
-
-### Fixed: `rwv land` onto a branch a member the feature adds already has
-
-A member only the feature lists, whose declared branch already exists, was landed
-by its pin alone: the branch stayed where it was, and the landing then reported
-the pin as off it. The landing now moves that branch as it does a listed
-member's, by fast-forward or by the target's history, and `rwv abort` puts it
-back. A `dependency` or `reference` member whose declared branch does not reach
-its pin refuses before anything moves.
+Where a member of the workweave stood stopped in a rebase, merge,
+cherry-pick or revert, `rwv workweave delete` refused with only `git status`
+to run there. It now also prints the command that abandons that operation in
+that member (`git -C <member> rebase --abort`, for a rebase) and the one that
+finishes it (`git -C <member> rebase --continue`), each followed by running
+the same `rwv workweave delete` again.
 
 ### Fixed: `rwv land --retire` and checkouts beside the members
 
@@ -637,66 +653,7 @@ its pin refuses before anything moves.
 - A retire stopped by an untracked file says what clears it: generated output
   goes in that repo's `.gitignore`, and work to keep is committed.
 
-### Fixed: a clone marked bare that holds a working tree is named, and mended
-
-A member clone whose git config says `core.bare = true` while it holds a working
-tree failed every verb with git's own error. Verbs now name the clone, `rwv
-status` shows the member as `no-working-copy`, and `rwv doctor` reports it as
-`marked-bare`, which `--fix` mends.
-
-### Fixed: `rwv setup claude --uninstall` removes only the hooks rwv installs
-
-It removed any hook whose command contained one of rwv's, such as a hand-written
-`rwv prime --no-suppress`. It now removes an entry only where the whole command
-and its event are ones the install writes.
-
-### Fixed: `rwv update --remote --json` reports commit ids for a tagged commit
-
-`old_sha` and `new_sha` carried the tag's name where a tag named the commit, so a
-member already at the tip read as `updated`.
-
-### Fixed: a pin put back by name lands for a member the feature adds
-
-`rwv land` recorded a member the feature adds at its checkout even where
-`rwv member pin <m> <rev> --commit` had put the pin back behind it, and moved
-the member's declared branch to that checkout too. The pin now lands at `<rev>`
-where the feature had pinned the checkout's commits before, and the declared
-branch fast-forwards to `<rev>`; one that has diverged from it refuses as `pin`
-`not on declared branch`. Work the feature never locked is still recorded. The
-operation record's receiving branches carry the pin, in record schema 11.
-
-### Fixed: a checkout whose status cannot be read is no longer called dirty edits
-
-`rwv land` over a checkout it could not read (a clone marked bare, an index
-that does not load) refused it as `edits dirty` and offered commit and stash
-commands that fail there. It now refuses with the cause of the failed read, as
-`rwv lock` does, and names `rwv doctor --fix` for a clone marked bare. `rwv
-land --retire` and `rwv workweave delete` do the same for such a checkout in
-the workweave, and `rwv doctor` reports a copied workweave it cannot read as
-unread rather than listing it among changed paths.
-
-### Fixed: a failed status read never counts as no edits
-
-Several verbs took a checkout whose status they could not read for a clean one.
-Each now names the cause of the failed read instead:
-
-- `rwv member remove --delete` read the clone once more just before deleting it,
-  and deleted it, edits made meanwhile included, where that second read failed.
-  It now refuses `unreadable-status` and deletes nothing.
-- `rwv update --remote` with `--reset-to-upstream` or `--merge-upstream` began
-  its operation, then failed and left it for an `rwv abort` that failed too. It
-  now refuses before it begins one.
-- `rwv status` called a member it could not read `edits drift left in place` and
-  offered a `git stash push` that fails there. It now lists the member as unread
-  (`member-edits` under `unread` in `--json`) and exits 3. `rwv doctor` offers no
-  set-aside there either, and reports a project repo it cannot read.
-- `rwv doctor --fix` and `rwv materialize` rewrote generated files in a project
-  repo they could not read. They now write nothing there.
-- `rwv workweave create` names a checkout of the parent it could not read among
-  what the new workweave may not carry, and `rwv abort
-  --discard-unreadable-record` one it could not say is left mid-operation.
-
-### A removal no longer refuses over drift alone
+### Changed: a removal no longer refuses over drift alone
 
 Drift is content the branch already has in a commit: its branch moved without
 the checkout's files. A submodule's checkout, or one no manifest lists, that
@@ -715,52 +672,117 @@ with no message. rwv read that entry as the checkout's own move, so the files
 left at the old commit counted as edits: `rwv status` showed the move's reverse
 as marked for commit, and committing it would have undone the move. rwv now
 reads an entry with no message that moves from a commit as a move that left the
-files behind, as it reads a move made from another worktree: the verbs that
-judge edits and `rwv doctor --fix` refresh it, `rwv status` names it, and `rwv
-doctor` reports it `record-drift` and `working-tree-drift` `safe-to-fix`, naming the commit the
+files behind, as it reads a move made from another worktree: status, the verbs
+that judge edits, and `rwv doctor --fix` refresh it, and `rwv doctor` reports
+it `record-drift` and `working-tree-drift` `safe-to-fix`, naming the commit the
 files stand at, the branch's tip and how far ahead the tip is. A
 `git symbolic-ref HEAD` with no `-m` reads the same way. Refresh and refusal
 lines say the branch moved "without its files" where they said "outside this
 checkout".
 
-### Fixed: a sync or landing after a one-run `--target` replayed what another branch had landed
+### Fixed: a checkout whose status cannot be read is no longer taken for dirty or for clean
 
-`rwv sync --target <b>` takes in another, unlanded weave branch for one run, and
-`rwv land --target <b>` lands into one. Neither recorded anything of it, so once
-`<b>` landed into the seat's target rewritten, by a rebase that resolved
-conflicts, the seat's next plain `rwv sync` or `rwv land` replayed the old copies
-as the seat's own and stopped on conflicts in files it had settled. Both now
-record each repo's commit, apart from the record of what the seat took in from
-its target. The record is kept with the project clone.
+`rwv land` over a checkout it could not read (a clone marked bare, an index
+that does not load) refused it as `edits dirty` and offered commit and stash
+commands that fail there. It now refuses with the cause of the failed read, as
+`rwv lock` does, and names `rwv doctor --fix` for a clone marked bare. `rwv
+land --retire` and `rwv workweave delete` do the same for such a checkout in
+the workweave, and `rwv doctor` reports a copied workweave it cannot read as
+unread rather than listing it among changed paths.
 
-- **Taken in**, with `rwv sync --target <b>`: a landing of `<b>` records where it
-  landed. Once the target holds what that landing left, the sync carries only the
-  seat's own commits, those beyond what it took in, and so does a later
-  `--target <b>` onto what `<b>` landed. Until then the plain sync and `rwv land`
-  refuse as `pin` `taken for one run`, listing `<b>`'s commits. While `<b>` stands
-  they offer landing it first, and the sync offers taking it in again with `rwv
-  sync --target <b>`; the sync also offers merging the target in with `rwv sync
-  --from <T>`, and both `--reset-to-target`. A plain sync that before replayed
-  `<b>`'s unlanded commits onto the target refuses instead.
-- **Landed into**, with `rwv land --target <b>`: the record follows what each
-  later replay makes of the commit, on whichever branch. Once the target holds one
-  of those, the sync carries only what the seat made since, and `rwv land` refuses
-  as `pin` `off lineage` until it has. Until then, and where `<b>` gave the work
-  up before it landed, it is the seat's own: a sync replays it and a landing lands
-  it, each saying so, and nothing refuses.
+Other verbs took a checkout whose status they could not read for a clean one.
+Each now names the cause of the failed read instead:
 
-rwv sees only the replays and landings its own verbs make in this weave. Where
-`<b>` was abandoned, rewritten by git, squashed or rebase-merged on a host, or
-landed from another machine, two new flags say which is true. `--taken-own <b>`,
-on `rwv sync` and `rwv land`, makes what the seat shares with `<b>` the seat's own
-work. `rwv sync --taken-landed <b>` takes `<b>` as landed: it carries only the
-seat's own commits and keeps the tip that held the rest in a restore point the
-output names (`taken-kept` in the `--json` `reports`). `rwv abort` puts the take
-back.
+- `rwv member remove --delete` read the clone once more just before deleting it,
+  and deleted it, edits made meanwhile included, where that second read failed.
+  It now refuses `unreadable-status` and deletes nothing.
+- `rwv update --remote` with `--reset-to-upstream` or `--merge-upstream` began
+  its operation, then failed and left it for an `rwv abort` that failed too. It
+  now refuses before it begins one.
+- `rwv status` called a member it could not read `edits drift left in place` and
+  offered a `git stash push` that fails there. It now lists the member as unread
+  (`member-edits` under `unread` in `--json`) and exits 3. `rwv doctor` offers no
+  set-aside there either, and reports a project repo it cannot read.
+- `rwv doctor --fix` and `rwv materialize` rewrote generated files in a project
+  repo they could not read. They now write nothing there.
+- `rwv workweave create` names a checkout of the parent it could not read among
+  what the new workweave may not carry, and `rwv abort
+  --discard-unreadable-record` one it could not say is left mid-operation.
 
-`rwv land --target <T>` that refuses as `pin` `off lineage` or as `history` `not
-fast-forward` now prints `rwv sync --target <T>`, which takes in the branch it
-lands into, where it printed `rwv sync`.
+### Fixed: a clone marked bare that holds a working tree is named, and mended
+
+A member clone whose git config says `core.bare = true` while it holds a working
+tree failed every verb with git's own error. Verbs now name the clone, `rwv
+status` shows the member as `no-working-copy`, and `rwv doctor` reports it as
+`marked-bare`, which `--fix` mends.
+
+### Fixed: pnpm no longer rebuilds `node_modules` at every `rwv materialize`
+
+With pnpm 10.34 the `lockfileDir:` that `rwv` writes into `pnpm-workspace.yaml`
+made pnpm rebuild all of `node_modules` at every run, and, without a terminal
+and without `CI=true`, refuse with `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`.
+`rwv` now writes `virtualStoreDir: node_modules/.pnpm` beside it, where the file sets none, so a second `rwv materialize` with nothing changed leaves `node_modules` alone and runs without a terminal. A `virtualStoreDir:` of your own is kept, never reported as drift, and not removed on deactivation. `rwv doctor` reports a file without one as drift, and `rwv doctor --fix` writes it. A `node_modules` built before is rebuilt once, which also removes files you put by hand in the project's or a member's `node_modules`: see the Upgrade section.
+
+### Fixed: an install hook refuses a member list that names a member whose checkout or manifest is gone
+
+With a member's checkout deleted, or only its `package.json` or `pyproject.toml`,
+`rwv materialize` and `rwv activate` ran `npm`, `pnpm` or `uv` over a workspace
+list that still named it. The tool dropped the member from its lock and rwv said
+done, warning only about drift in the workspace file. The hook now checks first:
+where a listed member's checkout or manifest is missing it does not run the
+tool, leaves every file as it was, and fails like any failed install hook,
+naming the member and the way on (`rwv update` for a missing checkout; restore
+the manifest, or `rwv member remove` the member, for a missing manifest). A hook
+turned off with `install = false` is unaffected.
+
+Bring the member back before you run `rwv doctor --fix`: that rewrites the workspace list without it.
+
+### Fixed: a tag the remote moved no longer fails `rwv fetch`
+
+A member whose upstream moved a tag made every later `rwv fetch` fail, and with
+it `rwv push`. The moved tag is now taken and reported, or kept where a lock pins
+the commit the repo holds it at; `--json` lists both under `moved_tags`. A remote
+that could not be fetched is reported with all of git's lines, not only its
+first, which named the URL and not the cause.
+
+### Fixed: `rwv update --remote --json` reports commit ids for a tagged commit
+
+`old_sha` and `new_sha` carried the tag's name where a tag named the commit, so a
+member already at the tip read as `updated`.
+
+### Fixed: `rwv setup claude --uninstall` removes only the hooks rwv installs
+
+It removed any hook whose command contained one of rwv's, such as a hand-written
+`rwv prime --no-suppress`. It now removes an entry only where the whole command
+and its event are ones the install writes.
+
+### Faster: `rwv doctor --all` in a weave with many tracked files
+
+`rwv doctor --all` asked git for the attributes of every tracked file in every member of every workspace, which doctor never used. It no longer does. `rwv explain doctor` now says what doctor reads of a file, and how to have git see an edit that kept a file's size and timestamps.
+
+### Faster: rwv on a Mac whose `git` is Apple's `/usr/bin/git`
+
+On a Mac with Apple's command line tools, `/usr/bin/git` is a stand-in that
+looks up the developer tools every time it starts, then runs the real git.
+rwv starts git dozens of times in one command, so most of the wait was that
+lookup. rwv now asks `/usr/bin/git` once for where the real git is (`git
+--exec-path`) and starts that git directly: `rwv status` in a weave of six
+members takes about a third of the time it did. A git found before
+`/usr/bin/git` on your `PATH`, such as Homebrew's or a script or link of your
+own, is used exactly as before, and where the real git cannot be found rwv
+uses `/usr/bin/git` as it always did. Hooks git runs for rwv no longer see
+the `SDKROOT`, `CPATH`, `LIBRARY_PATH` and `MANPATH` the stand-in sets; Apple's
+own tools a hook calls, such as `cc` and `make`, set them for themselves.
+
+### Changed: `rwv --version` from a `cargo build` in a checkout names no commit
+
+A binary built with `cargo build` or `cargo install --path` inside a checkout
+of the repository prints `rwv <version> (checkout build, no commit recorded;
+build with RWV_DESCRIBE=on to record it)`: the repository's `.cargo/config.toml`
+sets `RWV_DESCRIBE = "off"`, so a new commit no longer rebuilds the whole crate.
+`RWV_DESCRIBE=on cargo install --path .` names the commit. Release binaries and `cargo install --git` name it as before,
+and the release workflow refuses to publish an archive whose `rwv --version`
+does not end in the release tag.
 
 ## 0.28.1
 

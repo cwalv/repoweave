@@ -9028,7 +9028,12 @@ struct Remedy<'a> {
 
 impl Remedy<'_> {
     fn line(&self, args: &str) -> String {
-        crate::workspace::rwv_line(self.at, args)
+        let line = format!("rwv {args}");
+        let line = match !self.all && crate::diagnosis::takes_away(&line) {
+            true => crate::diagnosis::for_spelled_project(line),
+            false => line,
+        };
+        crate::workspace::addressed(self.at, &line)
     }
 
     fn doctor(&self, flags: &str) -> String {
@@ -9210,7 +9215,7 @@ impl CheckViolation {
                      run `{update}` from the workspace to re-materialize it, or \
                      `{remove}` drops the entry if the repo is gone",
                 update = rwv.line("update"),
-                remove = rwv.line(&format!("member remove {repo}")),
+                remove = rwv.line(&format!("member remove {repo} --project {project}")),
             ),
             CheckViolation::DanglingReference {
                 project,

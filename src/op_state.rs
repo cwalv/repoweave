@@ -1,7 +1,7 @@
 //! Op-state files: multi-workspace operation tracking for the verbs that stop
 //! and resume (`sync`, `land`, `pull`, `update --remote`, `cherry-pick`, `adopt`).
 //!
-//! # Schema v11 (no back-compat with v10)
+//! # Schema v12 (no back-compat with v11)
 //!
 //! A record carries its `schema`. One that carries another, or none, or that
 //! does not read whole, is refused by every reader, naming the rwv that wrote
@@ -82,7 +82,7 @@ use std::str::FromStr;
 pub type Backends = BTreeMap<RepoKey, crate::manifest::VcsType>;
 
 /// The schema every record this release writes carries.
-pub(crate) const OP_RECORD_SCHEMA: u32 = 11;
+pub(crate) const OP_RECORD_SCHEMA: u32 = 12;
 
 /// The schema every lease this release writes carries.
 pub(crate) const OP_LEASE_SCHEMA: u32 = 1;
@@ -3746,7 +3746,7 @@ mod tests {
     /// module is read by its name alone, a variant's own name is not a type
     /// it reaches, and a hand-written serde impl is not read at all, so a
     /// change inside one is not seen here.
-    const PINNED_SHAPE: (u32, &str) = (11, "170171062e8bc589");
+    const PINNED_SHAPE: (u32, &str) = (12, "170171062e8bc589");
 
     const PINNED_LEASE_SHAPE: (u32, &str) = (1, "86dba665b9f88605");
 
@@ -4271,7 +4271,7 @@ mod tests {
         let (source, target) = (place("src"), place("tgt"));
         let record = format!(
             r#"{{
-  "schema": 11,
+  "schema": 12,
   "release": "{release}",
   "id": "1779769917405921588",
   "verb": "land",
@@ -4463,7 +4463,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {"(project)": "git"}, "engine": "git", "started_at": "2026-06-01T00:00:00Z", "schema": 11, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "engine": "git", "started_at": "2026-06-01T00:00:00Z", "schema": 12, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -4491,7 +4491,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {"(project)": "git"}, "engine": "git", "started_at": "2026-06-01T00:00:00Z", "schema": 11, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "engine": "git", "started_at": "2026-06-01T00:00:00Z", "schema": 12, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -4513,7 +4513,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {{"(project)": "git"}}, "engine": "git", "started_at": "2026-06-01T00:00:00Z", "schema": 11, "release": "0.0.0", "take_in": null
+  "backends": {{"(project)": "git"}}, "engine": "git", "started_at": "2026-06-01T00:00:00Z", "schema": 12, "release": "0.0.0", "take_in": null
 }}
 "#
         )

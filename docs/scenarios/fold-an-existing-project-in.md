@@ -26,7 +26,7 @@ projects/hoarding aligned for no branch
 rwv status: projects/hoarding: alignment project unaligned
 choices:
   align members for the checked-out branch
-    rwv update
+    rwv update --project hoarding
 
 rwv explain alignment
 $ rwv workweave list --project hoarding

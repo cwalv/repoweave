@@ -96,9 +96,9 @@ impl Arm {
             Arm::IndexPath => (Release(0, 13, 0), Release(0, 25, 0)),
             Arm::MemberKeys => (Release(0, 17, 0), Release(0, 25, 0)),
             Arm::DiscardUnrecognized => (Release(0, 27, 1), Release(0, 27, 1)),
-            Arm::LockDriver => (Release(0, 13, 0), Release(0, 28, 1)),
+            Arm::LockDriver => (Release(0, 13, 0), Release(0, 28, 2)),
             Arm::DigestsFormat => (Release(0, 14, 0), Release(0, 26, 1)),
-            Arm::OpRecordSchema => (Release(0, 6, 0), Release(0, 28, 1)),
+            Arm::OpRecordSchema => (Release(0, 6, 0), Release(0, 28, 2)),
             Arm::StartingStateRefs => (Release(0, 5, 0), Release(0, 25, 0)),
             Arm::BranchRecords => (Release(0, 9, 0), Release(0, 25, 0)),
             Arm::HistoryUnset => (Release(0, 17, 0), Release(0, 26, 1)),
@@ -109,10 +109,12 @@ impl Arm {
     /// that wrote it can still do more with it than that line does.
     fn better_ended_by_its_writer(self) -> Option<&'static str> {
         (self == Arm::OpRecordSchema).then_some(
-            "The operation was started by an rwv from before engines were recorded. Finish or \
-             abort it with that release, which the record names as its `release`: only that \
-             release can put back what the operation moved. Where that cannot be done, `rwv \
-             abort --discard-unreadable-record` ends the operation and puts nothing back.",
+            "The operation was started by an rwv from before engines were recorded. The \
+             release that wrote the record, which it names as its `release`, can still end it \
+             whole, with `--continue` or `rwv abort`: finish or abort it with that release, \
+             since no other can put back what the operation moved. Where that release cannot \
+             be had, `rwv abort --discard-unreadable-record` ends the operation and puts \
+             nothing back.",
         )
     }
 
@@ -255,17 +257,19 @@ impl Arm {
             },
             Arm::OpRecordSchema => &ArmEntry {
                 state: "A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier \
-                        release wrote: a record with no schema or in schema 8, 9 or 10, a lease \
-                        with no schema.",
+                        release wrote: a record with no schema or in schema 8, 9, 10 or 11, a \
+                        lease with no schema.",
                 why: "An operation record is read only by the release that wrote its schema: \
                       this release can neither resume an earlier one nor roll it back. The \
                       release that wrote it does both, so finish or abort the operation \
                       with that release. Discarding the record releases what it holds and \
                       rolls nothing back.",
-                effect: "Prints the line that discards the record, `rwv -C <workspace> abort \
-                         --discard-unreadable-record`, for an operation the release that \
-                         wrote it cannot finish or abort, and runs nothing: the discard moves \
-                         nothing back, so it is the operator's to choose. The line is printed \
+                effect: "Says that the release that wrote the record can still end the \
+                         operation whole, with `--continue` or `rwv abort`. Prints the line \
+                         that discards the record, `rwv -C <workspace> abort \
+                         --discard-unreadable-record`, for where that release cannot be had, \
+                         and runs nothing: the discard moves nothing back, so it is the \
+                         operator's to choose. The line is printed \
                          once the workspace's `rwv.toml` is migrated, so the discard names \
                          every member it leaves. `starting-state-refs` waits until no such \
                          record stands anywhere.",

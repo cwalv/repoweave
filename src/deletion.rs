@@ -183,31 +183,36 @@ impl Outcome {
                     .map(|p| format!(" --delete-remote-unlanded {}", p.path))
                     .collect::<String>()
             );
+            let line = |command: String| {
+                eprintln!("    {}", crate::workspace::spelled_here(command));
+            };
             eprintln!("choices:");
             match standing {
                 PublishedStanding::Landed => {
                     eprintln!(
                         "  delete what landed on the remote, then publish the dropped records"
                     );
-                    eprintln!("    rwv branch delete {branch} --target {target} --delete-remote");
-                    eprintln!("    rwv push");
+                    line(format!(
+                        "rwv branch delete {branch} --target {target} --delete-remote"
+                    ));
+                    line("rwv push".to_owned());
                 }
                 PublishedStanding::Equivalent => {
                     eprintln!(
                         "  delete it, keeping it as a restore point, then publish the dropped records"
                     );
-                    eprintln!("    {discard}");
-                    eprintln!("    rwv push");
+                    line(discard);
+                    line("rwv push".to_owned());
                 }
                 PublishedStanding::Unlanded => {
                     eprintln!(
                         "  publish {target} and read the remote again, if it has landed since"
                     );
-                    eprintln!("    rwv push --branch {target}");
-                    eprintln!("    rwv fetch");
+                    line(format!("rwv push --branch {target}"));
+                    line("rwv fetch".to_owned());
                     eprintln!("  or give it up, keeping it as a restore point");
-                    eprintln!("    {discard}");
-                    eprintln!("    rwv push");
+                    line(discard);
+                    line("rwv push".to_owned());
                 }
             }
         }

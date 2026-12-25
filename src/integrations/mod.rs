@@ -107,6 +107,59 @@ pub(crate) fn tool_missing_issue<I: crate::integration::DrivesTool>(
     })
 }
 
+/// Refuses an install hook whose authored list names a member of `rwv.toml`
+/// whose checkout is gone, or whose manifest is gone where the entry is the
+/// member itself. An entry inside a member that is there, or in no member, is
+/// the tool's to judge.
+pub(crate) fn require_listed_members_present(
+    ctx: &crate::integration::IntegrationContext,
+    integration: &str,
+    listed: &[String],
+    manifest: &str,
+) -> anyhow::Result<()> {
+    for entry in listed.iter().filter(|e| !e.starts_with('!')) {
+        let entry = entry.strip_prefix("./").unwrap_or(entry);
+        let Some((member, _)) = ctx.active_repos().find(|(rp, _)| {
+            entry == rp.as_str()
+                || entry
+                    .strip_prefix(rp.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+        }) else {
+            continue;
+        };
+        let member = member.as_str();
+        let dir = ctx.workspace_root().join(member);
+        let (missing, way_on) = if !dir.is_dir() {
+            (
+                "its checkout".to_string(),
+                "`rwv update` clones a member whose checkout is missing".to_string(),
+            )
+        } else if entry == member && !dir.join(manifest).exists() {
+            (
+                manifest.to_string(),
+                format!(
+                    "restore {manifest} in it, or `{}` if the member should go",
+                    crate::workspace::spelled_here(format!("rwv member remove {member}"))
+                ),
+            )
+        } else {
+            continue;
+        };
+        let within = if entry == member {
+            String::new()
+        } else {
+            format!(", in member `{member}`")
+        };
+        return Err(crate::untokened!(
+            IntegrationChannel,
+            "{integration} lists `{entry}`{within} as a workspace member but {missing} is missing, \
+             so the install hook did not run and the lock stays as it was; {way_on}, \
+             then `rwv materialize`"
+        ));
+    }
+    Ok(())
+}
+
 /// Run an install hook's tool from the weave root `root`, or `Ok(None)` without
 /// spawning anything when `tool` is not on `PATH`.
 ///

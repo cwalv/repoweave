@@ -697,6 +697,34 @@ pub(crate) fn record_typed_from(dir: &Path) {
     let _ = TYPED_FROM.set(dir.to_path_buf());
 }
 
+static RUNS_IN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Record the directory this invocation resolves its workspace from, `-C`
+/// and `-w` applied.
+pub(crate) fn record_runs_in(dir: &Path) {
+    let _ = RUNS_IN.set(dir.to_path_buf());
+}
+
+/// The directory [`record_runs_in`] recorded.
+pub(crate) fn runs_from() -> Option<&'static Path> {
+    RUNS_IN.get().map(PathBuf::as_path)
+}
+
+/// The weave root this invocation runs in, once dispatch has resolved it.
+pub(crate) fn runs_in() -> Option<&'static Path> {
+    enclosing_weaves(runs_from()?, WeaveSearch::IncludingPath).next()
+}
+
+/// `command`, an `rwv` command line, spelled to act from where this
+/// invocation was typed on the workspace and the project it ran for.
+pub(crate) fn spelled_here(command: String) -> String {
+    let line = crate::diagnosis::for_spelled_project(command);
+    match runs_in() {
+        Some(root) => addressed(root, &line),
+        None => line,
+    }
+}
+
 /// `rwv <args>` as a line for the operator to run against `workspace`.
 pub(crate) fn rwv_line(workspace: &Path, args: &str) -> String {
     addressed(workspace, &format!("rwv {args}"))

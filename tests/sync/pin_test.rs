@@ -464,4 +464,25 @@ fn member_pin_off_the_declared_branch_names_the_commits_its_copy_takes() {
         matches!((one, two), (Some(one), Some(two)) if one < two),
         "both commits, oldest first:\n{text}"
     );
+
+    let declare = text
+        .lines()
+        .find(|l| l.contains("member set-branch"))
+        .unwrap_or_else(|| panic!("a branch to declare is offered:\n{text}"));
+    assert!(
+        declare.contains("<branch>"),
+        "the branch to declare is left for the operator:\n{text}"
+    );
+    let filled = declare.trim().replace("<branch>", "side");
+    let words: Vec<&str> = filled.split_whitespace().skip(1).collect();
+    assert!(
+        run(&w, &words).status.success(),
+        "the declared line runs as printed"
+    );
+    let pinned = run(&w, &["member", "pin", APP, &second]);
+    assert!(
+        pinned.status.success(),
+        "the pin lands once the branch is declared:\n{}",
+        stderr_of(&pinned)
+    );
 }
