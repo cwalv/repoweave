@@ -85,7 +85,7 @@ included, which the removal goes on to read again to delete it.
    which `goes` is `NestedGoes::OnlyFetched`, as both lists report it (refs
    only branches and remote-tracking branches, and a record of where its checkout stood that
    reaches back to its first entry and names only clones, checkouts and resets
-   to commits its remote-tracking branches reach) is not asked for its commits, only for its edits:
+   to commits its remote-tracking branches reach, none of those written by a push) is not asked for its commits, only for its edits:
    no remote's answer changes what removing it loses. The answer is false where
    the record is missing, expired in part, or names anything else. A commit,
    amend, merge, rebase, pull, cherry-pick or patch counts as made in it. The
@@ -112,19 +112,23 @@ included, which the removal goes on to read again to delete it.
    machine `vcs::RemotesLeft` looks at the store that opens there, not at the path: a clone
    of a linked checkout has the store of the primary behind it, which stays. Such a remote
    counts only where that store, and each it borrows objects from, is outside all the run
-   removes. One that is gone, goes too, or cannot be judged (a closed directory, a bundle)
+   removes. One that is gone, goes too, or cannot be judged (a closed directory, a bundle, a partial clone)
    loses its url in the view that is judged, so what was fetched from it is on no remote.
    The others are always asked, first and with every flag. One with a cut history holds the
    commits read in it and none before.
    What a remote answers counts only by a ref that keeps it for everybody: not `HEAD`,
    `refs/worktree/`, `refs/bisect/` or `refs/rewritten/`, which are one checkout's and go with
-   it, nor `refs/jj/`, where jj has what it hides.
+   it, nor `refs/jj/`, where jj has what it hides, nor anything below `refs/rwv/` but a
+   restore point's `refs/rwv/backup/`.
    Where a remote elsewhere is pushed to by another url than it is fetched from, or by a
    second one, a push wrote its remote-tracking branches though the place fetched from may
    never have had the commits. They settle nothing then, and it is asked as for what is left over.
    What is left of a store after that is looked for in the run's pool (`vcs::Pool`): what
    the remotes that stay hold of all the stores of the run. A commit is held where one of
-   those stores has both it and an id of the pool that reaches it. So a working clone of a
+   those stores has both it and an id of the pool that reaches it. What a remote answered in
+   this run counts for every store, the branches the clone's own store has just fetched
+   included. What was merely last fetched counts for a store that only fetched what it holds:
+   another store may have heard since that the remote dropped it. So a working clone of a
    mirror goes with the mirror, while two clones that have only each other put nothing in,
    and both are named. A remote that goes is never followed.
    What the verb hands the engine is read as if no directory of this machine had been

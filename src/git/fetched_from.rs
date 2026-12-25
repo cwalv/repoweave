@@ -132,11 +132,26 @@ fn look(at: &Path) -> Result<Option<FetchedFrom>, String> {
     let root = read.top.as_ref().unwrap_or(&read.git_dir);
     match CanonicalPath::of(root) == CanonicalPath::of(&files) {
         true => Ok(Some(FetchedFrom::Repository {
-            stands_on: stands_on(&read.common_dir).map_err(|e| format!("{e:#}"))?,
+            stands_on: whole(stands_on(&read.common_dir).map_err(|e| format!("{e:#}"))?)?,
             is_shallow: read.common_dir.join("shallow").exists(),
             at: files,
         })),
         false => Err("git reads no repository there".to_owned()),
+    }
+}
+
+/// `stands_on`, where no pack in it came from a clone that left files out.
+fn whole(stands_on: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
+    let is_partial = |dir: &PathBuf| {
+        std::fs::read_dir(dir.join("pack")).is_ok_and(|mut packs| {
+            packs.any(|pack| {
+                pack.is_ok_and(|p| p.path().extension().is_some_and(|e| e == "promisor"))
+            })
+        })
+    };
+    match stands_on.iter().any(is_partial) {
+        true => Err("it is a partial clone, without all files of its commits".to_owned()),
+        false => Ok(stands_on),
     }
 }
 

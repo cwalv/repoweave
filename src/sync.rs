@@ -22,7 +22,7 @@ use crate::set_history::Integration;
 use crate::status::{compute_relation, LockRelation};
 use crate::uncommitted::{Counting, JudgedCheckout, Uncommitted};
 use crate::vcs::{
-    project_vcs, vcs_for, CommitId, ConflictOp, DerivedContentPolicy, HeldAlone, InTheWay,
+    project_vcs, vcs_for, CommitId, ConflictOp, Copies, DerivedContentPolicy, HeldAlone, InTheWay,
     NestedGoes, NestedHolds, NestedStore, On, Range, RefSavepoint, RemoteHandle, RemoteRefs,
     RemotesHold, RemotesLeft, ResolvedRevisionId, Spelled, Vcs, VcsError, VcsErrorOutput,
 };
@@ -2922,11 +2922,14 @@ impl<'a> RemovalRun<'a> {
                     continue;
                 };
                 if let Ok(left) = RemotesLeft::read(&store, Some(&self.removes)) {
-                    let only_fetched = match removed {
-                        RemovedStore::Own => false,
-                        RemovedStore::Nested(nested) => !left.asks_of(nested),
+                    let copies = match removed {
+                        RemovedStore::Nested(nested) if !left.asks_of(nested) => {
+                            Copies::OnlyFetched
+                        }
+                        RemovedStore::Own if asked.is_fetched => Copies::FetchedNow,
+                        RemovedStore::Own | RemovedStore::Nested(_) => Copies::LastFetched,
                     };
-                    pool.add(&left.view, &asked.remotes, only_fetched);
+                    pool.add(&left.view, &asked.remotes, copies);
                 }
                 stores.push(store);
             }
@@ -2938,7 +2941,12 @@ impl<'a> RemovalRun<'a> {
                     Ok(holds) if holds.has_refs() => holds.refs(),
                     _ => continue,
                 };
-                let remotes = pool.count_for(&stores, &refs, asked.remotes.clone());
+                let only_fetched = match removed {
+                    RemovedStore::Own => false,
+                    RemovedStore::Nested(nested) => nested.goes == NestedGoes::OnlyFetched,
+                };
+                let remotes = asked.remotes.clone();
+                let remotes = pool.count_for(&stores, &refs, only_fetched, remotes);
                 asked.holds = match removed {
                     RemovedStore::Own => {
                         own_holds(checkout.vcs, &checkout.dest, &self.removes, &remotes)
@@ -3009,6 +3017,8 @@ struct Asked {
     unanswered: Vec<String>,
     /// What the others were found to hold.
     remotes: RemotesHold,
+    /// Whether its remote-tracking branches were fetched just now.
+    is_fetched: bool,
     holds: anyhow::Result<Holds>,
     /// What a nested one holds against its remotes as last fetched.
     as_fetched: Option<NestedHolds>,
@@ -3344,6 +3354,7 @@ fn ask_own(
     Asked {
         unanswered,
         remotes,
+        is_fetched,
         holds,
         as_fetched: None,
     }
@@ -3471,6 +3482,7 @@ fn ask_nested(
     Asked {
         unanswered,
         remotes,
+        is_fetched: false,
         holds: Ok(Holds::of_nested(holds)),
         as_fetched: Some(as_fetched),
     }

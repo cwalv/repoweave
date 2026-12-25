@@ -695,7 +695,7 @@ pub(crate) fn borrows_objects(borrower: &Path, lender: &Path) -> Result<bool, Vc
 
 /// Whether the ref `name` of another repository says that it keeps what is
 /// there: not one of a checkout of its own, which goes with that, nor one jj
-/// has for what it hides.
+/// has for what it hides, nor, but for its backups, one that rwv has for itself.
 fn is_kept_for_all(name: &str) -> bool {
     const NOT_KEPT: [&str; 4] = [
         "refs/jj/",
@@ -703,7 +703,9 @@ fn is_kept_for_all(name: &str) -> bool {
         "refs/bisect/",
         "refs/rewritten/",
     ];
-    name.starts_with("refs/") && !NOT_KEPT.iter().any(|kind| name.starts_with(kind))
+    let is_rwvs = name.starts_with(&format!("{}/", rwv_ref::ROOT))
+        && !name.starts_with(&RwvRef::Backup.prefix());
+    name.starts_with("refs/") && !is_rwvs && !NOT_KEPT.iter().any(|kind| name.starts_with(kind))
 }
 
 /// Each object directory the one at `objects` names as one it reads out of.

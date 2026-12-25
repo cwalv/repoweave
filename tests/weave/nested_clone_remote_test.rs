@@ -190,6 +190,69 @@ fn what_was_pushed_to_another_url_is_not_on_the_server_fetched_from() {
     }
 }
 
+/// The clone's own record of where it stood names no commit made in it, as the
+/// work was done beside it.
+#[test]
+fn a_clone_that_only_pushed_is_not_one_nobody_worked_in() {
+    type Works = fn(&Weave, &Path);
+    let ways: [(&str, Works); 2] = [
+        ("in a linked worktree", |weave, nest| {
+            let beside = weave.outside().join("beside");
+            let add = ["worktree", "add", "-q", "-b", "work"];
+            common::git_in(nest, &[&add[..], &[beside.to_str().unwrap()]].concat());
+            commit(&beside, "work.txt", TYPED);
+            common::git_in(&beside, &["push", "-q", "origin", "work"]);
+            common::git_in(nest, &["worktree", "remove", beside.to_str().unwrap()]);
+        }),
+        ("in another clone", |weave, nest| {
+            let other = weave.clone_into(&weave.outside().join("other"));
+            commit(&other, "work.txt", TYPED);
+            common::git_in(nest, &["fetch", "-q", other.to_str().unwrap(), "main"]);
+            common::git_in(nest, &["reset", "-q", "--hard", "FETCH_HEAD"]);
+            common::git_in(nest, &["push", "-q", "origin", "main"]);
+            std::fs::remove_dir_all(other).unwrap();
+        }),
+    ];
+    for (what, work) in ways {
+        let weave = Weave::with_a_seat();
+        let nest = weave.clone_at(IGNORED);
+        let side = weave.outside().join("side.git");
+        let init = ["init", "-q", "--bare", side.to_str().unwrap()];
+        common::git_in(weave.outside(), &init);
+        let serves = weave.outside().join("serves");
+        let upstream = in_sh(&weave.upstream());
+        std::fs::write(&serves, format!("exec git upload-pack {upstream}\n")).unwrap();
+        reach_origin_through(&nest, &serves);
+        let push_to = ["remote", "set-url", "--push", "origin", &slashed(&side)];
+        common::git_in(&nest, &push_to);
+        work(&weave, &nest);
+        std::fs::remove_dir_all(&side).unwrap();
+        let out = weave.delete(&[]);
+        assert!(!out.status.success(), "{what}: {}", describe(&out));
+        weave.stays(&out, &nest, &["1 commit (branch "]);
+    }
+}
+
+/// So one whose pushes are only configured to go elsewhere goes with the
+/// network down.
+#[test]
+fn a_clone_nobody_worked_in_is_not_asked_over_its_push_url() {
+    let weave = Weave::with_a_seat();
+    let nest = weave.clone_at(IGNORED);
+    let fails = weave.outside().join("fails");
+    std::fs::write(&fails, "exit 1\n").unwrap();
+    reach_origin_through(&nest, &fails);
+    let push_to = [
+        "remote",
+        "set-url",
+        "--push",
+        "origin",
+        "ssh://example.invalid/mine",
+    ];
+    common::git_in(&nest, &push_to);
+    weave.goes(&weave.delete(&[]));
+}
+
 #[test]
 fn a_relative_url_is_read_from_where_git_reads_it() {
     let of_a_clone = || {
@@ -437,6 +500,114 @@ fn what_is_left_of_a_clone_is_looked_for_where_another_of_the_run_can_read_it() 
     }
 }
 
+/// Make `nest`'s origin a server that has what `bare` has when asked.
+fn served(weave: &Weave, nest: &Path, bare: &Path) {
+    let name = format!("serves-{}", bare.file_name().unwrap().to_str().unwrap());
+    let serves = weave.outside().join(name);
+    let upload = format!("exec git upload-pack {}\n", in_sh(bare));
+    std::fs::write(&serves, upload).unwrap();
+    reach_origin_through(nest, &serves);
+}
+
+/// One heard that the server dropped the branch; the other last fetched it.
+#[test]
+fn what_one_clone_last_fetched_does_not_overrule_what_the_server_answers_another() {
+    for prunes in [false, true] {
+        let (weave, nest, hub) = with_a_hub();
+        let stale = common::under(common::under(&weave.seat, LIB), "scratch/stale");
+        std::fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        let (from, into) = (hub.to_str().unwrap(), stale.to_str().unwrap());
+        common::git_in(weave.outside(), &["clone", "-q", from, into]);
+        for at in [&nest, &stale] {
+            served(&weave, at, &hub);
+        }
+        common::git_in(&hub, &["update-ref", "refs/heads/main", "main~1"]);
+        match prunes {
+            true => common::git_in(&nest, &["fetch", "-q", "--prune", "origin"]),
+            false => common::git_in(&nest, &["update-ref", "-d", "refs/remotes/origin/main"]),
+        };
+        let out = weave.delete(&[]);
+        assert!(!out.status.success(), "{prunes}: {}", describe(&out));
+        weave.stays(&out, &nest, &["clone scratch/nest: 1 commit (branch main"]);
+    }
+}
+
+/// The same library in two members, the branch made in one of them.
+#[test]
+fn what_one_submodule_last_fetched_does_not_overrule_what_the_server_answers_another() {
+    let weave = Weave::with_a_seat();
+    let subs = [APP, LIB].map(|member| {
+        let member = common::under(&weave.seat, member);
+        add_a_submodule_to(&weave, &member);
+        member.join("sub")
+    });
+    let recorded = common::git_in(&subs[0], &["rev-parse", "HEAD"]);
+    common::git_in(&subs[0], &["checkout", "-q", "-b", "feat"]);
+    commit(&subs[0], "work.txt", TYPED);
+    common::git_in(&subs[0], &["push", "-q", "origin", "feat"]);
+    common::git_in(&subs[0], &["checkout", "-q", recorded.trim()]);
+    common::git_in(&subs[1], &["fetch", "-q", "origin"]);
+    for tag in ["v1", "rel"] {
+        common::git_in(&subs[1], &["tag", "-d", tag]);
+    }
+    for sub in &subs {
+        served(&weave, sub, &weave.upstream());
+    }
+    common::git_in(weave.upstream(), &["branch", "-q", "-D", "feat"]);
+    let out = weave.delete(&["--discard-uncommitted", "--discard-unlanded"]);
+    weave.stays(&out, &subs[0], &["submodule sub: 1 commit (branch feat"]);
+}
+
+/// What the one it was made of last fetched settles it, as nobody worked in it.
+#[test]
+fn an_untouched_clone_of_an_untouched_clone_goes_with_the_network_down() {
+    let weave = Weave::with_a_seat();
+    let first = weave.clone_at("scratch/first");
+    let further = first.with_file_name("further");
+    let (from, into) = (first.to_str().unwrap(), further.to_str().unwrap());
+    common::git_in(weave.outside(), &["clone", "-q", from, into]);
+    let fails = weave.outside().join("fails");
+    std::fs::write(&fails, "exit 1\n").unwrap();
+    reach_origin_through(&first, &fails);
+    weave.goes(&weave.delete(&[]));
+}
+
+/// The member's own store is fetched by the removal itself.
+#[test]
+fn what_the_members_own_fetch_brings_counts_for_a_clone_in_it() {
+    let primary = |drops: bool| {
+        let weave = Weave::with_a_seat();
+        weave.goes(&weave.delete(&[]));
+        let app = common::under(weave.primary(), APP);
+        let hub = weave.outside().join("app-hub.git");
+        bare_origin(&weave, &app, &hub);
+        let nest = common::under(&app, IGNORED);
+        std::fs::create_dir_all(nest.parent().unwrap()).unwrap();
+        common::git_in(&app, &["clone", "-q", ".", IGNORED]);
+        match drops {
+            false => {
+                commit(&nest, "work.txt", TYPED);
+                common::git_in(&app, &["pull", "-q", nest.to_str().unwrap(), "main"]);
+                common::git_in(&app, &["push", "-q", "origin", "main"]);
+            }
+            true => {
+                commit(&app, "work.txt", TYPED);
+                common::git_in(&app, &["push", "-q", "origin", "main"]);
+                served(&weave, &nest, &hub);
+                common::git_in(&nest, &["fetch", "-q", "origin"]);
+                common::git_in(&hub, &["update-ref", "refs/heads/main", "main~1"]);
+            }
+        }
+        let out = run(&["member", "remove", "--delete", APP], weave.primary());
+        (weave, app, out)
+    };
+    let (_weave, app, out) = primary(false);
+    assert!(out.status.success(), "{}", describe(&out));
+    assert!(!app.exists());
+    let (weave, app, out) = primary(true);
+    weave.stays(&out, &app, &["branch main", "holds what no remote has"]);
+}
+
 #[test]
 fn an_untouched_clone_of_the_member_in_the_member_goes_unasked() {
     let weave = Weave::with_a_seat();
@@ -562,7 +733,13 @@ fn a_remote_with_a_cut_history_holds_only_what_it_has() {
 
 #[test]
 fn what_a_remote_has_by_a_ref_that_keeps_nothing_does_not_count() {
-    for kind in ["refs/jj/keep/x", "refs/worktree/x", "refs/bisect/bad"] {
+    for kind in [
+        "refs/jj/keep/x",
+        "refs/worktree/x",
+        "refs/bisect/bad",
+        "refs/rwv/log/x/new/0",
+        "refs/rwv/pre-op/x/checkout/app",
+    ] {
         let (weave, nest, hub) = with_a_hub();
         common::git_in(&hub, &["update-ref", kind, "main"]);
         common::git_in(&hub, &["update-ref", "refs/heads/main", "main~1"]);
@@ -570,6 +747,11 @@ fn what_a_remote_has_by_a_ref_that_keeps_nothing_does_not_count() {
         assert!(!out.status.success(), "{kind}: {}", describe(&out));
         weave.stays(&out, &nest, &["1 commit (branch main"]);
     }
+    let (weave, _, hub) = with_a_hub();
+    common::git_in(&hub, &["update-ref", "refs/rwv/backup/main/x", "main"]);
+    common::git_in(&hub, &["update-ref", "refs/heads/main", "main~1"]);
+    weave.goes(&weave.delete(&[]));
+
     let (weave, nest, hub) = with_a_hub();
     let work = common::git_in(&nest, &["rev-parse", "HEAD"]);
     common::git_in(&hub, &["update-ref", "refs/heads/main", "main~1"]);
@@ -580,7 +762,14 @@ fn what_a_remote_has_by_a_ref_that_keeps_nothing_does_not_count() {
 #[test]
 fn a_remote_here_that_cannot_be_judged_holds_nothing() {
     type Unjudged = fn(&Path, &Path);
-    let ways: [(&str, Unjudged); 4] = [
+    let ways: [(&str, Unjudged); 5] = [
+        ("a partial clone", |nest, hub| {
+            std::fs::remove_dir_all(hub).unwrap();
+            common::git_in(nest, &["config", "uploadpack.allowFilter", "true"]);
+            let (from, into) = (common::file_url(nest), hub.to_str().unwrap());
+            let clone = ["clone", "-q", "--bare", "--filter=blob:none", &from, into];
+            common::git_in(nest, &clone);
+        }),
         ("a bundle", |nest, hub| {
             std::fs::remove_dir_all(hub).unwrap();
             let make = ["bundle", "create", "-q", hub.to_str().unwrap(), "--all"];

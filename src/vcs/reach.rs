@@ -526,53 +526,72 @@ fn descendants_of(
     found
 }
 
+/// What a store brings to a [`Pool`] by its branches of remotes not asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Copies {
+    /// They were fetched by the run itself.
+    FetchedNow,
+    /// They are as last fetched, whenever that was.
+    LastFetched,
+    /// So is all else the store has: nobody worked in it.
+    OnlyFetched,
+}
+
 /// What the remotes that stay hold of all the stores one run removes, each
 /// asked by the store that has it for a remote.
 #[derive(Debug, Default)]
 pub struct Pool {
-    /// Of these all they reach is held as well.
-    tips: HashSet<String>,
+    /// What they answered now. Of these all they reach is held as well.
+    answered: HashSet<String>,
+    /// What they had as last fetched. Another store may have heard since that
+    /// it is gone, so it says nothing of what somebody made.
+    last_fetched: HashSet<String>,
     without_history: HashSet<String>,
 }
 
 impl Pool {
     /// Add what the remotes of the store `view` is of hold, counted as
-    /// `remotes` says. Those of a store that `only_fetched` hold all of it.
-    pub fn add(&mut self, view: &StoreView, remotes: &RemotesHold, only_fetched: bool) {
-        let ids = |commits: &mut dyn Iterator<Item = CommitId>| -> Vec<String> {
-            commits.map(|id| id.as_str().to_owned()).collect()
-        };
-        self.tips
-            .extend(ids(&mut copies_of_the_unasked(view, remotes)));
-        self.tips.extend(ids(&mut remotes.brought.iter().cloned()));
-        self.tips.extend(remotes.answered.iter().cloned());
+    /// `remotes` and `copies` say.
+    pub fn add(&mut self, view: &StoreView, remotes: &RemotesHold, copies: Copies) {
+        let id = |id: CommitId| id.as_str().to_owned();
+        self.answered.extend(remotes.answered.iter().cloned());
+        self.answered
+            .extend(remotes.brought.iter().cloned().map(id));
         self.without_history
             .extend(remotes.without_history.iter().cloned());
-        if only_fetched {
-            let all = view.every_ref();
-            self.tips
-                .extend(all.into_iter().map(|(_, named)| match named {
-                    Named::Commit(id) => id.as_str().to_owned(),
-                    Named::Object { id, .. } => id,
-                }));
+        let unasked = copies_of_the_unasked(view, remotes).map(id);
+        match copies {
+            Copies::FetchedNow => self.answered.extend(unasked),
+            Copies::LastFetched | Copies::OnlyFetched => self.last_fetched.extend(unasked),
+        }
+        if copies == Copies::OnlyFetched {
+            let all = view.every_ref().into_iter();
+            self.last_fetched.extend(all.map(|(_, named)| match named {
+                Named::Commit(commit) => id(commit),
+                Named::Object { id, .. } => id,
+            }));
         }
     }
 
     /// `remotes`, those of a store that is left with `refs`, with what the pool
     /// holds of these. A commit is held where one of `stores` has both it and
     /// an id of the pool that reaches it. One that does not read shows nothing.
+    /// What was last fetched counts for a store that `only_fetched` alone.
     pub fn count_for(
         &self,
         stores: &[Store],
         refs: &[(HeldAlone, Named)],
+        only_fetched: bool,
         mut remotes: RemotesHold,
     ) -> RemotesHold {
-        remotes.answered.extend(self.tips.iter().cloned());
-        let of_pool = self.without_history.iter().cloned();
-        remotes.without_history.extend(of_pool);
-        let tips: Vec<CommitId> = self
-            .tips
-            .iter()
+        let last_fetched = self.last_fetched.iter().filter(|_| only_fetched);
+        let of_pool: HashSet<&String> = self.answered.iter().chain(last_fetched).collect();
+        remotes.answered.extend(of_pool.iter().copied().cloned());
+        remotes
+            .without_history
+            .extend(self.without_history.iter().cloned());
+        let tips: Vec<CommitId> = of_pool
+            .into_iter()
             .flat_map(|id| CommitId::parse(id))
             .collect();
         let mut left: BTreeSet<CommitId> = commits_of(refs).into_iter().collect();
