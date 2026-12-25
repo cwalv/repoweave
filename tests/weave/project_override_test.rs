@@ -226,7 +226,12 @@ fn add_with_project_override_regenerates_without_selecting() {
     init_repo(&client);
     common::git_in(
         &client,
-        &["remote", "add", "origin", "file:///nowhere/client.git"],
+        &[
+            "remote",
+            "add",
+            "origin",
+            &common::offline_url("client.git"),
+        ],
     );
     common::git_in(&client, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     common::git_in(
