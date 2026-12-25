@@ -5747,37 +5747,40 @@ fn judge_nested_stores(
                 )
             }),
     );
-    let mut let_go = HashMap::new();
-    for (label, checkout, canonical, vcs) in checkouts {
+    let by = crate::sync::Removing {
+        cause,
+        workspace: line_from,
+        discard,
+    };
+    let mut leaving = Vec::new();
+    let mut standing = Vec::new();
+    for (label, checkout, canonical, vcs) in &checkouts {
+        let vcs = vcs.as_ref();
         if checkout.symlink_metadata().is_err() {
-            if views.handle(vcs.as_ref(), &canonical).is_ok() {
-                crate::sync::judge_stores_kept_for_gone(
-                    vcs.as_ref(),
-                    views,
-                    &canonical,
-                    &checkout,
-                    &label,
-                    cause,
-                    line_from,
-                    discard,
-                )?;
+            if views.handle(vcs, canonical).is_ok() {
+                leaving.push(crate::sync::Leaving::gone(
+                    vcs, views, canonical, checkout, label, by,
+                )?);
+                standing.push(None);
             }
             continue;
         }
-        if !views.handle(vcs.as_ref(), &checkout).is_ok() {
+        if !views.handle(vcs, checkout).is_ok() {
             continue;
         }
-        let named = crate::sync::judge_removed_stores(
-            vcs.as_ref(),
-            views,
-            &checkout,
-            crate::sync::StoresRemoved::Nested,
-            &label,
-            cause,
-            line_from,
-            discard,
-        )?;
-        let_go.insert(checkout, named);
+        let nested = crate::sync::StoresRemoved::Nested;
+        leaving.push(crate::sync::Leaving::standing(
+            vcs, views, checkout, nested, label, by,
+        )?);
+        standing.push(Some(checkout.clone()));
+    }
+    let run = crate::sync::RemovalRun::of(leaving, &[workweave_dir]);
+    let mut let_go = HashMap::new();
+    for (checkout, named) in standing.into_iter().zip(run.judged(views, by)) {
+        let named = named?;
+        if let Some(checkout) = checkout {
+            let_go.insert(checkout, named);
+        }
     }
     Ok(let_go)
 }

@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use super::nested_clone_removal_test::{
-    add_a_submodule, bare_origin, commit, in_sh, reach_origin_through, Weave, APP, IGNORED, LIB,
-    TYPED,
+    add_a_submodule, add_a_submodule_to, bare_origin, commit, in_sh, reach_origin_through, Weave,
+    APP, IGNORED, LIB, TYPED,
 };
 use crate::common;
 use crate::common::cli::{describe, run};
@@ -309,6 +309,28 @@ fn two_clones_that_lead_to_each_other_by_a_worktree_both_stay() {
     weave.stays(&out, &two, &["goes too"]);
 }
 
+/// The commit is on a branch no checkout is on, so nothing but the two stores
+/// has it.
+#[test]
+fn submodules_of_two_members_that_have_only_each_other_both_stay() {
+    let weave = Weave::with_a_seat();
+    let subs = [APP, LIB].map(|member| {
+        let member = common::under(&weave.seat, member);
+        add_a_submodule_to(&weave, &member);
+        member.join("sub")
+    });
+    commit(&subs[0], "work.txt", TYPED);
+    common::git_in(&subs[1], &["pull", "-q", subs[0].to_str().unwrap(), "HEAD"]);
+    for (sub, other) in [(&subs[0], &subs[1]), (&subs[1], &subs[0])] {
+        common::git_in(sub, &["branch", "-f", "work", "HEAD"]);
+        common::git_in(sub, &["checkout", "-q", "--detach", "HEAD~1"]);
+        set_origin(sub, &slashed(other));
+    }
+    let out = weave.delete(&["--discard-uncommitted", "--discard-unlanded"]);
+    weave.stays(&out, &subs[0], &["submodule sub: ", "goes too"]);
+    weave.stays(&out, &subs[1], &[]);
+}
+
 #[test]
 fn a_member_and_a_clone_in_it_that_have_only_each_other_both_stay() {
     let weave = Weave::with_a_seat();
@@ -327,6 +349,29 @@ fn a_member_and_a_clone_in_it_that_have_only_each_other_both_stay() {
     let out = run(&["member", "remove", "--delete", APP], weave.primary());
     weave.stays(&out, &nest, &["clone scratch/nest: 2 commits (branch main"]);
     assert!(app.join("work.txt").exists());
+}
+
+/// Both a delete's and a retire's checkouts go in one run.
+#[test]
+fn clones_in_two_checkouts_that_have_only_each_other_both_stay() {
+    for bare in [false, true] {
+        let weave = Weave::with_a_seat();
+        let one = weave.clone_at("scratch/one");
+        commit(&one, "work.txt", TYPED);
+        let two = common::under(common::under(&weave.seat, LIB), "scratch/two");
+        std::fs::create_dir_all(two.parent().unwrap()).unwrap();
+        let (from, into) = (one.to_str().unwrap(), two.to_str().unwrap());
+        let clone: &[&str] = match bare {
+            true => &["clone", "-q", "--bare", from, into],
+            false => &["clone", "-q", from, into],
+        };
+        common::git_in(weave.outside(), clone);
+        set_origin(&one, &slashed(&two));
+        for out in [weave.delete(&[]), run(&["land", "--retire"], &weave.seat)] {
+            weave.stays(&out, &one, &["goes too"]);
+            weave.stays(&out, &two, &[]);
+        }
+    }
 }
 
 /// As a build tool keeps them in `member`: a mirror of a server, and a working

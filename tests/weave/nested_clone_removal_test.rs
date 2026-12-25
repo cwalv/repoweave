@@ -628,6 +628,17 @@ fn a_consent_names_what_a_remote_that_is_a_folder_no_longer_has() {
 }
 
 #[test]
+fn a_remote_that_goes_too_holds_nothing() {
+    let weave = Weave::with_a_seat();
+    let nest = weave.clone_at(IGNORED);
+    commit(&nest, "work.txt", TYPED);
+    let beside = common::under(common::under(&weave.seat, LIB), "scratch/side.git");
+    std::fs::create_dir_all(beside.parent().unwrap()).unwrap();
+    bare_origin(&weave, &nest, &beside);
+    weave.stays(&weave.delete(&[]), &nest, &["branch main", "goes too"]);
+}
+
+#[test]
 fn two_clones_that_are_each_others_remote_are_both_named() {
     let weave = Weave::with_a_seat();
     let (one, two) = (weave.clone_at("scratch/one"), weave.clone_at("scratch/two"));

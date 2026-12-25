@@ -2858,53 +2858,6 @@ impl<'a> Leaving<'a> {
     }
 }
 
-/// Judge what the stores in the checkout at `dest`, removed alone, hold.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn judge_removed_stores(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dest: &Path,
-    removed: StoresRemoved,
-    repo: &str,
-    cause: RemovalCause,
-    workspace: &Path,
-    discard: Option<DiscardUnpublishedConsent>,
-) -> anyhow::Result<Vec<NestedHolds>> {
-    let by = Removing {
-        cause,
-        workspace,
-        discard,
-    };
-    let leaving = Leaving::standing(vcs, views, dest, removed, repo, by)?;
-    let run = RemovalRun::of(vec![leaving], &[]);
-    let let_go: Vec<_> = run.judged(views, by).collect::<Result<_, _>>()?;
-    Ok(let_go.concat())
-}
-
-/// Judge what the stores `store` keeps for the checkout that is gone from
-/// `checkout`, removed alone, hold.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn judge_stores_kept_for_gone(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    store: &Path,
-    checkout: &Path,
-    repo: &str,
-    cause: RemovalCause,
-    workspace: &Path,
-    discard: Option<DiscardUnpublishedConsent>,
-) -> anyhow::Result<()> {
-    let by = Removing {
-        cause,
-        workspace,
-        discard,
-    };
-    let leaving = Leaving::gone(vcs, views, store, checkout, repo, by)?;
-    let run = RemovalRun::of(vec![leaving], &[]);
-    let judged = run.judged(views, by).collect::<Result<Vec<_>, _>>();
-    judged.map(drop)
-}
-
 /// Every checkout one run removes, listed before any of them is judged.
 pub(crate) struct RemovalRun<'a> {
     checkouts: Vec<Leaving<'a>>,
