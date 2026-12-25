@@ -1447,6 +1447,24 @@ pub fn assert_detached(repo: &std::path::Path) {
     }
 }
 
+/// Whether the gate stage running this test says it lays `ground`, in the
+/// comma-separated `RWV_GATE_GROUND`; a run no stage laid a ground for lays none.
+pub fn lays_ground(ground: &str) -> bool {
+    std::env::var("RWV_GATE_GROUND").is_ok_and(|grounds| grounds.split(',').any(|g| g == ground))
+}
+
+/// Tells the stage that laid `ground` that a test found it laid.
+pub fn proved(ground: &str) {
+    use std::io::Write;
+    if let Some(proof) = std::env::var_os("RWV_GATE_GROUND_PROOF") {
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(proof)
+            .unwrap();
+        writeln!(file, "{ground}").unwrap();
+    }
+}
+
 /// The engine the built `rwv` runs on, as an operation record names it.
 pub const ENGINE: &str = if cfg!(feature = "jj-engine") {
     "jj"
