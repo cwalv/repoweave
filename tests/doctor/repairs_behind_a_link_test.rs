@@ -3,10 +3,10 @@
 //! is named; a folder of the weave's own on another disk is repaired as if it
 //! stood in the weave.
 
-use std::collections::BTreeMap;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use crate::common::standing::{changed, standing, Standing};
 use crate::common::{self, cli};
 
 const FOLDER: &str = "local/origins";
@@ -69,46 +69,9 @@ fn link_its_folder(workspace: &Path, to: &Path) {
     symlink(to, &folder).unwrap();
 }
 
-/// Every file, link and directory under `dir`, each with its mode, and its
-/// bytes or where it leads; not what a reading writes there anew.
-fn standing(dir: &Path) -> BTreeMap<PathBuf, (u32, Vec<u8>)> {
-    let mut found = BTreeMap::new();
-    let mut dirs = vec![dir.to_path_buf()];
-    while let Some(at) = dirs.pop() {
-        for entry in std::fs::read_dir(&at).unwrap() {
-            let path = entry.unwrap().path();
-            let written_by_a_reading = [
-                "index",
-                "rwv-workspace-state",
-                "rwv-store.lock",
-                "git_import_export.lock",
-            ];
-            if written_by_a_reading.iter().any(|name| path.ends_with(name)) {
-                continue;
-            }
-            let meta = path.symlink_metadata().unwrap();
-            let bytes = if meta.is_symlink() {
-                let to = std::fs::read_link(&path).unwrap();
-                to.to_string_lossy().into_owned().into_bytes()
-            } else if meta.is_dir() {
-                dirs.push(path.clone());
-                Vec::new()
-            } else {
-                std::fs::read(&path).unwrap()
-            };
-            found.insert(path, (meta.permissions().mode(), bytes));
-        }
-    }
-    found
-}
-
-fn unchanged(before: &BTreeMap<PathBuf, (u32, Vec<u8>)>, dir: &Path, case: &str) {
+fn unchanged(before: &Standing, dir: &Path, case: &str) {
     let after = standing(dir);
-    let changed: Vec<_> = before
-        .keys()
-        .chain(after.keys())
-        .filter(|path| before.get(*path) != after.get(*path))
-        .collect();
+    let changed = changed(before, &after);
     assert!(changed.is_empty(), "{changed:?}: {case}");
 }
 

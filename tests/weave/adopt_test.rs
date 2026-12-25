@@ -404,6 +404,106 @@ fn an_incoming_clone_behind_a_link_is_named_with_the_link() {
     rwv_ok(&third, &["status"]);
 }
 
+fn link_to(points_at: &Path, link: &Path) {
+    let kind = repoweave::symlink::LinkTarget::Directory;
+    repoweave::symlink::create(points_at, link, kind).unwrap();
+}
+
+#[test]
+fn a_third_weaves_clone_behind_a_link_does_not_move() {
+    for at in ["local", "local/acme", LIB] {
+        let tmp = common::tempdir().unwrap();
+        let url = origin(tmp.path(), "acme/lib");
+        let third = weave(tmp.path(), "third", "theirs", &[(LIB, &url)]);
+        let source = weave(tmp.path(), "src", "tools", &[(LIB, &url)]);
+        let link = common::under(&source, at);
+        std::fs::rename(&link, tmp.path().join("moved")).unwrap();
+        link_to(&common::under(&third, at), &link);
+        let dest = weave(tmp.path(), "dest", "app", &[]);
+        let clone = common::under(&third, LIB);
+        std::fs::write(clone.join(".git/info/exclude"), "*.env\n").unwrap();
+        std::fs::write(clone.join("local.env"), "only here\n").unwrap();
+        let worktrees = common::git_in(&clone, &["worktree", "list"]);
+
+        let out = adopt(&dest, &[&source.join("projects/tools")]);
+
+        let said = refused(&out, RefusalKind::AdoptSharedMember);
+        assert!(common::names_path(&said, &link), "{at}: {said}");
+        assert!(clone.join("local.env").is_file(), "{at}: {said}");
+        assert!(source.join("projects/tools/rwv.toml").is_file(), "{said}");
+        assert!(!dest.join(".rwv-op").exists(), "{at}: {said}");
+
+        repoweave::symlink::remove(&link).unwrap();
+        let out = adopt(&dest, &[&source.join("projects/tools")]);
+        assert!(out.status.success(), "{}", common::cli::describe(&out));
+        let ran = run_printed(&dest, &common::advised_command(&said, "rwv "));
+        assert!(ran.status.success(), "{}", common::cli::describe(&ran));
+        assert!(dest.join(LIB).join(".git").is_dir(), "{at}");
+        assert!(clone.join("local.env").is_file(), "{at}");
+        assert_eq!(common::git_in(&clone, &["worktree", "list"]), worktrees);
+    }
+}
+
+#[test]
+fn the_other_weaves_own_clone_on_another_disk_moves() {
+    let tmp = common::tempdir().unwrap();
+    let url = origin(tmp.path(), "acme/lib");
+    let source = weave(tmp.path(), "src", "tools", &[(LIB, &url)]);
+    let (link, disk) = (source.join("local"), tmp.path().join("disk"));
+    std::fs::rename(&link, &disk).unwrap();
+    link_to(&disk, &link);
+    let dest = weave(tmp.path(), "dest", "app", &[]);
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert!(dest.join(LIB).join(".git").is_dir());
+    assert!(!disk.join("acme/lib").exists());
+}
+
+#[test]
+fn no_clone_moves_while_a_staying_project_cannot_be_read() {
+    for unmounted in [false, true] {
+        let tmp = common::tempdir().unwrap();
+        let url = origin(tmp.path(), "acme/lib");
+        let source = weave(tmp.path(), "src", "tools", &[(LIB, &url)]);
+        rwv_ok(
+            &source,
+            &["init", "extra", "--history", "linear", "--no-activate"],
+        );
+        let extra = source.join("projects/extra");
+        let away = tmp.path().join("away");
+        let named = if unmounted {
+            std::fs::rename(&extra, &away).unwrap();
+            link_to(&tmp.path().join("disk"), &extra);
+            extra.clone()
+        } else {
+            let manifest = extra.join("rwv.toml");
+            std::fs::copy(&manifest, &away).unwrap();
+            std::fs::write(&manifest, "<<<<<<< HEAD\n").unwrap();
+            manifest
+        };
+        let dest = weave(tmp.path(), "dest", "app", &[]);
+
+        let out = adopt(&dest, &[&source.join("projects/tools")]);
+
+        let said = refused(&out, RefusalKind::AdoptSharedMember);
+        assert!(common::names_path(&said, &named), "{said}");
+        assert!(source.join(LIB).join(".git").is_dir(), "{said}");
+        assert!(source.join("projects/tools/rwv.toml").is_file(), "{said}");
+
+        if unmounted {
+            repoweave::symlink::remove(&named).unwrap();
+        } else {
+            std::fs::remove_file(&named).unwrap();
+        }
+        std::fs::rename(&away, &named).unwrap();
+        let out = adopt(&dest, &[&source.join("projects/tools")]);
+        assert!(out.status.success(), "{}", common::cli::describe(&out));
+        assert!(dest.join(LIB).join(".git").is_dir());
+    }
+}
+
 /// Where this weave's clone reads objects out of the incoming one, or that
 /// cannot be told, nobody is given a command that would take them away.
 #[test]

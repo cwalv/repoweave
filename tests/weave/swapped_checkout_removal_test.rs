@@ -4,7 +4,8 @@
 #![cfg(unix)]
 
 use crate::common;
-use crate::common::cli::{describe, run, succeed};
+use crate::common::cli::{self, describe, run, succeed};
+use repoweave::refusal::RefusalKind;
 use std::path::{Path, PathBuf};
 
 const LIB: &str = "github/acme/lib";
@@ -307,7 +308,8 @@ fn a_workweave_moved_with_a_link_left_behind_is_removed_once_it_is_back() {
         succeed(&["status"], &weave.seat);
         succeed(&["-w", "proj--seat", "status"], &weave.of.workspace);
 
-        let out = run(how, from);
+        let typed = from.to_string_lossy();
+        let out = run(&[&["-C", &typed], how].concat(), &weave.of.workspace);
 
         let said = describe(&out);
         assert!(to.join(LIB).exists(), "{how:?}: {said}");
@@ -316,6 +318,154 @@ fn a_workweave_moved_with_a_link_left_behind_is_removed_once_it_is_back() {
         follow_the_way_on(&said, &weave.seat, &to);
         succeed(how, from);
         assert!(!weave.seat.join(LIB).exists(), "{how:?}: {said}");
+    }
+}
+
+const DELETES_HERE: [&[&str]; 2] = [&["land", "--retire"], REMOVE];
+
+/// Put a link to `to` in the place of the seat, which moves aside.
+fn swap_the_seat(weave: &Weave, to: &Path) -> PathBuf {
+    let moved = weave.seat.with_file_name("moved");
+    std::fs::rename(&weave.seat, &moved).unwrap();
+    std::os::unix::fs::symlink(to, &weave.seat).unwrap();
+    moved
+}
+
+/// Require that `how` typed at `typed` refuses, names the seat's place and
+/// `to`, and leaves what `to` holds.
+fn refuses_where_the_seat_leads(how: &[&str], typed: &Path, weave: &Weave, to: &Path) -> String {
+    let before = (held_files(to), held(&to.join(LIB)));
+    let manifest = || std::fs::read(to.join("projects/proj/rwv.toml")).unwrap();
+    let listed = manifest();
+    let typed = typed.to_string_lossy();
+
+    let out = run(&[&["-C", &typed], how].concat(), &weave.of.workspace);
+
+    let said = cli::refused(&out, RefusalKind::StaleRegistryEntry);
+    let stands = format!("{}, leading to {}", weave.seat.display(), to.display());
+    assert!(common::says(&said, &stands), "{how:?}: {said}");
+    let there = format!("rwv -C {} {}", to.display(), how.join(" "));
+    assert!(common::says(&said, &there), "{how:?}: {said}");
+    assert_eq!((held_files(to), held(&to.join(LIB))), before, "{said}");
+    assert_eq!(manifest(), listed, "{said}");
+    said
+}
+
+/// `command` as a person's shell runs it, standing in `dir`.
+fn run_in_a_shell(command: &str, dir: &Path) -> std::process::Output {
+    let mut shell = common::cleared_env::command("sh");
+    let path = common::path_finding_this_rwv();
+    shell.args(["-c", command]).current_dir(dir);
+    let shell = shell.envs(common::git_config_env(&[])).env("PATH", path);
+    shell.output().unwrap()
+}
+
+#[test]
+fn a_deletion_typed_in_a_workweaves_place_that_leads_to_another_is_refused() {
+    for how in DELETES_HERE {
+        let weave = Weave::new();
+        let to = weave.seat.with_file_name("proj--other");
+        let moved = swap_the_seat(&weave, &to);
+
+        for below in ["", LIB, "projects/.."] {
+            refuses_where_the_seat_leads(how, &weave.seat.join(below), &weave, &to);
+        }
+        let entered = format!("cd {} && rwv {}", weave.seat.display(), how.join(" "));
+        let out = run_in_a_shell(&entered, &weave.of.workspace);
+        cli::refused(&out, RefusalKind::StaleRegistryEntry);
+        succeed(&["-C", &weave.seat.to_string_lossy(), "status"], &to);
+
+        let around = weave.seat.join("../proj--other");
+        succeed(
+            &[&["-C", &around.to_string_lossy()], how].concat(),
+            &weave.of.workspace,
+        );
+        assert!(!to.join(LIB).exists(), "{how:?}");
+        std::fs::remove_file(&weave.seat).unwrap();
+        std::fs::rename(&moved, &weave.seat).unwrap();
+        succeed(how, &weave.seat);
+        assert!(!weave.seat.join(LIB).exists(), "{how:?}");
+    }
+}
+
+#[test]
+fn a_retire_continued_in_a_workweaves_place_that_leads_to_another_is_refused() {
+    let weave = Weave::new();
+    let to = weave.seat.with_file_name("proj--other");
+    swap_the_seat(&weave, &to);
+    let notes = to.join("notes.txt");
+    std::fs::write(&notes, "mine\n").unwrap();
+    let stopped = run(&["land", "--retire"], &to);
+    assert!(!stopped.status.success(), "{}", describe(&stopped));
+    std::fs::remove_file(&notes).unwrap();
+
+    let go_on = &["land", "--continue"];
+    let said = refuses_where_the_seat_leads(go_on, &weave.seat, &weave, &to);
+    let discarding = [go_on, &["--discard-unlanded", "--discard-unrecognized"][..]].concat();
+    refuses_where_the_seat_leads(&discarding, &weave.seat, &weave, &to);
+
+    let mut lines = said.lines().map(str::trim);
+    let printed = lines.find(|line| line.starts_with("rwv -C ")).unwrap();
+    let out = run_in_a_shell(printed, &weave.of.workspace);
+    assert!(out.status.success(), "{printed}: {}", describe(&out));
+    assert!(!to.exists());
+}
+
+#[test]
+fn a_deletion_typed_in_a_workweaves_place_that_leads_to_another_weaves_is_refused() {
+    for of_one_name in [true, false] {
+        for how in DELETES_HERE {
+            let (weave, second) = (Weave::new(), Weave::new());
+            let to = match of_one_name {
+                true => second.seat.clone(),
+                false => second.seat.with_file_name("proj--other"),
+            };
+            swap_the_seat(&weave, &to);
+
+            refuses_where_the_seat_leads(how, &weave.seat, &weave, &to);
+
+            succeed(how, &to);
+            assert!(!to.join(LIB).exists(), "{how:?}");
+        }
+    }
+}
+
+/// The seat, moved aside, is whole again once it is back, though the workweave
+/// a link in its place led to is gone.
+#[test]
+fn a_workweave_moved_aside_keeps_its_checkouts_when_the_one_in_its_place_goes() {
+    let weave = Weave::new();
+    let other = weave.seat.with_file_name("proj--other");
+    let moved = swap_the_seat(&weave, &other);
+
+    succeed(
+        &["workweave", "delete", "--project", "proj", "other"],
+        &weave.of.workspace,
+    );
+    std::fs::remove_file(&weave.seat).unwrap();
+    std::fs::rename(&moved, &weave.seat).unwrap();
+
+    common::git_in(weave.seat.join(LIB), &["status"]);
+    common::git_in(weave.seat.join("projects/proj"), &["status"]);
+    succeed(&["status"], &weave.seat);
+}
+
+/// A link of a person's own to a workweave is no workweave's place.
+#[test]
+fn a_deletion_typed_through_a_link_to_the_workweave_itself_goes_as_asked() {
+    for name in ["current", "proj--seat"] {
+        for how in DELETES_HERE {
+            let weave = Weave::new();
+            let links = weave.of.workspace.with_file_name("links");
+            std::fs::create_dir(&links).unwrap();
+            let link = links.join(name);
+            std::os::unix::fs::symlink(&weave.seat, &link).unwrap();
+
+            let typed = link.to_string_lossy();
+            succeed(&[&["-C", &typed], how].concat(), &weave.of.workspace);
+
+            assert!(!weave.seat.join(LIB).exists(), "{name} {how:?}");
+        }
     }
 }
 

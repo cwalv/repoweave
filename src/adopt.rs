@@ -381,11 +381,10 @@ fn judge(dest: &Path, args: &[PathBuf]) -> anyhow::Result<AdoptPlan> {
         }
     }
 
-    let staying: BTreeMap<ProjectName, Manifest> = crate::workspace::discover_projects(&source)
-        .into_iter()
-        .filter(|p| !projects.contains(p))
-        .filter_map(|p| Some((p.clone(), manifest_of(&project_dir(&source, &p)).ok()?)))
-        .collect();
+    let staying = crate::workspace::every_manifest(&source).map(|mut all| {
+        all.retain(|(project, _)| !projects.contains(project));
+        all
+    });
     let here: BTreeMap<ProjectName, Manifest> = crate::workspace::discover_projects(dest)
         .into_iter()
         .filter_map(|p| Some((p.clone(), manifest_of(&project_dir(dest, &p)).ok()?)))
@@ -402,7 +401,8 @@ fn judge(dest: &Path, args: &[PathBuf]) -> anyhow::Result<AdoptPlan> {
             .then(|| LockFile::from_state(&lock_path))
             .transpose()?;
         for (path, entry) in manifest.iter_entries() {
-            if let Some((other, _)) = staying.iter().find(|(_, m)| m.contains_repo(path)) {
+            let mut staying_too = staying.iter().flatten();
+            if let Some((other, _)) = staying_too.find(|(_, m)| m.contains_repo(path)) {
                 crate::refuse!(
                     RefusalKind::AdoptSharedMember,
                     "rwv {VERB}: {path} is a member of {other} too, which stays in {}; moving the \
@@ -415,9 +415,30 @@ fn judge(dest: &Path, args: &[PathBuf]) -> anyhow::Result<AdoptPlan> {
             }
             let at = dest.join(path.as_path());
             if at.symlink_metadata().is_err() {
-                if source.join(path.as_path()).exists() {
-                    moves.insert(path.clone(), entry.vcs_type);
+                let incoming = source.join(path.as_path());
+                let stays = match &staying {
+                    _ if !incoming.exists() => continue,
+                    Err(why) => Some(format!(
+                        "whether a project that stays in {} lists it too is not known: {why}. \
+                         Nothing was changed. Adopt again once that can be read",
+                        source.display()
+                    )),
+                    Ok(_) => crate::workspace::link_into_another(&source, &incoming).map(|link| {
+                        let clone_here = format!("update --project {project}");
+                        format!(
+                            "{link}. Nothing was changed. Take the link away and adopt again; \
+                             `{}` then clones it here",
+                            crate::workspace::rwv_line(dest, &clone_here)
+                        )
+                    }),
+                };
+                if let Some(why) = stays {
+                    crate::refuse!(
+                        RefusalKind::AdoptSharedMember,
+                        "rwv {VERB}: {path} does not move: {why}"
+                    );
                 }
+                moves.insert(path.clone(), entry.vcs_type);
                 continue;
             }
             let shared = MemberClone::left_behind(dest, &source, path) == MemberClone::Shared;

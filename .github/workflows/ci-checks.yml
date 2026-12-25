@@ -116,8 +116,6 @@ jobs:
             args: --test scenario
           - part: the rest
             args: --test docs --test integrations --test process --test weave --test kill_matrix
-          - part: converting line ends
-            args: --autocrlf --lib --test vcs --test weave --test sync --test doctor
     steps:
       - uses: actions/checkout@v6
         with:

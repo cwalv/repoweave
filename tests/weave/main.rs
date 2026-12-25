@@ -64,6 +64,8 @@ mod submodule_update_test;
 mod swapped_checkout_removal_test;
 mod symlinked_root_identity_test;
 mod trash_test;
+#[cfg(unix)]
+mod verbs_through_a_link_test;
 mod weave_moved_test;
 mod weave_root_identity_test;
 mod weave_root_probes_stay_deleted_test;

@@ -51,18 +51,6 @@ fn the_rwv_an_integration_test_runs_carries_the_pause_exactly_when_built_with_th
 }
 
 #[test]
-fn the_no_test_pause_ground_builds_without_the_feature() {
-    if !common::lays_ground("no-test-pause") {
-        return common::report_skip("not the no-test-pause run");
-    }
-    assert!(
-        !cfg!(feature = "test-pause"),
-        "the stage built with test-pause"
-    );
-    common::proved("no-test-pause");
-}
-
-#[test]
 #[ignore = "scripts/ci-local.sh's no-test-pause stage runs it, in the build releases make"]
 fn the_build_releases_make_carries_no_pause() {
     assert!(

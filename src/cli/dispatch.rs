@@ -1092,6 +1092,21 @@ fn resumes_a_retire(command: Option<&Commands>, root: &Path) -> anyhow::Result<b
     Ok(crate::op_state::resolve_to_owner(root)?.is_some_and(|owner| owner.record.retire))
 }
 
+/// The invocation as typed, its flags with it, addressed to `workspace`.
+fn typed_for(workspace: &Path) -> String {
+    let mut words = vec![format!("rwv -C {}", crate::workspace::quoted(workspace))];
+    let mut typed = std::env::args_os().skip(1);
+    while let Some(word) = typed.next() {
+        let spelled = word.to_string_lossy();
+        if spelled == "-C" || spelled == "--cwd" {
+            typed.next();
+        } else if !spelled.starts_with("-C") && !spelled.starts_with("--cwd=") {
+            words.push(crate::path_spelling::command_word(Path::new(&word)));
+        }
+    }
+    words.join(" ")
+}
+
 /// Whether `command` removes the workweave it runs in, or one it names.
 fn destroys_workweave(command: Option<&Commands>) -> bool {
     matches!(
@@ -1363,9 +1378,13 @@ pub fn run() -> anyhow::Result<()> {
 
     // Step 1: workspace origin — cwd or -C path.
     crate::engine::set_access(crate::engine::Access::Reads);
-    let cwd = InvocationDir::at(&acquire_origin_dir()?)
-        .context("failed to resolve the current directory")?;
+    let typed_in = acquire_origin_dir()?;
+    let cwd = InvocationDir::at(&typed_in).context("failed to resolve the current directory")?;
     crate::workspace::record_typed_from(cwd.as_path());
+    let typed_at = match &cli.cwd_override {
+        None => typed_in,
+        Some(operand) => typed_in.join(operand.text()),
+    };
     let cwd_overridden = cli.cwd_override.is_some();
     let workspace_origin = match cli.cwd_override {
         None => cwd,
@@ -1442,6 +1461,19 @@ pub fn run() -> anyhow::Result<()> {
     // before the verb resolves the root it runs in. A verb that destroys the
     // workweave refuses on a disagreement; every other verb repairs it.
     refuse_flags_on_continue(cli.command.as_ref())?;
+    if let (None, Some(root)) = (&cli.workweave_flag, enclosing.as_deref()) {
+        let deletes_here = matches!(
+            cli.command,
+            Some(Commands::Land { retire: true, .. })
+                | Some(Commands::Member {
+                    action: MemberAction::Remove { delete: true, .. },
+                    ..
+                })
+        );
+        if deletes_here || resumes_a_retire(cli.command.as_ref(), root)? {
+            crate::workweave::refuse_in_the_place_of_another(&typed_at, root, &typed_for(root))?;
+        }
+    }
     crate::workspace::reconcile_invocation(origin_dir, |root| {
         reconcile_policy(cli.command.as_ref(), root)
     })?;

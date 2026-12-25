@@ -145,13 +145,19 @@ path, then run `rwv adopt` again.
 ### `adopt-shared-member`
 
 **Condition.** A member of a project being adopted is also a member of a project
-that stays in the source weave.
+that stays in the source weave, or a project that stays there cannot be read (its
+`rwv.toml` does not parse, or its folder is a link that leads nowhere), so that
+nothing says whether it lists the member. Or a link of the source weave leads to
+the clone in another weave. Nothing is changed.
 
 **Why.** The clone moves with the project, so it would leave the project that
-stays without its member.
+stays, or the other weave, without its member.
 
 **Exits.** Adopt every project that lists the member in one run, as the
-refusal prints: `rwv adopt <weave>/projects/<a> <weave>/projects/<b>`.
+refusal prints: `rwv adopt <weave>/projects/<a> <weave>/projects/<b>`. Where a
+project cannot be read, mend its `rwv.toml` or mount its disk. Where a link leads
+into another weave, take the link away and adopt again: the member is then
+missing here, and `rwv update --project <name>` clones it.
 
 ### `repository-inside-jj`
 
@@ -1361,8 +1367,9 @@ nothing and say it was done.
 `--delete-shared-clone` was not given. Or a link makes the clone another's too:
 it stands in another weave, or it is also the clone at another path that a
 project of this weave lists. Or the `rwv.toml` of a project of this weave does
-not read, so that nothing says whether it lists the clone. In a workweave, a link
-stands anywhere on the way to the checkout. Nothing is changed.
+not read, or a link under `projects/` leads nowhere, as on a disk that is not
+mounted, so that nothing says whether the project lists the clone. In a
+workweave, a link stands anywhere on the way to the checkout. Nothing is changed.
 
 **Why.** One clone can serve several projects. Deleting it because one project
 dropped the repo would break the others without their asking. What stands behind
@@ -1371,10 +1378,10 @@ a link into another weave is that weave's.
 **Exits.** Drop the repo from the manifest without `--delete` to leave the
 clone in place. Where other projects reference it, `--delete-shared-clone`
 accepts removing it for every one of them; it accepts nothing where a link
-stands, or where an `rwv.toml` does not read: mend that file. A clone on another
-disk that only this weave uses goes as asked, and where the member's own path is
-a link at the primary, only that link goes, unless another above it leads into
-another weave.
+stands, or where a project does not read: mend its `rwv.toml`, mount its disk, or
+take away a link that leads nowhere for good. A clone on another disk that only
+this weave uses goes as asked, and where the member's own path is a link at the
+primary, only that link goes, unless another above it leads into another weave.
 
 ### `shared-name-contested`
 

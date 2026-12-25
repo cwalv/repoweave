@@ -294,3 +294,37 @@ fn a_clone_stays_while_another_projects_manifest_does_not_read() {
     cli::succeed(&DELETE, &root);
     assert!(!root.join(LIB).exists());
 }
+
+#[test]
+fn a_clone_stays_while_another_projects_disk_is_not_there() {
+    for name in ["q", "group/q"] {
+        let tmp = common::tempdir().unwrap();
+        origin(tmp.path());
+        let root = weave(tmp.path(), "ws", None);
+        cli::succeed(&["init", name, "--history", "linear"], &root);
+        cli::succeed(&["activate", "p"], &root);
+        std::fs::create_dir_all(root.join("projects/notes/old")).unwrap();
+        let (link, disk) = (root.join("projects").join(name), tmp.path().join("disk"));
+        std::fs::rename(&link, &disk).unwrap();
+        symlink(&disk, &link).unwrap();
+        let unplugged = tmp.path().join("unplugged");
+        std::fs::rename(&disk, &unplugged).unwrap();
+        let before = project(&root);
+
+        for args in [
+            &DELETE[..],
+            &[&DELETE[..], &["--delete-shared-clone"]].concat(),
+        ] {
+            let out = cli::run(args, &root);
+
+            let said = cli::refused(&out, RefusalKind::SharedCloneReferenced);
+            assert!(common::names_path(&said, &link), "{said}");
+            assert_eq!(project(&root), before, "{said}");
+            assert!(root.join(LIB).join(".git").is_dir(), "{said}");
+        }
+
+        std::fs::rename(&unplugged, &disk).unwrap();
+        cli::succeed(&DELETE, &root);
+        assert!(!root.join(LIB).exists());
+    }
+}

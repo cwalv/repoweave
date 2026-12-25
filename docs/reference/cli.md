@@ -20,7 +20,10 @@ link stands, not from where it leads. A project repo kept on another disk behind
 `projects/<project>` is so found in its weave. Where the link leads into another
 workspace, the verb acts on the one the link stands in, and a
 [target line](#target-line--visibility-when-the-pointer-decides) names both. A
-link that stands in no weave is read as the directory it leads to. A `..` after
+link that stands in no weave is read as the directory it leads to. Where it stands
+in the place of a workweave and leads to another, `rwv land --retire`, the
+`rwv land --continue` of such a landing and `rwv member remove --delete` refuse and
+name both; every other verb acts on the one it leads to. A `..` after
 a link is taken as the system takes it: on Linux and macOS it is the directory
 above where the link leads, on Windows the one the link stands in.
 

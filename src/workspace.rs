@@ -1093,14 +1093,18 @@ pub struct ProjectScan {
     /// any depth below them, sorted by path. Outermost only: a directory
     /// listed here has no listed descendant.
     pub projectless: Vec<PathBuf>,
+    /// Paths among them that nothing can be read at, such as a link to a disk
+    /// that is not mounted: a project may stand there.
+    pub unreached: Vec<PathBuf>,
 }
 
-/// Directory entries of `dir`, dot-directories excluded.
+/// Directory entries of `dir`, dot-directories excluded; an entry that cannot
+/// be read is recorded in `scan`.
 ///
 /// A leading `.` marks host or VCS state — `.git`, an editor's cache — and
 /// [`crate::naming::validate_ref_name`] refuses it as a name component anyway,
 /// so descending into one can only mint a name no project could carry.
-fn undotted_child_dirs(dir: &Path) -> Vec<PathBuf> {
+fn undotted_child_dirs(dir: &Path, scan: &mut ProjectScan) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -1108,7 +1112,13 @@ fn undotted_child_dirs(dir: &Path) -> Vec<PathBuf> {
         .flatten()
         .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
         .map(|e| e.path())
-        .filter(|p| p.is_dir())
+        .filter(|p| match p.metadata() {
+            Ok(at) => at.is_dir(),
+            Err(_) => {
+                scan.unreached.push(p.clone());
+                false
+            }
+        })
         .collect()
 }
 
@@ -1134,7 +1144,7 @@ fn collect_projects_below(dir: &Path, rel: &Path, scan: &mut ProjectScan) -> boo
 
     let mut barren = Vec::new();
     let mut holds_project = false;
-    for child in undotted_child_dirs(dir) {
+    for child in undotted_child_dirs(dir, scan) {
         let Some(segment) = child.file_name() else {
             continue;
         };
@@ -1164,7 +1174,7 @@ fn collect_projects_below(dir: &Path, rel: &Path, scan: &mut ProjectScan) -> boo
 pub fn scan_projects(root: &Path) -> ProjectScan {
     let mut scan = ProjectScan::default();
     let mut barren = Vec::new();
-    for child in undotted_child_dirs(&projects_dir(root)) {
+    for child in undotted_child_dirs(&projects_dir(root), &mut scan) {
         let Some(segment) = child.file_name() else {
             continue;
         };
@@ -1176,12 +1186,34 @@ pub fn scan_projects(root: &Path) -> ProjectScan {
     scan.projects.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     scan.unnameable.sort_by(|a, b| a.dir.cmp(&b.dir));
     scan.projectless.sort();
+    scan.unreached.sort();
     scan
 }
 
 /// Every project under `projects/` relative to `root`, sorted by name.
 pub fn discover_projects(root: &Path) -> Vec<ProjectName> {
     scan_projects(root).projects
+}
+
+/// Every project of the weave at `root` with its manifest, or why one of them
+/// cannot be read, in words that name the file or the link.
+pub(crate) fn every_manifest(root: &Path) -> Result<Vec<(ProjectName, Manifest)>, String> {
+    let scan = scan_projects(root);
+    if let Some(at) = scan.unreached.first() {
+        let what = match at.is_symlink() {
+            true => crate::vcs::a_link_stands(at),
+            false => at.display().to_string(),
+        };
+        return Err(format!("{what}, and nothing can be read there"));
+    }
+    let read = |project: ProjectName| {
+        let manifest = project_dir(root, &project).join(Manifest::FILE_NAME);
+        match Manifest::from_path(&manifest) {
+            Ok(manifest) => Ok((project, manifest)),
+            Err(e) => Err(format!("{e:#}").trim_end().to_owned()),
+        }
+    };
+    scan.projects.into_iter().map(read).collect()
 }
 
 /// The project a `projects/<name>/` mint would land inside, if any.

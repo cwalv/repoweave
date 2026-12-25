@@ -25,6 +25,8 @@ pub mod scenario_steps;
 pub mod spawn_count;
 pub mod spelled;
 pub mod src_scan;
+#[cfg(unix)]
+pub mod standing;
 pub mod store_memory;
 pub mod surfacing_invariants;
 pub mod test_home;
@@ -1444,24 +1446,6 @@ pub fn assert_on_branch(repo: &std::path::Path, branch: &str) {
 pub fn assert_detached(repo: &std::path::Path) {
     if let Some(branch) = checkout_ref(repo) {
         panic!("{} should be detached but is on '{branch}'", repo.display());
-    }
-}
-
-/// Whether the gate stage running this test says it lays `ground`, in the
-/// comma-separated `RWV_GATE_GROUND`; a run no stage laid a ground for lays none.
-pub fn lays_ground(ground: &str) -> bool {
-    std::env::var("RWV_GATE_GROUND").is_ok_and(|grounds| grounds.split(',').any(|g| g == ground))
-}
-
-/// Tells the stage that laid `ground` that a test found it laid.
-pub fn proved(ground: &str) {
-    use std::io::Write;
-    if let Some(proof) = std::env::var_os("RWV_GATE_GROUND_PROOF") {
-        let mut file = std::fs::OpenOptions::new()
-            .append(true)
-            .open(proof)
-            .unwrap();
-        writeln!(file, "{ground}").unwrap();
     }
 }
 

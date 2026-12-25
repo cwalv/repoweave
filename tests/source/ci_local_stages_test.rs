@@ -86,8 +86,7 @@ exit \"${CI_LOCAL_TEST_MODEL_EXIT:-0}\"\n";
 /// The answer every stub `cargo` gives the `cargo metadata` query the script
 /// makes for the target directory it holds for the run.
 const ANSWERS_METADATA: &str = "if [ \"$1\" = metadata ]; then \
-printf '{\"workspace_root\":\"%s\",\"target_directory\":\"%s/target\"}\\n' \"$PWD\" \"$PWD\"; exit 0; fi\n\
-[ -n \"${RWV_GATE_GROUND_PROOF:-}\" ] && printf '%s\\n' $(printf %s \"$RWV_GATE_GROUND\" | tr , ' ') >> \"$RWV_GATE_GROUND_PROOF\"\n";
+printf '{\"workspace_root\":\"%s\",\"target_directory\":\"%s/target\"}\\n' \"$PWD\" \"$PWD\"; exit 0; fi\n";
 
 /// The file beside a stub that holds the `CI_LOCAL_TEST_*` settings a test
 /// hands it. A test stage runs its commands in a cleared environment, so a
@@ -1888,7 +1887,6 @@ fn every_test_binary_is_in_one_part_of_cis_jj_job() {
     let mut in_parts: Vec<String> = workflow
         .lines()
         .filter_map(|line| line.trim().strip_prefix("args: "))
-        .filter(|args| !args.starts_with("--autocrlf"))
         .flat_map(str::split_whitespace)
         .filter(|word| *word != "--test")
         .map(str::to_owned)

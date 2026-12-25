@@ -14,14 +14,27 @@ now refuses, names the link or the other path, and changes nothing; the same
 command without `--delete` takes the member out and leaves the clone. A clone on
 another disk that only this weave uses goes as before.
 
-It also deleted a clone while the `rwv.toml` of another project here did not
-parse, though that project may list the clone too. It now refuses and names the
-file.
+It also deleted a clone while another project here could not be read, though that
+project may list the clone too: its `rwv.toml` did not parse, or its folder was a
+link to a disk that was not mounted. It now refuses and names the file or the
+link.
 
 A file saved in the clone while its remotes were being asked was deleted with it.
 The removal now refuses and keeps the clone. And where a link named `.rwv-trash`
 stood beside what a removal deletes, everything in the folder it led to was
 deleted; that folder is now left as it is.
+
+### Fixed: a deletion typed in the place of one workweave no longer takes another
+
+Where a workweave had been moved away and a link to another one stood in its
+place, `rwv land --retire` typed there retired the other, and `rwv member remove
+--delete` took its checkout. Both now refuse, and so does the `rwv land
+--continue` of a landing that retires: they name the two places and how to run the
+command for the one or the other. It is the same where the link leads to a
+workweave of another weave. Every other verb goes on in the one it leads to.
+
+On the jj engine, removing the one the link led to also made the checkouts of the
+one that had been moved away unusable, once it was put back. They now stay.
 
 ### Fixed: `rwv doctor --fix` leaves another weave's checkouts alone
 
@@ -115,6 +128,15 @@ Where a link put there after an adoption had stopped led from one weave's place
 for a clone to the other's, `--continue` or `rwv abort` could take the two for
 copies and remove the only clone. Both now refuse and ask you to take the link
 away.
+
+### Fixed: `rwv adopt` moves no clone that may be another's
+
+Where a link in the other weave led to a clone in a third one, `rwv adopt` moved
+that clone here, and the third weave was left without it. It now refuses, names
+the link, and says how to get a clone of your own. It refuses too while a project
+that stays in the other weave cannot be read, because its `rwv.toml` does not
+parse or its disk is not mounted: that project may list the clone, and it moved
+without a word.
 
 ### Fixed: `rwv adopt` keeps a clone that the two weaves share
 

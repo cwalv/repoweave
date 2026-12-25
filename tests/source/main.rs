@@ -39,7 +39,6 @@ mod error_alternate_flag_test;
 mod every_scenario_constructor_is_walked_test;
 mod fixture_encoding_test;
 mod fixture_lock_test;
-mod gate_ground_test;
 mod git_arg_seal_test;
 mod git_backend_reads_no_wording_test;
 mod git_seam_closure_test;

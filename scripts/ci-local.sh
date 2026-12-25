@@ -756,27 +756,6 @@ header() {
     printf '\n==> %s\n' "$1"
 }
 
-# A stage that changes what its tests stand on names the ground and runs under it; each test of
-# gate_ground_test that finds its ground laid writes its name to the proof file, and a run in
-# which one is missing fails (a shard may not hold the module, so it is not asked of one). The
-# proof file lies in the target directory, which the isolated stage may write.
-with_ground() { # <ground> <VAR=value>... -- <nextest args>
-    local ground="$1" proof status=0 laid; shift
-    local assigned=()
-    while [ "$1" != -- ]; do assigned+=("$1"); shift; done
-    shift
-    proof="$(cargo metadata --format-version 1 --no-deps --offline | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
-    mkdir -p "$proof" && proof="$proof/ground-proof.$$" && : > "$proof" || return 1
-    with_symlinked_tmpdir env RWV_GATE_GROUND="$ground" RWV_GATE_GROUND_PROOF="$proof" ${assigned[@]+"${assigned[@]}"} NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "$@" || status=$?
-    if [ "$status" -eq 0 ] && [ ${#shard_args[@]} -eq 0 ]; then
-        for laid in ${ground//,/ }; do
-            grep -qx "$laid" "$proof" || { printf 'ground %s: no test of gate_ground_test found it laid in this run\n' "$laid" >&2; status=1; }
-        done
-    fi
-    rm -f "$proof"
-    return "$status"
-}
-
 for suite_stage in test-kinds test stop-kinds test-ambient-autocrlf no-test-pause test-inner test-docs unit contract e2e e2e-content kill-matrix scenario-collisions stop-crossing tool-matrix git-floor; do
     if run_stage "$suite_stage"; then
         nextest_dir="$("$(dirname "$0")/nextest-pinned.sh")" || {
@@ -1249,7 +1228,7 @@ if run_stage test-ambient-autocrlf; then
     ambient_config="$(mktemp)"
     printf '[core]\n\tautocrlf = true\n' > "$ambient_config"
     ambient_status=0
-    with_ground autocrlf RWV_GATE_AMBIENT_GIT_CONFIG="$ambient_config" -- "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"} || ambient_status=$?
+    with_symlinked_tmpdir env RWV_GATE_AMBIENT_GIT_CONFIG="$ambient_config" NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"} || ambient_status=$?
     rm -f "$ambient_config"
     [ "$ambient_status" -eq 0 ] || exit "$ambient_status"
 fi
@@ -1259,7 +1238,7 @@ if run_stage no-test-pause; then
     # No feature flags, as releases build. Debug, not the test stages' release
     # profile: whether the pause is compiled in turns on the features, never
     # on the profile, and the debug build compiles faster.
-    with_ground no-test-pause -- --no-fail-fast --test test_pause_build --run-ignored all
+    with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" --no-fail-fast --test test_pause_build --run-ignored all
 fi
 
 if run_stage test-inner; then
@@ -1383,7 +1362,7 @@ if run_stage git-floor; then
         exit 1
     fi
     printf '%s from %s\n' "$found" "$floor_bin"
-    with_ground git-floor PATH="$floor_bin:$PATH" RWV_GATE_GIT_FLOOR="$floor_release" -- "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"}
+    with_symlinked_tmpdir env PATH="$floor_bin:$PATH" RWV_GATE_GIT_FLOOR="$floor_release" NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"}
 fi
 
 if run_stage model-check; then

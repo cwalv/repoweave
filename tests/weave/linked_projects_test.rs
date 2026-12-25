@@ -552,8 +552,9 @@ fn a_parent_step_after_a_link_is_taken_as_the_system_takes_it() {
 }
 
 /// The place of the workweave `ww` holds a link to the workweave `vv`. Both
-/// the shell and `-C` answer there as in `vv`'s own directory: no verb takes
-/// `vv` under `ww`'s name, and `ww` keeps its record and its folder.
+/// the shell and `-C` answer there as in `vv`'s own directory, but for a verb
+/// that deletes where it is typed: no verb takes `vv` under `ww`'s name, and
+/// `ww` keeps its record and its folder.
 #[test]
 fn in_a_workweave_replaced_by_a_link_to_another_a_verb_is_in_the_other() {
     let said = |by: Option<Standing>, last: &[&str]| {
@@ -581,7 +582,6 @@ fn in_a_workweave_replaced_by_a_link_to_another_a_verb_is_in_the_other() {
     };
     for last in [
         &["land"][..],
-        &["land", "--retire"],
         &["workweave", "delete", "ww"],
         &["workweave", "delete", "vv"],
     ] {
