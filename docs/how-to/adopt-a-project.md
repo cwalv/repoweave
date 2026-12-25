@@ -43,6 +43,14 @@ that links to the incoming clone refuses too (`clone-topology`): land and
 retire it first. A path here that holds a different repository refuses as
 `adopt-pool-occupied`.
 
+Where the two weaves share the clone, because a link in the other one leads to
+the clone here, there is nothing to bring across and nothing to remove. The
+clone stays, with everything in it, and so does the link:
+
+```text
+rwv adopt: github/acme/lib: /home/me/old-weave/github/acme/lib leads to this weave's clone, which serves it and stays
+```
+
 ## Projects that share a member
 
 A clone two projects of the other weave both list moves only with both of

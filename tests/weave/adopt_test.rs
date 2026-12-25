@@ -189,6 +189,129 @@ fn a_member_the_pool_holds_at_the_pin_keeps_the_pools_clone() {
     );
 }
 
+/// Weave `src` with project `tools`, which reaches at `at` the directory of
+/// weave `dest` through a link, and `dest`, whose clone holds a commit no
+/// remote has and an ignored file. `dest` lists the clone where `listed`.
+fn sharing(tmp: &Path, at: &str, listed: bool) -> (PathBuf, PathBuf) {
+    let url = origin(tmp, "acme/lib");
+    let dest = weave(tmp, "dest", "app", &[]);
+    common::git_in(&dest, &["clone", "--quiet", &url, LIB]);
+    if listed {
+        add_member(&dest, "app", LIB, &url);
+    }
+    let link = common::under(tmp.join("src"), at);
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    let points_at = repoweave::symlink::LinkTarget::Directory;
+    repoweave::symlink::create(&dest.join(at), &link, points_at).unwrap();
+    let source = weave(tmp, "src", "tools", &[]);
+    rwv_ok(&source, &["member", "add", &url, "--role", "owned"]);
+    rwv_ok(&source, &["lock", "--project", "tools"]);
+    let lib = dest.join(LIB);
+    commit_in(&lib, "only-here.txt", "x\n");
+    std::fs::write(lib.join(".git/info/exclude"), "secret.txt\n").unwrap();
+    std::fs::write(lib.join("secret.txt"), "mine\n").unwrap();
+    (source, dest)
+}
+
+fn the_shared_clone_stays(out: &std::process::Output, source: &Path, dest: &Path, at: &str) {
+    let said = common::cli::describe(out);
+    assert!(out.status.success(), "{said}");
+    for file in ["only-here.txt", "secret.txt"] {
+        assert!(dest.join(LIB).join(file).exists(), "{file} went: {said}");
+    }
+    assert!(said.contains("leads to this weave's clone"), "{said}");
+    assert!(!said.contains("is removed"), "{said}");
+    assert!(source.join(at).is_symlink(), "the link went: {said}");
+    assert!(dest.join("projects/tools").exists());
+    rwv_ok(dest, &["status", "--project", "tools"]);
+}
+
+/// Two weaves sharing a clone through a link to a folder above it hold one
+/// clone, so none is left behind to remove.
+#[test]
+fn a_clone_shared_through_a_linked_folder_stays() {
+    let tmp = common::tempdir().unwrap();
+    let (source, dest) = sharing(tmp.path(), "local", true);
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    the_shared_clone_stays(&out, &source, &dest, "local");
+}
+
+#[test]
+fn a_clone_shared_through_a_link_at_its_own_path_stays() {
+    let tmp = common::tempdir().unwrap();
+    let (source, dest) = sharing(tmp.path(), LIB, true);
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    the_shared_clone_stays(&out, &source, &dest, LIB);
+}
+
+/// This weave's clone cannot lack an edit that is in it.
+#[test]
+fn an_edit_in_a_shared_clone_stays_there() {
+    let tmp = common::tempdir().unwrap();
+    let (source, dest) = sharing(tmp.path(), "local", true);
+    let draft = dest.join(LIB).join("draft.txt");
+    std::fs::write(&draft, "draft\n").unwrap();
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    the_shared_clone_stays(&out, &source, &dest, "local");
+    assert!(draft.exists());
+}
+
+/// The incoming project's own clone stands here already, so that no project
+/// here lists it is no reason to refuse it as another's.
+#[test]
+fn a_shared_clone_that_no_project_here_lists_is_the_incoming_ones() {
+    let tmp = common::tempdir().unwrap();
+    let (source, dest) = sharing(tmp.path(), "local", false);
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    the_shared_clone_stays(&out, &source, &dest, "local");
+}
+
+/// A shared clone does not move, so the checkouts linked to it stay linked.
+#[test]
+fn a_workweave_of_a_shared_clone_comes_along() {
+    let tmp = common::tempdir().unwrap();
+    let (source, dest) = sharing(tmp.path(), "local", true);
+    rwv_ok(
+        &source,
+        &["workweave", "create", "--project", "tools", "seat"],
+    );
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    the_shared_clone_stays(&out, &source, &dest, "local");
+    let seat = tmp.path().join(".workweaves/tools--seat");
+    common::git_in(seat.join(LIB), &["status", "--short"]);
+    rwv_ok(&seat, &["status"]);
+}
+
+/// What `--continue` finds in the record is judged again before anything goes.
+#[test]
+fn a_shared_clone_stays_when_a_stopped_adoption_is_continued() {
+    let tmp = common::tempdir().unwrap();
+    let (source, dest) = sharing(tmp.path(), "local", true);
+    let other = origin(tmp.path(), "zeta/lib");
+    add_member(&source, "tools", "zeta/lib", &other);
+    let blocked = dest.join("zeta");
+    std::fs::write(&blocked, "in the way\n").unwrap();
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    std::fs::remove_file(&blocked).unwrap();
+    assert!(!out.status.success(), "{}", common::cli::describe(&out));
+    assert!(dest.join(".rwv-op").exists());
+
+    let out = rwv_out(&dest, &["adopt", "--continue"]);
+    the_shared_clone_stays(&out, &source, &dest, "local");
+    assert!(dest.join("zeta/lib").exists());
+}
+
+#[test]
+fn adopt_json_says_that_a_clone_is_shared() {
+    let tmp = common::tempdir().unwrap();
+    let (source, dest) = sharing(tmp.path(), "local", true);
+    let tools = source.join("projects/tools");
+    let out = rwv_out(&dest, &["adopt", tools.to_str().unwrap(), "--json"]);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let printed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(printed["members"][0]["clone"], "shared", "{printed}");
+}
+
 /// An incoming clone holding what the pool's lacks, an edit here, is refused
 /// before anything moves, and keeps it.
 #[test]

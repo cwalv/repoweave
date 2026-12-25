@@ -25,7 +25,9 @@ For each project named:
    - A member this weave already holds a clone of, declared with the same url,
      keeps this weave's clone. The incoming clone must hold nothing this weave's
      clone lacks (`adopt-pool-differs`), and no workweave may link to it
-     (`clone-topology`); it is removed once the operation ends.
+     (`clone-topology`); it is removed once the operation ends. Where a link in
+     the other weave leads to this weave's clone, the two are one: the clone and
+     the link stay as they are, and neither refusal applies.
    - A member that another project of the other weave also lists moves only
      when that project is adopted in the same run (`adopt-shared-member`).
    - A member the other weave never cloned stays missing; `rwv update --project
@@ -70,8 +72,9 @@ project is activated.
 the adoption is done, and what its steps print goes to stderr: the `source`
 weave; each of the `projects` with the directory it came `from` and the one it
 is in now (`to`); each of the `members` with the `clone` this weave now holds
-for it (`moved`, the incoming clone moved here, or `kept`, this weave's own,
-the incoming one removed) and where the incoming clone stood (`from`); the
+for it (`moved`, the incoming clone moved here; `kept`, this weave's own, the
+incoming one removed; or `shared`, this weave's own, which the other weave
+reached through a link) and where the incoming clone stood (`from`); the
 `workweaves` re-pointed at this weave; and the project the adoption
 `activated`, absent where one was active already.
 

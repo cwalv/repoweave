@@ -6,6 +6,18 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Fixed: `rwv adopt` keeps a clone that the two weaves share
+
+Where a folder of the other weave was a link to the same folder of this one, so
+that both weaves used one clone, `rwv adopt` took the clone for a second copy,
+said that it held nothing this weave's clone lacks, and removed it: the only
+clone, with its unpushed commits, its edits and the files git ignores. It now
+sees that the two are one and leaves the clone and the link as they are, also
+when `--continue` finishes an adoption that 0.28.2 began. A workweave linked to
+the shared clone, or an edit in it, no longer refuses the adoption, nor does a
+clone that no project of this weave lists yet. `--json` says `shared` for such a
+member.
+
 ### Fixed: `rwv workweave create` no longer copies through a link
 
 A `[workweave]` `copy` entry whose place held a link, or sat below a linked

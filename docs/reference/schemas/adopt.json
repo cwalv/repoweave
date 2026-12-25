@@ -123,6 +123,13 @@
           "enum": [
             "kept"
           ]
+        },
+        {
+          "description": "A link in the weave the project came from leads to this weave's clone, so the two are one, which stays.",
+          "type": "string",
+          "enum": [
+            "shared"
+          ]
         }
       ]
     },
