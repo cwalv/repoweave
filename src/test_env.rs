@@ -98,6 +98,8 @@ fn allowed_env(home: &Path) -> Vec<(OsString, OsString)> {
         None => env.push(("GIT_CONFIG_NOSYSTEM".into(), "1".into())),
     }
     env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
+    // Git for Windows' login manager opens a window whatever git's own switch says.
+    env.push(("GCM_INTERACTIVE".into(), "never".into()));
     env.push((
         "RWV_TEST_FSYNC".into(),
         std::env::var_os("RWV_TEST_FSYNC").unwrap_or_else(|| "0".into()),

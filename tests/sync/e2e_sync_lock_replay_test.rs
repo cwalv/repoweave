@@ -329,9 +329,9 @@ fn a_sync_stopped_by_a_failing_merge_driver_says_what_the_driver_said() {
             .unwrap();
         assert!(!out.status.success(), "{}", common::cli::describe(&out));
         let notes = std::fs::read_to_string(wb.manifest_repo.join("notes.txt")).unwrap();
-        for side in ["<<<<<<<", "from wa\n", "from wb\n"] {
+        for side in ["<<<<<<<", "from wa", "from wb"] {
             assert!(
-                notes.contains(side),
+                notes.lines().any(|line| line.starts_with(side)),
                 "{notes}\n{}",
                 common::cli::describe(&out)
             );

@@ -163,6 +163,8 @@ pub fn allowed_env_from(parent: &[(OsString, OsString)], home: &Path) -> Vec<(Os
         None => env.push(("GIT_CONFIG_NOSYSTEM".into(), "1".into())),
     }
     env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
+    // Git for Windows' login manager opens a window whatever git's own switch says.
+    env.push(("GCM_INTERACTIVE".into(), "never".into()));
     env.push((
         FSYNC_SWITCH.into(),
         parent

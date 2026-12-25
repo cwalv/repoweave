@@ -424,6 +424,7 @@ fn clone_registry_shorthand_resolves_through_the_named_registry() {
             "clone",
             "github/nonexistent-owner-xyzzy/nonexistent-repo-xyzzy",
         ])
+        .env("GIT_ALLOW_PROTOCOL", "file")
         .current_dir(&workspace)
         .output()
         .expect("rwv clone should run");

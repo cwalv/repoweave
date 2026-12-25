@@ -253,6 +253,7 @@ fn a_spawned_command_inherits_nothing_outside_the_allowlist() {
         "GIT_CONFIG_SYSTEM",
         "GIT_CONFIG_NOSYSTEM",
         "GIT_TERMINAL_PROMPT",
+        "GCM_INTERACTIVE",
         "GIT_EDITOR",
         "GIT_SEQUENCE_EDITOR",
         "RUSTC_WRAPPER",
