@@ -181,3 +181,76 @@ fn deleting_a_branch_whose_dependent_is_checked_out_nowhere_prints_choices() {
     ))
     .assert_fully_decided_green();
 }
+
+/// `w1` lands while `w2`, made inside it, holds a commit in `app` and the
+/// lock commit that records it: the landing says so, in each repo, and its
+/// exit status is as before.
+#[test]
+fn a_landing_names_a_dependent_holding_commits_it_lacks() {
+    let mut steps = vec![linear(), create("w1")];
+    steps.extend(work("w1", "w1-app"));
+    steps.push(
+        Step::rwv(
+            &ww("w1"),
+            &["workweave", "create", "w2", "--new-branch", "w2"],
+        )
+        .expect(Exit::Succeeds),
+    );
+    steps.extend(work("w2", "w2-app"));
+    steps.push(
+        Step::rwv(&ww("w1"), &["land"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains(
+                "'w2' lands into 'proj--w1' and holds 2 commit(s) of its own",
+            ))
+            .claim(Claim::OutputContains("they are not in what was landed")),
+    );
+    runner::run(scenario(
+        "a landing names a dependent holding commits",
+        steps,
+    ))
+    .assert_fully_decided_green();
+}
+
+/// `w1` lands with nothing landing into it: no such line.
+#[test]
+fn a_landing_with_no_dependent_names_none() {
+    let mut steps = vec![linear(), create("w1")];
+    steps.extend(work("w1", "w1-app"));
+    steps.push(
+        Step::rwv(&ww("w1"), &["land"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputLacks("they are not in what was landed")),
+    );
+    runner::run(scenario("a landing with no dependent", steps)).assert_fully_decided_green();
+}
+
+/// `--retire` records the dependents onto the target and keeps them; the note
+/// is said first, while they still land into the retired branch.
+#[test]
+fn a_retiring_landing_names_a_dependent_holding_commits_it_lacks() {
+    let mut steps = vec![linear(), create("w1")];
+    steps.extend(work("w1", "w1-app"));
+    steps.push(
+        Step::rwv(
+            &ww("w1"),
+            &["workweave", "create", "w2", "--new-branch", "w2"],
+        )
+        .expect(Exit::Succeeds),
+    );
+    steps.extend(work("w2", "w2-app"));
+    steps.push(
+        Step::rwv(&ww("w1"), &["land", "--retire"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains(
+                "'w2' lands into 'proj--w1' and holds 2 commit(s) of its own",
+            ))
+            .claim(Claim::OutputContains("'w2' now lands into 'main'"))
+            .claim(Claim::WorkweaveGone(ww("w1"))),
+    );
+    runner::run(scenario("a retiring landing names a dependent", steps))
+        .assert_fully_decided_green();
+}

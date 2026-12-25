@@ -22,6 +22,9 @@ scenario scenario_harness_test::cherry_pick_continue_refuses_a_member_moved_mid_
 scenario scenario_harness_test::cherry_pick_a_comment_in_a_resolution_to_the_picked_manifest_is_committed_beside_a_later_edit	jj	both	always	rwv-bhs2q.18: an rwv.toml saved again after git add has the staged line put back beside the later one when the stop ends
 scenario scenario_harness_test::cherry_pick_a_comment_in_a_resolution_to_this_branchs_manifest_is_committed_beside_a_later_edit	jj	both	always	rwv-bhs2q.18: an rwv.toml saved again after git add has the staged line put back beside the later one when the stop ends
 
+# Costs git one more reading of a file, no more.
+lib jj::placing_tests::a_share_killed_part_way_leaves_every_file_as_recorded_and_can_be_made_again	jj	macos	sometimes	rwv-bhs2q.19: git's index holds an old ctime of a file linked before the kill
+
 # Scenario content check.
 
 # Stop crossings.

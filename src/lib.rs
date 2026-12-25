@@ -260,6 +260,7 @@ pub(crate) mod tool_program;
 pub mod trash;
 pub mod uncommitted;
 pub mod undo;
+pub mod unlanded_dependents;
 pub mod unmerged;
 pub(crate) mod unrecorded;
 pub mod update;

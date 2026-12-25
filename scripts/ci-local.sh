@@ -1367,9 +1367,9 @@ fi
 
 if run_stage scale-matrix; then
     header "scale-matrix: each verb's git processes, network contacts and writes where nothing changed (counts only)"
-    cargo build --release --bin rwv
+    cargo build --release --bin rwv --bin rwv-each
     scale_target="$(cargo metadata --format-version 1 --no-deps --offline | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
-    with_symlinked_tmpdir "$(dirname "$0")/scale-matrix.py" --rwv "$scale_target/release/rwv" 200>&-
+    PATH="$scale_target/release:$PATH" with_symlinked_tmpdir "$(dirname "$0")/scale-matrix.py" --rwv "$scale_target/release/rwv" 200>&-
 fi
 
 if run_stage windows-wine; then

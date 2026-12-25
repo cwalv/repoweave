@@ -1630,11 +1630,14 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "jj/present/converting.rs",
         pattern: "remove_file",
-        count: 1,
+        count: 2,
         callers: &[],
-        justification: "let_the_clock_step: `.jj/rwv-clock`, the empty probe file the \
-            same call wrote a few lines before; nothing of a person's is \
-            at that name.",
+        justification: "(1) Repairs::make: the ready copy in rwv's own directory inside \
+            `.jj`, which a rename onto another name of the same file \
+            leaves beside it; the file itself stands under its own name. \
+            (2) let_the_clock_step: `.jj/rwv-clock`, the empty probe \
+            file the same call wrote a few lines before; nothing of a \
+            person's is at that name.",
     },
     Allowed {
         file: "jj/present/converting/spelling.rs",

@@ -20,6 +20,16 @@ selected repo (`not-run`, or `not-present` where the checkout is gone) instead
 of the text. `rwv each --dry-run --json --repo 're:.' -- true` lists a
 project's repos by path and role.
 
+### Fixed: `rwv land` says when a branch that lands into this one holds work it did not deliver
+
+A landing went through without a word while another workweave's branch, whose
+record lands into the branch just landed, still held commits that branch lacked;
+the work was never delivered and nobody heard of it. `rwv land` now prints one
+line for each such branch, with how many commits it holds in which repos and that
+they are not in what was landed, and `--json` lists them in `unlanded_dependents`.
+It is a note, not a refusal: the exit status is unchanged. Under `--retire` it is
+said before those branches are recorded as landing into the target.
+
 ### Upgrade: finish or abort an operation in progress first
 
 A landing or a sync begun with an earlier rwv is ended with that rwv: `rwv land

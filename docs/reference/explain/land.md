@@ -496,7 +496,14 @@ Run `rwv land --help` for the full clap surface.
 
 Default text output reports each phase with one line per repo, and a line for
 each dependent the landing carried along, left where it stands, found landed
-or, under `--retire`, recorded as landing into the target. A landing run
+or, under `--retire`, recorded as landing into the target. Once the target
+has advanced, it also prints one line for each other branch whose record lands
+into the branch that landed and that holds commits it lacks: its name, how many
+commits, and in which repos, and that they are not in what was landed. It is a
+note and the exit status is unchanged, since such a branch is sometimes kept on
+purpose; a repo whose commits could not be counted is named in that branch's
+line. The branches are counted as they stand then, so under `--retire` this is
+said before each is recorded onto the target. A landing run
 in a workweave without `--retire` ends with one line naming the workweave that
 remains, where it is, and the two ways it ends: `rwv workweave delete <name>`,
 or landing with `--retire`.
@@ -517,6 +524,7 @@ Under `--json`, output is the pretty-printed envelope, whatever `-j` is:
   "refused": [],
   "project_repo_advance": { "from_sha": "...", "to_sha": "..." },
   "left_behind": [ { "path": "...", "was": "...", "now": "...", "commits": [ ... ], "choices": [ ... ] }, ... ],
+  "unlanded_dependents": [ { "branch": "...", "repos": [ { "path": "...", "commits": 2 }, ... ], "unread": [ { "path": "...", "reason": "..." }, ... ] }, ... ],
   "reports": [ { "kind": "...", "path": "...", ... }, ... ]
 }
 ```

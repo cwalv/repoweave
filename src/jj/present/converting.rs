@@ -1071,6 +1071,11 @@ impl Repairs {
             let what = format!("write {} as git does", repair.path);
             let wrote = filters::stat_of(whole);
             std::fs::rename(whole, &at).or_failed(&what)?;
+            // Renamed onto another name of the same file, it keeps both, and the
+            // file's ctime would move as the ready one goes.
+            if repair.seen.map(|seen| seen.ino) == wrote.map(|wrote| wrote.ino) {
+                let _ = std::fs::remove_file(whole);
+            }
             step("repair-file-replaced")?;
             let stands = filters::stat_of(&at).filter(|now| unwritten_since(wrote, Some(*now)));
             rewritten.push((repair.path.clone(), repair.id, stands));

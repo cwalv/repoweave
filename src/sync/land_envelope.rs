@@ -18,6 +18,7 @@ use crate::manifest::{RepoKey, WorkweaveName};
 use crate::op_state::OpPhase;
 use crate::path_spelling::WirePath;
 use crate::placement::PlacementOutput;
+use crate::unlanded_dependents::UnlandedDependentOutput;
 use crate::workspace::Resolution;
 
 /// Everything the machine reported through its handler during one run.
@@ -34,6 +35,7 @@ pub(super) struct LandOutcome {
     members: Vec<MemberOutput>,
     renamed: Vec<crate::renamed_files::RenamedInOutput>,
     left_behind: Vec<LeftBehindOutput>,
+    unlanded_dependents: Vec<UnlandedDependentOutput>,
     reports: Vec<LandingReportOutput>,
     complete: bool,
 }
@@ -84,6 +86,7 @@ impl LandOutcome {
             refused,
             project_repo_advance: self.project_repo_advance,
             left_behind: self.left_behind,
+            unlanded_dependents: self.unlanded_dependents,
             reports: self.reports,
             resolution,
         })
@@ -173,6 +176,10 @@ impl OutputHandler for LandRecorder {
 
     fn record_left_behind(&self, left: LeftBehindOutput) {
         self.with(|o| o.left_behind.push(left));
+    }
+
+    fn record_unlanded_dependent(&self, dependent: UnlandedDependentOutput) {
+        self.with(|o| o.unlanded_dependents.push(dependent));
     }
 
     fn record_landing_report(&self, report: LandingReportOutput) {

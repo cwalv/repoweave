@@ -1,26 +1,26 @@
 # One stop of each kind, the first test and scenario by name that reach it.
 # Written by scripts/stop-kinds.sh; columns: kind, test, scenario.
 cherry-pick cherry-pick member replay	scenario_harness_test::a_cherry_pick_abort_leaves_a_merge_in_a_member_it_never_touches	cherry-pick abort leaves an untouched member's merge
-cherry-pick cherry-pick project replay	scenario_harness_test::cherry_pick_a_key_the_text_merge_moved_aborts	cherry-pick a key the text merge moved aborted
+cherry-pick cherry-pick project replay	scenario_harness_test::cherry_pick_a_comment_in_a_resolution_to_the_picked_manifest_is_committed_beside_a_later_edit	cherry-pick a comment in the manifest resolution
 cherry-pick merge member replay	scenario_harness_test::cherry_pick_abort_keeps_a_merge_begun_on_the_operators_commit	cherry-pick abort keeps a merge begun on the operator's commit
 cherry-pick none none replay	scenario_harness_test::cherry_pick_continue_takes_in_a_copy_committed_with_its_own_message	cherry-pick --continue takes in a copy committed with its own message
 land carry project relock	scenario_harness_test::a_landing_whose_carry_stopped_in_the_project_continues	stack: a landing whose carry stopped in the project repo continues
 land merge member replay	scenario_harness_test::a_land_stop_merge_after_resolving_the_project_stop_aborts_keeping_what_the_operation_did_not_make	a commit typed at a land stop is not the operation's own
 land merge project relock	scenario_harness_test::a_landing_stops_before_its_project_commit_where_no_record_describes_a_member_rebase	a landing stops where no record describes a member rebase
-land merge project replay	scenario_harness_test::a_land_stop_merge_after_resolving_the_project_stop_aborts_keeping_what_the_operation_did_not_make	a commit typed at a land stop is not the operation's own
+land merge project replay	scenario_harness_test::a_change_again_of_an_entry_already_changed_upstream_is_kept	an entry both sides changed that the VCS conflicts on takes the side named
 land none none advance-target	one_run_landing_test::a_landing_of_the_branch_landed_into_aborted_leaves_the_work_the_seats_own	a one-run landing, the branch's own landing aborted
 land none none relock	left_out_commit_test::a_resumed_landing_carrying_a_dependent_past_a_reset_never_says_already_on	a resumed landing carrying a dependent past a reset never says already on
 land none none replay	left_out_commit_test::a_landing_continued_after_a_skip_says_it_left_the_commit_out	a landing continued after a skip says it left the commit out
 land none none retire	scenario_harness_test::a_continued_retire_releases_the_target_first	a continued retire releases the target first
 land rebase member replay	left_out_commit_test::a_landing_continued_after_a_reset_says_it_left_the_commit_out	a landing continued after a reset says it left the commit out
-land rebase project replay	scenario_harness_test::a_continue_judges_the_resolved_manifest_and_takes_added_consent	continue rejudges the resolved manifest
+land rebase project replay	scenario_harness_test::a_commit_at_a_stop_the_continue_runs_past_is_kept_by_abort	a commit at a stop the continue runs past is kept by abort
 land rebase-then-carry member relock	left_out_commit_test::a_landing_carrying_a_dependent_past_a_reset_never_says_already_on	a landing carrying a dependent past a reset never says already on
 pull merge member replay	scenario_harness_test::a_member_merge_that_conflicts_leaves_no_project_commit_until_it_continues	member conflict
 pull merge project replay	scenario_harness_test::an_unparseable_manifest_merged_by_pull_is_left_by_its_printed_choices	an unparseable rwv.toml merged by pull is left by its printed choices
 pull none none replay	scenario_harness_test::pull_abort_cancels_a_merge_the_operator_began_at_the_savepoint	pull abort cancels a merge the operator began at the starting state
 sync carry project replay	scenario_harness_test::a_carry_stopped_in_the_project_continues	stack: a carry stopped in the project repo continues
 sync cherry-pick member replay	scenario_harness_test::a_rebase_left_by_a_quit_where_it_failed_to_commit_is_aborted	stack: a rebase left by a quit where it failed to commit is aborted
-sync merge member replay	scenario_harness_test::a_merge_sync_continue_refuses_staged_conflict_markers	a merge sync continue refuses staged conflict markers
+sync merge member replay	scenario_harness_test::a_commit_at_a_stop_the_continue_runs_past_is_kept_by_abort	a commit at a stop the continue runs past is kept by abort
 sync merge project replay	scenario_harness_test::a_change_again_of_an_entry_already_changed_upstream_is_kept	an entry both sides changed that the VCS conflicts on takes the side named
 sync none none replay	finished_with_git_test::a_stop_finished_with_git_goes_on_while_a_dependent_checked_out_nowhere_is_carried	a stop finished with git goes on while a dependent is carried
 sync rebase member replay	left_out_commit_test::a_sync_continued_after_a_reset_says_it_left_the_commit_out	a sync continued after a reset says it left the commit out

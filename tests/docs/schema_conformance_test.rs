@@ -2718,6 +2718,23 @@ fn workweave_corpus() -> Vec<(&'static str, Value)> {
     ]
 }
 
+fn unlanded_dependents() -> Vec<repoweave::unlanded_dependents::UnlandedDependentOutput> {
+    use repoweave::unlanded_dependents::{
+        UnlandedDependentOutput, UnlandedRepoOutput, UnreadRepoOutput,
+    };
+    vec![UnlandedDependentOutput {
+        branch: "proj--item".to_owned(),
+        repos: vec![UnlandedRepoOutput {
+            path: "github/o/app".to_owned(),
+            commits: 2,
+        }],
+        unread: vec![UnreadRepoOutput {
+            path: "github/o/lib".to_owned(),
+            reason: "the branch's commits could not be listed".to_owned(),
+        }],
+    }]
+}
+
 fn left_behind() -> Vec<LeftBehindOutput> {
     [false, true]
         .map(|feature_pin| LeftBehindOutput {
@@ -2891,6 +2908,7 @@ fn land_corpus() -> Vec<(&'static str, Value)> {
                 refused: Vec::new(),
                 project_repo_advance: Some(advance()),
                 left_behind: left_behind(),
+                unlanded_dependents: unlanded_dependents(),
                 reports: landing_reports(),
                 resolution: Some(resolution()),
             }),
@@ -2916,6 +2934,7 @@ fn land_corpus() -> Vec<(&'static str, Value)> {
                 refused: judged_on_every_axis(),
                 project_repo_advance: None,
                 left_behind: Vec::new(),
+                unlanded_dependents: Vec::new(),
                 reports: Vec::new(),
                 resolution: None,
             }),
@@ -2943,6 +2962,7 @@ fn land_corpus() -> Vec<(&'static str, Value)> {
                 refused: Vec::new(),
                 project_repo_advance: Some(advance()),
                 left_behind: Vec::new(),
+                unlanded_dependents: Vec::new(),
                 reports: Vec::new(),
                 resolution: Some(resolution()),
             }),
@@ -2966,6 +2986,7 @@ fn land_corpus() -> Vec<(&'static str, Value)> {
                 refused: Vec::new(),
                 project_repo_advance: None,
                 left_behind: Vec::new(),
+                unlanded_dependents: Vec::new(),
                 reports: Vec::new(),
                 resolution: Some(resolution()),
             }),
@@ -2989,6 +3010,7 @@ fn land_corpus() -> Vec<(&'static str, Value)> {
                 refused: Vec::new(),
                 project_repo_advance: None,
                 left_behind: Vec::new(),
+                unlanded_dependents: Vec::new(),
                 reports: Vec::new(),
                 resolution: Some(resolution()),
             }),

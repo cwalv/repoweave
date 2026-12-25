@@ -13,7 +13,8 @@
     "refused",
     "renamed",
     "reports",
-    "retired"
+    "retired",
+    "unlanded_dependents"
   ],
   "properties": {
     "$schema": {
@@ -133,6 +134,13 @@
           "type": "null"
         }
       ]
+    },
+    "unlanded_dependents": {
+      "description": "Each branch whose record lands into the landed branch and that holds commits it lacks, by repo: work the landing did not deliver. Empty, not absent, when there is none; a resumed op past advance-target reports none.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/UnlandedDependentOutput"
+      }
     }
   },
   "definitions": {
@@ -1920,6 +1928,68 @@
         "advance-target",
         "retire"
       ]
+    },
+    "UnlandedDependentOutput": {
+      "description": "One branch that lands into the landed branch and holds commits it lacks.",
+      "type": "object",
+      "required": [
+        "branch",
+        "repos",
+        "unread"
+      ],
+      "properties": {
+        "branch": {
+          "description": "The branch whose record names the landed branch as its target.",
+          "type": "string"
+        },
+        "repos": {
+          "description": "Each repo where it holds commits the landed branch lacks, with how many.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/UnlandedRepoOutput"
+          }
+        },
+        "unread": {
+          "description": "Each repo whose commits could not be counted, with why. Empty, not absent, when every repo was read.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/UnreadRepoOutput"
+          }
+        }
+      }
+    },
+    "UnlandedRepoOutput": {
+      "type": "object",
+      "required": [
+        "commits",
+        "path"
+      ],
+      "properties": {
+        "commits": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "path": {
+          "description": "`projects/<project>` for the project repo, else the member's path.",
+          "type": "string"
+        }
+      }
+    },
+    "UnreadRepoOutput": {
+      "type": "object",
+      "required": [
+        "path",
+        "reason"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
     },
     "VcsErrorOutput": {
       "description": "Wire-output mirror of `VcsError` for `--json` emission.\n\n`VcsError` itself can't derive `Serialize` cleanly because tuple variants (and `io::Error`) don't play nicely with serde's internally-tagged enum representation. This struct-only mirror does: every variant carries named fields, and a `From<&VcsError>` impl converts at JSON-emission time.",

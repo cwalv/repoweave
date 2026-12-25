@@ -692,6 +692,11 @@ pub struct LandJsonOutput {
     /// that ports them. Empty, not absent, when it leaves none; a resumed op
     /// reports the same list its start did.
     pub left_behind: Vec<LeftBehindOutput>,
+    /// Each branch whose record lands into the landed branch and that holds
+    /// commits it lacks, by repo: work the landing did not deliver. Empty, not
+    /// absent, when there is none; a resumed op past advance-target reports
+    /// none.
+    pub unlanded_dependents: Vec<crate::unlanded_dependents::UnlandedDependentOutput>,
     /// Each move the landing reported as it made it: a receiving branch
     /// created, a member that followed its receiving branch, a pin moved
     /// backward by name. Empty, not absent, when it made none; a resumed op
@@ -3921,6 +3926,17 @@ pub trait OutputHandler: Send + Sync {
     /// call site.
     fn record_left_behind(&self, _left: LeftBehindOutput) {}
 
+    /// Record a branch that lands into the landed branch and holds commits it
+    /// lacks.
+    ///
+    /// Default implementation is a no-op: the text handler prints it at the
+    /// call site.
+    fn record_unlanded_dependent(
+        &self,
+        _dependent: crate::unlanded_dependents::UnlandedDependentOutput,
+    ) {
+    }
+
     /// Record one move a landing reported as it made it.
     ///
     /// Default implementation is a no-op: the text handler prints it at the
@@ -4284,6 +4300,40 @@ fn report_left_behind(handler: &dyn OutputHandler, left_behind: &[op_state::Left
             eprint!("{}", left_behind_text(left));
         }
         handler.record_left_behind(LeftBehindOutput::of(left));
+    }
+}
+
+/// The branches that land into the landed branch and hold commits it lacks,
+/// said once the target has advanced: printed in text, recorded under
+/// `--json`. A note, never a refusal.
+fn report_unlanded_dependents(ctx: &OpContext<'_>) {
+    let read =
+        Manifest::from_path(&ctx.cwd_project_dir.join(Manifest::FILE_NAME)).and_then(|manifest| {
+            crate::unlanded_dependents::read(
+                &ctx.cwd_project_name,
+                &manifest,
+                ctx.cwd_ctx.primary_path(),
+                &ctx.cwd_workspace_dir,
+            )
+        });
+    let landed = ctx
+        .views
+        .on(ctx.project_vcs.as_ref(), &ctx.cwd_project_dir)
+        .ok()
+        .and_then(|on| on.attached().map(ToString::to_string));
+    match (read, landed) {
+        (Ok(dependents), Some(landed)) => {
+            for dependent in dependents {
+                if ctx.handler.emit_text() {
+                    outln!("  {}", dependent.line(&landed));
+                }
+                ctx.handler.record_unlanded_dependent(dependent);
+            }
+        }
+        (Err(e), _) => {
+            eprintln!("warning: the branches that land into this one could not be read: {e:#}");
+        }
+        (Ok(_), None) => {}
     }
 }
 
@@ -4945,6 +4995,7 @@ fn run_phase(
         }
         OpPhase::AdvanceTarget => {
             run_advance_target(ctx)?;
+            report_unlanded_dependents(ctx);
             Ok(next_after_advance_target(ctx))
         }
         OpPhase::Retire => {

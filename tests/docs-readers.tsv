@@ -17,6 +17,7 @@ source	refusal_census_test::
 source	seam_surface_test::
 source	tier_two_names_resolve_test::
 source	token_register_agreement_test::
+sync	abort_after_a_cut_cleanup_test::
 sync	backup_restore_test::
 sync	e2e_sync_abort_test::
 sync	land_json_test::
