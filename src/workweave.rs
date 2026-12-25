@@ -6524,6 +6524,22 @@ fn delete_workweave_inner_at(
         ));
     }
 
+    if let Some(record) = &lost_operation {
+        for leased in record
+            .target
+            .iter()
+            .map(|t| t.as_path().to_path_buf())
+            .chain(
+                record
+                    .take_in
+                    .iter()
+                    .flat_map(crate::op_state::TakeInRecord::in_place_workspaces),
+            )
+        {
+            crate::op_state::clear_lease_owned_by(&leased, &workweave_dir);
+        }
+    }
+
     // Remove the workweave directory itself. A process's working directory
     // is an open handle on Windows, and `land --retire` drives this
     // delete standing inside the workweave — the removal then fails with a
@@ -6569,6 +6585,17 @@ fn delete_workweave_inner_at(
         remove_tree_outlasting_child_handles(&workweave_dir)?;
     }
 
+    if matches!(deleter, Deleter::Operator) {
+        crate::test_pause::point("workweave-delete-folder-removed");
+        crate::landing_claim::LandingClaim::release_owned_by(
+            project_vcs.as_ref(),
+            views,
+            &project_dir(ws_root, project),
+            &workweave_dir,
+        )?;
+        crate::test_pause::point("workweave-delete-claim-released");
+    }
+
     // Retire the registry entry. Best-effort: a delete that removes the
     // on-disk directory but fails to update the index leaves a stale entry
     // that doctor will prune on the next round; that is strictly worse than
@@ -6582,21 +6609,6 @@ fn delete_workweave_inner_at(
              prune the stale entry",
             name.as_str()
         );
-    }
-    if let Some(record) = &lost_operation {
-        for leased in record
-            .target
-            .iter()
-            .map(|t| t.as_path().to_path_buf())
-            .chain(
-                record
-                    .take_in
-                    .iter()
-                    .flat_map(crate::op_state::TakeInRecord::in_place_workspaces),
-            )
-        {
-            crate::op_state::clear_lease_owned_by(&leased, &workweave_dir);
-        }
     }
     views.waited();
 

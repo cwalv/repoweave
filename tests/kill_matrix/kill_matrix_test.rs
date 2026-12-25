@@ -4074,6 +4074,20 @@ pub(super) const POINTS: &[Row] = &[
         timing_dependent: false,
         elsewhere: "only a landing that fast-forwards a checked-out target; a landing as refs moves refs and does not pass it.",
     },
+    Row {
+        point: "workweave-delete-folder-removed",
+        cells: &[("workweave_delete", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "reached only where a workweave is deleted by its operator: no other shape deletes one that way.",
+    },
+    Row {
+        point: "workweave-delete-claim-released",
+        cells: &[("workweave_delete", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "reached only where a workweave is deleted by its operator: no other shape deletes one that way.",
+    },
 ];
 
 fn cells_of(shape: &Shape) -> Vec<(&'static str, Phase)> {

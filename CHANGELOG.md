@@ -233,6 +233,17 @@ now leave a folder that is not empty and say to move it away; run again after
 that, each finishes as before. `rwv member remove --delete` finishes such a
 removal too, as `rwv workweave delete` does, where it used to refuse.
 
+### Fixed: deleting a workweave whose landing had stopped no longer leaves the landing's claim behind
+
+A landing that stopped in a workweave whose project checkout was then lost is
+ended by `rwv workweave delete`, but the claim that landing held on its target
+branch stayed. `rwv push`, `rwv switch` and the other verbs that move a branch
+then refused, naming a `rwv land --continue` or `rwv abort` to run in the folder
+just deleted. The delete now releases that landing's claim, and one killed on the
+way releases it when typed again. A claim whose workspace is not there to read is
+refused with the line that releases it, as a landing refuses it, and no longer
+with a way out into that missing folder.
+
 ### Fixed: `rwv member remove --delete` over a directory closed to you
 
 A directory of yours in the checkout that its permissions keep you from listing
