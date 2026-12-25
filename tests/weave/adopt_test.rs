@@ -184,6 +184,8 @@ fn a_member_the_pool_holds_at_the_pin_keeps_the_pools_clone() {
             .status()
             .unwrap();
         assert!(ran.success() && !source.join(LIB).exists(), "{removes}");
+    } else {
+        std::fs::remove_dir_all(source.join(LIB)).unwrap();
     }
     assert!(dest.join(LIB).join(".git").exists());
     rwv_ok(&dest, &["status", "--project", "tools"]);
@@ -425,7 +427,10 @@ fn an_incoming_clone_this_weaves_borrows_from_is_named_with_no_command() {
                 format!("../../../../../../src/{LIB}/.git/objects"),
                 "borrows objects from it, so it must not be removed",
             ),
-            "quoted" => (format!("\"{written}\""), "could not be read"),
+            "quoted" => {
+                let quoted = format!("\"{}\"", written.replace('\\', "/"));
+                (quoted, "could not be read")
+            }
             _ => (
                 written.to_owned(),
                 "borrows objects from it, so it must not be removed",
