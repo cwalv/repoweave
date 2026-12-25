@@ -87,7 +87,8 @@ pub struct RemoteRefs {
     /// the store has a copy of, since any other brings the history it was made
     /// without.
     pub branches: Vec<CommitId>,
-    /// The id of everything a ref of it names, and of what a tag object tags.
+    /// The id of everything a ref of it that keeps it names, and of what a tag
+    /// object tags.
     pub ids: std::collections::HashSet<String>,
 }
 

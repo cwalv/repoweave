@@ -76,7 +76,7 @@ EXCEPTIONS = [
     ("lock", "procs_unch", 174),
     ("lock --commit", "procs_unch", 174),
     ("land", "procs_unch", 377),
-    ("land --retire", "procs_unch", 1247),
+    ("land --retire", "procs_unch", 1276),
     ("push --dry-run", "procs_unch", 145),
     ("push", "procs_unch", 145),
     ("switch --detach HEAD", "reflog_unch", 29),
@@ -86,7 +86,7 @@ EXCEPTIONS = [
     ("branch create", "procs_unch", 580),
     ("branch rename", "procs_unch", 290),
     ("workweave create", "procs_unch", 290),
-    ("workweave delete", "procs_unch", 493),
+    ("workweave delete", "procs_unch", 522),
     ("member pin", "procs_unch", 8),
     ("member set-role", "procs_unch", 2),
 ]

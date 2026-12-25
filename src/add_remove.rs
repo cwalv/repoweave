@@ -1549,6 +1549,10 @@ pub fn run_remove(
                 removal.waives_shared_clone_guard(),
             )?;
         }
+        let given = crate::sync::given_flags(&[
+            ("--delete-shared-clone", removal.waives_shared_clone_guard()),
+            ("--discard-unpublished", discard.is_some()),
+        ]);
         Some(crate::sync::plan_checkout_removal(
             vcs.as_ref(),
             views,
@@ -1556,6 +1560,7 @@ pub fn run_remove(
             &repo_path,
             crate::sync::RemovalCause::RemoveDelete {
                 listed: removed.is_some(),
+                given: &given,
             },
             discard,
         )?)

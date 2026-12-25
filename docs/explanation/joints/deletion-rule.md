@@ -120,12 +120,16 @@ store has reaches: a branch, a tag, a restore point, an operation's starting sta
 aside, a checked-out commit on no branch. What one of the remotes names itself, by a tag
 no branch reaches or a branch of its own, is no store's alone. It asks the remotes first,
 so the answer is what they hold now; a nested repository's own refs stay as they are while
-it is asked. The exception is a nested store that holds only what it
+it is asked. A clone in the checkout is asked about only where what it last fetched leaves
+a commit or a tag over, within a time limit and with no prompt, so one nobody worked in goes
+with the network down. The other exception is a submodule's store that holds only what it
 fetched: no ref but branches and remote-tracking branches, each reached by its
 remote-tracking branches as last fetched, and a record of where its checkout stood that
 names only clones, checkouts and resets to fetched commits. A submodule nothing was
 committed, set aside or tagged in is judged without reaching its remote, so deleting or
-retiring a workweave over an untouched submodule works with the network down. A repository
+retiring a workweave over an untouched submodule works with the network down. Neither
+exception holds for a remote that is a directory of this machine: it is always looked at,
+and one that is gone, or goes in the same removal, counts as no remote. A repository
 committed as a gitlink that `.gitmodules` does not describe is a store like any other, and
 so is each repository in the checkout's files, bare or not, whether or not the checkout
 ignores the directory it is in.
@@ -143,7 +147,8 @@ The removal refuses before it changes anything in two cases:
   names each item, and gives each nested repository a line: its path, how many commits,
   how many edited and untracked files, the first few by name. Publish or merge the work, take back set-aside edits, or drop a restore point you do not want with
   `rwv restore-point drop`.
-- **`remotes-unconfirmed`**: a remote did not answer, so the comparison cannot be made.
+- **`remotes-unconfirmed`**: a remote did not answer, or not in time, so the comparison
+  cannot be made. It says nothing about whether work would be lost.
   Run the removal again when it answers, or remove the member and keep its clone with
   `rwv member remove <repo>` without `--delete`.
 

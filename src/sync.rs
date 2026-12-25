@@ -24,7 +24,7 @@ use crate::uncommitted::{Counting, JudgedCheckout, Uncommitted};
 use crate::vcs::{
     project_vcs, vcs_for, CommitId, ConflictOp, DerivedContentPolicy, HeldAlone, InTheWay,
     NestedGoes, NestedHolds, NestedStore, On, Range, RefSavepoint, RemoteHandle, RemoteRefs,
-    RemotesHold, ResolvedRevisionId, Spelled, Vcs, VcsError, VcsErrorOutput,
+    RemotesHold, RemotesLeft, ResolvedRevisionId, Spelled, Vcs, VcsError, VcsErrorOutput,
 };
 use crate::wire_token::wire_token;
 use crate::workspace::{
@@ -2228,12 +2228,6 @@ pub(crate) fn prune_dropped_repo(
     Ok(())
 }
 
-/// The line that removes `repo`'s checkout in `workspace`, spelled to run
-/// from where this invocation was typed.
-fn remove_delete_line(workspace: &Path, repo: &str) -> String {
-    crate::workspace::rwv_line(workspace, &format!("member remove {repo} --delete"))
-}
-
 /// What is removing a checkout, as a refusal of that removal tells it.
 #[derive(Clone, Copy)]
 pub(crate) enum RemovalCause<'a> {
@@ -2242,18 +2236,75 @@ pub(crate) enum RemovalCause<'a> {
     /// repo the removal names, as against a clone it no longer lists.
     RemoveDelete {
         listed: bool,
+        given: GivenFlags<'a>,
     },
-    WorkweaveDelete(&'a crate::manifest::WorkweaveName),
-    Retire,
+    WorkweaveDelete(
+        &'a ProjectName,
+        &'a crate::manifest::WorkweaveName,
+        GivenFlags<'a>,
+    ),
+    Retire(GivenFlags<'a>),
+    /// `rwv undo` of a log entry, which takes no flag that lets work go.
+    #[cfg_attr(
+        not(feature = "jj-engine"),
+        allow(dead_code, reason = "only the jj engine keeps a log")
+    )]
+    Undo {
+        entry: &'a str,
+    },
 }
 
-impl RemovalCause<'_> {
+/// The flags a removal was run with that waive one of its refusals.
+type GivenFlags<'a> = &'a [&'static str];
+
+/// Of `flags`, those given.
+pub(crate) fn given_flags(flags: &[(&'static str, bool)]) -> Vec<&'static str> {
+    let given = flags.iter().filter(|(_, given)| *given);
+    given.map(|(flag, _)| *flag).collect()
+}
+
+impl<'a> RemovalCause<'a> {
+    fn given(self) -> GivenFlags<'a> {
+        match self {
+            Self::DroppedFromLock | Self::Undo { .. } => &[],
+            Self::RemoveDelete { given, .. }
+            | Self::WorkweaveDelete(_, _, given)
+            | Self::Retire(given) => given,
+        }
+    }
+
+    /// The line that runs the removal of `repo` in `workspace` again with
+    /// `adding`: it repeats every flag this run was given, since one dropped
+    /// brings back the refusal it waived.
+    pub(crate) fn line(self, workspace: &Path, repo: &str, adding: &[&'static str]) -> String {
+        let flags = crate::diagnosis::flags_after(&[self.given(), adding].concat());
+        match self {
+            Self::DroppedFromLock | Self::RemoveDelete { .. } => {
+                let line = format!("rwv member remove {repo} --delete{flags}");
+                crate::workspace::addressed(workspace, &crate::diagnosis::for_spelled_project(line))
+            }
+            Self::WorkweaveDelete(project, name, _) => {
+                crate::workweave::delete_line(workspace, project, name, &flags)
+            }
+            Self::Retire(_) => {
+                crate::workspace::rwv_line(workspace, &format!("land --continue{flags}"))
+            }
+            Self::Undo { entry } => crate::workspace::rwv_line(workspace, &format!("undo {entry}")),
+        }
+    }
+
+    /// An undo is judged where it is only told, too, which changes nothing.
+    fn may_open_directories(self) -> bool {
+        !matches!(self, Self::Undo { .. })
+    }
+
     fn releaser(self) -> crate::workweave::Releaser {
         match self {
             Self::DroppedFromLock => crate::workweave::Releaser::Prune,
-            Self::RemoveDelete { .. } | Self::WorkweaveDelete(_) | Self::Retire => {
-                crate::workweave::Releaser::Remove
-            }
+            Self::RemoveDelete { .. }
+            | Self::WorkweaveDelete(..)
+            | Self::Retire(_)
+            | Self::Undo { .. } => crate::workweave::Releaser::Remove,
         }
     }
 
@@ -2261,10 +2312,13 @@ impl RemovalCause<'_> {
         match self {
             Self::DroppedFromLock => "dropped from lock".to_owned(),
             Self::RemoveDelete { .. } => "named for `rwv member remove --delete`".to_owned(),
-            Self::WorkweaveDelete(name) => {
+            Self::WorkweaveDelete(_, name, _) => {
                 format!("a checkout of workweave `{name}`, named for `rwv workweave delete`")
             }
-            Self::Retire => "a checkout of the workweave `rwv land --retire` removes".to_owned(),
+            Self::Retire(_) => "a checkout of the workweave `rwv land --retire` removes".to_owned(),
+            Self::Undo { entry } => {
+                format!("a checkout that taking back log entry {entry} removes")
+            }
         }
     }
 
@@ -2272,75 +2326,67 @@ impl RemovalCause<'_> {
     /// stays unpruned: the next op starts from a manifest that no longer names
     /// it, so re-running sync is not a way to remove it.
     pub(crate) fn rerun(self, workspace: &Path, repo: &str) -> String {
+        let line = self.line(workspace, repo, &[]);
         match self {
-            Self::DroppedFromLock => format!(
-                "remove the checkout with `{}`",
-                remove_delete_line(workspace, repo)
-            ),
-            Self::RemoveDelete { .. } => {
-                format!("re-run `{}`", remove_delete_line(workspace, repo))
-            }
-            Self::WorkweaveDelete(name) => format!(
-                "re-run `{}`",
-                crate::workspace::rwv_line(workspace, &format!("workweave delete {name}"))
-            ),
-            Self::Retire => format!(
-                "`{}` re-runs the retire check",
-                crate::workspace::rwv_line(workspace, "land --continue")
-            ),
+            Self::DroppedFromLock => format!("remove the checkout with `{line}`"),
+            Self::RemoveDelete { .. } | Self::WorkweaveDelete(..) => format!("re-run `{line}`"),
+            Self::Retire(_) => format!("`{line}` re-runs the retire check"),
+            Self::Undo { .. } => format!("run `{line}`"),
         }
     }
 
     fn then_rerun(self, first: &str, workspace: &Path, repo: &str) -> String {
         match self {
-            Self::DroppedFromLock | Self::Retire => {
+            Self::DroppedFromLock | Self::Retire(_) => {
                 format!("{first}, then {}", self.rerun(workspace, repo))
             }
-            Self::RemoveDelete { .. } | Self::WorkweaveDelete(_) => {
+            Self::RemoveDelete { .. } | Self::WorkweaveDelete(..) | Self::Undo { .. } => {
                 format!("{first} and {}", self.rerun(workspace, repo))
             }
         }
     }
 
-    /// The line that removes the stores with what no remote is confirmed to
-    /// hold.
-    fn discarding(self, workspace: &Path, repo: &str) -> String {
-        let args = match self {
-            Self::DroppedFromLock | Self::RemoveDelete { .. } => {
-                format!("member remove {repo} --delete --discard-unpublished")
-            }
-            Self::WorkweaveDelete(name) => format!("workweave delete {name} --discard-unpublished"),
-            Self::Retire => "land --continue --discard-unpublished".to_owned(),
-        };
-        crate::workspace::rwv_line(workspace, &args)
+    /// The way that removes the stores with what no remote is confirmed to
+    /// hold, told as `what`, after the others; empty where there is none.
+    fn or_discarding(self, what: &str, workspace: &Path, repo: &str) -> String {
+        if matches!(self, Self::Undo { .. }) {
+            return String::new();
+        }
+        let line = self.line(workspace, repo, &["--discard-unpublished"]);
+        format!("; or {what}: `{line}`")
     }
 
     fn preface(self) -> &'static str {
         match self {
-            Self::Retire => {
+            Self::Retire(_) => {
                 "the landing has landed and the workweave was not deleted; `rwv abort` would \
                  roll the landing back whole. "
             }
-            Self::DroppedFromLock | Self::RemoveDelete { .. } | Self::WorkweaveDelete(_) => "",
+            Self::DroppedFromLock
+            | Self::RemoveDelete { .. }
+            | Self::WorkweaveDelete(..)
+            | Self::Undo { .. } => "",
         }
     }
 
     fn when_unconfirmed(self, workspace: &Path, repo: &str) -> String {
-        let discard = self.discarding(workspace, repo);
+        let or_discard = self.or_discarding(
+            "remove it with what no remote is confirmed to hold",
+            workspace,
+            repo,
+        );
         match self {
             Self::DroppedFromLock => format!(
-                "The checkout is kept; once the remote answers, {}; or remove it with what no \
-                 remote is confirmed to hold: `{discard}`",
+                "The checkout is kept; once the remote answers, {}{or_discard}",
                 self.rerun(workspace, repo)
             ),
             Self::RemoveDelete { .. } => format!(
                 "Run it again once the remote answers; or keep the clone: `rwv member remove \
-                 {repo}`, without `--delete`, removes the member and leaves its clone on disk; \
-                 or remove it with what no remote is confirmed to hold: `{discard}`"
+                 {repo}`, without `--delete`, removes the member and leaves its clone on disk\
+                 {or_discard}"
             ),
-            Self::WorkweaveDelete(_) | Self::Retire => format!(
-                "Once the remote answers, {}; or remove it with what no remote is confirmed to \
-                 hold: `{discard}`",
+            Self::WorkweaveDelete(..) | Self::Retire(_) | Self::Undo { .. } => format!(
+                "Once the remote answers, {}{or_discard}",
                 self.rerun(workspace, repo)
             ),
         }
@@ -2566,6 +2612,7 @@ pub(crate) fn plan_checkout_removal(
     if registered {
         let then = cause.rerun(ctx.active_path(), repo_path.as_str());
         let label = repo_path.to_string();
+        crate::workweave::refuse_unlinked_directory(vcs, &label, &dest, &then)?;
         crate::workweave::refuse_linked_checkout(vcs, views, label, &dest, &canonical, &then)?;
         crate::workweave::refuse_locked_checkout(vcs, views, repo_path, &dest, &canonical, &then)?;
     }
@@ -2606,19 +2653,19 @@ pub(crate) fn plan_checkout_removal(
         cause.rerun(ctx.active_path(), repo_path.as_str())
     ));
     report.into_result()?;
-    let let_go = judge_removed_stores(
-        vcs,
-        views,
-        &dest,
-        match removes_store {
-            true => StoresRemoved::OwnAndNested,
-            false => StoresRemoved::Nested,
-        },
-        repo_path.as_str(),
+    let by = Removing {
         cause,
-        ctx.active_path(),
+        workspace: ctx.active_path(),
         discard,
-    )?;
+    };
+    let removed = match removes_store {
+        true => StoresRemoved::OwnAndNested,
+        false => StoresRemoved::Nested,
+    };
+    let leaving = Leaving::standing(vcs, views, &dest, removed, repo_path.as_str(), by)?;
+    let run = RemovalRun::of(vec![leaving], &[]);
+    let let_go: Vec<Vec<NestedHolds>> = run.judged(views, by).collect::<Result<_, _>>()?;
+    let let_go = let_go.concat();
     let judged = |before: Option<Result<JudgedTree, VcsError>>| match before {
         Some(before) => before?.once_asked(
             vcs,
@@ -2760,81 +2807,209 @@ pub(crate) enum StoresRemoved {
     Nested,
 }
 
-/// Refuse removing the checkout at `dest` while a store its removal removes
-/// holds what no remote has, judged against its remotes as they answer now.
-/// A remote that does not answer refuses too: what it holds cannot be
-/// confirmed. `discard` lets both go, naming what goes. No remote is asked
-/// where the removal removes no store. Gives what each nested store holds that no remote is known to have as last fetched, all of it now
-/// answered for by a remote or let go by `discard`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn judge_removed_stores(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dest: &Path,
-    removed: StoresRemoved,
-    repo: &str,
-    cause: RemovalCause,
-    workspace: &Path,
-    discard: Option<DiscardUnpublishedConsent>,
-) -> anyhow::Result<Vec<NestedHolds>> {
-    let stores = stores_removed_with(vcs, views, dest, removed, repo, cause, workspace, discard)?;
-    judge_stores(
-        vcs, views, dest, &stores, removed, repo, cause, workspace, discard,
-    )
+/// What a run that removes checkouts is asked with.
+#[derive(Clone, Copy)]
+pub(crate) struct Removing<'a> {
+    pub(crate) cause: RemovalCause<'a>,
+    /// Where the lines a refusal prints run.
+    pub(crate) workspace: &'a Path,
+    /// Lets go of what no remote is confirmed to hold, naming it.
+    pub(crate) discard: Option<DiscardUnpublishedConsent>,
 }
 
-/// [`judge_removed_stores`] for a linked checkout of `store` at `checkout`
-/// that no longer stands: the stores `store` keeps for it go with its record.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn judge_stores_kept_for_gone(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    store: &Path,
-    checkout: &Path,
-    repo: &str,
-    cause: RemovalCause,
-    workspace: &Path,
-    discard: Option<DiscardUnpublishedConsent>,
-) -> anyhow::Result<()> {
-    let situation = cause.situation();
-    let kept = views
-        .store_handle(vcs, store)
-        .and_then(|handle| match handle.nested() {
-            Some(nested) => nested.kept_for(checkout),
-            None => Ok(Vec::new()),
-        });
-    let kept = match (kept, discard) {
-        (Ok(kept), _) => kept,
-        (Err(e), Some(_)) => {
-            eprintln!(
-                "rwv: {repo}: removing the record of {} with the stores kept for it, which \
-                 could not be listed: {e:#}",
-                checkout.display()
-            );
-            Vec::new()
+/// A checkout a run removes, and the stores that go with it.
+pub(crate) struct Leaving<'a> {
+    vcs: &'a dyn Vcs,
+    dest: PathBuf,
+    /// Where the store keeps what is of this checkout alone.
+    private_dir: Option<PathBuf>,
+    repo: &'a str,
+    removed: StoresRemoved,
+    stores: Vec<RemovedStore>,
+}
+
+impl<'a> Leaving<'a> {
+    /// The checkout that stands at `dest`.
+    pub(crate) fn standing(
+        vcs: &'a dyn Vcs,
+        views: &crate::views::Views,
+        dest: &Path,
+        removed: StoresRemoved,
+        repo: &'a str,
+        by: Removing,
+    ) -> anyhow::Result<Self> {
+        let stores = stores_removed_with(
+            vcs,
+            views,
+            dest,
+            removed,
+            repo,
+            by.cause,
+            by.workspace,
+            by.discard,
+        )?;
+        let handle = views.handle(vcs, dest).ok();
+        let private_dir = handle.and_then(|h| Some(h.private_dir().ok()?.to_path_buf()));
+        Ok(Self {
+            vcs,
+            dest: dest.to_path_buf(),
+            private_dir,
+            repo,
+            removed,
+            stores,
+        })
+    }
+
+    /// A linked checkout of `home` at `dest` that no longer stands: the stores
+    /// `home` keeps for it go with its record.
+    pub(crate) fn gone(
+        vcs: &'a dyn Vcs,
+        views: &crate::views::Views,
+        home: &Path,
+        dest: &Path,
+        repo: &'a str,
+        by: Removing,
+    ) -> anyhow::Result<Self> {
+        let situation = by.cause.situation();
+        let kept = views
+            .store_handle(vcs, home)
+            .and_then(|handle| match handle.nested() {
+                Some(nested) => nested.kept_for(dest),
+                None => Ok(Vec::new()),
+            });
+        let kept = match (kept, by.discard) {
+            (Ok(kept), _) => kept,
+            (Err(e), Some(_)) => {
+                eprintln!(
+                    "rwv: {repo}: removing the record of {} with the stores kept for it, which \
+                     could not be listed: {e:#}",
+                    dest.display()
+                );
+                Vec::new()
+            }
+            (Err(e), None) => crate::refuse!(
+                RefusalKind::DroppedRepoHasUniqueCommits,
+                "{}{repo}: {situation}, but the stores kept for its checkout could not be listed \
+                 ({e:#}), so whether they hold what no remote has cannot be told{}",
+                by.cause.preface(),
+                by.cause
+                    .or_discarding("remove it with them", by.workspace, repo)
+            ),
+        };
+        let store = views.store(vcs, home).ok();
+        let private_dir = store.and_then(|s| s.registration(dest)?.private_dir.clone());
+        Ok(Self {
+            vcs,
+            dest: dest.to_path_buf(),
+            private_dir,
+            repo,
+            removed: StoresRemoved::Nested,
+            stores: kept.into_iter().map(RemovedStore::Nested).collect(),
+        })
+    }
+}
+
+/// Every checkout one run removes, listed before any of them is judged.
+pub(crate) struct RemovalRun<'a> {
+    checkouts: Vec<Leaving<'a>>,
+    removes: crate::vcs::RunRemoves,
+}
+
+impl<'a> RemovalRun<'a> {
+    /// `beside` is each other directory the run removes.
+    pub(crate) fn of(checkouts: Vec<Leaving<'a>>, beside: &[&Path]) -> Self {
+        let mut removes = crate::vcs::RunRemoves::default();
+        beside.iter().for_each(|dir| removes.add(dir));
+        for checkout in &checkouts {
+            removes.add(&checkout.dest);
+            checkout.private_dir.iter().for_each(|dir| removes.add(dir));
+            for store in &checkout.stores {
+                match store {
+                    RemovedStore::Nested(nested) if nested.has_a_store() => {
+                        removes.add(&checkout.dest.join(&nested.store));
+                    }
+                    RemovedStore::Nested(_) | RemovedStore::Own => {}
+                }
+            }
         }
-        (Err(e), None) => crate::refuse!(
-            RefusalKind::DroppedRepoHasUniqueCommits,
-            "{}{repo}: {situation}, but the stores kept for its checkout could not be listed \
-             ({e:#}), so whether they hold what no remote has cannot be told; or remove it with \
-             them: `{}`",
-            cause.preface(),
-            cause.discarding(workspace, repo)
-        ),
-    };
-    let stores: Vec<RemovedStore> = kept.into_iter().map(RemovedStore::Nested).collect();
-    judge_stores(
-        vcs,
-        views,
-        checkout,
-        &stores,
-        StoresRemoved::Nested,
-        repo,
-        cause,
-        workspace,
-        discard,
-    )
-    .map(drop)
+        Self { checkouts, removes }
+    }
+
+    /// For each checkout, in the order they were listed, refuse while a store
+    /// its removal removes holds what no remote has, judged against its remotes
+    /// as they answer now, and what is left then against what those of every
+    /// store of the run hold. A remote that does not answer refuses too: what it
+    /// holds cannot be confirmed. Gives what each nested store holds that no
+    /// remote is known to have as last fetched, all of it now answered for by a
+    /// remote or let go by the person.
+    pub(crate) fn judged<'r>(
+        &'r self,
+        views: &'r crate::views::Views,
+        by: Removing<'r>,
+    ) -> impl Iterator<Item = anyhow::Result<Vec<NestedHolds>>> + 'r {
+        let ask = |checkout| ask_stores(views, checkout, &self.removes, by);
+        let mut asked: Vec<_> = self.checkouts.iter().map(ask).collect();
+        self.look_in_each_other(&mut asked);
+        let judge = move |(checkout, asked): (&'r Leaving, anyhow::Result<Vec<Asked>>)| {
+            judge_stores(views, checkout, asked?, by)
+        };
+        self.checkouts.iter().zip(asked).map(judge)
+    }
+
+    /// Look for what is left of a store in all the others.
+    fn look_in_each_other(&self, asked: &mut [anyhow::Result<Vec<Asked>>]) {
+        let is_left = |asked: &Asked| asked.holds.as_ref().is_ok_and(Holds::has_refs);
+        if !asked.iter().flatten().flatten().any(is_left) {
+            return;
+        }
+        let mut pool = crate::vcs::Pool::default();
+        let mut stores = Vec::new();
+        for (checkout, asked) in self.checkouts.iter().zip(&*asked) {
+            for (removed, asked) in checkout.stores.iter().zip(asked.iter().flatten()) {
+                let Some(at) = removed.store_in(&checkout.dest) else {
+                    continue;
+                };
+                let Ok(store) = checkout.vcs.open_store(&at) else {
+                    continue;
+                };
+                if let Ok(left) = RemotesLeft::read(&store, Some(&self.removes)) {
+                    let only_fetched = match removed {
+                        RemovedStore::Own => false,
+                        RemovedStore::Nested(nested) => !left.asks_of(nested),
+                    };
+                    pool.add(&left.view, &asked.remotes, only_fetched);
+                }
+                stores.push(store);
+            }
+        }
+        for (checkout, asked) in self.checkouts.iter().zip(asked) {
+            let Ok(asked) = asked else { continue };
+            for (removed, asked) in checkout.stores.iter().zip(asked) {
+                let refs = match &asked.holds {
+                    Ok(holds) if holds.has_refs() => holds.refs(),
+                    _ => continue,
+                };
+                let only_fetched = match removed {
+                    RemovedStore::Own => false,
+                    RemovedStore::Nested(nested) => nested.goes == NestedGoes::OnlyFetched,
+                };
+                let remotes = asked.remotes.clone();
+                let remotes = pool.count_for(&stores, &refs, only_fetched, remotes);
+                asked.holds = match removed {
+                    RemovedStore::Own => {
+                        own_holds(checkout.vcs, &checkout.dest, &self.removes, &remotes)
+                    }
+                    RemovedStore::Nested(nested) => Ok(Holds::of_nested(NestedHolds::read(
+                        checkout.vcs,
+                        &checkout.dest,
+                        Some(&self.removes),
+                        nested,
+                        &remotes,
+                    ))),
+                };
+            }
+        }
+    }
 }
 
 enum RemovedStore {
@@ -2843,8 +3018,52 @@ enum RemovedStore {
     Nested(NestedStore),
 }
 
+impl RemovedStore {
+    /// Where the store opens; `None` where only its files go.
+    fn store_in(&self, checkout: &Path) -> Option<PathBuf> {
+        match self {
+            Self::Own => Some(checkout.to_path_buf()),
+            Self::Nested(nested) => nested.has_a_store().then(|| checkout.join(&nested.store)),
+        }
+    }
+}
+
 /// What a store a removal removes holds that goes with it.
 struct Holds {
+    own: Vec<(HeldAlone, crate::vcs::Named)>,
+    nested: Vec<NestedHolds>,
+}
+
+impl Holds {
+    fn of_nested(holds: NestedHolds) -> Self {
+        Self {
+            own: Vec::new(),
+            nested: vec![holds],
+        }
+    }
+
+    /// Whether a fetch may record that a remote has any of it: it records no
+    /// tag of a remote's as that.
+    fn may_be_fetched(&self) -> bool {
+        use crate::vcs::HeldKind::{SetAsideEdits, Tag};
+        let refs = self.refs();
+        refs.iter()
+            .any(|(held, _)| !matches!(held.kind, Tag | SetAsideEdits))
+    }
+
+    fn has_refs(&self) -> bool {
+        !self.own.is_empty() || self.nested.iter().any(|nested| !nested.refs.is_empty())
+    }
+
+    fn refs(&self) -> Vec<(HeldAlone, crate::vcs::Named)> {
+        let nested = self.nested.iter().flat_map(|nested| &nested.refs);
+        self.own.iter().chain(nested).cloned().collect()
+    }
+}
+
+/// What all the stores that go with one checkout hold.
+#[derive(Default)]
+struct HeldAll {
     own: Vec<HeldAlone>,
     nested: Vec<NestedHolds>,
 }
@@ -2853,6 +3072,8 @@ struct Holds {
 struct Asked {
     /// Each remote that did not answer, and why.
     unanswered: Vec<String>,
+    /// What the others were found to hold.
+    remotes: RemotesHold,
     holds: anyhow::Result<Holds>,
     /// What a nested one holds against its remotes as last fetched.
     as_fetched: Option<NestedHolds>,
@@ -2862,26 +3083,28 @@ struct Asked {
 /// refusal named, as of its commits.
 const DISCARD_UNPUBLISHED_LETS_EDITS_GO: bool = true;
 
-/// Refuse the removal of `stores` from the checkout at `dest` while one holds
-/// what no remote has; with `discard`, name it all and let it go.
-#[allow(clippy::too_many_arguments)]
-fn judge_stores(
-    vcs: &dyn Vcs,
+/// Each store that goes with `checkout`, asked of its own remotes.
+fn ask_stores(
     views: &crate::views::Views,
-    dest: &Path,
-    stores: &[RemovedStore],
-    removed: StoresRemoved,
-    repo: &str,
-    cause: RemovalCause,
-    workspace: &Path,
-    discard: Option<DiscardUnpublishedConsent>,
-) -> anyhow::Result<Vec<NestedHolds>> {
-    let situation = cause.situation();
-    refuse_stopped_in(vcs, views, dest, stores, repo, &situation)?;
+    checkout: &Leaving,
+    run: &crate::vcs::RunRemoves,
+    by: Removing,
+) -> anyhow::Result<Vec<Asked>> {
+    let (vcs, dest, stores) = (checkout.vcs, &checkout.dest, &checkout.stores);
+    let (situation, discard) = (by.cause.situation(), by.discard);
+    refuse_stopped_in(vcs, views, dest, stores, checkout.repo, &situation)?;
     let jobs = crate::parallel::resolve_jobs(None);
+    let by = std::time::Instant::now() + crate::test_pause::asking_limit(CLONES_ANSWER_WITHIN);
     let asked = crate::parallel::run_in_parallel(stores, jobs, |_, store| match store {
-        RemovedStore::Own => ask_own(vcs, views, dest),
-        RemovedStore::Nested(nested) => ask_nested(vcs, dest, nested),
+        RemovedStore::Own => ask_own(vcs, views, dest, run),
+        RemovedStore::Nested(nested) => {
+            let ask = match (nested.is_submodule, discard) {
+                (true, _) => Ask::EachRemote,
+                (false, None) => Ask::OfWhatIsLeft { by },
+                (false, Some(_)) => Ask::ThoseHere { by },
+            };
+            ask_nested(vcs, dest, run, nested, ask)
+        }
     });
     // The checkouts judged before stay as they were read, so that one saved
     // into meanwhile is refused.
@@ -2891,11 +3114,46 @@ fn judge_stores(
             RemovedStore::Nested(nested) => views.may_have_moved(&dest.join(&nested.store)),
         }
     }
-    let mut unanswered = Vec::new();
-    let mut held = Holds {
-        own: Vec::new(),
-        nested: Vec::new(),
+    Ok(asked)
+}
+
+/// Refuse the removal of the stores that go with `checkout`, `asked` in their
+/// order, while one holds what no remote has; where they may be let go, name it
+/// all.
+fn judge_stores(
+    views: &crate::views::Views,
+    checkout: &Leaving,
+    asked: Vec<Asked>,
+    by: Removing,
+) -> anyhow::Result<Vec<NestedHolds>> {
+    let Leaving {
+        vcs,
+        dest,
+        repo,
+        removed,
+        stores,
+        ..
+    } = checkout;
+    let Removing {
+        cause,
+        workspace,
+        discard,
+    } = by;
+    let (vcs, repo, removed) = (*vcs, *repo, *removed);
+    let situation = cause.situation();
+    let fetch_of = |(asked, store): (&Asked, &RemovedStore)| match store {
+        RemovedStore::Nested(nested) if !nested.is_submodule && !asked.unanswered.is_empty() => {
+            let at = dest.join(&nested.store);
+            let fetch = crate::vcs::spelled_in(vcs, crate::vcs::Action::Fetch, &at);
+            let may_help = asked.holds.as_ref().is_ok_and(Holds::may_be_fetched);
+            Some(may_help.then_some(fetch))
+        }
+        _ => None,
     };
+    let clones_unasked: Vec<Option<String>> =
+        asked.iter().zip(stores).filter_map(fetch_of).collect();
+    let mut unanswered = Vec::new();
+    let mut held = HeldAll::default();
     let mut let_go = Vec::new();
     for asked in asked {
         unanswered.extend(asked.unanswered);
@@ -2914,7 +3172,7 @@ fn judge_stores(
                 ))
             }
         };
-        held.own.extend(found.own);
+        held.own.extend(found.own.into_iter().map(|(held, _)| held));
         held.nested.extend(found.nested);
     }
     held.nested.retain(|holds| !holds.is_empty());
@@ -2952,6 +3210,28 @@ fn judge_stores(
             }
             return Ok(let_go);
         }
+    }
+    if !clones_unasked.is_empty() {
+        let fetches: Vec<String> = clones_unasked.into_iter().flatten().collect();
+        let to_ask = match fetches.is_empty() {
+            true => String::new(),
+            false => format!(
+                "To ask with no time limit, and to be asked for a password, run `{}`. ",
+                fetches.join("`, `")
+            ),
+        };
+        crate::refuse!(
+            RefusalKind::RemotesUnconfirmed,
+            "{}{repo}: {situation}, but rwv could not ask every remote ({}), so it cannot tell \
+             whether they have what the last fetch does not account for:{all}{}{to_ask}{}",
+            cause.preface(),
+            unanswered_lines(&unanswered),
+            match nested.is_empty() {
+                true => ". ",
+                false => "",
+            },
+            cause.when_unconfirmed(workspace, repo)
+        );
     }
     if !unanswered.is_empty() {
         let whose = match removed {
@@ -2993,7 +3273,7 @@ fn judge_stores(
     };
     crate::refuse!(
         RefusalKind::DroppedRepoHasUniqueCommits,
-        "{}{repo}: {situation}, but {}{separator}removing {} removes all of it. {}; or {}: `{}`",
+        "{}{repo}: {situation}, but {}{separator}removing {} removes all of it. {}{}",
         cause.preface(),
         goes.join("; and "),
         match removed {
@@ -3017,11 +3297,14 @@ fn judge_stores(
             workspace,
             repo
         ),
-        match held.nested.is_empty() {
-            true => "remove it with them",
-            false => "let all of it go for good",
-        },
-        cause.discarding(workspace, repo)
+        cause.or_discarding(
+            match held.nested.is_empty() {
+                true => "remove it with them",
+                false => "let all of it go for good",
+            },
+            workspace,
+            repo
+        )
     );
 }
 
@@ -3082,24 +3365,25 @@ fn refuse_stopped_in(
     stopped.into_result()
 }
 
-/// The remotes `store` records a url for, each with what it has now; or, of
-/// those that did not answer, why.
+/// `remotes` of `store`, each with what it has now; or, of those that did not
+/// answer, why.
 fn ask_remotes(
     store: &crate::vcs::Store,
-    view: &crate::vcs::StoreView,
+    remotes: &[RemoteHandle],
+    by: Option<std::time::Instant>,
 ) -> Result<Vec<(RemoteHandle, RemoteRefs)>, Vec<String>> {
     let mut answers = Vec::new();
     let mut unanswered = Vec::new();
-    for remote in view.remotes.iter().filter(|r| !r.urls.is_empty()) {
-        match store.ask_remote(&remote.handle) {
-            Ok(refs) => answers.push((remote.handle.clone(), refs)),
+    for remote in remotes {
+        match store.ask_remote(remote, by) {
+            Ok(refs) => answers.push((remote.clone(), refs)),
             Err(VcsError::Failed { detail, .. }) => {
                 let cause: Vec<&str> = detail.lines().map(str::trim).collect();
                 let cause = cause.into_iter().filter(|l| !l.is_empty());
                 let cause = cause.collect::<Vec<_>>().join("; ");
-                unanswered.push(format!("{}: {cause}", remote.handle));
+                unanswered.push(format!("{remote}: {cause}"));
             }
-            Err(e) => unanswered.push(format!("{}: {e:#}", remote.handle)),
+            Err(e) => unanswered.push(format!("{remote}: {e:#}")),
         }
     }
     match unanswered.is_empty() {
@@ -3109,7 +3393,12 @@ fn ask_remotes(
 }
 
 /// The checkout's own store at `dest`, its remotes fetched as `rwv fetch` does.
-fn ask_own(vcs: &dyn Vcs, views: &crate::views::Views, dest: &Path) -> Asked {
+fn ask_own(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dest: &Path,
+    run: &crate::vcs::RunRemoves,
+) -> Asked {
     let mut unanswered = Vec::new();
     match crate::fetch::pruning_fetch(vcs, views, dest, None) {
         Ok(fetched) => {
@@ -3119,67 +3408,154 @@ fn ask_own(vcs: &dyn Vcs, views: &crate::views::Views, dest: &Path) -> Asked {
         Err(e) => unanswered.push(format!("its remotes: {e:#}")),
     }
     let mut remotes = RemotesHold::as_fetched();
-    let mut held = || -> anyhow::Result<Holds> {
-        let store = vcs.open_store(dest)?;
-        let view = store.view()?;
-        if unanswered.is_empty()
-            && !crate::vcs::held_beyond(&store, &view, &remotes)?
-                .refs
-                .is_empty()
-        {
-            match ask_remotes(&store, &view) {
-                Ok(answers) => remotes
-                    .answered
-                    .extend(answers.into_iter().flat_map(|(_, refs)| refs.ids)),
-                Err(causes) => unanswered.extend(causes),
-            }
-        }
-        let held = crate::vcs::held_beyond(&store, &view, &remotes)?;
-        Ok(Holds {
-            own: held.refs.into_iter().map(|(held, _)| held).collect(),
-            nested: Vec::new(),
-        })
-    };
-    let holds = held();
+    let mut holds = own_holds(vcs, dest, run, &remotes);
+    // The fetch drops only a branch its settings have it look for, so what is
+    // there now is asked for as well.
+    if unanswered.is_empty() {
+        let mut asked = || -> Result<(), Vec<String>> {
+            let failed = |e: VcsError| vec![format!("its remotes: {e:#}")];
+            let store = vcs.open_store(dest).map_err(failed)?;
+            let left = RemotesLeft::read(&store, Some(run)).map_err(failed)?;
+            let all = with_a_url(&left.view);
+            count_answers(vcs, &store, &left, all, None, &mut remotes, |remotes| {
+                holds = own_holds(vcs, dest, run, remotes);
+                holds.as_ref().is_ok_and(Holds::has_refs)
+            })
+        };
+        unanswered.extend(asked().err().into_iter().flatten());
+    }
     Asked {
         unanswered,
+        remotes,
         holds,
         as_fetched: None,
     }
 }
 
-/// A store nested in the checkout at `dest`. Its remotes are asked what they
-/// have, and only where that does not settle it is it brought their branches'
-/// commits; none of its refs moves.
-fn ask_nested(vcs: &dyn Vcs, dest: &Path, nested: &NestedStore) -> Asked {
+/// Have `remotes` count what each of `some`, remotes of `store`, answers now.
+/// Only where `is_left` says that this leaves something is the store brought
+/// their branches' commits, and `is_left` asked again.
+fn count_answers(
+    vcs: &dyn Vcs,
+    store: &crate::vcs::Store,
+    left: &RemotesLeft,
+    some: Vec<RemoteHandle>,
+    by: Option<std::time::Instant>,
+    remotes: &mut RemotesHold,
+    mut is_left: impl FnMut(&RemotesHold) -> bool,
+) -> Result<(), Vec<String>> {
+    let answers = ask_remotes(store, &some, by)?;
+    left.count(vcs, answers.clone(), remotes)
+        .map_err(|e| vec![format!("its remotes: {e:#}")])?;
+    if !is_left(remotes) {
+        return Ok(());
+    }
+    let is_cut = |remote: &RemoteHandle| left.cut.iter().any(|(cut, _)| cut == remote);
+    for (remote, refs) in answers.iter().filter(|(remote, _)| !is_cut(remote)) {
+        store
+            .bring_commits(remote, &refs.branches, by)
+            .map_err(|e| vec![format!("{remote}: {e:#}")])?;
+        remotes.brought.extend(refs.branches.iter().cloned());
+    }
+    is_left(remotes);
+    Ok(())
+}
+
+/// What the checkout's own store at `dest` holds that `remotes` have not.
+fn own_holds(
+    vcs: &dyn Vcs,
+    dest: &Path,
+    run: &crate::vcs::RunRemoves,
+    remotes: &RemotesHold,
+) -> anyhow::Result<Holds> {
+    let store = vcs.open_store(dest)?;
+    let view = RemotesLeft::read(&store, Some(run))?.view;
+    Ok(Holds {
+        own: crate::vcs::held_beyond(&store, &view, remotes)?.refs,
+        nested: Vec::new(),
+    })
+}
+
+fn with_a_url(view: &crate::vcs::StoreView) -> Vec<RemoteHandle> {
+    let remotes = view.remotes.iter().filter(|r| !r.urls.is_empty());
+    remotes.map(|r| r.handle.clone()).collect()
+}
+
+/// Which remotes of a nested store are asked. One that is a directory of this
+/// machine always is, which takes no network.
+#[derive(Clone, Copy)]
+enum Ask {
+    /// Each, however long it takes.
+    EachRemote,
+    /// Each, until `by`, and only where what was last fetched leaves something
+    /// a remote may have.
+    OfWhatIsLeft { by: std::time::Instant },
+    /// Those that are a directory of this machine alone, until `by`.
+    ThoseHere { by: std::time::Instant },
+}
+
+/// How long the clones in a checkout, asked side by side, have for an answer.
+const CLONES_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// A store nested in the checkout at `dest`. Where `ask` has its remotes asked,
+/// they are asked what they have, and only where that does not settle it is it
+/// brought their branches' commits; none of its refs moves.
+fn ask_nested(
+    vcs: &dyn Vcs,
+    dest: &Path,
+    run: &crate::vcs::RunRemoves,
+    nested: &NestedStore,
+    ask: Ask,
+) -> Asked {
+    let read = |remotes: &RemotesHold| NestedHolds::read(vcs, dest, Some(run), nested, remotes);
     let mut remotes = RemotesHold::as_fetched();
     let mut unanswered = Vec::new();
-    let as_fetched = NestedHolds::read(vcs, dest, nested, &remotes);
-    let read = |remotes: &RemotesHold| NestedHolds::read(vcs, dest, nested, remotes);
-    let mut holds = as_fetched.clone();
-    if nested.goes == NestedGoes::Store && as_fetched.unread.is_none() {
+    let mut holds = read(&remotes);
+    // The checkout's removal reads it once more, and by then a remote of this
+    // machine may be gone with a checkout removed before.
+    let as_fetched = NestedHolds::read(vcs, dest, None, nested, &remotes);
+    let may_be_on_a_remote =
+        |(held, _): &(HeldAlone, _)| held.kind != crate::vcs::HeldKind::SetAsideEdits;
+    let by = match ask {
+        Ask::EachRemote => None,
+        Ask::OfWhatIsLeft { by } | Ask::ThoseHere { by } => Some(by),
+    };
+    if nested.has_a_store() && holds.unread.is_none() {
         let mut asked = || -> Result<(), Vec<String>> {
             let failed = |e: VcsError| vec![format!("its remotes: {e:#}")];
             let store = vcs.open_store(&dest.join(&nested.store)).map_err(failed)?;
-            let view = store.view().map_err(failed)?;
-            let answers = ask_remotes(&store, &view)?;
-            remotes.as_fetched = false;
-            remotes.answered = answers
-                .iter()
-                .flat_map(|(_, refs)| refs.ids.iter().cloned())
-                .collect();
-            holds = read(&remotes);
-            if holds.refs.is_empty() {
-                return Ok(());
+            let left = RemotesLeft::read(&store, Some(run)).map_err(failed)?;
+            let (here, elsewhere): (Vec<_>, Vec<_>) = with_a_url(&left.view)
+                .into_iter()
+                .partition(|remote| left.here.contains(remote));
+            if nested.goes == NestedGoes::Store && !left.unsettled.is_empty() {
+                remotes.asked.extend(left.unsettled.iter().cloned());
+                holds = read(&remotes);
             }
-            for (remote, refs) in &answers {
-                store
-                    .bring_commits(remote, &refs.branches)
-                    .map_err(|e| vec![format!("{remote}: {e:#}")])?;
-                remotes.brought.extend(refs.branches.iter().cloned());
+            let mut ask_of = |some: Vec<RemoteHandle>, holds: &mut NestedHolds| {
+                count_answers(vcs, &store, &left, some, by, &mut remotes, |remotes| {
+                    *holds = read(remotes);
+                    !holds.refs.is_empty()
+                })
+            };
+            if !here.is_empty() {
+                // Named so where one of these gives no answer.
+                let unread = here.iter().chain(&left.unsettled);
+                holds = read(&RemotesHold {
+                    asked: unread.cloned().collect(),
+                    ..RemotesHold::as_fetched()
+                });
+                ask_of(here, &mut holds)?;
             }
-            holds = read(&remotes);
-            Ok(())
+            let asks = match ask {
+                Ask::EachRemote => nested.goes == NestedGoes::Store,
+                Ask::OfWhatIsLeft { .. } => holds.refs.iter().any(may_be_on_a_remote),
+                Ask::ThoseHere { .. } => false,
+            };
+            match asks && !elsewhere.is_empty() {
+                true => ask_of(elsewhere, &mut holds),
+                false => Ok(()),
+            }
         };
         if let Err(causes) = asked() {
             let dir = crate::path_spelling::weave_relative(&nested.dir);
@@ -3188,15 +3564,12 @@ fn ask_nested(vcs: &dyn Vcs, dest: &Path, nested: &NestedStore) -> Asked {
                 false => "clone",
             };
             unanswered.extend(causes.into_iter().map(|c| format!("{kind} {dir}: {c}")));
-            holds = as_fetched.clone();
         }
     }
     Asked {
         unanswered,
-        holds: Ok(Holds {
-            own: Vec::new(),
-            nested: vec![holds],
-        }),
+        remotes,
+        holds: Ok(Holds::of_nested(holds)),
         as_fetched: Some(as_fetched),
     }
 }
@@ -3215,12 +3588,23 @@ fn stores_removed_with(
     discard: Option<DiscardUnpublishedConsent>,
 ) -> anyhow::Result<Vec<RemovedStore>> {
     let situation = cause.situation();
-    let nested = views
-        .store_handle(vcs, dest)
-        .and_then(|handle| match handle.nested() {
-            Some(nested) => nested.removed_with(dest),
-            None => Ok(Vec::new()),
-        });
+    let list = || {
+        let store = views.store_handle(vcs, dest)?;
+        let nested = store.nested().map(|nested| nested.removed_with(dest));
+        nested.unwrap_or_else(|| Ok(Vec::new()))
+    };
+    let nested = match list() {
+        // The directories did not list, as against a VCS that ran and failed.
+        Err(VcsError::Failed { ran: false, .. }) if cause.may_open_directories() => {
+            crate::workweave::open_for_removal(
+                dest,
+                &format!("the checkout of {repo}"),
+                &cause.line(workspace, repo, &[]),
+            )?;
+            list()
+        }
+        listed => listed,
+    };
     let nested = match (nested, discard) {
         (Ok(nested), _) => nested,
         (Err(e), Some(_)) => {
@@ -3234,10 +3618,15 @@ fn stores_removed_with(
         (Err(e), None) => crate::refuse!(
             RefusalKind::DroppedRepoHasUniqueCommits,
             "{}{repo}: {situation}, but the stores nested inside its checkout could not be \
-             listed ({e:#}), so whether they hold what no remote has cannot be told; or remove it \
-             with them: `{}`",
+             listed ({e:#}), so whether they hold what no remote has cannot be told{}",
             cause.preface(),
-            cause.discarding(workspace, repo)
+            match cause.may_open_directories() {
+                true => cause.or_discarding("remove it with them", workspace, repo),
+                false => format!(
+                    ". Open to this user what does not list, or move it away, then {}",
+                    cause.rerun(workspace, repo)
+                ),
+            }
         ),
     };
     let own = (removed == StoresRemoved::OwnAndNested).then_some(RemovedStore::Own);
@@ -3264,8 +3653,10 @@ fn publishing(
 ) -> Publishing {
     let listed = match cause {
         RemovalCause::DroppedFromLock => false,
-        RemovalCause::RemoveDelete { listed } => listed,
-        RemovalCause::WorkweaveDelete(_) | RemovalCause::Retire => true,
+        RemovalCause::RemoveDelete { listed, .. } => listed,
+        RemovalCause::WorkweaveDelete(..) | RemovalCause::Retire(_) | RemovalCause::Undo { .. } => {
+            true
+        }
     };
     if listed {
         return Publishing::RwvPush;
@@ -3316,7 +3707,7 @@ fn publishing(
 /// publish it, commit what was set aside, and drop the restore points, named.
 fn publish_or_drop(
     repo_path: &str,
-    held: &Holds,
+    held: &HeldAll,
     publishing: &Publishing,
     onto_a_branch: &str,
 ) -> String {
@@ -10598,12 +10989,20 @@ fn retire_workweave_after_landing(
     discard_unrecognized: Option<DiscardUnrecognizedConsent>,
     before_delete: impl FnOnce(),
 ) -> anyhow::Result<RetiredWorkweave> {
-    let resume = op_state::resume_command(op_state::OpVerb::Land);
+    let given = given_flags(&[
+        ("--discard-unlanded", discard_unlanded.is_some()),
+        ("--discard-unpublished", discard_unpublished.is_some()),
+        ("--discard-unrecognized", discard_unrecognized.is_some()),
+    ]);
+    let resume = RemovalCause::Retire(&given).line(workweave_dir, "", &[]);
 
     // Reload manifest post-Phase 3 so we see any repos newly added by sync.
     let manifest_path = cwd_project_dir.join(Manifest::FILE_NAME);
     let manifest =
         Manifest::from_path(&manifest_path).context("--retire: failed to reload manifest")?;
+
+    let then = RemovalCause::Retire(&given).rerun(workweave_dir, "");
+    crate::workweave::refuse_unlinked_members(workweave_dir, &manifest, &then)?;
 
     // Reuse the shared dirty-path check. Any dirty worktree blocks retire.
     let mut dirty = Report::default();
@@ -17235,7 +17634,10 @@ mod tests {
             &views,
             &ctx,
             &dropped(),
-            RemovalCause::RemoveDelete { listed: true },
+            RemovalCause::RemoveDelete {
+                listed: true,
+                given: &[],
+            },
             Some(DiscardUnpublishedConsent::granted()),
         )
         .unwrap();
@@ -17282,7 +17684,10 @@ mod tests {
             &crate::views::Views::new(),
             &ctx,
             &dropped(),
-            RemovalCause::RemoveDelete { listed: true },
+            RemovalCause::RemoveDelete {
+                listed: true,
+                given: &[],
+            },
             Some(DiscardUnpublishedConsent::granted()),
         )
         .expect("consent lets what the submodule store holds go")
@@ -17302,6 +17707,7 @@ mod tests {
         let (ctx, store, _project) = primary_with_cloned_store(tmp.path());
         let inner = store.join("inner");
         init_repo(&inner);
+        git(&inner, &["commit", "--allow-empty", "-qm", "only here"]);
         git(&store, &["add", "inner"]);
         git(&store, &["commit", "-qm", "embed inner"]);
 
@@ -17312,9 +17718,10 @@ mod tests {
             &dropped(),
         )
         .expect_err("the nested repository is its own store and goes with the clone");
+        let msg = format!("{err:#}");
         assert!(
-            format!("{err:#}").contains("submodule inner: 1 commit (branch main)"),
-            "got:\n{err:#}"
+            msg.contains("submodule inner: ") && msg.contains("(branch main)\n"),
+            "got:\n{msg}"
         );
         assert!(store.exists());
     }

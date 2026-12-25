@@ -373,11 +373,24 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("push")
     }
 
-    fn ask_remote(&self, _remote: &RemoteHandle) -> Result<crate::vcs::RemoteRefs, VcsError> {
+    fn fetched_from(&self, _remote: &RemoteHandle) -> Result<crate::vcs::FetchedFrom, VcsError> {
+        unsupported("fetched_from")
+    }
+
+    fn ask_remote(
+        &self,
+        _remote: &RemoteHandle,
+        _by: Option<std::time::Instant>,
+    ) -> Result<crate::vcs::RemoteRefs, VcsError> {
         unsupported("ask_remote")
     }
 
-    fn bring_commits(&self, _remote: &RemoteHandle, _ids: &[CommitId]) -> Result<(), VcsError> {
+    fn bring_commits(
+        &self,
+        _remote: &RemoteHandle,
+        _ids: &[CommitId],
+        _by: Option<std::time::Instant>,
+    ) -> Result<(), VcsError> {
         unsupported("bring_commits")
     }
 

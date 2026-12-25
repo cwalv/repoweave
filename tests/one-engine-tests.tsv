@@ -98,6 +98,9 @@ vcs vcs_errors_claims_test::git_that_stops_starting_mid_run_is_vcs_failed_with_t
 weave jj_killed_checkout_test	jj	holds: weave linked_checkout_kill_test (a making and a removal killed, and what a person did there since; git finishes each as it was recorded and names it in status)
 weave leave_test::a_write_cut_short_in_a_checkout_refuses_until_it_is_finished	git	holds: lib jj::leave_tests::a_write_cut_short_is_ended_before_the_store_goes (the write is ended and nothing is lost; the jj engine ends it itself, so nothing refuses)
 weave leave_test::on_jj	jj	holds: weave leave_test::a_repository_that_is_left_keeps_its_edits_and_worktrees_and_loses_rwvs_log (what stays and what of rwv's goes; not the commits only jj lists, the log's entries or the lock on the store, which only the jj engine makes)
+weave nested_clone_removal_test::an_edit_kept_from_beside_a_repository_is_never_said_to_be_missing	git	holds: weave nested_clone_removal_test::an_edit_a_cut_removal_kept_is_never_said_to_be_missing (of a member's checkout; on jj the log ends a cut removal before the next verb begins, so three of them never add up)
+weave nested_clone_removal_test::clones_a_removal_of_0_28_2_left_in_pieces_go_by_the_printed_line	git	none: what 0.28.2 wrote into the mark git's engine leaves of a cut removal; the jj engine leaves none
+weave nested_clone_removal_test::work_made_once_a_cut_removal_is_taken_up_stays	git	holds: weave nested_clone_removal_test::a_clone_made_after_the_person_was_asked_stays (within one run; the jj engine takes up no cut removal)
 
 # What the tests that wait for a step of the git engine, or kill or count its git, promise.
 

@@ -2,7 +2,7 @@
 //! the drift a move of its branch left there, and an operation stopped in it;
 //! and whether that holds back a verb about to move it.
 
-use crate::diagnosis::{ChoiceId, Form, Judged, Judging, Report, State};
+use crate::diagnosis::{ChoiceId, Form, Judged, Judging, Report, Repositories, State};
 use crate::vcs::{
     CheckoutView, CommitId, Edit, Held, Holds, LeftBehind, NestedStanding, PathStanding, SetBack,
     Vcs, VcsError,
@@ -1806,6 +1806,22 @@ pub fn settle_project_drift(
     report.into_result()
 }
 
+/// Whether `edit` is a repository somebody put into the checkout at `dir`,
+/// which the VCS lists as one untracked path.
+pub(crate) fn is_repository(dir: &Path, edit: &Edit) -> bool {
+    !edit.is_tracked() && crate::git::store_path_in(&dir.join(&edit.path)).exists()
+}
+
+/// Which of `edits`, in `dir`, are repositories somebody put there.
+fn repositories_in(dir: &Path, edits: &[Edit]) -> Repositories {
+    let is_one = |edit: &Edit| is_repository(dir, edit);
+    match (edits.iter().all(is_one), edits.iter().any(is_one)) {
+        (true, _) => Repositories::All,
+        (false, true) => Repositories::Some,
+        (false, false) => Repositories::None,
+    }
+}
+
 /// Edits nothing else the checkout holds keeps from a commit: a submodule
 /// that only stands at another commit, or the files a commit or a set-aside
 /// takes.
@@ -1823,6 +1839,7 @@ fn dirty(vcs: &dyn Vcs, views: &Views, repo: &str, dir: &Path, edits: &[Edit]) -
     judging
         .reference_files(reference)
         .untracked_files(edits.iter().any(|edit| !edit.is_tracked()))
+        .repositories(repositories_in(dir, edits))
         .listing(files)
 }
 

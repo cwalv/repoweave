@@ -396,20 +396,21 @@ pub fn unpushed_on_each(
 /// What a store's remotes count as holding.
 #[derive(Debug, Clone, Default)]
 pub struct RemotesHold {
-    /// Their branches as last fetched, too.
-    pub as_fetched: bool,
+    /// Those that were asked, so that their branches as last fetched count no
+    /// more.
+    pub asked: HashSet<RemoteHandle>,
     /// The id each of their refs names, as they answered just now.
     pub answered: HashSet<String>,
     /// Commits of theirs the store was brought since.
     pub brought: Vec<CommitId>,
+    /// The id of each thing held by one with a cut history, which says nothing
+    /// of what that reaches.
+    pub without_history: HashSet<String>,
 }
 
 impl RemotesHold {
     pub fn as_fetched() -> Self {
-        Self {
-            as_fetched: true,
-            ..Self::default()
-        }
+        Self::default()
     }
 }
 
@@ -446,7 +447,6 @@ pub fn held_beyond(
 ) -> Result<HeldBeyond, VcsError> {
     let fetched = view.remotes.iter().filter(|r| !r.urls.is_empty());
     let copy_names: HashSet<String> = fetched
-        .clone()
         .flat_map(|r| r.copies.keys().map(move |b| format!("{}/{b}", r.handle)))
         .collect();
     let candidates: Vec<(HeldAlone, Named)> = everything_held(store, view)?
@@ -459,10 +459,14 @@ pub fn held_beyond(
             .into_iter()
             .filter(|tip| remotes.answered.contains(tip.as_str())),
     );
-    if remotes.as_fetched {
-        counted.extend(fetched.flat_map(|r| r.copies.values().cloned()));
-    }
+    counted.extend(copies_of_the_unasked(view, remotes));
     let mut unreached = unreached(store, &candidates, counted)?;
+    let mut leads_beyond = HashSet::new();
+    if !remotes.without_history.is_empty() {
+        let all = unreached.clone();
+        unreached.retain(|id, _| !remotes.without_history.contains(id.as_str()));
+        leads_beyond = descendants_of(&unreached, &all);
+    }
     // The refs a log keeps name every commit it ever wrote, blank ones too.
     let kept = view.others.values().filter(|o| o.kind == OtherKind::Listed);
     let kept: HashSet<&CommitId> = kept.filter_map(|other| other.names.commit()).collect();
@@ -488,7 +492,10 @@ pub fn held_beyond(
     let refs = candidates
         .iter()
         .filter(|(held, named)| match named {
-            Named::Object { id, .. } => !remotes.answered.contains(id),
+            Named::Object { id, .. } => {
+                !remotes.answered.contains(id) && !remotes.without_history.contains(id)
+            }
+            Named::Commit(tip) if leads_beyond.contains(tip) => true,
             Named::Commit(tip) => {
                 unreached.contains_key(tip)
                     && (!only_stands_for(held.kind) || !held_tips.contains(tip))
@@ -503,6 +510,144 @@ pub fn held_beyond(
         refs,
         commits: unreached.len(),
     })
+}
+
+fn copies_of_the_unasked<'a>(
+    view: &'a StoreView,
+    remotes: &'a RemotesHold,
+) -> impl Iterator<Item = CommitId> + 'a {
+    view.remotes
+        .iter()
+        .filter(|r| !r.urls.is_empty() && !remotes.asked.contains(&r.handle))
+        .flat_map(|r| r.copies.values().cloned())
+}
+
+/// Those of `all` outside `these` that reach one of `these`.
+fn descendants_of(
+    these: &HashMap<CommitId, CommitInfo>,
+    all: &HashMap<CommitId, CommitInfo>,
+) -> HashSet<CommitId> {
+    let mut children: HashMap<&CommitId, Vec<&CommitId>> = HashMap::new();
+    for commit in all.values() {
+        for parent in &commit.parents {
+            children.entry(parent).or_default().push(&commit.id);
+        }
+    }
+    let mut found = HashSet::new();
+    let mut next: Vec<&CommitId> = these.keys().collect();
+    while let Some(id) = next.pop() {
+        for child in children.get(id).into_iter().flatten().copied() {
+            if !these.contains_key(child) && found.insert(child.clone()) {
+                next.push(child);
+            }
+        }
+    }
+    found
+}
+
+/// What the remotes that stay hold of all the stores one run removes, each
+/// asked by the store that has it for a remote.
+#[derive(Debug, Default)]
+pub struct Pool {
+    /// What they answered now. Of these all they reach is held as well.
+    answered: HashSet<String>,
+    /// What they had as last fetched. Another store may have heard since that
+    /// it is gone, so it says nothing of what somebody made.
+    last_fetched: HashSet<String>,
+    without_history: HashSet<String>,
+}
+
+impl Pool {
+    /// Add what the remotes of the store `view` is of hold, counted as
+    /// `remotes` says. Those of a store that `only_fetched` had all of it.
+    pub fn add(&mut self, view: &StoreView, remotes: &RemotesHold, only_fetched: bool) {
+        let id = |id: CommitId| id.as_str().to_owned();
+        self.answered.extend(remotes.answered.iter().cloned());
+        self.answered
+            .extend(remotes.brought.iter().cloned().map(id));
+        self.without_history
+            .extend(remotes.without_history.iter().cloned());
+        self.last_fetched
+            .extend(copies_of_the_unasked(view, remotes).map(id));
+        if only_fetched {
+            let all = view.every_ref().into_iter();
+            self.last_fetched.extend(all.map(|(_, named)| match named {
+                Named::Commit(commit) => id(commit),
+                Named::Object { id, .. } => id,
+            }));
+        }
+    }
+
+    /// `remotes`, those of a store that is left with `refs`, with what the pool
+    /// holds of these. A commit is held where one of `stores` has both it and
+    /// an id of the pool that reaches it. One that does not read shows nothing.
+    /// What was last fetched counts for a store that `only_fetched` alone.
+    pub fn count_for(
+        &self,
+        stores: &[Store],
+        refs: &[(HeldAlone, Named)],
+        only_fetched: bool,
+        mut remotes: RemotesHold,
+    ) -> RemotesHold {
+        let last_fetched = self.last_fetched.iter().filter(|_| only_fetched);
+        let of_pool: HashSet<&String> = self.answered.iter().chain(last_fetched).collect();
+        remotes.answered.extend(of_pool.iter().copied().cloned());
+        remotes
+            .without_history
+            .extend(self.without_history.iter().cloned());
+        let tips: Vec<CommitId> = of_pool
+            .into_iter()
+            .flat_map(|id| CommitId::parse(id))
+            .collect();
+        let mut left: BTreeSet<CommitId> = commits_of(refs).into_iter().collect();
+        for store in stores {
+            if left.is_empty() {
+                break;
+            }
+            if let Ok(held) = reached_in(store, &left, &tips) {
+                left.retain(|id| !held.contains(id));
+                remotes.brought.extend(held);
+            }
+        }
+        remotes
+    }
+}
+
+/// Those of `of` that `store` has and that one of `tips` it has reaches.
+fn reached_in(
+    store: &Store,
+    of: &BTreeSet<CommitId>,
+    tips: &[CommitId],
+) -> Result<Vec<CommitId>, VcsError> {
+    let history = store.history();
+    let to: Vec<CommitId> = of.iter().cloned().collect();
+    let to: Vec<CommitId> = history.held(&to)?.into_iter().collect();
+    if to.is_empty() {
+        return Ok(Vec::new());
+    }
+    let excluding: Vec<CommitId> = history.held(tips)?.into_iter().collect();
+    let beyond = history.commits(&Range {
+        to: to.clone(),
+        excluding,
+        ..Range::default()
+    })?;
+    let beyond: HashSet<CommitId> = beyond.into_iter().map(|commit| commit.id).collect();
+    Ok(to.into_iter().filter(|id| !beyond.contains(id)).collect())
+}
+
+/// The id of everything `named` are, and of each commit they reach in `store`.
+pub fn all_reached(store: &Store, named: &HashSet<String>) -> Result<HashSet<String>, VcsError> {
+    let ids: Vec<CommitId> = named.iter().flat_map(|id| CommitId::parse(id)).collect();
+    let to: Vec<CommitId> = store.history().held(&ids)?.into_iter().collect();
+    let mut all = named.clone();
+    if !to.is_empty() {
+        let reached = store.history().commits(&Range {
+            to,
+            ..Range::default()
+        })?;
+        all.extend(reached.into_iter().map(|c| c.id.as_str().to_owned()));
+    }
+    Ok(all)
 }
 
 /// Whether `commit` changes nothing its only parent, or none, holds.

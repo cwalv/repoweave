@@ -523,7 +523,7 @@ impl std::fmt::Display for RecordedRemote {
 
 /// git's reading of a remote with no `://`: a local path unless a `:` comes
 /// before any `/`, which makes it SCP-style `host:path`.
-fn names_a_local_path(text: &str) -> bool {
+pub(crate) fn names_a_local_path(text: &str) -> bool {
     if text.contains("://") {
         return false;
     }

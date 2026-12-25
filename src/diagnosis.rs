@@ -2938,12 +2938,14 @@ impl State {
             untracked: false,
             reference: false,
             removes_store: false,
+            repositories: Repositories::None,
             without_at: Vec::new(),
             verb: None,
             only: None,
             only_forms: None,
             stopped: None,
             without: Vec::new(),
+            given: Vec::new(),
             bindings: BTreeMap::new(),
             command_paths: BTreeMap::new(),
             places: BTreeMap::new(),
@@ -3047,6 +3049,8 @@ pub enum ChoiceId {
     BranchSubmodule,
     RecordSubmodule,
     EndSubmoduleOperation,
+    MoveRepositoriesOut,
+    JudgeRepositories,
     CommitEdits,
     NameLandedOn,
     MergeBranchIn,
@@ -3565,6 +3569,17 @@ impl ChoiceId {
                 phrase: "finish or abandon the operation in progress in the submodule first",
                 keeps_work: "nothing moves the submodule until it ends",
             },
+            Self::MoveRepositoriesOut => &ChoiceRow {
+                id: None,
+                phrase: "move each repository listed out of the checkout: a commit or a \
+                         set-aside here holds none of its files",
+                keeps_work: "it stands elsewhere, whole",
+            },
+            Self::JudgeRepositories => &ChoiceRow {
+                id: None,
+                phrase: "let the repositories listed go with the checkout",
+                keeps_work: "the delete still refuses over one that holds what no remote has",
+            },
             Self::FreeBranchThenMerge => &ChoiceRow {
                 id: None,
                 phrase: "check the branch it left, named in the subject, out of the other \
@@ -3777,6 +3792,8 @@ pub enum Form {
     C13CommitUntracked,
     C13WorkweaveDelete,
     C13CommitWorkweaveDelete,
+    MoveRepositoriesOut,
+    RepositoriesWorkweaveDelete,
     C14Keep,
     C14Return,
     C15,
@@ -3918,7 +3935,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 156] = [
+    pub const ALL: [Form; 158] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3963,6 +3980,8 @@ impl Form {
         Self::C13CommitUntracked,
         Self::C13WorkweaveDelete,
         Self::C13CommitWorkweaveDelete,
+        Self::MoveRepositoriesOut,
+        Self::RepositoriesWorkweaveDelete,
         Self::C14Keep,
         Self::C14Return,
         Self::C15,
@@ -4366,13 +4385,31 @@ impl Form {
             },
             Self::C13WorkweaveDelete => &FormRow {
                 choice: C::C13,
-                steps: &[Rwv("rwv workweave delete <ww> --discard-uncommitted")],
+                steps: &[Rwv(
+                    "rwv workweave delete <ww> --project <project> --discard-uncommitted",
+                )],
                 at: W::Primary,
                 shipped: true,
             },
             Self::C13CommitWorkweaveDelete => &FormRow {
                 choice: C::CommitEdits,
-                steps: &[Rwv("rwv workweave delete <ww> --discard-uncommitted")],
+                steps: &[Rwv(
+                    "rwv workweave delete <ww> --project <project> --discard-uncommitted",
+                )],
+                at: W::Primary,
+                shipped: true,
+            },
+            Self::MoveRepositoriesOut => &FormRow {
+                choice: C::MoveRepositoriesOut,
+                steps: &[],
+                at: W::Checkout,
+                shipped: true,
+            },
+            Self::RepositoriesWorkweaveDelete => &FormRow {
+                choice: C::JudgeRepositories,
+                steps: &[Rwv(
+                    "rwv workweave delete <ww> --project <project> --discard-uncommitted",
+                )],
                 at: W::Primary,
                 shipped: true,
             },
@@ -5226,6 +5263,16 @@ impl Form {
         }
     }
 
+    /// The form a refusal prints where the table lists this one and all the
+    /// edits are repositories somebody put into the checkout.
+    fn for_repositories(self) -> Self {
+        match self {
+            Self::C13WorkweaveDelete => Self::RepositoriesWorkweaveDelete,
+            form if form.takes_all_edits() => Self::MoveRepositoriesOut,
+            form => form,
+        }
+    }
+
     /// The forms a refusal of a `reference` member's edits prints where the
     /// table lists this one: its role holds no local changes, so the edits are
     /// set aside or the member stops being `reference`.
@@ -5332,6 +5379,14 @@ pub fn fact_text(fact: &Fact) -> String {
     }
 }
 
+/// Which of a checkout's edits are repositories somebody put into it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repositories {
+    None,
+    Some,
+    All,
+}
+
 /// A repo being judged: its state and what the state names, and the values
 /// its choices' placeholders take.
 #[must_use]
@@ -5349,12 +5404,14 @@ pub struct Judging {
     untracked: bool,
     reference: bool,
     removes_store: bool,
+    repositories: Repositories,
     without_at: Vec<Where>,
     verb: Option<&'static str>,
     only: Option<Vec<ChoiceId>>,
     only_forms: Option<Vec<Form>>,
     stopped: Option<StoppedKind>,
     without: Vec<ChoiceId>,
+    given: Vec<&'static str>,
     bindings: BTreeMap<&'static str, String>,
     command_paths: BTreeMap<&'static str, String>,
     places: BTreeMap<&'static str, PathBuf>,
@@ -5403,6 +5460,23 @@ impl Judging {
         self
     }
 
+    /// The flags the refusing verb was run with, which each line that runs it
+    /// again repeats.
+    pub fn given(mut self, flags: &[&'static str]) -> Self {
+        self.given = flags.to_vec();
+        self
+    }
+
+    fn with_given(&self, line: String) -> String {
+        let runs_it_again = self
+            .verb
+            .is_some_and(|verb| line.starts_with(&format!("rwv {verb} ")));
+        match runs_it_again {
+            true => format!("{line}{}", flags_after(&self.given)),
+            false => line,
+        }
+    }
+
     /// Print only the forms of these choices. The state's row says what it can
     /// offer; this narrows it where the judging knows which of them hold.
     pub fn only(mut self, choices: &[ChoiceId]) -> Self {
@@ -5415,6 +5489,13 @@ impl Judging {
         self.listing([format!(
             "a commit on {branch} that makes its rwv.toml parse fixes it"
         )])
+    }
+
+    /// Which of the edits are repositories somebody put into the checkout, of
+    /// which neither a commit nor a set-aside there takes a file.
+    pub fn repositories(mut self, which: Repositories) -> Self {
+        self.repositories = which;
+        self
     }
 
     /// The refusal stands in front of removing the repo's only store, so no
@@ -5708,6 +5789,7 @@ impl Judging {
             .filter(|(verb, _)| Some(*verb) == self.verb)
             .map(|(_, form)| form);
         let mut forms: Vec<Form> = Vec::new();
+        let mut leaves_repositories = false;
         for form in row
             .offers
             .iter()
@@ -5718,6 +5800,12 @@ impl Judging {
                 (true, Form::C13) => Form::C13Untracked,
                 _ => form,
             };
+            let form = match self.repositories {
+                Repositories::All => form.for_repositories(),
+                Repositories::Some | Repositories::None => form,
+            };
+            leaves_repositories |=
+                self.repositories == Repositories::Some && form.takes_all_edits();
             let form = match form.takes_all_edits() && self.is_half_made(vcs) {
                 true => Form::FinishCheckoutWrite,
                 false => form,
@@ -5737,6 +5825,9 @@ impl Judging {
             if !forms.contains(&form) {
                 forms.push(form);
             }
+        }
+        if leaves_repositories {
+            forms.push(Form::MoveRepositoriesOut);
         }
         forms.sort_by_key(|form| self.late.contains(form));
         let choices = forms
@@ -5780,7 +5871,8 @@ impl Judging {
                 run: form
                     .lines(vcs, self.verb)
                     .iter()
-                    .map(|line| for_spelled_project(fill(line, &self.command_bindings())))
+                    .map(|line| fill(line, &self.command_bindings()))
+                    .map(|line| for_spelled_project(self.with_given(line)))
                     .map(|line| match self.addressed_to(*form) {
                         Some(workspace) => in_workspace(&line, workspace),
                         None => line,
@@ -5909,10 +6001,14 @@ fn fill(template: &str, bindings: &BTreeMap<&'static str, String>) -> String {
         })
 }
 
+/// `flags` as they follow a command.
+pub(crate) fn flags_after(flags: &[&str]) -> String {
+    flags.iter().map(|flag| format!(" {flag}")).collect()
+}
+
 /// `line`, an `rwv` command, with `--project <project>` added where its verb
 /// takes the flag and the line does not give it.
-/// `line`, spelled for the project this process spells its choices for.
-fn for_spelled_project(line: String) -> String {
+pub(crate) fn for_spelled_project(line: String) -> String {
     crate::refusal::choices_spelled_for()
         .and_then(|project| spelled_for_project(&line, project))
         .unwrap_or(line)
@@ -6735,6 +6831,14 @@ fn kind_sections(axis: Axis, vcs: &dyn Vcs, vcs_name: &str) -> String {
                     "`{}`, for a removal of a clone that is the repo's only store",
                     state.name()
                 ),
+                Some(REPOSITORIES) if form == Form::MoveRepositoriesOut => format!(
+                    "`{}`, where it lists repositories put into the checkout",
+                    state.name()
+                ),
+                Some(REPOSITORIES) => format!(
+                    "`{}`, where all it lists are repositories put into the checkout",
+                    state.name()
+                ),
                 Some(REFERENCE_MEMBER) => {
                     format!("`{}`, for a member whose role is `reference`", state.name())
                 }
@@ -6770,6 +6874,13 @@ fn state_choices(state: State) -> Vec<(Option<&'static str>, Form)> {
         .iter()
         .filter(|form| form.for_store_removal() != **form)
         .map(|form| (Some(STORE_REMOVAL), form.for_store_removal()));
+    let takes_all_edits = state_row.offers.iter().any(|form| form.takes_all_edits());
+    let by_repositories = state_row
+        .offers
+        .iter()
+        .chain(state_row.verb_offers.iter().map(|(_, form)| form))
+        .filter(|form| takes_all_edits && form.for_repositories() != **form)
+        .map(|form| (Some(REPOSITORIES), form.for_repositories()));
     let by_reference = state_row
         .offers
         .iter()
@@ -6780,6 +6891,7 @@ fn state_choices(state: State) -> Vec<(Option<&'static str>, Form)> {
         .map(|(verb, form)| (verb, *form))
         .chain(by_verb)
         .chain(by_store_removal)
+        .chain(by_repositories)
         .chain(by_reference)
         .filter(|(_, f)| f.printable())
         .collect()
@@ -6813,6 +6925,12 @@ fn state_body(state: State, vcs: &dyn Vcs, vcs_name: &str) -> String {
             None => label,
             Some(STORE_REMOVAL) => {
                 format!("{label} (for a removal of a clone that is the repo's only store)")
+            }
+            Some(REPOSITORIES) if form == Form::MoveRepositoriesOut => {
+                format!("{label} (where it lists repositories put into the checkout)")
+            }
+            Some(REPOSITORIES) => {
+                format!("{label} (where all it lists are repositories put into the checkout)")
             }
             Some(REFERENCE_MEMBER) => format!("{label} (for a member whose role is `reference`)"),
             Some(verb) => format!("{label} (for `rwv {verb}`)"),
@@ -6859,6 +6977,7 @@ fn carried_as_sub_kind(state: State) -> bool {
 
 const STORE_REMOVAL: &str = "";
 const REFERENCE_MEMBER: &str = "reference member";
+const REPOSITORIES: &str = "repositories";
 
 fn spelled(form: Form, vcs: &dyn Vcs, vcs_name: &str) -> String {
     let mut parts: Vec<String> = Vec::new();

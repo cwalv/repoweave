@@ -154,19 +154,28 @@ impl StoreOps for GitStore {
         GitVcs::fetch_pruning(&self.run_in(), only)
     }
 
+    fn fetched_from(
+        &self,
+        remote: &crate::vcs::RemoteHandle,
+    ) -> Result<crate::vcs::FetchedFrom, VcsError> {
+        super::fetched_from::where_now(&self.asks_in(), remote)
+    }
+
     fn ask_remote(
         &self,
         remote: &crate::vcs::RemoteHandle,
+        by: Option<std::time::Instant>,
     ) -> Result<crate::vcs::RemoteRefs, VcsError> {
-        GitVcs::refs_of_remote(&self.run_in(), remote)
+        GitVcs::refs_of_remote(&self.asks_in(), remote, by)
     }
 
     fn bring_commits(
         &self,
         remote: &crate::vcs::RemoteHandle,
         ids: &[CommitId],
+        by: Option<std::time::Instant>,
     ) -> Result<(), VcsError> {
-        GitVcs::bring_commits(&self.run_in(), remote, ids)
+        GitVcs::bring_commits(&self.asks_in(), remote, ids, by)
     }
 
     fn take_tags(
@@ -354,7 +363,26 @@ impl crate::vcs::LinkedCheckouts for GitStore {
         dir: &Path,
         how: crate::vcs::RecoverHow,
     ) -> Result<(crate::vcs::LinkedRecovered, Effect), VcsError> {
-        let recovered = super::linked::recover(&self.run_in(), &self.common_dir, dir, how);
+        self.recovered(dir, how, &[])
+    }
+
+    fn recover_letting_go(
+        &self,
+        dir: &Path,
+        let_go: &[crate::vcs::NestedHolds],
+    ) -> Result<(crate::vcs::LinkedRecovered, Effect), VcsError> {
+        self.recovered(dir, crate::vcs::RecoverHow::Resolve, let_go)
+    }
+}
+
+impl GitStore {
+    fn recovered(
+        &self,
+        dir: &Path,
+        how: crate::vcs::RecoverHow,
+        let_go: &[crate::vcs::NestedHolds],
+    ) -> Result<(crate::vcs::LinkedRecovered, Effect), VcsError> {
+        let recovered = super::linked::recover(&self.run_in(), &self.common_dir, dir, how, let_go);
         if !matches!(
             recovered,
             Ok(crate::vcs::LinkedRecovered::NothingInterrupted)
@@ -377,9 +405,7 @@ impl crate::vcs::LinkedCheckouts for GitStore {
         }
         Ok((recovered, Effect::Many(effects)))
     }
-}
 
-impl GitStore {
     /// The store's checkouts as it records them now.
     fn checkouts_now(&self) -> Result<Effect, VcsError> {
         Ok(Effect::Checkouts(GitVcs::registered(&self.run_in())?))
@@ -387,6 +413,15 @@ impl GitStore {
 }
 
 impl GitStore {
+    /// Where a remote is asked from: the store's own checkout, since each
+    /// checkout reads a relative url from its own top.
+    fn asks_in(&self) -> PathBuf {
+        match GitVcs::work_dir_for_store(&self.common_dir) {
+            home if home != self.common_dir => home,
+            _ => self.run_in(),
+        }
+    }
+
     /// Where git runs for the store: the checkout it was opened through,
     /// while that stands.
     pub(super) fn run_in(&self) -> PathBuf {

@@ -105,10 +105,12 @@ The others follow.
 | State | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|---|
 | `dirty` | C13: commit your edits, or set them aside | VCS action (git: `git -C <checkout> commit --all -m <message>`, `git -C <checkout> stash push`) | the checkout | both keep edits |
-| `dirty`, for `rwv workweave delete` | C13: commit your edits, or set them aside | `rwv workweave delete <ww> --discard-uncommitted` | the primary | both keep edits |
+| `dirty`, for `rwv workweave delete` | C13: commit your edits, or set them aside | `rwv workweave delete <ww> --project <project> --discard-uncommitted` | the primary | both keep edits |
 | `dirty`, for `rwv lock` | record the checkout's commit, leaving these uncommitted edits out of the lock | `rwv lock --dirty` | here | the edits stay in the checkout, uncommitted |
 | `dirty`, for `rwv update --remote` | record the checkout's commit, leaving these uncommitted edits out of the lock | `rwv update --remote --dirty` | here | the edits stay in the checkout, uncommitted |
 | `dirty`, for a removal of a clone that is the repo's only store | commit your edits: removing the clone removes anything set aside in it | VCS action (git: `git -C <checkout> commit --all -m <message>`) | the checkout | the commit keeps them; the removal refuses a commit no remote has |
+| `dirty`, where it lists repositories put into the checkout | move each repository listed out of the checkout: a commit or a set-aside here holds none of its files | — | the checkout | it stands elsewhere, whole |
+| `dirty`, where all it lists are repositories put into the checkout | let the repositories listed go with the checkout | `rwv workweave delete <ww> --project <project> --discard-uncommitted` | the primary | the delete still refuses over one that holds what no remote has |
 | `dirty`, for a member whose role is `reference` | set your edits aside: a `reference` member holds no local changes | VCS action (git: `git -C <checkout> stash push`) | the checkout | the VCS keeps them, set aside |
 | `dirty`, for a member whose role is `reference` | keep your edits: make the member `owned`, which holds local changes | `rwv member set-role <m> owned` | any workspace | keeps the edits; changes the member's role |
 | `drift left in place` | land again once nothing else is changing the checkout: the landing reads it afresh and refreshes what still holds the old tip | `rwv land` | here | a refresh writes only paths that still hold the old tip's content |
@@ -139,12 +141,12 @@ The others follow.
 | `carry interrupted` | merge each listed file's edit onto the moved tip, refreshing the move's other files | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before anything is written; the VCS merges the edits as it merges local changes on a checkout, leaving a file it does not resolve conflicted |
 | `carry interrupted` | put the checkout back as the carry's restore point, named in the subject, holds it: set back, off its branch, with the edits it held before the carry | `rwv restore-point restore <m> <restore-point> --whole` | the checkout's workspace | what stands is kept as a new restore point before anything is put back |
 | `submodule behind` | move each submodule named to the commit its member records | VCS action (git: `git -C <checkout> submodule update --checkout -- <paths>`) | the checkout | the recorded commit, or a branch, a tag or a remote's copy in its store or the canonical clone's copy of it, holds the commit it stood at |
-| `submodule behind`, for `rwv workweave delete` | C13: commit your edits, or set them aside | `rwv workweave delete <ww> --discard-uncommitted` | the primary | both keep edits |
+| `submodule behind`, for `rwv workweave delete` | C13: commit your edits, or set them aside | `rwv workweave delete <ww> --project <project> --discard-uncommitted` | the primary | both keep edits |
 | `submodule at another commit` | finish or abandon the operation in progress in the submodule first | VCS action (git: `git -C <submodule> status`) | the checkout | nothing moves the submodule until it ends |
 | `submodule at another commit` | put the submodule's commits that no branch or tag holds on a branch, and publish it | VCS action (git: `git -C <submodule> branch <branch> <sha>`, `git -C <submodule> push -u <remote> <branch>`) | the checkout | the branch holds them |
 | `submodule at another commit` | move each submodule named to the commit its member records | VCS action (git: `git -C <checkout> submodule update --checkout -- <paths>`) | the checkout | the recorded commit, or a branch, a tag or a remote's copy in its store or the canonical clone's copy of it, holds the commit it stood at |
 | `submodule at another commit` | record in the member, in place of the commit it records now, the one each submodule named stands at, and publish that one from the submodule: no other clone can check it out before | VCS action (git: `git -C <checkout> commit -m <message> -- <ahead>`) | the checkout | the submodule stays on its commit, and the member's commit names it |
-| `submodule at another commit`, for `rwv workweave delete` | C13: commit your edits, or set them aside | `rwv workweave delete <ww> --discard-uncommitted` | the primary | both keep edits |
+| `submodule at another commit`, for `rwv workweave delete` | C13: commit your edits, or set them aside | `rwv workweave delete <ww> --project <project> --discard-uncommitted` | the primary | both keep edits |
 | `mid-operation` | C32: finish or abandon the operation in progress first | VCS action (git: `git -C <checkout> status`) | the checkout | rwv moves nothing until it ends |
 | `mid-operation`, for `rwv workweave delete` | abandon the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> rebase --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
 | `mid-operation`, for `rwv workweave delete` | abandon the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> merge --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
@@ -535,10 +537,12 @@ there.
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
 | C13: commit your edits, or set them aside | VCS action (git: `git -C <checkout> commit --all -m <message>`, `git -C <checkout> stash push`) | the checkout | both keep edits |
-| C13: commit your edits, or set them aside (for `rwv workweave delete`) | `rwv workweave delete <ww> --discard-uncommitted` | the primary | both keep edits |
+| C13: commit your edits, or set them aside (for `rwv workweave delete`) | `rwv workweave delete <ww> --project <project> --discard-uncommitted` | the primary | both keep edits |
 | record the checkout's commit, leaving these uncommitted edits out of the lock (for `rwv lock`) | `rwv lock --dirty` | here | the edits stay in the checkout, uncommitted |
 | record the checkout's commit, leaving these uncommitted edits out of the lock (for `rwv update --remote`) | `rwv update --remote --dirty` | here | the edits stay in the checkout, uncommitted |
 | commit your edits: removing the clone removes anything set aside in it (for a removal of a clone that is the repo's only store) | VCS action (git: `git -C <checkout> commit --all -m <message>`) | the checkout | the commit keeps them; the removal refuses a commit no remote has |
+| move each repository listed out of the checkout: a commit or a set-aside here holds none of its files (where it lists repositories put into the checkout) | — | the checkout | it stands elsewhere, whole |
+| let the repositories listed go with the checkout (where all it lists are repositories put into the checkout) | `rwv workweave delete <ww> --project <project> --discard-uncommitted` | the primary | the delete still refuses over one that holds what no remote has |
 | set your edits aside: a `reference` member holds no local changes (for a member whose role is `reference`) | VCS action (git: `git -C <checkout> stash push`) | the checkout | the VCS keeps them, set aside |
 | keep your edits: make the member `owned`, which holds local changes (for a member whose role is `reference`) | `rwv member set-role <m> owned` | any workspace | keeps the edits; changes the member's role |
 
@@ -635,7 +639,7 @@ there.
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
 | move each submodule named to the commit its member records | VCS action (git: `git -C <checkout> submodule update --checkout -- <paths>`) | the checkout | the recorded commit, or a branch, a tag or a remote's copy in its store or the canonical clone's copy of it, holds the commit it stood at |
-| C13: commit your edits, or set them aside (for `rwv workweave delete`) | `rwv workweave delete <ww> --discard-uncommitted` | the primary | both keep edits |
+| C13: commit your edits, or set them aside (for `rwv workweave delete`) | `rwv workweave delete <ww> --project <project> --discard-uncommitted` | the primary | both keep edits |
 
 ### `edits/submodule at another commit`
 
@@ -651,7 +655,7 @@ there.
 | put the submodule's commits that no branch or tag holds on a branch, and publish it | VCS action (git: `git -C <submodule> branch <branch> <sha>`, `git -C <submodule> push -u <remote> <branch>`) | the checkout | the branch holds them |
 | move each submodule named to the commit its member records | VCS action (git: `git -C <checkout> submodule update --checkout -- <paths>`) | the checkout | the recorded commit, or a branch, a tag or a remote's copy in its store or the canonical clone's copy of it, holds the commit it stood at |
 | record in the member, in place of the commit it records now, the one each submodule named stands at, and publish that one from the submodule: no other clone can check it out before | VCS action (git: `git -C <checkout> commit -m <message> -- <ahead>`) | the checkout | the submodule stays on its commit, and the member's commit names it |
-| C13: commit your edits, or set them aside (for `rwv workweave delete`) | `rwv workweave delete <ww> --discard-uncommitted` | the primary | both keep edits |
+| C13: commit your edits, or set them aside (for `rwv workweave delete`) | `rwv workweave delete <ww> --project <project> --discard-uncommitted` | the primary | both keep edits |
 
 ### `edits/mid-operation`
 
@@ -2048,7 +2052,8 @@ land --retire` remove too. Edits and untracked files in one count as its commits
 Each is one line: the path of the nested repository, or, for a store with no checkout,
 the store's path; then how many commits, how many edited and untracked files, the first
 few by name, or why it could not be read. The remotes are asked first, so the comparison
-is with what they hold now, and what a ref of a remote names, a tag's commit included, is
+is with what they hold now (those of a clone made inside the checkout only for what its
+last fetch does not account for), and what a ref of a remote names, a tag's commit included, is
 that remote's; a remote that does not answer is
 [`remotes-unconfirmed`](#remotes-unconfirmed). In a workweave, it is also a
 worktree tip the canonical clone does not contain.
@@ -2058,7 +2063,8 @@ some work, removal destroys it, and no `rwv abort` recovers work that was
 never anywhere else. A restore point and a set-aside edit are the only copy by
 construction, so they count.
 
-**Exits.** Push the commits to their remote, or merge them somewhere that
+**Exits.** Move a clone somebody made inside the checkout out of it: nothing of
+it goes then. Push the commits to their remote, or merge them somewhere that
 survives; take back edits set aside and commit them; put a commit on no branch
 on one with the VCS's own line, which the refusal prints; then re-run `rwv member
 remove --delete`. Where the project lists the repo, `rwv push` publishes its
@@ -2075,7 +2081,11 @@ let go whole with `--discard-unpublished` (`rwv member remove <repo> --delete
 --discard-unpublished`, `rwv workweave delete <name> --discard-unpublished`,
 `rwv land --continue --discard-unpublished`), which lists what went and keeps no
 restore point of it, the edits in a nested repository included; the
-refusal prints the line for the verb that met it. A retire this refuses
+refusal prints the line for the verb that met it, with the flags that run was given.
+Where the repositories inside a checkout could not be listed, the refusal names what did
+not read: mend it, or let it go with the same flag. A directory that is only closed to its
+owner is opened and listed; another user's refuses as
+[`unremovable-entries`](#unremovable-entries). A retire this refuses
 leaves the landing done and the workweave in place, and `rwv land
 --continue` retires it once nothing refuses. A
 landing or sync whose prune this refuses still completes and prints the
@@ -2155,18 +2165,23 @@ undo --list` lists all of them.
 
 **Condition.** Removing a checkout would destroy a store — the clone in the
 primary weave, or a store nested in it or in a workweave's checkout — and one of that store's remotes did not answer: it is
-offline, gone, or refused.
+offline, gone, or refused. A clone somebody made inside a checkout is asked about only
+for a commit or a tag that no branch it last fetched has; the clones of a checkout have 20
+seconds for all their remotes together, and nobody is prompted for a password.
 
 **Why.** Whether the store holds what no remote has is read against what the
 remotes hold now. A remote that does not answer leaves that unknowable, and
-what it held as last fetched may no longer be there.
+what it held as last fetched may no longer be there. The refusal does not say that
+anything would be lost: rwv could not ask.
 
-**Exits.** Run the removal again once the remote answers. To remove the
+**Exits.** Run the removal again once the remote answers. For a clone whose remote
+needs longer or wants a password, run the fetch the refusal prints, then the removal
+again. To remove the
 member and keep its clone on disk, run `rwv member remove <repo>` without
 `--delete`. For a remote gone for good, `--discard-unpublished` removes the
 store judged against the remote as last fetched; the refusal lists what the
 store holds against it before any consent, and prints the line for the verb
-that met it. A nested store that holds only what it fetched, nothing made
+that met it. A submodule that holds only what it fetched, nothing made
 or set aside in it, is not asked and never meets this. A landing or sync that meets this skips the prune, keeps the
 checkout, and prints both removals.
 
@@ -3143,7 +3158,8 @@ workweave stays.
 **Condition.** A workweave being removed, by `rwv workweave delete` or by
 `rwv land --retire`, holds a directory another user owns that denies this one
 the read, write or search access emptying it needs: a cache a container
-wrote as root, say.
+wrote as root, say. A checkout being removed by itself, by `rwv member remove
+--delete` or a prune, refuses the same over one that it cannot list.
 
 **Why.** Removal is checked before anything is taken apart. A removal that
 stopped partway would leave a directory with its checkouts and marker gone and
@@ -3152,8 +3168,8 @@ owns is not refused: rwv grants itself the access and removes it, since the
 tree is going anyway.
 
 **Exits.** Remove the named directories, or give them to this user, then run
-the command the refusal names: `rwv workweave delete <name>` again, or
-`rwv land --continue` to finish a landing's retire. Or `rwv abort` the
+the command the refusal names: `rwv workweave delete <name>` or `rwv member
+remove <repo> --delete` again, or `rwv land --continue` to finish a landing's retire. Or `rwv abort` the
 landing, which keeps the workweave.
 
 ### `unaccepted-generated-content`

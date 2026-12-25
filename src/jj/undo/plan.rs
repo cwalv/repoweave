@@ -13,7 +13,7 @@ use crate::jj::{checkout, failed, gix_at, long_paths, JjVcs, OrFailed};
 use crate::oplog::entry::{Entry, Seen};
 use crate::oplog::Change;
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::{CommitId, NestedHolds, On, RawRefName, Registered, VcsError};
+use crate::vcs::{CommitId, On, RawRefName, Registered, VcsError};
 use std::path::{Path, PathBuf};
 
 /// How the entry whose changes are planned stands, which decides what may be
@@ -320,14 +320,21 @@ struct Slots {
     edits_left: Vec<EditsLeft>,
 }
 
-/// What each repository in the checkout `reg`, which is to go, holds that may
-/// go with it; or why it cannot.
+/// The entry an undo takes back, and the primary whose log has it.
+#[derive(Clone, Copy)]
+struct Undone<'a> {
+    primary: &'a Path,
+    entry: &'a str,
+}
+
+/// Whether the checkout `reg` may go, the repositories in it aside; or why it
+/// cannot. Gives whether it holds any to judge.
 fn may_go(
     repo: &str,
     reg: &Registered,
     said: &Said,
     judged: &Judged,
-) -> Result<Result<Vec<NestedHolds>, Obstacle>, VcsError> {
+) -> Result<Result<bool, Obstacle>, VcsError> {
     let dir = reg.dir.clone();
     let in_repo = |why| {
         let repo = repo.to_owned();
@@ -339,7 +346,7 @@ fn may_go(
             return in_repo(Refused::NotFinished { dir, paths });
         }
         return match making.is_as_registered(&dir)? {
-            true => Ok(Ok(Vec::new())),
+            true => Ok(Ok(false)),
             false => in_repo(Refused::CheckoutMoved { dir }),
         };
     }
@@ -371,20 +378,58 @@ fn may_go(
             return in_repo(Refused::NotFinished { dir, paths });
         }
     }
+    Ok(Ok(true))
+}
+
+/// Judge what the repositories in the checkouts `leaving` hold, all of them
+/// listed first: one may be the only remote of another. Gives each checkout
+/// what may go with it, or adds why it cannot go.
+fn judge_nested(leaving: &mut [Slot], undone: Undone, obstacles: &mut Vec<Obstacle>) {
+    use crate::sync::{Leaving, RemovalCause, RemovalRun, Removing, StoresRemoved};
     let views = crate::views::Views::new();
-    let nested = crate::sync::judge_removed_stores(
-        &JjVcs,
-        &views,
-        &dir,
-        crate::sync::StoresRemoved::Nested,
-        repo,
-        crate::sync::RemovalCause::Retire,
-        &dir,
-        None,
-    );
-    Ok(nested.map_err(|e| Obstacle::Nested {
+    let by = Removing {
+        cause: RemovalCause::Undo {
+            entry: undone.entry,
+        },
+        workspace: undone.primary,
+        discard: None,
+    };
+    let nested = |e| Obstacle::Nested {
         why: format!("{e:#}"),
-    }))
+    };
+    let whole = |slot: &&mut Slot| slot.is_whole;
+    let judged: Vec<_> = {
+        let mut listed = Vec::new();
+        let mut unlisted = Vec::new();
+        for slot in leaving.iter().filter(|slot| slot.is_whole) {
+            let stores = StoresRemoved::Nested;
+            match Leaving::standing(&JjVcs, &views, &slot.dir, stores, &slot.repo, by) {
+                Ok(one) => listed.push(one),
+                Err(e) => unlisted.push(nested(e)),
+            }
+        }
+        if !unlisted.is_empty() {
+            obstacles.extend(unlisted);
+            return;
+        }
+        let beside = leaving.iter().filter(|slot| !slot.is_whole);
+        let beside: Vec<PathBuf> = beside
+            .flat_map(|slot| {
+                let kept_for_it = slot.common_dir.join("worktrees").join(&slot.name);
+                [slot.dir.clone(), kept_for_it]
+            })
+            .collect();
+        let beside: Vec<&Path> = beside.iter().map(PathBuf::as_path).collect();
+        let run = RemovalRun::of(listed, &beside);
+        let judged = run.judged(&views, by);
+        judged.collect()
+    };
+    for (slot, judged) in leaving.iter_mut().filter(whole).zip(judged) {
+        match judged {
+            Ok(let_go) => slot.let_go = let_go,
+            Err(e) => obstacles.push(nested(e)),
+        }
+    }
 }
 
 /// Where the checkout `reg` stands, or stood where it is gone.
@@ -439,6 +484,7 @@ fn slots(
         dir: dir.to_path_buf(),
         on: on.clone(),
         held: held.clone(),
+        is_whole: false,
         let_go: Vec::new(),
     };
     let all = said(changes)?;
@@ -460,7 +506,7 @@ fn slots(
                 let mut leaves = slot(name, dir, &on, &one.takes);
                 if !reg.gone {
                     match may_go(repo, reg, one, judged)? {
-                        Ok(let_go) => leaves.let_go = let_go,
+                        Ok(is_whole) => leaves.is_whole = is_whole,
                         Err(obstacle) => obstacles.push(obstacle),
                     }
                 }
@@ -609,6 +655,7 @@ pub(super) fn plan(
     is_made: bool,
 ) -> anyhow::Result<Result<Plan, Vec<Obstacle>>> {
     let (mut plan, mut obstacles) = (Plan::default(), Vec::new());
+    let undone = Undone { primary, entry: of };
     let mut moved_dirs = Vec::new();
     for repo in repos_in(changes) {
         let Ok(common_dir) = store_of(primary, &repo) else {
@@ -677,6 +724,7 @@ pub(super) fn plan(
         plan.coming.extend(slots.coming);
         plan.edits_left.extend(slots.edits_left);
     }
+    judge_nested(&mut plan.leaving, undone, &mut obstacles);
     plan.files = files::plan(
         primary,
         changes,

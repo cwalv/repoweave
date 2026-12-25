@@ -157,12 +157,27 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     fn drop_savepoints(&self, key: &SavepointKey, which: SavepointDrop)
         -> Result<Effect, VcsError>;
 
-    /// What the refs of `remote` name, as it answers now. Writes nothing.
-    fn ask_remote(&self, remote: &RemoteHandle) -> Result<super::RemoteRefs, VcsError>;
+    /// Where `remote` would be fetched from now, by the url the VCS makes of
+    /// the one recorded. Reaches no network.
+    fn fetched_from(&self, remote: &RemoteHandle) -> Result<super::FetchedFrom, VcsError>;
+
+    /// What the refs of `remote` name, as it answers now. Writes nothing. With
+    /// `by`, asking ends then, with every process it started, and nobody is
+    /// asked for a password.
+    fn ask_remote(
+        &self,
+        remote: &RemoteHandle,
+        by: Option<std::time::Instant>,
+    ) -> Result<super::RemoteRefs, VcsError>;
 
     /// Bring the store the commits `ids`, which `remote` answered that it has,
-    /// moving no ref and recording nothing.
-    fn bring_commits(&self, remote: &RemoteHandle, ids: &[CommitId]) -> Result<(), VcsError>;
+    /// moving no ref and recording nothing; `by` as in [`StoreOps::ask_remote`].
+    fn bring_commits(
+        &self,
+        remote: &RemoteHandle,
+        ids: &[CommitId],
+        by: Option<std::time::Instant>,
+    ) -> Result<(), VcsError>;
 
     /// Fetch `only`'s remotes (every remote, when `only` is `None`), pruning
     /// what each no longer has and updating only remote-tracking branches:

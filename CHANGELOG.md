@@ -154,6 +154,15 @@ that stays in the other weave cannot be read, because its `rwv.toml` does not
 parse or its disk is not mounted: that project may list the clone, and it moved
 without a word.
 
+### Changed: `--discard-unpublished` lets the edits in a submodule go
+
+`rwv workweave delete`, `rwv land --continue` and `rwv member remove --delete`
+refused over edits or untracked files in a submodule whatever flag they were
+given. With `--discard-unpublished` they now remove them, with the commits no
+remote has, for good and with no restore point, and print what goes. A script
+that passes the flag already now loses such edits where it used to stop. The
+same goes for a clone inside a checkout.
+
 ### Fixed: `rwv adopt` keeps a clone that the two weaves share
 
 Where a folder of the other weave was a link to the same folder of this one, so
@@ -288,23 +297,109 @@ other even after the link was gone. Deleting either is now refused and
 `rwv doctor` reports it; `rwv doctor --fix` records each at its own directory
 again.
 
-### Fixed: `rwv workweave delete` no longer takes a clone you made inside a checkout
+### Changed: a checkout is not removed over a clone inside it that holds work
 
-A repository cloned or made inside a member's checkout went with the
-workweave, unpushed commits and all: without a word where the member ignored
-its directory, and under `--discard-uncommitted` with a line saying it was kept,
-though the restore point held none of it. `rwv workweave delete`, `rwv land
---retire` and `rwv member remove --delete` now ask such a repository what they
-ask a submodule. They refuse while it holds commits, tags, stashes, edits or
-untracked files no remote has (`dropped-repo-has-unique-commits`), one line for
-each repository. A repository whose commits are all on its remote, a tag no
-branch reaches included, goes as before; so does a mirror, a shallow clone or a
-clone jj made. A rollback or abort that meets one keeps the checkout and
-names it. A repository a test run left under `target/` counts too.
+A repository cloned or made inside a member's checkout went with the workweave,
+unpushed commits and all: without a word where the member ignored its directory,
+and under `--discard-uncommitted` with a line saying it was kept, though the
+restore point held none of it. `rwv workweave delete`, `rwv land --retire` and
+`rwv member remove --delete` now ask such a repository what they ask a
+submodule. They refuse while it holds commits, tags, stashes, edits or untracked
+files no remote has (`dropped-repo-has-unique-commits`), one line for each
+repository. A clone nobody worked in goes as before, offline too where all it
+has is on a branch it fetched. Its remotes are asked only about a commit or a
+tag that is on none, as in a mirror or a clone at a tag off every branch, and
+what they have goes as well. A remote that does not answer within 20 seconds, or
+that wants a password typed, refuses (`remotes-unconfirmed`): rwv could not ask.
+A rollback or abort that meets a repository with work in it keeps the checkout
+and names it.
 
-`--discard-unpublished` now also lets go the edits in a nested repository, a
-submodule's included, for good and with no restore point. Edits in a submodule
-used to refuse under every flag.
+Some tools write into the repositories they clone, and those refuse now where
+the clone is inside a checkout, though nobody worked in it: bundler with a git
+gem in `vendor/bundle`, uv with a git dependency and its cache in the checkout,
+cargo with a git dependency and `CARGO_HOME` in the checkout, CMake's
+`FetchContent` with a patch step, meson's git wraps. So does one that a test run
+left under `target/`. Move the repository out of the checkout, or commit and
+publish what you want to keep, or let all of it go with `--discard-unpublished`;
+the refusal prints the line.
+
+### Fixed: a clone's remote that is a folder on this machine is looked at
+
+A clone inside a checkout went without a word where all it held had once been
+fetched from a folder on this machine or pushed to it, though that folder was
+deleted since, had dropped the commits, or went with the same workweave. Two
+clones with only each other as remote went that way too, in one checkout or in
+two, and so did one whose remote is a bundle file beside it. Such a folder is
+now always looked at, where git would fetch it from with `insteadOf` applied,
+and one that is gone, goes too or cannot be read counts as no remote: `rwv
+workweave delete`, `rwv land --retire`, `rwv member remove --delete` and `rwv
+undo` refuse, and say so. A submodule's remote is read the same way. A clone of
+a mirror in the same checkout still goes without a word where the mirror's own
+remote has it all.
+
+A clone with a push URL of its own, or with a second URL, went over commits that
+only the place it pushes to was given. Its remote is now asked before it goes,
+also where the commits were made in a worktree of the clone or came from another
+folder. A partial clone lacks files of its commits, so as a remote it counts as
+none.
+
+### Changed: a server is not asked about what a clone last fetched
+
+For a clone inside a checkout, what it last fetched settles what is on its
+remote. A server that dropped a branch since that fetch is not asked again, so
+the clone goes though its commits may be nowhere else. Run `git fetch --prune`
+in the clone first where that matters. This goes for the clone's own fetch: what
+a second clone of the same repository last fetched says nothing for commits in
+one somebody worked in.
+
+### Fixed: `rwv member remove --delete` sees a branch its fetch does not look for
+
+Where a member's clone fetches only some branches, as after `git remote
+set-branches` or `git clone --single-branch`, a branch fetched by hand stayed
+listed after the server had dropped it, and the member was deleted with the only
+copy of its commits. The server is now asked what it has, and the removal
+refuses.
+
+### Fixed: `rwv undo` names every clone that keeps a checkout before it removes one
+
+Where an undo removes checkouts of several members and a clone in a later one
+held work, it stopped there, with the first one's clones already gone, and said
+that all was as it was before. It now refuses before it changes anything, in
+`--dry-run` too, and an undo that stops halfway for another reason says what is
+not back.
+
+### Fixed: a removal refused over a clone offers only what helps
+
+Where all the edits a refusal lists are repositories inside the checkout, it
+offered to commit them or set them aside, which takes none of their files. It
+now says to move them out, and does so too where there are other edits beside
+them. And where a clone's remote was not reached in time or wants a password,
+the refusal prints the `git fetch` that asks with no time limit, unless only a
+tag is left over, which a fetch does not settle.
+
+### Fixed: `rwv workweave delete` names a folder left where a checkout stood
+
+Run again after a removal that was cut short, over a folder of that name without
+its `.git` file, `rwv workweave delete` said only that it is not a repository.
+It now says to move the folder away to keep its files, and prints the line that
+then ends the removal. So does `rwv member remove --delete` in a workweave.
+
+### Fixed: the lines a refused removal prints lead out
+
+Where `rwv workweave delete` or `rwv land --continue` needed two discard flags,
+each refusal printed a line with only its own, so that following them led back
+to the first refusal. Every line now repeats the flags the run was given, those
+of `rwv member remove --delete` too. The `--discard-uncommitted` line of the
+first refusal over edits names its project as well, which was left out where the
+project was the active one.
+
+### Fixed: `rwv member remove --delete` over a directory closed to you
+
+A directory of yours in the checkout that its permissions keep you from listing
+stopped `rwv member remove --delete` half way: the member was out of `rwv.toml`
+and its checkout stayed. The checkout now goes, as it does with `rwv workweave
+delete`. Another user's directory that you may not list refuses before anything
+changes.
 
 ### Fixed: finishing a removal that was cut short leaves files you put there since
 

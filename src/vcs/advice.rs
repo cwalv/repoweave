@@ -119,6 +119,8 @@ pub enum Action {
         remote: Arg,
         branch: Arg,
     },
+    /// Bring what the remotes hold, moving no branch.
+    Fetch,
     /// Publish `branch` to `remote` under its own name, and have it take in
     /// from there.
     PublishBranch {
@@ -206,6 +208,7 @@ impl Action {
             Action::TakeInFrom(_) => "take in what the remote holds",
             Action::LearnRemoteDefault(_) => "record the remote's default branch as it names it",
             Action::RecordRemoteDefault { .. } => "record the branch as the remote's default",
+            Action::Fetch => "bring what the remotes hold",
             Action::PublishBranch { .. } => "publish the branch to the remote",
         }
     }

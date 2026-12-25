@@ -33,6 +33,9 @@
 //!
 //! `RWV_TEST_EUID=<uid>` names the user id a workweave removal reads as its
 //! own, so a directory the test owns reads as another user's.
+//!
+//! `RWV_TEST_ASK_MS=<n>` gives the remotes of the clones in a checkout `<n>`
+//! milliseconds to answer, so a test need not wait for the limit.
 
 pub(crate) fn point(name: &str) {
     #[cfg(feature = "test-pause")]
@@ -134,6 +137,19 @@ pub(crate) fn effective_uid() -> u32 {
         return named;
     }
     nix::unistd::geteuid().as_raw()
+}
+
+/// `limit`, or the shorter one a test names with `RWV_TEST_ASK_MS`. Always
+/// `limit` unless the crate is built with the `test-pause` feature.
+pub(crate) fn asking_limit(limit: std::time::Duration) -> std::time::Duration {
+    #[cfg(feature = "test-pause")]
+    if let Some(named) = std::env::var("RWV_TEST_ASK_MS")
+        .ok()
+        .and_then(|text| text.parse().ok())
+    {
+        return std::time::Duration::from_millis(named);
+    }
+    limit
 }
 
 #[cfg(feature = "test-pause")]

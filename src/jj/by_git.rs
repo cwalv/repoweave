@@ -54,19 +54,28 @@ pub(super) fn fetch(
     running_git::fetch_pruning(at, only)
 }
 
+pub(super) fn fetched_from(
+    at: &Path,
+    remote: &RemoteHandle,
+) -> Result<crate::vcs::FetchedFrom, VcsError> {
+    running_git::fetched_from(at, remote)
+}
+
 pub(super) fn refs_of_remote(
     at: &Path,
     remote: &RemoteHandle,
+    by: Option<std::time::Instant>,
 ) -> Result<crate::vcs::RemoteRefs, VcsError> {
-    running_git::refs_of_remote(at, remote)
+    running_git::refs_of_remote(at, remote, by)
 }
 
 pub(super) fn bring_commits(
     at: &Path,
     remote: &RemoteHandle,
     ids: &[CommitId],
+    by: Option<std::time::Instant>,
 ) -> Result<(), VcsError> {
-    running_git::bring_commits(at, remote, ids)
+    running_git::bring_commits(at, remote, ids, by)
 }
 
 pub(super) fn take_tags(

@@ -227,7 +227,8 @@ One rule, two cases by key (`Interrupted.key`, `src/vcs/view.rs`).
   every verb finishes a keyless `BringUp` as housekeeping, and `Advance`,
   `Switch` and `Detach` are one row, `Commit` its own. `Views::finish_keyless`
   applies it, and `Views::finish_own_in` picks the keyed or keyless finish by
-  where the call runs.
+  where the call runs. A removal outside any operation finishes a keyless
+  `RemoveCheckout` (`workweave::remove_linked`).
 
 Every other verb about to write that checkout refuses `Interrupted`, naming the
 verb that recovers it. `recovering_verb` (`src/vcs.rs`) is that naming:

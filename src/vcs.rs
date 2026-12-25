@@ -59,11 +59,12 @@ pub use leave::{
 };
 pub use nested::{
     nested_lines, refuse_over_nested, refuse_over_nested_since, NestedEdit, NestedHolds,
+    RemotesLeft, RunRemoves,
 };
 pub use reach::{
-    held_beyond, held_by_no_ref, held_by_no_remote, listed_backups, reached_by_no_branch,
-    reached_by_remote, stray_commits, summaries, unpushed_on, unpushed_on_each, unreachable_from,
-    RemotesHold,
+    all_reached, held_beyond, held_by_no_ref, held_by_no_remote, listed_backups,
+    reached_by_no_branch, reached_by_remote, stray_commits, summaries, unpushed_on,
+    unpushed_on_each, unreachable_from, Pool, RemotesHold,
 };
 pub use renamed::{told, IntegratedSide, Renamed, RenamedOutput};
 pub(crate) use restore::RestoreStep;
@@ -1692,6 +1693,29 @@ pub struct UnconfirmedRemote {
 /// and no comparison with text.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RemoteHandle(String);
+
+/// Where a remote would be fetched from now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchedFrom {
+    /// Not a directory of this machine by its url.
+    Elsewhere {
+        /// Whether a push goes to this very url and to no other. Where it does
+        /// not, the VCS records as the remote's what that may never have had.
+        is_pushed_to: bool,
+    },
+    /// The repository that opens at `at`.
+    Repository {
+        at: PathBuf,
+        /// Each directory its refs and commits are read out of.
+        stands_on: Vec<PathBuf>,
+        /// Whether its history is cut, so that older commits are nowhere in it.
+        is_shallow: bool,
+    },
+    /// Nothing the VCS fetches from stands at this path of this machine.
+    Gone(PathBuf),
+    /// This machine, or it may be, and what stands there cannot be read.
+    Unread { at: String, why: String },
+}
 
 impl RemoteHandle {
     pub(crate) fn new(name: impl Into<String>) -> Self {

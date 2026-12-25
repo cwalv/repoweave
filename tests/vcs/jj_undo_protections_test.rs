@@ -6,6 +6,7 @@
 use super::jj_log_test::{entries_of, primary, project, run, run_ok};
 use super::jj_undo_test::{at_primary, refused, said};
 use super::jj_write_race_test::{git, ok, write, Landing, APP};
+use crate::common;
 use crate::common::cli::describe;
 use crate::common::pause::Paused;
 use std::path::{Path, PathBuf};
@@ -240,6 +241,77 @@ fn an_undo_leaves_a_checkout_that_holds_a_repository_nothing_else_has() {
     assert!(nest.join("work.txt").exists(), "{said}");
 }
 
+/// The last line `said` gives to type that is an undo.
+fn the_undo_printed(said: &str) -> String {
+    let spans = said.split('`').skip(1).step_by(2);
+    let undo = spans.filter(|span| span.starts_with("rwv ") && span.contains("undo "));
+    let undo = undo.last();
+    undo.unwrap_or_else(|| panic!("no undo to type in {said}"))
+        .to_owned()
+}
+
+/// An undo takes no flag that lets such work go, so it names none, and the line
+/// it prints is its own, from wherever it was typed.
+#[test]
+fn the_line_an_undo_prints_over_a_repository_leads_out() {
+    let l = Landing::new();
+    let at = primary(&l);
+    let nest = made_with_a_place_for_a_clone(&l, &at);
+    commit(&nest, "work.txt", "only here\n");
+    let made = last_id(&l, "workweave create");
+    let elsewhere = at.parent().unwrap();
+
+    let ask = ["-C", at.to_str().unwrap(), "undo", "--dry-run", &made];
+    let told = describe(&l.rwv(&ask).current_dir(elsewhere).output().unwrap());
+    let ask = ["-C", at.to_str().unwrap(), "undo", &made];
+    let said = describe(&l.rwv(&ask).current_dir(elsewhere).output().unwrap());
+
+    for said in [&told, &said] {
+        assert!(
+            said.contains("move the clone out of the checkout"),
+            "{said}"
+        );
+        for of_another_verb in ["--discard-", "land --continue", "rwv abort"] {
+            assert!(!said.contains(of_another_verb), "{said}");
+        }
+    }
+    let line = the_undo_printed(&said);
+    assert!(line.ends_with(&format!("undo {made}")), "{line}");
+    let away = at.with_file_name("moved-out");
+    std::fs::rename(&nest, &away).unwrap();
+    ok(&common::run_advised(&line, elsewhere));
+    assert!(away.join("work.txt").exists());
+    assert!(!l.seat.with_file_name("proj--other").exists());
+}
+
+/// Planning an undo writes nothing, so a directory that does not list stays
+/// closed and is named.
+#[cfg(unix)]
+#[test]
+fn an_undo_opens_no_directory_closed_to_its_owner() {
+    use std::os::unix::fs::PermissionsExt;
+    let l = Landing::new();
+    let at = primary(&l);
+    let nest = made_with_a_place_for_a_clone(&l, &at);
+    let closed = nest.parent().unwrap();
+    let mode = |mode| std::fs::set_permissions(closed, std::fs::Permissions::from_mode(mode));
+    mode(0o000).unwrap();
+    let made = last_id(&l, "workweave create");
+
+    let undo = l.rwv(&["undo", &made]).current_dir(&at).output().unwrap();
+
+    let stood = std::fs::metadata(closed).unwrap().permissions().mode() & 0o777;
+    mode(0o700).unwrap();
+    let said = describe(&undo);
+    assert_eq!(undo.status.code(), Some(1), "{said}");
+    assert_eq!(stood, 0, "{said}");
+    assert!(common::says(&said, "other/github"), "{said}");
+    assert!(!said.contains("--discard-"), "{said}");
+    let line = the_undo_printed(&said);
+    ok(&common::run_advised(&line, &at));
+    assert!(!l.seat.with_file_name("proj--other").exists());
+}
+
 /// Its remote names the commit by a tag alone, which the store does not record
 /// of a remote, so the removal goes by what the plan was answered.
 #[test]
@@ -257,6 +329,71 @@ fn an_undo_goes_over_a_repository_whose_remote_has_it_all() {
     ok(&l.rwv(&["undo"]).current_dir(&at).output().unwrap());
 
     assert!(!nest.exists());
+}
+
+/// Each is on the other alone, in two checkouts the one undo removes.
+#[test]
+fn an_undo_leaves_two_repositories_that_have_only_each_other() {
+    for bare in [false, true] {
+        let l = Landing::new();
+        let at = primary(&l);
+        write(&project(&l), ".git/info/exclude", "scratch/\n");
+        let one = made_with_a_place_for_a_clone(&l, &at);
+        commit(&one, "work.txt", "only here\n");
+        let made = l.seat.with_file_name("proj--other");
+        let two = made.join("projects/proj/scratch/two");
+        std::fs::create_dir_all(two.parent().unwrap()).unwrap();
+        let (from, into) = (one.to_str().unwrap(), two.to_str().unwrap());
+        let how: &[&str] = if bare { &["--bare"] } else { &[] };
+        let clone = [&["clone", "-q"], how, &[from, into]].concat();
+        git(&at, &clone);
+        git(&one, &["remote", "add", "origin", into]);
+        git(&one, &["fetch", "-q", "origin"]);
+
+        for ask in [&["undo", "--dry-run"][..], &["undo"]] {
+            let out = l.rwv(ask).current_dir(&at).output().unwrap();
+
+            let said = describe(&out);
+            assert_eq!(out.status.code(), Some(1), "{said}");
+            assert!(said.contains("undo-blocked"), "{said}");
+            for named in ["clone scratch/nest: ", "clone scratch/two: ", "goes too"] {
+                assert!(said.contains(named), "no `{named}` in {said}");
+            }
+            assert!(one.exists() && two.exists(), "{said}");
+        }
+    }
+}
+
+/// The first checkout is gone, with what git ignores in it, as the second is
+/// found to hold a commit made since.
+#[test]
+fn an_undo_that_stops_halfway_does_not_say_all_is_back() {
+    let l = Landing::new();
+    let at = primary(&l);
+    write(&project(&l), ".git/info/exclude", "scratch/\n");
+    let in_app = made_with_a_place_for_a_clone(&l, &at);
+    let made = l.seat.with_file_name("proj--other");
+    let in_project = made.join("projects/proj/scratch/nest");
+    std::fs::create_dir_all(&in_project).unwrap();
+    git(&in_project, &["init", "-q", "-b", "main"]);
+    let mut undo = l.rwv(&["undo"]);
+    undo.current_dir(&at);
+    let held = Paused::spawn(undo, "undo-part-made", &at.with_file_name("held")).unwrap();
+    let left = match in_app.exists() {
+        true => &in_app,
+        false => &in_project,
+    };
+    assert!(left.exists(), "one of the two still stands");
+    commit(left, "work.txt", "only here\n");
+
+    let out = held.release();
+
+    let said = describe(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(left.join("work.txt").exists(), "{said}");
+    assert!(said.contains("That is not back"), "{said}");
+    assert!(!said.contains("all is as it was before"), "{said}");
+    assert!(said.contains("but what is named above"), "{said}");
 }
 
 /// A file git would not read, past its limit with `core.longpaths` off, that

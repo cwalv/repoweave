@@ -476,6 +476,7 @@ pub(super) fn recover(
     common_dir: &Path,
     dir: &Path,
     how: RecoverHow,
+    let_go: &[crate::vcs::NestedHolds],
 ) -> Result<LinkedRecovered, VcsError> {
     let run_in = outside_of(dir, run_in, common_dir);
     let key = key_dir(common_dir, dir)?;
@@ -506,6 +507,7 @@ pub(super) fn recover(
                     &stores,
                     &nested,
                     nested_judged_at,
+                    let_go,
                 )
             };
             finish_remove(
@@ -651,7 +653,8 @@ fn finish_remove(
             });
         }
         if dir.exists() {
-            std::fs::remove_dir(dir).map_err(io(format!("failed to remove {}", dir.display())))?;
+            crate::workweave::outlasting_child_handles(|| std::fs::remove_dir(dir))
+                .map_err(io(format!("failed to remove {}", dir.display())))?;
         }
         let registered_arg = GitArg::from_path(&record.path, "worktree path")?;
         led(

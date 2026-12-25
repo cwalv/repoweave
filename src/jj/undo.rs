@@ -41,6 +41,8 @@ pub(super) struct Slot {
     /// The commit all its files and its index are kept as, where they are not
     /// what `on` has.
     pub(super) held: Option<CommitId>,
+    /// Whether it stands and its making was not cut short.
+    pub(super) is_whole: bool,
     /// What each repository in it held as the undo was planned, which may go.
     pub(super) let_go: Vec<crate::vcs::NestedHolds>,
 }
@@ -528,13 +530,15 @@ pub(crate) fn undo(
         Ok(_) => end(primary, &mut writing),
         Err((failed, begun)) => {
             let undo = writing.entry().clone();
+            let gone: Vec<&str> = begun.iter().filter_map(checkout_gone).collect();
+            let now = match noted(&undo, &gone).is_empty() {
+                true => "all is as it was before",
+                false => "all it had removed is there again but what is named above",
+            };
             match take_back(primary, &undo, &begun) {
                 Ok(_) => Err(crate::refusal::refusing(
                     crate::refusal::RefusalKind::UndoFailed,
-                    failed.context(format!(
-                        "log entry {} is not undone, and all is as it was before",
-                        of.head.id
-                    )),
+                    failed.context(format!("log entry {} is not undone, and {now}", of.head.id)),
                 )),
                 Err(e) => Err(running::not_settled(
                     &undo,
@@ -542,6 +546,19 @@ pub(crate) fn undo(
                 )),
             }
         }
+    }
+}
+
+/// The repo whose checkout `change` removes and which stands no more.
+fn checkout_gone(change: &Change) -> Option<&str> {
+    match change {
+        Change::Checkout {
+            repo,
+            dir: Some(dir),
+            new: None,
+            ..
+        } if !Path::new(dir).exists() => Some(repo),
+        _ => None,
     }
 }
 

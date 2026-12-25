@@ -1786,7 +1786,10 @@ fn with_a_deed_while_it_removes(
 fn a_checkout_changed_while_a_removal_takes_another_stays_and_the_way_on_is_named() {
     let ways: [(&[&str], &str); 2] = [
         (&["land", "--retire"], "rwv land --continue"),
-        (&DELETE, "rwv workweave delete feat"),
+        (
+            &DELETE,
+            "rwv workweave delete feat --project p --discard-unlanded",
+        ),
     ];
     for (verb, way_on) in ways {
         for deed in [
@@ -1829,8 +1832,14 @@ fn a_checkout_changed_while_a_removal_takes_another_stays_and_the_way_on_is_name
             let out = run(&again, at);
 
             assert!(!ww.exists(), "{}", describe(&out));
-            let kept = common::git_in(w.workspace.join(LIB), &["rev-parse", "refs/heads/p--feat"]);
-            assert_eq!(kept, tip, "{}", describe(&out));
+            let points_at = format!("--points-at={tip}");
+            let names = ["for-each-ref", "--format=%(refname)", &points_at];
+            let kept = common::git_in(w.workspace.join(LIB), &names);
+            let by = match is_landing {
+                true => "refs/heads/p--feat",
+                false => "refs/rwv/backup/",
+            };
+            assert!(kept.contains(by), "{kept}: {}", describe(&out));
         }
     }
 }

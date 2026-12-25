@@ -272,7 +272,7 @@ fn repositories_in(checkout: &Path) -> Result<Vec<Place>, VcsError> {
                 entry.map_err(|e| VcsError::io(format!("failed to list {}", dir.display()), e))?;
             let name = entry.file_name();
             if name == ".git" {
-                has_link = true;
+                has_link = !is_empty_file(&entry);
                 continue;
             }
             if name == JJ {
@@ -314,6 +314,12 @@ fn repositories_in(checkout: &Path) -> Result<Vec<Place>, VcsError> {
 /// directory of that name that holds no repository.
 fn is_repository(link: &Path) -> bool {
     !link.is_dir() || link.join("HEAD").exists() || link.join("objects").exists()
+}
+
+/// A tool puts one named `.git` over files of its own to end git's search for
+/// a repository there: uv does in its cache.
+fn is_empty_file(entry: &std::fs::DirEntry) -> bool {
+    entry.metadata().is_ok_and(|m| m.is_file() && m.len() == 0)
 }
 
 fn is_tracked(bare: &Path) -> bool {

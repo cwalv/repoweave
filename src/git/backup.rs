@@ -341,7 +341,15 @@ impl GitVcs {
                 .map(|r| format!("--glob={REMOTE_TRACKING_ROOT}{r}/*")),
         );
         walk.push("--".to_owned());
-        Ok(Self::run_trimmed(walk, repo)?.is_empty())
+        Ok(Self::run_trimmed(walk, repo)?.is_empty() && !Self::has_pushed(repo)?)
+    }
+
+    /// Whether a push wrote a remote-tracking branch: what it names may have
+    /// been made here, and be nowhere the remote is fetched from.
+    fn has_pushed(repo: &Path) -> Result<bool, VcsError> {
+        let ask = ["log", "--walk-reflogs", "--remotes", "--format=%gs", "--"];
+        let wrote = Self::run(ask, repo)?;
+        Ok(wrote.lines().any(|by| by == "update by push"))
     }
 
     pub(super) fn holds_unreached(

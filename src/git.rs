@@ -32,6 +32,7 @@ mod carry_edits;
 mod carry_plan;
 mod checkout_record;
 mod conflict_markers;
+mod fetched_from;
 mod handle;
 mod history;
 mod integrate;
@@ -149,19 +150,28 @@ pub(crate) mod shared {
             GitVcs::fetch_pruning(run_in, only)
         }
 
+        pub(crate) fn fetched_from(
+            run_in: &std::path::Path,
+            remote: &crate::vcs::RemoteHandle,
+        ) -> Result<crate::vcs::FetchedFrom, crate::vcs::VcsError> {
+            super::super::fetched_from::where_now(run_in, remote)
+        }
+
         pub(crate) fn refs_of_remote(
             run_in: &std::path::Path,
             remote: &crate::vcs::RemoteHandle,
+            by: Option<std::time::Instant>,
         ) -> Result<crate::vcs::RemoteRefs, crate::vcs::VcsError> {
-            GitVcs::refs_of_remote(run_in, remote)
+            GitVcs::refs_of_remote(run_in, remote, by)
         }
 
         pub(crate) fn bring_commits(
             run_in: &std::path::Path,
             remote: &crate::vcs::RemoteHandle,
             ids: &[crate::vcs::CommitId],
+            by: Option<std::time::Instant>,
         ) -> Result<(), crate::vcs::VcsError> {
-            GitVcs::bring_commits(run_in, remote, ids)
+            GitVcs::bring_commits(run_in, remote, ids, by)
         }
 
         pub(crate) fn take_tags(
@@ -876,10 +886,31 @@ pub fn store_path_in(dir: &Path) -> PathBuf {
 pub(crate) fn borrows_objects(borrower: &Path, lender: &Path) -> Result<bool, VcsError> {
     let objects = |clone: &Path| Ok::<_, VcsError>(topology::of(clone)?.common_dir.join("objects"));
     let (own, lent) = (objects(borrower)?, objects(lender)?);
-    if CanonicalPath::of(&own).same_directory(&lent) {
-        return Ok(true);
-    }
-    let list = own.join("info").join("alternates");
+    let is_lent = |dir: &Path| CanonicalPath::of(dir).same_directory(&lent);
+    Ok(is_lent(&own) || lenders_named_in(&own)?.iter().any(|dir| is_lent(dir)))
+}
+
+/// Whether the ref `name` of another repository says that it keeps what is
+/// there: not one of a checkout of its own, which goes with that, nor one jj
+/// has for what it hides, nor one that ends with an operation of rwv's or with
+/// an entry of its log.
+fn is_kept_for_all(name: &str) -> bool {
+    const NOT_KEPT: [&str; 4] = [
+        "refs/jj/",
+        "refs/worktree/",
+        "refs/bisect/",
+        "refs/rewritten/",
+    ];
+    let is_in = |kind: RwvRef| name.starts_with(&format!("{}/", kind.namespace()));
+    let ends = RwvRef::ALL
+        .into_iter()
+        .any(|kind| kind != RwvRef::Backup && is_in(kind));
+    name.starts_with("refs/") && !ends && !NOT_KEPT.iter().any(|kind| name.starts_with(kind))
+}
+
+/// Each object directory the one at `objects` names as one it reads out of.
+fn lenders_named_in(objects: &Path) -> Result<Vec<PathBuf>, VcsError> {
+    let list = objects.join("info").join("alternates");
     let unread = |detail: String| VcsError::Failed {
         what: format!("read {}", list.display()),
         detail,
@@ -887,21 +918,17 @@ pub(crate) fn borrows_objects(borrower: &Path, lender: &Path) -> Result<bool, Vc
     };
     let listed = match std::fs::read_to_string(&list) {
         Ok(listed) => listed,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(unread(format!("{e:#}"))),
     };
-    for line in listed
-        .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
-        if line.starts_with('"') {
-            return Err(unread(format!("it quotes a path: {line}")));
-        }
-        if CanonicalPath::of(&own.join(line)).same_directory(&lent) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let lines = listed.lines();
+    lines
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| match line.starts_with('"') {
+            true => Err(unread(format!("it quotes a path: {line}"))),
+            false => Ok(objects.join(line)),
+        })
+        .collect()
 }
 
 /// The git directory a checkout's `.git` entry names, and whether the checkout
@@ -2281,9 +2308,14 @@ impl GitVcs {
     pub(super) fn refs_of_remote(
         repo: &Path,
         remote: &RemoteHandle,
+        by: Option<std::time::Instant>,
     ) -> Result<crate::vcs::RemoteRefs, VcsError> {
         let repo = &Self::work_dir_for_store(repo);
-        let listing = Self::run(["ls-remote", remote.name()], repo)?;
+        let ask = ["ls-remote", remote.name()];
+        let listing = match by {
+            Some(by) => String::from_utf8_lossy(&bracket::run_until(&ask, repo, None, by)?).into(),
+            None => Self::run(ask, repo)?,
+        };
         let is_cut = Self::run(["rev-parse", "--is-shallow-repository"], repo)?.trim() == "true";
         let copies = remote_tracking_namespace(remote);
         let copied = match is_cut {
@@ -2296,6 +2328,9 @@ impl GitVcs {
             .collect();
         let mut refs = crate::vcs::RemoteRefs::default();
         for (id, name) in listing.lines().filter_map(|line| line.split_once('\t')) {
+            if !is_kept_for_all(name) {
+                continue;
+            }
             if let Some(branch) = name.strip_prefix(LOCAL_BRANCH_NAMESPACE) {
                 if !is_cut || copied.contains(branch) {
                     refs.branches.extend(CommitId::parse(id));
@@ -2310,6 +2345,7 @@ impl GitVcs {
         repo: &Path,
         remote: &RemoteHandle,
         ids: &[CommitId],
+        by: Option<std::time::Instant>,
     ) -> Result<(), VcsError> {
         if ids.is_empty() {
             return Ok(());
@@ -2326,12 +2362,11 @@ impl GitVcs {
             "--stdin",
             remote.name(),
         ];
-        Self::run_bytes_in(
-            &args,
-            &Self::work_dir_for_store(repo),
-            asked.as_bytes(),
-            &[],
-        )
+        let (repo, asked) = (Self::work_dir_for_store(repo), asked.as_bytes());
+        match by {
+            Some(by) => bracket::run_until(&args, &repo, Some(asked), by),
+            None => Self::run_bytes_in(&args, &repo, asked, &[]),
+        }
         .map(drop)
     }
 
@@ -3113,6 +3148,7 @@ impl Vcs for GitVcs {
             Action::TrackUntracked => "add --all".to_owned(),
             Action::CommitEdits => "commit --all -m <message>".to_owned(),
             Action::ShowEdits => "status".to_owned(),
+            Action::Fetch => "fetch".to_owned(),
             Action::RemoveCheckout(dir) => format!("worktree remove {}", words(&[dir])),
             Action::PushAs { remote, at, branch } => {
                 format!("push {} {at}:refs/heads/{branch}", words(&[remote]))

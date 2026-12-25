@@ -43,6 +43,7 @@ mod member_set_branch_test;
 mod member_split_branch_test;
 mod member_verbs_commit_test;
 mod migrate_arms_test;
+mod nested_clone_remote_test;
 mod nested_clone_removal_test;
 mod placement_json_test;
 mod pre_schema_manifest_test;

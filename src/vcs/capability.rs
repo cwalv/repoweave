@@ -314,6 +314,18 @@ pub trait LinkedCheckouts: Send + Sync {
     /// still runs. The effect holds the store's checkouts after, and the
     /// restore point a finish kept.
     fn recover(&self, dir: &Path, how: RecoverHow) -> Result<(LinkedRecovered, Effect), VcsError>;
+
+    /// [`LinkedCheckouts::recover`] finishing it, where what each store of
+    /// `let_go` held was judged as for
+    /// [`LinkedCheckouts::remove_checkout_letting_go`].
+    fn recover_letting_go(
+        &self,
+        dir: &Path,
+        let_go: &[super::NestedHolds],
+    ) -> Result<(LinkedRecovered, Effect), VcsError> {
+        let _ = let_go;
+        self.recover(dir, RecoverHow::Resolve)
+    }
 }
 
 /// Where a nested checkout's repository comes from.
@@ -432,6 +444,13 @@ pub struct NestedStore {
     ///
     /// For git: a clone made by jj without `.git` beside its files.
     pub edits: Option<Vec<String>>,
+}
+
+impl NestedStore {
+    /// Whether the commits it holds go, as against its files alone.
+    pub fn has_a_store(&self) -> bool {
+        matches!(self.goes, NestedGoes::Store | NestedGoes::OnlyFetched)
+    }
 }
 
 /// What of a nested store goes with the checkout it is in.

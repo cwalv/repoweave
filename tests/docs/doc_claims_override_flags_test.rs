@@ -282,8 +282,11 @@ fn workweave_delete_discard_unlanded_does_not_waive_uncommitted() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("edits dirty")
-            && stderr.contains("    rwv workweave delete both-b --discard-uncommitted\n"),
-        "refusal must still offer the uncommitted waiver as a choice; got: {stderr}"
+            && stderr.contains(
+                "    rwv workweave delete both-b --project web-app --discard-uncommitted --discard-unlanded\n"
+            ),
+        "refusal must still offer the uncommitted waiver as a choice, beside the flag \
+         given; got: {stderr}"
     );
     assert!(
         !stderr.contains("deletes the workweave with these uncommitted changes in it"),

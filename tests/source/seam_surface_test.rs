@@ -109,6 +109,10 @@ const SEAM: &[Trait] = &[
             ("record", Designed),
             ("release", Designed),
             ("fetch", Designed),
+            (
+                "fetched_from",
+                Extra("where a remote would be fetched from, looked at before a store goes"),
+            ),
             ("ask_remote", Extra("what a remote's refs name now, asked before a store goes")),
             (
                 "bring_commits",
@@ -293,6 +297,10 @@ const SEAM: &[Trait] = &[
             ),
             ("repair_registrations", Designed),
             ("recover", Designed),
+            (
+                "recover_letting_go",
+                Extra("a removal cut short finished with consent to lose what named nested stores hold"),
+            ),
         ],
     ),
     (

@@ -823,12 +823,25 @@ impl StoreOps for JjStore {
         by_git::fetch(&self.run_in()?, claim, only)
     }
 
-    fn ask_remote(&self, remote: &RemoteHandle) -> Result<crate::vcs::RemoteRefs, VcsError> {
-        by_git::refs_of_remote(&self.run_in()?, remote)
+    fn fetched_from(&self, remote: &RemoteHandle) -> Result<crate::vcs::FetchedFrom, VcsError> {
+        by_git::fetched_from(&self.run_in()?, remote)
     }
 
-    fn bring_commits(&self, remote: &RemoteHandle, ids: &[CommitId]) -> Result<(), VcsError> {
-        by_git::bring_commits(&self.run_in()?, remote, ids)
+    fn ask_remote(
+        &self,
+        remote: &RemoteHandle,
+        by: Option<std::time::Instant>,
+    ) -> Result<crate::vcs::RemoteRefs, VcsError> {
+        by_git::refs_of_remote(&self.run_in()?, remote, by)
+    }
+
+    fn bring_commits(
+        &self,
+        remote: &RemoteHandle,
+        ids: &[CommitId],
+        by: Option<std::time::Instant>,
+    ) -> Result<(), VcsError> {
+        by_git::bring_commits(&self.run_in()?, remote, ids, by)
     }
 
     fn take_tags(

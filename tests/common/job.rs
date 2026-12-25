@@ -29,7 +29,7 @@ use std::process::{Child, Command};
 use std::time::Duration;
 
 pub const ROLE: &str = "RWV_TEST_JOB_ROLE";
-const READY: &str = "RWV_TEST_JOB_READY";
+pub const READY: &str = "RWV_TEST_JOB_READY";
 #[cfg(windows)]
 const CONSOLE_OF: &str = "RWV_TEST_JOB_CONSOLE_OF";
 
