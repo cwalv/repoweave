@@ -2543,6 +2543,13 @@ pub(crate) fn plan_checkout_removal(
     if !dest.exists() {
         return Ok(CheckoutRemoval(Removal::Absent, dest));
     }
+    let canonical = ctx.primary_path().join(repo_path.as_path());
+    if matches!(ctx.checkout, Checkout::Workweave { .. }) && canonical.exists() {
+        let then = cause.rerun(ctx.active_path(), repo_path.as_str());
+        let label = repo_path.to_string();
+        crate::workweave::refuse_linked_checkout(vcs, views, label, &dest, &canonical, &then)?;
+        crate::workweave::refuse_locked_checkout(vcs, views, repo_path, &dest, &canonical, &then)?;
+    }
     let mut report = Report::default();
     let held = JudgedCheckout::here(repo_path, &dest)
         .held_by_edits_alone(vcs, views, Counting::Reported)
@@ -2598,7 +2605,6 @@ pub(crate) fn plan_checkout_removal(
             name, dir, project, ..
         } => {
             // Diverged-from-canonical check: refuse if local commits would be lost.
-            let canonical = ctx.primary_path().join(repo_path.as_path());
             if canonical.exists() {
                 let wt_head = views.head(vcs, &dest).ok();
                 let canon_head = views.head(vcs, &canonical).ok();

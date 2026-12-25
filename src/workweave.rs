@@ -5362,6 +5362,33 @@ pub(crate) fn refuse_linked_checkout(
     report.into_result()
 }
 
+/// Refuse to remove `checkout`, one the store in `home` registered, while a
+/// person's lock holds it.
+pub(crate) fn refuse_locked_checkout(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    member: &RepoPath,
+    checkout: &Path,
+    home: &Path,
+    then: &str,
+) -> anyhow::Result<()> {
+    let store = views.store(vcs, home)?;
+    if !store.registration(checkout).is_some_and(is_locked) {
+        return Ok(());
+    }
+    let unlock =
+        crate::vcs::spelled_in(vcs, crate::vcs::Action::UnlockCheckout("<worktree>"), home)
+            .replace("<worktree>", &crate::workspace::quoted(checkout));
+    Err(anyhow::Error::new(VcsError::Failed {
+        what: format!("remove the checkout at {}", checkout.display()),
+        detail: format!("it is locked in its store. `{unlock}` unlocks it"),
+        ran: false,
+    })
+    .context(format!(
+        "{member}: nothing was removed; once the checkout is unlocked, {then}"
+    )))
+}
+
 /// The checkouts of `workweave_dir` whose HEAD is detached holding commits no
 /// branch or remote-tracking branch reaches.
 fn judge_detached_commits(

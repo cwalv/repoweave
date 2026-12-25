@@ -89,6 +89,7 @@ fn names_the_link_and_leads_out(said: &str, weave: &Weave, link: &Path, to: &Pat
             None => assert!(common::run_advised(command, &weave.seat).status.success()),
         }
     }
+    succeed(REMOVE, &weave.seat);
     let registered = common::git_in(weave.of.workspace.join(LIB), &["worktree", "list"]);
     assert!(
         !registered.contains(&checkout.display().to_string()),

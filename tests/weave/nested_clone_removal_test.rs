@@ -1118,3 +1118,63 @@ fn a_member_only_the_workweave_lists_is_left_behind_its_link() {
 
     moved.way_on(&said);
 }
+
+/// What a removal of the app from the workweave changes outside the checkout.
+fn as_recorded(weave: &Weave) -> Vec<String> {
+    let project = common::under(&weave.seat, "projects/proj");
+    let app = common::under(weave.primary(), APP);
+    let text = |name| std::fs::read_to_string(project.join(name)).unwrap();
+    vec![
+        text("rwv.toml"),
+        text("rwv.lock"),
+        common::git_in(&project, &["rev-parse", "HEAD"]),
+        common::git_in(&project, &["status", "--porcelain"]),
+        common::git_in(&app, &["for-each-ref"]),
+        common::git_in(&app, &["worktree", "list", "--porcelain"]),
+    ]
+}
+
+const REMOVE: &[&str] = &["member", "remove", APP, "--delete"];
+
+#[test]
+fn a_member_removal_over_a_link_refuses_before_it_writes() {
+    let weave = Weave::with_a_seat();
+    let moved = Moved::from(&weave, &weave.app());
+    let before = as_recorded(&weave);
+
+    for flags in [&["--discard-unpublished"][..], &[]] {
+        let out = run(&[REMOVE, flags].concat(), &weave.seat);
+        let said = moved.is_named(&out);
+        assert_eq!(as_recorded(&weave), before, "{said}");
+    }
+
+    moved.way_on(&describe(&run(REMOVE, &weave.seat)));
+    let out = run(REMOVE, &weave.seat);
+    assert!(out.status.success(), "{}", describe(&out));
+    moved.stands(&describe(&out));
+}
+
+#[test]
+fn a_member_removal_over_a_locked_checkout_refuses_before_it_writes() {
+    let weave = Weave::with_a_seat();
+    std::fs::create_dir_all(common::under(weave.app(), "scratch")).unwrap();
+    std::fs::write(common::under(weave.app(), "scratch/.env"), "a secret\n").unwrap();
+    let clone = common::under(weave.primary(), APP);
+    let app = resolve(&weave.app()).unwrap();
+    let app_word = app.to_str().unwrap();
+    common::git_in(&clone, &["worktree", "lock", app_word]);
+    let (before, held) = (as_recorded(&weave), contents(&app));
+
+    let out = run(REMOVE, &weave.seat);
+
+    let said = describe(&out);
+    assert!(!out.status.success(), "{said}");
+    assert_eq!(as_recorded(&weave), before, "{said}");
+    assert!(contents(&app) == held, "{said}");
+    let unlock = format!("worktree unlock {}`", command_word(&app));
+    assert!(said.contains(&unlock), "{said}");
+    assert!(!said.contains("worktree remove"), "{said}");
+    common::git_in(&clone, &["worktree", "unlock", app_word]);
+    succeed(REMOVE, &weave.seat);
+    assert!(!app.exists());
+}
