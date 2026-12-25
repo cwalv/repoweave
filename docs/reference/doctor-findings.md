@@ -2172,7 +2172,7 @@ sovereign repos; it does not mandate to them.
 
 A create or remove of a checkout linked to a store stopped part way, killed or failed in a VCS step, and its marker stands in the store's shared state with no live holder.
 
-**Why.** A create cut short leaves a checkout registered with only some of its files written; a remove cut short leaves one partly deleted. Each is finished by what its marker records, and only by that: a file written there since is kept, never written over, and a checkout whose HEAD has moved since is not finished at all, since a commit made there is not the write's to finish over. `rwv status` and `rwv doctor` report it, and `rwv doctor --fix` finishes it, saying what it kept.
+**Why.** A create cut short leaves a checkout registered with only some of its files written; a remove cut short leaves one partly deleted. Each is finished by what its marker records, and only by that: a file written there since is kept, never written over, and a checkout whose HEAD has moved since is not finished at all, since a commit made there is not the write's to finish over. `rwv status` and `rwv doctor` report it, and `rwv doctor --fix` finishes it, naming each restore point it kept.
 
 **States.** A verb that judges a repo in one of these prints `rwv <verb>: <repo>: interrupted-checkout-write <state>`, with what the state lists beneath it, and refuses unless its row below says it completes.
 
@@ -2185,8 +2185,8 @@ A create or remove of a checkout linked to a store stopped part way, killed or f
 
 | State | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|---|
-| `create` | finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands and keeps first as a restore point what was written there since; a checkout whose HEAD moved is left |
-| `remove` | finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands and keeps first as a restore point what was written there since; a checkout whose HEAD moved is left |
+| `create` | finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands; what was written there since stays, or is kept first as a restore point the run names; a checkout whose HEAD moved is left |
+| `remove` | finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands; what was written there since stays, or is kept first as a restore point the run names; a checkout whose HEAD moved is left |
 
 **Where this sits.** [Destructive operations](../explanation/destructive-operations.md); [Workweave lifecycle](../explanation/joints/workweave-lifecycle.md).
 
@@ -2194,7 +2194,7 @@ A create or remove of a checkout linked to a store stopped part way, killed or f
 
 **Error. Auto-fixable.** A create of a checkout stopped part way: rwv was killed, or the VCS failed, after the checkout was registered and before every file was written. Its marker stands in the store's shared state, and the path reads as no checkout any verb can use.
 
-**What to do:** `rwv doctor --fix`. It writes each file the create had not yet written and leaves every file that stands there as it is; anything there that differs from the commit the create was making is kept first as a restore point it names. A checkout whose HEAD has moved since the create started is left as it stands and reported again: the commit made there is not the create's to finish over.
+**What to do:** `rwv doctor --fix`. It writes each file the create had not yet written and leaves every file that stands there as it is. Where it also keeps as a restore point what differs from the commit the create was making, it names the restore point. A checkout whose HEAD has moved since the create started is left as it stands and reported again: the commit made there is not the create's to finish over.
 
 **Means.** a create of this checkout stopped after registering it and before writing every file
 
@@ -2204,7 +2204,7 @@ A create or remove of a checkout linked to a store stopped part way, killed or f
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands and keeps first as a restore point what was written there since; a checkout whose HEAD moved is left |
+| finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands; what was written there since stays, or is kept first as a restore point the run names; a checkout whose HEAD moved is left |
 
 #### `remove`
 
@@ -2220,19 +2220,19 @@ A create or remove of a checkout linked to a store stopped part way, killed or f
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands and keeps first as a restore point what was written there since; a checkout whose HEAD moved is left |
+| finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands; what was written there since stays, or is kept first as a restore point the run names; a checkout whose HEAD moved is left |
 
 #### `create-in-an-operation`
 
 **Error. Report-only.** A create or remove of a checkout that a step of an operation began stopped part way: rwv was killed, or the VCS failed, in the middle of it. Its marker names the operation, and the finding names it and the workspace that holds its record.
 
-**What to do:** that operation's own `--continue` or `rwv abort`, run in the workspace the finding names. Each first finishes the write by the per-path rule, keeping first as a restore point it names whatever was written there since; an abort then makes again any checkout the operation removed. `rwv doctor --fix` leaves it, from any workspace.
+**What to do:** that operation's own `--continue` or `rwv abort`, run in the workspace the finding names. Each first finishes the write by the per-path rule: whatever was written there since stays, or is kept first as a restore point the run names. An abort then makes again any checkout the operation removed. `rwv doctor --fix` leaves it, from any workspace.
 
 #### `remove-in-an-operation`
 
 **Error. Report-only.** A create or remove of a checkout that a step of an operation began stopped part way: rwv was killed, or the VCS failed, in the middle of it. Its marker names the operation, and the finding names it and the workspace that holds its record.
 
-**What to do:** that operation's own `--continue` or `rwv abort`, run in the workspace the finding names. Each first finishes the write by the per-path rule, keeping first as a restore point it names whatever was written there since; an abort then makes again any checkout the operation removed. `rwv doctor --fix` leaves it, from any workspace.
+**What to do:** that operation's own `--continue` or `rwv abort`, run in the workspace the finding names. Each first finishes the write by the per-path rule: whatever was written there since stays, or is kept first as a restore point the run names. An abort then makes again any checkout the operation removed. `rwv doctor --fix` leaves it, from any workspace.
 
 ### `cargo-version-skew`
 

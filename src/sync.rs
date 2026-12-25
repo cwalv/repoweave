@@ -10904,6 +10904,8 @@ struct AbortTally {
     blocked: Vec<(RepoOperand, String)>,
     /// What abort could not read to plan its restore.
     unread: Vec<String>,
+    /// A checkout that stands though the operation found none there.
+    left: bool,
 }
 
 impl AbortTally {
@@ -11711,7 +11713,11 @@ fn abort_op(
     if tally.any_failure {
         return Err(crate::untokened!(Tally, "abort completed with failures"));
     }
-    outln!("rwv abort: done: every repo the operation moved is back as it was");
+    let but = match tally.left {
+        true => ", and the checkout named above is left as it stands",
+        false => "",
+    };
+    outln!("rwv abort: done: every repo the operation moved is back as it was{but}");
     Ok(aborted(AbortHow::Restored))
 }
 
@@ -11868,6 +11874,11 @@ pub(crate) enum MadePlan {
     Holds(InTheWay),
     /// It is the store itself, which holds the repository: left.
     OwnStore,
+    /// Its making was cut short and cannot be finished, since it was used.
+    CutShort,
+    /// The landing never made it whole, and nothing says that it is the
+    /// landing's: left.
+    Left,
     Unread(String),
 }
 
@@ -13082,15 +13093,11 @@ fn plan_made(
     for path in take_in.made_in_target() {
         let dir = target_dir.join(path.as_path());
         let at = CanonicalPath::of(&dir);
-        let Some(made) = take_in
-            .linked_writes(&record.id)
-            .find(|(_, write)| {
-                write.kind == op_state::LinkedKind::Create
-                    && write.done
-                    && CanonicalPath::of(&write.dir) == at
-            })
-            .map(|(key, _)| key)
-        else {
+        let creates = take_in.linked_writes(&record.id).filter(|(_, write)| {
+            write.kind == op_state::LinkedKind::Create && CanonicalPath::of(&write.dir) == at
+        });
+        // One that failed is journaled again by the continue that makes it.
+        let Some((made, write)) = creates.last() else {
             continue;
         };
         let vcs = match record.backend(&RepoKey::Member(path.clone())) {
@@ -13103,7 +13110,18 @@ fn plan_made(
         if !views.handle(&*vcs, &dir).is_ok() {
             continue;
         }
+        let is_cut_short = || {
+            let store = views.store(vcs.as_ref(), &write.store)?;
+            let mut writes = store.linked_writes.iter();
+            Ok::<_, VcsError>(writes.any(|w| w.interrupted.is_some() && at.same_directory(&w.dir)))
+        };
         let made = match made_holds(vcs.as_ref(), views, &dir) {
+            // That it was to be made says nothing of whose the one there is.
+            _ if !write.done => match is_cut_short() {
+                Ok(true) => MadePlan::CutShort,
+                Ok(false) => MadePlan::Left,
+                Err(e) => MadePlan::Unread(format!("{e:#}")),
+            },
             Err(e) => MadePlan::Unread(format!("{e:#}")),
             Ok(Some(in_the_way)) => MadePlan::Holds(in_the_way),
             Ok(None) => {
@@ -14611,6 +14629,20 @@ fn run_step(
                     setting_aside(at.vcs.as_ref(), in_the_way, &at.dir, false),
                 ));
             }
+            MadePlan::CutShort => own_write_stands(
+                &at.label,
+                &at.named,
+                crate::vcs::Operation::CreateCheckout,
+                tally,
+            ),
+            MadePlan::Left => {
+                outln!(
+                    "  {}: a checkout stands where this landing began to make one; it is left \
+                     as it is",
+                    at.label
+                );
+                tally.left = true;
+            }
             MadePlan::Unread(why) => {
                 eprintln!("  {}: could not be read: {why}", at.label);
                 tally.unread.push(at.label.clone());
@@ -15074,23 +15106,14 @@ fn report_line(
             None
         }
         L::Interrupted { operation, key } => {
-            tally.interrupted = true;
             let own = matches!(
                 (key, &tally.op),
                 (Some(crate::vcs::RecordKey::Op { op, .. }), Some(id)) if op == id
             );
             if own {
-                eprintln!(
-                    "  {label}: this operation's own write there ({operation:?}) was cut short, \
-                     and the checkout moved since, so it cannot be finished; it is left as it is"
-                );
-                tally.blocked.push((
-                    named.clone(),
-                    "end that write, leaving the checkout as it stands and keeping what it \
-                     held as a restore point, and restore it:\n\trwv abort --abandon-interrupted"
-                        .to_owned(),
-                ));
+                own_write_stands(label, named, *operation, tally);
             } else {
+                tally.interrupted = true;
                 eprintln!(
                     "  {label}: an rwv write there ({operation:?}) was cut short and is not this \
                      operation's; it is left as it is"
@@ -15118,6 +15141,27 @@ fn report_line(
             None
         }
     }
+}
+
+/// Say that a write the aborted operation began there was cut short and cannot be
+/// finished, with the way on.
+fn own_write_stands(
+    label: &str,
+    named: &RepoOperand,
+    operation: crate::vcs::Operation,
+    tally: &mut AbortTally,
+) {
+    tally.interrupted = true;
+    eprintln!(
+        "  {label}: this operation's own write there ({operation:?}) was cut short, and the \
+         checkout moved since, so it cannot be finished; it is left as it is"
+    );
+    tally.blocked.push((
+        named.clone(),
+        "end that write, leaving the checkout as it stands and keeping what it held as a \
+         restore point, and restore it:\n\trwv abort --abandon-interrupted"
+            .to_owned(),
+    ));
 }
 
 /// The word an operation stopped in a checkout is reported by.
@@ -15697,27 +15741,53 @@ mod tests {
             done: false,
             kept: Vec::new(),
         }));
-        let removals = |record: &crate::op_state::OwnerRecord| {
+        let plan = |record: &crate::op_state::OwnerRecord| {
             let mut plan = AbortPlan { steps: Vec::new() };
             plan_made(&crate::views::Views::new(), record, &target, "", &mut plan);
-            plan.steps
-                .iter()
-                .filter(|step| matches!(step, AbortStep::RemoveMade { .. }))
-                .count()
+            plan
         };
 
-        assert_eq!(
-            removals(&record),
-            0,
+        let unseen = plan(&record);
+        assert!(
+            unseen.made_removed().is_empty(),
             "a create the landing never saw through"
         );
+        let names_it = |step: &AbortStep| {
+            matches!(
+                step,
+                AbortStep::RemoveMade {
+                    plan: MadePlan::Left,
+                    ..
+                }
+            )
+        };
+        assert!(unseen.steps.iter().any(names_it), "it is left and named");
 
         for step in &mut record.take_in.as_mut().unwrap().steps {
             if let (true, op_state::Intent::Linked(write)) = (step.n == n, &mut step.intent) {
                 write.done = true;
             }
         }
-        assert_eq!(removals(&record), 1, "a create the landing made");
+        assert_eq!(
+            plan(&record).made_removed(),
+            [dir],
+            "a create the landing made"
+        );
+
+        let take_in = record.take_in.as_mut().unwrap();
+        let (_, made) = take_in.linked_writes(&op).next().unwrap();
+        let again = made.clone();
+        for step in &mut take_in.steps {
+            if let (true, op_state::Intent::Linked(write)) = (step.n == n, &mut step.intent) {
+                write.done = false;
+            }
+        }
+        take_in.journal(op_state::Intent::Linked(again));
+        assert_eq!(
+            plan(&record).made_removed(),
+            [target.join("app")],
+            "a create that failed, and the one a continue made"
+        );
     }
 
     fn test_step() -> crate::vcs::RecordKey {

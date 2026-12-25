@@ -287,6 +287,23 @@ pub(in crate::jj) fn last_brought_to(git_dir: &Path) -> Option<CommitId> {
     brought_to_by(logged_newest_first(&head_log(git_dir)), attached)
 }
 
+/// Whether HEAD's log names another commit than `at`.
+pub(in crate::jj) fn was_elsewhere(git_dir: &Path, at: &CommitId) -> bool {
+    let named = |line: &String| line.split(' ').nth(1) == Some(at.as_str());
+    !log_lines(git_dir).iter().all(named)
+}
+
+/// Each branch or commit HEAD was switched to, by its log; none where it has no
+/// log.
+pub(in crate::jj) fn switched_to(git_dir: &Path) -> Option<Vec<String>> {
+    let log = std::fs::read_to_string(head_log(git_dir)).ok()?;
+    let to = |line: &str| {
+        let (_, moving) = line.split_once("\tcheckout: moving from ")?;
+        Some(moving.split_once(" to ")?.1.to_owned())
+    };
+    Some(log.lines().filter_map(to).collect())
+}
+
 /// What HEAD's log says of its last move other than by a commit.
 pub(in crate::jj) fn last_move(git_dir: &Path) -> Option<String> {
     log_lines(git_dir)

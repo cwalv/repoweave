@@ -111,13 +111,14 @@ pub(super) fn register_a_checkout(
     store: &Path,
     dir: &Path,
     on: &ResolvedRevisionId,
+    locked_for: &str,
 ) -> Result<(), VcsError> {
     let held = super::hold::told();
     let env: Vec<_> = held
         .iter()
         .map(|(name, held)| (*name, held.as_str()))
         .collect();
-    running_git::add_worktree_without_files(store, dir, on, &env)
+    running_git::add_worktree_without_files(store, dir, on, locked_for, &env)
 }
 
 pub(super) fn repair_a_registration(

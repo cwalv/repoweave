@@ -2519,6 +2519,9 @@ every_scenario!(
     cherry_pick_two_tables_stop,
     cherry_pick_two_tables_stop_aborts,
     abort_over_a_half_made_member_checkout,
+    abort_over_a_half_made_member_checkout_somebody_used(scenarios::DoneInAHalfMade::File),
+    abort_over_a_half_made_member_checkout_somebody_used(scenarios::DoneInAHalfMade::StagedFile),
+    abort_over_a_half_made_member_checkout_somebody_used(scenarios::DoneInAHalfMade::Commit),
     cherry_pick_a_table_both_sides_changed_takes_the_text_merge,
     cherry_pick_a_manifest_conflict_stops,
     cherry_pick_a_key_the_text_merge_moved_stops,
@@ -10378,7 +10381,15 @@ fn a_prescribed_subject_matches_its_line_with_trailing_text_but_not_a_longer_wor
     assert!(!subject_matches("", "b-lib"));
 }
 
-#[cfg(not(feature = "jj-engine"))]
+#[test]
+fn abort_over_a_half_made_member_checkout_somebody_used() {
+    use scenarios::DoneInAHalfMade as Done;
+    for what in [Done::File, Done::StagedFile, Done::Commit] {
+        runner::run(scenarios::abort_over_a_half_made_member_checkout_somebody_used(what))
+            .assert_fully_decided_green();
+    }
+}
+
 #[test]
 fn abort_over_a_half_made_member_checkout() {
     runner::run(scenarios::abort_over_a_half_made_member_checkout()).assert_fully_decided_green();

@@ -4445,7 +4445,9 @@ pub(crate) fn remake_own_removed(
                 take_in
                     .linked_writes(&id)
                     .filter(|(_, write)| {
-                        write.done && write.kind == crate::op_state::LinkedKind::Remove
+                        // One a kill cut short may have taken the checkout too.
+                        write.kind == crate::op_state::LinkedKind::Remove
+                            && (write.done || !write.dir.exists())
                     })
                     .map(|(_, write)| write.clone())
                     .collect()

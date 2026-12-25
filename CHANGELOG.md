@@ -196,6 +196,14 @@ same, and `rwv land --continue` then failed for want of it. The project's
 checkout now stays while a member's does. `rwv land --retire` and `rwv workweave
 delete` name the checkout that changed and the command that goes on.
 
+### Fixed: a half-made checkout is offered its repair, not a commit
+
+Where rwv was killed making a member's checkout, the files it had not written
+yet read as deleted, and `rwv lock`, `rwv land` and others offered `git commit
+--all`, which would have recorded those deletions. They now name `rwv doctor
+--fix`, which finishes the checkout. `rwv abort` names a checkout it leaves
+standing, and no longer says that everything is back where one is left.
+
 ### Fixed: `rwv doctor --all` no longer reads the attributes of every tracked file
 
 Judging a checkout's permissions listed its tracked files and also asked the VCS

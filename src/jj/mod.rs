@@ -34,6 +34,7 @@ mod listed;
 #[cfg(test)]
 mod listed_tests;
 mod log_ref;
+mod making;
 mod moved_elsewhere;
 #[cfg(test)]
 mod moved_elsewhere_tests;

@@ -35730,9 +35730,8 @@ pub fn abort_over_a_half_made_member_checkout() -> Scenario {
         Step::rwv(&ww("w2"), &["abort"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains(
-                "finished the interrupted write of the checkout",
-            ))
-            .claim(Claim::OutputContains("proj--w1/local/remotes/docs")),
+                "local/remotes/docs: removed the checkout this landing made",
+            )),
         Step::git(&ww("w1"), Repo::Docs, &["status"]).expect(Exit::Code(128)),
         Step::rwv(&a(), &["doctor", "--all"])
             .expect(Exit::Succeeds)
@@ -35741,6 +35740,78 @@ pub fn abort_over_a_half_made_member_checkout() -> Scenario {
             .claim(Claim::OutputLacks("orphaned-clone")),
     ];
     scenario("abort over a half-made member checkout", steps)
+}
+
+/// What a person does in a checkout a landing was killed making.
+#[derive(Debug, Clone, Copy)]
+pub enum DoneInAHalfMade {
+    File,
+    StagedFile,
+    Commit,
+}
+
+/// Abort leaves a checkout the landing was killed making where somebody used it,
+/// names it, and does not say that all is back. The git engine finds a commit on
+/// the branch, which it makes with the checkout; the jj engine finds one on no
+/// branch, in a checkout it cannot finish.
+pub fn abort_over_a_half_made_member_checkout_somebody_used(what: DoneInAHalfMade) -> Scenario {
+    let mut steps = vec![
+        Step::rwv(&a(), &["member", "remove", DOCS]).expect(Exit::Succeeds),
+        create("w1"),
+        Step::rwv(
+            &ww("w1"),
+            &["workweave", "create", "--project", "proj", "w2"],
+        )
+        .expect(Exit::Succeeds),
+        Step::rwv(&ww("w2"), &["member", "add", "url:origin:docs"]).expect(Exit::Succeeds),
+        Step::rwv_paused(&ww("w2"), &["land"], "create-added", "held"),
+        Step::kill("held"),
+        Step::write_untracked(&ww("w1"), Repo::Docs, "mine.txt", "mine\n"),
+    ];
+    if !matches!(what, DoneInAHalfMade::File) {
+        steps.push(Step::git(&ww("w1"), Repo::Docs, &["add", "mine.txt"]).expect(Exit::Succeeds));
+    }
+    if matches!(what, DoneInAHalfMade::Commit) {
+        steps.push(
+            Step::git(&ww("w1"), Repo::Docs, &["commit", "-qm", "mine"]).expect(Exit::Succeeds),
+        );
+    }
+    let (refuses, kept) = match what {
+        DoneInAHalfMade::Commit => (
+            match cfg!(feature = "jj-engine") {
+                true => RefusalKind::InterruptedWriteMoved,
+                false => RefusalKind::ForeignTip,
+            },
+            &["show", "--format=", "--name-only", "HEAD"][..],
+        ),
+        _ => (RefusalKind::ForeignTip, &["status", "--porcelain"][..]),
+    };
+    steps.extend([
+        Step::rwv(&ww("w2"), &["abort"])
+            .expect(Exit::refuses_kind(refuses))
+            .claim(Claim::OutputContains("[target] local/remotes/docs"))
+            .claim(Claim::OutputContains("is left "))
+            .claim(Claim::OutputLacks("back as it was")),
+        Step::git(&ww("w1"), Repo::Docs, kept)
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("mine.txt")),
+    ]);
+    if matches!(what, DoneInAHalfMade::Commit) && cfg!(feature = "jj-engine") {
+        steps.extend([
+            Step::rwv(&ww("w2"), &["abort", "--abandon-interrupted"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains(
+                    "the checkout named above is left as it stands",
+                )),
+            Step::git(&ww("w1"), Repo::Docs, &["log", "--format=%s", "-1"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputLine("mine")),
+        ]);
+    }
+    scenario(
+        "abort over a half-made member checkout somebody used",
+        steps,
+    )
 }
 
 /// What is made in a clone `rwv member remove --delete` judged, between its

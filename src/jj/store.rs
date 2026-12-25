@@ -4,6 +4,7 @@
 use super::change::{CheckoutChange, Edits, Stand, Stop, StoreChange};
 use super::engine::{home_unless_bare, linked_workspace_name, workspace_name, Session};
 use super::history::JjHistory;
+use super::making::{self, Making};
 use super::present::head::{self, RefMove, HEADS};
 use super::present::{blobs, config, hooks, stops, unconverted};
 use super::write::Said;
@@ -365,6 +366,7 @@ impl JjStore {
         }
         view.remotes = remotes;
         view.checkouts = registered(&repo)?;
+        view.linked_writes = making::unfinished(&self.common_dir);
         view.kept = kept;
         Ok(view)
     }
@@ -503,7 +505,11 @@ impl JjStore {
                 let private = reg
                     .private_dir
                     .expect("a linked checkout is registered in one");
-                match private.join("locked").exists() {
+                let is_locked = |private: &Path| {
+                    private.join("locked").exists()
+                        && Making::of(private).is_none_or(|making| making.runs())
+                };
+                match is_locked(&private) {
                     true => Repaired::Left(RegistrationPrune::Locked),
                     false => {
                         std::fs::remove_dir_all(&private).or_failed("drop a registration")?;
@@ -947,20 +953,25 @@ impl StoreOps for JjStore {
     }
 }
 
-impl crate::vcs::LinkedCheckouts for JjStore {
-    fn create_checkout(
+impl JjStore {
+    fn make_checkout(
         &self,
         dir: &Path,
         on: crate::vcs::Birth<'_>,
         files: crate::vcs::CheckoutFiles,
-        _key: Option<&crate::vcs::RecordKey>,
+        key: Option<&crate::vcs::RecordKey>,
     ) -> Result<crate::vcs::Born, VcsError> {
         use crate::vcs::{Birth, CheckoutFiles, On, RefOrigin};
         blobs::before_a_move(&self.repo()?, None, start_of(&on).id(), std::iter::empty())?;
         let mut session = self.session()?;
         let at = start_of(&on).id().clone();
         let said = recording::makes_checkout(&self.common_dir, dir, &at)?;
-        let made = by_git::register_a_checkout(&self.common_dir, dir, start_of(&on));
+        let branch = match &on {
+            Birth::Detached(_) => None,
+            Birth::OnBranch(found) => Some(found.name()),
+        };
+        let locked_for = Making::new(&at, branch, key).reason();
+        let made = by_git::register_a_checkout(&self.common_dir, dir, start_of(&on), &locked_for);
         let known_as = match &made {
             Ok(()) => Some(super::revert::checkout_name(dir)?),
             Err(_) => None,
@@ -1022,6 +1033,28 @@ impl crate::vcs::LinkedCheckouts for JjStore {
             placed,
         })
     }
+}
+
+impl crate::vcs::LinkedCheckouts for JjStore {
+    fn create_checkout(
+        &self,
+        dir: &Path,
+        on: crate::vcs::Birth<'_>,
+        files: crate::vcs::CheckoutFiles,
+        key: Option<&crate::vcs::RecordKey>,
+    ) -> Result<crate::vcs::Born, VcsError> {
+        let made = self.make_checkout(dir, on, files, key);
+        crate::test_pause::point_in("create-whole", dir);
+        let at = CanonicalPath::of(dir);
+        let mut all = Making::all(&self.common_dir).into_iter();
+        if let Some((_, private, making)) = all.find(|(dir, ..)| at.same_directory(dir)) {
+            match &made {
+                Ok(_) => Making::end(&private)?,
+                Err(_) => making::failed(making, dir, &private),
+            }
+        }
+        made
+    }
 
     fn remove_checkout(
         &self,
@@ -1035,10 +1068,13 @@ impl crate::vcs::LinkedCheckouts for JjStore {
             return Err(failed("remove a checkout", "the store lives in it"));
         }
         self.require_registration_of(&dir, &private)?;
-        if private.join("locked").exists() {
-            return Err(failed("remove a checkout", "git worktree lock holds it"));
-        }
         let _hold = super::pending::enter(&self.repo()?)?;
+        if private.join("locked").exists() {
+            return Err(match Making::of(&private) {
+                Some(_) => VcsError::refused(dir, Why::Interrupted),
+                None => failed("remove a checkout", "git worktree lock holds it"),
+            });
+        }
         let now = super::checkout::read(&dir)?;
         if now.on != seen.on || now.edits != seen.edits {
             return Err(VcsError::refused(dir, Why::Moved));
@@ -1104,12 +1140,45 @@ impl crate::vcs::LinkedCheckouts for JjStore {
 
     fn recover(
         &self,
-        _dir: &Path,
-        _how: crate::vcs::RecoverHow,
+        dir: &Path,
+        how: crate::vcs::RecoverHow,
     ) -> Result<(crate::vcs::LinkedRecovered, Effect), VcsError> {
-        Ok((
-            crate::vcs::LinkedRecovered::NothingInterrupted,
-            Effect::none(),
-        ))
+        use crate::vcs::{LinkedRecovered, RecoverHow};
+        let _hold = super::pending::enter(&self.repo()?)?;
+        let at = CanonicalPath::of(dir);
+        let mut all = Making::all(&self.common_dir).into_iter();
+        let found = all.find(|(dir, _, making)| at.same_directory(dir) && !making.runs());
+        let Some((dir, private, making)) = found else {
+            return Ok((LinkedRecovered::NothingInterrupted, Effect::none()));
+        };
+        let recovered = match how {
+            RecoverHow::Abandon => {
+                Making::end(&private)?;
+                LinkedRecovered::Abandoned
+            }
+            RecoverHow::Resolve if !crate::git::store_path_in(&dir).exists() => {
+                self.drop_gone_registration(&dir)?;
+                LinkedRecovered::NothingWritten
+            }
+            RecoverHow::Resolve => {
+                let finished = making::finish(&dir, &private, &making, None);
+                finished.map_err(|e| match (e.why(), &making.step) {
+                    (Some(Why::Moved), None) => {
+                        let left = format!(
+                            "HEAD was moved there since, so it is left as it stands; \
+                             `git -C {} worktree unlock .` says that it is finished",
+                            crate::workspace::quoted(&dir)
+                        );
+                        failed("finish a checkout", left)
+                    }
+                    _ => e,
+                })?;
+                LinkedRecovered::Finished {
+                    kept: None,
+                    held: None,
+                }
+            }
+        };
+        Ok((recovered, Effect::Checkouts(registered(&self.repo()?)?)))
     }
 }

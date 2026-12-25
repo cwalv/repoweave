@@ -740,6 +740,7 @@ fn settle(hold: &Hold) -> Result<(), VcsError> {
             Err(e) => return Err(stuck(common_dir, note.as_ref(), &e)),
         }
     }
+    super::making::end_whole(common_dir)?;
     hold.settled();
     Ok(())
 }

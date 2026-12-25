@@ -1517,10 +1517,16 @@ fn a_hand_refresh_after_the_first_reading_is_the_moves_content_and_the_rest_foll
     assert_eq!(common::git_in(&f.ww_lib, &["status", "--porcelain"]), "");
 }
 
+/// Where a refresh has read the checkout, has said what it is about to write and
+/// has written nothing yet.
+const REFRESH_STARTS: &str = match cfg!(feature = "jj-engine") {
+    true => "store-noted",
+    false => "bringup-marked",
+};
+
 /// Moves `ww/project` adding `path` as a tracked file and runs `prepare` in
 /// the source checkout; then lands, `put` putting something at the path while
 /// the landing is about to write. That something is kept, and the drift left.
-#[cfg(not(feature = "jj-engine"))]
 fn put_where_the_move_adds_a_file_as_the_refresh_starts(
     path: &str,
     then: State,
@@ -1533,13 +1539,17 @@ fn put_where_the_move_adds_a_file_as_the_refresh_starts(
         std::fs::write(elsewhere.join(path), "committed\n").unwrap();
         common::git_in(elsewhere, &["add", "-f", path]);
     });
-    let held = held_landing(&f, "bringup-marked");
+    let held = held_landing(&f, REFRESH_STARTS);
     put(&f.ww_lib);
     let before = path_state(&f.ww_lib, &[path]);
 
     let out = held.release();
 
+    #[cfg(not(feature = "jj-engine"))]
     let stderr = left_in_place(&out, "a path changed after it was read");
+    #[cfg(feature = "jj-engine")]
+    let stderr = common::cli::refused(&out, then);
+    assert!(!common::cli::prose(&stderr).contains("commit"), "{stderr}");
     assert_eq!(path_state(&f.ww_lib, &[path]), before, "{stderr}");
 
     let out = common::cli::run(&["land"], &f.ww);
@@ -1548,7 +1558,6 @@ fn put_where_the_move_adds_a_file_as_the_refresh_starts(
     assert_eq!(path_state(&f.ww_lib, &[path]), before, "{stderr}");
 }
 
-#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_ignored_file_put_where_the_move_adds_one_as_the_refresh_starts_is_kept() {
     put_where_the_move_adds_a_file_as_the_refresh_starts(
@@ -1567,7 +1576,6 @@ fn an_ignored_file_put_where_the_move_adds_one_as_the_refresh_starts_is_kept() {
     );
 }
 
-#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_ignored_directory_put_where_the_move_adds_a_file_as_the_refresh_starts_is_kept() {
     put_where_the_move_adds_a_file_as_the_refresh_starts(
@@ -1589,7 +1597,6 @@ fn an_ignored_directory_put_where_the_move_adds_a_file_as_the_refresh_starts_is_
     );
 }
 
-#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn an_untracked_file_put_where_the_move_adds_one_as_the_refresh_starts_is_kept() {
     put_where_the_move_adds_a_file_as_the_refresh_starts(
@@ -6732,4 +6739,56 @@ fn a_carrys_branch_is_checked_out_nowhere_else_while_it_runs() {
     assert!(said.contains("notes.txt did not merge"), "{said}");
     assert!(on_branch(&f.ww_lib), "{said}");
     assert!(!other.exists(), "{said}");
+}
+
+/// A refresh killed part way, the branch moved again by the operator, and edits
+/// typed: whatever writes next brings both moves, leaves the edits, and takes
+/// none of the moves' content for one.
+#[cfg(feature = "jj-engine")]
+#[test]
+fn a_second_move_after_a_killed_refresh_ends_in_both_moves_and_only_the_typed_edits() {
+    let next: [&[&[&str]]; 3] = [
+        &[&["doctor", "--fix"]],
+        &[&["land", "--continue"]],
+        &[&["abort"], &["land"]],
+    ];
+    for point in ["store-files", "store-index", "store-marked", "store-refs"] {
+        for verbs in next {
+            let f = fixture();
+            commit_file(&f.ww_lib, "z.txt", "z\n", "z");
+            commit_file(&f.ww_lib, "u.txt", "a\nm\nm\nm\nb\n", "u");
+            f.move_with("ww/project", |elsewhere| {
+                std::fs::write(elsewhere.join("notes.txt"), "three\n").unwrap();
+                std::fs::write(elsewhere.join("u.txt"), "a2\nm\nm\nm\nb\n").unwrap();
+                std::fs::write(elsewhere.join("z.txt"), "z2\n").unwrap();
+            });
+            held_landing(&f, point).kill();
+            let killed = read(&f.ww_lib.join("z.txt"));
+            assert_eq!(killed.as_deref(), Some("z2\n"), "{point}");
+            let second = f.move_with("ww/project", |elsewhere| {
+                std::fs::write(elsewhere.join("u.txt"), "a2\nm\nm\nm\nb2\n").unwrap();
+                std::fs::write(elsewhere.join("z.txt"), "z\n").unwrap();
+            });
+            std::fs::write(f.ww_lib.join("spare.txt"), "mine\n").unwrap();
+            std::fs::write(f.ww_lib.join("new.txt"), "fresh\n").unwrap();
+
+            let mut said = format!("{point}, {verbs:?}:");
+            for verb in verbs {
+                let out = common::cli::run(verb, &f.ww);
+                said.push_str(&common::cli::describe(&out));
+                if said.contains("commit --all") {
+                    let taken = listing_under(&said, "edits dirty");
+                    assert_eq!(taken, ["spare.txt"], "{said}");
+                }
+            }
+
+            let tip = common::git_in(&f.primary_lib, &["rev-parse", "ww/project"]);
+            assert_eq!(tip, second, "{said}");
+            let edits = common::git_in(&f.ww_lib, &["status", "--porcelain"]);
+            assert_eq!(edits, "M spare.txt\n?? new.txt", "{said}");
+            let typed = ["spare.txt", "new.txt"].map(|p| read(&f.ww_lib.join(p)));
+            let typed = typed.map(Option::unwrap_or_default);
+            assert_eq!(typed, ["mine\n", "fresh\n"], "{said}");
+        }
+    }
 }

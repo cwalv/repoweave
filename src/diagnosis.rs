@@ -318,7 +318,8 @@ impl Axis {
                       there since is kept, never written over, and a checkout whose HEAD has \
                       moved since is not finished at all, since a commit made there is not \
                       the write's to finish over. `rwv status` and `rwv doctor` report it, \
-                      and `rwv doctor --fix` finishes it, saying what it kept.",
+                      and `rwv doctor --fix` finishes it, naming each restore point it \
+                      kept.",
                 sits: "[Destructive operations](../explanation/destructive-operations.md); \
                        [Workweave lifecycle](../explanation/joints/workweave-lifecycle.md).",
             },
@@ -3593,8 +3594,9 @@ impl ChoiceId {
             Self::FinishCheckoutWrite => &ChoiceRow {
                 id: None,
                 phrase: "finish the interrupted create or remove as its marker records",
-                keeps_work: "writes no file over one that stands and keeps first as a restore point \
-                             what was written there since; a checkout whose HEAD moved is left",
+                keeps_work: "writes no file over one that stands; what was written there since stays, \
+                             or is kept first as a restore point the run names; a checkout whose \
+                             HEAD moved is left",
             },
         }
     }
@@ -5105,6 +5107,14 @@ impl Form {
         }
     }
 
+    /// Whether it commits or sets aside all that differs from the commit.
+    fn takes_all_edits(self) -> bool {
+        matches!(
+            self,
+            Self::C13 | Self::C13Untracked | Self::C13Commit | Self::C13CommitUntracked
+        )
+    }
+
     /// The form a refusal of a removal that takes the repo's only store
     /// prints where the table lists this one: what is set aside there goes
     /// with the store.
@@ -5408,7 +5418,9 @@ impl Judging {
     }
 
     pub fn checkout(self, dir: &Path) -> Self {
-        self.bind_path("<checkout>", dir)
+        let mut judging = self.bind_path("<checkout>", dir);
+        judging.places.insert("<checkout>", dir.to_path_buf());
+        judging
     }
 
     /// `dir` as `placeholder`: natively spelled in a phrase, and in a command
@@ -5576,6 +5588,17 @@ impl Judging {
         }
     }
 
+    /// Whether the judged checkout is one rwv has not finished making or
+    /// removing: a file missing there reads as a deletion nobody made.
+    fn is_half_made(&self, vcs: &dyn Vcs) -> bool {
+        let at = self.places.get("<checkout>");
+        at.is_some_and(|dir| {
+            let at = crate::path_spelling::CanonicalPath::of(dir);
+            let store = vcs.open(dir).and_then(|checkout| checkout.store().view());
+            store.is_ok_and(|s| s.linked_writes.iter().any(|w| at.same_directory(&w.dir)))
+        })
+    }
+
     /// The judged line, its choices spelled by `vcs`.
     pub fn judge(self, vcs: &dyn Vcs) -> Judged {
         let row = self.state.row();
@@ -5594,6 +5617,10 @@ impl Judging {
             let form = match (self.untracked, form) {
                 (true, Form::C13) => Form::C13Untracked,
                 _ => form,
+            };
+            let form = match form.takes_all_edits() && self.is_half_made(vcs) {
+                true => Form::FinishCheckoutWrite,
+                false => form,
             };
             if self.reference && form.for_reference().is_some() {
                 for held in form.for_reference().into_iter().flatten() {

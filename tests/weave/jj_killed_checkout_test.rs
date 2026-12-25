@@ -506,3 +506,360 @@ fn the_edits_an_undo_was_killed_putting_back_are_put_back_or_named() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
+
+/// A making killed before the checkout was whole.
+const HALF_MADE: [&str; 3] = ["create-added", "store-index", "store-marked"];
+
+impl Weave {
+    fn lock(&self) -> PathBuf {
+        let private = ["rev-parse", "--absolute-git-dir"];
+        Path::new(&common::git_in(self.app(), &private)).join("locked")
+    }
+
+    fn says(&self, args: &[&str]) -> String {
+        describe(&run(args, self.primary()))
+    }
+}
+
+#[test]
+fn a_checkout_whose_making_was_killed_is_named_by_status_and_doctor() {
+    let mut wrong = Vec::new();
+    for point in HALF_MADE {
+        let weave = Weave::new();
+        weave.killed(CREATE, weave.primary(), point);
+        let app = weave.app().display().to_string();
+        for verb in ["status", "doctor"] {
+            let said = weave.says(&[verb]);
+            if !said.contains(&app) || !said.contains("rwv doctor --fix") {
+                wrong.push(format!("{point}, rwv {verb}: {said}"));
+            }
+        }
+        assert!(weave.lock().exists(), "{point}: a reader writes nothing");
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What git shows as deleted there was never written, so a commit of all edits
+/// would record deletions nobody made.
+#[test]
+fn no_verb_offers_a_commit_of_all_edits_in_a_half_made_checkout() {
+    for point in HALF_MADE {
+        for next in [
+            &["status"][..],
+            &["doctor"],
+            &["doctor", "--all"],
+            &["doctor", "--fix"],
+            &["lock"],
+            CREATE,
+            DELETE,
+        ] {
+            let weave = Weave::new();
+            weave.killed(CREATE, weave.primary(), point);
+            let said = weave.says(next);
+            assert!(!said.contains("commit --all"), "{point}, {next:?}: {said}");
+        }
+    }
+}
+
+#[test]
+fn doctor_fix_finishes_a_checkout_whose_making_was_killed_around_what_was_put_there() {
+    for point in HALF_MADE {
+        for touched in [false, true] {
+            let weave = Weave::new();
+            weave.killed(CREATE, weave.primary(), point);
+            if touched {
+                weave.worked_in(Deed::Edit);
+            }
+
+            let said = weave.says(&["doctor", "--fix"]);
+
+            let said = format!("{point}, touched {touched}: {said}");
+            let app = weave.app();
+            let edits = common::git_in(&app, &["status", "--porcelain"]);
+            let theirs = match touched {
+                true => "M README\n?? mine.txt",
+                false => "",
+            };
+            assert_eq!(edits, theirs, "{said}");
+            let on = common::git_in(&app, &["symbolic-ref", "--short", "HEAD"]);
+            assert_eq!(on, "proj--seat", "{said}");
+            assert!(!weave.lock().exists(), "{said}");
+            assert!(app.join("README").exists(), "{said}");
+        }
+    }
+}
+
+#[test]
+fn a_making_that_runs_is_not_called_cut_short_and_nothing_takes_its_checkout() {
+    for point in ["create-added", "store-index"] {
+        let weave = Weave::new();
+        let mut create = common::rwv_std();
+        create
+            .args(CREATE)
+            .current_dir(weave.primary())
+            .env("RWV_TEST_PAUSE_IN", weave.app());
+        let hold = weave.primary().parent().unwrap().join("hold");
+        let held = Paused::spawn(create, point, &hold).unwrap_or_else(|e| panic!("{e}"));
+
+        for verb in [&["status"][..], &["doctor"]] {
+            let said = weave.says(verb);
+            for calls in ["cut short", "interrupted"] {
+                assert!(!said.contains(calls), "{point}, {verb:?}: {said}");
+            }
+            assert!(!said.contains("commit --all"), "{point}, {verb:?}: {said}");
+        }
+        assert!(weave.lock().exists(), "{point}");
+
+        let out = held.release();
+        assert!(out.status.success(), "{point}: {}", describe(&out));
+        let edits = common::git_in(weave.app(), &["status", "--porcelain"]);
+        assert_eq!(edits, "", "{point}");
+        assert!(!weave.lock().exists(), "{point}");
+    }
+}
+
+#[test]
+fn a_checkout_that_only_lacked_the_end_of_its_making_is_whole_and_nobody_is_told() {
+    let weave = Weave::new();
+    weave.killed(CREATE, weave.primary(), "create-whole");
+    let app = weave.app().display().to_string();
+    let named = format!("{app}: a create");
+    let said = weave.says(&["status"]);
+    assert!(!said.contains(&named), "{said}");
+    assert!(weave.lock().exists(), "{said}");
+
+    let said = weave.says(&["workweave", "create", "--project", "proj", "other"]);
+
+    assert!(!said.contains(&app), "{said}");
+    assert!(!weave.lock().exists(), "{said}");
+    let edits = common::git_in(weave.app(), &["status", "--porcelain"]);
+    assert_eq!(edits, "", "{said}");
+}
+
+#[test]
+fn an_undo_of_a_create_killed_making_a_checkout_takes_it_away_or_names_what_stands_there() {
+    for is_used in [false, true] {
+        let weave = Weave::new();
+        weave.killed(CREATE, weave.primary(), "create-added");
+        if is_used {
+            weave.worked_in_with_a_log(Deed::Edit);
+        }
+        let settled = weave.says(&["undo"]);
+        assert!(settled.contains("cut short"), "{settled}");
+
+        let out = run(&["undo"], weave.primary());
+
+        let said = describe(&out);
+        assert_eq!(out.status.success(), !is_used, "{said}");
+        assert_eq!(weave.seat.exists(), is_used, "{said}");
+        if is_used {
+            weave.assert_kept(None, &said);
+            weave.assert_its_log_stands(&said);
+            let app = weave.app().display().to_string();
+            assert!(said.contains(&app) && said.contains("mine.txt"), "{said}");
+        }
+    }
+}
+
+/// Where a person moved HEAD to since the kill.
+const MOVES: [&[&[&str]]; 3] = [
+    &[&["switch", "-qc", "mine"]],
+    &[&["checkout", "-q", "--detach"]],
+    &[&["switch", "-qc", "mine"], &["checkout", "-q", "--detach"]],
+];
+
+impl Weave {
+    /// Kill a create at `point`, then make `moves` and delete a file; HEAD as it
+    /// then stands.
+    fn moved_since(&self, point: &str, moves: &[&[&str]]) -> String {
+        self.killed(CREATE, self.primary(), point);
+        for args in moves {
+            common::git_in(self.app(), args);
+        }
+        let _ = std::fs::remove_file(self.app().join("README"));
+        self.head()
+    }
+
+    fn head(&self) -> String {
+        let private = ["rev-parse", "--absolute-git-dir"];
+        let private = common::git_in(self.app(), &private);
+        std::fs::read_to_string(Path::new(&private).join("HEAD")).unwrap()
+    }
+}
+
+#[test]
+fn a_checkout_made_whole_is_whole_wherever_a_person_moved_its_head() {
+    for moves in MOVES {
+        let weave = Weave::new();
+        let head = weave.moved_since("create-whole", moves);
+        let named = format!("{}: a create", weave.app().display());
+        let said = weave.says(&["status"]);
+        assert!(!said.contains(&named), "{moves:?}: {said}");
+
+        let other = &["workweave", "create", "--project", "proj", "other"];
+        for next in [&["doctor", "--fix"][..], other] {
+            let said = format!("{moves:?}, {next:?}: {}", weave.says(next));
+
+            assert!(!said.contains(&named), "{said}");
+            assert_eq!(weave.head(), head, "{said}");
+            assert!(!weave.app().join("README").exists(), "{said}");
+        }
+        assert!(!weave.lock().exists(), "{moves:?}");
+    }
+}
+
+/// With git's logs off nothing says that HEAD once came to the branch.
+#[test]
+fn a_checkout_whose_making_was_cut_short_is_left_where_a_person_moved_its_head() {
+    for (point, logs) in [("create-added", true), ("create-whole", false)] {
+        for moves in MOVES {
+            if point == "create-added" && moves.len() == 1 && moves[0][0] == "checkout" {
+                continue; // HEAD is detached there from the start.
+            }
+            let weave = Weave::new();
+            if !logs {
+                let off = ["config", "core.logAllRefUpdates", "false"];
+                common::git_in(weave.primary().join(APP), &off);
+            }
+            let head = weave.moved_since(point, moves);
+
+            let said = weave.says(&["doctor", "--fix"]);
+
+            let said = format!("{point}, {moves:?}: {said}");
+            assert_eq!(weave.head(), head, "{said}");
+            assert!(!weave.app().join("README").exists(), "{said}");
+            let ends = format!("git -C {} worktree unlock .", weave.app().display());
+            assert!(said.contains(&ends), "{said}");
+            common::git_in(weave.app(), &["worktree", "unlock", "."]);
+            let said = weave.says(&["doctor"]);
+            assert!(!said.contains("interrupted-checkout-write"), "{said}");
+        }
+    }
+}
+
+/// Without rwv's own words on it a checkout is somebody's, however it looks.
+#[test]
+fn a_half_made_checkout_a_person_unlocked_is_left_to_them() {
+    for next in [&["doctor", "--fix"][..], &["lock"], CREATE, DELETE] {
+        let weave = Weave::new();
+        weave.killed(CREATE, weave.primary(), "create-added");
+        let app = weave.app();
+        common::git_in(&app, &["worktree", "unlock", "."]);
+        weave.worked_in(Deed::Edit);
+
+        let said = weave.says(next);
+
+        weave.assert_kept(None, &format!("{next:?}: {said}"));
+    }
+}
+
+/// Only rwv's own words say that a checkout is not finished; any other lock
+/// changes nothing but what git itself refuses over it.
+#[test]
+fn a_lock_a_person_set_says_nothing_of_a_making_and_stays() {
+    let without_paths = |weave: &Weave, said: String| {
+        let root = weave.primary().parent().unwrap().display().to_string();
+        said.replace(&root, "<root>")
+    };
+    let lock = ["worktree", "lock", "--reason", "usb disk", "."];
+    let weave = Weave::with_a_seat();
+    for verb in [&["status"][..], &["doctor"], &["doctor", "--all"]] {
+        let before = without_paths(&weave, weave.says(verb));
+        common::git_in(weave.app(), &lock);
+        let after = without_paths(&weave, weave.says(verb));
+        assert_eq!(before, after, "{verb:?}");
+        let reason = std::fs::read_to_string(weave.lock()).unwrap();
+        assert_eq!(reason.trim_end(), "usb disk");
+        common::git_in(weave.app(), &["worktree", "unlock", "."]);
+    }
+
+    common::git_in(weave.app(), &lock);
+    let said = weave.says(DELETE);
+    assert!(weave.app().join("README").exists(), "{said}");
+    assert!(said.contains("git worktree lock holds it"), "{said}");
+    assert!(weave.lock().exists(), "{said}");
+
+    let weave = Weave::with_work();
+    weave.killed(&["land", "--retire"], &weave.seat, "remove-marked");
+    common::git_in(weave.app(), &lock);
+    let said = describe(&succeed(&["abort"], &weave.seat));
+    assert!(weave.app().join("work.txt").exists(), "{said}");
+    assert!(weave.lock().exists(), "{said}");
+}
+
+/// Doctor in the primary leaves the removal to the landing, whose abort is what
+/// makes the checkout again.
+#[test]
+fn abort_makes_a_checkout_again_whose_removal_was_killed_once_its_files_went() {
+    let weave = Weave::with_work();
+    weave.killed(&["land", "--retire"], &weave.seat, "tree-trashed");
+    assert!(!weave.app().exists());
+    run(&["doctor", "--fix"], weave.primary());
+
+    let said = describe(&run(&["abort"], &weave.seat));
+
+    let app = weave.app();
+    let work = std::fs::read_to_string(app.join("work.txt"));
+    assert_eq!(work.ok().as_deref(), Some("work\n"), "{said}");
+    let edits = common::git_in(&app, &["status", "--porcelain"]);
+    assert_eq!(edits, "", "{said}");
+    let on = common::git_in(&app, &["symbolic-ref", "--short", "HEAD"]);
+    assert_eq!(on, "proj--seat", "{said}");
+}
+
+/// A build that keeps to git knows nothing of rwv's words on the lock.
+#[test]
+fn the_git_engine_takes_nothing_of_a_checkout_the_jj_engine_was_killed_making() {
+    let verbs = [
+        &["status"][..],
+        &["doctor"],
+        &["doctor", "--fix"],
+        CREATE,
+        DELETE,
+    ];
+    for verb in verbs {
+        let weave = Weave::new();
+        weave.killed(CREATE, weave.primary(), "create-added");
+        weave.worked_in(Deed::Edit);
+
+        let mut rwv = common::rwv_std();
+        rwv.args(verb)
+            .current_dir(weave.primary())
+            .env("RWV_TEST_ENGINE", "git");
+        let said = format!("{verb:?}: {}", describe(&rwv.output().unwrap()));
+
+        weave.assert_kept(None, &said);
+        assert!(!said.contains("commit --all"), "{said}");
+        let seat = weave.seat.display().to_string();
+        assert!(verb[0] != "doctor" || said.contains(&seat), "{said}");
+    }
+}
+
+/// Killed while the checkout still says that it is being made.
+#[test]
+fn the_edits_an_undo_was_killed_before_putting_back_are_put_back_or_named() {
+    for is_moved in [false, true] {
+        let (weave, first) = Weave::of_two();
+        let out = describe(&weave.typed_in_while_it_goes(&first));
+        assert!(!weave.app().exists(), "{out}");
+        let point = if is_moved {
+            "create-added"
+        } else {
+            "create-whole"
+        };
+        weave.killed(&["undo", &weave.last_entry()], weave.primary(), point);
+        assert!(weave.lock().exists(), "{point}");
+        if is_moved {
+            common::git_in(weave.app(), &["switch", "-qc", "mine"]);
+        }
+        let head = weave.head();
+
+        let said = describe(&succeed(&[APART[0].0], weave.primary()));
+
+        assert_eq!(weave.head(), head, "{said}");
+        let readme = weave.holds("README");
+        assert_eq!(readme == TYPED, !is_moved, "{readme:?}: {said}");
+        let named = format!("what {} held before", weave.app().display());
+        assert_eq!(said.contains(&named), is_moved, "{said}");
+    }
+}

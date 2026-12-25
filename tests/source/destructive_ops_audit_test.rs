@@ -1548,6 +1548,29 @@ const ALLOWLIST: &[Allowed] = &[
             a stopped operation under, as for the directories above.",
     },
     Allowed {
+        file: "jj/making.rs",
+        pattern: "remove_dir_all",
+        count: 1,
+        callers: &[],
+        justification: "failed: the registration directory of a checkout whose \
+            create just failed in this call, only where nothing but `.git` \
+            and `.jj` stands in the checkout, its index names no path, and \
+            HEAD and its log are as git registered them, and only once the \
+            checkout's directory went to the trash. Anything else there \
+            leaves both, with rwv's words on the lock.",
+    },
+    Allowed {
+        file: "jj/making.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "Making::end: the `locked` file of a registration, never a \
+            file of the checkout's. Every caller holds a Making, which only \
+            Making::of gives for a file that is there, and only where all of \
+            it is rwv's own words of a create: a lock with any other reason \
+            is a person's and is never read as one.",
+    },
+    Allowed {
         file: "jj/store.rs",
         pattern: "remove_file",
         count: 1,
@@ -1563,11 +1586,14 @@ const ALLOWLIST: &[Allowed] = &[
         file: "jj/store.rs",
         pattern: "remove_dir_all",
         count: 2,
-        callers: &[("drop_gone_registration", 1)],
-        justification: "(1) drop_gone_registration, called only by the repair of a \
-            gone registration: the registration directory of a linked checkout \
-            whose working directory is gone, never the store's own and \
-            never one a `locked` file marks; what stands in it is the \
+        callers: &[("drop_gone_registration", 2)],
+        justification: "(1) drop_gone_registration, called by the repair of a \
+            gone registration and by recover, for a create cut short whose \
+            checkout is gone: the registration directory of a linked checkout \
+            whose working directory is gone, which it reads itself for either \
+            caller, never the store's own and never one a `locked` file \
+            marks, but where that file holds rwv's own words of a create and \
+            the process they name is gone; what stands in it is the \
             registration (HEAD, index, rwv's records), the files of the \
             checkout went with its directory, and git's worktree remove \
             drops the same for the same callers. (2) remove_checkout: the \

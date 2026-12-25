@@ -41,6 +41,7 @@ sync backup_restore_test::a_version_staged_during_the_restore_is_left_and_named	
 sync backup_restore_test::git_stages_nothing_during_the_restore_and_does_after_it	jj	holds: sync backup_restore_test::a_version_staged_during_the_restore_is_left_and_named
 sync engine_choice_test::a_build_without_the_engine_an_operation_names_refuses_to_take_it_up	git	holds: sync engine_choice_test::in_a_build_with_both
 sync engine_choice_test::in_a_build_with_both	jj	holds: sync engine_choice_test::a_build_without_the_engine_an_operation_names_refuses_to_take_it_up
+sync land_drift_test::a_second_move_after_a_killed_refresh_ends_in_both_moves_and_only_the_typed_edits	jj	holds: sync land_drift_test::a_refresh_killed_between_its_writes_then_a_second_move_offers_no_commit (and a_file_the_second_move_puts_back_after_a_killed_refresh_is_left_as_it_stands, where the second move undoes the first)
 sync ignored_in_the_way_test	jj	none: git overwrites an ignored file in a merge or a rebase and the git engine does the same; only the jj engine leaves it alone and says so
 sync jj_commit_on_no_branch_test	jj	holds: scenario scenario_harness_test::a_store_removal_runs_its_printed_untracked_commit_and_then_goes_through
 sync jj_killed_restore_test	jj	holds: sync backup_restore_test::a_killed_restore_is_finished_by_the_same_command_and_holds_its_backups_meanwhile (the kill and the rerun; not what a reader or an abort says meanwhile)
@@ -143,7 +144,7 @@ promise: a checkout whose move to another commit was killed is ended whole by th
 promise: a killed `rwv lock --commit` is ended by the next one	git	holds: vcs jj_log_test::a_killed_lock_is_settled_by_where_its_changes_stand
   sync keyless_recovery_test::a_lock_commit_killed_before_committing_is_finished_by_lock_commit
   sync keyless_recovery_test::a_lock_commit_killed_once_committed_is_finished_by_lock_commit
-promise: a branch moved again after a kill loses neither move, and what the kill left is offered as no commit	git	gap: no test moves the branch a second time between the kill and the next verb
+promise: a branch moved again after a kill loses neither move, and what the kill left is offered as no commit	git	holds: sync land_drift_test::a_second_move_after_a_killed_refresh_ends_in_both_moves_and_only_the_typed_edits
   sync land_drift_test::a_file_the_second_move_puts_back_after_a_killed_refresh_is_left_as_it_stands
   sync land_drift_test::a_refresh_killed_between_its_writes_then_a_second_move_offers_no_commit
 promise: an operation that meets a write a verb without an operation left cut short does not take it for its own	git	gap: by the design whichever verb writes there next ends it, an operation too; no test starts one over it
@@ -164,10 +165,6 @@ promise: an edit made as a verb begins to write a checkout is kept, and the verb
   sync land_drift_test::doctor_fix_names_a_declined_write_and_running_it_again_holds_the_checkout
 promise: an edit staged while a verb writes a checkout is kept	git	holds: vcs jj_write_race_test::a_git_commit_of_all_edits_made_while_a_landing_writes_leaves_both (staged by the commit that takes it)
   sync land_drift_test::an_edit_staged_between_the_writes_is_the_only_one_held
-promise: a file put, as a verb begins to write, where the write adds one is kept	git	gap: jj::write_tests holds it for a file that stood before the verb began; no test puts one between its look and its write
-  sync land_drift_test::an_ignored_directory_put_where_the_move_adds_a_file_as_the_refresh_starts_is_kept
-  sync land_drift_test::an_ignored_file_put_where_the_move_adds_one_as_the_refresh_starts_is_kept
-  sync land_drift_test::an_untracked_file_put_where_the_move_adds_one_as_the_refresh_starts_is_kept
 promise: a branch moved as a verb begins to bring its checkout along is not written over	git	holds: lib jj::write_tests::a_branch_moved_under_the_locks_is_left_and_the_files_are_put_back
   sync land_drift_test::a_second_move_as_the_refresh_starts_is_left_for_the_next_landing
 promise: a write that another process's index lock stops is named, and the verb run again ends it	git	holds: vcs jj_write_race_test::a_landing_beside_an_open_commit_editor_refuses_by_name_and_goes_on_after_it
@@ -215,13 +212,11 @@ promise: a set-aside of edits killed at any step is ended by its flag	git	holds:
 promise: a checkout whose making was killed is made whole	git	holds: lib jj::placing_tests::a_create_killed_as_files_are_placed_is_put_back_or_finished_and_spares_the_sibling
   weave linked_checkout_kill_test::a_create_killed_after_its_files_are_written_is_finished_as_its_record
   weave linked_checkout_kill_test::a_create_killed_between_placed_paths_is_finished_as_its_record
-promise: a checkout whose making was killed is named by status and doctor	git	gap: neither does; doctor names the workweave's directory alone, as one without a marker, and gives no line to run
+promise: a checkout whose making was killed is named by status and doctor	git	holds: weave jj_killed_checkout_test::a_checkout_whose_making_was_killed_is_named_by_status_and_doctor
   weave linked_checkout_kill_test::a_killed_create_is_reported_by_status_and_doctor_before_any_fix_finishes_it
 promise: what a person did since in a checkout whose making was killed is kept	git	holds: weave jj_killed_checkout_test::what_was_done_in_a_checkout_since_its_making_was_killed_is_kept
   weave linked_checkout_kill_test::a_killed_create_whose_head_moved_is_left_for_the_operator
   weave linked_checkout_kill_test::an_edit_made_in_a_killed_create_is_kept_and_the_record_written_again
-promise: the abort of a landing killed as it made a member's checkout takes that checkout away	git	gap: it does not; abort says every repo is back as it was and leaves the checkout, its files absent and staged as deleted, or where its branch was made refuses and prints the way out
-  scenario scenario_harness_test::abort_over_a_half_made_member_checkout
 promise: a removal killed part way is ended by running the delete again	git	holds: weave linked_checkout_kill_test::a_delete_killed_once_a_members_files_went_is_finished_by_running_it_again
   weave linked_checkout_kill_test::a_delete_run_again_finishes_the_removal_a_kill_cut_short
 promise: a removal killed part way is named by doctor, and left where another operation began it	git	holds: weave jj_killed_checkout_test::a_removal_killed_once_the_checkouts_files_went_is_named_by_doctor_and_ended_by_the_delete (killed before that, the checkout stands whole; doctor_fix_elsewhere_leaves_a_removal_a_landing_began_to_that_landing has the other half)

@@ -8,9 +8,8 @@ mod files;
 mod plan;
 mod told;
 
-use super::engine::Session;
 use super::log_ref;
-use super::present::head;
+use super::making;
 pub(crate) use super::recording::{discard_unreadable, settle_killed};
 use super::revert::Prepared;
 use super::store::registered;
@@ -20,7 +19,7 @@ use crate::oplog::running;
 use crate::oplog::{Change, Log, New, Writing};
 use crate::vcs::{
     Birth, CheckoutFiles, CommitId, FoundBranch, On, Registered, RegistrationRepair,
-    ResolvedRevisionId, VcsError,
+    ResolvedRevisionId, VcsError, Why,
 };
 pub(crate) use by_hand::by_hand;
 pub(super) use files::unmark;
@@ -92,10 +91,10 @@ impl Slot {
             return Ok(());
         };
         if !here.gone {
-            let is_nobodys = plan::is_half_made(&here)
-                && plan::put_in(&self.dir)?.is_empty()
-                && plan::is_as_registered(&here, Some(&self.on))?;
-            if !is_nobodys {
+            let Some((_, making)) = plan::half_made(&here) else {
+                return Ok(());
+            };
+            if !making::is_untouched(&making, &self.dir)? {
                 return Ok(());
             }
             crate::trash::move_out_and_delete(&self.dir).or_failed("remove a checkout")?;
@@ -175,17 +174,14 @@ impl Slot {
     /// the missing files beside it, or with a restore point of what it held.
     fn make(&self) -> Result<bool, VcsError> {
         self.clear()?;
-        let half_made = self.registered()?.filter(plan::is_half_made);
-        if let Some(here) = &half_made {
-            let is_moved = !plan::is_as_registered(here, Some(&self.on))?;
-            let on = head::on(&gix_at(&self.dir)?)?;
-            if let Some(at) = on.commit() {
-                super::checkout::fill_around(&self.dir, at, self.held.as_ref())?;
+        let here = self.registered()?;
+        let mut is_moved = false;
+        if let Some((private, making)) = here.as_ref().and_then(plan::half_made) {
+            match making::finish(&self.dir, private, &making, self.held.as_ref()) {
+                Ok(()) => return Ok(true),
+                Err(e) if e.why() == Some(&Why::Moved) => is_moved = true,
+                Err(e) => return Err(e),
             }
-            if !is_moved && self.on.branch().is_some() {
-                Session::stand(&self.dir, &self.on)?;
-            }
-            return Ok(true);
         }
         if !self.is_there() {
             let store = super::store::open(&self.common_dir)?;
@@ -212,7 +208,7 @@ impl Slot {
             crate::test_pause::point_in("undo-checkout-made", &self.dir);
         }
         let Some(held) = &self.held else {
-            return Ok(false);
+            return Ok(is_moved);
         };
         if self.is_used(held)? {
             let store = super::store::open(&self.common_dir)?;

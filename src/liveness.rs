@@ -160,7 +160,7 @@ pub fn beside(state: &Path) -> std::path::PathBuf {
 }
 
 /// The process `body`, as [`holder_body`] wrote it, names.
-fn who(body: &str) -> Option<Who> {
+pub(crate) fn who(body: &str) -> Option<Who> {
     let mut words = body.split_whitespace();
     let (Some("pid"), Some(pid), Some("host"), Some(host)) =
         (words.next(), words.next(), words.next(), words.next())

@@ -160,11 +160,14 @@ pub(crate) mod shared {
             store: &std::path::Path,
             dest: &std::path::Path,
             at: &crate::vcs::ResolvedRevisionId,
+            locked_for: &str,
             env: &[(&str, &str)],
         ) -> Result<(), crate::vcs::VcsError> {
             let mut run = |argv: &super::super::Argv, dir: &std::path::Path| {
                 let words = argv.clone().into_words();
-                let words: Vec<&str> = words.iter().map(String::as_str).collect();
+                let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+                assert_eq!(words[..2], ["worktree", "add"]);
+                words.splice(2..2, ["--lock", "--reason", locked_for]);
                 let said = GitVcs::run_bytes_in(&words, dir, &[], env)?;
                 Ok(String::from_utf8_lossy(&said).into_owned())
             };

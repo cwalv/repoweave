@@ -3,6 +3,7 @@
 use super::files::{self, FileGoes};
 use super::Slot;
 use crate::jj::log_ref;
+use crate::jj::making::{self, Making};
 use crate::jj::present::head::{self, HEADS};
 use crate::jj::present::{status, stops};
 use crate::jj::recording::{name_for, store_of};
@@ -207,40 +208,15 @@ pub(super) fn all(obstacles: Vec<Obstacle>) -> VcsError {
     failed("take it back", all.join("; "))
 }
 
-/// Whether the checkout was registered and never filled.
+/// Whether the making of the checkout was cut short.
 pub(super) fn is_half_made(reg: &Registered) -> bool {
-    let private = reg.private_dir.as_ref();
-    !reg.gone && private.is_some_and(|private| !private.join("index").exists())
+    half_made(reg).is_some()
 }
 
-/// Whether HEAD of `reg`, which is half made, is where its making first puts it
-/// on the way to `on`.
-pub(super) fn is_as_registered(reg: &Registered, on: Option<&On>) -> Result<bool, VcsError> {
-    let now = head::on(&gix_at(&reg.dir)?)?;
-    Ok(matches!(now, On::Detached { at } if Some(&at) == on.and_then(On::commit)))
-}
-
-/// The files in the checkout at `dir`, which rwv never filled: none is its own.
-pub(super) fn put_in(dir: &Path) -> Result<Vec<String>, VcsError> {
-    fn below(top: &Path, dir: &Path, found: &mut Vec<String>) -> std::io::Result<()> {
-        for entry in std::fs::read_dir(dir)? {
-            let entry = entry?;
-            let at = entry.path();
-            let path = at.strip_prefix(top).expect("it is below");
-            if [".git", ".jj"].iter().any(|own| path == Path::new(own)) {
-                continue;
-            }
-            match entry.file_type()?.is_dir() {
-                true => below(top, &at, found)?,
-                false => found.push(path.to_string_lossy().into_owned()),
-            }
-        }
-        Ok(())
-    }
-    let mut found = Vec::new();
-    below(dir, dir, &mut found).or_failed("look at what a checkout holds")?;
-    found.sort();
-    Ok(found)
+/// The making of `reg`, where that was cut short, and its registration.
+pub(super) fn half_made(reg: &Registered) -> Option<(&Path, Making)> {
+    let private = reg.private_dir.as_deref().filter(|_| !reg.gone)?;
+    Some((private, making::cut_short(&reg.dir, private)?))
 }
 
 /// What an entry's changes say of one checkout: where it stood after them,
@@ -356,12 +332,12 @@ fn cannot_go(
         let repo = repo.to_owned();
         Ok(Some(Obstacle::InRepo { repo, why }))
     };
-    if is_half_made(reg) {
-        let paths = put_in(&dir)?;
+    if let Some((_, making)) = half_made(reg) {
+        let paths = making::put_in(&dir)?;
         if !paths.is_empty() {
             return in_repo(Refused::NotFinished { dir, paths });
         }
-        return match is_as_registered(reg, said.left.as_ref())? {
+        return match making.is_as_registered(&dir)? {
             true => Ok(None),
             false => in_repo(Refused::CheckoutMoved { dir }),
         };
@@ -497,7 +473,7 @@ fn slots(
                     // What a kill left of it goes first.
                     Some((name, reg)) if reg.gone || is_half_made(reg) => {
                         let is_new = !judged.unfinished() && !reg.gone;
-                        if is_new && !put_in(&reg.dir)?.is_empty() {
+                        if is_new && !making::put_in(&reg.dir)?.is_empty() {
                             let dir = dir.clone();
                             obstacles.push(Obstacle::DirTaken { dir });
                         }

@@ -800,11 +800,12 @@ impl Session {
         Self::open(dir)?.settle(settle, said)
     }
 
-    /// Stand HEAD of the checkout at `dir`, which is on `on`'s commit, on `on`.
-    /// Its files stay as they are.
-    pub(super) fn stand(dir: &Path, on: &On) -> Result<(), VcsError> {
+    /// Stand HEAD of the checkout at `dir`, which is on `on`'s commit, on `on`,
+    /// `moves` made with it. Its files stay as they are.
+    pub(super) fn stand(dir: &Path, on: &On, moves: Vec<head::RefMove>) -> Result<(), VcsError> {
         let settle = Settle {
             edits: Edits::Stay,
+            moves,
             ..Settle::at(on.clone())
         };
         Self::open(dir)?.settle(settle, Said::of("rwv: make a checkout"))

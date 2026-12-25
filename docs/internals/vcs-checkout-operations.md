@@ -206,6 +206,19 @@ checkout to carry the marker. The marker of a create or remove stands under `rwv
 in the store's shared state, keyed by the checkout's path, and `StoreView.linked_writes`
 lists every one with its `interrupted` or `busy`.
 
+The jj engine keeps no marker for a create. It registers the checkout locked, and the lock's
+reason, in rwv's own words, holds what a marker would (`src/jj/making.rs`). The words are the
+sign and the lock is not: they are read whole or taken for somebody else's reason, and once the
+checkout is whole the lock goes. A checkout without them is whole, however it looks.
+
+The words stay until the `post-checkout` hook has ended: until then other verbs find the
+checkout busy, and an operation killed there still learns of the checkout. So a person can
+move HEAD in a whole checkout that has them. Whether it is whole is therefore read from its
+index and from HEAD's log, which says that HEAD once went to the branch, and not from where
+HEAD stands. A create cut short before that, whose HEAD somebody moved, is never written to:
+`recover` leaves it, and where no operation is to finish it, names the `git worktree unlock`
+that ends it.
+
 - **`create_checkout`** makes a checkout at a directory where nothing stands, born on a
   branch found or minted for it or detached (`Birth`). Its files are all written by the
   backend (`CheckoutFiles::Written`), or placed first by the caller where it can, the

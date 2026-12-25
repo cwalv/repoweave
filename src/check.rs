@@ -539,9 +539,9 @@ pub enum CheckViolation {
 
     /// A create or remove of a linked checkout that stopped part way, its
     /// marker standing in the store's shared state with no live holder.
-    /// `--fix` finishes one no operation keyed, as the marker says, keeping
-    /// first as a restore point whatever was written there since; one whose HEAD
-    /// moved is left. One a step of an operation keyed is that operation's
+    /// `--fix` finishes one no operation keyed, as the marker says: whatever
+    /// was written there since stays, or is kept first as a restore point; one
+    /// whose HEAD moved is left. One a step of an operation keyed is that operation's
     /// own `--continue` or `rwv abort` to finish, and `--fix` leaves it.
     InterruptedCheckoutWrite {
         store: PathBuf,
@@ -1679,10 +1679,10 @@ impl InterruptedCheckoutWriteKind {
                  marker stands in the store's shared state, and the path reads as no \
                  checkout any verb can use.\n\n\
                  **What to do:** `rwv doctor --fix`. It writes each file the create had not \
-                 yet written and leaves every file that stands there as it is; anything there \
-                 that differs from the commit the create was making is kept first as a \
-                 restore point it names. A checkout whose HEAD has moved since the create started \
-                 is left as it stands and reported again: the commit made there is not the \
+                 yet written and leaves every file that stands there as it is. Where it also \
+                 keeps as a restore point what differs from the commit the create was making, \
+                 it names the restore point. A checkout whose HEAD has moved since the create \
+                 started is left as it stands and reported again: the commit made there is not the \
                  create's to finish over."
             }
             Self::Remove => {
@@ -1702,8 +1702,8 @@ impl InterruptedCheckoutWriteKind {
                  record.\n\n\
                  **What to do:** that operation's own `--continue` or `rwv abort`, run in the \
                  workspace the finding names. Each first finishes the write by the per-path \
-                 rule, keeping first as a restore point it names whatever was written there since; an \
-                 abort then makes again any checkout the operation removed. `rwv doctor --fix` \
+                 rule: whatever was written there since stays, or is kept first as a restore \
+                 point the run names. An abort then makes again any checkout the operation removed. `rwv doctor --fix` \
                  leaves it, from any workspace."
             }
         }
