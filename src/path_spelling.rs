@@ -36,6 +36,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -358,13 +359,17 @@ pub fn native_relative(fragment: &str) -> PathBuf {
 /// Unix keeps the bytes. A `\` there is a character in a filename, so
 /// rewriting one renames the file rather than respelling it.
 pub fn weave_relative(path: &Path) -> String {
-    #[cfg(windows)]
-    {
-        path.to_string_lossy().replace('\\', "/")
-    }
-    #[cfg(not(windows))]
-    {
-        path.to_string_lossy().into_owned()
+    let spelled = slashed(path, cfg!(windows));
+    spelled.to_string_lossy().into_owned()
+}
+
+/// `path` with `/` for a separator, `on_windows` as anywhere else: what git
+/// tells a hook there, since a shell takes a bare `\` away. Elsewhere it keeps
+/// its bytes.
+pub(crate) fn slashed(path: &Path, on_windows: bool) -> OsString {
+    match on_windows {
+        true => path.to_string_lossy().replace('\\', "/").into(),
+        false => path.into(),
     }
 }
 

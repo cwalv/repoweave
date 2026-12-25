@@ -698,7 +698,6 @@ fn a_checkout_is_removed_through_a_store_reached_by_another_spelling() {
     assert!(!home.join(".git/worktrees/linked").exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn a_checkout_its_repos_hook_refuses_is_told_what_the_hook_said_and_leaves_nothing_once_dropped() {
     let tmp = crate::tempdir().unwrap();
@@ -706,7 +705,7 @@ fn a_checkout_its_repos_hook_refuses_is_told_what_the_hook_said_and_leaves_nothi
     let at = tmp.path().join("made");
     let hook = home.join(".git/hooks/post-checkout");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    crate::write_executable(&hook, "#!/bin/sh\npwd -P\necho \"$@\"\nexit 1\n");
+    crate::write_executable(&hook, "#!/bin/sh\ncat .git\necho \"$@\"\nexit 1\n");
     let store = store_at(&home);
     let views = crate::views::Views::new();
     let vcs = jj_vcs();
@@ -722,11 +721,11 @@ fn a_checkout_its_repos_hook_refuses_is_told_what_the_hook_said_and_leaves_nothi
     )
     .unwrap_err();
 
-    let stood = crate::path_spelling::resolve(&at).unwrap();
+    let link = std::fs::read_to_string(at.join(".git")).unwrap();
     let null = "0".repeat(40);
     assert_eq!(
         refused.hook_said(),
-        Some(format!("{}\n{null} {tip} 1\n", stood.display()).as_str()),
+        Some(format!("{link}{null} {tip} 1\n").as_str()),
         "{refused}"
     );
     let workspaces = || {

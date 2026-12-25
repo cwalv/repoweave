@@ -1600,7 +1600,8 @@ fn sync_to_is_no_verb() {
 
 /// `rwv sync` and `rwv land` run serially by default because each repo's
 /// rebase or merge runs that repo's own hooks, which share the terminal; the
-/// stated reason holds only while the hooks do run.
+/// stated reason holds only while the hooks do run. Each fails here, which
+/// changes nothing, and its words are not passed on.
 #[cfg(unix)]
 #[test]
 fn a_sync_and_a_landing_run_each_moved_members_hooks() {
@@ -1629,7 +1630,10 @@ fn a_sync_and_a_landing_run_each_moved_members_hooks() {
     for hook in ["post-rewrite", "post-merge"] {
         common::write_executable(
             &member.join(".git").join("hooks").join(hook),
-            format!("#!/bin/sh\necho {hook} >> '{}'\n", log.display()),
+            format!(
+                "#!/bin/sh\necho {hook} >> '{}'\necho hook words\necho hook words >&2\nexit 1\n",
+                log.display()
+            ),
         );
     }
     make_commit(&seat.join(&relative), "seat.txt", "seat\n", "seat work");
@@ -1640,14 +1644,20 @@ fn a_sync_and_a_landing_run_each_moved_members_hooks() {
         .assert()
         .success();
 
-    rwv().arg("sync").current_dir(&seat).assert().success();
+    let passed_over = |verb: &str| {
+        let out = rwv().arg(verb).current_dir(&seat).output().unwrap();
+        let said = common::cli::describe(&out);
+        assert!(out.status.success(), "{said}");
+        assert!(!said.contains("hook words"), "{said}");
+    };
+    passed_over("sync");
     let ran = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
         ran.contains("post-rewrite"),
         "the rebase ran the member's hook: {ran:?}"
     );
 
-    rwv().arg("land").current_dir(&seat).assert().success();
+    passed_over("land");
     let ran = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(
         ran.contains("post-merge"),

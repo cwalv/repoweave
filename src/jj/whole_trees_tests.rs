@@ -153,23 +153,23 @@ fn a_commit_of_what_git_staged_lists_a_tree_for_each_look_and_one_for_its_snapsh
     assert_listed(by, 3);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_commit_holds_what_its_hook_put_into_the_index() {
-    use std::os::unix::fs::PermissionsExt as _;
-    let (_root, dir) = checkout();
-    let hook = dir.join(".git/hooks/pre-commit");
-    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    let does = "#!/bin/sh\necho hooked > hooked && git add hooked && git rm -q --cached d/e/a\n";
-    std::fs::write(&hook, does).unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    write(&dir, &[("d/a", "edited\n")]);
-    git(&dir, &["add", "d/a"]);
-    let made = commit_staged(&dir);
-    let held = git(&dir, &["ls-tree", "-r", "--name-only", made.as_str()]);
-    assert_eq!(held, "a\nd/a\nd/first\nf/a\nhooked");
-    let text = git(&dir, &["show", &format!("{made}:d/a")]);
-    assert_eq!(text, "edited");
+    let does = "echo hooked > hooked && git add hooked && git rm -q --cached d/e/a\n";
+    let without_a_line = (!cfg!(windows)).then_some("");
+    for line in std::iter::once("#!/bin/sh\n").chain(without_a_line) {
+        let (_root, dir) = checkout();
+        let hook = dir.join(".git/hooks/pre-commit");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        crate::write_executable(&hook, format!("{line}{does}"));
+        write(&dir, &[("d/a", "edited\n")]);
+        git(&dir, &["add", "d/a"]);
+        let made = commit_staged(&dir);
+        let held = git(&dir, &["ls-tree", "-r", "--name-only", made.as_str()]);
+        assert_eq!(held, "a\nd/a\nd/first\nf/a\nhooked", "{line}");
+        let text = git(&dir, &["show", &format!("{made}:d/a")]);
+        assert_eq!(text, "edited");
+    }
 }
 
 #[test]
