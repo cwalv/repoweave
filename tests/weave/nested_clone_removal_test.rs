@@ -456,32 +456,41 @@ fn what_a_remote_no_longer_configured_gave_does_not_count_as_its() {
     weave.stays(&weave.delete(&[]), &nest, &["remote branch origin/main"]);
 }
 
-#[cfg(all(unix, feature = "test-pause"))]
+#[cfg(feature = "test-pause")]
+#[test]
+fn job_helper() {
+    common::job::serve(job_helper);
+}
+
+#[cfg(feature = "test-pause")]
 #[test]
 fn a_remote_that_hangs_refuses_in_time_and_leaves_nothing_running() {
     let weave = Weave::with_a_seat();
-    let hang = weave.outside().join("hang");
-    let (pids, told) = (hang.with_extension("pids"), hang.with_extension("told"));
+    let (hang, told) = (weave.outside().join("hang"), weave.outside().join("told"));
+    let started_here = weave.outside().join("started");
+    std::fs::create_dir(&started_here).unwrap();
     let lines = format!(
-        "sleep 600 & echo $! >> '{}'; echo \"$SSH_ASKPASS\" > '{}'; wait",
-        pids.display(),
-        told.display()
+        "{}={}/$$ {} {} >&2 &\necho \"$SSH_ASKPASS $GIT_ASKPASS $GCM_INTERACTIVE\" > {}\nwait\n",
+        common::job::READY,
+        in_sh(&started_here),
+        in_sh(&common::job::helper_exe()),
+        common::job::helper_args(job_helper).join(" "),
+        in_sh(&told),
     );
     std::fs::write(&hang, lines).unwrap();
-    let ssh = format!("sh '{}'", hang.display());
     for nest in ["scratch/one", "scratch/two"] {
         let nest = weave.clone_at(nest);
         commit(&nest, "work.txt", TYPED);
-        common::git_in(&nest, &["config", "core.sshCommand", &ssh]);
-        common::git_in(&nest, &["config", "ssh.variant", "simple"]);
-        let url = "ssh://example.invalid/upstream";
-        common::git_in(&nest, &["remote", "set-url", "origin", url]);
+        reach_origin_through(&nest, &hang);
     }
+    let mut delete = common::rwv_std();
+    common::job::linger(&mut delete, &started_here);
+    let limit = if cfg!(windows) { "10000" } else { "3000" };
     let started = std::time::Instant::now();
-    let out = common::rwv()
+    let out = delete
         .args(DELETE)
         .current_dir(weave.primary())
-        .env("RWV_TEST_ASK_MS", "3000")
+        .env("RWV_TEST_ASK_MS", limit)
         .output()
         .unwrap();
     assert!(started.elapsed() < std::time::Duration::from_secs(120));
@@ -492,11 +501,69 @@ fn a_remote_that_hangs_refuses_in_time_and_leaves_nothing_running() {
         "clone scratch/one: 1 commit (branch main",
     ];
     weave.stays(&out, &common::under(weave.app(), "scratch/one"), &says);
-    assert_eq!(std::fs::read_to_string(told).unwrap().trim(), "false");
-    let pids = std::fs::read_to_string(pids).unwrap();
-    assert_eq!(pids.lines().count(), 2, "{pids}");
-    for pid in pids.lines() {
-        common::wait_until_gone(pid.parse().unwrap());
+    let told = std::fs::read_to_string(told).unwrap();
+    assert_eq!(told.trim(), "false false false");
+    let pids: Vec<u32> = std::fs::read_dir(&started_here)
+        .unwrap()
+        .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+        .map(|pid| pid.trim().parse().unwrap())
+        .collect();
+    assert_eq!(pids.len(), 2, "{pids:?}");
+    for pid in pids {
+        common::wait_until_gone(pid);
+    }
+}
+
+/// `path` as one word of a line `sh` reads, Git for Windows' included.
+fn in_sh(path: &Path) -> String {
+    format!("'{}'", path.to_str().unwrap().replace('\\', "/"))
+}
+
+/// Make `nest`'s origin one git reaches by running `script`.
+fn reach_origin_through(nest: &Path, script: &Path) {
+    let ssh = format!("sh {}", in_sh(script));
+    common::git_in(nest, &["config", "core.sshCommand", &ssh]);
+    common::git_in(nest, &["config", "ssh.variant", "simple"]);
+    let url = "ssh://example.invalid/upstream";
+    common::git_in(nest, &["remote", "set-url", "origin", url]);
+}
+
+#[test]
+fn a_remote_that_wants_a_password_refuses_and_asks_nobody() {
+    let weave = Weave::with_a_seat();
+    let nest = weave.clone_at(IGNORED);
+    commit(&nest, "work.txt", TYPED);
+    let (login, asks) = (weave.outside().join("login"), weave.outside().join("asks"));
+    let asked = weave.outside().join("asked");
+    let answers = format!("#!/bin/sh\necho \"$1\" >> {}\necho typed\n", in_sh(&asked));
+    common::write_executable(&asks, answers);
+    let wants = "printf 'protocol=https\\nhost=example.invalid\\n\\n' | \
+                 git -c credential.helper= credential fill >&2\nexit 1\n";
+    std::fs::write(&login, wants).unwrap();
+    reach_origin_through(&nest, &login);
+    common::git_in(&nest, &["config", "core.askPass", asks.to_str().unwrap()]);
+    for (from, program) in [("GIT_ASKPASS", Some(&asks)), ("core.askPass", None)] {
+        let env = program.map(|program| ("GIT_ASKPASS", program));
+        let by_git = common::git()
+            .args(["ls-remote", "origin"])
+            .current_dir(&nest)
+            .envs(env)
+            .output()
+            .unwrap();
+        assert!(asked.exists(), "{from}, git alone: {}", describe(&by_git));
+        std::fs::remove_file(&asked).unwrap();
+
+        let out = common::rwv()
+            .args(DELETE)
+            .current_dir(weave.primary())
+            .envs(env)
+            .output()
+            .unwrap();
+        weave.stays(&out, &nest, &["could not ask", "1 commit (branch main"]);
+        let said = describe(&out);
+        assert!(!said.contains("no answer in time"), "{from}: {said}");
+        let asked = std::fs::read_to_string(&asked).unwrap_or_default();
+        assert_eq!(asked, "", "{from}: {said}");
     }
 }
 

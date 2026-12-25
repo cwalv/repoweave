@@ -866,19 +866,18 @@ pub(super) fn run_until(
         .args(Argv::from(args.iter().copied()))
         .current_dir(repo)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "false")
+        .env("GCM_INTERACTIVE", "false")
         .env("SSH_ASKPASS_REQUIRE", "force")
         .env("SSH_ASKPASS", "false");
-    let out = led::run(command, input, Some(ending::At::Time(by)), |_| Ok(()));
-    let out = out.map_err(|e| match e {
-        led::Failed::Io(source) => io(format!("failed to run git {}", args.join(" ")), source),
-        led::Failed::Vcs(e) => e,
-    })?;
-    if out.status.success() {
-        return Ok(out.stdout);
-    }
-    let said = match Instant::now() < by {
-        true => String::from_utf8_lossy(&out.stderr).into_owned(),
-        false => "no answer in time".to_owned(),
+    let said = match led::run(command, input, Some(ending::At::Time(by)), |_| Ok(())) {
+        Ok(out) if out.status.success() => return Ok(out.stdout),
+        Err(led::Failed::Vcs(e)) => return Err(e),
+        _ if Instant::now() >= by => "no answer in time".to_owned(),
+        Ok(out) => String::from_utf8_lossy(&out.stderr).into_owned(),
+        Err(led::Failed::Io(source)) => {
+            return Err(io(format!("failed to run git {}", args.join(" ")), source))
+        }
     };
     Err(VcsError::command_failed(
         args.iter().map(|a| (*a).to_owned()).collect(),
@@ -1053,9 +1052,11 @@ mod led {
 
     /// On Windows the child runs in a job of its own that is killed when the
     /// job's last handle closes, so a kill of rwv ends it and what it started;
-    /// a process that asks to break away from the job (a daemon) may. When the
-    /// child exits normally the limit is cleared before the handle closes, so
-    /// what it left running legitimately survives.
+    /// a process that asks to break away from the job (a daemon) may, except
+    /// in a run with a time limit: Git for Windows' `sh` asks it for all it
+    /// starts wherever the job allows it. When the child exits normally the
+    /// limit is cleared before the handle closes, so what it left running
+    /// legitimately survives.
     #[cfg(windows)]
     pub(super) fn run(
         command: GitCommand,
@@ -1074,8 +1075,12 @@ mod led {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        let by = match &ends {
+            Some(super::ending::At::Time(by)) => Some(*by),
+            _ => None,
+        };
         let mut child = command.spawn()?;
-        let job = match job::Job::around(&child) {
+        let job = match job::Job::around(&child, by.is_none()) {
             Ok(job) => job,
             Err(e) => {
                 let _ = child.kill();
@@ -1093,21 +1098,39 @@ mod led {
             let job = job.killer();
             super::ending::watch(at, move || job.kill())
         });
-        let out = if let Some(bytes) = input {
+        let feeder = input.map(|bytes| {
             let mut stdin = child.stdin.take().expect("stdin is piped");
             let bytes = bytes.to_vec();
-            let feeder = std::thread::spawn(move || stdin.write_all(&bytes));
-            let out = child.wait_with_output()?;
-            let _ = feeder.join();
-            out
-        } else {
-            child.wait_with_output()?
-        };
+            std::thread::spawn(move || stdin.write_all(&bytes))
+        });
+        let out = output_by(child, by);
         if let Some(killer) = killer {
             killer.stop();
         }
+        let out = out?;
+        if let Some(feeder) = feeder {
+            let _ = feeder.join();
+        }
         job.release();
         Ok(out)
+    }
+
+    /// The output of `child`, given up on soon after `by`: a process that was
+    /// not ended with it can hold its pipes open for good.
+    #[cfg(any(windows, test))]
+    pub(super) fn output_by(
+        child: std::process::Child,
+        by: Option<std::time::Instant>,
+    ) -> std::io::Result<Output> {
+        const TO_CLOSE: std::time::Duration = std::time::Duration::from_secs(2);
+        let Some(by) = by else {
+            return child.wait_with_output();
+        };
+        let (send, output) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(child.wait_with_output()));
+        output
+            .recv_timeout(by.saturating_duration_since(std::time::Instant::now()) + TO_CLOSE)
+            .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
     }
 
     #[cfg(windows)]
@@ -1141,15 +1164,18 @@ mod led {
         }
 
         impl Job {
-            pub(super) fn around(child: &std::process::Child) -> std::io::Result<Self> {
+            pub(super) fn around(
+                child: &std::process::Child,
+                may_break_away: bool,
+            ) -> std::io::Result<Self> {
                 let err = |e: windows::core::Error| std::io::Error::other(format!("{e:#}"));
                 // SAFETY: no pointers; the handle is owned by the returned Job.
                 let job = Job(unsafe { CreateJobObjectW(None, None) }.map_err(err)?);
-                limit(
-                    job.0,
-                    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK,
-                )
-                .map_err(err)?;
+                let mut limits = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                if may_break_away {
+                    limits |= JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+                }
+                limit(job.0, limits).map_err(err)?;
                 // SAFETY: both handles are open for the call.
                 unsafe { AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle())) }
                     .map_err(err)?;
@@ -1393,6 +1419,23 @@ mod tests {
             .unwrap_or_else(|_| panic!("the led git did not run"));
         assert!(out.status.success(), "{out:?}");
         assert!(String::from_utf8_lossy(&out.stdout).starts_with("git version"));
+    }
+
+    #[test]
+    fn output_a_process_beyond_the_child_holds_open_is_given_up_on() {
+        use std::os::unix::process::CommandExt;
+        use std::process::Stdio;
+        let child = crate::test_env::command("sh")
+            .args(["-c", "sleep 30 &"])
+            .process_group(0)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let group = nix::unistd::Pid::from_raw(child.id() as i32);
+        let out = led::output_by(child, Some(std::time::Instant::now()));
+        nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL).unwrap();
+        assert_eq!(out.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
     }
 
     #[test]

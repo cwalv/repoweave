@@ -586,9 +586,16 @@ fn link_below(root: &Path, path: &Path) -> Option<PathBuf> {
 /// without masking a tree something genuinely holds; every other error, and
 /// every error elsewhere, returns on first sight.
 pub(crate) fn remove_tree_outlasting_child_handles(dir: &Path) -> std::io::Result<()> {
+    outlasting_child_handles(|| std::fs::remove_dir_all(dir))
+}
+
+/// `remove`, retried as [`remove_tree_outlasting_child_handles`] is.
+pub(crate) fn outlasting_child_handles(
+    remove: impl Fn() -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let mut last: Option<std::io::Error> = None;
     for _ in 0..10 {
-        match std::fs::remove_dir_all(dir) {
+        match remove() {
             Ok(()) => return Ok(()),
             Err(e) if cfg!(windows) && e.raw_os_error() == Some(32) => {
                 last = Some(e);

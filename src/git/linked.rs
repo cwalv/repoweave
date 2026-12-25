@@ -651,7 +651,8 @@ fn finish_remove(
             });
         }
         if dir.exists() {
-            std::fs::remove_dir(dir).map_err(io(format!("failed to remove {}", dir.display())))?;
+            crate::workweave::outlasting_child_handles(|| std::fs::remove_dir(dir))
+                .map_err(io(format!("failed to remove {}", dir.display())))?;
         }
         let registered_arg = GitArg::from_path(&record.path, "worktree path")?;
         led(
