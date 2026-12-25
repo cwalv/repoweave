@@ -2088,7 +2088,12 @@ fn checkout_judging(
     recorded: &[(crate::manifest::WorkweaveId, CanonicalPath)],
 ) -> crate::diagnosis::Judging {
     let at = CanonicalPath::of(checkout);
-    match recorded.iter().find(|(_, dir)| dir.contains(&at)) {
+    let link = crate::vcs::link_on_the_way(checkout);
+    let holding = match link {
+        Some(_) => recorded.iter().find(|(_, dir)| dir.holds_place(checkout)),
+        None => recorded.iter().find(|(_, dir)| dir.contains(&at)),
+    };
+    match holding {
         Some((workweave, dir)) => State::CheckoutInAnotherWorkspace
             .of(repo)
             .subject(workweave.flat())
@@ -2108,11 +2113,17 @@ fn checkout_judging(
                 .listing([checkout.display()])
                 .only_forms(&[crate::diagnosis::Form::C16Detach])
         }
-        None => State::CheckoutInRawLinkedCheckout
-            .of(repo)
-            .listing([checkout.display()])
-            .checkout(store)
-            .bind_path("<worktree>", checkout),
+        None => {
+            let judging = State::CheckoutInRawLinkedCheckout
+                .of(repo)
+                .listing([checkout.display()]);
+            match link {
+                Some(link) => judging
+                    .listing([crate::vcs::way_past_a_link(&link, store)])
+                    .without(&[crate::diagnosis::ChoiceId::C16]),
+                None => judging.checkout(store).bind_path("<worktree>", checkout),
+            }
+        }
     }
 }
 
@@ -2274,7 +2285,7 @@ impl<'a> RemovalCause<'a> {
     /// The last step of a remedy. A dropped checkout the op could not prune
     /// stays unpruned: the next op starts from a manifest that no longer names
     /// it, so re-running sync is not a way to remove it.
-    fn rerun(self, workspace: &Path, repo: &str) -> String {
+    pub(crate) fn rerun(self, workspace: &Path, repo: &str) -> String {
         let line = self.line(workspace, repo, &[]);
         match self {
             Self::DroppedFromLock => format!("remove the checkout with `{line}`"),
