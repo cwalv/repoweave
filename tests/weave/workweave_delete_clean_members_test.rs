@@ -220,5 +220,5 @@ fn delete_keeps_a_restore_point_only_for_the_member_holding_work() {
 
     assert_eq!(backups(&lib).lines().count(), 1, "{}", backups(&lib));
     assert_eq!(backups(&extra), "");
-    assert_eq!(objects(&extra), extra_before);
+    assert_eq!(made(&weave.root, &extra, &extra_before), BTreeSet::new());
 }

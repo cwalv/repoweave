@@ -2224,6 +2224,16 @@ impl GitVcs {
         }
     }
 
+    /// `git fetch`. For a verb that only reads it does not start git's
+    /// maintenance, which packs refs and objects.
+    fn fetches() -> Argv {
+        let fetch = Argv::from(["fetch"]);
+        match crate::engine::only_reads() {
+            true => fetch.text("--no-auto-maintenance"),
+            false => fetch,
+        }
+    }
+
     pub(super) fn fetch_pruning(
         repo: &Path,
         only: Option<&[RemoteHandle]>,
@@ -2243,7 +2253,8 @@ impl GitVcs {
             .map(str::trim)
             .filter(|r| !r.is_empty() && wanted(r))
         {
-            match Self::run_logged(["fetch", "--tags", "--prune", remote], repo) {
+            let argv = Self::fetches().text("--tags").text("--prune").text(remote);
+            match Self::run_logged(argv, repo) {
                 Ok(report) => {
                     log.push_str(&report);
                     fetched.push(RemoteHandle::new(remote));
@@ -2367,7 +2378,13 @@ impl GitVcs {
         remote: &str,
     ) -> Result<Option<Vec<crate::vcs::MovedTag>>, VcsError> {
         let output = git_command()
-            .args(Argv::from(["fetch", "--porcelain", "--tags", "--prune"]).text(remote))
+            .args(
+                Self::fetches()
+                    .text("--porcelain")
+                    .text("--tags")
+                    .text("--prune")
+                    .text(remote),
+            )
             .current_dir(repo)
             .output()
             .map_err(|e| VcsError::io("failed to spawn git fetch".to_owned(), e))?;
@@ -2419,7 +2436,9 @@ impl GitVcs {
         let mut remotes: Vec<&crate::vcs::MovedTag> = tags.iter().collect();
         remotes.sort_by(|a, b| a.remote.name().cmp(b.remote.name()));
         for group in remotes.chunk_by(|a, b| a.remote == b.remote) {
-            let mut argv = Argv::from(["fetch", "--no-tags", "--no-write-fetch-head"])
+            let mut argv = Self::fetches()
+                .text("--no-tags")
+                .text("--no-write-fetch-head")
                 .text(group[0].remote.name());
             for moved in group {
                 argv = argv.text(format!("+refs/tags/{0}:refs/tags/{0}", moved.tag));

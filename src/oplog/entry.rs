@@ -242,6 +242,15 @@ impl Change {
         }
     }
 
+    /// Whether this and `other` say what one checkout held, or is to hold.
+    pub(crate) fn holds_what_the_same_checkout_held(&self, other: &Change) -> bool {
+        let of = |change: &Change| match change {
+            Change::WorkingCopy { repo, checkout, .. } => Some((repo.clone(), checkout.clone())),
+            _ => None,
+        };
+        of(self).is_some() && of(self) == of(other)
+    }
+
     /// The change that takes this one back: old and new exchanged.
     pub(crate) fn inverted(&self) -> Change {
         match self.clone() {

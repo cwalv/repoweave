@@ -35862,33 +35862,29 @@ pub fn a_commit_made_after_a_delete_judged_the_clone_keeps_it() -> Scenario {
 /// that resolution replaced stays in the reflogs git's own rebase leaves it
 /// in.
 fn continued_carrying_the_resolution() -> Vec<Step> {
-    let mut continued = Step::rwv(&ww("w1"), &["sync", "--continue"])
-        .expect(Exit::Succeeds)
-        .resolved_by_hand(&[Repo::App])
-        .may_rewind(&[Repo::App])
-        .claim(Claim::OutputContains("carried 'w2' along"))
-        .claim(Claim::OnBranch {
-            at: ww("w1"),
-            repo: Repo::App,
-            branch: "proj--w1",
-        })
-        .claim(Claim::PinsReplayed {
-            at: ww("w1"),
-            rev: "w2",
-            member: Repo::App,
-            subject: "w2-app",
-            reached_from: "w2",
-        });
-    // On jj its own refs still hold the commit the resolution replaced.
-    if cfg!(not(feature = "jj-engine")) {
-        continued = continued.claim(Claim::LeftOutInReflogs {
-            at: ww("w1"),
-            repo: Repo::App,
-            reflogs: &["w2", "HEAD"],
-        });
-    }
     vec![
-        continued,
+        Step::rwv(&ww("w1"), &["sync", "--continue"])
+            .expect(Exit::Succeeds)
+            .resolved_by_hand(&[Repo::App])
+            .may_rewind(&[Repo::App])
+            .claim(Claim::OutputContains("carried 'w2' along"))
+            .claim(Claim::OnBranch {
+                at: ww("w1"),
+                repo: Repo::App,
+                branch: "proj--w1",
+            })
+            .claim(Claim::PinsReplayed {
+                at: ww("w1"),
+                rev: "w2",
+                member: Repo::App,
+                subject: "w2-app",
+                reached_from: "w2",
+            })
+            .claim(Claim::LeftOutInReflogs {
+                at: ww("w1"),
+                repo: Repo::App,
+                reflogs: &["w2", "HEAD"],
+            }),
         Step::git(&ww("w1"), Repo::App, &["show", "w2:README"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputLine("beta")),

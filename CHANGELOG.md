@@ -6,6 +6,13 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Fixed: `rwv push --dry-run` no longer has git pack the repositories it fetches in
+
+The fetch of a dry run could start git's automatic maintenance, which in
+newer releases (seen with git 2.56) also packs refs. The dry run then rewrote
+`packed-refs` and removed the loose ref files, though no ref changed its value.
+It now fetches without that; every other fetch starts it as before.
+
 ### Changed: `rwv status` leaves a checkout whose branch moved as it stands
 
 Where something outside a checkout had moved its branch, `rwv status` used to

@@ -599,11 +599,21 @@ fn cases(spelling: &str) -> Vec<Make> {
             in_primary(Fixture::new(), &["workweave", "create", "second"]),
             in_seat(Fixture::new(), &["workweave", "create", "second"]),
         ],
-        "workweave delete" => each![{
-            let f = Fixture::new();
-            seat_of(&f.l.w, "second");
-            in_primary(f, &["workweave", "delete", "second"])
-        }],
+        "workweave delete" => each![
+            {
+                let f = Fixture::new();
+                seat_of(&f.l.w, "second");
+                in_primary(f, &["workweave", "delete", "second"])
+            },
+            {
+                let f = Fixture::new();
+                let app = seat_of(&f.l.w, "second").join(APP);
+                std::fs::write(app.join("README"), "edited\n").unwrap();
+                std::fs::write(app.join("mine.txt"), "mine\n").unwrap();
+                let delete = ["workweave", "delete", "second", "--discard-uncommitted"];
+                in_primary(f, &delete)
+            },
+        ],
         "workweave list" => each![in_seat(Fixture::new(), &["workweave", "list"])],
         "workweave set-copy" => each![in_primary(
             Fixture::new(),
@@ -1022,17 +1032,6 @@ const NOT_UNDONE: &[(&str, &[&str])] = &[
         "member remove --delete",
         &["branch", "checkout", "repository"],
     ),
-    (
-        "workweave delete",
-        &[
-            "branch",
-            "checkout",
-            "record",
-            "workspace state",
-            "workweave index",
-            "workweave marker",
-        ],
-    ),
 ];
 
 /// The verbs an undo goes past: they leave no entry, and take none away but
@@ -1242,18 +1241,176 @@ fn changes_passed(case: &Case) -> Vec<String> {
     passed.lines().filter_map(number).collect()
 }
 
+fn kill_at(case: &Case, number: &str) {
+    let mut cmd = case.command();
+    cmd.env("RWV_TEST_PAUSE_IN", number);
+    let hold = root(&case.f.l).join("held");
+    let held = Paused::spawn(cmd, AT_A_CHANGE, &hold);
+    held.unwrap_or_else(|e| panic!("{e}")).kill();
+    std::fs::remove_dir_all(&hold).unwrap();
+}
+
+#[test]
+fn two_workweaves_are_deleted_at_once_from_one_workspace() {
+    let f = Fixture::new();
+    for name in ["second", "third"] {
+        f.at_primary(&["workweave", "create", name]);
+    }
+    let mut first = f.l.rwv(&["workweave", "delete", "second"]);
+    first.current_dir(f.primary()).env("RWV_TEST_PAUSE_IN", "1");
+    let held = Paused::spawn(first, AT_A_CHANGE, &root(&f.l).join("held"));
+    let held = held.unwrap_or_else(|e| panic!("{e}"));
+
+    f.at_primary(&["workweave", "delete", "third"]);
+
+    let first = held.release();
+    assert!(first.status.success(), "{}", describe(&first));
+    for name in ["proj--second", "proj--third"] {
+        assert!(!f.seat().with_file_name(name).exists(), "{name}");
+    }
+}
+
+#[test]
+fn an_update_that_changes_nothing_leaves_no_entry_and_no_ref() {
+    let f = Fixture::new();
+    f.at_primary(&["update"]);
+    let repos = [f.l.app.clone(), project(&f.l)];
+    let refs = || repos.each_ref().map(|repo| git(repo, &["for-each-ref"]));
+    let (entries, before) = (entries_of(&f.l), refs());
+
+    f.at_primary(&["update"]);
+
+    assert_eq!(entries_of(&f.l), entries);
+    assert_eq!(refs(), before);
+}
+
+/// One with the workweave `second`, whose checkout of the app, given with it,
+/// holds seven files that git ignores.
+fn with_ignored_files() -> (Fixture, PathBuf) {
+    let f = Fixture::new();
+    let exclude = f.l.app.join(".git/info/exclude");
+    std::fs::write(exclude, ".env\nscratch*\n").unwrap();
+    f.at_primary(&["workweave", "create", "second"]);
+    let app = f.seat().with_file_name("proj--second").join(APP);
+    std::fs::write(app.join(".env"), "KEY=1\n").unwrap();
+    for n in 1..7 {
+        std::fs::write(app.join(format!("scratch{n}")), "mine\n").unwrap();
+    }
+    (f, app)
+}
+
+const FEW: &str = ".env, scratch1, scratch2, scratch3, scratch4 and 2 more";
+
+#[test]
+fn an_undo_names_the_ignored_files_that_go_with_a_checkout() {
+    let (f, app) = with_ignored_files();
+    let goes = format!(
+        "{} is removed, with what git ignores there: {FEW}",
+        app.display()
+    );
+
+    let (code, said) = undo(&f, &["--dry-run"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains(&goes), "{said}");
+    assert!(app.join(".env").exists(), "{said}");
+
+    let (code, said) = undo(&f, &[]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains(&goes), "{said}");
+    assert!(!app.exists(), "{said}");
+}
+
+#[test]
+fn a_delete_taken_back_names_the_ignored_files_that_are_not_back() {
+    let went = |app: &Path| {
+        let app = app.display();
+        format!("what git ignores in {app} went with it: {FEW}")
+    };
+    let delete = ["workweave", "delete", "second"];
+    let (f, app) = with_ignored_files();
+    f.at_primary(&delete);
+    let (code, said) = undo(&f, &[]);
+    assert_eq!(code, Some(0), "{said}");
+    let (_, left) = said.split_once("not put back:").expect(&said);
+    assert!(left.contains(&went(&app)), "{said}");
+
+    let (f, _) = with_ignored_files();
+    let passed = changes_passed(&in_primary(f, &delete));
+    let (f, app) = with_ignored_files();
+    let case = in_primary(f, &delete);
+    kill_at(&case, passed.iter().rev().nth(1).unwrap());
+    assert!(!app.exists());
+    let (_, said) = undo(&case.f, &[]);
+    assert!(said.contains("is taken back now"), "{said}");
+    assert!(app.exists() && !app.join(".env").exists(), "{said}");
+    let not_back = format!("{}. That is not back", went(&app));
+    assert!(said.contains(&not_back), "{said}");
+}
+
+#[test]
+fn a_delete_undone_where_the_workweave_was_made_again_names_what_has_the_old_edits() {
+    let f = Fixture::new();
+    f.at_primary(&["workweave", "create", "second"]);
+    let app = f.seat().with_file_name("proj--second").join(APP);
+    let committed = std::fs::read_to_string(app.join("a.txt")).unwrap();
+    std::fs::write(app.join("a.txt"), "old edit\n").unwrap();
+    f.at_primary(&["workweave", "delete", "second", "--discard-uncommitted"]);
+    let entries = entries_of(&f.l);
+    let deleted = entries.last().unwrap()["head"]["id"].as_str().unwrap();
+    f.at_primary(&["workweave", "create", "second"]);
+
+    let (_, said) = undo(&f, &[deleted]);
+
+    let left = format!("the edits that {} held: it was made again", app.display());
+    assert!(said.contains(&left), "{said}");
+    let (_, name) = said.split_once("Restore point ").expect(&said);
+    let (name, _) = name.split_once(" has them").unwrap();
+    f.at_primary(&["restore-point", "show", APP, name]);
+    let now = std::fs::read_to_string(app.join("a.txt")).unwrap();
+    assert_eq!(now, committed, "{said}");
+}
+
+/// What is marked for the next commit of the project at `dir`.
+fn marked(dir: &Path) -> String {
+    git(dir, &["diff", "--cached", "--name-only"])
+}
+
+#[test]
+fn what_a_person_marked_before_a_killed_verb_stays_and_is_named() {
+    let make = || {
+        let args = ["integration", "set-enabled", "gita", "true"];
+        let case = in_primary(Fixture::new(), &args);
+        let project = project(&case.f.l);
+        let toml = project.join("rwv.toml");
+        let committed = std::fs::read_to_string(&toml).unwrap();
+        std::fs::write(&toml, format!("{committed}\n# mine\n")).unwrap();
+        git(&project, &["add", "rwv.toml"]);
+        std::fs::write(&toml, &committed).unwrap();
+        (case, project)
+    };
+    let (case, project) = make();
+    assert_eq!(marked(&project), "rwv.toml");
+    kill_at(&case, "1");
+
+    let (code, said) = undo(&case.f, &[]);
+
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("is taken back now"), "{said}");
+    let index = git(&project, &["show", ":rwv.toml"]);
+    assert!(index.ends_with("# mine"), "{index}\n{said}");
+    assert!(
+        said.contains("rwv.toml is marked for the next commit with other content"),
+        "{said}"
+    );
+}
+
 /// The verb of `case`, killed at the change `number`, is finished or taken back
 /// by the next rwv, which says so.
 fn assert_settled(case: &Case, number: &str) {
     let l = &case.f.l;
     let before = world(&case.f);
     let earlier = entries_of(l);
-    let mut cmd = case.command();
-    cmd.env("RWV_TEST_PAUSE_IN", number);
-    let hold = root(l).join("held");
-    let held = Paused::spawn(cmd, AT_A_CHANGE, &hold);
-    held.unwrap_or_else(|e| panic!("{e}")).kill();
-    std::fs::remove_dir_all(&hold).unwrap();
+    kill_at(case, number);
     let id = since(&earlier, entries_of(l))[0]["head"]["id"].clone();
     let id = id.as_str().unwrap();
 

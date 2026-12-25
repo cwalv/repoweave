@@ -411,6 +411,11 @@ pub(super) fn removes_checkout(
     let name = private.file_name().unwrap_or_default().to_string_lossy();
     let on = head::on(&gix_at(private)?)?;
     checkout_changes(common_dir, (&name, Some(dir)), kept, Some(&on), None)?;
+    if running::entry().is_some() {
+        if let Some(text) = undo::went_with(dir)? {
+            running::note(&named(common_dir)?, &text).or_failed(RECORD)?;
+        }
+    }
     let mut removed = Ok(());
     crate::state_file::StateFile::WorkspaceState
         .in_dir(private)
@@ -955,7 +960,7 @@ fn settle(
                 return Ok(Settled::TakenBack(used));
             }
             Some(target) if !not_made.keys().all(stays) => {
-                used = undo::go_on_taking_back(primary, &entry, &log.entry(target)?)?;
+                used = undo::go_on_taking_back(primary, writing, &log.entry(target)?)?;
             }
             _ => {}
         }

@@ -628,6 +628,21 @@ impl Writing {
         })
     }
 
+    /// Say that the checkout `goes` is of holds what it says, in place of what
+    /// the round said of that, before the checkout goes.
+    pub(crate) fn takes(&mut self, goes: Change) -> anyhow::Result<()> {
+        self.change(|entry| {
+            let written = entry.written;
+            let changes = match entry.rounds.get_mut(written) {
+                Some(round) => &mut round.changes,
+                None => &mut being_recorded(entry)?.changes,
+            };
+            changes.retain(|change| !change.holds_what_the_same_checkout_held(&goes));
+            changes.insert(0, goes);
+            Ok(())
+        })
+    }
+
     /// The verb returns, and all it recorded is made: the round is whole.
     pub(crate) fn end_round(&mut self, ends: Ends) -> anyhow::Result<()> {
         self.change(|entry| {
@@ -637,16 +652,15 @@ impl Writing {
         })
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the verbs that read the log")
-    )]
     pub(crate) fn add_note(&mut self, repo: &str, text: &str) -> anyhow::Result<()> {
         self.change(|entry| {
-            entry.notes.push(Note {
+            let note = Note {
                 repo: repo.to_owned(),
                 text: text.to_owned(),
-            });
+            };
+            if !entry.notes.contains(&note) {
+                entry.notes.push(note);
+            }
             Ok(())
         })
     }

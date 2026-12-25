@@ -23,6 +23,7 @@ use crate::vcs::{
     ResolvedRevisionId, VcsError,
 };
 pub(crate) use by_hand::by_hand;
+pub(super) use files::unmark;
 use files::FileGoes;
 use plan::plan;
 use plan::Judged;
@@ -109,7 +110,26 @@ impl Slot {
             .map(drop)
     }
 
-    fn remove(&self) -> Result<(), VcsError> {
+    /// What it holds and the log is not to say it holds yet: edits made in it
+    /// since the undo was planned.
+    fn came_since(&self, seen: &crate::vcs::CheckoutView) -> Result<Option<Change>, VcsError> {
+        let is_said = match &self.held {
+            Some(held) => super::checkout::holds(&self.dir, held)?,
+            None => !seen.reports_edits(),
+        };
+        if is_said {
+            return Ok(None);
+        }
+        Ok(Some(Change::WorkingCopy {
+            repo: self.repo.clone(),
+            checkout: self.name.clone(),
+            old: Some(super::checkout::whole_commit(&self.dir, seen)?.to_string()),
+            new: None,
+        }))
+    }
+
+    /// Remove it, what [`Slot::came_since`] gives said with `say` before.
+    fn remove(&self, say: impl FnOnce(Change) -> anyhow::Result<()>) -> anyhow::Result<()> {
         self.clear()?;
         if !self.is_there() {
             return Ok(());
@@ -120,6 +140,9 @@ impl Slot {
             .ok_or_else(|| failed("remove a checkout", "the store has none"))?;
         let checkout = super::checkout::open(&self.dir)?;
         let seen = super::checkout::read(&self.dir)?;
+        if let Some(goes) = self.came_since(&seen)? {
+            say(goes)?;
+        }
         if let Some(kept) = linked.remove_checkout(checkout, &seen, None)?.kept {
             eprintln!(
                 "rwv: what {} held is kept as restore point {} (`rwv restore-point list`)",
@@ -130,8 +153,26 @@ impl Slot {
         Ok(())
     }
 
+    /// Have the entry `by` say what goes with it that nothing keeps.
+    fn note(&self, by: &mut Writing) -> anyhow::Result<()> {
+        if self.is_there() {
+            if let Some(text) = went_with(&self.dir)? {
+                by.add_note(&self.repo, &text)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether somebody works in the checkout that stands here, so that what it
+    /// held is not written into it.
+    fn is_used(&self, held: &CommitId) -> Result<bool, VcsError> {
+        let seen = super::checkout::read(&self.dir)?;
+        let is_as_made = seen.on == self.on && !seen.reports_edits();
+        Ok(!is_as_made && !super::checkout::holds(&self.dir, held)?)
+    }
+
     /// Whether somebody used what a kill left of it, which stays as it is with
-    /// the missing files beside it.
+    /// the missing files beside it, or with a restore point of what it held.
     fn make(&self) -> Result<bool, VcsError> {
         self.clear()?;
         let half_made = self.registered()?.filter(plan::is_half_made);
@@ -168,10 +209,23 @@ impl Slot {
                 let why = format!("git knows it as {known_as}, and not as {}", self.name);
                 return Err(failed("make a checkout", why));
             }
+            crate::test_pause::point_in("undo-checkout-made", &self.dir);
         }
-        if let Some(held) = &self.held {
-            super::checkout::put_whole_back(&self.dir, held)?;
+        let Some(held) = &self.held else {
+            return Ok(false);
+        };
+        if self.is_used(held)? {
+            let store = super::store::open(&self.common_dir)?;
+            let source = super::checkout::read(&self.dir)?.backup_source();
+            let (kept, _) = store.keep(&source, held, None)?;
+            eprintln!(
+                "rwv: what {} held before is kept as restore point {} (`rwv restore-point list`)",
+                self.dir.display(),
+                kept.backup().name
+            );
+            return Ok(true);
         }
+        super::checkout::put_whole_back(&self.dir, held)?;
         Ok(false)
     }
 }
@@ -197,19 +251,33 @@ struct StepFailed {
 
 impl Step {
     /// The checkout it made around what somebody did there since a kill.
-    fn make(self, by: &str) -> Result<Option<PathBuf>, StepFailed> {
+    fn make(
+        self,
+        by: &mut Writing,
+        begun: &mut Vec<Change>,
+    ) -> Result<Option<PathBuf>, StepFailed> {
         let mut used = None;
         let may_have_written = |error: anyhow::Error| StepFailed {
             error,
             may_have_written: true,
         };
         match self.part {
-            Part::Leaves(slot) => slot.remove().map_err(|e| may_have_written(e.into()))?,
+            Part::Leaves(slot) => {
+                slot.note(by).map_err(may_have_written)?;
+                let say = |goes: Change| {
+                    by.takes(goes.clone())?;
+                    log_ref::hold_part(&slot.common_dir, by.entry(), &slot.repo)?;
+                    begun.retain(|change| !change.holds_what_the_same_checkout_held(&goes));
+                    begun.push(goes);
+                    Ok(())
+                };
+                slot.remove(say).map_err(may_have_written)?;
+            }
             Part::Store(repo, prepared) => {
                 let brought = prepared.brought();
                 let mut wrote = false;
                 prepared
-                    .make_noting(by, &mut wrote)
+                    .make_noting(&by.entry().head.id, &mut wrote)
                     .map_err(|e| StepFailed {
                         error: failed(format!("take back {repo}"), e).into(),
                         may_have_written: wrote,
@@ -278,16 +346,17 @@ impl Plan {
 /// given with what stopped them.
 fn run(
     primary: &Path,
-    entry: &Entry,
+    writing: &mut Writing,
     steps: Vec<Step>,
 ) -> Result<Vec<PathBuf>, (anyhow::Error, Vec<Change>)> {
-    running::settling(primary, entry, || {
+    let entry = writing.entry().clone();
+    running::settling(primary, &entry, || {
         let mut begun = Vec::new();
         let mut used = Vec::new();
         for step in steps {
             let before = begun.len();
             begun.extend(step.changes.iter().cloned());
-            match step.make(&entry.head.id) {
+            match step.make(writing, &mut begun) {
                 Ok(dir) => used.extend(dir),
                 Err(failed) => {
                     if !failed.may_have_written {
@@ -454,7 +523,7 @@ pub(crate) fn undo(
         writing.withdraw()?;
         return Err(Stale.into());
     }
-    match run(primary, writing.entry(), steps) {
+    match run(primary, &mut writing, steps) {
         Ok(_) => end(primary, &mut writing),
         Err((failed, begun)) => {
             let undo = writing.entry().clone();
@@ -488,11 +557,14 @@ pub(super) fn take_back(
     plan.left_to_others()
         .iter()
         .for_each(|line| eprintln!("rwv: {line}"));
+    let gone = plan.coming.iter().filter(|slot| !slot.dir.exists());
+    let gone: Vec<String> = gone.map(|slot| slot.repo.clone()).collect();
     let steps = plan.steps()?;
     let who = Who::this_process(&entry.who.workspace);
     let mut by = begin(primary, ("abort", Vec::new()), who, entry, &steps)?;
-    let used = run(primary, by.entry(), steps).map_err(|(e, _)| e)?;
-    files::unmark(changes)?;
+    let used = run(primary, &mut by, steps).map_err(|(e, _)| e)?;
+    unmark(changes)?;
+    say_not_back(entry, &gone.iter().map(String::as_str).collect::<Vec<_>>());
     end(primary, &mut by)?;
     Ok(used)
 }
@@ -514,6 +586,34 @@ pub(crate) fn touches(entry: &Entry, workspace: &Path) -> bool {
         Change::Ref { repo, name, .. } => branch_here(repo).as_ref() == Some(name),
         _ => false,
     })
+}
+
+/// That what git ignores in the checkout at `dir`, which is about to go, goes
+/// with it; `None` where there is nothing of that.
+pub(super) fn went_with(dir: &Path) -> Result<Option<String>, VcsError> {
+    let ignored = super::present::status::ignored_in(dir)?;
+    Ok(ignored.map(|few| format!("what git ignores in {} went with it: {few}", dir.display())))
+}
+
+/// What `of` notes that went with each checkout of a repo of `comes`.
+fn noted<'a>(of: &'a Entry, comes: &[&str]) -> Vec<&'a str> {
+    let notes = of.notes.iter();
+    let of_these = notes.filter(|note| comes.contains(&note.repo.as_str()));
+    of_these.map(|note| note.text.as_str()).collect()
+}
+
+fn say_not_back(of: &Entry, comes: &[&str]) {
+    for text in noted(of, comes) {
+        eprintln!("rwv: {text}. That is not back");
+    }
+}
+
+/// The restore point of the repo `git` that `commit` is, by its name.
+fn restore_point_of(git: &gix::Repository, commit: &CommitId) -> Result<Option<String>, VcsError> {
+    let root = crate::git::shared::RwvRef::Backup.prefix();
+    let mut points = super::records::own_refs(git, &root)?.into_iter();
+    let found = points.find(|(_, tip)| tip == commit);
+    Ok(found.map(|(name, _)| name[root.len()..].to_owned()))
 }
 
 /// The working copy an abort took away at a stop.
@@ -538,14 +638,11 @@ pub(crate) fn kept_by(primary: &Path, abort: &Entry) -> anyhow::Result<Vec<KeptA
         };
         let commit = CommitId::parse(&commit).or_failed("read a log entry")?;
         let git = gix_at(&recording::store_of(primary, &repo)?)?;
-        let root = crate::git::shared::RwvRef::Backup.prefix();
-        let points = super::records::own_refs(&git, &root)?;
-        let point = points.into_iter().find(|(_, tip)| *tip == commit);
         let dir = recording::checkout_called(&git, &checkout)?;
         let weave = dir.as_deref().and_then(|dir| weave_of(&repo, dir));
         found.push(KeptAtAStop {
             weave: weave.unwrap_or_else(|| primary.to_path_buf()),
-            restore_point: point.map(|(name, _)| name[root.len()..].to_owned()),
+            restore_point: restore_point_of(&git, &commit)?,
             repo,
             commit,
         });
@@ -674,7 +771,17 @@ pub(super) fn finish(primary: &Path, writing: &mut Writing) -> anyhow::Result<Se
             return take_back(primary, &entry, &changes).map(Settled::TakenBack);
         }
         hold_parts(primary, &entry)?;
-        if let Ok(used) = run(primary, &entry, plan.steps()?) {
+        if let Ok(used) = run(primary, writing, plan.steps()?) {
+            if entry.verb == "abort" {
+                let of = Log::in_primary(primary).entry(of)?;
+                unmark(&of.changes())?;
+                let made = |change: &&Change| matches!(change, Change::Checkout { old: None, .. });
+                let made = changes.iter().filter(made).filter_map(Change::repo);
+                say_not_back(&of, &made.collect::<Vec<_>>());
+            }
+            for note in &writing.entry().notes {
+                eprintln!("rwv: {}", note.text);
+            }
             end(primary, writing)?;
             return Ok(Settled::Finished(used));
         }
@@ -686,7 +793,7 @@ pub(super) fn finish(primary: &Path, writing: &mut Writing) -> anyhow::Result<Se
 /// taking back of `of`.
 pub(super) fn go_on_taking_back(
     primary: &Path,
-    by: &Entry,
+    by: &mut Writing,
     of: &Entry,
 ) -> anyhow::Result<Vec<PathBuf>> {
     let steps = plan(

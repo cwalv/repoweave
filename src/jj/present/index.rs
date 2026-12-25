@@ -823,6 +823,15 @@ impl<'r> Files<'r> {
         })
     }
 
+    /// What git would call the file at `path` if it held `bytes`.
+    pub(in crate::jj) fn blob_of(
+        &mut self,
+        path: &str,
+        mut bytes: &[u8],
+    ) -> Result<gix::ObjectId, VcsError> {
+        blob_id(&self.converter.stored(path, &mut bytes)?)
+    }
+
     /// What git would call the file at `path`, nothing stored.
     pub(in crate::jj) fn entry(&mut self, path: &str) -> Result<Version, VcsError> {
         self.read(path, blob_id)

@@ -68,8 +68,8 @@ pub(crate) fn file_changes(
     }
 }
 
-/// Have the running verb hold `workweave` in the log, which it makes, and not
-/// the workspace it was typed in.
+/// Have the running verb hold `workweave` in the log, which it makes or removes,
+/// and not the workspace it was typed in.
 pub(crate) fn writes_only_in(workweave: &std::path::Path) {
     #[cfg(feature = "jj-engine")]
     crate::oplog::running::writes_only_in(workweave);
@@ -490,13 +490,17 @@ mod logged {
             Ok(plan) => plan,
             Err(all) => return Err(blocked(primary, seen, of, &all, newest)?),
         };
-        let (lines, left) = (plan.lines(), plan.left(Path::new(&of.who.workspace)));
+        let (lines, left) = (plan.lines()?, plan.left(of));
         if plan.is_empty() {
             crate::refuse!(
                 RefusalKind::AlreadyUndone,
                 "nothing log entry {} changed stands any more: each thing is as it was before it. \
-                 Nothing was changed",
-                of.head.id
+                 Nothing was changed{}",
+                of.head.id,
+                plan.edits_left()
+                    .iter()
+                    .map(|line| format!(". Not put back: {line}"))
+                    .collect::<String>()
             );
         }
         let by = match dry_run {

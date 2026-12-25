@@ -659,7 +659,9 @@ pub enum Claim {
     /// it out of every ref, with no patch-equivalent reachable, and each such
     /// commit is reached from an entry of one of `reflogs`, read in the
     /// checkout of `repo` at `at` (`HEAD` is that checkout's own), as git's
-    /// own rebase leaves the commit a resolution replaced.
+    /// own rebase leaves the commit a resolution replaced. The jj engine
+    /// leaves none out: there every commit of those entries that no other ref
+    /// reaches, and at least one, is held by the operation log.
     LeftOutInReflogs {
         at: Place,
         repo: Repo,
@@ -3622,6 +3624,28 @@ impl Run<'_> {
                 } else {
                     lines(&rev_list).into_iter().collect()
                 };
+                if super::ENGINE == "jj" {
+                    let mut elsewhere = rev_list.clone();
+                    elsewhere.extend([
+                        "--not",
+                        "--exclude=refs/jj/keep/*",
+                        "--exclude=refs/rwv/log/*",
+                        "--exclude=refs/rwv/records/*",
+                        "--all",
+                    ]);
+                    let replaced = lines(&elsewhere);
+                    let mut unlogged = vec!["rev-list"];
+                    unlogged.extend(replaced.iter().map(String::as_str));
+                    unlogged.extend(["--not", "--glob=refs/rwv/log/*"]);
+                    return match (replaced.is_empty(), lines(&unlogged)) {
+                        (true, _) => Err(format!("no commit of {} was replaced", repo.name())),
+                        (_, unheld) if unheld.is_empty() => Ok(()),
+                        (_, unheld) => Err(format!(
+                            "of {} the reflogs alone hold {unheld:?}, and the log does not",
+                            repo.name()
+                        )),
+                    };
+                }
                 let left_out: Vec<String> = scenario_invariants::stranded(sb, before, after, &[])
                     .into_iter()
                     .filter_map(|violation| match violation {

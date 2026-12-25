@@ -747,10 +747,15 @@ fn a_member_born_behind_the_remote_takes_in_from_its_declared_branch_and_keeps_n
             format!("origin/{branch}"),
             "a born member takes in from its declared branch on the remote"
         );
-        assert_eq!(
-            common::git_in(&dest, &["for-each-ref", "refs/rwv/"]),
-            "",
-            "a birth at a pin behind the remote's tip moves no branch, so it keeps nothing"
+        let own = ["for-each-ref", "--format=%(refname)", "refs/rwv/"];
+        let own = common::git_in(&dest, &own);
+        let kept: Vec<_> = own
+            .lines()
+            .filter(|name| !name.starts_with("refs/rwv/log/"))
+            .collect();
+        assert!(
+            kept.is_empty(),
+            "a birth at a pin behind the remote's tip moves no branch, so it keeps nothing: {own}"
         );
         assert_eq!(
             common::git_in(

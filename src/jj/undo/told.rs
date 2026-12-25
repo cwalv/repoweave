@@ -1,9 +1,11 @@
 //! What an undo does, as a person reads it.
 
-use super::plan::Plan;
+use super::plan::{EditsLeft, Plan};
 use super::Slot;
 use crate::jj::present::head::HEADS;
+use crate::jj::present::status;
 use crate::jj::revert::{Moved, REMOTES};
+use crate::oplog::entry::Entry;
 use crate::state_file::StateFile;
 use crate::workspace::{enclosing_weaves, rwv_line, WeaveSearch};
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,10 +72,19 @@ fn others_at(root: &Path, leaving: &[Slot]) -> Vec<String> {
 
 impl Plan {
     /// What each repo and file is brought to, one line each.
-    pub(crate) fn lines(&self) -> Vec<String> {
+    pub(crate) fn lines(&self) -> anyhow::Result<Vec<String>> {
         let mut lines = Vec::new();
         for slot in &self.leaving {
-            lines.push(format!("the checkout {} is removed", slot.dir.display()));
+            let ignored = match slot.is_there() {
+                true => status::ignored_in(&slot.dir)?,
+                false => None,
+            };
+            let ignored = ignored.map(|few| format!(", with what git ignores there: {few}"));
+            let ignored = ignored.unwrap_or_default();
+            lines.push(format!(
+                "the checkout {} is removed{ignored}",
+                slot.dir.display()
+            ));
         }
         for repo in &self.repos {
             let changes = &repo.changes;
@@ -115,13 +126,35 @@ impl Plan {
         if self.files.iter().any(super::FileGoes::is_rwvs_own) {
             lines.push("what rwv keeps of these workspaces is put back".to_owned());
         }
-        lines
+        Ok(lines)
     }
 
-    /// What stays as it is, and what to do about it. The entry ran in
-    /// `workspace`, which is not told of what it holds itself.
-    pub(crate) fn left(&self, workspace: &Path) -> Vec<String> {
-        let mut lines = Vec::new();
+    /// The edits that are not put back, and what has them.
+    pub(crate) fn edits_left(&self) -> Vec<String> {
+        let line = |left: &EditsLeft| {
+            let has_them = match &left.restore_point {
+                Some(name) => {
+                    let show = format!("restore-point show {} {name}", left.repo);
+                    let show = rwv_line(&root_of(&left.dir, &left.repo), &show);
+                    format!("Restore point {name} has them: `{show}`")
+                }
+                None => format!("Commit {} of {} has them", left.kept, left.repo),
+            };
+            format!(
+                "the edits that {} held: it was made again since, and stays as it is. {has_them}",
+                left.dir.display()
+            )
+        };
+        self.edits_left.iter().map(line).collect()
+    }
+
+    /// What stays as it is, and what to do about it. `of`, the entry taken back,
+    /// ran in a workspace which is not told of what it holds itself.
+    pub(crate) fn left(&self, of: &Entry) -> Vec<String> {
+        let workspace = Path::new(&of.who.workspace);
+        let mut lines = self.edits_left();
+        let comes: Vec<&str> = self.coming.iter().map(|slot| slot.repo.as_str()).collect();
+        lines.extend(super::noted(of, &comes).into_iter().map(str::to_owned));
         let mut holding: BTreeMap<PathBuf, usize> = BTreeMap::new();
         for repo in &self.repos {
             let changes = &repo.changes;

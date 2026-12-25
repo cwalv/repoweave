@@ -986,9 +986,8 @@ fn logs(command: &Commands) -> Option<(&'static str, Logs)> {
             Some(WorkweaveAction::SetLink { .. }) => "workweave set-link",
             Some(WorkweaveAction::SetCopy { .. }) => "workweave set-copy",
             Some(WorkweaveAction::SetDisposable { .. }) => "workweave set-disposable",
-            None | Some(WorkweaveAction::Delete { .. } | WorkweaveAction::List { .. }) => {
-                return None
-            }
+            Some(WorkweaveAction::Delete { .. }) => "workweave delete",
+            None | Some(WorkweaveAction::List { .. }) => return None,
         },
         Commands::Member { action } => match action {
             MemberAction::Move { do_continue, .. } => {
@@ -1030,10 +1029,7 @@ fn not_undone_because(command: &Commands) -> Option<&'static str> {
             MemberAction::Place { .. } => Some("it moves a clone"),
             _ => None,
         },
-        Commands::Workweave {
-            action: None | Some(WorkweaveAction::Delete { .. }),
-            ..
-        } => Some("the log does not keep what it changed"),
+        Commands::Workweave { action: None, .. } => Some("the log does not keep what it changed"),
         Commands::Activate { update: true, .. } => {
             Some("the log does not keep which project was active")
         }

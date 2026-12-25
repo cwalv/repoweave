@@ -109,14 +109,22 @@ fn a_dry_run_contacts_only_the_remotes_of_the_repos_it_would_publish() {
     let before = main_of(bare_of(&ws, A));
     away(bare_of(&ws, B));
     away(bare_of(&ws, DEP));
+    let trace = ws.workspace.parent().unwrap().join("trace");
 
     let out = common::rwv()
         .args(["push", "--dry-run"])
         .current_dir(&ws.workspace)
+        .env("GIT_TRACE2_EVENT", &trace)
         .output()
         .unwrap();
 
     assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let ran = std::fs::read_to_string(&trace).unwrap();
+    assert!(ran.contains(r#""fetch""#), "{ran}");
+    assert!(
+        !ran.contains(r#""maintenance""#),
+        "git packs refs and objects: {ran}"
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains(&format!("{A}: would push main")),

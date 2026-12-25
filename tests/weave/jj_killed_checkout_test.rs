@@ -420,29 +420,89 @@ fn doctor_fix_elsewhere_leaves_a_removal_a_landing_began_to_that_landing() {
     assert!(!weave.seat.exists(), "{said}");
 }
 
+impl Weave {
+    /// One whose seat was made by an undo, with another member beside the app;
+    /// and where that is: it goes first when the seat does.
+    fn of_two() -> (Self, PathBuf) {
+        let first = "github/acme/aaa";
+        let of = common::build_workspace("proj", &[(first, "owned"), (APP, "owned")]);
+        let seats = of.workspace.parent().unwrap().join(".workweaves");
+        let seat = seats.join("proj--seat");
+        let weave = Self { of, seat };
+        succeed(CREATE, weave.primary());
+        succeed(&["land", "--retire"], &weave.seat);
+        succeed(&["undo", &weave.last_entry()], weave.primary());
+        let first = weave.seat.join(first);
+        (weave, first)
+    }
+
+    /// Undo the newest entry, which removes the seat, and type in the app while
+    /// the checkout `first` goes.
+    fn typed_in_while_it_goes(&self, first: &Path) -> std::process::Output {
+        let mut undo = common::rwv_std();
+        undo.args(["undo", &self.last_entry()])
+            .current_dir(self.primary())
+            .env("RWV_TEST_PAUSE_IN", first);
+        let hold = self.primary().parent().unwrap().join("hold");
+        let held = Paused::spawn(undo, "remove-marked", &hold);
+        let held = held.unwrap_or_else(|e| panic!("{e}"));
+        assert!(self.app().exists());
+        self.worked_in(Deed::Edit);
+        let out = held.release();
+        std::fs::remove_dir_all(hold).unwrap();
+        out
+    }
+
+    fn holds(&self, file: &str) -> String {
+        std::fs::read_to_string(self.app().join(file)).unwrap_or_default()
+    }
+}
+
 #[test]
-fn what_is_typed_in_a_checkout_while_an_undo_removes_another_is_kept() {
-    let first = "github/acme/aaa";
-    let of = common::build_workspace("proj", &[(first, "owned"), (APP, "owned")]);
-    let seats = of.workspace.parent().unwrap().join(".workweaves");
-    let seat = seats.join("proj--seat");
-    let weave = Weave { of, seat };
-    succeed(CREATE, weave.primary());
-    succeed(&["land", "--retire"], &weave.seat);
-    succeed(&["undo", &weave.last_entry()], weave.primary());
-    let mut undo = common::rwv_std();
-    undo.args(["undo", &weave.last_entry()])
-        .current_dir(weave.primary())
-        .env("RWV_TEST_PAUSE_IN", weave.seat.join(first));
-    let hold = weave.primary().parent().unwrap().join("hold");
-    let held = Paused::spawn(undo, "remove-marked", &hold);
-    let held = held.unwrap_or_else(|e| panic!("{e}"));
-    assert!(weave.app().exists());
-    weave.worked_in(Deed::Edit);
+fn what_is_typed_in_a_checkout_while_an_undo_removes_another_comes_back_with_its_undo() {
+    let (weave, first) = Weave::of_two();
 
-    let out = held.release();
+    let said = describe(&weave.typed_in_while_it_goes(&first));
 
-    let said = describe(&out);
+    assert!(!weave.app().exists(), "{said}");
     weave.assert_kept(None, &said);
     assert!(said.contains("restore point"), "{said}");
+    let back = describe(&succeed(&["undo", &weave.last_entry()], weave.primary()));
+    assert_eq!(weave.holds("README"), TYPED, "{back}");
+    assert_eq!(weave.holds("mine.txt"), TYPED, "{back}");
+}
+
+#[test]
+fn the_edits_an_undo_was_killed_putting_back_are_put_back_or_named() {
+    let mut wrong = Vec::new();
+    let points = [
+        "undo-checkout-made",
+        "restorebackup-marked",
+        "restorebackup-index",
+    ];
+    for point in points {
+        for touched in [false, true] {
+            let (weave, first) = Weave::of_two();
+            let out = describe(&weave.typed_in_while_it_goes(&first));
+            assert!(!weave.app().exists(), "{out}");
+            weave.killed(&["undo", &weave.last_entry()], weave.primary(), point);
+            assert!(weave.app().join("README").exists(), "{point}");
+            if touched {
+                std::fs::write(weave.app().join("README"), "typed later\n").unwrap();
+            }
+
+            let out = weave.run_apart(APART[0]);
+
+            let said = format!("{point}, touched {touched}: {}", describe(&out));
+            let (readme, mine) = (weave.holds("README"), weave.holds("mine.txt"));
+            let is_right = match touched {
+                false => readme == TYPED && mine == TYPED,
+                true => readme == "typed later\n" && said.contains("restore point"),
+            };
+            if !is_right || !out.status.success() {
+                wrong.push(format!("README {readme:?}, mine.txt {mine:?}: {said}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }

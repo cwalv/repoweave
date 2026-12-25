@@ -4828,6 +4828,7 @@ pub fn delete_workweave(
 ) -> anyhow::Result<WorkweaveDeletion> {
     let views = &crate::views::Views::new();
     let workweave_dir = ensure_registered_workweave(views, ws_root, project, name)?;
+    crate::undo::writes_only_in(&workweave_dir);
     let claimants = crate::check::workweave_claimants(views, ws_root, project, name);
     if claimants.len() > 1 {
         crate::refuse!(
@@ -5993,8 +5994,10 @@ fn delete_workweave_inner_at(
     let rule = rule.map(|rule| rule.apply(views)).transpose()?;
 
     if workweave_dir.exists() {
-        WorkweaveMarker::path_in(&workweave_dir)
-            .goes_with(|| Ok(remove_tree_outlasting_child_handles(&workweave_dir)?))?;
+        let journal = crate::state_file::StateFile::DeleteJournal.in_dir(&workweave_dir);
+        WorkweaveMarker::path_in(&workweave_dir).goes_with(|| {
+            journal.goes_with(|| Ok(remove_tree_outlasting_child_handles(&workweave_dir)?))
+        })?;
     }
 
     // Retire the registry entry. Best-effort: a delete that removes the

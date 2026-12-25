@@ -1165,7 +1165,7 @@ fn an_edit_committed_between_two_moves_is_named_where_undo_takes_its_commit_off(
     let entry = running::returned(None).unwrap().unwrap();
 
     let plan = undo::ended(primary_of(&f), &entry, false).unwrap().unwrap();
-    let left = plan.left(primary_of(&f));
+    let left = plan.left(&entry);
     undone(&f, &entry).unwrap();
 
     assert_eq!(id(&f.dir, "HEAD"), f.from);
@@ -1272,7 +1272,7 @@ fn an_edit_thrown_away_since_stays_away_and_undo_says_so() {
     let entry = entry.unwrap();
 
     let plan = undo::ended(primary_of(&f), &entry, false).unwrap().unwrap();
-    let left = plan.left(primary_of(&f));
+    let left = plan.left(&entry);
     let mut thrown_away = left.iter().filter(|line| line.contains("stand no more"));
     assert!(
         matches!((thrown_away.next(), thrown_away.next()), (Some(line), None) if line.contains(": merges.")),

@@ -242,6 +242,7 @@ impl StatePath {
             StateFile::WorkspaceState
                 | StateFile::WorkweaveIndex
                 | StateFile::WorkweaveMarker
+                | StateFile::DeleteJournal
                 | StateFile::ProjectLock
         );
         match goes_back {

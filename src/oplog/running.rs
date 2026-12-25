@@ -241,6 +241,16 @@ pub(crate) fn record(changes: Vec<Change>) -> anyhow::Result<Option<Entry>> {
     }
 }
 
+/// Add `text`, of `repo`, to the running verb's entry, where it has one.
+pub(crate) fn note(repo: &str, text: &str) -> anyhow::Result<()> {
+    if let Running::Writes(own) = &mut *running() {
+        if let Some(writing) = &mut own.writing {
+            writing.add_note(repo, text)?;
+        }
+    }
+    Ok(())
+}
+
 /// Where a test holds the verb before the last change `entry` says, or
 /// `beyond` it: its number among all of them narrows the point.
 fn at_a_change(entry: &Entry, beyond: usize) {

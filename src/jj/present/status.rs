@@ -360,6 +360,19 @@ pub(in crate::jj) fn ignored(repo: &gix::Repository) -> Result<Vec<String>, VcsE
     Ok(found)
 }
 
+/// The first few of what the ignore rules hide in the checkout at `dir`, and how
+/// many more there are; `None` where they hide nothing.
+pub(in crate::jj) fn ignored_in(dir: &std::path::Path) -> Result<Option<String>, VcsError> {
+    const SHOWN: usize = 5;
+    let all = ignored(&crate::jj::gix_at(dir)?)?;
+    let few = all[..all.len().min(SHOWN)].join(", ");
+    Ok(match all.len() {
+        0 => None,
+        n if n > SHOWN => Some(format!("{few} and {} more", n - SHOWN)),
+        _ => Some(few),
+    })
+}
+
 /// `held`, with what is in the way told apart where the ignore rules hide it.
 pub(in crate::jj) fn telling_ignored(
     repo: &gix::Repository,

@@ -9,6 +9,7 @@ use crate::path_spelling::{weave_relative, CanonicalPath};
 use crate::state_file::StateFile;
 use crate::vcs::{CommitId, Staging, VcsError};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -101,22 +102,47 @@ fn is_committed(path: &Path) -> Result<bool, VcsError> {
     Ok(stands.is_some() && stands.as_ref() == committed.get(&below))
 }
 
-/// Take what a killed verb had marked for its next commit back out, of each
-/// file `changes` name that is again as the commit under it has it.
-pub(super) fn unmark(changes: &[Change]) -> Result<(), VcsError> {
+/// Take back out of git's index each file of `changes`, just put back, that is
+/// marked for the next commit as the verb wrote it. One marked as neither the
+/// verb wrote it, nor the file nor the commit has it, is named and stays.
+pub(in crate::jj) fn unmark(changes: &[Change]) -> Result<(), VcsError> {
+    let mut written: BTreeMap<&str, Vec<&[u8]>> = BTreeMap::new();
     for change in changes {
-        let Change::File { path, .. } = change else {
-            continue;
-        };
+        if let Change::File { path, new, .. } = change {
+            let news = written.entry(path).or_default();
+            news.extend(new.iter().map(|new| new.0.as_slice()));
+        }
+    }
+    for (path, news) in written {
         let path = Path::new(path);
         let Some((git, below)) = in_checkout(path) else {
             continue;
         };
+        let held = index::open(&git)?;
+        let Some((_, marked)) = index::staged(&held).get(&below).copied() else {
+            continue;
+        };
+        let mut files = index::Files::of(&git, &held)?;
+        if files.entry(&below)?.is_some_and(|(_, now)| now == marked) {
+            continue;
+        }
         let on = crate::jj::present::head::on(&git)?;
         let committed = crate::jj::engine::index_entries(&git, on.commit())?;
-        let marked = index::staged(&index::open(&git)?).get(&below).copied();
-        if marked != committed.get(&below).copied() && is_committed(path)? {
-            index::stage(&git, on.commit(), Staging::Unstage(&[&below]))?;
+        if committed.get(&below).is_some_and(|(_, id)| *id == marked) {
+            continue;
+        }
+        let mut is_the_verbs = false;
+        for new in news {
+            is_the_verbs |= files.blob_of(&below, new)? == marked;
+        }
+        match is_the_verbs {
+            true => index::stage(&git, on.commit(), Staging::Unstage(&[&below]))?,
+            false => eprintln!(
+                "rwv: {} is marked for the next commit with other content than it has, and stays \
+                 so: `git -C {} diff --cached {below}` shows it",
+                path.display(),
+                crate::workspace::quoted(git.workdir().unwrap_or(path)),
+            ),
         }
     }
     Ok(())

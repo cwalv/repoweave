@@ -24,12 +24,12 @@ built with the `jj-engine` feature writes one, for the verbs it runs itself. Any
 other rwv refuses (`no-operation-log`). Entries are kept for 30 days.
 
 - **Undone:** `lock`, `land`, `sync`, `cherry-pick`, `pull`, `update`, `switch`,
-  `branch`, `integration`, `workweave create` and `workweave set-*`, and `member
+  `branch`, `integration`, `workweave create`, `delete` and `set-*`, and `member
   move`, `pin`, `set-*`, `split-branch` and `remove`.
 - **Not undone**, with an entry that says so and why: `clone`, `init`, `adopt`,
   `leave`, `member add`, `member place` and `member remove --delete`, which make,
-  move or remove a whole clone; `workweave delete`; `activate --update`, where
-  that moves a checkout; `doctor --fix` and `doctor --migrate`.
+  move or remove a whole clone; `workweave --claude-hook`; `activate --update`,
+  where that moves a checkout; `doctor --fix` and `doctor --migrate`.
 - **No entry**, and an undo takes no notice of them: `fetch`, `push`, a plain
   `activate`, `materialize`, `setup claude` and `restore-point`.
 
@@ -54,7 +54,10 @@ The first line printed names the verb, when and where it ran, and its entry.
 - Each branch record, workspace state and marker, the workweave's place in the
   index, and an `rwv.lock` the verb wrote without committing it.
 - A checkout the verb removed is made again, on its branch, with the edits it
-  held. One the verb made is removed, unless it holds edits.
+  held. One the verb made is removed, unless it holds edits. Edits typed there
+  while the undo runs are kept as a restore point, and undoing that undo brings
+  them back. Files git ignores there go with it, and nothing keeps them; the
+  undo and its dry run name the first few.
 - Commits made since, on a branch of the workspace the verb ran in, go along as
   copies. Undoing that undo brings them forward again.
 
@@ -69,7 +72,10 @@ The commits taken off a branch stay in the repo for as long as the entry does.
   It stays as it is, also where the verb was the first to make it. `rwv
   materialize` brings it up to date.
 - **Ignored files, and files at the root, of a workweave made again.** They went
-  with it. `rwv materialize`, run there, makes again those rwv writes.
+  with it. The undo names the first few of the ignored ones. `rwv materialize`,
+  run there, makes again those rwv writes.
+- **Edits of a checkout that was made again since.** That checkout stays as it is.
+  The undo names the restore point that has the edits.
 - **Files at the root of a workweave the verb made.** They keep its directory
   there. The undo names them: they are to go before a workweave is made there
   again.

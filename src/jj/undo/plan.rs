@@ -55,6 +55,16 @@ pub(crate) struct Plan {
     pub(super) repos: Vec<RepoPlan>,
     pub(super) coming: Vec<Slot>,
     pub(super) files: Vec<FileGoes>,
+    pub(super) edits_left: Vec<EditsLeft>,
+}
+
+/// Edits a checkout held when it was removed, which are not put back: one was
+/// made in its place since.
+pub(super) struct EditsLeft {
+    pub(super) repo: String,
+    pub(super) dir: PathBuf,
+    pub(super) kept: CommitId,
+    pub(super) restore_point: Option<String>,
 }
 
 impl Plan {
@@ -331,6 +341,7 @@ struct Slots {
     apart: Vec<String>,
     /// Each checkout that comes under another name than it had.
     renamed: Vec<(String, String)>,
+    edits_left: Vec<EditsLeft>,
 }
 
 /// Why the checkout `reg`, which is to go, cannot.
@@ -417,6 +428,15 @@ fn is_empty_or_absent(dir: &Path) -> bool {
         && !dir.is_symlink()
 }
 
+/// Whether a kill came between the making of the checkout at `dir`, which
+/// stands whole, and the writing of the edits it held.
+fn lacks_what_it_held(dir: &Path, said: &Said, judged: &Judged) -> Result<bool, VcsError> {
+    match &said.puts {
+        Some(puts) if judged.unfinished() => Ok(!checkout::holds(dir, puts)?),
+        _ => Ok(false),
+    }
+}
+
 fn slots(
     repo: &str,
     common_dir: &Path,
@@ -467,7 +487,10 @@ fn slots(
             }
             (_, Some(_)) => {
                 let whole = named.filter(|(_, reg)| !reg.gone && !is_half_made(reg));
-                if whole.is_some() {
+                if let Some((name, _)) = whole {
+                    if lacks_what_it_held(dir, one, judged)? {
+                        found.apart.push(name.clone());
+                    }
                     continue;
                 }
                 match stands {
@@ -502,6 +525,20 @@ fn slots(
                 && CanonicalPath::of(&reg.dir) == CanonicalPath::of(dir)
         });
         if stands {
+            if lacks_what_it_held(dir, one, judged)? {
+                coming.push(one.name.clone());
+                found.coming.push(slot(&one.name, dir, on, &one.puts));
+            }
+            if let (Some(kept), false) = (&one.puts, judged.unfinished()) {
+                if !checkout::holds(dir, kept)? {
+                    found.edits_left.push(EditsLeft {
+                        repo: repo.to_owned(),
+                        dir: dir.clone(),
+                        restore_point: super::restore_point_of(&git, kept)?,
+                        kept: kept.clone(),
+                    });
+                }
+            }
             continue;
         }
         let name = name_for(common_dir, dir, &leaving, &coming);
@@ -652,6 +689,7 @@ pub(super) fn plan(
         }
         plan.leaving.extend(slots.leaving);
         plan.coming.extend(slots.coming);
+        plan.edits_left.extend(slots.edits_left);
     }
     plan.files = files::plan(
         primary,
