@@ -739,7 +739,7 @@ impl JjCheckout {
                 let staged = index::staged_over(&repo, &state, &staged, below)?.into_iter();
                 let mut changes: index::Changes =
                     staged.map(|(path, _, staged)| (path, staged)).collect();
-                let mut files = index::Files::of(&repo, &state)?;
+                let mut files = index::Files::for_a_commit(&repo, &state)?;
                 for path in seen.tracked_paths() {
                     let stored = files.stored(&path)?;
                     changes.insert(path, stored);

@@ -3,14 +3,15 @@
 
 use super::filters::Converter;
 use super::names::Names;
-use super::{blobs, index, sparse};
-use crate::jj::{failed, OrFailed};
+use super::{blobs, head, index, sparse};
+use crate::jj::{failed, gix_at, oid, OrFailed};
 use crate::vcs::{
     CommitId, ConflictKind, Edit, EditKind, Held, HeldWhy, NotCompared, UncomparedPaths, VcsError,
 };
 use crate::workspace::quoted;
 use gix::bstr::ByteSlice;
 use gix::index::entry::{Flags, Mode, Stage};
+use gix::submodule::config::Ignore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -181,10 +182,14 @@ fn files_against_index(
             options.dirwalk_options = Some(directories);
         })
         .untracked_files(gix::status::UntrackedFiles::Files)
+        .index_worktree_submodules(gix::status::Submodule::Given {
+            ignore: Ignore::All,
+            check_dirty: true,
+        })
         .index_worktree_rewrites(None)
         .into_index_worktree_iter(others)
         .or_failed("read the checkout")?;
-    let mut found = Vec::new();
+    let mut found = changed_submodules(repo, state)?;
     for (path, entry) in misread {
         let unread = Flags::SKIP_WORKTREE | Flags::ASSUME_VALID | Flags::INTENT_TO_ADD;
         if entry.stage() == Stage::Unconflicted && !entry.flags.intersects(unread) {
@@ -222,6 +227,76 @@ fn files_against_index(
         }
     }
     Ok(found)
+}
+
+/// Each submodule git calls changed: its own `ignore`, before
+/// `diff.ignoreSubmodules`, says what counts. gix asks the two the other way
+/// round, and passes over a submodule that `.gitmodules` does not list.
+fn changed_submodules(
+    repo: &gix::Repository,
+    state: &gix::index::File,
+) -> Result<Vec<(String, Option<Way>)>, VcsError> {
+    const WHAT: &str = "read the submodules";
+    let is_compared = |entry: &&gix::index::Entry| {
+        entry.mode == Mode::COMMIT
+            && entry.stage() == Stage::Unconflicted
+            && !entry
+                .flags
+                .intersects(Flags::SKIP_WORKTREE | Flags::ASSUME_VALID)
+    };
+    let mut entries = state.entries().iter().filter(is_compared).peekable();
+    if entries.peek().is_none() {
+        return Ok(Vec::new());
+    }
+    let mut own = BTreeMap::new();
+    for listed in repo.submodules().or_failed(WHAT)?.into_iter().flatten() {
+        if let (Ok(path), Ok(Some(ignore))) = (listed.path(), listed.ignore()) {
+            own.insert(path.to_string(), ignore);
+        }
+    }
+    let of_all = repo
+        .config_snapshot()
+        .string("diff.ignoreSubmodules")
+        .and_then(|ignore| Ignore::try_from(ignore.as_bstr()).ok())
+        .unwrap_or_default();
+    let top = repo.workdir().expect("a checkout has files");
+    let mut found = Vec::new();
+    for entry in entries {
+        let path = entry.path(state).to_string();
+        let ignore = own.get(&path).copied().unwrap_or(of_all);
+        let at = top.join(&path);
+        let stands = at.join(".git").exists() && index::cut_off_by(top, &path).is_none();
+        if ignore != Ignore::All && stands && is_submodule_changed(&at, entry.id, ignore)? {
+            found.push((path, Some(Way::Changed)));
+        }
+    }
+    Ok(found)
+}
+
+fn is_submodule_changed(
+    at: &Path,
+    recorded: gix::ObjectId,
+    ignore: Ignore,
+) -> Result<bool, VcsError> {
+    let submodule = gix_at(at)?;
+    let on = head::on(&submodule)?;
+    if on.commit().is_some_and(|commit| oid(commit) != recorded) {
+        return Ok(true);
+    }
+    if ignore == Ignore::Dirty {
+        return Ok(false);
+    }
+    let shows_untracked = ignore != Ignore::Untracked
+        && submodule
+            .config_snapshot()
+            .boolean("status.showUntrackedFiles")
+            != Some(false);
+    let edits = edits(&submodule, on.commit(), false)?;
+    Ok(edits.iter().any(|edit| match edit.kind {
+        EditKind::Untracked => shows_untracked,
+        EditKind::NotCompared(_) => false,
+        _ => true,
+    }))
 }
 
 pub(in crate::jj) fn conflict(stages: &index::Stages, replaying: bool) -> ConflictKind {

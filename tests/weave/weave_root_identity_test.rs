@@ -641,9 +641,7 @@ fn doctor_fix_ignores_a_conflicted_root_of_another_workspace() {
 
 /// A tree carrying both files that the registry does not name — what an
 /// out-of-band `cp -r` of a workweave produces — is report-only. Its identity
-/// is disputed, and deleting either file would be a guess. The copy holds
-/// work of its own here; a clean copy is removed whole by the duplicate-name
-/// fix.
+/// is disputed, and deleting either file would be a guess.
 #[test]
 fn doctor_fix_leaves_an_unregistered_both_files_tree_alone() {
     let tmp = common::tempdir().unwrap();

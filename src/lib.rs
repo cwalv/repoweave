@@ -164,6 +164,8 @@ pub mod fetch;
 pub mod fetch_claim;
 pub mod file_plan;
 pub mod git;
+#[cfg(test)]
+mod git_settings_tests;
 pub mod init;
 pub mod integration;
 pub mod integration_runner;

@@ -10,8 +10,10 @@ use crate::vcs::VcsError;
 use futures::StreamExt as _;
 use gix::attrs::StateRef;
 use gix::bstr::BStr;
+use gix::config::Source as ConfigSource;
 use gix::filter::plumbing::driver::{self, shutdown};
 use gix::filter::plumbing::pipeline::convert::to_worktree;
+use gix::filter::plumbing::pipeline::CrlfRoundTripCheck;
 use gix::filter::plumbing::{eol, pipeline};
 use gix::index::entry::{Flags, Mode, Stage, Stat};
 use gix::worktree::stack::state::attributes::Source;
@@ -444,7 +446,11 @@ impl<'r> Converter<'r> {
         if let Some(text) = decoded {
             let mut ended = Vec::new();
             let options = eol::convert_to_git::Options {
-                round_trip_check: None,
+                round_trip_check: (self.pipeline.options_mut().crlf_roundtrip_check
+                    == CrlfRoundTripCheck::Fail)
+                    .then_some(eol::convert_to_git::RoundTripCheck::Fail {
+                        rela_path: Path::new(path),
+                    }),
                 config: self.options.eol_config,
             };
             let changed = eol::convert_to_git(
@@ -481,6 +487,38 @@ impl<'r> Converter<'r> {
             .read_to_end(&mut out)
             .or_failed(&what)?;
         Ok(out)
+    }
+
+    /// [`Converter::stored`] for a commit: refused, as `git add` refuses it,
+    /// where `core.safecrlf` is true and git would not write the line endings
+    /// of `path` back as they stand.
+    pub(in crate::jj) fn stored_to_commit(
+        &mut self,
+        path: &str,
+        from: &mut dyn Read,
+    ) -> Result<Vec<u8>, VcsError> {
+        let config = self.git.config_snapshot();
+        let is_a_persons = |meta: &gix::config::file::Metadata| meta.source != ConfigSource::Api;
+        let checks = config.boolean_filter("core.safecrlf", is_a_persons);
+        let is_checked = matches!(checks, Ok(Some(true)));
+        if !is_checked {
+            return self.stored(path, from);
+        }
+        let mut held = Vec::new();
+        from.read_to_end(&mut held)
+            .or_failed(&format!("read {path}"))?;
+        self.pipeline.options_mut().crlf_roundtrip_check = CrlfRoundTripCheck::Fail;
+        let stored = self.stored(path, &mut &held[..]);
+        self.pipeline.options_mut().crlf_roundtrip_check = CrlfRoundTripCheck::Skip;
+        if stored.is_err() {
+            self.stored(path, &mut &held[..])?;
+            return Err(failed(
+                format!("store {path}"),
+                "core.safecrlf is true, and git would not write its line endings back as they \
+                 stand",
+            ));
+        }
+        stored
     }
 
     /// [`Converter::stored`] with no filter program run.

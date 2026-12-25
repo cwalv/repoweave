@@ -342,16 +342,7 @@ const ALLOWLIST: &[Allowed] = &[
             --discard-unlanded at CLI dispatch. \
             Both list what is lost first. The branch deletions inside \
             the same verb each additionally hold their own DestroyProof (R3); \
-            this entry covers the directory removal only. \
-            (3) replace_standalone_member, the `doctor --fix` \
-            arm for standalone-in-workweave: it removes the full clone it \
-            renamed aside only after the worktree replacing it was born, \
-            and only behind refuse_unless_replaceable, which refuses while \
-            the clone holds a ref whose tip no canonical ref reaches, any \
-            file no commit records (ignored files included), or a worktree \
-            of its own, and lists each. No override. What goes with it \
-            that no precondition reads: its reflog and its repository-local \
-            config and hooks, as with a workweave delete.",
+            this entry covers the directory removal only.",
     },
     Allowed {
         file: "workweave.rs",
@@ -863,19 +854,6 @@ const ALLOWLIST: &[Allowed] = &[
             same for file_savepoints' refusals.",
     },
     Allowed {
-        file: "check.rs",
-        pattern: "remove_dir_all",
-        count: 1,
-        callers: &[],
-        justification: "the doctor fix for a duplicate workweave name: removes \
-            a claimant directory only after copy_of_another proved, at scan \
-            time and again immediately before the removal, that its project \
-            checkout is recorded in a directory that still stands and that \
-            every checkout inside it reports no changed or untracked path. \
-            The original is never named, and a copy holding any work is \
-            reported and left.",
-    },
-    Allowed {
         file: "git/records.rs",
         pattern: "\"update-ref\"",
         count: 1,
@@ -1366,6 +1344,22 @@ const ALLOWLIST: &[Allowed] = &[
             own, made by this call in the git dir. (4) a file HEAD's \
             commit does not hold, only where it still holds the bytes the \
             caller captured of it and nothing of it is staged.",
+    },
+    Allowed {
+        file: "git_settings_tests.rs",
+        pattern: "\"checkout\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: has git write one file of a fixture repository anew, in \
+            the test's own temp dir.",
+    },
+    Allowed {
+        file: "git_settings_tests.rs",
+        pattern: "remove_file",
+        count: 3,
+        callers: &[],
+        justification: "test-only: a file and a link of a fixture checkout, and its \
+            .gitmodules, in the test's own temp dir.",
     },
     Allowed {
         file: "jj/waiting_tests.rs",

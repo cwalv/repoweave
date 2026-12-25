@@ -124,10 +124,41 @@ impl<T, E: Into<anyhow::Error>> OrFailed<T> for Result<T, E> {
     }
 }
 
+/// Settings gix heeds where git does not: git composes names on Apple's systems
+/// alone, and asks `core.safecrlf` only of a file it stores.
+const HEEDED_BY_GIX_ALONE: &[&str] = if cfg!(target_vendor = "apple") {
+    &["core.safecrlf=false"]
+} else {
+    &["core.safecrlf=false", "core.precomposeUnicode=false"]
+};
+
+/// Have each file `repo` names in its config looked for where git, which goes
+/// to the top of a checkout first, looks: gix takes a relative path from the
+/// directory rwv was started in.
+fn name_files_from_the_top(repo: &mut gix::Repository) -> Result<(), VcsError> {
+    const WHAT: &str = "read git's settings";
+    let Some(top) = repo.workdir().map(Path::to_path_buf) else {
+        return Ok(());
+    };
+    let top = std::path::absolute(top).or_failed(WHAT)?;
+    for key in ["core.excludesFile", "core.attributesFile"] {
+        let named = repo.config_snapshot().trusted_path(key).or_failed(WHAT)?;
+        let Some(path) = named.filter(|path| path.is_relative()) else {
+            continue;
+        };
+        let path = gix::path::into_bstr(top.join(path)).or_failed(WHAT)?;
+        let mut config = repo.config_snapshot_mut();
+        config.set_raw_value(key, path.as_ref()).or_failed(WHAT)?;
+        config.commit().or_failed(WHAT)?;
+    }
+    Ok(())
+}
+
 /// The repository at `dir`. Comparing a file means making the object git would
 /// store for it, which a verb that only reads keeps in memory.
 pub(super) fn gix_at(dir: &Path) -> Result<gix::Repository, VcsError> {
-    let mut repo = gix::open(dir).map_err(|e| {
+    let options = gix::open::Options::default().config_overrides(HEEDED_BY_GIX_ALONE.to_vec());
+    let mut repo = gix::open_opts(dir, options).map_err(|e| {
         let mut why = format!("{:#}", anyhow::Error::from(e));
         if let Some(file) = present::config::unreadable_file(dir) {
             why = format!("{why}, in file {}", file.display());
@@ -135,6 +166,7 @@ pub(super) fn gix_at(dir: &Path) -> Result<gix::Repository, VcsError> {
         VcsError::unreadable(dir.to_path_buf(), why)
     })?;
     present::head::refuse_reftable(&repo, dir)?;
+    name_files_from_the_top(&mut repo)?;
     hold::tell_programs_of(&mut repo)?;
     Ok(match crate::engine::only_reads() {
         true => repo.with_object_memory(),

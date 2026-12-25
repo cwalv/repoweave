@@ -6,6 +6,66 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Changed: `rwv doctor --fix` never removes a copy of a workweave
+
+`rwv doctor --fix` removed a second copy of a workweave, such as a `cp -a` leaves,
+where git listed no change and no untracked file in it. What it did not ask for
+went with the copy: files git ignores, such as a `.env`, work in submodules, and
+edits in files marked skip-worktree. It now leaves every copy, says what git
+lists as changed in it, and prints the command that removes it, for when you need
+nothing in it. `rwv workweave delete`, which refuses while a copy stands, prints
+the same command. In `--json`, the finding `duplicate-name` no longer has
+`removable`.
+
+### Changed: `rwv doctor --fix` moves a full clone aside and no longer removes it
+
+Where a full clone stood in a workweave in place of a linked checkout,
+`rwv doctor --fix` replaced it and removed it, once it found no commit, edit,
+untracked file or ignored file of its own in it. An edit in a file marked
+skip-worktree, or work in a submodule that git is told to ignore, went with it.
+It now renames the clone to `.<repo>.rwv-replaced` beside the new checkout, says
+so, and prints the command that removes it, for when you need nothing in it. A
+clone that is reached through a link, so that it may be another weave's, is left
+alone and the link is named.
+
+### Fixed: a submodule's own `ignore` wins over `diff.ignoreSubmodules`
+
+The jj engine let `diff.ignoreSubmodules` decide for every submodule, and git
+lets it decide only for one that has no `ignore` of its own, so a submodule set
+to `none` could change unseen. It also said nothing of a submodule that
+`.gitmodules` does not list. `rwv status`, and the check a sync makes, now say of
+both what `git status` says.
+
+### Fixed: `core.safecrlf` no longer stops every verb
+
+With `core.autocrlf` and `core.safecrlf` both on, one file whose line endings git
+would not write back as they stand made the jj engine refuse every verb, `rwv
+status` included. `git status` goes on over such a file and `git add` refuses it:
+rwv now does the same, and where it refuses a commit it names the file and the
+setting.
+
+### Fixed: a repository with `attr.tree` set is refused by the jj engine
+
+With `attr.tree` set, git takes its attributes from that commit and not from the
+files. The jj engine went on reading the files, so an edit that a filter named
+there hides was not seen. It now refuses the repository and names the setting;
+the git engine handles it.
+
+### Fixed: `core.precomposeUnicode` means nothing off a Mac
+
+git heeds `core.precomposeUnicode` on macOS alone. The jj engine heeded it
+everywhere, so on Linux, with the setting copied from a Mac, an untracked file
+whose name is a tracked one's with its accents written apart was not seen, and
+each verb that removes a checkout removed it without a word.
+
+### Fixed: an ignore file named by a relative path is looked for where git looks
+
+In the jj engine, a relative `core.excludesFile` or `core.attributesFile` was
+read from the directory `rwv` was started in, and git reads it from the top of
+the checkout. Where a file of that name stood in the first place, `rwv workweave
+delete`, `rwv land --retire` and `rwv member remove --delete` took a person's
+untracked files for ignored ones and removed them without a word.
+
 ### Changed: `rwv adopt` no longer removes the other weave's clone
 
 Where this weave already had a member's clone, `rwv adopt` removed the incoming

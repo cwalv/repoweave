@@ -1886,9 +1886,9 @@ fn release_branch_the_clone_reaches(
 /// lacks, born at the revision the clone has checked out so the files on disk
 /// read as they did.
 ///
-/// [`refuse_unless_replaceable`] runs first. The clone is renamed aside while
-/// the worktree is born and removed once it is; a birth that fails before
-/// anything stands at the slot renames it back.
+/// [`refuse_unless_replaceable`] runs first. The clone is renamed aside, never
+/// copied and never removed, and stands at the path returned; a birth that
+/// fails before anything stands at the slot renames it back.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn replace_standalone_member(
     vcs: &dyn Vcs,
@@ -1900,7 +1900,7 @@ pub(crate) fn replace_standalone_member(
     repo_path: &RepoPath,
     role: Role,
     recurse_submodules: SubmoduleRecursion,
-) -> anyhow::Result<Materialized> {
+) -> anyhow::Result<(Materialized, PathBuf)> {
     let slot = workweave_dir.join(repo_path.as_path());
     let canonical = primary_root.join(repo_path.as_path());
     let leaf = repo_path
@@ -1942,16 +1942,7 @@ pub(crate) fn replace_standalone_member(
             )
         });
     match born {
-        Ok(born) => {
-            remove_tree_outlasting_child_handles(&aside).with_context(|| {
-                format!(
-                    "created the checkout of {repo_path}, but the full clone it replaced is \
-                     still at {}",
-                    aside.display()
-                )
-            })?;
-            Ok(born)
-        }
+        Ok(born) => Ok((born, aside)),
         Err(e) if slot.symlink_metadata().is_err() => match std::fs::rename(&aside, &slot) {
             Ok(()) => Err(e),
             Err(restore) => Err(e.context(format!(
@@ -1966,11 +1957,11 @@ pub(crate) fn replace_standalone_member(
     }
 }
 
-/// Refuse to replace the full clone at `standalone` while it holds anything
-/// the canonical clone at `canonical` would not give back, while there is no
-/// full clone at `canonical` to link a worktree into, or while something
-/// already stands at `aside`, where the clone is to be moved. Every reason is
-/// reported, not just the first. Returns the revision `standalone` has
+/// Refuse to replace the full clone at `standalone` where a link leads to it,
+/// while it holds anything the canonical clone at `canonical` would not give
+/// back, while there is no full clone at `canonical` to link a worktree into,
+/// or while something already stands at `aside`, where the clone is to be
+/// moved. Every reason but the link is reported, not just the first. Returns the revision `standalone` has
 /// checked out.
 fn refuse_unless_replaceable(
     vcs: &dyn Vcs,
@@ -1983,12 +1974,24 @@ fn refuse_unless_replaceable(
     let listed = |items: &[String]| format!("\n      {}", items.join("\n      "));
     let mut reasons: Vec<String> = Vec::new();
 
+    if let Some(link) = crate::vcs::link_on_the_way(standalone) {
+        crate::refuse!(
+            RefusalKind::StandaloneInWorkweave,
+            "not replacing the full clone at {}: {}. Nothing behind it was touched. Take the \
+             link away (`rm {}`); `rwv doctor --fix` then creates the linked checkout.",
+            standalone.display(),
+            crate::vcs::a_link_stands(&link),
+            crate::workspace::quoted(&link),
+        );
+    }
+
     if aside.symlink_metadata().is_ok() {
         reasons.push(format!(
-            "{} already exists, and the clone is moved there while its linked checkout is \
-             created. An interrupted repair leaves one behind: check that nothing in it is \
-             needed, then remove it.",
-            aside.display()
+            "{} already exists, and the clone would be moved there. An earlier repair leaves \
+             the clone it replaced under that name: once you need nothing in it, `rm -rf {}` \
+             removes it.",
+            aside.display(),
+            crate::workspace::quoted(aside)
         ));
     }
 
@@ -2027,7 +2030,7 @@ fn refuse_unless_replaceable(
         .collect();
     if !dependents.is_empty() {
         reasons.push(format!(
-            "other checkouts link into its store, and removing it would orphan them; \
+            "other checkouts link into its store, and moving it would cut them off; \
              remove them first:{}",
             listed(&dependents)
         ));
@@ -4295,7 +4298,8 @@ fn refuse_if_checkouts_host_foreign_worktrees(
             format!(
                 "Bring those commits into the weave's own clone of each repo the manifest \
                  names, so that `rwv doctor --fix` run in the workweave makes the checkout a \
-                 worktree of it, then delete:\n  {}\n  rwv -C {} doctor --fix\n",
+                 worktree of it and moves the clone aside; remove the clone it names, then \
+                 delete:\n  {}\n  rwv -C {} doctor --fix\n",
                 bring_in.join("\n  "),
                 crate::workspace::quoted(workweave_dir),
             )

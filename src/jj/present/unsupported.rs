@@ -144,6 +144,12 @@ pub(in crate::jj) fn at_open(repo: &gix::Repository, dir: &Path) -> Result<(), V
             ));
         }
     }
+    if config.string("attr.tree").is_some() {
+        return Err(refusal(
+            dir,
+            "attr.tree has git take its attributes from a commit and not from the files",
+        ));
+    }
     let without_trees = file
         .sections_by_name("remote")
         .into_iter()

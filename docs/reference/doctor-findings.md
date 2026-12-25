@@ -97,7 +97,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`unreadable-workweave-index`](#unreadable-workweave-index) / `newer` | Error | Report-only |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `dangling-parent`, `unregistered-workweave`, `stale-registry-entry` | Warning | Auto-fixable |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `parent-chain-anomaly`, `unregistered-dir`, `foreign-primary`, `foreign-primary-other-workspace`, `unreadable-marker`, `misnamed-dir`, `nested-workweave-dir` | Warning | Report-only |
-| [`workweave-tree-integrity`](#workweave-tree-integrity) / `duplicate-name` | Warning | Auto-fixable |
+| [`workweave-tree-integrity`](#workweave-tree-integrity) / `duplicate-name` | Warning | Report-only |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `unfinished-delete` | Warning | Auto-fixable |
 | [`workweave-drift`](#workweave-drift) / `missing`, `dangling-link` | Error | Auto-fixable |
 | [`workweave-drift`](#workweave-drift) / `missing-unfetched` | Error | Report-only |
@@ -1113,27 +1113,26 @@ where anything unlanded is at stake, and its refusal names what to do.
 
 #### `duplicate-name`
 
-**Warning. Auto-fixable.** `--fix` removes only a copy holding no work. The markers of more than one directory claim one workweave name, as a
-hand-copied or hand-edited marker leaves. The finding
+**Warning. Report-only.** The markers of more than one directory claim one
+workweave name, as a hand-copied or hand-edited marker leaves. The finding
 lists every claimant. Until one claim stands, `rwv doctor --fix` adopts none of
 them over the entry the index holds, the index rebuild lists none of them, a
 command run inside one does not record it, and `rwv workweave delete <name>`
 refuses as `registry-path-disagreement`, deleting nothing.
 
-**What to do:** a claimant that is a copy of the workweave (its checkouts are
-recorded in the original, which still stands) and holds no uncommitted or
-untracked work is removed by `rwv doctor --fix`; one that holds work is
-reported with its changed paths and left. For every other claimant but the one
-the index records, the finding prints the command that names it otherwise:
+**What to do:** a claimant that is a copy of the workweave (its project checkout
+is recorded in the original, which still stands) is named as one, with the
+changed and untracked paths its checkouts report. rwv never removes it: once you
+need nothing in it, files git ignores included, the `rm -rf` the finding prints
+does, and leaves the original whole. For every other claimant but the one the
+index records, the finding prints the command that names it otherwise:
 
 ```bash
 rwv -C <parent> workweave create <other-name> --project <project> --dir <claimant>
 ```
 
 It writes the new name into that marker and records the workweave, changing
-nothing else there. A claimant that is a copy of another workweave, whose
-project checkout the VCS records in the other directory, is named as one: no
-verb names it, and removing the directory leaves the original whole.
+nothing else there.
 
 #### `nested-workweave-dir`
 
@@ -1439,21 +1438,28 @@ from the primary, every registered workweave of the projects in scope. It
 prints:
 
 ```
-[fixed] core: replaced the full clone of <repo> in workweave <project>--<name> with a worktree of the canonical clone at <sha> (<n> reflinked, <n> hardlinked, <n> written)
+[fixed] core: replaced the full clone of <repo> in workweave <project>--<name> with a linked checkout of the canonical clone at <sha> (<n> reflinked, <n> hardlinked, <n> written)
+  the full clone now stands at <path>. Once you need nothing in it, `rm -rf <path>` removes it
 ```
 
-The repair removes the full clone, so it refuses, changing nothing, while the
-clone holds anything the canonical clone lacks: refs whose commits no ref of
-the canonical clone reaches, uncommitted or untracked files, ignored files
-(build output and installed dependencies included), or other worktrees linking
-into its store. It also refuses when there is no canonical clone to link into,
-when the canonical slot is itself a worktree, when the clone's HEAD names no
-commit, and when a `.<repo>.rwv-replaced` directory left by an interrupted
-repair stands beside the clone. The refusal is one error line, so `--fix` exits
+The repair removes nothing: it renames the full clone to `.<repo>.rwv-replaced`
+beside the new worktree, and what the new worktree lacks is still there, such as
+work in a submodule or an edit in a file marked skip-worktree. Until you remove
+it, [`orphaned-clone`](#orphaned-clone) reports it.
+
+It refuses, changing nothing, while the clone holds anything it sees the
+canonical clone to lack: refs whose commits no ref of the canonical clone
+reaches, uncommitted or untracked files, or ignored files (build output and
+installed dependencies included). It also refuses while other worktrees link
+into the clone's store, when there is no canonical clone to link into, when the
+canonical slot is itself a worktree, when the clone's HEAD names no commit, and
+when the `.<repo>.rwv-replaced` of an earlier repair still stands beside the
+clone. Where a link leads to the clone, it touches nothing behind the link and
+names the link. The refusal is one error line, so `--fix` exits
 1, followed by every reason that applies, each with what it holds:
 
 ```
-[error: core-finding] core: clone-topology fix left <project>--<name>/<repo> standing: not replacing the full clone at <path> with a worktree of the canonical clone:
+[error: core-finding] core: clone-topology fix left <project>--<name>/<repo> standing: not replacing the full clone at <path> with a linked checkout of the canonical clone:
   - it holds ignored files, which no commit records either. Move out any you need; if the rest are regenerable, such as build output or installed dependencies, `git -C <path> clean -X -d -n` lists what would go, and `git -C <path> clean -X -d -f` deletes it:
       node_modules/
 

@@ -847,8 +847,8 @@ fn run_each_line_verbatim(lines: &[&str], dir: &Path) {
 
 /// A workweave member that is a full clone holding commits no remote has
 /// stops a delete; the repair the refusal names, run as printed, makes the
-/// member a checkout of the primary's clone, keeping the commits, and the
-/// delete then runs.
+/// member a checkout of the primary's clone, keeping the commits, and once the
+/// clone it moved aside is removed the delete runs.
 #[test]
 fn a_delete_stopped_by_a_standalone_clone_runs_after_the_repair_it_names() {
     let tmp = common::tempdir().unwrap();
@@ -859,7 +859,7 @@ fn a_delete_stopped_by_a_standalone_clone_runs_after_the_repair_it_names() {
         .assert()
         .success();
     let ww_dir = tmp.path().join(".workweaves/web-app--solo");
-    let (_member, canonical, only_here) = strand_the_member(&ws, &ww_dir);
+    let (member, canonical, only_here) = strand_the_member(&ws, &ww_dir);
 
     let out = rwv()
         .args(["workweave", "delete", "solo", "--project", "web-app"])
@@ -870,6 +870,8 @@ fn a_delete_stopped_by_a_standalone_clone_runs_after_the_repair_it_names() {
     let printed = printed_lines(&stderr);
     assert_eq!(printed.len(), 2, "{stderr}");
     run_each_line_verbatim(&printed, &ws);
+    assert!(stderr.contains("remove the clone it names"), "{stderr}");
+    std::fs::remove_dir_all(member.with_file_name(".repo.rwv-replaced")).unwrap();
     assert_eq!(
         common::git_in(&canonical, &["rev-parse", "web-app--solo"]),
         only_here

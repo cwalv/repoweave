@@ -760,6 +760,7 @@ pub(in crate::jj) struct Files<'r> {
     repo: &'r gix::Repository,
     index: &'r File,
     converter: filters::Converter<'r>,
+    for_a_commit: bool,
 }
 
 impl<'r> Files<'r> {
@@ -769,6 +770,19 @@ impl<'r> Files<'r> {
             repo,
             index,
             converter,
+            for_a_commit: false,
+        })
+    }
+
+    /// [`Files::of`], refusing a file as [`filters::Converter::stored_to_commit`]
+    /// does.
+    pub(in crate::jj) fn for_a_commit(
+        repo: &'r gix::Repository,
+        index: &'r File,
+    ) -> Result<Self, VcsError> {
+        Ok(Self {
+            for_a_commit: true,
+            ..Self::of(repo, index)?
         })
     }
 
@@ -801,7 +815,11 @@ impl<'r> Files<'r> {
             return Ok(nested.map(|id| (Mode::COMMIT, id)));
         }
         let mut file = std::fs::File::open(&at).or_failed("read a file")?;
-        let id = blob(&self.converter.stored(path, &mut file)?)?;
+        let stored = match self.for_a_commit {
+            true => self.converter.stored_to_commit(path, &mut file)?,
+            false => self.converter.stored(path, &mut file)?,
+        };
+        let id = blob(&stored)?;
         let mode = modes::of_file(self.repo, &meta, held_mode(self.index, path));
         Ok(Some((mode, id)))
     }
@@ -864,10 +882,13 @@ pub(in crate::jj) fn stage(
     let owned = |paths: &[&str]| paths.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>();
     match staging {
         Staging::Add(paths) => {
-            let found = paths
-                .iter()
-                .map(|p| Ok(((*p).to_owned(), stored(repo, &index, p)?)))
-                .collect::<Result<Vec<_>, VcsError>>()?;
+            let found = {
+                let mut files = Files::for_a_commit(repo, &index)?;
+                paths
+                    .iter()
+                    .map(|p| Ok(((*p).to_owned(), files.stored(p)?)))
+                    .collect::<Result<Vec<_>, VcsError>>()?
+            };
             drop_paths(&mut index, &owned(paths));
             for (path, entry) in found {
                 if let Some(entry) = entry {

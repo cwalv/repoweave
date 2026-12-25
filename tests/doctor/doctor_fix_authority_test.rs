@@ -1430,10 +1430,6 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
         ),
         // --- apply_finding_repairs -------------------------------------
         (
-            "a copy of workweave",
-            Findings(&["workweave-tree-integrity/duplicate-name"]),
-        ),
-        (
             "finished deleting workweave",
             Findings(&["workweave-tree-integrity/unfinished-delete"]),
         ),

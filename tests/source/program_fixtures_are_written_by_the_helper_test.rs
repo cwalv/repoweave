@@ -29,6 +29,11 @@ use std::path::{Path, PathBuf};
 /// by its file and a piece of its text.
 const NOT_A_PROGRAM: &[(&str, &str, &str)] = &[
     (
+        "tests/doctor/standalone_member_repair_test.rs",
+        "std::fs::set_permissions(&owner, std::fs::Permissions::from_mode(mode))",
+        "makes the directory above a clone unwritable so its rename fails, and writable again",
+    ),
+    (
         "tests/vcs/jj_write_race_test.rs",
         "std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode))",
         "makes a checkout's directory unwritable so a landing fails on a file in it, and writable again",

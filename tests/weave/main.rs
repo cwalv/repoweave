@@ -18,6 +18,7 @@ mod context_display_test;
 mod cwd_flag_test;
 mod flat_address_encoding_test;
 mod git_process_count_test;
+mod git_settings_test;
 mod happy_path_output_test;
 mod init_test;
 mod interior_projects_segment_is_addressable_test;

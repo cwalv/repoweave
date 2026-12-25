@@ -1311,12 +1311,11 @@ fn a_name_two_markers_claim_is_neither_adopted_nor_deleted_until_one_is_named_ot
 }
 
 /// A `cp -a` duplicate of a workweave is a copy its own checkouts prove: the
-/// VCS records them in the original. `doctor --fix` removes it only while it
-/// holds no uncommitted or untracked work; one that does is reported with
-/// what it holds and left.
+/// VCS records them in the original. Whatever it holds, `doctor --fix` leaves
+/// it, and the command it prints removes it and nothing else.
 #[cfg(unix)]
 #[test]
-fn doctor_fix_removes_a_copied_workweave_only_while_it_holds_no_work() {
+fn doctor_fix_leaves_a_copied_workweave_and_names_the_command_that_removes_it() {
     let tmp = common::tempdir().unwrap();
     let ws = make_workspace(tmp.path(), "web-app");
     rwv()
@@ -1325,7 +1324,7 @@ fn doctor_fix_removes_a_copied_workweave_only_while_it_holds_no_work() {
         .assert()
         .success();
     let original = tmp.path().join(".workweaves").join("web-app--a");
-    let copy = tmp.path().join(".workweaves").join("web-app--a-copy");
+    let copy = tmp.path().join(".workweaves").join("web-app--a copy");
     let copied = crate::common::cleared_env::command("cp")
         .arg("-a")
         .arg(&original)
@@ -1333,41 +1332,53 @@ fn doctor_fix_removes_a_copied_workweave_only_while_it_holds_no_work() {
         .status()
         .unwrap();
     assert!(copied.success());
+    let fix = || {
+        let out = rwv()
+            .args(["doctor", "--fix", "--project", "web-app"])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        common::cli::describe(&out)
+    };
 
-    std::fs::write(copy.join("github/org/repo/mine.txt"), "mine").unwrap();
-    let report = rwv()
-        .args(["doctor", "--fix", "--project", "web-app"])
-        .current_dir(&ws)
-        .output()
-        .unwrap();
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&report.stdout),
-        String::from_utf8_lossy(&report.stderr)
-    );
-    assert!(copy.is_dir(), "a copy holding work must stay:\n{text}");
-    assert!(copy.join("github/org/repo/mine.txt").exists());
+    let member = copy.join("github/org/repo");
+    let text = fix();
+    assert!(member.join(".git").exists(), "a clean copy stays:\n{text}");
+    assert!(text.contains("is a copy: "), "{text}");
+    assert!(!text.contains("changed or untracked path(s)"), "{text}");
+
+    let exclude = ws.join("github/org/repo/.git/info/exclude");
+    std::fs::write(exclude, "*.env\n").unwrap();
+    std::fs::write(member.join("local.env"), "TOKEN=only-here\n").unwrap();
+    let text = fix();
+    assert!(member.join("local.env").exists(), "{text}");
+    assert!(!text.contains("changed or untracked path(s)"), "{text}");
+
+    std::fs::write(member.join("mine.txt"), "mine").unwrap();
+    let text = fix();
+    assert!(member.join("mine.txt").exists(), "{text}");
     assert!(
         text.contains("holds 1 changed or untracked path(s) (mine.txt)"),
         "{text}"
     );
 
-    std::fs::remove_file(copy.join("github/org/repo/mine.txt")).unwrap();
-    let fixed = rwv()
-        .args(["doctor", "--fix", "--project", "web-app"])
-        .current_dir(&ws)
-        .output()
+    let advised = common::advised_command(&text, "rm -rf");
+    let removed = crate::common::cleared_env::command("sh")
+        .args(["-c", &advised])
+        .status()
         .unwrap();
-    let text = String::from_utf8_lossy(&fixed.stdout).into_owned();
-    assert!(text.contains("a copy of workweave `a`"), "{text}");
-    assert!(!copy.exists(), "a clean copy is removed:\n{text}");
-    assert!(original.is_dir() && original.join("github/org/repo").is_dir());
-    let again = rwv()
+    assert!(removed.success(), "{advised}");
+    assert!(!copy.exists(), "{advised}");
+    let kinds = doctor_kinds(&ws);
+    assert!(
+        !kinds.iter().any(|kind| kind.contains("duplicate-name")),
+        "{kinds:?}"
+    );
+    rwv()
         .args(["status"])
         .current_dir(&original)
-        .output()
-        .unwrap();
-    assert!(again.status.success(), "{}", common::cli::describe(&again));
+        .assert()
+        .success();
 }
 
 /// A linked checkout of the project clone that no workweave holds, an
