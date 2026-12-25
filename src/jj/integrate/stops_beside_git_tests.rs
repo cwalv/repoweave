@@ -42,6 +42,19 @@ fn link(dir: &Path, path: &str, to: &str) {
     std::os::unix::fs::symlink(to, dir.join(path)).unwrap();
 }
 
+#[cfg(unix)]
+fn executable(dir: &Path) {
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(dir.join("f"), mode).unwrap();
+}
+
+#[cfg(unix)]
+fn is_executable(dir: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    let held = std::fs::metadata(dir.join("f")).unwrap();
+    held.permissions().mode() & 0o111 != 0
+}
+
 /// The same commit in each twin: git names a side after its commit.
 fn all(dir: &Path, message: &str) {
     git(dir, &["add", "-A"]);
@@ -63,6 +76,7 @@ impl Twins {
             let dir = root.path().join(name);
             std::fs::create_dir(&dir).unwrap();
             git(&dir, &["init", "-q", "-b", "main"]);
+            crate::git::LineEndings::Verbatim.pin(&dir);
             put(&dir, "kept", "kept\n");
             base(&dir);
             all(&dir, "base");
@@ -464,6 +478,30 @@ fn a_stop_writes_no_file_anew_that_git_finds_standing_there() {
             assert_eq!(std::fs::read(dir.join("f")).unwrap(), b"ours\n");
         }
         assert_eq!(stands(&twins.by_jj), stands(&twins.by_git));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_is_executable_at_a_stop_as_git_leaves_it() {
+    let base: Change = |dir| {
+        put(dir, ".gitattributes", "f -merge\n");
+        put(dir, "f", "base\n");
+    };
+    let plain: Change = |dir| put(dir, "f", "one side\n");
+    let runs: Change = |dir| {
+        put(dir, "f", "another side\n");
+        executable(dir);
+    };
+    let deleted: Change = |dir| remove(dir, "f");
+    for (ours, theirs) in [(plain, runs), (runs, plain), (runs, deleted)] {
+        for stop in [Twins::merge, Twins::copy] {
+            let twins = Twins::new(base, ours, theirs);
+            let made = stop(&twins);
+            assert!(matches!(made, Integrated::Stopped { .. }), "{made:?}");
+            assert_eq!(stands(&twins.by_jj), stands(&twins.by_git));
+            assert_eq!(is_executable(&twins.by_jj), is_executable(&twins.by_git));
+        }
     }
 }
 

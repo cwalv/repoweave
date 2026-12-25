@@ -66,6 +66,7 @@ impl Fixture {
         let root = crate::tempdir().unwrap();
         let dir = root.path();
         git(dir, &["init", "-q", "-b", "main"]);
+        crate::git::LineEndings::Verbatim.pin(dir);
         commit(dir, "a", "base\n", "base");
         git(dir, &["switch", "-q", "-c", "topic"]);
         let apart = commit(dir, "b", "b\n", "add b\n\nWhy b.");
@@ -765,6 +766,7 @@ fn an_abort_removes_nothing_through_a_link_the_operation_put_for_a_directory() {
     std::fs::create_dir(&outside).unwrap();
     std::fs::write(outside.join("e"), "outside\n").unwrap();
     git(&d, &["init", "-q", "-b", "main"]);
+    crate::git::LineEndings::Verbatim.pin(&d);
     let start = commit(&d, "dir/e", "e\n", "a directory");
     let checkout = crate::jj::JjVcs.open(&d).unwrap();
     let seen = checkout.view().unwrap();

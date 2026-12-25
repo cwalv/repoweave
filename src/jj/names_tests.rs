@@ -111,6 +111,7 @@ impl Repo {
         let dir = tmp.path().join("repo");
         std::fs::create_dir(&dir).unwrap();
         git(&dir, &["init", "-q", "-b", "main"]);
+        crate::git::LineEndings::Verbatim.pin(&dir);
         for (key, value) in config {
             git(&dir, &["config", key, value]);
         }

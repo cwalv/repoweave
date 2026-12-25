@@ -99,6 +99,7 @@ impl Fixture {
             .join("repo");
         std::fs::create_dir(&dir).unwrap();
         git(&dir, &["init", "-q", "-b", "main"]);
+        crate::git::LineEndings::Verbatim.pin(&dir);
         put(&dir, "f", &lines(&[]));
         put(&dir, "s", "old\n");
         at_first(&dir);

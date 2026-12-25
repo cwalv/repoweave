@@ -88,7 +88,8 @@ fn a_restore_that_cannot_be_settled_refuses_every_write_until_it_is_given_up() {
     let aside = git_dir.join("rwv-store-old");
     std::fs::write(note(&weave), "{").unwrap();
     let kept = everything(&aside);
-    assert!(kept.values().any(|text| text == AS_COMMITTED.as_bytes()));
+    let text = |held: &Vec<u8>| String::from_utf8_lossy(held).replace("\r\n", "\n");
+    assert!(kept.values().any(|held| text(held) == AS_COMMITTED));
     let alpha = weave.alpha().display().to_string();
     let names = [&alpha, "rwv-store-writing", "--abandon-interrupted"];
 

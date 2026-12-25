@@ -26,7 +26,7 @@ fn commit(at: &Path, file: &str, content: &str) -> String {
 /// `lib` with `main` moved on by a commit, made in a checkout since removed,
 /// that changes `notes.txt` and adds `added.txt`; its own files stay behind.
 fn moved() -> Moved {
-    let weave = common::build_workspace("proj", &[(LIB, "owned")]);
+    let weave = common::build_verbatim_workspace("proj", &[(LIB, "owned")], Some("linear"));
     let lib = weave.workspace.join(LIB);
     commit(&lib, "notes.txt", "one\n");
     let from = commit(&lib, "mine.txt", "mine\n");

@@ -69,7 +69,7 @@ pub(super) fn seat_of(w: &common::PushWorkspace, name: &str) -> PathBuf {
 
 impl Landing {
     pub(super) fn new() -> Self {
-        let w = common::build_workspace("proj", &[(APP, "owned")]);
+        let w = common::build_verbatim_workspace("proj", &[(APP, "owned")], Some("linear"));
         let app = w.workspace.join(APP);
         for path in LANDED.into_iter().chain(["mine.txt"]) {
             write(&app, path, "old\n");
@@ -714,7 +714,7 @@ fn readings(workspaces: &[&Path]) -> Vec<String> {
 /// A primary and a seat of it whose member has no `.jj` in either.
 #[cfg(unix)]
 fn not_jjs_yet() -> (common::PushWorkspace, PathBuf) {
-    let w = common::build_workspace("proj", &[(APP, "owned")]);
+    let w = common::build_verbatim_workspace("proj", &[(APP, "owned")], Some("linear"));
     let seat = seat_of(&w, "zero");
     for member in [w.workspace.join(APP), seat.join(APP)] {
         std::fs::remove_dir_all(member.join(".jj")).unwrap();

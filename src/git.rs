@@ -289,9 +289,15 @@ pub(crate) enum LineEndings {
 
 #[cfg(test)]
 impl LineEndings {
+    /// Given to `git clone`, they pin [`Self::Verbatim`] before it writes a file.
+    #[cfg(feature = "jj-engine")]
+    pub(crate) const VERBATIM_CLONE: [&str; 4] = ["-c", "core.autocrlf=false", "-c", "core.eol=lf"];
+
+    pub(crate) const VERBATIM: [(&str, &str); 2] = [("core.autocrlf", "false"), ("core.eol", "lf")];
+
     pub(crate) fn pin(self, repo: &Path) {
         let settings: &[(&str, &str)] = match self {
-            Self::Verbatim => &[("core.autocrlf", "false"), ("core.eol", "lf")],
+            Self::Verbatim => &Self::VERBATIM,
             Self::Converted => &[("core.autocrlf", "true")],
         };
         for (key, value) in settings {
@@ -303,6 +309,27 @@ impl LineEndings {
             assert!(out.status.success(), "git config {key} {value} failed");
         }
     }
+}
+
+/// `file` as git writes it to `path` in the checkout at `dir` once it has
+/// stored it.
+#[cfg(all(test, feature = "jj-engine"))]
+pub(crate) fn as_git_writes(dir: &Path, path: &str, file: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let fed = |args: &[&str], stdin: &[u8]| {
+        let mut git = git_command_in_test();
+        git.args(args).current_dir(dir);
+        git.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut git = git.spawn().unwrap();
+        git.stdin.take().unwrap().write_all(stdin).unwrap();
+        let out = git.wait_with_output().unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        out.stdout
+    };
+    let at = format!("--path={path}");
+    let stored = String::from_utf8(fed(&["hash-object", "-w", &at, "--stdin"], file)).unwrap();
+    fed(&["cat-file", "--filters", &at, stored.trim_end()], b"")
 }
 
 /// Each named test function, which takes a [`LineEndings`], runs as one test

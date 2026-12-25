@@ -42,7 +42,7 @@ fn succeeded(out: Output) -> Output {
 /// A landing of a workweave stopped on a conflict in its one member, started
 /// with `env`.
 fn stopped(env: &[(&str, &str)]) -> Stopped {
-    let w = common::build_workspace("proj", &[(APP, "owned")]);
+    let w = common::build_verbatim_workspace("proj", &[(APP, "owned")], Some("linear"));
     let primary = w.workspace.clone();
     common::set_up_lock_driver_committed(primary.join("projects/proj"));
     succeeded(rwv(

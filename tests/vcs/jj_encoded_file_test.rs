@@ -21,7 +21,7 @@ fn seat() -> (common::PushWorkspace, PathBuf, PathBuf, PathBuf) {
 
 /// [`seat`], whose member holds `more` files in the same encoding.
 fn seat_with(more: &[String]) -> (common::PushWorkspace, PathBuf, PathBuf, PathBuf) {
-    let weave = common::build_workspace("proj", &[(APP, "owned")]);
+    let weave = common::build_verbatim_workspace("proj", &[(APP, "owned")], Some("linear"));
     let home = weave.workspace.join(APP);
     let attributes = b"*.latin working-tree-encoding=ISO-8859-1\n";
     commit(&home, ".gitattributes", attributes);

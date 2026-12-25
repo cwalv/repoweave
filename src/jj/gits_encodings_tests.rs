@@ -45,6 +45,7 @@ impl Encoded {
 
     fn assert_holds(&self, text: &str) {
         for (name, bytes) in files(text) {
+            let bytes = self.repo.as_git_writes(name, &bytes);
             assert_eq!(
                 self.repo.read(name).escape_ascii().to_string(),
                 bytes.escape_ascii().to_string(),
@@ -94,6 +95,7 @@ impl Encoded {
 
 fn write(repo: &Repo, text: &str) {
     for (name, bytes) in files(text) {
+        let bytes = repo.as_git_writes(name, &bytes);
         std::fs::write(repo.dir.join(name), bytes).unwrap();
     }
 }
@@ -245,8 +247,13 @@ fn a_conflict_in_another_file_is_shown_beside_a_file_only_git_converts() {
     e.stop_between(&ours, &theirs).unwrap();
 
     let shown = String::from_utf8(e.repo.read("f.txt")).unwrap();
-    assert!(shown.contains("<<<<<<< ours\nours\n"), "{shown}");
-    assert_eq!(e.repo.read("f.latin"), b"h\xe9 four\n");
+    let ours = e.repo.as_git_writes("f.txt", b"<<<<<<< ours\nours\n");
+    assert!(
+        shown.contains(std::str::from_utf8(&ours).unwrap()),
+        "{shown}"
+    );
+    let four = e.repo.as_git_writes("f.latin", b"h\xe9 four\n");
+    assert_eq!(e.repo.read("f.latin"), four);
     let session = Session::open(&e.repo.dir).unwrap();
     let conflicts = session.wc().unwrap().tree().conflicts().count().block_on();
     assert_eq!(conflicts, 1);
@@ -325,7 +332,8 @@ fn an_edit_of_a_file_only_git_converts_moves_along_with_its_branch() {
     assert_eq!(moves(&e.repo.dir, &from, &to).unwrap(), [""; 0]);
 
     assert_eq!(e.repo.head(), to);
-    assert_eq!(e.repo.read("f.latin"), five_lines("in", "mine"));
+    let both = e.repo.as_git_writes("f.latin", &five_lines("in", "mine"));
+    assert_eq!(e.repo.read("f.latin"), both);
     assert_eq!(e.repo.git_status(), " M f.latin");
 }
 
@@ -405,7 +413,7 @@ fn a_file_of_an_encoding_rwv_converts_itself_is_written_anew_after_a_users_own_j
 
     drop(Session::open(&repo.dir).unwrap());
 
-    assert_eq!(repo.read("f.sjis"), encoded);
+    assert_eq!(repo.read("f.sjis"), repo.as_git_writes("f.sjis", encoded));
     repo.assert_unedited();
 }
 

@@ -28,7 +28,7 @@ enum Deed {
 
 impl Weave {
     fn new() -> Self {
-        let of = common::build_workspace("proj", &[(APP, "owned")]);
+        let of = common::build_verbatim_workspace("proj", &[(APP, "owned")], Some("linear"));
         let seat = common::under(of.workspace.parent().unwrap(), ".workweaves/proj--seat");
         Self { of, seat }
     }
@@ -424,7 +424,11 @@ impl Weave {
     /// and where that is: it goes first when the seat does.
     fn of_two() -> (Self, PathBuf) {
         let first = "github/acme/aaa";
-        let of = common::build_workspace("proj", &[(first, "owned"), (APP, "owned")]);
+        let of = common::build_verbatim_workspace(
+            "proj",
+            &[(first, "owned"), (APP, "owned")],
+            Some("linear"),
+        );
         let seats = of.workspace.parent().unwrap().join(".workweaves");
         let seat = seats.join("proj--seat");
         let weave = Self { of, seat };

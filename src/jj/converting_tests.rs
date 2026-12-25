@@ -1,6 +1,7 @@
 use super::engine::{jj_id, rwv_id, Session, Settle};
 use super::write::Said;
 use super::write_tests::meanwhile;
+use crate::git::LineEndings;
 use crate::vcs::{CommitId, On, VcsError};
 use futures::StreamExt as _;
 use jj_lib::config::{ConfigLayer, ConfigSource, StackedConfig};
@@ -116,6 +117,7 @@ impl Repo {
         std::fs::write(dir.join(".gitattributes"), attributes).unwrap();
         let [one, two] = ["one", "two"].map(|text| {
             for (name, bytes) in files(text) {
+                let bytes = crate::git::as_git_writes(&dir, name, &bytes);
                 std::fs::write(dir.join(name), bytes).unwrap();
             }
             let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
@@ -180,20 +182,26 @@ impl Repo {
     /// The files hold `text`'s as git writes them, and neither git nor rwv
     /// finds an edit.
     fn assert_holds(&self, text: &str) {
-        self.assert_stands(files(text));
+        self.assert_stands(files(text).map(|(name, file)| (name, self.as_git_writes(name, &file))));
     }
 
     /// The files hold `text`'s once a user's own jj wrote them: git takes the
     /// line ends jj left for its own, and they stay.
     fn assert_repaired(&self, text: &str) {
-        let mut files = files(text);
-        for (_, bytes) in files.iter_mut().filter(|(name, _)| *name == "f.crlf") {
-            bytes.retain(|byte| *byte != b'\r');
-        }
-        self.assert_stands(files);
+        self.assert_stands(files(text).map(|(name, mut file)| {
+            match name {
+                "f.crlf" | "f.txt" => file.retain(|byte| *byte != b'\r'),
+                _ => file = self.as_git_writes(name, &file),
+            }
+            (name, file)
+        }));
     }
 
-    fn assert_stands(&self, files: Vec<(&str, Vec<u8>)>) {
+    pub(super) fn as_git_writes(&self, name: &str, file: &[u8]) -> Vec<u8> {
+        crate::git::as_git_writes(&self.dir, name, file)
+    }
+
+    fn assert_stands(&self, files: [(&str, Vec<u8>); 4]) {
         for (name, bytes) in files {
             assert_eq!(
                 self.read(name).escape_ascii().to_string(),
@@ -352,8 +360,8 @@ impl UsersJj {
     }
 }
 
-pub(super) fn files(text: &str) -> Vec<(&'static str, Vec<u8>)> {
-    vec![
+pub(super) fn files(text: &str) -> [(&'static str, Vec<u8>); 4] {
+    [
         ("f.lfs", format!("large\n{text}\n").into_bytes()),
         ("f.crlf", format!("first\r\n{text}\r\n").into_bytes()),
         ("f.u16", utf16(&format!("h\u{e9} \u{d8}\n{text}\n"))),
@@ -508,7 +516,8 @@ fn a_conflict_is_shown_in_each_files_own_form_and_stays_one() {
     assert!(crlf.contains("<<<<<<< ours\r\nother\r\n"), "{crlf:?}");
     assert!(!crlf.replace("\r\n", "").contains('\n'), "{crlf:?}");
     let wide = repo.read("f.u16");
-    assert!(wide.starts_with(&utf16("h\u{e9} \u{d8}\n<<<<<<< ours\nother\n")));
+    let begins = utf16("h\u{e9} \u{d8}\n<<<<<<< ours\nother\n");
+    assert!(wide.starts_with(&repo.as_git_writes("f.u16", &begins)));
     assert!(repo.read("f.lfs").starts_with(b"<<<<<<< ours\npointer "));
     for touched in [false, true] {
         if touched {
@@ -531,7 +540,7 @@ fn a_conflict_is_shown_in_each_files_own_form_and_stays_one() {
 
 #[test]
 fn of_what_a_users_own_jj_wrote_only_what_git_cannot_use_is_written_anew_and_once() {
-    let repo = Repo::new(&[], ATTRIBUTES);
+    let repo = Repo::new(&LineEndings::VERBATIM, ATTRIBUTES);
     repo.go(&repo.one);
     repo.touch();
     assert_eq!(repo.users_jj().st(), ["f.crlf", "f.lfs", "f.u16"]);

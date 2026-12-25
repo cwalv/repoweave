@@ -89,6 +89,7 @@ impl Seat {
         let (home, dir, twin) = (top.join("home"), top.join("side"), top.join("twin"));
         std::fs::create_dir(&home).unwrap();
         git(&home, &["init", "-q", "-b", "main"]);
+        crate::git::LineEndings::Verbatim.pin(&home);
         commit(&home, base, "base");
         git(&home, &["branch", "topic"]);
         commit(&home, ahead, "ahead");
@@ -98,7 +99,11 @@ impl Seat {
             commit(&dir, files, message);
         }
         let from = home.to_str().unwrap();
-        git(&top, &["clone", "-q", "-b", "topic", from, "twin"]);
+        let clone = &["clone", "-q", "-b", "topic", from, "twin"][..];
+        git(
+            &top,
+            &[clone, &crate::git::LineEndings::VERBATIM_CLONE].concat(),
+        );
         drop(Session::open(&home).unwrap());
         drop(Session::open(&dir).unwrap());
         let copied = copies(&dir, "main");

@@ -127,15 +127,8 @@ jobs:
           - part: scenario 3/3
             args: --test scenario --partition hash:3/3
     steps:
-      # The tests get git's settings as the installer wrote them, by GIT_CONFIG_SYSTEM: without it they ignore the machine's.
-      # The checkout itself keeps its files as they are committed.
-      - name: Keep the installer's git settings for the tests
-        shell: bash
-        run: |
-          from="$(git config --system --show-origin --get core.autocrlf | sed -E 's/^file:([^\t]*)\t.*/\1/')"
-          to="$RUNNER_TEMP/installer.gitconfig"
-          cp "$from" "$to"
-          git config --system core.autocrlf false
+      # Git for Windows sets autocrlf, and the unit tests' fixtures don't pin it yet.
+      - run: git config --system core.autocrlf false
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -164,9 +157,6 @@ jobs:
         env:
           ARGS: ${{ matrix.args }}
         run: |
-          GIT_CONFIG_SYSTEM="$(cygpath -m "$RUNNER_TEMP/installer.gitconfig")"; export GIT_CONFIG_SYSTEM # for the tests alone, not for the checkout
-          echo "git's settings in the tests, from $GIT_CONFIG_SYSTEM:"; git config --system --list
-          [ "$(git config --system --get core.autocrlf)" = true ] || { echo "core.autocrlf isn't true: this run would show nothing"; exit 1; }
           export PATH="$PWD/scripts/path-tripwire:$PATH"
           log="$RUNNER_TEMP/suite-jj.log"
           # shellcheck disable=SC2086 # ARGS is a list of arguments

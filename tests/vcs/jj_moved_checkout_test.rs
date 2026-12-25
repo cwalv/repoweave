@@ -27,7 +27,7 @@ pub(super) struct Moved {
 /// the primary's checkout one commit further on `main`, `ahead`, with the
 /// store jj's too.
 pub(super) fn seat() -> Moved {
-    let weave = common::build_workspace("proj", &[(APP, "owned")]);
+    let weave = common::build_verbatim_workspace("proj", &[(APP, "owned")], Some("linear"));
     common::cli::succeed(
         &["workweave", "create", "--project", "proj", "seat"],
         &weave.workspace,

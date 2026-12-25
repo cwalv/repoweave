@@ -1381,6 +1381,7 @@ mod tests {
             let home = root.path().join("home");
             std::fs::create_dir(&home).expect("make the repo's directory");
             git(&home, &["init", "-q", "-b", "main"]);
+            crate::git::LineEndings::Verbatim.pin(&home);
             write(&home, "moved", &lines("base", "end"));
             write(&home, "kept", "kept\n");
             git(&home, &["add", "."]);

@@ -53,15 +53,21 @@ fn weave() -> Weave {
     common::git_in(
         tmp.path(),
         &[
-            "clone",
-            &common::file_url(&upstream),
-            &common::under(&root, LIB).to_string_lossy(),
-        ],
+            &["clone"],
+            &common::VERBATIM[..],
+            &[
+                &common::file_url(&upstream),
+                &common::under(&root, LIB).to_string_lossy(),
+            ],
+        ]
+        .concat(),
     );
 
     let project = project_dir(&root);
     std::fs::create_dir_all(&project).unwrap();
     common::git_in(&project, &["init", "-b", "main"]);
+    common::git_in(&project, &["config", "core.autocrlf", "false"]);
+    common::git_in(&project, &["config", "core.eol", "lf"]);
     common::set_up_lock_driver(&project);
     std::fs::write(project.join(".gitignore"), "*.code-workspace\ngita/\n").unwrap();
     std::fs::write(

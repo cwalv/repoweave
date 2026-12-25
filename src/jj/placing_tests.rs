@@ -18,6 +18,12 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// Only a file that stands as git stores it is taken from a sibling.
+fn pinned(config: &[(&str, &str)], attributes: &str) -> Repo {
+    let settings = [&crate::git::LineEndings::VERBATIM[..], config].concat();
+    Repo::new(&settings, attributes)
+}
+
 /// Places each file the checkout at `source` holds, by `how`.
 struct From<'a> {
     source: &'a Path,
@@ -158,7 +164,7 @@ fn assert_settled(dir: &Path, case: &str) {
 
 #[test]
 fn a_new_checkout_takes_from_its_sibling_each_file_written_as_git_stores_it() {
-    let repo = Repo::new(&[], ATTRIBUTES);
+    let repo = pinned(&[], ATTRIBUTES);
     put(&repo.dir, ".gitignore", b"*.log\n");
     put(&repo.dir, "deep/kept.log", b"ignored, and tracked\n");
     put(&repo.dir, "run.sh", b"#!/bin/sh\n");
@@ -202,7 +208,7 @@ fn a_new_checkout_takes_from_its_sibling_each_file_written_as_git_stores_it() {
 
 #[test]
 fn a_checkout_all_of_whose_files_are_placed_is_settled_too() {
-    let repo = Repo::new(&[], "f.* -text\n");
+    let repo = pinned(&[], "f.* -text\n");
     let new = repo.dir.with_file_name("new");
     let placed = born(
         &repo.dir,
@@ -245,7 +251,7 @@ fn edit_with_its_time_put_back(at: &Path, text: &str) {
 #[test]
 fn a_clean_siblings_files_are_placed_unread_and_each_read_by_jj_alone() {
     for how in [copied, linked] {
-        let repo = Repo::new(&[], "f.* -text\n");
+        let repo = pinned(&[], "f.* -text\n");
         settle(&repo.dir);
         let new = repo.dir.with_file_name("new");
         let mut placer = From::new(&repo.dir, &how);
@@ -260,7 +266,7 @@ fn a_clean_siblings_files_are_placed_unread_and_each_read_by_jj_alone() {
 
 #[test]
 fn an_edit_of_a_placed_file_before_the_index_is_written_shows_with_its_time_put_back() {
-    let repo = Repo::new(&[], "f.* -text\n");
+    let repo = pinned(&[], "f.* -text\n");
     settle(&repo.dir);
     let new = repo.dir.with_file_name("new");
     let edited = new.join("f.txt");
@@ -279,7 +285,7 @@ fn an_edit_of_a_placed_file_before_the_index_is_written_shows_with_its_time_put_
 
 #[test]
 fn another_link_made_to_a_placed_file_costs_one_reading_of_it() {
-    let repo = Repo::new(&[], "f.* -text\n");
+    let repo = pinned(&[], "f.* -text\n");
     settle(&repo.dir);
     let new = repo.dir.with_file_name("new");
     let shared = new.join("f.txt");
@@ -308,7 +314,7 @@ fn a_sibling_that_hides_an_edit_from_git_lends_none_of_it_and_keeps_it() {
     for (trust_ctime, mark, edit) in edits {
         let case = mark.unwrap_or("its time put back");
         for how in [copied, linked] {
-            let repo = Repo::new(&[("core.trustctime", trust_ctime)], "f.* -text\n");
+            let repo = pinned(&[("core.trustctime", trust_ctime)], "f.* -text\n");
             settle(&repo.dir);
             let theirs = repo.dir.join("f.txt");
             match mark {
@@ -338,7 +344,7 @@ fn a_sibling_that_hides_an_edit_from_git_lends_none_of_it_and_keeps_it() {
 
 #[test]
 fn a_bit_git_was_told_to_ignore_is_not_taken_from_a_sibling() {
-    let repo = Repo::new(&[("core.fileMode", "false")], "f.* -text\n");
+    let repo = pinned(&[("core.fileMode", "false")], "f.* -text\n");
     let theirs = repo.dir.join("f.txt");
     std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o755)).unwrap();
     settle(&repo.dir);
@@ -359,7 +365,7 @@ fn a_bit_git_was_told_to_ignore_is_not_taken_from_a_sibling() {
 
 #[test]
 fn a_sibling_saved_as_it_is_placed_from_lends_nothing_and_keeps_its_edit() {
-    let repo = Repo::new(&[], ATTRIBUTES);
+    let repo = pinned(&[], ATTRIBUTES);
     let new = repo.dir.with_file_name("new");
     let saved_then_copied = |from: &Path, to: &Path| {
         if from.ends_with("f.txt") {
@@ -386,7 +392,7 @@ fn a_sibling_saved_as_it_is_placed_from_lends_nothing_and_keeps_its_edit() {
 
 #[test]
 fn a_file_a_commit_has_in_jjs_own_directory_is_never_placed_there() {
-    let repo = Repo::new(&[], ATTRIBUTES);
+    let repo = pinned(&[], ATTRIBUTES);
     let blob = git(&repo.dir, &["rev-parse", "HEAD:f.txt"]);
     let theirs = format!("100644,{blob},.jj/theirs");
     git(
@@ -412,7 +418,7 @@ fn a_file_a_commit_has_in_jjs_own_directory_is_never_placed_there() {
 
 #[test]
 fn a_move_shares_what_it_rewrote_again_and_leaves_an_edit() {
-    let repo = Repo::new(&[], ATTRIBUTES);
+    let repo = pinned(&[], ATTRIBUTES);
     let new = repo.dir.with_file_name("new");
     born(
         &repo.dir,
@@ -439,7 +445,7 @@ fn a_move_shares_what_it_rewrote_again_and_leaves_an_edit() {
 
 #[test]
 fn a_file_to_be_placed_over_another_that_holds_something_else_is_left_out() {
-    let repo = Repo::new(&[], ATTRIBUTES);
+    let repo = pinned(&[], ATTRIBUTES);
     let new = repo.dir.with_file_name("new");
     born(
         &repo.dir,
@@ -459,7 +465,7 @@ fn a_file_to_be_placed_over_another_that_holds_something_else_is_left_out() {
 #[test]
 fn no_write_goes_through_a_file_shared_by_link() {
     for file_mode in ["true", "false"] {
-        let repo = Repo::new(&[("core.fileMode", file_mode)], "f.* -text\n");
+        let repo = pinned(&[("core.fileMode", file_mode)], "f.* -text\n");
         let staged = ["update-index", "--chmod=+x", "f.txt"];
         git(&repo.dir, &staged);
         git(&repo.dir, &["commit", "-q", "-m", "executable"]);
@@ -499,7 +505,7 @@ fn no_write_goes_through_a_file_shared_by_link() {
 
 #[test]
 fn a_sparse_checkout_and_names_one_disk_folds_are_counted_as_the_files_there_are() {
-    let repo = Repo::new(&[], ATTRIBUTES);
+    let repo = pinned(&[], ATTRIBUTES);
     for path in ["in/a", "in/b.crlf", "out/c", "out/d.crlf"] {
         put(&repo.dir, path, format!("{path}\n").as_bytes());
     }
@@ -557,7 +563,7 @@ fn a_create_killed_as_files_are_placed_is_put_back_or_finished_and_spares_the_si
         .into_iter()
         .chain([("store-files-placed".into(), false)])
     {
-        let repo = Repo::new(&[], "f.* -text\n");
+        let repo = pinned(&[], "f.* -text\n");
         let before = each_file(&repo.dir);
         let new = repo.dir.with_file_name("new");
         let at = repo.two.as_str();
@@ -600,7 +606,7 @@ fn a_share_killed_part_way_leaves_every_file_as_recorded_and_can_be_made_again()
         "repair-file-replaced#3",
         "repair-index-told",
     ] {
-        let repo = Repo::new(&[], "f.* -text\n");
+        let repo = pinned(&[], "f.* -text\n");
         let new = repo.dir.with_file_name("new");
         born(
             &repo.dir,
@@ -631,7 +637,7 @@ fn a_share_killed_part_way_leaves_every_file_as_recorded_and_can_be_made_again()
 
 #[test]
 fn an_edit_saved_as_a_checkouts_files_are_shared_is_not_written_over() {
-    let repo = Repo::new(&[], "f.* -text\n");
+    let repo = pinned(&[], "f.* -text\n");
     let new = repo.dir.with_file_name("new");
     born(
         &repo.dir,
@@ -666,7 +672,7 @@ fn an_edit_saved_as_a_checkouts_files_are_shared_is_not_written_over() {
 fn an_edit_moved_along_is_never_shared_and_reaches_no_sibling() {
     let text = |first: &str, last: &str| format!("{first}\n2\n3\n4\n5\n6\n7\n8\n{last}\n");
     for in_conflict in [false, true] {
-        let repo = Repo::new(&[], "* -text\n");
+        let repo = pinned(&[], "* -text\n");
         put(&repo.dir, "f.txt", text("1", "9").as_bytes());
         put(&repo.dir, "other", b"old\n");
         let from = commit_all(&repo.dir, "from");

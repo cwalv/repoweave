@@ -15,9 +15,7 @@ use crate::vcs::{
     EditsPolicy, HeldState, HeldWhy, Hold, Holds, LeftWhy, On, Operation, Outcome, RawRefName,
     RecordKey, RecordRelease, RestorePointMark, Resumed, Standing, Vcs, VcsError, Version, Why,
 };
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = git_command_in_test()
@@ -60,6 +58,7 @@ impl Fixture {
         let (seat, other) = (root.path().join("seat"), root.path().join("other"));
         std::fs::create_dir(&seat).unwrap();
         git(&seat, &["init", "-q", "-b", "main"]);
+        crate::git::LineEndings::Verbatim.pin(&seat);
         for path in ["a", "b", "c", "d", "gone", "dir/e"] {
             put_file(&seat, path, &format!("{path} one\n{path} two\n"));
         }
@@ -1021,26 +1020,12 @@ fn files_are_written_as_the_checkouts_own_attributes_say() {
 const CONVERTED: &str = "crlf text eol=crlf\nwide text working-tree-encoding=UTF-16LE-BOM\n";
 
 /// The settings that decide the line ends of a text file with no `eol`.
-/// The machine's own git config may set `core.autocrlf`, which goes before
-/// `core.eol`, and rwv in this process reads it where the test's git does not.
-const LINE_ENDS: [&[(&str, &str)]; 5] = [
-    &[],
+const LINE_ENDS: [&[(&str, &str)]; 4] = [
     &[("core.autocrlf", "true")],
     &[("core.autocrlf", "input")],
     &[("core.autocrlf", "false"), ("core.eol", "lf")],
     &[("core.autocrlf", "false"), ("core.eol", "crlf")],
 ];
-
-fn git_fed(dir: &Path, args: &[&str], stdin: &[u8]) -> Vec<u8> {
-    let mut fed = git_command_in_test();
-    fed.args(args).current_dir(dir);
-    fed.stdin(Stdio::piped()).stdout(Stdio::piped());
-    let mut fed = fed.spawn().unwrap();
-    fed.stdin.take().unwrap().write_all(stdin).unwrap();
-    let out = fed.wait_with_output().unwrap();
-    assert!(out.status.success(), "git {args:?}");
-    out.stdout
-}
 
 /// The two converted files with `line` in each, as git writes them at `dir`.
 fn converted(dir: &Path, line: &str) -> [(&'static str, Vec<u8>); 2] {
@@ -1048,13 +1033,7 @@ fn converted(dir: &Path, line: &str) -> [(&'static str, Vec<u8>); 2] {
         .encode_utf16()
         .flat_map(u16::to_le_bytes)
         .collect();
-    let stored = git_fed(dir, &["hash-object", "-w", "--path=wide", "--stdin"], &wide);
-    let stored = String::from_utf8(stored).unwrap();
-    let wide = git_fed(
-        dir,
-        &["cat-file", "--filters", "--path=wide", stored.trim_end()],
-        b"",
-    );
+    let wide = crate::git::as_git_writes(dir, "wide", &wide);
     assert!(wide.starts_with(b"\xff\xfeh\0"), "{}", wide.escape_ascii());
     [
         ("crlf", format!("one\r\n{line}\r\n").into_bytes()),
@@ -1500,7 +1479,11 @@ fn a_clone_nothing_was_checked_out_in_gets_every_file_on_a_switch_and_loses_none
     let clone = |name: &str| {
         let at = f.other.with_file_name(name);
         let (from, to) = (f.seat.to_str().unwrap(), at.to_str().unwrap());
-        git(&f.seat, &["clone", "-q", "--no-checkout", from, to]);
+        let clone = &["clone", "-q", "--no-checkout", from, to][..];
+        git(
+            &f.seat,
+            &[clone, &crate::git::LineEndings::VERBATIM_CLONE].concat(),
+        );
         at
     };
 

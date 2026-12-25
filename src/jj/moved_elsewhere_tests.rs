@@ -51,6 +51,7 @@ pub(super) fn two_checkouts_of(then: impl FnOnce(&Path, &Path)) -> Two {
     let (home, side) = (root.join("home"), root.join("side"));
     std::fs::create_dir(&home).unwrap();
     git(&home, &["init", "-q", "-b", "main"]);
+    crate::git::LineEndings::Verbatim.pin(&home);
     for file in ["f", "g", "k"] {
         std::fs::write(home.join(file), numbered("1", "9")).unwrap();
     }

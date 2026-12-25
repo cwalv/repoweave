@@ -59,6 +59,7 @@ impl Sparse {
         let dir = top.join("r");
         std::fs::create_dir(&dir).unwrap();
         git(&dir, &["init", "-q", "-b", "main"]);
+        crate::git::LineEndings::Verbatim.pin(&dir);
         let base = [
             "a",
             "gone",
@@ -79,7 +80,11 @@ impl Sparse {
         git(&dir, &[&["sparse-checkout", "set"], rules].concat());
         assert!(!dir.join("dir2").exists(), "fixture: dir2 is left out");
         let twin = top.join("twin");
-        git(&top, &["clone", "-q", "r", "twin"]);
+        let clone = &["clone", "-q", "r", "twin"][..];
+        git(
+            &top,
+            &[clone, &crate::git::LineEndings::VERBATIM_CLONE].concat(),
+        );
         git(&twin, &["branch", "-q", "other", "origin/other"]);
         git(&twin, &[&["sparse-checkout", "set"], rules].concat());
         Self {

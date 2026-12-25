@@ -1096,6 +1096,29 @@ pub fn build_workspace_with(
     repos: &[(&str, &str)],
     history: Option<&str>,
 ) -> PushWorkspace {
+    build_workspace_cloned(project_name, repos, history, &[])
+}
+
+/// Given to `git clone`, they have the clone check text out as committed,
+/// whatever the machine's own git config says.
+pub const VERBATIM: [&str; 4] = ["-c", "core.autocrlf=false", "-c", "core.eol=lf"];
+
+/// [`build_workspace_with`] whose repositories, and so the workweaves made of
+/// them, check text out as committed.
+pub fn build_verbatim_workspace(
+    project_name: &str,
+    repos: &[(&str, &str)],
+    history: Option<&str>,
+) -> PushWorkspace {
+    build_workspace_cloned(project_name, repos, history, &VERBATIM)
+}
+
+fn build_workspace_cloned(
+    project_name: &str,
+    repos: &[(&str, &str)],
+    history: Option<&str>,
+    clone: &[&str],
+) -> PushWorkspace {
     // repos is &[(canonical_path, role)]
     let tmp = crate::common::tempdir().unwrap();
     let workspace = tmp.path().join("ws");
@@ -1120,12 +1143,11 @@ pub fn build_workspace_with(
         git_in(
             workspace.parent().unwrap(),
             &[
-                "clone",
-                "--origin",
-                "origin",
-                bare.to_str().unwrap(),
-                canonical.to_str().unwrap(),
-            ],
+                &["clone", "--origin", "origin"],
+                clone,
+                &[bare.to_str().unwrap(), canonical.to_str().unwrap()],
+            ]
+            .concat(),
         );
         git_in(&canonical, &["config", "user.email", "test@test.com"]);
         git_in(&canonical, &["config", "user.name", "Test"]);
@@ -1146,10 +1168,14 @@ pub fn build_workspace_with(
     git_in(
         workspace.parent().unwrap(),
         &[
-            "clone",
-            project_bare.to_str().unwrap(),
-            project_dir.to_str().unwrap(),
-        ],
+            &["clone"],
+            clone,
+            &[
+                project_bare.to_str().unwrap(),
+                project_dir.to_str().unwrap(),
+            ],
+        ]
+        .concat(),
     );
     git_in(&project_dir, &["config", "user.email", "test@test.com"]);
     git_in(&project_dir, &["config", "user.name", "Test"]);

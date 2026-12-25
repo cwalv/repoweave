@@ -243,7 +243,8 @@ fn a_move_converts_by_the_attribute_files_of_each_directory_it_writes_in() {
     assert_eq!(read("w/at-the-top.t"), "one\r\ntwo\r\n");
     assert_eq!(read("w/x/y/deep.t"), "one\r\ntwo\r\n");
     assert_eq!(read("w/x/z/plain.t"), text);
-    assert_eq!(read("v/plain.t"), text);
+    let by_git = crate::git::as_git_writes(&dir, "v/plain.t", text.as_bytes());
+    assert_eq!(read("v/plain.t").as_bytes(), by_git);
     assert_eq!(git(&dir, &["status", "--porcelain"]), "");
 }
 
@@ -264,7 +265,8 @@ fn an_attribute_file_the_move_takes_away_converts_nothing_it_writes() {
     git(&dir, &["switch", "-q", "-f", "main"]);
     advance(&dir, id(&dir, "gone"));
     assert!(!dir.join("w/.gitattributes").exists());
-    assert_eq!(std::fs::read(dir.join("w/-a.t")).unwrap(), b"two\n");
+    let by_git = crate::git::as_git_writes(&dir, "w/-a.t", b"two\n");
+    assert_eq!(std::fs::read(dir.join("w/-a.t")).unwrap(), by_git);
     assert_eq!(git(&dir, &["status", "--porcelain"]), "");
 }
 

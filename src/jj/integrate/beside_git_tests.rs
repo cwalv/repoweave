@@ -22,6 +22,7 @@ impl Twins {
             let dir = root.path().join(name);
             std::fs::create_dir(&dir).unwrap();
             git(&dir, &["init", "-q", "-b", "main"]);
+            crate::git::LineEndings::Verbatim.pin(&dir);
             make(&dir);
             dir
         });

@@ -32,7 +32,7 @@ fn commit(repo: &Path, path: &str) {
 
 /// A project of one member that ignores [`GENERATED`], and a workweave of it.
 fn weave(history: &str) -> Weave {
-    let w = common::build_workspace_with("proj", &[(APP, "owned")], Some(history));
+    let w = common::build_verbatim_workspace("proj", &[(APP, "owned")], Some(history));
     let primary = w.workspace.clone();
     common::set_up_lock_driver_committed(primary.join("projects/proj"));
     let app = primary.join(APP);

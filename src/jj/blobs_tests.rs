@@ -52,6 +52,7 @@ impl Upstream {
         let dir = root.path().join("up");
         std::fs::create_dir(&dir).unwrap();
         git(&dir, &["init", "-q", "-b", "main"]);
+        crate::git::LineEndings::Verbatim.pin(&dir);
         git(&dir, &["config", "uploadpack.allowFilter", "true"]);
         let base = [
             ("both", BOTH),
@@ -83,7 +84,8 @@ impl Upstream {
             &url,
             at.to_str().unwrap(),
         ];
-        git(self.root.path(), &[&clone[..], how].concat());
+        let pinned = &crate::git::LineEndings::VERBATIM_CLONE[..];
+        git(self.root.path(), &[&clone[..], pinned, how].concat());
         at
     }
 
