@@ -286,6 +286,7 @@ fn a_line_both_sides_changed_stays_in_conflict_in_a_renamed_file() {
     assert_eq!(versions(&session, &moved[0], "new"), clash);
 }
 
+#[cfg(not(windows))]
 #[test]
 fn a_path_goes_as_its_merge_attribute_says() {
     let weave = Weave::new(&[

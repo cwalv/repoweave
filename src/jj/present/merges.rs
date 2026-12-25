@@ -5,8 +5,10 @@
 
 use super::blobs::Changed;
 use super::index::{self, Stages, Version};
-use crate::git::shared::RWV_MERGE_DRIVER_PREFIX;
+use super::unsupported;
+use crate::git::shared::{RWV_MERGE_DRIVER_NAME, RWV_MERGE_DRIVER_PREFIX};
 use crate::jj::{oid, whole_trees, OrFailed};
+use crate::lock_driver::{self, DriverOutcome};
 use crate::vcs::{CommitId, IntegratedSide, Renamed, VcsError};
 use gix::attrs::StateRef;
 use gix::index::entry::Mode;
@@ -89,8 +91,30 @@ pub(in crate::jj) struct Merger<'r> {
     platform: Platform,
     options: Options,
     texts: MergeOptions,
+    on_windows: bool,
     /// What a driver said, or how it failed.
-    pub(in crate::jj) said: String,
+    said: String,
+    /// The drivers a merge asked for and none ran, with the paths of each.
+    not_run: BTreeMap<String, Vec<String>>,
+}
+
+/// What merges a file whose attribute names a configured driver.
+#[derive(Debug, PartialEq, Eq)]
+enum MergedBy {
+    ItsProgram,
+    ThisProcess,
+    Nothing,
+}
+
+/// gix puts the paths of the three versions into a driver's command unquoted,
+/// and the shell that runs it takes the backslashes of a Windows path away: the
+/// driver then writes to a file of another name, and calls the merge clean.
+fn merged_by(driver: &str, on_windows: bool) -> MergedBy {
+    match (on_windows, driver) {
+        (false, _) => MergedBy::ItsProgram,
+        (true, RWV_MERGE_DRIVER_NAME) => MergedBy::ThisProcess,
+        (true, _) => MergedBy::Nothing,
+    }
 }
 
 /// The attributes the tree of `commit` declares.
@@ -210,12 +234,22 @@ impl<'r> Merger<'r> {
             platform,
             options: options(git)?,
             texts: texts.clone(),
+            on_windows: cfg!(windows),
             said: String::new(),
+            not_run: BTreeMap::new(),
         })
     }
 
+    /// What was said of the merges made; a refusal where one asked for a driver
+    /// that did not run.
+    pub(in crate::jj) fn said(self) -> Result<String, VcsError> {
+        unsupported::merge_drivers(self.git, &self.not_run)?;
+        Ok(self.said)
+    }
+
     /// The merge of a file both sides changed; `None` where git merges it line
-    /// by line, or there are no three texts to merge.
+    /// by line, or there are no three texts to merge. A file whose driver cannot
+    /// be run stops with ours, and [`Self::said`] refuses.
     pub(in crate::jj) fn file(
         &mut self,
         path: &str,
@@ -240,7 +274,12 @@ impl<'r> Merger<'r> {
             return Ok(None);
         }
         let mut text = Vec::new();
-        let (made, clean, kind) = match set.configured_driver() {
+        let by = |driver: &gix::merge::blob::Driver| {
+            let name = driver.name.to_string();
+            let by = merged_by(&name, self.on_windows);
+            (name, driver.command.clone(), by)
+        };
+        let (made, clean, kind) = match set.configured_driver().map(by) {
             Err(builtin) => {
                 let mut input = gix::diff::blob::InternedInput::default();
                 let (pick, resolution) =
@@ -251,8 +290,25 @@ impl<'r> Merger<'r> {
                     Pick::Ancestor | Pick::Ours | Pick::Theirs => (None, clean, "binary"),
                 }
             }
-            Ok(driver) => {
-                let command = driver.command.clone();
+            Ok((name, _, MergedBy::Nothing)) => {
+                self.not_run.entry(name).or_default().push(path.to_owned());
+                (None, false, "contents")
+            }
+            Ok((_, _, MergedBy::ThisProcess)) => {
+                let text = |side: ResourceRef<'_>| {
+                    String::from_utf8_lossy(side.data.as_slice().unwrap_or_default()).into_owned()
+                };
+                let texts = [set.ancestor, set.current, set.other].map(text);
+                let dir = self.git.workdir().unwrap_or(self.git.git_dir());
+                let (merged, outcome, said) =
+                    lock_driver::merge_texts(dir, texts.each_ref().map(String::as_str));
+                for line in said {
+                    self.said.push_str(&format!("{path}: {line}\n"));
+                }
+                let clean = outcome == DriverOutcome::Merged;
+                (Some(merged.into_bytes()), clean, "contents")
+            }
+            Ok((name, command, MergedBy::ItsProgram)) => {
                 let context = self.options.blob_merge_command_ctx.clone();
                 let mut run = set
                     .prepare_external_driver(command, Labels::default(), context)
@@ -273,7 +329,7 @@ impl<'r> Merger<'r> {
                         Ok(out) => out.status.to_string(),
                         Err(e) => format!("{e:#}"),
                     };
-                    let said = format!("{path}: merge driver {} failed: {how}\n", driver.name);
+                    let said = format!("{path}: merge driver {name} failed: {how}\n");
                     self.said.push_str(&said);
                 }
                 // git takes what a driver wrote up to the exit status a shell

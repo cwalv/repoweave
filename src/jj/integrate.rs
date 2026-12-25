@@ -587,7 +587,7 @@ pub(super) fn resolve_derived(
         };
         settled.insert(path, to);
     }
-    let said = merger.said;
+    let said = merger.said()?;
     let labels = merged.labels().clone();
     let tree = with_paths(session, merged, labels.clone(), &settled, &stopped)?;
     if !tree.has_conflict() {

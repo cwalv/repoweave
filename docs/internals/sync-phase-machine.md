@@ -654,7 +654,11 @@ member on another and call itself clean.
 The text of any other file is merged by jj alone, and so are the trees. gix runs
 merge drivers, merges what git merges by no line, and finds the files a side
 renamed: where jj finds a conflict, a file renamed on one side is merged with
-the one changed on the other (`src/jj/present/merges.rs`). git merges some texts
+the one changed on the other (`src/jj/present/merges.rs`). On Windows
+gix puts a driver's paths into its command so that the shell garbles them, and
+no driver is started there: rwv merges `rwv.lock` in its own process, and a
+merge that needs any other driver refuses (`merge-driver-not-run`) before it
+writes to the checkout. git merges some texts
 jj stops on and stops on some jj merges, since each has its own way to pair
 lines that read alike; no setting of git's changes what jj does.
 

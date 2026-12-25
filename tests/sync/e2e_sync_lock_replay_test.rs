@@ -316,6 +316,28 @@ fn a_sync_stopped_by_a_failing_merge_driver_says_what_the_driver_said() {
         .unwrap();
 
     assert!(!out.status.success(), "{}", common::cli::describe(&out));
+    if cfg!(all(windows, feature = "jj-engine")) {
+        let refused = common::cli::describe(&out);
+        assert!(refused.contains("failing (for notes.txt)"), "{refused}");
+        let info = primary.manifest_repo.join(".git").join("info");
+        std::fs::create_dir_all(&info).unwrap();
+        std::fs::write(info.join("attributes"), "notes.txt !merge\n").unwrap();
+        let out = rwv()
+            .args(["sync", "--continue"])
+            .current_dir(&wb.root)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{}", common::cli::describe(&out));
+        let notes = std::fs::read_to_string(wb.manifest_repo.join("notes.txt")).unwrap();
+        for side in ["<<<<<<<", "from wa\n", "from wb\n"] {
+            assert!(
+                notes.contains(side),
+                "{notes}\n{}",
+                common::cli::describe(&out)
+            );
+        }
+        return;
+    }
     let status = rwv()
         .args(["status"])
         .current_dir(&wb.root)

@@ -310,7 +310,9 @@ fn an_edit_of_a_file_with_a_merge_attribute_is_carried_as_the_git_backend_carrie
         "-merge",
         "binary",
         "merge=union",
+        #[cfg(not(windows))]
         "merge=mine",
+        #[cfg(not(windows))]
         "merge=fails",
     ] {
         let [jj, by_git] = [&JjVcs as &dyn Vcs, &GitVcs].map(|vcs| {
@@ -928,6 +930,27 @@ fn a_carry_over_a_path_git_does_not_compare_is_held_before_it_writes() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn a_carry_that_needs_a_merge_driver_is_refused_and_the_edit_stands() {
+    let f = Fixture::new();
+    put_file(&f.seat, "a", "a edited\n");
+    git(
+        &f.seat,
+        &["config", "merge.mine.driver", "echo driven > %A"],
+    );
+    put_file(&f.seat, ".git/info/attributes", "a merge=mine\n");
+    f.move_with(|other| put_file(other, "a", "a moved\n"));
+    let stands = || (f.status(), text(&f.seat, "a"), f.open().view().unwrap().on);
+    let before = stands();
+    match why(f.onto_tip(EditsPolicy::Carry).unwrap_err()) {
+        Why::MergeDriver(said) => assert!(said.contains("mine (for a)"), "{said}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(stands(), before);
+}
+
+#[cfg(not(windows))]
 #[test]
 fn a_merge_driver_that_fails_leaves_a_conflict_and_what_was_said_of_it() {
     let f = Fixture::new();

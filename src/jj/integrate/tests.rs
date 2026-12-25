@@ -618,6 +618,7 @@ fn abort_leaves_a_branch_made_again_elsewhere() {
     clean(f.dir());
 }
 
+#[cfg(not(windows))]
 #[test]
 fn a_copy_whose_merge_driver_fails_stops_as_a_conflict() {
     let f = Fixture::new();

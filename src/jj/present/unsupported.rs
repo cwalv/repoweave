@@ -6,8 +6,9 @@ use crate::jj::{failed, OrFailed};
 use crate::liveness::{self, LockedFile};
 use crate::path_spelling::{resolve, CanonicalPath};
 use crate::state_file::StateFile;
-use crate::vcs::{CommitId, VcsError};
+use crate::vcs::{CommitId, VcsError, Why};
 use gix::bstr::{BStr, ByteSlice};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 const EXTENSIONS_GIT_KNOWS: [&str; 9] = [
@@ -59,6 +60,31 @@ pub(in crate::jj) fn without_file_locks(
         )),
         liveness::Hold::Taken | liveness::Hold::Busy => Ok(()),
     }
+}
+
+/// Refuse a merge that asks for each of `drivers`, given with the paths that
+/// name it, where none can be run.
+pub(in crate::jj) fn merge_drivers(
+    repo: &gix::Repository,
+    drivers: &BTreeMap<String, Vec<String>>,
+) -> Result<(), VcsError> {
+    if drivers.is_empty() {
+        return Ok(());
+    }
+    let named = drivers
+        .iter()
+        .map(|(driver, paths)| format!("{driver} (for {})", paths.join(", ")));
+    let common_dir = CanonicalPath::of(repo.common_dir()).into_path_buf();
+    let attributes = common_dir.join("info").join("attributes");
+    let said = format!(
+        "this merge needs a merge driver, which the jj engine cannot run on Windows: {}. The git \
+         engine, a build of rwv without the jj engine, runs it. To merge such a file line by \
+         line instead, add the line `<path> !merge` to {}",
+        named.collect::<Vec<_>>().join(", "),
+        attributes.display(),
+    );
+    let dir = repo.workdir().unwrap_or(repo.git_dir());
+    Err(VcsError::refused(dir, Why::MergeDriver(said)))
 }
 
 /// The letters HFS+ leaves out when it compares two names.

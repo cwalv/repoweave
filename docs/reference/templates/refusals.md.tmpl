@@ -179,6 +179,25 @@ no commit.
 have jj forget it, in the repository: `jj workspace forget <name>`. The commits
 you made there get a branch when you run `rwv leave` again, and the files stay.
 
+### `merge-driver-not-run`
+
+**Condition.** A merge rwv was about to make (a sync, a landing, a cherry-pick,
+edits carried onto a moved branch, or a `rwv restore-point restore --merge`)
+needs a merge driver: both sides changed a file whose `merge` attribute names
+one that the git config defines. A build of rwv with the jj engine cannot run
+it on Windows. A driver no file of the merge needs refuses nothing, and neither
+does rwv's own for `rwv.lock`, which rwv merges itself there.
+
+**Why.** On Windows such a build hands a driver the paths of its files in a
+form that makes it write its result to another file. The merge would read as
+clean without that result.
+
+**Exits.** Use a build of rwv without the jj engine, which runs the driver. Or
+have the file merged line by line: add `<path> !merge` to the `info/attributes`
+file the refusal names, which changes no commit. Then run the command again, or
+its `--continue` where the refusal says an operation is held. Take the line out
+again afterwards.
+
 ### `adopt-source-not-a-project`
 
 **Condition.** What `rwv adopt` was handed is not a project directory of another

@@ -3,6 +3,7 @@
 use super::tests::{commit, git, git_out, id, key};
 use crate::vcs::{
     Conclude, DerivedContentPolicy, Integrated, Integration, MergeOrder, Resumed, Vcs as _,
+    VcsError,
 };
 use std::path::{Path, PathBuf};
 
@@ -36,21 +37,23 @@ impl Twins {
             &self.by_git,
             &["merge", "-q", "--no-ff", "-m", "m", "topic"],
         );
+        self.merge_by_jj().unwrap()
+    }
+
+    fn merge_by_jj(&self) -> Result<Integrated, VcsError> {
         let checkout = crate::jj::JjVcs.open(&self.by_jj).unwrap();
-        checkout
-            .integrate(
-                &checkout.view().unwrap(),
-                Integration::Merge {
-                    with: id(&self.by_jj, "topic"),
-                    order: MergeOrder::HeadFirst,
-                    message: "m".to_owned(),
-                    notes: Vec::new(),
-                    derived: DerivedContentPolicy::vcs_default(),
-                    conclude: Conclude::ByVcs,
-                    key: key(),
-                },
-            )
-            .unwrap()
+        checkout.integrate(
+            &checkout.view().unwrap(),
+            Integration::Merge {
+                with: id(&self.by_jj, "topic"),
+                order: MergeOrder::HeadFirst,
+                message: "m".to_owned(),
+                notes: Vec::new(),
+                derived: DerivedContentPolicy::vcs_default(),
+                conclude: Conclude::ByVcs,
+                key: key(),
+            },
+        )
     }
 }
 
@@ -84,14 +87,34 @@ fn far_apart(dir: &Path, attribute: &str) {
     commit(dir, "f", &LINES.replace('1', "one"), "first line");
 }
 
-const ATTRIBUTES: [&str; 6] = [
+const ATTRIBUTES: &[&str] = &[
     "merge",
     "-merge",
     "binary",
     "merge=union",
+    #[cfg(not(windows))]
     "merge=mine",
+    #[cfg(not(windows))]
     "merge=fails",
 ];
+
+#[cfg(windows)]
+#[test]
+fn a_merge_that_needs_a_driver_is_refused_and_nothing_is_written() {
+    let twins = Twins::new(|dir| far_apart(dir, "merge=mine"));
+    let stood = || (stands(&twins.by_jj, "f"), id(&twins.by_jj, "HEAD"));
+    let before = stood();
+    let refused = format!("{:#}", twins.merge_by_jj().unwrap_err());
+    assert!(refused.contains("mine (for f)"), "{refused}");
+    assert_eq!(stood(), before);
+
+    let info = twins.by_jj.join(".git").join("info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("attributes"), "f !merge\n").unwrap();
+    twins.merge_by_jj().unwrap();
+    let both = LINES.replace('1', "one").replace('9', "nine");
+    assert_eq!(stands(&twins.by_jj, "f")[2], both);
+}
 
 #[test]
 fn a_file_with_a_merge_attribute_merges_as_git_merges_it() {

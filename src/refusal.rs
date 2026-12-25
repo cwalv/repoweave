@@ -319,6 +319,8 @@ pub enum RefusalKind {
     UnsupportedVcsTool,
     /// The VCS tool a backend drives cannot be started.
     MissingVcsTool,
+    /// A merge needs a merge driver this rwv cannot run on this system.
+    MergeDriverNotRun,
     /// The settings file `rwv setup claude` edits is absent.
     ClaudeSettingsMissing,
     /// A revision as spelled names no commit, or a commit holds no file rwv
@@ -570,8 +572,11 @@ fn kind_of_link(link: &(dyn std::error::Error + 'static)) -> Option<RefusalKind>
     if let Some(crate::vcs::VcsError::Refused { refusal, .. }) =
         link.downcast_ref::<crate::vcs::VcsError>()
     {
-        return matches!(refusal.why, crate::vcs::Why::UnfinishedBeside(_))
-            .then_some(RefusalKind::UnfinishedVerb);
+        return match refusal.why {
+            crate::vcs::Why::UnfinishedBeside(_) => Some(RefusalKind::UnfinishedVerb),
+            crate::vcs::Why::MergeDriver(_) => Some(RefusalKind::MergeDriverNotRun),
+            _ => None,
+        };
     }
     if let Some(e) = link.downcast_ref::<crate::naming::WorkweaveNameError>() {
         return workweave_name_kind(e);

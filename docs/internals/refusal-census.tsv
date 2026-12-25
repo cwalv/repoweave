@@ -61,6 +61,7 @@ src/alignment.rs	target record changed	tests/scenario/scenario_harness_test/scen
 src/backup.rs	(untokened:owed)	-	9
 src/backup.rs	checkout-busy	tests/doctor/checkout_hold_test.rs	1
 src/backup.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
+src/backup.rs	merge-driver-not-run	-	1
 src/backup.rs	pin would be unreachable	tests/sync/push_test.rs	1
 src/branch.rs	(untokened:environment-passthrough)	-	1
 src/branch.rs	(untokened:internal-invariant)	-	1
@@ -333,6 +334,7 @@ src/push_branch.rs	push-branch no push target	tests/weave/refusal_verb_advice_te
 src/refusal.rs	backslash-in-repo-path	tests/docs/refusal_arrival_test.rs	1
 src/refusal.rs	empty-selector-pattern	-	1
 src/refusal.rs	invalid-ref-name	-	1
+src/refusal.rs	merge-driver-not-run	-	1
 src/refusal.rs	reserved-repo-path	tests/docs/refusal_arrival_test.rs	1
 src/refusal.rs	revision-not-found	-	2
 src/refusal.rs	selector-matched-nothing	tests/doctor/status_selector_test.rs	1

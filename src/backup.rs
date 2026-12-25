@@ -938,6 +938,10 @@ fn restore_refused(
             "{operand}: restore point {name} was taken before the first commit, or is not a carry's \
              restore point; that restore needs a commit it stood on"
         ),
+        Why::MergeDriver(said) => crate::refusal::refusal(
+            crate::refusal::RefusalKind::MergeDriverNotRun,
+            format!("{operand}: {said}"),
+        ),
         other => crate::untokened!(
             Owed,
             "{operand}: restore of restore point {name} refused: {other:?}"

@@ -258,21 +258,42 @@ pub fn run(
         dir,
         [&base_text, &yours_text, &incoming_text],
     );
-    let (written, outcome) = match decided {
-        Ok(lock) => (lock, DriverOutcome::Merged),
-        Err(unsettled) => {
-            for line in &unsettled {
-                eprintln!("rwv lock --merge-driver: {line}");
-            }
-            (
-                conflicted(&yours_text, &incoming_text),
-                DriverOutcome::Conflicted,
-            )
-        }
-    };
+    let (written, outcome, said) = ended(decided, &yours_text, &incoming_text);
+    for line in said {
+        eprintln!("rwv lock --merge-driver: {line}");
+    }
     std::fs::write(yours, written)
         .with_context(|| format!("failed to write {}", yours.display()))?;
     Ok(outcome)
+}
+
+/// What [`run`] writes for the texts of the base, yours and incoming where the
+/// VCS names no commits, how that ended, and what is left to the operator.
+/// Opens no repository.
+#[cfg(feature = "jj-engine")]
+pub(crate) fn merge_texts(dir: &Path, texts: [&str; 3]) -> (String, DriverOutcome, Vec<String>) {
+    let reach = MemberReach {
+        views: &crate::views::Views::new(),
+        root: None,
+        manifests: Vec::new(),
+    };
+    let decided = settle(dir, texts, [None, None, None], &reach);
+    ended(decided, texts[1], texts[2])
+}
+
+fn ended(
+    decided: Result<String, Vec<String>>,
+    yours: &str,
+    incoming: &str,
+) -> (String, DriverOutcome, Vec<String>) {
+    match decided {
+        Ok(lock) => (lock, DriverOutcome::Merged, Vec::new()),
+        Err(unsettled) => (
+            conflicted(yours, incoming),
+            DriverOutcome::Conflicted,
+            unsettled,
+        ),
+    }
 }
 
 fn conflicted(yours: &str, incoming: &str) -> String {
@@ -293,6 +314,26 @@ fn decide(
     dir: &Path,
     texts: [&str; 3],
 ) -> Result<String, Vec<String>> {
+    let manifests = manifests_merged(vcs, views, dir);
+    let reach = MemberReach {
+        views,
+        root: crate::workspace::enclosing_weaves(dir, crate::workspace::WeaveSearch::AbovePath)
+            .next(),
+        manifests: manifests
+            .iter()
+            .flatten()
+            .filter_map(|text| Manifest::from_toml_str(text).ok())
+            .collect(),
+    };
+    settle(dir, texts, manifests, &reach)
+}
+
+fn settle(
+    dir: &Path,
+    texts: [&str; 3],
+    manifests: [Option<String>; 3],
+    reach: &dyn Reach,
+) -> Result<String, Vec<String>> {
     let at = PathBuf::from(LockFile::path_in(dir).to_string());
     let earlier: Vec<String> = texts
         .iter()
@@ -308,17 +349,6 @@ fn decide(
         return Err(earlier);
     }
 
-    let manifests = manifests_merged(vcs, views, dir);
-    let reach = MemberReach {
-        views,
-        root: crate::workspace::enclosing_weaves(dir, crate::workspace::WeaveSearch::AbovePath)
-            .next(),
-        manifests: manifests
-            .iter()
-            .flatten()
-            .filter_map(|text| Manifest::from_toml_str(text).ok())
-            .collect(),
-    };
     let [base, yours, incoming] = {
         let mut locks = texts.into_iter();
         manifests.map(|manifest| Side {
@@ -326,7 +356,7 @@ fn decide(
             lock: locks.next().unwrap_or_default().to_owned(),
         })
     };
-    let merged = meaning::merge(&Terms::three_way(base, yours, incoming), &reach).map_err(
+    let merged = meaning::merge(&Terms::three_way(base, yours, incoming), reach).map_err(
         |unread| -> Vec<String> {
             unread
                 .iter()

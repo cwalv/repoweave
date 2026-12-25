@@ -314,6 +314,9 @@ pub enum Why {
     /// Another verb's log entry is not finished in a workspace this write is
     /// of: what the refusal says.
     UnfinishedBeside(String),
+    /// The merge needs a program the backend cannot run here: what the refusal
+    /// says.
+    MergeDriver(String),
     /// The spelling names different commits by different meanings.
     Ambiguous {
         spelled: Spelled,
@@ -372,7 +375,7 @@ impl std::fmt::Display for Why {
             Self::Unfinished(said) => {
                 write!(f, "it was written, and a step after it failed: {said}")
             }
-            Self::UnfinishedBeside(said) => f.write_str(said),
+            Self::UnfinishedBeside(said) | Self::MergeDriver(said) => f.write_str(said),
             Self::Unsupported => f.write_str("the VCS has no such move"),
             Self::Ambiguous { spelled, meanings } => write!(
                 f,
