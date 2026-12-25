@@ -184,9 +184,18 @@ that ends the verb then brings it along for a member that recurses into its
 submodules, as `git submodule update` does: a submodule on no branch, holding
 no edits, on a commit another ref of its store holds, is moved to the commit
 its member records, fetched only from the copies the canonical clone holds.
-One on a branch, holding edits, on a commit nothing else holds, or whose
-commit is held nowhere here is left, with a line naming why and the VCS line
-that moves it; until it moves it is judged `edits` `submodule behind`. A populated submodule the move turns into a file or
+One on a branch, holding edits, on a commit no ref of its store holds, or whose
+recorded commit is held nowhere here is left, with a line saying how many
+commits it is beyond the recorded one or behind it, why it is left, and the VCS
+line that moves it. One whose commits the move would leave without a name is
+left too, and the line puts them on a branch instead; so is one with a rebase,
+merge, cherry-pick, revert or bisect in progress, and only ending that is
+named. A name is a branch, a tag or a remote's copy of a branch in its store,
+or a tag or a remote's copy in the canonical clone's copy of it, which knows
+what is published; a stash is none, since it goes when it is taken back. Until
+it moves it is judged `edits` `submodule behind`, or `submodule at another
+commit` where it has commits the recorded one lacks or an operation in
+progress. A populated submodule the move turns into a file or
 link is an edit while anything is in its directory: git's merge would delete
 that directory whole, files no commit holds included, as `git merge
 --ff-only` does in a single repository. rwv refuses that instead.

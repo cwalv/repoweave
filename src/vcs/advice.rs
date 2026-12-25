@@ -67,6 +67,14 @@ pub enum Action {
     SetCheckoutIdentity,
     /// Put the nested checkouts at the paths where the commit records them.
     FollowNested(Args),
+    /// Record as a commit, with the message at `<message>`, where the nested
+    /// checkouts at the paths stand.
+    RecordNested(Args),
+    /// The action, run in the nested checkout at the path.
+    Within {
+        nested: Arg,
+        action: &'static Action,
+    },
     /// The word an rwv command takes for the commit the checkout stands on.
     NameCurrentCommit,
     /// Release the store's lock on its record of the linked checkout at the
@@ -172,6 +180,8 @@ impl Action {
             Action::SetIdentity => "record who authors commits",
             Action::SetCheckoutIdentity => "record who authors commits made in the checkout",
             Action::FollowNested(_) => "put the nested checkouts where the commit records them",
+            Action::RecordNested(_) => "commit where the nested checkouts stand",
+            Action::Within { action, .. } => action.said(),
             Action::NameCurrentCommit => "the id of the commit the checkout stands on",
             Action::UnlockCheckout(_) => "unlock the store's record of the linked checkout",
             Action::PointDefaultBranch(_) => "make the branch the store's default branch",

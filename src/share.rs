@@ -515,8 +515,8 @@ pub(crate) fn populate_submodules(
 #[derive(Debug, Default)]
 pub(crate) struct SubmoduleFollowing {
     pub(crate) moved: Vec<(String, CommitId)>,
-    /// Left where it stands, with why and the line that follows it by hand.
-    pub(crate) left: Vec<(String, String, String)>,
+    /// Left where it stands, with where that is, why, and what to run by hand.
+    pub(crate) left: Vec<(String, String)>,
 }
 
 impl SubmoduleFollowing {
@@ -529,15 +529,8 @@ impl SubmoduleFollowing {
                 commit.short()
             );
         }
-        for (path, why, follow) in &self.left {
-            let by_hand = match follow.is_empty() {
-                true => String::new(),
-                false => format!("; `{follow}` moves it"),
-            };
-            eprintln!(
-                "{prefix}warning: {member}/{path}: submodule left behind the commit its member \
-                 records: {why}{by_hand}"
-            );
+        for (path, why) in &self.left {
+            eprintln!("{prefix}warning: {member}/{path}: submodule left where it stands{why}");
         }
     }
 }
@@ -578,8 +571,14 @@ pub(crate) fn follow_submodules(
                         module_data,
                     ));
                 }
-                Ok(SubmoduleFollow::Left { why, follow }) => done.left.push((shown, why, follow)),
-                Err(e) => done.left.push((shown, format!("{e:#}"), String::new())),
+                Ok(SubmoduleFollow::Left {
+                    standing,
+                    why,
+                    by_hand,
+                }) => done
+                    .left
+                    .push((shown, format!(", {standing}: {why}; {by_hand}"))),
+                Err(e) => done.left.push((shown, format!(": {e:#}"))),
             }
         }
     }

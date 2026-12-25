@@ -43,6 +43,30 @@ the link stays, one line names it and says the primary's was not copied, and the
 create goes on. A tracked link the primary holds as well passes without a word.
 Everything else is copied as before, over what the checkout or a hook put there.
 
+### Fixed: a commit made in a submodule is no longer called "behind", nor is a command named that loses it
+
+A commit made in a member's submodule where git leaves you, on no branch, was
+reported as `edits submodule behind`, and the one way named was `git submodule
+update --checkout`. That moved the submodule off the commit, which then had no
+name, and the next `rwv workweave delete` removed it without a word. The line
+`rwv sync`, `land`, `pull` and `update` print for a submodule they leave where
+it stands named a `git checkout --detach` that did the same. Both now say how
+many commits the submodule is beyond the recorded one, or behind it, or that
+the two have parted. Where no branch, tag or remote's copy holds its commits,
+the ways named are a branch, to publish, and recording the commit in the
+member, to publish too; a stash does not count, since it goes when it is taken
+back. While a rebase, merge, cherry-pick, revert or bisect is in progress in
+the submodule, only ending it is named. Where a move loses nothing, it is named
+first; recording instead would undo the change if it was the member that moved.
+`submodule behind` is said only where the recorded commit has all the submodule
+has; the rest is the new state `edits submodule at another commit`.
+
+Those verbs now also leave a submodule where it stands in two cases in which
+they used to move it. One: only a stash, or another ref that is no branch, tag
+or remote's copy, holds its commits; they would be lost once that ref goes. The
+other: a rebase, merge, cherry-pick, revert or bisect is in progress in it;
+moving it in the middle of a bisect had `git bisect` judge the wrong commit.
+
 ### Fixed: a `rwv workweave create` that fails takes back only what it made
 
 When `rwv workweave create` failed, for example because a `post-checkout` hook

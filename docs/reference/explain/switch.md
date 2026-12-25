@@ -129,6 +129,7 @@ rwv switch --detach v1.2.0
 | `edits` | `set back` | for a checkout whose edits it judges |
 | `edits` | `carry interrupted` | for a checkout whose edits it judges |
 | `edits` | `submodule behind` | for a checkout whose edits it judges |
+| `edits` | `submodule at another commit` | for a checkout whose edits it judges |
 | `edits` | `mid-operation` | for a member not where it would put it or read it |
 | `edits` | `rwv.toml or rwv.lock uncommitted` | wherever it judges it |
 | `checkout` | `in another workspace` | for a project branch checked out in another workspace |
