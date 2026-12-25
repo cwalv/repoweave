@@ -6,6 +6,14 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Fixed: a repair sees ignored files whatever git is told to show
+
+With `status.showUntrackedFiles = no` in a person's git config, git lists no
+ignored file either, and the repairs and prunes that ask for ignored files before
+they remove a clone or a checkout found none. `rwv doctor --fix` then replaced a
+clone that held a `.env`. They now ask git for them whatever that setting says,
+and refuse as they do elsewhere.
+
 ### Fixed: a commit made in a submodule is no longer called "behind", nor is a command named that loses it
 
 A commit made in a member's submodule where git leaves you, on no branch, was

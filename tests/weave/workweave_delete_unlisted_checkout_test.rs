@@ -603,6 +603,36 @@ fn retire_refuses_over_untracked_work_in_a_checkout_no_member_covers() {
 
 /// The seat's root holds entries nothing declares: a notes file and a
 /// directory.
+/// `status.showUntrackedFiles = no` hides a file from the person's own
+/// `git status`; what deletes a checkout is told of it all the same.
+#[test]
+fn nothing_deletes_an_untracked_file_that_git_is_told_not_to_show() {
+    let weave = weave();
+    let s1 = weave.seat("s1");
+    let clone = common::under(&weave.root, LIB);
+    common::git_in(&clone, &["config", "status.showUntrackedFiles", "no"]);
+    let seated = common::under(&s1, LIB).join("notes.txt");
+    std::fs::write(&seated, "mine\n").unwrap();
+
+    for out in [delete(&weave, &[]), run(&s1, &["land", "--retire"])] {
+        let said = cli::describe(&out);
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert!(said.contains("notes.txt"), "{said}");
+        assert!(seated.exists(), "{said}");
+    }
+
+    std::fs::remove_file(&seated).unwrap();
+    let out = delete(&weave, &[]);
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    let kept = clone.join("notes.txt");
+    std::fs::write(&kept, "mine\n").unwrap();
+    let out = run(&weave.root, &["member", "remove", LIB, "--delete"]);
+    let said = cli::describe(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("notes.txt"), "{said}");
+    assert!(kept.exists(), "{said}");
+}
+
 fn seat_root_holds_notes(weave: &Weave) -> PathBuf {
     let s1 = weave.seat("s1");
     std::fs::write(s1.join("NOTES.md"), "mine\n").unwrap();

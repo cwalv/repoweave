@@ -421,6 +421,17 @@ fn refuses_while_the_clone_holds_untracked_files() {
 }
 
 #[test]
+fn refuses_over_an_ignored_file_that_git_is_told_not_to_show() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_standalone_member(tmp.path());
+    common::git_in(&weave.clone, &["config", "status.showUntrackedFiles", "no"]);
+    std::fs::write(weave.clone.join(".git/info/exclude"), "*.env\n").unwrap();
+    std::fs::write(weave.clone.join("local.env"), "TOKEN=only-here\n").unwrap();
+
+    assert_refused_and_untouched(&weave, "it holds ignored files", "local.env");
+}
+
+#[test]
 fn refuses_while_the_clone_holds_ignored_files_until_the_named_clean_removes_them() {
     let tmp = common::tempdir().unwrap();
     let weave = weave_with_standalone_member(tmp.path());

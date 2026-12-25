@@ -402,6 +402,17 @@ fn untracked_files_are_listed_by_name_whatever_order_the_disk_gives() {
 }
 
 #[test]
+fn an_untracked_file_is_listed_whatever_git_is_told_to_show() {
+    for shown in ["no", "normal", "all"] {
+        let f = Fixture::new();
+        git(&f.seat, &["config", "status.showUntrackedFiles", shown]);
+        put_file(&f.seat, "sub/new", "mine\n");
+        let listed = f.open().view().unwrap().reported_paths();
+        assert_eq!(listed, ["sub/new"], "{shown}");
+    }
+}
+
+#[test]
 fn an_untracked_file_where_the_branch_adds_one_holds_a_carry() {
     let f = Fixture::new();
     put_file(&f.seat, "c", "c edited\n");

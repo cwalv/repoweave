@@ -591,6 +591,7 @@ fn a_job_a_hook_leaves_running_holds_nothing_once_git_exits() {
             ran = job_ran.display()
         ),
     );
+    common::git_in(w.project(), &["config", "maintenance.auto", "true"]);
     common::git_in(w.project(), &["config", "gc.auto", "1"]);
     common::git_in(w.project(), &["config", "gc.autoDetach", "true"]);
 

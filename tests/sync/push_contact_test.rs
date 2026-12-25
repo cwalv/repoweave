@@ -110,6 +110,8 @@ fn a_dry_run_contacts_only_the_remotes_of_the_repos_it_would_publish() {
     away(bare_of(&ws, B));
     away(bare_of(&ws, DEP));
     let trace = ws.workspace.parent().unwrap().join("trace");
+    let member = ws.workspace.join(A);
+    common::git_in(&member, &["config", "maintenance.auto", "true"]);
 
     let out = common::rwv()
         .args(["push", "--dry-run"])

@@ -169,15 +169,19 @@ fn files_against_index(
         .iter()
         .map(|(path, _)| format!(":(top,exclude,literal){path}").into())
         .collect::<Vec<_>>();
+    // gix walks for no untracked file where `status.showUntrackedFiles` is `no`,
+    // unless it is given the walk again.
+    let directories = repo.dirwalk_options().or_failed("read the checkout")?;
     let walk = repo
         .status(gix::progress::Discard)
         .or_failed("read the checkout")?
         .index(state.clone().into())
-        .untracked_files(gix::status::UntrackedFiles::Files)
-        .index_worktree_rewrites(None)
         .index_worktree_options_mut(|options| {
             options.thread_limit = Some(threads_for(state.entries().len()));
+            options.dirwalk_options = Some(directories);
         })
+        .untracked_files(gix::status::UntrackedFiles::Files)
+        .index_worktree_rewrites(None)
         .into_index_worktree_iter(others)
         .or_failed("read the checkout")?;
     let mut found = Vec::new();

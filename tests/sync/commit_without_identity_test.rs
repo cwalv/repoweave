@@ -32,7 +32,10 @@ fn fixture() -> Fixture {
     std::fs::create_dir_all(anonymous_home.path().join(".config")).unwrap();
     std::fs::write(
         anonymous_home.path().join(".gitconfig"),
-        "[user]\n\tuseConfigOnly = true\n[core]\n\tfsync = none\n",
+        format!(
+            "[user]\n\tuseConfigOnly = true\n{}",
+            common::test_home::QUIET_GIT
+        ),
     )
     .unwrap();
     Fixture { ws, anonymous_home }

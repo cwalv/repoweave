@@ -4216,7 +4216,7 @@ impl GitVcs {
     /// output that is not UTF-8: a changed path git cannot spell in UTF-8
     /// still leaves the tree dirty, and that answer must not become an error.
     fn porcelain_status(repo: &Path, reach: StatusReach) -> Result<Vec<PorcelainEntry>, VcsError> {
-        let mut args = vec!["status", "--porcelain", "-z"];
+        let mut args = vec!["status", "--porcelain", "-z", "--untracked-files=normal"];
         match reach {
             StatusReach::Untracked => {}
             StatusReach::Ignored => args.push("--ignored"),

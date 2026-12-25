@@ -31,11 +31,16 @@ extern "C" fn remove_held_homes() {
     }
 }
 
+/// No fsyncs, and none of the maintenance git starts in the background, which
+/// writes to a repository after the command that a test waited for.
+pub(crate) const QUIET_GIT: &str =
+    "[core]\n\tfsync = none\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n";
+
 pub(crate) struct TestHome(PathBuf);
 
 impl TestHome {
     /// A new directory under `homes_dir` whose global git config holds
-    /// `identity` and `core.fsync = none`, nothing else.
+    /// `identity` and [`QUIET_GIT`], nothing else.
     pub(crate) fn create(homes_dir: &Path, identity: (&str, &str)) -> Self {
         static AT_EXIT: Once = Once::new();
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -57,7 +62,7 @@ impl TestHome {
         std::fs::write(
             home.join(".gitconfig"),
             format!(
-                "[user]\n\tname = {}\n\temail = {}\n[core]\n\tfsync = none\n",
+                "[user]\n\tname = {}\n\temail = {}\n{QUIET_GIT}",
                 identity.0, identity.1
             ),
         )
