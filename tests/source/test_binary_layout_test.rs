@@ -212,10 +212,11 @@ fn compiled_into_this_binary(root: &Path, binary: &str) -> BTreeSet<PathBuf> {
         .collect()
 }
 
-/// Whether this build has the engine the module `declared` is for.
+/// Whether this build has the engine and the system the module `declared` is for.
 fn is_in_this_build(declared: &Declaration) -> bool {
-    let needs_jj = |cfg: &String| cfg.contains("feature = \"jj-engine\"");
-    cfg!(feature = "jj-engine") || !declared.cfgs.iter().any(needs_jj)
+    let asks = |of: &str| declared.cfgs.iter().any(|cfg| cfg.contains(of));
+    (cfg!(feature = "jj-engine") || !asks("feature = \"jj-engine\""))
+        && (cfg!(unix) || !asks("unix"))
 }
 
 #[test]

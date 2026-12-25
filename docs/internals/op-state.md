@@ -136,6 +136,7 @@ is the operator's, and is not stored).
 | `dropping` | For `sync`: the members the source's entries lack, whose checkouts a prune may remove while the record stands, so each has a starting state filed and `--continue` and `rwv abort` read the same set. With the members that hold an `upstream_tips` entry, the only members a sync files one in. Omitted while empty; absent reads as nothing dropped |
 | `abort_begun` | Set by `rwv abort` before it moves anything. `--continue` refuses a record that holds it, so a refused or interrupted abort leaves an op only `rwv abort` takes up |
 | `retire_stopped` | The retire was judged and refused and the process that ran it ended, which lets `rwv abort` typed in the target's workspace take up a landing that released it there. A retire killed leaves it unset |
+| `cleanup_begun` | Set by a landing before it drops its first starting state, when everything it moves is in place. Only with it set does `rwv abort` take a starting state that is gone as dropped by that cleanup; absent until then |
 | `manifest_stop` | The stop the op is at with `rwv.toml` unmerged or its text merge checked. A `ManifestStop`, below. Omitted while none |
 | `manifest_kept_working` | A continue settled the check's stop at `rwv.toml` with `--keep working`, so the project commit a `cherry-pick` makes holds the working file as it stands, entries and `history` included. Omitted while unset |
 | `take_as_finished_consent` | Whether the continue running now was typed with `--take-as-finished`, journaled as each continue of a landing or a sync starts |

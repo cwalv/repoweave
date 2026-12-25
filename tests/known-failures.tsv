@@ -22,10 +22,6 @@ scenario scenario_harness_test::cherry_pick_continue_refuses_a_member_moved_mid_
 scenario scenario_harness_test::cherry_pick_a_comment_in_a_resolution_to_the_picked_manifest_is_committed_beside_a_later_edit	jj	both	always	rwv-bhs2q.18: an rwv.toml saved again after git add has the staged line put back beside the later one when the stop ends
 scenario scenario_harness_test::cherry_pick_a_comment_in_a_resolution_to_this_branchs_manifest_is_committed_beside_a_later_edit	jj	both	always	rwv-bhs2q.18: an rwv.toml saved again after git add has the staged line put back beside the later one when the stop ends
 
-# The test is wrong on one system.
-weave add_remove_test::adopt_of_a_clone_whose_remote_renamed_its_default_names_the_new_one	both	macos	always	the fixture asks for an origin/HEAD that names a branch gone from the remote, and the git here mends it when it fetches
-docs scenarios_test::install_false_on_a_host_missing_a_toolchain	both	macos	always	the git the test leaves on PATH does not find git-upload-pack
-
 # Scenario content check.
 
 # Stop crossings.

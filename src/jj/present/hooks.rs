@@ -64,11 +64,11 @@ fn start(hook: &Path, args: &[&Path], on_windows: bool) -> (Command, Option<&'st
         command.args(args);
         return (command, on_windows.then_some(NO_INTERPRETER));
     }
-    let mut script = "exec".to_owned();
-    for word in std::iter::once(slashed(hook, on_windows)).chain(args) {
-        script.push(' ');
-        script.push_str(&shell_word(&word.to_string_lossy()));
-    }
+    let script = std::iter::once(slashed(hook, on_windows))
+        .chain(args)
+        .map(|word| shell_word(&word.to_string_lossy()).into_owned())
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut command = gix::path::env::shell_command();
     command.args(["-c", &script]);
     (command, Some(NO_SHELL))

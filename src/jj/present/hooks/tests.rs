@@ -54,9 +54,7 @@ fn gits_shell_starts_a_script_on_windows_by_its_path_in_one_word() {
     let shell = gix::path::env::shell_command();
     let mut wanted = words(&shell);
     wanted.push("-c".to_owned());
-    wanted.push(format!(
-        r"exec '{quoted}' C:/w/.git/COMMIT_EDITMSG 'it'\''s' ''"
-    ));
+    wanted.push(format!(r"'{quoted}' C:/w/.git/COMMIT_EDITMSG 'it'\''s' ''"));
     assert_eq!(words(&command), wanted);
     assert_eq!(way_out, Some(NO_SHELL));
 
@@ -65,7 +63,7 @@ fn gits_shell_starts_a_script_on_windows_by_its_path_in_one_word() {
     let (command, _) = start(&plain, &[], true);
     let script = words(&command).pop().unwrap();
     assert!(
-        script.starts_with("exec "),
+        !script.starts_with('\''),
         "a word with no space goes unquoted: {script}"
     );
 }

@@ -10830,6 +10830,10 @@ fn cleanup(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         .map(Path::to_path_buf)
         .collect(),
     };
+    if ctx.verb == op_state::OpVerb::Land {
+        op_state::mark_cleanup_begun(&ctx.owner_workspace_dir)
+            .context("could not record that the landing's cleanup began")?;
+    }
     for (path, vcs_type) in &members.0 {
         let vcs = OpMembers::vcs(*vcs_type);
         if let Some(dir) = stores.dir(vcs.as_ref(), views, path) {
@@ -12486,7 +12490,7 @@ fn left_where_landed(
     stores: &MemberStores,
 ) -> Vec<Stays> {
     use op_state::Intent;
-    let Some(take_in) = &record.take_in else {
+    let Some(take_in) = record.take_in.as_ref().filter(|t| t.cleanup_begun) else {
         return Vec::new();
     };
     let dir_in = |workspace: &Path, repo: &RepoKey| match repo {

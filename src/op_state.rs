@@ -512,6 +512,10 @@ pub struct TakeInRecord {
     /// landing that released it there. A retire killed leaves it unset.
     #[serde(default)]
     pub retire_stopped: bool,
+    /// Everything the landing moves is in place and its starting states are
+    /// being dropped: only with this set is one that is gone the cleanup's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cleanup_begun: bool,
     /// The stop the op is at with `rwv.toml` unmerged, journaled as it is
     /// entered and cleared once a continue takes it past.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2226,6 +2230,19 @@ pub fn mark_abort_begun(workspace_dir: &Path) -> anyhow::Result<()> {
     write_owner(workspace_dir, &record)
 }
 
+/// Mark the landing recorded at `workspace_dir` as one that began to drop its
+/// starting states. A retire takes the record away before that.
+pub fn mark_cleanup_begun(workspace_dir: &Path) -> anyhow::Result<()> {
+    let Some(mut record) = read_owner(workspace_dir)? else {
+        return Ok(());
+    };
+    match &mut record.take_in {
+        Some(take_in) if !take_in.cleanup_begun => take_in.cleanup_begun = true,
+        _ => return Ok(()),
+    }
+    write_owner(workspace_dir, &record)
+}
+
 /// Record whether the op's retire stopped, refused, in the process that ran it.
 pub fn mark_retire_stopped(workspace_dir: &Path, stopped: bool) -> anyhow::Result<()> {
     let Some(mut record) = read_owner(workspace_dir)? else {
@@ -3746,7 +3763,7 @@ mod tests {
     /// module is read by its name alone, a variant's own name is not a type
     /// it reaches, and a hand-written serde impl is not read at all, so a
     /// change inside one is not seen here.
-    const PINNED_SHAPE: (u32, &str) = (12, "170171062e8bc589");
+    const PINNED_SHAPE: (u32, &str) = (12, "8eb0300a0de8ce33");
 
     const PINNED_LEASE_SHAPE: (u32, &str) = (1, "86dba665b9f88605");
 

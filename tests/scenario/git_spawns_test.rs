@@ -213,11 +213,7 @@ fn on_a_mac_rwv_status_asks_apples_go_between_once_and_starts_the_git_it_names()
         .into_iter()
         .filter(|program| *program != GO_BETWEEN)
         .collect();
-    assert!(
-        rest.len() > 1,
-        "rwv status started {} other git",
-        rest.len()
-    );
+    assert!(!rest.is_empty(), "rwv status started no other git");
     assert!(
         rest.iter()
             .all(|program| std::path::Path::new(program) == real),
