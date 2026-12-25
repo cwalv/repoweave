@@ -8,9 +8,11 @@
 
 use std::collections::BTreeSet;
 use std::ffi::c_int;
+use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
+use std::time::Duration;
 
 /// `None` once the process is exiting. A home is removed only under this lock,
 /// so exit cannot cut a removal short.
@@ -27,7 +29,32 @@ extern "C" {
 extern "C" fn remove_held_homes() {
     let mut held = held();
     for home in held.take().into_iter().flatten() {
-        let _ = std::fs::remove_dir_all(home);
+        remove(&home);
+    }
+}
+
+/// On Windows a virus scanner or an indexer opens files just written, and a
+/// file held open, or its directory, is not removed until it is let go.
+fn remove(home: &Path) {
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    const DIR_NOT_EMPTY: i32 = 145;
+    let is_held = |e: &Error| {
+        let held = [ACCESS_DENIED, SHARING_VIOLATION, DIR_NOT_EMPTY].map(Some);
+        cfg!(windows) && held.contains(&e.raw_os_error())
+    };
+    let mut removed = std::fs::remove_dir_all(home);
+    for _ in 0..20 {
+        if !removed.as_ref().is_err_and(is_held) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        removed = std::fs::remove_dir_all(home);
+    }
+    if let Err(e) = removed {
+        if e.kind() != ErrorKind::NotFound {
+            eprintln!("the test home {} stays: {e}", home.display());
+        }
     }
 }
 
@@ -79,7 +106,7 @@ impl Drop for TestHome {
     fn drop(&mut self) {
         let mut held = held();
         if held.as_mut().is_some_and(|homes| homes.remove(&self.0)) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            remove(&self.0);
         }
     }
 }

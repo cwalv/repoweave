@@ -15,7 +15,9 @@ use crate::vcs::{
     EditsPolicy, HeldState, HeldWhy, Hold, Holds, LeftWhy, On, Operation, Outcome, RawRefName,
     RecordKey, RecordRelease, RestorePointMark, Resumed, Standing, Vcs, VcsError, Version, Why,
 };
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = git_command_in_test()
@@ -1002,34 +1004,68 @@ fn files_are_written_as_the_checkouts_own_attributes_say() {
 
 const CONVERTED: &str = "crlf text eol=crlf\nwide text working-tree-encoding=UTF-16LE-BOM\n";
 
-fn converted(line: &str) -> [(&'static str, Vec<u8>); 2] {
-    let wide = format!("\u{feff}h\u{e9}\n{line}\n");
+/// The settings that decide the line ends of a text file with no `eol`.
+/// The machine's own git config may set `core.autocrlf`, which goes before
+/// `core.eol`, and rwv in this process reads it where the test's git does not.
+const LINE_ENDS: [&[(&str, &str)]; 5] = [
+    &[],
+    &[("core.autocrlf", "true")],
+    &[("core.autocrlf", "input")],
+    &[("core.autocrlf", "false"), ("core.eol", "lf")],
+    &[("core.autocrlf", "false"), ("core.eol", "crlf")],
+];
+
+fn git_fed(dir: &Path, args: &[&str], stdin: &[u8]) -> Vec<u8> {
+    let mut fed = git_command_in_test();
+    fed.args(args).current_dir(dir);
+    fed.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut fed = fed.spawn().unwrap();
+    fed.stdin.take().unwrap().write_all(stdin).unwrap();
+    let out = fed.wait_with_output().unwrap();
+    assert!(out.status.success(), "git {args:?}");
+    out.stdout
+}
+
+/// The two converted files with `line` in each, as git writes them at `dir`.
+fn converted(dir: &Path, line: &str) -> [(&'static str, Vec<u8>); 2] {
+    let wide: Vec<u8> = format!("\u{feff}h\u{e9}\n{line}\n")
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let stored = git_fed(dir, &["hash-object", "-w", "--path=wide", "--stdin"], &wide);
+    let stored = String::from_utf8(stored).unwrap();
+    let wide = git_fed(
+        dir,
+        &["cat-file", "--filters", "--path=wide", stored.trim_end()],
+        b"",
+    );
+    assert!(wide.starts_with(b"\xff\xfeh\0"), "{}", wide.escape_ascii());
     [
         ("crlf", format!("one\r\n{line}\r\n").into_bytes()),
-        (
-            "wide",
-            wide.encode_utf16().flat_map(u16::to_le_bytes).collect(),
-        ),
+        ("wide", wide),
     ]
 }
 
 fn put_converted(dir: &Path, line: &str) {
-    for (path, bytes) in converted(line) {
+    for (path, bytes) in converted(dir, line) {
         std::fs::write(dir.join(path), bytes).unwrap();
     }
 }
 
-fn assert_converted(dir: &Path, line: &str) {
-    for (path, bytes) in converted(line) {
+fn assert_converted(dir: &Path, line: &str, case: &str) {
+    for (path, bytes) in converted(dir, line) {
         let stands = std::fs::read(dir.join(path)).unwrap();
         let [stands, wanted] = [stands, bytes].map(|b| b.escape_ascii().to_string());
-        assert_eq!(stands, wanted, "{path}");
+        assert_eq!(stands, wanted, "{path}, {case}");
     }
 }
 
 /// A seat whose branch holds the two converted files, with `base` in each.
-fn converting() -> Fixture {
+fn converting(line_ends: &[(&str, &str)]) -> Fixture {
     let mut f = Fixture::new();
+    for (name, value) in line_ends {
+        git(&f.seat, &["config", name, value]);
+    }
     put_file(&f.seat, ".gitattributes", CONVERTED);
     put_converted(&f.seat, "base");
     git(&f.seat, &["add", "."]);
@@ -1041,23 +1077,26 @@ fn converting() -> Fixture {
 
 #[test]
 fn a_carry_and_a_restore_write_converted_files_as_git_does() {
-    let f = converting();
-    put_file(&f.seat, "c", "c edited\n");
-    f.move_with(|other| put_converted(other, "moved"));
-    f.carry();
-    assert_converted(&f.seat, "moved");
-    assert_eq!(f.status(), " M c");
+    for line_ends in LINE_ENDS {
+        let case = &format!("{line_ends:?}");
+        let f = converting(line_ends);
+        put_file(&f.seat, "c", "c edited\n");
+        f.move_with(|other| put_converted(other, "moved"));
+        f.carry();
+        assert_converted(&f.seat, "moved", case);
+        assert_eq!(f.status(), " M c", "{case}");
 
-    let f = converting();
-    put_converted(&f.seat, "edited");
-    f.move_with(|other| put_converted(other, "moved"));
-    let name = f.backup_of(&f.onto_tip(EditsPolicy::SetAside).unwrap());
-    assert_converted(&f.seat, "moved");
-    assert_eq!(f.status(), "");
-    let restored = f.restore(&name, every(Version::Working, false, false));
-    assert!(restored.left.is_empty(), "{:?}", restored.left);
-    assert_converted(&f.seat, "edited");
-    assert_eq!(f.status(), " M crlf\n M wide");
+        let f = converting(line_ends);
+        put_converted(&f.seat, "edited");
+        f.move_with(|other| put_converted(other, "moved"));
+        let name = f.backup_of(&f.onto_tip(EditsPolicy::SetAside).unwrap());
+        assert_converted(&f.seat, "moved", case);
+        assert_eq!(f.status(), "", "{case}");
+        let restored = f.restore(&name, every(Version::Working, false, false));
+        assert!(restored.left.is_empty(), "{case}: {:?}", restored.left);
+        assert_converted(&f.seat, "edited", case);
+        assert_eq!(f.status(), " M crlf\n M wide", "{case}");
+    }
 }
 
 #[test]
@@ -1091,16 +1130,19 @@ fn a_carry_of_a_file_git_cannot_convert_is_refused_by_name_and_writes_nothing() 
 
 #[test]
 fn a_discarded_change_puts_a_converted_file_back_as_git_writes_it() {
-    let f = converting();
-    put_converted(&f.seat, "generated");
-    let captured = converted("generated");
-    let changes = captured
-        .each_ref()
-        .map(|(path, bytes)| (Path::new(path), &bytes[..]));
-    let (outcomes, _) = f.open().discard_captured(&changes).unwrap();
-    assert_eq!(outcomes, [DiscardOutcome::Discarded; 2]);
-    assert_converted(&f.seat, "base");
-    assert_eq!(f.status(), "");
+    for line_ends in LINE_ENDS {
+        let case = &format!("{line_ends:?}");
+        let f = converting(line_ends);
+        put_converted(&f.seat, "generated");
+        let captured = converted(&f.seat, "generated");
+        let changes = captured
+            .each_ref()
+            .map(|(path, bytes)| (Path::new(path), &bytes[..]));
+        let (outcomes, _) = f.open().discard_captured(&changes).unwrap();
+        assert_eq!(outcomes, [DiscardOutcome::Discarded; 2], "{case}");
+        assert_converted(&f.seat, "base", case);
+        assert_eq!(f.status(), "", "{case}");
+    }
 }
 
 #[cfg(unix)]

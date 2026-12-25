@@ -122,7 +122,8 @@ impl Case {
         let mut cmd = self.f.l.rwv(&args);
         cmd.current_dir(&self.at);
         if self.args[..] == ["setup", "claude"] {
-            cmd.env("HOME", root(&self.f.l).join("home"));
+            let home = root(&self.f.l).join("home");
+            cmd.env("HOME", &home).env("USERPROFILE", &home);
         }
         cmd
     }
@@ -1066,18 +1067,57 @@ const NO_ENTRY: &[(&str, &[&str])] = &[
 
 type Make = fn() -> Case;
 
-/// What `run` gives of every case of every verb, or the verb it panicked at
-/// with why.
+/// One of `of` parts of the verbs. A test of all of them at once starts more
+/// processes than Windows gets through in the time a test has.
+#[derive(Clone, Copy)]
+struct Part {
+    number: usize,
+    of: usize,
+}
+
+impl Part {
+    fn verbs(self) -> impl Iterator<Item = &'static str> {
+        let all = decided().map(|(spelling, _)| spelling);
+        all.skip(self.number).step_by(self.of)
+    }
+
+    /// Whether the verb a case is named after, as [`name_of`] does, is in it.
+    fn has(self, name: &str) -> bool {
+        let begins = |spelling: &&str| format!("{name} ").starts_with(&format!("{spelling} "));
+        let all = decided().map(|(spelling, _)| spelling);
+        let verb = all.filter(begins).max_by_key(|spelling| spelling.len());
+        let verb = verb.unwrap_or_else(|| panic!("no verb is spelled {name}"));
+        self.verbs().any(|spelling| spelling == verb)
+    }
+}
+
+/// A test of `$check` for each part.
+macro_rules! in_parts {
+    ($check:path: $($name:ident $number:literal),+ $(,)?) => {
+        const PARTS: usize = [$($number),+].len();
+        $(
+            #[test]
+            fn $name() {
+                $check(super::Part { number: $number, of: PARTS });
+            }
+        )+
+    };
+}
+
+/// What `run` gives of every case of the part's verbs, or the verb it panicked
+/// at with why.
 fn each_case<T: Send>(
+    part: Part,
     run: impl Fn(&'static str, Make) -> T + Sync,
 ) -> Vec<Result<T, (&'static str, Option<String>)>> {
-    let mut todo: Vec<(&str, Make)> = decided()
-        .flat_map(|(spelling, _)| cases(spelling).into_iter().map(move |c| (spelling, c)))
+    let mut todo: Vec<(&str, Make)> = part
+        .verbs()
+        .flat_map(|spelling| cases(spelling).into_iter().map(move |c| (spelling, c)))
         .collect();
     todo.reverse();
     let (todo, done) = (Mutex::new(todo), Mutex::new(Vec::new()));
     std::thread::scope(|scope| {
-        for _ in 0..8 {
+        for _ in 0..2 {
             scope.spawn(|| loop {
                 let Some((spelling, case)) = todo.lock().unwrap().pop() else {
                     return;
@@ -1092,15 +1132,22 @@ fn each_case<T: Send>(
     done.into_inner().unwrap()
 }
 
-#[test]
-fn every_verb_says_in_its_entry_all_it_changed_and_its_undo_brings_it_back() {
+mod every_verb_says_in_its_entry_all_it_changed_and_its_undo_brings_it_back {
+    in_parts!(
+        super::assert_entries_say_all:
+        part_1 0, part_2 1, part_3 2, part_4 3,
+        part_5 4, part_6 5, part_7 6, part_8 7,
+    );
+}
+
+fn assert_entries_say_all(part: Part) {
     let run = |spelling: &str, case: Make| {
         let case = case();
         (name_of(spelling, &case.args), judged(&case))
     };
     let mut wrong = Vec::new();
     let mut seen = BTreeSet::new();
-    for run in each_case(run) {
+    for run in each_case(part, run) {
         let (name, judged) = match run {
             Ok(run) => run,
             Err((spelling, why)) => {
@@ -1129,7 +1176,7 @@ fn every_verb_says_in_its_entry_all_it_changed_and_its_undo_brings_it_back() {
         }
     }
     let listed = NOT_UNDONE.iter().chain(NO_ENTRY);
-    let unseen = listed.filter(|(verb, _)| !seen.contains(verb));
+    let unseen = listed.filter(|(verb, _)| part.has(verb) && !seen.contains(verb));
     wrong.extend(unseen.map(|(verb, _)| format!("`rwv {verb}` is listed, and no case runs it")));
     wrong.sort();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -1474,10 +1521,17 @@ fn is_of_an_operation(name: &str) -> bool {
     of_one.contains(&first) || name.starts_with("member move") || name.contains("--remote")
 }
 
-/// Once after its first change and once before its last.
-#[test]
-fn a_verb_killed_part_way_is_finished_or_taken_back_by_the_next_rwv() {
-    let ran = each_case(|spelling, make| {
+mod a_verb_killed_part_way_is_finished_or_taken_back_by_the_next_rwv {
+    in_parts!(
+        super::assert_kills_are_settled:
+        part_1 0, part_2 1, part_3 2, part_4 3,
+        part_5 4, part_6 5, part_7 6, part_8 7,
+    );
+}
+
+/// Each verb killed once after its first change and once before its last.
+fn assert_kills_are_settled(part: Part) {
+    let ran = each_case(part, |spelling, make| {
         let first = make();
         let name = name_of(spelling, &first.args);
         let mut wrong = Vec::new();

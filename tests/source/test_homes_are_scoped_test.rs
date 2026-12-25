@@ -33,6 +33,31 @@ fn a_home_is_removed_when_its_thread_panics() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn a_home_another_program_has_a_file_of_open_is_removed_once_it_is_let_go() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const FILE_SHARE_READ: u32 = 1;
+    let (home, holder) = std::thread::spawn(|| {
+        let home = cleared_env::fresh_home();
+        let mut opened = std::fs::OpenOptions::new();
+        let held = opened.read(true).share_mode(FILE_SHARE_READ);
+        let held = held.open(home.join(".gitconfig")).unwrap();
+        let (holds, held_now) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            holds.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(held);
+        });
+        held_now.recv().unwrap();
+        (home, holder)
+    })
+    .join()
+    .unwrap();
+    holder.join().unwrap();
+    assert!(!home.exists(), "{} outlived its thread", home.display());
+}
+
 #[test]
 fn the_home_a_spawned_command_gets_is_removed_when_its_thread_ends() {
     let home = std::thread::spawn(|| {
