@@ -28,7 +28,7 @@ src/add_remove.rs	non-clone-at-placement	tests/weave/invocation_relative_paths_t
 src/add_remove.rs	occupied-placement	tests/docs/refusal_arrival_test.rs	2
 src/add_remove.rs	pin none	tests/doctor/benign_staleness_test.rs	1
 src/add_remove.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
-src/add_remove.rs	shared-clone-referenced	tests/weave/member_place_test.rs	1
+src/add_remove.rs	shared-clone-referenced	tests/weave/member_place_test.rs	2
 src/add_remove.rs	unknown-registry	-	1
 src/add_remove.rs	unspellable-directory-name	tests/weave/adopt_unspellable_directory_name_test.rs	1
 src/add_remove.rs	unusable-creation-param	tests/docs/refusal_arrival_test.rs	10

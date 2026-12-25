@@ -1269,22 +1269,26 @@ impl Moved {
     }
 
     /// `out` refused for the link and named no removal git would take through it.
-    fn is_named(&self, out: &Output) -> String {
+    fn stands_named(&self, out: &Output) -> String {
         let said = describe(out);
         assert!(!out.status.success(), "{said}");
         self.stands(&said);
-        for named in [
-            format!(
-                "a link stands at {}, leading to {}",
-                self.link.display(),
-                self.to.display()
-            ),
-            format!("`rm {}`", command_word(&self.link)),
-        ] {
-            assert!(said.contains(&named), "no `{named}` in {said}");
-        }
+        let named = format!(
+            "a link stands at {}, leading to {}",
+            self.link.display(),
+            self.to.display()
+        );
+        assert!(said.contains(&named), "no `{named}` in {said}");
         assert!(!said.contains("worktree remove"), "{said}");
         assert!(!said.contains("for good"), "{said}");
+        said
+    }
+
+    /// [`Self::stands_named`], with taking the link away as the way on.
+    fn is_named(&self, out: &Output) -> String {
+        let said = self.stands_named(out);
+        let rm = format!("`rm {}`", command_word(&self.link));
+        assert!(said.contains(&rm), "no {rm} in {said}");
         said
     }
 
@@ -1426,13 +1430,14 @@ fn a_member_removal_over_a_link_refuses_before_it_writes() {
 
     for flags in [&["--discard-unpublished"][..], &[]] {
         let out = run(&[REMOVE, flags].concat(), &weave.seat);
-        let said = moved.is_named(&out);
+        let said = moved.stands_named(&out);
         assert_eq!(as_recorded(&weave), before, "{said}");
     }
 
-    moved.way_on(&describe(&run(REMOVE, &weave.seat)));
-    let out = run(REMOVE, &weave.seat);
-    assert!(out.status.success(), "{}", describe(&out));
+    let said = describe(&run(REMOVE, &weave.seat));
+    let way_on = common::advised_command(&said, "rwv ");
+    let out = common::run_advised(&way_on, &weave.seat);
+    assert!(out.status.success(), "{way_on}: {}", describe(&out));
     moved.stands(&describe(&out));
 }
 

@@ -165,6 +165,23 @@ other even after the link was gone. Deleting either is now refused and
 `rwv doctor` reports it; `rwv doctor --fix` records each at its own directory
 again.
 
+### Fixed: `rwv member remove --delete` leaves a clone that is another's too
+
+Where a link led to the clone, `rwv member remove --delete` in the primary weave
+deleted it, with every file git ignores there, even when it stood in another
+weave, or was the clone of another path this weave lists. It now refuses, names
+the link or the other path, and changes nothing; the same command without
+`--delete` takes the member out and leaves the clone. A clone on another disk
+that only this weave uses goes as before.
+
+It also deleted a clone while another project here could not be read, though that
+project may list the clone too: its `rwv.toml` did not parse, or its folder was a
+link to a disk that was not mounted. It now refuses and names the file or the
+link.
+
+A file saved in the clone while its remotes were being asked was deleted with it.
+The removal now refuses and keeps the clone.
+
 ### Fixed: finishing a removal that was cut short leaves files you put there since
 
 Where a kill stopped rwv part way through removing a checkout, and you had

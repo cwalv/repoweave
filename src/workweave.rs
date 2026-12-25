@@ -518,7 +518,7 @@ fn is_this_workweaves_namespace(observed: &RawRefName, flat: &EphemeralRefName) 
 /// written at a link or through one: it stays, and one line names it. A link
 /// the source holds too, leading to the same words, is what a copy would make.
 fn copy_over(root: &Path, entry: &str, src: &Path, dst: &Path) -> anyhow::Result<()> {
-    if let Some(link) = link_below(root, dst) {
+    if let Some(link) = crate::workspace::link_below(root, dst) {
         let same = link == dst && std::fs::read_link(src).ok() == std::fs::read_link(dst).ok();
         if !same {
             eprintln!(
@@ -540,15 +540,6 @@ fn copy_over(root: &Path, entry: &str, src: &Path, dst: &Path) -> anyhow::Result
         std::fs::copy(src, dst)?;
     }
     Ok(())
-}
-
-/// The first link from `root` down to `path`, itself included.
-fn link_below(root: &Path, path: &Path) -> Option<PathBuf> {
-    let mut at = root.to_path_buf();
-    path.strip_prefix(root).ok()?.components().find_map(|part| {
-        at.push(part);
-        crate::vcs::is_a_link(&at).then(|| at.clone())
-    })
 }
 
 /// Remove orphan worktree registrations from a list of repos.

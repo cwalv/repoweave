@@ -636,6 +636,49 @@ pub fn enclosing_weaves(path: &Path, search: WeaveSearch) -> impl Iterator<Item 
         .filter(|dir| is_workspace_root(dir))
 }
 
+/// The first link below `root` on the way to `dir`, or at it.
+pub(crate) fn link_below(root: &Path, dir: &Path) -> Option<PathBuf> {
+    let mut at = root.to_path_buf();
+    dir.strip_prefix(root).ok()?.components().find_map(|part| {
+        at.push(part);
+        crate::vcs::is_a_link(&at).then(|| at.clone())
+    })
+}
+
+/// The link below the workspace `root` that leads to `dir` in another
+/// workspace, as words that name both. A folder holding a `projects/` with no
+/// project in it is none, and neither is one that carries no pointer and no
+/// marker and each of whose projects stands in it and is one this workspace
+/// reaches by a link: that is this one's own, on another disk.
+pub(crate) fn link_into_another(root: &Path, dir: &Path) -> Option<String> {
+    let link = link_below(root, dir)?;
+    let real = dir
+        .ancestors()
+        .find_map(|at| crate::path_spelling::resolve(at).ok())?;
+    let same = |a: &Path, b: &Path| CanonicalPath::of(a).same_directory(b);
+    let (other, projects) = enclosing_weaves(&real, WeaveSearch::AbovePath)
+        .map(|other| (other, discover_projects(other)))
+        .find(|(_, projects)| !projects.is_empty())?;
+    let reached: Vec<PathBuf> = discover_projects(root)
+        .iter()
+        .map(|project| project_dir(root, project))
+        .collect();
+    let on_another_disk = matches!(WorkweaveMarker::read(other), Ok(None))
+        && matches!(read_active_pointer(other), ActivePointer::Absent)
+        && projects.iter().all(|project| {
+            let at = CanonicalPath::of(&project_dir(other, project));
+            CanonicalPath::of(other).contains(&at)
+                && reached.iter().any(|ours| at.same_directory(ours))
+        });
+    (!same(other, root) && !on_another_disk).then(|| {
+        format!(
+            "{}, in another workspace, {}",
+            crate::vcs::a_link_stands(&link),
+            other.display()
+        )
+    })
+}
+
 static TYPED_FROM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Record the directory the operator typed this invocation in, before `-C`
@@ -1061,14 +1104,18 @@ pub struct ProjectScan {
     /// any depth below them, sorted by path. Outermost only: a directory
     /// listed here has no listed descendant.
     pub projectless: Vec<PathBuf>,
+    /// Paths among them that nothing can be read at, such as a link to a disk
+    /// that is not mounted: a project may stand there.
+    pub unreached: Vec<PathBuf>,
 }
 
-/// Directory entries of `dir`, dot-directories excluded.
+/// Directory entries of `dir`, dot-directories excluded; an entry that cannot
+/// be read is recorded in `scan`.
 ///
 /// A leading `.` marks host or VCS state — `.git`, an editor's cache — and
 /// [`crate::naming::validate_ref_name`] refuses it as a name component anyway,
 /// so descending into one can only mint a name no project could carry.
-fn undotted_child_dirs(dir: &Path) -> Vec<PathBuf> {
+fn undotted_child_dirs(dir: &Path, scan: &mut ProjectScan) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -1076,7 +1123,13 @@ fn undotted_child_dirs(dir: &Path) -> Vec<PathBuf> {
         .flatten()
         .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
         .map(|e| e.path())
-        .filter(|p| p.is_dir())
+        .filter(|p| match p.metadata() {
+            Ok(at) => at.is_dir(),
+            Err(_) => {
+                scan.unreached.push(p.clone());
+                false
+            }
+        })
         .collect()
 }
 
@@ -1102,7 +1155,7 @@ fn collect_projects_below(dir: &Path, rel: &Path, scan: &mut ProjectScan) -> boo
 
     let mut barren = Vec::new();
     let mut holds_project = false;
-    for child in undotted_child_dirs(dir) {
+    for child in undotted_child_dirs(dir, scan) {
         let Some(segment) = child.file_name() else {
             continue;
         };
@@ -1132,7 +1185,7 @@ fn collect_projects_below(dir: &Path, rel: &Path, scan: &mut ProjectScan) -> boo
 pub fn scan_projects(root: &Path) -> ProjectScan {
     let mut scan = ProjectScan::default();
     let mut barren = Vec::new();
-    for child in undotted_child_dirs(&projects_dir(root)) {
+    for child in undotted_child_dirs(&projects_dir(root), &mut scan) {
         let Some(segment) = child.file_name() else {
             continue;
         };
@@ -1144,12 +1197,34 @@ pub fn scan_projects(root: &Path) -> ProjectScan {
     scan.projects.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     scan.unnameable.sort_by(|a, b| a.dir.cmp(&b.dir));
     scan.projectless.sort();
+    scan.unreached.sort();
     scan
 }
 
 /// Every project under `projects/` relative to `root`, sorted by name.
 pub fn discover_projects(root: &Path) -> Vec<ProjectName> {
     scan_projects(root).projects
+}
+
+/// Every project of the weave at `root` with its manifest, or why one of them
+/// cannot be read, in words that name the file or the link.
+pub(crate) fn every_manifest(root: &Path) -> Result<Vec<(ProjectName, Manifest)>, String> {
+    let scan = scan_projects(root);
+    if let Some(at) = scan.unreached.first() {
+        let what = match at.is_symlink() {
+            true => crate::vcs::a_link_stands(at),
+            false => at.display().to_string(),
+        };
+        return Err(format!("{what}, and nothing can be read there"));
+    }
+    let read = |project: ProjectName| {
+        let manifest = project_dir(root, &project).join(Manifest::FILE_NAME);
+        match Manifest::from_path(&manifest) {
+            Ok(manifest) => Ok((project, manifest)),
+            Err(e) => Err(format!("{e:#}").trim_end().to_owned()),
+        }
+    };
+    scan.projects.into_iter().map(read).collect()
 }
 
 /// The project a `projects/<name>/` mint would land inside, if any.
