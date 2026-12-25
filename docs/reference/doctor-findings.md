@@ -2179,7 +2179,7 @@ A create or remove of a checkout linked to a store stopped part way, killed or f
 | State | Means | Refused by |
 |---|---|---|
 | `create` | a create of this checkout stopped after registering it and before writing every file | every verb that makes, removes or writes a checkout at that path: `rwv workweave delete` and `rwv land --retire`, for a checkout of the workweave; an operation's own `--continue` finishes one a step of that operation began instead; `rwv abort` does too; `rwv status` and `rwv doctor` report it |
-| `remove` | a remove of this checkout stopped after keeping its work and before deleting all of it | every verb that makes, removes or writes a checkout at that path: `rwv workweave delete` and `rwv land --retire`, for a checkout of the workweave; an operation's own `--continue` finishes one a step of that operation began instead; `rwv abort` does too; `rwv status` and `rwv doctor` report it |
+| `remove` | a remove of this checkout stopped after keeping its work and before deleting all of it | every verb that makes or writes a checkout at that path: `rwv land --retire`, for a checkout of the workweave; `rwv workweave delete` and `rwv member remove --delete` finish it instead; an operation's own `--continue` finishes one a step of that operation began instead; `rwv abort` does too; `rwv status` and `rwv doctor` report it |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
 
@@ -2214,7 +2214,7 @@ A create or remove of a checkout linked to a store stopped part way, killed or f
 
 **Means.** a remove of this checkout stopped after keeping its work and before deleting all of it
 
-**Refused by.** every verb that makes, removes or writes a checkout at that path: `rwv workweave delete` and `rwv land --retire`, for a checkout of the workweave; an operation's own `--continue` finishes one a step of that operation began instead; `rwv abort` does too; `rwv status` and `rwv doctor` report it
+**Refused by.** every verb that makes or writes a checkout at that path: `rwv land --retire`, for a checkout of the workweave; `rwv workweave delete` and `rwv member remove --delete` finish it instead; an operation's own `--continue` finishes one a step of that operation began instead; `rwv abort` does too; `rwv status` and `rwv doctor` report it
 
 **Choices.**
 

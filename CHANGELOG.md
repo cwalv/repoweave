@@ -170,7 +170,8 @@ Where a kill stopped rwv part way through removing a checkout, and you had
 cleared the folder that was left and started something new in it,
 `rwv doctor --fix`, `rwv land --continue` and `rwv abort` deleted that too. They
 now leave a folder that is not empty and say to move it away; run again after
-that, each finishes as before.
+that, each finishes as before. `rwv member remove --delete` finishes such a
+removal too, as `rwv workweave delete` does, where it used to refuse.
 
 ### Fixed: `rwv member remove --delete` over a directory closed to you
 

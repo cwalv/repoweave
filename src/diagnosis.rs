@@ -409,6 +409,17 @@ const INTERRUPTED_CHECKOUT_WRITE_REFUSED_BY: &[Raiser] = &[
     Raiser::Meets(&["status", "doctor"], "report it"),
 ];
 
+const INTERRUPTED_REMOVE_REFUSED_BY: &[Raiser] = &[
+    Raiser::Note("every verb that makes or writes a checkout at that path:"),
+    Raiser::When("land --retire", "for a checkout of the workweave"),
+    Raiser::Note("`rwv workweave delete` and `rwv member remove --delete` finish it instead"),
+    Raiser::Note(
+        "an operation's own `--continue` finishes one a step of that operation began instead",
+    ),
+    Raiser::Meets(&["abort"], "does too"),
+    Raiser::Meets(&["status", "doctor"], "report it"),
+];
+
 const LOCK_DRIVER_REFUSED_BY: &[Raiser] = &[
     Raiser::Note("every verb that writes the project repo or its lock:"),
     Raiser::When("lock", "before it writes anything"),
@@ -1934,7 +1945,7 @@ impl State {
                 name: "remove",
                 means: "a remove of this checkout stopped after keeping its work and before \
                         deleting all of it",
-                refused_by: INTERRUPTED_CHECKOUT_WRITE_REFUSED_BY,
+                refused_by: INTERRUPTED_REMOVE_REFUSED_BY,
                 offers: &[Form::FinishCheckoutWrite],
                 verb_offers: &[],
             },
