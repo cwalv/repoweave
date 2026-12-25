@@ -135,7 +135,7 @@ copy = [".cache/build-seed"]
 | Field | Required | Description |
 |---|---|---|
 | `link` | no | Gitignored paths to symlink from the source workspace into the new workweave. |
-| `copy` | no | Gitignored paths to deep-copy from the source workspace into the new workweave. |
+| `copy` | no | Gitignored paths to deep-copy from the source workspace into the new workweave. A copy writes over what the checkout or a hook put at the path, and never through a link: a link at the path or above it stays, the primary's is not copied there, and the create says so and goes on. |
 | `disposable` | no | Paths at a workweave's root that deleting it removes without asking, though rwv did not make them. |
 
 `rwv workweave set-link [<path>...]`, `rwv workweave set-copy [<path>...]` and `rwv workweave set-disposable [<path>...]` write each list, naming none to clear it. `discard-unrecognized`, which an earlier release read here, is retired: a file holding it does not load, and `rwv doctor --migrate` removes it, committing only that. Removing what nothing declares disposable is asked for on each run, with `--discard-unrecognized`.

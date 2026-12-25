@@ -130,7 +130,9 @@ listing what differs, and changes nothing.
    different dependency set than the workspace it forked from, with both
    reading clean. Copying is what makes a build in the workweave and a build
    at the source measure the same tree.
-3. `workweave:` artifacts from `rwv.toml` — `copy:` entries are deep-copied;
+3. `workweave:` artifacts from `rwv.toml` — `copy:` entries are deep-copied over what the
+   checkout or a hook put there, and never through a link (a link at the path
+   or above it stays, and the create names it and goes on);
    `link:` entries are absolute symlinks pointing at the source root.
 4. `.rwv-workweave` marker recording `{primary, project, parent}`. `parent`
    is the workspace the verb ran in: provenance, read by `rwv status --json

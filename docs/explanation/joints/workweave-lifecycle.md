@@ -57,7 +57,9 @@ rwv workweave create <name> --detach <rev>       # a detached workspace
    `role = "reference"` repo's tracked files are read-only. Where the
    filesystem allows, a member's files share storage with another workspace's
    copy rather than being written afresh.
-2. `[workweave]` artifacts from `rwv.toml` (`copy = [...]` entries deep-copied;
+2. `[workweave]` artifacts from `rwv.toml` (`copy = [...]` entries deep-copied,
+   over what the checkout or a hook put there and never through a link: a link
+   at the path or above it stays, and the create names it and goes on;
    `link = [...]` entries are absolute symlinks into the parent's root).
 3. A `.rwv-workweave` marker recording `{primary, project, parent}`.
    `parent` is the workspace the command ran in, recorded as provenance only:
