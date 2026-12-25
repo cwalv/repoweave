@@ -50,7 +50,17 @@ use std::path::{Component, Path, PathBuf};
 /// resolver, and nothing downstream of the resolver distinguishes those
 /// origins from the process cwd.
 pub fn acquire_origin_dir() -> anyhow::Result<PathBuf> {
-    std::env::current_dir().context("failed to read current directory")
+    let cwd = std::env::current_dir().context("failed to read current directory")?;
+    Ok(as_the_shell_spells_it(cwd, std::env::var_os("PWD")))
+}
+
+/// `cwd`, whose links the system has resolved, in the words of the shell's
+/// `PWD`. A program that started this one elsewhere may have left `PWD` naming
+/// its own directory, so it is taken only where it names this one.
+fn as_the_shell_spells_it(cwd: PathBuf, pwd: Option<std::ffi::OsString>) -> PathBuf {
+    pwd.map(PathBuf::from)
+        .filter(|pwd| pwd.is_absolute() && CanonicalPath::of(&cwd).same_directory(pwd))
+        .unwrap_or(cwd)
 }
 
 // ---------------------------------------------------------------------------
@@ -1260,6 +1270,25 @@ struct RootSite {
     dir: CanonicalPath,
 }
 
+/// `dir` below the resolved root of the weave its spelling lies in: resolved
+/// whole, unless a link in the spelling leads out of that weave.
+pub(crate) fn placed_in_its_weave(dir: &Path) -> std::io::Result<PathBuf> {
+    match walk_to_weave_root(dir) {
+        Ok((site, _)) => Ok(site.cwd),
+        Err(_) => crate::path_spelling::resolve(dir),
+    }
+}
+
+/// The other workspace a link in `dir`'s spelling leads into from `workspace`.
+/// One that keeps the same `projects/` folder is `workspace`'s own, kept
+/// elsewhere.
+pub(crate) fn led_into(workspace: &Path, dir: &Path) -> Option<PathBuf> {
+    let there = enclosing_root(&crate::path_spelling::resolve(dir).ok()?)?;
+    let keeps_its_projects =
+        CanonicalPath::of(&projects_dir(workspace)).same_directory(&projects_dir(&there));
+    (!keeps_its_projects).then_some(there)
+}
+
 /// Walk up from `cwd` to the nearest directory carrying weave-root identity
 /// evidence, and report what that directory claims.
 ///
@@ -1276,9 +1305,9 @@ pub(crate) fn enclosing_root(cwd: &Path) -> Option<PathBuf> {
         .map(|(site, _)| site.dir.into_path_buf())
 }
 
-fn walk_to_weave_root(cwd: &Path) -> anyhow::Result<(RootSite, RootObservation)> {
-    let cwd = CanonicalPath::existing(cwd)
-        .with_context(|| format!("failed to canonicalize {}", cwd.display()))?;
+fn walk_to_weave_root(spelling: &Path) -> anyhow::Result<(RootSite, RootObservation)> {
+    let cwd = CanonicalPath::existing(spelling)
+        .with_context(|| format!("failed to canonicalize {}", spelling.display()))?;
 
     // Hard ceiling: never search above $HOME.
     //
@@ -1302,30 +1331,16 @@ fn walk_to_weave_root(cwd: &Path) -> anyhow::Result<(RootSite, RootObservation)>
     // compared unresolved, the ceiling would never fire.
     let home_dir = std::env::home_dir().and_then(|h| CanonicalPath::existing(&h).ok());
 
-    let mut current = cwd.clone();
-    loop {
-        if let Some(observation) = observe_root(current.as_path()) {
-            let site = RootSite {
-                cwd: cwd.into_path_buf(),
-                dir: current,
-            };
-            return Ok((site, observation));
-        }
-
-        match current.parent() {
-            Some(parent) => {
-                // Apply the $HOME ceiling: if `current` is inside $HOME but
-                // `parent` is not, stop here rather than walking above $HOME.
-                // This prevents workspace resolution from escaping to an
-                // unrelated filesystem branch (e.g. a test sandbox running
-                // inside a workweave from reaching the real primary weave).
-                if home_ceiling_blocks(&current, &parent, home_dir.as_ref()) {
-                    break;
-                }
-                current = parent;
-            }
-            None => break,
-        }
+    let resolved = root_above(cwd.as_path(), home_dir.as_ref());
+    let as_spelled = (spelling != cwd.as_path())
+        .then(|| root_above(spelling, home_dir.as_ref()))
+        .flatten();
+    let found = match (as_spelled, resolved) {
+        (Some(spelled), Some(resolved)) if spelled.0.dir == resolved.0.dir => Some(resolved),
+        (spelled, resolved) => spelled.or(resolved),
+    };
+    if let Some(found) = found {
+        return Ok(found);
     }
 
     crate::refuse!(
@@ -1333,6 +1348,34 @@ fn walk_to_weave_root(cwd: &Path) -> anyhow::Result<(RootSite, RootObservation)>
         "no repoweave workspace found above {}",
         cwd.as_path().display()
     )
+}
+
+/// The nearest root above `dir` by the names `dir` is spelled with, so a link
+/// among them is stepped out of where it stands and not where it leads.
+fn root_above(dir: &Path, home: Option<&CanonicalPath>) -> Option<(RootSite, RootObservation)> {
+    let mut current = dir.to_path_buf();
+    let mut below = PathBuf::new();
+    loop {
+        let here = CanonicalPath::existing(&current).ok()?;
+        if let Some(observation) = observe_root(here.as_path()) {
+            let cwd = here
+                .as_path()
+                .components()
+                .chain(below.components())
+                .collect();
+            return Some((RootSite { cwd, dir: here }, observation));
+        }
+        let parent = here.parent()?;
+        if home_ceiling_blocks(&here, &parent, home) {
+            return None;
+        }
+        let (above, name) = match (current.parent(), current.file_name()) {
+            (Some(above), Some(name)) => (above, name),
+            _ => (parent.as_path(), here.as_path().file_name()?),
+        };
+        below = Path::new(name).join(below);
+        current = above.to_path_buf();
+    }
 }
 
 /// How one resolution learns which project it is for.
@@ -4118,6 +4161,61 @@ mod tests {
             !home_ceiling_blocks(&current, &parent, Some(&canon_home)),
             "ceiling must NOT fire when both current and parent are inside home"
         );
+    }
+
+    /// `/c/work` is how Git Bash spells `C:\work`: on Windows a path with no
+    /// drive is not absolute, and elsewhere it names nothing.
+    #[test]
+    fn a_pwd_is_the_spelling_only_where_it_is_absolute_and_names_the_cwd() {
+        let tmp = crate::tempdir().unwrap();
+        let cwd = tmp.path().join("real");
+        std::fs::create_dir_all(cwd.join("sub")).unwrap();
+        let link = tmp.path().join("link");
+        crate::symlink::create(&cwd, &link, crate::symlink::LinkTarget::Directory).unwrap();
+        let spelled = |pwd: &Path| as_the_shell_spells_it(cwd.clone(), Some(pwd.into()));
+
+        assert_eq!(spelled(&link), link);
+        for other in [
+            Path::new("/c/work"),
+            Path::new("link"),
+            Path::new("."),
+            Path::new(""),
+            &tmp.path().join("gone"),
+            &link.join("sub"),
+            tmp.path(),
+        ] {
+            assert_eq!(spelled(other), cwd, "PWD={}", other.display());
+        }
+        assert_eq!(as_the_shell_spells_it(cwd.clone(), None), cwd);
+    }
+
+    #[test]
+    fn a_link_outside_every_weave_is_walked_from_where_it_leads() {
+        let tmp = crate::tempdir().unwrap();
+        let weave = make_workspace(tmp.path(), "weave");
+        let link = tmp.path().join("link");
+        let to = crate::symlink::LinkTarget::Directory;
+        crate::symlink::create(&weave.join("github"), &link, to).unwrap();
+        assert_eq!(enclosing_root(&link), Some(weave));
+    }
+
+    /// The home directory stops the walk by names as it stops the other, and a
+    /// project repo kept in it does not stop the walk of a weave outside it.
+    #[test]
+    fn the_walk_by_names_stops_at_home_and_not_at_a_link_into_it() {
+        let tmp = crate::tempdir().unwrap();
+        let weave = make_workspace(tmp.path(), "weave");
+        let home = weave.join("home");
+        std::fs::create_dir_all(home.join("repos/p")).unwrap();
+        let linked = weave.join("projects/p");
+        let to = crate::symlink::LinkTarget::Directory;
+        crate::symlink::create(&home.join("repos/p"), &linked, to).unwrap();
+        let ceiling = CanonicalPath::of(&home);
+
+        let (site, _) = root_above(&linked, Some(&ceiling)).unwrap();
+        assert_eq!((site.dir.as_path(), &site.cwd), (weave.as_path(), &linked));
+        assert!(root_above(&home.join("repos/p"), Some(&ceiling)).is_none());
+        assert!(root_above(&home.join("repos/p"), None).is_some());
     }
 
     /// Integration smoke test: `resolve()` from a symlink-spelled cwd must

@@ -8,6 +8,7 @@ use super::present::head::{self, RefMove, HEADS};
 use super::present::{index, stops};
 use super::{gix_at, oid, OrFailed};
 use crate::liveness;
+use crate::path_spelling::printed_path;
 use crate::vcs::{
     Busy, BusyBy, CommitId, Holder, Interrupted, LinkedWrite, On, Operation, RawRefName, RecordKey,
     VcsError, Why,
@@ -68,7 +69,10 @@ impl Making {
             let private = entry.path();
             let making = Self::of(&private)?;
             let dir = std::fs::read_to_string(private.join("gitdir")).ok()?;
-            let dir = private.join(dir.trim()).parent()?.to_path_buf();
+            let dir = private
+                .join(printed_path(dir.trim()))
+                .parent()?
+                .to_path_buf();
             Some((dir, private, making))
         })
         .collect()

@@ -113,6 +113,21 @@ fn a_repo_is_made_as_git_makes_it_and_a_bare_one_opens_as_a_store() {
 }
 
 #[test]
+fn a_checkout_is_named_by_its_path_as_this_system_spells_it() {
+    let tmp = crate::tempdir().unwrap();
+    let (home, _) = repo_with_commit(tmp.path(), "home");
+    let side = tmp.path().join("side");
+    let at = side.to_str().unwrap();
+    git(&home, &["worktree", "add", "-q", "-b", "side", at]);
+    for opened in [&home, &side] {
+        let repo = super::gix_at(opened).unwrap();
+        let named = super::store::registered(&repo).unwrap();
+        let named: Vec<_> = named.iter().map(|at| at.dir.as_os_str()).collect();
+        assert_eq!(named, [home.as_os_str(), side.as_os_str()]);
+    }
+}
+
+#[test]
 fn a_commit_identity_outside_any_repo_is_what_git_finds() {
     let found = jj_vcs().has_commit_identity(CommitIn::NewRepo).unwrap();
     let git_found = crate::git::shared::running_git::GitVcs

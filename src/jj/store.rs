@@ -15,7 +15,7 @@ use crate::git::shared::{
     self, split_remote, RwvRef, EARLIER_PRE_ABORT_PREFIX, PROJECT_URL_REMOTE_KEY, RWV_REF_ROOT,
 };
 use crate::op_state::SavepointKey;
-use crate::path_spelling::CanonicalPath;
+use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::vcs::{
     BackupSource, BackupWitness, BranchFacts, BranchMove, CommitId, DestroyProof, Effect, Expect,
     History, Kept, ListedCommit, MoveWarrant, Named, On, OtherKind, OtherRef, Publish, Range,
@@ -186,7 +186,12 @@ pub(super) fn registered(repo: &gix::Repository) -> Result<Vec<Registered>, VcsE
         .worktrees()
         .or_failed("list the checkouts")?
         .into_iter()
-        .filter_map(|proxy| Some((proxy.base().ok()?, proxy.git_dir().to_path_buf())))
+        .filter_map(|proxy| {
+            Some((
+                printed_path(proxy.base().ok()?),
+                proxy.git_dir().to_path_buf(),
+            ))
+        })
         .collect();
     linked.sort();
     found.extend(

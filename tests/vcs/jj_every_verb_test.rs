@@ -1,7 +1,9 @@
 //! Every verb rwv has, run where it has something to do: what it changed
 //! against what its log entry says, and what `rwv undo` does after it.
 
-use super::jj_log_test::{conflicting, entries_of, is_not_undone, primary, project, run_ok, said};
+use super::jj_log_test::{
+    conflicting, entries_of, file_at, is_not_undone, primary, project, run_ok, said,
+};
 use super::jj_undo_test::{another, at_primary, commit, pushed};
 use super::jj_write_race_test::{git, ok, seat_of, write, Landing, APP};
 use crate::common;
@@ -692,7 +694,7 @@ fn checkout(l: &Landing, dir: &Path, all: &mut World) {
         let at = entry.unwrap().path();
         let file = at.file_name().unwrap().to_str().unwrap();
         if file.starts_with("rwv-") && !file.ends_with(".lock") {
-            all.insert(format!("file {}", at.display()), text_of(&at));
+            all.insert(file_at(&at), text_of(&at));
         }
         if file == "locked" {
             all.insert(format!("worktree lock {repo} {name}"), text_of(&at));
@@ -714,10 +716,7 @@ fn checkout(l: &Landing, dir: &Path, all: &mut World) {
             continue;
         }
         let at = dir.join(path);
-        all.insert(
-            format!("file {}", at.display()),
-            format!("{state}{}", text_of(&at)),
-        );
+        all.insert(file_at(&at), format!("{state}{}", text_of(&at)));
     }
 }
 
@@ -738,7 +737,7 @@ fn walk(l: &Landing, dir: &Path, all: &mut World) {
         match at.is_dir() && !at.is_symlink() {
             true => walk(l, &at, all),
             false => {
-                all.insert(format!("file {}", at.display()), text_of(&at));
+                all.insert(file_at(&at), text_of(&at));
             }
         }
     }

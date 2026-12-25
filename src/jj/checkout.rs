@@ -10,6 +10,7 @@ use super::present::{blobs, config, head, hooks, index, sparse, status, stops, u
 use super::write::{Recording, Said};
 use super::{gix_at, hold, moved_elsewhere, other_versions, records, set_aside, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
+use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::vcs::{
     Annotation, BackupName, BackupRead, BackupReading, BackupRestore, BackupWitness, BringPlan,
     BringTo, Brought, Busy, BusyBy, Checkout, CheckoutOps, CheckoutView, CommitId, CommitWhat,
@@ -231,8 +232,9 @@ fn recorded_elsewhere(repo: &gix::Repository, dir: &Path) -> Option<PathBuf> {
         return None;
     }
     let recorded = std::fs::read_to_string(repo.git_dir().join("gitdir")).ok()?;
-    let recorded = repo.git_dir().join(recorded.trim()).parent()?.to_path_buf();
-    let same = crate::path_spelling::CanonicalPath::of(&recorded).same_directory(dir);
+    let recorded = repo.git_dir().join(printed_path(recorded.trim()));
+    let recorded = recorded.parent()?.to_path_buf();
+    let same = CanonicalPath::of(&recorded).same_directory(dir);
     (!same).then_some(recorded)
 }
 

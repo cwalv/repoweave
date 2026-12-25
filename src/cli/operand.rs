@@ -11,16 +11,18 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::path_spelling::{plain_path, resolve};
+use crate::path_spelling::plain_path;
+use crate::workspace::placed_in_its_weave;
 
 /// The directory a relative path argument is read from: the process cwd, the
-/// `-C` directory, or the `-w` workweave's recorded directory, always resolved.
+/// `-C` directory, or the `-w` workweave's recorded directory, always resolved
+/// but for a link that leads out of the weave it stands in.
 #[derive(Debug)]
 pub struct InvocationDir(PathBuf);
 
 impl InvocationDir {
-    pub(in crate::cli) fn resolved(dir: &Path) -> std::io::Result<Self> {
-        resolve(dir).map(Self)
+    pub(in crate::cli) fn at(dir: &Path) -> std::io::Result<Self> {
+        placed_in_its_weave(dir).map(Self)
     }
 
     /// For the verbs whose subject is the directory itself: the resolution

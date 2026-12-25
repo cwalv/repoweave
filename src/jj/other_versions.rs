@@ -8,6 +8,7 @@ mod fields;
 use super::engine::{self, JjId};
 use super::present::head;
 use super::{failed, OrFailed};
+use crate::path_spelling::printed_path;
 use crate::tool_program::ToolProgram;
 use crate::vcs::{OutdatedTool, VcsError};
 use jj_lib::backend::CommitId;
@@ -210,7 +211,7 @@ fn dropped(
             (files.parent_ids().first() == Some(&head)).then_some(Dropped {
                 name,
                 head,
-                dir: checkout.workdir()?.to_path_buf(),
+                dir: printed_path(checkout.workdir()?),
             })
         })
         .collect())

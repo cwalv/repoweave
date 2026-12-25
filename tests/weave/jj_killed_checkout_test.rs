@@ -400,7 +400,7 @@ fn doctor_fix_elsewhere_leaves_a_removal_a_landing_began_to_that_landing() {
     assert!(!app.exists() && weave.seat.join(".rwv-op").exists());
     let home = weave.primary().join(APP);
     let registered = common::git_in(&home, &["worktree", "list", "--porcelain"]);
-    let seat = weave.seat.display();
+    let seat = repoweave::path_spelling::command_word(&weave.seat);
 
     let said = describe(&run(&["doctor", "--fix"], weave.primary()));
 
@@ -724,7 +724,8 @@ fn a_checkout_whose_making_was_cut_short_is_left_where_a_person_moved_its_head()
             let said = format!("{point}, {moves:?}: {said}");
             assert_eq!(weave.head(), head, "{said}");
             assert!(!weave.app().join("README").exists(), "{said}");
-            let ends = format!("git -C {} worktree unlock .", weave.app().display());
+            let app = repoweave::path_spelling::command_word(&weave.app());
+            let ends = format!("git -C {app} worktree unlock .");
             assert!(said.contains(&ends), "{said}");
             common::git_in(weave.app(), &["worktree", "unlock", "."]);
             let said = weave.says(&["doctor"]);

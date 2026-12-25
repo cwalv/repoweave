@@ -5,6 +5,7 @@
 use super::jj_write_race_test::{git, ok, seat_of, write, Landing, APP};
 use crate::common;
 use crate::common::pause::Paused;
+use repoweave::path_spelling::wire_path;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,10 @@ pub(super) fn primary(l: &Landing) -> PathBuf {
 
 fn read_file(at: &Path) -> Option<String> {
     std::fs::read_to_string(at).ok()
+}
+
+pub(super) fn file_at(path: &Path) -> String {
+    format!("file {}", wire_path(path))
 }
 
 pub(super) fn world(l: &Landing) -> World {
@@ -67,7 +72,7 @@ pub(super) fn world(l: &Landing) -> World {
             let at = git(dir, &["rev-parse", "HEAD"]);
             all.insert(format!("checkout {repo} {name}"), format!("{branch} {at}"));
             let state = private.join("rwv-workspace-state");
-            all.extend(read_file(&state).map(|text| (format!("file {}", state.display()), text)));
+            all.extend(read_file(&state).map(|text| (file_at(&state), text)));
         }
     }
     let seats = primary.parent().unwrap().join(".workweaves");
@@ -80,7 +85,7 @@ pub(super) fn world(l: &Landing) -> World {
         files.push(seat.path().join("projects/proj/rwv.lock"));
     }
     for file in files {
-        all.extend(read_file(&file).map(|text| (format!("file {}", file.display()), text)));
+        all.extend(read_file(&file).map(|text| (file_at(&file), text)));
     }
     all
 }
@@ -146,7 +151,7 @@ pub(super) fn said(entries: &[Value]) -> Moves {
                 text(old).map(|text| text.trim_end().to_owned()),
                 text(new).map(|text| text.trim_end().to_owned()),
             ),
-            "file" => (format!("file {}", of("path")), text(old), text(new)),
+            "file" => (file_at(Path::new(of("path"))), text(old), text(new)),
             _ => continue,
         };
         match all.get_mut(&thing) {
@@ -293,7 +298,7 @@ fn a_stopped_landing_reads_stopped_and_goes_on_in_its_entry() {
     assert_eq!(at_stop.len(), 1);
     assert_eq!(stands(&at_stop[0]), "stopped");
     let waits = &at_stop[0]["rounds"][0]["ends"]["waits_on"];
-    let waits = waits[0].as_str().unwrap();
+    let waits = wire_path(Path::new(waits[0].as_str().unwrap()));
     assert!(waits.ends_with(APP), "{waits}");
 
     let seat = l.seat.join(APP);

@@ -1,4 +1,3 @@
-use crate::path_spelling::CanonicalPath;
 use crate::refusal::RefusalKind;
 use std::path::{Path, PathBuf};
 
@@ -6,17 +5,16 @@ use std::path::{Path, PathBuf};
 /// any workweave marker: the VCS's own registration of the project checkout
 /// names the clone, and the clone sits in the primary.
 pub(super) fn primary_of(from: &Path) -> anyhow::Result<PathBuf> {
-    let start = CanonicalPath::existing(from)
+    let start = crate::workspace::placed_in_its_weave(from)
         .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{}: {e:#}", from.display()))?;
-    let Some(root) = crate::workspace::enclosing_weaves(
-        start.as_path(),
-        crate::workspace::WeaveSearch::IncludingPath,
-    )
-    .next() else {
+    let Some(root) =
+        crate::workspace::enclosing_weaves(&start, crate::workspace::WeaveSearch::IncludingPath)
+            .next()
+    else {
         crate::refuse!(
             RefusalKind::NoWeaveRoot,
             "{} is in no weave: no directory above it holds `projects/`",
-            start.as_path().display()
+            start.display()
         );
     };
     let projects = crate::workspace::discover_projects(root);

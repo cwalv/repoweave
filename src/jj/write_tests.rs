@@ -584,6 +584,33 @@ fn a_write_cut_short_is_settled_though_the_stores_lock_file_is_gone() {
     assert_eq!(git(&f.dir, &["status", "--porcelain"]), "");
 }
 
+/// Windows soon gives an ended process's number to another; this one's stands
+/// for that.
+#[test]
+fn a_write_cut_short_is_told_of_though_another_process_has_the_dead_ones_number() {
+    if let Some(dir) = part() {
+        return advance_in(&dir);
+    }
+    let f = Fixture::new();
+    let test = "a_write_cut_short_is_told_of_though_another_process_has_the_dead_ones_number";
+    f.killed(test, "store-noted");
+    let common_dir = f.dir.join(".git");
+    let lock = f.dir.join(".git/rwv-store.lock");
+    let said = std::fs::read_to_string(&lock).unwrap();
+    let dead = said.lines().find(|line| line.starts_with("pid ")).unwrap();
+    let taken = said.replace(dead, crate::liveness::holder_body().trim_end());
+    assert_ne!(said, taken);
+    std::fs::write(&lock, &taken).unwrap();
+    let told = || pending::left(&common_dir).unwrap().is_some();
+    assert!(told());
+
+    let runs = std::fs::OpenOptions::new().write(true).open(&lock).unwrap();
+    let runs = crate::liveness::Running::hold_open(runs, &lock).unwrap();
+    assert!(!told(), "one that runs is told of as cut short");
+    drop(runs);
+    assert!(told());
+}
+
 #[test]
 fn one_thread_takes_a_store_once_and_no_second_one() {
     let (f, other) = (Fixture::new(), Fixture::new());

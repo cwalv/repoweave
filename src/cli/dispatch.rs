@@ -74,7 +74,7 @@ fn resolve_cwd_override(operand: Operand, cwd: &InvocationDir) -> anyhow::Result
         );
     }
 
-    InvocationDir::resolved(&p)
+    InvocationDir::at(&p)
         .with_context(|| format!("'-C {raw}': path does not exist or cannot be accessed"))
 }
 
@@ -848,6 +848,16 @@ fn with_target_surfaced(ctx: WorkspaceContext, use_workweave_flag: bool) -> Work
         ctx
     };
     ctx.emit_target_line();
+    let led_into = RESOLVED_ORIGIN
+        .get()
+        .and_then(|dir| crate::workspace::led_into(ctx.active_path(), dir));
+    if let Some(there) = led_into {
+        eprintln!(
+            "target: workspace {}, whose link you are in, not {} where it leads",
+            ctx.active_path().display(),
+            there.display()
+        );
+    }
     ctx
 }
 
@@ -1305,8 +1315,8 @@ pub fn run() -> anyhow::Result<()> {
         let [base, ours, theirs] = files.as_slice() else {
             unreachable!("clap takes exactly three values for --merge-driver")
         };
-        let dir = acquire_origin_dir()?;
-        return match crate::lock_driver::run(base, ours, theirs, &dir)? {
+        let dir = InvocationDir::at(&acquire_origin_dir()?)?;
+        return match crate::lock_driver::run(base, ours, theirs, dir.as_path())? {
             crate::lock_driver::DriverOutcome::Merged => Ok(()),
             crate::lock_driver::DriverOutcome::Conflicted => {
                 Err(crate::exit_status::CompletedWithRemainder.into())
@@ -1324,7 +1334,7 @@ pub fn run() -> anyhow::Result<()> {
     // `project_override` is baked in per verb before `resolve` runs, and
     // the resolved context is threaded to the handler as `&WorkspaceContext`.
     //
-    // When `-C <path>` is given, that path (canonicalized, must exist)
+    // When `-C <path>` is given, that path (which must exist)
     // substitutes as the origin dir; `acquire_origin_dir` is not called.
     // No `chdir` occurs — the address is threaded through the resolver
     // as a pure argument, just as process cwd would be otherwise.
@@ -1353,7 +1363,7 @@ pub fn run() -> anyhow::Result<()> {
 
     // Step 1: workspace origin — cwd or -C path.
     crate::engine::set_access(crate::engine::Access::Reads);
-    let cwd = InvocationDir::resolved(&acquire_origin_dir()?)
+    let cwd = InvocationDir::at(&acquire_origin_dir()?)
         .context("failed to resolve the current directory")?;
     crate::workspace::record_typed_from(cwd.as_path());
     let cwd_overridden = cli.cwd_override.is_some();
@@ -1399,7 +1409,7 @@ pub fn run() -> anyhow::Result<()> {
             Some(raw) => {
                 let (ww_path, project) =
                     resolve_workweave_flag(raw, workspace_origin.as_path(), cli.command.as_ref())?;
-                let dir = InvocationDir::resolved(&ww_path).with_context(|| {
+                let dir = InvocationDir::at(&ww_path).with_context(|| {
                     format!("'-w {raw}': failed to resolve {}", ww_path.display())
                 })?;
                 (dir, Some(project))

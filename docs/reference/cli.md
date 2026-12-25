@@ -14,6 +14,15 @@ ceiling) runs from there. Relative path arguments elsewhere on the command line
 resolve against this directory, and an [external command](#external-commands)
 starts in it.
 
+The walk follows the names in `<path>`, and without `-C` the names the shell
+shows for the current directory: from inside a link it goes up from where the
+link stands, not from where it leads. A project repo kept on another disk behind
+`projects/<project>` is so found in its weave. Where the link leads into another
+workspace, the verb acts on the one the link stands in, and a
+[target line](#target-line--visibility-when-the-pointer-decides) names both. A
+link that stands in no weave is read as the directory it leads to. A `..` after
+a link is the directory above where the link leads, as the system reads it.
+
 ```
 rwv -C /path/to/weave status
 rwv -C /path/to/workweave resolve
@@ -1243,6 +1252,12 @@ target: project tmuxcc (.rwv-active)
 ```
 
 Explicitly (`--project` or `-w`) or structurally (workweave marker) resolved invocations stay silent — the operator already named the target, or the workweave did.
+
+A second target line is printed, however the project was chosen, where the invocation stands in a link of one workspace that leads into another. It names the workspace acted on, and the one the link leads into:
+
+```
+target: workspace /home/me/app, whose link you are in, not /home/me/lib where it leads
+```
 
 Stderr, not stdout, so the line never contaminates a `--json` verb's output. The line is prose, not a parse surface — no schema, no version, no consumer contract. The `resolution` block in `--json` output carries the resolved coordinate as machine data; provenance stays out of the JSON so agents assert on results, not on how they were reached.
 

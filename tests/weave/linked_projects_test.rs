@@ -26,6 +26,15 @@ enum Layout {
 
 const LINKED: [Layout; 2] = [Layout::ProjectLinked, Layout::ProjectsLinked];
 
+/// How an invocation says where it stands.
+#[derive(Debug, Clone, Copy)]
+enum Standing {
+    /// The shell went there: the system knows the directory, and `PWD` the
+    /// words it was reached by.
+    Shell,
+    DashC,
+}
+
 struct Weave {
     _tmp: tempfile::TempDir,
     top: PathBuf,
@@ -49,6 +58,11 @@ fn entries(dir: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// What was said, without the line that says how it was asked.
+fn answer((code, said): (i32, String)) -> (i32, String) {
+    (code, said.split_once('\n').unwrap().1.to_owned())
 }
 
 /// `text` with each commit id and each number blanked, which differ from one
@@ -141,7 +155,17 @@ impl Weave {
     /// Run `rwv <args>` in `dir`, keep what it said, and return it with the
     /// exit code.
     fn runs(&mut self, dir: &Path, args: &[&str]) -> (i32, String) {
-        let out = common::rwv().args(args).current_dir(dir).output().unwrap();
+        self.runs_under(dir, None, args)
+    }
+
+    /// [`Self::runs`] from a shell whose `PWD` says `pwd`.
+    fn runs_under(&mut self, dir: &Path, pwd: Option<&Path>, args: &[&str]) -> (i32, String) {
+        let mut rwv = common::rwv();
+        rwv.args(args).current_dir(dir);
+        if let Some(pwd) = pwd {
+            rwv.env("PWD", pwd);
+        }
+        let out = rwv.output().unwrap();
         let text = [out.stdout, out.stderr].map(|text| String::from_utf8(text).unwrap());
         let code = out.status.code().unwrap();
         let at = self.top.display().to_string();
@@ -153,6 +177,25 @@ impl Weave {
 
     fn does(&mut self, dir: &Path, args: &[&str]) {
         let (code, said) = self.runs(dir, args);
+        assert_eq!(code, 0, "{said}");
+    }
+
+    /// Run `rwv -C <dir> <args>` outside the weave.
+    fn placed(&mut self, dir: &Path, args: &[&str]) -> (i32, String) {
+        let placed = [&["-C", dir.to_str().unwrap()], args].concat();
+        self.runs(&self.top.clone(), &placed)
+    }
+
+    /// Run `rwv <args>` as a person standing in `dir` does.
+    fn standing(&mut self, by: Standing, dir: &Path, args: &[&str]) -> (i32, String) {
+        match by {
+            Standing::Shell => self.runs_under(dir, Some(dir), args),
+            Standing::DashC => self.placed(dir, args),
+        }
+    }
+
+    fn does_standing(&mut self, by: Standing, dir: &Path, args: &[&str]) {
+        let (code, said) = self.standing(by, dir, args);
         assert_eq!(code, 0, "{said}");
     }
 
@@ -342,5 +385,206 @@ fn a_marker_naming_a_wrong_primary_is_put_right_by_the_next_verb() {
             assert!(index.exists());
         }
         weave.does(&root, &["workweave", "delete", "ww"]);
+    }
+}
+
+/// Inside `projects/`, the project repo and a folder of it, by the words that
+/// lead there through the link.
+fn every_verb_inside_the_linked_folder_answers_as_in_a_plain_weave(by: Standing) {
+    for inside in ["projects", "projects/p", "projects/p/notes"] {
+        as_in_a_plain_weave(|w| {
+            let (root, project) = (w.root(), w.project());
+            std::fs::create_dir(project.join("notes")).unwrap();
+            commit(&project, "notes/n", "base");
+            w.does(&root, &["branch", "create", "feat"]);
+            commit(&root.join(LIB), "b.txt", "primary");
+            let dir = root.join(inside);
+            w.does_standing(by, &dir, &["lock", "--commit"]);
+            w.moves_main("f");
+            for args in ["status", "sync", "update", "land", "doctor"] {
+                w.does_standing(by, &dir, &[args]);
+            }
+        });
+    }
+}
+
+#[test]
+fn a_verb_run_from_a_shell_in_the_linked_folder_answers_as_in_a_plain_weave() {
+    every_verb_inside_the_linked_folder_answers_as_in_a_plain_weave(Standing::Shell);
+}
+
+#[test]
+fn a_verb_placed_in_the_linked_folder_answers_as_in_a_plain_weave() {
+    every_verb_inside_the_linked_folder_answers_as_in_a_plain_weave(Standing::DashC);
+}
+
+#[test]
+fn a_pwd_that_does_not_name_the_directory_changes_nothing() {
+    for layout in [Layout::Plain, Layout::ProjectLinked, Layout::ProjectsLinked] {
+        let mut weave = Weave::new(layout);
+        let (root, project) = (weave.root(), weave.project());
+        let other = weave.top.join("other");
+        std::fs::create_dir_all(other.join("projects")).unwrap();
+        for dir in [&root, &project, &weave.disk()] {
+            let without = weave.runs(dir, &["status"]);
+            for stale in [
+                &other,
+                &root.join(LIB),
+                &weave.top.join("gone"),
+                Path::new("weave/projects/p"),
+                Path::new("."),
+                Path::new(""),
+            ] {
+                let with = weave.runs_under(dir, Some(stale), &["status"]);
+                assert_eq!(with, without, "{layout:?}, PWD={}", stale.display());
+            }
+        }
+    }
+}
+
+/// A plain weave a person reaches through a link above it: what is printed and
+/// what is recorded hold the path the link leads to.
+#[test]
+fn a_link_above_the_weave_is_in_nothing_said_or_recorded() {
+    let said = |through_the_link: bool| {
+        let mut w = Weave::new(Layout::Plain);
+        let home = w.top.join("home");
+        link(&w.top, &home);
+        let pwd = |dir: &Path| {
+            let typed = home.join(dir.strip_prefix(home.parent().unwrap()).unwrap());
+            through_the_link.then_some(typed)
+        };
+        let (root, project, ww) = (w.root(), w.project(), w.seat("ww"));
+        for (dir, args) in [
+            (&root, &["workweave", "create", "ww", "--project", "p"][..]),
+            (&root, &["resolve"]),
+            (&project, &["status", "--json"]),
+            (&project, &["workweave", "list"]),
+            (&ww, &["resolve"]),
+            (&ww, &["status", "--json"]),
+            (&ww, &["sync"]),
+            (&ww, &["land"]),
+            (&root, &["doctor", "--all"]),
+        ] {
+            let (code, said) = w.runs_under(dir, pwd(dir).as_deref(), args);
+            assert_eq!(code, 0, "{said}");
+        }
+        w.assert_marked(&ww);
+        let marker = std::fs::read_to_string(ww.join(".rwv-workweave")).unwrap();
+        let index = std::fs::read_to_string(common::index_file_of(project)).unwrap();
+        let at = w.top.display().to_string();
+        assert!(!marker.contains("home/weave"), "{marker}");
+        assert!(!index.contains("home/"), "{index}");
+        (w.said.replace(&at, "<top>"), marker.replace(&at, "<top>"))
+    };
+    let (plain, linked) = (said(false), said(true));
+    assert_eq!(linked, plain);
+}
+
+/// A link outside every weave, or within the weave it leads into, is the
+/// folder it leads to.
+#[test]
+fn a_link_outside_a_weave_or_back_into_it_is_the_place_it_leads_to() {
+    let mut weave = Weave::new(Layout::Plain);
+    for to in [weave.root().join(LIB), weave.project()] {
+        for at in [weave.top.join("shortcut"), weave.root().join("shortcut")] {
+            link(&to, &at);
+            for args in [&["status"][..], &["init", "q", "--history", "linear"]] {
+                let as_led = answer(weave.runs(&to, args));
+                let of_the_weave = as_led.1.contains("<top>/weave") || as_led.0 == 0;
+                assert!(of_the_weave, "{}", as_led.1);
+                let shell = answer(weave.runs_under(&to, Some(&at), args));
+                assert_eq!(shell, as_led, "PWD={}", at.display());
+                let placed = answer(weave.placed(&at, args));
+                assert_eq!(placed, as_led, "-C {}", at.display());
+            }
+            repoweave::symlink::remove(&at).unwrap();
+        }
+    }
+}
+
+/// A link of the weave that leads into another weave: a verb acts on the one
+/// the link stands in, by the shell and by `-C`, and says so.
+#[test]
+fn in_a_link_into_another_weave_a_verb_acts_on_the_one_the_link_stands_in() {
+    let (mut here, other) = (Weave::new(Layout::Plain), Weave::new(Layout::Plain));
+    let (root, project) = (here.root(), here.project());
+    let at = root.join("local/acme/shared");
+    link(&other.root().join(LIB), &at);
+    commit(&root.join(LIB), "a.txt", "here");
+    commit(&other.root().join(LIB), "a.txt", "there");
+    let lock_there = std::fs::read(other.project().join("rwv.lock")).unwrap();
+    for by in [Standing::Shell, Standing::DashC] {
+        let lock_here = std::fs::read(project.join("rwv.lock")).unwrap();
+        commit(&root.join(LIB), &format!("{by:?}"), "here");
+        let (code, said) = here.standing(by, &at, &["lock", "--commit"]);
+        assert_eq!(code, 0, "{said}");
+        let there = blanked(&other.root().display().to_string());
+        let there = there.trim_end();
+        let named = "target: workspace <top>/weave, whose link you are in, not ";
+        assert!(said.contains(&format!("{named}{there} where")), "{said}");
+        assert_ne!(lock_here, std::fs::read(project.join("rwv.lock")).unwrap());
+    }
+    let after = std::fs::read(other.project().join("rwv.lock")).unwrap();
+    assert_eq!(lock_there, after);
+}
+
+/// `..` after a link is the folder above where the link leads.
+#[test]
+fn a_parent_step_after_a_link_is_taken_where_the_link_leads() {
+    let (mut here, other) = (Weave::new(Layout::Plain), Weave::new(Layout::Plain));
+    let at = here.root().join("shortcut");
+    link(&other.root().join("projects/p"), &at);
+    for up in ["shortcut/..", "shortcut/../p"] {
+        let (code, said) = here.placed(&here.root().join(up), &["resolve"]);
+        assert_eq!(code, 0, "{said}");
+        let there = blanked(&other.root().display().to_string());
+        let there = there.trim_end();
+        assert!(said.ends_with(&format!("{there}\n\n")), "{said:?}");
+    }
+    let mut linked = Weave::new(Layout::ProjectLinked);
+    let (code, said) = linked.placed(&linked.project().join(".."), &["resolve"]);
+    assert_ne!(code, 0, "{said}");
+    assert!(said.contains("found above <top>/disk"), "{said}");
+}
+
+/// The place of the workweave `ww` holds a link to the workweave `vv`. Both
+/// the shell and `-C` answer there as in `vv`'s own directory: no verb takes
+/// `vv` under `ww`'s name, and `ww` keeps its record and its folder.
+#[test]
+fn in_a_workweave_replaced_by_a_link_to_another_a_verb_is_in_the_other() {
+    let said = |by: Option<Standing>, last: &[&str]| {
+        let mut w = Weave::new(Layout::Plain);
+        let (ww, vv) = (w.create("ww"), w.create("vv"));
+        let away = w.top.join("away");
+        std::fs::rename(&ww, &away).unwrap();
+        link(&vv, &ww);
+        commit(&vv.join(LIB), "v.txt", "vv");
+        let index = common::index_file_of(w.project());
+        w.said.clear();
+        for args in [&["resolve"][..], &["status"], &["sync"], last] {
+            match by {
+                Some(by) => w.standing(by, &ww, args),
+                None => w.runs(&vv, args),
+            };
+        }
+        let recorded = std::fs::read_to_string(index).unwrap();
+        assert!(recorded.contains("p--ww"), "{recorded}");
+        assert!(away.join(LIB).join(".git").exists());
+        assert!(ww.symlink_metadata().unwrap().is_symlink());
+        let said = std::mem::take(&mut w.said);
+        let answers = said.lines().filter(|line| !line.starts_with("$ "));
+        (answers.map(str::to_owned).collect::<Vec<_>>(), vv.exists())
+    };
+    for last in [
+        &["land"][..],
+        &["land", "--retire"],
+        &["workweave", "delete", "ww"],
+        &["workweave", "delete", "vv"],
+    ] {
+        let in_vv = said(None, last);
+        for by in [Standing::Shell, Standing::DashC] {
+            assert_eq!(said(Some(by), last), in_vv, "{by:?} {last:?}");
+        }
     }
 }

@@ -181,13 +181,17 @@ pub(super) fn goes_with_the_store(common_dir: &Path, path: &Path) -> bool {
     left.any(|(stamp, _)| Stamp::of(path) == Some(stamp)) && !is_held(common_dir)
 }
 
-/// Whether the process that last took the store still runs, by the name it left
-/// in the lock file: for a verb that only reads, which tries no lock.
+/// Whether the process that last took the store still runs. A process that ended
+/// may have left its number to a later one, so the lock is asked too, but only
+/// where the number runs: the question takes a free lock for an instant, which
+/// another process may be asking for.
 pub(super) fn is_held(common_dir: &Path) -> bool {
-    let said = lock_in(common_dir).read_to_string().unwrap_or_default();
+    let at = lock_in(common_dir);
+    let said = at.read_to_string().unwrap_or_default();
     said.lines()
         .rfind(|line| line.starts_with("pid "))
         .is_some_and(|line| !liveness::holder_is_gone(line))
+        && liveness::Running::asks(&at.reported()) != liveness::Runs::No
 }
 
 fn here() -> Vec<Rc<Held>> {

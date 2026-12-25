@@ -137,7 +137,7 @@ fn an_invocation_dir_is_not_minted_outside_cli() {
         &probe(
             r#"
             pub fn mint(p: &Path) -> std::io::Result<InvocationDir> {
-                InvocationDir::resolved(p)
+                InvocationDir::at(p)
             }
             "#,
         ),

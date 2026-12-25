@@ -89,8 +89,14 @@ link, and write only inside the weave. A workweave whose marker was rewritten is
 put right by the next verb you run in it. Members already cloned beside the real
 `projects/` stay there, and are yours to delete.
 
-Run them at the weave's root, in a workweave, or with `rwv -C <weave>`. From
-inside the linked folder itself, rwv still sees only where the link leads.
+### Changed: standing in a link, a verb acts on the workspace the link stands in
+
+From inside a link that stands in one weave or workweave and leads into another,
+such as a clone two weaves share, or with `-C` at such a path, `rwv` acted on
+the one the link leads into, which your prompt never named. A `rwv land` or
+`rwv workweave delete` typed there reached that one. It now acts on the one the
+link stands in, and a `target:` line names both. A link that stands outside
+every weave still means the directory it leads to.
 
 ### Fixed: `rwv push --dry-run` no longer has git pack the repositories it fetches in
 

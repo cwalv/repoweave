@@ -360,14 +360,11 @@ pub fn command_word(path: &Path) -> String {
 /// Git for Windows prints `C:/Users/…`. Held as printed, such a path reaches a
 /// person beside native spellings of the same tree, and a join onto it mixes
 /// both separators. Unix keeps the bytes, as [`weave_relative`] does.
-pub fn printed_path(text: impl AsRef<str>) -> PathBuf {
-    #[cfg(windows)]
-    {
-        PathBuf::from(text.as_ref().replace('/', "\\"))
-    }
-    #[cfg(not(windows))]
-    {
-        PathBuf::from(text.as_ref())
+pub fn printed_path(path: impl AsRef<Path>) -> PathBuf {
+    let path = path.as_ref();
+    match path.to_str() {
+        Some(text) if cfg!(windows) => PathBuf::from(text.replace('/', "\\")),
+        _ => path.to_path_buf(),
     }
 }
 

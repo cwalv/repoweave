@@ -196,9 +196,14 @@ order:
 - *Workspace origin.* With no `-C`, `workspace::acquire_origin_dir()`
   (`src/workspace.rs`) — the only cwd read that feeds resolution; the one
   other reader is `workweave delete`'s step-out probe, which treats the cwd
-  as an open handle to release, never as an origin. With `-C`, the
+  as an open handle to release, never as an origin. The system names the cwd
+  with its links resolved, so where `PWD` is absolute and names the same
+  directory, the cwd is taken in its words. With `-C`, the
   override read from that cwd. Either way the origin is an
-  `cli::operand::InvocationDir`, resolved, which only `crate::cli` can mint.
+  `cli::operand::InvocationDir`, which only `crate::cli` can mint. It is
+  resolved, except where a link in its spelling leads out of the weave the
+  spelling lies in, as a `projects/<project>` kept on another disk does: it is
+  then the weave's resolved root and the names below it as spelled.
   **Resolution never `chdir`s** (`dispatch.rs`); every path is absolute from
   here on: a path argument is an `Operand` in the parsed CLI struct, and
   dispatch locates each one against the `InvocationDir` before it calls a
