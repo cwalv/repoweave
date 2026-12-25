@@ -61,7 +61,8 @@ one once it had compared commits, branches and edits. What it did not compare
 went with the clone: files git ignores, such as a `.env`, work in submodules, and
 commits that this weave's clone only borrowed from it. It now leaves every such
 clone where it stands and prints the command that removes it, for when you need
-nothing in it. Where this weave's clone borrows objects from it, or a link leads
+nothing in it. Until then `rwv doctor` in the other weave reports it as an
+`orphaned-clone`, which `--fix` leaves alone. Where this weave's clone borrows objects from it, or a link leads
 to it, it says so and prints no command. In `--json`,
 `kept` now means that both clones stay. It refuses where it did before, but for a
 clone the two weaves share, below.
