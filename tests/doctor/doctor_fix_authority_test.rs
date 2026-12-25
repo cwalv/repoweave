@@ -1505,6 +1505,10 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
             Findings(&["workweave-tree-integrity/stale-registry-entry"]),
         ),
         (
+            "recorded workweave",
+            Findings(&["workweave-tree-integrity/stale-registry-entry"]),
+        ),
+        (
             "unreadable-workweave-index of project",
             Findings(&["unreadable-workweave-index/rebuildable"]),
         ),
