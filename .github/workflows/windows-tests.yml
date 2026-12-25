@@ -269,7 +269,7 @@ jobs:
 
       # Where git may make links, a tracked link is a link on disk; in the runs above and below it is a file.
       - name: Run the tests of links once more where git makes links
-        if: ${{ !cancelled() && !github.event.inputs.tests }}
+        if: ${{ (success() || failure()) && !github.event.inputs.tests }}
         shell: bash
         run: |
           cp "$RUNNER_TEMP/installer.gitconfig" "$RUNNER_TEMP/links.gitconfig"

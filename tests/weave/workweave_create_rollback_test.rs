@@ -410,6 +410,7 @@ fn a_create_that_fails_late_with_nobody_there_leaves_nothing() {
 fn a_create_over_a_path_too_long_for_git_leaves_nothing_until_it_is_let() {
     let weave = Weave::new("owned");
     let lib = weave.store(LIB);
+    common::LineEndings::Verbatim.pin(&lib);
     let length = |dir: &Path| dir.to_str().unwrap().len();
     let long = "f".repeat(255 - length(&lib) - 1);
     assert!(

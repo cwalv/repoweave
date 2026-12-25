@@ -4518,12 +4518,10 @@ fn a_stale_record_is_dropped_by_the_next_deletion_rule() {
 type Reached = (String, String, String);
 
 #[cfg(not(feature = "jj-engine"))]
-fn discovered() -> std::collections::BTreeSet<Reached> {
+fn discovered(in_part: &std::collections::BTreeSet<&str>) -> std::collections::BTreeSet<Reached> {
     let jobs: Vec<Box<dyn FnOnce() -> Vec<Reached> + Send>> = SHAPES
         .iter()
-        .filter(|shape| {
-            std::env::var("DISCOVER_SHAPE").map_or(true, |only| shape.id.starts_with(&only))
-        })
+        .filter(|shape| in_part.contains(shape.id))
         .flat_map(|shape| {
             phases_of(shape).into_iter().map(move |phase| {
                 Box::new(move || {
@@ -4564,11 +4562,56 @@ fn discovered() -> std::collections::BTreeSet<Reached> {
 
 /// A shape that starts reaching a point gains no cell on its own: this fails
 /// until the row lists it, and until a row stops listing a shape that no
-/// longer reaches the point.
+/// longer reaches the point. In parts, each in the time one test has.
 #[cfg(not(feature = "jj-engine"))]
 #[test]
-fn the_cells_are_exactly_where_the_shapes_reach_the_points() {
-    let found = discovered();
+fn the_cells_are_exactly_where_the_shapes_reach_the_points_part_1() {
+    assert_cells_are_where_reached(1);
+}
+
+#[cfg(not(feature = "jj-engine"))]
+#[test]
+fn the_cells_are_exactly_where_the_shapes_reach_the_points_part_2() {
+    assert_cells_are_where_reached(2);
+}
+
+#[cfg(not(feature = "jj-engine"))]
+#[test]
+fn the_cells_are_exactly_where_the_shapes_reach_the_points_part_3() {
+    assert_cells_are_where_reached(3);
+}
+
+#[cfg(not(feature = "jj-engine"))]
+#[test]
+fn the_cells_are_exactly_where_the_shapes_reach_the_points_part_4() {
+    assert_cells_are_where_reached(4);
+}
+
+#[cfg(not(feature = "jj-engine"))]
+const PARTS: usize = 4;
+
+#[cfg(not(feature = "jj-engine"))]
+#[test]
+fn every_cell_is_of_a_shape_that_one_part_has() {
+    let shapes: Vec<&str> = SHAPES.iter().map(|shape| shape.id).collect();
+    let in_parts: Vec<&str> = (1..=PARTS).flat_map(shapes_of).collect();
+    assert_eq!(in_parts.len(), shapes.len());
+    for (id, _) in POINTS.iter().flat_map(|row| row.cells) {
+        assert!(in_parts.contains(id), "{id}");
+    }
+}
+
+#[cfg(not(feature = "jj-engine"))]
+fn shapes_of(part: usize) -> std::collections::BTreeSet<&'static str> {
+    let every = SHAPES.iter().skip(part - 1).step_by(PARTS);
+    every.map(|shape| shape.id).collect()
+}
+
+#[cfg(not(feature = "jj-engine"))]
+fn assert_cells_are_where_reached(part: usize) {
+    let mut in_part = shapes_of(part);
+    in_part.retain(|id| std::env::var("DISCOVER_SHAPE").map_or(true, |only| id.starts_with(&only)));
+    let found = discovered(&in_part);
     let listed: std::collections::BTreeSet<Reached> = POINTS
         .iter()
         .flat_map(|row| {
@@ -4577,7 +4620,7 @@ fn the_cells_are_exactly_where_the_shapes_reach_the_points() {
             })
         })
         .filter(|(id, point, _)| {
-            std::env::var("DISCOVER_SHAPE").map_or(true, |only| id.starts_with(&only))
+            in_part.contains(id.as_str())
                 && std::env::var("DISCOVER").map_or(true, |only| point.starts_with(&only))
         })
         .collect();

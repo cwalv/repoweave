@@ -21,7 +21,11 @@ doctor standalone_member_repair_test::a_clone_with_a_commit_jj_made_on_no_branch
 doctor unreadable_op_record_test::a_discarded_operations_step_records_are_named_and_released_by_doctor	git	none: a stopped landing files no step records
 doctor unreadable_status_test::workweave_create_refuses_over_a_parent_checkout_that_does_not_read_and_leaves_nothing	jj	holds: doctor unreadable_status_test::workweave_create_says_a_parent_checkout_did_not_read
 doctor unreadable_status_test::workweave_create_says_a_parent_checkout_did_not_read	git	holds: doctor unreadable_status_test::workweave_create_refuses_over_a_parent_checkout_that_does_not_read_and_leaves_nothing
-kill_matrix kill_matrix_test::the_cells_are_exactly_where_the_shapes_reach_the_points	git	none: it holds the table of the git engine's pause points against a run
+kill_matrix kill_matrix_test::the_cells_are_exactly_where_the_shapes_reach_the_points_part_1	git	none: it holds the table of the git engine's pause points against a run
+kill_matrix kill_matrix_test::the_cells_are_exactly_where_the_shapes_reach_the_points_part_2	git	none: it holds the table of the git engine's pause points against a run
+kill_matrix kill_matrix_test::the_cells_are_exactly_where_the_shapes_reach_the_points_part_3	git	none: it holds the table of the git engine's pause points against a run
+kill_matrix kill_matrix_test::the_cells_are_exactly_where_the_shapes_reach_the_points_part_4	git	none: it holds the table of the git engine's pause points against a run
+kill_matrix kill_matrix_test::every_cell_is_of_a_shape_that_one_part_has	git	none: it holds the table of the git engine's pause points against a run
 lib jj	jj	none: unit tests of code built only with the engine; the git engine's code has its own unit tests beside it
 lib oplog	jj	none: unit tests of the operation log, which only a build with the engine writes
 scenario scenario_harness_test::a_carry_met_by_a_save_says_so	jj	holds: scenario scenario_harness_test::a_save_made_while_the_carry_writes_stands_as_a_conflict_with_the_carried_version (the save is kept; the git engine takes it along and has nothing to say)
