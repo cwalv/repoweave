@@ -291,6 +291,7 @@ fn judge(dest: &Path, args: &[PathBuf]) -> anyhow::Result<AdoptPlan> {
             continue;
         };
         for (name, entry) in &index.workweaves {
+            crate::workweave::refuse_another_in_its_place(&source, project, name)?;
             let validation = crate::workweave::validate_registry_entry(
                 &CanonicalPath::of(&source),
                 project,

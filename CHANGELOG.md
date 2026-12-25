@@ -13,6 +13,48 @@ newer releases (seen with git 2.56) also packs refs. The dry run then rewrote
 `packed-refs` and removed the loose ref files, though no ref changed its value.
 It now fetches without that; every other fetch starts it as before.
 
+### Fixed: a `rwv workweave create` that fails takes back only what it made
+
+When `rwv workweave create` failed, for example because a `post-checkout` hook
+exited 1, it deleted the whole workweave directory, and with it whatever you had
+put there while it ran: a file saved beside the checkouts, edits in a checkout
+whose restore point could not be written, a commit made in a checkout on no
+branch. It now takes each checkout out as `rwv workweave delete` does, keeping
+your edits and commits in a restore point or on their branch, and removes beside
+them only what the create wrote itself. Anything else stays where you put it, a
+file under a `disposable` path included. Where a link has taken a checkout's
+place, nothing behind the link is touched. The error names each thing that stays
+and why, each restore point made, also where taking the checkout out then
+failed, and the commands that clear the way for creating the workweave again.
+It no longer sends you to `rwv doctor --fix` where nothing is left to finish.
+A create that fails with nothing of yours in the way still leaves nothing
+behind.
+
+### Fixed: removing a member's checkout takes nothing out through a link
+
+Where you had moved a member's checkout away and put a link in its place, or in
+the place of a directory above it, `rwv member remove <repo> --delete` in a
+workweave emptied what the link led to: the primary's clone, another workweave's
+checkout, or a repository elsewhere, with every file git ignores there. It now
+refuses before it touches anything unless what stands at the path is the
+checkout registered there, and names the link, where it leads and the way on. A
+checkout held by `git worktree lock` is left whole: its files used to go before
+git refused.
+
+A workweave whose own directory is a link is refused too, by
+`rwv workweave delete`, `rwv land --retire` and `rwv member remove --delete`.
+Where a link to another workweave stood there, `rwv workweave delete` deleted
+that other one whole. A workweave moved elsewhere with a link left in its place
+is now refused by name, with the commands that put it back; every other verb
+works in it as before. `rwv doctor --fix` keeps the record of such a workweave
+and says what the link leads to.
+
+Earlier releases also wrote into the index where such a link led, so that two
+workweaves could be recorded at one directory, and deleting the one deleted the
+other even after the link was gone. Deleting either is now refused and
+`rwv doctor` reports it; `rwv doctor --fix` records each at its own directory
+again.
+
 ### Changed: `rwv status` leaves a checkout whose branch moved as it stands
 
 Where something outside a checkout had moved its branch, `rwv status` used to

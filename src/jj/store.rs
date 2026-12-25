@@ -1064,6 +1064,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
     ) -> Result<crate::vcs::Removed, VcsError> {
         let dir = c.dir().to_path_buf();
         let private = c.private_dir()?.to_path_buf();
+        crate::vcs::refuse_through_a_link(&dir, &self.common_dir)?;
         if private == self.common_dir {
             return Err(failed("remove a checkout", "the store lives in it"));
         }
@@ -1151,6 +1152,9 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         let Some((dir, private, making)) = found else {
             return Ok((LinkedRecovered::NothingInterrupted, Effect::none()));
         };
+        if how == RecoverHow::Resolve {
+            crate::vcs::refuse_through_a_link(&dir, &self.common_dir)?;
+        }
         let recovered = match how {
             RecoverHow::Abandon => {
                 Making::end(&private)?;

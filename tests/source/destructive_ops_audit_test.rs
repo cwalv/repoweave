@@ -331,14 +331,15 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "workweave.rs",
         pattern: "remove_dir_all",
-        count: 3,
+        count: 1,
         callers: &[],
-        justification: "(1) CreateRollbackGuard::drop: removes the \
-            partially-built workweave of a failed create. \
-            (2) CreateRollbackGuard::rollback_and_collect_failures: same \
-            intent as (1) but for explicit bail! paths so cleanup failures \
-            can be appended to the returned error; defuses Drop to prevent \
-            double-rollback. (3) delete_workweave: behind the \
+        justification: "remove_tree_outlasting_child_handles, whose callers \
+            are: (1) CreateRollbackGuard::take_back, for a directory of a \
+            failed create that is a [workweave] copy it began and holds \
+            nothing its source does not, a name an integration's tool \
+            generates once the hooks may have run, or rwv's own; anything \
+            else stays and is named, and no checkout goes through it. \
+            (2) delete_workweave: behind the \
             dirty refusal unless --discard-uncommitted, and behind the \
             detached-commits refusal unless the caller holds a \
             DiscardUnlandedConsent — the token minted only from \
@@ -346,8 +347,7 @@ const ALLOWLIST: &[Allowed] = &[
             Both list what is lost first. The branch deletions inside \
             the same verb each additionally hold their own DestroyProof (R3); \
             this entry covers the directory removal only. \
-            (4) runs through remove_tree_outlasting_child_handles, whose \
-            other caller is replace_standalone_member, the `doctor --fix` \
+            (3) replace_standalone_member, the `doctor --fix` \
             arm for standalone-in-workweave: it removes the full clone it \
             renamed aside only after the worktree replacing it was born, \
             and only behind refuse_unless_replaceable, which refuses while \
@@ -359,10 +359,23 @@ const ALLOWLIST: &[Allowed] = &[
     },
     Allowed {
         file: "workweave.rs",
-        pattern: "symlink::remove(",
+        pattern: "remove_file",
         count: 1,
         callers: &[],
-        justification: "materialize_member: unlinks a SYMLINK at a member \
+        justification: "CreateRollbackGuard::take_back: removes a file of a \
+            failed create that is a [workweave] copy it began and holds \
+            nothing its source does not, or rwv's own. Any other file stays \
+            and is named.",
+    },
+    Allowed {
+        file: "workweave.rs",
+        pattern: "symlink::remove(",
+        count: 2,
+        callers: &[],
+        justification: "CreateRollbackGuard::take_back: unlinks a [workweave] \
+            link a failed create began, where it still resolves to that \
+            link's source. \
+            materialize_member: unlinks a SYMLINK at a member \
             slot — the shape older releases gave reference members — before \
             creating the worktree there. symlink::remove unlinks the link \
             itself by its Windows type, never following it, so the canonical \
@@ -472,7 +485,7 @@ const ALLOWLIST: &[Allowed] = &[
         file: "git/linked.rs",
         pattern: "\"worktree\", \"remove\"",
         count: 4,
-        callers: &[("remove_linked", 5), ("drop_gone", 3)],
+        callers: &[("remove_linked", 4), ("drop_gone", 4)],
         justification: "remove_checkout and its recover, under the bracket \
             in the store's shared state. NOTE the `--force`: git removes a \
             DIRTY worktree, so the removal keeps first, in one reported \
@@ -492,26 +505,26 @@ const ALLOWLIST: &[Allowed] = &[
             and from CheckoutRemoval::perform's RegisteredWorktree arm, built \
             only behind the uncommitted-changes and divergence refusals; \
             (2) delete_workweave's project repo, behind the same refusals; \
-            (3) create rollback, CreateRollbackGuard::drop and \
-            rollback_and_collect_failures, over the worktrees this create \
-            registered moments earlier; (4) create's pre-create orphan prune, \
+            (3) create rollback, CreateRollbackGuard::take_out, over the \
+            checkouts this create began to make, each viewed again right \
+            before, one a write left interrupted recovered first by the \
+            per-path rule (keeping what was written since); where either \
+            refuses, the checkout stays and is named; (4) create's pre-create orphan prune, \
             reached only where workweave_dir does not exist, so its \
             `worktree_path.exists()` guard is false for every pair; (5) rwv \
             abort's removal of a checkout the landing made \
             (sync::run_step, AbortStep::RemoveMade), only one the record \
             journals as made by this landing, holding no operation in \
-            progress, ignored file or uncommitted change; (6) create \
-            rollback's remove_interrupted_under, only for a create or remove \
-            under the workweave being rolled back whose marker stands with no \
-            live holder, recovered first by the per-path rule (keeping what \
-            was written since) and removed only where recover finished it. \
+            progress, ignored file or uncommitted change. \
             The fourth site is RegistrationRepair::DropGone, WITHOUT \
             `--force`, only after it read the registration as unlocked and \
             found nothing at its path, so git drops the administrative entry \
             alone. Its callers are workweave::drop_gone (materialize_member \
             and create_workweave, for the slot they are about to fill, and \
             prune_registrations_under, for registrations at or inside a \
-            directory its caller removed or never made), check's \
+            directory its caller removed or never made, and the rollback of \
+            a failed create, for those at or inside a checkout it made, the \
+            commits none but that registration holds kept first), check's \
             fix_state_hygiene for a stale-checkout-registration finding, and \
             check::forget_gone_workspace under `--forget-gone-workspace`.",
     },

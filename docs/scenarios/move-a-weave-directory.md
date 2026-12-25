@@ -38,7 +38,7 @@ rwv explain dangling-primary
 $ rwv doctor
 [warning: workweave-tree-integrity/foreign-primary] core: <sandbox>/.workweaves/app--feat: marker `primary` (`<sandbox>/ws`) does not match this workspace; this workweave may have been copied from another machine, or this weave root moved and `rwv doctor --fix` carries it
 [warning: provenance/placement-disagreement] core: app: github/acme/lib: recorded at `github/acme/lib`, but its URL places at `local/.tmp<id>/github_acme_lib` under the canonical layout (report-only; to converge, run `rwv member place github/acme/lib`, which moves the checkout unless it is already there, re-keys the entry and carries its pin — a `reference` or `fork` role exempts this comparison)
-[warning: workweave-tree-integrity/stale-registry-entry] core: 1 stale-registry-entry finding — registered workweave path that no longer round-trips; `rwv doctor --fix` carries a workweave whose weave root moved and prunes the rest; per-item detail: `rwv doctor --json`
+[warning: workweave-tree-integrity/stale-registry-entry] core: 1 stale-registry-entry finding — registered workweave path that no longer round-trips; `rwv doctor --fix` carries a workweave whose weave root moved, records one listed at another's directory at its own again, and prunes the rest; per-item detail: `rwv doctor --json`
 [warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: <sandbox>/moved/projects/app/app.code-workspace; run rwv doctor --fix to regenerate
 target: project app (.rwv-active)
 doctor: scanning 2 checkout(s) for drift...

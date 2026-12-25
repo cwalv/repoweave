@@ -1511,6 +1511,9 @@ pub fn run_remove(
     ctx: &WorkspaceContext,
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
+    if removal.deletes_checkout() {
+        crate::workweave::refuse_in_a_linked_workweave(ctx)?;
+    }
     let views = &crate::views::Views::new();
     let (project, project_dir) = find_project(ctx)?;
     crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;

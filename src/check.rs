@@ -4371,6 +4371,30 @@ fn scan_registry_reconciliation(
                     continue;
                 }
             }
+            let linked = crate::workweave::LinkedPlace::of(ws_root, &project, name);
+            let linked = linked.ok().flatten().filter(|at| !at.leads_home());
+            let owner = index
+                .as_ref()
+                .and_then(|idx| idx.owner_among_sharing(&project, name))
+                .filter(|owner| *owner != name);
+            let anothers = linked.map(|at| at.describe()).or_else(|| {
+                let owner = owner?.as_str();
+                Some(format!(
+                    "the directory is recorded for workweave `{owner}` too, and is its"
+                ))
+            });
+            if let Some(reason) = anothers {
+                violations.push(CheckViolation::WorkweaveTreeIntegrity {
+                    workweave_dir: path.as_path().to_path_buf(),
+                    sub_kind: WorkweaveTreeIntegrityKind::StaleRegistryEntry {
+                        project: project.clone(),
+                        workweave_name: name.clone(),
+                        recorded_path: path.as_path().to_path_buf(),
+                        reason,
+                    },
+                });
+                continue;
+            }
             let validation =
                 crate::workweave::validate_registry_entry(&primary, &project, path.as_path());
             match validation {
@@ -4930,6 +4954,9 @@ pub enum StaleEntryFix {
     /// The directory is still a worktree of the project clone: its marker
     /// was written again from the entry.
     MarkerRestored,
+    /// The entry named another workweave's directory: it names the one its own
+    /// checkouts are registered in again, whatever stands there now.
+    PutBack(PathBuf),
     /// Nothing the entry names is left to restore: the entry was removed.
     Pruned,
 }
@@ -4941,13 +4968,28 @@ pub enum StaleEntryFix {
 /// Called by `rwv doctor --fix` for each `StaleRegistryEntry` finding.
 /// Idempotent.
 pub fn fix_stale_registry_entry(
+    views: &crate::views::Views,
     ws_root: &Path,
     project: &crate::manifest::ProjectName,
     workweave_name: &WorkweaveName,
 ) -> anyhow::Result<StaleEntryFix> {
+    let index = crate::workweave_index::read(ws_root, project)?.unwrap_or_default();
+    if index
+        .owner_among_sharing(project, workweave_name)
+        .is_some_and(|owner| owner != workweave_name)
+    {
+        let recorded = index.workweaves[workweave_name].path.as_path();
+        let own = crate::workweave::registered_place(views, ws_root, project, workweave_name)?;
+        let Some(own) = own.filter(|own| own != recorded) else {
+            crate::workweave_index::forget_workweave(ws_root, project, workweave_name)?;
+            return Ok(StaleEntryFix::Pruned);
+        };
+        crate::workweave_index::put_back(ws_root, project, workweave_name, &own)?;
+        return Ok(StaleEntryFix::PutBack(own));
+    }
+    crate::workweave::refuse_a_linked_workweave(ws_root, project, workweave_name)?;
     let primary = CanonicalPath::of(ws_root);
-    let entry = crate::workweave_index::read(ws_root, project)?
-        .and_then(|index| index.workweaves.get(workweave_name).cloned());
+    let entry = index.workweaves.get(workweave_name).cloned();
     if let Some(entry) = &entry {
         if crate::workspace::restore_marker_of_entry(&primary, project, workweave_name, entry)? {
             return Ok(StaleEntryFix::MarkerRestored);
@@ -5116,13 +5158,12 @@ fn classify_weave_root_identity(
         .ok()
         .flatten()
         .and_then(|idx| {
-            idx.workweaves
-                .into_iter()
-                .find(|(_, entry)| entry.path == *root_id)
+            let (name, _) = idx.entry_at(root_id.as_path())?;
+            Some(name.clone())
         });
 
     match recorded {
-        Some((workweave_name, _)) => Some(CheckViolation::WeaveRootIdentityConflict {
+        Some(workweave_name) => Some(CheckViolation::WeaveRootIdentityConflict {
             root: root.to_path_buf(),
             pointer_project,
             sub_kind: WeaveRootIdentityConflictKind::RegisteredWorkweave {
@@ -8824,7 +8865,8 @@ impl CollapsedClass {
             Self::StaleRegistryEntry => format!(
                 "{n} stale-registry-entry finding{s} — registered workweave \
                  path{s} that no longer round-trip{verb}; `{fix}` \
-                 carries a workweave whose weave root moved and prunes the rest",
+                 carries a workweave whose weave root moved, records one listed \
+                 at another's directory at its own again, and prunes the rest",
                 verb = if n == 1 { "s" } else { "" },
             ),
             Self::StaleCheckoutRegistration => format!(
@@ -12019,7 +12061,8 @@ fn apply_finding_repairs(
                     },
                 ..
             } => {
-                let outcome = fix_stale_registry_entry(ctx.primary_path(), project, workweave_name);
+                let outcome =
+                    fix_stale_registry_entry(views, ctx.primary_path(), project, workweave_name);
                 match outcome {
                     Ok(StaleEntryFix::MarkerRestored) => {
                         outln!(
@@ -12028,6 +12071,17 @@ fn apply_finding_repairs(
                             workweave_name,
                             recorded_path.display(),
                             project
+                        );
+                        true
+                    }
+                    Ok(StaleEntryFix::PutBack(own)) => {
+                        outln!(
+                            "[fixed] core: recorded workweave `{}` of project `{}` at {}, where \
+                             its checkouts are registered, and no longer at {}",
+                            workweave_name,
+                            project,
+                            own.display(),
+                            recorded_path.display()
                         );
                         true
                     }

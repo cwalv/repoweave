@@ -76,18 +76,119 @@ pub struct WorkweaveIndex {
 
 /// One recorded workweave: its directory and the workspace it was forked from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "RecordedWorkweave", into = "RecordedWorkweave")]
 pub struct IndexedWorkweave {
     pub path: CanonicalPath,
     pub parent: CanonicalPath,
+    /// Where the directory was put. `path` is what stands there now, which is
+    /// another directory where a link has taken its place.
+    place: PathBuf,
+}
+
+/// An [`IndexedWorkweave`] as the index file holds it.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordedWorkweave {
+    path: PathBuf,
+    parent: CanonicalPath,
+}
+
+impl From<RecordedWorkweave> for IndexedWorkweave {
+    fn from(recorded: RecordedWorkweave) -> Self {
+        let RecordedWorkweave { path, parent } = recorded;
+        let place = match (path.parent(), path.file_name()) {
+            (Some(container), Some(dir)) => CanonicalPath::of(container).as_path().join(dir),
+            _ => path,
+        };
+        let path = CanonicalPath::of(&place);
+        Self {
+            path,
+            parent,
+            place,
+        }
+    }
+}
+
+impl From<IndexedWorkweave> for RecordedWorkweave {
+    fn from(IndexedWorkweave { parent, place, .. }: IndexedWorkweave) -> Self {
+        let path = place;
+        Self { path, parent }
+    }
+}
+
+impl IndexedWorkweave {
+    fn new(path: CanonicalPath, parent: CanonicalPath) -> Self {
+        let place = path.as_path().to_path_buf();
+        Self {
+            path,
+            parent,
+            place,
+        }
+    }
+
+    /// The link that stands where the directory was put.
+    pub(crate) fn link(&self) -> Option<&Path> {
+        Some(self.place.as_path()).filter(|place| crate::vcs::is_a_link(place))
+    }
 }
 
 impl WorkweaveIndex {
-    /// The recorded entry whose directory is `dir`.
+    /// The recorded entry whose directory is `dir`. Of several, it is the one
+    /// put there, before those a link has come to stand for; and among those
+    /// put there the one the marker names, or none where it names no one.
     pub fn entry_at(&self, dir: &Path) -> Option<(&WorkweaveName, &IndexedWorkweave)> {
-        self.workweaves
+        let mut here: Vec<_> = self
+            .workweaves
             .iter()
-            .find(|(_, entry)| entry.path.same_directory(dir))
+            .filter(|(_, entry)| entry.path.same_directory(dir))
+            .collect();
+        if here.iter().any(|(_, entry)| entry.link().is_none()) {
+            here.retain(|(_, entry)| entry.link().is_none());
+        }
+        if here.len() > 1 {
+            let marker = crate::workspace::WorkweaveMarker::read(dir).ok().flatten();
+            here.retain(|(name, _)| marker.as_ref().is_some_and(|m| m.name() == *name));
+        }
+        here.pop()
+    }
+
+    /// The workweaves recorded at one directory with `name`, itself among them,
+    /// or none where `name` is there alone.
+    pub(crate) fn sharing_with(&self, name: &WorkweaveName) -> Vec<&WorkweaveName> {
+        let Some(entry) = self.workweaves.get(name).filter(|e| e.link().is_none()) else {
+            return Vec::new();
+        };
+        let mut sharing = Vec::new();
+        for (other, at) in &self.workweaves {
+            if at.link().is_none() && at.path.same_directory(entry.path.as_path()) {
+                sharing.push(other);
+            }
+        }
+        if sharing.len() == 1 {
+            sharing.clear();
+        }
+        sharing
+    }
+
+    /// Which of the workweaves sharing a directory with `name` it is: the one
+    /// its marker names, else the one the directory is called after.
+    pub(crate) fn owner_among_sharing(
+        &self,
+        project: &ProjectName,
+        name: &WorkweaveName,
+    ) -> Option<&WorkweaveName> {
+        let sharing = self.sharing_with(name);
+        let dir = self.workweaves.get(name)?.path.as_path();
+        let called = |of: &WorkweaveName| {
+            let (project, name) = (project.clone(), of.clone());
+            let flat = crate::manifest::WorkweaveId { project, name }.flat();
+            dir.file_name().is_some_and(|dir| dir == flat.as_str())
+        };
+        let by_marker = self.entry_at(dir).map(|(name, _)| name);
+        by_marker
+            .filter(|name| sharing.contains(name))
+            .or_else(|| sharing.iter().find(|name| called(name)).copied())
+            .or_else(|| sharing.first().copied())
     }
 }
 
@@ -326,10 +427,7 @@ fn listing(
             .map(|(name, path, parent)| {
                 (
                     name.clone(),
-                    IndexedWorkweave {
-                        path: path.clone(),
-                        parent: parent.clone(),
-                    },
+                    IndexedWorkweave::new(path.clone(), parent.clone()),
                 )
             })
             .collect(),
@@ -581,11 +679,34 @@ pub fn record_workweave_waiting(
 ) -> anyhow::Result<bool> {
     IndexClaim::hold(primary_root, project, |claim| {
         let mut index = read_for_edit(claim)?.unwrap_or_default();
-        index
-            .workweaves
-            .insert(name.clone(), IndexedWorkweave { path, parent });
+        match index.workweaves.get_mut(name) {
+            Some(entry) if entry.path == path => entry.parent = parent,
+            _ => {
+                let entry = IndexedWorkweave::new(path, parent);
+                index.workweaves.insert(name.clone(), entry);
+            }
+        }
         write(claim, &index)?;
         Ok(claim.waited())
+    })
+}
+
+/// Record `name` at `place` in the place of where its entry has it. A link that
+/// stands at `place` is not followed.
+pub(crate) fn put_back(
+    primary_root: &Path,
+    project: &ProjectName,
+    name: &WorkweaveName,
+    place: &Path,
+) -> anyhow::Result<()> {
+    IndexClaim::hold(primary_root, project, |claim| {
+        let mut index = read_for_edit(claim)?.unwrap_or_default();
+        let Some(entry) = index.workweaves.get_mut(name) else {
+            return Ok(());
+        };
+        let (path, parent) = (place.to_path_buf(), entry.parent.clone());
+        *entry = RecordedWorkweave { path, parent }.into();
+        write(claim, &index)
     })
 }
 
@@ -823,6 +944,37 @@ mod tests {
             CanonicalPath::of(primary),
         )
         .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_write_keeps_each_recorded_place_and_the_two_fields_of_an_entry() {
+        let tmp = crate::tempdir().unwrap();
+        let root = CanonicalPath::of(tmp.path()).into_path_buf();
+        let project = make_project(&root, "web-app");
+        for dir in ["standing", "elsewhere"] {
+            std::fs::create_dir(root.join(dir)).unwrap();
+        }
+        std::os::unix::fs::symlink(root.join("elsewhere"), root.join("linked")).unwrap();
+        let entry = |dir: &str| serde_json::json!({ "path": root.join(dir), "parent": root });
+        let mut held = serde_json::json!({ "workweaves": {
+            "gone": entry("gone"),
+            "linked": entry("linked"),
+            "standing": entry("standing"),
+        } });
+        let file = new_index_file(&root, &project);
+        file.publish(held.to_string().as_bytes()).unwrap();
+
+        let read_back = read(&root, &project).unwrap().unwrap();
+        record(&root, &project, "another");
+
+        let elsewhere = &read_back.workweaves[&name("linked")].path;
+        assert_eq!(elsewhere.as_path(), root.join("elsewhere"));
+        held["workweaves"]["another"] =
+            serde_json::json!({ "path": at("/c/web-app--another"), "parent": root });
+        let written: serde_json::Value =
+            serde_json::from_str(&file.read_to_string().unwrap()).unwrap();
+        assert_eq!(written, held);
     }
 
     #[test]

@@ -1000,7 +1000,8 @@ the workweave's marker holds.
 valid workweave: missing directory, missing or unreadable marker, a marker that
 names another primary or project or a different parent than the entry records.
 This covers both "deleted out of band with the registry left behind" and "the
-marker was lost or edited".
+marker was lost or edited". So is one recorded at the directory of another
+workweave, and one in whose place a link stands that leads to something else.
 
 **What to do:** `rwv doctor --fix`. Where the weave root moved, so that the
 marker names a root that is gone, `--fix` first carries each workweave the
@@ -1015,7 +1016,11 @@ still exists as a weave is another workspace, and its workweaves are left
 alone. Where the directory is still a worktree of
 the project clone, it writes the marker again from the entry and the worktree
 relation (`primary`, `project` and the `parent` the entry keeps). Where nothing
-the entry names is left, it removes the entry. A missing directory the project
+the entry names is left, it removes the entry. Of two workweaves recorded at one
+directory, it keeps the entry of the one the marker names, and records the other
+where the project's or a member's clone registers a checkout on its branch, or
+removes its entry where none does; no branch, checkout or marker changes. Behind
+a link it changes nothing: take the link away first. A missing directory the project
 clone still registers a worktree inside is not reported here: its registrations
 are [`workweave-directory-gone`](#workweave-directory-gone), and the entry stays
 with them. A verb that does not destroy

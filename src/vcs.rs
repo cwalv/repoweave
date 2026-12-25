@@ -813,6 +813,73 @@ impl fmt::Display for VcsErrorKind {
     }
 }
 
+/// The first link on the way to `path`, or at it. Every workspace is resolved
+/// before a verb acts in it, so a link here has come since, or stands below
+/// the workspace's root.
+pub(crate) fn link_on_the_way(path: &Path) -> Option<PathBuf> {
+    directories_on_the_way(path).find(|at| is_a_link(at))
+}
+
+/// Each directory from the top to `path`, itself included. A drive alone names
+/// the current directory on it, and a path that ends in a separator is read
+/// through its last link: neither is among them.
+fn directories_on_the_way(path: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    let mut at = PathBuf::new();
+    path.components().filter_map(move |part| {
+        at.push(part);
+        matches!(part, std::path::Component::Normal(_)).then(|| at.clone())
+    })
+}
+
+/// Whether a link stands at `at`. Windows reads a volume mounted in a folder as
+/// one too, though the folder is then the directory's only name.
+pub(crate) fn is_a_link(at: &Path) -> bool {
+    use crate::path_spelling::resolve;
+    at.is_symlink()
+        && leads_away(
+            at,
+            resolve(at).ok(),
+            at.parent().and_then(|p| resolve(p).ok()),
+        )
+}
+
+fn leads_away(at: &Path, to: Option<PathBuf>, above: Option<PathBuf>) -> bool {
+    match (to, above, at.file_name()) {
+        (Some(to), Some(above), Some(name)) => to != above.join(name),
+        _ => true,
+    }
+}
+
+/// `link` and where it leads.
+pub(crate) fn a_link_stands(link: &Path) -> String {
+    let to = crate::path_spelling::resolve(link).or_else(|_| std::fs::read_link(link));
+    let to = to.unwrap_or_default();
+    format!(
+        "a link stands at {}, leading to {}",
+        link.display(),
+        to.display()
+    )
+}
+
+/// Refuse to write or remove at the checkout `dir` of the store at
+/// `common_dir` through a link.
+pub(crate) fn refuse_through_a_link(dir: &Path, common_dir: &Path) -> Result<(), VcsError> {
+    let Some(link) = link_on_the_way(dir) else {
+        return Ok(());
+    };
+    Err(VcsError::Failed {
+        what: format!("remove the checkout at {}", dir.display()),
+        detail: format!(
+            "{}. Nothing behind it was touched. Take the link away (`rm {}`); \
+             `rwv -C {} doctor --fix` then drops the record of the checkout that stood there",
+            a_link_stands(&link),
+            crate::workspace::quoted(&link),
+            crate::workspace::quoted(common_dir.parent().unwrap_or(common_dir))
+        ),
+        ran: false,
+    })
+}
+
 impl VcsError {
     /// A write at `repo` that did `effect` and then failed with `cause`: the
     /// caller applies the effect, and the failure is still reported.
@@ -3562,5 +3629,32 @@ mod tests {
             DerivedContentPolicy::keep_target_side(),
             DerivedContentPolicy::vcs_default()
         );
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    #[test]
+    fn each_directory_asked_for_a_link_is_below_a_root() {
+        let tmp = crate::tempdir().unwrap();
+        let asked: Vec<PathBuf> = directories_on_the_way(&tmp.path().join("a").join("")).collect();
+        assert!(asked
+            .iter()
+            .all(|at| at.is_absolute() && at.parent().is_some()));
+        assert_eq!(asked.last(), Some(&tmp.path().join("a")));
+    }
+
+    #[test]
+    fn a_folder_that_resolves_to_itself_is_no_link() {
+        let (above, at) = (PathBuf::from("weave"), PathBuf::from("weave/mounted"));
+        assert!(!leads_away(&at, Some(at.clone()), Some(above.clone())));
+        assert!(leads_away(
+            &at,
+            Some("elsewhere".into()),
+            Some(above.clone())
+        ));
+        assert!(leads_away(&at, None, Some(above)));
     }
 }

@@ -496,29 +496,6 @@ impl Views {
         recovered
     }
 
-    /// Core deleted the directory `dir`: each checkout the store `store`
-    /// belongs to records at or inside it is gone, and nothing is held of
-    /// any of them.
-    pub fn removed_directory(
-        &self,
-        vcs: &dyn Vcs,
-        store: &Path,
-        dir: &Path,
-    ) -> Result<(), VcsError> {
-        let under = CanonicalPath::of(dir);
-        let mut held = self.lock();
-        held.checkouts.retain(|at, _| !under.contains(at));
-        let seen = &mut held.store(vcs, store)?.seen;
-        let mut checkouts = seen.checkouts.clone();
-        for reg in &mut checkouts {
-            if under.contains(&CanonicalPath::of(&reg.dir)) {
-                reg.gone = true;
-            }
-        }
-        Arc::make_mut(seen).apply(&Effect::Checkouts(checkouts));
-        Ok(())
-    }
-
     /// [`crate::vcs::CheckoutOps::release_unreachable`] in the checkout at
     /// `dir`, taking the view it reads after; whether it released `holder`.
     pub fn release_unreachable(

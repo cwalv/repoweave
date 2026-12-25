@@ -96,9 +96,30 @@ fn holds_nothing(dir: &Path) -> Result<bool, VcsError> {
     }
 }
 
+/// Refuse where what stands at `dir` is not the linked checkout registered
+/// there: a store's home, another place's checkout, or a link to any.
+fn require_registered_at(dir: &Path, common_dir: &Path) -> Result<(), VcsError> {
+    crate::vcs::refuse_through_a_link(dir, common_dir)?;
+    let recorded = match super::git_dir_link(dir) {
+        Some(super::GitDirLink::Linked(private)) => std::fs::read_to_string(private.join("gitdir"))
+            .ok()
+            .map(|named| private.join(super::printed_path(named.trim()))),
+        _ => None,
+    };
+    match recorded.as_deref().and_then(Path::parent) {
+        Some(at) if CanonicalPath::of(at).same_directory(dir) => Ok(()),
+        _ => Err(VcsError::Failed {
+            what: format!("remove the checkout at {}", dir.display()),
+            detail: "what stands there is not the checkout registered there".to_owned(),
+            ran: false,
+        }),
+    }
+}
+
 /// Delete everything in `dir` but the link to its store, so a kill leaves a
 /// checkout git can still read.
-fn delete_all_but_link(dir: &Path) -> Result<(), VcsError> {
+fn delete_all_but_link(dir: &Path, common_dir: &Path) -> Result<(), VcsError> {
+    require_registered_at(dir, common_dir)?;
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -334,6 +355,17 @@ pub(super) fn create(
     })
 }
 
+fn refuse_locked(dir: &Path, locked: bool) -> Result<(), VcsError> {
+    if !locked {
+        return Ok(());
+    }
+    Err(VcsError::Failed {
+        what: format!("remove the checkout at {}", dir.display()),
+        detail: "git worktree lock holds it".to_owned(),
+        ran: false,
+    })
+}
+
 pub(super) fn remove(
     run_in: &Path,
     common_dir: &Path,
@@ -342,6 +374,7 @@ pub(super) fn remove(
     step: Option<&RecordKey>,
 ) -> Result<Removed, VcsError> {
     let dir = c.dir().to_path_buf();
+    require_registered_at(&dir, common_dir)?;
     let run_in = outside_of(&dir, run_in, common_dir);
     let key = key_dir(common_dir, &dir)?;
     let (mut bracket, now) = Bracket::open(
@@ -354,6 +387,7 @@ pub(super) fn remove(
     if now.interrupted.is_some() {
         return Err(bracket.refuse(Why::Interrupted, now));
     }
+    refuse_locked(&dir, c.private_dir()?.join("locked").exists())?;
     let own_hold = CheckoutHold::take(&dir, c.private_dir()?)?;
     let head = now.on.commit().cloned();
     let branch = now.on.branch().cloned();
@@ -399,7 +433,7 @@ pub(super) fn remove(
     crate::test_pause::point("remove-marked");
     drop(own_hold);
     drop(c);
-    delete_all_but_link(&dir)?;
+    delete_all_but_link(&dir, common_dir)?;
     let dir_arg = GitArg::from_path(&dir, "worktree path")?;
     led(
         &mut bracket,
@@ -452,10 +486,11 @@ pub(super) fn recover(
         bracket.unmark()?;
         return Ok(LinkedRecovered::Abandoned);
     }
+    crate::vcs::refuse_through_a_link(dir, common_dir)?;
     match marker.intent.clone() {
         Intent::CreateCheckout { at, .. } => finish_create(run_in, dir, bracket, &marker, &at),
         Intent::RemoveCheckout { kept, .. } => {
-            finish_remove(run_in, dir, bracket, &marker, kept.as_ref())
+            finish_remove((run_in, common_dir), dir, bracket, &marker, kept.as_ref())
         }
         Intent::BringUp { .. }
         | Intent::Advance { .. }
@@ -525,7 +560,7 @@ fn finish_create(
 }
 
 fn finish_remove(
-    run_in: &Path,
+    (run_in, common_dir): (&Path, &Path),
     dir: &Path,
     mut bracket: Bracket,
     marker: &Marker,
@@ -536,7 +571,11 @@ fn finish_remove(
         bracket.unmark()?;
         return Ok(LinkedRecovered::Finished { kept: None, held });
     };
+    refuse_locked(dir, record.locked)?;
     let linked = store_path_in(dir).exists();
+    if linked {
+        require_registered_at(dir, common_dir)?;
+    }
     let mut kept: Option<Backup> = None;
     if linked {
         let head = head_of(dir);
@@ -567,7 +606,7 @@ fn finish_remove(
             )?;
             kept = Some(backup);
         }
-        delete_all_but_link(dir)?;
+        delete_all_but_link(dir, common_dir)?;
         let dir_arg = GitArg::from_path(dir, "worktree path")?;
         led(
             &mut bracket,

@@ -264,6 +264,9 @@ pub fn resolve_resumed(
     stated: crate::one_run_take::Stated,
     retire: bool,
 ) -> anyhow::Result<Request> {
+    if retire {
+        crate::workweave::refuse_in_a_linked_workweave(ctx)?;
+    }
     let project = ctx.require_bound_project()?.clone();
     let dir = project_dir(ctx.active_path(), &project);
     let vcs = project_vcs();
