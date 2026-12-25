@@ -94,6 +94,8 @@ Schema:
 ## Exit codes
 
 - `0` — every repository was left.
+- `3` — `--all` left every repository but those a link leads to in another
+  workspace, each named with its link (`not_left` under `--json`).
 - `1` — refused, and nothing was changed (see the tokens below); or a step failed,
   and the same line finishes the run.
 
@@ -117,6 +119,9 @@ rwv leave --all
 - `unfinished-verb`, `unreadable-log-entry` — rwv's log of operations shows a verb
   of the weave begun and not finished, or an entry that this rwv cannot read. The
   message prints what ends it.
+- `shared-clone-referenced` — a link leads to the repository in another workspace.
+  Nothing there is changed: run `rwv leave` in that workspace, or `rwv leave --all`
+  here, which goes past it.
 - `clone-topology` — the directory is a linked checkout of a repository outside
   this weave.
 - `missing-canonical-clone` — no repository stands at a path named.

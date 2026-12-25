@@ -96,7 +96,7 @@ use repoweave::integrations::GoWork;
 use repoweave::integrations::NpmWorkspaces;
 use repoweave::leave::{
     BeforeConflictOutput, BranchMadeOutput, InConflictOutput, JjListedCommitOutput, KeptOutput,
-    LeaveJsonOutput, LeftRepoOutput, LEAVE_SCHEMA_URL,
+    LeaveJsonOutput, LeftRepoOutput, NotLeftOutput, LEAVE_SCHEMA_URL,
 };
 use repoweave::log::{LogCommit, LogEndpoint, LogJsonOutput, LogRepo, LOG_SCHEMA_URL};
 use repoweave::manifest::{ProjectName, WorkweaveId, WorkweaveName};
@@ -458,6 +458,7 @@ fn leave_corpus() -> Vec<(&'static str, Value)> {
                     vec![in_conflict(Some(before))],
                     Vec::new(),
                 )],
+                not_left: Vec::new(),
                 log_removed: false,
             }),
         ),
@@ -466,6 +467,10 @@ fn leave_corpus() -> Vec<(&'static str, Value)> {
             value(LeaveJsonOutput {
                 schema_url: LEAVE_SCHEMA_URL.to_owned(),
                 repos: vec![left(Vec::new(), vec![in_conflict(None)], vec![kept])],
+                not_left: vec![NotLeftOutput {
+                    path: "github/acme/shared".to_owned(),
+                    why: "a link leads to it in another workspace".to_owned(),
+                }],
                 log_removed: true,
             }),
         ),

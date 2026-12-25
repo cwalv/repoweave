@@ -2965,7 +2965,8 @@ it stands in another weave, or it is also the clone at another path that a
 project of this weave lists. Or the `rwv.toml` of a project of this weave does
 not read, or a link under `projects/` leads nowhere, as on a disk that is not
 mounted, so that nothing says whether the project lists the clone. In a
-workweave, a link stands anywhere on the way to the checkout. Nothing is changed.
+workweave, a link stands anywhere on the way to the checkout. Or `rwv leave`
+names a repository that a link leads to in another workspace. Nothing is changed.
 
 **Why.** One clone can serve several projects. Deleting it because one project
 dropped the repo would break the others without their asking. What stands behind
@@ -2978,6 +2979,8 @@ stands, or where a project does not read: mend its `rwv.toml`, mount its disk, o
 take away a link that leads nowhere for good. A clone on another disk that only
 this weave uses goes as asked, and where the member's own path is a link at the
 primary, only that link goes, unless another above it leads into another weave.
+To leave a repository of another workspace, run `rwv leave` there; `rwv leave
+--all` here goes past it.
 
 ### `shared-name-contested`
 

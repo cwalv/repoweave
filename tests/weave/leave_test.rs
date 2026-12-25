@@ -735,3 +735,69 @@ mod on_jj {
         }
     }
 }
+
+/// Put a link at `at` in `ours` to what `theirs` has there.
+fn lead_to(ours: &Weave, theirs: &Weave, at: &str) -> PathBuf {
+    let link = ours.at(at);
+    std::fs::rename(&link, ours.root().with_file_name("moved")).unwrap();
+    let to = repoweave::symlink::LinkTarget::Directory;
+    repoweave::symlink::create(&theirs.at(at), &link, to).unwrap();
+    link
+}
+
+/// What stands in the weave and its workweave, a line of rwv's log among it.
+fn all_of(weave: &Weave) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    everything(weave.root().parent().unwrap())
+}
+
+#[test]
+fn a_repository_behind_a_link_into_another_weave_is_not_left() {
+    for at in ["github", "github/acme", LIB, PROJECT] {
+        let (ours, theirs) = (weave(), weave());
+        logged(&theirs.at(LIB));
+        logged(&theirs.at(PROJECT));
+        let link = lead_to(&ours, &theirs, at);
+        let before = all_of(&theirs);
+        let named = if at == PROJECT { PROJECT } else { LIB };
+
+        let out = run(&["leave", named], ours.root());
+
+        let said = refused(&out, RefusalKind::SharedCloneReferenced);
+        assert!(common::names_path(&said, &link), "{at}: {said}");
+        assert!(common::names_path(&said, theirs.root()), "{at}: {said}");
+        assert_unchanged(&before, theirs.root().parent().unwrap(), &said);
+
+        let out = run(&["leave", "--all", "--json"], ours.root());
+
+        assert_eq!(out.status.code(), Some(3), "{}", describe(&out));
+        let said: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let paths = |of: &str| -> Vec<String> {
+            let repos = said[of].as_array().unwrap().iter();
+            repos
+                .map(|repo| repo["path"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let (theirs_stay, ours_go): (Vec<_>, Vec<_>) = [APP, LIB, PROJECT]
+            .into_iter()
+            .partition(|repo| *repo == at || repo.starts_with(&format!("{at}/")));
+        assert_eq!(paths("not_left"), theirs_stay, "{at}: {said}");
+        assert_eq!(paths("repos"), ours_go, "{at}: {said}");
+        assert_unchanged(&before, theirs.root().parent().unwrap(), &said.to_string());
+
+        succeed(&["leave", named], theirs.root());
+        assert_eq!(refs(&theirs.at(named), "refs/rwv/log"), "", "{at}");
+    }
+}
+
+#[test]
+fn a_repository_of_this_weave_alone_on_another_disk_is_left() {
+    let weave = weave();
+    let (link, disk) = (weave.at("github"), weave.root().with_file_name("disk"));
+    std::fs::rename(&link, &disk).unwrap();
+    repoweave::symlink::create(&disk, &link, repoweave::symlink::LinkTarget::Directory).unwrap();
+    logged(&weave.at(LIB));
+
+    succeed(&["leave", LIB], weave.root());
+
+    assert_eq!(refs(&weave.at(LIB), "refs/rwv/log"), "");
+}

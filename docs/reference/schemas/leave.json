@@ -6,6 +6,7 @@
   "required": [
     "$schema",
     "log_removed",
+    "not_left",
     "repos"
   ],
   "properties": {
@@ -15,6 +16,13 @@
     "log_removed": {
       "description": "Whether the weave's log of operations was removed, which `--all` does. An entry stays where another rwv began a verb while this one ran.",
       "type": "boolean"
+    },
+    "not_left": {
+      "description": "The repositories that `--all` did not leave, since a link leads to them in another workspace. Empty exactly when the exit status is `0`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/NotLeftOutput"
+      }
     },
     "repos": {
       "description": "The repositories left, sorted by path.",
@@ -200,6 +208,24 @@
             "string",
             "null"
           ]
+        }
+      }
+    },
+    "NotLeftOutput": {
+      "description": "A repository of another workspace, which nothing was written in.",
+      "type": "object",
+      "required": [
+        "path",
+        "why"
+      ],
+      "properties": {
+        "path": {
+          "description": "A member's path below the weave root, or `projects/<name>`.",
+          "type": "string"
+        },
+        "why": {
+          "description": "The link, and the workspace it leads to.",
+          "type": "string"
         }
       }
     },

@@ -36,6 +36,16 @@ workweave of another weave. Every other verb goes on in the one it leads to.
 On the jj engine, removing the one the link led to also made the checkouts of the
 one that had been moved away unusable, once it was put back. They now stay.
 
+### Fixed: `rwv leave` leaves another weave's repository alone
+
+Where a link led to a member's clone in another weave, `rwv leave` took rwv and jj
+out of that weave's repository. On the jj engine its `.jj` was deleted there and in
+each of its workweaves, and jj's log of operations went for good, so `jj undo`
+there could not go back. `rwv leave <repo>` now refuses and names the link; `rwv
+leave --all` leaves the rest, names what it went past (`not_left` under `--json`)
+and exits `3`. A repository on another disk that only this weave uses is left as
+before.
+
 ### Fixed: `rwv doctor --fix` leaves another weave's checkouts alone
 
 Where a folder of members was a link into another weave, or into another

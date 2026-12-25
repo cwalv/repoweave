@@ -48,6 +48,10 @@ operations and the settings of the lock's merge driver with them. What still
 stands afterwards is files: `rwv.toml` and `rwv.lock` in each project repo, and
 the workweave directories, which are git worktrees.
 
+A repository that a link leads to in another weave stays that weave's: nothing in
+it changes, the output names it with the link, and the exit status is `3`. Run
+`rwv leave` in that weave if you want rwv out of it there too.
+
 ## Look at what stays
 
 - **A branch `kept-…`** holds commits that were on no branch. Merge it, rename it,

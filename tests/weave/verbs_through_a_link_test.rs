@@ -135,12 +135,6 @@ const MAY_WRITE: &[MayWrite] = &[
     },
     MayWrite {
         at: &MEMBER,
-        verbs: &["leave"],
-        under: &["local/origins/"],
-        why: "it leaves the repository, which has one jj for all who use it",
-    },
-    MayWrite {
-        at: &MEMBER,
         verbs: &["workweave delete", "doctor --fix --all"],
         under: &[
             "/.git/rwv-linked",
@@ -170,7 +164,6 @@ const MAY_WRITE: &[MayWrite] = &[
             "fetch",
             "init",
             "integration",
-            "leave",
             "member",
             "pull",
             "restore-point prune",
@@ -194,7 +187,6 @@ const MAY_WRITE: &[MayWrite] = &[
             "init",
             "integration",
             "land",
-            "leave",
             "lock",
             "materialize",
             "member",
@@ -325,15 +317,14 @@ impl Scene {
         }
         let ours = weave(&stage, "a");
         let theirs = weave(&stage, "b");
-        // A checkout linked to a clone keeps the clone by itself.
-        let of_theirs = match from {
-            "the primary" => &[][..],
-            _ => &["bw"],
-        };
-        for (root, names) in [(&ours, &["ww", "vv"][..]), (&theirs, of_theirs)] {
+        for (root, names) in [(&ours, &["ww", "vv"][..]), (&theirs, &["bw"])] {
             for name in names {
                 cli::succeed(&["workweave", "create", "--project", "p", name], root);
             }
+        }
+        if from == "the primary" {
+            // A checkout linked to a clone keeps the clone by itself.
+            cli::succeed(&["workweave", "delete", "--project", "p", "bw"], &theirs);
         }
         let third = stage.join("c/ws");
         std::fs::create_dir_all(third.join("projects")).unwrap();

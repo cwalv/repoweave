@@ -47,6 +47,9 @@ pub struct LeaveJsonOutput {
     pub schema_url: String,
     /// The repositories left, sorted by path.
     pub repos: Vec<LeftRepoOutput>,
+    /// The repositories that `--all` did not leave, since a link leads to them
+    /// in another workspace. Empty exactly when the exit status is `0`.
+    pub not_left: Vec<NotLeftOutput>,
     /// Whether the weave's log of operations was removed, which `--all` does. An
     /// entry stays where another rwv began a verb while this one ran.
     pub log_removed: bool,
@@ -74,6 +77,15 @@ pub struct LeftRepoOutput {
     pub kept: Vec<KeptOutput>,
     /// Each `.jj` that was removed, jj's log of operations with the primary's.
     pub removed: Vec<WirePath>,
+}
+
+/// A repository of another workspace, which nothing was written in.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct NotLeftOutput {
+    /// A member's path below the weave root, or `projects/<name>`.
+    pub path: String,
+    /// The link, and the workspace it leads to.
+    pub why: String,
 }
 
 /// A branch made for commits that only jj listed.
@@ -194,7 +206,7 @@ pub fn run_leave(ctx: &WorkspaceContext, which: &Which, output: OutputMode) -> a
         crate::untokened!(InternalInvariant, "this backend cannot leave a repository")
     })?;
     let everything = matches!(which, Which::All);
-    let judged = judge(leaving, primary, which, "Nothing was changed.")?;
+    let (judged, _) = judge(leaving, primary, which, "Nothing was changed.")?;
     crate::test_pause::point("leave-judged");
     crate::engine::set_access(crate::engine::Access::Writes);
     let locked = judged.iter().map(|repo| {
@@ -204,7 +216,7 @@ pub fn run_leave(ctx: &WorkspaceContext, which: &Which, output: OutputMode) -> a
     });
     let _locked: Vec<_> = locked.collect::<anyhow::Result<_>>()?;
     // Whoever wrote there until now may have changed what was judged.
-    let mut repos = judge(leaving, primary, which, "Nothing was removed.")?;
+    let (mut repos, not_left) = judge(leaving, primary, which, "Nothing was removed.")?;
 
     crate::undo::changes_something()?;
     for repo in &mut repos {
@@ -235,7 +247,20 @@ pub fn run_leave(ctx: &WorkspaceContext, which: &Which, output: OutputMode) -> a
         named: everything,
         removed: log_removed,
     };
-    report(leaving, vcs.as_ref(), primary, &repos, log, output)
+    let remains = !not_left.is_empty();
+    report(
+        leaving,
+        vcs.as_ref(),
+        primary,
+        &repos,
+        not_left,
+        log,
+        output,
+    )?;
+    if remains {
+        return Err(crate::exit_status::CompletedWithRemainder.into());
+    }
+    Ok(())
 }
 
 fn holds_a_repository(dir: &Path) -> bool {
@@ -280,14 +305,17 @@ fn home_of(primary: &Path, operand: &RepoOperand) -> PathBuf {
     }
 }
 
+/// The repositories to leave, and those of `--all` that are another
+/// workspace's.
 fn judge(
     leaving: &dyn Leaving,
     primary: &Path,
     which: &Which,
     outcome: &str,
-) -> anyhow::Result<Vec<Repo>> {
+) -> anyhow::Result<(Vec<Repo>, Vec<NotLeftOutput>)> {
     let mut refused = Refused::default();
     let mut repos = Vec::new();
+    let mut not_left = Vec::new();
     for (_, operand) in chosen(primary, which)? {
         let home = home_of(primary, &operand);
         if !holds_a_repository(&home) {
@@ -295,6 +323,23 @@ fn judge(
                 Some(RefusalKind::MissingCanonicalClone),
                 format!("{operand}: no repository stands at {}", home.display()),
             );
+            continue;
+        }
+        if let Some(why) = crate::workspace::link_into_another(primary, &home) {
+            match which {
+                Which::All => not_left.push(NotLeftOutput {
+                    path: operand.to_string(),
+                    why,
+                }),
+                Which::Named(_) => refused.add(
+                    Some(RefusalKind::SharedCloneReferenced),
+                    format!(
+                        "{operand}: {why}. Leaving it would take jj's store, and its log of \
+                         operations, from that workspace too. Run `rwv {VERB}` there to leave it, \
+                         or `rwv {VERB} --all` here, which goes past it"
+                    ),
+                ),
+            }
             continue;
         }
         match leaving.judge(&home) {
@@ -355,7 +400,7 @@ fn judge(
         }
     }
     refused.into_result(outcome)?;
-    Ok(repos)
+    Ok((repos, not_left))
 }
 
 /// `None` for a checkout that waits: no verb has a way out of that to print.
@@ -496,6 +541,7 @@ fn report(
     vcs: &dyn Vcs,
     primary: &Path,
     repos: &[Repo],
+    not_left: Vec<NotLeftOutput>,
     log: Log,
     output: OutputMode,
 ) -> anyhow::Result<()> {
@@ -532,6 +578,7 @@ fn report(
         let envelope = LeaveJsonOutput {
             schema_url: LEAVE_SCHEMA_URL.to_owned(),
             repos: left,
+            not_left,
             log_removed: log.removed,
         };
         outln!("{}", serde_json::to_string_pretty(&envelope)?);
@@ -553,6 +600,9 @@ fn report(
         if !said.restore_points.is_empty() {
             outln!("  restore points stay: {}", said.restore_points.join(", "));
         }
+    }
+    for repo in &not_left {
+        outln!("not left {}: {}", repo.path, repo.why);
     }
     if left.iter().any(|repo| !repo.restore_points.is_empty()) {
         outln!(
