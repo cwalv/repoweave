@@ -116,7 +116,7 @@ use repoweave::skipped::{SkipReason, SkippedEffect};
 use repoweave::status::{
     LockRelation, OpStatus, ParentInfo, RepoStatus, StatusJsonOutput, STATUS_SCHEMA_URL,
 };
-use repoweave::sync::{AbortHow, AbortJsonOutput, AbortedOperation, ABORT_SCHEMA_URL};
+use repoweave::sync::{AbortHow, AbortJsonOutput, AbortedOperation, StaysOutput, ABORT_SCHEMA_URL};
 use repoweave::sync::{
     ContainmentOutput, ContainmentVerdictOutput, LandJsonOutput, LandingReportOutput,
     LeftBehindOutput, LeftCommitOutput, MemberOutput, PinTakenInOutput, ReplayBaseline,
@@ -2523,6 +2523,44 @@ fn abort_corpus() -> Vec<(&'static str, Value)> {
             value(AbortJsonOutput {
                 schema_url: ABORT_SCHEMA_URL.to_owned(),
                 how: AbortHow::Restored,
+                stays: Vec::new(),
+                operation: Some(operation(OpVerb::Land)),
+            }),
+        ),
+        (
+            "partly-restored",
+            value(AbortJsonOutput {
+                schema_url: ABORT_SCHEMA_URL.to_owned(),
+                how: AbortHow::PartlyRestored,
+                stays: vec![
+                    StaysOutput {
+                        path: "github/acme/api".to_owned(),
+                        workspace: Some(wire("/ws")),
+                        branch: Some("main".to_owned()),
+                        commit: "a".repeat(40),
+                    },
+                    StaysOutput {
+                        path: "github/acme/api".to_owned(),
+                        workspace: None,
+                        branch: Some("main".to_owned()),
+                        commit: "a".repeat(40),
+                    },
+                    StaysOutput {
+                        path: "projects/proj".to_owned(),
+                        workspace: Some(wire("/ws/.workweaves/proj--feat-a")),
+                        branch: None,
+                        commit: "b".repeat(40),
+                    },
+                ],
+                operation: Some(operation(OpVerb::Land)),
+            }),
+        ),
+        (
+            "landed",
+            value(AbortJsonOutput {
+                schema_url: ABORT_SCHEMA_URL.to_owned(),
+                how: AbortHow::Landed,
+                stays: Vec::new(),
                 operation: Some(operation(OpVerb::Land)),
             }),
         ),
@@ -2531,6 +2569,7 @@ fn abort_corpus() -> Vec<(&'static str, Value)> {
             value(AbortJsonOutput {
                 schema_url: ABORT_SCHEMA_URL.to_owned(),
                 how: AbortHow::LeftTarget,
+                stays: Vec::new(),
                 operation: Some(operation(OpVerb::Land)),
             }),
         ),
@@ -2539,6 +2578,7 @@ fn abort_corpus() -> Vec<(&'static str, Value)> {
             value(AbortJsonOutput {
                 schema_url: ABORT_SCHEMA_URL.to_owned(),
                 how: AbortHow::Restored,
+                stays: Vec::new(),
                 operation: Some(operation(OpVerb::Sync)),
             }),
         ),
@@ -2547,6 +2587,7 @@ fn abort_corpus() -> Vec<(&'static str, Value)> {
             value(AbortJsonOutput {
                 schema_url: ABORT_SCHEMA_URL.to_owned(),
                 how: AbortHow::Restored,
+                stays: Vec::new(),
                 operation: Some(operation(OpVerb::Pull)),
             }),
         ),
@@ -2555,6 +2596,7 @@ fn abort_corpus() -> Vec<(&'static str, Value)> {
             value(AbortJsonOutput {
                 schema_url: ABORT_SCHEMA_URL.to_owned(),
                 how: AbortHow::Restored,
+                stays: Vec::new(),
                 operation: Some(operation(OpVerb::UpdateRemote)),
             }),
         ),
@@ -2563,6 +2605,7 @@ fn abort_corpus() -> Vec<(&'static str, Value)> {
             value(AbortJsonOutput {
                 schema_url: ABORT_SCHEMA_URL.to_owned(),
                 how: AbortHow::Restored,
+                stays: Vec::new(),
                 operation: Some(operation(OpVerb::CherryPick)),
             }),
         ),
@@ -2571,6 +2614,7 @@ fn abort_corpus() -> Vec<(&'static str, Value)> {
             value(AbortJsonOutput {
                 schema_url: ABORT_SCHEMA_URL.to_owned(),
                 how: AbortHow::Restored,
+                stays: Vec::new(),
                 operation: Some(operation(OpVerb::MemberMove)),
             }),
         ),
@@ -2579,6 +2623,7 @@ fn abort_corpus() -> Vec<(&'static str, Value)> {
             value(AbortJsonOutput {
                 schema_url: ABORT_SCHEMA_URL.to_owned(),
                 how: AbortHow::Restored,
+                stays: Vec::new(),
                 operation: Some(operation(OpVerb::Adopt)),
             }),
         ),
@@ -2587,6 +2632,7 @@ fn abort_corpus() -> Vec<(&'static str, Value)> {
             value(AbortJsonOutput {
                 schema_url: ABORT_SCHEMA_URL.to_owned(),
                 how: AbortHow::DiscardedUnreadableRecord,
+                stays: Vec::new(),
                 operation: None,
             }),
         ),

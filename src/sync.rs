@@ -10818,6 +10818,7 @@ fn cleanup(ctx: &OpContext<'_>) -> anyhow::Result<()> {
             for key in &keys {
                 delete_savepoint(vcs.as_ref(), views, &dir, key);
             }
+            crate::test_pause::point("member-starting-states-dropped");
         }
     }
     for key in &keys {
@@ -11532,7 +11533,7 @@ pub fn run_abort(
     ctx: &WorkspaceContext,
     leave_target: bool,
     output: crate::parallel::OutputMode,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<AbortEnd> {
     let views = &crate::views::Views::new();
     let mut retaken = None;
     let aborted = {
@@ -11542,7 +11543,22 @@ pub fn run_abort(
     if let (Err(_), Some(retaken)) = (&aborted, retaken) {
         retaken.put_back();
     }
-    emit_abort_envelope(output, aborted?)
+    let aborted = aborted?;
+    let end = match aborted.how {
+        AbortHow::PartlyRestored | AbortHow::Landed => AbortEnd::WithRemainder,
+        AbortHow::Restored | AbortHow::LeftTarget | AbortHow::DiscardedUnreadableRecord => {
+            AbortEnd::Whole
+        }
+    };
+    emit_abort_envelope(output, aborted)?;
+    Ok(end)
+}
+
+/// Whether an abort left the operator something to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AbortEnd {
+    Whole,
+    WithRemainder,
 }
 
 /// How an abort ended the operation.
@@ -11551,6 +11567,12 @@ pub fn run_abort(
 pub enum AbortHow {
     /// Every repo put back at its starting state.
     Restored,
+    /// A landing cut short in its last cleanup: the repos in `stays` stand
+    /// where it put them, and every other repo is back at its starting state.
+    PartlyRestored,
+    /// A landing that went through and was cut short in its last cleanup:
+    /// every repo stands where it put it, and nothing was put back.
+    Landed,
     /// A landing's source restored, its target left as it stands.
     LeftTarget,
     /// The unreadable record removed, nothing moved back.
@@ -11567,12 +11589,32 @@ pub struct AbortedOperation {
     pub workspace: crate::path_spelling::WirePath,
 }
 
+/// A repo an abort left where the landing put it.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct StaysOutput {
+    /// A member's path below the weave root, or `projects/<name>`.
+    pub path: String,
+    /// The workspace whose checkout stays. Absent where the landing moved the
+    /// branch as a ref, in no checkout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<crate::path_spelling::WirePath>,
+    /// The branch that stays there, absent for a detached checkout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The commit it stands at.
+    pub commit: String,
+}
+
 /// The envelope `rwv abort --json` prints.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct AbortJsonOutput {
     #[serde(rename = "$schema")]
     pub schema_url: String,
     pub how: AbortHow,
+    /// The repos left where the landing put them. Present exactly where `how`
+    /// is `partly-restored`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stays: Vec<StaysOutput>,
     /// Absent where the operation's record could not be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operation: Option<AbortedOperation>,
@@ -11582,6 +11624,7 @@ pub const ABORT_SCHEMA_URL: &str = crate::schema_url::schema_url!("abort");
 
 struct Aborted {
     how: AbortHow,
+    stays: Vec<StaysOutput>,
     operation: Option<AbortedOperation>,
 }
 
@@ -11595,6 +11638,7 @@ fn emit_abort_envelope(
             serde_json::to_string_pretty(&AbortJsonOutput {
                 schema_url: ABORT_SCHEMA_URL.to_owned(),
                 how: aborted.how,
+                stays: aborted.stays,
                 operation: aborted.operation,
             })?
         );
@@ -11638,6 +11682,7 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
                 );
                 return Ok(Aborted {
                     how: AbortHow::DiscardedUnreadableRecord,
+                    stays: Vec::new(),
                     operation: None,
                 });
             }
@@ -11800,6 +11845,7 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
     }
     Ok(Aborted {
         how: AbortHow::DiscardedUnreadableRecord,
+        stays: Vec::new(),
         operation: header.map(|header| AbortedOperation {
             id: header.id.to_string(),
             verb: header.verb,
@@ -11946,6 +11992,7 @@ fn abort_op(
         crate::adopt::touched(owner_workspace.as_path(), plan).clear();
         return Ok(Aborted {
             how: AbortHow::Restored,
+            stays: Vec::new(),
             operation: Some(AbortedOperation {
                 id: header.id.to_string(),
                 verb: header.verb,
@@ -11973,6 +12020,7 @@ fn abort_op(
     let op_id = header.id.clone();
     let aborted = |how| Aborted {
         how,
+        stays: Vec::new(),
         operation: Some(AbortedOperation {
             id: op_id.to_string(),
             verb: header.verb,
@@ -12228,6 +12276,10 @@ fn abort_op(
     };
     execute_abort_plan(views, plan, &mut tally);
     crate::test_pause::point("abort-executed");
+    let stays = match tally.clean() && header.verb == OpVerb::Land {
+        true => left_where_landed(views, record, owner_workspace.as_path(), &stores),
+        false => Vec::new(),
+    };
 
     if tally.clean() {
         for (store, key) in &filed {
@@ -12321,8 +12373,317 @@ fn abort_op(
         true => ", and the checkout named above is left as it stands",
         false => "",
     };
-    outln!("rwv abort: done: every repo the operation moved is back as it was{but}");
-    Ok(aborted(AbortHow::Restored))
+    if stays.is_empty() {
+        outln!("rwv abort: done: every repo the operation moved is back as it was{but}");
+        return Ok(aborted(AbortHow::Restored));
+    }
+    let next = lines_ending_the_landing(views, record, owner_workspace.as_path(), &stays);
+    if stays
+        .iter()
+        .any(|s| s.side == LandedSide::Target && s.repo == RepoKey::Project)
+    {
+        outln!(
+            "rwv abort: done: the landing went through and only its last cleanup was cut short, \
+             so nothing is put back{but}; this ends it:"
+        );
+        for line in &next {
+            outln!("\t{line}");
+        }
+        return Ok(aborted(AbortHow::Landed));
+    }
+    outln!(
+        "rwv abort: done in part: the landing was cut short in its last cleanup, which had \
+         dropped the starting states of these, so they stay where it put them:"
+    );
+    for stay in &stays {
+        outln!("  {}", stay.said(record));
+    }
+    outln!("everything else it moved is back as it was{but}; to go on with the landing:");
+    for line in &next {
+        outln!("\t{line}");
+    }
+    Ok(Aborted {
+        stays: stays.iter().map(|stay| stay.output(record)).collect(),
+        ..aborted(AbortHow::PartlyRestored)
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LandedSide {
+    Source,
+    Target,
+}
+
+/// A branch or checkout abort left where the landing put it, its starting
+/// state gone.
+struct Stays {
+    repo: RepoKey,
+    side: LandedSide,
+    /// `None` where no checkout moved, the branch alone.
+    workspace: Option<PathBuf>,
+    branch: Option<String>,
+    at: CommitId,
+}
+
+impl Stays {
+    fn said(&self, record: &op_state::OwnerRecord) -> String {
+        let named = RepoOperand::of(&self.repo, &record.project);
+        let on = self
+            .branch
+            .as_ref()
+            .map(|branch| format!("'{branch}' "))
+            .unwrap_or_default();
+        let place = self
+            .workspace
+            .as_ref()
+            .map(|workspace| format!(" in {}", workspace.display()))
+            .unwrap_or_default();
+        format!("{named}{place}: {on}at {}", self.at.short())
+    }
+
+    fn output(&self, record: &op_state::OwnerRecord) -> StaysOutput {
+        StaysOutput {
+            path: RepoOperand::of(&self.repo, &record.project).to_string(),
+            workspace: self
+                .workspace
+                .as_deref()
+                .map(crate::path_spelling::WirePath::of),
+            branch: self.branch.clone(),
+            commit: self.at.to_string(),
+        }
+    }
+}
+
+/// Whether a landing moved a checkout, asked of what commits its HEAD holds
+/// and of that HEAD.
+type Moved<'a> = &'a dyn Fn(&dyn Fn(&CommitId) -> bool, &CommitId) -> bool;
+
+/// What the landing of `record` moved that holds no starting state and still
+/// stands where the landing put it, read once abort put back what it could
+/// and before it drops the starting states it used.
+fn left_where_landed(
+    views: &crate::views::Views,
+    record: &op_state::OwnerRecord,
+    owner: &Path,
+    stores: &MemberStores,
+) -> Vec<Stays> {
+    use op_state::Intent;
+    let Some(take_in) = &record.take_in else {
+        return Vec::new();
+    };
+    let dir_in = |workspace: &Path, repo: &RepoKey| match repo {
+        RepoKey::Project => project_dir(workspace, &record.project),
+        RepoKey::Member(path) => workspace.join(path.as_path()),
+    };
+    let started_at = |repo: &RepoKey| take_in.receiving.get(repo).map(|r| &r.tip);
+    let checkout = |workspace: &Path,
+                    repo: &RepoKey,
+                    side: LandedSide,
+                    key: &SavepointKey,
+                    moved: Moved<'_>|
+     -> Option<Stays> {
+        let dir = dir_in(workspace, repo);
+        let vcs = record.backend(repo).ok()?;
+        let seen = views.checkout(vcs.as_ref(), &dir).ok()?;
+        let head = views.head(vcs.as_ref(), &dir).ok()?.id().clone();
+        let store = views.store(vcs.as_ref(), &dir).ok()?;
+        let holds = |commit: &CommitId| holds_commit(views, vcs.as_ref(), &dir, commit, &head);
+        (store.saved_tip(key).is_none() && moved(&holds, &head)).then(|| Stays {
+            repo: repo.clone(),
+            side,
+            workspace: Some(workspace.to_path_buf()),
+            branch: seen.on.branch().map(|branch| branch.as_str().to_owned()),
+            at: head.clone(),
+        })
+    };
+
+    let mut stays = Vec::new();
+    let target_key = SavepointKey::LandTarget(record.id.clone());
+    if let Some(target) = &record.target {
+        for (repo, to) in take_in.moved_in_target() {
+            stays.extend(checkout(
+                target.as_path(),
+                &repo,
+                LandedSide::Target,
+                &target_key,
+                &|holds, head| holds(&to) && started_at(&repo) != Some(head),
+            ));
+        }
+    }
+    let in_place_key = SavepointKey::LandInPlace(record.id.clone());
+    for moved in take_in.moved_in_place() {
+        stays.extend(checkout(
+            &moved.workspace,
+            &moved.repo,
+            LandedSide::Target,
+            &in_place_key,
+            &|holds, head| holds(&moved.to) && started_at(&moved.repo) != Some(head),
+        ));
+    }
+    let branch =
+        |repo: &RepoKey, side: LandedSide, name: &str, key: &SavepointKey, to: &CommitId| {
+            let vcs = record.backend(repo).ok()?;
+            let dir = match repo {
+                RepoKey::Project => dir_in(owner, repo),
+                RepoKey::Member(path) => stores.dir(vcs.as_ref(), views, path)?,
+            };
+            let store = views.store(vcs.as_ref(), &dir).ok()?;
+            let raw = crate::vcs::RawRefName::new(name.to_owned());
+            let tip = store.branches.get(&raw)?.tip.clone();
+            let saved = store.ref_savepoints(key).iter().any(|s| s.branch == raw);
+            (!saved && holds_commit(views, vcs.as_ref(), &dir, to, &tip)).then(|| Stays {
+                repo: repo.clone(),
+                side,
+                workspace: None,
+                branch: Some(name.to_owned()),
+                at: tip,
+            })
+        };
+    for moved in take_in.moved_refs() {
+        stays.extend(
+            branch(
+                &moved.repo,
+                LandedSide::Target,
+                &moved.branch,
+                &target_key,
+                &moved.to,
+            )
+            .filter(|stay| started_at(&moved.repo) != Some(&stay.at)),
+        );
+    }
+
+    let source_key = SavepointKey::Op(record.id.clone());
+    let composed: std::collections::BTreeSet<RepoKey> = take_in
+        .steps()
+        .iter()
+        .filter_map(|step| match &step.intent {
+            Intent::Replay(r) => Some(r.repo.clone()),
+            Intent::Merge(m) => Some(m.repo.clone()),
+            Intent::Relock(_) => Some(RepoKey::Project),
+            _ => None,
+        })
+        .collect();
+    for repo in &composed {
+        stays.extend(checkout(
+            owner,
+            repo,
+            LandedSide::Source,
+            &source_key,
+            &|holds, head| {
+                take_in.steps().iter().any(|step| match &step.intent {
+                    Intent::Replay(r) => r.repo == *repo && r.from != *head && holds(&r.onto),
+                    Intent::Merge(m) => m.repo == *repo && holds(&m.source),
+                    Intent::Relock(relock) => {
+                        *repo == RepoKey::Project && relock.onto != *head && holds(&relock.onto)
+                    }
+                    _ => false,
+                })
+            },
+        ));
+    }
+    for carried in take_in.carries() {
+        stays.extend(
+            branch(
+                &carried.repo,
+                LandedSide::Source,
+                &carried.branch,
+                &source_key,
+                &carried.onto,
+            )
+            .filter(|stay| stay.at != carried.from),
+        );
+    }
+    stays
+}
+
+fn holds_commit(
+    views: &crate::views::Views,
+    vcs: &dyn Vcs,
+    dir: &Path,
+    commit: &CommitId,
+    tip: &CommitId,
+) -> bool {
+    commit == tip
+        || views
+            .store_handle(vcs, dir)
+            .and_then(|store| store.history().is_ancestor(commit, tip))
+            .unwrap_or(false)
+}
+
+/// The commands that go on with the landing of `record` from where abort left
+/// `stays`. Where the source's project went back, its lock pins what each
+/// member that stays was composed from, so each is pinned where it stands.
+/// Where the project stays, the landing had yet to bring the source's checkouts
+/// to that lock. A source that already stands on the target, as a primary a
+/// landing switched does, has no more to land than that.
+fn lines_ending_the_landing(
+    views: &crate::views::Views,
+    record: &op_state::OwnerRecord,
+    owner: &Path,
+    stays: &[Stays],
+) -> Vec<String> {
+    let of_source = |repo: &RepoKey| {
+        stays.iter().any(|stay| {
+            stay.side == LandedSide::Source && stay.workspace.is_some() && stay.repo == *repo
+        })
+    };
+    let project = match crate::shared_members::outgoing(owner, &record.project) {
+        Some(_) => format!(" --project {}", record.project),
+        None => String::new(),
+    };
+    let line = |args: String| format!("rwv -C {} {args}{project}", crate::workspace::quoted(owner));
+    let members_stay = stays
+        .iter()
+        .any(|stay| stay.side == LandedSide::Source && matches!(stay.repo, RepoKey::Member(_)));
+    let source_went_back = members_stay && !of_source(&RepoKey::Project);
+    let stands_on_target = record.take_in.as_ref().is_some_and(|take_in| {
+        let vcs = project_vcs();
+        let on = views.on(vcs.as_ref(), &project_dir(owner, &record.project));
+        match (&take_in.sync_from, on) {
+            (Some(op_state::SyncFrom::Target(target)), Ok(on)) => on
+                .attached()
+                .is_some_and(|branch| branch.as_str() == target),
+            _ => false,
+        }
+    });
+    let mut lines: Vec<String> = Vec::new();
+    if source_went_back {
+        lines.extend(stays.iter().filter_map(|stay| match &stay.repo {
+            RepoKey::Member(path) if stay.side == LandedSide::Source => {
+                stay.workspace.as_ref()?;
+                Some(line(format!("member pin {path} {} --commit", stay.at)))
+            }
+            _ => None,
+        }));
+    } else if stands_on_target {
+        return vec![line("update".to_owned())];
+    } else if of_source(&RepoKey::Project) && off_its_pins(views, record, owner) {
+        lines.push(line("update".to_owned()));
+    }
+    let landing = landing_as_started(views, owner, record);
+    lines.push(line(landing[1..].join(" ")));
+    lines
+}
+
+/// Whether a member checkout in `workspace` stands off its pin in the lock the
+/// project's checkout holds there. A landing brings those checkouts to their
+/// pins once its cleanup is done.
+fn off_its_pins(
+    views: &crate::views::Views,
+    record: &op_state::OwnerRecord,
+    workspace: &Path,
+) -> bool {
+    let lock = LockFile::path_in(&project_dir(workspace, &record.project));
+    LockFile::from_state(&lock).is_ok_and(|lock| {
+        lock.repositories.iter().any(|(path, entry)| {
+            views
+                .head(
+                    vcs_for(entry.vcs_type).as_ref(),
+                    &workspace.join(path.as_path()),
+                )
+                .is_ok_and(|head| head.id().as_str() != entry.version.as_str())
+        })
+    })
 }
 
 /// Drop, in each repo of the op's project in `workspace`, every `rebased`

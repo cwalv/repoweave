@@ -13,6 +13,23 @@ A landing or a sync begun with an earlier rwv is ended with that rwv: `rwv land
 operation as `unmigrated`, and `rwv doctor --migrate` prints the line that
 discards its record where that rwv is gone, which moves nothing back.
 
+### Fixed: `rwv abort` no longer says every repo is back when some are not
+
+A landing killed in its last cleanup, once all of it was in place, has already
+dropped the starting states of some repos. `rwv abort` put back only the others,
+said "every repo the operation moved is back as it was", and left a workspace
+where `rwv land` could refuse. It now names each checkout and branch that stays
+where the landing put it, with its commit, and prints the commands that go on with
+the landing. Where everything had landed, it says that the landing went through
+and prints what ends it.
+
+### Changed: `rwv abort` exits `3` after a landing killed in its last cleanup
+
+It exited `0` there, though the landing was still to be finished. In `--json`,
+`how` was `restored`; it is now `partly-restored`, with the repos that stay in
+`stays`, or `landed` where everything had landed. Every other abort exits as
+before.
+
 ### Fixed: `rwv member remove --delete` leaves a clone that is another's too
 
 Where a link led to the clone, `rwv member remove --delete` deleted it even when

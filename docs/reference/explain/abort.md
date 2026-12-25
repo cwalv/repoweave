@@ -135,6 +135,21 @@ that holds it (`restoring '<branch>' leaves <commit>, which <project>
 `rwv abort --leave-target`, ends the landing with the target and the pin as
 they stand.
 
+### A landing cut short in its last cleanup
+
+The one exception is a landing killed in its last cleanup. Everything it lands
+is in place by then, and it drops its starting states repo by repo, so abort
+can no longer put back the repos whose starting states are gone. It puts back
+the others, ends the operation, and exits `3`:
+
+- Where the target's project branch is put back, abort lists each checkout and
+  branch that stays where the landing put it, with the workspace and the commit,
+  and prints the commands that go on with the landing. A member of the
+  landing's workspace that stays is pinned first, since the lock put back there
+  pins the commit it stood at before.
+- Where the target's project branch stays, the landing went through. Abort says
+  so, puts nothing back, and prints the commands that end it.
+
 ### A record this rwv cannot read
 
 A `.rwv-op` this rwv does not read whole (a field missing, one it does not
@@ -229,6 +244,22 @@ side's prefix:
   summary: skipped, with no starting state: <repo>, ...; needed nothing, each already where the operation found it: <repo>, ...
 ```
 
+The last line says how the operation ended. After a landing cut short in its last
+cleanup, the commands to run next follow it, each on a line of its own:
+
+```
+rwv abort: done in part: the landing was cut short in its last cleanup, which had dropped the starting states of these, so they stay where it put them:
+  <repo-path> in <workspace>: '<branch>' at <commit>
+everything else it moved is back as it was; to go on with the landing:
+	rwv -C <workspace> member pin <repo-path> <commit> --commit
+	rwv -C <workspace> land
+```
+
+```
+rwv abort: done: the landing went through and only its last cleanup was cut short, so nothing is put back; this ends it:
+	rwv -C <workspace> land
+```
+
 The recovery-options block is printed exactly once at the end (to stderr)
 when the plan was blocked. It lists each refused repo with the choices
 that clear it, each command on a line of its own, then the command that ends the
@@ -245,7 +276,9 @@ operation for each way it can end (rerun `rwv abort` once the fixes are made;
 
 With `--json` standard output holds one envelope and the lines above go to
 standard error. The envelope's `how` is `restored`, `left-target` (for
-`--leave-target`) or `discarded-unreadable-record`, and its `operation` names
+`--leave-target`), `discarded-unreadable-record`, or, after a landing cut short
+in its last cleanup, `partly-restored`, with each repo that stays where the
+landing put it in `stays`, or `landed`, where the landing went through. Its `operation` names
 the operation ended by `id`, `verb`, `project` and the `workspace` holding its
 record (absent where the record could not be read):
 
@@ -270,7 +303,9 @@ ends the write, and the refusal above follows.
 
 - `0` — all repos restored successfully (or had no starting state, i.e., nothing
   to restore); op-state cleared.
-- non-zero — no operation in progress, a process still running it
+- `3` — the operation ended and a landing cut short in its last cleanup is still
+  to be finished, by the commands printed; op-state cleared.
+- any other non-zero — no operation in progress, a process still running it
   (`op-in-progress`), a blocked plan (`foreign-tip`, op-state
   retained), or one or more repos failed to restore.
 

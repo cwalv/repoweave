@@ -1942,22 +1942,26 @@ fn seat_delete_finished(point: &str) -> Vec<Step> {
     ]
 }
 
-fn savepoints_outlive(shape: &Shape) -> Vec<Step> {
+fn savepoints_outlive(shape: &Shape, point: &str) -> Vec<Step> {
+    let mut status = Step::rwv(&a(), &["status"])
+        .expect(Exit::Succeeds)
+        .claim(Claim::OutputContains("restore point projects/proj  HEAD/"));
+    let mut list = Step::rwv(&a(), &["restore-point", "list"])
+        .expect(Exit::Succeeds)
+        .claim(Claim::OutputContains(" w1-proj\n"));
+    if point != FIRST_MEMBER_LET_GO {
+        status = status.claim(Claim::OutputContains(
+            "restore point local/remotes/app  HEAD/",
+        ));
+        list = list.claim(Claim::OutputContains(" w1-app\n"));
+    }
     let mut steps = vec![
         Step::rwv(&a(), &["doctor", "--all"])
             .claim(Claim::FindingsOnly("orphaned-starting-state"))
             .claim(Claim::OutputContains("`rwv doctor --all --fix`")),
         Step::rwv(&a(), &["doctor", "--fix"]).expect(Exit::Succeeds),
-        Step::rwv(&a(), &["status"])
-            .expect(Exit::Succeeds)
-            .claim(Claim::OutputContains("restore point projects/proj  HEAD/"))
-            .claim(Claim::OutputContains(
-                "restore point local/remotes/app  HEAD/",
-            )),
-        Step::rwv(&a(), &["restore-point", "list"])
-            .expect(Exit::Succeeds)
-            .claim(Claim::OutputContains(" w1-proj\n"))
-            .claim(Claim::OutputContains(" w1-app\n")),
+        status,
+        list,
     ];
     steps.extend(ends_clean(shape, true));
     steps
@@ -2334,13 +2338,78 @@ enum InTheTarget {
     Released,
 }
 
+/// The landing is whole and has dropped the starting states of the first
+/// member, `app`: abort puts back the rest and leaves `app` where it landed.
+const FIRST_MEMBER_LET_GO: &str = "member-starting-states-dropped";
+
+/// Whether an abort at [`FIRST_MEMBER_LET_GO`] finds `app` moved: the landing
+/// of another repo is put back whole there.
+fn moves_app(shape: &Shape) -> bool {
+    moved_back(shape).0.contains(&Repo::App)
+}
+
+/// Landings that move `app` on the target's side alone: the seat's stands
+/// where the lock abort puts back there pins it.
+const APP_STAYS_IN_THE_TARGET_ALONE: &[&str] = &[
+    "land_linear_as_refs",
+    "land_linear_clearing",
+    "land_linear_in_place",
+];
+
+fn status_shows_no_operation(at: &Place) -> Step {
+    Step::rwv(at, &["status"])
+        .expect(Exit::Succeeds)
+        .claim(Claim::OutputLacks("in progress"))
+}
+
+/// What `ender`, an abort at [`FIRST_MEMBER_LET_GO`], leaves landed is
+/// finished by the commands it prints, run as printed. A branch the landing
+/// carried has its `app` left on the landed commits and its project put back
+/// under them: the landing printed refuses over it, naming what opens it.
+fn finished_as_printed(shape: &Shape, ender: Step) -> Vec<Step> {
+    let at = (shape.at)();
+    let Place::Workweave(machine, _, name) = &at else {
+        panic!("a landing runs in a workweave, not {at:?}");
+    };
+    let printed = |verb: &str| -> &'static str {
+        let machine = machine.dir_name();
+        Box::leak(
+            format!("rwv -C ⟨sandbox⟩/{machine}/.workweaves/proj--{name} {verb}").into_boxed_str(),
+        )
+    };
+    let lines = match APP_STAYS_IN_THE_TARGET_ALONE.contains(&shape.id) {
+        true => vec![printed("land")],
+        false => vec![printed("member pin"), printed("land")],
+    };
+    let mut steps = contender_ends(shape);
+    steps.push(
+        settled(shape, ender.expect(Exit::Code(3)))
+            .claim(Claim::OutputContains("so they stay where it put them"))
+            .claim(Claim::OutputLacks("every repo the operation moved")),
+    );
+    let carries = shape.id == "land_linear_carrying";
+    steps.push(settled(
+        shape,
+        Step::rwv_printed_choice(&at, Box::leak(lines.into_boxed_slice())).expect(match carries {
+            true => Exit::refuses(Repo::Proj, State::TargetDependentLacksTip),
+            false => Exit::Succeeds,
+        }),
+    ));
+    if carries {
+        steps.push(status_shows_no_operation(&at));
+        return steps;
+    }
+    steps.extend(ends_clean(shape, false));
+    steps
+}
+
 fn in_the_target(shape: &Shape, point: &str) -> InTheTarget {
     if shape.id == "land_linear_as_refs" || point.starts_with("drift-") {
         return InTheTarget::NotYet;
     }
     match point {
         "recorded" | "claimed" | "landing-claim-held" => InTheTarget::NotYet,
-        "ending" | "retire" => InTheTarget::Released,
+        "ending" | "retire" | FIRST_MEMBER_LET_GO => InTheTarget::Released,
         _ => InTheTarget::Ends,
     }
 }
@@ -2416,6 +2485,10 @@ fn aborted_keeping(
                 ender = Step::rwv_printed(&typed_at, "rwv -C ");
             }
         }
+    }
+    if point == FIRST_MEMBER_LET_GO && moves_app(shape) {
+        steps.extend(finished_as_printed(shape, ender));
+        return steps;
     }
     let ender = settled(shape, ender.expect(ends));
     let ender = match shape.stop.is_some() && point == FINISHED_BY_ABORT {
@@ -2493,7 +2566,11 @@ fn unkilled_with(shape: &Shape, with_bystander: bool) -> Vec<Step> {
 /// otherwise: by decision, the single-repo parity of a kill in a verb's last
 /// instant.
 fn already_ended(shape: &Shape, point: &str) -> bool {
-    retires_its_seat(shape) && matches!(point, "ending" | "records-write" | "tree-trashed")
+    retires_its_seat(shape)
+        && matches!(
+            point,
+            "ending" | "records-write" | "tree-trashed" | FIRST_MEMBER_LET_GO
+        )
 }
 
 /// How the end state of a cell killed at `point` differs from an unkilled
@@ -2514,6 +2591,8 @@ fn left_by_the_kill(shape: &Shape, point: &str) -> &'static str {
     } else if shape.id == "workweave_delete" && matches!(point, "records-write" | "scratch-taken") {
         "  only unkilled: refs/heads/rwv-records [records: drop proj--w #3]\n  \
          only continued: refs/heads/rwv-records [records: set proj--w feature #2]\n"
+    } else if retires_its_seat(shape) && point == FIRST_MEMBER_LET_GO {
+        "  only continued: refs/rwv/backup/HEAD/<tip> [w1-proj #2]\n"
     } else if retires_its_seat(shape) && matches!(point, "ending" | "tree-trashed") {
         "  only continued: refs/rwv/backup/HEAD/<tip> [w1-proj #2]\n  \
          only continued: refs/rwv/backup/HEAD/<tip> [w1-app #2]\n"
@@ -2600,7 +2679,7 @@ fn steps_of(shape: &Shape, phase: Phase, point: &'static str, ending: Ending) ->
         if matches!(point, "tree-trashed" | "records-write") {
             steps.extend(seat_delete_finished(point));
         }
-        steps.extend(savepoints_outlive(shape));
+        steps.extend(savepoints_outlive(shape, point));
         return steps;
     }
     match ending {
@@ -3769,6 +3848,13 @@ pub(super) const POINTS: &[Row] = &[
         same_as: &["land_taken_own", "land_for_one_run", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_waiting", "land_merge_own_stop"],
         timing_dependent: false,
         elsewhere: "only a landing takes the lease on a primary whose checkouts it fast-forwards in place.",
+    },
+    Row {
+        point: "member-starting-states-dropped",
+        cells: &[("land_taken_own", Start), ("land_linear_leaving_a_child", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("land_adding_a_member", Start), ("land_putting_a_pin_back", Start)],
+        same_as: &["land_for_one_run", "land_linear_waiting"],
+        timing_dependent: false,
+        elsewhere: "only a landing drops its starting states member by member once it has landed.",
     },
     Row {
         point: "migrate:branch-records:record",

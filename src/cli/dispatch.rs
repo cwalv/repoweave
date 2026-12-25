@@ -2323,19 +2323,23 @@ fn carry_out(command: Option<Commands>, typed: Typed<'_>) -> anyhow::Result<()> 
                 let of = crate::op_state::resolve_to_owner(ctx.active_path())
                     .ok()
                     .flatten();
-                logged(&ctx, "abort", Logs::TakesBack, || {
+                let end = logged(&ctx, "abort", Logs::TakesBack, || {
                     crate::op_own_writes::finish_on_abort(
                         views,
                         &ctx,
                         consent::AbandonInterruptedConsent::from_flag(abandon_interrupted),
                     )?;
                     let removed = crate::workweave::remake_own_removed(views, &ctx, "abort")?;
-                    sync::run_abort(&ctx, leave_target, output)?;
+                    let end = sync::run_abort(&ctx, leave_target, output)?;
                     views.waited();
-                    crate::workweave::remake_removed(views, &ctx, &removed)
+                    crate::workweave::remake_removed(views, &ctx, &removed)?;
+                    Ok(end)
                 })?;
                 if let Some(of) = of {
                     crate::undo::aborted(&of)?;
+                }
+                if end == sync::AbortEnd::WithRemainder {
+                    return Err(crate::exit_status::CompletedWithRemainder.into());
                 }
             }
         }

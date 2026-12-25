@@ -162,6 +162,7 @@ pub fn discard_unreadable_entries(
         let said = crate::sync::AbortJsonOutput {
             schema_url: crate::sync::ABORT_SCHEMA_URL.to_owned(),
             how: crate::sync::AbortHow::DiscardedUnreadableRecord,
+            stays: Vec::new(),
             operation: None,
         };
         outln!("{}", serde_json::to_string_pretty(&said)?);

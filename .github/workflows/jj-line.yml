@@ -23,25 +23,23 @@ permissions:
   contents: read
 
 jobs:
-  mac:
-    name: ${{ matrix.engine }} on Mac, ${{ matrix.part }}
+  linux:
+    name: ${{ matrix.engine }} on Linux, ${{ matrix.part }}
     if: ${{ !contains(github.event.head_commit.message, '[replay]') }}
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 210
     strategy:
       fail-fast: false
       matrix:
-        engine: [jj]
-        part: [lib and source, 'sync, doctor and vcs', scenario 1/2, scenario 2/2, the rest]
+        engine: [jj, git]
+        part: [lib and source, 'sync, doctor and vcs', scenario, the rest]
         include:
           - part: lib and source
             args: --lib --test source
           - part: sync, doctor and vcs
             args: --test sync --test doctor --test vcs
-          - part: scenario 1/2
-            args: --test scenario --partition hash:1/2
-          - part: scenario 2/2
-            args: --test scenario --partition hash:2/2
+          - part: scenario
+            args: --test scenario
           - part: the rest
             args: --test docs --test integrations --test process --test weave --test kill_matrix
     steps:
@@ -69,7 +67,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: . -> ../../../.seat/target-${{ matrix.engine }}
-          shared-key: ${{ matrix.engine }}-mac
+          shared-key: ${{ matrix.engine }}-linux
       - name: Run this part of the suite
         shell: bash
         env:
@@ -81,7 +79,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: mac-${{ matrix.engine }}-${{ strategy.job-index }}
+          name: linux-${{ matrix.engine }}-${{ strategy.job-index }}
           path: ~/.seat/suite-*.log
           include-hidden-files: true
 

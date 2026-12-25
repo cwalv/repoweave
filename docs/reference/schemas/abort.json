@@ -24,6 +24,13 @@
           "type": "null"
         }
       ]
+    },
+    "stays": {
+      "description": "The repos left where the landing put them. Present exactly where `how` is `partly-restored`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/StaysOutput"
+      }
     }
   },
   "definitions": {
@@ -35,6 +42,20 @@
           "type": "string",
           "enum": [
             "restored"
+          ]
+        },
+        {
+          "description": "A landing cut short in its last cleanup: the repos in `stays` stand where it put them, and every other repo is back at its starting state.",
+          "type": "string",
+          "enum": [
+            "partly-restored"
+          ]
+        },
+        {
+          "description": "A landing that went through and was cut short in its last cleanup: every repo stands where it put it, and nothing was put back.",
+          "type": "string",
+          "enum": [
+            "landed"
           ]
         },
         {
@@ -135,6 +156,42 @@
           ]
         }
       ]
+    },
+    "StaysOutput": {
+      "description": "A repo an abort left where the landing put it.",
+      "type": "object",
+      "required": [
+        "commit",
+        "path"
+      ],
+      "properties": {
+        "branch": {
+          "description": "The branch that stays there, absent for a detached checkout.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commit": {
+          "description": "The commit it stands at.",
+          "type": "string"
+        },
+        "path": {
+          "description": "A member's path below the weave root, or `projects/<name>`.",
+          "type": "string"
+        },
+        "workspace": {
+          "description": "The workspace whose checkout stays. Absent where the landing moved the branch as a ref, in no checkout.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WirePath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
     },
     "WirePath": {
       "description": "Absolute path, `/`-separated on every platform.",

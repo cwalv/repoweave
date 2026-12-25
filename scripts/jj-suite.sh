@@ -54,7 +54,7 @@ if [ "$(uname -s)" = Darwin ] && [ "$(command -v git)" = /usr/bin/git ]; then
     ln -sfn "$prefix/share" "$out/git/share" && PATH=$out/git/bin:$PATH
 fi
 # By its real path, outside every weave: a fixture under a seat would resolve to the seat.
-tmp="$(cd "${TMPDIR:-/tmp}" && pwd -P)/rwv-suite-$(basename "$seat")-$engine"; mkdir -p "$tmp"; export TMPDIR=$tmp
+tmp="$(cd "${TMPDIR:-/tmp}" && pwd -P)/rwv-suite-$(basename "$seat" | tr + _)-$engine"; mkdir -p "$tmp"; export TMPDIR=$tmp
 features=test-pause; [ "$engine" = jj ] && features=jj-engine,test-pause
 . "$repo/scripts/stage-env.sh"
 stage_env "$tmp"

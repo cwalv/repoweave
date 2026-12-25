@@ -70,7 +70,7 @@ fn answer((code, said): (i32, String)) -> (i32, String) {
 fn blanked(text: &str) -> String {
     let word = |word: &str| {
         let id = word.len() >= 7 && word.chars().all(|c| c.is_ascii_hexdigit());
-        match id && word.chars().any(|c| c.is_ascii_digit()) {
+        match id {
             true => "<id>".to_owned(),
             false => word.replace(|c: char| c.is_ascii_digit(), "#"),
         }

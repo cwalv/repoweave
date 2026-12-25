@@ -101,6 +101,11 @@ obstacle with what clears it. After abort has begun `--continue` is closed, and 
 that finds a repo moved since the plan stops there; running `rwv abort` again completes
 the rest.
 
+**A landing killed in its last cleanup.** By then all of it is in place, and it drops its
+starting states repo by repo. Abort puts back the repos that still have one, names those
+that stay where the landing put them, prints the commands that go on with the landing,
+and exits `3`.
+
 **Giving up a target.** `rwv abort --leave-target` ends a landing whose target something
 else has moved since: the source is restored first, the whole target is left as it stands
 with each tip the landing wrote there kept as a restore point where no branch reaches it, and
