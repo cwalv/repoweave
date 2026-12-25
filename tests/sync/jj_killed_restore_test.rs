@@ -186,7 +186,10 @@ fn an_abort_gives_up_a_write_of_its_operation_that_cannot_be_settled() {
     let out = run(&["abort", "--abandon-interrupted"], &seat);
 
     let said = describe(&out);
-    assert_says(&said, &["It is given up", "rwv-store-given-up/1"]);
+    let aside = common::under("rwv-store-given-up", "1")
+        .display()
+        .to_string();
+    assert_says(&said, &["It is given up", &aside]);
     let kept = home.join(".git/rwv-store-given-up/1");
     let id = git_dir.file_name().unwrap();
     assert!(kept.join(id).join("private/HEAD").exists(), "{said}");

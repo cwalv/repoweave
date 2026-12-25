@@ -34,6 +34,9 @@ mod listed;
 #[cfg(test)]
 mod listed_tests;
 mod log_ref;
+mod long_paths;
+#[cfg(test)]
+mod long_paths_tests;
 mod making;
 mod moved_elsewhere;
 #[cfg(test)]
@@ -101,9 +104,14 @@ pub(crate) fn jj_vcs() -> Box<dyn Vcs> {
 pub(super) fn failed(what: impl std::fmt::Display, why: impl std::fmt::Display) -> VcsError {
     VcsError::Failed {
         what: what.to_string(),
-        detail: format!("{why:#}"),
+        detail: said(why),
         ran: true,
     }
+}
+
+/// What jj says went wrong, its paths as a person spells them.
+fn said(why: impl std::fmt::Display) -> String {
+    crate::path_spelling::without_verbatim_prefixes(&format!("{why:#}"))
 }
 
 pub(super) trait OrFailed<T> {

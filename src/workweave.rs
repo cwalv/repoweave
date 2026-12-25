@@ -513,19 +513,41 @@ fn is_this_workweaves_namespace(observed: &RawRefName, flat: &EphemeralRefName) 
             .starts_with(&format!("{}/", flat.as_str()))
 }
 
-/// Recursively copy a directory from `src` to `dst`.
-fn copy_dir_recursive(src: &Path, dst: &Path) -> anyhow::Result<()> {
-    std::fs::create_dir_all(dst)?;
-    for entry in std::fs::read_dir(src)?.flatten() {
-        let path = entry.path();
-        let target = dst.join(entry.file_name());
-        if path.is_dir() {
-            copy_dir_recursive(&path, &target)?;
-        } else {
-            std::fs::copy(&path, &target)?;
+/// Copy `src` over `dst`, a file or a directory, below `root`. Nothing is
+/// written at a link or through one: it stays, and one line names it. A link
+/// the source holds too, leading to the same words, is what a copy would make.
+fn copy_over(root: &Path, entry: &str, src: &Path, dst: &Path) -> anyhow::Result<()> {
+    if let Some(link) = link_below(root, dst) {
+        let same = link == dst && std::fs::read_link(src).ok() == std::fs::read_link(dst).ok();
+        if !same {
+            eprintln!(
+                "rwv workweave create: {entry}: {}; the primary's was not copied",
+                crate::vcs::a_link_stands(&link)
+            );
         }
+        return Ok(());
+    }
+    if src.is_dir() {
+        std::fs::create_dir_all(dst)?;
+        for child in std::fs::read_dir(src)?.flatten() {
+            copy_over(root, entry, &child.path(), &dst.join(child.file_name()))?;
+        }
+    } else {
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(src, dst)?;
     }
     Ok(())
+}
+
+/// The first link from `root` down to `path`, itself included.
+fn link_below(root: &Path, path: &Path) -> Option<PathBuf> {
+    let mut at = root.to_path_buf();
+    path.strip_prefix(root).ok()?.components().find_map(|part| {
+        at.push(part);
+        crate::vcs::is_a_link(&at).then(|| at.clone())
+    })
 }
 
 /// Remove orphan worktree registrations from a list of repos.
@@ -3018,14 +3040,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
             let dest = workweave_dir.join(entry);
             if source.exists() {
                 rollback.copied.push((entry.into(), source.clone()));
-                if let Some(parent) = dest.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                if source.is_dir() {
-                    copy_dir_recursive(&source, &dest)?;
-                } else {
-                    std::fs::copy(&source, &dest)?;
-                }
+                copy_over(&workweave_dir, entry, &source, &dest)?;
             }
         }
 

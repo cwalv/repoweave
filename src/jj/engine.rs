@@ -13,8 +13,8 @@ use super::present::{
 };
 use super::write::Said;
 use super::{
-    changed_history, commit_id, failed, gix_at, oid, other_versions, pending, reach, refit, write,
-    OrFailed,
+    changed_history, commit_id, failed, gix_at, long_paths, oid, other_versions, pending, reach,
+    refit, write, OrFailed,
 };
 use crate::vcs::{CommitId, Held, HeldWhy, On, VcsError};
 use jj_lib::backend::{
@@ -24,7 +24,7 @@ use jj_lib::backend::{
 use jj_lib::commit::Commit;
 use jj_lib::config::{ConfigLayer, ConfigSource, StackedConfig};
 use jj_lib::default_backend_factories::{
-    default_backend_factories, default_working_copy_factories, default_working_copy_factory,
+    default_working_copy_factories, default_working_copy_factory,
 };
 use jj_lib::git::{self, GitImportOptions};
 use jj_lib::gitignore::GitIgnoreFile;
@@ -324,14 +324,7 @@ impl Session {
         pending::unmake_half_made(&hold, dir, git.git_dir())?;
         if !home.join(".jj").join("repo").exists() {
             let _making = pending::Making::begin(git.common_dir())?;
-            Workspace::init_external_git(
-                &settings,
-                &home,
-                WorkspaceName::DEFAULT,
-                git.common_dir(),
-            )
-            .block_on()
-            .or_failed("make the store jj's too")?;
+            long_paths::make_store(&settings, &home, git.common_dir())?;
             dotjj::hide(&home)?;
             dotjj::hide_keep_refs(git.common_dir())?;
         }
@@ -1205,7 +1198,7 @@ pub(super) fn load_or_why(
     working_copies.insert("local".to_owned(), Box::new(converting::Factory));
     DefaultWorkspaceLoaderFactory.create(dir)?.load(
         settings,
-        &default_backend_factories(),
+        &long_paths::stores(),
         &working_copies,
     )
 }

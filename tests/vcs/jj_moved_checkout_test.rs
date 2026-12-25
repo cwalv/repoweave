@@ -311,7 +311,7 @@ fn verbs_that_only_read_make_no_jj_store_and_take_no_lock() {
 /// What a fetch leaves behind it: objects, the remote-tracking refs with
 /// their logs, and the note of what it fetched.
 fn fetched(path: &Path) -> bool {
-    let path = path.to_string_lossy();
+    let path = path.to_string_lossy().replace('\\', "/");
     [
         "/objects/",
         "/refs/remotes/",

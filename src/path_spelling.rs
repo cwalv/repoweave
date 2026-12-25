@@ -201,6 +201,40 @@ pub fn plain_spelling(path: &str) -> Cow<'_, str> {
     Cow::Borrowed(path)
 }
 
+/// `path`, which exists, as Windows takes it in every call and at any length.
+/// Such a spelling is for a call and is neither kept nor shown; elsewhere than
+/// on Windows this is `path`.
+#[cfg(feature = "jj-engine")]
+pub(crate) fn verbatim_path(path: &Path) -> PathBuf {
+    if !cfg!(windows) {
+        return path.to_path_buf();
+    }
+    let resolved = resolve(path).unwrap_or_else(|_| path.to_path_buf());
+    match resolved.to_str() {
+        Some(plain) => PathBuf::from(verbatim_spelling(plain)),
+        None => resolved,
+    }
+}
+
+/// The verbatim spelling of `path`, absolute and with no `/`, `.` or `..` in
+/// it: under that prefix Windows takes each as a name.
+#[cfg(any(feature = "jj-engine", test))]
+fn verbatim_spelling(path: &str) -> String {
+    if drive_root(path).is_some() {
+        return format!(r"\\?\{path}");
+    }
+    match path.strip_prefix(r"\\") {
+        Some(unc) if !unc.starts_with(['?', '.']) => format!(r"\\?\UNC\{unc}"),
+        _ => path.to_owned(),
+    }
+}
+
+/// `text` with every verbatim path in it spelled without the prefix.
+#[cfg(any(feature = "jj-engine", test))]
+pub(crate) fn without_verbatim_prefixes(text: &str) -> String {
+    text.replace(r"\\?\UNC\", r"\\").replace(r"\\?\", "")
+}
+
 fn without_trailing_separator(names: &str) -> &str {
     names.strip_suffix('\\').unwrap_or(names)
 }
@@ -503,6 +537,25 @@ mod tests {
                 serde_json::from_value::<WirePath>(serde_json::json!(not_minted)).is_err(),
                 "{not_minted:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_verbatim_spelling_names_the_path_it_was_made_from() {
+        for (plain, verbatim) in [
+            (r"C:\ws\app\.jj", r"\\?\C:\ws\app\.jj"),
+            (r"\\host\share\app", r"\\?\UNC\host\share\app"),
+        ] {
+            assert_eq!(verbatim_spelling(plain), verbatim);
+            assert_eq!(verbatim_spelling(verbatim), verbatim);
+            assert_eq!(plain_spelling(verbatim), plain);
+            assert_eq!(
+                without_verbatim_prefixes(&format!("Cannot access {verbatim}: gone")),
+                format!("Cannot access {plain}: gone")
+            );
+        }
+        for kept in ["/ws/app", "app", r"\\.\pipe\x"] {
+            assert_eq!(verbatim_spelling(kept), kept);
         }
     }
 

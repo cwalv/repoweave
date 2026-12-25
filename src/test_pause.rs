@@ -51,7 +51,7 @@ pub(crate) fn point_in(name: &str, checkout: &std::path::Path) {
     #[cfg(feature = "test-pause")]
     {
         armed::trace(&format!("{name}@{}", checkout.display()));
-        if std::env::var_os("RWV_TEST_PAUSE_IN").is_none_or(|only| only == checkout.as_os_str()) {
+        if armed::holds_in(std::env::var_os("RWV_TEST_PAUSE_IN").as_deref(), checkout) {
             armed::wait_at(name);
         }
     }
@@ -157,6 +157,11 @@ mod armed {
             .expect("a trace line is written");
     }
 
+    #[cfg(any(feature = "jj-engine", test))]
+    pub(super) fn holds_in(only: Option<&std::ffi::OsStr>, checkout: &Path) -> bool {
+        only.is_none_or(|only| Path::new(only) == checkout)
+    }
+
     pub(super) fn wait_at(name: &str) {
         let Some(arming) = std::env::var_os("RWV_TEST_PAUSE") else {
             return;
@@ -232,6 +237,21 @@ mod armed {
 #[cfg(all(test, feature = "test-pause"))]
 mod tests {
     use super::armed::{held_in, Ended, DRIVER};
+
+    #[test]
+    fn a_checkout_is_the_one_named_however_its_separators_are_spelled() {
+        let (named, checkout) = match cfg!(windows) {
+            true => (r"C:\ws\github/o/app", r"C:\ws\github\o\app"),
+            false => ("/ws//github/o/app/", "/ws/github/o/app"),
+        };
+        let holds = |only: Option<&str>| {
+            super::armed::holds_in(only.map(std::ffi::OsStr::new), checkout.as_ref())
+        };
+        assert!(holds(Some(named)));
+        assert!(holds(None));
+        assert!(!holds(Some("/ws/github/o/other")));
+    }
+
     #[test]
     fn a_traced_pass_through_a_point_appends_its_name() {
         let dir = crate::tempdir().unwrap();

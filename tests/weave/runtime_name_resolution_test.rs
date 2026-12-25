@@ -420,16 +420,24 @@ fn the_registry_match_reads_filesystem_identity() {
         "the match must read filesystem identity: {matcher}"
     );
 
-    let lookup = body_text(&function_body(
+    let asks = body_text(&function_body(
         "workweave.rs",
         "fn workweave_name_for_path(",
     ));
     assert!(
-        lookup.contains("same_directory("),
-        "the inverse lookup must compare through that one matcher: {lookup}"
+        asks.contains("entry_at("),
+        "the inverse lookup must ask the index: {asks}"
     );
+    let methods = body_text(&function_body("workweave_index.rs", "fn entry_at("));
+    let (lookup, _) = methods.split_once("\n    }\n").unwrap();
     assert!(
-        !lookup.contains("canonicalize"),
-        "the inverse lookup must not compare paths itself: {lookup}"
+        lookup.contains("same_directory("),
+        "the index must compare through that one matcher: {lookup}"
     );
+    for body in [asks.as_str(), lookup] {
+        assert!(
+            !body.contains("canonicalize"),
+            "the inverse lookup must not compare paths itself: {body}"
+        );
+    }
 }

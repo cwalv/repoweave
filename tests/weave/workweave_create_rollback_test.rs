@@ -690,3 +690,172 @@ fn a_seat_taken_away_while_a_member_is_made_is_not_said_to_stay() {
 fn a_seat_taken_away_while_the_project_is_made_is_not_said_to_stay() {
     a_seat_taken_away_is_not_said_to_stay(PROJECT);
 }
+
+/// Have the project's `[workweave]` copy name `entries`, and commit `tracked`
+/// (file, text) in the project; `deeds` run while its checkout is made.
+fn copies(weave: &Weave, entries: &[&str], tracked: &[(&str, &str)], deeds: &str) {
+    let project = weave.store(PROJECT);
+    let mut manifest = std::fs::read_to_string(project.join("rwv.toml")).unwrap();
+    manifest.push_str(&format!("\n[workweave]\ncopy = {entries:?}\n"));
+    std::fs::write(project.join("rwv.toml"), manifest).unwrap();
+    for (file, text) in tracked {
+        let at = project.join(file);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+    common::git_in(&project, &["add", "."]);
+    common::git_in(&project, &["commit", "-qm", "what a create copies"]);
+    weave.meanwhile(PROJECT, deeds);
+}
+
+fn write_in_primary(weave: &Weave, file: &str, text: &str) -> PathBuf {
+    let at = weave.of.workspace.join(file);
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::fs::write(&at, text).unwrap();
+    at
+}
+
+const PRIMARYS: &str = "the primary's own\n";
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_the_primarys_own_file_where_a_copy_goes_is_not_written_through() {
+    let weave = Weave::new("owned");
+    let primary = write_in_primary(&weave, ".env", PRIMARYS);
+    let deeds = format!("ln -s '{}' ../../.env", primary.display());
+    copies(&weave, &[".env"], &[], &deeds);
+
+    let said = describe(&succeed(CREATE, &weave.of.workspace));
+
+    let at = weave.seat.join(".env");
+    assert!(at.is_symlink(), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(&primary).unwrap(),
+        PRIMARYS,
+        "{said}"
+    );
+    let link = format!("a link stands at {}", at.display());
+    assert!(
+        said.contains(&link) && said.contains("was not copied"),
+        "{said}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_where_a_copy_goes_is_not_written_through() {
+    let weave = Weave::new("owned");
+    let primary = write_in_primary(&weave, ".env", PRIMARYS);
+    let gone = weave.seat.with_file_name("gone");
+    let deeds = format!("ln -s '{}' ../../.env", gone.display());
+    copies(&weave, &[".env"], &[], &deeds);
+
+    let said = describe(&succeed(CREATE, &weave.of.workspace));
+
+    let at = weave.seat.join(".env");
+    assert_eq!(std::fs::read_link(&at).unwrap(), gone, "{said}");
+    assert!(!gone.exists(), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(&primary).unwrap(),
+        PRIMARYS,
+        "{said}"
+    );
+    assert!(said.contains("was not copied"), "{said}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_above_where_a_copy_goes_is_not_written_through() {
+    let weave = Weave::new("owned");
+    let primary = write_in_primary(&weave, "conf/env", PRIMARYS);
+    let dir = primary.parent().unwrap();
+    let deeds = format!("ln -s '{}' ../../conf", dir.display());
+    copies(&weave, &["conf/env"], &[], &deeds);
+
+    let said = describe(&succeed(CREATE, &weave.of.workspace));
+
+    assert!(weave.seat.join("conf").is_symlink(), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(&primary).unwrap(),
+        PRIMARYS,
+        "{said}"
+    );
+    assert!(said.contains("was not copied"), "{said}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_directory_inside_a_copied_directory_is_not_written_through() {
+    let weave = Weave::new("owned");
+    let primary = write_in_primary(&weave, "conf/sub/f", PRIMARYS);
+    write_in_primary(&weave, "conf/plain", "copied\n");
+    let sub = primary.parent().unwrap();
+    let deeds = format!("mkdir ../../conf; ln -s '{}' ../../conf/sub", sub.display());
+    copies(&weave, &["conf"], &[], &deeds);
+
+    let said = describe(&succeed(CREATE, &weave.of.workspace));
+
+    assert!(weave.seat.join("conf/sub").is_symlink(), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(&primary).unwrap(),
+        PRIMARYS,
+        "{said}"
+    );
+    let plain = std::fs::read_to_string(weave.seat.join("conf/plain"));
+    assert_eq!(plain.unwrap(), "copied\n", "{said}");
+    assert!(said.contains("was not copied"), "{said}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tracked_link_the_primary_has_too_is_copied_in_silence() {
+    let weave = Weave::new("owned");
+    let entry = "projects/proj/conf";
+    copies(&weave, &[entry], &[("conf/f", "tracked\n")], "");
+    let project = weave.store(PROJECT);
+    std::os::unix::fs::symlink("f", project.join("conf/l")).unwrap();
+    common::git_in(&project, &["add", "."]);
+    common::git_in(&project, &["commit", "-qm", "a tracked link"]);
+
+    let said = describe(&succeed(CREATE, &weave.of.workspace));
+
+    let at = weave.seat.join(entry).join("l");
+    assert_eq!(std::fs::read_link(at).unwrap(), Path::new("f"), "{said}");
+    assert!(!said.contains("was not copied"), "{said}");
+}
+
+#[test]
+fn a_file_a_hook_wrote_where_a_copy_goes_is_written_over() {
+    let weave = Weave::new("owned");
+    write_in_primary(&weave, ".env", PRIMARYS);
+    copies(
+        &weave,
+        &[".env"],
+        &[],
+        "echo 'from the example' > ../../.env",
+    );
+
+    succeed(CREATE, &weave.of.workspace);
+
+    let copied = std::fs::read_to_string(weave.seat.join(".env"));
+    assert_eq!(copied.unwrap(), PRIMARYS);
+}
+
+#[test]
+fn a_tracked_file_edited_in_the_primary_is_written_over_by_the_copy() {
+    let weave = Weave::new("owned");
+    let tracked = "projects/proj/conf/f";
+    copies(
+        &weave,
+        &["projects/proj/conf"],
+        &[("conf/f", "committed\n")],
+        "",
+    );
+    let edited = weave.of.workspace.join(tracked);
+    std::fs::write(edited, "edited in the primary\n").unwrap();
+
+    succeed(CREATE, &weave.of.workspace);
+
+    let copied = std::fs::read_to_string(weave.seat.join(tracked));
+    assert_eq!(copied.unwrap(), "edited in the primary\n");
+}

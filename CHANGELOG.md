@@ -13,6 +13,15 @@ newer releases (seen with git 2.56) also packs refs. The dry run then rewrote
 `packed-refs` and removed the loose ref files, though no ref changed its value.
 It now fetches without that; every other fetch starts it as before.
 
+### Fixed: `rwv workweave create` no longer copies through a link
+
+A `[workweave]` `copy` entry whose place held a link, or sat below a linked
+directory, was copied through it. Where the link led to the primary's own file,
+that file was emptied. The create now writes nothing at a link or through one:
+the link stays, one line names it and says the primary's was not copied, and the
+create goes on. A tracked link the primary holds as well passes without a word.
+Everything else is copied as before, over what the checkout or a hook put there.
+
 ### Fixed: a `rwv workweave create` that fails takes back only what it made
 
 When `rwv workweave create` failed, for example because a `post-checkout` hook

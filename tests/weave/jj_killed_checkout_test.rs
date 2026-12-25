@@ -29,11 +29,7 @@ enum Deed {
 impl Weave {
     fn new() -> Self {
         let of = common::build_workspace("proj", &[(APP, "owned")]);
-        let seat = of
-            .workspace
-            .parent()
-            .unwrap()
-            .join(".workweaves/proj--seat");
+        let seat = common::under(of.workspace.parent().unwrap(), ".workweaves/proj--seat");
         Self { of, seat }
     }
 
@@ -57,7 +53,7 @@ impl Weave {
     }
 
     fn app(&self) -> PathBuf {
-        self.seat.join(APP)
+        common::under(&self.seat, APP)
     }
 
     /// `rwv args`, run in `at` and killed at `point` of its write in the

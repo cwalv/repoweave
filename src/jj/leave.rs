@@ -8,7 +8,7 @@ use super::moved_elsewhere::branch_let_go;
 use super::present::{config, index, leaving, unsupported};
 use super::{
     changed_history, checkout, commit_id, failed, gix_at, listed, log_ref, other_versions, pending,
-    set_aside, store, JjVcs,
+    said, set_aside, store, JjVcs,
 };
 use crate::liveness::Runs;
 use crate::oplog::entry::OpenEntry;
@@ -43,7 +43,7 @@ fn beside(git: &gix::Repository, home: &Path) -> Result<Beside, VcsError> {
     match workspaces(git, home, &engine::settings(git)?) {
         Ok(found) => Ok(Beside::Store(found)),
         Err(why) if may_read_later(&why) => Err(failed(READ, format!("{why:#}"))),
-        Err(why) => Ok(Beside::Unread(format!("{why:#}"))),
+        Err(why) => Ok(Beside::Unread(said(why))),
     }
 }
 
