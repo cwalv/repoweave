@@ -1,6 +1,6 @@
 # Recover work an abort, a delete or a reset discarded
 
-Before a verb discards a commit or an uncommitted edit you consented to lose, rwv keeps it as a **restore point**: a ref in the repository that holds what no branch reaches. Find what was kept, read it, and put back what you want:
+Before a verb discards a commit or an uncommitted edit you consented to lose, rwv keeps it as a **restore point**: a ref in the repository that holds what no branch reaches. One flag is the exception: `--discard-unpublished` lets go of what a submodule or a clone inside a checkout holds, edits included, for good. Find what was kept, read it, and put back what you want:
 
 ```bash
 rwv restore-point list

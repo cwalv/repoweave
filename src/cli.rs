@@ -1340,7 +1340,8 @@ pub enum MemberAction {
         /// With `--delete`, remove the clone with what its stores, nested ones included, hold
         /// that no remote is confirmed to have, a remote that does not answer counting as
         /// having nothing more than it last gave; each such thing is listed before the clone
-        /// goes. No restore point is kept: it would go with the store
+        /// goes. The edits in a nested repository go too, for good. No restore point is kept:
+        /// it would go with the store
         #[arg(long, requires = "delete")]
         discard_unpublished: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
@@ -1604,8 +1605,9 @@ pub enum WorkweaveAction {
         discard_unlanded: bool,
         /// Delete even if a store nested in a checkout of the workweave holds what no
         /// remote is confirmed to have, a remote that does not answer counting as having
-        /// nothing more than it last gave; each such thing is listed before it goes. No
-        /// restore point is kept: it would go with the store
+        /// nothing more than it last gave; each such thing is listed before it goes. The
+        /// edits in a nested repository go too, for good. No restore point is kept: it would
+        /// go with the store
         #[arg(long)]
         discard_unpublished: bool,
         /// Delete the entries of the workweave's root that nothing declares

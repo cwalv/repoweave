@@ -122,7 +122,7 @@ no branch reaches or a branch of its own, is no store's alone. It asks the remot
 so the answer is what they hold now; a nested repository's own refs stay as they are while
 it is asked. A clone in the checkout is asked about only where what it last fetched leaves
 a commit or a tag over, within a time limit and with no prompt, so one nobody worked in goes
-with the network down. The other exception is a submodule's store that holds only what it
+with the network down where all it has is on a branch it fetched. The other exception is a submodule's store that holds only what it
 fetched: no ref but branches and remote-tracking branches, each reached by its
 remote-tracking branches as last fetched, and a record of where its checkout stood that
 names only clones, checkouts and resets to fetched commits. A submodule nothing was

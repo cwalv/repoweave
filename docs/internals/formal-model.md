@@ -773,7 +773,7 @@ GB) and kills 2, hand 2 (33.9M states, 1.4 GB).
   keeps reachable, so only a detached HEAD's commits are at stake.
 - `recovers` declares no reductions.
 - For `adopt`: a member already in the destination's pool, whose incoming
-  clone stays at the source and is removed after the record is cleared;
+  clone stays at the source;
   the `clone-topology` refusal before anything moves; an operator's edit
   while a verb runs.
 - A set-aside taken from a set-back checkout: the carry explorer sets a

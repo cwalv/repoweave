@@ -16,6 +16,8 @@ Restore points are made by:
 - `rwv workweave delete --discard-uncommitted`, which keeps each checkout's
   uncommitted edits as a commit on its HEAD (untracked files included, ignored
   ones not);
+- a `rwv workweave create` that fails, which keeps what was edited, or
+  committed on no branch, in a checkout meanwhile;
 - `rwv abort`, which keeps the tip it resets a branch from, where that tip
   holds a commit no other branch reaches, in the branch's one slot
   `<branch>/aborted`, and the working copy it discards in a checkout in the

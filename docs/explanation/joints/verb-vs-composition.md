@@ -331,8 +331,8 @@ Moves projects of another weave, with their clones, into this one, and
 re-points their workweaves at it.
 
 - *Per-repo policy from role?* Yes — a member this weave already holds a
-  clone of keeps that clone, and the incoming one is removed only when it
-  holds nothing the kept one lacks.
+  clone of keeps that clone, and the incoming one stays where it is, for the
+  operator to remove.
 - *Cross-repo ordering?* Yes — the clones, then the project repo, then the
   workweaves' pointers and both weaves' roots, put back in the reverse order
   by `rwv abort`.

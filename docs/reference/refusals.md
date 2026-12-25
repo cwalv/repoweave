@@ -1713,11 +1713,10 @@ something this weave's clone lacks: the commit the incoming `rwv.lock` pins, a
 commit its HEAD or one of its refs names, an uncommitted edit, edits the VCS
 set aside, or a restore point rwv kept.
 
-**Why.** This weave's clone is the one both projects use from then on, and
-the incoming clone, which it stands in for, is removed once the adoption ends.
-Removing a clone that holds something no other place in this weave holds would
-lose it, and re-pinning the incoming project to what this weave's clone holds
-would rewrite its lock without being asked.
+**Why.** This weave's clone is the one both projects use from then on. The
+incoming clone stays where it is, but nothing here reads it, so what only it
+holds would be missing from the project; and re-pinning the incoming project to
+what this weave's clone holds would rewrite its lock without being asked.
 
 **Exits.** Bring what the refusal names into this weave's clone (fetch the
 commit or branch from the incoming clone, or publish it where `rwv update`

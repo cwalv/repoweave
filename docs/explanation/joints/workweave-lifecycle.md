@@ -243,7 +243,7 @@ the manifest `(not a manifest member)`. Options:
 
 - Commit the work and land it: `rwv land --retire`
 - Set the uncommitted changes aside or discard them, then delete
-- Consent to losing everything: `rwv workweave delete <name>
+- Consent to losing the checkouts' own work: `rwv workweave delete <name>
   --discard-uncommitted --discard-unlanded`
 
 **`--discard-uncommitted`** waives the first refusal, **`--discard-unlanded`**
