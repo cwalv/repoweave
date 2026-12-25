@@ -195,15 +195,17 @@ fn users_jj_new(dir: &Path, to: &str) {
 
 #[cfg(windows)]
 #[test]
-fn a_long_file_a_users_jj_wrote_unconverted_is_converted_where_it_stands() {
+fn a_long_file_a_users_jj_wrote_as_git_cannot_read_it_is_converted_where_it_stands() {
     let tmp = crate::tempdir().unwrap();
     let dir = crate::path_spelling::resolve(tmp.path()).unwrap().join("r");
     repo_at(&dir);
     let long = dir.join("f".repeat(240));
     git(&dir, &["config", "core.longpaths", "true"]);
     git(&dir, &["switch", "-q", "-c", "long"]);
-    std::fs::write(dir.join(".gitattributes"), "* text eol=crlf\n").unwrap();
-    std::fs::write(&long, "long\n").unwrap();
+    let wide: Vec<u8> = b"long\n".iter().flat_map(|byte| [*byte, 0]).collect();
+    let encoded = "f* -text working-tree-encoding=UTF-16LE\n";
+    std::fs::write(dir.join(".gitattributes"), encoded).unwrap();
+    std::fs::write(&long, &wide).unwrap();
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "-q", "-m", "long"]);
     let to = super::gix_at(&dir).unwrap().head_id().unwrap().to_string();
@@ -215,5 +217,5 @@ fn a_long_file_a_users_jj_wrote_unconverted_is_converted_where_it_stands() {
     assert_eq!(std::fs::read(&long).unwrap(), b"long\n");
     Session::open(&dir).unwrap();
 
-    assert_eq!(std::fs::read(&long).unwrap(), b"long\r\n");
+    assert_eq!(std::fs::read(&long).unwrap(), wide);
 }

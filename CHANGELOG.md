@@ -85,6 +85,12 @@ it, and `--discard-unrecognized` removes it with the workweave. A clone that is
 reached through a link, so that it may be another weave's, is left alone and the
 link is named.
 
+### Fixed: a tracked link reads as unchanged on Windows
+
+Windows keeps the target of a symbolic link with `\`, git records it with `/`.
+Where rwv compares a checkout's files itself, it took a link such as
+`docs -> ../shared/docs` for one that somebody had changed.
+
 ### Fixed: a submodule's own `ignore` wins over `diff.ignoreSubmodules`
 
 The jj engine let `diff.ignoreSubmodules` decide for every submodule, and git

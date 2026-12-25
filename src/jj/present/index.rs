@@ -819,8 +819,8 @@ impl<'r> Files<'r> {
             }
         };
         if meta.is_symlink() {
-            let target = std::fs::read_link(&at).or_failed(&format!("read {path}"))?;
-            let id = blob(target.as_os_str().as_encoded_bytes())?;
+            let target = crate::symlink::target_as_git_stores(&at);
+            let id = blob(&target.or_failed(&format!("read {path}"))?)?;
             return Ok(Some((Mode::SYMLINK, id)));
         }
         if meta.is_dir() {

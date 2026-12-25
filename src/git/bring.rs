@@ -1331,11 +1331,11 @@ fn file_holds(dir: &Path, path: &str, entry: Option<&String>) -> bool {
         return false;
     };
     if entry.starts_with("120000 ") && meta.is_symlink() {
-        let Ok(target) = std::fs::read_link(dir.join(path)) else {
+        let Ok(target) = crate::symlink::target_as_git_stores(&dir.join(path)) else {
             return false;
         };
         return GitVcs::run_bytes_in(&["cat-file", "blob", object_of(entry)], dir, &[], &[])
-            .is_ok_and(|recorded| recorded == target.as_os_str().as_encoded_bytes());
+            .is_ok_and(|recorded| recorded == target);
     }
     if entry.starts_with("160000 ") {
         return meta.is_dir();

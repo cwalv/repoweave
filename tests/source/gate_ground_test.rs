@@ -14,6 +14,7 @@ const GROUNDS: &[&str] = &[
     "engine-jj",
     "engine-git",
     "installer",
+    "links",
 ];
 
 fn git_says(args: &[&str]) -> String {
@@ -94,6 +95,25 @@ fn the_installer_ground_gives_its_tests_the_installers_git_settings() {
     assert_eq!(git_says(&["config", "--get", "core.autocrlf"]), "true");
     assert_eq!(git_says(&["config", "--get", "core.symlinks"]), "false");
     proved("installer");
+}
+
+#[test]
+fn the_links_ground_gives_its_tests_a_git_that_makes_links() {
+    if !lays_ground("links") {
+        return common::report_skip("not a run where git makes links");
+    }
+    let repo = common::tempdir().unwrap();
+    common::git_in(repo.path(), &["init", "-q"]);
+    std::fs::write(repo.path().join("to"), "a/b").unwrap();
+    let blob = common::git_in(repo.path(), &["hash-object", "-w", "to"]);
+    let entry = format!("120000,{blob},link");
+    common::git_in(
+        repo.path(),
+        &["update-index", "--add", "--cacheinfo", &entry],
+    );
+    common::git_in(repo.path(), &["checkout-index", "link"]);
+    assert!(repo.path().join("link").is_symlink());
+    proved("links");
 }
 
 fn script(name: &str) -> String {

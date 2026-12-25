@@ -267,6 +267,19 @@ jobs:
           done
           cargo nextest run --config-file .config/nextest.toml --locked --no-fail-fast --features test-pause "${args[@]}"
 
+      # Where git may make links, a tracked link is a link on disk; in the runs above and below it is a file.
+      - name: Run the tests of links once more where git makes links
+        if: ${{ !cancelled() && !github.event.inputs.tests }}
+        shell: bash
+        run: |
+          cp "$RUNNER_TEMP/installer.gitconfig" "$RUNNER_TEMP/links.gitconfig"
+          git config --file "$RUNNER_TEMP/links.gitconfig" core.symlinks true
+          GIT_CONFIG_SYSTEM="$(cygpath -m "$RUNNER_TEMP/links.gitconfig")"; export GIT_CONFIG_SYSTEM
+          export RWV_GATE_GROUND=links
+          export PATH="$PWD/scripts/path-tripwire:$PATH"
+          cargo nextest run --config-file .config/nextest.toml --locked --no-fail-fast --features test-pause \
+            --lib --test source --test sync --test vcs --test weave --test doctor -E 'test(/link/) or test(/^gate_ground_test::/)'
+
   scenario:
     name: Scenario binary on Windows, shard ${{ matrix.shard }} (advisory, not a gate)
     if: ${{ !github.event.inputs.tests }}

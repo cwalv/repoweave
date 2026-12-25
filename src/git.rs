@@ -1564,10 +1564,10 @@ fn standing_as_entries(repo: &Path, candidates: &[(&str, &RawChange)]) -> BTreeS
                 regular.push((*path, object))
             }
             "120000" if meta.is_symlink() => {
-                let target = std::fs::read_link(repo.join(path)).ok();
+                let target = crate::symlink::target_as_git_stores(&repo.join(path)).ok();
                 let recorded = GitVcs::run_bytes_in(&["cat-file", "blob", object], repo, &[], &[]);
                 if let (Some(target), Ok(recorded)) = (target, recorded) {
-                    if target.as_os_str().as_encoded_bytes() == recorded.as_slice() {
+                    if target == recorded {
                         matching.insert((*path).to_owned());
                     }
                 }

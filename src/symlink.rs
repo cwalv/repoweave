@@ -160,6 +160,23 @@ fn platform_symlink(target: &Path, link: &Path, kind: LinkTarget) -> std::io::Re
     }
 }
 
+/// What `link` leads to, as git stores it: with `/` on every platform, where
+/// Windows keeps a link's target with `\`.
+pub(crate) fn target_as_git_stores(link: &Path) -> std::io::Result<Vec<u8>> {
+    let target = std::fs::read_link(link)?;
+    let target = target.into_os_string().into_encoded_bytes();
+    Ok(slashed(target, cfg!(windows)))
+}
+
+fn slashed(mut target: Vec<u8>, on_windows: bool) -> Vec<u8> {
+    if on_windows {
+        for byte in target.iter_mut().filter(|byte| **byte == b'\\') {
+            *byte = b'/';
+        }
+    }
+    target
+}
+
 #[cfg(unix)]
 fn platform_symlink(target: &Path, link: &Path, _kind: LinkTarget) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
@@ -175,6 +192,16 @@ mod tests {
         let dir = tmp.path().join("claude");
         std::fs::create_dir(&dir).unwrap();
         assert_eq!(LinkTarget::on_disk(&dir), LinkTarget::Directory);
+    }
+
+    #[test]
+    fn a_target_reads_as_git_stores_it() {
+        let tmp = crate::tempdir().unwrap();
+        let link = tmp.path().join("link");
+        create(Path::new("../a/b"), &link, LinkTarget::File).unwrap();
+        assert_eq!(target_as_git_stores(&link).unwrap(), b"../a/b");
+        assert_eq!(slashed(b"..\\a\\b".to_vec(), true), b"../a/b");
+        assert_eq!(slashed(b"a\\b".to_vec(), false), b"a\\b");
     }
 
     #[test]

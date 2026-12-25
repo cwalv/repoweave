@@ -1168,6 +1168,9 @@ impl Planned<'_> {
                 continue;
             };
             let raw = || -> Result<bool, VcsError> {
+                if mode == Mode::SYMLINK {
+                    return Ok(false);
+                }
                 let at = change.dir.join(&file.path);
                 let held = std::fs::read(&at).or_failed(&format!("read {}", at.display()))?;
                 Ok(index::blob_id(&held)? == id)
