@@ -615,7 +615,11 @@ fn a_linked_worktree_of_a_repository_elsewhere_is_asked_for_edits_alone() {
 #[test]
 fn a_repository_that_does_not_read_counts() {
     type Breaks = fn(&Path);
-    let broken: [(&str, Breaks); 5] = [
+    let broken: [(&str, Breaks); 6] = [
+        ("a link of one empty line", |git| {
+            std::fs::rename(git, git.with_file_name("away")).unwrap();
+            std::fs::write(git, "\n").unwrap();
+        }),
         ("a link to nowhere", |git| {
             std::fs::rename(git, git.with_file_name("away")).unwrap();
             std::fs::write(git, "gitdir: /nowhere/at/all\n").unwrap();
@@ -671,6 +675,33 @@ fn an_empty_directory_of_the_name_is_no_repository() {
     let weave = Weave::with_a_seat();
     std::fs::create_dir_all(common::under(weave.app(), IGNORED).join(".git")).unwrap();
     weave.goes(&weave.delete(&[]));
+}
+
+/// A cache as uv makes one, with an empty file named `.git` in it.
+#[test]
+fn an_empty_file_of_the_name_is_no_repository() {
+    let removals: [(&[&str], bool); 3] = [
+        (DELETE, false),
+        (&["land", "--retire"], true),
+        (&["member", "remove", "--delete", APP], true),
+    ];
+    for (remove, in_the_seat) in removals {
+        let weave = Weave::with_a_seat();
+        let cache = common::under(weave.app(), ".uv-cache");
+        let built = common::under(&cache, "sdists-v11/pypi/dep");
+        std::fs::create_dir_all(&built).unwrap();
+        std::fs::write(cache.join(".gitignore"), "*").unwrap();
+        std::fs::write(built.join("built.whl"), "wheel\n").unwrap();
+        for empty in [".git", ".gitignore"] {
+            std::fs::write(common::under(&cache, "sdists-v11").join(empty), "").unwrap();
+        }
+        let at = match in_the_seat {
+            true => &weave.seat,
+            false => weave.primary(),
+        };
+        let said = describe(&run(remove, at));
+        assert!(!weave.app().exists(), "{remove:?}: {said}");
+    }
 }
 
 #[cfg(unix)]
