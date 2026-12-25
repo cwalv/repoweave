@@ -412,7 +412,10 @@ const INTERRUPTED_CHECKOUT_WRITE_REFUSED_BY: &[Raiser] = &[
 const INTERRUPTED_REMOVE_REFUSED_BY: &[Raiser] = &[
     Raiser::Note("every verb that makes or writes a checkout at that path:"),
     Raiser::When("land --retire", "for a checkout of the workweave"),
-    Raiser::Note("`rwv workweave delete` and `rwv member remove --delete` finish it instead"),
+    Raiser::Meets(
+        &["workweave delete", "member remove --delete"],
+        "finish it instead",
+    ),
     Raiser::Note(
         "an operation's own `--continue` finishes one a step of that operation began instead",
     ),
