@@ -3776,6 +3776,7 @@ pub enum Form {
     C13Commit,
     C13CommitUntracked,
     C13WorkweaveDelete,
+    C13CommitWorkweaveDelete,
     C14Keep,
     C14Return,
     C15,
@@ -3917,7 +3918,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 155] = [
+    pub const ALL: [Form; 156] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3961,6 +3962,7 @@ impl Form {
         Self::C13Commit,
         Self::C13CommitUntracked,
         Self::C13WorkweaveDelete,
+        Self::C13CommitWorkweaveDelete,
         Self::C14Keep,
         Self::C14Return,
         Self::C15,
@@ -4364,6 +4366,12 @@ impl Form {
             },
             Self::C13WorkweaveDelete => &FormRow {
                 choice: C::C13,
+                steps: &[Rwv("rwv workweave delete <ww> --discard-uncommitted")],
+                at: W::Primary,
+                shipped: true,
+            },
+            Self::C13CommitWorkweaveDelete => &FormRow {
+                choice: C::CommitEdits,
                 steps: &[Rwv("rwv workweave delete <ww> --discard-uncommitted")],
                 at: W::Primary,
                 shipped: true,
@@ -5213,6 +5221,7 @@ impl Form {
         match self {
             Self::C13 => Self::C13Commit,
             Self::C13Untracked => Self::C13CommitUntracked,
+            Self::C13WorkweaveDelete => Self::C13CommitWorkweaveDelete,
             _ => self,
         }
     }

@@ -39,6 +39,8 @@ mod provenance_test;
 mod registry_segment_discovery_test;
 mod remedy_address_test;
 mod repair_target_changed_test;
+#[cfg(unix)]
+mod repairs_behind_a_link_test;
 mod standalone_member_repair_test;
 mod state_hygiene_test;
 mod status_broken_clone_test;

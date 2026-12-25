@@ -2381,6 +2381,20 @@ impl JudgedTree {
     }
 }
 
+impl JudgedTree {
+    /// This judgment once `dir`'s remotes were asked, which moves their copies
+    /// of branches. Refuses where HEAD or an edit moved meanwhile.
+    fn once_asked(self, vcs: &dyn Vcs, dir: &Path, rerun: &str) -> anyhow::Result<Self> {
+        let asked = Self {
+            head: self.head,
+            edits: self.edits,
+            ..Self::read(vcs, dir)?
+        };
+        refuse_changed_since_judged(vcs, dir, &asked, rerun)?;
+        Ok(asked)
+    }
+}
+
 pub(crate) const CHANGED_AFTER_JUDGED: &str =
     "changed after it was judged and before it was removed (a commit, a \
      branch or an edit made meanwhile)";
@@ -2537,6 +2551,9 @@ pub(crate) fn plan_checkout_removal(
         return Ok(CheckoutRemoval(Removal::Absent, dest));
     }
     let mut report = Report::default();
+    let registered = matches!(ctx.checkout, Checkout::Workweave { .. })
+        && ctx.primary_path().join(repo_path.as_path()).exists();
+    let before = (!registered).then(|| JudgedTree::read(vcs, &dest));
     let held = JudgedCheckout::here(repo_path, &dest)
         .held_by_edits_alone(vcs, views, Counting::Reported)
         .with_context(|| format!("{repo_path}: {dropped}, but its status could not be read"))
@@ -2585,6 +2602,14 @@ pub(crate) fn plan_checkout_removal(
         ctx.active_path(),
         discard,
     )?;
+    let judged = |before: Option<Result<JudgedTree, VcsError>>| match before {
+        Some(before) => before?.once_asked(
+            vcs,
+            &dest,
+            &cause.rerun(ctx.active_path(), repo_path.as_str()),
+        ),
+        None => Ok(JudgedTree::read(vcs, &dest)?),
+    };
 
     match &ctx.checkout {
         Checkout::Workweave {
@@ -2654,7 +2679,7 @@ pub(crate) fn plan_checkout_removal(
                 if removes_store {
                     return Ok(CheckoutRemoval(
                         Removal::Store {
-                            judged: JudgedTree::read(vcs, &dest)?,
+                            judged: judged(before)?,
                             dest: dest.clone(),
                             let_go,
                         },
@@ -2686,7 +2711,7 @@ pub(crate) fn plan_checkout_removal(
                 // directory removes a working tree only.
                 Ok(CheckoutRemoval(
                     Removal::LinkedWorkspace {
-                        judged: JudgedTree::read(vcs, &dest)?,
+                        judged: judged(before)?,
                         dest: dest.clone(),
                         let_go,
                     },
@@ -2700,7 +2725,7 @@ pub(crate) fn plan_checkout_removal(
             // of this repo is registered in. Its checkouts were judged above.
             Ok(CheckoutRemoval(
                 Removal::Store {
-                    judged: JudgedTree::read(vcs, &dest)?,
+                    judged: judged(before)?,
                     dest: dest.clone(),
                     let_go,
                 },

@@ -1358,15 +1358,21 @@ nothing and say it was done.
 ### `shared-clone-referenced`
 
 **Condition.** `--delete`'s clone is referenced by other projects, and
-`--delete-shared-clone` was not given.
+`--delete-shared-clone` was not given. Or a link makes the clone another's too:
+it stands in another weave, or it is also the clone at another path that a
+project of this weave lists. In a workweave, a link stands anywhere on the way
+to the checkout. Nothing is changed.
 
 **Why.** One clone can serve several projects. Deleting it because one project
-dropped the repo would break the others without their asking.
+dropped the repo would break the others without their asking. What stands behind
+a link into another weave is that weave's.
 
 **Exits.** Drop the repo from the manifest without `--delete` to leave the
-clone in place, or pass `--delete-shared-clone` to accept removing it for
-every project that references it. This refusal is only raised at the primary
-weave, the one place `--delete` removes the canonical clone.
+clone in place. Where other projects reference it, `--delete-shared-clone`
+accepts removing it for every one of them; it accepts nothing where a link
+stands. A clone on another disk that only this weave uses goes as asked, and
+where the member's own path is a link at the primary, only that link goes, unless
+another above it leads into another weave.
 
 ### `shared-name-contested`
 
@@ -1504,7 +1510,8 @@ long as the log keeps the entry.
 ### `unrecognized-root-entries`
 
 **Condition.** A workweave being removed, by `rwv workweave delete` or by
-`rwv land --retire`, holds at its root entries nothing declares disposable, and
+`rwv land --retire`, holds at its root entries nothing declares disposable, or
+a full clone that `rwv doctor --fix` moved aside to `.<repo>.rwv-replaced`, and
 `--discard-unrecognized` does not consent to losing them.
 
 **Why.** A seat's root is where briefs, reports and logs end up, content held
@@ -1514,9 +1521,11 @@ enabled integration generates at the root, the `[workweave]` `link` entries,
 `copy` entries still byte-identical to their source, and the `disposable`
 list. Age, size and name decide nothing.
 
-**Exits.** Move what you want to keep and run the verb again;
+**Exits.** Move what you want to keep and run the verb again; for a clone moved
+aside, the refusal prints the `rm -rf` that removes it;
 `--discard-unrecognized` (`rwv land --continue --discard-unrecognized` after a
-retire stopped here) removes the listed entries with no backup;
+retire stopped here) removes the listed entries with no backup, and the line
+printed for it repeats the other `--discard-*` flags the run was given;
 `rwv workweave set-disposable <path>...` declares paths that go without
 asking. A refused `rwv land --retire` has landed: the
 workweave stays.

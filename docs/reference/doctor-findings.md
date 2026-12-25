@@ -1445,7 +1445,9 @@ prints:
 The repair removes nothing: it renames the full clone to `.<repo>.rwv-replaced`
 beside the new worktree, and what the new worktree lacks is still there, such as
 work in a submodule or an edit in a file marked skip-worktree. Until you remove
-it, [`orphaned-clone`](#orphaned-clone) reports it.
+it, [`orphaned-clone`](#orphaned-clone) reports it, and `rwv workweave delete` and
+`rwv land --retire` refuse to remove the workweave over it, as
+[`unrecognized-root-entries`](./refusals.md#unrecognized-root-entries).
 
 It refuses, changing nothing, while the clone holds anything it sees the
 canonical clone to lack: refs whose commits no ref of the canonical clone

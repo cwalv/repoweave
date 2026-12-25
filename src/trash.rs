@@ -14,9 +14,11 @@ pub const TRASH_DIR: &str = ".rwv-trash";
 const FROM: &str = "from";
 const TREE: &str = "tree";
 
-/// The trash beside `tree`.
+/// The trash beside `tree`. A link of its name is somebody's, and no trash.
 pub fn beside(tree: &Path) -> Option<PathBuf> {
-    tree.parent().map(|parent| parent.join(TRASH_DIR))
+    tree.parent()
+        .map(|parent| parent.join(TRASH_DIR))
+        .filter(|trash| !trash.is_symlink())
 }
 
 /// Remove `tree`: move it into the trash beside it, then delete it there,
@@ -107,6 +109,9 @@ fn delete_entries_in_place(
 /// The trees a killed removal left in `trash`, each by the path it was moved
 /// from where that was written.
 pub fn abandoned_in(trash: &Path) -> Vec<PathBuf> {
+    if trash.is_symlink() {
+        return Vec::new();
+    }
     let Ok(entries) = std::fs::read_dir(trash) else {
         return Vec::new();
     };

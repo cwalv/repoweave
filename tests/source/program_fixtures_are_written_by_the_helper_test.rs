@@ -34,6 +34,11 @@ const NOT_A_PROGRAM: &[(&str, &str, &str)] = &[
         "makes the directory above a clone unwritable so its rename fails, and writable again",
     ),
     (
+        "tests/doctor/repairs_behind_a_link_test.rs",
+        "std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))",
+        "gives a member's README the write bit, or the lack of one, that a repair would change",
+    ),
+    (
         "tests/vcs/jj_write_race_test.rs",
         "std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode))",
         "makes a checkout's directory unwritable so a landing fails on a file in it, and writable again",

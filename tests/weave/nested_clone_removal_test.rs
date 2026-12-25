@@ -622,3 +622,51 @@ fn removing_the_member_from_the_primary_asks_for_a_clone_in_it() {
     succeed(&let_go, weave.primary());
     assert!(!app.exists());
 }
+
+/// Types the line each refusal prints that lets go of the most, from `dir`,
+/// until one goes through.
+fn typed_until_it_goes(first: Output, dir: &Path) {
+    let mut out = first;
+    let mut typed = Vec::new();
+    while !out.status.success() {
+        let said = describe(&out);
+        let line = said
+            .split('`')
+            .chain(said.lines().map(str::trim))
+            .filter(|span| span.starts_with("rwv ") && span.contains(" --discard-"))
+            .max_by_key(|span| span.matches(" --discard-").count())
+            .unwrap_or_else(|| panic!("no line to type after {typed:?} in {said}"))
+            .to_owned();
+        assert!(!typed.contains(&line), "{line} again: {typed:?}\n{said}");
+        out = common::run_advised(&line, dir);
+        typed.push(line);
+    }
+    assert!(typed.len() > 1, "{typed:?}");
+}
+
+/// A clone `rwv doctor --fix` moved aside refuses beside each other thing that
+/// a removal asks a flag for, and the lines printed lead out.
+#[test]
+fn the_lines_printed_over_a_clone_moved_aside_and_something_else_lead_out() {
+    for (beside, retires) in [("an edit", false), ("a clone", false), ("a clone", true)] {
+        let weave = Weave::with_a_seat();
+        let aside = weave.app().with_file_name(".app.rwv-replaced");
+        weave.clone_into(&aside);
+        match beside {
+            "an edit" => std::fs::write(weave.app().join("edit.txt"), TYPED).unwrap(),
+            _ => commit(&weave.clone_at(IGNORED), "work.txt", TYPED),
+        }
+        let (first, dir) = match retires {
+            true => (
+                run(&["land", "--retire"], &weave.seat),
+                weave.seat.as_path(),
+            ),
+            false => (weave.delete(&[]), weave.primary()),
+        };
+        assert!(!first.status.success() && aside.exists());
+
+        typed_until_it_goes(first, dir);
+
+        assert!(!weave.seat.exists(), "beside {beside}, retires {retires}");
+    }
+}

@@ -646,6 +646,48 @@ pub fn enclosing_weaves(path: &Path, search: WeaveSearch) -> impl Iterator<Item 
         .filter(|dir| is_workspace_root(dir))
 }
 
+/// The first link below `root` on the way to `dir`, or at it.
+pub(crate) fn link_below(root: &Path, dir: &Path) -> Option<PathBuf> {
+    let mut at = root.to_path_buf();
+    dir.strip_prefix(root).ok()?.components().find_map(|part| {
+        at.push(part);
+        crate::vcs::is_a_link(&at).then(|| at.clone())
+    })
+}
+
+/// The link below the workspace `root` that leads to `dir` in another
+/// workspace, as words that name both. A folder holding a `projects/` with no
+/// project in it is none, and neither is one that is no workweave and each of
+/// whose projects stands in it and is one this workspace reaches by a link:
+/// that is this one's own, on another disk.
+pub(crate) fn link_into_another(root: &Path, dir: &Path) -> Option<String> {
+    let link = link_below(root, dir)?;
+    let real = dir
+        .ancestors()
+        .find_map(|at| crate::path_spelling::resolve(at).ok())?;
+    let same = |a: &Path, b: &Path| CanonicalPath::of(a).same_directory(b);
+    let (other, projects) = enclosing_weaves(&real, WeaveSearch::AbovePath)
+        .map(|other| (other, discover_projects(other)))
+        .find(|(_, projects)| !projects.is_empty())?;
+    let reached: Vec<PathBuf> = discover_projects(root)
+        .iter()
+        .map(|project| project_dir(root, project))
+        .collect();
+    let on_another_disk = matches!(WorkweaveMarker::read(other), Ok(None))
+        && projects.iter().all(|project| {
+            let at = CanonicalPath::of(&project_dir(other, project));
+            CanonicalPath::of(other).contains(&at)
+                && reached.iter().any(|ours| at.same_directory(ours))
+        });
+    (!same(other, root) && !on_another_disk).then(|| {
+        format!(
+            "{}, in another workspace, {}",
+            crate::vcs::a_link_stands(&link),
+            other.display()
+        )
+    })
+}
+
 static TYPED_FROM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Record the directory the operator typed this invocation in, before `-C`

@@ -6435,6 +6435,10 @@ fn repair_uninitialized_submodules(
             {
                 continue;
             }
+            if let Some(why) = left_to_another(repo, &member) {
+                eprintln!("rwv doctor: {why}");
+                continue;
+            }
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
             let populated = crate::share::populate_submodules(
                 vcs.as_ref(),
@@ -6875,6 +6879,15 @@ fn repair_member_permissions(
             Some(ww) => format!("{ww}/{}", slot.repo),
             None => slot.repo.to_string(),
         };
+        if let Some(why) = left_to_another(&slot.repo, &slot.checkout) {
+            if violations.iter().any(|v| {
+                matches!(v, CheckViolation::MemberPermissions { workweave, repo, .. }
+                    if *workweave == slot.workweave && *repo == slot.repo)
+            }) {
+                fix_errors.push(why);
+            }
+            continue;
+        }
         let vcs = crate::vcs::vcs_for(slot.vcs_type);
         match crate::settle::settle(vcs.as_ref(), &slot.checkout, slot.role) {
             Ok(changed) => {
@@ -7139,6 +7152,33 @@ pub(crate) fn remake_member(
     Ok(true)
 }
 
+/// Why doctor repairs nothing in the member `repo`'s checkout `at`, where a
+/// link leads to it in another workspace.
+fn left_to_another(repo: &RepoPath, at: &Path) -> Option<String> {
+    let root = at.ancestors().nth(repo.as_path().components().count())?;
+    let link = crate::workspace::link_into_another(root, at)?;
+    Some(format!("{}: nothing repaired: {link}", at.display()))
+}
+
+/// Why doctor makes no checkout at `slot`: a link above it leads into another
+/// workspace; or one leads there to the `clone` it would be made out of, whose
+/// branches and registrations it adds to; or a link stands at `slot` below
+/// another link, and making it would take that away.
+fn gap_behind_a_link(
+    (primary, clone): (&Path, &Path),
+    workweave_dir: &Path,
+    slot: &Path,
+) -> Option<String> {
+    let above = slot.parent().unwrap_or(slot);
+    crate::workspace::link_into_another(workweave_dir, above)
+        .or_else(|| crate::workspace::link_into_another(primary, clone))
+        .or_else(|| {
+            let link = crate::workspace::link_below(workweave_dir, above)?;
+            slot.is_symlink().then(|| crate::vcs::a_link_stands(&link))
+        })
+        .map(|link| format!("nothing made at {}: {link}", slot.display()))
+}
+
 fn repair_member_gaps(
     views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
@@ -7173,8 +7213,15 @@ fn repair_member_gaps(
             Some(head) => head.id().as_str(),
             None => gap.revision.as_deref().unwrap_or_default(),
         };
+        let clone = ctx.primary_path().join(gap.repo.as_path());
+        let primary = (ctx.primary_path(), clone.as_path());
+        if let Some(why) = gap_behind_a_link(primary, &gap.workweave_dir, &slot) {
+            fix_errors.push(why);
+            continue;
+        }
         match crate::workweave::materialize_member(
-            vcs.as_ref(), views,
+            vcs.as_ref(),
+            views,
             ctx.primary_path(),
             &gap.workweave_dir,
             &gap.workweave.project,
@@ -10991,7 +11038,7 @@ fn settle_held_drift(
     backends: &Backends,
     views: &crate::views::Views,
     violations: &[CheckViolation],
-    repo_locations: &std::collections::HashMap<(Option<WorkweaveId>, RepoPath), std::path::PathBuf>,
+    repo_locations: &RepoLocations,
     held: &mut HeldDrift,
     fix_errors: &mut FixErrors,
 ) -> HeldPass {
@@ -10999,6 +11046,9 @@ fn settle_held_drift(
         Some(ww) => format!("{ww}/{repo}"),
         None => format!("{repo}"),
     };
+    let mut ours = repo_locations.clone();
+    ours.retain(|(_, repo), at| left_to_another(repo, at).is_none());
+    let repo_locations = &ours;
     let mut held_checkouts = std::collections::HashSet::new();
     let mut merged_checkouts = std::collections::HashSet::new();
     let mut drifted: Vec<(String, Option<WorkweaveId>, std::path::PathBuf)> = Vec::new();
@@ -11516,7 +11566,7 @@ fn drift_findings_standing(
     backends: &Backends,
     views: &crate::views::Views,
     violations: Vec<CheckViolation>,
-    repo_locations: &std::collections::HashMap<(Option<WorkweaveId>, RepoPath), std::path::PathBuf>,
+    repo_locations: &RepoLocations,
     pass: &HeldPass,
 ) -> Vec<CheckViolation> {
     let after_merge: std::collections::HashMap<
@@ -11877,7 +11927,7 @@ fn apply_finding_repairs(
     ctx: &crate::workspace::WorkspaceContext,
     world: &DoctorWorld,
     violations: Vec<CheckViolation>,
-    repo_locations: &std::collections::HashMap<(Option<WorkweaveId>, RepoPath), std::path::PathBuf>,
+    repo_locations: &RepoLocations,
     claim_releases: crate::cli::consent::ClaimReleases,
     held: &mut HeldDrift,
     fix_errors: &mut FixErrors,
@@ -11887,6 +11937,17 @@ fn apply_finding_repairs(
     let location_of = |workweave: &Option<WorkweaveId>, repo: &RepoPath| match workweave {
         Some(ww) => format!("{ww}/{repo}"),
         None => format!("{repo}"),
+    };
+    let left = std::cell::RefCell::new(BTreeSet::new());
+    let to_repair = |workweave: &Option<WorkweaveId>, repo: &RepoPath| {
+        let at = repo_locations.get(&(workweave.clone(), repo.clone()))?;
+        match left_to_another(repo, at) {
+            Some(why) => {
+                left.borrow_mut().insert(why);
+                None
+            }
+            None => Some(at),
+        }
     };
 
     let (registrations, violations): (Vec<_>, Vec<_>) = violations.into_iter().partition(|v| {
@@ -11918,7 +11979,7 @@ fn apply_finding_repairs(
         else {
             unreachable!()
         };
-        let repaired = match repo_locations.get(&(workweave.clone(), repo.clone())) {
+        let repaired = match to_repair(workweave, repo) {
             Some(repo_abs) => match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs)
             {
                 Ok(true) => {
@@ -12175,7 +12236,7 @@ fn apply_finding_repairs(
                 repo,
                 kind: WorkingTreeDriftKind::SafeToFix,
                 ..
-            } => match repo_locations.get(&(workweave.clone(), repo.clone())) {
+            } => match to_repair(workweave, repo) {
                 Some(repo_abs) if held_checkouts.contains(repo_abs) => false,
                 Some(repo_abs) if !refreshed_checkouts.insert(repo_abs.clone()) => true,
                 Some(repo_abs) => {
@@ -12264,7 +12325,7 @@ fn apply_finding_repairs(
                 repo,
                 key,
                 sub_kind,
-            } => match repo_locations.get(&(workweave.clone(), repo.clone())) {
+            } => match to_repair(workweave, repo) {
                 Some(repo_abs) => {
                     match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs) {
                         Ok(true) => {
@@ -12298,7 +12359,7 @@ fn apply_finding_repairs(
                 repo,
                 op,
                 ..
-            } => match repo_locations.get(&(workweave.clone(), repo.clone())) {
+            } => match to_repair(workweave, repo) {
                 Some(repo_abs) => {
                     match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs) {
                         Ok(true) => {
@@ -12325,7 +12386,7 @@ fn apply_finding_repairs(
 
             CheckViolation::EndedOutsideRecord {
                 workweave, repo, ..
-            } => match repo_locations.get(&(workweave.clone(), repo.clone())) {
+            } => match to_repair(workweave, repo) {
                 Some(repo_abs) => {
                     match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs) {
                         Ok(true) => {
@@ -12398,7 +12459,7 @@ fn apply_finding_repairs(
                 workweave,
                 repo,
                 restore_points,
-            } => match repo_locations.get(&(workweave.clone(), repo.clone())) {
+            } => match to_repair(workweave, repo) {
                 Some(repo_abs) => {
                     match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs) {
                         Ok(true) => {
@@ -12431,7 +12492,7 @@ fn apply_finding_repairs(
                 ..
             } => match held
                 .dropping_unrecognized_refs
-                .and(repo_locations.get(&(workweave.clone(), repo.clone())))
+                .and(to_repair(workweave, repo))
             {
                 Some(repo_abs) => {
                     match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs) {
@@ -12699,6 +12760,9 @@ fn apply_finding_repairs(
         if !repaired {
             kept.push(v);
         }
+    }
+    for why in left.into_inner() {
+        fix_errors.push(why);
     }
     let unrepaired_indexes: Vec<&ProjectName> = kept
         .iter()
@@ -14129,8 +14193,10 @@ pub struct DoctorFindings {
     unrecorded: Vec<UnrecordedCheckout>,
     filtered: bool,
     workweave_dirs: std::collections::HashMap<WorkweaveId, std::path::PathBuf>,
-    repo_locations: std::collections::HashMap<(Option<WorkweaveId>, RepoPath), std::path::PathBuf>,
+    repo_locations: RepoLocations,
 }
+
+type RepoLocations = std::collections::HashMap<(Option<WorkweaveId>, RepoPath), PathBuf>;
 
 /// A checkout that differs from its branch's tip and whose VCS holds no
 /// record of where it stood, with the finding that says so.

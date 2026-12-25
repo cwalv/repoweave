@@ -37,6 +37,8 @@ mod member_move_starting_state_test;
 mod member_move_test;
 mod member_place_test;
 mod member_recurse_submodules_test;
+#[cfg(unix)]
+mod member_remove_through_a_link_test;
 mod member_set_branch_test;
 mod member_split_branch_test;
 mod member_verbs_commit_test;

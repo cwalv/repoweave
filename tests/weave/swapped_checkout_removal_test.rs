@@ -69,8 +69,9 @@ fn held_files(dir: &Path) -> Vec<String> {
     names
 }
 
-/// Require that `said` names the checkout, the link at `link` and `to` where it leads,
-/// and that its commands end what the refused removal left.
+/// Require that `said` names the checkout, the link at `link` and `to` where it
+/// leads, that the project still lists the member, and that the command printed
+/// takes it out and leaves the link.
 fn names_the_link_and_leads_out(said: &str, weave: &Weave, link: &Path, to: &Path) {
     let checkout = weave.seat.join(LIB);
     let stands = format!(
@@ -82,18 +83,16 @@ fn names_the_link_and_leads_out(said: &str, weave: &Weave, link: &Path, to: &Pat
         assert!(common::says(said, &named), "{named}: {said}");
     }
     assert!(link.is_symlink(), "{said}");
-    let (_, way_on) = said.split_once("Nothing behind it was touched").unwrap();
-    for command in way_on.split('`').skip(1).step_by(2) {
-        match command.strip_prefix("rm ") {
-            Some(at) => std::fs::remove_file(at.trim_matches('\'')).unwrap(),
-            None => assert!(common::run_advised(command, &weave.seat).status.success()),
-        }
-    }
-    let registered = common::git_in(weave.of.workspace.join(LIB), &["worktree", "list"]);
-    assert!(
-        !common::names_path(&registered, &checkout),
-        "{registered}\n{said}"
-    );
+    let lists = || {
+        let manifest = weave.seat.join("projects/proj/rwv.toml");
+        std::fs::read_to_string(manifest).unwrap().contains(LIB)
+    };
+    assert!(lists(), "{said}");
+    let command = common::advised_command(said, "rwv ");
+    let out = common::run_advised(&command, &weave.seat);
+    assert!(out.status.success(), "{command}: {}", describe(&out));
+    assert!(!lists(), "{said}");
+    assert!(link.is_symlink(), "{said}");
 }
 
 fn nothing_behind_the_link_goes(to: impl Fn(&Weave) -> PathBuf) {

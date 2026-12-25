@@ -1540,6 +1540,7 @@ pub fn run_remove(
     let vcs = vcs_for(vcs_type);
 
     let plan = if removal.deletes_checkout() {
+        refuse_a_clone_a_link_shares(ctx, &repo_path, removed.is_some())?;
         if let Checkout::Primary { .. } = ctx.checkout {
             refuse_shared_clone_delete(
                 ctx,
@@ -1715,6 +1716,65 @@ fn leftover_checkout_vcs(
         return Err(not_in_manifest());
     }
     Ok(vcs_type)
+}
+
+/// Refuse to delete the checkout at `repo_path` where a link makes it another's
+/// too: a clone in another weave, or at another path a project here lists, and
+/// in a workweave any checkout behind a link, whose removal git would act on
+/// where the link leads. In the primary a link at the path itself is all that
+/// goes, so only a link above it counts there.
+fn refuse_a_clone_a_link_shares(
+    ctx: &WorkspaceContext,
+    repo_path: &RepoPath,
+    listed: bool,
+) -> anyhow::Result<()> {
+    let root = ctx.active_path();
+    let at = root.join(repo_path.as_path());
+    let why = match &ctx.checkout {
+        Checkout::Workweave { .. } => {
+            crate::workspace::link_below(root, &at).map(|link| crate::vcs::a_link_stands(&link))
+        }
+        Checkout::Primary { .. } if at.is_symlink() => {
+            crate::workspace::link_into_another(root, at.parent().unwrap_or(&at))
+        }
+        Checkout::Primary { .. } if !at.exists() => None,
+        Checkout::Primary { .. } => crate::workspace::link_into_another(root, &at)
+            .or_else(|| at_another_listed_path(root, &at, repo_path)),
+    };
+    let Some(why) = why else { return Ok(()) };
+    let way_on = match listed {
+        true => format!(
+            "`{}` takes the member out of rwv.toml and leaves what is there",
+            crate::workspace::rwv_line(root, &format!("member remove {repo_path}"))
+        ),
+        false => "It is out of rwv.toml already".to_owned(),
+    };
+    crate::refuse!(
+        RefusalKind::SharedCloneReferenced,
+        "refusing to delete {}: {why}. Nothing was changed. {way_on}.",
+        at.display()
+    );
+}
+
+/// The other path in the weave at `root` that stands at the clone `at` too and
+/// that a project lists.
+fn at_another_listed_path(root: &Path, at: &Path, repo_path: &RepoPath) -> Option<String> {
+    let clone = CanonicalPath::of(at);
+    for project in crate::workspace::discover_projects(root) {
+        let manifest = project_dir(root, &project).join(Manifest::FILE_NAME);
+        let Ok(manifest) = Manifest::from_path(&manifest) else {
+            continue;
+        };
+        let mut paths = manifest.iter_repo_paths();
+        if let Some(path) = paths
+            .find(|path| *path != repo_path && clone.same_directory(&root.join(path.as_path())))
+        {
+            return Some(format!(
+                "it is the clone at {path} too, which {project} lists"
+            ));
+        }
+    }
+    None
 }
 
 /// Refuse to delete the canonical clone of `repo_path` while another project

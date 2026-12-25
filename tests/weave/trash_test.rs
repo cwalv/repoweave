@@ -45,6 +45,33 @@ fn a_removed_clone_leaves_neither_its_path_nor_the_trash() {
     assert!(!root.join("github/acme/.rwv-trash").exists(), "{said}");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_removal_beside_a_link_named_as_the_trash_leaves_what_it_leads_to_as_it_was() {
+    let ws = common::build_workspace("app", &[(LIB, "owned"), (OTHER, "owned")]);
+    let root = ws.workspace.clone();
+    let made = ["workweave", "create", "--project", "app", "ww"];
+    assert!(run(&root, &made).0);
+    let theirs = root.with_file_name("theirs");
+    std::fs::create_dir(&theirs).unwrap();
+    std::fs::write(theirs.join("photo"), "only here").unwrap();
+    let before = common::unchanged::everything(&theirs);
+    let seats = root.with_file_name(".workweaves");
+    for beside in [root.join("github/acme"), seats.clone()] {
+        std::os::unix::fs::symlink(&theirs, beside.join(".rwv-trash")).unwrap();
+    }
+
+    let delete = ["workweave", "delete", "ww"];
+    let remove = ["member", "remove", LIB, "--delete"];
+    for args in [&delete[..], &remove[..]] {
+        let (ok, said) = run(&root, args);
+        assert!(ok, "{said}");
+        common::unchanged::assert_unchanged(&before, &theirs, &said);
+    }
+    assert!(!root.join(LIB).exists());
+    assert!(!seats.join("app--ww").exists());
+}
+
 #[test]
 fn doctor_reports_what_a_killed_removal_left_and_fix_deletes_it() {
     let ws = common::build_workspace("app", &[(LIB, "owned")]);

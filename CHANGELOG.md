@@ -6,6 +6,29 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Fixed: `rwv member remove --delete` leaves a clone that is another's too
+
+Where a link led to the clone, `rwv member remove --delete` deleted it even when
+it stood in another weave, or was the clone of another path this weave lists. It
+now refuses, names the link or the other path, and changes nothing; the same
+command without `--delete` takes the member out and leaves the clone. A clone on
+another disk that only this weave uses goes as before.
+
+A file saved in the clone while its remotes were being asked was deleted with it.
+The removal now refuses and keeps the clone. And where a link named `.rwv-trash`
+stood beside what a removal deletes, everything in the folder it led to was
+deleted; that folder is now left as it is.
+
+### Fixed: `rwv doctor --fix` leaves another weave's checkouts alone
+
+Where a folder of members was a link into another weave, or into another
+workweave, `rwv doctor --fix` repaired what stood behind it as if it were its
+own: it set the write bits of the other's files for this project's roles,
+refreshed its files, made missing checkouts there or out of its clones, and took
+away a link that stood in a member's place there. It now repairs nothing behind
+such a link and names it. A folder of clones on another disk is repaired as
+before.
+
 ### Changed: `rwv doctor --fix` never removes a copy of a workweave
 
 `rwv doctor --fix` removed a second copy of a workweave, such as a `cp -a` leaves,
@@ -24,9 +47,11 @@ Where a full clone stood in a workweave in place of a linked checkout,
 untracked file or ignored file of its own in it. An edit in a file marked
 skip-worktree, or work in a submodule that git is told to ignore, went with it.
 It now renames the clone to `.<repo>.rwv-replaced` beside the new checkout, says
-so, and prints the command that removes it, for when you need nothing in it. A
-clone that is reached through a link, so that it may be another weave's, is left
-alone and the link is named.
+so, and prints the command that removes it, for when you need nothing in it.
+While it stands, `rwv workweave delete` and `rwv land --retire` refuse and name
+it, and `--discard-unrecognized` removes it with the workweave. A clone that is
+reached through a link, so that it may be another weave's, is left alone and the
+link is named.
 
 ### Fixed: a submodule's own `ignore` wins over `diff.ignoreSubmodules`
 

@@ -179,8 +179,8 @@ pub enum Action {
     },
     /// The choice line the last rwv step printed that begins `prefix` and
     /// holds `holding`, run at `at` word for word as the terminal shows it:
-    /// by rwv, or by git for a VCS action; each placeholder it leaves for
-    /// the operator to choose filled from `fill`.
+    /// by rwv, by git for a VCS action, or by a shell for an `rm`; each
+    /// placeholder it leaves for the operator to choose filled from `fill`.
     RwvPrinted {
         at: Place,
         found: Printed,
@@ -2202,6 +2202,14 @@ impl Run<'_> {
                     Some("git") => {
                         self.kept_the_printed_lines = true;
                         sb.git(&sb.place_root(at), &args)
+                    }
+                    Some("rm") => {
+                        self.kept_the_printed_lines = true;
+                        crate::common::cleared_env::command("/bin/sh")
+                            .args(["-c", &line])
+                            .current_dir(sb.place_root(at))
+                            .output()
+                            .expect("/bin/sh should start")
                     }
                     _ => {
                         self.kept_the_printed_lines = args

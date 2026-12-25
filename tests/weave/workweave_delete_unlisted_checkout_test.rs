@@ -694,6 +694,99 @@ fn retire_lands_then_refuses_root_entries_nothing_declares_and_continue_with_the
     assert!(!s1.exists());
 }
 
+/// A seat whose checkout of `lib` was a full clone until `doctor --fix` moved
+/// it aside, with an edit in it that git does not list.
+fn seat_with_a_clone_moved_aside(weave: &Weave) -> (PathBuf, PathBuf) {
+    let s1 = weave.seat("s1");
+    let lib = common::under(&s1, LIB);
+    std::fs::remove_dir_all(&lib).unwrap();
+    let lib_spelled = lib.to_string_lossy();
+    common::git_in(&s1, &["clone", "-q", &weave.url("lib"), &lib_spelled]);
+    common::git_in(&lib, &["update-index", "--skip-worktree", "README.md"]);
+    std::fs::write(lib.join("README.md"), "only here\n").unwrap();
+    succeed(&s1, &["doctor", "--fix"]);
+    let aside = lib.with_file_name(".lib.rwv-replaced");
+    assert!(aside.join("README.md").is_file());
+    (s1, aside)
+}
+
+#[test]
+fn delete_refuses_over_a_clone_doctor_moved_aside_until_it_is_removed() {
+    let weave = weave();
+    let (s1, aside) = seat_with_a_clone_moved_aside(&weave);
+
+    let stderr = refused_unrecognized(&delete(&weave, &[]));
+
+    assert_eq!(
+        common::read_normalized(aside.join("README.md")),
+        "only here\n",
+        "{stderr}"
+    );
+    assert!(!stderr.contains("set-disposable"), "{stderr}");
+    let advised = common::advised_command(&stderr, "rm -rf");
+    let removed = common::cleared_env::command("sh")
+        .args(["-c", &advised])
+        .status()
+        .unwrap();
+    assert!(removed.success(), "{advised}");
+    assert!(!aside.exists(), "{advised}");
+    let out = delete(&weave, &[]);
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
+}
+
+#[test]
+fn retire_refuses_over_a_clone_doctor_moved_aside_and_continue_with_the_flag_retires() {
+    let weave = weave();
+    let (s1, aside) = seat_with_a_clone_moved_aside(&weave);
+
+    let stderr = refused_unrecognized(&run(&s1, &["land", "--retire"]));
+
+    assert!(stderr.contains("the landing is done"), "{stderr}");
+    assert!(aside.join("README.md").is_file(), "{stderr}");
+    let out = run(&s1, &["land", "--continue", "--discard-unrecognized"]);
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
+}
+
+/// What is set aside in the clone goes with it, so no line offers to.
+#[test]
+fn an_edit_in_a_clone_moved_aside_is_never_offered_to_be_set_aside_there() {
+    let weave = weave();
+    let (s1, aside) = seat_with_a_clone_moved_aside(&weave);
+    std::fs::write(aside.join("untracked.txt"), "only here\n").unwrap();
+
+    for out in [delete(&weave, &[]), run(&s1, &["land", "--retire"])] {
+        let said = cli::describe(&out);
+        assert!(!out.status.success(), "{said}");
+        assert!(said.contains("untracked.txt"), "{said}");
+        assert!(said.contains("commit your edits"), "{said}");
+        assert!(!said.contains("stash"), "{said}");
+        assert!(!said.contains("or set them aside"), "{said}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_clone_another_workweave_has_moved_aside_is_never_offered_to_be_removed() {
+    let weave = weave();
+    let (s1, aside) = seat_with_a_clone_moved_aside(&weave);
+    succeed(&weave.root, &["workweave", "create", "s2"]);
+    let s2 = weave.seat("s2");
+    let folder = aside.parent().unwrap();
+    let linked = s2.join(folder.strip_prefix(&s1).unwrap());
+    std::fs::rename(&linked, weave.root.with_file_name("moved")).unwrap();
+    std::os::unix::fs::symlink(folder, &linked).unwrap();
+
+    let out = run(&weave.root, &["workweave", "delete", "s2"]);
+
+    let stderr = refused_unrecognized(&out);
+    let link = format!("a link stands at {}", linked.display());
+    assert!(common::says(&stderr, &link), "{stderr}");
+    assert!(!stderr.contains("rm -rf"), "{stderr}");
+    assert!(aside.is_dir(), "{stderr}");
+}
+
 #[test]
 fn land_refuses_the_discard_flag_outside_a_continue() {
     let weave = weave();
