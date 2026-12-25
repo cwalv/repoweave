@@ -91,6 +91,15 @@ to it, it says so and prints no command. In `--json`,
 `kept` now means that both clones stay. It refuses where it did before, but for a
 clone the two weaves share, below.
 
+### Fixed: `rwv adopt` moves no clone that may be another's
+
+Where a link in the other weave led to a clone in a third one, `rwv adopt` moved
+that clone here, and the third weave was left without it. It now refuses, names
+the link, and says how to get a clone of your own. It refuses too while a project
+that stays in the other weave cannot be read, because its `rwv.toml` does not
+parse or its disk is not mounted: that project may list the clone, and it moved
+without a word.
+
 ### Fixed: `rwv adopt` keeps a clone that the two weaves share
 
 Where a folder of the other weave was a link to the same folder of this one, so

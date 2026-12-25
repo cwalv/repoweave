@@ -32,7 +32,9 @@ For each project named:
      weave's clone, the two are one: the clone and the link stay as they are, and
      neither refusal applies.
    - A member that another project of the other weave also lists moves only
-     when that project is adopted in the same run (`adopt-shared-member`).
+     when that project is adopted in the same run (`adopt-shared-member`). Where
+     a project that stays cannot be read, or a link leads to the clone in a third
+     weave, the adoption refuses the same way and names the file or the link.
    - A member the other weave never cloned stays missing; `rwv update --project
      <name>` clones it.
 3. **The project repo moves** to `projects/<name>`, carrying its branch records,

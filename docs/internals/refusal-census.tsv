@@ -36,7 +36,7 @@ src/adopt.rs	(untokened:environment-passthrough)	-	2
 src/adopt.rs	(untokened:internal-invariant)	-	1
 src/adopt.rs	adopt-pool-differs	tests/weave/adopt_test.rs	1
 src/adopt.rs	adopt-pool-occupied	tests/weave/adopt_test.rs	3
-src/adopt.rs	adopt-shared-member	tests/weave/adopt_test.rs	1
+src/adopt.rs	adopt-shared-member	tests/weave/adopt_test.rs	2
 src/adopt.rs	adopt-source-not-a-project	tests/weave/adopt_test.rs	4
 src/adopt.rs	adopt-workweave-unverified	tests/weave/adopt_test.rs	2
 src/adopt.rs	clone-topology	tests/doctor/provenance_test.rs	1

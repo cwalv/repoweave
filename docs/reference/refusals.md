@@ -1738,13 +1738,19 @@ path, then run `rwv adopt` again.
 ### `adopt-shared-member`
 
 **Condition.** A member of a project being adopted is also a member of a project
-that stays in the source weave.
+that stays in the source weave, or a project that stays there cannot be read (its
+`rwv.toml` does not parse, or its folder is a link that leads nowhere), so that
+nothing says whether it lists the member. Or a link of the source weave leads to
+the clone in another weave. Nothing is changed.
 
 **Why.** The clone moves with the project, so it would leave the project that
-stays without its member.
+stays, or the other weave, without its member.
 
 **Exits.** Adopt every project that lists the member in one run, as the
-refusal prints: `rwv adopt <weave>/projects/<a> <weave>/projects/<b>`.
+refusal prints: `rwv adopt <weave>/projects/<a> <weave>/projects/<b>`. Where a
+project cannot be read, mend its `rwv.toml` or mount its disk. Where a link leads
+into another weave, take the link away and adopt again: the member is then
+missing here, and `rwv update --project <name>` clones it.
 
 ### `adopt-source-not-a-project`
 
