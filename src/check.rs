@@ -948,9 +948,9 @@ impl CheckViolation {
                 | WorkweaveTreeIntegrityKind::ForeignPrimaryOtherWorkspace { .. }
                 | WorkweaveTreeIntegrityKind::UnreadableMarker { .. }
                 | WorkweaveTreeIntegrityKind::NestedWorkweaveDir { .. }
-                | WorkweaveTreeIntegrityKind::MisnamedDir { .. } => ReportOnly,
-                WorkweaveTreeIntegrityKind::DuplicateName { .. }
-                | WorkweaveTreeIntegrityKind::UnfinishedDelete { .. } => Auto,
+                | WorkweaveTreeIntegrityKind::MisnamedDir { .. }
+                | WorkweaveTreeIntegrityKind::DuplicateName { .. } => ReportOnly,
+                WorkweaveTreeIntegrityKind::UnfinishedDelete { .. } => Auto,
             },
             CheckViolation::Provenance { sub_kind, .. } => match sub_kind {
                 ProvenanceKind::RemoteUrlMismatch { .. }
@@ -2467,11 +2467,10 @@ pub enum WorkweaveTreeIntegrityKind<P> {
         /// Every directory whose marker claims the name.
         claimants: Vec<P>,
         /// The verbs that name each claimant the index does not record
-        /// otherwise, which settles it.
+        /// otherwise, which settles it, or, for a copy, the command that
+        /// removes it.
         settle: Vec<String>,
-        /// The claimants proven copies of another directory's workweave
-        /// that hold no uncommitted or untracked work; `--fix` removes
-        /// these and no others.
+        /// Always empty: `--fix` removes no claimant.
         removable: Vec<P>,
     },
     /// A registered workweave whose project checkout is gone, as a
@@ -4516,13 +4515,6 @@ fn scan_registry_reconciliation(
                     &workweave.name,
                     &claimants,
                 );
-                let removable = removable_copies(
-                    views,
-                    ws_root,
-                    &workweave.project,
-                    &workweave.name,
-                    &claimants,
-                );
                 violations.push(CheckViolation::WorkweaveTreeIntegrity {
                     workweave_dir: dir,
                     sub_kind: WorkweaveTreeIntegrityKind::DuplicateName {
@@ -4530,7 +4522,7 @@ fn scan_registry_reconciliation(
                         workweave_name: workweave.name.clone(),
                         claimants,
                         settle,
-                        removable,
+                        removable: Vec::new(),
                     },
                 });
             }
@@ -4641,31 +4633,24 @@ pub(crate) fn settle_duplicate_name(
         })
         .map(|dir| {
             let checkout = project_dir(dir, project);
-            if let Some((original, state)) = copy_of_another(views, dir, &checkout) {
-                return match state {
-                    CopyState::Clean => format!(
-                        "{} is a copy: its project checkout is the one at {}, and it holds no \
-                         uncommitted or untracked work; `{}` removes it",
-                        dir.display(),
-                        original.display(),
-                        crate::workspace::rwv_line(ws_root, "doctor --fix")
-                    ),
-                    CopyState::Holds(paths) => format!(
-                        "{} is a copy: its project checkout is the one at {}, and it holds {} \
-                         changed or untracked path(s) ({}) that the original does not; keep \
-                         what you want from it, then remove the directory",
-                        dir.display(),
-                        original.display(),
+            if let Some((original, changed)) = copy_of_another(views, dir, &checkout) {
+                let shows = match changed {
+                    Ok(paths) if paths.is_empty() => String::new(),
+                    Ok(paths) => format!(
+                        ", and it holds {} changed or untracked path(s) ({})",
                         paths.len(),
                         paths.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
                     ),
-                    CopyState::Unread(why) => format!(
-                        "{} is a copy: its project checkout is the one at {}, and what it holds \
-                         could not be read ({why}), so it is not removed",
-                        dir.display(),
-                        original.display(),
-                    ),
+                    Err(why) => format!(", and what it holds could not be read ({why})"),
                 };
+                return format!(
+                    "{} is a copy: its project checkout is the one at {}{shows}. rwv leaves it \
+                     where it is. Once you need nothing in it, files git ignores included, \
+                     `rm -rf {}` removes it",
+                    dir.display(),
+                    original.display(),
+                    crate::workspace::quoted(dir)
+                );
             }
             let parent = crate::workspace::WorkweaveMarker::read(dir)
                 .ok()
@@ -4699,21 +4684,14 @@ fn claimant_kept(
         .or_else(|| claimants.first().cloned())
 }
 
-/// What a directory proven a copy of another workweave holds.
-enum CopyState {
-    Clean,
-    Holds(Vec<String>),
-    Unread(VcsError),
-}
-
 /// Where the copy at `dir`, whose project checkout is `checkout`, was copied
-/// from, and what its own status says it holds. `None` where `dir` is no copy
+/// from, and the changed and untracked paths its checkouts report. `None` where `dir` is no copy
 /// of a directory that still stands.
 fn copy_of_another(
     views: &crate::views::Views,
     dir: &Path,
     checkout: &Path,
-) -> Option<(PathBuf, CopyState)> {
+) -> Option<(PathBuf, Result<Vec<String>, VcsError>)> {
     let vcs = crate::vcs::project_vcs();
     let original = views
         .checkout(&*vcs, checkout)
@@ -4748,38 +4726,7 @@ fn copy_of_another(
     }
     held.sort();
     held.dedup();
-    let state = match unread {
-        Some(e) => CopyState::Unread(e),
-        None if held.is_empty() => CopyState::Clean,
-        None => CopyState::Holds(held),
-    };
-    Some((original, state))
-}
-
-/// The claimants of `name`, other than the one the index keeps, that are
-/// copies holding no uncommitted or untracked work.
-fn removable_copies(
-    views: &crate::views::Views,
-    ws_root: &Path,
-    project: &crate::manifest::ProjectName,
-    name: &WorkweaveName,
-    claimants: &[PathBuf],
-) -> Vec<PathBuf> {
-    let kept = claimant_kept(ws_root, project, name, claimants);
-    claimants
-        .iter()
-        .filter(|dir| {
-            kept.as_deref()
-                .is_none_or(|kept| CanonicalPath::of(kept) != CanonicalPath::of(dir))
-        })
-        .filter(|dir| {
-            matches!(
-                copy_of_another(views, dir, &project_dir(dir, project)),
-                Some((_, CopyState::Clean))
-            )
-        })
-        .cloned()
-        .collect()
+    Some((original, unread.map_or(Ok(held), Err)))
 }
 
 /// A name for `dir` other than `name`: the one its directory's name spells,
@@ -7441,11 +7388,15 @@ fn repair_standalone_members(
                 entry.role,
                 entry.recurse_submodules,
             ) {
-                Ok(born) => outln!(
+                Ok((born, aside)) => outln!(
                     "[fixed] core: replaced the full clone of {repo} in workweave {workweave} \
-                     with a linked checkout of the canonical clone at {at}{files}",
+                     with a linked checkout of the canonical clone at {at}{files}\n  \
+                     the full clone now stands at {aside}. Once you need nothing in it, \
+                     `rm -rf {removed}` removes it",
                     at = born.at.id().short(),
                     files = crate::share::files_note(born.files),
+                    aside = aside.display(),
+                    removed = crate::workspace::quoted(&aside),
                 ),
                 Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
                     format!("clone-topology fix left {workweave}/{repo} standing"),
@@ -12069,46 +12020,6 @@ fn apply_finding_repairs(
                         false
                     }
                 }
-            }
-
-            CheckViolation::WorkweaveTreeIntegrity {
-                sub_kind:
-                    WorkweaveTreeIntegrityKind::DuplicateName {
-                        project,
-                        workweave_name,
-                        removable,
-                        ..
-                    },
-                ..
-            } if !removable.is_empty() => {
-                let mut removed = false;
-                for dir in removable {
-                    let still_clean = matches!(
-                        copy_of_another(views, dir, &project_dir(dir, project)),
-                        Some((_, CopyState::Clean))
-                    );
-                    if !still_clean {
-                        continue;
-                    }
-                    match std::fs::remove_dir_all(dir) {
-                        Ok(()) => {
-                            outln!(
-                                "[fixed] core: removed {}, a copy of workweave `{workweave_name}` \
-                                 that held no uncommitted or untracked work",
-                                dir.display()
-                            );
-                            removed = true;
-                        }
-                        Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
-                            format!(
-                                "workweave-tree-integrity --fix failed: {} was not removed",
-                                dir.display()
-                            ),
-                            &e,
-                        )),
-                    }
-                }
-                removed
             }
 
             CheckViolation::WorkweaveTreeIntegrity {

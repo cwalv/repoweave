@@ -2920,7 +2920,8 @@ directory too.
 ### `unrecognized-root-entries`
 
 **Condition.** A workweave being removed, by `rwv workweave delete` or by
-`rwv land --retire`, holds at its root entries nothing declares disposable, and
+`rwv land --retire`, holds at its root entries nothing declares disposable, or
+a full clone that `rwv doctor --fix` moved aside to `.<repo>.rwv-replaced`, and
 `--discard-unrecognized` does not consent to losing them.
 
 **Why.** A seat's root is where briefs, reports and logs end up, content held
@@ -2930,9 +2931,11 @@ enabled integration generates at the root, the `[workweave]` `link` entries,
 `copy` entries still byte-identical to their source, and the `disposable`
 list. Age, size and name decide nothing.
 
-**Exits.** Move what you want to keep and run the verb again;
+**Exits.** Move what you want to keep and run the verb again; for a clone moved
+aside, the refusal prints the `rm -rf` that removes it;
 `--discard-unrecognized` (`rwv land --continue --discard-unrecognized` after a
-retire stopped here) removes the listed entries with no backup;
+retire stopped here) removes the listed entries with no backup, and the line
+printed for it repeats the other `--discard-*` flags the run was given;
 `rwv workweave set-disposable <path>...` declares paths that go without
 asking. A refused `rwv land --retire` has landed: the
 workweave stays.

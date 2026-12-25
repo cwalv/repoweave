@@ -2,8 +2,10 @@
 //! instead of a worktree of the canonical clone (`standalone-in-workweave`).
 //!
 //!   - the clone is replaced by a worktree on the workweave's ephemeral
-//!     branch, at the commit the clone had checked out, with nothing left
-//!     behind and the canonical clone's checkout untouched;
+//!     branch, at the commit the clone had checked out, with the canonical
+//!     clone's checkout untouched, and stands whole beside it, where only the
+//!     command doctor names removes it;
+//!   - a clone a link leads to, or that cannot be renamed, stays where it is;
 //!   - while the clone holds anything the canonical clone would not give
 //!     back, or there is nothing to link a worktree into, the repair refuses
 //!     for that member, names why, and leaves the clone exactly as it was;
@@ -231,7 +233,9 @@ fn doctor_fix_replaces_the_clone_with_a_worktree_at_the_commit_it_had_checked_ou
     );
     assert_ne!(checked_out, weave.pin, "fixture: the clone is past the pin");
     assert_eq!(standalone_findings(&weave.seat), 1);
+    settle_index(&weave.clone);
     let canonical_before = repo_state(&weave.canonical);
+    let bytes_before = tree_bytes(&weave.clone);
 
     // The exit status is not asserted: the clone stood past the pin before
     // the repair and the worktree stands where it stood, so `stale-lock` is
@@ -286,8 +290,8 @@ fn doctor_fix_replaces_the_clone_with_a_worktree_at_the_commit_it_had_checked_ou
         "widget, featured\n"
     );
     assert!(
-        !aside(&weave).exists(),
-        "the replaced clone must not be left behind"
+        tree_bytes(&aside(&weave)) == bytes_before,
+        "the replaced clone stands aside byte for byte"
     );
 
     let canonical_after = repo_state(&weave.canonical);
@@ -312,6 +316,122 @@ fn doctor_fix_replaces_the_clone_with_a_worktree_at_the_commit_it_had_checked_ou
         .current_dir(&weave.seat)
         .assert()
         .success();
+
+    let advised = common::advised_command(&out, "rm -rf");
+    run_in_shell(&advised);
+    assert!(!aside(&weave).exists(), "{advised}");
+    assert!(weave.clone.join("README.md").exists(), "{advised}");
+}
+
+fn run_in_shell(command: &str) {
+    let ran = common::cleared_env::command("sh")
+        .args(["-c", command])
+        .status()
+        .unwrap();
+    assert!(ran.success(), "{command}");
+}
+
+/// Work that git's own status passes over: an edit in a file marked
+/// skip-worktree, and an edit in a submodule git is told to ignore.
+#[test]
+fn work_that_git_does_not_list_outlives_the_repair() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_standalone_member(tmp.path());
+    let library = tmp.path().join("library");
+    std::fs::create_dir_all(&library).unwrap();
+    common::git_in(&library, &["init", "-b", "main"]);
+    std::fs::write(library.join("inner.txt"), "inner\n").unwrap();
+    common::git_in(&library, &["add", "."]);
+    common::git_in(&library, &["commit", "-m", "inner"]);
+    let library = library.to_string_lossy();
+    let file = "protocol.file.allow=always";
+    common::git_in(
+        &weave.canonical,
+        &["-c", file, "submodule", "add", "-q", &library, "sub"],
+    );
+    common::git_in(&weave.canonical, &["commit", "-qm", "a submodule"]);
+    common::git_in(&weave.clone, &["pull", "-q", "origin", "main"]);
+    common::git_in(
+        &weave.clone,
+        &["-c", file, "submodule", "update", "--init", "-q"],
+    );
+    common::git_in(&weave.clone, &["config", "submodule.sub.ignore", "all"]);
+    common::git_in(
+        &weave.clone,
+        &["update-index", "--skip-worktree", "README.md"],
+    );
+    let hidden = ["README.md", "sub/inner.txt"];
+    for path in hidden {
+        std::fs::write(weave.clone.join(path), "only here\n").unwrap();
+    }
+    assert_eq!(
+        common::git_in(&weave.clone, &["status", "--porcelain"]),
+        "",
+        "fixture: git lists none of it"
+    );
+
+    let (_, out) = doctor_fix(&weave);
+
+    let stands = [aside(&weave), weave.clone.clone()]
+        .into_iter()
+        .find(|dir| dir.join(".git").is_dir())
+        .unwrap_or_else(|| panic!("the full clone is gone:\n{out}"));
+    for path in hidden {
+        assert_eq!(
+            common::read_normalized(stands.join(path)),
+            "only here\n",
+            "{path}:\n{out}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_clone_a_link_leads_to_stays_and_the_link_is_named() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_standalone_member(tmp.path());
+    let owner = weave.seat.join("github/org");
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::rename(&owner, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &owner).unwrap();
+    settle_index(&weave.clone);
+    let bytes_before = tree_bytes(&elsewhere);
+
+    let (code, out) = doctor_fix(&weave);
+
+    assert_eq!(code, Some(1), "{out}");
+    assert!(tree_bytes(&elsewhere) == bytes_before, "{out}");
+    assert!(out.contains("a link stands at"), "{out}");
+    let advised = common::advised_command(&out, "rm ");
+    run_in_shell(&advised);
+    assert!(owner.symlink_metadata().is_err(), "{advised}");
+    let (_, out) = doctor_fix(&weave);
+    assert!(weave.clone.join(".git").is_file(), "{out}");
+    assert!(tree_bytes(&elsewhere) == bytes_before, "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_clone_that_cannot_be_renamed_stays_and_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_standalone_member(tmp.path());
+    let owner = weave.seat.join("github/org");
+    let writable = |mode| {
+        std::fs::set_permissions(&owner, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    settle_index(&weave.clone);
+    let bytes_before = tree_bytes(&weave.clone);
+
+    writable(0o555);
+    let (code, out) = doctor_fix(&weave);
+    writable(0o755);
+
+    assert_eq!(code, Some(1), "{out}");
+    let named = format!("failed to move the full clone at {}", weave.clone.display());
+    assert!(out.contains(&named), "{out}");
+    assert!(tree_bytes(&weave.clone) == bytes_before, "{out}");
+    assert!(!aside(&weave).exists(), "{out}");
 }
 
 /// Run `doctor --fix` over a clone that holds something, and assert it

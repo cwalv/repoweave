@@ -446,6 +446,7 @@ fn adopt_of_a_workweave_clone_that_is_not_the_primarys_refuses_naming_both() {
         w.workweave.join("github/o/dup/.git").is_file(),
         "the workweave's own clone became a worktree of the primary's"
     );
+    std::fs::remove_dir_all(w.workweave.join("github/o/.dup.rwv-replaced")).unwrap();
     common::assert_no_new_findings(&w.workweave, &findings_before);
 }
 

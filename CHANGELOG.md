@@ -54,6 +54,30 @@ flag they refuse as before, now as `dropped-repo-has-unique-commits` with one li
 for each submodule, where it was `edits dirty`. A clone inside a checkout is
 treated the same.
 
+### Changed: `rwv doctor --fix` never removes a copy of a workweave
+
+`rwv doctor --fix` removed a second copy of a workweave, such as a `cp -a` leaves,
+where git listed no change and no untracked file in it. What it did not ask for
+went with the copy: files git ignores, such as a `.env`, work in submodules, and
+edits in files marked skip-worktree. It now leaves every copy, says what git
+lists as changed in it, and prints the command that removes it, for when you need
+nothing in it. `rwv workweave delete`, which refuses while a copy stands, prints
+the same command. In `--json`, `removable` of the finding `duplicate-name` stays
+and is always an empty list.
+
+### Changed: `rwv doctor --fix` moves a full clone aside and no longer removes it
+
+Where a full clone stood in a workweave in place of a linked checkout,
+`rwv doctor --fix` replaced it and removed it, once it found no commit, edit,
+untracked file or ignored file of its own in it. An edit in a file marked
+skip-worktree, or work in a submodule that git is told to ignore, went with it.
+It now renames the clone to `.<repo>.rwv-replaced` beside the new checkout, says
+so, and prints the command that removes it, for when you need nothing in it.
+While it stands, `rwv workweave delete` and `rwv land --retire` refuse and name
+it, and `--discard-unrecognized` removes it with the workweave. A clone that is
+reached through a link, so that it may be another weave's, is left alone and the
+link is named.
+
 ### Changed: `rwv adopt` no longer removes the other weave's clone
 
 Where this weave already had a member's clone, `rwv adopt` removed the incoming

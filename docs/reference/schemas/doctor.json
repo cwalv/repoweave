@@ -3756,14 +3756,14 @@
                   "type": "string"
                 },
                 "removable": {
-                  "description": "The claimants proven copies of another directory's workweave that hold no uncommitted or untracked work; `--fix` removes these and no others.",
+                  "description": "Always empty: `--fix` removes no claimant.",
                   "type": "array",
                   "items": {
                     "$ref": "#/definitions/WirePath"
                   }
                 },
                 "settle": {
-                  "description": "The verbs that name each claimant the index does not record otherwise, which settles it.",
+                  "description": "The verbs that name each claimant the index does not record otherwise, which settles it, or, for a copy, the command that removes it.",
                   "type": "array",
                   "items": {
                     "type": "string"

@@ -1910,14 +1910,28 @@ fn release_branch_the_clone_reaches(
     Ok(())
 }
 
+const REPLACED: &str = ".rwv-replaced";
+
+/// Where, below a workweave's root, [`replace_standalone_member`] leaves the
+/// clone it replaces at `repo_path`.
+fn replaced_beside(repo_path: &RepoPath) -> PathBuf {
+    let leaf = repo_path
+        .as_str()
+        .rsplit_once('/')
+        .map_or(repo_path.as_str(), |(_, leaf)| leaf);
+    repo_path
+        .as_path()
+        .with_file_name(format!(".{leaf}{REPLACED}"))
+}
+
 /// Replace the full clone at `repo_path` in the workweave at `workweave_dir`
 /// with the worktree [`materialize_member`] gives a member the workweave
 /// lacks, born at the revision the clone has checked out so the files on disk
 /// read as they did.
 ///
-/// [`refuse_unless_replaceable`] runs first. The clone is renamed aside while
-/// the worktree is born and removed once it is; a birth that fails before
-/// anything stands at the slot renames it back.
+/// [`refuse_unless_replaceable`] runs first. The clone is renamed aside, never
+/// copied and never removed, and stands at the path returned; a birth that
+/// fails before anything stands at the slot renames it back.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn replace_standalone_member(
     vcs: &dyn Vcs,
@@ -1929,14 +1943,10 @@ pub(crate) fn replace_standalone_member(
     repo_path: &RepoPath,
     role: Role,
     recurse_submodules: SubmoduleRecursion,
-) -> anyhow::Result<Materialized> {
+) -> anyhow::Result<(Materialized, PathBuf)> {
     let slot = workweave_dir.join(repo_path.as_path());
     let canonical = primary_root.join(repo_path.as_path());
-    let leaf = repo_path
-        .as_str()
-        .rsplit_once('/')
-        .map_or(repo_path.as_str(), |(_, leaf)| leaf);
-    let aside = slot.with_file_name(format!(".{leaf}.rwv-replaced"));
+    let aside = workweave_dir.join(replaced_beside(repo_path));
     let at = refuse_unless_replaceable(vcs, views, project, &slot, &canonical, &aside)?;
 
     let moved_aside = std::fs::rename(&slot, &aside).with_context(|| {
@@ -1971,16 +1981,7 @@ pub(crate) fn replace_standalone_member(
             )
         });
     match born {
-        Ok(born) => {
-            remove_tree_outlasting_child_handles(&aside).with_context(|| {
-                format!(
-                    "created the checkout of {repo_path}, but the full clone it replaced is \
-                     still at {}",
-                    aside.display()
-                )
-            })?;
-            Ok(born)
-        }
+        Ok(born) => Ok((born, aside)),
         Err(e) if slot.symlink_metadata().is_err() => match std::fs::rename(&aside, &slot) {
             Ok(()) => Err(e),
             Err(restore) => Err(e.context(format!(
@@ -1995,11 +1996,11 @@ pub(crate) fn replace_standalone_member(
     }
 }
 
-/// Refuse to replace the full clone at `standalone` while it holds anything
-/// the canonical clone at `canonical` would not give back, while there is no
-/// full clone at `canonical` to link a worktree into, or while something
-/// already stands at `aside`, where the clone is to be moved. Every reason is
-/// reported, not just the first. Returns the revision `standalone` has
+/// Refuse to replace the full clone at `standalone` where a link leads to it,
+/// while it holds anything the canonical clone at `canonical` would not give
+/// back, while there is no full clone at `canonical` to link a worktree into,
+/// or while something already stands at `aside`, where the clone is to be
+/// moved. Every reason but the link is reported, not just the first. Returns the revision `standalone` has
 /// checked out.
 fn refuse_unless_replaceable(
     vcs: &dyn Vcs,
@@ -2012,12 +2013,24 @@ fn refuse_unless_replaceable(
     let listed = |items: &[String]| format!("\n      {}", items.join("\n      "));
     let mut reasons: Vec<String> = Vec::new();
 
+    if let Some(link) = crate::vcs::link_on_the_way(standalone) {
+        crate::refuse!(
+            RefusalKind::StandaloneInWorkweave,
+            "not replacing the full clone at {}: {}. Nothing behind it was touched. Take the \
+             link away (`rm {}`); `rwv doctor --fix` then creates the linked checkout.",
+            standalone.display(),
+            crate::vcs::a_link_stands(&link),
+            crate::workspace::quoted(&link),
+        );
+    }
+
     if aside.symlink_metadata().is_ok() {
         reasons.push(format!(
-            "{} already exists, and the clone is moved there while its linked checkout is \
-             created. An interrupted repair leaves one behind: check that nothing in it is \
-             needed, then remove it.",
-            aside.display()
+            "{} already exists, and the clone would be moved there. An earlier repair leaves \
+             the clone it replaced under that name: once you need nothing in it, `rm -rf {}` \
+             removes it.",
+            aside.display(),
+            crate::workspace::quoted(aside)
         ));
     }
 
@@ -2056,7 +2069,7 @@ fn refuse_unless_replaceable(
         .collect();
     if !dependents.is_empty() {
         reasons.push(format!(
-            "other checkouts link into its store, and removing it would orphan them; \
+            "other checkouts link into its store, and moving it would cut them off; \
              remove them first:{}",
             listed(&dependents)
         ));
@@ -3907,6 +3920,9 @@ pub fn judge_dirty_checkouts(
                 | crate::diagnosis::State::EditsSubmoduleBehind
                 | crate::diagnosis::State::EditsSubmoduleElsewhere
         );
+        if at.dir.to_string_lossy().ends_with(REPLACED) {
+            judging = judging.removing_store();
+        }
         if !checkout.in_manifest && says_nothing_more {
             judging = judging.subject("not a manifest member");
         }
@@ -4304,7 +4320,8 @@ fn refuse_if_checkouts_host_foreign_worktrees(
             format!(
                 "Bring those commits into the weave's own clone of each repo the manifest \
                  names, so that `rwv doctor --fix` run in the workweave makes the checkout a \
-                 worktree of it, then delete:\n  {}\n  rwv -C {} doctor --fix\n",
+                 worktree of it and moves the clone aside; remove the clone it names, then \
+                 delete:\n  {}\n  rwv -C {} doctor --fix\n",
                 bring_in.join("\n  "),
                 crate::workspace::quoted(workweave_dir),
             )
@@ -5714,9 +5731,18 @@ enum Deleter {
 }
 
 /// What deleting a workweave's root removes that nothing declares disposable.
+#[derive(Default)]
 struct RootJudgment {
     /// The entries of the root, sorted, that no declaration covers.
     unrecognized: Vec<String>,
+    /// The clones [`replace_standalone_member`] left, below the root.
+    replaced: std::collections::BTreeSet<PathBuf>,
+}
+
+impl RootJudgment {
+    fn is_empty(&self) -> bool {
+        self.unrecognized.is_empty() && self.replaced.is_empty()
+    }
 }
 
 /// Judge each entry of the workweave's root by declaration alone: the project
@@ -5738,7 +5764,14 @@ fn judge_root_entries(
     let mut made: std::collections::BTreeSet<String> =
         std::collections::BTreeSet::from([crate::workspace::PROJECTS_DIR.to_owned()]);
     let mut declared: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+    let mut replaced = std::collections::BTreeSet::new();
     for manifest in &manifests {
+        replaced.extend(
+            manifest
+                .iter_repo_paths()
+                .map(replaced_beside)
+                .filter(|at| workweave_dir.join(at).symlink_metadata().is_ok()),
+        );
         made.extend(generated_names(workweave_dir, manifest));
         declared.extend(
             manifest
@@ -5770,9 +5803,7 @@ fn judge_root_entries(
         }
     }
     let Ok(entries) = std::fs::read_dir(workweave_dir) else {
-        return RootJudgment {
-            unrecognized: Vec::new(),
-        };
+        return RootJudgment::default();
     };
     let names: Vec<String> = entries
         .flatten()
@@ -5792,7 +5823,16 @@ fn judge_root_entries(
         .filter(|name| !declared_in_full(workweave_dir, Path::new(name), &declared))
         .collect();
     unrecognized.sort();
-    RootJudgment { unrecognized }
+    replaced.extend(
+        declared
+            .into_iter()
+            .map(|(path, _)| path)
+            .filter(|path| path.to_string_lossy().ends_with(REPLACED)),
+    );
+    RootJudgment {
+        unrecognized,
+        replaced,
+    }
 }
 
 /// The names the tools of `manifest`'s integrations generate at the root of the
@@ -5937,14 +5977,46 @@ pub(crate) fn delete_line(
 }
 
 /// The refusal for entries of a workweave's root that nothing declares
-/// disposable: it removes nothing, and names each way forward.
+/// disposable, and for clones a repair left: it removes nothing, and names
+/// each way forward.
 fn refuse_unrecognized_entries(
     workweave_dir: &Path,
     name: &WorkweaveName,
-    entries: &[String],
+    root: &RootJudgment,
     deleter: &Deleter,
     rerun: impl Fn(&[&'static str]) -> String,
 ) -> anyhow::Error {
+    let mut holds = Vec::new();
+    let mut declare = "";
+    if !root.unrecognized.is_empty() {
+        holds.push(format!(
+            "workweave `{}` ({}) holds {} at its root that nothing declares disposable: {}.",
+            name.as_str(),
+            workweave_dir.display(),
+            entry_count(root.unrecognized.len()),
+            listed_entries(&root.unrecognized),
+        ));
+        declare = "\n  - `rwv workweave set-disposable <path>...` declares paths this project's \
+                   workweaves lose without asking";
+    }
+    for left in &root.replaced {
+        let at = workweave_dir.join(left);
+        if let Some(link) = crate::workspace::link_below(workweave_dir, &at) {
+            holds.push(format!(
+                "A full clone `rwv doctor --fix` moved aside stands at {}, and {}: it is not \
+                 this workweave's to remove.",
+                at.display(),
+                crate::vcs::a_link_stands(&link)
+            ));
+            continue;
+        }
+        holds.push(format!(
+            "`rwv doctor --fix` moved a full clone aside to {}. Once you need nothing in it, \
+             `rm -rf {}` removes it.",
+            at.display(),
+            crate::workspace::quoted(&at)
+        ));
+    }
     let consequence = match deleter {
         Deleter::Operator => "Nothing was removed.",
         Deleter::RetiringOp { .. } => {
@@ -5955,15 +6027,9 @@ fn refuse_unrecognized_entries(
     crate::refusal::refusal(
         RefusalKind::UnrecognizedRootEntries,
         format!(
-            "workweave `{}` ({}) holds {} at its root that nothing declares \
-             disposable: {}.\n{consequence} Either:\n  - move what you want to keep, then \
-             `{resume}`\n  - `{flagged}` removes them, with no backup\n  - \
-             `rwv workweave set-disposable <path>...` declares paths this project's workweaves \
-             lose without asking",
-            name.as_str(),
-            workweave_dir.display(),
-            entry_count(entries.len()),
-            listed_entries(entries),
+            "{}\n{consequence} Either:\n  - move what you want to keep, then `{resume}`\n  - \
+             `{flagged}` removes them, with no backup{declare}",
+            holds.join("\n"),
         ),
     )
 }
@@ -6140,16 +6206,14 @@ fn delete_workweave_inner_at(
     refusals.into_result_beside(read)?;
     let root = match workweave_dir.exists() {
         true => judge_root_entries(&workweave_dir, project, &manifest),
-        false => RootJudgment {
-            unrecognized: Vec::new(),
-        },
+        false => RootJudgment::default(),
     };
     let discarding = discard_unrecognized.is_some();
-    if !discarding && !root.unrecognized.is_empty() {
+    if !discarding && !root.is_empty() {
         return Err(refuse_unrecognized_entries(
             &workweave_dir,
             name,
-            &root.unrecognized,
+            &root,
             &deleter,
             rerun,
         ));

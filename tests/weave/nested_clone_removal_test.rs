@@ -1145,6 +1145,42 @@ fn the_lines_a_retire_prints_lead_out() {
     typed_as_printed("rwv land --retire", &weave.seat, &weave.seat, &flags);
 }
 
+/// A clone `rwv doctor --fix` moved aside refuses beside each other thing that
+/// a removal asks a flag for.
+#[test]
+fn the_lines_printed_over_a_clone_moved_aside_lead_out() {
+    type Leaves = fn(&Weave, &Path);
+    let beside: [(Leaves, &str); 3] = [
+        (
+            |weave, _| std::fs::write(weave.app().join("typed.txt"), TYPED).unwrap(),
+            "--discard-uncommitted",
+        ),
+        (
+            |_, aside| std::fs::write(aside.join("typed.txt"), TYPED).unwrap(),
+            "--discard-uncommitted",
+        ),
+        (
+            |weave, _| commit(&weave.clone_at(IGNORED), "work.txt", TYPED),
+            "--discard-unpublished",
+        ),
+    ];
+    for (leave, flag) in beside {
+        let weave = Weave::with_a_seat();
+        let aside = weave.app().with_file_name(".app.rwv-replaced");
+        weave.clone_into(&aside);
+        leave(&weave, &aside);
+        let flags = [flag, "--discard-unrecognized"];
+        let first = "rwv workweave delete seat";
+        typed_as_printed(first, weave.primary(), &weave.seat, &flags);
+    }
+
+    let weave = Weave::with_a_seat();
+    weave.clone_into(&weave.app().with_file_name(".app.rwv-replaced"));
+    commit(&weave.clone_at(IGNORED), "work.txt", TYPED);
+    let flags = ["--discard-unrecognized", "--discard-unpublished"];
+    typed_as_printed("rwv land --retire", &weave.seat, &weave.seat, &flags);
+}
+
 #[test]
 fn the_line_a_member_removal_prints_keeps_the_flag_for_a_shared_clone() {
     let weave = Weave::with_a_seat();
