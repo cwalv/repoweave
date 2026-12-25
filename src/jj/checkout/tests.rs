@@ -772,6 +772,22 @@ fn a_whole_restore_sets_the_checkout_back_and_its_branch_takes_it_again() {
 }
 
 #[test]
+fn a_file_set_back_with_other_line_ends_is_no_edit_to_git() {
+    let f = Fixture::new();
+    git(&f.seat, &["config", "core.autocrlf", "true"]);
+    let (_, edit, moved) = CASES[0];
+    edit(&f.seat);
+    f.move_with(moved);
+    let name = f.backup_of(&f.carry());
+    f.restore(&name, BackupRestore::Whole);
+    f.onto_tip(EditsPolicy::SetAside).unwrap();
+    let c = std::fs::read_to_string(f.seat.join("c")).unwrap();
+    assert_eq!(c, "c one\r\nc two\r\n");
+    assert_eq!(f.status(), "?? new");
+    assert_eq!(git(&f.seat, &["diff-files", "--name-only"]), "");
+}
+
+#[test]
 fn both_backends_read_a_restore_point_alike() {
     let f = Fixture::new();
     let (_, edit, moved) = CASES[2];

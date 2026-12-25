@@ -1706,7 +1706,7 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "jj/converting_tests.rs",
         pattern: "\"checkout\"",
-        count: 2,
+        count: 3,
         callers: &[],
         justification: "test-only: detaches the fixture checkout, in a repository the \
             test made in its own temporary directory; nothing of a \

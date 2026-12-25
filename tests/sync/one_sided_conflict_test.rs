@@ -270,6 +270,23 @@ mod after_jj_new {
         }
     }
 
+    #[test]
+    fn an_abort_names_the_restore_point_that_holds_an_answer_jj_committed() {
+        for history in ["linear", "merge"] {
+            let w = stopped(history, "", DELETED);
+            std::fs::write(w.app().join("f"), "answer\n").unwrap();
+            jj_new(&w.app());
+            let out = rwv(&["abort"], &w.seat);
+            let said = describe(&out);
+            assert!(out.status.success(), "{history}: {said}");
+            assert_eq!(std::fs::read(w.app().join("f")).unwrap(), b"own\n");
+            let kept = "proj--seat/aborted-working-copy";
+            assert!(said.contains(kept), "{history}: {said}");
+            let held = format!("refs/rwv/backup/{kept}:f");
+            assert_eq!(common::git_in(w.app(), &["show", &held]), "answer");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_file_whose_filter_cannot_run_is_not_taken() {

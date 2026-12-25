@@ -8,6 +8,7 @@ use crate::git::shared::whole_state::{
 };
 use crate::git::shared::{mark_of_name, BackupRef, RwvRef};
 use crate::jj::change::Shown;
+use crate::jj::present::filters::is_file;
 use crate::jj::present::filters::Converter;
 use crate::jj::present::names::Names;
 use crate::jj::present::{config, index, modes, sparse, status};
@@ -462,6 +463,13 @@ pub(super) fn write(
         let versions = versions(to.recs.get(&path))?;
         changes.push((path, versions));
     }
+    // An entry has the stat data of its file, which was written anew.
+    for path in files {
+        let entry = stands.recs.get(&path);
+        if let Some(Rec::Entry(_)) = entry.filter(|_| !changes.iter().any(|(p, _)| *p == path)) {
+            changes.push((path, versions(entry)?));
+        }
+    }
     index::put_versions(&gix_at(dir)?, &changes)
 }
 
@@ -509,12 +517,34 @@ fn write_files(
     Ok(())
 }
 
+/// Each file `shown` leaves that git finds standing there, as it stands: git
+/// writes no such file anew.
+pub(in crate::jj) fn left_standing(
+    repo: &gix::Repository,
+    dir: &Path,
+    shown: &Shown,
+) -> Result<BTreeMap<String, Vec<u8>>, VcsError> {
+    let held = index::open(repo)?;
+    let mut disk = index::Files::of(repo, &held)?;
+    let mut found = BTreeMap::new();
+    for (path, file) in shown.left()? {
+        if file.is_some_and(|(mode, _)| is_file(mode)) && disk.entry(&path)? == file {
+            let at = dir.join(&path);
+            let bytes = std::fs::read(&at).or_failed(&format!("read {}", at.display()))?;
+            found.insert(path, bytes);
+        }
+    }
+    Ok(found)
+}
+
 /// Write the file a merge leaves at each path it stopped on, those it leaves
-/// none at first: the disk may take two of its paths for one file.
+/// none at first: the disk may take two of its paths for one file. A file of
+/// `stood` is written as it was.
 pub(in crate::jj) fn leave(
     repo: &gix::Repository,
     dir: &Path,
     shown: &Shown,
+    stood: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(), VcsError> {
     let left = shown.left()?;
     if left.is_empty() {
@@ -533,8 +563,13 @@ pub(in crate::jj) fn leave(
     }
     let mut converter = Converter::of_checkout(repo)?;
     for (path, file) in &left {
-        if let Some((mode, id)) = file.filter(|_| here(path)) {
-            write_file(repo, &mut converter, &dir.join(path), path, mode, id)?;
+        let Some((mode, id)) = file.filter(|_| here(path)) else {
+            continue;
+        };
+        let at = dir.join(path);
+        match stood.get(path) {
+            Some(bytes) => write_bytes(repo, &at, mode, bytes).or_failed("write a file back")?,
+            None => write_file(repo, &mut converter, &at, path, mode, id)?,
         }
     }
     Ok(())
@@ -600,6 +635,13 @@ pub(super) fn write_file(
         Mode::SYMLINK => held,
         _ => converter.written(path, &held)?,
     };
-    crate::durable_file::replace(at, &bytes).or_failed(&what)?;
-    modes::set(repo, at, mode == Mode::FILE_EXECUTABLE).or_failed(&what)
+    write_bytes(repo, at, mode, &bytes).or_failed(&what)
+}
+
+fn write_bytes(repo: &gix::Repository, at: &Path, mode: Mode, bytes: &[u8]) -> anyhow::Result<()> {
+    if let Some(parent) = at.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    crate::durable_file::replace(at, bytes)?;
+    Ok(modes::set(repo, at, mode == Mode::FILE_EXECUTABLE)?)
 }

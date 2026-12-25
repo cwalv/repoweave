@@ -170,6 +170,21 @@ pub(in crate::jj) fn lock(repo: &gix::Repository) -> Result<Made, VcsError> {
     }
 }
 
+/// Have git read the file at `path` whatever its size. It calls one of another
+/// size than its entry records edited without reading it.
+pub(in crate::jj) fn forget_stat(repo: &gix::Repository, path: &str) -> Result<(), VcsError> {
+    if !staged(&open(repo)?).contains_key(path) {
+        return Ok(());
+    }
+    let _lock = lock(repo)?;
+    let mut index = open(repo)?;
+    let at = index.entry_index_by_path_and_stage(BStr::new(path), Stage::Unconflicted);
+    if let Some(at) = at {
+        index.entries_mut()[at].stat = Stat::default();
+    }
+    write(repo, &mut index)
+}
+
 /// Write `index` as the checkout's own.
 pub(in crate::jj) fn write(repo: &gix::Repository, index: &mut File) -> Result<(), VcsError> {
     write_put(repo, index, &Put::default(), None)

@@ -732,7 +732,7 @@ pub(in crate::jj) fn stat_of(at: &Path) -> Option<Stat> {
     Stat::from_fs(&meta).ok()
 }
 
-pub(super) fn is_file(mode: Mode) -> bool {
+pub(in crate::jj) fn is_file(mode: Mode) -> bool {
     mode == Mode::FILE || mode == Mode::FILE_EXECUTABLE
 }
 

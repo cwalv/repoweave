@@ -14,6 +14,10 @@ now refuses, names the link or the other path, and changes nothing; the same
 command without `--delete` takes the member out and leaves the clone. A clone on
 another disk that only this weave uses goes as before.
 
+It also deleted a clone while the `rwv.toml` of another project here did not
+parse, though that project may list the clone too. It now refuses and names the
+file.
+
 A file saved in the clone while its remotes were being asked was deleted with it.
 The removal now refuses and keeps the clone. And where a link named `.rwv-trash`
 stood beside what a removal deletes, everything in the folder it led to was
@@ -24,10 +28,15 @@ deleted; that folder is now left as it is.
 Where a folder of members was a link into another weave, or into another
 workweave, `rwv doctor --fix` repaired what stood behind it as if it were its
 own: it set the write bits of the other's files for this project's roles,
-refreshed its files, made missing checkouts there or out of its clones, and took
-away a link that stood in a member's place there. It now repairs nothing behind
-such a link and names it. A folder of clones on another disk is repaired as
-before.
+refreshed its files, made missing checkouts there or out of its clones, took away
+a link that stood in a member's place there, corrected the settings of its
+clones, and finished a create or remove of its checkouts that was cut short. It
+now repairs nothing behind such a link and names it. A folder of clones on
+another disk is repaired as before.
+
+Where two weaves shared one project, one's `projects/<name>` a link to the
+other's or both a link to one place, it dropped the other weave's workweaves from
+the project's record. It now leaves them, and what stands in them, to that weave.
 
 ### Changed: `rwv doctor --fix` never removes a copy of a workweave
 

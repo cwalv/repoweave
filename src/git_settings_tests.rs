@@ -2,6 +2,7 @@
 //! git's that could change it, beside what the installed git reads.
 
 use crate::git::git_command_in_test;
+use crate::path_spelling::wire_path;
 use crate::vcs::EditKind;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -425,7 +426,7 @@ const PLAIN: &[Row] = &[
         put(
             &s.root,
             "more",
-            &format!("[core]\nexcludesFile = {}\n", rules.display()),
+            &format!("[core]\nexcludesFile = {}\n", wire_path(&rules)),
         );
         let key = "includeIf.onbranch:seat.path";
         s.set(key, s.root.join("more").to_str().unwrap());

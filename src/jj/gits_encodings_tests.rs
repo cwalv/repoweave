@@ -221,7 +221,7 @@ fn what_a_users_own_jj_wrote_as_git_stores_it_is_left_and_git_can_write_it_anew(
     for _ in 0..2 {
         let session = Session::open(&e.repo.dir).unwrap();
         assert_eq!(encoded.map(|name| e.repo.read(name)), as_jj_left_them);
-        assert_eq!(e.repo.read("f.crlf"), b"first\r\nthree\r\n");
+        assert_eq!(e.repo.read("f.crlf"), b"first\nthree\n");
         let head = session.commit(&e.three).unwrap();
         assert_eq!(
             changed(&head.tree(), &session.wc().unwrap().tree()),
@@ -229,7 +229,7 @@ fn what_a_users_own_jj_wrote_as_git_stores_it_is_left_and_git_can_write_it_anew(
         );
     }
 
-    for name in encoded {
+    for name in encoded.into_iter().chain(["f.crlf"]) {
         std::fs::remove_file(e.repo.dir.join(name)).unwrap();
         git(&e.repo.dir, &["checkout", "--", name]);
     }
@@ -393,7 +393,7 @@ fn an_edit_of_the_same_length_made_as_the_index_was_written_is_stored() {
 
 /// gix goes by the name Shift-JIS as git does, so no git is asked.
 #[test]
-fn an_encoding_rwv_converts_itself_is_repaired_as_line_ends_are() {
+fn a_file_of_an_encoding_rwv_converts_itself_is_written_anew_after_a_users_own_jj() {
     let repo = Repo::new(&[], "f.sjis working-tree-encoding=SHIFT-JIS\n");
     let encoded = b"\x82\xa0 three\n";
     std::fs::write(repo.dir.join("f.sjis"), encoded).unwrap();

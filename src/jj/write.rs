@@ -1312,6 +1312,10 @@ impl Planned<'_> {
             fill.place(&self.git, self.gains()?, (&before, &after), files)?;
             step("store-files-placed", &self.change.dir)?;
         }
+        let stood = match &self.change.shows {
+            Some(shown) => checkout::left_standing(&self.git, &self.change.dir, shown)?,
+            None => BTreeMap::new(),
+        };
         let stats = files.check_out(&after).block_on().or_failed(WHAT)?;
         if stats.skipped_files > 0 {
             let state = index::open(&self.git)?;
@@ -1328,7 +1332,7 @@ impl Planned<'_> {
             fill.count(&self.change.dir, files)?;
         }
         match &self.change.shows {
-            Some(shown) => checkout::leave(&self.git, &self.change.dir, shown),
+            Some(shown) => checkout::leave(&self.git, &self.change.dir, shown, &stood),
             None => Ok(()),
         }
     }

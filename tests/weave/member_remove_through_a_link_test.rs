@@ -200,7 +200,11 @@ fn a_file_saved_while_the_remote_is_asked_keeps_the_clone() {
 /// links too, where the other's clone is not the first one's alone.
 #[test]
 fn a_clone_of_a_weave_that_shares_a_project_stays() {
-    for shared in ["linked to the other's", "both linked to a third place"] {
+    for shared in [
+        "linked to the other's",
+        "linked to the other's only one",
+        "both linked to a third place",
+    ] {
         let tmp = common::tempdir().unwrap();
         origin(tmp.path());
         let other = weave(tmp.path(), "other", None);
@@ -209,7 +213,7 @@ fn a_clone_of_a_weave_that_shares_a_project_stays() {
             let third = tmp.path().join("third");
             std::fs::rename(&project, &third).unwrap();
             symlink(&third, &project).unwrap();
-        } else {
+        } else if shared == "linked to the other's" {
             cli::succeed(&["init", "q", "--history", "linear"], &other);
         }
         let root = tmp.path().join("ws");
@@ -260,4 +264,33 @@ fn a_link_in_the_members_place_in_another_weave_stays() {
     refused_whole(&root, LIB, &kept, &link);
 
     assert!(other.join(LIB).is_symlink());
+}
+
+#[test]
+fn a_clone_stays_while_another_projects_manifest_does_not_read() {
+    let tmp = common::tempdir().unwrap();
+    origin(tmp.path());
+    let root = weave(tmp.path(), "ws", None);
+    cli::succeed(&["init", "q", "--history", "linear"], &root);
+    cli::succeed(&["activate", "p"], &root);
+    let broken = root.join("projects/q/rwv.toml");
+    let whole = std::fs::read_to_string(&broken).unwrap();
+    std::fs::write(&broken, format!("{whole}\n<<<<<<< HEAD\n")).unwrap();
+    let before = project(&root);
+
+    for args in [
+        &DELETE[..],
+        &[&DELETE[..], &["--delete-shared-clone"]].concat(),
+    ] {
+        let out = cli::run(args, &root);
+
+        let said = cli::refused(&out, RefusalKind::SharedCloneReferenced);
+        assert!(common::names_path(&said, &broken), "{said}");
+        assert_eq!(project(&root), before, "{said}");
+        assert!(root.join(LIB).join(".git").is_dir(), "{said}");
+    }
+
+    std::fs::write(&broken, whole).unwrap();
+    cli::succeed(&DELETE, &root);
+    assert!(!root.join(LIB).exists());
 }

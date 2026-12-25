@@ -80,6 +80,19 @@ fn primary_of_clone(
     )
 }
 
+/// Whether `entry`, which `index` of `primary`'s clone of `project` records, is
+/// a workweave of another workspace that keeps the same clone.
+pub(crate) fn is_another_weaves(
+    primary: &CanonicalPath,
+    project: &ProjectName,
+    index: &WorkweaveIndex,
+    entry: &crate::workweave_index::IndexedWorkweave,
+) -> bool {
+    let top = index.top_above(&entry.parent);
+    let clone = |weave: &CanonicalPath| CanonicalPath::of(&project_dir(weave.as_path(), project));
+    !top.same_directory(primary.as_path()) && clone(primary).same_directory(clone(&top).as_path())
+}
+
 /// The project whose checkout is `dir`, as the verb spells it, and the
 /// workspace it is in.
 pub(crate) fn project_at(dir: &Path) -> Option<(ProjectName, &Path)> {

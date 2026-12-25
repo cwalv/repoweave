@@ -1013,7 +1013,8 @@ same place relative to the moved root or to the directory beside it. The `file:/
 under the old root are re-pointed to the new one, and one outside it is named
 and left. A root that
 still exists as a weave is another workspace, and its workweaves are left
-alone. Where the directory is still a worktree of
+alone; so are those of a weave that shares this project's clone through a link.
+Where the directory is still a worktree of
 the project clone, it writes the marker again from the entry and the worktree
 relation (`primary`, `project` and the `parent` the entry keeps). Where nothing
 the entry names is left, it removes the entry. Of two workweaves recorded at one

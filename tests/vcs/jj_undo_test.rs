@@ -1664,3 +1664,19 @@ fn a_landing_killed_after_its_first_repo_and_a_commit_by_hand_in_the_second_is_a
     );
     assert_all_settled(&l, &said);
 }
+
+/// The store writes the file with git's line ends, and the undo then puts back
+/// the bytes that stood there.
+#[test]
+fn a_file_put_back_with_other_line_ends_is_no_edit_to_git() {
+    let l = Landing::new();
+    let proj = l.seat.join("projects/proj");
+    git(&proj, &["config", "core.autocrlf", "true"]);
+    run_ok(&l, &["lock", "--commit"]);
+    let locked = std::fs::read(proj.join("rwv.lock")).unwrap();
+    commit(&l.seat.join(APP), "more", "more\n");
+    run_ok(&l, &["lock", "--commit"]);
+    run_ok(&l, &["undo"]);
+    assert_eq!(std::fs::read(proj.join("rwv.lock")).unwrap(), locked);
+    assert_eq!(git(&proj, &["status", "--porcelain"]), "");
+}

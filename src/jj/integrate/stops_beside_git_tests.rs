@@ -447,6 +447,26 @@ fn a_copy_stops_on_each_kind_of_conflict_as_git_does() {
     assert_stops_alike(Twins::copy);
 }
 
+#[test]
+fn a_stop_writes_no_file_anew_that_git_finds_standing_there() {
+    for stop in [Twins::merge, Twins::copy] {
+        let twins = Twins::new(
+            |dir| {
+                git(dir, &["config", "core.autocrlf", "true"]);
+                put(dir, "f", "base\n");
+            },
+            |dir| put(dir, "f", "ours\n"),
+            |dir| remove(dir, "f"),
+        );
+        let made = stop(&twins);
+        assert!(matches!(made, Integrated::Stopped { .. }), "{made:?}");
+        for dir in [&twins.by_git, &twins.by_jj] {
+            assert_eq!(std::fs::read(dir.join("f")).unwrap(), b"ours\n");
+        }
+        assert_eq!(stands(&twins.by_jj), stands(&twins.by_git));
+    }
+}
+
 /// `n/a` is added by theirs, where `n` is an ignored file of the operator's.
 #[test]
 fn a_file_renamed_two_ways_has_both_names_beside_a_conflict() {

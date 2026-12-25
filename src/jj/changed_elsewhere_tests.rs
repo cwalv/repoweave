@@ -16,6 +16,7 @@ use jj_lib::ref_name::WorkspaceName;
 use jj_lib::repo::Repo;
 use jj_lib::repo_path::RepoPathBuf;
 use pollster::FutureExt as _;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -32,7 +33,7 @@ fn commit_of_files(at: &Two) -> Commit {
     files_of_side(repo.as_ref())
 }
 
-fn heads(at: &Two) -> Vec<String> {
+fn heads(at: &Two) -> BTreeSet<String> {
     let repo = jj_workspace(&at.home).load_at_head().block_on().unwrap();
     repo.view().heads().iter().map(|id| id.hex()).collect()
 }

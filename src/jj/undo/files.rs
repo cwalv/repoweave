@@ -279,6 +279,9 @@ impl FileGoes {
 
     fn write(&self, to: &Content) -> anyhow::Result<()> {
         let what = format!("put {} back", self.path.display());
+        if let Some((git, below)) = in_checkout(&self.path) {
+            index::forget_stat(&git, &below)?;
+        }
         match to {
             Some(to) => crate::durable_file::replace(&self.path, to).or_failed(&what)?,
             None => crate::durable_file::remove_named(&self.path).or_failed(&what)?,

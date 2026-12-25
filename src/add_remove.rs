@@ -1757,13 +1757,21 @@ fn refuse_a_clone_a_link_shares(
 }
 
 /// The other path in the weave at `root` that stands at the clone `at` too and
-/// that a project lists.
+/// that a project lists, or the project whose `rwv.toml` does not say.
 fn at_another_listed_path(root: &Path, at: &Path, repo_path: &RepoPath) -> Option<String> {
     let clone = CanonicalPath::of(at);
     for project in crate::workspace::discover_projects(root) {
         let manifest = project_dir(root, &project).join(Manifest::FILE_NAME);
-        let Ok(manifest) = Manifest::from_path(&manifest) else {
-            continue;
+        let manifest = match Manifest::from_path(&manifest) {
+            Ok(manifest) => manifest,
+            Err(_) if !manifest.exists() => continue,
+            Err(e) => {
+                let e = format!("{e:#}");
+                return Some(format!(
+                    "whether {project} lists it too is not known ({})",
+                    e.trim_end()
+                ));
+            }
         };
         let mut paths = manifest.iter_repo_paths();
         if let Some(path) = paths

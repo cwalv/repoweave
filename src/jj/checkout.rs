@@ -29,7 +29,7 @@ mod placing;
 pub(super) mod unfinished;
 pub(super) mod whole;
 pub(super) use placing::Fill;
-pub(super) use whole::leave;
+pub(super) use whole::{leave, left_standing};
 
 #[derive(Debug)]
 struct JjCheckout {

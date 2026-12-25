@@ -942,6 +942,12 @@ pub(in crate::jj) fn left_by_another(ws: &Workspace) -> Result<bool, VcsError> {
     Ok(operation.metadata().username != OPERATOR)
 }
 
+/// Whether git calls the file at `path` edited for its size alone.
+fn of_another_size(index: &gix::index::File, path: &str, seen: Option<Stat>) -> bool {
+    let entry = index.entry_by_path(BStr::new(path));
+    entry.is_some_and(|entry| seen.is_some_and(|seen| seen.size != entry.stat.size))
+}
+
 /// What is to be undone of what another program's jj left in the files of `ws`:
 /// one it wrote as git stores it is to be written as git writes it.
 pub(in crate::jj) fn repairs(ws: &Workspace, dir: &Path) -> Result<Repairs, VcsError> {
@@ -968,15 +974,17 @@ pub(in crate::jj) fn repairs(ws: &Workspace, dir: &Path) -> Result<Repairs, VcsE
         let seen = filters::stat_of(&at);
         let file = std::fs::read(&at).or_failed(&what)?;
         let stored = index::text(&git, id)?;
-        if file != stored {
-            let of_another_size = index
-                .entry_by_path(BStr::new(&path))
-                .is_some_and(|entry| seen.is_some_and(|seen| seen.size != entry.stat.size));
-            if of_another_size
-                && converter
-                    .stored(&path, &mut &file[..])
-                    .is_ok_and(|now| now == stored)
-            {
+        let to_git = match file == stored || of_another_size(&index, &path, seen) {
+            true => converter.stored(&path, &mut &file[..]).ok(),
+            false => continue,
+        };
+        let is_clean = to_git.as_ref() == Some(&stored);
+        // Git takes a file of either line ends for the one it would write. What a
+        // filter keeps apart, or git cannot read, is of no use as it is stored.
+        let is_of_no_use =
+            file == stored && (to_git.is_none() || is_clean && converter.runs_a_program(&path)?);
+        if !is_of_no_use {
+            if is_clean && of_another_size(&index, &path, seen) {
                 found.push(Repair {
                     path,
                     mode,
@@ -985,12 +993,6 @@ pub(in crate::jj) fn repairs(ws: &Workspace, dir: &Path) -> Result<Repairs, VcsE
                     whole: None,
                 });
             }
-            continue;
-        }
-        let is_what_git_stores = converter
-            .stored(&path, &mut &file[..])
-            .map_or(true, |stored| stored == file);
-        if !is_what_git_stores {
             continue;
         }
         let converted = converter.written(&path, &file)?;

@@ -4359,18 +4359,24 @@ fn scan_registry_reconciliation(
                 None
             }
         };
-        for (name, entry) in index.iter().flat_map(|idx| idx.workweaves.iter()) {
+        let recorded = index
+            .iter()
+            .flat_map(|index| index.workweaves.iter().map(move |entry| (index, entry)));
+        for (index, (name, entry)) in recorded {
             let path = &entry.path;
             if let Reach::Seat { dir, .. } = reach {
                 if !path.same_directory(dir) {
                     continue;
                 }
             }
+            if crate::workspace::is_another_weaves(&primary, &project, index, entry) {
+                recorded_valid_paths.insert((project.as_str().to_string(), path.clone()));
+                continue;
+            }
             let linked = crate::workweave::LinkedPlace::of(ws_root, &project, name);
             let linked = linked.ok().flatten().filter(|at| !at.leads_home());
             let owner = index
-                .as_ref()
-                .and_then(|idx| idx.owner_among_sharing(&project, name))
+                .owner_among_sharing(&project, name)
                 .filter(|owner| *owner != name);
             let anothers = linked.map(|at| at.describe()).or_else(|| {
                 let owner = owner?.as_str();
@@ -4778,7 +4784,8 @@ pub struct RebuiltIndex {
 
 /// Rebuild `project`'s unreadable workweave index from the markers of the
 /// workweaves the project clone's linked checkouts sit in, wherever their
-/// directories are; `None` where the index read by the time its claim was
+/// directories are and whichever workspace that keeps the clone they are of;
+/// `None` where the index read by the time its claim was
 /// held.
 pub fn rebuild_workweave_index(
     views: &crate::views::Views,
@@ -4792,14 +4799,19 @@ pub fn rebuild_workweave_index(
             }
         }
     }
-    let mut found: Vec<_> = linked_workweaves(views, ws_root, project)
+    let clone = CanonicalPath::of(&project_dir(ws_root, project));
+    let mut found: Vec<_> = linked_roots(views, ws_root, project)
         .into_iter()
-        .map(|(marker, root)| {
-            (
-                marker.name().clone(),
-                CanonicalPath::of(&root),
-                marker.parent().clone(),
-            )
+        .filter_map(|root| {
+            let marker = crate::workspace::WorkweaveMarker::read(&root).ok()??;
+            let kept_there = project_dir(marker.primary().as_path(), project);
+            (marker.project() == project && clone.same_directory(&kept_there)).then(|| {
+                (
+                    marker.name().clone(),
+                    CanonicalPath::of(&root),
+                    marker.parent().clone(),
+                )
+            })
         })
         .collect();
     found.sort();
@@ -7156,6 +7168,12 @@ pub(crate) fn remake_member(
 /// link leads to it in another workspace.
 fn left_to_another(repo: &RepoPath, at: &Path) -> Option<String> {
     let root = at.ancestors().nth(repo.as_path().components().count())?;
+    left_behind_a_link(root, at)
+}
+
+/// Why doctor repairs nothing at `at` in the workspace `root`, where a link
+/// leads to it in another one.
+fn left_behind_a_link(root: &Path, at: &Path) -> Option<String> {
     let link = crate::workspace::link_into_another(root, at)?;
     Some(format!("{}: nothing repaired: {link}", at.display()))
 }
@@ -7470,6 +7488,13 @@ fn repair_standalone_members(
                 .map(|store| store.shared_dir().to_path_buf())
                 .is_some_and(|store| crate::workweave::is_own_store(&store, &slot));
             if !standalone {
+                continue;
+            }
+            let clone = ctx.primary_path().join(repo.as_path());
+            if let Some(why) = left_to_another(repo, &clone) {
+                fix_errors.push(format!(
+                    "clone-topology fix left {workweave}/{repo} standing: {why}"
+                ));
                 continue;
             }
             match crate::workweave::replace_standalone_member(
@@ -10903,10 +10928,16 @@ fn apply_workspace_repairs(
     };
     for project in driver_projects {
         let project_repo = project_dir(&world.workspace_dir, &project.name);
-        if !project_repo.is_dir()
-            || !crate::lock_driver::driver_state(vcs, views, &project_repo)
-                .is_ok_and(|s| s.is_some())
-        {
+        if !project_repo.is_dir() {
+            continue;
+        }
+        let Ok(Some(setup)) = crate::lock_driver::driver_state(vcs, views, &project_repo) else {
+            continue;
+        };
+        if let Some(why) = left_behind_a_link(&world.workspace_dir, &project_repo) {
+            if !MissingLockMergeDriverKind::of(setup).is_empty() {
+                fix_errors.push(why);
+            }
             continue;
         }
         match crate::lock_driver::set_up(
@@ -11829,6 +11860,10 @@ fn repair_marked_bare_clones(
         let CheckViolation::MarkedBare { repo, clone } = finding else {
             continue;
         };
+        if let Some(why) = left_behind_a_link(primary, &clone) {
+            fix_errors.push(why);
+            continue;
+        }
         let vcs = crate::vcs::project_vcs();
         match vcs.mend_marked_bare(&clone) {
             Ok(()) => outln!("[fixed] core: {repo}: recorded that the clone has a working copy"),
@@ -11865,6 +11900,10 @@ fn repair_interrupted_checkout_writes(
                 ..
             } = finding
             {
+                if let Some(why) = left_behind_a_link(ctx.primary_path(), &store) {
+                    fix_errors.push(why);
+                    continue;
+                }
                 finish_checkout_write(vcs.as_ref(), views, &store, &checkout, sub_kind, fix_errors);
             }
         }
@@ -11950,6 +11989,19 @@ fn apply_finding_repairs(
         }
     };
 
+    let left_in_another = |v: &CheckViolation| match v {
+        CheckViolation::CheckoutUnrecordedClean { dir, .. }
+        | CheckViolation::CheckoutInterrupted { dir, .. } => {
+            let ((_, repo), at) = repo_locations.iter().find(|(_, at)| *at == dir)?;
+            left_to_another(repo, at)
+        }
+        CheckViolation::UnreadableWorkweaveIndex { project, .. } => {
+            let primary = ctx.primary_path();
+            left_behind_a_link(primary, &project_dir(primary, project))
+        }
+        _ => None,
+    };
+
     let (registrations, violations): (Vec<_>, Vec<_>) = violations.into_iter().partition(|v| {
         matches!(
             v,
@@ -12028,6 +12080,11 @@ fn apply_finding_repairs(
     let violations = drift_findings_standing(backends, views, violations, repo_locations, &pass);
     for v in violations {
         if matches!(v.fix_disposition(), FixDisposition::ReportOnly) {
+            kept.push(v);
+            continue;
+        }
+        if let Some(why) = left_in_another(&v) {
+            left.borrow_mut().insert(why);
             kept.push(v);
             continue;
         }

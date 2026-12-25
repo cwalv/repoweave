@@ -2956,8 +2956,9 @@ nothing and say it was done.
 **Condition.** `--delete`'s clone is referenced by other projects, and
 `--delete-shared-clone` was not given. Or a link makes the clone another's too:
 it stands in another weave, or it is also the clone at another path that a
-project of this weave lists. In a workweave, a link stands anywhere on the way
-to the checkout. Nothing is changed.
+project of this weave lists. Or the `rwv.toml` of a project of this weave does
+not read, so that nothing says whether it lists the clone. In a workweave, a link
+stands anywhere on the way to the checkout. Nothing is changed.
 
 **Why.** One clone can serve several projects. Deleting it because one project
 dropped the repo would break the others without their asking. What stands behind
@@ -2966,9 +2967,10 @@ a link into another weave is that weave's.
 **Exits.** Drop the repo from the manifest without `--delete` to leave the
 clone in place. Where other projects reference it, `--delete-shared-clone`
 accepts removing it for every one of them; it accepts nothing where a link
-stands. A clone on another disk that only this weave uses goes as asked, and
-where the member's own path is a link at the primary, only that link goes, unless
-another above it leads into another weave.
+stands, or where an `rwv.toml` does not read: mend that file. A clone on another
+disk that only this weave uses goes as asked, and where the member's own path is
+a link at the primary, only that link goes, unless another above it leads into
+another weave.
 
 ### `shared-name-contested`
 

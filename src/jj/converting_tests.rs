@@ -180,7 +180,21 @@ impl Repo {
     /// The files hold `text`'s as git writes them, and neither git nor rwv
     /// finds an edit.
     fn assert_holds(&self, text: &str) {
-        for (name, bytes) in files(text) {
+        self.assert_stands(files(text));
+    }
+
+    /// The files hold `text`'s once a user's own jj wrote them: git takes the
+    /// line ends jj left for its own, and they stay.
+    fn assert_repaired(&self, text: &str) {
+        let mut files = files(text);
+        for (_, bytes) in files.iter_mut().filter(|(name, _)| *name == "f.crlf") {
+            bytes.retain(|byte| *byte != b'\r');
+        }
+        self.assert_stands(files);
+    }
+
+    fn assert_stands(&self, files: Vec<(&str, Vec<u8>)>) {
+        for (name, bytes) in files {
             assert_eq!(
                 self.read(name).escape_ascii().to_string(),
                 bytes.escape_ascii().to_string(),
@@ -516,7 +530,7 @@ fn a_conflict_is_shown_in_each_files_own_form_and_stays_one() {
 }
 
 #[test]
-fn what_a_users_own_jj_stored_or_wrote_unconverted_is_repaired_once() {
+fn of_what_a_users_own_jj_wrote_only_what_git_cannot_use_is_written_anew_and_once() {
     let repo = Repo::new(&[], ATTRIBUTES);
     repo.go(&repo.one);
     repo.touch();
@@ -526,12 +540,41 @@ fn what_a_users_own_jj_stored_or_wrote_unconverted_is_repaired_once() {
     repo.users_jj().new_on(&repo.two);
     assert_eq!(repo.read("f.crlf"), b"first\ntwo\n");
     Session::open(&repo.dir).unwrap();
-    repo.assert_holds("two");
+    repo.assert_repaired("two");
 
-    let as_stored = b"first\ntwo\n";
-    std::fs::write(repo.dir.join("f.crlf"), as_stored).unwrap();
+    let as_stored = git(&repo.dir, &["show", "HEAD:f.lfs"]);
+    std::fs::write(repo.dir.join("f.lfs"), &as_stored).unwrap();
     Session::open(&repo.dir).unwrap();
-    assert_eq!(repo.read("f.crlf"), as_stored);
+    assert_eq!(repo.read("f.lfs"), as_stored.as_bytes());
+}
+
+#[test]
+fn a_file_git_reads_as_the_one_it_would_write_stays_as_a_users_own_jj_wrote_it() {
+    let attributes = "f.crlf ident\n*.auto text=auto eol=crlf\n*.id ident\n";
+    let repo = Repo::new(&[], &format!("{ATTRIBUTES}{attributes}"));
+    let as_stored = [
+        ("f.crlf", "$Id$\nthree\n"),
+        ("f.auto", "three\n"),
+        ("f.id", "$Id$\nthree\n"),
+    ];
+    for (name, text) in as_stored {
+        std::fs::write(repo.dir.join(name), text).unwrap();
+    }
+    let three = commit_all(&repo.dir, "three");
+    git(
+        &repo.dir,
+        &["checkout", "-q", "--detach", repo.two.as_str()],
+    );
+    Session::open(&repo.dir).unwrap();
+
+    repo.users_jj().new_on(&three);
+
+    for _ in 0..2 {
+        repo.assert_unedited();
+        for (name, text) in as_stored {
+            assert_eq!(repo.read(name), text.as_bytes(), "{name}");
+        }
+    }
 }
 
 /// `dir` moved out of the checkout with a link in its place, as an operator
@@ -676,14 +719,14 @@ fn a_repair_killed_at_any_point_is_finished_by_the_next_open() {
         assert!(note.exists(), "{point}");
         assert_eq!(
             repo.read("f.lfs").starts_with(b"pointer "),
-            point != "repair-index-told"
+            point == "repair-file-converted"
         );
 
         Session::open(&repo.dir).unwrap();
 
         assert!(!note.exists(), "{point}");
         assert!(!repo.dir.join(".jj/rwv-repaired").exists(), "{point}");
-        repo.assert_holds("two");
+        repo.assert_repaired("two");
         assert_eq!(repo.users_jj().st(), [""; 0], "{point}");
     }
 }
@@ -715,7 +758,7 @@ fn a_repair_whose_filter_or_write_fails_changes_nothing_and_is_made_by_the_next_
             repo.break_the_filter(false);
         }
         Session::open(&repo.dir).unwrap();
-        repo.assert_holds("two");
+        repo.assert_repaired("two");
         assert_eq!(repo.users_jj().st(), [""; 0], "{fails_at}");
     }
 }
@@ -732,14 +775,14 @@ fn an_edit_made_before_a_file_is_repaired_is_not_written_over() {
 
     let name = "an_edit_made_before_a_file_is_repaired_is_not_written_over";
     let repairing = Opening::held_at("repair-file-converted", &repo, name);
-    assert_eq!(repo.read("f.crlf"), b"first\ntwo\n");
-    std::fs::write(repo.dir.join("f.crlf"), "first\r\nTWO\r\n").unwrap();
+    assert!(repo.read("f.lfs").starts_with(b"pointer "));
+    std::fs::write(repo.dir.join("f.lfs"), "large\nTWO\n").unwrap();
     // git reads a file again that is dated in the second its index is.
     std::thread::sleep(std::time::Duration::from_secs(1));
     repairing.go_on();
 
-    assert_eq!(repo.read("f.crlf"), b"first\r\nTWO\r\n");
-    assert_eq!(repo.git_status(), " M f.crlf");
+    assert_eq!(repo.read("f.lfs"), b"large\nTWO\n");
+    assert_eq!(repo.git_status(), " M f.lfs");
 }
 
 #[cfg(feature = "test-pause")]
@@ -751,23 +794,20 @@ fn an_edit_made_as_a_file_is_repaired_stays_one_to_git() {
     let repo = Repo::new(&[], ATTRIBUTES);
     repo.go(&repo.one);
     repo.users_jj().new_on(&repo.two);
-    let as_jj_left_it = std::fs::File::open(repo.dir.join("f.crlf")).unwrap();
+    let as_jj_left_it = std::fs::File::open(repo.dir.join("f.lfs")).unwrap();
 
     let name = "an_edit_made_as_a_file_is_repaired_stays_one_to_git";
     let repairing = Opening::held_at("repair-file-replaced", &repo, name);
-    assert_eq!(repo.read("f.crlf"), b"first\r\ntwo\r\n");
-    assert_eq!(
-        std::io::read_to_string(as_jj_left_it).unwrap(),
-        "first\ntwo\n",
-        "the file is replaced, not written over"
-    );
-    std::fs::write(repo.dir.join("f.crlf"), "first\r\nTWO\r\n").unwrap();
+    assert_eq!(repo.read("f.lfs"), b"large\ntwo\n");
+    let left = std::io::read_to_string(as_jj_left_it).unwrap();
+    assert!(left.starts_with("pointer "), "written over: {left}");
+    std::fs::write(repo.dir.join("f.lfs"), "large\nTWO\n").unwrap();
     // git reads a file again that is dated in the second its index is.
     std::thread::sleep(std::time::Duration::from_secs(1));
     repairing.go_on();
 
-    assert_eq!(repo.git_status(), " M f.crlf");
-    assert_eq!(repo.read("f.crlf"), b"first\r\nTWO\r\n");
+    assert_eq!(repo.git_status(), " M f.lfs");
+    assert_eq!(repo.read("f.lfs"), b"large\nTWO\n");
 }
 
 #[test]

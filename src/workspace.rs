@@ -657,9 +657,9 @@ pub(crate) fn link_below(root: &Path, dir: &Path) -> Option<PathBuf> {
 
 /// The link below the workspace `root` that leads to `dir` in another
 /// workspace, as words that name both. A folder holding a `projects/` with no
-/// project in it is none, and neither is one that is no workweave and each of
-/// whose projects stands in it and is one this workspace reaches by a link:
-/// that is this one's own, on another disk.
+/// project in it is none, and neither is one that carries no pointer and no
+/// marker and each of whose projects stands in it and is one this workspace
+/// reaches by a link: that is this one's own, on another disk.
 pub(crate) fn link_into_another(root: &Path, dir: &Path) -> Option<String> {
     let link = link_below(root, dir)?;
     let real = dir
@@ -674,6 +674,7 @@ pub(crate) fn link_into_another(root: &Path, dir: &Path) -> Option<String> {
         .map(|project| project_dir(root, project))
         .collect();
     let on_another_disk = matches!(WorkweaveMarker::read(other), Ok(None))
+        && matches!(read_active_pointer(other), ActivePointer::Absent)
         && projects.iter().all(|project| {
             let at = CanonicalPath::of(&project_dir(other, project));
             CanonicalPath::of(other).contains(&at)
@@ -2795,8 +2796,8 @@ pub use reconcile::{
     Disagreement, Policy,
 };
 pub(crate) use reconcile::{
-    is_linked_into, primary_behind, project_at, relation_primary, workspace_beside,
-    workspace_of_checkout,
+    is_another_weaves, is_linked_into, primary_behind, project_at, relation_primary,
+    workspace_beside, workspace_of_checkout,
 };
 
 // ---------------------------------------------------------------------------
