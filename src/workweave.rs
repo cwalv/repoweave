@@ -4632,10 +4632,15 @@ fn remove_checkout(
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<Option<String>, VcsError> {
     let removed = if path.exists() {
-        let held_only_repositories = views.checkout(vcs, path).is_ok_and(|view| {
-            view.on.branch().is_some()
-                && view.reported().count() == repositories_among(&view, path).len()
-        });
+        // Of a removal cut short, what stands is not all its restore point holds.
+        let is_whole = cut_short_at(vcs, views, store, path).is_ok_and(|cut| cut.is_none());
+        let held_only_repositories = is_whole
+            && views.checkout(vcs, path).is_ok_and(|view| {
+                let repositories = repositories_among(&view, path).len();
+                view.on.branch().is_some()
+                    && repositories > 0
+                    && view.reported().count() == repositories
+            });
         remove_linked_letting_go(vcs, views, store, path, let_go, key).map(|removed| {
             removed.kept.map(|kept| {
                 let (name, path) = (&kept.name, path.display());
@@ -4684,13 +4689,7 @@ fn remove_linked_letting_go(
     let_go: &[crate::vcs::NestedHolds],
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<crate::vcs::Removed, VcsError> {
-    let at = CanonicalPath::of(path);
-    let standing = views
-        .store(vcs, store)?
-        .linked_writes
-        .iter()
-        .find(|write| CanonicalPath::of(&write.dir) == at)
-        .and_then(|write| write.interrupted.clone());
+    let standing = cut_short_at(vcs, views, store, path)?;
     let seen = match path.exists() {
         true => Some((views.handle(vcs, path)?, views.checkout(vcs, path)?)),
         false => None,
@@ -4702,6 +4701,21 @@ fn remove_linked_letting_go(
     });
     views.removed_checkout(path);
     removed
+}
+
+/// The create or remove of the checkout at `path` that a kill interrupted.
+fn cut_short_at(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    store: &Path,
+    path: &Path,
+) -> Result<Option<crate::vcs::Interrupted>, VcsError> {
+    let at = CanonicalPath::of(path);
+    let view = views.store(vcs, store)?;
+    let mut writes = view.linked_writes.iter();
+    Ok(writes
+        .find(|write| CanonicalPath::of(&write.dir) == at)
+        .and_then(|write| write.interrupted.clone()))
 }
 
 fn remove_through(

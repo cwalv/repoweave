@@ -147,6 +147,7 @@ fn an_untracked_clone_is_never_called_kept() {
     weave.goes(&out);
     let said = describe(&out);
     assert!(said.contains("holds none of its files"), "{said}");
+    assert!(said.contains("and holds none of their files"), "{said}");
     assert!(!said.contains("kept as restore point"), "{said}");
 }
 
@@ -752,22 +753,17 @@ fn removing_the_member_from_a_workweave_asks_for_a_clone_in_it() {
 #[cfg(feature = "test-pause")]
 fn held_before_deleting(weave: &Weave, flags: &[&str]) -> crate::common::pause::Paused {
     let delete = [DELETE, flags].concat();
-    held_in_the_app(weave, &delete, weave.primary(), "remove-marked")
+    held_at(weave, &delete, weave.primary(), "remove-marked")
 }
 
-/// `rwv args` run at `cwd`, held at `point` in the app's checkout.
+/// `rwv args` run at `cwd`, held at the first `point` it passes. Of a
+/// workweave's checkouts the app's is removed first, the project's last.
 #[cfg(feature = "test-pause")]
-fn held_in_the_app(
-    weave: &Weave,
-    args: &[&str],
-    cwd: &Path,
-    point: &str,
-) -> crate::common::pause::Paused {
+fn held_at(weave: &Weave, args: &[&str], cwd: &Path, point: &str) -> crate::common::pause::Paused {
     let mut rwv = common::rwv_std();
-    rwv.args(args)
-        .current_dir(cwd)
-        .env("RWV_TEST_PAUSE_IN", weave.app());
-    let hold = weave.outside().join(format!("hold-{point}"));
+    rwv.args(args).current_dir(cwd);
+    let holds = std::fs::read_dir(weave.outside()).unwrap().count();
+    let hold = weave.outside().join(format!("hold-{holds}"));
     crate::common::pause::Paused::spawn(rwv, point, &hold).unwrap_or_else(|e| panic!("{e}"))
 }
 
@@ -847,7 +843,7 @@ fn the_line_printed_over_a_cut_removal_ends_it() {
                 false => weave.primary(),
             };
             let let_go = [remove, &["--discard-unpublished"]].concat();
-            held_in_the_app(&weave, &let_go, at, "remove-marked").kill();
+            held_at(&weave, &let_go, at, "remove-marked").kill();
             if by_0_28_2 {
                 as_0_28_2_marked_it(&weave);
             }
@@ -878,6 +874,52 @@ fn clones_a_removal_of_0_28_2_left_in_pieces_go_by_the_printed_line() {
     typed_as_printed(&first, weave.primary(), &weave.seat, &flags);
 }
 
+/// The restore point holds the edit the cut removal had deleted by then.
+#[cfg(feature = "test-pause")]
+#[test]
+fn an_edit_a_cut_removal_kept_is_never_said_to_be_missing() {
+    let weave = Weave::with_a_seat();
+    let app = common::under(weave.primary(), APP);
+    let edited = weave.app().join("mine.txt");
+    std::fs::write(&edited, TYPED).unwrap();
+    held_before_deleting(&weave, &["--discard-uncommitted"]).kill();
+    std::fs::remove_file(&edited).unwrap();
+    let out = run(&["member", "remove", APP, "--delete"], &weave.seat);
+    assert!(!weave.app().exists(), "{}", describe(&out));
+    keeps_mine_and_says_so(&app, &out);
+}
+
+/// A repository is left beside where the edit was, in the checkout of the
+/// project, which the third removal cut short is of.
+#[cfg(feature = "test-pause")]
+#[test]
+fn an_edit_kept_from_beside_a_repository_is_never_said_to_be_missing() {
+    let weave = Weave::with_a_seat();
+    let project = common::under(&weave.seat, "projects/proj");
+    weave.clone_with(&project.join(UNTRACKED), &["--no-tags"]);
+    let edited = project.join("mine.txt");
+    std::fs::write(&edited, TYPED).unwrap();
+    for _ in 0..3 {
+        held_before_deleting(&weave, &["--discard-uncommitted"]).kill();
+    }
+    let members = [weave.app(), common::under(&weave.seat, LIB)];
+    assert!(members.iter().all(|member| !member.exists()));
+    std::fs::remove_file(&edited).unwrap();
+    let out = weave.delete(&["--discard-uncommitted"]);
+    weave.goes(&out);
+    keeps_mine_and_says_so(&common::under(weave.primary(), "projects/proj"), &out);
+}
+
+#[cfg(feature = "test-pause")]
+fn keeps_mine_and_says_so(store: &Path, out: &Output) {
+    let kept = ["log", "--all", "-m", "--format=", "--name-only"];
+    let kept = common::git_in(store, &kept);
+    assert!(kept.contains("mine.txt"), "{kept}");
+    let said = describe(out);
+    assert!(said.contains("is kept as restore point"), "{said}");
+    assert!(!said.contains("holds none of their files"), "{said}");
+}
+
 #[cfg(feature = "test-pause")]
 #[test]
 fn a_retire_cut_short_ends_by_the_lines_it_prints() {
@@ -888,7 +930,7 @@ fn a_retire_cut_short_ends_by_the_lines_it_prints() {
         let refused = run(&["land", "--retire"], &weave.seat);
         assert!(!refused.status.success(), "{}", describe(&refused));
         let let_go = ["land", "--continue", "--discard-unpublished"];
-        held_in_the_app(&weave, &let_go, &weave.seat, "remove-marked").kill();
+        held_at(&weave, &let_go, &weave.seat, "remove-marked").kill();
         if by_0_28_2 {
             as_0_28_2_marked_it(&weave);
         }
@@ -911,7 +953,7 @@ fn work_made_once_a_cut_removal_is_taken_up_stays() {
     held_before_deleting(&weave, &["--discard-unpublished"]).kill();
     as_0_28_2_marked_it(&weave);
     let let_go = [DELETE, &["--discard-unpublished"]].concat();
-    let held = held_in_the_app(&weave, &let_go, weave.primary(), "recover-marked");
+    let held = held_at(&weave, &let_go, weave.primary(), "recover-marked");
     commit(&nest, "since.txt", TYPED);
     let later = weave.clone_at("scratch/later");
     std::fs::write(later.join("base.txt"), TYPED).unwrap();
