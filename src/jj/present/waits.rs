@@ -83,7 +83,7 @@ pub(in crate::jj) struct Shows {
     pub(in crate::jj) files: MergedTree,
     /// The paths whose file jj would take as it stands: one side's, whole, or a
     /// text whose markers jj does not read as its own.
-    pub(in crate::jj) one_sided: Vec<String>,
+    pub(in crate::jj) one_sided: Vec<(String, index::Version)>,
 }
 
 pub(in crate::jj) fn show(session: &Session, conflicted: &Commit) -> Result<Shows, VcsError> {
@@ -109,7 +109,10 @@ pub(in crate::jj) fn show(session: &Session, conflicted: &Commit) -> Result<Show
     Ok(Shows {
         on: On::Detached { at: below },
         files: files.write_tree().block_on().or_failed(WHAT)?,
-        one_sided: left.iter().map(|(path, _)| (*path).clone()).collect(),
+        one_sided: left
+            .iter()
+            .map(|(path, left)| ((*path).clone(), left.file))
+            .collect(),
         conflict,
         message: Box::new(move |session| {
             let at = session.git.git_dir().join("MERGE_MSG");

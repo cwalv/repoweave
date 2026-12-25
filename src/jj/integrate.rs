@@ -6,7 +6,7 @@ use super::moved_elsewhere::conflicts_of;
 use super::present::head::{self, RefMove};
 use super::present::merges::{self, Left, Merged, Merger, Stop};
 use super::present::stops::{self, CopySequence, CopyStop, Pick, Recorded, ReplayStop, Step};
-use super::present::{blobs, config, index, second_opinion, unsupported};
+use super::present::{blobs, config, index, second_opinion, unconverted, unsupported};
 use super::write::Said;
 use super::{change, failed, oid, reach, records, OrFailed};
 use crate::git::shared::restore_backup::checkouts;
@@ -105,17 +105,24 @@ impl Stood {
 
     /// The paths `files` holds as the stop left them: nothing says whether
     /// that is their resolution.
-    fn unsure(&self, files: &index::Entries) -> BTreeMap<String, index::Stages> {
+    fn unsure(
+        &self,
+        git: &gix::Repository,
+        files: &index::Entries,
+    ) -> Result<BTreeMap<String, index::Stages>, VcsError> {
         let entry = |version: &Version| {
             let (mode, id) = version.as_ref()?;
             let id = gix::ObjectId::from_hex(id.as_bytes()).ok()?;
             Some((gix::index::entry::Mode::from_bits_retain(*mode), id))
         };
-        self.left
-            .iter()
-            .filter(|left| files.get(&left.path).copied() == entry(&left.file))
+        let left = self.left.iter();
+        let left = left.map(|left| (left.path.as_str(), entry(&left.file)));
+        let as_left = unconverted::as_left(git, files, left)?;
+        let unsure = self.left.iter();
+        let unsure = unsure.filter(|left| as_left.contains(&left.path.as_str()));
+        Ok(unsure
             .map(|left| (left.path.clone(), left.stages.each_ref().map(entry)))
-            .collect()
+            .collect())
     }
 }
 
@@ -2145,21 +2152,9 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
     if !seen.unresolved_paths().is_empty() {
         return stopped_now(at, Effect::none()).map(Resumed::Integration);
     }
-    let edited: Vec<&str> = seen
-        .edits
-        .iter()
-        .filter(|e| !matches!(e.kind, EditKind::Untracked | EditKind::NotCompared(_)))
-        .map(|e| e.path.as_str())
-        .collect();
-    if !edited.is_empty() {
-        let said = format!(
-            "no commit holds the edits of {}; `jj squash` puts them into {}",
-            edited.join(", "),
-            tip.short()
-        );
-        return Err(super::failed(what(), said));
-    }
-    let unsure = stood.unsure(&index::entries_of(&session.git, &tip)?);
+    let mut unsure = stood.unsure(&session.git, &index::entries_of(&session.git, &tip)?)?;
+    // `jj` leaves nothing staged, so what is was staged since, to answer.
+    unsure.retain(|path, _| !seen.edits.iter().any(|e| e.next_commit && e.path == *path));
     if !stood.shown_again && !unsure.is_empty() {
         stood.shown_again = true;
         state.stood = Some(stood);
@@ -2167,9 +2162,41 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
         write_state(at.private_dir, &state)?;
         return stopped_now(at, Effect::none()).map(Resumed::Integration);
     }
+    let edited =
+        |e: &&crate::vcs::Edit| !matches!(e.kind, EditKind::Untracked | EditKind::NotCompared(_));
+    let unstaged: Vec<&str> = seen
+        .edits
+        .iter()
+        .filter(|e| edited(e) && e.file)
+        .map(|e| e.path.as_str())
+        .collect();
+    if !unstaged.is_empty() {
+        let said = format!(
+            "no commit holds the edits of {}; `git add` them, or `jj squash` puts them into {}",
+            unstaged.join(", "),
+            tip.short()
+        );
+        return Err(super::failed(what(), said));
+    }
+    if seen.edits.iter().any(|e| edited(&e)) {
+        let held = session.commit(&tip)?;
+        let with_staged = write(
+            &session,
+            Fresh {
+                tree: staged_tree(&session)?,
+                parents: held.parent_ids().iter().map(rwv_id).collect(),
+                message: held.description().to_owned(),
+                like: Some(tip.clone()),
+                author: Some(tip.clone()),
+            },
+        )?;
+        let without = std::mem::replace(&mut tip, with_staged);
+        stand_clean(&mut session, &tip, vec![without])?;
+        *taken.last_mut().expect("a resolution was taken") = tip.clone();
+    }
     if state.composed() {
         return Ok(Resumed::Integration(Integrated::Composed {
-            view: seen.clone(),
+            view: at.view()?,
             effect: Effect::none(),
         }));
     }

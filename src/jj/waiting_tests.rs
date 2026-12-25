@@ -669,6 +669,31 @@ fn a_file_with_no_markers_that_only_jj_said_is_resolved_is_asked_about() {
     }
 }
 
+/// `jj` takes a file as it stands on disk, so where git converts it, what it
+/// takes of a file nobody touched is not the text that was put there.
+#[test]
+fn a_file_git_converts_that_only_jj_said_is_resolved_is_asked_about() {
+    let seat = || {
+        let attributes: Option<&[u8]> = Some(b"f text=auto eol=crlf\n");
+        let base: Files<'_> = &[(".gitattributes", attributes), ("f", Some(b"1\n"))];
+        let seat = Seat::new(base, &[("f", None)], &[("one", &[("f", Some(b"3\n"))])]);
+        seat.put();
+        seat
+    };
+    let untouched = seat();
+    jj_new(&untouched.dir);
+    assert_eq!(
+        untouched.not_taken(),
+        NotTaken::OneSided(vec!["f".to_owned()])
+    );
+
+    let edited = seat();
+    write(&edited.dir, "f", "mine\r\n");
+    jj_new(&edited.dir);
+    done(edited.take());
+    edited.assert_waits_no_more();
+}
+
 #[test]
 fn a_file_deleted_on_one_side_is_settled_with_git_add_or_git_rm() {
     for keep in [true, false] {

@@ -58,6 +58,7 @@ mod log_test;
 mod member_in_an_operation_test;
 mod newer_lock_history_test;
 mod newer_lock_test;
+mod one_sided_conflict_test;
 mod phase_reentry_test;
 mod pin_test;
 mod plain_path_member_url_test;

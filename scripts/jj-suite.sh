@@ -3,13 +3,15 @@
 # hand. A failure tests/known-failures.tsv does not list for this engine and system is new
 # and stops a landing, and so does a listed one that passed.
 #
-# usage: jj-suite.sh [--engine jj|git] [--threads N] [--keep-going] <parts> [<nextest args>]
+# usage: jj-suite.sh [--engine jj|git] [--threads N] [--autocrlf] [--keep-going] <parts> [<nextest args>]
 #
 # The parts are --lib and --test <binary>, or `all`; without one, it is a single nextest run. They
 # run cheapest first, and the costly two, kill_matrix and scenario, are not started once a part
 # before them is red: they are named as NOT RUN, and the exit is that of a red. --keep-going runs
 # every part whatever happens, for a whole picture. The part scenario also crosses the stops
 # tests/stop-kinds.tsv names, one of each kind, as the gate's stop-kinds stage does on git.
+# --autocrlf runs them under a system-tier core.autocrlf=true, which Git for Windows' installer
+# sets, as the gate's test-ambient-autocrlf stage does on git; the same list judges it.
 #
 # Runs on Linux and macOS, from the gate's cleared environment (scripts/stage-env.sh) with a
 # fresh HOME holding the gate's identity; what this script sets for itself passes. Logs go to
@@ -17,16 +19,17 @@
 # its head says what is red and what a line of the list holds.
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"
-engine=jj threads= keep_going=
+engine=jj threads= keep_going= autocrlf=
 while [ $# -gt 0 ]; do
   case "$1" in
     --engine) engine=$2; shift 2 ;;
     --threads) threads=$2; shift 2 ;;
+    --autocrlf) autocrlf=1; shift ;;
     --keep-going) keep_going=1; shift ;;
     *) break ;;
   esac
 done
-[ $# -gt 0 ] || { sed -n '2,17p' "$0"; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,19p' "$0"; exit 2; }
 case "$(uname -s)" in
   Darwin) system=macos ;;
   Linux) system=linux ;;
@@ -53,10 +56,14 @@ tmp="$(cd "${TMPDIR:-/tmp}" && pwd -P)/rwv-suite-$(basename "$seat")-$engine"; m
 features=test-pause; [ "$engine" = jj ] && features=jj-engine,test-pause
 . "$repo/scripts/stage-env.sh"
 stage_env "$tmp"
+if [ -n "$autocrlf" ]; then
+  printf '[core]\n\tautocrlf = true\n' > "$tmp/autocrlf.gitconfig"
+  stage_cleared+=("RWV_GATE_AMBIENT_GIT_CONFIG=$tmp/autocrlf.gitconfig")
+fi
 cd "$repo" || exit 1
 parts=0 red=0 ran= not_run=() crossing=()
 run() {
-  local log; log=$out/suite-$engine-$(date +%H%M%S)-$((parts += 1)).log
+  local log; log=$out/suite-$engine${autocrlf:+-autocrlf}-$(date +%H%M%S)-$((parts += 1)).log
   nice -n 10 "${stage_cleared[@]}" ${crossing[@]+"${crossing[@]}"} cargo nextest run --config-file .config/nextest.toml --release --features "$features" \
     --no-fail-fast --status-level all --final-status-level fail ${threads:+--test-threads "$threads"} "$@" > "$log" 2>&1
   python3 -I "$repo/scripts/jj-judge.py" "${judge[@]}" "$log"

@@ -47,6 +47,7 @@ sync jj_commit_on_no_branch_test	jj	holds: scenario scenario_harness_test::a_sto
 sync jj_killed_restore_test	jj	holds: sync backup_restore_test::a_killed_restore_is_finished_by_the_same_command_and_holds_its_backups_meanwhile (the kill and the rerun; not what a reader or an abort says meanwhile)
 sync jj_renamed_test	jj	none: on git each of these renames is a conflict, so the verb stops at it and names the path; only jj merges on, and says so afterwards
 sync jj_signing_test	jj	holds: scenario scenario_harness_test::a_rebase_that_stops_without_a_conflict_is_not_reported_as_one (the failed signer and the abort; not the continue with every commit signed)
+sync one_sided_conflict_test::after_jj_new	jj	holds: sync one_sided_conflict_test::a_sync_goes_on_from_no_file_nobody_said_is_resolved (the question; `jj new` ends the stop on jj alone)
 sync land_drift_test::a_carry_held_by_its_branch_checked_out_elsewhere_carries_on_once_freed	git	holds: sync land_drift_test::a_carrys_branch_is_checked_out_nowhere_else_while_it_runs (git itself refuses the second checkout, so the carry is not held)
 sync land_drift_test::a_carry_killed_inside_its_file_writes_is_put_back_and_carried_by_the_flag	jj	holds: sync land_drift_test::a_carry_killed_with_its_git_inside_a_file_write_is_finished_by_the_flag
 sync land_drift_test::a_carry_killed_with_its_git_inside_a_file_write_is_finished_by_the_flag	git	holds: sync land_drift_test::a_carry_killed_inside_its_file_writes_is_put_back_and_carried_by_the_flag

@@ -3,7 +3,7 @@
 
 use super::blobs::{self, Changed};
 use super::converting::OPERATOR;
-use super::filters::Converter;
+use super::filters::{is_file, Converter};
 use super::index;
 use crate::jj::engine::{self, jj_id, rwv_id, JjId};
 use crate::jj::{failed, oid, OrFailed};
@@ -145,6 +145,40 @@ fn converter_at(
         index::set(&mut held, &says, version);
     }
     Converter::of_commit(git, &held)
+}
+
+/// The paths of `left`, each as a stop left it, whose file `files`, those of a
+/// commit, hold the same once git has converted it: a `jj` command commits a
+/// file as it stands on disk. A file git cannot convert is among them.
+pub(in crate::jj) fn as_left<'a>(
+    git: &gix::Repository,
+    files: &index::Entries,
+    left: impl Iterator<Item = (&'a str, index::Version)>,
+) -> Result<Vec<&'a str>, VcsError> {
+    let left: Vec<_> = left.collect();
+    // Git leaves CRLF as it is where what is staged holds it already, so the
+    // recorded files stand in for those the commit staged.
+    let mut held = files.clone();
+    for (path, file) in &left {
+        index::set(&mut held, path, *file);
+    }
+    let mut converter = Converter::of_commit(git, &held)?;
+    let mut found = Vec::new();
+    for (path, file) in left {
+        let now = files.get(path).copied();
+        let is_as_left = match (file, now) {
+            (Some((was, left)), Some((mode, now))) if left != now && is_file(mode) => {
+                let (left, now) = (index::text(git, left)?, index::text(git, now)?);
+                let stored = converter.stored(path, &mut &now[..]);
+                was == mode && stored.map_or(true, |stored| stored == left)
+            }
+            _ => file == now,
+        };
+        if is_as_left {
+            found.push(path);
+        }
+    }
+    Ok(found)
 }
 
 /// Refuse `commits`, which a landing brings, where one holds a file as a

@@ -1396,7 +1396,7 @@ fn a_delete_taken_back_names_the_ignored_files_that_are_not_back() {
     let (code, said) = undo(&f, &[]);
     assert_eq!(code, Some(0), "{said}");
     let (_, left) = said.split_once("not put back:").expect(&said);
-    assert!(left.contains(&went(&app)), "{said}");
+    assert!(common::says(left, &went(&app)), "{said}");
 
     let (f, _) = with_ignored_files();
     let passed = changes_passed(&in_primary(f, &delete));
@@ -1408,7 +1408,7 @@ fn a_delete_taken_back_names_the_ignored_files_that_are_not_back() {
     assert!(said.contains("is taken back now"), "{said}");
     assert!(app.exists() && !app.join(".env").exists(), "{said}");
     let not_back = format!("{}. That is not back", went(&app));
-    assert!(said.contains(&not_back), "{said}");
+    assert!(common::says(&said, &not_back), "{said}");
 }
 
 #[test]

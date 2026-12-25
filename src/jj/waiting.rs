@@ -10,7 +10,7 @@ use super::integrate::{self, Fresh};
 use super::moved_elsewhere::conflicts_of;
 use super::present::head::RefMove;
 use super::present::second_opinion::{Decides, First};
-use super::present::{config, waits};
+use super::present::{config, index, unconverted, waits};
 use super::write::Said;
 use super::{checkout, failed, records, restore, OrFailed};
 use crate::state_file::StateFile;
@@ -26,7 +26,6 @@ use jj_lib::merge::Merge;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::ref_name::RefName;
 use jj_lib::repo::Repo as _;
-use jj_lib::repo_path::RepoPathBuf;
 use jj_lib::revset::RevsetExpression;
 use jj_lib::rewrite::{rebase_commit, RebaseOptions, RebasedCommit};
 use pollster::FutureExt as _;
@@ -633,7 +632,7 @@ impl Waiting {
         let markers = waits::markers(session, &below_it, &content, &conflicted)?;
         let by_jj = made.iter().any(|made| made.change_id() == at.change_id());
         if by_jj && !word.resolved {
-            let unsure = one_sided(&waits::show(session, &at)?, &content)?;
+            let unsure = one_sided(session, &waits::show(session, &at)?, &content)?;
             if !unsure.is_empty() {
                 return Ok(Err(NotTaken::OneSided(unsure)));
             }
@@ -826,16 +825,17 @@ impl Copied {
 }
 
 /// The paths of `shows` that hold one side and that `content` has the same.
-fn one_sided(shows: &waits::Shows, content: &MergedTree) -> Result<Vec<String>, VcsError> {
-    let mut found = Vec::new();
-    for path in &shows.one_sided {
-        let at = RepoPathBuf::from_internal_string(path.as_str()).or_failed(READ)?;
-        let has = |tree: &MergedTree| tree.path_value(&at).block_on().or_failed(READ);
-        if has(&shows.files)? == has(content)? {
-            found.push(path.clone());
-        }
-    }
-    Ok(found)
+fn one_sided(
+    session: &Session,
+    shows: &waits::Shows,
+    content: &MergedTree,
+) -> Result<Vec<String>, VcsError> {
+    let git = &session.git;
+    let tree = super::engine::tree_id(content).expect("a content in conflict is no fix");
+    let left = shows.one_sided.iter();
+    let left = left.map(|(path, file)| (path.as_str(), *file));
+    let found = unconverted::as_left(git, &index::entries_of_tree(git, tree)?, left)?;
+    Ok(found.into_iter().map(str::to_owned).collect())
 }
 
 /// The last of `made`, commits that take the place of `at`: one alone is its
