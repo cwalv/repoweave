@@ -58,8 +58,8 @@ pub use leave::{
     BranchMade, InConflict, LeaveBlock, LeaveHeld, LeaveJudged, Leaving, Stays, UnfinishedVerb,
 };
 pub use nested::{
-    nested_lines, refuse_over_nested, refuse_over_nested_since, NestedEdit, NestedHolds,
-    RemotesLeft, RunRemoves,
+    nested_lines, refuse_over_nested, refuse_over_nested_since, LostRemote, NestedEdit,
+    NestedHolds, RemotesLeft, RunRemoves,
 };
 pub use reach::{
     all_reached, held_beyond, held_by_no_ref, held_by_no_remote, listed_backups,
@@ -1711,8 +1711,8 @@ pub enum FetchedFrom {
         /// Whether its history is cut, so that older commits are nowhere in it.
         is_shallow: bool,
     },
-    /// Nothing the VCS fetches from stands at this path of this machine.
-    Gone(PathBuf),
+    /// Nothing the VCS fetches from stands at this path of this machine now.
+    NoneThere(PathBuf),
     /// This machine, or it may be, and what stands there cannot be read.
     Unread { at: String, why: String },
 }

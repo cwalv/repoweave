@@ -1,5 +1,5 @@
 //! Which remotes `rwv push` contacts. A remote is made untouchable by moving
-//! its bare repository away: a push or a dry-run that contacts it fails.
+//! its origin offline: a push or a dry-run that contacts it fails.
 
 use crate::common;
 use repoweave::diagnosis::State;
@@ -47,10 +47,9 @@ fn lock_commit(ws: &common::PushWorkspace) {
         .success();
 }
 
-fn away(bare: &Path) -> PathBuf {
-    let gone = bare.with_extension("away");
-    std::fs::rename(bare, &gone).unwrap();
-    gone
+/// Take the origin of `member` offline, so that whatever contacts it fails.
+fn offline(ws: &common::PushWorkspace, member: &str) {
+    common::take_offline(ws.workspace.join(member));
 }
 
 /// Another clone of `bare`, with one commit pushed to its `main`.
@@ -82,8 +81,8 @@ fn one_member_to_publish(ws: &common::PushWorkspace) -> String {
 fn a_push_contacts_only_the_remotes_of_the_repos_it_publishes() {
     let ws = workspace();
     let published = one_member_to_publish(&ws);
-    away(bare_of(&ws, B));
-    away(bare_of(&ws, DEP));
+    offline(&ws, B);
+    offline(&ws, DEP);
 
     let out = common::rwv()
         .args(["push"])
@@ -107,8 +106,8 @@ fn a_dry_run_contacts_only_the_remotes_of_the_repos_it_would_publish() {
     let ws = workspace();
     let published = one_member_to_publish(&ws);
     let before = main_of(bare_of(&ws, A));
-    away(bare_of(&ws, B));
-    away(bare_of(&ws, DEP));
+    offline(&ws, B);
+    offline(&ws, DEP);
     let trace = ws.workspace.parent().unwrap().join("trace");
     let member = ws.workspace.join(A);
     common::git_in(&member, &["config", "maintenance.auto", "true"]);
@@ -144,10 +143,10 @@ fn a_dry_run_contacts_only_the_remotes_of_the_repos_it_would_publish() {
 #[test]
 fn a_push_with_nothing_to_publish_contacts_no_remote() {
     let ws = workspace();
-    for (_, bare) in &ws.manifest_bares {
-        away(bare);
+    for (member, _) in &ws.manifest_bares {
+        offline(&ws, member);
     }
-    away(&ws.project_bare);
+    offline(&ws, &format!("projects/{}", ws.project_name));
 
     for args in [&["push"][..], &["push", "--dry-run"][..]] {
         let out = common::rwv()
@@ -168,8 +167,8 @@ fn a_member_another_clone_pushed_to_first_is_refused_not_overwritten() {
     let ws = workspace();
     one_member_to_publish(&ws);
     let theirs = pushed_first(&ws, bare_of(&ws, A), "theirs");
-    away(bare_of(&ws, B));
-    away(bare_of(&ws, DEP));
+    offline(&ws, B);
+    offline(&ws, DEP);
 
     for args in [&["push"][..], &["push", "--dry-run"][..]] {
         let out = common::rwv()
@@ -227,8 +226,8 @@ fn a_pin_the_stale_remote_tracking_branch_does_not_reach_is_judged_after_a_fetch
         .collect();
     common::fixture_lock(&project_dir, &entries);
     common::git_in(&project_dir, &["commit", "-qam", "pin the dependency"]);
-    away(bare_of(&ws, A));
-    away(bare_of(&ws, B));
+    offline(&ws, A);
+    offline(&ws, B);
 
     let out = common::rwv()
         .args(["push"])
@@ -277,8 +276,8 @@ fn a_new_pin_a_stale_remote_tracking_branch_still_reaches_is_judged_after_a_fetc
         published,
         common::git_in(&project_dir, &["rev-parse", "HEAD"])
     );
-    away(bare_of(&ws, A));
-    away(bare_of(&ws, DEP));
+    offline(&ws, A);
+    offline(&ws, DEP);
 
     for args in [&["push", "--dry-run"][..], &["push"][..]] {
         let out = common::rwv()
@@ -317,8 +316,8 @@ fn a_features_first_push_contacts_only_the_members_whose_pin_its_target_lacks() 
             .assert()
             .success();
     }
-    away(bare_of(&ws, B));
-    away(bare_of(&ws, DEP));
+    offline(&ws, B);
+    offline(&ws, DEP);
 
     let out = common::rwv()
         .args(["push"])

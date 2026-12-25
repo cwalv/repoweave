@@ -12,9 +12,9 @@ const PROJECT: &str = "web-app";
 
 struct Weave {
     _root: tempfile::TempDir,
+    #[cfg(feature = "test-pause")]
     parent: PathBuf,
     primary: PathBuf,
-    member_origin: PathBuf,
     forge: PathBuf,
 }
 
@@ -174,9 +174,9 @@ fn weave() -> Weave {
 
     Weave {
         _root: root,
+        #[cfg(feature = "test-pause")]
         parent,
         primary,
-        member_origin,
         forge,
     }
 }
@@ -403,8 +403,7 @@ fn fetch_skips_a_member_that_is_not_on_disk_and_succeeds() {
 #[test]
 fn fetch_leaves_a_repo_unconfirmed_and_exits_one_once_every_repo_was_tried() {
     let weave = weave();
-    let away = weave.parent.join("server.git.away");
-    std::fs::rename(&weave.member_origin, &away).unwrap();
+    common::take_offline(weave.member());
 
     let out = weave.rwv(&["fetch", "--json"]);
 

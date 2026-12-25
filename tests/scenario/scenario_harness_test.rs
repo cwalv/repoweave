@@ -4302,7 +4302,6 @@ fn an_unreachable_guard_brings_its_remote_back_when_the_holder_panics() {
     let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _offline = sandbox.unreachable(app);
         assert!(!sandbox.is_reachable(app));
-        assert!(!sandbox.remote_path(app).exists());
         panic!("a scenario failing mid-outage");
     }));
     assert!(held.is_err());

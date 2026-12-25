@@ -195,7 +195,7 @@ included, which the removal goes on to read again to delete it.
    machine `vcs::RemotesLeft` looks at the store that opens there, not at the path: a clone
    of a linked checkout has the store of the primary behind it, which stays. Such a remote
    counts only where that store, and each it borrows objects from, is outside all the run
-   removes. One that is gone, goes too, or cannot be judged (a closed directory, a bundle, a partial clone)
+   removes. One where no repository stands now, one that goes too, or one that cannot be judged (a closed directory, a bundle, a partial clone)
    loses its url in the view that is judged, so what was fetched from it is on no remote.
    The others are always asked, first and with every flag. One with a cut history holds the
    commits read in it and none before.

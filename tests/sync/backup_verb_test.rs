@@ -617,7 +617,7 @@ fn prune_drops_what_a_branch_reaches_and_trusts_no_unconfirmed_remote() {
     common::git_in(&alpha, &["fetch", "-q", "vouching"]);
     common::git_in(
         &alpha,
-        &["remote", "add", "dead", "/nonexistent/remote.git"],
+        &["remote", "add", "dead", &common::offline_url("remote.git")],
     );
 
     let out = succeed(&["restore-point", "prune"], &weave.ws);

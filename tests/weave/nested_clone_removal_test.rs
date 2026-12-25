@@ -549,7 +549,7 @@ fn a_remote_that_is_a_folder_here_is_looked_at_and_not_believed() {
     type Changes = fn(&Path);
     let changes: [(&str, bool, Changes); 3] = [
         ("stands", false, |_| {}),
-        ("is no longer at", true, |at| {
+        ("where no repository stands now", true, |at| {
             std::fs::remove_dir_all(at).unwrap();
         }),
         ("1 commit (branch main", true, |at| {
@@ -580,7 +580,7 @@ fn a_clone_nobody_worked_in_stays_where_its_remote_was_a_folder_since_deleted() 
     let weave = Weave::with_a_seat();
     let nest = weave.clone_at(IGNORED);
     std::fs::rename(weave.upstream(), weave.outside().join("gone")).unwrap();
-    let says = ["branch main", "its remote origin is no longer at"];
+    let says = ["branch main", "where no repository stands now"];
     weave.stays(&weave.delete(&[]), &nest, &says);
     weave.goes(&weave.delete(&["--discard-unpublished"]));
 }
@@ -602,7 +602,7 @@ fn a_submodule_stays_where_its_remote_was_a_folder_since_deleted() {
     let weave = Weave::with_a_seat();
     add_a_submodule(&weave);
     std::fs::rename(weave.upstream(), weave.outside().join("gone")).unwrap();
-    let says = ["submodule sub: ", "its remote origin is no longer at"];
+    let says = ["submodule sub: ", "where no repository stands now"];
     let nest = weave.app().join("sub");
     weave.stays(&weave.delete(&[]), &nest, &says);
     let out = weave.delete(&["--discard-unpublished"]);

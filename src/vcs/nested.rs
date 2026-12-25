@@ -24,7 +24,17 @@ pub struct NestedHolds {
     /// Why it could not be read.
     pub unread: Option<String>,
     /// Each remote that counts for nothing, and why.
-    pub lost: Vec<String>,
+    pub lost: Vec<LostRemote>,
+}
+
+/// A remote on this machine that counts for nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LostRemote {
+    /// The remote, and why.
+    said: String,
+    /// Whether no repository stands where it is now, as on a disk that is not
+    /// mounted.
+    pub may_come_back: bool,
 }
 
 /// Everything one run removes, listed before any of it is judged.
@@ -46,9 +56,10 @@ impl RunRemoves {
         };
         match from {
             FetchedFrom::Elsewhere { .. } => None,
-            FetchedFrom::Gone(at) => {
-                Some(format!("is no longer at {}", crate::workspace::shown(&at)))
-            }
+            FetchedFrom::NoneThere(at) => Some(format!(
+                "is at {}, where no repository stands now",
+                crate::workspace::shown(&at)
+            )),
             FetchedFrom::Unread { at, why } => {
                 let why: Vec<&str> = why.lines().map(str::trim).collect();
                 Some(format!("at {at} cannot be read: {}", why.join("; ")))
@@ -81,8 +92,8 @@ pub struct RemotesLeft {
     /// Those elsewhere whose branches as last fetched say nothing of them, once
     /// anything was pushed.
     pub unsettled: Vec<RemoteHandle>,
-    /// Why each other one on this machine counts for nothing.
-    pub lost: Vec<String>,
+    /// Each other one on this machine.
+    pub lost: Vec<LostRemote>,
 }
 
 impl RemotesLeft {
@@ -107,6 +118,7 @@ impl RemotesLeft {
                 }) => Some(at.clone()),
                 _ => None,
             };
+            let may_come_back = matches!(from, Ok(FetchedFrom::NoneThere(_)));
             let lost = match from {
                 Ok(FetchedFrom::Elsewhere { is_pushed_to }) => {
                     if !is_pushed_to {
@@ -126,7 +138,10 @@ impl RemotesLeft {
                     left.cut.extend(cut.map(|at| (name.clone(), at)));
                 }
                 Some(why) => {
-                    left.lost.push(format!("its remote {name} {why}"));
+                    left.lost.push(LostRemote {
+                        said: format!("its remote {name} {why}"),
+                        may_come_back,
+                    });
                     remote.urls.clear();
                 }
             }
@@ -353,7 +368,10 @@ impl std::fmt::Display for NestedHolds {
         f.write_str(&holds.join(", "))?;
         match self.refs.is_empty() || self.lost.is_empty() {
             true => Ok(()),
-            false => write!(f, "; {}", self.lost.join("; ")),
+            false => {
+                let lost: Vec<&str> = self.lost.iter().map(|lost| lost.said.as_str()).collect();
+                write!(f, "; {}", lost.join("; "))
+            }
         }
     }
 }

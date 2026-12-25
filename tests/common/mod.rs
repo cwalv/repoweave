@@ -768,6 +768,30 @@ pub fn git_in(dir: impl AsRef<std::path::Path>, args: &[&str]) -> String {
     git_in_configured(dir, &[], args)
 }
 
+const SCHEME_BUILT_INTO_EVERY_GIT: &str = "git";
+const PORT_WHERE_NOBODY_ANSWERS: u16 = 1;
+
+/// The url of `path` on this machine as one nobody serves.
+pub fn offline_url(path: &str) -> String {
+    format!(
+        "{SCHEME_BUILT_INTO_EVERY_GIT}://127.0.0.1:{PORT_WHERE_NOBODY_ANSWERS}/{}",
+        path.trim_start_matches('/')
+    )
+}
+
+/// The git setting that has a remote at `url` asked at its [`offline_url`],
+/// while its repository stands.
+pub fn offline_key(url: &str) -> String {
+    let at = offline_url(url.trim_start_matches("file://"));
+    format!("url.{at}.insteadOf")
+}
+
+/// Take the origin of `clone` offline.
+pub fn take_offline(clone: impl AsRef<std::path::Path>) {
+    let url = git_in(&clone, &["config", "remote.origin.url"]);
+    git_in(&clone, &["config", &offline_key(url.trim()), url.trim()]);
+}
+
 /// The `.gitattributes` text assigning `rwv.lock` the lock merge driver.
 pub const LOCK_DRIVER_ATTRIBUTE: &str = "rwv.lock merge=rwv-lock\n";
 

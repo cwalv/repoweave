@@ -1127,7 +1127,7 @@ fn a_drop_merged_from_a_remote_is_undone_for_a_branch_that_exists_here() {
 #[test]
 fn nothing_drops_while_a_fetch_went_unconfirmed() {
     let weave = Weave::new();
-    let bare = weave.with_origin();
+    weave.with_origin();
     let project = weave.project();
     weave.branch("published");
     weave.branch("stale");
@@ -1135,7 +1135,7 @@ fn nothing_drops_while_a_fetch_went_unconfirmed() {
     succeed(&["branch", "set-mode", "stale", "declared"], &weave.ws);
     common::git_in(&project, &["push", "-q", "-u", "origin", "published"]);
     common::git_in(&project, &["branch", "-D", "stale"]);
-    std::fs::remove_dir_all(&bare).unwrap();
+    common::take_offline(&project);
 
     let out = run(
         &["branch", "delete", "published", "--target", "main"],

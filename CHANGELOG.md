@@ -355,11 +355,12 @@ deleted since, had dropped the commits, or went with the same workweave. Two
 clones with only each other as remote went that way too, in one checkout or in
 two, and so did one whose remote is a bundle file beside it. Such a folder is
 now always looked at, where git would fetch it from with `insteadOf` applied,
-and one that is gone, goes too or cannot be read counts as no remote: `rwv
+and one that is not there, goes too or cannot be read counts as no remote: `rwv
 workweave delete`, `rwv land --retire`, `rwv member remove --delete` and `rwv
-undo` refuse, and say so. A submodule's remote is read the same way. A clone of
-a mirror in the same checkout still goes without a word where the mirror's own
-remote has it all.
+undo` refuse, and say so. One that is not there may be on a disk that is not
+mounted: once it is back, the same line looks again. A submodule's remote is
+read the same way. A clone of a mirror in the same checkout still goes without a
+word where the mirror's own remote has it all.
 
 A clone with a push URL of its own, or with a second URL, went over commits that
 only the place it pushes to was given. Its remote is now asked before it goes,

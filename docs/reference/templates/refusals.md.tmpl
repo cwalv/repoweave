@@ -463,8 +463,11 @@ some work, removal destroys it, and no `rwv abort` recovers work that was
 never anywhere else. A restore point and a set-aside edit are the only copy by
 construction, so they count.
 
-**Exits.** Move a clone somebody made inside the checkout out of it: nothing of
-it goes then. Push the commits to their remote, or merge them somewhere that
+**Exits.** Where the refusal says that no repository stands now where a remote of
+this machine is, mount its disk or bring the folder back, and run the same line
+again; only where the folder is gone for good, let go of what is listed with
+`--discard-unpublished`. Move a clone somebody made inside the checkout out of it:
+nothing of it goes then. Push the commits to their remote, or merge them somewhere that
 survives; take back edits set aside and commit them; put a commit on no branch
 on one with the VCS's own line, which the refusal prints; then re-run `rwv member
 remove --delete`. Where the project lists the repo, `rwv push` publishes its

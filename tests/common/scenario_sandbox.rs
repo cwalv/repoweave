@@ -428,37 +428,26 @@ impl Sandbox {
             .find(|remote| self.remote_url(*remote) == url)
     }
 
-    fn unreachable_path(&self, remote: Remote) -> PathBuf {
-        self.root
-            .join("unreachable")
-            .join(remote.kind.dir_name())
-            .join(format!("{}.git", remote.repo.name()))
+    /// The repository holding `remote`'s refs, offline or not.
+    pub fn remote_store(&self, remote: Remote) -> PathBuf {
+        self.remote_path(remote)
     }
 
-    /// The repository holding `remote`'s refs now: where it lives, or where
-    /// [`Sandbox::unreachable`] moved it.
-    pub fn remote_store(&self, remote: Remote) -> PathBuf {
-        let aside = self.unreachable_path(remote);
-        if aside.is_dir() {
-            aside
-        } else {
-            self.remote_path(remote)
-        }
+    fn offline_key(&self, remote: Remote) -> String {
+        common::offline_key(&self.remote_url(remote))
     }
 
     pub fn is_reachable(&self, remote: Remote) -> bool {
-        !self.unreachable_path(remote).is_dir()
+        let get = ["config", "--global", "--get", &self.offline_key(remote)];
+        !self.git(&self.root, &get).status.success()
     }
 
-    /// Moves `remote` away from its URL until the guard drops, so every fetch
-    /// and push to it fails while its refs stay where the invariants read
-    /// them.
+    /// Takes `remote` offline until the guard drops, so every fetch and push
+    /// to its URL finds nobody who answers.
     pub fn unreachable(&self, remote: Remote) -> Unreachable<'_> {
         assert!(self.has_remote(remote), "{remote:?} was not seeded");
-        let aside = self.unreachable_path(remote);
-        std::fs::create_dir_all(aside.parent().unwrap()).unwrap();
-        std::fs::rename(self.remote_path(remote), &aside)
-            .unwrap_or_else(|e| panic!("cannot take {remote:?} offline: {e}"));
+        let (key, url) = (self.offline_key(remote), self.remote_url(remote));
+        self.git_ok(&self.root, &["config", "--global", &key, &url]);
         Unreachable {
             sandbox: self,
             remote,
@@ -962,14 +951,11 @@ pub struct Unreachable<'a> {
 
 impl Drop for Unreachable<'_> {
     fn drop(&mut self) {
-        let restored = std::fs::rename(
-            self.sandbox.unreachable_path(self.remote),
-            self.sandbox.remote_path(self.remote),
-        );
-        if let Err(e) = restored {
-            if !std::thread::panicking() {
-                panic!("cannot bring {:?} back: {e}", self.remote);
-            }
+        let key = self.sandbox.offline_key(self.remote);
+        let unset = ["config", "--global", "--unset", &key];
+        let restored = self.sandbox.git(&self.sandbox.root, &unset);
+        if !restored.status.success() && !std::thread::panicking() {
+            panic!("cannot bring {:?} back: {restored:?}", self.remote);
         }
     }
 }

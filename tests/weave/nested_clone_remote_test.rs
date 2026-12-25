@@ -47,7 +47,7 @@ fn follows_the_hub(what: &str, seat: impl Fn() -> (Weave, PathBuf, PathBuf)) {
     std::fs::remove_dir_all(&hub).unwrap();
     let out = weave.delete(&[]);
     assert!(
-        describe(&out).contains("is no longer at"),
+        describe(&out).contains("where no repository stands now"),
         "{what}: {}",
         describe(&out)
     );
@@ -97,7 +97,11 @@ fn a_remote_is_looked_for_where_instead_of_sends_git() {
         delete.current_dir(weave.primary()).output().unwrap()
     };
     std::fs::remove_dir_all(hub).unwrap();
-    weave.stays(&delete(&weave, &global), &nest, &["is no longer at"]);
+    weave.stays(
+        &delete(&weave, &global),
+        &nest,
+        &["where no repository stands now"],
+    );
     let (weave, _, _, global) = of_the_person();
     weave.goes(&delete(&weave, &global));
 }
@@ -121,7 +125,7 @@ fn only_the_url_that_is_fetched_from_counts() {
         set_origin(&nest, &gone);
         pushes(&nest, &gone, &slashed(&hub));
         let out = weave.delete(&[]);
-        weave.stays(&out, &nest, &["is no longer at", "gone.git"]);
+        weave.stays(&out, &nest, &["where no repository stands now", "gone.git"]);
 
         let (weave, nest, hub) = with_a_hub();
         let gone = slashed(&weave.outside().join("gone.git"));
@@ -303,7 +307,11 @@ fn a_relative_url_of_a_submodule_is_read_from_its_files() {
     let (weave, sub, hub) = seat();
     std::fs::remove_dir_all(hub).unwrap();
     let out = weave.delete(&["--discard-uncommitted"]);
-    weave.stays(&out, &sub, &["submodule sub: ", "is no longer at"]);
+    weave.stays(
+        &out,
+        &sub,
+        &["submodule sub: ", "where no repository stands now"],
+    );
     let (weave, _, _) = seat();
     let said = describe(&weave.delete(&["--discard-uncommitted"]));
     assert!(!said.contains("submodule sub: "), "{said}");
@@ -751,6 +759,31 @@ fn a_remote_that_reads_its_commits_out_of_what_goes_holds_nothing() {
     common::git_in(&hub, &["repack", "-qad"]);
     std::fs::remove_file(hub.join("objects/info/alternates")).unwrap();
     weave.goes(&weave.delete(&[]));
+}
+
+/// As on a disk that is not mounted, which can leave its empty folder.
+#[test]
+fn a_remote_whose_folder_comes_back_holds_what_it_did() {
+    for leaves_a_folder in [false, true] {
+        let (weave, nest, hub) = with_a_hub();
+        let away = weave.outside().join("away");
+        std::fs::rename(&hub, &away).unwrap();
+        if leaves_a_folder {
+            std::fs::create_dir(&hub).unwrap();
+        }
+        let out = weave.delete(&[]);
+        let at = "hub.git, where no repository stands now";
+        let way = "mount or bring back a remote's folder where no repository stands now";
+        let flag = "where such a folder is gone for good, let everything listed above go with it: ";
+        let now = "is on no remote that is there now";
+        weave.stays(&out, &nest, &[now, at, way, flag]);
+        assert!(!describe(&out).contains("no longer"), "{}", describe(&out));
+        if leaves_a_folder {
+            std::fs::remove_dir(&hub).unwrap();
+        }
+        std::fs::rename(&away, &hub).unwrap();
+        weave.goes(&weave.delete(&[]));
+    }
 }
 
 /// It holds the commits it has, and none before.

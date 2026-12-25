@@ -456,7 +456,7 @@ fn pull_stops_before_taking_anything_in_when_a_fetch_could_not_complete() {
     let weave = weave();
     let before = weave.git_project(&["rev-parse", "HEAD"]);
     weave.forge_project_commit(None, None);
-    std::fs::rename(&weave.member_origin, weave.parent.join("server.git.away")).unwrap();
+    common::take_offline(weave.member());
 
     let out = weave.rwv(&["pull"]);
 
