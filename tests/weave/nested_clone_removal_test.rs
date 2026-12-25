@@ -5,6 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+use repoweave::path_spelling::{command_word, resolve};
+use repoweave::symlink::LinkTarget;
+
 use crate::common;
 use crate::common::cli::{describe, run, succeed};
 
@@ -669,4 +672,239 @@ fn the_lines_printed_over_a_clone_moved_aside_and_something_else_lead_out() {
 
         assert!(!weave.seat.exists(), "beside {beside}, retires {retires}");
     }
+}
+
+/// Every file under `dir`, with what it holds.
+fn contents(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut held = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let at = entry.unwrap().path();
+        match at.is_dir() {
+            true => held.extend(contents(&at)),
+            false => held.push((at.clone(), std::fs::read(&at).unwrap())),
+        }
+    }
+    held.sort();
+    held
+}
+
+/// A checkout moved away with a link to it in its place, in it a file git
+/// ignores and an ignored clone with a commit no remote has.
+struct Moved {
+    link: PathBuf,
+    to: PathBuf,
+    before: Vec<(PathBuf, Vec<u8>)>,
+}
+
+impl Moved {
+    fn from(weave: &Weave, checkout: &Path) -> Self {
+        let link = resolve(checkout).unwrap();
+        let ignored = common::under(&link, IGNORED);
+        if !ignored.exists() {
+            commit(&weave.clone_into(&ignored), "work.txt", TYPED);
+        }
+        std::fs::write(common::under(&link, "scratch/.env"), "a secret\n").unwrap();
+        let to = resolve(weave.outside()).unwrap().join("moved");
+        std::fs::rename(&link, &to).unwrap();
+        repoweave::symlink::create(&to, &link, LinkTarget::Directory).unwrap();
+        let before = contents(&to);
+        Self { link, to, before }
+    }
+
+    /// `out` refused for the link and named no removal git would take through it.
+    fn stands_named(&self, out: &Output) -> String {
+        let said = describe(out);
+        assert!(!out.status.success(), "{said}");
+        self.stands(&said);
+        let named = format!(
+            "a link stands at {}, leading to {}",
+            self.link.display(),
+            self.to.display()
+        );
+        assert!(common::says(&said, &named), "no `{named}` in {said}");
+        assert!(!said.contains("worktree remove"), "{said}");
+        assert!(!said.contains("for good"), "{said}");
+        said
+    }
+
+    /// [`Self::stands_named`], with taking the link away as the way on.
+    fn is_named(&self, out: &Output) -> String {
+        let said = self.stands_named(out);
+        let rm = format!("`rm {}`", command_word(&self.link));
+        assert!(common::says(&said, &rm), "no {rm} in {said}");
+        said
+    }
+
+    fn stands(&self, said: &str) {
+        assert!(contents(&self.to) == self.before, "{said}");
+    }
+
+    /// Take the link away and run doctor as printed.
+    fn way_on(&self, said: &str) {
+        repoweave::symlink::remove(&self.link).unwrap();
+        let (until, _) = said.split_once(" doctor --fix`").unwrap();
+        let (_, home) = until.rsplit_once("`rwv -C ").unwrap();
+        let home = home.trim_matches(['\'', '"']);
+        succeed(&["-C", home, "doctor", "--fix"], self.to.parent().unwrap());
+        self.stands(said);
+    }
+}
+
+#[test]
+fn a_delete_takes_nothing_out_of_a_checkout_a_link_leads_to() {
+    let weave = Weave::with_a_seat();
+    let moved = Moved::from(&weave, &weave.app());
+
+    moved.is_named(&weave.delete(&["--discard-unpublished"]));
+    let said = moved.is_named(&weave.delete(&[]));
+
+    moved.way_on(&said);
+    let out = weave.delete(&[]);
+    weave.goes(&out);
+    moved.stands(&describe(&out));
+}
+
+#[test]
+fn a_retire_takes_nothing_out_of_a_checkout_a_link_leads_to() {
+    let weave = Weave::with_a_seat();
+    let moved = Moved::from(&weave, &weave.app());
+
+    let said = moved.is_named(&run(&["land", "--retire"], &weave.seat));
+
+    assert!(said.contains("`rwv land --continue`"), "{said}");
+    moved.way_on(&said);
+    let out = run(&["land", "--continue"], &weave.seat);
+    weave.goes(&out);
+    moved.stands(&describe(&out));
+}
+
+/// Without its project's checkout a landing cannot go on.
+#[test]
+fn a_retire_over_a_link_to_the_projects_checkout_ends_by_a_delete() {
+    let weave = Weave::with_a_seat();
+    let project = common::under(&weave.seat, "projects/proj");
+    let exclude = common::under(weave.primary(), "projects/proj/.git/info/exclude");
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    std::fs::write(exclude, "scratch/\n").unwrap();
+    let moved = Moved::from(&weave, &project);
+
+    let said = moved.is_named(&run(&["land", "--retire"], &weave.seat));
+
+    assert!(said.contains("workweave delete seat"), "{said}");
+    moved.way_on(&said);
+    let out = weave.delete(&[]);
+    weave.goes(&out);
+    moved.stands(&describe(&out));
+}
+
+/// The record of the checkout, which the way on drops, alone keeps them.
+#[test]
+fn commits_of_a_detached_head_behind_a_link_are_named_with_it() {
+    let weave = Weave::with_a_seat();
+    let moved = Moved::from(&weave, &weave.app());
+    common::git_in(&moved.to, &["checkout", "-q", "--detach"]);
+    common::git_in(
+        &moved.to,
+        &["commit", "-q", "--allow-empty", "-m", "on no branch"],
+    );
+
+    for flags in [&[][..], &["--discard-unlanded"]] {
+        let said = moved.is_named(&weave.delete(flags));
+        assert!(said.contains("on no branch"), "{said}");
+    }
+}
+
+#[test]
+fn no_verb_names_a_removal_of_a_checkout_a_link_leads_to() {
+    let weave = Weave::with_a_seat();
+    let raw = resolve(weave.outside()).unwrap().join("raw");
+    let lib = common::under(weave.primary(), LIB);
+    let add = ["worktree", "add", "-q", raw.to_str().unwrap(), "-b", "raw"];
+    common::git_in(&lib, &add);
+    succeed(&["member", "remove", LIB], &weave.seat);
+    let of_the_seat = common::under(&weave.seat, LIB);
+    if of_the_seat.exists() {
+        common::git_in(&lib, &["worktree", "remove", of_the_seat.to_str().unwrap()]);
+    }
+    let moved = Moved::from(&weave, &raw);
+    let remove = ["member", "remove", "--delete", LIB];
+
+    let said = moved.is_named(&run(&remove, weave.primary()));
+
+    moved.way_on(&said);
+    let registered = common::git_in(&lib, &["worktree", "list"]);
+    assert_eq!(registered.lines().count(), 1, "{registered}");
+}
+
+/// The primary's `rwv.toml` no longer names the member, the workweave's does.
+#[test]
+fn a_member_only_the_workweave_lists_is_left_behind_its_link() {
+    let weave = Weave::with_a_seat();
+    succeed(&["member", "remove", APP], weave.primary());
+    let moved = Moved::from(&weave, &weave.app());
+
+    let said = moved.is_named(&weave.delete(&[]));
+
+    moved.way_on(&said);
+}
+
+/// What a removal of the app from the workweave changes outside the checkout.
+fn as_recorded(weave: &Weave) -> Vec<String> {
+    let project = common::under(&weave.seat, "projects/proj");
+    let app = common::under(weave.primary(), APP);
+    let text = |name| std::fs::read_to_string(project.join(name)).unwrap();
+    vec![
+        text("rwv.toml"),
+        text("rwv.lock"),
+        common::git_in(&project, &["rev-parse", "HEAD"]),
+        common::git_in(&project, &["status", "--porcelain"]),
+        common::git_in(&app, &["for-each-ref"]),
+        common::git_in(&app, &["worktree", "list", "--porcelain"]),
+    ]
+}
+
+const REMOVE: &[&str] = &["member", "remove", APP, "--delete"];
+
+#[test]
+fn a_member_removal_over_a_link_refuses_before_it_writes() {
+    let weave = Weave::with_a_seat();
+    let moved = Moved::from(&weave, &weave.app());
+    let before = as_recorded(&weave);
+
+    for flags in [&["--discard-unpublished"][..], &[]] {
+        let out = run(&[REMOVE, flags].concat(), &weave.seat);
+        let said = moved.stands_named(&out);
+        assert_eq!(as_recorded(&weave), before, "{said}");
+    }
+
+    let said = describe(&run(REMOVE, &weave.seat));
+    let way_on = common::advised_command(&said, "rwv ");
+    let out = common::run_advised(&way_on, &weave.seat);
+    assert!(out.status.success(), "{way_on}: {}", describe(&out));
+    moved.stands(&describe(&out));
+}
+
+#[test]
+fn a_member_removal_over_a_locked_checkout_refuses_before_it_writes() {
+    let weave = Weave::with_a_seat();
+    std::fs::create_dir_all(common::under(weave.app(), "scratch")).unwrap();
+    std::fs::write(common::under(weave.app(), "scratch/.env"), "a secret\n").unwrap();
+    let clone = common::under(weave.primary(), APP);
+    let app = resolve(&weave.app()).unwrap();
+    let app_word = app.to_str().unwrap();
+    common::git_in(&clone, &["worktree", "lock", app_word]);
+    let (before, held) = (as_recorded(&weave), contents(&app));
+
+    let out = run(REMOVE, &weave.seat);
+
+    let said = describe(&out);
+    assert!(!out.status.success(), "{said}");
+    assert_eq!(as_recorded(&weave), before, "{said}");
+    assert!(contents(&app) == held, "{said}");
+    let unlock = format!("worktree unlock {}`", command_word(&app));
+    assert!(common::says(&said, &unlock), "{said}");
+    assert!(!said.contains("worktree remove"), "{said}");
+    common::git_in(&clone, &["worktree", "unlock", app_word]);
+    succeed(REMOVE, &weave.seat);
+    assert!(!app.exists());
 }

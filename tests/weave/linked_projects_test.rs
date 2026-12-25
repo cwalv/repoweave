@@ -11,7 +11,7 @@
 use crate::common::{self, git_in};
 
 use repoweave::manifest::ProjectName;
-use repoweave::path_spelling::CanonicalPath;
+use repoweave::path_spelling::{wire_path, CanonicalPath};
 use repoweave::workspace::WorkweaveMarker;
 use std::path::{Path, PathBuf};
 
@@ -517,7 +517,7 @@ fn in_a_link_into_another_weave_a_verb_acts_on_the_one_the_link_stands_in() {
         commit(&root.join(LIB), &format!("{by:?}"), "here");
         let (code, said) = here.standing(by, &at, &["lock", "--commit"]);
         assert_eq!(code, 0, "{said}");
-        let there = blanked(&other.root().display().to_string());
+        let there = blanked(&wire_path(&other.root()));
         let there = there.trim_end();
         let named = "target: workspace <top>/weave, whose link you are in, not ";
         assert!(said.contains(&format!("{named}{there} where")), "{said}");
@@ -527,23 +527,28 @@ fn in_a_link_into_another_weave_a_verb_acts_on_the_one_the_link_stands_in() {
     assert_eq!(lock_there, after);
 }
 
-/// `..` after a link is the folder above where the link leads.
+/// Unix takes `..` after a link where the link leads; Windows takes it off the
+/// path before it looks at any link.
 #[test]
-fn a_parent_step_after_a_link_is_taken_where_the_link_leads() {
+fn a_parent_step_after_a_link_is_taken_as_the_system_takes_it() {
     let (mut here, other) = (Weave::new(Layout::Plain), Weave::new(Layout::Plain));
     let at = here.root().join("shortcut");
     link(&other.root().join("projects/p"), &at);
-    for up in ["shortcut/..", "shortcut/../p"] {
-        let (code, said) = here.placed(&here.root().join(up), &["resolve"]);
-        assert_eq!(code, 0, "{said}");
-        let there = blanked(&other.root().display().to_string());
-        let there = there.trim_end();
-        assert!(said.ends_with(&format!("{there}\n\n")), "{said:?}");
+    let there = match cfg!(windows) {
+        true => "<top>/weave".to_owned(),
+        false => blanked(&wire_path(&other.root())).trim_end().to_owned(),
+    };
+    for up in ["shortcut/..", "shortcut/../projects", "shortcut/../p"] {
+        let up = here.root().join(up);
+        let (code, said) = here.placed(&up, &["resolve"]);
+        assert_eq!(code == 0, up.exists(), "{said}");
+        let resolved = said.ends_with(&format!("{there}\n\n"));
+        assert_eq!(resolved, up.exists(), "{said:?}");
     }
     let mut linked = Weave::new(Layout::ProjectLinked);
     let (code, said) = linked.placed(&linked.project().join(".."), &["resolve"]);
-    assert_ne!(code, 0, "{said}");
-    assert!(said.contains("found above <top>/disk"), "{said}");
+    let in_no_weave = said.contains("found above <top>/disk");
+    assert_eq!((code != 0, in_no_weave), (cfg!(unix), cfg!(unix)), "{said}");
 }
 
 /// The place of the workweave `ww` holds a link to the workweave `vv`. Both

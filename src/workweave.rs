@@ -1067,6 +1067,9 @@ impl<'v> CreateRollbackGuard<'v> {
 
     /// The line for the checkout at `dest`, whose removal answered `why`.
     fn checkout_stays(&self, store: &Path, dest: &Path, why: &VcsError) -> String {
+        if let Some(link) = crate::vcs::link_on_the_way(dest) {
+            return format!("{}; {}", stays(dest, why), take_link_away(&link));
+        }
         let vcs = self.vcs.as_ref();
         let spelled = |action, checkout: &Path| {
             crate::vcs::spelled(vcs, action)
@@ -5310,8 +5313,96 @@ fn discarded_as_kept(plans: &[DiscardPlan], kept: &[(PathBuf, String)]) -> Disca
     discarded
 }
 
-/// The checkouts of `workweave_dir` whose HEAD is detached holding commits no
+/// The checkout at `worktree` where its HEAD is detached holding commits no
 /// branch or remote-tracking branch reaches, judged on the `alignment` axis.
+fn judge_detached(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    label: String,
+    worktree: &Path,
+) -> anyhow::Result<Option<crate::diagnosis::Judged>> {
+    if !worktree.exists() || !views.handle(vcs, worktree).is_ok() {
+        return Ok(None);
+    }
+    let crate::vcs::On::Detached { at } = views.checkout(vcs, worktree)?.on.clone() else {
+        return Ok(None);
+    };
+    let stray =
+        views.reached_by_no_branch(vcs, worktree, &at, crate::vcs::RemoteTracking::Counted)?;
+    if stray.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(
+        crate::diagnosis::State::AlignmentDetachedUnpushed
+            .of(label)
+            .listing(
+                stray
+                    .iter()
+                    .map(|c| format!("{} {}", c.id.short(), c.subject)),
+            )
+            .checkout(worktree)
+            .judge(vcs),
+    ))
+}
+
+/// Refuse to remove `checkout`, one the store in `home` registered, where a
+/// link stands on the way to it. The way on ends with that registration gone,
+/// and with it what alone keeps the commits of a detached HEAD, so those are
+/// named beside it.
+pub(crate) fn refuse_linked_checkout(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    label: String,
+    checkout: &Path,
+    home: &Path,
+    then: &str,
+) -> anyhow::Result<()> {
+    let Err(link) = crate::vcs::refuse_behind_a_link(checkout, home) else {
+        return Ok(());
+    };
+    let Some(detached) = judge_detached(vcs, views, label.clone(), checkout)? else {
+        return Err(anyhow::Error::new(link).context(format!(
+            "{label}: nothing was removed; once the link is gone, {then}"
+        )));
+    };
+    let mut report = crate::diagnosis::Report::default();
+    report.add(detached);
+    report.note(format!(
+        "{link}, and these commits with it unless a branch keeps them; once the link is gone, \
+         {then}"
+    ));
+    report.into_result()
+}
+
+/// Refuse to remove `checkout`, one the store in `home` registered, while a
+/// person's lock holds it.
+pub(crate) fn refuse_locked_checkout(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    member: &RepoPath,
+    checkout: &Path,
+    home: &Path,
+    then: &str,
+) -> anyhow::Result<()> {
+    let store = views.store(vcs, home)?;
+    if !store.registration(checkout).is_some_and(is_locked) {
+        return Ok(());
+    }
+    let unlock =
+        crate::vcs::spelled_in(vcs, crate::vcs::Action::UnlockCheckout("<worktree>"), home)
+            .replace("<worktree>", &crate::workspace::quoted(checkout));
+    Err(anyhow::Error::new(VcsError::Failed {
+        what: format!("remove the checkout at {}", checkout.display()),
+        detail: format!("it is locked in its store. `{unlock}` unlocks it"),
+        ran: false,
+    })
+    .context(format!(
+        "{member}: nothing was removed; once the checkout is unlocked, {then}"
+    )))
+}
+
+/// The checkouts of `workweave_dir` whose HEAD is detached holding commits no
+/// branch or remote-tracking branch reaches.
 fn judge_detached_commits(
     project_vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -5321,28 +5412,7 @@ fn judge_detached_commits(
 ) -> anyhow::Result<crate::diagnosis::Report> {
     let mut report = crate::diagnosis::Report::default();
     let mut judge = |vcs: &dyn Vcs, label: String, worktree: PathBuf| -> anyhow::Result<()> {
-        if !worktree.exists() || !views.handle(vcs, &worktree).is_ok() {
-            return Ok(());
-        }
-        let crate::vcs::On::Detached { at } = views.checkout(vcs, &worktree)?.on.clone() else {
-            return Ok(());
-        };
-        let stray =
-            views.reached_by_no_branch(vcs, &worktree, &at, crate::vcs::RemoteTracking::Counted)?;
-        if stray.is_empty() {
-            return Ok(());
-        }
-        report.add(
-            crate::diagnosis::State::AlignmentDetachedUnpushed
-                .of(label)
-                .listing(
-                    stray
-                        .iter()
-                        .map(|c| format!("{} {}", c.id.short(), c.subject)),
-                )
-                .checkout(&worktree)
-                .judge(vcs),
-        );
+        report.extend(judge_detached(vcs, views, label, &worktree)?);
         Ok(())
     };
     judge(
@@ -5555,6 +5625,7 @@ pub(crate) fn delete_workweave_for_retire(
 /// judges the stores it removes. A checkout no longer standing is judged by
 /// the stores its record keeps, which go with the record. Gives each checkout
 /// with the stores in it that `discard` lets go.
+#[allow(clippy::too_many_arguments)]
 fn judge_nested_stores(
     views: &crate::views::Views,
     ws_root: &Path,
@@ -5562,12 +5633,9 @@ fn judge_nested_stores(
     project: &ProjectName,
     manifest: &Manifest,
     cause: crate::sync::RemovalCause,
+    line_from: &Path,
     discard: Option<DiscardUnpublishedConsent>,
 ) -> anyhow::Result<HashMap<PathBuf, Vec<crate::vcs::NestedHolds>>> {
-    let line_from = match cause {
-        crate::sync::RemovalCause::Retire => workweave_dir,
-        _ => ws_root,
-    };
     let mut checkouts: Vec<(String, PathBuf, PathBuf, Box<dyn Vcs>)> = vec![(
         project_rel_path(project),
         workweave_dir.join(project_rel_dir(project)),
@@ -5989,6 +6057,32 @@ fn delete_workweave_inner_at(
             .with_context(|| format!("failed to empty {}", trash.display()))?;
     }
 
+    let (cause, run_from) = match &deleter {
+        Deleter::Operator => (crate::sync::RemovalCause::WorkweaveDelete(name), ws_root),
+        Deleter::RetiringOp { .. } => (crate::sync::RemovalCause::Retire, workweave_dir.as_path()),
+    };
+
+    // A landing cannot go on without its project's checkout; a delete can.
+    let delete = crate::workspace::rwv_line(ws_root, &format!("workweave delete {name}"));
+    let project_checkout = (
+        project_rel_path(project),
+        project_rel_dir(project),
+        crate::vcs::project_vcs(),
+        format!("`{delete}` removes the workweave"),
+    );
+    let members = member_depth_checkouts(&workweave_dir, &manifest)?
+        .into_iter()
+        .map(|c| {
+            let place = c.repo_path.as_path().to_path_buf();
+            (c.label(), place, c.vcs, cause.rerun(run_from, ""))
+        });
+    for (label, place, vcs, then) in std::iter::once(project_checkout).chain(members) {
+        let (checkout, home) = (workweave_dir.join(&place), ws_root.join(&place));
+        if checkout.exists() {
+            refuse_linked_checkout(vcs.as_ref(), views, label, &checkout, &home, &then)?;
+        }
+    }
+
     // Tier-0 topology precondition: refuse when a per-repo checkout inside
     // the workweave is itself a canonical store with foreign dependents.
     // Runs before the dirty / unlanded checks (and is not bypassable by any
@@ -6098,10 +6192,8 @@ fn delete_workweave_inner_at(
         &workweave_dir,
         project,
         &manifest,
-        match &deleter {
-            Deleter::Operator => crate::sync::RemovalCause::WorkweaveDelete(name),
-            Deleter::RetiringOp { .. } => crate::sync::RemovalCause::Retire,
-        },
+        cause,
+        run_from,
         discard_unpublished,
     )?;
     if let Some(record) = &lost_operation {

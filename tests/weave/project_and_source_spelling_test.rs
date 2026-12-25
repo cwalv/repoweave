@@ -379,7 +379,7 @@ fn clone_refuses_a_plain_path_source_and_names_both_spellings() {
 fn update_of_a_manifest_url_that_is_a_plain_path_clears_once_it_is_spelled_file() {
     let tmp = common::tempdir().unwrap();
     let ws = two_project_weave(tmp.path());
-    let bare = tmp.path().join("remotes/lib.git");
+    let bare = common::under(tmp.path(), "remotes/lib.git");
     std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
     common::init_bare_repo_with_commit(&bare);
     let manifest = ws.join("projects/web-app/rwv.toml");

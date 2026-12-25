@@ -112,6 +112,12 @@ impl CanonicalPath {
         other.0.starts_with(&self.0)
     }
 
+    /// Whether `path` stands in this directory as it is spelled, wherever a
+    /// link below it leads.
+    pub(crate) fn holds_place(&self, path: &Path) -> bool {
+        path.ancestors().any(|at| CanonicalPath::of(at) == *self)
+    }
+
     /// Whether `other` is the directory object this names, by the
     /// filesystem's own verdict rather than by spelling.
     ///

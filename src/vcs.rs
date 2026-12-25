@@ -866,21 +866,33 @@ pub(crate) fn a_link_stands(link: &Path) -> String {
     )
 }
 
+/// The way on where `link` stands on the way to a checkout of the store in
+/// `home`. Git follows the link and empties what it leads to, so no removal is
+/// named.
+pub(crate) fn way_past_a_link(link: &Path, home: &Path) -> String {
+    format!(
+        "{}. Nothing behind it was touched. Take the link away (`rm {}`); \
+         `rwv -C {} doctor --fix` then drops the record of the checkout that stood there",
+        a_link_stands(link),
+        crate::workspace::quoted(link),
+        crate::workspace::quoted(home)
+    )
+}
+
 /// Refuse to write or remove at the checkout `dir` of the store at
 /// `common_dir` through a link.
 pub(crate) fn refuse_through_a_link(dir: &Path, common_dir: &Path) -> Result<(), VcsError> {
+    refuse_behind_a_link(dir, common_dir.parent().unwrap_or(common_dir))
+}
+
+/// [`refuse_through_a_link`] for the checkout `dir` of the store in `home`.
+pub(crate) fn refuse_behind_a_link(dir: &Path, home: &Path) -> Result<(), VcsError> {
     let Some(link) = link_on_the_way(dir) else {
         return Ok(());
     };
     Err(VcsError::Failed {
         what: format!("remove the checkout at {}", dir.display()),
-        detail: format!(
-            "{}. Nothing behind it was touched. Take the link away (`rm {}`); \
-             `rwv -C {} doctor --fix` then drops the record of the checkout that stood there",
-            a_link_stands(&link),
-            crate::workspace::quoted(&link),
-            crate::workspace::quoted(common_dir.parent().unwrap_or(common_dir))
-        ),
+        detail: way_past_a_link(&link, home),
         ran: false,
     })
 }

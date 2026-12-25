@@ -655,8 +655,13 @@ impl<'a> Rule<'a> {
                 .map(|view| view.holders(&self.branch_name))?
             {
                 let at = crate::path_spelling::CanonicalPath::of(&checkout);
-                if leaving.as_ref().is_some_and(|dir| dir.contains(&at)) {
-                    continue;
+                if let Some(dir) = &leaving {
+                    if dir.contains(&at) {
+                        continue;
+                    }
+                    if dir.holds_place(&checkout) {
+                        crate::vcs::refuse_behind_a_link(&checkout, &repo.dir)?;
+                    }
                 }
                 report.add(crate::sync::judge_checkout(
                     repo.vcs.as_ref(),

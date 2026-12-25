@@ -778,13 +778,22 @@ fn a_clone_another_workweave_has_moved_aside_is_never_offered_to_be_removed() {
     std::fs::rename(&linked, weave.root.with_file_name("moved")).unwrap();
     std::os::unix::fs::symlink(folder, &linked).unwrap();
 
-    let out = run(&weave.root, &["workweave", "delete", "s2"]);
-
-    let stderr = refused_unrecognized(&out);
     let link = format!("a link stands at {}", linked.display());
-    assert!(common::says(&stderr, &link), "{stderr}");
-    assert!(!stderr.contains("rm -rf"), "{stderr}");
-    assert!(aside.is_dir(), "{stderr}");
+    let named = |said: &str| {
+        assert!(common::says(said, &link), "{said}");
+        assert!(!said.contains("rm -rf"), "{said}");
+        assert!(aside.is_dir(), "{said}");
+    };
+
+    let out = run(&weave.root, &["workweave", "delete", "s2"]);
+    assert!(!out.status.success(), "{}", cli::describe(&out));
+    named(&cli::describe(&out));
+
+    for beside in ["lib", "extra"] {
+        std::fs::rename(folder.join(beside), weave.root.with_file_name(beside)).unwrap();
+    }
+    let out = run(&weave.root, &["workweave", "delete", "s2"]);
+    named(&refused_unrecognized(&out));
 }
 
 #[test]

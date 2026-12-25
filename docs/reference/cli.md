@@ -21,7 +21,8 @@ link stands, not from where it leads. A project repo kept on another disk behind
 workspace, the verb acts on the one the link stands in, and a
 [target line](#target-line--visibility-when-the-pointer-decides) names both. A
 link that stands in no weave is read as the directory it leads to. A `..` after
-a link is the directory above where the link leads, as the system reads it.
+a link is taken as the system takes it: on Linux and macOS it is the directory
+above where the link leads, on Windows the one the link stands in.
 
 ```
 rwv -C /path/to/weave status
