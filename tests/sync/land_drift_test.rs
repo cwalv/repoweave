@@ -5818,6 +5818,14 @@ fn backup_unanchored(f: &Fixture) -> (String, String) {
     (name, commit)
 }
 
+#[cfg(feature = "jj-engine")]
+fn common_dir(f: &Fixture) -> PathBuf {
+    repoweave::path_spelling::printed_path(common::git_in(
+        &f.ww_lib,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    ))
+}
+
 fn backup_tip(f: &Fixture, name: &str) -> String {
     let out = common::git()
         .args([
@@ -5864,7 +5872,6 @@ fn a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes() {
 
 /// The same carry, the ref deleted: walking away names the restore point again
 /// first, then puts the checkout back as it holds it.
-#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_walk_away_from_a_carry_whose_backup_lost_its_name_names_it_again() {
     let f = fixture();
@@ -5878,15 +5885,18 @@ fn a_walk_away_from_a_carry_whose_backup_lost_its_name_names_it_again() {
 }
 
 /// On the jj engine the same killed carry is put back whole by the next command
-/// that writes there, so the edits need no restore point, named or not.
+/// that writes there, so the edits need no restore point: here its commit is
+/// gone from the store too.
 #[cfg(feature = "jj-engine")]
 #[test]
-fn a_killed_carry_whose_backup_lost_its_name_is_put_back_with_its_edits() {
+fn a_killed_carry_whose_backup_is_gone_is_put_back_with_its_edits() {
     let f = fixture();
     edited_against_a_move(&f);
     let edited = ["notes.txt", "README.md"].map(|file| read(&f.ww_lib.join(file)));
     killed_at(&f, &merge(&f.ww_lib), "carry-written");
-    let (name, _) = backup_unanchored(&f);
+    let (name, commit) = backup_unanchored(&f);
+    let (within, rest) = commit.split_at(2);
+    std::fs::remove_file(common_dir(&f).join("objects").join(within).join(rest)).unwrap();
 
     let out = common::cli::run(&["restore-point", "restore", LIB, &name, "--whole"], &f.ww);
 
@@ -5904,6 +5914,40 @@ fn a_killed_carry_whose_backup_lost_its_name_is_put_back_with_its_edits() {
         last.contains("the edits are in") && last.contains("again"),
         "the last line says the edits are back: {said}"
     );
+}
+
+/// A killed carry's note as an earlier build wrote it, with no commit of the
+/// restore point it names: nothing is settled by it, and the refusal's way out
+/// leaves the edits in that restore point.
+#[cfg(feature = "jj-engine")]
+#[test]
+fn a_killed_carry_whose_note_lacks_its_backups_commit_is_refused_with_the_edits_kept() {
+    let f = fixture();
+    edited_against_a_move(&f);
+    let files = || ["notes.txt", "README.md"].map(|file| read(&f.ww_lib.join(file)));
+    let edited = files();
+    killed_at(&f, &merge(&f.ww_lib), "carry-written");
+    let at = common_dir(&f).join("rwv-store-writing");
+    let mut note: serde_json::Value = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
+    let keeps = note.as_object_mut().unwrap().remove("keeps").unwrap();
+    let name = keeps["name"].as_str().unwrap();
+    std::fs::write(&at, note.to_string()).unwrap();
+    let cut_short = files();
+
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
+
+    let said = common::cli::describe(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(common::names_path(&said, &f.ww_lib), "{said}");
+    for told in [name, "earlier build", "doctor --fix --abandon-interrupted"] {
+        assert!(said.contains(told), "{told}: {said}");
+    }
+    assert_eq!(files(), cut_short, "{said}");
+    assert_eq!(std::fs::read_to_string(&at).unwrap(), note.to_string());
+
+    common::cli::run(&["doctor", "--fix", "--abandon-interrupted"], &f.ww);
+    let out = common::cli::run(&["restore-point", "restore", LIB, name, "--whole"], &f.ww);
+    assert_eq!(files(), edited, "{}", common::cli::describe(&out));
 }
 
 /// A carry held by its branch moving again, its restore point's ref then

@@ -20,7 +20,7 @@ use crate::vcs::{
     Annotation, Authorship, CheckoutView, CommitId, CommitInfo, Committed, Conclude, Conflict,
     DerivedContentPolicy, DerivedContentResolution, EditKind, Effect, Held, HeldWhy, Integrated,
     Integration, MergeOrder, MessageFrom, NewCommit, On, Outcome, RawRefName, RecordKey, Renamed,
-    Resumed, Rewrites, StoppedKind, TreeFrom, VcsError, Why,
+    Resumed, Rewrites, Standing, StoppedKind, TreeFrom, VcsError, Why,
 };
 use jj_lib::commit::Commit;
 use jj_lib::conflict_labels::ConflictLabels;
@@ -222,6 +222,20 @@ pub(super) fn ended_by_jj(git: &gix::Repository) -> Result<Option<State>, VcsErr
     };
     let stood = Some(stood);
     Ok(by_jj.then_some(State { stood, ..state }))
+}
+
+/// Where the branch stood when the merge or copy stopped in the checkout did.
+/// None for a stop git went on from since: its own commands moved the branch.
+pub(super) fn branch_at_stop(private_dir: &Path) -> Result<Option<CommitId>, VcsError> {
+    let Some(stop) = stops::read(private_dir)?.filter(|stop| stop.kind != StoppedKind::Replay)
+    else {
+        return Ok(None);
+    };
+    let state = read_state(private_dir)?.filter(|state| state.is(&stop));
+    let stood = state.and_then(|state| state.stood);
+    Ok(stood
+        .filter(|stood| stop.at.as_ref() == Some(&stood.at))
+        .map(|stood| stood.tip))
 }
 
 fn stopped_message(tip: &CommitId) -> String {
@@ -2017,6 +2031,9 @@ pub(super) fn resume(
     };
     if let Some(busy) = &seen.busy {
         return Err(at.refused(Why::Busy(busy.by.clone()), seen));
+    }
+    if let (On::Branch { .. }, Standing::Behind { .. }) = (&seen.on, &seen.standing) {
+        return Err(at.refused(Why::Moved, seen));
     }
     let Some(state) = read_state(at.private_dir)?.filter(|_| stopped.record.is_some()) else {
         return Err(at.refused(Why::Unsupported, seen));

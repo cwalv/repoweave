@@ -10,12 +10,14 @@
 //! What a write replaces is set aside whole before the note is written.
 
 use super::change::{CheckoutChange, Edits, Stop, StoreChange};
+use super::checkout::backups;
 use super::engine::Session;
 use super::hold::{self, Hold, Made};
 use super::present::head::{self, RefMove};
 use super::present::{index, stops};
 use super::{gix_at, long_paths, recording, records, OrFailed};
 use crate::git::shared::restore_backup::checkouts;
+use crate::git::shared::BackupRef;
 use crate::state_file::{StateFile, StatePath};
 use crate::vcs::{
     CommitId, Interrupted, On, Operation, RecordKey, RestorePointMark, StoreId, VcsError,
@@ -68,6 +70,8 @@ pub(super) struct Note {
     /// All is written but refs, HEAD and jj's operation.
     pub(super) marked: bool,
     pub(super) checkouts: Vec<Was>,
+    /// The restore point it keeps edits in, when it is a carry or a set-aside.
+    keeps: Option<BackupRef>,
     /// The key's record as it was.
     record: Option<(PathBuf, Option<String>)>,
 }
@@ -169,6 +173,7 @@ impl<'h> Writing<'h> {
         change: StoreChange,
         (what, log): (&str, Option<&str>),
         checkouts: Vec<Writes>,
+        keeps: Option<BackupRef>,
         key: Option<&RecordKey>,
     ) -> Result<Self, VcsError> {
         let common_dir = hold.common_dir();
@@ -208,6 +213,7 @@ impl<'h> Writing<'h> {
                     after: w.after,
                 })
                 .collect(),
+            keeps,
             record,
         };
         let aside = note.checkouts.iter().try_for_each(Was::set_aside);
@@ -591,7 +597,7 @@ pub(super) fn write_refs(
         return head::move_refs(hold, moves, message).map_err(Into::into);
     }
     let change = StoreChange::of_refs(moves, &[]);
-    let writing = Writing::begin(hold, change, (message, None), Vec::new(), None)?;
+    let writing = Writing::begin(hold, change, (message, None), Vec::new(), None, None)?;
     match head::move_refs(hold, moves, message) {
         Ok(()) => {
             writing.end();
@@ -649,9 +655,8 @@ impl Left {
         super::checkout::unfinished::operation_of(&self.note.what).unwrap_or(Operation::BringUp)
     }
 
-    /// The restore point it keeps edits in, when it is a carry or a set-aside.
-    pub(super) fn keeps(&self) -> Option<crate::vcs::BackupName> {
-        super::checkout::unfinished::kept_in(&self.note.what)
+    pub(super) fn keeps(&self) -> Option<&BackupRef> {
+        self.note.keeps.as_ref()
     }
 
     /// The refs it was to move.
@@ -722,7 +727,7 @@ fn settle(hold: &Hold) -> Result<(), VcsError> {
         let (note, settled) = match read {
             Err(e) => (None, Err(e)),
             Ok(mut note) => {
-                let settled = note.settle(hold);
+                let settled = note.anchor(hold).and_then(|()| note.settle(hold));
                 (Some(note), settled)
             }
         };
@@ -906,6 +911,26 @@ fn finish(hold: &Hold, note: &Note) -> Result<(), VcsError> {
 }
 
 impl Note {
+    /// Name the restore point it keeps edits in again, where its ref is gone.
+    fn anchor(&self, hold: &Hold) -> Result<(), VcsError> {
+        let Some(keeps) = &self.keeps else {
+            return match super::checkout::unfinished::keeps_edits(&self.what) {
+                true => Err(super::failed(
+                    "read the write's note",
+                    "an earlier build of rwv wrote it, without the commit of the restore point it \
+                     names. The edits are in that restore point, and in what the write had set \
+                     aside",
+                )),
+                false => Ok(()),
+            };
+        };
+        let repo = gix_at(hold.common_dir())?;
+        match backups::is_unanchored(&repo, keeps)? {
+            true => head::move_refs(hold, &[backups::anchoring(keeps)?], backups::ANCHORED),
+            false => Ok(()),
+        }
+    }
+
     /// Finish the write or put it back.
     fn settle(&mut self, hold: &Hold) -> Result<Settled, VcsError> {
         let finished = finishes(hold.common_dir(), self)?;

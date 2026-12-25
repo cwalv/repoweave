@@ -74,13 +74,12 @@ pub(in crate::jj) fn restoring(what: &str) -> Option<BackupName> {
     what.strip_prefix(Kind::Restore.said()).map(BackupName::new)
 }
 
-/// The restore point a note that says `what` was writing from or setting aside
-/// edits into.
-pub(in crate::jj) fn kept_in(what: &str) -> Option<BackupName> {
-    [Kind::Carry, Kind::SetAside]
-        .into_iter()
-        .find_map(|kind| what.strip_prefix(kind.said()))
-        .map(BackupName::new)
+/// Whether the write of a note that says `what` kept edits in a restore point.
+pub(in crate::jj) fn keeps_edits(what: &str) -> bool {
+    matches!(
+        operation_of(what),
+        Some(Operation::Carry | Operation::SetAside)
+    )
 }
 
 /// Where a restore of a whole state leaves HEAD.
@@ -155,7 +154,11 @@ impl WholeWrite {
             after: None,
         };
         let what = format!("{}{}", self.kind.said(), self.point);
-        let mut writing = Writing::begin(&hold, change, (&what, None), vec![writes], None)?;
+        let keeps = keeps_edits(&what).then(|| BackupRef {
+            name: self.point.as_str().to_owned(),
+            commit: self.kept.as_str().to_owned(),
+        });
+        let mut writing = Writing::begin(&hold, change, (&what, None), vec![writes], keeps, None)?;
         let done = self.steps(at, &mut writing, (&kept, &target), then);
         let settled = match done {
             Ok(Some(done)) => {

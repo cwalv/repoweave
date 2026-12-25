@@ -16,9 +16,6 @@
 # spaces as `_`. The cause begins with the tracker id of the fault that mends it, then a colon.
 
 # rwv says or does something wrong; each has its issue.
-sync land_drift_test::a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes	jj	both	always	rwv-x9bpl.29: a cut-short carry's restore point whose ref was deleted is not named as unanchored
-scenario scenario_harness_test::sync_continue_refuses_a_member_moved_mid_merge_with_no_record_of_where_it_stood	jj	both	always	rwv-nuq38.11: with git's log of moves cleared, the continue is refused in one line that names no way on; abort works
-scenario scenario_harness_test::cherry_pick_continue_refuses_a_member_moved_mid_copy_with_no_record_of_where_it_stood	jj	both	always	rwv-nuq38.11: with git's log of moves cleared, the copy is made as git cherry-pick --continue makes it, undoing the commit another put under it
 scenario scenario_harness_test::cherry_pick_a_comment_in_a_resolution_to_the_picked_manifest_is_committed_beside_a_later_edit	jj	both	always	rwv-bhs2q.18: an rwv.toml saved again after git add has the staged line put back beside the later one when the stop ends
 scenario scenario_harness_test::cherry_pick_a_comment_in_a_resolution_to_this_branchs_manifest_is_committed_beside_a_later_edit	jj	both	always	rwv-bhs2q.18: an rwv.toml saved again after git add has the staged line put back beside the later one when the stop ends
 

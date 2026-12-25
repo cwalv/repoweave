@@ -462,7 +462,7 @@ impl Session {
                 c.leaves = Some(p.leaves(takes)?);
             }
         }
-        let mut writing = Writing::begin(hold, told, what, writes, said.key)?;
+        let mut writing = Writing::begin(hold, told, what, writes, None, said.key)?;
         let done = self.steps(&mut writing, &planned, locked, tx, said);
         match done {
             Ok(()) => writing.end(),
@@ -964,7 +964,7 @@ impl Session {
             files,
             after: None,
         };
-        let writing = Writing::begin(hold, change, (what, None), vec![writes], None)?;
+        let writing = Writing::begin(hold, change, (what, None), vec![writes], None, None)?;
         match repairs.make(|name| step(name, dir)) {
             Ok(()) => {
                 writing.end();

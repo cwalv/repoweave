@@ -4,7 +4,7 @@ use crate::manifest::{Manifest, Role};
 use crate::op_state::OpId;
 use crate::vcs::{
     Checkout, CommitId, CommitWhat, Conclude, DerivedContentPolicy, Effect, Integrated,
-    Integration, Outcome, RecordKey, Resumed, Rewrites, StoppedKind, Vcs as _,
+    Integration, Outcome, RecordKey, Resumed, Rewrites, StoppedKind, Vcs as _, Why,
 };
 use jj_lib::repo::Repo as _;
 use pollster::FutureExt as _;
@@ -385,6 +385,47 @@ fn a_copy_the_operator_committed_with_git_is_resumed_after_it() {
     git(f.dir(), &["commit", "-q"]);
     assert!(matches!(f.resume(), Integrated::Done { .. }));
     all_three_copied(&f, &k);
+}
+
+#[test]
+fn a_copy_whose_branch_somebody_moved_is_not_resumed_with_or_without_a_log() {
+    for has_log in [true, false] {
+        let f = Fixture::new();
+        let d = f.dir();
+        stopped(&f, &key());
+        let other = d.join(".git/other");
+        let other_dir = other.to_str().unwrap();
+        git(d, &["worktree", "add", "-q", "--detach", other_dir, "main"]);
+        let theirs = commit(&other, "theirs", "theirs\n", "another's");
+        git(&other, &["update-ref", "refs/heads/main", theirs.as_str()]);
+        if !has_log {
+            std::fs::write(d.join(".git/logs/HEAD"), "").unwrap();
+        }
+        f.resolve("both\n");
+        let checkout = f.open();
+        let refused = checkout.resume(&checkout.view().unwrap()).unwrap_err();
+        assert_eq!(refused.why(), Some(&Why::Moved), "log: {has_log}");
+        assert_eq!(id(d, "main"), theirs, "log: {has_log}");
+    }
+}
+
+#[test]
+fn a_copy_git_went_on_with_to_a_second_stop_is_resumed_without_a_log() {
+    let f = Fixture::new();
+    let d = f.dir();
+    git(d, &["switch", "-q", "topic"]);
+    let again = commit(d, "a", "topic again\n", "change a again");
+    git(d, &["switch", "-q", "main"]);
+    git(d, &["config", "core.logAllRefUpdates", "false"]);
+    std::fs::remove_dir_all(d.join(".git/logs")).unwrap();
+    let stopped = f.copy(&[&f.clashing, &again], Conclude::ByVcs, &key());
+    assert!(matches!(stopped, Integrated::Stopped { .. }));
+    f.resolve("both\n");
+    assert!(!git_out(d, &["cherry-pick", "--continue"]).status.success());
+    f.resolve("both again\n");
+    assert!(matches!(f.resume(), Integrated::Done { .. }));
+    assert_eq!(git(d, &["show", "main~1:a"]), "both");
+    assert_eq!(git(d, &["show", "main:a"]), "both again");
 }
 
 #[test]

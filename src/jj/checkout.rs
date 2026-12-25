@@ -317,7 +317,8 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
     if stopped.is_some() {
         status::marker_lines(&repo, on.commit(), &mut edits)?;
     }
-    let standing = standing(&repo, &on, &edits)?;
+    let stop_stood = integrate::branch_at_stop(git_dir)?;
+    let standing = standing(&repo, &on, &edits, stop_stood)?;
     let behind = match &standing {
         Standing::Behind { files_at } => {
             Some(path_standings(&repo, files_at, on.commit(), &edits).map_err(|e| format!("{e:#}")))
@@ -347,11 +348,12 @@ fn standing(
     repo: &gix::Repository,
     on: &On,
     edits: &[crate::vcs::Edit],
+    stop_stood: Option<CommitId>,
 ) -> Result<Standing, VcsError> {
     let Some(at) = on.commit() else {
         return Ok(Standing::Current { recorded: true });
     };
-    Ok(match head::last_brought_to(repo.git_dir()) {
+    Ok(match head::last_brought_to(repo.git_dir()).or(stop_stood) {
         Some(files_at) if files_at == *at => Standing::Current { recorded: true },
         Some(files_at) => match index::open(repo)?.entries().is_empty() {
             true => Standing::Current { recorded: true },

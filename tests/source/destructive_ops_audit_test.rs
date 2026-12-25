@@ -1782,7 +1782,7 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "jj/integrate/tests.rs",
         pattern: "\"update-ref\"",
-        count: 5,
+        count: 6,
         callers: &[],
         justification: "test-only: moves and deletes the fixture's main, and makes the \
             main and side of a fixture whose merges have two bases, in a \
@@ -1822,9 +1822,10 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "jj/integrate/tests.rs",
         pattern: "remove_dir_all",
-        count: 1,
+        count: 2,
         callers: &[],
-        justification: "test-only: removes a directory of the fixture checkout, in a \
+        justification: "test-only: removes a directory of the fixture checkout and the \
+            logs of git's moves, in a \
             repository the test made in its own temporary directory; \
             nothing of a person's can stand there.",
     },

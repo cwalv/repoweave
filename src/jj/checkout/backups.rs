@@ -29,23 +29,50 @@ fn ref_of(name: &str) -> String {
     format!("{}{name}", RwvRef::Backup.prefix())
 }
 
-/// The restore points the checkout's record names whose ref is gone while the
-/// commit it held is still in the store.
-pub(in crate::jj) fn unanchored(repo: &gix::Repository) -> Result<Vec<BackupRef>, VcsError> {
-    let Some(record) = checkout_record::read(repo.git_dir())? else {
-        return Ok(Vec::new());
+/// Whether the ref of `named` is gone while the commit it held is still in the
+/// store.
+pub(in crate::jj) fn is_unanchored(
+    repo: &gix::Repository,
+    named: &BackupRef,
+) -> Result<bool, VcsError> {
+    let Ok(id) = CommitId::parse(&named.commit) else {
+        return Ok(false);
     };
+    let stands = head::tip(repo, &ref_of(&named.name))?.is_some();
+    Ok(!stands && repo.find_commit(oid(&id)).is_ok())
+}
+
+/// The restore points the checkout's record, or the note of a write cut short
+/// there, names and [`is_unanchored`] finds.
+pub(in crate::jj) fn unanchored(repo: &gix::Repository) -> Result<Vec<BackupRef>, VcsError> {
+    let record = checkout_record::read(repo.git_dir())?;
+    let mut named = record.map_or_else(Vec::new, |record| named_by_record(&record.body));
+    if let Some(left) = pending::left(repo.common_dir())? {
+        let is_here = left
+            .in_checkout(repo.common_dir(), repo.git_dir())
+            .is_some();
+        named.extend(left.keeps().filter(|_| is_here).cloned());
+    }
     let mut gone: Vec<BackupRef> = Vec::new();
-    for named in named_by_record(&record.body) {
-        let Ok(id) = CommitId::parse(&named.commit) else {
-            continue;
-        };
-        let stands = head::tip(repo, &ref_of(&named.name))?.is_some();
-        if !stands && !gone.contains(&named) && repo.find_commit(oid(&id)).is_ok() {
+    for named in named {
+        if !gone.contains(&named) && is_unanchored(repo, &named)? {
             gone.push(named);
         }
     }
     Ok(gone)
+}
+
+pub(in crate::jj) const ANCHORED: &str = "rwv: restore point anchored";
+
+/// The move that makes the ref of `named` again.
+pub(in crate::jj) fn anchoring(named: &BackupRef) -> Result<RefMove, VcsError> {
+    let tip = CommitId::parse(&named.commit)
+        .map_err(|_| failed("anchor a restore point", named.commit.as_str()))?;
+    Ok(RefMove {
+        name: ref_of(&named.name),
+        from: None,
+        to: Some(tip),
+    })
 }
 
 /// What names each of `names`, and whether it is the only home of a version
@@ -61,7 +88,7 @@ pub(in crate::jj) fn guard(
             let there = left.in_checkout(repo.common_dir(), &private_dir).is_some();
             let named = |name: &&BackupName| {
                 left.refs().any(|at| at == ref_of(name.as_str()))
-                    || left.keeps().as_ref() == Some(*name)
+                    || left.keeps().is_some_and(|kept| kept.name == name.as_str())
             };
             for name in names.iter().filter(named).filter(|_| there) {
                 let state = HeldState::Interrupted(left.operation());
@@ -218,16 +245,11 @@ impl JjCheckout {
     pub(super) fn anchor(&self) -> Result<Effect, VcsError> {
         let repo = gix_at(&self.dir)?;
         let mut made = Vec::new();
-        for BackupRef { name, commit } in unanchored(&repo)? {
-            let tip = CommitId::parse(&commit)
-                .map_err(|_| failed("anchor a restore point", commit.as_str()))?;
-            let step = RefMove {
-                name: ref_of(&name),
-                from: None,
-                to: Some(tip.clone()),
-            };
-            head::move_refs_marked(repo.common_dir(), &[step], "rwv: restore point anchored")?;
-            let entry = backup_named(&name, tip);
+        for named in unanchored(&repo)? {
+            let step = anchoring(&named)?;
+            let tip = step.to.clone().expect("it makes a ref");
+            head::move_refs_marked(repo.common_dir(), &[step], ANCHORED)?;
+            let entry = backup_named(&named.name, tip);
             made.push(Effect::Backup { entry, kept: true });
         }
         Ok(Effect::Many(made))
