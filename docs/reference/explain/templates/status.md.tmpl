@@ -12,11 +12,15 @@ inspect drift) without touching git plumbing themselves.
 ## Invocation
 
 ```
-rwv status [--json] [--project <name>]
+rwv status [--json] [--manifest-only] [--project <name>]
            [--role <role>]... [--repo <selector>]...
 ```
 
 - `--json` emits machine-readable output (see Output below).
+- `--manifest-only` lists the repos `rwv.toml` names and whether each
+  checkout is on disk, and reads no checkout, lock entry or branch record. Each
+  repo's `relation` is `not-read` or `missing`; `branch`, `tip` and `lock_sha`
+  are empty, and nothing below the table is printed. It starts no git in any member repo.
 - `--project <name>` reports status for the named project without changing
   the active project (`.rwv-active` is untouched).
 - `--role` / `--repo` narrow the report to matching repos, in both the table
@@ -141,7 +145,8 @@ Under `--json`, output is the envelope:
 The `$schema` URL points to the committed schema artifact. Each element of
 `repos` is a `RepoStatus` record: `path` (manifest-relative), `absolute_path`
 (fully resolved), `branch`, `tip`, `lock_sha`, `relation`
-(`ok`/`ahead`/`behind`/`diverged`/`no-lock`/`unknown`/`missing`/`unreachable`/`no-working-copy`),
+(`ok`/`ahead`/`behind`/`diverged`/`no-lock`/`unknown`/`missing`/`unreachable`/`no-working-copy`,
+and `not-read` under `--manifest-only`),
 `mid_op` (`mid-rebase`/`mid-merge`/`mid-cherry-pick`/`mid-revert`/`mid-bisect`,
 or `null`), `edits`, `role`, `url`, `project`, and in a workweave `parent`: the
 recorded parent workspace's `path` and this repo's `tip` there.

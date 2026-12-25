@@ -34,8 +34,8 @@ impl Envelope {
         }
     }
 
-    /// The `rwv status` invocation, without its selectors, that reports the
-    /// checkout this plugin was dispatched from.
+    /// The `rwv status` invocation, without its selectors, that lists the
+    /// repos of the checkout this plugin was dispatched from.
     pub fn status_args(&self) -> anyhow::Result<Vec<OsString>> {
         let Some(workspace) = &self.workspace else {
             bail!("no workspace resolved: run this from inside a workspace, or address one with rwv's -C <path>");
@@ -47,6 +47,7 @@ impl Envelope {
                 workweave.clone(),
                 "status".into(),
                 "--json".into(),
+                "--manifest-only".into(),
             ]);
         } else if self.workweave_unregistered {
             bail!("this workweave is not registered, so it cannot be addressed by name and its repos cannot be told from the primary's; run `rwv doctor --fix` to register it");
@@ -54,6 +55,7 @@ impl Envelope {
             args.extend([
                 "status".into(),
                 "--json".into(),
+                "--manifest-only".into(),
                 "--project".into(),
                 project.clone(),
             ]);
@@ -83,22 +85,14 @@ struct StatusRepo {
     relation: Relation,
 }
 
-/// How a checkout stands against its lock, as `rwv status --json` spells it.
-/// Only `missing` changes what this plugin does, but the set is closed so that
-/// a token it does not know is output it refuses to read rather than a repo it
-/// reads as present.
+/// What `rwv status --manifest-only` says of a checkout. The set is closed so
+/// that a token it does not know is output this plugin refuses to read rather
+/// than a repo it reads as present.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum Relation {
-    Ok,
-    Ahead,
-    Behind,
-    Diverged,
-    NoLock,
-    Unknown,
+    NotRead,
     Missing,
-    Unreachable,
-    NoWorkingCopy,
 }
 
 /// The exit status `rwv status` ends with when it printed what it could
@@ -197,8 +191,8 @@ mod tests {
     fn the_default_scope_drops_reference_repos_and_selectors_do_not() {
         let repos = || {
             vec![
-                status_repo("a", Role::Owned, Relation::Ok),
-                status_repo("b", Role::Reference, Relation::Ok),
+                status_repo("a", Role::Owned, Relation::NotRead),
+                status_repo("b", Role::Reference, Relation::NotRead),
             ]
         };
         let paths = |rs: Vec<Repo>| rs.into_iter().map(|r| r.path).collect::<Vec<_>>();
@@ -211,7 +205,7 @@ mod tests {
         let repos = apply_default_scope(
             vec![
                 status_repo("a", Role::Owned, Relation::Missing),
-                status_repo("b", Role::Owned, Relation::Behind),
+                status_repo("b", Role::Owned, Relation::NotRead),
             ],
             true,
         );
@@ -220,19 +214,9 @@ mod tests {
     }
 
     #[test]
-    fn every_role_and_relation_status_reports_is_read() {
+    fn every_role_and_relation_a_manifest_listing_reports_is_read() {
         for role in ["owned", "fork", "dependency", "reference"] {
-            for relation in [
-                "ok",
-                "ahead",
-                "behind",
-                "diverged",
-                "no-lock",
-                "unknown",
-                "missing",
-                "unreachable",
-                "no-working-copy",
-            ] {
+            for relation in ["not-read", "missing"] {
                 let status: StatusEnvelope = serde_json::from_str(&status_json(role, relation))
                     .unwrap_or_else(|e| {
                         panic!("{role} {relation} was refused: {e}");
@@ -246,6 +230,7 @@ mod tests {
     fn a_token_the_plugin_does_not_know_is_output_it_refuses_to_read() {
         for (role, relation, unknown) in [
             ("owned", "elsewhere", "elsewhere"),
+            ("owned", "ok", "ok"),
             ("owned", "no_lock", "no_lock"),
             ("primary", "ok", "primary"),
             ("Owned", "ok", "Owned"),
@@ -284,7 +269,16 @@ mod tests {
         };
         assert_eq!(
             workweave.status_args().unwrap(),
-            ["-C", "/ws", "-w", "p--x", "status", "--json"].map(OsString::from)
+            [
+                "-C",
+                "/ws",
+                "-w",
+                "p--x",
+                "status",
+                "--json",
+                "--manifest-only"
+            ]
+            .map(OsString::from)
         );
         let primary = Envelope {
             workweave: None,
@@ -292,7 +286,16 @@ mod tests {
         };
         assert_eq!(
             primary.status_args().unwrap(),
-            ["-C", "/ws", "status", "--json", "--project", "p"].map(OsString::from)
+            [
+                "-C",
+                "/ws",
+                "status",
+                "--json",
+                "--manifest-only",
+                "--project",
+                "p"
+            ]
+            .map(OsString::from)
         );
     }
 }

@@ -35,7 +35,12 @@ rwv [-C <path> | -w <project>--<name>] each [options] --shell '<command string>'
   (`90`, `1m30s`, `2h`) and counts the repo as `timed-out`.
 - `--dry-run` prints each selected repo and the command it would run, and
   runs nothing. A repo not present on disk is listed as such. It exits `0`
-  whenever the selection resolved, whatever the repos' state.
+  whenever the selection resolved, whatever the repos' state. With `--json`
+  it prints the `--json` envelope instead, one outcome per selected repo:
+  `not-run` for a repo that would run, `not-present` for one whose checkout is
+  absent. It starts no git in any repo, so
+  `rwv each --dry-run --json --repo 're:.' -- true` lists a project's repos,
+  each with its path and role.
 - `--joblog <FILE>` and `--results <DIR>` refuse `-` as a usage error (exit 2):
   stdout carries the commands' output, so `-` does not mean stdout. Spell a
   file named `-` as `./-`.

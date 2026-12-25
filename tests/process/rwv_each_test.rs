@@ -1588,3 +1588,185 @@ fn an_unreadable_manifest_is_named_and_fixing_it_lets_the_run_proceed() {
     assert!(ran.status.success(), "{}", stderr(&ran));
     assert!(w.ran(APP) && w.ran(LIB));
 }
+
+fn status_repos(w: &Weave, selectors: &[&str]) -> Vec<(String, String, bool)> {
+    let out = common::rwv_std()
+        .args(["status", "--json"])
+        .args(selectors)
+        .current_dir(&w.ws)
+        .output()
+        .unwrap();
+    let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+    status["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["path"].as_str().unwrap().to_owned(),
+                r["role"].as_str().unwrap().to_owned(),
+                r["relation"] != "missing",
+            )
+        })
+        .collect()
+}
+
+fn planned_repos(w: &Weave, selectors: &[&str]) -> Vec<(String, bool)> {
+    let mut args = vec!["--dry-run", "--json"];
+    args.extend(selectors);
+    args.extend(["--", "true"]);
+    let out = w.each(&args);
+    assert!(out.status.success(), "{}", stderr(&out));
+    envelope(&out)["outcomes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| {
+            (
+                o["path"].as_str().unwrap().to_owned(),
+                o["status"] == "not-run",
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn each_selects_the_repos_status_lists_for_the_same_selectors_in_its_order() {
+    let w = Weave::with_missing(
+        &[
+            (APP, "owned"),
+            (LIB, "dependency"),
+            (DOCS, "reference"),
+            ("github/org/fork", "fork"),
+        ],
+        &[
+            ("github/org/gone", "owned"),
+            ("github/ref/gone", "reference"),
+        ],
+    );
+    let tables: &[&[&str]] = &[
+        &[],
+        &["--role", "owned"],
+        &["--role", "reference"],
+        &["--role", "owned", "--role", "reference"],
+        &["--repo", APP],
+        &["--repo", DOCS],
+        &["--repo", "glob:github/org/*"],
+        &["--repo", "re:lib|gone"],
+        &["--repo", "re:.*"],
+        &["--repo", "github/org/gone"],
+        &["--role", "fork", "--repo", DOCS],
+    ];
+    for selectors in tables {
+        let default_scope = selectors.is_empty();
+        let expected: Vec<(String, bool)> = status_repos(&w, selectors)
+            .into_iter()
+            .filter(|(_, role, _)| !default_scope || role != "reference")
+            .map(|(path, _, present)| (path, present))
+            .collect();
+        assert_eq!(planned_repos(&w, selectors), expected, "{selectors:?}");
+    }
+}
+
+#[test]
+fn each_selects_a_workweaves_repos_as_status_lists_them() {
+    let pw = common::build_workspace("demo", &[(APP, "owned"), (LIB, "dependency")]);
+    let created = common::rwv()
+        .args(["workweave", "create", "--project", "demo", "seat"])
+        .current_dir(&pw.workspace)
+        .output()
+        .unwrap();
+    assert!(created.status.success());
+    let ask = |verb: &[&str]| {
+        common::rwv_std()
+            .args(["-w", "demo--seat"])
+            .args(verb)
+            .current_dir(&pw.workspace)
+            .env("PATH", path_with_bins())
+            .output()
+            .unwrap()
+    };
+    let status: Value = serde_json::from_slice(&ask(&["status", "--json"]).stdout).unwrap();
+    let listed: Vec<String> = status["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap().to_owned())
+        .collect();
+    let out = ask(&["each", "--dry-run", "--json", "--", "true"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(paths_in(&envelope(&out)), listed);
+}
+
+#[test]
+fn a_json_dry_run_prints_the_envelope_of_the_selected_repos_and_runs_nothing() {
+    let gone = "github/org/gone";
+    let w = Weave::with_missing(
+        &[(APP, "owned"), (LIB, "dependency"), (DOCS, "reference")],
+        &[(gone, "fork")],
+    );
+    let out = w.each(&[
+        "--dry-run",
+        "--json",
+        "--",
+        "git",
+        "config",
+        "each.ran",
+        "yes",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let env = envelope(&out);
+    assert_eq!(env["$schema"], EACH_SCHEMA_URL);
+    assert_eq!(paths_in(&env), [APP, gone, LIB]);
+    assert_eq!(outcome_of(&env, APP)["status"], "not-run");
+    assert_eq!(outcome_of(&env, APP)["role"], "owned");
+    assert_eq!(outcome_of(&env, gone)["status"], "not-present");
+    assert_eq!(outcome_of(&env, gone)["role"], "fork");
+    assert!(!w.ran(APP) && !w.ran(LIB));
+    assert_eq!(stderr(&out), "");
+}
+
+#[test]
+fn status_manifest_only_lists_the_manifest_and_whether_each_checkout_is_there() {
+    let gone = "github/org/gone";
+    let w = Weave::with_missing(&[(APP, "owned"), (DOCS, "reference")], &[(gone, "fork")]);
+    let out = common::rwv_std()
+        .args([
+            "status",
+            "--manifest-only",
+            "--json",
+            "--role",
+            "owned",
+            "--role",
+            "fork",
+        ])
+        .current_dir(&w.ws)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let status = envelope(&out);
+    let repos = status["repos"].as_array().unwrap();
+    let listed: Vec<(&str, &str, &str)> = repos
+        .iter()
+        .map(|r| {
+            (
+                r["path"].as_str().unwrap(),
+                r["role"].as_str().unwrap(),
+                r["relation"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [(APP, "owned", "not-read"), (gone, "fork", "missing")]
+    );
+    assert!(repos[0]["tip"].is_null() && repos[0]["branch"].is_null());
+
+    let text = common::rwv_std()
+        .args(["status", "--manifest-only"])
+        .current_dir(&w.ws)
+        .output()
+        .unwrap();
+    assert!(text.status.success(), "{}", stderr(&text));
+    assert!(stdout(&text).contains("[not-read]") && stdout(&text).contains("[missing]"));
+}

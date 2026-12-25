@@ -1499,6 +1499,7 @@ fn every_relation() -> Vec<LockRelation> {
         LockRelation::Missing,
         LockRelation::Unreachable,
         LockRelation::NoWorkingCopy,
+        LockRelation::NotRead,
     ]
 }
 

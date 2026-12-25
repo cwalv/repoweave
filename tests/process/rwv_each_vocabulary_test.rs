@@ -1,9 +1,9 @@
-//! `rwv each` reads `rwv status --json` through its own closed copies of the
-//! role and relation vocabularies, because a bundled plugin never names the
-//! library. The copies must accept every token the library can report, and
-//! this is where that is asked: the roles are the library's, the relations are
-//! the ones its published schema declares, and the plugin is run against a
-//! stand-in `rwv` that reports one repo for each.
+//! `rwv each` reads `rwv status --json --manifest-only` through its own closed
+//! copies of the role and relation vocabularies, because a bundled plugin never
+//! names the library. The copies must accept every token that listing can
+//! report, and this is where that is asked: the roles are the library's, the
+//! relations are the two a manifest listing reports, and the plugin is run
+//! against a stand-in `rwv` that reports one repo for each.
 #![cfg(unix)]
 
 use repoweave::manifest::Role;
@@ -64,12 +64,9 @@ fn repo(path: &str, role: &str, relation: &str) -> Value {
 }
 
 #[test]
-fn the_plugin_reads_every_role_and_relation_the_library_reports() {
+fn the_plugin_reads_every_role_and_relation_a_manifest_listing_reports() {
     let roles = tokens(Role::ALL);
-    let schema = serde_json::to_value(schemars::schema_for!(LockRelation)).unwrap();
-    let relations: Vec<String> = common::json_schema::enum_member_tokens(&schema)
-        .into_iter()
-        .collect();
+    let relations = tokens(&[LockRelation::NotRead, LockRelation::Missing]);
     assert!(roles.len() > 1 && relations.len() > 1);
 
     let n = roles.len().max(relations.len());
@@ -99,6 +96,7 @@ fn a_role_or_relation_the_library_does_not_define_is_refused_naming_it() {
     for (role, relation, unknown) in [
         ("owned", "no_lock", "no_lock"),
         ("owned", "stale", "stale"),
+        ("owned", "ok", "ok"),
         ("primary", "ok", "primary"),
     ] {
         let (ok, stdout, stderr) = run_each_against(

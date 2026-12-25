@@ -6,6 +6,20 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Changed: `rwv each` picks its repos without reading any of them
+
+It ran the whole `rwv status` first, a second of CPU and a git process per
+repo on a weave of thirty, before the first command started. It now reads
+`rwv.toml` and whether each checkout is there, and nothing else, so a selection
+starts no git in any of them. `rwv status --manifest-only` is that listing for any plugin or
+script: each repo's `relation` is `not-read`, or `missing` where the checkout
+is gone.
+
+`rwv each --dry-run --json` prints the `--json` envelope with one outcome per
+selected repo (`not-run`, or `not-present` where the checkout is gone) instead
+of the text. `rwv each --dry-run --json --repo 're:.' -- true` lists a
+project's repos by path and role.
+
 ### Upgrade: finish or abort an operation in progress first
 
 A landing or a sync begun with an earlier rwv is ended with that rwv: `rwv land

@@ -5060,7 +5060,8 @@ fn judge_source_relations(
             LockRelation::Ok
             | LockRelation::Ahead
             | LockRelation::Missing
-            | LockRelation::NoWorkingCopy => continue,
+            | LockRelation::NoWorkingCopy
+            | LockRelation::NotRead => continue,
             LockRelation::Behind | LockRelation::Diverged => State::PinBackwards,
             LockRelation::NoLock | LockRelation::Unknown => State::PinNone,
             LockRelation::Unreachable => State::PinUnreachable,

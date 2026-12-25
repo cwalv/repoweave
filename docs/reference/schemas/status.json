@@ -626,6 +626,13 @@
           "enum": [
             "no-working-copy"
           ]
+        },
+        {
+          "description": "The checkout is on disk and was not read: `rwv status --manifest-only` reads `rwv.toml` and whether each checkout is there, and nothing else.",
+          "type": "string",
+          "enum": [
+            "not-read"
+          ]
         }
       ]
     },

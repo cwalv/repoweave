@@ -301,6 +301,9 @@ pub enum Commands {
         /// Output as JSON
         #[arg(long)]
         json: bool,
+        /// List the repos `rwv.toml` names and whether each checkout is on disk, and read no checkout, lock or branch record: every repo's relation is `not-read` or `missing`
+        #[arg(long)]
+        manifest_only: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,

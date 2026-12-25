@@ -272,6 +272,9 @@ pub enum LockRelation {
     /// The clone holds a working copy and its repository is recorded as having
     /// none, so it cannot be read. Repair: `rwv doctor --fix`.
     NoWorkingCopy,
+    /// The checkout is on disk and was not read: `rwv status --manifest-only`
+    /// reads `rwv.toml` and whether each checkout is there, and nothing else.
+    NotRead,
 }
 
 impl std::fmt::Display for LockRelation {
@@ -480,6 +483,125 @@ fn project_names_for_ctx(ctx: &WorkspaceContext) -> Vec<ProjectName> {
     }
 }
 
+/// The entry for a repo whose checkout is not read: its manifest line, where
+/// its checkout stands, and the workweave's recorded parent.
+fn unread_entry(
+    pname: &ProjectName,
+    repo_path: &crate::manifest::RepoPath,
+    entry: &crate::manifest::RepoEntry,
+    repo_abs: &Path,
+    relation: LockRelation,
+    lock_sha: Option<String>,
+    recorded_parent: Option<&Path>,
+) -> RepoStatus {
+    RepoStatus {
+        path: repo_path.to_string(),
+        branch: None,
+        tip: None,
+        lock_sha,
+        relation,
+        mid_op: None,
+        edits: EditCounts::default(),
+        role: entry.role,
+        url: entry.url.to_string(),
+        project: pname.clone(),
+        absolute_path: WirePath::of(repo_abs),
+        parent: recorded_parent.map(|parent_path| ParentInfo {
+            path: WirePath::of(parent_path),
+            tip: None,
+        }),
+    }
+}
+
+pub(crate) fn checkout_present(repo_abs: &Path) -> bool {
+    repo_abs.exists()
+}
+
+/// `rwv status --manifest-only`: the repos `rwv.toml` lists and whether each
+/// checkout is on disk, with no checkout, lock or record read.
+pub fn run_status_manifest_only(
+    ctx: &WorkspaceContext,
+    output: OutputMode,
+    filter: &RepoFilter,
+) -> anyhow::Result<()> {
+    if ctx.active_project().is_some() {
+        ctx.require_active_project_on_disk()?;
+    }
+    let workspace_dir = ctx.active_path().to_path_buf();
+    let recorded_parent = match &ctx.checkout {
+        Checkout::Primary { .. } => None,
+        Checkout::Workweave { parent, .. } => Some(parent.as_path()),
+    };
+    let mut entries = Vec::new();
+    let mut unreadable_projects = Vec::new();
+    for pname in project_names_for_ctx(ctx) {
+        let project = match Project::from_dir(&project_dir(&workspace_dir, &pname), pname.clone()) {
+            Ok(project) => project,
+            Err(e) => {
+                eprintln!(
+                    "{}",
+                    crate::manifest::unreadable_project_warning(&pname, &e)
+                );
+                unreadable_projects.push(UnreadableProject {
+                    project: pname,
+                    error: format!("{e:#}"),
+                });
+                continue;
+            }
+        };
+        for (repo_path, entry) in &project.manifest.repositories {
+            if !filter.matches(repo_path, entry.role) {
+                continue;
+            }
+            let repo_abs = workspace_dir.join(repo_path.as_path());
+            let relation = if checkout_present(&repo_abs) {
+                LockRelation::NotRead
+            } else {
+                LockRelation::Missing
+            };
+            entries.push(unread_entry(
+                &pname,
+                repo_path,
+                entry,
+                &repo_abs,
+                relation,
+                None,
+                recorded_parent,
+            ));
+        }
+    }
+    let incomplete = !unreadable_projects.is_empty();
+    if output.is_json() {
+        let envelope = StatusJsonOutput {
+            schema_url: STATUS_SCHEMA_URL.to_string(),
+            repos: entries,
+            unreadable_projects,
+            ignored_keys: Vec::new(),
+            records: Vec::new(),
+            aligned: Vec::new(),
+            judged: Vec::new(),
+            operator_branches: Vec::new(),
+            restore_points: Vec::new(),
+            resolution: Some(ctx.resolution()),
+            op: None,
+            unreadable_op: None,
+            holds: Vec::new(),
+            unread: Vec::new(),
+        };
+        outln!(
+            "{}",
+            serde_json::to_string_pretty(&envelope)
+                .context("failed to serialize status to JSON")?
+        );
+    } else {
+        print_table(&entries);
+    }
+    if incomplete {
+        return Err(crate::exit_status::CompletedWithRemainder.into());
+    }
+    Ok(())
+}
+
 /// Run `rwv status` for the resolved invocation context.
 ///
 /// `ctx` is the already-resolved invocation context (with `--project` baked
@@ -640,29 +762,20 @@ pub fn run_status(
             let vcs = vcs_for(entry.vcs_type);
             let repo_abs = workspace_dir.join(repo_path.as_path());
 
-            if !repo_abs.exists() {
-                // Clone directory is absent.  Retrieve the raw lock version
-                // for the `lock_sha` display field (the resolved map omits
-                // missing repos, but the raw lock still has the entry).
-                let raw_lock_entry = lock.as_ref().and_then(|(raw, _)| raw.get_entry(repo_path));
-                let raw_lock_sha = raw_lock_entry.map(|e| e.version.as_str().to_owned());
-                entries.push(RepoStatus {
-                    path: repo_path.to_string(),
-                    branch: None,
-                    tip: None,
-                    lock_sha: raw_lock_sha,
-                    relation: LockRelation::Missing,
-                    mid_op: None,
-                    edits: EditCounts::default(),
-                    role: entry.role,
-                    url: entry.url.to_string(),
-                    project: pname.clone(),
-                    absolute_path: WirePath::of(&repo_abs),
-                    parent: recorded_parent.as_ref().map(|parent_path| ParentInfo {
-                        path: WirePath::of(parent_path),
-                        tip: None,
-                    }),
-                });
+            if !checkout_present(&repo_abs) {
+                let raw_lock_sha = lock
+                    .as_ref()
+                    .and_then(|(raw, _)| raw.get_entry(repo_path))
+                    .map(|e| e.version.as_str().to_owned());
+                entries.push(unread_entry(
+                    &pname,
+                    repo_path,
+                    entry,
+                    &repo_abs,
+                    LockRelation::Missing,
+                    raw_lock_sha,
+                    recorded_parent.as_deref(),
+                ));
                 continue;
             }
 
@@ -678,23 +791,15 @@ pub fn run_status(
                     .as_ref()
                     .and_then(|(raw, _)| raw.get_entry(repo_path))
                     .map(|e| e.version.as_str().to_owned());
-                entries.push(RepoStatus {
-                    path: repo_path.to_string(),
-                    branch: None,
-                    tip: None,
-                    lock_sha: raw_lock_sha,
+                entries.push(unread_entry(
+                    &pname,
+                    repo_path,
+                    entry,
+                    &repo_abs,
                     relation,
-                    mid_op: None,
-                    edits: EditCounts::default(),
-                    role: entry.role,
-                    url: entry.url.to_string(),
-                    project: pname.clone(),
-                    absolute_path: WirePath::of(&repo_abs),
-                    parent: recorded_parent.as_ref().map(|parent_path| ParentInfo {
-                        path: WirePath::of(parent_path),
-                        tip: None,
-                    }),
-                });
+                    raw_lock_sha,
+                    recorded_parent.as_deref(),
+                ));
                 continue;
             }
 

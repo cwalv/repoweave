@@ -259,6 +259,7 @@ Show per-repo state for the CWD workspace: each repo's branch, tip and lock rela
 | Flag | Effect |
 |---|---|
 | `--json` | Output as JSON (see envelope below) |
+| `--manifest-only` | List the repos `rwv.toml` names and whether each checkout is on disk; read no checkout, lock entry or branch record, and start no git in a member repo. Each relation is `not-read` or `missing`, and `branch`, `tip` and `lock_sha` are empty |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
 | `--role` / `--repo` | [Selector filters](#selector-grammar); narrow the table and the `--json` `repos` array. A filter matching no repo is refused ([`selector-matched-nothing`](./refusals.md#selector-matched-nothing)), as `lock`, `fetch`, `pull`, `push` and `update` refuse it |
 
@@ -268,7 +269,7 @@ Show per-repo state for the CWD workspace: each repo's branch, tip and lock rela
 | branch | Current branch name, `-` if detached |
 | tip | Current HEAD SHA (first 12 chars) |
 | lock SHA | SHA from `rwv.lock` (first 12 chars), `-` if no lock |
-| relation | `ok` / `ahead` / `behind` / `diverged` / `no-lock` / `unknown` / `missing` / `unreachable` / `no-working-copy` |
+| relation | `ok` / `ahead` / `behind` / `diverged` / `no-lock` / `unknown` / `missing` / `unreachable` / `no-working-copy` / `not-read` (only under `--manifest-only`) |
 | mid-op | `mid-rebase` / `mid-merge` / `mid-cherry-pick` / `mid-revert` / `mid-bisect` when the repo is stopped in that operation; absent otherwise |
 | edits | `[edits: <n> changed, <n> marked for commit, <n> unresolved, <n> untracked]`, each part only when nonzero: the checkout's uncommitted files, ignored files not counted, nor files a move of its branch from elsewhere left at the old tip; absent for a clean checkout. `--json` carries the counts as `edits` on every repo. `rwv doctor`'s `working-tree-drift` judges whether such edits stand in the way of the lock |
 

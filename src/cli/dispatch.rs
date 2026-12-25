@@ -2272,6 +2272,7 @@ fn carry_out(command: Option<Commands>, typed: Typed<'_>) -> anyhow::Result<()> 
         }
         Some(Commands::Status {
             json,
+            manifest_only,
             project,
             selector,
         }) => {
@@ -2284,7 +2285,11 @@ fn carry_out(command: Option<Commands>, typed: Typed<'_>) -> anyhow::Result<()> 
             let filter = selector.parse_filter()?;
             crate::member_selection::require_selector_names_a_repo(&ctx, &filter)?;
             logged(&ctx, "status", Logs::Nothing, || {
-                status::run_status(&ctx, OutputMode::from_flag(json), &filter)
+                if manifest_only {
+                    status::run_status_manifest_only(&ctx, OutputMode::from_flag(json), &filter)
+                } else {
+                    status::run_status(&ctx, OutputMode::from_flag(json), &filter)
+                }
             })?;
         }
         Some(Commands::Log {

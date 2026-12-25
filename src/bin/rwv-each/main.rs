@@ -1,6 +1,6 @@
 //! `rwv each`: the bundled plugin that runs a command in each repo of the
 //! checkout rwv resolved. It is a plugin like any other — it learns the
-//! checkout from the `RWV_*` envelope and the repos from `rwv status --json` —
+//! checkout from the `RWV_*` envelope and the repos from `rwv status --json --manifest-only` —
 //! so it never names the library this package also builds.
 
 mod cli;
@@ -21,8 +21,10 @@ use clap::Parser;
 use crate::cli::Cli;
 use crate::output::{Printer, Stream};
 use crate::report::Reporter;
-use crate::run::{CommandSpec, Layout, Runner, INTERRUPTS};
+use crate::run::{CommandSpec, Finished, Layout, Runner, INTERRUPTS};
+use crate::schema_url::EACH_SCHEMA_URL;
 use crate::select::Envelope;
+use crate::wire::{EachJsonOutput, EachOutcomeStatus};
 
 const DEFAULT_JOBS_CAP: usize = 8;
 
@@ -50,6 +52,24 @@ fn execute(cli: &Cli) -> anyhow::Result<u8> {
     if cli.dry_run {
         let mut printer = Printer::new(std::io::stdout(), std::io::stderr(), None);
         let mut say = |line: String| printer.line(None, Stream::Out, line.as_bytes());
+        if cli.json {
+            let envelope = EachJsonOutput {
+                schema: EACH_SCHEMA_URL.to_owned(),
+                outcomes: repos
+                    .iter()
+                    .map(|repo| {
+                        let status = if repo.present {
+                            EachOutcomeStatus::NotRun
+                        } else {
+                            EachOutcomeStatus::NotPresent
+                        };
+                        Finished::without_run(repo, status).outcome
+                    })
+                    .collect(),
+            };
+            say(serde_json::to_string_pretty(&envelope).expect("an envelope serializes"));
+            return Ok(0);
+        }
         say("rwv each (dry-run):".to_owned());
         for repo in &repos {
             if repo.present {

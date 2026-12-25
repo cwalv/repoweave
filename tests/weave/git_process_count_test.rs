@@ -17,6 +17,15 @@ fn weave() -> common::PushWorkspace {
     common::build_workspace(PROJECT, &roles)
 }
 
+fn path_with_bins() -> std::ffi::OsString {
+    let bins = PathBuf::from(env!("CARGO_BIN_EXE_rwv"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let rest = std::env::var_os("PATH").unwrap_or_default();
+    std::env::join_paths(std::iter::once(bins).chain(std::env::split_paths(&rest))).unwrap()
+}
+
 struct Started {
     argv: Vec<String>,
     worktree: Option<PathBuf>,
@@ -26,6 +35,7 @@ fn traced(args: &[&str], dir: &Path, log: &Path) -> Vec<Started> {
     let out = common::rwv()
         .args(args)
         .current_dir(dir)
+        .env("PATH", path_with_bins())
         .env("GIT_TRACE2_EVENT", log)
         .output()
         .unwrap();
@@ -118,6 +128,38 @@ fn materialize_and_integration_set_enabled_start_no_git_in_any_member() {
     .enumerate()
     {
         let all = traced(args, ws, &scratch.join(format!("trace-{n}.json")));
+        for member in MEMBERS {
+            assert_eq!(
+                started_in(&all, &ws.join(member)),
+                0,
+                "`rwv {}` started git in {member}",
+                args.join(" ")
+            );
+        }
+    }
+}
+
+#[test]
+fn each_dry_run_and_status_manifest_only_start_no_git_in_any_member() {
+    let w = weave();
+    let ws = &w.workspace;
+    let scratch = w._tmp.path();
+    for (n, args) in [
+        &[
+            "each",
+            "--dry-run",
+            "--json",
+            "--repo",
+            "re:.",
+            "--",
+            "true",
+        ][..],
+        &["status", "--manifest-only", "--json"][..],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let all = traced(args, ws, &scratch.join(format!("manifest-trace-{n}.json")));
         for member in MEMBERS {
             assert_eq!(
                 started_in(&all, &ws.join(member)),

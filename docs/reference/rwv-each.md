@@ -34,6 +34,8 @@ Options come before the command. The first word that is not an option starts the
 
 `--role` and `--repo` are the [selector grammar](./cli.md#selector-grammar) of `rwv status`, `fetch`, `pull`, `update` and `push`, with the same union rule. A selector *replaces* the default scope rather than narrowing it: `--role reference` and a `--repo` naming a reference repo both include it. The project repo is not a manifest member and is never run in.
 
+The selection is read from the project's `rwv.toml` and from whether each checkout is on disk; no repo's state is read for it, so a selection starts no git in any repo. `rwv each --dry-run --json --repo 're:.' -- true` lists every member repo of the project with its path and role.
+
 A selection that matches no repo is an error naming the selectors that matched nothing, and nothing runs. When the project's `rwv.toml` or `rwv.lock` does not load, the error says so instead, after `rwv status`'s warning naming the line; fix it and run again.
 
 ## Running
@@ -44,7 +46,7 @@ A selection that matches no repo is an error naming the selectors that matched n
 | `--shell STRING` | Run STRING with `sh -c` (Unix) or `cmd /C` (Windows). Without it the command is executed directly and every argument is passed as a value — no shell, no word splitting, no expansion |
 | `--fail-fast` | Start no new repo after the first one that does not succeed; repos already running finish. Repos never started are reported `not run`. Without it every selected repo runs |
 | `--timeout DURATION` | Kill a repo's whole process tree once its command has run this long; the repo counts as failed (`timed-out`). DURATION is seconds, or numbers suffixed `s`, `m`, `h`, `d` (`90`, `1m30s`, `2h`). Unbounded by default |
-| `--dry-run` | Print each selected repo and the command that would run there, [quoted for reading](#how-a-command-is-shown); run nothing; exit 0 |
+| `--dry-run` | Print each selected repo and the command that would run there, [quoted for reading](#how-a-command-is-shown); run nothing; exit 0. With `--json`, print [the envelope](#--json) instead: a repo that would run is `not-run`, one whose checkout is absent is `not-present` |
 
 The command runs with the repo's checkout as its working directory. Each command gets these variables on top of the environment `rwv each` itself received:
 
@@ -85,7 +87,7 @@ One envelope once every repo is done, outcomes sorted by repo path, whatever `-j
                   "signal": null, "duration_ms": 1234, "stdout": "…", "stderr": "" } ] }
 ```
 
-The envelope prints even when repos fail. For a record of each repo as it finishes, use `--joblog` and `--results`.
+The envelope prints even when repos fail. With `--dry-run` it holds one outcome per selected repo and runs nothing: `not-run` where the command would run, `not-present` where the checkout is absent, and no other field set. For a record of each repo as it finishes, use `--joblog` and `--results`.
 
 `status` is one of `ok`, `failed` (non-zero exit, killed by a signal, or could not be started), `timed-out`, `not-run`, `not-present`. `exit_code` and `signal` are `null` when they do not apply; `signal` is never set on Windows. The schema is committed at `docs/reference/schemas/each.json`, and `$schema` names that file at the release's own tag, `vX.Y.Z` being the version `rwv each -V` prints.
 

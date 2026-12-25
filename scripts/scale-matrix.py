@@ -34,6 +34,7 @@ import collections
 import json
 import os
 import re
+import resource
 import shutil
 import subprocess
 import sys
@@ -67,8 +68,8 @@ EXCEPTIONS = [
     ("doctor --fix", "procs_unch", 348),
     ("doctor --fix", "procs_other_proj", 16),
     ("doctor --migrate", "procs_unch", 203),
-    ("each --shell true", "procs_unch", 174),
     ("each --shell true", "procs_other_proj", 4),
+    ("each --dry-run --json", "procs_other_proj", 4),
     ("fetch", "procs_unch", 406),
     ("pull", "procs_unch", 493),
     ("update", "procs_unch", 145),
@@ -462,6 +463,8 @@ def verbs(fx):
         Verb("explain status", "B", "seat", ["explain", "status"], reads=False),
         Verb("completions", "B", "seat", ["completions", "bash"], reads=False),
         Verb("each --shell true", "B", "seat", ["each", "--shell", "true"], reads=True),
+        Verb("status --manifest-only", "B", "seat", ["status", "--manifest-only"], reads=False),
+        Verb("each --dry-run --json", "B", "seat", ["each", "--dry-run", "--json", "--repo", "re:.", "--", "true"], reads=False),
         Verb("fetch", "A", "seat", ["fetch", "-j", "1"], reads=True, net="members", writes=ALL_WRITES),
         Verb("pull", "A", "primary", ["pull", "-j", "1", "--no-materialize"], reads=True, net="members", writes=ALL_WRITES),
         Verb("update", "B", "seat", ["update", "--no-materialize"], reads=True),
@@ -526,9 +529,12 @@ def measure(fx, base, verb):
     time.sleep(0.05)
     marker_ns = os.stat(marker).st_mtime_ns
     time.sleep(0.05)
+    cpu_before = resource.getrusage(resource.RUSAGE_CHILDREN)
     started = time.time()
     result = run([fx.rwv, "-C", run_dir] + argv, env=fx.env({"GIT_TRACE2_EVENT": trace}), check=False)
     wall = time.time() - started
+    cpu_after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    cpu = (cpu_after.ru_utime - cpu_before.ru_utime) + (cpu_after.ru_stime - cpu_before.ru_stime)
     files = written_files(fx, marker_ns)
     after = snapshot(fx)
     groups, net, scans = trace_counts(fx, own, before, trace) if os.path.exists(trace) else ({}, {}, {})
@@ -541,6 +547,7 @@ def measure(fx, base, verb):
     counts["procs_changed"] = groups["changed"]
     counts["procs_total"] = sum(groups.values())
     counts["net_total"] = sum(net.values())
+    counts["cpu_s"] = cpu
     return counts, wall, result
 
 
@@ -736,12 +743,12 @@ def main():
     if args.growth != "only":
         prepare_states(fx, out)
         print("scale-matrix: fixture P%d M%d W%d built in %.0f s" % (fx.P, fx.M, fx.W, time.time() - started), flush=True)
-        head = ["verb", "exit", "wall_s", "procs_total", "procs_changed"] + METRICS + ["net_total"]
+        head = ["verb", "exit", "wall_s", "cpu_s", "procs_total", "procs_changed"] + METRICS + ["net_total"]
         print("\t".join(head), flush=True)
         baseline = []
         for verb in table:
             counts, wall, result = measure(fx, out, verb)
-            print("\t".join([verb.name, str(result.returncode), "%.2f" % wall, str(counts["procs_total"]), str(counts["procs_changed"])]
+            print("\t".join([verb.name, str(result.returncode), "%.2f" % wall, "%.2f" % counts["cpu_s"], str(counts["procs_total"]), str(counts["procs_changed"])]
                             + [str(counts[m]) for m in METRICS] + [str(counts["net_total"])]), flush=True)
             if args.baseline:
                 for metric, target in targets(fx, verb).items():
