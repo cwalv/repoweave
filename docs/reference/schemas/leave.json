@@ -26,7 +26,7 @@
   },
   "definitions": {
     "BeforeConflictOutput": {
-      "description": "An entry of a branch's reflog.",
+      "description": "An entry of the VCS's log of a branch's moves (for git, its reflog).",
       "type": "object",
       "required": [
         "commit",
@@ -75,7 +75,7 @@
       ],
       "properties": {
         "before": {
-          "description": "Where the branch last stood on a commit without a conflict; absent where its reflog names none.",
+          "description": "Where the branch last stood on a commit without a conflict; absent where the VCS's log of its moves names none.",
           "anyOf": [
             {
               "$ref": "#/definitions/BeforeConflictOutput"

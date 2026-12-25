@@ -153,9 +153,9 @@ impl Twins {
     }
 }
 
-/// `text` with its conflicts as git writes them without a base, unlabelled,
+/// `text` with its conflicts as git writes them without a base, unlabeled,
 /// and each carriage return in sight.
-fn unlabelled(text: &str) -> String {
+fn unlabeled(text: &str) -> String {
     let mut out = String::new();
     let mut in_base = false;
     for line in text.split_terminator('\n') {
@@ -196,7 +196,7 @@ fn files(dir: &Path) -> BTreeMap<String, String> {
                 walk(top, &at, found);
             } else {
                 let text = String::from_utf8_lossy(&std::fs::read(&at).unwrap()).into_owned();
-                found.insert(path, unlabelled(&text));
+                found.insert(path, unlabeled(&text));
             }
         }
     }

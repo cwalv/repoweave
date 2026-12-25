@@ -488,7 +488,7 @@ Gates, scans, and summaries are tested like the code they guard:
 
 `scripts/ci-local.sh` with no argument is the full gate, and it is what CI
 and the release gate run; the pre-push hook runs its quick kinds (below). Its stages run lint-first: `fmt`,
-`clippy`, `model-build`, `doc`, `drift`, the two cross-target checks,
+`clippy`, `jj-build`, `model-build`, `doc`, `drift`, the two cross-target checks,
 `test-kinds`, then the suite stages, so a lint, drift or kind red is reported
 before any suite pass. Gates on one host are not queued: each starts at once,
 and the host shares itself out
@@ -513,7 +513,7 @@ homes left behind fail a tmpfs stage as on disk. Named tiers split the
 script:
 
 - `scripts/ci-local.sh --tier=fixup --reuses=<sha>` runs `fmt`, `clippy`,
-  `model-build`, `doc` and `drift` and no suite, for a commit that changes
+  `jj-build`, `model-build`, `doc` and `drift` and no suite, for a commit that changes
   only lint, formatting or comments (or is clippy's own `--fix` output) on a
   parent that passed a seat tier. The reuse of that parent's suite result is
   the caller's judgment; the line names the parent, and the full gate's
@@ -531,8 +531,8 @@ script:
   place. The `docs-readers` stage runs it with `--check` and fails on a list
   that no longer matches. A test that begins reading a page between two
   checks is missed by the docs tier and caught by the full gate.
-- `scripts/ci-local.sh --tier=seat` runs `fmt`, `clippy`, `model-build`,
-  `doc`, `drift`, `no-test-pause` and `test-inner`, for a seat that reports
+- `scripts/ci-local.sh --tier=seat` runs `fmt`, `clippy`, `jj-build`,
+  `model-build`, `doc`, `drift`, `no-test-pause` and `test-inner`, for a seat that reports
   before landing. `test-inner` is the suite without the binaries
   `TEST_INNER_EXCLUDED_BINARIES` names (`scenario`, `kill_matrix`,
   `tool_matrix`); a test pins that each name is a real binary and that the
@@ -556,7 +556,7 @@ its log never reads as a full gate's. `--tier` and `--stages` are refused
 together.
 
 `scripts/ci-local.sh --kinds=<kind>,...` runs the named kinds: `fmt`,
-`clippy`, `model-build`, `doc`, `drift`, `windows`, `apple`, `test-kinds`,
+`clippy`, `jj-build`, `model-build`, `doc`, `drift`, `windows`, `apple`, `test-kinds`,
 `unit`, `contract`, `e2e`, `e2e-content`, `doctest`, `stop-kinds`, `autocrlf`,
 `no-test-pause`, `kill-matrix`, `scenario-collisions` and `stop-crossing`. `unit`, `contract` and `e2e` are the suite through the
 `kind-<kind>` profiles of `.config/nextest.toml`; `autocrlf` is the
@@ -569,9 +569,18 @@ a run cut off by its bound or a signal, a refused run, a name that is no
 kind). It exits 0 only when every kind passed. `--kinds` is refused with
 `--tier` or `--stages`.
 
+`jj-build` is clippy, warnings denied, over every target of the build with the
+feature `jj-engine`, as it would ship and then with `test-pause`; `clippy` and
+the suite stages leave `src/jj` out. The `windows` stage lints the same build for
+`x86_64-pc-windows-gnu`, beside its check of git's build for
+`x86_64-pc-windows-msvc`: the jj build's dependencies compile C for the msvc
+target, which takes a Windows host, and `ci-checks.yml`'s `windows-check` job is
+that one. The kind `windows` is unrun where either target is missing, and red
+where either build is.
+
 `.githooks/pre-push` gates the tip of each pushed ref, once per distinct
 commit, with `scripts/ci-local.sh --kinds=fmt,clippy,model-build,doc,drift,unit`.
-The kinds it leaves out — `windows`, `apple`, `test-kinds`, `contract`, `e2e`,
+The kinds it leaves out — `jj-build`, `windows`, `apple`, `test-kinds`, `contract`, `e2e`,
 `doctest`, `stop-kinds`, `autocrlf` and `no-test-pause` — are GitHub's CI, which runs the
 full gate on every pushed commit; the hook's closing line names both lists. It
 gates the pushed commit, never the pushing tree, in a detached worktree outside
@@ -630,6 +639,27 @@ red, and so is a listed one that passed. The head of that script says what else
 is red and what a line of the list holds. `jj-suite.sh all` runs the parts cheapest
 first, and once one is red it does not start `kill_matrix` and `scenario`, and names
 them as not run; `--keep-going` runs every part whatever happens.
+
+The part `scenario` crosses one stop of each kind as well, from
+`tests/stop-kinds.tsv`, as the `stop-kinds` stage does on git's engine.
+
+`ci-checks.yml`'s `jj` job runs that suite on Linux on every commit, in four parts
+side by side, and counts as its other jobs do; a test holds that each test binary is
+in one part. Of the kinds above, `jj-build` and `windows` lint the jj build, `fmt` and
+`drift` read all source, and the job runs what `unit`, `contract`, `e2e` and
+`stop-kinds` run. The others say nothing about the jj engine:
+
+- `apple`: the macOS job's `jj-build` lints that build on a Mac.
+- `model-build` and `no-test-pause` look at nothing the engines differ in, and
+  `src/jj` has no doctest for `doctest`.
+- `test-kinds`: a kind takes whole binaries, and the tests its filter names one by one
+  are in both builds.
+- `doc` leaves the jj build's rustdoc links unread.
+- `autocrlf`, `e2e-content`, `kill-matrix`, `scenario-collisions` and `stop-crossing`
+  run on git's engine alone.
+
+On macOS the suite runs on the jj engine by hand, with `jj-suite.sh all`. On Windows it
+is only compiled: `jj-suite.sh` does not run there.
 
 A test that a `cfg` mark on the jj engine leaves out of one engine's build is not in that
 engine's run, so the judge cannot name it; `tests/one-engine-tests.tsv` names each such test or

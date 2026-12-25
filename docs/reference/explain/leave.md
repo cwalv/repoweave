@@ -3,8 +3,8 @@
 ## Purpose
 
 Stop using rwv, and jj, on repositories. What is left is git's own repository with
-its worktrees, usable with git alone: every branch, commit, file, edit, stash and
-setting of yours that stands is kept as it was.
+its worktrees, usable with git alone: every branch, commit, file, edit (those set
+aside too) and setting of yours that stands is kept as it was.
 
 Three things go for good:
 
@@ -73,8 +73,9 @@ Before anything is removed, for each repository: its checkouts; that jj's store
 does not open, where it does not; each branch made, with the commits on it by id,
 change id and description; what stays there and why; and each branch that is on a
 commit jj holds in conflict. git shows directories named `.jjconflict-*`
-there in place of the files, so the line gives the entry of the branch's reflog
-where it was before, which `git branch -f <branch> <entry>` puts it back on.
+there in place of the files, so the line gives the entry of the VCS's log of the
+branch's moves where it was before (for git, its reflog). The VCS can put the
+branch back on it (for git, `git branch -f <branch> <entry>`).
 
 Then one line for each repository left, with each `.jj` that was removed and the
 restore points that stay.

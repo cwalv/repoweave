@@ -368,6 +368,33 @@ pub(crate) fn let_go(
     Ok(kept)
 }
 
+/// The entries of which this repo keeps a part.
+pub(crate) fn kept_in(common_dir: &Path) -> Result<BTreeSet<String>, VcsError> {
+    let root = RwvRef::Log.prefix();
+    let refs = records::own_refs(&gix_at(common_dir)?, &root)?;
+    let ids = refs
+        .into_iter()
+        .map(|(name, _)| name[root.len()..].to_owned());
+    Ok(ids.collect())
+}
+
+/// The entries that took away a commit nothing but the log's refs holds here.
+pub(crate) fn last_holding(common_dir: &Path) -> Result<BTreeSet<String>, VcsError> {
+    let root = RwvRef::Log.prefix();
+    let refs = records::own_refs(&gix_at(common_dir)?, &root)?;
+    let mut replays = Replays::default();
+    for (_, held) in &refs {
+        replays.join(Replays::held_by(common_dir, held)?);
+    }
+    let mut found = BTreeSet::new();
+    for (name, held) in refs {
+        if last_to_reach(common_dir, &held, &replays)? {
+            found.insert(name[root.len()..].to_owned());
+        }
+    }
+    Ok(found)
+}
+
 /// Whether the published copy of `branch`, as last fetched, still holds a
 /// commit of `was` that the branch itself left behind.
 fn awaits_republish(

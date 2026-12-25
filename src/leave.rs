@@ -102,12 +102,12 @@ pub struct InConflictOutput {
     pub branch: String,
     pub commit: String,
     /// Where the branch last stood on a commit without a conflict; absent
-    /// where its reflog names none.
+    /// where the VCS's log of its moves names none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub before: Option<BeforeConflictOutput>,
 }
 
-/// An entry of a branch's reflog.
+/// An entry of the VCS's log of a branch's moves (for git, its reflog).
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct BeforeConflictOutput {
     pub commit: String,

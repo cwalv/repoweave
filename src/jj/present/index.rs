@@ -947,7 +947,7 @@ pub(in crate::jj) fn next_commit_version(
     };
     String::from_utf8(text(repo, id)?)
         .map(Some)
-        .map_err(|e| failed(format!("read {path} as staged"), e))
+        .map_err(|e| failed(format!("read {path} as the next commit holds it"), e))
 }
 
 /// Every file below `dir` of the checkout at `top`, by its path there.

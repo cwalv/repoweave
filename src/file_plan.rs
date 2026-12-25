@@ -23,7 +23,7 @@ pub struct FolderChange {
 
 /// The files of the disk with changes laid over them: a read answers with the
 /// change where there is one, and nothing reaches the disk before
-/// [`Self::write`].
+/// `write`.
 #[derive(Debug, Default)]
 pub struct Draft {
     given: BTreeMap<PathBuf, Vec<u8>>,

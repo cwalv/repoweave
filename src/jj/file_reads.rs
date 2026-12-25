@@ -24,6 +24,7 @@ pub(super) mod count {
     }
 
     /// What `verb` returned, and the files read meanwhile.
+    #[cfg(unix)]
     pub(in crate::jj) fn during<T>(verb: impl FnOnce() -> T) -> (T, Vec<PathBuf>) {
         ALL.take();
         let done = verb();

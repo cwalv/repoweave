@@ -312,8 +312,10 @@ reviewer should read a green build as having already answered them.
 3. **Spawning git from scratch.** The same gate refuses
    `Command::new("git")` outside the git backend's module.
 4. **Building a path out of git's on-disk layout.** The same gate
-   refuses `.git`-shaped path construction outside the git backend's module, and
-   names the helper to call instead. These three gate rules stop at the
+   refuses `.git`-shaped path construction outside an engine, a module that
+   implements `Vcs` with every file below it, and names the helper to call
+   instead. Git's own words in printed text are refused outside the engines
+   the same way. These gate rules stop at the
    first test module, under any name: a `#[cfg(test)]` module may build
    a concrete backend.
 5. **Naming the remote.** Two halves, both the compiler's. A remote

@@ -1603,9 +1603,17 @@ pub fn run_remove(
     if let Some(plan) = plan {
         let checkout = ctx.active_path().join(repo_path.as_path());
         let deleted = plan.removes_anything();
+        let store = views.store_handle(vcs.as_ref(), &checkout).ok();
+        let store = store.map(|store| store.shared_dir().to_path_buf());
+        let going = store
+            .as_deref()
+            .and_then(|store| crate::undo::goes_with_store(ctx.primary_path(), store));
         plan.perform(vcs.as_ref(), views, &repo_path, None)?;
         if deleted {
             eprintln!("Deleted '{}'", checkout.display());
+        }
+        if let Some(said) = going.filter(|_| store.is_some_and(|store| !store.exists())) {
+            eprintln!("rwv: {said}");
         }
     }
 

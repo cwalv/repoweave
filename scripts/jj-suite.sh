@@ -8,7 +8,8 @@
 # The parts are --lib and --test <binary>, or `all`; without one, it is a single nextest run. They
 # run cheapest first, and the costly two, kill_matrix and scenario, are not started once a part
 # before them is red: they are named as NOT RUN, and the exit is that of a red. --keep-going runs
-# every part whatever happens, for a whole picture.
+# every part whatever happens, for a whole picture. The part scenario also crosses the stops
+# tests/stop-kinds.tsv names, one of each kind, as the gate's stop-kinds stage does on git.
 #
 # Runs on Linux and macOS, from the gate's cleared environment (scripts/stage-env.sh) with a
 # fresh HOME holding the gate's identity; what this script sets for itself passes. Logs go to
@@ -25,7 +26,7 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ $# -gt 0 ] || { sed -n '2,16p' "$0"; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,17p' "$0"; exit 2; }
 case "$(uname -s)" in
   Darwin) system=macos ;;
   Linux) system=linux ;;
@@ -53,10 +54,10 @@ features=test-pause; [ "$engine" = jj ] && features=jj-engine,test-pause
 . "$repo/scripts/stage-env.sh"
 stage_env "$tmp"
 cd "$repo" || exit 1
-parts=0 red=0 ran= not_run=()
+parts=0 red=0 ran= not_run=() crossing=()
 run() {
   local log; log=$out/suite-$engine-$(date +%H%M%S)-$((parts += 1)).log
-  nice -n 10 "${stage_cleared[@]}" cargo nextest run --config-file .config/nextest.toml --release --features "$features" \
+  nice -n 10 "${stage_cleared[@]}" ${crossing[@]+"${crossing[@]}"} cargo nextest run --config-file .config/nextest.toml --release --features "$features" \
     --no-fail-fast --status-level all --final-status-level fail ${threads:+--test-threads "$threads"} "$@" > "$log" 2>&1
   python3 -I "$repo/scripts/jj-judge.py" "${judge[@]}" "$log"
   case $? in
@@ -103,6 +104,7 @@ else
   part vcs doctor sync ${others[@]+"${others[@]}"}
   part docs integrations process weave
   part kill_matrix
+  crossing=(RWV_STOP_CROSSING=chosen "RWV_STOP_CHOSEN=$repo/tests/stop-kinds.tsv")
   part scenario
 fi
 if [ ${#not_run[@]} -gt 0 ]; then

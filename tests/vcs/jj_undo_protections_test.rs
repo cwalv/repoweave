@@ -3,6 +3,7 @@
 //! back, and what every repo holds before the first one changes.
 
 use super::jj_log_test::{entries_of, primary, project, run, run_ok};
+use super::jj_undo_test::{at_primary, refused, said};
 use super::jj_write_race_test::{git, ok, write, Landing, APP};
 use crate::common::cli::describe;
 use crate::common::pause::Paused;
@@ -167,4 +168,40 @@ fn what_an_undo_needs_is_held_in_every_repo_before_one_changes() {
     for (store, original) in &originals {
         git(store, &["cat-file", "-e", original]);
     }
+}
+
+#[test]
+fn a_removal_of_the_clone_names_the_entry_whose_undo_goes_with_it_and_no_undo_offers_it() {
+    let l = Landing::new();
+    let at_home = |args: &[&str]| at_primary(&l, args);
+    ok(&at_home(&[
+        "workweave",
+        "delete",
+        "seat",
+        "--discard-unlanded",
+    ]));
+    let delete = last_id(&l, "workweave delete");
+    ok(&at_home(&["restore-point", "drop", APP, "--all"]));
+
+    let remove = ["member", "remove", APP, "--delete", "--discard-unpublished"];
+    let removed = at_home(&remove);
+
+    ok(&removed);
+    assert!(!l.app.exists());
+    let removed = said(&removed);
+    let lines: Vec<_> = removed
+        .lines()
+        .filter(|line| line.contains("could have brought back"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{removed}");
+    assert!(lines[0].contains("goes with the clone"), "{removed}");
+    let named = format!("(log entry {delete})");
+    assert!(lines[0].contains(&named), "{removed}");
+    assert_eq!(lines[0].matches("log entry").count(), 1, "{removed}");
+    let list = said(&at_home(&["undo", "--list"]));
+    let of_it = list.split_once(&delete).unwrap().1;
+    let state = of_it.lines().nth(2).unwrap();
+    assert!(state.contains("cannot be undone"), "{list}");
+    let undo = refused(&at_home(&["undo"]), "not-undone");
+    assert!(!undo.contains(&format!("rwv undo {delete}")), "{undo}");
 }

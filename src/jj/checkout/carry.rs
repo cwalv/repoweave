@@ -319,7 +319,7 @@ fn plan(
             put(&mut target.files, &path.path, file.as_ref());
         }
     }
-    whole::refuse_unhonoured(git, &now, &target)?;
+    whole::refuse_unhonored(git, &now, &target)?;
     for way in whole::in_the_way(at.dir, &now, &target) {
         if !held.iter().any(|h| h.path == way.path) {
             held.push(way);
@@ -948,7 +948,7 @@ impl JjCheckout {
                 put(&mut target.files, path, to);
                 put(&mut target.recs, path, to.cloned().map(Rec::Entry).as_ref());
             }
-            whole::refuse_unhonoured(&repo, &before, &target)?;
+            whole::refuse_unhonored(&repo, &before, &target)?;
             for way in whole::in_the_way(&self.dir, &before, &target) {
                 if !in_the_way.iter().any(|h| h.path == way.path) {
                     in_the_way.push(way);

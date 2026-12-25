@@ -208,7 +208,7 @@ pub(super) enum NotWritten {
     /// next call on the store tries again.
     NotPutBack {
         failed: VcsError,
-        left: VcsError,
+        left: Box<VcsError>,
     },
 }
 

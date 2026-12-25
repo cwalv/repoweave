@@ -506,6 +506,7 @@ pub fn dc10_store_destroy() -> Scenario {
                 &["member", "remove", &app, "--delete", "--project", "proj"],
             )
             .expect(Exit::Succeeds)
+            .may_strand(&[Repo::App])
             .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
         ],
     )

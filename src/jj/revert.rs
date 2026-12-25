@@ -47,7 +47,7 @@ pub(super) struct Undo<'a> {
     /// changes: off the one, and onto the other.
     pub(super) changes: &'a [Change],
     /// `of` never finished: some of it may be undone already, and a stop in a
-    /// checkout it names is its own, to be cancelled.
+    /// checkout it names is its own, to be canceled.
     pub(super) unfinished: bool,
     /// The checkouts the caller removes before this is written, and those it
     /// makes after.
@@ -697,7 +697,7 @@ fn judge_files(home: &Session, b: &mut Bring) -> Result<Vec<EditsDropped>, NotRe
     let state = index::open(&git)?;
     let mut converter = Converter::of_files(&git, &left, &gains)?;
     for path in writes.iter().filter(|path| gains.contains_key(*path)) {
-        converter.refuse_unhonoured(path, gains[path])?;
+        converter.refuse_unhonored(path, gains[path])?;
     }
     let moved = match b.kept.is_empty() {
         true => None,
@@ -2126,7 +2126,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unfinished_entrys_own_stop_is_cancelled_and_its_files_kept() {
+    fn an_unfinished_entrys_own_stop_is_canceled_and_its_files_kept() {
         let f = Fixture::new();
         let seat = f.checkout("seat");
         let (mine, entry) = stopped_and_half_resolved(&f, &seat);

@@ -5703,6 +5703,10 @@ fn delete_workweave_inner_at(
         },
         discard_unpublished,
     )?;
+    if let Some(record) = &lost_operation {
+        crate::undo::ends_with_its_workweave(ws_root, &workweave_dir, record)?;
+        crate::test_pause::point("workweave-delete-operation-ended");
+    }
 
     let feature = feature_of(views, ws_root, project, &workweave_dir)?.filter(|(branch, _)| {
         views
@@ -5954,6 +5958,27 @@ fn delete_workweave_inner_at(
         ));
     }
 
+    if let Some(record) = &lost_operation {
+        crate::undo::goes_for_good(&format!(
+            "the `rwv {}` that was stopped in {} ended with it",
+            crate::op_state::verb_words(record.verb),
+            workweave_dir.display()
+        ))?;
+        for leased in record
+            .target
+            .iter()
+            .map(|t| t.as_path().to_path_buf())
+            .chain(
+                record
+                    .take_in
+                    .iter()
+                    .flat_map(crate::op_state::TakeInRecord::in_place_workspaces),
+            )
+        {
+            crate::op_state::clear_lease_owned_by(&leased, &workweave_dir);
+        }
+    }
+
     // Remove the workweave directory itself. A process's working directory
     // is an open handle on Windows, and `land --retire` drives this
     // delete standing inside the workweave — the removal then fails with a
@@ -6015,21 +6040,6 @@ fn delete_workweave_inner_at(
              prune the stale entry",
             name.as_str()
         );
-    }
-    if let Some(record) = &lost_operation {
-        for leased in record
-            .target
-            .iter()
-            .map(|t| t.as_path().to_path_buf())
-            .chain(
-                record
-                    .take_in
-                    .iter()
-                    .flat_map(crate::op_state::TakeInRecord::in_place_workspaces),
-            )
-        {
-            crate::op_state::clear_lease_owned_by(&leased, &workweave_dir);
-        }
     }
     views.waited();
 

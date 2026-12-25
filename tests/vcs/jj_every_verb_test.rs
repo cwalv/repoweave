@@ -931,8 +931,24 @@ struct Judged {
     text: String,
 }
 
+/// Whether every repo `entry` changed is here and keeps its part of it.
+fn is_kept(f: &Fixture, entry: &Value) -> bool {
+    let id = entry["head"]["id"].as_str().unwrap();
+    let rounds = entry["rounds"].as_array().unwrap();
+    let mut changes = rounds.iter().flat_map(|r| r["changes"].as_array().unwrap());
+    changes.all(|change| match change["repo"].as_str() {
+        Some(repo) => {
+            let home = f.primary().join(repo);
+            let part = format!("refs/rwv/log/{id}");
+            home.join(".git").exists() && !git(&home, &["for-each-ref", &part]).is_empty()
+        }
+        None => true,
+    })
+}
+
 /// `rwv undo` with no id does not go past `entry`, whose verb it does not
-/// undo: it names that and the one of `earlier` it would come to.
+/// undo: it names that and the newest of `earlier` that every
+/// repo of it still keeps.
 fn assert_not_passed(case: &Case, at: &Path, entry: &Value, earlier: &[Value]) {
     let stood = world(&case.f);
     let out = case.f.l.rwv(&["undo"]).current_dir(at).output().unwrap();
@@ -945,7 +961,8 @@ fn assert_not_passed(case: &Case, at: &Path, entry: &Value, earlier: &[Value]) {
     let taken_back: Vec<&Value> = earlier.iter().map(|e| &e["head"]["takes_back"]).collect();
     let mut before = earlier.iter().filter(here).filter(|e| {
         let is_taken_back = taken_back.contains(&&e["head"]["id"]);
-        !is_not_undone(e) && e["head"]["takes_back"].is_null() && !is_taken_back
+        let is_ended = e["head"]["takes_back"].is_null() && !is_taken_back;
+        !is_not_undone(e) && is_ended && is_kept(&case.f, e)
     });
     match before.next_back() {
         Some(before) => {

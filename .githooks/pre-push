@@ -79,7 +79,7 @@ EOF
 # The quick kinds run here; GitHub's CI runs the full gate, the kinds below
 # included.
 hook_kinds=fmt,clippy,model-build,doc,drift,unit
-ci_only_kinds=windows,apple,test-kinds,contract,e2e,doctest,stop-kinds,autocrlf,no-test-pause
+ci_only_kinds=jj-build,windows,apple,test-kinds,contract,e2e,doctest,stop-kinds,autocrlf,no-test-pause
 
 # Git exports GIT_DIR to a hook run from a linked worktree. Every git below
 # that runs in a gate folder would otherwise act on the pushing checkout.

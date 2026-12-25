@@ -2,6 +2,7 @@
 
 use crate::refusal::RefusalKind;
 use crate::workspace::WorkspaceContext;
+use std::path::Path;
 
 /// What `rwv undo` was asked to do.
 pub struct Request {
@@ -55,7 +56,7 @@ pub(crate) fn changes_something() -> anyhow::Result<()> {
 /// Make `write`, which leaves `new` at `path`, said to the running verb's log
 /// entry first.
 pub(crate) fn file_changes(
-    path: &std::path::Path,
+    path: &Path,
     new: &[u8],
     write: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
@@ -70,7 +71,7 @@ pub(crate) fn file_changes(
 
 /// Have the running verb hold `workweave` in the log, which it makes or removes,
 /// and not the workspace it was typed in.
-pub(crate) fn writes_only_in(workweave: &std::path::Path) {
+pub(crate) fn writes_only_in(workweave: &Path) {
     #[cfg(feature = "jj-engine")]
     crate::oplog::running::writes_only_in(workweave);
     #[cfg(not(feature = "jj-engine"))]
@@ -96,6 +97,49 @@ pub(crate) fn aborted(op: &crate::op_state::ResolvedOwner) -> anyhow::Result<()>
     #[cfg(not(feature = "jj-engine"))]
     let _ = op;
     Ok(())
+}
+
+/// Have the log hold nothing open of the operation `record` in `workweave`,
+/// whose project checkout is gone: the delete of the workweave is its end.
+pub(crate) fn ends_with_its_workweave(
+    primary: &Path,
+    workweave: &Path,
+    record: &crate::op_state::OwnerRecord,
+) -> anyhow::Result<()> {
+    #[cfg(feature = "jj-engine")]
+    if crate::engine::running() == crate::engine::Engine::Jj {
+        let verb = crate::op_state::verb_words(record.verb);
+        let why = format!(
+            "the project's checkout was gone from the workweave `rwv {verb}` was stopped in, and \
+             `rwv workweave delete` ended it there; what it had done until then stands"
+        );
+        crate::jj::undo::end_lost(primary, workweave, &why)?;
+    }
+    #[cfg(not(feature = "jj-engine"))]
+    let _ = (primary, workweave, record);
+    Ok(())
+}
+
+/// Have the running verb's entry say `text` of what an undo of it does not
+/// bring back.
+pub(crate) fn goes_for_good(text: &str) -> anyhow::Result<()> {
+    #[cfg(feature = "jj-engine")]
+    crate::oplog::running::note("", text)?;
+    #[cfg(not(feature = "jj-engine"))]
+    let _ = text;
+    Ok(())
+}
+
+/// That what an undo could bring back goes with the store at `store`, where
+/// nothing but the log holds it there.
+pub(crate) fn goes_with_store(primary: &Path, store: &Path) -> Option<String> {
+    #[cfg(feature = "jj-engine")]
+    if crate::engine::running() == crate::engine::Engine::Jj {
+        return logged::goes_with_store(primary, store);
+    }
+    #[cfg(not(feature = "jj-engine"))]
+    let _ = (primary, store);
+    None
 }
 
 /// Drop each log entry this release cannot read that counts as open here, and
@@ -168,6 +212,23 @@ mod logged {
         )
     }
 
+    pub(super) fn goes_with_store(primary: &Path, store: &Path) -> Option<String> {
+        let of = match undo::last_held_in(primary, store) {
+            Ok(entries) if entries.is_empty() => return None,
+            Ok(entries) => {
+                let each = entries.iter().map(|e| {
+                    let id = &e.head.id;
+                    format!("`{}` (log entry {id})", line_of(e))
+                });
+                each.collect::<Vec<_>>().join(", ")
+            }
+            Err(e) => format!("the verbs run here, which cannot be told ({e:#}),"),
+        };
+        Some(format!(
+            "what `rwv undo` could have brought back of {of} goes with the clone"
+        ))
+    }
+
     struct Seen {
         /// Newest first.
         entries: Vec<Entry>,
@@ -218,7 +279,7 @@ mod logged {
             let seen = see(&primary)?;
             let of = match &target {
                 Some(id) => named(&primary, &seen, id)?,
-                None => newest(&seen, &here)?,
+                None => newest(&primary, &seen, &here)?,
             };
             target.get_or_insert_with(|| of.head.id.clone());
             match take_back(
@@ -250,14 +311,21 @@ mod logged {
         if seen.entries.is_empty() && seen.unreadable.is_empty() {
             outln!("the operation log is empty");
         }
+        let mut kept = undo::Kept::default();
         for entry in &seen.entries {
             let state = match &seen.states[&entry.head.id] {
                 State::Open => "not finished".to_owned(),
                 State::Stopped => "stopped".to_owned(),
-                State::Ended => match entry.not_undone() {
-                    Some(why) => format!("done; cannot be undone: {why}"),
-                    None => "done".to_owned(),
-                },
+                State::Ended => {
+                    let why = match entry.not_undone() {
+                        Some(why) => Some(why.to_owned()),
+                        None => kept.lost(primary, entry)?.map(|lost| lost.to_string()),
+                    };
+                    match why {
+                        Some(why) => format!("done; cannot be undone: {why}"),
+                        None => "done".to_owned(),
+                    }
+                }
                 State::GoingBack { by } => format!("being taken back by {by}"),
                 State::TakenBack { by } => format!("taken back by {by}"),
             };
@@ -285,14 +353,22 @@ mod logged {
             && !undo::changes_nothing(entry)
     }
 
-    fn newest<'a>(seen: &'a Seen, here: &str) -> anyhow::Result<&'a Entry> {
+    fn newest<'a>(primary: &Path, seen: &'a Seen, here: &str) -> anyhow::Result<&'a Entry> {
         let of_here = |e: &&Entry| e.who.workspace == here;
         let is_first = |e: &&Entry| e.not_undone().is_some() || stands(seen, e);
-        let mut own = seen.entries.iter().filter(of_here).filter(is_first);
+        let own = seen.entries.iter().filter(of_here).filter(is_first);
         let passed = own.clone().take_while(|e| e.not_undone().is_some());
         let passed: Vec<&Entry> = passed.collect();
         if !passed.is_empty() {
-            refuse_to_pass(&passed, own.nth(passed.len()))?;
+            let mut kept = undo::Kept::default();
+            let mut before = None;
+            for entry in own.skip(passed.len()) {
+                if kept.lost(primary, entry)?.is_none() {
+                    before = Some(entry);
+                    break;
+                }
+            }
+            refuse_to_pass(&passed, before)?;
         }
         let mut standing = seen.entries.iter().filter(|e| stands(seen, e));
         if let Some(found) = standing.clone().find(of_here) {

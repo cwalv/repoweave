@@ -64,7 +64,7 @@ rwv explain <verb> --schema
 
 ### Stop using rwv
 
-- **leave** — stop using rwv and jj on repositories, and keep every branch, commit, edit and stash (`--json` available)
+- **leave** — stop using rwv and jj on repositories, and keep every branch, commit and edit, those set aside too (`--json` available)
 
 ### Agents and scripting
 

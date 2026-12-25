@@ -769,7 +769,7 @@ pub enum Commands {
 
     /// Take back the last finished verb, or the one a log entry names
     ///
-    /// Without <ENTRY>, the newest finished verb this workspace ran that is not taken back yet.
+    /// With no entry named, the newest finished verb this workspace ran that is not taken back yet.
     /// Every repo and file it changed goes back to how it was before it, or none does. An undo is
     /// an entry of the log too: undoing that one does the verb again. A verb that is not finished
     /// is ended by its `--continue` or by `rwv abort`.

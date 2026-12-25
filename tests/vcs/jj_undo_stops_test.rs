@@ -273,3 +273,161 @@ fn a_conflict_the_person_concluded_with_a_commit_of_their_own_is_kept_and_said_s
     assert!(points.contains(&mine), "{points}\n{said}");
     assert!(said.contains("resolved by hand"), "{said}");
 }
+
+/// `rwv workweave delete` of the seat, run in the primary.
+const DELETE: [&str; 5] = [
+    "workweave",
+    "delete",
+    "seat",
+    "--discard-uncommitted",
+    "--discard-unlanded",
+];
+
+/// A landing that stopped in its seat, whose project checkout is then removed
+/// by hand and the member's own rebase abandoned.
+fn stopped_with_its_project_gone() -> Landing {
+    let l = conflicting().l;
+    assert!(!run(&l, &["land"]).status.success());
+    std::fs::remove_dir_all(l.seat.join("projects/proj")).unwrap();
+    git(&l.seat.join(APP), &["rebase", "--abort"]);
+    l
+}
+
+/// What `rwv undo --list` says of the entry `id`.
+fn listed(l: &Landing, id: &str) -> String {
+    let list = describe(&run_in(l, &primary(l), &["undo", "--list"]));
+    let of_it = list.split_once(id).unwrap_or_else(|| panic!("{list}")).1;
+    of_it.lines().take(3).collect::<Vec<_>>().join("\n")
+}
+
+#[track_caller]
+fn assert_ended_with_its_workweave(l: &Landing, landing: &str) {
+    assert!(!l.seat.exists());
+    let said = listed(l, landing);
+    assert!(said.contains("done; cannot be undone"), "{said}");
+    assert!(said.contains("`rwv workweave delete` ended it"), "{said}");
+    let undo = run_in(l, &primary(l), &["undo", landing]);
+    assert!(!undo.status.success(), "{}", describe(&undo));
+    assert!(
+        describe(&undo).contains("not-undone"),
+        "{}",
+        describe(&undo)
+    );
+    write(&l.app, "a.txt", "after\n");
+    git(&l.app, &["commit", "-qam", "after"]);
+    let lock = run_in(l, &primary(l), &["lock", "--commit"]);
+    assert!(lock.status.success(), "{}", describe(&lock));
+}
+
+#[test]
+fn a_stopped_landing_whose_project_checkout_is_gone_ends_with_its_workweave() {
+    let l = stopped_with_its_project_gone();
+    let landing = land_entry(&l);
+
+    let delete = run_in(&l, &primary(&l), &DELETE);
+    assert!(delete.status.success(), "{}", describe(&delete));
+
+    assert_ended_with_its_workweave(&l, &landing);
+}
+
+#[test]
+fn the_undo_of_that_delete_brings_the_workweave_back_and_says_the_landing_is_not() {
+    let l = stopped_with_its_project_gone();
+    let landing = land_entry(&l);
+    let seat = git(&l.seat.join(APP), &["rev-parse", "HEAD"]);
+    let delete = run_in(&l, &primary(&l), &DELETE);
+    assert!(delete.status.success(), "{}", describe(&delete));
+
+    let undo = run_in(&l, &primary(&l), &["undo"]);
+    let said = describe(&undo);
+
+    assert!(undo.status.success(), "{said}");
+    let left = said
+        .split_once("not put back:")
+        .unwrap_or_else(|| panic!("{said}"))
+        .1;
+    assert!(
+        left.contains("the `rwv land` that was stopped in"),
+        "{said}"
+    );
+    assert_eq!(git(&l.seat.join(APP), &["rev-parse", "HEAD"]), seat);
+    assert!(!l.seat.join(".rwv-op").exists());
+    assert!(listed(&l, &landing).contains("cannot be undone"));
+    let delete = run_in(&l, &primary(&l), &DELETE);
+    assert!(delete.status.success(), "{}", describe(&delete));
+    assert_ended_with_its_workweave(&l, &landing);
+}
+
+#[test]
+fn a_delete_killed_as_it_ends_a_landing_is_run_again_and_ends_both() {
+    let l = stopped_with_its_project_gone();
+    let delete = run_in(&l, &primary(&l), &DELETE);
+    assert!(delete.status.success(), "{}", describe(&delete));
+    let entry = entries_of(&l).pop().unwrap();
+    let rounds = entry["rounds"].as_array().unwrap().iter();
+    let changes: usize = rounds.map(|r| r["changes"].as_array().unwrap().len()).sum();
+    let kills = [
+        ("workweave-delete-operation-ended", None),
+        ("log-at-a-change", Some(1)),
+        ("log-at-a-change", Some(changes - 1)),
+        ("log-at-a-change", Some(changes)),
+        ("log-round-ended", None),
+    ];
+    for (point, number) in kills {
+        let l = stopped_with_its_project_gone();
+        let landing = land_entry(&l);
+        let mut delete = l.rwv(&DELETE);
+        delete.current_dir(primary(&l));
+        match number {
+            Some(number) => delete.env("RWV_TEST_PAUSE_IN", number.to_string()),
+            None => delete.env_remove("RWV_TEST_PAUSE_IN"),
+        };
+        let at = primary(&l).parent().unwrap().join("held-delete");
+        let held = Paused::spawn(delete, point, &at).unwrap_or_else(|e| panic!("{e}"));
+        held.kill();
+
+        let again = run_in(&l, &primary(&l), &DELETE);
+
+        let when = format!("{point} {number:?}: {}", describe(&again));
+        assert!(!l.seat.exists(), "{when}");
+        assert!(!primary(&l).join(".rwv-op-lease").exists(), "{when}");
+        assert_ended_with_its_workweave(&l, &landing);
+    }
+}
+
+#[test]
+fn a_landing_killed_before_its_project_checkout_went_ends_with_its_workweave() {
+    let l = Landing::new();
+    let held = l.held_at("store-published");
+    let landing = land_entry(&l);
+    held.kill();
+    std::fs::remove_dir_all(l.seat.join("projects/proj")).unwrap();
+
+    let delete = run_in(&l, &primary(&l), &DELETE);
+    assert!(delete.status.success(), "{}", describe(&delete));
+
+    assert_ended_with_its_workweave(&l, &landing);
+}
+
+#[test]
+fn a_landing_that_runs_or_that_an_abort_puts_back_is_not_ended_by_a_delete() {
+    let l = conflicting().l;
+    assert!(!run(&l, &["land"]).status.success());
+    let stopped = land_entry(&l);
+    git(&l.seat.join(APP), &["rebase", "--abort"]);
+    let delete = run_in(&l, &primary(&l), &DELETE);
+    assert!(!delete.status.success(), "{}", describe(&delete));
+    assert!(listed(&l, &stopped).contains("stopped"));
+
+    let l = Landing::new();
+    let held = l.held_at("store-published");
+    let runs = land_entry(&l);
+    std::fs::remove_dir_all(l.seat.join("projects/proj")).unwrap();
+    let delete = run_in(&l, &primary(&l), &DELETE);
+    let said = describe(&delete);
+    assert!(!delete.status.success(), "{said}");
+    assert!(said.contains("is not finished"), "{said}");
+    assert!(listed(&l, &runs).contains("not finished"));
+    assert!(l.seat.join(APP).exists());
+    drop(held.kill());
+}

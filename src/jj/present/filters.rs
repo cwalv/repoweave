@@ -115,7 +115,7 @@ struct Attributes {
     /// One gix does not convert as git does.
     encoding: Option<Encoding>,
     /// An attribute no conversion here is git's for.
-    unhonoured: Option<String>,
+    unhonored: Option<String>,
     encoded: Option<String>,
     driver: Option<gix::filter::plumbing::Driver>,
     line_ends: eol::AttributesDigest,
@@ -258,7 +258,7 @@ impl<'r> Converter<'r> {
         let line_ends = line_ends([crlf, text], named(line_end).as_deref(), eol_config);
         let encoded = named(encoding);
         let ident = ident == StateRef::Set;
-        let (encoding, unhonoured) = match (encoding, named(encoding)) {
+        let (encoding, unhonored) = match (encoding, named(encoding)) {
             (StateRef::Unspecified, _) => (None, None),
             (_, Some(name)) => match Utf::named(&name) {
                 Some(utf) => (Some(Encoding::Utf(utf, name)), None),
@@ -275,7 +275,7 @@ impl<'r> Converter<'r> {
             .cloned();
         Ok(Attributes {
             encoding,
-            unhonoured,
+            unhonored,
             encoded,
             driver,
             line_ends,
@@ -285,12 +285,12 @@ impl<'r> Converter<'r> {
 
     /// Refuse to write `path`, which git stores as `id`, where an attribute
     /// converts it as nothing here does, or git itself cannot.
-    pub(in crate::jj) fn refuse_unhonoured(
+    pub(in crate::jj) fn refuse_unhonored(
         &mut self,
         path: &str,
         (mode, id): (Mode, gix::ObjectId),
     ) -> Result<(), VcsError> {
-        self.honoured(path)?;
+        self.honored(path)?;
         if is_file(mode) && self.asks_git(path)? {
             let stored = index::text(&self.git, id)?;
             self.written(path, &stored)?;
@@ -342,9 +342,9 @@ impl<'r> Converter<'r> {
         }
     }
 
-    fn honoured(&mut self, path: &str) -> Result<Attributes, VcsError> {
+    fn honored(&mut self, path: &str) -> Result<Attributes, VcsError> {
         let attributes = self.attributes_of(path)?;
-        match &attributes.unhonoured {
+        match &attributes.unhonored {
             Some(name) => Err(failed(
                 format!("convert {path} as git does"),
                 format!("its attribute {name} is one rwv does not apply"),
@@ -355,7 +355,7 @@ impl<'r> Converter<'r> {
 
     /// Whether git may write `path` otherwise than it stores it.
     pub(in crate::jj) fn rewrites(&mut self, path: &str) -> Result<bool, VcsError> {
-        let attributes = self.honoured(path)?;
+        let attributes = self.honored(path)?;
         let line_end = attributes.line_ends.to_eol(self.options.eol_config);
         Ok(attributes.encoded.is_some()
             || attributes.ident
@@ -367,7 +367,7 @@ impl<'r> Converter<'r> {
     pub(in crate::jj) fn stores_otherwise(&mut self, path: &str) -> Result<bool, VcsError> {
         let attributes = self.attributes_of(path)?;
         Ok(attributes.encoded.is_some()
-            || attributes.unhonoured.is_some()
+            || attributes.unhonored.is_some()
             || attributes.ident
             || attributes.driver.is_some()
             || attributes.line_ends != eol::AttributesDigest::Binary)
@@ -405,13 +405,13 @@ impl<'r> Converter<'r> {
     }
 
     pub(in crate::jj) fn runs_a_program(&mut self, path: &str) -> Result<bool, VcsError> {
-        Ok(self.honoured(path)?.driver.is_some() || self.asks_git(path)?)
+        Ok(self.honored(path)?.driver.is_some() || self.asks_git(path)?)
     }
 
     /// Whether gix reads `path` otherwise than git, or not at all.
     pub(in crate::jj) fn gix_misreads(&mut self, path: &str) -> Result<bool, VcsError> {
         let attributes = self.attributes_of(path)?;
-        Ok(attributes.encoding.is_some() || attributes.unhonoured.is_some())
+        Ok(attributes.encoding.is_some() || attributes.unhonored.is_some())
     }
 
     /// What git stores for the file `path`, which holds `from`.
@@ -421,7 +421,7 @@ impl<'r> Converter<'r> {
         mut from: &mut dyn Read,
     ) -> Result<Vec<u8>, VcsError> {
         let what = format!("store {path} as git does");
-        let attributes = self.honoured(path)?;
+        let attributes = self.honored(path)?;
         let decoded = match &attributes.encoding {
             Some(encoding) => {
                 let bytes = self.driven(path, &attributes, driver::Operation::Clean, from)?;
@@ -505,7 +505,7 @@ impl<'r> Converter<'r> {
         stored: &[u8],
     ) -> Result<Vec<u8>, VcsError> {
         let what = format!("write {path} as git does");
-        let attributes = self.honoured(path)?;
+        let attributes = self.honored(path)?;
         if let Some(encoding) = &attributes.encoding {
             let not_text = || failed(&what, "what git stores for it is not UTF-8");
             let text = std::str::from_utf8(stored).map_err(|_| not_text())?;

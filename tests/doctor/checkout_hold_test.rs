@@ -19,14 +19,17 @@ struct Weave {
     root: PathBuf,
     #[cfg(unix)]
     hooks: PathBuf,
+    #[cfg(any(unix, not(feature = "jj-engine")))]
     scratch: PathBuf,
 }
 
 impl Weave {
+    #[cfg(any(unix, not(feature = "jj-engine")))]
     fn project(&self) -> PathBuf {
         self.root.join("projects").join(PROJECT)
     }
 
+    #[cfg(any(unix, not(feature = "jj-engine")))]
     fn lib(&self) -> PathBuf {
         common::under(&self.root, LIB)
     }
@@ -40,6 +43,7 @@ impl Weave {
     }
 
     /// The lock moved past: the member holds a commit the lock does not pin.
+    #[cfg(any(unix, not(feature = "jj-engine")))]
     fn member_moves(&self) {
         let lib = self.lib();
         let more = lib.join("more.txt");
@@ -124,6 +128,7 @@ fn weave() -> Weave {
         root,
         #[cfg(unix)]
         hooks,
+        #[cfg(any(unix, not(feature = "jj-engine")))]
         scratch,
     };
     let out = weave.run(&["doctor"]);

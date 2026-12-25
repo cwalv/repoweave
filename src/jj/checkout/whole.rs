@@ -337,7 +337,7 @@ pub(super) fn in_the_way(dir: &Path, from: &State, to: &State) -> Vec<Held> {
 
 /// Refuse to bring the files from `from` to `to` where one would be written
 /// otherwise than git writes it.
-pub(super) fn refuse_unhonoured(
+pub(super) fn refuse_unhonored(
     repo: &gix::Repository,
     from: &State,
     to: &State,
@@ -351,7 +351,7 @@ pub(super) fn refuse_unhonoured(
     let to_write = differing(&from.files, &to.files);
     let mut converter = Converter::of_files(repo, &entries(from)?, &entries(to)?)?;
     for path in to_write.iter().filter(|path| to.files.contains_key(*path)) {
-        converter.refuse_unhonoured(path, entry(&to.files[path])?)?;
+        converter.refuse_unhonored(path, entry(&to.files[path])?)?;
     }
     Ok(())
 }

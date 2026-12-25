@@ -40,7 +40,7 @@ impl std::fmt::Display for Engine {
     }
 }
 
-/// The engine this process runs on. Until [`choose`] it is this build's own,
+/// The engine this process runs on. Until `choose` it is this build's own,
 /// which finds the workspace the choice depends on and writes nothing there.
 pub fn running() -> Engine {
     CHOSEN.get().copied().unwrap_or_else(Engine::of_this_build)

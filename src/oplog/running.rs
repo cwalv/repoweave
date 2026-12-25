@@ -314,6 +314,28 @@ fn open_in(log: &Log, workspace: &str) -> anyhow::Result<Option<Entry>> {
     }))
 }
 
+/// End the entry of the operation recorded in `owner`, which nothing can go on
+/// with or put back, and have it say `why`. One whose verb runs stays open.
+pub(crate) fn end_lost(log: &Log, owner: &Path, why: &str) -> anyhow::Result<Option<Entry>> {
+    let owner = spelled(owner);
+    let of_it = |open: OpenEntry| match open {
+        OpenEntry::Entry(entry) if entry.head.workspaces[0] == owner => Some(*entry),
+        _ => None,
+    };
+    let Some(entry) = log.open_entries()?.into_iter().find_map(of_it) else {
+        return Ok(None);
+    };
+    if log.runs(&entry.head.id) != crate::liveness::Runs::No {
+        return Ok(None);
+    }
+    let mut writing = log.resume(&entry.head.id)?;
+    writing.go_on()?;
+    writing.end_round(Ends::NotUndone {
+        why: why.to_owned(),
+    })?;
+    Ok(Some(writing.entry().clone()))
+}
+
 pub(crate) fn spelled(workspace: &Path) -> String {
     CanonicalPath::of(workspace).as_path().display().to_string()
 }
@@ -482,12 +504,11 @@ pub(crate) fn not_settled(entry: &Entry, why: impl std::fmt::Display) -> anyhow:
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-pause"))]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(feature = "test-pause")]
     fn a_verb_that_only_reads_is_told_of_a_change_it_makes() {
         let tmp = crate::tempdir().unwrap();
         let at = tmp.path().join("state");

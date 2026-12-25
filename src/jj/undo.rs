@@ -27,7 +27,7 @@ use files::FileGoes;
 use plan::plan;
 use plan::Judged;
 pub(crate) use plan::{ended, Obstacle, Plan};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// A checkout an undo removes, or makes again.
@@ -565,6 +565,55 @@ pub(super) fn take_back(
     Ok(used)
 }
 
+/// End the entry of the operation recorded in `owner`, and have it say `why`.
+pub(crate) fn end_lost(primary: &Path, owner: &Path, why: &str) -> anyhow::Result<()> {
+    if let Some(entry) = running::end_lost(&Log::in_primary(primary), owner, why)? {
+        recording::close(primary, &entry)?;
+    }
+    Ok(())
+}
+
+/// Which entries each repo still keeps its part of.
+#[derive(Default)]
+pub(crate) struct Kept(BTreeMap<String, Option<BTreeSet<String>>>);
+
+impl Kept {
+    /// The repo that keeps nothing of `entry`, so that no undo takes it back.
+    pub(crate) fn lost(
+        &mut self,
+        primary: &Path,
+        entry: &Entry,
+    ) -> Result<Option<Obstacle>, VcsError> {
+        for repo in recording::repos_of(&entry.changes()) {
+            if !self.0.contains_key(&repo) {
+                let store = recording::store_of(primary, &repo).ok();
+                let kept = store.map(|dir| log_ref::kept_in(&dir)).transpose()?;
+                self.0.insert(repo.clone(), kept);
+            }
+            match &self.0[&repo] {
+                None => return Ok(Some(Obstacle::RepoGone { repo })),
+                Some(kept) if !kept.contains(&entry.head.id) => {
+                    return Ok(Some(Obstacle::RepoLeft { repo }))
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// The ended entries that took away a commit nothing but the log holds in the
+/// store at `common_dir`.
+pub(crate) fn last_held_in(primary: &Path, common_dir: &Path) -> anyhow::Result<Vec<Entry>> {
+    let held = log_ref::last_holding(common_dir)?;
+    let mut seeing = Log::in_primary(primary).see()?;
+    let states = &seeing.states;
+    seeing
+        .entries
+        .retain(|e| held.contains(&e.head.id) && states[&e.head.id] == State::Ended);
+    Ok(seeing.entries)
+}
+
 /// Whether each thing `entry` changed was, when it ended, as it was before.
 pub(crate) fn changes_nothing(entry: &Entry) -> bool {
     recording::cancel_out(&entry.changes())
@@ -591,10 +640,11 @@ pub(super) fn went_with(dir: &Path) -> Result<Option<String>, VcsError> {
     Ok(ignored.map(|few| format!("what git ignores in {} went with it: {few}", dir.display())))
 }
 
-/// What `of` notes that went with each checkout of a repo of `comes`.
+/// What `of` notes that went with its workspace, and with each checkout of a
+/// repo of `comes`.
 fn noted<'a>(of: &'a Entry, comes: &[&str]) -> Vec<&'a str> {
     let notes = of.notes.iter();
-    let of_these = notes.filter(|note| comes.contains(&note.repo.as_str()));
+    let of_these = notes.filter(|n| n.repo.is_empty() || comes.contains(&n.repo.as_str()));
     of_these.map(|note| note.text.as_str()).collect()
 }
 

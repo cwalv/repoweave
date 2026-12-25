@@ -148,7 +148,7 @@ pub(in crate::jj) fn at_open(repo: &gix::Repository, dir: &Path) -> Result<(), V
     match first_unusable(held.entries().iter().map(|entry| entry.path(&held))) {
         Some((path, why)) => Err(refusal(
             dir,
-            format!("the index holds the path {path:?}, {why}"),
+            format!("the checkout tracks the path {path:?}, {why}"),
         )),
         None => Ok(()),
     }

@@ -566,7 +566,7 @@ fn verbs() -> Vec<Verb> {
         },
         Verb {
             name: "leave",
-            summary: "stop using rwv and jj on repositories, and keep every branch, commit, edit and stash",
+            summary: "stop using rwv and jj on repositories, and keep every branch, commit and edit, those set aside too",
             schema: Some(schema_leave),
         },
         Verb {
@@ -1972,11 +1972,35 @@ fn string_literals(code: &str) -> Vec<(usize, String)> {
     out
 }
 
-/// Check that nothing outside `crate::git` reaches around the `Vcs` seam.
+/// The path from `src_dir` of each module whose production code implements
+/// `Vcs`: `git` for `src/git.rs`, `jj` for `src/jj/mod.rs`.
+fn engine_modules(src_dir: &Path) -> Vec<String> {
+    let implements = Regex::new(r"(?m)^impl Vcs for ").unwrap();
+    collect_rs_files(src_dir)
+        .into_iter()
+        .filter(|path| {
+            fs::read_to_string(path)
+                .is_ok_and(|content| implements.is_match(production_of(path, &content)))
+        })
+        .map(|path| {
+            let rel = weave_relative(path.strip_prefix(src_dir).unwrap_or(&path));
+            let module = rel.trim_end_matches(".rs");
+            module.strip_suffix("/mod").unwrap_or(module).to_owned()
+        })
+        .collect()
+}
+
+/// Whether the file `rel` is the module `module` or stands below it.
+fn is_in_module(rel: &str, module: &str) -> bool {
+    rel.strip_prefix(module)
+        .is_some_and(|rest| rest == ".rs" || rest.starts_with('/'))
+}
+
+/// Check that nothing outside an engine reaches around the `Vcs` seam.
 ///
 /// The backend type itself is closed by the compiler — it is private to
-/// `src/git.rs`, so `error[E0603]` answers "did anyone name it". Two ways past
-/// the seam survive that, because neither names a type:
+/// `src/git.rs`, so `error[E0603]` answers "did anyone name it". Ways past
+/// the seam survive that, because none names a type:
 ///
 /// 1. **Calling the constructor at a call site.** `git_vcs()` is `pub` because
 ///    `tests/` needs a concrete backend, and `pub` means a verb could mint one
@@ -1992,6 +2016,14 @@ fn string_literals(code: &str) -> Vec<(usize, String)> {
 ///    one, which is `src/git.rs`'s to decide — `store_path_in` is the
 ///    construction and `git_dir_link` the resolution.
 ///
+/// 4. **Printing git's own words.** Text core prints is read by an operator of
+///    any VCS, so it says what the word means.
+///
+/// An engine is a module that implements `Vcs`, with every file below it.
+/// Rules 3 and 4 hold outside the engines, not in them: whichever library
+/// writes it, a checkout is git's on disk, and an engine says which file or
+/// step of its own failed. Rules 1 and 2 hold in every module but git's.
+///
 /// Rule 2 is belt to the compiler's braces: `git_command` is private to
 /// `src/git.rs`, so assembling git argv elsewhere is `error[E0603]` before
 /// this runs. Rule 3 has no such backstop, because a `&str` that happens to
@@ -2005,7 +2037,7 @@ fn string_literals(code: &str) -> Vec<(usize, String)> {
 /// `trim_end_matches(".git")` trim a *clone URL* at four production sites,
 /// which asks the filesystem nothing.
 ///
-/// Test modules are out of scope for all three: a `#[cfg(test)]` module is
+/// Test modules are out of scope for all four: a `#[cfg(test)]` module is
 /// free to build a concrete git backend, which is what `git_vcs` is `pub` for.
 /// The boundary is [`before_test_module`] — the first `#[cfg(test)]` that
 /// actually opens a module, under any name — not `mod tests` by name.
@@ -2024,12 +2056,14 @@ fn check_vcs_seam_bypasses(src_dir: &Path) -> Vec<String> {
     .unwrap();
 
     let mut errors: Vec<String> = Vec::new();
+    let engines = engine_modules(src_dir);
 
     for path in collect_rs_files(src_dir) {
         let rel = weave_relative(path.strip_prefix(src_dir).unwrap_or(&path));
-        if rel == "git.rs" || rel.starts_with("git/") {
+        if is_in_module(&rel, "git") {
             continue;
         }
+        let in_engine = engines.iter().any(|engine| is_in_module(&rel, engine));
         let content = match std::fs::read_to_string(&path) {
             Ok(c) => c,
             Err(e) => {
@@ -2046,7 +2080,7 @@ fn check_vcs_seam_bypasses(src_dir: &Path) -> Vec<String> {
             rel.starts_with("bin/") || rel == "durable_file.rs" || rel == "vcs/testing.rs";
         for (line_no, text) in string_literals(production)
             .into_iter()
-            .filter(|_| !own_staging)
+            .filter(|_| !own_staging && !in_engine)
         {
             if let Some(word) = words.find(&text) {
                 errors.push(format!(
@@ -2078,7 +2112,7 @@ fn check_vcs_seam_bypasses(src_dir: &Path) -> Vec<String> {
                     n + 1
                 ));
             }
-            if layout.is_match(line) {
+            if !in_engine && layout.is_match(line) {
                 errors.push(format!(
                     "vcs-seam: src/{rel}:{} builds a path out of git's on-disk \
                      layout; call `git::store_path_in` for where a store sits, \
@@ -2804,9 +2838,9 @@ fn production_of<'a>(path: &Path, content: &'a str) -> &'a str {
     }
 }
 
-/// Whether the module file `path` is declared as `#[cfg(test)] mod <name>;` by
-/// its parent module: `src/a/b.rs` by `src/a.rs` or `src/a/mod.rs`, and
-/// `src/b.rs` by the crate root `src/lib.rs`.
+/// Whether the module file `path` is declared as `#[cfg(test)] mod <name>;`, or
+/// under a `cfg(all(test, …))`, by its parent module: `src/a/b.rs` by
+/// `src/a.rs` or `src/a/mod.rs`, and `src/b.rs` by the crate root `src/lib.rs`.
 fn declared_by_cfg_test_mod(path: &Path) -> bool {
     let (Some(dir), Some(name)) = (path.parent(), path.file_stem().and_then(OsStr::to_str)) else {
         return false;
@@ -2825,7 +2859,9 @@ fn declared_by_cfg_test_mod(path: &Path) -> bool {
         };
         let lines: Vec<&str> = text.lines().map(str::trim).collect();
         lines.windows(2).any(|pair| {
-            pair[0].starts_with("#[cfg(test)]")
+            ["#[cfg(test)]", "#[cfg(all(test,"]
+                .iter()
+                .any(|attribute| pair[0].starts_with(attribute))
                 && pair[1]
                     .trim_start_matches("pub(crate) ")
                     .trim_start_matches("pub ")
@@ -6996,6 +7032,57 @@ mod tests {
             "resolver and backend module are the seam, got:\n{}",
             errors.join("\n")
         );
+    }
+
+    /// An engine is what implements `Vcs`: it lays out its own checkouts and
+    /// names its own steps, and starts git no more than any other module. A
+    /// module that implements nothing is none, whatever it is called.
+    #[test]
+    fn vcs_seam_check_leaves_an_engine_its_layout_and_words_and_nothing_else() {
+        let tmp = crate::tempdir().expect("tempdir");
+        let src = tmp.path().join("src");
+        for module in ["jj", "hg"] {
+            fs::create_dir_all(src.join(module)).unwrap();
+            fs::write(
+                src.join(module).join("store.rs"),
+                "fn at(d: &Path) -> PathBuf { d.join(\".git\") }\n\
+                 const A: &str = \"carry the reflog\";\n\
+                 fn run() { let _ = std::process::Command::new(\"git\"); }\n\
+                 fn mint() { let _ = crate::git::git_vcs(); }\n",
+            )
+            .unwrap();
+        }
+        fs::write(src.join("jj/mod.rs"), "impl Vcs for JjVcs {}\n").unwrap();
+        fs::write(src.join("hg/mod.rs"), "// impl Vcs for HgVcs\n").unwrap();
+        fs::write(src.join("jjish.rs"), "const A: &str = \"the stash\";\n").unwrap();
+        let errors = check_vcs_seam_bypasses(&src);
+        let found =
+            |file: &str| -> Vec<&String> { errors.iter().filter(|e| e.contains(file)).collect() };
+        let in_engine = found("src/jj/store.rs");
+        assert_eq!(in_engine.len(), 2, "got:\n{}", errors.join("\n"));
+        assert!(in_engine[0].contains("spawns git directly"));
+        assert!(in_engine[1].contains("mints a git backend"));
+        assert_eq!(found("src/hg/store.rs").len(), 4);
+        assert_eq!(found("src/jjish.rs").len(), 1);
+    }
+
+    /// A file its parent declares for tests alone, on some platforms or on
+    /// all, is test code; one declared for a platform is not.
+    #[test]
+    fn a_module_file_declared_for_tests_on_one_platform_is_test_code() {
+        let tmp = crate::tempdir().expect("tempdir");
+        let engine = tmp.path().join("src/engine");
+        fs::create_dir_all(&engine).unwrap();
+        fs::write(
+            engine.join("mod.rs"),
+            "#[cfg(test)]\nmod everywhere;\n\
+             #[cfg(all(test, unix))]\nmod on_unix;\n\
+             #[cfg(unix)]\nmod shipped;\n",
+        )
+        .unwrap();
+        let production = ["everywhere", "on_unix", "shipped"]
+            .map(|name| production_of(&engine.join(format!("{name}.rs")), "fn f() {}"));
+        assert_eq!(production, ["", "", "fn f() {}"]);
     }
 
     /// Text core prints that spells git's working-copy model fails the seam

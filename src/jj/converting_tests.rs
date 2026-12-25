@@ -604,7 +604,7 @@ const OPENED_BY_ANOTHER: &str = "RWV_TEST_SESSION_DIR";
 #[cfg(feature = "test-pause")]
 impl Opening {
     /// Runs the test `name` again in a process of its own, for the part of it
-    /// that [`Opening::is_this_process`] guards.
+    /// that `is_this_process` guards.
     #[expect(
         clippy::disallowed_methods,
         reason = "a test acting as the process that holds the lock another rwv meets"

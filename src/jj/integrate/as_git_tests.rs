@@ -139,8 +139,8 @@ impl Compared {
     fn merged(&self, trees: [gix::ObjectId; 3]) -> AsGit {
         let session = &self.session;
         let [base, ours, theirs] = trees.map(|id| engine::tree_at(session, id));
-        let labelled = [&ours, &base, &theirs].map(|tree| (tree.clone(), String::new()));
-        let merged = MergedTree::merge(Merge::from_vec(labelled.to_vec()));
+        let labeled = [&ours, &base, &theirs].map(|tree| (tree.clone(), String::new()));
+        let merged = MergedTree::merge(Merge::from_vec(labeled.to_vec()));
         let merged = merged.block_on().unwrap();
         let declared_in = crate::jj::commit_id(session.git.head_id().unwrap().detach());
         let labels = ["ours", "base", "theirs"];

@@ -64,6 +64,9 @@ if [ \"$*\" = \"target list --installed\" ]; then\n\
     if [ \"${CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED:-1}\" = \"1\" ]; then\n\
         echo x86_64-pc-windows-msvc\n\
     fi\n\
+    if [ \"${CI_LOCAL_TEST_WINDOWS_GNU_TARGET_INSTALLED:-1}\" = \"1\" ]; then\n\
+        echo x86_64-pc-windows-gnu\n\
+    fi\n\
     if [ \"${CI_LOCAL_TEST_APPLE_TARGET_INSTALLED:-1}\" = \"1\" ]; then\n\
         echo aarch64-apple-darwin\n\
     fi\n\
@@ -322,12 +325,15 @@ const HEADERS_IN_ORDER: &[&str] = &[
     "==> cargo fmt --all -- --check",
     "==> cargo clippy --all-targets -- -D warnings",
     "==> cargo clippy --all-targets --features test-pause -- -D warnings",
+    "==> cargo clippy --locked --all-targets --features jj-engine -- -D warnings",
+    "==> cargo clippy --locked --all-targets --features jj-engine,test-pause -- -D warnings",
     "==> cargo check --locked --manifest-path model/Cargo.toml --all-targets",
     "==> cargo clippy --locked --manifest-path model/Cargo.toml --all-targets -- -D warnings",
     "==> cargo doc --no-deps --document-private-items --lib --bins --examples (rustdoc warnings deny)",
     "==> explain artifacts up to date (no drift after regeneration)",
     "==> cargo check --locked --all-targets --features test-pause --target x86_64-pc-windows-msvc",
     "==> cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings",
+    "==> cargo clippy --locked --all-targets --features jj-engine,test-pause --target x86_64-pc-windows-gnu -- -D warnings",
     "==> cargo check --locked --all-targets --features test-pause --target aarch64-apple-darwin",
     "==> cargo clippy --locked --all-targets --target aarch64-apple-darwin -- -D warnings",
     TEST_KINDS_HEADER,
@@ -408,7 +414,7 @@ fn assert_cargo_headers_agree_with_invocations(stdout: &str) {
 /// `assert_eq!` has nothing to object to. Only the comparison count catches
 /// the drop.
 #[test]
-#[should_panic(expected = "expected 15 header/invocation comparisons")]
+#[should_panic(expected = "expected 18 header/invocation comparisons")]
 fn header_invocation_floor_catches_a_header_the_position_scan_never_finds() {
     let stdout = "\n==> cargo check\nSTUB_CARGO: check\n\
 \n==> cargo check --locked --all-targets --target x86_64-pc-windows-msvc\nSTUB_CARGO: check --locked --all-targets --target x86_64-pc-windows-msvc\n\
@@ -543,7 +549,7 @@ fn stages_flag_naming_every_default_stage_explicitly_gets_the_full_run_line() {
     let out = run_ci_local(
         fixture.path(),
         stub.path(),
-        &["--stages=drift,fmt,doc,model-build,clippy,no-test-pause,test-ambient-autocrlf,stop-kinds,test,test-kinds,apple,windows"],
+        &["--stages=drift,fmt,doc,model-build,jj-build,clippy,no-test-pause,test-ambient-autocrlf,stop-kinds,test,test-kinds,apple,windows"],
         &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
     );
     assert!(out.status.success(), "{}", stderr_of(&out));
@@ -721,11 +727,19 @@ fn windows_stage_runs_the_cross_check_when_the_target_is_installed() {
     assert!(stdout.contains(
         "STUB_CARGO: clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings"
     ));
+    assert!(stdout.contains(
+        "STUB_CARGO: clippy --locked --all-targets --features jj-engine,test-pause --target x86_64-pc-windows-gnu -- -D warnings"
+    ));
     assert!(
         !stdout.contains("windows cross-check skipped"),
         "should not skip when the target is installed:\n{stdout}"
     );
 }
+
+const NO_WINDOWS_TARGET: [(&str, &str); 2] = [
+    ("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "0"),
+    ("CI_LOCAL_TEST_WINDOWS_GNU_TARGET_INSTALLED", "0"),
+];
 
 #[test]
 fn windows_stage_skips_loudly_with_the_install_command_when_the_target_is_missing() {
@@ -735,7 +749,7 @@ fn windows_stage_skips_loudly_with_the_install_command_when_the_target_is_missin
         fixture.path(),
         stub.path(),
         &["--stages=windows"],
-        &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "0")],
+        &NO_WINDOWS_TARGET,
     );
     assert!(
         out.status.success(),
@@ -743,15 +757,17 @@ fn windows_stage_skips_loudly_with_the_install_command_when_the_target_is_missin
         stderr_of(&out)
     );
     let stdout = stdout_of(&out);
-    assert!(
-        stdout.contains(
-            "windows cross-check skipped: x86_64-pc-windows-msvc not installed — rustup target add x86_64-pc-windows-msvc"
-        ),
-        "missing the loud skip line with its remedy:\n{stdout}"
-    );
+    for target in ["x86_64-pc-windows-msvc", "x86_64-pc-windows-gnu"] {
+        assert!(
+            stdout.contains(&format!(
+                "windows cross-check skipped: {target} not installed — rustup target add {target}"
+            )),
+            "missing the loud skip line with its remedy:\n{stdout}"
+        );
+    }
     assert!(
         !stdout.contains("STUB_CARGO:"),
-        "neither cross-target command should have run:\n{stdout}"
+        "no cross-target command should have run:\n{stdout}"
     );
 }
 
@@ -975,7 +991,7 @@ fn wine_stage_refuses_with_the_install_command_when_the_target_is_missing() {
         fixture.path(),
         stub.path(),
         &["--stages=windows-wine"],
-        &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
+        &[("CI_LOCAL_TEST_WINDOWS_GNU_TARGET_INSTALLED", "0")],
     );
     assert!(!out.status.success(), "{}", stdout_of(&out));
     assert!(stdout_of(&out).contains(WINE_HEADER), "{}", stdout_of(&out));
@@ -1850,6 +1866,37 @@ fn ci_runs_the_git_floor_stage() {
     );
 }
 
+/// CI's jj job splits the suite into parts by hand, so a binary no part names
+/// would run on git's engine alone. Two do: `tool_matrix` runs only where it is
+/// asked for, and `test_pause_build` is about a build the jj suite never makes.
+#[test]
+fn every_test_binary_is_in_one_part_of_cis_jj_job() {
+    let workflow =
+        std::fs::read_to_string(repo_root().join(".github/workflows/ci-checks.yml")).unwrap();
+    assert!(
+        workflow.contains("scripts/jj-suite.sh --engine jj --keep-going $PART"),
+        "ci-checks.yml runs no jj suite"
+    );
+    let mut in_parts: Vec<String> = workflow
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("args: "))
+        .flat_map(str::split_whitespace)
+        .filter(|word| *word != "--test")
+        .map(str::to_owned)
+        .collect();
+    in_parts.sort();
+    let mut binaries: Vec<String> = std::fs::read_dir(repo_root().join("tests"))
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.path().join("main.rs").is_file())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| !["tool_matrix", "test_pause_build"].contains(&name.as_str()))
+        .chain(["--lib".to_owned()])
+        .collect();
+    binaries.sort();
+    assert_eq!(in_parts, binaries);
+}
+
 const DIST_HEADER: &str =
     "==> dist generate --mode=ci --check (the cargo-dist release dist-workspace.toml pins)";
 
@@ -1924,11 +1971,11 @@ fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
     for (tier, line) in [
         (
             "seat",
-            "All checks passed (tier: seat; stages: fmt,clippy,model-build,doc,drift,no-test-pause,test-inner).",
+            "All checks passed (tier: seat; stages: fmt,clippy,jj-build,model-build,doc,drift,no-test-pause,test-inner).",
         ),
         (
             "release",
-            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,stop-kinds,test-ambient-autocrlf,no-test-pause,e2e-content,kill-matrix,scenario-collisions,stop-crossing,tool-matrix,scale-matrix,git-floor,model-check,book,dist,docs-readers).",
+            "All checks passed (tier: release; stages: fmt,clippy,jj-build,model-build,doc,drift,windows,apple,test-kinds,test,stop-kinds,test-ambient-autocrlf,no-test-pause,e2e-content,kill-matrix,scenario-collisions,stop-crossing,tool-matrix,scale-matrix,git-floor,model-check,book,dist,docs-readers).",
         ),
     ] {
         let fixture = fixture_repo();
@@ -3205,7 +3252,7 @@ fn the_seat_tier_runs_the_suite_without_the_slow_binaries() {
     }
     assert!(
         stdout.trim_end().ends_with(
-            "All checks passed (tier: seat; stages: fmt,clippy,model-build,doc,drift,no-test-pause,test-inner)."
+            "All checks passed (tier: seat; stages: fmt,clippy,jj-build,model-build,doc,drift,no-test-pause,test-inner)."
         ),
         "{stdout}"
     );
@@ -3290,7 +3337,7 @@ fn the_fixup_tier_runs_the_lint_stages_alone_and_names_the_parent_it_reuses() {
         stdout.trim_end().lines().last().unwrap_or(""),
         format!(
             "All checks passed (tier: fixup; the suite result of {parent} is reused, not rerun; \
-             stages: fmt,clippy,model-build,doc,drift)."
+             stages: fmt,clippy,jj-build,model-build,doc,drift)."
         ),
         "{stdout}"
     );
@@ -4302,22 +4349,88 @@ fn a_cross_check_whose_target_is_missing_is_an_unrun_kind() {
         fixture.path(),
         stub.path(),
         &["--kinds=windows,apple"],
-        &[
-            ("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "0"),
-            ("CI_LOCAL_TEST_APPLE_TARGET_INSTALLED", "1"),
-        ],
+        &NO_WINDOWS_TARGET,
     );
     assert!(!out.status.success(), "{}", stdout_of(&out));
     let stdout = stdout_of(&out);
     assert_eq!(
         kind_lines(&stdout),
         [
-            "unrun-kind: windows x86_64-pc-windows-msvc not installed — rustup target add x86_64-pc-windows-msvc",
+            "unrun-kind: windows x86_64-pc-windows-msvc not installed — rustup target add x86_64-pc-windows-msvc; x86_64-pc-windows-gnu not installed — rustup target add x86_64-pc-windows-gnu",
             "passed-kind: apple",
         ],
         "{stdout}"
     );
     assert!(!stdout.contains("All checks passed"), "{stdout}");
+}
+
+/// The windows kind checks two builds, each for a target of its own. One that
+/// ran and is red is a red kind though the other could not run; one that could
+/// not run leaves the kind unrun though the other passed.
+#[test]
+fn the_windows_kind_is_red_or_unrun_for_either_of_its_builds() {
+    let stub = stub_bin_dir();
+    write_cargo_stub(
+        stub.path(),
+        "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\ncase \"$*\" in *jj-engine*) exit 1;; esac\nexit 0\n",
+    );
+    let fixture = fixture_repo();
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &["--kinds=windows"],
+        &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "0")],
+    );
+    let stdout = stdout_of(&out);
+    assert_eq!(kind_lines(&stdout), ["failed-kind: windows"], "{stdout}");
+
+    let fixture = fixture_repo();
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &["--kinds=windows"],
+        &[("CI_LOCAL_TEST_WINDOWS_GNU_TARGET_INSTALLED", "0")],
+    );
+    let stdout = stdout_of(&out);
+    assert!(
+        stdout
+            .contains("STUB_CARGO: clippy --locked --all-targets --target x86_64-pc-windows-msvc"),
+        "{stdout}"
+    );
+    assert_eq!(
+        kind_lines(&stdout),
+        ["unrun-kind: windows x86_64-pc-windows-gnu not installed — rustup target add x86_64-pc-windows-gnu"],
+        "{stdout}"
+    );
+}
+
+/// What only the jj build compiles is linted by a kind of its own, so an error
+/// there names that kind and leaves clippy's green.
+#[test]
+fn an_error_the_jj_build_alone_has_is_a_red_jj_build_kind() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    write_cargo_stub(
+        stub.path(),
+        "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\ncase \"$*\" in *jj-engine*) exit 1;; esac\nexit 0\n",
+    );
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &["--kinds=clippy,jj-build,e2e"],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stdout_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "passed-kind: clippy",
+            "failed-kind: jj-build",
+            "unrun-kind: e2e not started: the cheaper kind jj-build is red",
+        ],
+        "{stdout}"
+    );
 }
 
 /// A program the suite starts that is missing stops the run before any suite
@@ -4417,7 +4530,7 @@ fn an_unknown_kind_or_an_empty_list_is_refused_before_any_kind_runs() {
     assert_eq!(out.status.code(), Some(1));
     assert!(
         stderr_of(&out).contains(
-            "unknown kind: bogus (valid: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,unit,contract,e2e,e2e-content,doctest,stop-kinds,autocrlf,no-test-pause,kill-matrix,scenario-collisions,stop-crossing)"
+            "unknown kind: bogus (valid: fmt,clippy,jj-build,model-build,doc,drift,windows,apple,test-kinds,unit,contract,e2e,e2e-content,doctest,stop-kinds,autocrlf,no-test-pause,kill-matrix,scenario-collisions,stop-crossing)"
         ),
         "{}",
         stderr_of(&out)
@@ -4428,7 +4541,7 @@ fn an_unknown_kind_or_an_empty_list_is_refused_before_any_kind_runs() {
         kind_lines(&stdout),
         [
             "unrun-kind: fmt the run was refused before any kind ran",
-            "unrun-kind: bogus is not a kind of this gate (kinds: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,unit,contract,e2e,e2e-content,doctest,stop-kinds,autocrlf,no-test-pause,kill-matrix,scenario-collisions,stop-crossing)",
+            "unrun-kind: bogus is not a kind of this gate (kinds: fmt,clippy,jj-build,model-build,doc,drift,windows,apple,test-kinds,unit,contract,e2e,e2e-content,doctest,stop-kinds,autocrlf,no-test-pause,kill-matrix,scenario-collisions,stop-crossing)",
         ],
         "{stdout}"
     );

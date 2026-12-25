@@ -101,7 +101,8 @@ pub(crate) struct Seen {
     pub(crate) upstream: BTreeMap<String, String>,
 }
 
-/// For a person reading the log; nothing reads it to decide.
+/// For a person reading the log; nothing reads it to decide. `repo` is empty
+/// where it is of the entry's workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Note {

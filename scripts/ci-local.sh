@@ -4,11 +4,13 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,stop-kinds,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,unit,contract,e2e,e2e-content,doctest,kill-matrix,scenario-collisions,stop-crossing,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,jj-build,model-build,doc,drift,windows,apple,test-kinds,test,stop-kinds,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,unit,contract,e2e,e2e-content,doctest,kill-matrix,scenario-collisions,stop-crossing,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI and the release gate invoke. .githooks/pre-push runs
 # --kinds=fmt,clippy,model-build,doc,drift,unit and leaves the rest to CI.
+# jj-build lints the build with the jj engine, as it would ship and with
+# test-pause. The suite stages run rwv on git's.
 # model-build checks and lints the model crate in model/ across all targets,
 # the example binary included, which no test stage builds: a model that stops
 # compiling cannot land unseen.
@@ -81,7 +83,7 @@
 # regeneration, fails the tag push; this finds it at the commit. A red is fixed
 # by `dist generate` (the same pinned release) and committing release.yml.
 #
-# --tier=fixup runs fmt, clippy, model-build, doc and drift and no suite: it is
+# --tier=fixup runs fmt, clippy, jj-build, model-build, doc and drift and no suite: it is
 # for a commit whose diff against its parent changes only lint, formatting or
 # comments, or is clippy's own --fix output, where the parent passed a seat
 # tier. --reuses=<sha> names that parent and the terminal line repeats it. Reuse
@@ -106,7 +108,7 @@
 # reading a page between two such checks is missed by the docs tier and caught
 # by the full gate.
 #
-# --tier=seat runs fmt, clippy, model-build, doc, drift, no-test-pause and
+# --tier=seat runs fmt, clippy, jj-build, model-build, doc, drift, no-test-pause and
 # test-inner: the lint, doc and drift stages and the suite without the
 # scenario, kill_matrix and tool_matrix binaries, which is what a seat reports
 # before landing. Its terminal line names the tier and the stages it ran, so its
@@ -163,7 +165,9 @@
 # and holds that no pause survives there. The windows stage compiles the
 # featured build, its lint the shipped one; clippy lints both. The apple stage
 # does the same for aarch64-apple-darwin, so code behind a macOS cfg compiles
-# and lints on a host that is not macOS before CI's macOS job runs it.
+# and lints on a host that is not macOS before CI's macOS job runs it. The
+# windows stage lints the jj build as well, for x86_64-pc-windows-gnu: its
+# dependencies compile C for the msvc target, which takes a Windows host.
 #
 # test-ambient-autocrlf runs the suite a second time under a system-tier
 # core.autocrlf=true, which Git for Windows' installer sets, so every git a
@@ -430,17 +434,17 @@ if [ -z "${RUST_TEST_THREADS:-}" ]; then
 fi
 export RUST_TEST_THREADS
 
-ALL_STAGES=(fmt clippy model-build doc drift windows apple test-kinds test stop-kinds test-ambient-autocrlf no-test-pause)
+ALL_STAGES=(fmt clippy jj-build model-build doc drift windows apple test-kinds test stop-kinds test-ambient-autocrlf no-test-pause)
 OPT_IN_STAGES=(test-inner test-docs unit contract e2e e2e-content doctest kill-matrix scenario-collisions stop-crossing tool-matrix scale-matrix windows-wine git-floor model-check book dist docs-readers)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
-SEAT_STAGES=(fmt clippy model-build doc drift no-test-pause test-inner)
+SEAT_STAGES=(fmt clippy jj-build model-build doc drift no-test-pause test-inner)
 TIERS=(fixup docs seat release)
-FIXUP_STAGES=(fmt clippy model-build doc drift)
+FIXUP_STAGES=(fmt clippy jj-build model-build doc drift)
 DOCS_STAGES=(drift test-docs)
 DOCS_TIER_PATHS=(docs/)
 TEST_INNER_EXCLUDED_BINARIES=(scenario kill_matrix tool_matrix)
-KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract e2e e2e-content doctest stop-kinds autocrlf no-test-pause kill-matrix scenario-collisions stop-crossing)
-CHEAP_KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract)
+KINDS=(fmt clippy jj-build model-build doc drift windows apple test-kinds unit contract e2e e2e-content doctest stop-kinds autocrlf no-test-pause kill-matrix scenario-collisions stop-crossing)
+CHEAP_KINDS=(fmt clippy jj-build model-build doc drift windows apple test-kinds unit contract)
 HELD_BACK_KINDS=(e2e e2e-content stop-kinds autocrlf)
 
 join_by_comma() {
@@ -787,21 +791,38 @@ installed_targets() {
     command -v rustup >/dev/null 2>&1 && rustup target list --installed 2>/dev/null
 }
 
-# Runs a cross-target check and lint for $2, or says why it skipped: the
-# target is not installed, or the installed targets could not be read.
-cross_check() {
-    local stage="$1" target="$2" targets
+# Whether stage $1 can check for target $2, or says why it skips: the target is
+# not installed, or the installed targets could not be read. What was skipped
+# is noted once the cross checks are over, so a red among them stays a red.
+cross_skipped=""
+can_cross() {
+    local stage="$1" target="$2" targets why
     if ! targets="$(installed_targets)"; then
-        printf '%s cross-check skipped: the installed targets could not be read (rustup missing, or `rustup target list --installed` failed)\n' "$stage"
-        note_unrun "the installed targets could not be read (rustup missing, or \`rustup target list --installed\` failed)"
+        why="the installed targets could not be read (rustup missing, or \`rustup target list --installed\` failed)"
     elif grep -qx "$target" <<<"$targets"; then
+        return 0
+    else
+        why="$target not installed — rustup target add $target"
+    fi
+    printf '%s cross-check skipped: %s\n' "$stage" "$why"
+    case "$cross_skipped" in
+        *"$why"*) ;;
+        *) cross_skipped="${cross_skipped:+$cross_skipped; }$why" ;;
+    esac
+    return 1
+}
+
+JJ_CLIPPY=(clippy --locked --all-targets --features jj-engine,test-pause)
+JJ_SHIPPED_CLIPPY=(clippy --locked --all-targets --features jj-engine)
+
+# Runs a cross-target check and lint for $2, where the host can.
+cross_check() {
+    local stage="$1" target="$2"
+    if can_cross "$stage" "$target"; then
         header "cargo check --locked --all-targets --features test-pause --target $target"
         cargo check --locked --all-targets --features test-pause --target "$target"
         header "cargo clippy --locked --all-targets --target $target -- -D warnings"
         cargo clippy --locked --all-targets --target "$target" -- -D warnings
-    else
-        printf '%s cross-check skipped: %s not installed — rustup target add %s\n' "$stage" "$target" "$target"
-        note_unrun "$target not installed — rustup target add $target"
     fi
 }
 
@@ -1102,6 +1123,13 @@ if run_stage clippy; then
     cargo clippy --all-targets --features test-pause -- -D warnings
 fi
 
+if run_stage jj-build; then
+    header "cargo ${JJ_SHIPPED_CLIPPY[*]} -- -D warnings"
+    cargo "${JJ_SHIPPED_CLIPPY[@]}" -- -D warnings
+    header "cargo ${JJ_CLIPPY[*]} -- -D warnings"
+    cargo "${JJ_CLIPPY[@]}" -- -D warnings
+fi
+
 if run_stage model-build; then
     model_target="$(pwd)/target/model-check"
     header "cargo check --locked --manifest-path model/Cargo.toml --all-targets"
@@ -1147,11 +1175,18 @@ fi
 # linker.
 if run_stage windows; then
     cross_check windows x86_64-pc-windows-msvc
+    jj_target=x86_64-pc-windows-gnu
+    if can_cross windows "$jj_target"; then
+        header "cargo ${JJ_CLIPPY[*]} --target $jj_target -- -D warnings"
+        cargo "${JJ_CLIPPY[@]}" --target "$jj_target" -- -D warnings
+    fi
 fi
 
 if run_stage apple; then
     cross_check apple aarch64-apple-darwin
 fi
+
+[ -z "$cross_skipped" ] || note_unrun "$cross_skipped"
 
 if run_stage test-kinds; then
     header "every test in exactly one kind (scripts/test-kinds.sh --check ${BUILD_ARGS[*]})"

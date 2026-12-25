@@ -117,9 +117,9 @@ impl Encoder {
 
 /// A directory only this user reads, for what the user's files hold goes there.
 fn private_dir() -> std::io::Result<tempfile::TempDir> {
-    let mut dir = tempfile::Builder::new();
+    let dir = &mut tempfile::Builder::new();
     #[cfg(unix)]
-    dir.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let dir = dir.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
     dir.tempdir_in(std::env::temp_dir())
 }
 

@@ -95,6 +95,65 @@ jobs:
           TEST_SHARD: ${{ matrix.test-shard }}
         run: ./scripts/ci-local.sh ${TEST_SHARD:+--test-shard="$TEST_SHARD"}
 
+  jj:
+    # The whole suite on the jj engine, which the checks job only lints: there
+    # the suite runs on git's. scripts/jj-suite.sh judges each part against
+    # tests/known-failures.tsv, so a part is red for a failure the list lacks
+    # and for a listed one that passed. On macOS and Windows the suite runs on
+    # the jj engine by hand alone.
+    name: jj engine (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: lib and source
+            args: --lib --test source
+          - part: sync, doctor and vcs
+            args: --test sync --test doctor --test vcs
+          - part: scenario
+            args: --test scenario
+          - part: the rest
+            args: --test docs --test integrations --test process --test weave --test kill_matrix
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Rust (pinned by rust-toolchain.toml)
+        run: rustup show
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+      - name: Cache the pinned cargo-nextest
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/rwv/nextest
+          key: nextest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.config/nextest.toml', 'scripts/nextest-pinned.sh') }}
+      # jj-suite.sh keeps its build and its logs in .seat, three directories
+      # above the repository.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> ../../../.seat/target-jj
+          shared-key: jj-linux
+      - name: Run this part of the suite on the jj engine
+        shell: bash
+        env:
+          PART: ${{ matrix.args }}
+        run: |
+          # shellcheck disable=SC2086 # PART is a list of arguments
+          scripts/jj-suite.sh --engine jj --keep-going $PART | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jj-${{ strategy.job-index }}
+          path: ~/.seat/suite-*.log
+          include-hidden-files: true
+
   book:
     # The book pages.yml publishes, built at every commit with the same
     # pinned tools, so a tag cannot reach a release whose book does not build
@@ -214,3 +273,8 @@ jobs:
         # run; scripts/ci-local.sh's windows stage runs the same lint
         # cross-target where the target is installed.
         run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Lint the jj build on Windows
+        # For the msvc target, whose C the jj build's dependencies need this
+        # host's compiler for: the windows stage lints it for the gnu one.
+        run: cargo clippy --locked --all-targets --features jj-engine,test-pause -- -D warnings

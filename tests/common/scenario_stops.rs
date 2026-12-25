@@ -372,6 +372,9 @@ pub fn cross(
     let ran = trials(sandbox, &step.label, &allowed, at_stop, |kind| {
         chosen_here(kind) && first_in_this_sandbox(&sandbox.root, kind)
     });
+    if !ran.is_empty() {
+        refresh_indexes(sandbox);
+    }
     for trial in ran {
         let known = known_failures()
             .iter()
@@ -402,6 +405,18 @@ pub fn cross(
         }
     }
     crossing
+}
+
+/// The files put back carry other stat data than the index has of them, which
+/// `git merge --abort` takes for edits; the scenario's own steps go on where a
+/// person's checkout would stand.
+fn refresh_indexes(sandbox: &Sandbox) {
+    for stop in stops(sandbox) {
+        if let Some(repo) = stop.acted_on {
+            let checkout = sandbox.checkout(&stop.place, repo);
+            sandbox.git(&checkout, &["update-index", "-q", "--refresh"]);
+        }
+    }
 }
 
 /// Every trial of each stop standing whose kind `chosen` takes, each run from

@@ -4155,6 +4155,13 @@ pub(super) const POINTS: &[Row] = &[
         timing_dependent: true,
         elsewhere: "passed only by rwv undo, which the jj engine alone runs, after each part it makes; tests/vcs/jj_undo_test.rs kills there.",
     },
+    Row {
+        point: "workweave-delete-operation-ended",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only a delete that ends an operation whose project checkout is gone; tests/vcs/jj_undo_stops_test.rs kills there.",
+    },
 ];
 
 fn cells_of(shape: &Shape) -> Vec<(&'static str, Phase)> {

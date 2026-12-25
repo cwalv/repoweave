@@ -98,7 +98,10 @@ pub(super) fn taken_back(writing: Writing<'_>, failed: VcsError) -> NotWritten {
             NotWritten::moved(&dir, What::Ref)
         }
         Ok(()) => NotWritten::PutBack(failed),
-        Err(left) => NotWritten::NotPutBack { failed, left },
+        Err(left) => NotWritten::NotPutBack {
+            failed,
+            left: Box::new(left),
+        },
     }
 }
 
@@ -470,7 +473,7 @@ impl Session {
                         "finish a write",
                         "all but jj's record of the files is written",
                     ),
-                    left: e,
+                    left: Box::new(e),
                 })
             }
         }
