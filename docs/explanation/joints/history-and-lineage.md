@@ -222,6 +222,10 @@ holds both. The lock merge driver applies the same rule in merges rwv does not m
 reading both sides' `rwv.toml` at the commits being merged, and leaves `rwv.lock`
 conflicted. A rebase you run with git asks at each commit where both sides changed a pin.
 
+A member the other side removed is asked about by all of them. One your own side removed
+stays removed at a sync and a pull, which go on, and `rwv land` asks about the removal
+itself, as `target` `member changes`; the lock merge driver leaves that conflict too.
+
 `rwv member pin <m> <rev> --commit` at the other side's pin answers with that pin. To
 keep yours, take the other side in at its pin, then pin yours again: it is then your
 side's change alone, and nothing asks about it again.

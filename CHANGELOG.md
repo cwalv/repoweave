@@ -20,10 +20,11 @@ aborts an operation 0.28.2 stopped. From an earlier release, read 0.28.2's Upgra
 2. **Scripts that delete workweaves.** A clone with work in it inside a checkout now refuses, and some build tools leave such clones: see "a checkout is not removed over a clone inside it" below. So does any clone or submodule whose remote is a folder on this machine that is not there now, even one nobody worked in. `rwv workweave delete` and `rwv land --retire` refuse too over files of yours in `projects/` beside the project, and over a clone that `rwv doctor --fix` moved aside, until they are gone or `--discard-unrecognized` is given.
 3. **Scripts that run `rwv member remove --delete`.** At the primary it now refuses while the `rwv.toml` of any project in the weave cannot be read, and over a clone that a link makes another weave's too; in a workweave, over a full clone in the member's place.
 4. **Scripts that run `rwv cherry-pick`.** Where a file is in the way of a commit it now stops with exit 1, where it left the commit out and exited 0.
-5. **After `rwv adopt`.** The other weave's clone of a member this weave has already now stays on disk. Remove it with the command adopt prints.
-6. **Scripts that run `rwv land`, `rwv sync` or `rwv pull --merge-upstream`.** Where one side took back the pin of a `dependency` or `reference` member, or removed the member, and the other moved it on, they now refuse with `pin` `unmerged` before anything moves, where one side won without a question.
-7. **Scripts that run `rwv doctor`.** A workweave whose project folder is gone, and that rwv had not begun to delete, is `project-checkout-gone` in `--json`, no longer `unfinished-delete`, and `--fix` brings the folder back, where it deleted the workweave.
-8. **Going back to 0.28.2.** A removal that this release was stopped in has to be finished by this release: 0.28.2 cannot read its record. 0.28.2 refuses in a weave this release has migrated until its own `rwv doctor --migrate` has put the old command back.
+5. **After `rwv adopt`.** The other weave's clone of a member this weave has already now stays on disk. Remove it with the command adopt prints. In `--json`, `kept` now means that both clones stay, and `shared`, that the two weaves use one clone, is new.
+6. **Scripts that run `rwv land`, `rwv sync` or `rwv pull --merge-upstream`.** Where one side took back the pin of a `dependency` or `reference` member and the other moved it on, or the side you take in removed a member whose pin you moved, they now refuse with `pin` `unmerged` before anything moves, where one side won without a question. `rwv land` also stops with exit 1 where a member's folder was deleted by hand in the workweave it lands into and git still has work of it, staged or on no branch; it made the folder anew without that work and exited 0.
+7. **Scripts that run `rwv doctor`.** A workweave whose project folder is gone, and that rwv had not begun to delete, is `project-checkout-gone` in `--json`, no longer `unfinished-delete`, and `--fix` brings the folder back, where it deleted the workweave. `--fix` also no longer removes a copy of a workweave: `removable` of the finding `duplicate-name` is always empty.
+8. **Scripts that read the state of a refusal.** Edits in a submodule stop the removal of its checkout as `dropped-repo-has-unique-commits`, where it was `edits` `dirty`. `edits` `submodule at another commit` is new, and is said in part of the cases that were `submodule behind`.
+9. **Going back to 0.28.2.** A removal that this release was stopped in has to be finished by this release: 0.28.2 cannot read its record. 0.28.2 refuses in a weave this release has migrated until its own `rwv doctor --migrate` has put the old command back.
 
 ### Breaking: a merge that finds no `rwv` marks the conflict in `rwv.lock`
 
@@ -504,7 +505,10 @@ no line named the move.
 For a member of role `dependency` or `reference` all four now ask (`pin` `unmerged`):
 the line says who took the pin back, from where to where, and the commands beneath it
 settle it on either side's commit. `git merge` leaves `rwv.lock` conflicted. Once
-answered, the same question does not come again.
+answered, the same question does not come again. A removed member is asked about where
+the side you take in removed it. Where you removed it, `rwv sync` and `rwv pull
+--merge-upstream` keep it removed and go on, and `rwv land` asks about the removal, as
+before; `git merge` leaves the conflict either way.
 
 A member you develop, `owned` or `fork`, still lands: its commits are on its branch
 whatever the pin says. `rwv land`, `rwv sync` and `rwv pull` now say that the change
@@ -520,7 +524,9 @@ in that project's `rwv.toml` and `rwv.lock`, staged there or not, and `rwv abort
 that everything was back as it was. The next commit in the project then took the change
 along, and could drop the member from both projects. The abort now takes the entry and
 its pin back out of both files, and in the project the member left puts them back in.
-Your own edits in these files stay; one you had staged may be unstaged.
+Your own edits in these files stay; one you had staged may be unstaged. Where the move
+had already committed in a project, your edits there go to a restore point instead, and
+the abort names it and prints the command that brings them back.
 
 ### Fixed: `rwv setup claude` never leaves half a settings file
 

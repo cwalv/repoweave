@@ -1229,6 +1229,10 @@ made on the workweave's branch at its own tip, or at the pinned revision where
 the branch is gone. A symlink is removed first, and what it points at is left as
 it is. No network is involved.
 
+`rwv workweave delete` and `rwv land --retire` do not look at that record: what only it
+holds goes with the workweave, unnamed. Bring the checkout back first where you may want
+that.
+
 #### `missing-unfetched`
 
 **Error. Report-only.** No checkout is at the member's slot (nothing, or a
