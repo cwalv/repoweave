@@ -288,6 +288,13 @@ and its checkout stayed. The checkout now goes, as it does with `rwv workweave
 delete`. Another user's directory that you may not list refuses before anything
 changes.
 
+### Fixed: `rwv member remove --delete` over a full clone in a workweave refuses before it writes
+
+Where a full clone stood in a workweave in place of the member's linked checkout,
+`rwv member remove --delete` took the member out of `rwv.toml` and then failed,
+each time it was typed. It now refuses first, leaves the clone, and prints the
+line to type once you have moved the clone out of the workweave.
+
 ### Fixed: a full clone in a checkout's place no longer goes with its stashes and tags
 
 Where a full clone stood in a workweave in place of a linked checkout, at a

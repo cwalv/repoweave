@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use repoweave::path_spelling::{command_word, resolve};
+use repoweave::refusal::RefusalKind;
 use repoweave::symlink::LinkTarget;
 
 use crate::common;
@@ -1477,7 +1478,7 @@ fn a_full_clone_with_a_commit_goes_by_the_lines_printed_over_it() {
 
 /// So nothing is asked of it, and no flag offered that would not remove it.
 #[test]
-fn a_member_removal_leaves_a_full_clone_in_the_members_place() {
+fn a_member_removal_over_a_full_clone_in_its_place_refuses_before_it_writes() {
     for flags in [&[][..], &["--discard-unpublished"]] {
         let weave = Weave::with_a_seat();
         let app = weave.app();
@@ -1485,19 +1486,29 @@ fn a_member_removal_leaves_a_full_clone_in_the_members_place() {
         std::fs::remove_dir_all(&app).unwrap();
         let clone = ["clone", "-q", &url, app.to_str().unwrap()];
         common::git_in(weave.outside(), &clone);
-        commit(&app, "work.txt", TYPED);
-        common::git_in(&app, &["push", "-q", "origin", "HEAD:refs/heads/work"]);
-        std::fs::write(app.join("work.txt"), "set aside\n").unwrap();
+        std::fs::write(app.join("README.md"), "set aside\n").unwrap();
+        common::git_in(&app, &["add", "README.md"]);
         common::git_in(&app, &["stash", "-q"]);
-        let out = run(
-            &[&["member", "remove", "--delete", APP], flags].concat(),
-            &weave.seat,
-        );
+        let before = as_recorded(&weave);
+
+        let out = run(&[REMOVE, flags].concat(), &weave.seat);
+
         let said = describe(&out);
-        assert!(said.contains("not the checkout registered there"), "{said}");
-        assert!(!said.contains("a full clone: "), "{said}");
-        let kept = common::git_in(&app, &["stash", "list"]);
-        assert!(!kept.trim().is_empty(), "{said}");
+        common::cli::refused(&out, RefusalKind::StandaloneInWorkweave);
+        assert_eq!(as_recorded(&weave), before, "{said}");
+        assert!(said.contains("is a full clone"), "{said}");
+        assert!(
+            said.contains("--discard-") != flags.is_empty(),
+            "no flag but those given: {said}"
+        );
+        let stashed = common::git_in(&app, &["stash", "list"]);
+        assert!(!stashed.trim().is_empty(), "{said}");
+
+        std::fs::rename(&app, weave.outside().join("kept")).unwrap();
+        let line = common::advised_command(&said, "rwv member remove github");
+        let out = common::run_advised(&line, &weave.seat);
+        assert!(out.status.success(), "`{line}`: {}", describe(&out));
+        assert_ne!(as_recorded(&weave), before);
     }
 }
 

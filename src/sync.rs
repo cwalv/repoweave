@@ -2564,6 +2564,15 @@ pub(crate) fn plan_checkout_removal(
         let label = repo_path.to_string();
         crate::workweave::refuse_linked_checkout(vcs, views, label, &dest, &canonical, &then)?;
         crate::workweave::refuse_locked_checkout(vcs, views, repo_path, &dest, &canonical, &then)?;
+        if is_full_clone(vcs, views, &dest) {
+            crate::refuse!(
+                RefusalKind::StandaloneInWorkweave,
+                "{repo_path}: {dropped}, but {} is a full clone and not the linked checkout \
+                 registered there, so it is not removed; once you have \
+                 moved it out of the workweave, {then}",
+                dest.display()
+            );
+        }
     }
     let mut report = Report::default();
     let before = (!registered).then(|| JudgedTree::read(vcs, &dest));
@@ -3551,10 +3560,6 @@ fn stores_removed_with(
         ),
     };
     let own = (removed == StoresRemoved::OwnAndNested).then_some(RemovedStore::Own);
-    let is_full_clone = || {
-        let store = views.store(vcs, dest).ok()?;
-        Some(CanonicalPath::of(store.home()?).same_directory(dest))
-    };
     // A removal of one member leaves a full clone standing where its linked
     // checkout is registered.
     let takes_the_whole_workweave = matches!(
@@ -3565,7 +3570,7 @@ fn stores_removed_with(
         let store = views.store_handle(vcs, dest).ok()?;
         Some(store.nested()?.itself(dest))
     };
-    let in_place_of_a_linked_one = (takes_the_whole_workweave && is_full_clone() == Some(true))
+    let in_place_of_a_linked_one = (takes_the_whole_workweave && is_full_clone(vcs, views, dest))
         .then(|| itself().unwrap_or_else(NestedStore::the_checkout_itself))
         .map(RemovedStore::Nested);
     Ok(own
@@ -3573,6 +3578,14 @@ fn stores_removed_with(
         .chain(in_place_of_a_linked_one)
         .chain(nested.into_iter().map(RemovedStore::Nested))
         .collect())
+}
+
+fn is_full_clone(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> bool {
+    views.store(vcs, dir).is_ok_and(|store| {
+        store
+            .home()
+            .is_some_and(|home| CanonicalPath::of(home).same_directory(dir))
+    })
 }
 
 /// How the branches a store alone holds are published: by `rwv push` where
