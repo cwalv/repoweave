@@ -126,6 +126,8 @@ pub enum TextKind {
     File,
     Program,
     Link,
+    /// The commit a submodule stands at, which is all its parent records of it.
+    Submodule,
 }
 
 /// Content by the digest rwv records for the files it generates.
@@ -207,6 +209,11 @@ pub enum PathTexts {
         /// An enabled integration declares the name as its tool's output.
         tool_output: bool,
     },
+    /// Another repository, tracked by nobody here: what is in it is told by
+    /// [`RepositoriesInside`] alone.
+    Repository,
+    /// Something stands there, and why it can't be told what.
+    CouldNotRead(String),
 }
 
 /// What stands at a path, or in one part of a file: `None` where that has

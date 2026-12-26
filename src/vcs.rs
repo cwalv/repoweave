@@ -1584,6 +1584,8 @@ pub enum HeldKind {
     Unclaimed,
     /// A commit the VCS keeps for its log and lists to its user.
     Listed,
+    /// A ref of one checkout alone, as a search for a faulty commit keeps.
+    OfOneCheckout,
     Other,
 }
 
@@ -1599,7 +1601,7 @@ impl fmt::Display for HeldAlone {
             HeldKind::Savepoint => write!(f, "an operation's starting state {name}"),
             HeldKind::CheckedOut => write!(f, "the checked-out commit {name}"),
             HeldKind::Listed => write!(f, "commit {name}"),
-            HeldKind::Unclaimed | HeldKind::Other => f.write_str(name),
+            HeldKind::Unclaimed | HeldKind::OfOneCheckout | HeldKind::Other => f.write_str(name),
         }
     }
 }

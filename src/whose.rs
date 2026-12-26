@@ -318,6 +318,8 @@ impl List<'_> {
                 }
                 Ok(())
             }
+            PathTexts::Repository => Err(Doubt::NoRuleYet),
+            PathTexts::CouldNotRead(why) => Err(unread_path(at, why)),
             PathTexts::Compared { hidden, versions } => {
                 let let_go = self.words.edits_in.contains(&at.checkout);
                 self.versions_go(found, at, versions, *hidden, let_go, |_| true)
@@ -451,6 +453,8 @@ impl List<'_> {
                 }
                 Ok(())
             }
+            Some(PathTexts::Repository) => Err(Doubt::NoRuleYet),
+            Some(PathTexts::CouldNotRead(why)) => Err(unread_path(at, why)),
             Some(PathTexts::Compared { hidden, versions }) => {
                 let written = |part: Option<&Region>| match (brings, part) {
                     (Parts::Whole(_), _) => true,
@@ -583,6 +587,11 @@ impl List<'_> {
             (_, Some(Integration::WasOn | Integration::GoesOffInThisRun)) => Ok(Owner::RwvsChanged),
         }
     }
+}
+
+fn unread_path(at: &PathAt, why: &str) -> Doubt {
+    let why = WhyUnread::CouldNotRead(format!("{}: {why}", at.path));
+    unread::<Texts>(&at.checkout, why).into()
 }
 
 impl Versions {
@@ -730,6 +739,23 @@ mod tests {
             &nobody_said_a_word(),
         );
         assert_eq!(verdict, Verdict::Free);
+    }
+
+    #[test]
+    fn a_path_that_does_not_read_and_a_repository_there_are_unknown_whatever_the_word() {
+        for unread in [
+            PathTexts::CouldNotRead("permission denied".to_owned()),
+            PathTexts::Repository,
+        ] {
+            let mut facts = nothing_in_it();
+            facts.texts.read(app(), differing([("secret", unread)]));
+            let words = Words {
+                edits_in: BTreeSet::from([app()]),
+                ..Words::default()
+            };
+            let verdict = one(&facts, goes(Leaving::WithItsWorkweave), &words);
+            assert_eq!(doubts(verdict).len(), 1);
+        }
     }
 
     #[test]
