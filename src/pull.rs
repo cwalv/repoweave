@@ -794,6 +794,7 @@ fn merge_project(
             opts: how.activation,
             message: format!("Merge the upstream of {attached} into {attached}"),
             head: crate::lock_merge::Parent::Second,
+            incoming: "the upstream".to_owned(),
             members: crate::project_merge::MemberMerging::BothChanged(lineage.map(Box::new)),
             rebases: Vec::new(),
         }

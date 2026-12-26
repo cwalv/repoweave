@@ -648,6 +648,8 @@ pub(crate) struct ProjectMerge<'a> {
     pub(crate) message: String,
     /// Which side the checkout holds: the other is merged in.
     pub(crate) head: Parent,
+    /// What the other side is called.
+    pub(crate) incoming: String,
     pub(crate) members: MemberMerging,
     /// The member rebases this operation made: the merge records each one's
     /// move of the pin the checkout's side held, by name.
@@ -811,8 +813,8 @@ impl ProjectMerge<'_> {
         );
         self.report(&pins.findings);
         let names = match self.head {
-            Parent::First => ("this branch", "the branch merged in"),
-            Parent::Second => ("the branch merged in", "this branch"),
+            Parent::First => ("this branch", self.incoming.as_str()),
+            Parent::Second => (self.incoming.as_str(), "this branch"),
         };
         reach.say_again(self.verb, names, &pins)?;
         let resolved: Vec<(RepoPath, ResolvedRevisionId)> = pins

@@ -241,6 +241,7 @@ regenerating from their source of record.
 | `pin` | `not on declared branch` | with `--from` on a declared branch, for a member the named branch declares on another branch |
 | `pin` | `unreachable` | for a pin of the target's lock as last fetched, naming `rwv fetch` |
 | `pin` | `backwards` | for a member of the workspace it runs in, before anything moves |
+| `pin` | `unmerged` | for a `dependency` or `reference` member whose pin this branch and the target each changed, one of them taking it back or neither pin containing the other, and for one whose pin this branch changed and the target removed, before anything moves |
 | `pin` | `would be unreachable` | with `--reset-to-target`, where only the tip the reset moves the member off reaches a commit a live lock pins |
 | `target` | `no target` | where no `--from` names a branch to merge, since it takes in only a feature's target |
 | `target` | `unrecorded` | for the project repo's checked-out branch |

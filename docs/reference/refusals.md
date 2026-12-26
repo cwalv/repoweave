@@ -944,9 +944,9 @@ there.
 
 ### `pin/unmerged`
 
-**Means.** a merge commit in the range being pushed joined two pins of one member that its parents changed, each under one declared branch, and the pushed tip pins neither merged with the other: a commit holding both. The merge and the pins are listed. A member the parents declare differently is listed and not refused. A commit at or after the merge that records re-pinning the member backward by name, to a commit reaching neither pin the merge left unmerged, waives it (`pin` waived); a commit made outside rwv records none, and a record whose old pin no parent's lock holds, or whose new pin its own lock does not, waives nothing and is listed. At a landing: the feature and the target each changed a `dependency` or `reference` member's pin since their merge base, and neither pin contains the other
+**Means.** a merge commit in the range being pushed joined two pins of one member that its parents changed, each under one declared branch, and the pushed tip pins neither merged with the other: a commit holding both. The merge and the pins are listed. A member the parents declare differently is listed and not refused. A commit at or after the merge that records re-pinning the member backward by name, to a commit reaching neither pin the merge left unmerged, waives it (`pin` waived); a commit made outside rwv records none, and a record whose old pin no parent's lock holds, or whose new pin its own lock does not, waives nothing and is listed. Before a merge: both sides decided about a `dependency` or `reference` member since their merge base, and taking either side would undo the other's decision. One took its pin back to a commit the base's pin contains, or removed the member, and the other moved the pin; or neither pin contains the other
 
-**Refused by.** `rwv push`; `rwv land`, for a `dependency` or `reference` member whose pin the feature and the target each changed, neither containing the other, before anything moves
+**Refused by.** `rwv push`; `rwv land`, for a `dependency` or `reference` member whose pin the feature and the target each changed, one of them taking it back or neither pin containing the other, and for one whose pin the feature changed and the target removed, before anything moves; `rwv sync`, for a `dependency` or `reference` member whose pin this branch and the target each changed, one of them taking it back or neither pin containing the other, and for one whose pin this branch changed and the target removed, before anything moves; `rwv pull --merge-upstream`, for a `dependency` or `reference` member whose pin one side took back and the other changed, or that the upstream removed and this branch moved, before anything moves
 
 **Choices.**
 
@@ -954,6 +954,12 @@ there.
 |---|---|---|---|
 | C26: merge `<pin>` in as a merge commit | VCS action (git: `git -C <checkout> merge --no-ff <pin>`) | the checkout | a merge adds only |
 | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| keep this side's: take the other side in at its pin, then pin yours again (for `rwv land`) | `rwv member pin <m> <rev> --commit`; `rwv sync`; `rwv member pin <m> <pin> --commit` | a workspace with the branch checked out | re-pins by name; the pin is then this side's change alone |
+| C11: declare a branch for it, or keep, restore or port the entry's value (for `rwv land`) | `rwv member remove <m>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| keep this side's: take the other side in at its pin, then pin yours again (for `rwv sync`) | `rwv member pin <m> <rev> --commit`; `rwv sync`; `rwv member pin <m> <pin> --commit` | a workspace with the branch checked out | re-pins by name; the pin is then this side's change alone |
+| C11: declare a branch for it, or keep, restore or port the entry's value (for `rwv sync`) | `rwv member remove <m>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| keep this side's: take the other side in at its pin, then pin yours again (for `rwv pull`) | `rwv member pin <m> <rev> --commit`; `rwv pull --merge-upstream`; `rwv member pin <m> <pin> --commit` | a workspace with the branch checked out | re-pins by name; the pin is then this side's change alone |
+| C11: declare a branch for it, or keep, restore or port the entry's value (for `rwv pull`) | `rwv member remove <m>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 
 ### `pin/waived`
 

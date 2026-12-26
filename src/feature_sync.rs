@@ -2195,6 +2195,7 @@ fn act(
                 opts: crate::activate::ActivateOptions::default(),
                 message: format!("Merge {} into {}", sync.source_name(), sync.branch),
                 head: Parent::First,
+                incoming: format!("'{}'", sync.source_name()),
                 members: MemberMerging::Done(moved.clone()),
                 rebases: journaled_rebases(sync)?,
             }
@@ -3747,8 +3748,8 @@ fn relock(
             },
             &reach,
         );
-        let names = ("this branch", sync.source_name());
-        reach.say_again("sync", names, &merged)?;
+        let name = format!("'{}'", sync.source_name());
+        reach.say_again("sync", ("this branch", &name), &merged)?;
         merged.pins
     };
     let resolved: Vec<(RepoPath, ResolvedRevisionId)> =
