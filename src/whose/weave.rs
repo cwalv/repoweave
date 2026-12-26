@@ -3,11 +3,12 @@
 
 use super::change::{CheckoutAt, RefAt, RootAt, Thing};
 use super::facts::{Folder, Leads, ListedBy, OnRef, OnStore, PlaceOf, RootEntries, Stands};
-use super::readers::{is_same_place, is_same_ref, Holders};
+use super::readers::{is_same_place, takes_the_ref, Holders};
 use crate::manifest::{LockFile, Manifest};
 use crate::naming::ProjectName;
 use crate::path_spelling::CanonicalPath;
 use crate::records::{BranchName, Entry, View};
+use crate::shared_members::projects_sharing;
 use crate::vcs::{project_vcs, CommitId, Vcs};
 use crate::workspace::{self, WorkweaveMarker};
 use anyhow::Context;
@@ -121,10 +122,14 @@ pub struct LiveLock {
     pub names: BTreeSet<CommitId>,
 }
 
-pub fn live_locks(primary: &RootAt) -> anyhow::Result<Vec<LiveLock>> {
+/// Those of `of` and of each project that has a member of it.
+pub fn live_locks(primary: &RootAt, of: &ProjectName) -> anyhow::Result<Vec<LiveLock>> {
     let vcs = project_vcs();
     let mut locks = Vec::new();
-    for project in projects_of(&primary.0)? {
+    let sharing = projects_sharing(&primary.0, &primary.0, of);
+    let mut projects = projects_of(&primary.0)?;
+    projects.retain(|project| sharing.contains(project));
+    for project in projects {
         let dir = CheckoutAt(workspace::project_dir(&primary.0, &project));
         let store = match vcs.untouched().checkout_state(&dir, None)?.0.stands {
             Stands::HomeOf { store } | Stands::Linked { store } => store,
@@ -169,7 +174,7 @@ pub fn on_ref(
     let this = Thing::Ref(at.clone());
     let going = |lock: &RefAt| {
         let mut refs = beside.iter().chain([&this]);
-        refs.any(|thing| matches!(thing, Thing::Ref(gone) if is_same_ref(lock, gone)))
+        refs.any(|thing| takes_the_ref(thing, lock))
     };
     let only_here = of.commits_only_here(&this, beside)?;
     let pinned = locks
@@ -482,7 +487,7 @@ mod tests {
         let two = Two::new();
         let _closed = Closed::new(two.primary().join("projects"));
         two.on_lib().unwrap_err();
-        live_locks(&two.at_primary()).unwrap_err();
+        live_locks(&two.at_primary(), &app()).unwrap_err();
     }
 
     /// Record each branch of the project `app` as landing into another.
@@ -502,14 +507,14 @@ mod tests {
     fn on(two: &Two, at: &RefAt, clone: &Path, beside: &[Thing]) -> anyhow::Result<OnRef> {
         let vcs = git_vcs();
         let views = crate::views::Views::new();
-        let app = two.primary().join("projects/app");
-        let records = crate::records::Store::open(vcs.as_ref(), &views, &app)?.view()?;
+        let project = two.primary().join("projects/app");
+        let records = crate::records::Store::open(vcs.as_ref(), &views, &project)?.view()?;
         on_ref(
             &two.holders(clone),
             at,
             &beside.iter().cloned().collect(),
-            &live_locks(&two.at_primary())?,
-            (clone == app).then_some(&records),
+            &live_locks(&two.at_primary(), &app())?,
+            (clone == project).then_some(&records),
         )
     }
 
@@ -617,7 +622,7 @@ mod tests {
             remote: RemoteHandle::new("origin"),
             branch: RawRefName::new("main"),
         });
-        let locks = live_locks(&two.at_primary()).unwrap();
+        let locks = live_locks(&two.at_primary(), &app()).unwrap();
         let naming: Vec<&LiveLock> = locks.iter().filter(|l| !l.names.is_empty()).collect();
         assert_eq!(naming.len(), 1);
         assert_eq!(
@@ -626,6 +631,55 @@ mod tests {
         );
         let on_it = on(&two, &branch(&lib, "app--feat"), &lib, &[]).unwrap();
         assert_eq!(on_it.pinned_by, [("app origin/main".to_owned(), pushed)]);
+        let RefAt::RemoteCopy(at_remote) = of_copy else {
+            unreachable!("it was made one above");
+        };
+        let with_it = [Thing::RemoteBranch(at_remote)];
+        let on_it = on(&two, &branch(&lib, "app--feat"), &lib, &with_it).unwrap();
+        assert_eq!(on_it.pinned_by, []);
+    }
+
+    #[test]
+    fn a_branch_that_goes_at_a_remote_holds_no_commit_by_its_copy() {
+        let two = Two::new();
+        let (lib, feat) = (two.lib(), two.feat());
+        let pushed = commit(&feat.join(LIB), "a", "one\n");
+        commit(&feat.join("projects/app"), "rwv.lock", pushed.as_str());
+        git(&lib, &["config", "remote.origin.url", "x"]);
+        git(
+            &lib,
+            &["update-ref", "refs/remotes/origin/feat", pushed.as_str()],
+        );
+        let at_remote = Thing::RemoteBranch(RemoteBranchAt {
+            store: StoreAt(lib.join(".git")),
+            remote: RemoteHandle::new("origin"),
+            branch: RawRefName::new("feat"),
+        });
+        let pins = |beside: &[Thing]| {
+            let on_it = on(&two, &branch(&lib, "app--feat"), &lib, beside);
+            on_it.unwrap().pinned_by
+        };
+        assert_eq!(pins(&[]), []);
+        assert_eq!(pins(&[at_remote]), [("app app--feat".to_owned(), pushed)]);
+    }
+
+    #[test]
+    fn a_project_with_no_member_in_common_has_no_lock_that_counts() {
+        let two = Two::new();
+        two.project("shares", &listing(LIB, ""));
+        two.project("solo", &listing("github/acme/solo", ""));
+        for name in ["shares", "solo"] {
+            let dir = two.primary().join("projects").join(name);
+            commit(&dir, "rwv.lock", "{}\n");
+        }
+        let solo = two.primary().join("projects/solo/.git");
+        std::fs::remove_dir_all(solo.join("objects")).unwrap();
+        let locks = live_locks(&two.at_primary(), &app()).unwrap();
+        let labels: BTreeSet<&str> = locks.iter().map(|lock| lock.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            BTreeSet::from(["app main", "app app--feat", "shares main"])
+        );
     }
 
     fn at_root(two: &Two) -> anyhow::Result<RootEntries> {

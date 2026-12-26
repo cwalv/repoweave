@@ -351,9 +351,7 @@ impl Holders {
         let going = || beside.iter().chain([this]);
         let all_goes =
             going().any(|thing| matches!(thing, Thing::Store(store) if self.is_this(store)));
-        let ref_goes = |at: &RefAt| {
-            going().any(|thing| matches!(thing, Thing::Ref(gone) if is_same_ref(at, gone)))
-        };
+        let ref_goes = |at: &RefAt| going().any(|thing| takes_the_ref(thing, at));
         let checkout_goes = |dir: &Path| {
             going().any(|thing| match thing {
                 Thing::Checkout(gone)
@@ -454,6 +452,16 @@ pub(super) fn is_same_ref(ours: &RefAt, other: &RefAt) -> bool {
             }
             _ => ours.of_store(other.store()) == *other,
         }
+}
+
+/// Whether `at` is gone once `thing` is. A branch that goes at a remote takes
+/// the copy of it here along.
+pub(super) fn takes_the_ref(thing: &Thing, at: &RefAt) -> bool {
+    match thing {
+        Thing::Ref(gone) => is_same_ref(at, gone),
+        Thing::RemoteBranch(gone) => is_same_ref(at, &RefAt::RemoteCopy(gone.clone())),
+        _ => false,
+    }
 }
 
 impl RefAt {
