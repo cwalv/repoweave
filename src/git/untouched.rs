@@ -6,9 +6,10 @@ use super::{
     as_stdin_path_line, commondir_target, git_command, printed_path, same_location,
     store_above_worktree_dir, store_path_in, view, GitVcs, LOCAL_BRANCH_NAMESPACE,
 };
+use crate::op_state::OpId;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    CheckoutHolds, CommitId, HeldAlone, HeldKind, On, RawRefName, Recorded, Registered,
+    CheckoutHolds, CommitId, HeldAlone, HeldKind, On, RawRefName, RecordKey, Recorded, Registered,
     StoppedKind, StoreHolds, Untouched, VcsError,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
@@ -26,7 +27,7 @@ impl Untouched for GitVcs {
         &self,
         at: &CheckoutAt,
         store: Option<&StoreAt>,
-    ) -> Result<CheckoutState, VcsError> {
+    ) -> Result<(CheckoutState, Option<OpId>), VcsError> {
         checkout_state(&at.0, store.map(|store| store.0.as_path()))
     }
 
@@ -206,7 +207,11 @@ fn is_reftable(common_dir: &Path) -> bool {
     common_dir.join("reftable").is_dir()
 }
 
-fn checkout_state(at: &Path, store: Option<&Path>) -> Result<CheckoutState, VcsError> {
+/// How a checkout stands, and the operation of rwv's that started what is
+/// stopped in it.
+type Told = (CheckoutState, Option<OpId>);
+
+fn checkout_state(at: &Path, store: Option<&Path>) -> Result<Told, VcsError> {
     let missing = Stands::Missing {
         its_root_too: false,
     };
@@ -264,17 +269,18 @@ fn resolved(dir: &Path) -> PathBuf {
     CanonicalPath::of(dir).into_path_buf()
 }
 
-fn of_nothing(stands: Stands) -> CheckoutState {
-    CheckoutState {
+fn of_nothing(stands: Stands) -> Told {
+    let state = CheckoutState {
         stands,
         locked: None,
         stopped: None,
         on: None,
         used_by_another_process: false,
-    }
+    };
+    (state, None)
 }
 
-fn no_record_left(at: &Path, private_dir: &Path) -> Result<CheckoutState, VcsError> {
+fn no_record_left(at: &Path, private_dir: &Path) -> Result<Told, VcsError> {
     let is_linked = private_dir
         .parent()
         .and_then(Path::file_name)
@@ -320,11 +326,7 @@ fn recorded_dir(private_dir: &Path) -> Result<PathBuf, VcsError> {
         .ok_or_else(|| VcsError::unreadable(private_dir, "it names no checkout"))
 }
 
-fn from_its_record(
-    at: &Path,
-    store: Option<&Path>,
-    stands: Stands,
-) -> Result<CheckoutState, VcsError> {
+fn from_its_record(at: &Path, store: Option<&Path>, stands: Stands) -> Result<Told, VcsError> {
     let Some(store) = store else {
         return Ok(of_nothing(stands));
     };
@@ -350,11 +352,7 @@ fn record_of(at: &Path, store: &Path) -> Result<Option<PathBuf>, VcsError> {
 }
 
 /// What the checkout's own git directory says, whatever stands at its folder.
-fn standing(
-    private_dir: &Path,
-    common_dir: &Path,
-    stands: Stands,
-) -> Result<CheckoutState, VcsError> {
+fn standing(private_dir: &Path, common_dir: &Path, stands: Stands) -> Result<Told, VcsError> {
     let layout = Layout {
         dir: private_dir,
         private_dir,
@@ -376,9 +374,22 @@ fn standing(
         let at = head_commit(private_dir)?;
         stopped = view::recorded_stop(&layout, &On::Detached { at })?;
     }
-    let stopped = stopped
-        .map(|stopped| (stopped.kind, StartedBy::ThePerson, stopped.moves_when_done))
-        .or(interrupted.map(|_| (StoppedKind::Other, StartedBy::Rwv, None)));
+    let mut op = None;
+    let stopped = match stopped {
+        Some(stopped) => {
+            let of_this = is_of_this_stop(private_dir, stopped.kind)?;
+            let started_by = match stopped.record.filter(|_| of_this) {
+                Some(RecordKey::Op { op: by, .. }) => {
+                    op = Some(by);
+                    StartedBy::ThePerson
+                }
+                Some(RecordKey::Checkout { .. }) => StartedBy::Rwv,
+                None => StartedBy::ThePerson,
+            };
+            Some((stopped.kind, started_by, stopped.moves_when_done))
+        }
+        None => interrupted.map(|_| (StoppedKind::Other, StartedBy::Rwv, None)),
+    };
     let stopped = match stopped {
         Some((operation, started_by, moves)) => {
             let mut branches_held: Vec<RawRefName> = moves.into_iter().collect();
@@ -392,12 +403,34 @@ fn standing(
         }
         None => None,
     };
-    Ok(CheckoutState {
+    let state = CheckoutState {
         stands,
         locked: text_of(&private_dir.join("locked"))?.map(|reason| reason.trim().to_owned()),
         stopped,
         on,
         used_by_another_process: busy.is_some() || view::busy(private_dir).is_some(),
+    };
+    Ok((state, op))
+}
+
+/// Whether what rwv noted when it last stopped here is of the stop that stands
+/// here now: the person may have ended that one with git, and begun another
+/// that takes in the same.
+fn is_of_this_stop(private_dir: &Path, kind: StoppedKind) -> Result<bool, VcsError> {
+    let Some(noted) = super::integrate::read_state(private_dir)? else {
+        return Ok(true);
+    };
+    let stands_at = |file: &str| text_of(&private_dir.join(file));
+    Ok(match (kind, noted.stood) {
+        (StoppedKind::Replay, _) => {
+            let began = match stands_at("rebase-merge/orig-head")? {
+                Some(began) => Some(began),
+                None => stands_at("rebase-apply/orig-head")?,
+            };
+            began.is_none_or(|began| began.trim() == noted.start.as_str())
+        }
+        (StoppedKind::Merge, Some(stood)) => head_commit(private_dir)? == stood,
+        _ => true,
     })
 }
 
@@ -551,8 +584,21 @@ fn every_difference(dir: &Path) -> Result<BTreeMap<String, PathTexts>, VcsError>
             }
         }
     }
+    compared.retain(|path, at| {
+        let is_repository = !at.is_a_submodule() && is_a_repository(&dir.join(path));
+        if is_repository {
+            let in_a_files_place = true;
+            found.insert(path.clone(), PathTexts::Repository { in_a_files_place });
+        }
+        !is_repository
+    });
     found.extend(texts_of(dir, compared)?);
     Ok(found)
+}
+
+fn is_a_repository(at: &Path) -> bool {
+    let is_dir = at.symlink_metadata().is_ok_and(|meta| meta.is_dir());
+    is_dir && !matches!(metadata_of(&store_path_in(at)), Ok(None))
 }
 
 fn status(
@@ -740,6 +786,11 @@ fn texts_of(
 }
 
 impl Compared {
+    fn is_a_submodule(&self) -> bool {
+        let recorded = self.next().or(self.committed.as_ref());
+        recorded.is_some_and(|entry| entry.kind() == TextKind::Submodule)
+    }
+
     fn committed_is_file(&self) -> Option<bool> {
         match (&self.committed, self.next()) {
             (committed, Some(next)) if committed.as_ref() == Some(next) => self.file_is_next,
@@ -1154,7 +1205,7 @@ mod tests {
             .current_dir(dir.path())
             .output()
             .unwrap();
-        assert_eq!(checkout_state(dir.path(), None).unwrap().stopped, None);
+        assert_eq!(checkout_state(dir.path(), None).unwrap().0.stopped, None);
 
         let private_dir = dir.path().join(".git");
         let start = bracket::Standpoint {
@@ -1166,7 +1217,8 @@ mod tests {
         let mut cut_short = bracket::Marker::new(Operation::Advance, None, start, intent);
         cut_short.holder = "pid 4294967295 host nowhere".to_owned();
         bracket::write_marker(&private_dir, &cut_short, false).unwrap();
-        let stopped = checkout_state(dir.path(), None).unwrap().stopped.unwrap();
+        let stopped = checkout_state(dir.path(), None).unwrap().0;
+        let stopped = stopped.stopped.unwrap();
         let of_rwvs = (StoppedKind::Other, StartedBy::Rwv);
         assert_eq!((stopped.operation, stopped.started_by), of_rwvs);
     }

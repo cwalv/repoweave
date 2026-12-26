@@ -1,6 +1,7 @@
 //! Reading a repository so that nothing of it changes.
 
 use super::{CommitId, HeldAlone, StoreView, VcsError};
+use crate::op_state::OpId;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{CheckoutState, PathTexts};
 use std::collections::BTreeMap;
@@ -12,13 +13,15 @@ use std::path::PathBuf;
 pub trait Untouched {
     /// How the checkout at `at` stands. Where no checkout of its own stands
     /// there, what is locked, stopped and checked out is told from the record
-    /// `store` keeps of it. Whether more than its own folder is missing, and
-    /// whether rwv's record names a stop of the VCS's, is not looked at.
+    /// `store` keeps of it. Whether more than its own folder is missing is not
+    /// looked at. With it, the operation of rwv's that started what is stopped
+    /// there, where rwv noted one beside it: whether that still stands is its
+    /// own record's to say.
     fn checkout_state(
         &self,
         at: &CheckoutAt,
         store: Option<&StoreAt>,
-    ) -> Result<CheckoutState, VcsError>;
+    ) -> Result<(CheckoutState, Option<OpId>), VcsError>;
 
     /// Every path of the whole checkout at `at` that isn't simply as its commit
     /// has it, those the VCS is told not to look at included. No setting

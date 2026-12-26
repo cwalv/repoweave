@@ -4,7 +4,7 @@
 use super::change::{
     BranchAt, CheckoutAt, RecordAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing,
 };
-use super::facts::{Answers, CheckoutState, Fact, OnlyHere, PathTexts, Stands, Texts};
+use super::facts::{Answers, CheckoutState, Fact, OnlyHere, PathTexts, Stands, StartedBy, Texts};
 use super::parts::ProjectFiles;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
@@ -42,7 +42,7 @@ pub fn checkout_state(
         Belongs::Clone => None,
         Belongs::LinkedTo(store) => Some(store),
     };
-    let mut state = vcs.untouched().checkout_state(at, store)?;
+    let (mut state, started_by) = vcs.untouched().checkout_state(at, store)?;
     if let (Belongs::LinkedTo(_), Stands::HomeOf { store }) = (belongs, &state.stands) {
         let store = store.clone();
         state.stands = Stands::CloneInstead { store };
@@ -50,6 +50,13 @@ pub fn checkout_state(
     if let Stands::Missing { its_root_too } = &mut state.stands {
         let stands = root.0.try_exists();
         *its_root_too = !stands.map_err(|e| VcsError::unreadable(&root.0, format!("{e:#}")))?;
+    }
+    if let (Some(stopped), Some(op)) = (&mut state.stopped, started_by) {
+        let standing = crate::op_state::resolve_to_owner(&root.0)
+            .map_err(|e| VcsError::unreadable(&root.0, format!("{e:#}")))?;
+        if standing.is_some_and(|standing| standing.record.id == op) {
+            stopped.started_by = StartedBy::Rwv;
+        }
     }
     Ok(state)
 }
@@ -149,9 +156,9 @@ impl Holders {
             .filter(|(named, _, _)| self.is_same_ref(named, at))
             .map(|(_, held, commit)| (held, commit))
             .collect();
-        let is_a_rebases =
-            matches!(at, RefAt::RestorePoint { name, .. } if self.rebased().contains(name));
-        match tips.is_empty() && !is_a_rebases {
+        let holds_nothing =
+            matches!(at, RefAt::RestorePoint { name, .. } if self.holding_nothing().contains(name));
+        match tips.is_empty() && !holds_nothing {
             true => {
                 let why = format!("no commit is read at {}", Thing::Ref(at.clone()));
                 Err(VcsError::unreadable(&self.at.0, why))
@@ -160,12 +167,15 @@ impl Holders {
         }
     }
 
-    /// The restore points a rebase left, which go with their branch and hold
-    /// nothing.
-    fn rebased(&self) -> HashSet<&BackupName> {
+    /// The restore points that hold nothing: those a rebase left, which go with
+    /// their branch, and those of generated files.
+    fn holding_nothing(&self) -> HashSet<&BackupName> {
         let backups = self.holds.view.kept.backups.iter();
         backups
-            .filter(|backup| backup.mark == Some(RestorePointMark::Rebased))
+            .filter(|backup| {
+                let marks = [RestorePointMark::Rebased, RestorePointMark::Generated];
+                backup.mark.is_some_and(|mark| marks.contains(&mark))
+            })
             .map(|backup| &backup.name)
             .collect()
     }
@@ -195,7 +205,7 @@ impl Holders {
             kind,
             name: name.to_owned(),
         };
-        let rebased = self.rebased();
+        let nothing_held = self.holding_nothing();
         let mut refs = Vec::new();
         for (name, facts) in &view.branches {
             let at = RefAt::Branch(BranchAt {
@@ -216,7 +226,7 @@ impl Holders {
             }
         }
         for backup in &view.kept.backups {
-            if !rebased.contains(&backup.name) {
+            if !nothing_held.contains(&backup.name) {
                 let name = backup.name.clone();
                 let what = held(HeldKind::Backup, name.as_str());
                 let at = RefAt::RestorePoint {
@@ -313,13 +323,14 @@ impl Holders {
             asked: view.remotes.iter().map(|r| r.handle.clone()).collect(),
             ..RemotesHold::default()
         };
-        let rebased = self.rebased();
-        let is_a_rebases = |held: &HeldAlone| {
-            held.kind == HeldKind::Backup && rebased.iter().any(|name| name.as_str() == held.name)
+        let nothing_held = self.holding_nothing();
+        let holds_nothing = |held: &HeldAlone| {
+            held.kind == HeldKind::Backup
+                && nothing_held.iter().any(|name| name.as_str() == held.name)
         };
         let mut tips = Tips::new();
         for (held, named) in held_beyond(&self.store, view, &nothing_from_remotes)?.refs {
-            if is_a_rebases(&held) {
+            if holds_nothing(&held) {
                 continue;
             }
             let commit = match named {
@@ -378,7 +389,11 @@ mod tests {
     use super::super::on_disk::*;
     use super::*;
     use crate::git::git_vcs;
-    use crate::vcs::StoppedKind;
+    use crate::naming::ProjectName;
+    use crate::op_state::{write_owner, OpId, OwnerRecord};
+    use crate::vcs::{
+        Conclude, DerivedContentPolicy, Integration, MergeOrder, Operation, RecordKey, StoppedKind,
+    };
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
@@ -591,6 +606,49 @@ mod tests {
         ];
         let expected = expected.map(|(path, texts)| (path.to_owned(), texts));
         assert_eq!(weave.differing(), BTreeMap::from(expected));
+    }
+
+    #[test]
+    fn a_clone_where_git_tracks_a_file_is_a_clone_and_no_deletion() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        std::fs::remove_file(feat.join("a")).unwrap();
+        git(&feat, &["init", "-q", "a"]);
+        commit(&feat.join("a"), "own", "own\n");
+        git(&feat, &["init", "-q", "c"]);
+        commit(&feat.join("c"), "own", "own\n");
+        let repository = |in_a_files_place| PathTexts::Repository { in_a_files_place };
+        let expected = [("a", repository(true)), ("c", repository(false))];
+        let expected = expected.map(|(path, texts)| (path.to_owned(), texts));
+        assert_eq!(weave.differing(), BTreeMap::from(expected.clone()));
+        git(&feat, &["update-index", "--assume-unchanged", "a"]);
+        assert_eq!(weave.differing(), BTreeMap::from(expected));
+    }
+
+    #[test]
+    fn what_a_folder_holds_that_stands_where_git_tracks_a_file_is_told_beside_it() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        commit(&feat, ".gitignore", "*.env\n");
+        std::fs::remove_file(feat.join("a")).unwrap();
+        write(&feat, "a/deep/mine", "mine\n");
+        write(&feat, "a/.env", "secret\n");
+        git(&feat, &["init", "-q", "a/inner"]);
+        commit(&feat.join("a/inner"), "own", "own\n");
+        let old = Some("a\n");
+        let in_a_files_place = false;
+        let expected = [
+            ("a", compared(old, old, None, false)),
+            ("a/deep/mine", compared(None, None, Some("mine\n"), false)),
+            ("a/.env", PathTexts::Ignored { tool_output: false }),
+            ("a/inner", PathTexts::Repository { in_a_files_place }),
+        ];
+        let expected = expected.map(|(path, texts)| (path.to_owned(), texts));
+        assert_eq!(weave.differing(), BTreeMap::from(expected.clone()));
+        git(&feat, &["update-index", "--assume-unchanged", "a"]);
+        let mut expected = BTreeMap::from(expected);
+        expected.insert("a".to_owned(), compared(old, old, None, true));
+        assert_eq!(weave.differing(), expected);
     }
 
     #[test]
@@ -984,6 +1042,85 @@ mod tests {
         assert_eq!(state.unwrap().stands, Stands::Missing { its_root_too });
     }
 
+    /// Stop `feat` over `main` in what `op` takes in, as a verb of rwv's does.
+    fn stopped_by(weave: &Weave, op: &OpId, how: Operation) -> CommitId {
+        let vcs = git_vcs();
+        let checkout = vcs.open(&weave.feat()).unwrap();
+        let seen = checkout.view().unwrap();
+        let main = CommitId::parse(&git(&weave.clone_dir(), &["rev-parse", "main"])).unwrap();
+        let from = git(&weave.feat(), &["merge-base", "main", "feat"]);
+        let key = RecordKey::Op {
+            op: op.clone(),
+            n: 1,
+        };
+        let derived = DerivedContentPolicy::keep_target_side();
+        let how = match how {
+            Operation::Replay => Integration::Replay {
+                onto: main.clone(),
+                from: CommitId::parse(&from).unwrap(),
+                derived,
+                key,
+            },
+            _ => Integration::Merge {
+                with: main.clone(),
+                order: MergeOrder::HeadFirst,
+                message: "merge".to_owned(),
+                notes: Vec::new(),
+                derived,
+                conclude: Conclude::ByVcs,
+                key,
+            },
+        };
+        let _ = checkout.integrate(&seen, how);
+        main
+    }
+
+    #[test]
+    fn a_stop_is_rwvs_where_its_own_record_still_names_it() {
+        let started_by = |weave: &Weave| weave.linked().unwrap().stopped.unwrap().started_by;
+        for (how, kind) in [
+            (Operation::Replay, StoppedKind::Replay),
+            (Operation::Merge, StoppedKind::Merge),
+        ] {
+            let weave = Weave::new();
+            let root = weave.at_root().0;
+            commit(&weave.clone_dir(), "a", "theirs\n");
+            commit(&weave.feat(), "a", "ours\n");
+            let op = OpId::new_now();
+            let main = stopped_by(&weave, &op, how);
+            assert_eq!(weave.linked().unwrap().stopped.unwrap().operation, kind);
+            assert_eq!(started_by(&weave), StartedBy::ThePerson, "no record stands");
+
+            let project = ProjectName::new("app").unwrap();
+            let record = |op: &OpId| {
+                OwnerRecord::new_sync(op, None, project.clone(), &weave.clone_dir(), &root)
+            };
+            write_owner(&root, &record(&op)).unwrap();
+            assert_eq!(started_by(&weave), StartedBy::Rwv);
+            OwnerRecord::path_in(&root).publish(b"{").unwrap();
+            weave.linked().unwrap_err();
+            let mut later = OpId::new_now();
+            while later == op {
+                later = OpId::new_now();
+            }
+            write_owner(&root, &record(&later)).unwrap();
+            assert_eq!(started_by(&weave), StartedBy::ThePerson, "another's record");
+            write_owner(&root, &record(&op)).unwrap();
+
+            let word = if kind == StoppedKind::Replay {
+                "rebase"
+            } else {
+                "merge"
+            };
+            git(&weave.feat(), &[word, "--abort"]);
+            commit(&weave.feat(), "b", "ours too\n");
+            let begun = try_git(&weave.feat(), &[word, main.as_str()]);
+            assert!(!begun.status.success());
+            assert_eq!(weave.linked().unwrap().stopped.unwrap().operation, kind);
+            assert_eq!(started_by(&weave), StartedBy::ThePerson, "begun after it");
+        }
+    }
+
     #[test]
     fn a_stopped_rebase_holds_each_branch_it_takes_along() {
         let weave = Weave::new();
@@ -1089,7 +1226,11 @@ mod tests {
         git(&weave.clone_dir(), &[&add[..], &[lost.as_str()]].concat());
         assert!(weave.only_here(&this).unwrap().tips.is_empty());
         git(&other, &["switch", "-q", "--detach", "main"]);
-        for name in ["refs/bisect/bad", "refs/rwv/backup/feat/rebased-0123"] {
+        for name in [
+            "refs/bisect/bad",
+            "refs/rwv/backup/feat/rebased-0123",
+            "refs/rwv/backup/feat/generated-0123",
+        ] {
             git(&weave.clone_dir(), &["update-ref", name, lost.as_str()]);
             let only = weave.only_here(&this).unwrap();
             assert_eq!(commits(only), std::slice::from_ref(&lost), "{name}");

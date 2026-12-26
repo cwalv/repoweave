@@ -641,7 +641,13 @@ impl crate::vcs::Untouched for FakeVcs {
         &self,
         _at: &crate::whose::change::CheckoutAt,
         _store: Option<&crate::whose::change::StoreAt>,
-    ) -> Result<crate::whose::facts::CheckoutState, VcsError> {
+    ) -> Result<
+        (
+            crate::whose::facts::CheckoutState,
+            Option<crate::op_state::OpId>,
+        ),
+        VcsError,
+    > {
         unsupported("checkout_state")
     }
 
