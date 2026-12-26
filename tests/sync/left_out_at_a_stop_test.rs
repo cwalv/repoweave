@@ -70,6 +70,7 @@ impl Stopped {
             "--format=%(refname)",
             "--contains",
             &self.commits[1],
+            "refs/rwv/",
         ];
         let refs = git_in(self.primary.join(APP), &args);
         refs.lines().map(str::to_owned).collect()
@@ -165,7 +166,7 @@ fn an_empty_commit_and_one_of_derived_content_alone_are_not_named() {
             cli::succeed(&["lock", "--commit"], primary);
         });
         let out = match deed {
-            [] => at.said,
+            [] => at.said.clone(),
             deed => {
                 at.git(deed);
                 at.goes_on("sync")
@@ -177,6 +178,77 @@ fn an_empty_commit_and_one_of_derived_content_alone_are_not_named() {
             .collect();
         assert_eq!(named.len(), deed.len().min(1), "{deed:?}: {out}");
         assert!(named.iter().all(|l| l.contains("\"one\", and no")), "{out}");
+        assert_eq!(at.kept().len(), named.len(), "{deed:?}: {out}");
+    }
+}
+
+/// `file` of main merged into the branch of `seat`, its conflict answered.
+fn take_main_in(primary: &Path, seat: &Path, file: &str) {
+    commit(primary, "of main", file, "of main\n");
+    let main = git_in(primary, &["rev-parse", "HEAD"]);
+    let merge = ["merge", "-q", "--no-edit", "-X", "ours", &main];
+    git_in(seat, &merge);
+}
+
+#[test]
+fn a_run_that_never_stopped_names_no_commit_its_rebase_dropped() {
+    for verb in [&["sync"][..], &["land"], &["land", "--retire"]] {
+        let at = Stopped::with(verb, |primary, seat| {
+            for (root, text) in [(primary, "main"), (seat, "ours")] {
+                let app = root.join(APP);
+                commit(&app, "declare", ".gitattributes", "gen merge=rwv-ours\n");
+                std::fs::write(app.join("gen"), text).unwrap();
+                git_in(&app, &["add", "gen"]);
+                commit(&app, "both", "same", "same\n");
+                cli::succeed(&["lock", "--commit"], root);
+            }
+        });
+        let root = if verb == ["sync"] {
+            &at.seat
+        } else {
+            &at.primary
+        };
+        let log = git_in(root.join(APP), &["log", "-4", "--format=%s"]);
+        assert_eq!(log, "two\none\nboth\ndeclare", "{verb:?}: {}", at.said);
+        assert!(!at.said.contains("brings it back"), "{}", at.said);
+        assert_eq!(at.kept(), [""; 0], "{}", at.said);
+    }
+}
+
+#[test]
+fn a_merge_of_main_in_the_branch_is_not_named() {
+    let runs = [
+        ("sync", "other"),
+        ("sync", "f"),
+        ("land", "other"),
+        ("land", "f"),
+    ];
+    for (verb, file) in runs {
+        let at = Stopped::with(&[verb], |primary, seat| {
+            take_main_in(&primary.join(APP), &seat.join(APP), file);
+            cli::succeed(&["lock", "--commit"], seat);
+            commit(&primary.join(APP), "main", "main", "main\n");
+            cli::succeed(&["lock", "--commit"], primary);
+        });
+        assert!(at.said.starts_with("status Some(0)"), "{}", at.said);
+        assert_eq!(at.kept(), [""; 0], "{verb} {file}: {}", at.said);
+
+        let at = Stopped::with(&[verb], |primary, seat| {
+            let own = |root: &Path| root.join("projects/proj");
+            commit(&own(seat), "own", "other", "own\n");
+            take_main_in(&own(primary), &own(seat), file);
+            commit(&primary.join(APP), "main", "f", "main\n");
+            cli::succeed(&["lock", "--commit"], seat);
+            cli::succeed(&["lock", "--commit"], primary);
+        });
+        at.git(&["reset", "-q", "--hard"]);
+        let out = at.goes_on(verb);
+        assert_eq!(
+            out.matches("brings it back").count(),
+            1,
+            "{verb} {file}: {out}"
+        );
+        brings_back(&out, &at.commits[0]);
     }
 }
 

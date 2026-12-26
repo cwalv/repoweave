@@ -4087,6 +4087,7 @@ struct OpContext<'a> {
     project_vcs: Box<dyn Vcs>,
     verb: op_state::OpVerb,
     op_id: OpId,
+    is_continued: bool,
     /// Atomic source snapshot pinned at guard time (T0): one ref read of
     /// the source project tip, then manifest + lock read AT that revision.
     /// On `--continue`, T0 is re-established at the start of the resumed
@@ -6234,6 +6235,7 @@ fn guard_and_mark<'a>(
         .context("failed to record the landing's plan")?;
 
     Ok(OpContext {
+        is_continued: false,
         views: read_after_the_leases,
         cwd_ctx: cwd_ctx.clone(),
         cwd_workspace_dir,
@@ -6574,6 +6576,7 @@ fn load_continuing_context<'a>(
     };
 
     let ctx = OpContext {
+        is_continued: true,
         views: read_after_the_leases,
         cwd_ctx,
         cwd_workspace_dir,
@@ -10822,7 +10825,7 @@ pub(crate) fn release_records_in(
 }
 
 fn keep_left_out(ctx: &OpContext<'_>) -> anyhow::Result<()> {
-    let owner = op_state::read_owner(&ctx.owner_workspace_dir)?;
+    let owner = op_state::read_owner(&ctx.owner_workspace_dir)?.filter(|_| ctx.is_continued);
     let keep = |owner| crate::backup::keep_left_out(&ctx.views, owner, &ctx.cwd_workspace_dir);
     owner.as_ref().map_or(Ok(()), keep)
 }

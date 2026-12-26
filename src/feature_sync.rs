@@ -109,6 +109,7 @@ struct Sync<'a> {
     /// What the run was told of the branch's one-run takes, and the takes it
     /// held as the run began; none for a `--from`, which rewrites nothing.
     one_run: Option<crate::one_run_take::Recorded>,
+    is_continued: bool,
 }
 
 impl Sync<'_> {
@@ -411,6 +412,7 @@ fn take(
                 history: owner.history,
                 jobs: 1,
                 one_run: take_in.one_run.clone(),
+                is_continued: true,
             };
             replay_reports(views, output, reported, &owner, ctx.active_path());
             act(&sync, &op, &take_in, output, reported)
@@ -562,6 +564,7 @@ fn fresh(
         history: args.history,
         jobs: args.jobs,
         one_run,
+        is_continued: false,
     };
     refuse_taking_in_mid_operation(&sync)?;
     let planned = plan(&sync, as_mode, &args.reset_to_target)?;
@@ -2324,7 +2327,8 @@ fn act(
         .map(|owner| crate::backup::made_by(views, owner, sync.ctx.active_path()))
         .unwrap_or_default();
     let keep = |owner| crate::backup::keep_left_out(views, owner, sync.ctx.active_path());
-    owner.as_ref().map_or(Ok(()), keep)?;
+    let continued = owner.as_ref().filter(|_| sync.is_continued);
+    continued.map_or(Ok(()), keep)?;
     settle_takes(sync, take_in, &pre_manifest, output)?;
     crate::landing_claim::LandingClaim::release_held_by(
         sync.vcs.as_ref(),
@@ -4030,6 +4034,7 @@ pub(crate) fn reset_offer(
         history: None,
         jobs: 1,
         one_run: Some(one_run),
+        is_continued: false,
     };
     let runs = plan(&sync, Some(as_mode), &[RepoOperand::Member(path.clone())]).is_ok();
     Some(ResetOffer {
