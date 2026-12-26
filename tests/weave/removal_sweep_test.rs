@@ -547,7 +547,8 @@ fn killed_with_its_tree_in_the_trash(member: &str) -> (common::PushWorkspace, Pa
 #[cfg(feature = "test-pause")]
 #[test]
 fn what_a_killed_removal_left_in_its_trash_goes_and_what_a_person_put_there_does_not() {
-    for member in ["extra", "local/owner/extra"] {
+    let mut wrong = Vec::new();
+    for (member, named) in [("extra", ".rwv-trash"), ("local/owner/extra", "local")] {
         let again = ["member", "remove", "--delete", member];
         let delete = ["workweave", "delete", "seat"];
         let retire = ["land", "--retire", "--allow-member-change", member];
@@ -560,21 +561,28 @@ fn what_a_killed_removal_left_in_its_trash_goes_and_what_a_person_put_there_does
             assert_eq!(seat.exists(), verb == again, "{member}: {said}");
         }
         for theirs in ["brief.md", "notes/brief.md", "notes/tree/brief.md"] {
-            for verb in [&delete[..], &retire] {
+            for verb in [&again[..], &delete, &retire] {
                 let (of, seat, trash) = killed_with_its_tree_in_the_trash(member);
                 let left = trash.join(theirs);
                 std::fs::create_dir_all(left.parent().unwrap()).unwrap();
                 std::fs::write(&left, "mine\n").unwrap();
                 let at = if verb == delete { &of.workspace } else { &seat };
                 let said = cli::describe(&cli::run(verb, at));
-                assert!(left.exists(), "{member}, {theirs}: {said}");
-                let named = trash.strip_prefix(&seat).unwrap().to_str().unwrap();
-                let top = named.split(['/', '\\']).next().unwrap();
-                let refused = format!("nothing declares disposable: {top}");
-                assert!(said.contains(&refused), "{member}: {said}");
+                let stands = left.exists();
+                let rwvs_own_went = !stands || std::fs::read_dir(&trash).unwrap().count() == 1;
+                let refused = said.contains(&format!("nothing declares disposable: {named}"));
+                let goes_on = verb == again;
+                if !stands || rwvs_own_went != goes_on || refused == goes_on {
+                    wrong.push(format!(
+                        "{member}, {theirs}, {}: stands {stands}, rwv's own went \
+                         {rwvs_own_went}, refused {refused}\n{said}",
+                        verb[..2].join(" ")
+                    ));
+                }
             }
         }
     }
+    assert!(wrong.is_empty(), "{}\n\n{}", wrong.len(), wrong.join("\n"));
 }
 
 /// Of that name a plain file alone, wherever a removal judges what stands.

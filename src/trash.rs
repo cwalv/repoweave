@@ -37,6 +37,7 @@ pub fn move_out_and_delete(tree: &Path) -> std::io::Result<()> {
     let made = std::fs::create_dir_all(&slot)
         .and_then(|()| std::fs::write(slot.join(FROM), tree.to_string_lossy().as_bytes()));
     if let Err(e) = made {
+        let _ = std::fs::remove_dir(&slot);
         let _ = empty(&trash);
         eprintln!(
             "rwv: {} could not be made ({e:#}), so {} is deleted where it stands; a kill \
@@ -104,46 +105,67 @@ fn delete_entries_in_place(
     Ok(())
 }
 
+/// Whether `at`, in a trash, is a slot as a removal names and fills one. A
+/// kill during the delete of one may have left [`TREE`] alone; one that is
+/// empty may be another run's, about to write into it.
+fn is_slot(at: &Path) -> bool {
+    let is_number = |part: Option<&str>| {
+        part.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let name = at.file_name().unwrap_or_default().to_string_lossy();
+    let mut parts = name.rsplitn(3, '-');
+    let is_named = is_number(parts.next()) && is_number(parts.next()) && parts.next().is_some();
+    is_named
+        && !at.is_symlink()
+        && std::fs::read_dir(at).is_ok_and(|entries| {
+            let names: Vec<_> = entries.flatten().map(|entry| entry.file_name()).collect();
+            !names.is_empty() && names.iter().all(|name| name == FROM || name == TREE)
+        })
+}
+
+/// What stands in `trash`: the slots of removals, and all else, which
+/// somebody put there.
+fn slots_and_others(trash: &Path) -> std::io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let entries = std::fs::read_dir(trash)?;
+    Ok(entries
+        .flatten()
+        .map(|entry| entry.path())
+        .partition(|at| is_slot(at)))
+}
+
 /// The trees a killed removal left in `trash`, each by the path it was moved
 /// from where that was written.
 pub fn abandoned_in(trash: &Path) -> Vec<PathBuf> {
     if trash.is_symlink() {
         return Vec::new();
     }
-    let Ok(entries) = std::fs::read_dir(trash) else {
+    let Ok((slots, _)) = slots_and_others(trash) else {
         return Vec::new();
     };
-    let mut trees: Vec<PathBuf> = entries
-        .flatten()
-        .map(|entry| {
-            std::fs::read_to_string(entry.path().join(FROM))
+    let mut trees: Vec<PathBuf> = slots
+        .into_iter()
+        .map(|slot| {
+            std::fs::read_to_string(slot.join(FROM))
                 .map(PathBuf::from)
-                .unwrap_or_else(|_| entry.path())
+                .unwrap_or(slot)
         })
         .collect();
     trees.sort();
     trees
 }
 
-/// Whether `dir` is a trash that holds only what removals moved out of the
-/// directory it is in, each in a slot as they write it.
+/// Whether `dir` is a trash that holds nothing but what removals moved out of
+/// the directory it is in.
 pub fn is_left_by_removals(dir: &Path) -> bool {
-    let is_slot = |slot: &Path| {
-        let Ok(entries) = std::fs::read_dir(slot) else {
-            return false;
-        };
-        let is_whole = entries
-            .flatten()
-            .all(|entry| entry.file_name() == FROM || entry.file_name() == TREE);
-        is_whole
-            && std::fs::read_to_string(slot.join(FROM))
-                .is_ok_and(|from| beside(Path::new(&from)).is_some_and(|trash| trash == dir))
-    };
     let is_named = dir.file_name().is_some_and(|name| name == TRASH_DIR);
     is_named
         && !dir.is_symlink()
-        && std::fs::read_dir(dir)
-            .is_ok_and(|slots| slots.flatten().all(|slot| is_slot(&slot.path())))
+        && slots_and_others(dir).is_ok_and(|(_, others)| {
+            let is_empty = |at: &PathBuf| {
+                std::fs::read_dir(at).is_ok_and(|mut entries| entries.next().is_none())
+            };
+            others.iter().all(is_empty)
+        })
 }
 
 /// Whether the trash beside `path` holds the tree a removal moved out of it
@@ -179,14 +201,14 @@ pub fn abandoned(roots: Vec<PathBuf>, workweaves: &[PathBuf]) -> Vec<(PathBuf, V
         .collect()
 }
 
-/// Delete everything in `trash`, and `trash` itself; the number of trees
-/// deleted.
+/// Delete every tree that removals left in `trash`, and `trash` itself where
+/// it held nothing else; the number of trees deleted.
 pub fn empty(trash: &Path) -> std::io::Result<usize> {
-    let Ok(entries) = std::fs::read_dir(trash) else {
+    let Ok((slots, _)) = slots_and_others(trash) else {
         return Ok(0);
     };
-    let slots: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     for slot in &slots {
+        delete(&slot.join(TREE))?;
         delete(slot)?;
     }
     let _ = std::fs::remove_dir(trash);

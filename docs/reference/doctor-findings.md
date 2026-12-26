@@ -597,8 +597,10 @@ paths its trees were moved from.
 Where the trash cannot be made (a parent that cannot be written to), the tree
 is deleted where it stands, and the verb says so.
 
-**What to do:** `rwv doctor --fix` deletes what the trash holds. The removal
-run again, and the next removal beside it, delete it too.
+**What to do:** `rwv doctor --fix` deletes those trees. The removal
+run again, and the next removal beside it, delete them too. A file of yours in that
+directory stays, and the directory with it; where it is in a workweave, the removal of
+the workweave refuses over it as over any other file there.
 
 ### `projectless-dir`
 

@@ -15,6 +15,16 @@ word on the `.env` in it, and that file went with the line. It now asks git for
 ignored files whatever that setting says, and refuses and names the file as it does
 without the setting.
 
+### Fixed: a file of yours in a `.rwv-trash` folder stays
+
+A removal moves what it removes into a folder `.rwv-trash` beside it and empties that
+folder first, and `rwv doctor --fix` empties one a removal was cut short in. A file
+somebody had put into such a folder went with it, unnamed: with `rwv doctor --fix`,
+with `rwv member remove --delete` beside another member, and with `rwv workweave
+delete` or `rwv land --retire` in the folder the workweaves are in. Only what a
+removal moved there is deleted now, and your file stays, the folder with it. A
+workweave that has such a file inside it is still not removed over it.
+
 ## 0.28.3
 
 ### Upgrade: from 0.28.2 to this release

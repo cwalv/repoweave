@@ -24,12 +24,17 @@ fn run(root: &Path, args: &[&str]) -> (bool, String) {
 /// What a removal of `github/acme/gone` killed after its move leaves: the
 /// tree in the trash beside it, with the path it was moved from.
 fn abandon(root: &Path) -> std::path::PathBuf {
-    let slot = root.join("github/acme/.rwv-trash/gone-1-2");
+    abandon_in(&root.join("github/acme"))
+}
+
+/// As [`abandon`], of a directory `gone` in `dir`.
+fn abandon_in(dir: &Path) -> std::path::PathBuf {
+    let slot = dir.join(".rwv-trash/gone-1-2");
     std::fs::create_dir_all(slot.join("tree/nested")).unwrap();
     std::fs::write(slot.join("tree/nested/file"), "left by a killed removal").unwrap();
     std::fs::write(
         slot.join("from"),
-        root.join("github/acme/gone").to_string_lossy().as_bytes(),
+        dir.join("gone").to_string_lossy().as_bytes(),
     )
     .unwrap();
     slot
@@ -113,6 +118,74 @@ fn doctor_reports_what_a_killed_removal_left_and_fix_deletes_it() {
     assert!(!left.exists() && !root.join("github/acme/.rwv-trash").exists());
     let (_, said) = run(&root, &["doctor"]);
     assert!(!said.contains("abandoned-trash"), "{said}");
+}
+
+/// Wherever rwv empties a trash: what removals left there goes, one that lacks
+/// where its tree was moved from too, and what a person put beside it stays.
+#[test]
+fn a_persons_file_in_a_trash_stays_whoever_empties_it() {
+    const DELETE: &[&str] = &["workweave", "delete", "ww"];
+    const RETIRE: &[&str] = &["land", "--retire"];
+    const REMOVE: &[&str] = &["member", "remove", LIB, "--delete"];
+    const FIX: &[&str] = &["doctor", "--fix"];
+    let theirs = [
+        "brief.md",
+        "notes/tree",
+        "gone-1-2-notes/tree",
+        "gone-1-3/mine",
+    ];
+    const SEAT: &str = ".workweaves/app--ww";
+    const IN_SEAT: &str = ".workweaves/app--ww/github/acme";
+    // The verb, whether it is typed in the workweave, where the trash is, below
+    // the folder that holds the weave and its workweaves, whether the verb
+    // empties it, and whether it goes on over what stays.
+    let places = [
+        (DELETE, false, SEAT, false, false),
+        (DELETE, false, IN_SEAT, false, false),
+        (RETIRE, true, SEAT, false, false),
+        (RETIRE, true, IN_SEAT, false, false),
+        (DELETE, false, ".workweaves", true, true),
+        (RETIRE, true, ".workweaves", true, true),
+        // The VCS removes a linked checkout where it stands.
+        (REMOVE, true, IN_SEAT, false, true),
+        (REMOVE, false, "ws/github/acme", true, true),
+        (FIX, false, "ws/github/acme", true, true),
+    ];
+    let mut wrong = Vec::new();
+    for (verb, in_the_workweave, beside, empties, goes_on) in places {
+        let ws = common::build_workspace("app", &[(LIB, "owned"), (OTHER, "owned")]);
+        let root = ws.workspace.clone();
+        let both = root.parent().unwrap();
+        if beside.starts_with(".workweaves") {
+            let made = ["workweave", "create", "--project", "app", "ww"];
+            assert!(run(&root, &made).0);
+        }
+        let slot = abandon_in(&both.join(beside));
+        let trash = slot.parent().unwrap();
+        let cut_short = trash.join("gone-1-4");
+        std::fs::create_dir_all(cut_short.join("tree")).unwrap();
+        for file in theirs {
+            std::fs::create_dir_all(trash.join(file).parent().unwrap()).unwrap();
+            std::fs::write(trash.join(file), "only here").unwrap();
+        }
+        let at = match in_the_workweave {
+            true => both.join(SEAT),
+            false => root.clone(),
+        };
+        let (ok, said) = run(&at, verb);
+        let gone: Vec<&str> = theirs
+            .into_iter()
+            .filter(|file| !trash.join(file).is_file())
+            .collect();
+        let left = slot.exists() || cut_short.exists();
+        if !gone.is_empty() || left == empties || ok != goes_on {
+            wrong.push(format!(
+                "{} beside {beside}: gone {gone:?}, rwv's own left {left}, exit 0 {ok}\n{said}",
+                verb.join(" ")
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}\n\n{}", wrong.len(), wrong.join("\n"));
 }
 
 #[test]
