@@ -15,6 +15,8 @@ mod on_disk;
 pub mod parts;
 pub mod readers;
 mod repositories;
+pub mod stores;
+pub mod weave;
 
 use crate::vcs::{CommitId, HeldAlone, RawRefName, RemoteHandle, RestorePointMark, StoppedKind};
 use change::{

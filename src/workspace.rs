@@ -671,8 +671,20 @@ pub(crate) fn link_into_another(root: &Path, dir: &Path) -> Option<String> {
     let real = dir
         .ancestors()
         .find_map(|at| crate::path_spelling::resolve(at).ok())?;
+    another_around(root, &real).map(|other| {
+        format!(
+            "{}, in another workspace, {}",
+            crate::vcs::a_link_stands(&link),
+            other.display()
+        )
+    })
+}
+
+/// The other workspace that `real` stands in; [`link_into_another`] says what
+/// is none.
+pub(crate) fn another_around(root: &Path, real: &Path) -> Option<PathBuf> {
     let same = |a: &Path, b: &Path| CanonicalPath::of(a).same_directory(b);
-    let (other, projects) = enclosing_weaves(&real, WeaveSearch::AbovePath)
+    let (other, projects) = enclosing_weaves(real, WeaveSearch::AbovePath)
         .map(|other| (other, discover_projects(other)))
         .find(|(_, projects)| !projects.is_empty())?;
     let reached: Vec<PathBuf> = discover_projects(root)
@@ -686,13 +698,7 @@ pub(crate) fn link_into_another(root: &Path, dir: &Path) -> Option<String> {
             CanonicalPath::of(other).contains(&at)
                 && reached.iter().any(|ours| at.same_directory(ours))
         });
-    (!same(other, root) && !on_another_disk).then(|| {
-        format!(
-            "{}, in another workspace, {}",
-            crate::vcs::a_link_stands(&link),
-            other.display()
-        )
-    })
+    (!same(other, root) && !on_another_disk).then(|| other.to_path_buf())
 }
 
 static TYPED_FROM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();

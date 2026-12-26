@@ -1,9 +1,11 @@
 //! Reading a repository so that nothing of it changes.
 
-use super::{CommitId, HeldAlone, StoreView, VcsError};
+use super::{CommitId, HeldAlone, RawRefName, StoreView, VcsError};
 use crate::op_state::OpId;
 use crate::whose::change::{CheckoutAt, StoreAt};
-use crate::whose::facts::{CheckoutState, PathTexts};
+use crate::whose::facts::{
+    BranchMoved, CheckoutState, Folder, OwnInStore, PathTexts, RepositoriesInside,
+};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -33,6 +35,44 @@ pub trait Untouched {
 
     /// Everything in `store` that names a commit.
     fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError>;
+
+    /// Every repository in the files of `folder`, ignored parts too, and every
+    /// submodule's store that goes with it and has no checkout there. A link is
+    /// not followed.
+    fn repositories_inside(&self, folder: &Folder) -> Result<RepositoriesInside, VcsError>;
+
+    /// What `store` keeps of the checkout at `at` beside the commits: `None`
+    /// where it has no record of one.
+    fn record_holds(
+        &self,
+        at: &CheckoutAt,
+        store: &StoreAt,
+    ) -> Result<Option<RecordHolds>, VcsError>;
+
+    /// What was set up in `store`, less what the VCS and rwv's own drivers and
+    /// remotes put there. The lines it leaves files out by are all told.
+    fn own_in_store(&self, store: &StoreAt) -> Result<OwnInStore, VcsError>;
+
+    /// Whether the store of the checkout at `at` reads objects out of
+    /// `lender`, itself or through others.
+    fn borrows_from(&self, at: &CheckoutAt, lender: &StoreAt) -> Result<bool, VcsError>;
+
+    /// Whether the branch the checkout at `at` is on was moved without its
+    /// files. A move with a message is one its files are taken to be at.
+    fn branch_moved(&self, at: &CheckoutAt) -> Result<BranchMoved, VcsError>;
+
+    /// The commits the checkout at `at` records of the submodule at `path`, in
+    /// its commit and in the next.
+    fn submodule_recorded(&self, at: &CheckoutAt, path: &str) -> Result<Vec<CommitId>, VcsError>;
+}
+
+/// What a store keeps of one checkout beside commits.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecordHolds {
+    /// The paths its next commit has otherwise than its commit.
+    pub staged: Vec<String>,
+    /// The stores of its submodules, which go with the record.
+    pub submodule_stores: Vec<StoreAt>,
 }
 
 /// The commit checked out, `None` before the first, and a file as that commit
@@ -58,4 +98,7 @@ pub struct StoreHolds {
 pub struct CheckoutHolds {
     pub dir: PathBuf,
     pub tips: Result<Vec<(HeldAlone, CommitId)>, String>,
+    /// The branch it's on, and those that what is stopped in it moves in the
+    /// end.
+    pub branches: Result<Vec<RawRefName>, String>,
 }

@@ -69,6 +69,12 @@ const SEAM: &[Trait] = &[
             ("every_difference", Designed),
             ("recorded", Designed),
             ("store_holds", Designed),
+            ("repositories_inside", Designed),
+            ("record_holds", Designed),
+            ("own_in_store", Designed),
+            ("borrows_from", Designed),
+            ("branch_moved", Designed),
+            ("submodule_recorded", Designed),
         ],
     ),
     (

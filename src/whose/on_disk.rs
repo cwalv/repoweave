@@ -1,8 +1,11 @@
 //! What the tests of the readers do to a disk, and see of it.
 
-use crate::git::git_command_in_test;
-use crate::vcs::CommitId;
-use std::collections::BTreeMap;
+use super::change::{BranchAt, CheckoutAt, RefAt, RootAt, StoreAt, Thing};
+use super::facts::{CheckoutState, OnlyHere, PathTexts, Texts};
+use super::readers::{checkout_state, texts, Belongs, Holders};
+use crate::git::{git_command_in_test, git_vcs};
+use crate::vcs::{CommitId, RawRefName, VcsError};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub(super) fn try_git(dir: &Path, args: &[&str]) -> std::process::Output {
@@ -81,4 +84,111 @@ impl Drop for Closed {
     fn drop(&mut self) {
         std::fs::set_permissions(&self.0, self.1.clone()).unwrap();
     }
+}
+
+/// A clone on `main`, and a checkout linked to it on `feat`.
+pub(super) struct Weave {
+    pub(super) root: tempfile::TempDir,
+}
+
+impl Weave {
+    pub(super) fn new() -> Self {
+        let root = crate::tempdir().unwrap();
+        let weave = Self { root };
+        let clone = weave.clone_dir();
+        std::fs::create_dir(&clone).unwrap();
+        git(&clone, &["init", "-q", "--initial-branch=main"]);
+        commit(&clone, "a", "a\n");
+        commit(&clone, "b", "b\n");
+        let feat = weave.feat();
+        let args = ["worktree", "add", "-q", "-b", "feat"];
+        git(&clone, &[&args[..], &[feat.to_str().unwrap()]].concat());
+        weave
+    }
+
+    pub(super) fn clone_dir(&self) -> PathBuf {
+        self.root.path().join("clone")
+    }
+
+    pub(super) fn feat(&self) -> PathBuf {
+        self.root.path().join("feat")
+    }
+
+    pub(super) fn at_root(&self) -> RootAt {
+        RootAt(self.root.path().to_path_buf())
+    }
+
+    pub(super) fn store(&self) -> StoreAt {
+        StoreAt(self.clone_dir().join(".git"))
+    }
+
+    /// Git's own folder for the linked checkout.
+    pub(super) fn record(&self) -> PathBuf {
+        self.store().0.join("worktrees").join("feat")
+    }
+
+    pub(super) fn linked(&self) -> Result<CheckoutState, VcsError> {
+        let belongs = Belongs::LinkedTo(self.store());
+        checkout_state(
+            git_vcs().as_ref(),
+            &CheckoutAt(self.feat()),
+            &self.at_root(),
+            &belongs,
+        )
+    }
+
+    pub(super) fn texts(&self) -> Result<Texts, VcsError> {
+        texts_in(&self.feat())
+    }
+
+    pub(super) fn differing(&self) -> BTreeMap<String, PathTexts> {
+        self.texts().unwrap().all().unwrap().clone()
+    }
+
+    pub(super) fn only_here(&self, this: &Thing) -> Result<OnlyHere, VcsError> {
+        self.only_here_beside(this, &[])
+    }
+
+    pub(super) fn only_here_beside(
+        &self,
+        this: &Thing,
+        beside: &[Thing],
+    ) -> Result<OnlyHere, VcsError> {
+        let beside = beside.iter().cloned().collect();
+        Holders::read(git_vcs().as_ref(), &self.store())?.only_here(this, &beside)
+    }
+
+    /// Everything but what a removal of the checkout's folder leaves.
+    pub(super) fn detached(&self, text: &str) -> CommitId {
+        git(&self.feat(), &["switch", "-q", "--detach"]);
+        commit(&self.feat(), "c", text)
+    }
+
+    pub(super) fn checkout(&self) -> Thing {
+        Thing::Checkout(CheckoutAt(self.feat()))
+    }
+
+    pub(super) fn branch(&self, name: &str) -> RefAt {
+        RefAt::Branch(BranchAt {
+            store: self.store(),
+            branch: RawRefName::new(name),
+        })
+    }
+}
+
+pub(super) fn texts_in(dir: &Path) -> Result<Texts, VcsError> {
+    let tools = BTreeSet::from(["target".to_owned()]);
+    texts(
+        git_vcs().as_ref(),
+        &CheckoutAt(dir.to_path_buf()),
+        &tools,
+        None,
+    )
+}
+
+pub(super) fn commits(only_here: OnlyHere) -> Vec<CommitId> {
+    let mut commits: Vec<CommitId> = only_here.tips.into_iter().map(|(_, c)| c).collect();
+    commits.sort();
+    commits.dedup();
+    commits
 }

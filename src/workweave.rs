@@ -45,6 +45,7 @@ use crate::vcs::{
     project_vcs, vcs_for, DestroyProof, EphemeralRefName, FoundBranch, RawRefName, RefOrigin,
     RegistrationPrune, ResolvedRevisionId, Site, Vcs, VcsError,
 };
+use crate::whose::facts::RootEntry;
 use crate::workspace::{project_dir, project_rel_dir, project_rel_path, WorkweaveMarker};
 use crate::workweave_index;
 use anyhow::Context;
@@ -5879,12 +5880,8 @@ impl RootJudgment {
     }
 }
 
-/// Judge each entry of the workweave's root by declaration alone: the project
-/// itself, a member's first path component, a file an integration owns, a
-/// link rwv surfaced, what an enabled integration's tools generate at the
-/// root, rwv's own state, a `[workweave]` `link` or `disposable` entry, and a
-/// `copy` entry still identical to the copy of it its source holds. Nothing
-/// is judged by age, size or name.
+/// Judge each entry of the workweave's root by declaration alone, as
+/// [`what_stands_at_root`] tells them.
 fn judge_root_entries(
     workweave_dir: &Path,
     project: &ProjectName,
@@ -5895,41 +5892,84 @@ fn judge_root_entries(
         .into_iter()
         .flatten()
         .collect();
+    let source = crate::workspace::WorkweaveMarker::read(workweave_dir)
+        .ok()
+        .flatten()
+        .map(|marker| marker.parent().as_path().to_path_buf());
+    let stands = what_stands_at_root(workweave_dir, project, &manifests, source.as_deref());
+    let unrecognized = stands.map_or_else(
+        |_| Vec::new(),
+        |stands| {
+            let unrecognized = stands.into_iter().filter(|at| !at.is_declared);
+            unrecognized.map(|at| at.name).collect()
+        },
+    );
+    let members = manifests.iter().flat_map(|m| m.iter_repo_paths());
+    let beside = members
+        .map(replaced_beside)
+        .filter(|at| workweave_dir.join(at).symlink_metadata().is_ok());
+    let checkouts = manifests
+        .iter()
+        .flat_map(|manifest| member_depth_checkouts(workweave_dir, manifest))
+        .flatten()
+        .filter(MemberDepthCheckout::is_moved_aside)
+        .map(|checkout| checkout.repo_path.as_path().to_path_buf());
+    RootJudgment {
+        unrecognized,
+        replaced: beside.chain(checkouts).collect(),
+    }
+}
+
+/// One entry of a workweave's root, or one below it where something else in
+/// the same folder is declared.
+pub(crate) struct AtRoot {
+    pub(crate) name: String,
+    pub(crate) entry: RootEntry,
+    pub(crate) is_declared: bool,
+}
+
+/// What stands at the workweave's root, sorted, by declaration alone: the
+/// project itself, a member's first path component, a file an integration owns,
+/// a link rwv surfaced, what an enabled integration's tools generate at the
+/// root, rwv's own state, a `[workweave]` `link` or `disposable` entry, and a
+/// `copy` entry still identical to the copy of it `source` holds. Nothing is
+/// judged by age, size or name. A file Finder writes again is left out.
+pub(crate) fn what_stands_at_root(
+    workweave_dir: &Path,
+    project: &ProjectName,
+    manifests: &[&Manifest],
+    source: Option<&Path>,
+) -> std::io::Result<Vec<AtRoot>> {
     let mut made: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let mut declared = vec![(project_rel_dir(project), Declared::Whole)];
-    let mut replaced = std::collections::BTreeSet::new();
-    for manifest in &manifests {
-        replaced.extend(
-            manifest
-                .iter_repo_paths()
-                .map(replaced_beside)
-                .filter(|at| workweave_dir.join(at).symlink_metadata().is_ok()),
-        );
+    let mut declared = vec![(project_rel_dir(project), Declared::Checkout)];
+    for manifest in manifests {
         made.extend(generated_names(workweave_dir, manifest));
         declared.extend(
             manifest
                 .iter_entries()
-                .map(|(path, _)| (path.as_path().to_path_buf(), Declared::Whole)),
+                .map(|(path, _)| (path.as_path().to_path_buf(), Declared::Checkout)),
         );
         declared.extend(
             member_depth_checkouts(workweave_dir, manifest)
                 .into_iter()
                 .flatten()
-                .map(|checkout| (checkout.repo_path.as_path().to_path_buf(), Declared::Whole)),
+                .map(|checkout| {
+                    (
+                        checkout.repo_path.as_path().to_path_buf(),
+                        Declared::Checkout,
+                    )
+                }),
         );
     }
-    let copy_source = crate::workspace::WorkweaveMarker::read(workweave_dir)
-        .ok()
-        .flatten()
-        .map(|marker| marker.parent().as_path().to_path_buf());
     for config in manifests.iter().filter_map(|m| m.workweave.as_ref()) {
         for path in &config.link {
-            declared.push((PathBuf::from(path), Declared::Link));
+            let to = source.map(|source| source.join(path));
+            declared.push((PathBuf::from(path), Declared::Link(to)));
         }
         for path in &config.disposable {
-            declared.push((PathBuf::from(path), Declared::Whole));
+            declared.push((PathBuf::from(path), Declared::Disposable));
         }
-        if let Some(source) = &copy_source {
+        if let Some(source) = source {
             declared.extend(
                 config
                     .copy
@@ -5938,30 +5978,30 @@ fn judge_root_entries(
             );
         }
     }
-    let Ok(entries) = std::fs::read_dir(workweave_dir) else {
-        return RootJudgment::default();
-    };
+    let entries = std::fs::read_dir(workweave_dir)?.collect::<std::io::Result<Vec<_>>>()?;
     let names: Vec<String> = entries
-        .flatten()
+        .iter()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
-    made.extend(crate::activate::surfaced_names(workweave_dir, &names));
-    let mut unrecognized: Vec<String> = names
-        .iter()
-        .filter(|name| !made.contains(*name) && !crate::state_file::is_rwvs_own(name))
-        .flat_map(|name| undeclared(workweave_dir, name, &declared))
-        .collect();
-    unrecognized.sort();
-    replaced.extend(
-        declared
-            .into_iter()
-            .map(|(path, _)| path)
-            .filter(|path| path.to_string_lossy().ends_with(REPLACED)),
-    );
-    RootJudgment {
-        unrecognized,
-        replaced,
+    let surfaced = crate::activate::surfaced_names(workweave_dir, &names);
+    let mut found = Vec::new();
+    for name in names {
+        let entry = if surfaced.contains(&name) || crate::state_file::is_rwvs_own(&name) {
+            RootEntry::Rwvs
+        } else if made.contains(&name) {
+            RootEntry::ToolOutput
+        } else {
+            found.extend(by_declaration(workweave_dir, &name, &declared));
+            continue;
+        };
+        found.push(AtRoot {
+            name,
+            entry,
+            is_declared: true,
+        });
     }
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(found)
 }
 
 /// The names the tools of `manifest`'s integrations generate at the root of the
@@ -5988,9 +6028,10 @@ fn generated_names(workweave_dir: &Path, manifest: &Manifest) -> Vec<String> {
 
 /// What stands where a declaration says a removal may take it.
 enum Declared {
-    Whole,
-    /// Only a link goes: what it leads to stays.
-    Link,
+    Checkout,
+    Disposable,
+    /// Only a link goes, made to lead there: what it leads to stays.
+    Link(Option<PathBuf>),
     /// Only while it is still the same as this.
     CopyOf(PathBuf),
 }
@@ -6002,37 +6043,64 @@ fn is_finders_own(at: &Path) -> bool {
         && at.symlink_metadata().is_ok_and(|m| m.is_file())
 }
 
-/// What of `rel` below `root` no declaration covers: `rel` itself, or, where
-/// something below it is declared, each entry beside that. What holds no file
-/// but links rwv surfaced is left out.
-fn undeclared(root: &Path, rel: &str, declared: &[(PathBuf, Declared)]) -> Vec<String> {
+/// What `rel` below `root` is by `declared`, or, where only something below it
+/// is declared, what each entry in it is. What holds no file but links rwv
+/// surfaced is rwv's.
+fn by_declaration(root: &Path, rel: &str, declared: &[(PathBuf, Declared)]) -> Vec<AtRoot> {
     let at = root.join(rel);
-    let found = declared.iter().find(|(path, _)| path == Path::new(rel));
-    let is_covered = match found {
-        Some((_, Declared::Whole)) => true,
-        Some((_, Declared::Link)) => at.is_symlink(),
-        Some((_, Declared::CopyOf(source))) => same_tree(&at, source, Copied::Whole),
-        None => false,
-    };
-    if is_covered || is_finders_own(&at) || holds_only_surfaced(root, rel) {
+    if is_finders_own(&at) {
         return Vec::new();
+    }
+    let one = |entry, is_declared| {
+        let name = rel.to_owned();
+        vec![AtRoot {
+            name,
+            entry,
+            is_declared,
+        }]
+    };
+    let link = std::fs::read_link(&at).ok();
+    let found = declared.iter().find(|(path, _)| path == Path::new(rel));
+    match (found, link) {
+        (Some((_, Declared::Checkout)), _) => return one(RootEntry::Rwvs, true),
+        (Some((_, Declared::Disposable)), _) => return one(RootEntry::Disposable, true),
+        (Some((_, Declared::Link(made))), Some(to)) => {
+            let leads_there = made
+                .as_ref()
+                .is_some_and(|made| CanonicalPath::of(&root.join(&to)) == CanonicalPath::of(made));
+            return match leads_there {
+                true => one(RootEntry::LinkAsMade { to }, true),
+                false => one(RootEntry::PersonsLink { to }, true),
+            };
+        }
+        (Some((_, Declared::CopyOf(source))), _) if same_tree(&at, source, Copied::Whole) => {
+            return one(RootEntry::CopyAsMade, true);
+        }
+        _ if holds_only_surfaced(root, rel) => return one(RootEntry::Rwvs, true),
+        (Some((_, Declared::CopyOf(_))), _) => return one(RootEntry::CopyChanged, false),
+        (_, Some(_)) if is_surfaced(root, rel) => return one(RootEntry::Rwvs, false),
+        (_, Some(to)) => return one(RootEntry::PersonsLink { to }, false),
+        (Some((_, Declared::Link(_))), None) => return one(RootEntry::Undeclared, false),
+        (None, None) => {}
     }
     let depth = Path::new(rel).components().count();
     let is_above = declared.iter().any(|(path, _)| {
         let same = path.components().zip(Path::new(rel).components());
         same.filter(|(a, b)| a == b).count() == depth
     });
-    let below = (found.is_none() && is_above && !at.is_symlink())
-        .then(|| std::fs::read_dir(&at).ok())
-        .flatten();
+    let below = is_above.then(|| std::fs::read_dir(&at).ok()).flatten();
     let Some(below) = below else {
-        return vec![rel.to_owned()];
+        return one(RootEntry::Undeclared, false);
     };
     below
         .flatten()
         .map(|entry| format!("{rel}/{}", entry.file_name().to_string_lossy()))
-        .flat_map(|rel| undeclared(root, &rel, declared))
+        .flat_map(|rel| by_declaration(root, &rel, declared))
         .collect()
+}
+
+fn is_surfaced(root: &Path, rel: &str) -> bool {
+    !crate::activate::surfaced_names(root, &[rel.to_owned()]).is_empty()
 }
 
 /// How much of its source a copy must hold.

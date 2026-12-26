@@ -672,6 +672,51 @@ impl crate::vcs::Untouched for FakeVcs {
     ) -> Result<crate::vcs::StoreHolds, VcsError> {
         unsupported("store_holds")
     }
+
+    fn repositories_inside(
+        &self,
+        _folder: &crate::whose::facts::Folder,
+    ) -> Result<crate::whose::facts::RepositoriesInside, VcsError> {
+        unsupported("repositories_inside")
+    }
+
+    fn record_holds(
+        &self,
+        _at: &crate::whose::change::CheckoutAt,
+        _store: &crate::whose::change::StoreAt,
+    ) -> Result<Option<crate::vcs::RecordHolds>, VcsError> {
+        unsupported("record_holds")
+    }
+
+    fn own_in_store(
+        &self,
+        _store: &crate::whose::change::StoreAt,
+    ) -> Result<crate::whose::facts::OwnInStore, VcsError> {
+        unsupported("own_in_store")
+    }
+
+    fn borrows_from(
+        &self,
+        _at: &crate::whose::change::CheckoutAt,
+        _lender: &crate::whose::change::StoreAt,
+    ) -> Result<bool, VcsError> {
+        unsupported("borrows_from")
+    }
+
+    fn branch_moved(
+        &self,
+        _at: &crate::whose::change::CheckoutAt,
+    ) -> Result<crate::whose::facts::BranchMoved, VcsError> {
+        unsupported("branch_moved")
+    }
+
+    fn submodule_recorded(
+        &self,
+        _at: &crate::whose::change::CheckoutAt,
+        _path: &str,
+    ) -> Result<Vec<CommitId>, VcsError> {
+        unsupported("submodule_recorded")
+    }
 }
 
 impl Vcs for FakeVcs {

@@ -181,7 +181,7 @@ fn read_jj(checkout: &Path, gone: [&Path; 2], dir: PathBuf) -> Found {
 }
 
 /// The git repository the jj working copy at `files` keeps its commits in.
-fn jj_store_of(files: &Path) -> Result<PathBuf, String> {
+pub(super) fn jj_store_of(files: &Path) -> Result<PathBuf, String> {
     let said = |what: &Path| {
         std::fs::read_to_string(what)
             .map(|text| PathBuf::from(text.trim_end()))
@@ -251,7 +251,7 @@ fn unseen_edits(
         .collect())
 }
 
-enum Place {
+pub(super) enum Place {
     /// Files with `.git` beside them, or a bare repository.
     Git(PathBuf),
     /// Files with `.jj` beside them and commits that `.git` does not hold.
@@ -261,7 +261,7 @@ enum Place {
 /// The directory of every repository in the files of `checkout`, ignored ones
 /// included, outermost first. A bare one that the checkout tracks as files of
 /// its own is no repository of anybody's.
-fn repositories_in(checkout: &Path) -> Result<Vec<Place>, VcsError> {
+pub(super) fn repositories_in(checkout: &Path) -> Result<Vec<Place>, VcsError> {
     let mut found = Vec::new();
     let mut pending = VecDeque::from([PathBuf::new()]);
     while let Some(within) = pending.pop_front() {

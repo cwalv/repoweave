@@ -12,7 +12,7 @@ use crate::vcs::{
     RemotesHold, RestorePointMark, Store, StoreHolds, Vcs, VcsError,
 };
 use std::collections::{BTreeSet, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 impl<F: Fact> Answers<F> {
     /// The answer a reader gave, or why it gave none.
@@ -99,12 +99,13 @@ pub fn texts(
 /// goes.
 #[derive(Debug)]
 pub struct Holders {
-    at: StoreAt,
-    store: Store,
-    holds: StoreHolds,
+    pub(super) at: StoreAt,
+    pub(super) store: Store,
+    pub(super) holds: StoreHolds,
+    by_a_parent: BTreeSet<CommitId>,
 }
 
-type Tips = Vec<(HeldAlone, CommitId)>;
+pub(super) type Tips = Vec<(HeldAlone, CommitId)>;
 
 impl Holders {
     pub fn read(vcs: &dyn Vcs, at: &StoreAt) -> Result<Self, VcsError> {
@@ -112,7 +113,56 @@ impl Holders {
             at: at.clone(),
             store: vcs.open_store(&at.0)?,
             holds: vcs.untouched().store_holds(at)?,
+            by_a_parent: BTreeSet::new(),
         })
+    }
+
+    /// [`read`](Self::read) for the store of the submodule at `path` of
+    /// `parent`, whose records of it hold a commit as well.
+    pub fn of_submodule(
+        vcs: &dyn Vcs,
+        at: &StoreAt,
+        parent: &CheckoutAt,
+        path: &str,
+    ) -> Result<Self, VcsError> {
+        let recorded = vcs.untouched().submodule_recorded(parent, path)?;
+        Ok(Self {
+            by_a_parent: recorded.into_iter().collect(),
+            ..Self::read(vcs, at)?
+        })
+    }
+
+    pub fn store(&self) -> &StoreAt {
+        &self.at
+    }
+
+    /// The folder of each checkout but the store's own.
+    pub(super) fn linked_checkouts(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        let linked = self.holds.checkouts.iter().skip(1);
+        linked.map(|checkout| checkout.dir.clone())
+    }
+
+    /// Those that have `branch` checked out, or stopped in an operation that
+    /// moves it.
+    pub(super) fn checkouts_on(&self, branch: &RawRefName) -> Result<Vec<CheckoutAt>, VcsError> {
+        let mut on_it = Vec::new();
+        for checkout in &self.holds.checkouts {
+            let branches = checkout.branches.as_ref();
+            let branches =
+                branches.map_err(|why| VcsError::unreadable(&checkout.dir, why.clone()))?;
+            if branches.contains(branch) {
+                on_it.push(CheckoutAt(checkout.dir.clone()));
+            }
+        }
+        Ok(on_it)
+    }
+
+    /// Each branch, here and as last seen at a remote, as an operator reads it.
+    pub(super) fn branches(&self) -> Vec<(RefAt, String, CommitId)> {
+        let refs = self.refs().into_iter();
+        refs.filter(|(at, _, _)| at.branch().is_some())
+            .map(|(at, held, tip)| (at, held.name, tip))
+            .collect()
     }
 
     /// The commits nothing of a person's holds in this store but `this`, once
@@ -125,6 +175,11 @@ impl Holders {
             Thing::Checkout(at) | Thing::Record(RecordAt::Checkout(at)) => {
                 let tips = self.of_checkout(at)?;
                 self.beyond_what_stays(tips, this, &beside)?
+            }
+            Thing::Inside(at) => {
+                let mut tips = self.beyond_what_stays(self.of_checkout(at)?, this, &beside)?;
+                tips.retain(|(_, commit)| !self.by_a_parent.contains(commit));
+                tips
             }
             Thing::Ref(at) => self.beyond_what_stays(self.of_ref(at)?, this, &beside)?,
             _ => {
@@ -155,10 +210,10 @@ impl Holders {
         }
     }
 
-    fn of_ref(&self, at: &RefAt) -> Result<Tips, VcsError> {
+    pub(super) fn of_ref(&self, at: &RefAt) -> Result<Tips, VcsError> {
         let refs = self.refs().into_iter();
         let tips: Tips = refs
-            .filter(|(named, _, _)| self.is_same_ref(named, at))
+            .filter(|(named, _, _)| is_same_ref(named, at))
             .map(|(_, held, commit)| (held, commit))
             .collect();
         let holds_nothing =
@@ -183,23 +238,6 @@ impl Holders {
             })
             .map(|backup| &backup.name)
             .collect()
-    }
-
-    fn is_same_ref(&self, ours: &RefAt, other: &RefAt) -> bool {
-        let store = match other {
-            RefAt::Branch(at) => &at.store,
-            RefAt::RemoteCopy(at) => &at.store,
-            RefAt::Tag { store, .. }
-            | RefAt::RestorePoint { store, .. }
-            | RefAt::Other { store, .. } => store,
-        };
-        self.is_this(store)
-            && match (ours, other) {
-                (RefAt::RestorePoint { name, .. }, RefAt::RestorePoint { name: other, .. }) => {
-                    name == other
-                }
-                _ => ours.of_store(store) == *other,
-            }
     }
 
     /// Every ref a person's commits may hang on.
@@ -278,18 +316,49 @@ impl Holders {
         this: &Thing,
         beside: &BTreeSet<Thing>,
     ) -> Result<Tips, VcsError> {
+        let of = tips.iter().map(|(_, commit)| commit.clone()).collect();
+        let lost = self.lost(of, this, beside)?;
+        let mut tips = tips;
+        tips.retain(|(_, commit)| lost.contains(commit));
+        Ok(tips)
+    }
+
+    /// Every commit the ref or checkout `this` reaches and nothing that stays.
+    pub(super) fn commits_only_here(
+        &self,
+        this: &Thing,
+        beside: &BTreeSet<Thing>,
+    ) -> Result<BTreeSet<CommitId>, VcsError> {
+        let tips = match this {
+            Thing::Ref(at) => self.of_ref(at)?,
+            _ => self.only_here(this, beside)?.tips,
+        };
+        self.lost(
+            tips.into_iter().map(|(_, commit)| commit).collect(),
+            this,
+            beside,
+        )
+    }
+
+    /// What of `these` and the commits before them only `this` holds, once
+    /// everything in `beside` is gone too.
+    fn lost(
+        &self,
+        these: BTreeSet<CommitId>,
+        this: &Thing,
+        beside: &BTreeSet<Thing>,
+    ) -> Result<BTreeSet<CommitId>, VcsError> {
         let going = || beside.iter().chain([this]);
-        if going().any(|thing| matches!(thing, Thing::Store(store) if self.is_this(store))) {
-            return Ok(tips);
-        }
+        let all_goes =
+            going().any(|thing| matches!(thing, Thing::Store(store) if self.is_this(store)));
         let ref_goes = |at: &RefAt| {
-            going().any(|thing| matches!(thing, Thing::Ref(gone) if self.is_same_ref(at, gone)))
+            going().any(|thing| matches!(thing, Thing::Ref(gone) if is_same_ref(at, gone)))
         };
         let checkout_goes = |dir: &Path| {
             going().any(|thing| match thing {
-                Thing::Checkout(gone) | Thing::Record(RecordAt::Checkout(gone)) => {
-                    is_same_place(dir, &gone.0)
-                }
+                Thing::Checkout(gone)
+                | Thing::Inside(gone)
+                | Thing::Record(RecordAt::Checkout(gone)) => is_same_place(dir, &gone.0),
                 _ => false,
             })
         };
@@ -305,19 +374,26 @@ impl Holders {
                 stays.extend(tips.map(|(_, commit)| commit.clone()));
             }
         }
-        let to: BTreeSet<CommitId> = tips.iter().map(|(_, commit)| commit.clone()).collect();
-        if to.is_empty() {
-            return Ok(tips);
+        if all_goes {
+            stays.clear();
         }
-        let lost = self.store.history().commits(&Range {
-            to: to.into_iter().collect(),
-            excluding: stays.into_iter().collect(),
+        if these.is_empty() {
+            return Ok(these);
+        }
+        self.beyond(these, stays)
+    }
+
+    pub(super) fn beyond(
+        &self,
+        these: BTreeSet<CommitId>,
+        those: BTreeSet<CommitId>,
+    ) -> Result<BTreeSet<CommitId>, VcsError> {
+        let commits = self.store.history().commits(&Range {
+            to: these.into_iter().collect(),
+            excluding: those.into_iter().collect(),
             ..Range::default()
         })?;
-        let lost: HashSet<CommitId> = lost.into_iter().map(|commit| commit.id).collect();
-        let mut tips = tips;
-        tips.retain(|(_, commit)| lost.contains(commit));
-        Ok(tips)
+        Ok(commits.into_iter().map(|commit| commit.id).collect())
     }
 
     /// Every tip of the store, none held by what a remote was last seen to
@@ -369,7 +445,37 @@ impl Holders {
     }
 }
 
+/// Two restore points are the same by their name, whatever their mark.
+pub(super) fn is_same_ref(ours: &RefAt, other: &RefAt) -> bool {
+    is_same_place(&ours.store().0, &other.store().0)
+        && match (ours, other) {
+            (RefAt::RestorePoint { name, .. }, RefAt::RestorePoint { name: other, .. }) => {
+                name == other
+            }
+            _ => ours.of_store(other.store()) == *other,
+        }
+}
+
 impl RefAt {
+    fn store(&self) -> &StoreAt {
+        match self {
+            RefAt::Branch(at) => &at.store,
+            RefAt::RemoteCopy(at) => &at.store,
+            RefAt::Tag { store, .. }
+            | RefAt::RestorePoint { store, .. }
+            | RefAt::Other { store, .. } => store,
+        }
+    }
+
+    /// The branch it is, or is a copy of.
+    pub(super) fn branch(&self) -> Option<&RawRefName> {
+        match self {
+            RefAt::Branch(at) => Some(&at.branch),
+            RefAt::RemoteCopy(at) => Some(&at.branch),
+            _ => None,
+        }
+    }
+
     /// The same ref, with the store spelled as `store` is.
     fn of_store(&self, store: &StoreAt) -> RefAt {
         let mut same = self.clone();
@@ -384,7 +490,7 @@ impl RefAt {
     }
 }
 
-fn is_same_place(a: &Path, b: &Path) -> bool {
+pub(super) fn is_same_place(a: &Path, b: &Path) -> bool {
     CanonicalPath::of(a) == CanonicalPath::of(b)
 }
 
@@ -401,102 +507,6 @@ mod tests {
     };
     use std::collections::BTreeMap;
     use std::path::PathBuf;
-
-    /// A clone on `main`, and a checkout linked to it on `feat`.
-    struct Weave {
-        root: tempfile::TempDir,
-    }
-
-    impl Weave {
-        fn new() -> Self {
-            let root = crate::tempdir().unwrap();
-            let weave = Self { root };
-            let clone = weave.clone_dir();
-            std::fs::create_dir(&clone).unwrap();
-            git(&clone, &["init", "-q", "--initial-branch=main"]);
-            commit(&clone, "a", "a\n");
-            commit(&clone, "b", "b\n");
-            let feat = weave.feat();
-            let args = ["worktree", "add", "-q", "-b", "feat"];
-            git(&clone, &[&args[..], &[feat.to_str().unwrap()]].concat());
-            weave
-        }
-
-        fn clone_dir(&self) -> PathBuf {
-            self.root.path().join("clone")
-        }
-
-        fn feat(&self) -> PathBuf {
-            self.root.path().join("feat")
-        }
-
-        fn at_root(&self) -> RootAt {
-            RootAt(self.root.path().to_path_buf())
-        }
-
-        fn store(&self) -> StoreAt {
-            StoreAt(self.clone_dir().join(".git"))
-        }
-
-        /// Git's own folder for the linked checkout.
-        fn record(&self) -> PathBuf {
-            self.store().0.join("worktrees").join("feat")
-        }
-
-        fn linked(&self) -> Result<CheckoutState, VcsError> {
-            let belongs = Belongs::LinkedTo(self.store());
-            checkout_state(
-                git_vcs().as_ref(),
-                &CheckoutAt(self.feat()),
-                &self.at_root(),
-                &belongs,
-            )
-        }
-
-        fn texts(&self) -> Result<Texts, VcsError> {
-            texts_in(&self.feat())
-        }
-
-        fn differing(&self) -> BTreeMap<String, PathTexts> {
-            self.texts().unwrap().all().unwrap().clone()
-        }
-
-        fn only_here(&self, this: &Thing) -> Result<OnlyHere, VcsError> {
-            self.only_here_beside(this, &[])
-        }
-
-        fn only_here_beside(&self, this: &Thing, beside: &[Thing]) -> Result<OnlyHere, VcsError> {
-            let beside = beside.iter().cloned().collect();
-            Holders::read(git_vcs().as_ref(), &self.store())?.only_here(this, &beside)
-        }
-
-        /// Everything but what a removal of the checkout's folder leaves.
-        fn detached(&self, text: &str) -> CommitId {
-            git(&self.feat(), &["switch", "-q", "--detach"]);
-            commit(&self.feat(), "c", text)
-        }
-
-        fn checkout(&self) -> Thing {
-            Thing::Checkout(CheckoutAt(self.feat()))
-        }
-
-        fn branch(&self, name: &str) -> RefAt {
-            RefAt::Branch(BranchAt {
-                store: self.store(),
-                branch: RawRefName::new(name),
-            })
-        }
-    }
-
-    fn texts_in(dir: &Path) -> Result<Texts, VcsError> {
-        let tools = BTreeSet::from(["target".to_owned()]);
-        texts(
-            git_vcs().as_ref(),
-            &CheckoutAt(dir.to_path_buf()),
-            &tools,
-            None,
-        )
-    }
 
     fn file(content: &str) -> Text {
         Text {
@@ -519,13 +529,6 @@ mod tests {
                 file: on_disk.map(file),
             }),
         }
-    }
-
-    fn commits(only_here: OnlyHere) -> Vec<CommitId> {
-        let mut commits: Vec<CommitId> = only_here.tips.into_iter().map(|(_, c)| c).collect();
-        commits.sort();
-        commits.dedup();
-        commits
     }
 
     #[test]

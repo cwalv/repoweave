@@ -324,28 +324,32 @@ pub(crate) fn upstream_copy(
     branch: &RawRefName,
     home: Option<&RemoteHandle>,
 ) -> Result<Option<(BranchRef, ResolvedRevisionId)>, VcsError> {
-    let (name, copies) = match views
-        .store(vcs, repo)
-        .map(|view| view.takes_in_from(branch).cloned())?
-    {
+    let view = views.store(vcs, repo)?;
+    Ok(upstream_copy_in(&view, branch, home))
+}
+
+/// [`upstream_copy`] as `view` has it.
+pub(crate) fn upstream_copy_in(
+    view: &crate::vcs::StoreView,
+    branch: &RawRefName,
+    home: Option<&RemoteHandle>,
+) -> Option<(BranchRef, ResolvedRevisionId)> {
+    let (name, copy) = match view.takes_in_from(branch).cloned() {
         Some(upstream) => {
-            let copy = views
-                .store(vcs, repo)
-                .map(|view| view.copies_of(&upstream.branch))?
-                .into_iter()
-                .find(|copy| copy.remote == upstream.remote);
-            (upstream.branch, copy.into_iter().collect::<Vec<_>>())
+            let mut copies = view.copies_of(&upstream.branch).into_iter();
+            let copy = copies.find(|copy| copy.remote == upstream.remote);
+            (upstream.branch, copy)
         }
         None => {
-            let copies = views.store(vcs, repo).map(|view| view.copies_of(branch))?;
+            let copies = view.copies_of(branch);
             let chosen = match copies.as_slice() {
                 [only] => Some(only.clone()),
                 _ => copies.into_iter().find(|copy| Some(&copy.remote) == home),
             };
-            (branch.clone(), chosen.into_iter().collect())
+            (branch.clone(), chosen)
         }
     };
-    Ok(copies.into_iter().next().map(|copy| {
+    copy.map(|copy| {
         (
             BranchRef::Remote {
                 remote: copy.remote,
@@ -353,7 +357,7 @@ pub(crate) fn upstream_copy(
             },
             copy.tip,
         )
-    }))
+    })
 }
 
 /// A branch and its upstream copy, read as one tip.

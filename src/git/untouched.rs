@@ -9,18 +9,20 @@ use super::{
 use crate::op_state::OpId;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    CheckoutHolds, CommitId, HeldAlone, HeldKind, On, RawRefName, RecordKey, Recorded, Registered,
-    StoppedKind, StoreHolds, Untouched, VcsError,
+    CheckoutHolds, CommitId, HeldAlone, HeldKind, On, RawRefName, RecordHolds, RecordKey, Recorded,
+    Registered, StoppedKind, StoreHolds, Untouched, VcsError,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
-    CheckoutState, Digest, Parts, PathTexts, Staged, Stands, StartedBy, StoppedIn, Text, TextKind,
-    Versions,
+    BranchMoved, CheckoutState, Digest, Folder, OwnInStore, Parts, PathTexts, RepositoriesInside,
+    Staged, Stands, StartedBy, StoppedIn, Text, TextKind, Versions,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+
+mod stores;
 
 impl Untouched for GitVcs {
     fn checkout_state(
@@ -41,6 +43,34 @@ impl Untouched for GitVcs {
 
     fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError> {
         store_holds(&store.0)
+    }
+
+    fn repositories_inside(&self, folder: &Folder) -> Result<RepositoriesInside, VcsError> {
+        stores::repositories_inside(&folder.0)
+    }
+
+    fn record_holds(
+        &self,
+        at: &CheckoutAt,
+        store: &StoreAt,
+    ) -> Result<Option<RecordHolds>, VcsError> {
+        stores::record_holds(&at.0, &store.0)
+    }
+
+    fn own_in_store(&self, store: &StoreAt) -> Result<OwnInStore, VcsError> {
+        stores::own_in_store(&store.0)
+    }
+
+    fn borrows_from(&self, at: &CheckoutAt, lender: &StoreAt) -> Result<bool, VcsError> {
+        stores::borrows_from(&at.0, &lender.0)
+    }
+
+    fn branch_moved(&self, at: &CheckoutAt) -> Result<BranchMoved, VcsError> {
+        stores::branch_moved(&at.0)
+    }
+
+    fn submodule_recorded(&self, at: &CheckoutAt, path: &str) -> Result<Vec<CommitId>, VcsError> {
+        stores::submodule_recorded(&at.0, path)
     }
 }
 
@@ -203,6 +233,11 @@ fn entries_of(folder: &Path) -> Result<Vec<std::fs::DirEntry>, VcsError> {
     }
 }
 
+/// Whether the folder at `at` is a store itself, with no files of its own.
+fn is_a_store(at: &Path) -> bool {
+    at.join("HEAD").is_file() && at.join("objects").is_dir() && at.join("refs").is_dir()
+}
+
 fn is_reftable(common_dir: &Path) -> bool {
     common_dir.join("reftable").is_dir()
 }
@@ -234,6 +269,7 @@ fn checkout_state(at: &Path, store: Option<&Path>) -> Result<Told, VcsError> {
             let why = "a jj repository without git's own folder stands there";
             return Err(VcsError::unreadable(at, why));
         }
+        None if is_a_store(at) => at.to_path_buf(),
         None => return from_its_record(at, store, Stands::NoRepository),
         Some(_) if entry.metadata().map_err(read_failed(&entry))?.is_dir() => entry,
         Some(_) => {
@@ -544,6 +580,9 @@ impl Compared {
 /// listing names those.
 fn every_difference(dir: &Path) -> Result<BTreeMap<String, PathTexts>, VcsError> {
     let mut found = BTreeMap::new();
+    if metadata_of(&store_path_in(dir))?.is_none() && is_a_store(dir) {
+        return Ok(found);
+    }
     let mut compared = status(dir, &mut found)?;
     let listing = answered(&["ls-files", "-v", "-s", "-z"], dir)?;
     for record in listing.split(|b| *b == 0).filter(|r| !r.is_empty()) {
@@ -1054,24 +1093,41 @@ fn store_holds(store: &Path) -> Result<StoreHolds, VcsError> {
     let mut view = handle.view()?;
     view.others.retain(|name, _| !is_of_one_checkout(name));
     let home = view.checkouts.iter().find(|checkout| checkout.home);
+    let args = [
+        "config",
+        "--type=path",
+        "--default=",
+        "--get",
+        "core.worktree",
+    ];
+    let set = answered(&args, &common_dir)?;
     let mut checkouts = vec![CheckoutHolds {
-        dir: home.map_or_else(|| common_dir.clone(), |home| home.dir.clone()),
+        dir: match (set.trim_ascii(), home) {
+            (b"", Some(home)) => home.dir.clone(),
+            (b"", None) => common_dir.clone(),
+            (set, _) => resolved(&common_dir.join(printed_path(&String::from_utf8_lossy(set)))),
+        },
         tips: tips_of(home, &common_dir, &common_dir).map_err(|e| format!("{e:#}")),
+        branches: branches_of(home, &common_dir),
     }];
     for entry in entries_of(&common_dir.join("worktrees"))? {
         let private_dir = entry.path();
         let recorded = recorded_dir(&private_dir);
         let tips = recorded.as_ref().map_err(|e| format!("{e:#}"));
-        let tips = tips.and_then(|dir| {
-            let mut listed = view.checkouts.iter();
-            let checkout = listed
+        let mut listed = view.checkouts.iter();
+        let listed = tips.and_then(|dir| {
+            listed
                 .find(|checkout| !checkout.home && same_location(&checkout.dir, dir))
-                .ok_or("git doesn't list it")?;
+                .ok_or("git doesn't list it".to_owned())
+        });
+        let tips = listed.clone().and_then(|checkout| {
             tips_of(Some(checkout), &private_dir, &common_dir).map_err(|e| format!("{e:#}"))
         });
+        let branches = listed.and_then(|checkout| branches_of(Some(checkout), &private_dir));
         checkouts.push(CheckoutHolds {
             dir: recorded.unwrap_or(private_dir),
             tips,
+            branches,
         });
     }
     Ok(StoreHolds {
@@ -1079,6 +1135,16 @@ fn store_holds(store: &Path) -> Result<StoreHolds, VcsError> {
         set_aside: set_aside(&common_dir, view.others.contains_key(STASH))?,
         view,
     })
+}
+
+/// The branch a checkout is on, and those what is stopped in it moves.
+fn branches_of(
+    checkout: Option<&Registered>,
+    private_dir: &Path,
+) -> Result<Vec<RawRefName>, String> {
+    let on = checkout.and_then(|checkout| checkout.holds.clone());
+    let along = branches_a_rebase_takes_along(private_dir).map_err(|e| format!("{e:#}"))?;
+    Ok(on.into_iter().chain(along).collect())
 }
 
 const STASH: &str = "refs/stash";

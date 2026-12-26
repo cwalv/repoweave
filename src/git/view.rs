@@ -649,10 +649,24 @@ fn files_last_brought_to(
     on: &On,
 ) -> Result<Option<CommitId>, VcsError> {
     let attached = matches!(on, On::Branch { .. });
-    let entries = match reftable {
-        true => head_log_newest_first(at.dir, attached)?,
-        false => logged_newest_first(&at.private_dir.join("logs").join("HEAD")),
-    };
+    let entries = head_log(at.dir, at.private_dir, reftable, attached)?;
+    Ok(brought_to(entries, attached))
+}
+
+/// The entries of a checkout's `HEAD` log, newest first.
+pub(super) fn head_log(
+    dir: &Path,
+    private_dir: &Path,
+    reftable: bool,
+    attached: bool,
+) -> Result<Vec<HeadLogged>, VcsError> {
+    match reftable {
+        true => head_log_newest_first(dir, attached),
+        false => Ok(logged_newest_first(&private_dir.join("logs").join("HEAD"))),
+    }
+}
+
+pub(super) fn brought_to(entries: Vec<HeadLogged>, attached: bool) -> Option<CommitId> {
     let mut stood = None;
     for entry in entries {
         let Some(to) = entry.to else {
@@ -660,10 +674,10 @@ fn files_last_brought_to(
         };
         match (attached && entry.bare, entry.from) {
             (true, Some(from)) => stood = Some(from),
-            _ => return Ok(Some(to)),
+            _ => return Some(to),
         }
     }
-    Ok(stood)
+    stood
 }
 
 pub(super) fn logged_newest_first(log: &Path) -> Vec<HeadLogged> {
