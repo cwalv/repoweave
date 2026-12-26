@@ -3656,10 +3656,16 @@ fn publish_or_drop(repo_path: &str, held: &HeldAll, publishing: &Publishing) -> 
             kept.push("mount or bring back a remote's folder where no repository stands now");
         }
         if any(|h| h.unread.is_none()) {
-            kept.push(
-                "commit what you keep in a repository inside the checkout and publish it to its \
-                 remote with the VCS",
-            );
+            kept.push(match any(|h| !h.lost.is_empty()) {
+                true => {
+                    "commit what you keep in a repository inside the checkout and publish it with \
+                     the VCS to a remote that stays"
+                }
+                false => {
+                    "commit what you keep in a repository inside the checkout and publish it to \
+                     its remote with the VCS"
+                }
+            });
         }
         if any(|h| h.unread.is_some()) {
             kept.push("mend the repository that does not read");

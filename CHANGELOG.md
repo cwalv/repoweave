@@ -14,7 +14,7 @@ release continues or aborts an operation 0.28.2 stopped. From an earlier release
 read 0.28.2's Upgrade section first.
 
 1. **Scripts that pass `--discard-unpublished`.** It now also deletes the edits in submodules and in clones inside a checkout, for good. Take the flag out where that isn't meant.
-2. **Scripts that delete workweaves.** A clone with work in it inside a checkout now refuses, and some build tools leave such clones: see the first entry below.
+2. **Scripts that delete workweaves.** A clone with work in it inside a checkout now refuses, and some build tools leave such clones: see the first entry below. So does any clone or submodule whose remote is a folder on this machine that is not there now, even one nobody worked in.
 3. **After `rwv adopt`.** The other weave's clone of a member this weave has already now stays on disk. Remove it with the command adopt prints.
 4. **Going back to 0.28.2.** A removal that this release was stopped in has to be finished by this release: 0.28.2 cannot read its record.
 
@@ -34,6 +34,24 @@ have goes as well. A remote that does not answer within 20 seconds, or
 that wants a password typed, refuses (`remotes-unconfirmed`): rwv could not ask.
 A rollback or abort that meets a repository with work in it keeps the checkout
 and names it.
+
+A remote that is a folder on this machine is always looked at, where git would
+fetch it from with `insteadOf` applied. Where no repository stands there now, or
+it goes with the same removal, or it cannot be read, it counts as no remote, and
+the refusal says which. So a clone stays whose source was moved away or deleted,
+and so do two clones that have only each other, in one checkout or in two, and
+one whose remote is a bundle file or a partial clone. A folder that is not there
+may be on a disk that is not mounted: once it is back, the same line looks again.
+A clone of a mirror in the same checkout goes without a word where the mirror's
+own remote has it all. A clone that is pushed to another URL than it is fetched
+from, or to a second one, is not taken for published by the push: the remote is
+asked.
+
+One thing stays as it is on purpose, so that clones can go with the network
+down: a server is not asked about what a clone last fetched from it or pushed to
+it. If the server has dropped that branch since, the clone goes though its
+commits may be nowhere else. Run `git fetch --prune` in the clone first where
+that may be.
 
 Some tools write into the repositories they clone, and those refuse now where
 the clone is inside a checkout, though nobody worked in it: bundler with a git
@@ -268,6 +286,21 @@ stopped `rwv member remove --delete` half way: the member was out of `rwv.toml`
 and its checkout stayed. The checkout now goes, as it does with `rwv workweave
 delete`. Another user's directory that you may not list refuses before anything
 changes.
+
+### Fixed: a submodule's remote that is a folder on this machine is looked at
+
+A submodule nobody worked in went without a word though the folder it was cloned
+from had been deleted since, and so did two members' submodules that had only
+each other as remote. `rwv workweave delete`, `rwv land --retire` and `rwv member
+remove --delete` now look at such a folder as they do for a clone, and refuse.
+
+### Fixed: `rwv member remove --delete` sees a branch its fetch does not look for
+
+Where a member's clone fetches only some branches, as after `git remote
+set-branches` or `git clone --single-branch`, a branch fetched by hand stayed
+listed after the server had dropped it, and the member was deleted with the only
+copy of its commits. The server is now asked what it has, and the removal
+refuses.
 
 ### Fixed: a tag or a commit a remote has no longer refuses a removal
 

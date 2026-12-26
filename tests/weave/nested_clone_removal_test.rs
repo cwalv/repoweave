@@ -1158,7 +1158,7 @@ fn removing_the_member_from_the_primary_asks_for_a_clone_in_it() {
 }
 
 /// The last line `said` offers that waives a refusal.
-fn offered(said: &str) -> String {
+pub(super) fn offered(said: &str) -> String {
     said.lines()
         .flat_map(|line| line.split('`'))
         .map(str::trim)

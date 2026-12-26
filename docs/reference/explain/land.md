@@ -112,7 +112,10 @@ nothing could be landed into. Then, under an op record:
    disposable stop the retire after the landing, listed, with the workweave
    in place (`unrecognized-root-entries`); so does a store nested in a
    checkout, a submodule's or a clone's somebody made there, holding what no
-   remote is confirmed to have. `rwv land --continue` retires it once
+   remote is confirmed to have. A server is not asked about what a clone in a
+   checkout last fetched from it or pushed to it, so a branch it has dropped
+   since is not noticed: where that may be, fetch in the clone before the
+   landing, pruning (git: `git fetch --prune`). `rwv land --continue` retires it once
    nothing refuses, or with the flag the stop names. An untracked file in a
    checkout stops it as `edits` `dirty`, listing each path: generated output a
    repo should never hold goes in that repo's `.gitignore`, and work to keep

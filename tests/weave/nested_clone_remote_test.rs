@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use super::nested_clone_removal_test::{
-    add_a_submodule, add_a_submodule_to, bare_origin, commit, in_sh, reach_origin_through, Weave,
-    APP, IGNORED, LIB, TYPED,
+    add_a_submodule, add_a_submodule_to, bare_origin, commit, in_sh, offered, reach_origin_through,
+    Weave, APP, IGNORED, LIB, TYPED,
 };
 use crate::common;
 use crate::common::cli::{describe, run};
@@ -759,6 +759,80 @@ fn a_remote_that_reads_its_commits_out_of_what_goes_holds_nothing() {
     common::git_in(&hub, &["repack", "-qad"]);
     std::fs::remove_file(hub.join("objects/info/alternates")).unwrap();
     weave.goes(&weave.delete(&[]));
+}
+
+/// The last command `said` prints that waives nothing: the one to run again.
+fn again(said: &str) -> String {
+    said.split('`')
+        .rfind(|words| words.starts_with("rwv ") && !words.contains(" --discard-"))
+        .unwrap_or_else(|| panic!("no line to run again in {said}"))
+        .to_owned()
+}
+
+#[test]
+fn every_removal_refuses_over_a_clone_no_remote_that_stays_has_and_its_lines_lead_out() {
+    type Leaves = fn(&Weave, &Path);
+    let made: [(&str, Leaves); 4] = [
+        ("where no repository stands now", |weave, nest| {
+            let hub = weave.outside().join("hub.git");
+            commit(nest, "work.txt", TYPED);
+            bare_origin(weave, nest, &hub);
+            std::fs::remove_dir_all(hub).unwrap();
+        }),
+        ("where no repository stands now", |weave, _untouched| {
+            std::fs::rename(weave.upstream(), weave.outside().join("moved")).unwrap();
+        }),
+        ("goes too", |weave, nest| {
+            commit(nest, "work.txt", TYPED);
+            let two = nest.with_file_name("two");
+            let (from, into) = (nest.to_str().unwrap(), two.to_str().unwrap());
+            common::git_in(weave.outside(), &["clone", "-q", from, into]);
+            set_origin(nest, &slashed(&two));
+            common::git_in(nest, &["fetch", "-q", "--prune", "origin"]);
+        }),
+        ("a file, which rwv does not look into", |_, nest| {
+            commit(nest, "work.txt", TYPED);
+            let bundle = nest.with_file_name("nest.bundle");
+            let make = ["bundle", "create", "-q", bundle.to_str().unwrap(), "--all"];
+            common::git_in(nest, &make);
+            set_origin(nest, &slashed(&bundle));
+            common::git_in(nest, &["fetch", "-q", "origin"]);
+        }),
+    ];
+    let remove = format!("rwv member remove {APP} --delete");
+    let removals = [
+        ("rwv workweave delete seat", false),
+        ("rwv land --retire", true),
+        (&remove, true),
+    ];
+    for (why, leave) in made {
+        for (first, from_the_seat) in removals {
+            for lets_go in [false, true] {
+                let weave = Weave::with_a_seat();
+                let nest = weave.clone_at(IGNORED);
+                leave(&weave, &nest);
+                let at = match from_the_seat {
+                    true => weave.seat.clone(),
+                    false => weave.primary().to_path_buf(),
+                };
+                let refused = common::run_advised(first, &at);
+                weave.stays(&refused, &nest, &["clone scratch/nest: ", why]);
+                let said = describe(&refused);
+                let line = match lets_go {
+                    true => offered(&said),
+                    false => again(&said),
+                };
+                if !lets_go {
+                    weave.stays(&common::run_advised(&line, &at), &nest, &[why]);
+                    let kept = weave.outside().join("kept");
+                    std::fs::rename(nest.parent().unwrap(), &kept).unwrap();
+                }
+                let out = common::run_advised(&line, &at);
+                assert!(out.status.success(), "`{line}`: {}", describe(&out));
+                assert!(!weave.app().exists(), "`{line}`: {}", describe(&out));
+            }
+        }
+    }
 }
 
 /// As on a disk that is not mounted, which can leave its empty folder.

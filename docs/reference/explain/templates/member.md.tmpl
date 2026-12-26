@@ -480,8 +480,13 @@ Every guard runs before the manifest is written, so a refused delete leaves
   a worktree tip the canonical clone does not contain. Because edits set aside
   in the primary's clone go with it, the uncommitted-changes refusal there
   offers only to commit them;
-- before that question, the clone's remotes are fetched and each nested
-  repository's are asked, so the answer is of the remotes as they are; a remote that does not
+- before that question, the member's own remotes are asked what they have now,
+  and each nested repository's about what it did not last fetch from them or push
+  to them. A branch a server has dropped since is therefore noticed for the
+  member, and not for a clone somebody made inside it: where that may be, fetch
+  in that clone first, pruning (git: `git fetch --prune`). A remote that is a directory of this
+  machine counts only while a repository stands there that the removal does not
+  take too. A remote that does not
   answer refuses (`remotes-unconfirmed`), and `rwv member remove <path>`
   without `--delete` removes the member and keeps the clone. For a remote gone
   for good, `--discard-unpublished` removes the clone judged against the remote
