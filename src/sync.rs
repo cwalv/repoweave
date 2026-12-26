@@ -8903,7 +8903,7 @@ fn repinned(
     now: &std::collections::BTreeMap<RepoPath, CommitId>,
 ) -> Vec<op_state::LandingReport> {
     let reach = crate::project_merge::MemberReach {
-        views,
+        views: &ctx.views,
         root: &ctx.cwd_workspace_dir,
         manifest,
     };
