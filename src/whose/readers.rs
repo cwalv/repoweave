@@ -1150,8 +1150,10 @@ mod tests {
             "worktrees",
         ] {
             let _closed = Closed::new(weave.store().0.join(closed));
-            let read = weave.only_here(&Thing::Store(weave.store()));
-            assert!(read.is_err(), "{closed}: {read:?}");
+            for this in [Thing::Store(weave.store()), weave.checkout()] {
+                let read = weave.only_here(&this);
+                assert!(read.is_err(), "{closed}: {read:?}");
+            }
         }
     }
 
