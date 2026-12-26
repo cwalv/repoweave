@@ -2,11 +2,11 @@
 //! lock's merge driver.
 
 use super::{
-    config_value, declare_lock_driver_in, lock_driver_config_part, merging_heads,
-    nul_terminated_fields, records, Absent, Argv, GitVcs, ATTRIBUTES_FILE, PROJECT_URL_REMOTE_KEY,
-    RWV_MERGE_DRIVER_COMMAND, RWV_MERGE_DRIVER_CONFIG_KEY, RWV_MERGE_DRIVER_NAME,
-    RWV_MERGE_DRIVER_NAME_DESC, RWV_MERGE_DRIVER_NAME_KEY, SUPERSEDED_DRIVER_KEYS,
-    SUPERSEDED_LOCK_DRIVERS,
+    config_value, declare_lock_driver_in, lock_attribute_line, lock_driver_config_part,
+    merging_heads, nul_terminated_fields, records, Absent, Argv, GitVcs, ATTRIBUTES_FILE,
+    PROJECT_URL_REMOTE_KEY, RWV_MERGE_DRIVER_COMMAND, RWV_MERGE_DRIVER_CONFIG_KEY,
+    RWV_MERGE_DRIVER_NAME, RWV_MERGE_DRIVER_NAME_DESC, RWV_MERGE_DRIVER_NAME_KEY,
+    SUPERSEDED_DRIVER_KEYS, SUPERSEDED_LOCK_DRIVERS,
 };
 use crate::vcs::{
     Checkout, CommitId, Declaration, DeclareIn, Effect, FileChange, LockDriverPart,
@@ -167,6 +167,13 @@ impl MergeDriver for GitVcs {
             file: PathBuf::from(ATTRIBUTES_FILE),
             text,
         }))
+    }
+
+    fn declaration(&self) -> Declaration {
+        Declaration {
+            file: PathBuf::from(ATTRIBUTES_FILE),
+            text: lock_attribute_line(RWV_MERGE_DRIVER_NAME) + "\n",
+        }
     }
 
     fn merging_commits(&self, c: &Checkout) -> Option<(CommitId, CommitId)> {

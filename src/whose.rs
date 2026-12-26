@@ -10,6 +10,9 @@ pub mod change;
 pub mod facts;
 mod files;
 mod names;
+#[cfg(test)]
+mod on_disk;
+pub mod parts;
 pub mod readers;
 mod repositories;
 

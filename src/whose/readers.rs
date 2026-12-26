@@ -5,6 +5,7 @@ use super::change::{
     BranchAt, CheckoutAt, RecordAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing,
 };
 use super::facts::{Answers, CheckoutState, Fact, OnlyHere, PathTexts, Stands, Texts};
+use super::parts::ProjectFiles;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     held_beyond, BackupName, CommitId, HeldAlone, HeldKind, Named, OtherKind, Range, RawRefName,
@@ -15,7 +16,7 @@ use std::path::Path;
 
 impl<F: Fact> Answers<F> {
     /// The answer a reader gave, or why it gave none.
-    pub fn take(&mut self, of: F::Of, read: Result<F, VcsError>) {
+    pub fn take<E: std::fmt::Display>(&mut self, of: F::Of, read: Result<F, E>) {
         match read {
             Ok(answer) => self.read(of, answer),
             Err(why) => self.could_not_read(of, format!("{why:#}")),
@@ -54,17 +55,29 @@ pub fn checkout_state(
 }
 
 /// The texts of every path of the checkout. `tool_outputs` are the names the
-/// enabled integrations declare as what their tools write.
+/// enabled integrations declare as what their tools write; `files` are those of
+/// the project whose checkout this is, where it is one.
 pub fn texts(
     vcs: &dyn Vcs,
     at: &CheckoutAt,
     tool_outputs: &BTreeSet<String>,
+    files: Option<&ProjectFiles>,
 ) -> Result<Texts, VcsError> {
     let mut differing = vcs.untouched().every_difference(at)?;
     for (path, texts) in &mut differing {
         if let PathTexts::Ignored { tool_output } = texts {
             let name = path.rsplit('/').next().unwrap_or(path);
             *tool_output = tool_outputs.contains(name);
+        }
+    }
+    if let Some(files) = files {
+        for (path, texts) in &mut differing {
+            if let PathTexts::Compared { versions, .. } = texts {
+                match files.parts(path, versions) {
+                    Ok(parts) => *versions = parts,
+                    Err(why) => *texts = PathTexts::CouldNotRead(format!("{why:#}")),
+                }
+            }
         }
     }
     Ok(Texts::of_the_whole_checkout(differing))
@@ -362,43 +375,12 @@ fn is_same_place(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::facts::{Digest, Parts, Staged, Text, TextKind, Versions};
+    use super::super::on_disk::*;
     use super::*;
-    use crate::git::{git_command_in_test, git_vcs};
+    use crate::git::git_vcs;
     use crate::vcs::StoppedKind;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
-
-    fn try_git(dir: &Path, args: &[&str]) -> std::process::Output {
-        git_command_in_test()
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap()
-    }
-
-    fn git(dir: &Path, args: &[&str]) -> String {
-        let out = try_git(dir, args);
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
-    }
-
-    fn write(dir: &Path, path: &str, text: &str) {
-        let at = dir.join(path);
-        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-        std::fs::write(at, text).unwrap();
-    }
-
-    fn commit(dir: &Path, path: &str, text: &str) -> CommitId {
-        write(dir, path, text);
-        git(dir, &["add", "-f", path]);
-        git(dir, &["commit", "-q", "-m", text]);
-        CommitId::parse(&git(dir, &["rev-parse", "HEAD"])).unwrap()
-    }
 
     /// A clone on `main`, and a checkout linked to it on `feat`.
     struct Weave {
@@ -488,7 +470,12 @@ mod tests {
 
     fn texts_in(dir: &Path) -> Result<Texts, VcsError> {
         let tools = BTreeSet::from(["target".to_owned()]);
-        texts(git_vcs().as_ref(), &CheckoutAt(dir.to_path_buf()), &tools)
+        texts(
+            git_vcs().as_ref(),
+            &CheckoutAt(dir.to_path_buf()),
+            &tools,
+            None,
+        )
     }
 
     fn file(content: &str) -> Text {
@@ -519,52 +506,6 @@ mod tests {
         commits.sort();
         commits.dedup();
         commits
-    }
-
-    /// Every file and folder below `root` with its bytes, its mode and when it
-    /// was last written.
-    fn everything_below(root: &Path) -> BTreeMap<PathBuf, String> {
-        let mut found = BTreeMap::new();
-        let mut folders = vec![root.to_path_buf()];
-        while let Some(folder) = folders.pop() {
-            for entry in std::fs::read_dir(&folder).unwrap() {
-                let path = entry.unwrap().path();
-                let meta = path.symlink_metadata().unwrap();
-                let content = match () {
-                    _ if meta.is_symlink() => format!("{:?}", std::fs::read_link(&path).unwrap()),
-                    _ if meta.is_dir() => String::new(),
-                    _ => format!("{:?}", std::fs::read(&path).unwrap()),
-                };
-                if meta.is_dir() {
-                    folders.push(path.clone());
-                }
-                let (mode, written) = (meta.permissions(), meta.modified().unwrap());
-                found.insert(path, format!("{content} {mode:?} {written:?}"));
-            }
-        }
-        found
-    }
-
-    /// A folder or file nobody may open while this stands.
-    #[cfg(unix)]
-    struct Closed(PathBuf, std::fs::Permissions);
-
-    #[cfg(unix)]
-    impl Closed {
-        fn new(path: PathBuf) -> Self {
-            use std::os::unix::fs::PermissionsExt;
-            assert!(!nix::unistd::geteuid().is_root(), "root opens every folder");
-            let before = path.metadata().unwrap().permissions();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-            Self(path, before)
-        }
-    }
-
-    #[cfg(unix)]
-    impl Drop for Closed {
-        fn drop(&mut self) {
-            std::fs::set_permissions(&self.0, self.1.clone()).unwrap();
-        }
     }
 
     #[test]

@@ -25,8 +25,20 @@ pub trait Untouched {
     /// narrows it.
     fn every_difference(&self, at: &CheckoutAt) -> Result<BTreeMap<String, PathTexts>, VcsError>;
 
+    /// The texts recorded of one file of the checkout at `at`, as they are.
+    fn recorded(&self, at: &CheckoutAt, path: &str) -> Result<Recorded, VcsError>;
+
     /// Everything in `store` that names a commit.
     fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError>;
+}
+
+/// The commit checked out, `None` before the first, and a file as that commit
+/// and the next one have it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Recorded {
+    pub commit: Option<CommitId>,
+    pub committed: Option<Vec<u8>>,
+    pub next: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone)]

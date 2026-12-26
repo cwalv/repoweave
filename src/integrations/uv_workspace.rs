@@ -175,13 +175,15 @@ impl UvWorkspace {
     ///
     /// Preserves all user-authored keys in `[tool.uv.sources]` (git/url/index/
     /// path sources).  Only sets the workspace-true entries for each member.
+    /// Returns the members left out, whose name could not be read.
     fn set_workspace_sources(
         path: &Path,
         workspace_root: &Path,
         members: &[String],
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Vec<String>> {
+        let mut unnamed = Vec::new();
         if members.is_empty() || !path.exists() {
-            return Ok(());
+            return Ok(unnamed);
         }
         let text =
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
@@ -191,10 +193,7 @@ impl UvWorkspace {
 
         for member in members {
             let Some(dep_name) = member_package_name(workspace_root, member) else {
-                eprintln!(
-                    "[warning] uv-workspace: skipping [tool.uv.sources] entry for \
-                     '{member}' — could not read [project].name from its pyproject.toml"
-                );
+                unnamed.push(member.clone());
                 continue;
             };
 
@@ -268,7 +267,7 @@ impl UvWorkspace {
 
         let out = doc.to_string();
         write_parseable::<TomlDoc>(path, &out)?;
-        Ok(())
+        Ok(unnamed)
     }
 
     /// Strip only `{workspace=true}` entries from `[tool.uv.sources]` using a
@@ -497,8 +496,14 @@ impl Integration for UvWorkspace {
         // Step 2: write `[tool.uv.sources].<dep> = { workspace = true }` for
         // each member via a direct toml_edit pass. Source entries do NOT carry
         // the marker (only `members` does) — see module doc.
-        Self::set_workspace_sources(&path, ctx.workspace_root(), &members)
+        let unnamed = Self::set_workspace_sources(&path, ctx.workspace_root(), &members)
             .with_context(|| format!("set-workspace-sources {}", path.display()))?;
+        for member in unnamed {
+            ctx.warn(format_args!(
+                "uv-workspace: skipping [tool.uv.sources] entry for \
+                 '{member}' — could not read [project].name from its pyproject.toml"
+            ));
+        }
 
         // `MergeResult.deferred` lists keys the user took the pen on.
         // Surfacing these as `Severity::Warning` issues is a C3 concern.

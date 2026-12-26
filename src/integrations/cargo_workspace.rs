@@ -2112,14 +2112,14 @@ impl CargoWorkspace {
                     if let (DepSource::Registry, Some(req)) = (&shape.source, &shape.requirement) {
                         if let Some(version) = target_version {
                             if !version_satisfies(req, version) {
-                                eprintln!(
-                                    "[warning] cargo-workspace: skipping derived patch for \
+                                ctx.warn(format_args!(
+                                    "cargo-workspace: skipping derived patch for \
                                      `{crate_name}` — in-weave crate at `{target_path}` is \
                                      version `{version}` which does not satisfy member \
                                      `{member}`'s requirement `{req}`. Commit a compatible \
                                      `[package].version` bump in `{target_path}/Cargo.toml`, \
                                      or align the member's requirement."
-                                );
+                                ));
                                 continue;
                             }
                         }
@@ -2192,8 +2192,8 @@ impl CargoWorkspace {
 
         for rec in Self::scan_patch_shadowing_against_keys(ctx.workspace_root(), members, intended)
         {
-            eprintln!(
-                "[warning] cargo-workspace: derived patch for `{}` in `[patch.{}]` will be \
+            ctx.warn(format_args!(
+                "cargo-workspace: derived patch for `{}` in `[patch.{}]` will be \
                  shadowed by `{}` — cargo's closest-config-wins per-key means the weave-level \
                  patch is silently ignored for this member. Remove the `[patch.{}].{}` key \
                  from the member's `.cargo/config.toml` to let the weave patch apply.",
@@ -2202,7 +2202,7 @@ impl CargoWorkspace {
                 rec.member_config.display(),
                 rec.registry,
                 rec.crate_name,
-            );
+            ));
         }
     }
 
@@ -2516,13 +2516,13 @@ impl CargoWorkspace {
         let path = ctx.output_dir().join(".cargo").join("config.toml");
         let fitted = Self::fitted_wrapper(cfg, &path);
         if let (Some(name), None) = (Self::detected_wrapper(cfg), &fitted) {
-            eprintln!(
-                "[warning] cargo-workspace: rustc-wrapper `{name}` was not fitted to this \
+            ctx.warn(format_args!(
+                "cargo-workspace: rustc-wrapper `{name}` was not fitted to this \
                      host: {} holds keys of your own, and a key only some hosts can run must \
                      not ride in a file the project may track; set RUSTC_WRAPPER in the \
                      environment instead",
                 path.display()
-            );
+            ));
         }
         match fitted {
             Some(name) => Self::merge_rustc_wrapper(&path, &name)

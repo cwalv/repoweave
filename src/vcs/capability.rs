@@ -113,6 +113,9 @@ pub trait MergeDriver: Send + Sync {
     /// declaration at that commit becomes, for the caller to commit.
     fn declare(&self, c: &Checkout, at: DeclareIn<'_>) -> Result<Option<Declaration>, VcsError>;
 
+    /// What [`Self::declare`] writes where the file has nothing else.
+    fn declaration(&self) -> Declaration;
+
     /// The two commits a merge in progress in `c` joins, checked-out side
     /// first, when the VCS names both to a merge driver it runs; `None` for a
     /// replay, a copy, or a merge computed without a checkout, whose sides

@@ -8,8 +8,8 @@ use super::{
 };
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    CheckoutHolds, CommitId, HeldAlone, HeldKind, On, RawRefName, Registered, StoppedKind,
-    StoreHolds, Untouched, VcsError,
+    CheckoutHolds, CommitId, HeldAlone, HeldKind, On, RawRefName, Recorded, Registered,
+    StoppedKind, StoreHolds, Untouched, VcsError,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
@@ -32,6 +32,10 @@ impl Untouched for GitVcs {
 
     fn every_difference(&self, at: &CheckoutAt) -> Result<BTreeMap<String, PathTexts>, VcsError> {
         every_difference(&at.0)
+    }
+
+    fn recorded(&self, at: &CheckoutAt, path: &str) -> Result<Recorded, VcsError> {
+        recorded(&at.0, path)
     }
 
     fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError> {
@@ -918,11 +922,23 @@ fn contents_of<'a>(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
+    let names: Vec<&str> = ids.iter().copied().collect();
+    let digests = objects(dir, &names, |_, content| Ok(Digest::of_all(content)?.0))?;
+    Ok(names.into_iter().zip(digests).collect())
+}
+
+/// What `read` makes of the id and the content of each object, `None` for one
+/// the store lacks.
+fn objects<T>(
+    dir: &Path,
+    names: &[&str],
+    mut read: impl FnMut(&str, &mut dyn Read) -> std::io::Result<T>,
+) -> Result<Vec<Option<T>>, VcsError> {
     let args = ["cat-file", "--batch"];
-    let asked: String = ids.iter().map(|id| format!("{id}\n")).collect();
+    let asked: String = names.iter().map(|name| format!("{name}\n")).collect();
     let out = run(&args, dir, asked.as_bytes(), |stdout| {
-        let read = ids.iter().map(|id| Ok((*id, next_object(stdout)?)));
-        Ok(read.collect::<std::io::Result<_>>())
+        let each = names.iter().map(|_| next_object(stdout, &mut read));
+        Ok(each.collect::<std::io::Result<_>>())
     })?;
     match out.status.success() {
         true => out
@@ -932,25 +948,50 @@ fn contents_of<'a>(
     }
 }
 
-/// The digest of the next object `cat-file --batch` prints.
-fn next_object(stdout: &mut dyn BufRead) -> std::io::Result<Option<Digest>> {
+fn recorded(dir: &Path, path: &str) -> Result<Recorded, VcsError> {
+    let names = [
+        "HEAD^{commit}",
+        &format!("HEAD:{path}"),
+        &format!(":0:{path}"),
+    ];
+    let read = objects(dir, &names, |id, content| {
+        let mut text = Vec::new();
+        content.read_to_end(&mut text)?;
+        Ok((id.to_owned(), text))
+    })?;
+    let [commit, committed, next] = <[_; 3]>::try_from(read).expect("one answer for each asked");
+    let commit = commit.map(|(id, _)| CommitId::parse(&id)).transpose();
+    Ok(Recorded {
+        commit: commit.map_err(|e| VcsError::unreadable(dir, format!("{e:#}")))?,
+        committed: committed.map(|(_, text)| text),
+        next: next.map(|(_, text)| text),
+    })
+}
+
+/// The next object `cat-file --batch` prints.
+fn next_object<T>(
+    stdout: &mut dyn BufRead,
+    read: &mut impl FnMut(&str, &mut dyn Read) -> std::io::Result<T>,
+) -> std::io::Result<Option<T>> {
     let mut header = String::new();
     stdout.read_line(&mut header)?;
     if header.ends_with(" missing\n") {
         return Ok(None);
     }
-    let size = header.trim_end().split(' ').nth(2);
+    let mut fields = header.trim_end().split(' ');
+    let id = fields.next().unwrap_or_default();
+    let size = fields.nth(1);
     let size: u64 = size.and_then(|size| size.parse().ok()).ok_or_else(|| {
         let why = format!("an object is printed as {header:?}");
         std::io::Error::new(ErrorKind::InvalidData, why)
     })?;
     let mut content = stdout.take(size);
-    let (digest, _) = Digest::of_all(&mut content)?;
+    let made = read(id, &mut content)?;
     if content.limit() > 0 {
         return Err(ErrorKind::UnexpectedEof.into());
     }
     stdout.read_exact(&mut [0])?;
-    Ok(Some(digest))
+    Ok(Some(made))
 }
 
 fn store_holds(store: &Path) -> Result<StoreHolds, VcsError> {

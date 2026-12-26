@@ -67,6 +67,7 @@ const SEAM: &[Trait] = &[
         &[
             ("checkout_state", Designed),
             ("every_difference", Designed),
+            ("recorded", Designed),
             ("store_holds", Designed),
         ],
     ),
@@ -310,6 +311,7 @@ const SEAM: &[Trait] = &[
             ("state", Designed),
             ("install", Designed),
             ("declare", Designed),
+            ("declaration", Designed),
             ("merging_commits", Designed),
         ],
     ),

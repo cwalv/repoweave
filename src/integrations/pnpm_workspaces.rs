@@ -71,9 +71,7 @@ fn stripped_keys(path: &Path) -> Vec<KeyPath> {
 /// The project directory relative to the workspace root, spelled with `/`:
 /// the value of `lockfileDir:`.
 fn lockfile_dir(ctx: &IntegrationContext) -> String {
-    ctx.output_dir()
-        .strip_prefix(ctx.workspace_root())
-        .unwrap_or(ctx.output_dir())
+    crate::workspace::project_dir(Path::new(""), ctx.project())
         .components()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
         .collect::<Vec<_>>()

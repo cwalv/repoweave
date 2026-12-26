@@ -708,7 +708,7 @@ impl Parts<Versions> {
 }
 
 impl Versions {
-    fn is_as_committed(&self) -> bool {
+    pub(super) fn is_as_committed(&self) -> bool {
         let staged_as_committed = match &self.staged {
             Staged::Nothing => self.committed.is_none(),
             Staged::Text(text) => self.committed.as_ref() == Some(text),

@@ -187,7 +187,7 @@ impl Integration for GoWork {
             .clone()
             .or_else(|| max_go_version(&paths, ctx.workspace_root()));
 
-        if let Some(go) = go_program() {
+        if let Some(go) = go_program().filter(|_| !ctx.is_rehearsal()) {
             activate_via_go_tool(
                 &go,
                 &go_work_path,

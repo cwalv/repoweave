@@ -27,6 +27,7 @@ pub struct IntegrationContextBase<'a> {
     project: &'a ProjectName,
     detection_cache: &'a HashMap<String, Vec<String>>,
     workweave: Option<&'a WorkweaveConfig>,
+    is_rehearsal: bool,
 }
 
 impl<'a> IntegrationContextBase<'a> {
@@ -62,6 +63,18 @@ impl<'a> IntegrationContextBase<'a> {
             project,
             detection_cache,
             workweave,
+            is_rehearsal: false,
+        }
+    }
+
+    /// The same, writing into `dir`, a folder outside every weave: what an
+    /// integration authors there is only looked at. Nothing else is written, no
+    /// tool is run, and nobody is told anything.
+    pub(crate) fn rehearsed_in(self, dir: &Path) -> Self {
+        Self {
+            output_dir: dir.to_path_buf(),
+            is_rehearsal: true,
+            ..self
         }
     }
 
@@ -117,6 +130,19 @@ impl<'a> IntegrationContext<'a> {
     /// see [`IntegrationContextBase::new`].
     pub fn output_dir(&self) -> &'a Path {
         self.base.output_dir()
+    }
+
+    /// Whether what is written is only looked at, as
+    /// [`IntegrationContextBase::rehearsed_in`] has it.
+    pub(crate) fn is_rehearsal(&self) -> bool {
+        self.base.is_rehearsal
+    }
+
+    /// Tell the operator, unless this is a rehearsal.
+    pub(crate) fn warn(&self, message: fmt::Arguments<'_>) {
+        if !self.is_rehearsal() {
+            eprintln!("[warning] {message}");
+        }
     }
 
     /// The weave root: the directory holding `projects/` and the registry

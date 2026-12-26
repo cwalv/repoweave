@@ -81,6 +81,9 @@ csv = "1"
 # `sha2` is the canonical RustCrypto implementation; pure compute, no I/O or
 # network.
 sha2 = "0.10"
+# The folder an integration's files are written into when only their text is
+# wanted: private to the user, and gone with the value that holds it.
+tempfile = "3"
 # Copy-on-write clones for files shared between a member's workspaces: Linux
 # FICLONE, macOS clonefile and Windows block cloning behind one call, which
 # fails rather than copying where the filesystem cannot clone.
@@ -122,7 +125,6 @@ nix = { version = "0.31", default-features = false, features = ["fs", "hostname"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
-tempfile = "3"
 # The formal model of the bracketed checkout writes. A dev-dependency so the
 # suite holds its step tables against the code's in every gate; the model's
 # exhaustive run is the release tier's model-check stage.

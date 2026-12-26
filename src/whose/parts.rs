@@ -1,0 +1,1170 @@
+//! The files rwv writes in one project: which part of each is its own, what it
+//! wrote there last, and what it would write now.
+
+use super::change::{CheckoutAt, PathAt, Region, RegionAt};
+use super::facts::{
+    Digest, Integration, LastWrote, Parts, Staged, Text, TextKind, Versions, WouldWrite, Written,
+};
+use crate::integration::{
+    self, is_enabled, IntegrationContext, IntegrationContextBase, OwnedPath, SurfacedFile,
+};
+use crate::manifest::{IntegrationConfig, LockFile, Manifest, ProjectName, RepoPath};
+use crate::path_spelling::native_relative;
+use crate::repin::{self, Repin};
+use crate::vcs::{CommitId, Range, Recorded, Vcs, VcsError};
+use crate::workspace::{project_dir, WorkspaceSession};
+use anyhow::Context;
+use serde_json::Value;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
+
+/// The region of the line that names rwv's own merge of the lock.
+const LOCK_MERGE: &str = "lock-merge";
+
+/// The files of `project` in one weave, while a run takes its manifest from
+/// `was` to `will_be`.
+pub struct ProjectFiles<'a> {
+    vcs: &'a dyn Vcs,
+    session: &'a WorkspaceSession,
+    project: &'a ProjectName,
+    at: CheckoutAt,
+    was: &'a Manifest,
+    will_be: &'a Manifest,
+    integrations: Vec<Box<dyn integration::Integration>>,
+    shared: OnceCell<BTreeMap<String, usize>>,
+    seeds: RefCell<HashMap<(usize, String), Option<Content>>>,
+    pins_by_word: OnceCell<BTreeSet<(RepoPath, CommitId)>>,
+}
+
+/// A text with rwv's parts taken out of it.
+struct Pieces {
+    rwvs: BTreeMap<Region, Vec<u8>>,
+    rest: Option<Vec<u8>>,
+}
+
+impl Pieces {
+    fn of_a_persons(text: &[u8]) -> Self {
+        Self {
+            rwvs: BTreeMap::new(),
+            rest: Some(text.to_vec()),
+        }
+    }
+}
+
+impl<'a> ProjectFiles<'a> {
+    pub fn new(
+        vcs: &'a dyn Vcs,
+        session: &'a WorkspaceSession,
+        project: &'a ProjectName,
+        was: &'a Manifest,
+        will_be: &'a Manifest,
+    ) -> Self {
+        Self {
+            vcs,
+            session,
+            project,
+            at: CheckoutAt(project_dir(session.root(), project)),
+            was,
+            will_be,
+            integrations: crate::integrations::builtin_integrations(),
+            shared: OnceCell::new(),
+            seeds: RefCell::default(),
+            pins_by_word: OnceCell::new(),
+        }
+    }
+
+    /// The versions of a file with rwv's parts told from the person's, where it
+    /// has any and they can be told.
+    pub fn parts(&self, path: &str, of: &Parts<Versions>) -> anyhow::Result<Parts<Versions>> {
+        let Parts::Whole(whole) = of else {
+            return Ok(of.clone());
+        };
+        let is_plain = |kind: &TextKind| matches!(kind, TextKind::File | TextKind::Program);
+        let staged = match &whole.staged {
+            Staged::Nothing => None,
+            Staged::Text(text) => Some(text),
+            Staged::Unsettled => return Ok(of.clone()),
+        };
+        let kinds = [whole.committed.as_ref(), staged, whole.file.as_ref()]
+            .map(|text| text.map(|text| text.kind));
+        if !kinds.iter().flatten().all(is_plain) || !self.is_shared(path) {
+            return Ok(of.clone());
+        }
+        let Recorded {
+            committed, next, ..
+        } = self.vcs.untouched().recorded(&self.at, path)?;
+        let file = self.on_disk(path)?;
+        let mut pieces = Vec::new();
+        for (kind, content) in kinds.into_iter().zip([committed, next, file]) {
+            match self.pieces(path, content.as_deref())? {
+                Some(read) => pieces.push((kind, read)),
+                None => return Ok(of.clone()),
+            }
+        }
+        let mut regions: BTreeSet<Region> = pieces
+            .iter()
+            .flat_map(|(_, pieces)| pieces.rwvs.keys().cloned())
+            .collect();
+        regions.extend(self.region_to_come(path));
+        if regions.is_empty() {
+            return Ok(of.clone());
+        }
+        let versions = |part: &dyn Fn(&Pieces) -> Option<&Vec<u8>>, is_rest: bool| {
+            let mut texts = pieces.iter().map(|(kind, pieces)| {
+                part(pieces).map(|content| Text {
+                    kind: kind.filter(|_| is_rest).unwrap_or(TextKind::File),
+                    digest: Digest::of(content),
+                })
+            });
+            let mut next = || texts.next().flatten();
+            Versions {
+                committed: next(),
+                staged: next().map_or(Staged::Nothing, Staged::Text),
+                file: next(),
+            }
+        };
+        let rwvs: BTreeMap<Region, Versions> = regions
+            .into_iter()
+            .map(|region| {
+                let of_region = versions(&|pieces: &Pieces| pieces.rwvs.get(&region), false);
+                (region, of_region)
+            })
+            .collect();
+        let rest = versions(&|pieces: &Pieces| pieces.rest.as_ref(), true);
+        // What differs is in no part of it: how it is laid out, or its mode.
+        if rwvs.values().chain([&rest]).all(Versions::is_as_committed) {
+            return Ok(of.clone());
+        }
+        Ok(Parts::Split { rwvs, rest })
+    }
+
+    fn on_disk(&self, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        read_in(&self.at.0, path)
+    }
+
+    /// Whether rwv writes a part of this file and a person the rest.
+    fn is_shared(&self, path: &str) -> bool {
+        path == LockFile::FILE_NAME
+            || self.lock_merge(path).is_some()
+            || self.shared_files().contains_key(path)
+    }
+
+    /// The line of rwv's in this file, where it is the one that declares how
+    /// the lock is merged.
+    fn lock_merge(&self, path: &str) -> Option<String> {
+        let declaration = self.vcs.project_store()?.merge_driver()?.declaration();
+        (declaration.file == native_relative(path)).then_some(declaration.text)
+    }
+
+    /// The files an integration has a part of, or would write one into, each
+    /// with the integration.
+    fn shared_files(&self) -> &BTreeMap<String, usize> {
+        self.shared.get_or_init(|| {
+            let mut shared = BTreeMap::new();
+            for (n, integration) in self.integrations.iter().enumerate() {
+                self.in_context(n, self.will_be, None, |ctx| {
+                    let owned = integration.owned_paths_on_disk(ctx).into_iter();
+                    shared.extend(owned.filter_map(|path| match path {
+                        OwnedPath::MarkedRegion(name) => Some((name, n)),
+                        OwnedPath::WholeFile(_) => None,
+                    }));
+                    let whole = names(integration.generated_files(ctx));
+                    let written = names(integration.managed_files(ctx)).into_iter();
+                    shared.extend(written.filter(|name| !whole.contains(name)).map(|f| (f, n)));
+                });
+            }
+            shared
+        })
+    }
+
+    /// Run `f` with what an integration is given: the weave as it stands, and
+    /// `instead` as the folder it writes into.
+    fn in_context<T>(
+        &self,
+        integration: usize,
+        manifest: &Manifest,
+        instead: Option<&Path>,
+        f: impl FnOnce(&IntegrationContext) -> T,
+    ) -> T {
+        let looked_up_as_asked = HashMap::new();
+        let base = IntegrationContextBase::new(
+            self.session,
+            self.project,
+            &looked_up_as_asked,
+            manifest.workweave.as_ref(),
+        );
+        let base = base.rehearsed_in(instead.unwrap_or(&self.at.0));
+        let config = config_of(manifest, self.integrations[integration].as_ref());
+        f(&base.build_context(&config, manifest))
+    }
+
+    /// What an integration makes of `path` where it holds `standing`, looked at
+    /// in a folder of its own.
+    fn rehearsed(
+        &self,
+        integration: usize,
+        path: &str,
+        standing: Option<&[u8]>,
+    ) -> anyhow::Result<Option<Vec<u8>>> {
+        let folder = folder_with(path, standing)?;
+        let issues = self.in_context(integration, self.will_be, Some(folder.path()), |ctx| {
+            self.integrations[integration].activate(ctx)
+        })?;
+        if let Some(issue) = issues.first() {
+            return Err(crate::untokened!(IntegrationChannel, "{}", issue.message));
+        }
+        read_in(folder.path(), path)
+    }
+
+    /// What is left of `content` once the integration takes its own marked part
+    /// out of it, `None` where nothing in it is marked.
+    fn stripped(
+        &self,
+        integration: usize,
+        path: &str,
+        content: &[u8],
+    ) -> anyhow::Result<Option<Option<Vec<u8>>>> {
+        let folder = folder_with(path, Some(content))?;
+        let owned = self.in_context(integration, self.will_be, Some(folder.path()), |ctx| {
+            self.integrations[integration].owned_paths_on_disk(ctx)
+        });
+        if !owned.contains(&OwnedPath::MarkedRegion(path.to_owned())) {
+            return Ok(None);
+        }
+        self.integrations[integration].deactivate(folder.path())?;
+        read_in(folder.path(), path).map(Some)
+    }
+
+    /// What the integration writes into a file that isn't there yet, and
+    /// leaves there when it takes its marked part out: a person may change it,
+    /// and as it stands nobody has.
+    fn seeds(&self, integration: usize, path: &str) -> Option<Content> {
+        let key = (integration, path.to_owned());
+        if let Some(known) = self.seeds.borrow().get(&key) {
+            return known.clone();
+        }
+        let left = || -> anyhow::Result<Option<Vec<u8>>> {
+            match self.rehearsed(integration, path, None)? {
+                Some(written) => Ok(self.stripped(integration, path, &written)?.flatten()),
+                None => Ok(None),
+            }
+        };
+        let seeds = left().ok().flatten();
+        let seeds = seeds.and_then(|seeds| Content::read(&seeds));
+        self.seeds.borrow_mut().insert(key, seeds.clone());
+        seeds
+    }
+
+    /// The parts of one version of a file, `None` where they can't be told
+    /// apart.
+    fn pieces(&self, path: &str, content: Option<&[u8]>) -> anyhow::Result<Option<Pieces>> {
+        let nothing = Pieces {
+            rwvs: BTreeMap::new(),
+            rest: None,
+        };
+        let Some(content) = content else {
+            return Ok(Some(nothing));
+        };
+        if path == LockFile::FILE_NAME {
+            return Ok(pins_in(content).map(|pins| Pieces {
+                rwvs: pins
+                    .iter()
+                    .map(|(member, entry)| (Region::Pin(member.clone()), entry.clone()))
+                    .collect(),
+                rest: None,
+            }));
+        }
+        if let Some(line) = self.lock_merge(path) {
+            return Ok(line_apart(content, line.trim()));
+        }
+        let Some(&integration) = self.shared_files().get(path) else {
+            return Ok(Some(Pieces::of_a_persons(content)));
+        };
+        let Some(stripped) = self.stripped(integration, path, content)? else {
+            return Ok(Some(Pieces::of_a_persons(content)));
+        };
+        let Some(all) = Content::read(content) else {
+            return Ok(None);
+        };
+        let rest = match stripped {
+            Some(stripped) => match Content::read(&stripped) {
+                Some(rest) => rest,
+                None => return Ok(None),
+            },
+            None => all.nothing(),
+        };
+        let rest = match self.seeds(integration, path) {
+            Some(seeds) => rest.without(&seeds),
+            None => rest,
+        };
+        if !all.contains(&rest) {
+            return Ok(None);
+        }
+        let name = self.integrations[integration].name().to_owned();
+        let own = all.without(&rest).in_any_order();
+        Ok(Some(Pieces {
+            rwvs: BTreeMap::from([(Region::Managed(name), own)]),
+            rest: rest.text(),
+        }))
+    }
+
+    /// The region an integration would add to the file as it stands.
+    fn region_to_come(&self, path: &str) -> Option<Region> {
+        let &integration = self.shared_files().get(path)?;
+        self.integration_state(integration)?;
+        let region = Region::Managed(self.integrations[integration].name().to_owned());
+        let now = self.region_now(integration, path, &region);
+        matches!(now, Ok(Some(_))).then_some(region)
+    }
+
+    fn region_now(
+        &self,
+        integration: usize,
+        path: &str,
+        region: &Region,
+    ) -> anyhow::Result<Option<Digest>> {
+        let standing = self.on_disk(path)?;
+        let written = self.rehearsed(integration, path, standing.as_deref())?;
+        let pieces = self.pieces(path, written.as_deref())?;
+        Ok(pieces
+            .and_then(|mut pieces| pieces.rwvs.remove(region))
+            .map(|own| Digest::of(&own)))
+    }
+
+    /// `None` where it is off before the run and after it.
+    fn integration_state(&self, integration: usize) -> Option<Integration> {
+        let integration = self.integrations[integration].as_ref();
+        let is_on = |manifest| is_enabled(integration, &config_of(manifest, integration));
+        match (is_on(self.was), is_on(self.will_be)) {
+            (true, true) => Some(Integration::WasOn),
+            (true, false) => Some(Integration::GoesOffInThisRun),
+            (false, true) => Some(Integration::GoesOnInThisRun),
+            (false, false) => None,
+        }
+    }
+
+    /// The integration that writes the whole of this file, and since when.
+    fn writer_of(&self, path: &str) -> Option<(usize, Integration)> {
+        (0..self.integrations.len()).find_map(|n| {
+            let state = self.integration_state(n)?;
+            let manifest = match state {
+                Integration::GoesOffInThisRun => self.was,
+                Integration::WasOn | Integration::GoesOnInThisRun => self.will_be,
+            };
+            let generated = self.in_context(n, manifest, None, |ctx| {
+                names(self.integrations[n].generated_files(ctx))
+            });
+            generated.contains(path).then_some((n, state))
+        })
+    }
+
+    pub fn would_write(&self, of: &Written) -> anyhow::Result<WouldWrite> {
+        let (Written::File(PathAt { checkout, path })
+        | Written::Region(RegionAt {
+            file: PathAt { checkout, path },
+            ..
+        })) = of;
+        if *checkout != self.at {
+            return Ok(WouldWrite::Nothing);
+        }
+        let region = match of {
+            Written::File(_) if path == LockFile::FILE_NAME => {
+                return Ok(WouldWrite::RwvsOwn { now: None })
+            }
+            Written::File(_) => {
+                let Some((n, integration)) = self.writer_of(path) else {
+                    return Ok(WouldWrite::Nothing);
+                };
+                let now = match integration {
+                    Integration::GoesOffInThisRun => None,
+                    _ => self.rehearsed(n, path, None)?,
+                };
+                return Ok(WouldWrite::Generated {
+                    integration,
+                    now: now.map(|text| Digest::of(&text)),
+                });
+            }
+            Written::Region(at) => &at.region,
+        };
+        if let Region::Pin(_) = region {
+            return Ok(WouldWrite::RwvsOwn { now: None });
+        }
+        if let Some(line) = self.lock_merge(path) {
+            let now = Some(Digest::of(line.trim().as_bytes()));
+            return Ok(WouldWrite::RwvsOwn { now });
+        }
+        let writer = self.shared_files().get(path).copied();
+        let writer = writer.and_then(|n| Some((n, self.integration_state(n)?)));
+        let Some((n, integration)) = writer else {
+            return Ok(WouldWrite::Nothing);
+        };
+        let now = match integration {
+            Integration::GoesOffInThisRun => None,
+            _ => self.region_now(n, path, region)?,
+        };
+        Ok(WouldWrite::Generated { integration, now })
+    }
+
+    /// No digest is recorded of a region yet, nor of a pin.
+    pub fn last_wrote(&self, of: &Written) -> anyhow::Result<LastWrote> {
+        let recorded = match of {
+            Written::File(at) if at.checkout == self.at => {
+                crate::owned_state::recorded_digest(&self.at.0, &at.path)?
+            }
+            Written::Region(at) if at.file.checkout == self.at => match &at.region {
+                Region::Pin(member) if self.is_pinned_by_word(member)? => {
+                    return Ok(LastWrote::ByWord)
+                }
+                Region::Pin(_) | Region::Managed(_) => None,
+            },
+            _ => None,
+        };
+        Ok(recorded.map_or(LastWrote::NoRecord, |digest| {
+            LastWrote::Content(Digest::recorded(digest))
+        }))
+    }
+
+    /// Whether the commit that brought the member's pin says that a person
+    /// named it.
+    fn is_pinned_by_word(&self, member: &RepoPath) -> anyhow::Result<bool> {
+        let recorded = || self.vcs.untouched().recorded(&self.at, LockFile::FILE_NAME);
+        let lock = match self.on_disk(LockFile::FILE_NAME)? {
+            Some(text) => Some(text),
+            None => recorded()?.committed,
+        };
+        let Some(lock) = lock else { return Ok(false) };
+        let lock = std::str::from_utf8(&lock).context("rwv.lock is no text")?;
+        let lock = LockFile::from_json_str(lock).context("rwv.lock doesn't read")?;
+        let Some(entry) = lock.get_entry(member) else {
+            return Ok(false);
+        };
+        let by_word = match self.pins_by_word.get() {
+            Some(known) => known,
+            None => {
+                let named = match recorded()?.commit {
+                    Some(commit) => self.pins_named_up_to(commit)?,
+                    None => BTreeSet::new(),
+                };
+                self.pins_by_word.get_or_init(|| named)
+            }
+        };
+        Ok(by_word.contains(&(member.clone(), entry.version.clone())))
+    }
+
+    fn pins_named_up_to(
+        &self,
+        commit: CommitId,
+    ) -> Result<BTreeSet<(RepoPath, CommitId)>, VcsError> {
+        let commits = self.vcs.open_store(&self.at.0)?.history().commits(&Range {
+            to: vec![commit],
+            touching: vec![LockFile::FILE_NAME.to_owned()],
+            ..Range::default()
+        })?;
+        Ok(commits
+            .iter()
+            .flat_map(|commit| commit.annotation_values(repin::KEY))
+            .filter_map(Repin::parse)
+            .filter(|repin| repin.verb == repin::MEMBER_PIN)
+            .map(|repin| (repin.member, repin.to))
+            .collect())
+    }
+}
+
+fn config_of(manifest: &Manifest, integration: &dyn integration::Integration) -> IntegrationConfig {
+    let configs = &manifest.integrations;
+    configs.get(integration.name()).cloned().unwrap_or_default()
+}
+
+fn names(files: Vec<SurfacedFile>) -> BTreeSet<String> {
+    files
+        .into_iter()
+        .map(|file| file.name().to_owned())
+        .collect()
+}
+
+fn read_in(folder: &Path, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
+    let full = folder.join(native_relative(path));
+    match std::fs::read(&full) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("failed to read {}", full.display())),
+    }
+}
+
+fn folder_with(path: &str, content: Option<&[u8]>) -> anyhow::Result<tempfile::TempDir> {
+    let folder = tempfile::tempdir().context("failed to make a temporary folder")?;
+    if let Some(content) = content {
+        let full = folder.path().join(native_relative(path));
+        let above = full.parent().unwrap_or(folder.path());
+        std::fs::create_dir_all(above)
+            .and_then(|()| std::fs::write(&full, content))
+            .with_context(|| format!("failed to write {}", full.display()))?;
+    }
+    Ok(folder)
+}
+
+/// Each member's entry in a lock, `None` where it doesn't read as one.
+fn pins_in(content: &[u8]) -> Option<BTreeMap<RepoPath, Vec<u8>>> {
+    let lock = LockFile::from_json_str(std::str::from_utf8(content).ok()?).ok()?;
+    let entries = lock.iter_entries();
+    entries
+        .map(|(member, entry)| Some((member.clone(), serde_json::to_vec(entry).ok()?)))
+        .collect()
+}
+
+fn line_apart(content: &[u8], own: &str) -> Option<Pieces> {
+    let text = std::str::from_utf8(content).ok()?;
+    let is_own = |line: &&str| line.trim() == own;
+    let rest: String = text
+        .split_inclusive('\n')
+        .filter(|line| !is_own(line))
+        .collect();
+    let region = Region::Managed(LOCK_MERGE.to_owned());
+    Some(Pieces {
+        rwvs: text
+            .lines()
+            .find(is_own)
+            .map(|_| (region, own.as_bytes().to_vec()))
+            .into_iter()
+            .collect(),
+        rest: (!rest.trim().is_empty()).then(|| rest.into_bytes()),
+    })
+}
+
+/// A file as the values or the lines it is made of.
+#[derive(Debug, Clone, PartialEq)]
+enum Content {
+    Values(Value),
+    Lines(Vec<String>),
+}
+
+impl Content {
+    fn read(content: &[u8]) -> Option<Self> {
+        let text = std::str::from_utf8(content).ok()?;
+        Some(match serde_json::from_str(text) {
+            Ok(values @ Value::Object(_)) => Self::Values(values),
+            _ => Self::Lines(text.lines().map(str::to_owned).collect()),
+        })
+    }
+
+    fn nothing(&self) -> Self {
+        match self {
+            Self::Values(_) => Self::Values(Value::Object(serde_json::Map::new())),
+            Self::Lines(_) => Self::Lines(Vec::new()),
+        }
+    }
+
+    /// Whether each value or line of `part` is one of these.
+    fn contains(&self, part: &Self) -> bool {
+        match (self, part) {
+            (Self::Values(all), Self::Values(part)) => holds(all, part),
+            (Self::Lines(all), Self::Lines(part)) => {
+                let mut all = all.clone();
+                let mut part = part.iter().filter(|line| !line.trim().is_empty());
+                part.all(|line| take_out(&mut all, line))
+            }
+            _ => false,
+        }
+    }
+
+    /// Without those of `part` it has.
+    fn without(&self, part: &Self) -> Self {
+        match (self, part) {
+            (Self::Values(all), Self::Values(part)) => {
+                let empty = Value::Object(serde_json::Map::new());
+                Self::Values(left_of(all, part).unwrap_or(empty))
+            }
+            (Self::Lines(all), Self::Lines(part)) => {
+                let mut part = part.clone();
+                part.retain(|line| !line.trim().is_empty());
+                let mut left = all.clone();
+                left.retain(|line| !take_out(&mut part, line));
+                Self::Lines(left)
+            }
+            _ => self.clone(),
+        }
+    }
+
+    fn text(&self) -> Option<Vec<u8>> {
+        let text = match self {
+            Self::Values(values) => {
+                let is_empty = values.as_object().is_some_and(|values| values.is_empty());
+                (!is_empty).then(|| values.to_string())
+            }
+            Self::Lines(lines) => {
+                let is_blank = |line: &String| line.trim().is_empty();
+                let start = lines.iter().position(|line| !is_blank(line));
+                let end = lines.iter().rposition(|line| !is_blank(line));
+                let lines = start.zip(end).map(|(start, end)| &lines[start..=end]);
+                lines.map(|lines| lines.join("\n") + "\n")
+            }
+        };
+        text.map(String::into_bytes)
+    }
+
+    /// What is taken out from between a person's lines stands in the order
+    /// theirs left it.
+    fn in_any_order(self) -> Vec<u8> {
+        match self {
+            Self::Values(values) => values.to_string().into_bytes(),
+            Self::Lines(mut lines) => {
+                lines.retain(|line| !line.trim().is_empty());
+                lines.sort();
+                lines.join("\n").into_bytes()
+            }
+        }
+    }
+}
+
+fn take_out<T: PartialEq>(from: &mut Vec<T>, one: &T) -> bool {
+    let at = from.iter().position(|other| other == one);
+    at.map(|at| from.remove(at)).is_some()
+}
+
+fn holds(all: &Value, part: &Value) -> bool {
+    match (all, part) {
+        (Value::Object(all), Value::Object(part)) => part
+            .iter()
+            .all(|(key, part)| all.get(key).is_some_and(|all| holds(all, part))),
+        (Value::Array(all), Value::Array(part)) => {
+            let mut all = all.clone();
+            part.iter().all(|part| take_out(&mut all, part))
+        }
+        _ => all == part,
+    }
+}
+
+/// `None` where `part` has it all.
+fn left_of(all: &Value, part: &Value) -> Option<Value> {
+    let left = match (all, part) {
+        _ if all == part => return None,
+        (Value::Object(all), Value::Object(part)) => {
+            let left = all.iter().filter_map(|(key, value)| {
+                let left = match part.get(key) {
+                    Some(part) => left_of(value, part)?,
+                    None => value.clone(),
+                };
+                Some((key.clone(), left))
+            });
+            Value::Object(left.collect())
+        }
+        (Value::Array(all), Value::Array(part)) => {
+            let (mut left, mut part) = (all.clone(), part.clone());
+            left.retain(|value| !take_out(&mut part, value));
+            Value::Array(left)
+        }
+        _ => all.clone(),
+    };
+    Some(left)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::on_disk::*;
+    use super::super::readers::texts;
+    use super::*;
+    use crate::git::git_vcs;
+    use crate::whose::facts::PathTexts;
+    use std::path::PathBuf;
+
+    const LIB: &str = "github/acme/lib";
+
+    /// A weave with one member every integration has work for, whose project
+    /// has committed no more than its manifest.
+    struct Project {
+        root: tempfile::TempDir,
+        name: ProjectName,
+        was: Manifest,
+        will_be: Manifest,
+    }
+
+    fn manifest(integrations: &str) -> Manifest {
+        let member = format!(
+            "[repositories.\"{LIB}\"]\ntype = \"git\"\n\
+             url = \"https://example.invalid/lib\"\nbranch = \"main\"\nrole = \"owned\"\n"
+        );
+        Manifest::from_toml_str(&(member + integrations)).unwrap()
+    }
+
+    fn everything_on() -> Manifest {
+        manifest(
+            "[integrations.gita]\nenabled = true\n\
+             [integrations.npm-workspaces]\nenabled = true\n\
+             [integrations.pnpm-workspaces]\nenabled = true\n",
+        )
+    }
+
+    impl Project {
+        fn new() -> Self {
+            let root = crate::tempdir().unwrap();
+            let project = Self {
+                root,
+                name: ProjectName::new("app").unwrap(),
+                was: everything_on(),
+                will_be: everything_on(),
+            };
+            let lib = project.root.path().join(LIB);
+            write(
+                &lib,
+                "Cargo.toml",
+                "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n",
+            );
+            write(
+                &lib,
+                "package.json",
+                "{\"name\": \"lib\", \"version\": \"0.1.0\"}\n",
+            );
+            write(
+                &lib,
+                "pyproject.toml",
+                "[project]\nname = \"lib\"\nversion = \"0.1.0\"\n",
+            );
+            write(&lib, "go.mod", "module example.invalid/lib\n\ngo 1.20\n");
+            std::fs::create_dir_all(project.dir()).unwrap();
+            git(&project.dir(), &["init", "-q", "--initial-branch=main"]);
+            commit(&project.dir(), "rwv.toml", "# app\n");
+            project
+        }
+
+        fn dir(&self) -> PathBuf {
+            self.root.path().join("projects").join("app")
+        }
+
+        fn session(&self) -> WorkspaceSession {
+            WorkspaceSession::new(self.root.path())
+        }
+
+        /// Write what the integrations do, as a verb would.
+        fn authored(&self) {
+            let session = self.session();
+            for integration in crate::integrations::builtin_integrations() {
+                let cache = HashMap::new();
+                let base = IntegrationContextBase::new(&session, &self.name, &cache, None);
+                let config = config_of(&self.will_be, integration.as_ref());
+                let ctx = base.build_context(&config, &self.will_be);
+                assert!(integration.activate(&ctx).unwrap().is_empty());
+            }
+        }
+
+        fn commit_all(&self) {
+            git(&self.dir(), &["add", "-A", "-f"]);
+            git(&self.dir(), &["commit", "-q", "-m", "all"]);
+        }
+
+        fn with<T>(&self, f: impl FnOnce(&ProjectFiles) -> T) -> T {
+            let (vcs, session) = (git_vcs(), self.session());
+            let files =
+                ProjectFiles::new(vcs.as_ref(), &session, &self.name, &self.was, &self.will_be);
+            f(&files)
+        }
+
+        fn differing(&self) -> BTreeMap<String, PathTexts> {
+            let at = CheckoutAt(self.dir());
+            let vcs = git_vcs();
+            let read = self.with(|files| texts(vcs.as_ref(), &at, &BTreeSet::new(), Some(files)));
+            read.unwrap().all().unwrap().clone()
+        }
+
+        fn split(&self, path: &str) -> (BTreeMap<Region, Versions>, Versions) {
+            match self.differing().remove(path) {
+                Some(PathTexts::Compared {
+                    versions: Parts::Split { rwvs, rest },
+                    ..
+                }) => (rwvs, rest),
+                other => panic!("{path}: {other:?}"),
+            }
+        }
+
+        fn file(&self, path: &str) -> Written {
+            Written::File(PathAt {
+                checkout: CheckoutAt(self.dir()),
+                path: path.to_owned(),
+            })
+        }
+
+        fn region(&self, path: &str, region: Region) -> Written {
+            let Written::File(file) = self.file(path) else {
+                unreachable!()
+            };
+            Written::Region(RegionAt { file, region })
+        }
+
+        fn would_write(&self, of: &Written) -> anyhow::Result<WouldWrite> {
+            self.with(|files| files.would_write(of))
+        }
+
+        fn last_wrote(&self, of: &Written) -> anyhow::Result<LastWrote> {
+            self.with(|files| files.last_wrote(of))
+        }
+
+        fn change(&self, path: &str, from: &str, to: &str) {
+            let text = std::fs::read_to_string(self.dir().join(path)).unwrap();
+            assert!(text.contains(from), "{path} has no {from}: {text}");
+            write(&self.dir(), path, &text.replacen(from, to, 1));
+        }
+    }
+
+    fn managed(integration: &str) -> Region {
+        Region::Managed(integration.to_owned())
+    }
+
+    const SHARED: [(&str, &str); 6] = [
+        ("Cargo.toml", "cargo-workspace"),
+        ("app.code-workspace", "vscode-workspace"),
+        ("go.work", "go-work"),
+        ("package.json", "npm-workspaces"),
+        ("pnpm-workspace.yaml", "pnpm-workspaces"),
+        ("pyproject.toml", "uv-workspace"),
+    ];
+
+    #[test]
+    fn a_shared_file_nobody_touched_holds_nothing_of_a_persons_and_what_rwv_would_write() {
+        let project = Project::new();
+        project.authored();
+        for (path, integration) in SHARED {
+            let (rwvs, rest) = project.split(path);
+            assert_eq!(rest.file, None, "{path}");
+            let versions = &rwvs[&managed(integration)];
+            assert_eq!((rwvs.len(), &versions.committed), (1, &None), "{path}");
+            let region = project.region(path, managed(integration));
+            let expected = WouldWrite::Generated {
+                integration: Integration::WasOn,
+                now: versions.file.clone().map(|text| text.digest),
+            };
+            assert_eq!(project.would_write(&region).unwrap(), expected, "{path}");
+            assert!(versions.file.is_some(), "{path}");
+        }
+        assert_eq!(project.differing().len(), SHARED.len() + 2);
+    }
+
+    #[test]
+    fn a_persons_line_is_told_from_one_inside_rwvs_part() {
+        let project = Project::new();
+        project.authored();
+        for (path, line) in [
+            ("Cargo.toml", "\n[profile.release]\nlto = true\n"),
+            ("go.work", "\nreplace example.invalid/x => ./x\n"),
+            ("pnpm-workspace.yaml", "catalog:\n  a: 1.0.0\n"),
+            ("pyproject.toml", "\n[tool.ruff]\nline-length = 99\n"),
+        ] {
+            let text = std::fs::read_to_string(project.dir().join(path)).unwrap();
+            write(&project.dir(), path, &(text + line));
+        }
+        project.change("package.json", "{", "{\n  \"scripts\": {\"a\": \"b\"},");
+        project.change(
+            "app.code-workspace",
+            "\"folders\": [",
+            "\"mine\": 1, \"folders\": [",
+        );
+        project.commit_all();
+
+        let own = [
+            ("Cargo.toml", "lto = true", "lto = false"),
+            ("go.work", "=> ./x", "=> ./y"),
+            ("pnpm-workspace.yaml", "a: 1.0.0", "a: 2.0.0"),
+            ("pyproject.toml", "99", "80"),
+            ("package.json", "\"b\"", "\"c\""),
+            ("app.code-workspace", "\"mine\": 1", "\"mine\": 2"),
+        ];
+        for (path, from, to) in own {
+            project.change(path, from, to);
+            let integration = SHARED.iter().find(|(shared, _)| *shared == path).unwrap().1;
+            let (rwvs, rest) = project.split(path);
+            assert_ne!(rest.file, rest.committed, "{path}");
+            assert!(rwvs[&managed(integration)].is_as_committed(), "{path}");
+            project.change(path, to, from);
+        }
+        for (path, integration) in SHARED {
+            let (from, to) = match path {
+                "app.code-workspace" => ("(primary)", "(mine)"),
+                _ => (LIB, "github/acme/mine"),
+            };
+            project.change(path, from, to);
+            let (rwvs, rest) = project.split(path);
+            assert!(rest.is_as_committed(), "{path}: {rest:?}");
+            let versions = &rwvs[&managed(integration)];
+            assert_ne!(versions.file, versions.committed, "{path}");
+            let region = project.region(path, managed(integration));
+            let as_committed = versions.committed.clone().map(|text| text.digest);
+            let expected = WouldWrite::Generated {
+                integration: Integration::WasOn,
+                now: as_committed,
+            };
+            assert_eq!(project.would_write(&region).unwrap(), expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn reading_what_rwv_would_write_leaves_each_file_as_it_was() {
+        let project = Project::new();
+        project.authored();
+        for (path, _) in SHARED {
+            let text = std::fs::read_to_string(project.dir().join(path)).unwrap();
+            write(&project.dir(), path, &(text + "\n"));
+        }
+        let before = everything_below(project.root.path());
+        project.differing();
+        for (path, integration) in SHARED {
+            let region = project.region(path, managed(integration));
+            project.would_write(&region).unwrap();
+            project.last_wrote(&region).unwrap();
+            project.would_write(&project.file(path)).unwrap();
+        }
+        project
+            .would_write(&project.file("gita/repos.csv"))
+            .unwrap();
+        assert_eq!(everything_below(project.root.path()), before);
+    }
+
+    fn pin_of(commit: &str) -> String {
+        format!(
+            "    \"{LIB}\": {{\n      \"type\": \"git\",\n      \
+             \"url\": \"https://example.invalid/lib\",\n      \"version\": \"{commit}\"\n    }}"
+        )
+    }
+
+    fn lock(pins: &[String]) -> String {
+        let pins = pins.join(",\n");
+        format!("{{\n  \"repositories\": {{\n{pins}\n  }}\n}}\n")
+    }
+
+    #[test]
+    fn each_pin_of_the_lock_is_a_part_of_its_own() {
+        let project = Project::new();
+        let (one, two) = ("1".repeat(40), "2".repeat(40));
+        let other = pin_of(&one).replace(LIB, "github/acme/other");
+        let lib = Region::Pin(RepoPath::new(LIB).unwrap());
+        let fresh = lock(&[pin_of(&one), other.clone()]);
+        write(&project.dir(), "rwv.lock", &fresh);
+        assert_eq!(project.split("rwv.lock").1.file, None);
+        project.commit_all();
+        write(&project.dir(), "rwv.lock", &lock(&[pin_of(&two), other]));
+        let (rwvs, rest) = project.split("rwv.lock");
+        assert!(rest.is_as_committed());
+        let changed: Vec<&Region> = rwvs
+            .iter()
+            .filter(|(_, versions)| !versions.is_as_committed())
+            .map(|(region, _)| region)
+            .collect();
+        assert_eq!((rwvs.len(), changed), (2, vec![&lib]));
+
+        write(&project.dir(), "rwv.lock", "<<<<<<< ours\n");
+        assert!(matches!(
+            project.differing()["rwv.lock"],
+            PathTexts::Compared {
+                versions: Parts::Whole(_),
+                ..
+            }
+        ));
+        project
+            .last_wrote(&project.region("rwv.lock", lib))
+            .unwrap_err();
+    }
+
+    #[test]
+    fn a_pin_a_person_named_is_told_by_the_commit_that_brought_it() {
+        let project = Project::new();
+        let (one, two) = ("1".repeat(40), "2".repeat(40));
+        let lib = RepoPath::new(LIB).unwrap();
+        let pin = project.region("rwv.lock", Region::Pin(lib.clone()));
+        let bring = |commit: &str, verb: Option<&str>| {
+            write(&project.dir(), "rwv.lock", &lock(&[pin_of(commit)]));
+            git(&project.dir(), &["add", "rwv.lock"]);
+            let named = verb.map(|verb| {
+                let to = CommitId::parse(commit).unwrap();
+                let (member, from, verb) = (lib.clone(), None, verb.to_owned());
+                let note = Repin {
+                    member,
+                    from,
+                    to,
+                    verb,
+                }
+                .annotation();
+                format!("--trailer={}: {}", note.key, note.value)
+            });
+            let mut args = vec!["commit", "-q", "-m", "lock"];
+            args.extend(named.as_deref());
+            git(&project.dir(), &args);
+            project.last_wrote(&pin).unwrap()
+        };
+        assert_eq!(bring(&one, None), LastWrote::NoRecord);
+        assert_eq!(bring(&two, Some("land")), LastWrote::NoRecord);
+        assert_eq!(
+            bring(&"3".repeat(40), Some(repin::MEMBER_PIN)),
+            LastWrote::ByWord
+        );
+        commit(&project.dir(), "beside", "beside\n");
+        assert_eq!(project.last_wrote(&pin).unwrap(), LastWrote::ByWord);
+        std::fs::remove_file(project.dir().join("rwv.lock")).unwrap();
+        assert_eq!(project.last_wrote(&pin).unwrap(), LastWrote::ByWord);
+        assert_eq!(bring(&one, None), LastWrote::NoRecord);
+        let own = WouldWrite::RwvsOwn { now: None };
+        assert_eq!(project.would_write(&pin).unwrap(), own);
+    }
+
+    #[test]
+    fn the_line_that_declares_how_the_lock_is_merged_is_rwvs_alone() {
+        let project = Project::new();
+        let line = "rwv.lock merge=rwv-lock\n";
+        write(&project.dir(), ".gitattributes", line);
+        let (rwvs, rest) = project.split(".gitattributes");
+        assert_eq!(rest.file, None);
+        let region = managed(LOCK_MERGE);
+        let expected = WouldWrite::RwvsOwn {
+            now: rwvs[&region].file.clone().map(|text| text.digest),
+        };
+        let of = project.region(".gitattributes", region.clone());
+        assert_eq!(project.would_write(&of).unwrap(), expected);
+
+        commit(&project.dir(), ".gitattributes", "*.png binary\n");
+        write(
+            &project.dir(),
+            ".gitattributes",
+            &format!("*.png binary\n{line}"),
+        );
+        let (rwvs, rest) = project.split(".gitattributes");
+        assert!(rest.is_as_committed());
+        assert_eq!(rwvs[&region].committed, None);
+        write(
+            &project.dir(),
+            ".gitattributes",
+            &format!("*.jpg binary\n{line}"),
+        );
+        assert!(!project.split(".gitattributes").1.is_as_committed());
+    }
+
+    #[test]
+    fn what_no_part_of_a_file_tells_is_told_of_the_whole() {
+        let project = Project::new();
+        project.authored();
+        project.commit_all();
+        project.change("package.json", "  ", "\t");
+        project.change("Cargo.toml", "\n", "\n\n");
+        write(&project.dir(), "app.code-workspace", "{");
+        let differing = project.differing();
+        for path in ["package.json", "Cargo.toml"] {
+            assert!(
+                matches!(
+                    differing[path],
+                    PathTexts::Compared {
+                        versions: Parts::Whole(_),
+                        ..
+                    }
+                ),
+                "{path}: {:?}",
+                differing[path]
+            );
+        }
+        let (_, rest) = project.split("app.code-workspace");
+        assert_ne!(rest.file, rest.committed);
+        assert!(rest.file.is_some());
+    }
+
+    #[test]
+    fn a_part_that_is_to_come_stands_there_with_no_text() {
+        let project = Project::new();
+        let path = "Cargo.toml";
+        commit(&project.dir(), path, "[profile.release]\nlto = true\n");
+        write(&project.dir(), path, "[profile.release]\nlto = false\n");
+        let nothing = Versions {
+            committed: None,
+            staged: Staged::Nothing,
+            file: None,
+        };
+        let (rwvs, rest) = project.split(path);
+        assert_eq!(
+            rwvs,
+            BTreeMap::from([(managed("cargo-workspace"), nothing)])
+        );
+        assert!(!rest.is_as_committed());
+
+        write(&project.dir(), path, "[workspace]\nmembers = [\"mine\"]\n");
+        assert!(matches!(
+            project.differing()[path],
+            PathTexts::Compared {
+                versions: Parts::Whole(_),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn whether_an_integration_is_on_is_asked_of_before_the_run_and_after_it() {
+        let mut project = Project::new();
+        project.authored();
+        let off = || manifest("[integrations.cargo-workspace]\nenabled = false\n");
+        let of = [
+            project.region("Cargo.toml", managed("cargo-workspace")),
+            project.file("Cargo.lock"),
+        ];
+        let states = |project: &Project| {
+            of.each_ref()
+                .map(|of| match project.would_write(of).unwrap() {
+                    WouldWrite::Generated { integration, .. } => Some(integration),
+                    WouldWrite::Nothing => None,
+                    other => panic!("{other:?}"),
+                })
+        };
+        assert_eq!(states(&project), [Some(Integration::WasOn); 2]);
+        project.will_be = off();
+        assert_eq!(states(&project), [Some(Integration::GoesOffInThisRun); 2]);
+        assert!(project
+            .split("Cargo.toml")
+            .0
+            .contains_key(&managed("cargo-workspace")));
+        project.was = off();
+        assert_eq!(states(&project), [None; 2]);
+        project.will_be = everything_on();
+        assert_eq!(states(&project), [Some(Integration::GoesOnInThisRun); 2]);
+    }
+
+    #[test]
+    fn a_whole_file_is_known_by_its_record_and_by_what_would_be_written() {
+        let project = Project::new();
+        project.authored();
+        let groups = std::fs::read(project.dir().join("gita/groups.csv")).unwrap();
+        let expected = WouldWrite::Generated {
+            integration: Integration::WasOn,
+            now: Some(Digest::of(&groups)),
+        };
+        let groups = project.file("gita/groups.csv");
+        assert_eq!(project.would_write(&groups).unwrap(), expected);
+        let of_a_tool = WouldWrite::Generated {
+            integration: Integration::WasOn,
+            now: None,
+        };
+        let lock = project.file("Cargo.lock");
+        assert_eq!(project.would_write(&lock).unwrap(), of_a_tool);
+        assert_eq!(project.last_wrote(&lock).unwrap(), LastWrote::NoRecord);
+        crate::owned_state::stamp_owned_digest(&project.dir(), "Cargo.lock", b"x\r\n").unwrap();
+        let recorded = LastWrote::Content(Digest::of(b"x\n"));
+        assert_eq!(project.last_wrote(&lock).unwrap(), recorded);
+
+        let notes = project.file("notes.md");
+        assert_eq!(project.would_write(&notes).unwrap(), WouldWrite::Nothing);
+        let elsewhere = Written::File(PathAt {
+            checkout: CheckoutAt(project.root.path().join(LIB)),
+            path: "Cargo.lock".to_owned(),
+        });
+        assert_eq!(
+            project.would_write(&elsewhere).unwrap(),
+            WouldWrite::Nothing
+        );
+        assert_eq!(project.last_wrote(&elsewhere).unwrap(), LastWrote::NoRecord);
+
+        write(&project.dir(), ".rwv-owned-digests", "{");
+        project.last_wrote(&lock).unwrap_err();
+    }
+
+    #[test]
+    fn what_rwv_would_write_is_unread_where_a_setting_does_not_read() {
+        let mut project = Project::new();
+        project.authored();
+        let region = project.region("Cargo.toml", managed("cargo-workspace"));
+        project.will_be = manifest("[integrations.cargo-workspace]\nmembers = 1\n");
+        project.would_write(&region).unwrap_err();
+        project.will_be = everything_on();
+        project.would_write(&region).unwrap();
+    }
+}

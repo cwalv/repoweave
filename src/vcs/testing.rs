@@ -652,6 +652,14 @@ impl crate::vcs::Untouched for FakeVcs {
         unsupported("every_difference")
     }
 
+    fn recorded(
+        &self,
+        _at: &crate::whose::change::CheckoutAt,
+        _path: &str,
+    ) -> Result<crate::vcs::Recorded, VcsError> {
+        unsupported("recorded")
+    }
+
     fn store_holds(
         &self,
         _store: &crate::whose::change::StoreAt,
