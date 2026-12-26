@@ -277,7 +277,11 @@ pub(super) fn read_marker(private_dir: &Path) -> Result<Option<Marker>, VcsError
     }
 }
 
-pub(super) fn write_marker(private_dir: &Path, marker: &Marker, refining: bool) -> Result<(), VcsError> {
+pub(super) fn write_marker(
+    private_dir: &Path,
+    marker: &Marker,
+    refining: bool,
+) -> Result<(), VcsError> {
     let at = marker_at(private_dir);
     let bytes = serde_json::to_vec(marker).expect("a marker serializes");
     let published = match refining {
