@@ -10,6 +10,8 @@ struct Stopped {
     _w: common::PushWorkspace,
     primary: PathBuf,
     seat: PathBuf,
+    /// What the verb said.
+    said: String,
     /// The commits of the workweave's branch: `one` meets `f` on the branch it
     /// lands on, `two` meets nothing.
     commits: Vec<String>,
@@ -43,8 +45,9 @@ impl Stopped {
         cli::succeed(&["lock", "--commit"], &seat);
         let commits = git_in(seat.join(APP), &["rev-parse", "HEAD~1", "HEAD"]);
         prepare(&primary, &seat);
-        cli::run(verb, &seat);
+        let said = cli::describe(&cli::run(verb, &seat));
         Self {
+            said,
             _w: w,
             primary,
             seat,
@@ -141,6 +144,40 @@ fn a_commit_is_named_only_where_neither_its_answer_nor_the_branch_holds_its_chan
     assert_eq!(log, "two\none\nmain", "{out}");
     assert!(!out.contains("left out"), "{out}");
     assert_eq!(at.kept(), [""; 0], "{out}");
+}
+
+#[test]
+fn an_empty_commit_and_one_of_derived_content_alone_are_not_named() {
+    for deed in [&[][..], &["reset", "-q", "--hard"]] {
+        let at = Stopped::with(&["sync"], |primary, seat| {
+            let (theirs, ours) = (primary.join(APP), seat.join(APP));
+            for (repo, text) in [(&theirs, "main"), (&ours, "ours")] {
+                commit(repo, "declare", ".gitattributes", "gen merge=rwv-ours\n");
+                commit(repo, "generated", "gen", text);
+            }
+            for repo in [ours, seat.join("projects/proj")] {
+                git_in(&repo, &["commit", "-q", "--allow-empty", "-m", "empty"]);
+            }
+            cli::succeed(&["lock", "--commit"], seat);
+            let main = if deed.is_empty() { "main" } else { "f" };
+            commit(&theirs, "main", main, "main\n");
+            commit(&primary.join("projects/proj"), "note", "note", "note\n");
+            cli::succeed(&["lock", "--commit"], primary);
+        });
+        let out = match deed {
+            [] => at.said,
+            deed => {
+                at.git(deed);
+                at.goes_on("sync")
+            }
+        };
+        let named: Vec<&str> = out
+            .lines()
+            .filter(|l| l.contains("brings it back"))
+            .collect();
+        assert_eq!(named.len(), deed.len().min(1), "{deed:?}: {out}");
+        assert!(named.iter().all(|l| l.contains("\"one\", and no")), "{out}");
+    }
 }
 
 /// The project's own commit and a member's, each left out in its own repo.

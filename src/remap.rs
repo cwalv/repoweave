@@ -524,7 +524,7 @@ fn replayed_lock(
 
 /// Whether `commit` changes nothing but its lock, once its `rwv.toml` is
 /// `manifest` where that is given.
-pub(crate) fn changes_nothing_but_the_lock(
+fn changes_nothing_but_the_lock(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     dir: &Path,
