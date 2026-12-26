@@ -297,7 +297,9 @@ did a folder where a `[workweave]` `link` entry's link had stood, and a file at 
 root whose name begins with `.rwv`. All of them now refuse
 (`unrecognized-root-entries`), and `--discard-unrecognized` lets them go. The
 refusal names each entry by its path, such as `projects/notes`, where it named
-the folder at the root it is in. A folder with no file in it goes wherever it is.
+the folder at the root it is in. A folder with no file in it goes wherever it is, and
+the `.DS_Store` file that the Mac's Finder writes no longer refuses anywhere there,
+where one at the root or beside a member did.
 
 ### Fixed: `rwv member remove --delete` over a full clone in a workweave refuses before it writes
 

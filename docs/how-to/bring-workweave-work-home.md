@@ -27,7 +27,8 @@ moves. Then:
    belong to it by the deletion rule, and its directory are removed. The
    directory goes whole, with the ignored files in its checkouts. Beside the
    checkouts it holds what rwv made, what an integration generates there, and
-   what the project declares disposable; any other entry, at the root, beside a
+   what the project declares disposable, and the `.DS_Store` files macOS writes;
+   any other entry, at the root, beside a
    member or in `projects/`, stops the retire after the landing, listed, and the
    workweave stays. Move what you want to keep and
    run `rwv land --continue`, or run `rwv land --continue

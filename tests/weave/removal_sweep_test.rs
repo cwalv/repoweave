@@ -509,3 +509,114 @@ fn an_edit_git_was_told_not_to_look_for_goes_as_with_git() {
         assert!(!common::under(&seat, LIB).exists());
     }
 }
+
+/// `member remove --delete` of the clone a workweave alone holds, killed once
+/// the clone was moved into the trash beside it.
+#[cfg(feature = "test-pause")]
+fn killed_with_its_tree_in_the_trash(member: &str) -> (common::PushWorkspace, PathBuf, PathBuf) {
+    let of = common::build_workspace("proj", &[(member, "owned"), ("github/acme/lib", "owned")]);
+    let outside = of.workspace.parent().unwrap().to_path_buf();
+    let create = ["workweave", "create", "--project", "proj", "seat"];
+    cli::succeed(&create, &of.workspace);
+    let seat = outside.join(".workweaves/proj--seat");
+    let at = common::under(&seat, member);
+    let primary = common::under(&of.workspace, member);
+    let url = common::git_in(&primary, &["remote", "get-url", "origin"]);
+    std::fs::remove_dir_all(&at).unwrap();
+    let set_aside = outside.join("set-aside");
+    std::fs::rename(&primary, &set_aside).unwrap();
+    common::git_in(&outside, &["clone", "-q", url.trim(), at.to_str().unwrap()]);
+    let mut rwv = common::rwv_std();
+    rwv.args(["member", "remove", "--delete", member])
+        .current_dir(&seat);
+    let hold = outside.join("hold");
+    common::pause::Paused::spawn(rwv, "tree-trashed", &hold)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .kill();
+    let trash = at.with_file_name(".rwv-trash");
+    assert!(trash.exists() && !at.exists());
+    std::fs::rename(&set_aside, &primary).unwrap();
+    (of, seat, trash)
+}
+
+/// What is in the trash was judged before it was moved there.
+#[cfg(feature = "test-pause")]
+#[test]
+fn what_a_killed_removal_left_in_its_trash_goes_and_what_a_person_put_there_does_not() {
+    for member in ["extra", "local/owner/extra"] {
+        let again = ["member", "remove", "--delete", member];
+        let delete = ["workweave", "delete", "seat"];
+        let retire = ["land", "--retire", "--allow-member-change", member];
+        for verb in [&again[..], &delete, &retire] {
+            let (of, seat, trash) = killed_with_its_tree_in_the_trash(member);
+            let at = if verb == delete { &of.workspace } else { &seat };
+            let out = cli::run(verb, at);
+            let said = cli::describe(&out);
+            assert!(!trash.exists(), "{member}: {said}");
+            assert_eq!(seat.exists(), verb == again, "{member}: {said}");
+        }
+        for theirs in ["brief.md", "notes/brief.md", "notes/tree/brief.md"] {
+            for verb in [&delete[..], &retire] {
+                let (of, seat, trash) = killed_with_its_tree_in_the_trash(member);
+                let left = trash.join(theirs);
+                std::fs::create_dir_all(left.parent().unwrap()).unwrap();
+                std::fs::write(&left, "mine\n").unwrap();
+                let at = if verb == delete { &of.workspace } else { &seat };
+                let said = cli::describe(&cli::run(verb, at));
+                assert!(left.exists(), "{member}, {theirs}: {said}");
+                let named = trash.strip_prefix(&seat).unwrap().to_str().unwrap();
+                let top = named.split(['/', '\\']).next().unwrap();
+                let refused = format!("nothing declares disposable: {top}");
+                assert!(said.contains(&refused), "{member}: {said}");
+            }
+        }
+    }
+}
+
+/// Of that name a plain file alone, wherever a removal judges what stands.
+#[test]
+fn what_finder_writes_goes_and_makes_no_folder_stay() {
+    const FINDERS: &str = ".DS_Store";
+    let weave = Weave::new("app");
+    let folders = ["", "local", "local/owner", "projects", ".tool", "seed"];
+    let mut cells = 0;
+    let mut seat_with = |leave: &dyn Fn(&Path)| {
+        cells += 1;
+        let name = format!("s{cells}");
+        let seat = weave.seat(&name);
+        leave(&seat);
+        (name, seat)
+    };
+    for verb in [Verb::Delete, Verb::Retire] {
+        let (name, seat) = seat_with(&|seat| {
+            for folder in folders.iter().chain(&["projects/x"]) {
+                std::fs::create_dir_all(seat.join(folder)).unwrap();
+                std::fs::write(seat.join(folder).join(FINDERS), "finder\n").unwrap();
+            }
+        });
+        let out = verb.run(&weave, &seat, &name);
+        assert!(out.status.success(), "{}", cli::describe(&out));
+        assert!(!seat.exists(), "{}", cli::describe(&out));
+
+        let (name, seat) = seat_with(&|seat| {
+            for (folder, file) in [
+                ("projects/notes", FINDERS),
+                ("projects/notes", "brief.md"),
+                ("projects/.DS_Store", "brief.md"),
+                ("projects", ".DS_Store_notes"),
+            ] {
+                std::fs::create_dir_all(seat.join(folder)).unwrap();
+                std::fs::write(seat.join(folder).join(file), "mine\n").unwrap();
+            }
+            let out = weave.tmp.path().join("elsewhere");
+            std::fs::create_dir_all(&out).unwrap();
+            let link = seat.join("local").join(FINDERS);
+            repoweave::symlink::create(&out, &link, LinkTarget::Directory).unwrap();
+        });
+        let said = cli::describe(&verb.run(&weave, &seat, &name));
+        let named =
+            "local/.DS_Store, projects/.DS_Store, projects/.DS_Store_notes, projects/notes.";
+        assert!(said.contains(named), "{said}");
+        assert!(seat.join("projects/notes/brief.md").exists(), "{said}");
+    }
+}

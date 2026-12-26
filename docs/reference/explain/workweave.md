@@ -243,7 +243,8 @@ Refuses, before it changes anything, if:
   beside the project. Disposable by declaration alone: rwv's own files, the paths an enabled integration that governs a member generates at the root
   (cargo's `target`, `node_modules`, `.venv`), the links the `[workweave]` `link` entries made, `copy`
   entries still byte-identical to their source, and the `disposable` list. A
-  directory that holds no file goes too. The refusal lists the rest. `--discard-unrecognized` removes them, with no
+  directory that holds no file goes too, and the `.DS_Store` file that macOS
+  writes in a folder its Finder shows. The refusal lists the rest. `--discard-unrecognized` removes them, with no
   backup, for that run; `rwv land --retire` lands, then stops with the workweave in place,
   and `rwv land --continue --discard-unrecognized` finishes it.
 

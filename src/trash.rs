@@ -125,6 +125,27 @@ pub fn abandoned_in(trash: &Path) -> Vec<PathBuf> {
     trees
 }
 
+/// Whether `dir` is a trash that holds only what removals moved out of the
+/// directory it is in, each in a slot as they write it.
+pub fn is_left_by_removals(dir: &Path) -> bool {
+    let is_slot = |slot: &Path| {
+        let Ok(entries) = std::fs::read_dir(slot) else {
+            return false;
+        };
+        let is_whole = entries
+            .flatten()
+            .all(|entry| entry.file_name() == FROM || entry.file_name() == TREE);
+        is_whole
+            && std::fs::read_to_string(slot.join(FROM))
+                .is_ok_and(|from| beside(Path::new(&from)).is_some_and(|trash| trash == dir))
+    };
+    let is_named = dir.file_name().is_some_and(|name| name == TRASH_DIR);
+    is_named
+        && !dir.is_symlink()
+        && std::fs::read_dir(dir)
+            .is_ok_and(|slots| slots.flatten().all(|slot| is_slot(&slot.path())))
+}
+
 /// Whether the trash beside `path` holds the tree a removal moved out of it
 /// and was cut short before deleting.
 pub fn holds_from(path: &Path) -> bool {

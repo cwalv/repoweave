@@ -2940,7 +2940,8 @@ nowhere else, and removing the directory would lose them with no way back.
 Only a declaration makes an entry disposable: rwv's own files, the paths an
 enabled integration generates at the root, the links the `[workweave]` `link` entries made,
 `copy` entries still byte-identical to their source, and the `disposable`
-list. Age, size and name decide nothing. A directory that holds no file goes too.
+list. Age, size and name decide nothing. A directory that holds no file goes too, and the
+`.DS_Store` file that macOS writes in a folder its Finder shows.
 
 **Exits.** Move what you want to keep and run the verb again; for a clone moved
 aside, the refusal prints the `rm -rf` that removes it;

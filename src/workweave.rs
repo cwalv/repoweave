@@ -5964,6 +5964,13 @@ enum Declared {
     CopyOf(PathBuf),
 }
 
+/// Whether `at` is the file macOS writes in each folder its Finder shows, and
+/// writes again.
+fn is_finders_own(at: &Path) -> bool {
+    at.file_name().is_some_and(|name| name == ".DS_Store")
+        && at.symlink_metadata().is_ok_and(|m| m.is_file())
+}
+
 /// What of `rel` below `root` no declaration covers: `rel` itself, or, where
 /// something below it is declared, each entry beside that. What holds no file
 /// but links rwv surfaced is left out.
@@ -5976,7 +5983,7 @@ fn undeclared(root: &Path, rel: &str, declared: &[(PathBuf, Declared)]) -> Vec<S
         Some((_, Declared::CopyOf(source))) => same_tree(&at, source, Copied::Whole),
         None => false,
     };
-    if is_covered || holds_only_surfaced(root, rel) {
+    if is_covered || is_finders_own(&at) || holds_only_surfaced(root, rel) {
         return Vec::new();
     }
     let depth = Path::new(rel).components().count();
@@ -6021,6 +6028,7 @@ fn same_tree(a: &Path, b: &Path, copied: Copied) -> bool {
                 std::fs::read_dir(dir)
                     .ok()?
                     .flatten()
+                    .filter(|e| !is_finders_own(&e.path()))
                     .map(|e| e.file_name())
                     .collect(),
             )
@@ -6148,8 +6156,9 @@ fn refuse_unrecognized_entries(
 }
 
 /// Whether `name` at `root` is a directory holding no file, at any depth, but
-/// a link rwv surfaced: a directory rwv made only to hold them, or one
-/// holding nothing to lose.
+/// a link rwv surfaced, Finder's own, or what a removal cut short had moved
+/// out to delete: one rwv made only to hold them, or one holding nothing to
+/// lose.
 fn holds_only_surfaced(root: &Path, name: &str) -> bool {
     let top = root.join(name);
     if !std::fs::symlink_metadata(&top).is_ok_and(|m| m.is_dir()) {
@@ -6158,13 +6167,18 @@ fn holds_only_surfaced(root: &Path, name: &str) -> bool {
     let mut files = Vec::new();
     let mut pending = vec![name.to_owned()];
     while let Some(rel) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(root.join(&rel)) else {
+        let at = root.join(&rel);
+        if crate::trash::is_left_by_removals(&at) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&at) else {
             return false;
         };
         for entry in entries.flatten() {
             let child = format!("{rel}/{}", entry.file_name().to_string_lossy());
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => pending.push(child),
+                Ok(_) if is_finders_own(&entry.path()) => {}
                 Ok(_) => files.push(child),
                 Err(_) => return false,
             }
