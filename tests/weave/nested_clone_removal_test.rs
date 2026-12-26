@@ -1703,6 +1703,23 @@ fn a_clone_in_a_directory_closed_to_its_owner_counts() {
 
 #[cfg(unix)]
 #[test]
+fn a_workweave_goes_by_no_word_while_its_root_cannot_be_listed() {
+    let weave = Weave::with_a_seat();
+    let typed = weave.seat.join("todo");
+    std::fs::write(&typed, TYPED).unwrap();
+    set_mode(&weave.seat, 0o311);
+    let outs = [&[][..], &["--discard-unrecognized"]].map(|flags| weave.delete(flags));
+    set_mode(&weave.seat, 0o755);
+    for out in outs {
+        let named = format!("failed to list {}", weave.seat.display());
+        weave.stays(&out, &weave.seat, &[&named, "Permission denied"]);
+        assert_eq!(std::fs::read_to_string(&typed).unwrap(), TYPED);
+        assert!(weave.app().exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn a_refused_delete_opens_nothing_it_could_list() {
     let weave = Weave::with_a_seat();
     let nest = weave.clone_at(IGNORED);

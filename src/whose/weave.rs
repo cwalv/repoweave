@@ -254,8 +254,7 @@ pub fn root_entries(
     let marker = WorkweaveMarker::read(&root.0)?
         .with_context(|| format!("{root} carries no marker of a workweave"))?;
     let source = marker.parent().as_path();
-    let stands = crate::workweave::what_stands_at_root(&root.0, project, &manifests, Some(source))
-        .with_context(|| format!("failed to list {root}"))?;
+    let stands = crate::workweave::what_stands_at_root(&root.0, project, &manifests, Some(source))?;
     let entries = stands.into_iter().map(|at| (at.name, at.entry));
     Ok(RootEntries(entries.collect()))
 }
@@ -631,6 +630,36 @@ mod tests {
 
     fn at_root(two: &Two) -> anyhow::Result<RootEntries> {
         root_entries(&RootAt(two.feat()), &app(), &two.at_primary())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_root_or_a_place_in_it_that_does_not_read_is_told_with_its_path() {
+        let two = Two::new();
+        let feat = two.feat();
+        write(&feat, "todo", "todo\n");
+        let above_a_member = feat.join("github/acme");
+        let nobody_lists = |dir: &Path| (dir.to_owned(), 0o311, dir.to_owned());
+        let cases = [
+            nobody_lists(&feat),
+            nobody_lists(&above_a_member),
+            (feat.clone(), 0o644, feat.join("")),
+        ];
+        let manifest = Manifest::from_toml_str(&listing(LIB, "")).unwrap();
+        let at_root = || {
+            let source = two.primary();
+            crate::workweave::what_stands_at_root(&feat, &app(), &[&manifest], Some(&source))
+        };
+        assert!(at_root().unwrap().iter().any(|at| !at.is_declared));
+        for (dir, mode, named) in cases {
+            let _closed = Closed::to(dir, mode);
+            let Err(why) = at_root() else {
+                panic!("{} was read", named.display())
+            };
+            let why = format!("{why:#}");
+            assert!(why.contains(named.to_str().unwrap()), "{why}");
+            assert!(why.contains("Permission denied"), "{why}");
+        }
     }
 
     #[test]

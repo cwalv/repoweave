@@ -5886,7 +5886,7 @@ fn judge_root_entries(
     workweave_dir: &Path,
     project: &ProjectName,
     primary: &Manifest,
-) -> RootJudgment {
+) -> anyhow::Result<RootJudgment> {
     let own = load_manifest(workweave_dir, project).ok();
     let manifests: Vec<&Manifest> = [Some(primary), own.as_ref()]
         .into_iter()
@@ -5896,28 +5896,44 @@ fn judge_root_entries(
         .ok()
         .flatten()
         .map(|marker| marker.parent().as_path().to_path_buf());
-    let stands = what_stands_at_root(workweave_dir, project, &manifests, source.as_deref());
-    let unrecognized = stands.map_or_else(
-        |_| Vec::new(),
-        |stands| {
-            let unrecognized = stands.into_iter().filter(|at| !at.is_declared);
-            unrecognized.map(|at| at.name).collect()
-        },
-    );
-    let members = manifests.iter().flat_map(|m| m.iter_repo_paths());
-    let beside = members
-        .map(replaced_beside)
-        .filter(|at| workweave_dir.join(at).symlink_metadata().is_ok());
-    let checkouts = manifests
-        .iter()
-        .flat_map(|manifest| member_depth_checkouts(workweave_dir, manifest))
-        .flatten()
-        .filter(MemberDepthCheckout::is_moved_aside)
-        .map(|checkout| checkout.repo_path.as_path().to_path_buf());
-    RootJudgment {
-        unrecognized,
-        replaced: beside.chain(checkouts).collect(),
+    let stands = what_stands_at_root(workweave_dir, project, &manifests, source.as_deref())?;
+    let unrecognized = stands.into_iter().filter(|at| !at.is_declared);
+    let mut judged = RootJudgment {
+        unrecognized: unrecognized.map(|at| at.name).collect(),
+        ..RootJudgment::default()
+    };
+    for manifest in manifests {
+        for beside in manifest.iter_repo_paths().map(replaced_beside) {
+            if metadata_at(&workweave_dir.join(&beside))?.is_some() {
+                judged.replaced.insert(beside);
+            }
+        }
+        let checkouts = member_depth_checkouts(workweave_dir, manifest)?.into_iter();
+        let moved_aside = checkouts.filter(MemberDepthCheckout::is_moved_aside);
+        judged
+            .replaced
+            .extend(moved_aside.map(|c| c.repo_path.as_path().to_path_buf()));
     }
+    Ok(judged)
+}
+
+/// What stands at `at`, a link for itself, `None` where nothing does.
+fn metadata_at(at: &Path) -> anyhow::Result<Option<std::fs::Metadata>> {
+    match at.symlink_metadata() {
+        Ok(meta) => Ok(Some(meta)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("failed to read {}", at.display())),
+    }
+}
+
+/// The names of what stands in `dir`, all of them.
+fn names_in(dir: &Path) -> anyhow::Result<Vec<String>> {
+    std::fs::read_dir(dir)
+        .and_then(|entries| {
+            let names = entries.map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()));
+            names.collect()
+        })
+        .with_context(|| format!("failed to list {}", dir.display()))
 }
 
 /// One entry of a workweave's root, or one below it where something else in
@@ -5939,7 +5955,7 @@ pub(crate) fn what_stands_at_root(
     project: &ProjectName,
     manifests: &[&Manifest],
     source: Option<&Path>,
-) -> std::io::Result<Vec<AtRoot>> {
+) -> anyhow::Result<Vec<AtRoot>> {
     let mut made: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut declared = vec![(project_rel_dir(project), Declared::Checkout)];
     for manifest in manifests {
@@ -5950,9 +5966,8 @@ pub(crate) fn what_stands_at_root(
                 .map(|(path, _)| (path.as_path().to_path_buf(), Declared::Checkout)),
         );
         declared.extend(
-            member_depth_checkouts(workweave_dir, manifest)
+            member_depth_checkouts(workweave_dir, manifest)?
                 .into_iter()
-                .flatten()
                 .map(|checkout| {
                     (
                         checkout.repo_path.as_path().to_path_buf(),
@@ -5978,11 +5993,7 @@ pub(crate) fn what_stands_at_root(
             );
         }
     }
-    let entries = std::fs::read_dir(workweave_dir)?.collect::<std::io::Result<Vec<_>>>()?;
-    let names: Vec<String> = entries
-        .iter()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect();
+    let names = names_in(workweave_dir)?;
     let surfaced = crate::activate::surfaced_names(workweave_dir, &names);
     let mut found = Vec::new();
     for name in names {
@@ -5991,7 +6002,7 @@ pub(crate) fn what_stands_at_root(
         } else if made.contains(&name) {
             RootEntry::ToolOutput
         } else {
-            found.extend(by_declaration(workweave_dir, &name, &declared));
+            found.extend(by_declaration(workweave_dir, &name, &declared)?);
             continue;
         };
         found.push(AtRoot {
@@ -6046,18 +6057,23 @@ fn is_finders_own(at: &Path) -> bool {
 /// What `rel` below `root` is by `declared`, or, where only something below it
 /// is declared, what each entry in it is. What holds no file but links rwv
 /// surfaced is rwv's.
-fn by_declaration(root: &Path, rel: &str, declared: &[(PathBuf, Declared)]) -> Vec<AtRoot> {
+fn by_declaration(
+    root: &Path,
+    rel: &str,
+    declared: &[(PathBuf, Declared)],
+) -> anyhow::Result<Vec<AtRoot>> {
     let at = root.join(rel);
-    if is_finders_own(&at) {
-        return Vec::new();
-    }
+    let stands = metadata_at(&at)?;
+    let Some(stands) = stands.filter(|_| !is_finders_own(&at)) else {
+        return Ok(Vec::new());
+    };
     let one = |entry, is_declared| {
         let name = rel.to_owned();
-        vec![AtRoot {
+        Ok(vec![AtRoot {
             name,
             entry,
             is_declared,
-        }]
+        }])
     };
     let link = std::fs::read_link(&at).ok();
     let found = declared.iter().find(|(path, _)| path == Path::new(rel));
@@ -6088,15 +6104,14 @@ fn by_declaration(root: &Path, rel: &str, declared: &[(PathBuf, Declared)]) -> V
         let same = path.components().zip(Path::new(rel).components());
         same.filter(|(a, b)| a == b).count() == depth
     });
-    let below = is_above.then(|| std::fs::read_dir(&at).ok()).flatten();
-    let Some(below) = below else {
+    if !is_above || !stands.is_dir() {
         return one(RootEntry::Undeclared, false);
-    };
-    below
-        .flatten()
-        .map(|entry| format!("{rel}/{}", entry.file_name().to_string_lossy()))
-        .flat_map(|rel| by_declaration(root, &rel, declared))
-        .collect()
+    }
+    let mut found = Vec::new();
+    for name in names_in(&at)? {
+        found.extend(by_declaration(root, &format!("{rel}/{name}"), declared)?);
+    }
+    Ok(found)
 }
 
 fn is_surfaced(root: &Path, rel: &str) -> bool {
@@ -6272,7 +6287,8 @@ fn holds_only_surfaced(root: &Path, name: &str) -> bool {
         let Ok(entries) = std::fs::read_dir(&at) else {
             return false;
         };
-        for entry in entries.flatten() {
+        for entry in entries {
+            let Ok(entry) = entry else { return false };
             let child = format!("{rel}/{}", entry.file_name().to_string_lossy());
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => pending.push(child),
@@ -6431,7 +6447,7 @@ fn delete_workweave_inner_at(
     refusals.into_result_beside(read)?;
     let judged_root = || {
         let root = match workweave_dir.exists() {
-            true => judge_root_entries(&workweave_dir, project, &manifest),
+            true => judge_root_entries(&workweave_dir, project, &manifest)?,
             false => RootJudgment::default(),
         };
         if discard_unrecognized.is_some() || root.is_empty() {

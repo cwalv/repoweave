@@ -71,10 +71,15 @@ pub(super) struct Closed(PathBuf, std::fs::Permissions);
 #[cfg(unix)]
 impl Closed {
     pub(super) fn new(path: PathBuf) -> Self {
+        Self::to(path, 0o000)
+    }
+
+    /// As the permissions `mode` leave it.
+    pub(super) fn to(path: PathBuf, mode: u32) -> Self {
         use std::os::unix::fs::PermissionsExt;
         assert!(!nix::unistd::geteuid().is_root(), "root opens every folder");
         let before = path.metadata().unwrap().permissions();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
         Self(path, before)
     }
 }
