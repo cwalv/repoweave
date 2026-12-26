@@ -475,7 +475,7 @@ fn what_stands_in_the_place_of_what_rwv_made_is_not_taken_for_it() {
             let seat = weave.seat(&name);
             let at = put(&seat);
             let out = verb.run(&weave, &seat, &name);
-            let said = cli::describe(&out);
+            let said = cli::describe(&out).replace('\\', "/");
             let stands = at.join("brief.md").exists();
             if !stands || out.status.success() || !said.contains(named) {
                 wrong.push(format!(
