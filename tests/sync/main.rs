@@ -28,6 +28,7 @@ mod engine_choice_test;
 mod fetch_test;
 mod files_beside_a_settled_stop_test;
 mod generated_file_tracked_by_target_test;
+mod hidden_edit_at_an_abort_test;
 #[cfg(feature = "jj-engine")]
 mod ignored_in_the_way_test;
 #[cfg(feature = "jj-engine")]

@@ -2871,7 +2871,8 @@ pub fn detached_head_in_workweave() -> Scenario {
         "detached HEAD with two commits in a workweave",
         vec![
             create("det"),
-            Step::git(&ww("det"), Repo::App, &["switch", "--detach"]),
+            Step::commit(&ww("det"), Repo::App, "own"),
+            Step::git(&ww("det"), Repo::App, &["switch", "--detach", "HEAD~1"]),
             Step::commit(&ww("det"), Repo::App, "det-1"),
             Step::commit(&ww("det"), Repo::App, "det-2"),
             Step::rwv(&ww("det"), &["lock"])
@@ -8266,7 +8267,12 @@ pub fn a_detached_project_repo_offers_the_branch_it_left() -> Scenario {
         "a detached project repo offers the branch it left",
         vec![
             create("w"),
-            Step::git(&ww("w"), Repo::Proj, &["switch", "-q", "--detach"]),
+            Step::commit(&ww("w"), Repo::Proj, "own"),
+            Step::git(
+                &ww("w"),
+                Repo::Proj,
+                &["switch", "-q", "--detach", "HEAD~1"],
+            ),
             Step::git(
                 &ww("w"),
                 Repo::Proj,
@@ -8770,7 +8776,8 @@ pub fn dc02_c14_keeps_work() -> Scenario {
         vec![
             create("w"),
             Step::commit(&ww("w"), Repo::App, "w-app"),
-            Step::git(&ww("w"), Repo::Lib, &["switch", "--detach"]),
+            Step::commit(&ww("w"), Repo::Lib, "w-lib"),
+            Step::git(&ww("w"), Repo::Lib, &["switch", "--detach", "HEAD~1"]),
             Step::commit(&ww("w"), Repo::Lib, "detached-1"),
             Step::commit(&ww("w"), Repo::Lib, "detached-2"),
             Step::rwv(&ww("w"), &["land", "--retire"])

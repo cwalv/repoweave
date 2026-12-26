@@ -2,7 +2,8 @@
 # and names every missing one together; tests/source/required_tools_test.rs holds it to what tests and scripts call.
 #
 # scope     suite: every run needs it. tool_matrix: the tool_matrix binary fails without it (other tests skip
-#           when it is absent). skip: the tests that use it skip when it is absent.
+#           when it is absent). skip: the tests that use it skip when it is absent, or are ignored and run
+#           only when asked for.
 # platform  any, or unix: not asked for on a Windows host.
 # tool	scope	platform
 git	suite	any
@@ -31,3 +32,4 @@ pnpm	tool_matrix	any
 uv	tool_matrix	any
 xz	skip	unix
 sccache	skip	any
+jj	skip	any

@@ -2199,7 +2199,7 @@ impl State {
                     When("lock", "for a member it would pin"),
                     When("push", "for a member it would publish"),
                 ],
-                offers: &[Form::C14Keep, Form::C15OntoCheckedOut],
+                offers: &[Form::BringBranchAlong, Form::C14Keep, Form::C15OntoCheckedOut],
                 verb_offers: &[],
             },
             Self::AlignmentUnaligned => &StateRow {
@@ -2257,7 +2257,12 @@ impl State {
                     When("land", "since it needs a checked-out branch"),
                     Meets(&["status"], "reports it"),
                 ],
-                offers: &[Form::C14KeepThenSwitch, Form::C30Switch, Form::C30BranchCreate],
+                offers: &[
+                    Form::BringBranchAlongThenSwitch,
+                    Form::C14KeepThenSwitch,
+                    Form::C30Switch,
+                    Form::C30BranchCreate,
+                ],
                 verb_offers: &[],
             },
             Self::PinNotOnDeclaredBranch => &StateRow {
@@ -2977,6 +2982,7 @@ pub enum ChoiceId {
     RetireDeclared,
     GiveUpUnlanded,
     C13,
+    BringBranchAlong,
     C14,
     C15,
     C16,
@@ -3156,6 +3162,13 @@ impl ChoiceId {
                 id: None,
                 phrase: "commit your edits: removing the clone removes anything set aside in it",
                 keeps_work: "the commit keeps them; the removal refuses a commit no remote has",
+            },
+            Self::BringBranchAlong => &ChoiceRow {
+                id: None,
+                phrase: "move `<own>` forward to these commits, return to it, then run the same \
+                         command again",
+                keeps_work: "the branch only moves forward; a build with the jj engine prints it, \
+                             with `jj bookmark set` where `jj` is on `PATH`",
             },
             Self::C14 => &ChoiceRow {
                 id: Some("C14"),
@@ -3795,6 +3808,8 @@ pub enum Form {
     C13CommitWorkweaveDelete,
     MoveRepositoriesOut,
     RepositoriesWorkweaveDelete,
+    BringBranchAlong,
+    BringBranchAlongThenSwitch,
     C14Keep,
     C14Return,
     C15,
@@ -3936,7 +3951,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 159] = [
+    pub const ALL: [Form; 161] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3984,6 +3999,8 @@ impl Form {
         Self::C13CommitWorkweaveDelete,
         Self::MoveRepositoriesOut,
         Self::RepositoriesWorkweaveDelete,
+        Self::BringBranchAlong,
+        Self::BringBranchAlongThenSwitch,
         Self::C14Keep,
         Self::C14Return,
         Self::C15,
@@ -4419,6 +4436,30 @@ impl Form {
                     "rwv workweave delete <ww> --project <project> --discard-uncommitted",
                 )],
                 at: W::Primary,
+                shipped: true,
+            },
+            Self::BringBranchAlong => &FormRow {
+                choice: C::BringBranchAlong,
+                steps: &[
+                    Do(Action::BringBranchAlong {
+                        branch: "<own>",
+                        at: "<at>",
+                    }),
+                    Then(Self::C6),
+                ],
+                at: W::Any,
+                shipped: true,
+            },
+            Self::BringBranchAlongThenSwitch => &FormRow {
+                choice: C::BringBranchAlong,
+                steps: &[
+                    Do(Action::BringBranchAlong {
+                        branch: "<own>",
+                        at: "<at>",
+                    }),
+                    Do(Action::SwitchTo("<own>")),
+                ],
+                at: W::Any,
                 shipped: true,
             },
             Self::C14Keep => &FormRow {
@@ -5646,9 +5687,7 @@ impl Judging {
             .map(|view| view.holders(&crate::vcs::RawRefName::new(branch)))?
             .into_iter()
             .find_map(|checkout| {
-                let root = checkout.parent()?.parent()?;
-                (crate::workspace::project_dir(root, project) == checkout)
-                    .then(|| root.to_path_buf())
+                crate::workspace::workspace_of_checkout(std::iter::empty(), project, &checkout)
             });
         Ok(match held {
             Some(root) => self.bind_place("<b-checkout>", &root),
@@ -5932,7 +5971,7 @@ pub(crate) fn in_workspace(line: &str, workspace: &Path) -> String {
 /// The placeholders only a judgment can fill, from the repo, branch or
 /// workspace it judged: a form whose phrase spells one the judgment did not
 /// bind is not offered.
-const JUDGED_PLACEHOLDERS: &[&str] = &["<m>", "<target>", "<dep>", "<repo>", "<R>"];
+const JUDGED_PLACEHOLDERS: &[&str] = &["<own>", "<m>", "<target>", "<dep>", "<repo>", "<R>"];
 
 /// The placeholders a printed `rwv` command may leave for the operator to
 /// fill: values only the operator can choose, which rwv never guesses. A form
@@ -6408,6 +6447,9 @@ impl Report {
                     None => offered.run.as_slice(),
                 };
                 for line in run {
+                    if offered.choice == ChoiceId::BringBranchAlong {
+                        out[slot].2.retain(|earlier| earlier != line);
+                    }
                     if !out[slot].2.contains(line) {
                         out[slot].2.push(line.clone());
                     }

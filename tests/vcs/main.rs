@@ -13,6 +13,8 @@ mod git_stdout_fidelity_test;
 mod jj_changed_checkout_test;
 #[cfg(feature = "jj-engine")]
 mod jj_commit_in_conflict_test;
+#[cfg(all(feature = "jj-engine", feature = "test-pause"))]
+mod jj_commit_past_its_branch_test;
 #[cfg(all(feature = "jj-engine", unix))]
 mod jj_encoded_file_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]
@@ -39,6 +41,8 @@ mod jj_restored_repository_test;
 mod jj_stop_ended_by_git_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]
 mod jj_undo_beside_test;
+#[cfg(all(feature = "jj-engine", feature = "test-pause"))]
+mod jj_undo_elsewhere_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]
 mod jj_undo_killed_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]

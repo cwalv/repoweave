@@ -45,6 +45,8 @@ mod member_verbs_commit_test;
 mod migrate_arms_test;
 mod nested_clone_remote_test;
 mod nested_clone_removal_test;
+mod nested_project_land_test;
+mod nested_project_words_test;
 mod placement_json_test;
 mod pre_schema_manifest_test;
 mod project_and_source_spelling_test;

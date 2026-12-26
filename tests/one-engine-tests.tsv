@@ -77,6 +77,7 @@ sync status_of_a_moved_checkout_test::status_leaves_a_refresh_killed_after_its_f
 sync status_of_a_moved_checkout_test::status_leaves_a_refresh_killed_before_its_files_to_the_next_writing_verb	git	holds: vcs jj_moved_checkout_test::verbs_that_only_read_name_a_write_a_kill_cut_short_and_lock_settles_it
 vcs jj_changed_checkout_test	jj	none: git keeps no commit of a checkout's files that a command in another checkout could change
 vcs jj_commit_in_conflict_test	jj	none: git holds no commit in conflict; only `jj` leaves one
+vcs jj_commit_past_its_branch_test	jj	none: what a refusal prints where jj made commits past the branch; git moves the branch with each commit
 vcs jj_encoded_file_test	jj	none: on the git engine git converts every file itself, whatever its encoding
 vcs jj_every_verb_test	jj	none: what the operation log holds of each verb, and only the jj engine writes that log
 vcs jj_landed_content_test	jj	none: a commit made by git is converted by git as it is made; only a tool that converts nothing makes a commit holding a file as it stood on disk
@@ -91,6 +92,7 @@ vcs jj_restored_repository_test	jj	none: a jj store naming commits that a reposi
 vcs jj_stop_ended_by_git_test	jj	none: the test is that a verb which only reads opens no jj session over a stop git ended, and the git engine has no session to open
 vcs jj_undo_upstream_test	jj	none: what an undo takes off a branch that had come from its upstream, and the way by hand its refusal gives; the git engine undoes nothing
 vcs jj_undo_beside_test	jj	none: the git engine keeps no operation log, so no undo runs there beside another verb; an abort beside one that runs is held by sync abort_beside_running_verb_test
+vcs jj_undo_elsewhere_test	jj	none: which entry of the operation log a plain undo takes back, and the git engine writes no log
 vcs jj_undo_killed_test	jj	none: the git engine keeps no operation log, so it has no undo to kill; an abort killed there is held by the kill matrix
 vcs jj_undo_protections_test	jj	none: what an undo of a logged verb refuses, and what it holds before it changes a repo; the git engine undoes nothing
 vcs jj_undo_stops_test	jj	none: the git engine keeps no operation log, so there is no undo whose range could hold a commit made between two rounds of an entry
@@ -249,3 +251,4 @@ promise: what a person did since in a checkout whose removal was killed is kept	
 promise: abort names a checkout the retire removed and it does not make again, with its restore point	git	gap: no test kills a retire past such a removal
   weave workweave_delete_unlisted_checkout_test::abort_names_an_unlisted_checkout_holding_nothing_to_keep_without_a_restore_point
   weave workweave_delete_unlisted_checkout_test::abort_names_an_unlisted_checkout_it_does_not_make_again_and_its_restore_point
+sync hidden_edit_at_an_abort_test::an_assume_unchanged_edit_an_abort_takes_is_in_its_restore_point	jj	none: git's engine takes such an edit only where git does and keeps it in no restore point

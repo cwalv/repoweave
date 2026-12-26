@@ -37,8 +37,10 @@ other rwv refuses (`no-operation-log`). Entries are kept for 30 days.
 
 Without an id: the newest finished entry this workspace ran that changed
 something, is not taken back, and is not an undo. A landing with `--retire`
-removes the workspace it ran in, so undo it from the primary, by its id.
-Everything else, an undo included, is named by its id. Where the newest is of a
+removes the workspace it ran in. Where such a verb is newer than the newest one run
+here, the undo refuses (`undo-ambiguous`) and prints the `rwv undo <id>` for each: in
+the primary for any of them, in a workweave for one that changed a branch checked out
+there. Everything else, an undo included, is named by its id. Where the newest is of a
 verb that is not undone, the undo does not go past it on its own: it refuses
 (`not-undone`), names that verb, and prints the `rwv undo <id>` for the one
 before. Where nothing is left, the

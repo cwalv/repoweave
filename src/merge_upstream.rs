@@ -300,11 +300,12 @@ pub(crate) fn judge_dependents(
     if dependents.is_empty() {
         return Ok(());
     }
-    let project = project_dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default();
-    let label = format!("{}/{project}", crate::workspace::PROJECTS_DIR);
+    let project = crate::workspace::project_at(project_dir).map(|(project, _)| project);
+    let label = project.as_ref().map_or_else(
+        || project_dir.display().to_string(),
+        crate::workspace::project_rel_path,
+    );
+    let own_prefix = project.map(|project| format!("{}--", project.flat()));
     let store = crate::records::Store::open(vcs, views, project_dir)?;
     let target = crate::records::BranchName::parse(vcs, branch)
         .ok()
@@ -322,8 +323,9 @@ pub(crate) fn judge_dependents(
                 .dependent(vcs, views, project_dir, &dependent, target.as_deref())
                 .bind(
                     "<ww>",
-                    dependent
-                        .strip_prefix(&format!("{project}--"))
+                    own_prefix
+                        .as_deref()
+                        .and_then(|prefix| dependent.strip_prefix(prefix))
                         .unwrap_or(&dependent),
                 )
                 .judge(vcs),

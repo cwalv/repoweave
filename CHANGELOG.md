@@ -6,6 +6,40 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Added: rwv can work through jj, in a build you make from source
+
+This is for you if you use jj (Jujutsu), or want to take back a whole landing.
+Your repositories stay git repositories, and you can use both tools in them. To
+try it, with Rust installed:
+
+    cargo install --git https://github.com/cwalv/repoweave --features jj-engine
+
+`rwv undo` then takes back the last finished command in every repository at once.
+`rwv leave --all` takes jj out of your clones again and keeps your work. Making a
+workweave is slower than on git, and a few kinds of repository are refused.
+[The jj engine](docs/reference/jj-engine.md) says how to switch there and back, and
+[When something goes wrong on jj](docs/how-to/recover-on-jj.md) shows the ways out.
+
+git stays the default, and every other way to install rwv gives you the git build.
+If you stay on it, each weave you already have needs one `rwv doctor --migrate`: see
+"Upgrade: run `rwv doctor --migrate` once in each weave" below. After that, what you
+notice on git is only what the entries below say.
+
+### Fixed: the commands a refusal prints name a project of several parts whole
+
+In a project named in several parts (`a/b`), a refusal over an unreadable record
+of generated files said to run `rwv activate b`, and one over an `rwv.lock` that
+does not parse said to write it afresh with `--project b`: commands that fail as
+typed. They now name `a/b`. The line that lists the branches landing into a
+branch took the project's last part for its name too, and reads it whole now.
+
+### Changed: `rwv update` puts a detached checkout with edits back on its branch
+
+Where a member stood on no branch, at the very commit its branch is at, `rwv update`
+reported its uncommitted changes and left it there. Going back onto the branch
+writes no file, so it now does, and keeps every change as it is, staged or not.
+Where the branch is at another commit, the member stays as before.
+
 ### Fixed: a second `rwv abort`, or a `--continue`, beside an abort that runs is refused
 
 Two aborts of one operation typed at the same moment both ran, and one could end
@@ -86,6 +120,19 @@ A landing or a sync begun with an earlier rwv is ended with that rwv: `rwv land
 --continue`, `rwv sync --continue` or `rwv abort`. This release refuses such an
 operation as `unmigrated`, and `rwv doctor --migrate` prints the line that
 discards its record where that rwv is gone, which moves nothing back.
+
+### Upgrade: run `rwv doctor --migrate` once in each weave
+
+The command git runs to merge `rwv.lock` has changed, and it is written in the
+project repo's git config. Until `rwv doctor --migrate` has written the new one,
+`rwv lock`, `sync`, `land`, `pull` and `workweave create` refuse as `unmigrated`
+(`lock-driver`). In a weave 0.28.2 made, that is one value in the git config of the
+project's clone, and no commit: a machine with a clone of its own can stay on
+0.28.2. In the same weave, 0.28.2 then refuses `lock`, `sync`, `pull` and
+`workweave create` as `unmigrated` until its own `rwv doctor --migrate` has run,
+and this release asks for its own again after that. A weave from an earlier release
+may also get a commit in `.gitattributes`:
+[Migrations](docs/reference/migrations.md#lock-driver) says when.
 
 ### Fixed: `rwv abort` no longer says every repo is back when some are not
 

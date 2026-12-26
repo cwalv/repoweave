@@ -67,6 +67,8 @@ pub enum RefusalKind {
     UndoOfAnAbort,
     /// The verb is one that rwv does not take back.
     NotUndone,
+    /// A verb newer than the newest of this workspace ran in one that is gone.
+    UndoAmbiguous,
     /// Something the entry changed cannot go back to how it was.
     UndoBlocked,
     /// An undo failed part way, and what it had done was taken back.

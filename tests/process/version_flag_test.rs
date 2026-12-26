@@ -1,7 +1,8 @@
 //! `rwv --version` leads with the Cargo version on every build. A binary built
 //! inside a git checkout adds the checkout's `git describe` after it, or, with
 //! `RWV_DESCRIBE=off` (this repository's own builds), that it names no commit;
-//! one built from an archive has none and prints the Cargo version alone.
+//! one built from an archive has none and prints the Cargo version alone. A
+//! build with the jj engine ends the note with that, and any other names none.
 
 use crate::common;
 
@@ -20,9 +21,11 @@ fn version_flag_prints_the_cargo_version_then_the_build_describe() {
     } else {
         option_env!("RWV_GIT_DESCRIBE")
     };
-    let expected = match note {
-        Some(note) => format!("rwv {cargo_version} ({note})\n"),
-        None => format!("rwv {cargo_version}\n"),
+    let expected = match (note, cfg!(feature = "jj-engine")) {
+        (Some(note), true) => format!("rwv {cargo_version} ({note}, jj engine)\n"),
+        (Some(note), false) => format!("rwv {cargo_version} ({note})\n"),
+        (None, true) => format!("rwv {cargo_version} (jj engine)\n"),
+        (None, false) => format!("rwv {cargo_version}\n"),
     };
     assert_eq!(stdout, expected);
 }

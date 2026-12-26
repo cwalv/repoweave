@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 const APP: &str = "github/acme/app";
 const ANSWER: &str = "the answer\n";
-const WORK: &str = "an hour of work\n";
+pub(super) const WORK: &str = "an hour of work\n";
 const VERBS: &[(&str, &str)] = &[
     ("sync", "linear"),
     ("sync", "merge"),
@@ -16,20 +16,20 @@ const VERBS: &[(&str, &str)] = &[
     ("cherry-pick", "linear"),
 ];
 
-fn save(app: &Path, file: &str, text: &str) {
+pub(super) fn save(app: &Path, file: &str, text: &str) {
     std::fs::write(app.join(file), text).unwrap();
 }
 
-struct Stopped {
-    _w: common::PushWorkspace,
-    seat: PathBuf,
-    app: PathBuf,
-    verb: &'static str,
+pub(super) struct Stopped {
+    pub(super) _w: common::PushWorkspace,
+    pub(super) seat: PathBuf,
+    pub(super) app: PathBuf,
+    pub(super) verb: &'static str,
 }
 
 /// `verb` in the seat, stopped at `f`, where `says` has put what each side
 /// has: 0 the base, 1 the seat, 2 the other. `g` is as it was in all of them.
-fn stopped((verb, history): (&'static str, &str), says: &dyn Fn(&Path, u8)) -> Stopped {
+pub(super) fn stopped((verb, history): (&'static str, &str), says: &dyn Fn(&Path, u8)) -> Stopped {
     let w = common::build_workspace_with("proj", &[(APP, "owned")], Some(history));
     let primary = w.workspace.clone();
     let commit = |root: &Path, side: u8| {

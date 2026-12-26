@@ -1586,6 +1586,7 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
+| move `<own>` forward to these commits, return to it, then run the same command again | VCS action (git: `git -C <checkout> fetch . HEAD:refs/heads/<own>`); then `rwv update` | any workspace | the branch only moves forward; a build with the jj engine prints it, with `jj bookmark set` where `jj` is on `PATH` |
 | C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | the branch holds the work before anything moves |
 | C15: copy these commits onto `<b>` | VCS action (git: `git -C <b-checkout> cherry-pick -x <ids>`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
 
@@ -1624,6 +1625,7 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
+| move `<own>` forward to these commits, return to it, then run the same command again | VCS action (git: `git -C <checkout> fetch . HEAD:refs/heads/<own>`, `git -C <checkout> switch <own>`) | any workspace | the branch only moves forward; a build with the jj engine prints it, with `jj bookmark set` where `jj` is on `PATH` |
 | C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv switch <b>` | here | the branch holds the work before anything moves |
 | C30: return the project repo to a branch, or start one carrying the edits | `rwv switch <b>` | here | moves only what alignment moves |
 | C30: return the project repo to a branch, or start one carrying the edits | `rwv branch create <W> --target <T>`; `rwv branch create <W> --declared` | here | moves only what alignment moves |
@@ -3079,6 +3081,19 @@ that can clear it.
 may have left it, and files of yours may stand there since. Then clear it
 yourself, or choose another with `--dir`. Where the directory came from the
 workweave's name, another name chooses another directory too.
+
+### `undo-ambiguous`
+
+**Condition.** `rwv undo` was run without an entry, and the newest verb that finished
+ran in a workspace that is gone, as after `rwv land --retire`. In a workweave this
+counts only a verb that changed a branch checked out there.
+
+**Why.** A plain `rwv undo` takes back the newest verb of the workspace it is run in.
+Whoever goes on here after a landing that removed its workweave may mean the landing,
+and the newest verb run here is an older one.
+
+**Exits.** Nothing was changed. The message names both verbs and prints the `rwv undo
+<id>` for each. Run the one you mean.
 
 ### `undo-blocked`
 

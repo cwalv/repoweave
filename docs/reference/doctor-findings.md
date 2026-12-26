@@ -1694,6 +1694,7 @@ A member's checkout, or the project repo's, is not where the checked-out project
 | `on branch with stray commits` | C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | the branch holds the work before anything moves |
 | `detached` | C6: align members for the checked-out branch | `rwv update` | here | moves only what alignment moves |
 | `detached`, for `rwv activate` | C6: align members for the checked-out branch | `rwv activate <project> --update` | here | moves only what alignment moves |
+| `detached with unpushed commits` | move `<own>` forward to these commits, return to it, then run the same command again | VCS action (git: `git -C <checkout> fetch . HEAD:refs/heads/<own>`); then `rwv update` | any workspace | the branch only moves forward; a build with the jj engine prints it, with `jj bookmark set` where `jj` is on `PATH` |
 | `detached with unpushed commits` | C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | the branch holds the work before anything moves |
 | `detached with unpushed commits` | C15: copy these commits onto `<b>` | VCS action (git: `git -C <b-checkout> cherry-pick -x <ids>`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
 | `unaligned` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
@@ -1701,6 +1702,7 @@ A member's checkout, or the project repo's, is not where the checked-out project
 | `project moved` | C30: return the project repo to a branch, or start one carrying the edits | `rwv switch <b>` | here | moves only what alignment moves |
 | `project moved` | C6: align members for the checked-out branch | `rwv update` | here | moves only what alignment moves |
 | `project unaligned` | C6: align members for the checked-out branch | `rwv update` | here | moves only what alignment moves |
+| `project detached` | move `<own>` forward to these commits, return to it, then run the same command again | VCS action (git: `git -C <checkout> fetch . HEAD:refs/heads/<own>`, `git -C <checkout> switch <own>`) | any workspace | the branch only moves forward; a build with the jj engine prints it, with `jj bookmark set` where `jj` is on `PATH` |
 | `project detached` | C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv switch <b>` | here | the branch holds the work before anything moves |
 | `project detached` | C30: return the project repo to a branch, or start one carrying the edits | `rwv switch <b>` | here | moves only what alignment moves |
 | `project detached` | C30: return the project repo to a branch, or start one carrying the edits | `rwv branch create <W> --target <T>`; `rwv branch create <W> --declared` | here | moves only what alignment moves |
@@ -2292,6 +2294,8 @@ rwv puts the HEADs back with its next write to the clone. Nothing is reported
 where no `jj` is on `PATH`.
 
 **What to do:** install jj 0.45 or newer, and put it first on `PATH`.
+[The jj engine](./jj-engine.md#using-jj-beside-rwv) says what else to know when
+you use `jj` beside rwv.
 
 ---
 

@@ -3142,6 +3142,9 @@ impl Vcs for GitVcs {
             Action::CreateBranch { name, at } => {
                 format!("branch {} {}", words(&[name]), words(&[at]))
             }
+            Action::BringBranchAlong { branch, .. } => {
+                format!("fetch . HEAD:refs/heads/{branch}")
+            }
             Action::SwitchTo(branch) => format!("switch {}", words(&[branch])),
             Action::Detach { at: None } => "switch --detach".to_owned(),
             Action::Detach { at: Some(at) } => format!("switch --detach {}", words(&[at])),

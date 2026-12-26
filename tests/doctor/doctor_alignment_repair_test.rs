@@ -191,7 +191,8 @@ fn unpushed_commits_on_a_detached_checkout_are_kept_then_the_advised_update_retu
     let ww = s.workweave();
     let owned = ww.join(OWNED);
     let expected = common::checkout_ref(&owned).unwrap();
-    common::git_in(&owned, &["switch", "--detach"]);
+    commit(&owned, "own.txt");
+    common::git_in(&owned, &["switch", "--detach", "HEAD~1"]);
     let tip = commit(&owned, "loose.txt");
     assert_eq!(alignment(&ww, OWNED), ["detached-with-unpushed-commits"]);
 

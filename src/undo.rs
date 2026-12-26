@@ -357,6 +357,7 @@ mod logged {
     fn newest<'a>(primary: &Path, seen: &'a Seen, here: &str) -> anyhow::Result<&'a Entry> {
         let of_here = |e: &&Entry| e.who.workspace == here;
         let is_first = |e: &&Entry| e.not_undone().is_some() || stands(seen, e);
+        refuse_to_guess(primary, seen, here)?;
         let own = seen.entries.iter().filter(of_here).filter(is_first);
         let passed = own.clone().take_while(|e| e.not_undone().is_some());
         let passed: Vec<&Entry> = passed.collect();
@@ -392,6 +393,35 @@ mod logged {
                  operation log"
             ),
         }
+    }
+
+    /// Refuse where the newest verb of the weave was run in a workspace that is
+    /// gone, since whoever goes on `here` after it may mean that one.
+    fn refuse_to_guess(primary: &Path, seen: &Seen, here: &str) -> anyhow::Result<()> {
+        let is_primary = CanonicalPath::of(primary) == CanonicalPath::of(Path::new(here));
+        let of_here = |e: &&Entry| e.who.workspace == here;
+        let of_a_gone_one = |e: &&Entry| {
+            !Path::new(&e.who.workspace).is_dir()
+                && stands(seen, e)
+                && (is_primary || undo::touches(e, Path::new(here)))
+        };
+        let is_known = |e: &&Entry| e.not_undone().is_some() || stands(seen, e);
+        let known = seen.entries.iter().filter(is_known);
+        let mut since = known.clone().take_while(|e| !of_here(e));
+        let own = known.clone().filter(of_here).find(|e| stands(seen, e));
+        let (Some(gone), Some(own)) = (since.find(of_a_gone_one), own) else {
+            return Ok(());
+        };
+        crate::refuse!(
+            RefusalKind::UndoAmbiguous,
+            "which verb to take back is not clear, and nothing was changed. The newest is {}, and \
+             that workspace is gone. The newest run in {here} is older: {}. Name the one you \
+             mean:\n  rwv undo {}\n  rwv undo {}",
+            described(gone),
+            described(own),
+            gone.head.id,
+            own.head.id
+        )
     }
 
     /// Refuse where the newest verbs run here, `passed`, are not undone;

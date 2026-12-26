@@ -240,10 +240,10 @@ pub fn unreadable_refusal(state_dir: &Path, fault: &LedgerFault) -> anyhow::Erro
              presents project `{project}`; where another project is presented, \
              `rwv activate {project}` rebuilds it as it presents `{project}`",
             path = ledger_path(state_dir),
-            project = state_dir
-                .file_name()
-                .map(|name| name.to_string_lossy())
-                .unwrap_or_default(),
+            project = crate::workspace::project_at(state_dir).map_or_else(
+                || "<project>".to_owned(),
+                |(project, _)| project.to_string()
+            ),
         ),
     )
 }

@@ -17,7 +17,7 @@ use crate::records::{BranchName, Lookup, Record, Store};
 use crate::state_file::StateFile;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{
-    project_vcs, CommitSummary, Edit, On, RawRefName, ResolvedRevisionId, Upstream, Vcs,
+    project_vcs, CommitSummary, Edit, EditKind, On, RawRefName, ResolvedRevisionId, Upstream, Vcs,
 };
 
 pub const WORKSPACE_STATE_FILE: &str = "rwv-workspace-state";
@@ -959,6 +959,26 @@ fn checked_out_elsewhere(
         .collect())
 }
 
+/// The commit the checkout at `dir`, detached, stands on, where that is unpushed
+/// and on no branch, and `own` is behind it and free to be moved there: as `jj
+/// commit` leaves the two.
+fn left_behind_by_jj(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    own: &RawRefName,
+) -> Option<ResolvedRevisionId> {
+    if crate::engine::running() != crate::engine::Engine::Jj {
+        return None;
+    }
+    let store = views.store(vcs, dir).ok()?;
+    let (tip, head) = (store.resolved_tip(own)?, views.head(vcs, dir).ok()?);
+    let is_free = store.holders(own).is_empty();
+    let on_top = is_free && reaches(vcs, views, dir, &tip, &head).ok()?;
+    let unpushed = views.stray_commits(vcs, dir, head.id(), None, None).ok()?;
+    (on_top && !unpushed.is_empty()).then_some(head)
+}
+
 /// The project repo at `project_dir`, judged on no branch: its choices name
 /// the commit it stands on and the branch it left, where the VCS knows it.
 pub fn detached_project(
@@ -991,6 +1011,16 @@ pub fn detached_project(
             judging = judging.bind("<b>", left.as_str());
         }
     }
+    let own = read_state(vcs, views, project_dir).map(|reading| reading.state.aligned);
+    if let Ok(Some(Aligned::Branch(own))) = own {
+        let own = RawRefName::new(own);
+        if let Some(at) = left_behind_by_jj(vcs, views, project_dir, &own) {
+            return judging
+                .bind("<own>", &own)
+                .bind("<at>", at.id().short())
+                .only_forms(&[Form::BringBranchAlongThenSwitch]);
+        }
+    }
     judging
 }
 
@@ -1013,9 +1043,10 @@ pub fn project_detached(
     let head = views.head(&*vcs, project_dir)?;
     let held = views.stray_commits(&*vcs, project_dir, head.id(), None, None)?;
     let choice = if held.is_empty() {
-        crate::diagnosis::ChoiceId::C30
+        &[crate::diagnosis::ChoiceId::C30][..]
     } else {
-        crate::diagnosis::ChoiceId::C14
+        use crate::diagnosis::ChoiceId::{BringBranchAlong, C14};
+        &[BringBranchAlong, C14]
     };
     Ok(detached_project(vcs.as_ref(), views, project_dir, project)
         .listing(held.iter().map(|c| {
@@ -1026,7 +1057,7 @@ pub fn project_detached(
             )
         }))
         .checkout(project_dir)
-        .only(&[choice]))
+        .only(choice))
 }
 
 pub struct Aligner {
@@ -1616,7 +1647,8 @@ impl Aligner {
 
     /// The lines that say why a member cannot move to where its plan puts it:
     /// none where it is there already, or may leave where it is; only the
-    /// operation in progress where it is stopped in one.
+    /// operation in progress where it is stopped in one. A detached checkout
+    /// already at its branch's commit keeps its edits as it is put on it.
     pub fn blocked(
         &self,
         views: &crate::views::Views,
@@ -1636,9 +1668,14 @@ impl Aligner {
         if let Some(stopped) = at.held_by_operation(m.vcs, views)? {
             return Ok(vec![stopped.judge(m.vcs)]);
         }
+        let only_attaches = matches!(off, Off::DetachedElsewhere)
+            && matches!(plan.target, Target::Branch { .. })
+            && Self::destination(views, m, plan)? == Some(views.head(m.vcs, m.dir)?);
         let written = std::cell::OnceCell::new();
         let at_risk = |edit: &Edit| {
+            let stays = only_attaches && !matches!(edit.kind, EditKind::Unresolved(_));
             edit.is_tracked()
+                && !stays
                 && (!self.carry_edits
                     || match written.get_or_init(|| self.written(views, m, plan)) {
                         Ok(Some(written)) => written.contains(&edit.path),
@@ -1987,6 +2024,9 @@ impl Aligner {
             .bind("<b>", &wanted)
             .bind_list("<ids>", &ids);
         if !commits.is_empty() {
+            let sits_on_it = matches!(off, Off::DetachedUnpushed { .. })
+                && matches!(m.entry.role, Role::Owned | Role::Fork)
+                && self.mode != Mode::Detached;
             let already_on_wanted =
                 matches!(off, Off::OnBranch { branch, .. } if *branch == wanted.to_string());
             let onto = checked_out_elsewhere(views, m, &wanted)
@@ -1998,7 +2038,16 @@ impl Aligner {
                 Some(onto) => judging
                     .bind_place("<b-checkout>", &onto)
                     .only_forms(&[Form::C15OntoCheckedOut, Form::C14Keep]),
-                None => judging.only_forms(&[Form::C14Keep]),
+                None => match sits_on_it
+                    .then(|| left_behind_by_jj(m.vcs, views, m.dir, &wanted))
+                    .flatten()
+                {
+                    Some(at) => judging
+                        .bind("<own>", &wanted)
+                        .bind("<at>", at.id().short())
+                        .only_forms(&[Form::BringBranchAlong]),
+                    None => judging.only_forms(&[Form::C14Keep]),
+                },
             };
         }
         if let Some(subject) = subject {

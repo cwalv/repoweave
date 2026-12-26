@@ -42,7 +42,7 @@ pub fn rwv_git_describe() -> Option<&'static str> {
 
 /// The Cargo version, followed in parentheses by the build's `git describe`
 /// when it has one, or by a note that it names no commit when it was built from
-/// a checkout with `RWV_DESCRIBE=off`.
+/// a checkout with `RWV_DESCRIBE=off`, and by the engine where that is jj.
 pub fn rwv_version_with_build() -> &'static str {
     static TEXT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         let note = if cfg!(rwv_describe_off) {
@@ -50,9 +50,11 @@ pub fn rwv_version_with_build() -> &'static str {
         } else {
             rwv_git_describe()
         };
-        match note {
-            Some(note) => format!("{} ({note})", rwv_version()),
-            None => rwv_version().to_string(),
+        let engine = cfg!(feature = "jj-engine").then_some("jj engine");
+        let notes: Vec<&str> = note.into_iter().chain(engine).collect();
+        match notes.is_empty() {
+            false => format!("{} ({})", rwv_version(), notes.join(", ")),
+            true => rwv_version().to_string(),
         }
     });
     &TEXT

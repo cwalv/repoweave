@@ -36,6 +36,7 @@ Task-shaped recipes. Each page leads with the command; the conceptual model is i
 - [Reconcile repos with the lock](./reconcile-repos.md) — `rwv status`, `rwv doctor --locked`, pins, `rwv lock --repo`, and `rwv update` repair
 - [Regenerate ecosystem workspace files](./regenerate-ecosystem-files.md) — `rwv doctor --fix` to re-author, `rwv materialize` to settle drift and run hooks
 - [Recover work an abort, a delete or a reset discarded](./recover-discarded-work.md) — `rwv restore-point list`, `show`, `restore`, `drop` and `prune`
+- [When something goes wrong on jj](./recover-on-jj.md) — for a build with the jj engine: what you see, and `rwv undo`, `abort`, restore points, `doctor` or `leave` as the way out
 - [Release a hold nothing can end](./release-a-hold-nothing-can-end.md) — `rwv doctor --fix` with `--forget-gone-workspace`, `--release-unreadable-claims` and `--release-unreachable-claims <path>`
 - [Upgrade to a new rwv on an existing weave](./upgrade-rwv.md) — finish or abort operations, install both binaries, `rwv doctor --migrate`, the bridge below the floor, and the standing findings an upgrade leaves
 

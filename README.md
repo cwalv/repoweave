@@ -54,6 +54,8 @@ brew install cwalv/tap/repoweave
 cargo install --git https://github.com/cwalv/repoweave
 ```
 
+Every channel installs the build that works through git. A build from source can work through [jj](https://docs.jj-vcs.dev) instead, which adds `rwv undo`: see [the jj engine](docs/reference/jj-engine.md).
+
 **Via pip/uvx:**
 
 ```bash

@@ -79,6 +79,9 @@ until you drop them.
 
 ## Come back
 
+To go from the jj build of rwv to the git build, and keep using rwv, see
+[Switch back to git](../reference/jj-engine.md#switch-back-to-git).
+
 To go on with jj alone, run `jj git init --colocate` in the repository. It starts a
 new `.jj`, whose log begins then.
 

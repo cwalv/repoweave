@@ -272,6 +272,26 @@ pub(in crate::jj) fn read(repo: &gix::Repository, id: &CommitId) -> Result<Whole
     })
 }
 
+/// A file marked assume-unchanged is read from disk, where an edit may stand
+/// that nothing else compares; one marked skip-worktree stays as indexed.
+fn read_assumed_from_disk(repo: &gix::Repository, state: &mut State) -> Result<(), VcsError> {
+    let held = index::open(repo)?;
+    let mut files = index::Files::of(repo, &held)?;
+    for entry in held.entries() {
+        if entry.flags.contains(gix::index::entry::Flags::ASSUME_VALID)
+            && !entry
+                .flags
+                .contains(gix::index::entry::Flags::SKIP_WORKTREE)
+        {
+            let path = entry.path(&held).to_string();
+            if let Some(stored) = files.stored(&path)? {
+                state.files.insert(path, blob(stored));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Keep `state` as a restore point of `source`, or name the one a call cut
 /// short already kept of it.
 pub(super) fn keep(
@@ -282,6 +302,11 @@ pub(super) fn keep(
     state: &State,
     beside: Beside<'_>,
 ) -> Result<(BackupWitness, Effect), VcsError> {
+    let mut state = state.clone();
+    if mark == Some(RestorePointMark::AbortedWorkingCopy) {
+        read_assumed_from_disk(repo, &mut state)?;
+    }
+    let state = &state;
     let plan = match beside {
         Beside::Plan(plan) => Some(plan),
         Beside::Nothing | Beside::RestoreTarget(_) => None,

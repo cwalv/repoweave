@@ -32,6 +32,12 @@ pub enum Action {
         name: Arg,
         at: Arg,
     },
+    /// Move `branch`, which the checkout stands beyond on no branch, forward to
+    /// the commit it stands on, `at`.
+    BringBranchAlong {
+        branch: Arg,
+        at: Arg,
+    },
     SwitchTo(Arg),
     /// Stand on no branch: at `at`, else where the checkout stands.
     Detach {
@@ -169,6 +175,7 @@ impl Action {
             Action::CompareAgain { .. } => "have the VCS compare the paths again",
             Action::PruneRegistrations => "prune the records of checkouts that are gone",
             Action::CreateBranch { .. } => "create the branch at the commit",
+            Action::BringBranchAlong { .. } => "move the branch forward to the commit",
             Action::SwitchTo(_) => "switch to the branch",
             Action::Detach { .. } => "stand on no branch",
             Action::TrackUntracked => "mark the untracked files for the next commit",

@@ -29,6 +29,8 @@ fn samples() -> BTreeMap<&'static str, &'static str> {
         ("<changed>", "github/o/lib"),
         ("<repo>", "github/o/lib"),
         ("<b>", "main"),
+        ("<own>", "feat"),
+        ("<at>", "0123abc"),
         ("<W>", "feat"),
         ("<T>", "main"),
         ("<rev>", "0123abc"),

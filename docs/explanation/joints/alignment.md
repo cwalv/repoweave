@@ -50,6 +50,8 @@ go to its expected state, and one for which members move:
 - a member holding commits only its branch holds, uncommitted changes, or an
   operation in progress does not move. `rwv update` reports it and the verbs that
   need it aligned refuse it, each with the choices that clear that state;
+- a detached member whose expected branch stands at the commit it is on goes back
+  onto that branch with its uncommitted changes as they are, staged ones staged;
 - `rwv switch` and `rwv branch create` carry uncommitted edits as the VCS's own
   switch does, and refuse when an edit would be overwritten.
 

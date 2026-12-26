@@ -75,6 +75,9 @@ you choose so a branch reaches it, then drop.
 you, such as edits set aside or a carry's kept versions, naming
 `--dropping-kept-versions`, the spelling that drops it anyway.
 
+An edit in a file the VCS is told not to compare (for git, one marked
+assume-unchanged or skip-worktree) is not in a restore point.
+
 `drop` and `prune` never drop a restore point that a checkout's interrupted or
 stopped operation names, with or without that flag. The refusal names the
 checkout and what frees the restore point: finishing the operation, or walking

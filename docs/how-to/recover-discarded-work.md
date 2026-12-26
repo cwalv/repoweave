@@ -34,6 +34,8 @@ rwv restore-point show github/example/other-lib web-app--notes/39421226a03a -- N
 
 Without a path, `show` lists each path the restore point holds that differs from what stands, and how (`absent here`, `the file differs`). With `-- <path>`, it prints that version as it was kept. An abort's slot is one deep, so `rwv restore-point show <repo> <name> --history` lists each earlier value it held.
 
+An edit in a file the VCS is told not to compare (for git, one marked assume-unchanged or skip-worktree) is not in a restore point.
+
 ## Put files back
 
 Work that was uncommitted when it was discarded comes back by path:

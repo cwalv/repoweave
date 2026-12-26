@@ -406,6 +406,85 @@ fn update_leaves_a_dirty_member_on_its_declared_branch_alone() {
     assert!(dest_a.join("scratch.txt").exists());
 }
 
+/// The index, the status and each edited file of the clone at `dir`.
+fn edits_of(dir: &Path) -> Vec<String> {
+    let mut all = vec![
+        common::git_in(dir, &["ls-files", "--stage"]),
+        common::git_in(dir, &["status", "--porcelain"]),
+    ];
+    all.extend(["README", "new.txt"].map(|f| std::fs::read_to_string(dir.join(f)).unwrap()));
+    all
+}
+
+/// Edit one file twice, staged and not, and stage a new one.
+fn edit_and_stage(dir: &Path) {
+    std::fs::write(dir.join("README"), "staged\n").unwrap();
+    std::fs::write(dir.join("new.txt"), "new\n").unwrap();
+    common::git_in(dir, &["add", "."]);
+    std::fs::write(dir.join("README"), "edited since\n").unwrap();
+}
+
+#[test]
+fn update_puts_a_detached_member_with_edits_on_its_branch_at_the_same_commit() {
+    let s = setup_workspace_with_locked_project(&["github/acme/a"]);
+    let (repo_a, bare_a, _first_a, second_a) = &s.repos[0];
+    let dest_a = materialize_repo_on_branch(&s.workspace, repo_a, bare_a);
+    common::git_in(&dest_a, &["checkout", "-q", "--detach"]);
+    edit_and_stage(&dest_a);
+    let before = edits_of(&dest_a);
+
+    let out = rwv().arg("update").current_dir(&s.workspace).assert();
+    let out = common::cli::describe(out.success().get_output());
+
+    assert_eq!(current_branch(&dest_a).as_deref(), Some("main"), "{out}");
+    assert_eq!(common::git_in(&dest_a, &["rev-parse", "HEAD"]), *second_a);
+    assert_eq!(edits_of(&dest_a), before, "{out}");
+    assert!(!out.contains("edits dirty"), "{out}");
+}
+
+#[test]
+fn update_leaves_a_detached_member_with_edits_whose_branch_is_at_another_commit() {
+    let s = setup_workspace_with_locked_project(&["github/acme/a"]);
+    let (repo_a, bare_a, first_a, _second_a) = &s.repos[0];
+    let dest_a = materialize_repo_on_branch(&s.workspace, repo_a, bare_a);
+    common::git_in(&dest_a, &["checkout", "-q", "--detach", first_a]);
+    edit_and_stage(&dest_a);
+    let before = edits_of(&dest_a);
+
+    let out = rwv().arg("update").current_dir(&s.workspace).assert();
+    let out = common::cli::describe(out.success().get_output());
+
+    assert_eq!(current_branch(&dest_a), None, "{out}");
+    assert_eq!(common::git_in(&dest_a, &["rev-parse", "HEAD"]), *first_a);
+    assert_eq!(edits_of(&dest_a), before, "{out}");
+    assert!(out.contains("edits dirty"), "{out}");
+}
+
+#[test]
+fn update_leaves_a_detached_member_with_an_unresolved_file() {
+    let s = setup_workspace_with_locked_project(&["github/acme/a"]);
+    let (repo_a, bare_a, first_a, second_a) = &s.repos[0];
+    let dest_a = materialize_repo_on_branch(&s.workspace, repo_a, bare_a);
+    common::git_in(&dest_a, &["checkout", "-q", "--detach", first_a]);
+    std::fs::write(dest_a.join("README"), "mine\n").unwrap();
+    common::git_in(&dest_a, &["stash", "-q"]);
+    common::git_in(&dest_a, &["checkout", "-q", "--detach", second_a]);
+    let popped = common::git()
+        .args(["stash", "pop"])
+        .current_dir(&dest_a)
+        .output()
+        .unwrap();
+    assert!(!popped.status.success(), "fixture: the pop conflicts");
+    let stood = common::git_in(&dest_a, &["ls-files", "--stage"]);
+
+    let out = rwv().arg("update").current_dir(&s.workspace).assert();
+    let out = common::cli::describe(out.success().get_output());
+
+    assert_eq!(current_branch(&dest_a), None, "{out}");
+    assert_eq!(common::git_in(&dest_a, &["ls-files", "--stage"]), stood);
+    assert!(out.contains("edits unresolved"), "{out}");
+}
+
 #[test]
 fn update_keeps_commits_origin_does_not_have_on_the_declared_branch() {
     let s = setup_workspace_with_locked_project(&["github/acme/a"]);

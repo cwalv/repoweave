@@ -417,6 +417,7 @@ src/undo.rs	no-operation-log	-	1
 src/undo.rs	no-such-log-entry	-	1
 src/undo.rs	not-undone	-	2
 src/undo.rs	nothing-to-undo	-	2
+src/undo.rs	undo-ambiguous	-	1
 src/undo.rs	undo-blocked	tests/weave/leave_test.rs	1
 src/undo.rs	undo-of-an-abort	-	1
 src/undo.rs	unfinished-verb	tests/vcs/jj_landings_at_once_test.rs	1

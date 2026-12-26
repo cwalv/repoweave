@@ -113,7 +113,9 @@ operation, and:
 Any other clone stays where it is and is reported on the `alignment` axis with
 the commits that moving it would leave on no other ref, and the choices that
 keep them. So is a clone with uncommitted changes (`edits`) or one stopped
-mid-rebase, mid-merge, mid-cherry-pick or mid-bisect. `update` exits 0 for
+mid-rebase, mid-merge, mid-cherry-pick or mid-bisect. A detached clone whose branch
+stands at the commit it is on goes back onto the branch all the same, its uncommitted
+changes as they are. `update` exits 0 for
 these, and prints no failure for a clone it merely reports. A clone whose
 branch takes in from a branch of another name is a failure of that repo.
 

@@ -256,7 +256,16 @@ impl Vcs for JjVcs {
     }
 
     fn advice(&self, action: &Action) -> Option<Spelling> {
-        by_git::command_for(action)
+        match action {
+            Action::BringBranchAlong { branch, at }
+                if crate::tool_program::ToolProgram::find("jj").is_some() =>
+            {
+                Some(Spelling(format!(
+                    "jj -R <checkout> bookmark set {branch} -r {at}"
+                )))
+            }
+            _ => by_git::command_for(action),
+        }
     }
 }
 

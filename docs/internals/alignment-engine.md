@@ -110,7 +110,8 @@ no branch backward: the engine fast-forwards or detaches, never resets.
 3. a member already in its plan is finished in place;
 4. `Aligner::blocked` returns the lines for what holds the member back: tracked
    edits the move would overwrite (a verb that carries edits, `switch` and
-   `branch create`, asks `carrying_edits`), an operation in progress, a set-back
+   `branch create`, asks `carrying_edits`; one put back on the branch its detached
+   HEAD already stands at overwrites none), an operation in progress, a set-back
    marker, a non-empty stray set;
 5. `standing_of` classifies what the member is on (`Off`): a branch with its
    `stray` commits (those no other branch, remote-tracking branch or backup

@@ -908,12 +908,9 @@ pub(crate) fn lock_held(
         Ok(lock) => return Ok(Some(lock)),
         Err(e) => e,
     };
-    let project = crate::manifest::ProjectName::new(
-        project_dir
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-    )?;
+    let Some((project, _)) = crate::workspace::project_at(project_dir) else {
+        return Err(e.context(format!("rwv.lock at {} does not read", place.display())));
+    };
     if e.downcast_ref::<crate::manifest::NewerRwvLock>().is_some() {
         return Err(crate::check::UnparseableProjectKind::refusal(
             e.context(format!("rwv.lock at {} does not read", place.display())),
@@ -1390,6 +1387,17 @@ pub(crate) fn commit_project_lock(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unparseable_lock_outside_every_weave_names_the_parse_error() {
+        let tmp = crate::tempdir().unwrap();
+        let text = "{ not json";
+        let cause = LockFile::from_json_str(text).unwrap_err().to_string();
+        let refused =
+            lock_held(Some(text), tmp.path(), LockSite::Checkout).expect_err("must refuse");
+        let said = format!("{refused:#}");
+        assert!(said.contains(&cause), "{said}");
+    }
 
     /// A lock written outside a commit is one the views read again: a view
     /// held from before the write would show the checkout without it.
