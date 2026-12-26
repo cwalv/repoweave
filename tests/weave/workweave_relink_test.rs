@@ -619,6 +619,118 @@ fn a_checkout_whose_record_does_not_read_is_made_anew() {
     );
 }
 
+/// What the record of a checkout says of where it stood, its last line apart
+/// from the branch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Logged {
+    Nothing,
+    /// As git writes where it only verified the branch.
+    NoNewId,
+}
+
+fn leave_logged(checkout: &Path, logged: Logged) {
+    let git_dir = PathBuf::from(common::git_in(
+        checkout,
+        &["rev-parse", "--absolute-git-dir"],
+    ));
+    let log = git_dir.join("logs/HEAD");
+    match logged {
+        Logged::Nothing => std::fs::remove_file(log).unwrap(),
+        Logged::NoNewId => {
+            let mut text = std::fs::read_to_string(&log).unwrap();
+            let (at, none) = (head(checkout), "0".repeat(40));
+            text += &format!("{at} {none} a <a@example.invalid> 1700000000 +0000\n");
+            std::fs::write(log, text).unwrap();
+        }
+    }
+}
+
+/// Moves `branch` of the repository at `store` on by a commit adding
+/// `moved.txt`, made in a clone of it.
+fn moves_on(store: &Path, branch: &str) {
+    let tmp = common::tempdir().unwrap();
+    let clone = tmp.path().join("clone");
+    let from = store.to_string_lossy();
+    let into = clone.to_string_lossy();
+    common::git_in(
+        store,
+        &["clone", "--quiet", "--branch", branch, &from, &into],
+    );
+    stage(&clone, "moved.txt", "moved\n");
+    common::git_in(&clone, &["commit", "--quiet", "-m", "moved"]);
+    common::git_in(store, &["fetch", "--quiet", &into, "HEAD"]);
+    let branch = format!("refs/heads/{branch}");
+    common::git_in(store, &["update-ref", &branch, "FETCH_HEAD"]);
+}
+
+/// `checkout`, brought back once its branch moved on from `was`: at the tip and
+/// clean where nothing was staged, else with that, and with nothing taken back
+/// of what the branch took where the log says where the checkout stood.
+fn assert_came_back(checkout: &Path, was: &str, logged: Logged, staged: bool, said: &str) {
+    let case = format!("{logged:?}, staged {staged}: {said}");
+    let has = common::git_in(checkout, &["status", "--porcelain"]);
+    if !staged {
+        assert_eq!(has, "", "{case}");
+        assert!(checkout.join("moved.txt").exists(), "{case}");
+        common::git_in(checkout, &["symbolic-ref", "HEAD"]);
+        return;
+    }
+    assert!(has.contains("A  new"), "{case}");
+    assert!(said.contains("diff --cached` "), "{case}");
+    if logged == Logged::NoNewId {
+        assert_eq!(
+            (has.as_str(), head(checkout).as_str()),
+            ("A  new", was),
+            "{case}"
+        );
+    }
+}
+
+const LOGGED: [(Logged, bool); 4] = [
+    (Logged::Nothing, false),
+    (Logged::Nothing, true),
+    (Logged::NoNewId, false),
+    (Logged::NoNewId, true),
+];
+
+#[test]
+fn a_checkout_whose_log_names_no_commit_has_nothing_staged_by_nobody() {
+    for (logged, staged) in LOGGED {
+        let was = std::cell::RefCell::new(String::new());
+        brought_back(
+            |w| {
+                if staged {
+                    stage(&w.checkout(), "new", "staged\n");
+                }
+                was.replace(head(&w.checkout()));
+                leave_logged(&w.checkout(), logged);
+            },
+            |w| moves_on(&w.canonical(), BRANCH),
+            |w, said| {
+                let was = was.borrow();
+                assert_came_back(&w.checkout(), &was, logged, staged, said);
+            },
+        );
+    }
+}
+
+#[test]
+fn a_project_checkout_whose_log_names_no_commit_has_nothing_staged_by_nobody() {
+    for (logged, staged) in LOGGED {
+        let w = Weave::new();
+        let project = w.workweave.join("projects/demo");
+        if staged {
+            stage(&project, "new", "staged\n");
+        }
+        let was = head(&project);
+        leave_logged(&project, logged);
+        std::fs::remove_dir_all(&project).unwrap();
+        moves_on(&w.primary.join("projects/demo"), BRANCH);
+        let said = text(&run(&w.primary, &["doctor", "--fix"]));
+        assert_came_back(&project, &was, logged, staged, &said);
+    }
+}
+
 #[test]
 fn a_submodule_of_a_deleted_checkout_comes_back_with_what_only_it_held() {
     let was = std::cell::RefCell::new((String::new(), String::new()));

@@ -773,15 +773,27 @@ fn bring_back(registration: &Path, checkout: &Path) -> Result<Repaired, VcsError
     let git = |args: &[&str]| in_store(registration, &index, registration, args);
     let head = git(&["rev-parse", "--verify", "-q", "HEAD^{commit}"]).ok();
     let log = std::fs::read_to_string(registration.join("logs/HEAD")).unwrap_or_default();
-    let logged = log.lines().last().and_then(|line| line.split(' ').nth(1));
-    let logged = logged.filter(|at| git(&["cat-file", "-e", &format!("{at}^{{commit}}")]).is_ok());
+    let is_on_branch = git(&["symbolic-ref", "-q", "HEAD"]).is_ok();
+    let on_a_tree_passed = || -> Option<String> {
+        let copy = copy_of_index(registration).ok()?;
+        let tree = in_store(registration, &copy, registration, &["write-tree"]).ok()?;
+        let passed = git(&["log", "--no-show-signature", "--format=%H %T", "HEAD"]).ok()?;
+        let mut passed = passed.lines().filter_map(|line| line.split_once(' '));
+        Some(passed.find(|(_, its)| *its == tree)?.0.to_owned())
+    };
+    // The commit the index was made on, which the branch may have left since: the
+    // last one logged, where git writes no new id for a ref it only verified.
+    let ids = log.lines().last().map(|line| line.split(' ').take(2));
+    let base = ids
+        .and_then(|ids| ids.filter(|id| id.bytes().any(|b| b != b'0')).last())
+        .filter(|at| git(&["cat-file", "-e", &format!("{at}^{{commit}}")]).is_ok())
+        .map(str::to_owned)
+        .or_else(|| is_on_branch.then(on_a_tree_passed).flatten());
     let has_index = index.is_file() && git(&["ls-files", "-u"]).is_ok();
-    if !has_index || head.is_none() && logged.is_none() {
+    if !has_index || head.is_none() && base.is_none() {
         return Ok(Repaired::NoRecord);
     }
-    // The index was made on the commit logged last, which the branch may have left since.
-    let is_on_branch = git(&["symbolic-ref", "-q", "HEAD"]).is_ok();
-    if let Some(at) = logged.filter(|at| is_on_branch && head.as_deref() != Some(at)) {
+    if let Some(at) = &base.filter(|at| is_on_branch && head.as_ref() != Some(at)) {
         if super::module_stores(&registration.join("modules")).is_empty()
             && git(&["diff-index", "--cached", "--quiet", at]).is_ok()
             && git(&["merge-base", "--is-ancestor", at, "HEAD"]).is_ok()
@@ -801,17 +813,23 @@ fn bring_back(registration: &Path, checkout: &Path) -> Result<Repaired, VcsError
     Ok(Repaired::Done)
 }
 
+/// Git works on a copy: a lock a killed git left on the index stops nothing.
+fn copy_of_index(git_dir: &Path) -> Result<PathBuf, VcsError> {
+    let (index, copy) = (git_dir.join("index"), git_dir.join("index.rwv-relink"));
+    let _ = std::fs::remove_file(git_dir.join("index.rwv-relink.lock"));
+    std::fs::copy(&index, &copy).map_err(io(format!("failed to read {}", index.display())))?;
+    Ok(copy)
+}
+
 /// Write into `dir`, which is to stand at `at`, the files `git_dir` has marked
 /// for the next commit, and link it; the same for each submodule kept there.
 fn write_out(git_dir: &Path, at: &CanonicalPath, dir: &Path) -> Result<(), VcsError> {
-    // Git works on a copy: a lock a killed git left on the index stops nothing.
-    let (index, copy) = (git_dir.join("index"), git_dir.join("index.rwv-relink"));
+    let index = git_dir.join("index");
     if !index.is_file() {
         return Ok(());
     }
     std::fs::create_dir_all(dir).map_err(io(format!("failed to create {}", dir.display())))?;
-    let _ = std::fs::remove_file(git_dir.join("index.rwv-relink.lock"));
-    std::fs::copy(&index, &copy).map_err(io(format!("failed to read {}", index.display())))?;
+    let copy = copy_of_index(git_dir)?;
     let git = |args: &[&str]| in_store(git_dir, &copy, dir, args);
     git(&["checkout-index", "--index", "--all", "--quiet"])?;
     let no_hooks = format!("core.hooksPath={}", git_dir.display());

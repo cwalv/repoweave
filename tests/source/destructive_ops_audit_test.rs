@@ -527,7 +527,7 @@ const ALLOWLIST: &[Allowed] = &[
             register_in_place: removes the checkout's `.git` link file, which \
             names a git directory that is not there, so the link git just \
             wrote for the new registration can take its place. \
-            write_out: removes the lock of a git killed on the copy of an index \
+            copy_of_index: removes the lock of a git killed on the copy of an index \
             this function makes, a name of its own.",
     },
     Allowed {

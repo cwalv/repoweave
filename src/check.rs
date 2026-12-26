@@ -12101,7 +12101,12 @@ fn apply_finding_repairs(
                 match crate::workweave::remake_project_checkout(views, weave, workweave_dir, &at) {
                     Ok(false) => false,
                     Ok(true) => {
-                        outln!("[fixed] core: brought back {}", at.display());
+                        outln!(
+                            "[fixed] core: brought back {}; `git -C {} diff --cached` shows what is \
+                             staged there",
+                            at.display(),
+                            crate::workspace::quoted(&at)
+                        );
                         true
                     }
                     Err(e) => {

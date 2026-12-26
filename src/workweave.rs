@@ -1703,7 +1703,7 @@ impl Materialized {
         match (self.relink, &self.branch) {
             (Relink::Repaired, _) => format!(
                 "brought back from the record the canonical clone kept of it, {on} at {at}, with \
-                 the changes marked for its next commit"
+                 the changes marked for its next commit (`git diff --cached` there shows them)"
             ),
             (_, None) => format!("detached at {at}"),
             (Relink::Attached, Some(branch)) => {
