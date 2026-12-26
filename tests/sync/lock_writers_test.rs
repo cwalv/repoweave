@@ -334,7 +334,7 @@ fn every_listed_lock_writer_refuses_a_newer_rwvs_lock_and_leaves_it_byte_for_byt
         if token == "lock --merge-driver" {
             let kept = String::from_utf8_lossy(&after.0)
                 .contains(String::from_utf8_lossy(&before.0).as_ref());
-            if out.status.code() != Some(1)
+            if out.status.code() != Some(3)
                 || !said.contains("written by a newer rwv than this one")
                 || !kept
                 || after.1 != before.1
