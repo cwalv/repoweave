@@ -7,7 +7,7 @@ use super::change::{
 use super::facts::{
     unread, AtPath, AtRemote, BranchMoved, CheckoutState, CommitAt, Folder, Inside, Landed, Leads,
     MovedBy, OwnInStore, Parts, PathTexts, PlaceOf, RepositoriesInside, Standing, Stands,
-    StartedBy, Versions, WhyUnread, WorkInside,
+    StartedBy, Versions, WhyUnread,
 };
 use super::files::Manner;
 use super::{Doubt, Found, Hold, Kept, List, Noted, Persons};
@@ -419,7 +419,9 @@ impl List<'_> {
             found.held.push(Hold::Stopped(stopped));
         }
         for store in &record.submodule_stores {
-            let part = self.stores_commits_go(found, store, false);
+            let word = CheckoutAt(store.0.clone());
+            let word = self.words.repositories_inside.contains(&word);
+            let part = self.stores_commits_go(found, store, word);
             found.note(part);
         }
         if record.staged.is_empty() && record.commits.is_empty() && record.own_refs.is_empty() {
@@ -487,11 +489,9 @@ impl List<'_> {
     ) -> Result<(), Doubt> {
         for (at, inside) in &self.facts.inside.of(folder)?.0 {
             if inside.work.is_none() {
-                if inside.submodule {
-                    let word = self.words.repositories_inside.contains(at);
-                    let edits = self.edits_hold(found, at, word);
-                    found.note(edits);
-                }
+                let word = self.words.repositories_inside.contains(at);
+                let edits = self.edits_hold(found, at, word);
+                found.note(edits);
                 found.named.push(Noted::CloneGoes(at.clone()));
             } else if leaving == Leaving::WithItsWorkweave {
                 self.repository_goes_with_its_workweave(found, folder, at, inside);
@@ -556,7 +556,7 @@ impl List<'_> {
         }
         let commits = self.stores_commits_go(found, store, word);
         found.note(commits);
-        let standing = self.what_stands_on(found, store);
+        let standing = self.what_stands_on(found, store, Some(folder));
         found.note(standing);
     }
 
@@ -625,10 +625,18 @@ impl List<'_> {
         Ok(())
     }
 
-    fn what_stands_on(&self, found: &mut Found, store: &StoreAt) -> Result<(), Doubt> {
+    /// A checkout found in `folder` goes with it.
+    fn what_stands_on(
+        &self,
+        found: &mut Found,
+        store: &StoreAt,
+        folder: Option<&Folder>,
+    ) -> Result<(), Doubt> {
         let on_it = self.facts.on_store.of(store)?;
+        let inside = folder.and_then(|folder| self.facts.inside.of(folder).ok());
         for checkout in &on_it.checkouts {
-            if !self.going.contains(&Thing::Checkout(checkout.clone())) {
+            let is_inside = inside.is_some_and(|inside| inside.0.contains_key(checkout));
+            if !is_inside && !self.going.contains(&Thing::Checkout(checkout.clone())) {
                 found.held.push(Hold::StandsOnIt(checkout.clone()));
             }
         }
@@ -656,7 +664,7 @@ impl List<'_> {
                 ..
             } => {
                 found.held.push(Hold::StoreNotNamed(at.clone()));
-                self.what_stands_on(found, at)
+                self.what_stands_on(found, at, None)
             }
             StoreDeed::Goes { home, leaving } => {
                 self.place(found, home, false)?;
@@ -724,7 +732,7 @@ fn everything(_: Option<&Region>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::change::{Change, RecordDeed, RefDeed, Words};
-    use super::super::facts::{Facts, GoneRecord, ListedBy, OnRef, OnStore, OnlyHere};
+    use super::super::facts::{Facts, GoneRecord, ListedBy, OnRef, OnStore, OnlyHere, WorkInside};
     use super::super::fixture::*;
     use super::super::{Doubt, Kept, Seen, Verdict};
     use super::*;
@@ -1174,7 +1182,18 @@ mod tests {
         no_remote_has(&mut facts, &submodule, &id);
         assert_eq!(
             one(&facts, goes(Leaving::WithItsWorkweave), &no_word()),
-            held([Hold::Stopped(StoppedKind::Search), Hold::Commit(mine, id)])
+            held([
+                Hold::Stopped(StoppedKind::Search),
+                Hold::Commit(mine.clone(), id.clone())
+            ])
+        );
+        let word = Words {
+            repositories_inside: BTreeSet::from([CheckoutAt(submodule.0)]),
+            ..Words::default()
+        };
+        assert_eq!(
+            one(&facts, goes(Leaving::WithItsWorkweave), &word),
+            held([Hold::Stopped(StoppedKind::Search)])
         );
     }
 
@@ -1435,21 +1454,23 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_in_a_submodule_that_was_only_fetched_holds_its_folder() {
-        let fetched = WorkInside::OnlyFetched {
-            from_a_folder_here: false,
-        };
-        let mut facts = with_a_clone_inside(fetched, true);
-        facts
-            .texts
-            .read(inside(), differing([("a", whole("old", "old", "mine"))]));
-        assert_eq!(
-            one(&facts, goes(Leaving::WithItsWorkweave), &no_word()),
-            held([Hold::Edit {
-                at: PathAt::new(&inside(), "a"),
-                seen: Seen::Changed
-            }])
-        );
+    fn an_edit_in_a_repository_that_was_only_fetched_holds_its_folder() {
+        for is_submodule in [true, false] {
+            let fetched = WorkInside::OnlyFetched {
+                from_a_folder_here: false,
+            };
+            let mut facts = with_a_clone_inside(fetched, is_submodule);
+            facts
+                .texts
+                .read(inside(), differing([("a", whole("old", "old", "mine"))]));
+            assert_eq!(
+                one(&facts, goes(Leaving::WithItsWorkweave), &no_word()),
+                held([Hold::Edit {
+                    at: PathAt::new(&inside(), "a"),
+                    seen: Seen::Changed
+                }])
+            );
+        }
     }
 
     #[test]
@@ -1600,10 +1621,28 @@ mod tests {
         let mut facts = with_a_clone_inside(WorkInside::Possible, false);
         facts.state.read(inside(), stopped(StartedBy::ThePerson));
         let elsewhere = CheckoutAt(PathBuf::from("/home/me/clone"));
+        let beside_it = app().inside("beside");
+        let mut found = facts.inside.of(&folder(&app())).unwrap().clone();
+        let linked = Inside {
+            store_is_inside: false,
+            ..found.0[&inside()].clone()
+        };
+        found.0.insert(beside_it.clone(), linked);
+        facts.inside.read(folder(&app()), found);
+        facts.state.read(
+            beside_it.clone(),
+            state(Stands::HomeOf {
+                store: clones_store(),
+            }),
+        );
+        facts.texts.read(beside_it.clone(), differing([]));
+        facts
+            .only_here
+            .read(Thing::Checkout(beside_it.clone()), beside_app([]));
         facts.on_store.read(
             clones_store(),
             OnStore {
-                checkouts: vec![elsewhere.clone()],
+                checkouts: vec![beside_it, elsewhere.clone()],
                 ..OnStore::default()
             },
         );
