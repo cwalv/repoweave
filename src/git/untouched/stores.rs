@@ -81,7 +81,10 @@ pub(super) fn repositories_inside(folder: &Path) -> Result<RepositoriesInside, V
         }
         let inside = Inside {
             submodule: submodules.contains(&at)
-                || unread.iter().any(|dir| at != *dir && at.starts_with(dir)),
+                || at
+                    .ancestors()
+                    .skip(1)
+                    .any(|above| unread.iter().any(|dir| dir == above)),
             store: StoreAt(resolved(&store)),
             store_is_inside,
             work,

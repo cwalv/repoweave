@@ -696,11 +696,11 @@ mod tests {
         let store = StoreAt(root.join("partial/.git"));
         let read = vcs.untouched();
         let before = everything_below(root);
-        let texts = |at: &CommitId| read.texts_at(&store, &[at.clone()], "rwv.lock");
+        let texts = |at: &CommitId| read.texts_at(&store, std::slice::from_ref(at), "rwv.lock");
         texts(&old).unwrap_err();
         assert_eq!(texts(&first).unwrap(), [None]);
         let ids = [old.clone(), unknown.clone()];
-        assert_eq!(read.held(&store, &ids).unwrap(), [old.clone()]);
+        assert_eq!(read.held(&store, &ids).unwrap(), ids[..1]);
         let holders = Holders::read(vcs.as_ref(), &store).unwrap();
         let asked = BTreeSet::from([old]);
         let run = RunRemoves::default();

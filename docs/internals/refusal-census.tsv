@@ -401,6 +401,8 @@ src/url_remote.rs	name taken	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/vcs.rs	missing-vcs-tool	tests/vcs/vcs_tool_floor_test.rs	1
 src/vcs.rs	unsupported-vcs-tool	tests/vcs/vcs_tool_floor_test.rs	2
 src/views.rs	(untokened:internal-invariant)	-	1
+src/whose/parts.rs	(untokened:integration-channel)	-	1
+src/whose/weave.rs	(untokened:environment-passthrough)	-	4
 src/workspace.rs	cwd-in-inactive-project	tests/weave/project_and_source_spelling_test.rs	1
 src/workspace.rs	dangling-active-project	-	1
 src/workspace.rs	dangling-primary	tests/weave/weave_moved_test.rs	1

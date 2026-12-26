@@ -1117,7 +1117,7 @@ fn store_holds(store: &Path) -> Result<StoreHolds, VcsError> {
         dir: match (set.trim_ascii(), home) {
             (b"", Some(home)) => home.dir.clone(),
             (b"", None) => common_dir.clone(),
-            (set, _) => resolved(&common_dir.join(printed_path(&String::from_utf8_lossy(set)))),
+            (set, _) => resolved(&common_dir.join(printed_path(String::from_utf8_lossy(set)))),
         },
         tips: tips_of(home, &common_dir, &common_dir).map_err(|e| format!("{e:#}")),
         branches: branches_of(home, &common_dir),
