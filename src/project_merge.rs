@@ -490,12 +490,14 @@ pub(crate) struct MemberReach<'a> {
 impl MemberReach<'_> {
     /// Say of each member that is its branch that the merged pin holds again
     /// what a parent took its pin back from, and how to take the change itself
-    /// back. `first` and `second` name the parents.
+    /// back: in the workspace `site` answers with, else in a checkout of the
+    /// branch it names. `first` and `second` name the parents.
     pub(crate) fn say_again(
         &self,
         verb: &str,
         (first, second): (&str, &str),
         merged: &MergedPins,
+        site: impl Fn(&RepoPath) -> Result<PathBuf, String>,
     ) -> anyhow::Result<()> {
         for finding in &merged.findings {
             let PinFinding::Again(asked) = finding else {
@@ -526,12 +528,22 @@ impl MemberReach<'_> {
                 .map(|commit| commit.id.as_str())
                 .collect();
             let undo = crate::vcs::spelled(vcs.as_ref(), crate::vcs::Action::UndoCommits("<ids>"))
-                .replace("<checkout>", &crate::workspace::quoted(&dir))
                 .replace("<ids>", &ids.join(" "));
+            let (place, undo, lock) = match site(member) {
+                Ok(root) => {
+                    let checkout = crate::workspace::quoted(&root.join(member.as_path()));
+                    let lock = crate::workspace::rwv_line(&root, "lock --commit");
+                    (String::new(), undo.replace("<checkout>", &checkout), lock)
+                }
+                Err(branch) => (
+                    format!(", in a checkout of {branch}"),
+                    undo.replace(" -C <checkout>", ""),
+                    "rwv lock --commit".to_owned(),
+                ),
+            };
             eprintln!(
                 "rwv {verb}: {member}: {by} took its pin back from {0} to {1}; this pins {2}, \
-                 which holds {0} again. To take the change itself back: `{undo}`, then `rwv lock \
-                 --commit`",
+                 which holds {0} again. To take the change itself back{place}: `{undo}`, then `{lock}`",
                 was.short(),
                 to.short(),
                 pin.short(),
@@ -816,7 +828,7 @@ impl ProjectMerge<'_> {
             Parent::First => ("this branch", self.incoming.as_str()),
             Parent::Second => (self.incoming.as_str(), "this branch"),
         };
-        reach.say_again(self.verb, names, &pins)?;
+        reach.say_again(self.verb, names, &pins, |_| Ok(reach.root.to_owned()))?;
         let resolved: Vec<(RepoPath, ResolvedRevisionId)> = pins
             .pins
             .iter()

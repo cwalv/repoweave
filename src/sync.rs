@@ -8749,7 +8749,17 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
         }
     }
     unmerged.into_result()?;
-    reach.say_again("land", ("this feature", &named_target), &merged)?;
+    reach.say_again("land", ("this feature", &named_target), &merged, |member| {
+        use op_state::Moves::{AsRef, InPlace};
+        let receiving = ctx.take_in.receiving.get(&RepoKey::Member(member.clone()));
+        match (receiving, &ctx.dest_workspace_dir) {
+            (Some(r), _) if matches!(r.moves, AsRef { .. } | InPlace { .. }) => {
+                Err(r.branch.clone())
+            }
+            (_, Some(target)) => Ok(target.clone()),
+            (r, None) => Err(r.map_or_else(|| target_name(ctx), |r| r.branch.clone())),
+        }
+    })?;
     let mut pins = merged.pins;
     let named = crate::lock::lock_held(
         LockFile::path_in(dir).read_to_string().ok().as_deref(),

@@ -3749,7 +3749,9 @@ fn relock(
             &reach,
         );
         let name = format!("'{}'", sync.source_name());
-        reach.say_again("sync", ("this branch", &name), &merged)?;
+        reach.say_again("sync", ("this branch", &name), &merged, |_| {
+            Ok(reach.root.to_owned())
+        })?;
         merged.pins
     };
     let resolved: Vec<(RepoPath, ResolvedRevisionId)> =

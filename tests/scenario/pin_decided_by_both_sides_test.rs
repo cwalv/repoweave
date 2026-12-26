@@ -310,7 +310,7 @@ fn take_the_change_back(at: &Place, site: impl Fn() -> LockSite) -> Vec<Step> {
     };
     vec![
         Step::rwv_printed_quoted(at, "git ", "revert").expect(Exit::Succeeds),
-        Step::rwv_printed_quoted(at, "rwv lock --commit", "")
+        Step::rwv_printed_quoted(at, "rwv ", "lock --commit")
             .expect(Exit::Succeeds)
             .claim(holds("lib-1.txt", "lib-1", false))
             .claim(holds("lib-on.txt", "lib-on", false))
@@ -318,29 +318,61 @@ fn take_the_change_back(at: &Place, site: impl Fn() -> LockSite) -> Vec<Step> {
     ]
 }
 
-fn says_what_comes_again(verb: &'static [&'static str]) {
-    let site = || match verb[0] {
-        "land" => in_main(),
-        _ => in_the_workweave(),
-    };
+fn taken_back_under_own_work() -> Vec<Step> {
     let mut steps = lib_gains_two_and_a_merge();
     steps.extend([
         create("w"),
         Step::commit(&ww("w"), Repo::Lib, "w-lib"),
         lock(&ww("w")),
         pin_lib(&a(), "HEAD~2").claim(pins_before_lib_on(in_main())),
-        Step::rwv(&ww("w"), verb)
-            .expect(Exit::Succeeds)
-            .claim(Claim::OutputOnce("'main' took its pin back from "))
-            .claim(pins_lib_on(site())),
     ]);
-    steps.extend(take_the_change_back(&ww("w"), in_the_workweave));
+    steps
+}
+
+fn says_what_comes_again(verb: &'static [&'static str]) {
+    let site = || match verb[0] {
+        "land" => in_main(),
+        _ => in_the_workweave(),
+    };
+    let mut steps = taken_back_under_own_work();
+    steps.extend([Step::rwv(&ww("w"), verb)
+        .expect(Exit::Succeeds)
+        .claim(Claim::OutputOnce("'main' took its pin back from "))
+        .claim(pins_lib_on(site()))]);
+    steps.extend(match verb[0] {
+        "land" => take_the_change_back(&a(), in_main),
+        _ => take_the_change_back(&ww("w"), in_the_workweave),
+    });
     run_as(Role::Owned, "what main took back comes again", steps);
 }
 
 #[test]
 fn land_says_what_the_target_took_back_comes_again() {
     says_what_comes_again(&["land", "--history", "linear"]);
+}
+
+/// The printed lines name the target's checkout, which outlives the workweave.
+#[test]
+fn a_landing_that_retires_its_workweave_says_what_comes_again() {
+    says_what_comes_again(&["land", "--history", "linear", "--retire"]);
+}
+
+#[test]
+fn a_landing_into_a_branch_checked_out_nowhere_names_the_branch() {
+    let mut steps = taken_back_under_own_work();
+    steps.extend([
+        Step::rwv(&a(), &["branch", "create", "aside", "--target", "main"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w"), &["land", "--history", "linear"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains(
+                "To take the change itself back, in a checkout of main: `git revert ",
+            )),
+    ]);
+    run_as(
+        Role::Owned,
+        "a landing into a branch checked out nowhere names the branch",
+        steps,
+    );
 }
 
 #[test]
