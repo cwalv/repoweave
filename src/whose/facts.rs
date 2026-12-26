@@ -249,7 +249,7 @@ pub(super) enum AtPath<'a> {
     AsCommitted,
     Differs(&'a PathTexts),
     /// In another repository, which stands at this path here.
-    InRepository(&'a str),
+    InRepository(String),
     NotLookedAt,
 }
 
@@ -278,11 +278,13 @@ impl Texts {
 
     /// An ignored folder and another repository answer for everything below
     /// them.
-    pub(super) fn at<'a>(&'a self, path: &'a str) -> AtPath<'a> {
+    pub(super) fn at(&self, path: &str) -> AtPath<'_> {
         let above = path.match_indices('/').map(|(end, _)| &path[..end]);
         for place in above.chain([path]) {
             match self.differing.get(place) {
-                Some(PathTexts::Repository { .. }) => return AtPath::InRepository(place),
+                Some(PathTexts::Repository { .. }) => {
+                    return AtPath::InRepository(place.to_owned())
+                }
                 Some(ignored @ PathTexts::Ignored { .. }) => return AtPath::Differs(ignored),
                 Some(texts) if place == path => return AtPath::Differs(texts),
                 _ => {}

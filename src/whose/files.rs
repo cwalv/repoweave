@@ -10,7 +10,6 @@ use super::facts::{
 };
 use super::{Doubt, Found, Hold, Kept, List, Noted, Persons, Seen};
 use crate::manifest::{LockFile, Manifest};
-use std::collections::BTreeMap;
 
 enum Owner {
     AsCommitted,
@@ -137,7 +136,7 @@ impl List<'_> {
         match self.facts.texts.of(&at.checkout)?.at(&at.path) {
             AtPath::AsCommitted => Ok(None),
             AtPath::InRepository(place) => {
-                found.held.push(Hold::Clone(at.checkout.inside(place)));
+                found.held.push(Hold::Clone(at.checkout.inside(&place)));
                 Ok(None)
             }
             AtPath::Differs(PathTexts::CouldNotRead(why)) => Err(unread_path(at, why)),
@@ -751,7 +750,7 @@ mod tests {
     use super::super::{Kept, Verdict};
     use super::*;
     use crate::manifest::RepoPath;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::path::PathBuf;
 
     fn file(path: &str) -> Written {
