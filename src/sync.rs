@@ -3258,6 +3258,10 @@ fn refuse_stopped_in(
         let RemovedStore::Nested(nested) = store else {
             continue;
         };
+        // Each removal has judged its checkouts for one before.
+        if *nested == NestedStore::the_checkout_itself() {
+            continue;
+        }
         let readable = !matches!(nested.goes, NestedGoes::Unreadable(_));
         let at = dest.join(&nested.store);
         if !readable || nested.edits.is_some() || !views.handle(vcs, &at).is_ok() {
@@ -3484,12 +3488,8 @@ fn ask_nested(
             }
         };
         if let Err(causes) = asked() {
-            let dir = crate::path_spelling::weave_relative(&nested.dir);
-            let kind = match nested.is_submodule {
-                true => "submodule",
-                false => "clone",
-            };
-            unanswered.extend(causes.into_iter().map(|c| format!("{kind} {dir}: {c}")));
+            let named = crate::vcs::nested_name(nested.is_submodule, &nested.dir);
+            unanswered.extend(causes.into_iter().map(|c| format!("{named}: {c}")));
         }
     }
     Asked {
@@ -3551,8 +3551,15 @@ fn stores_removed_with(
         ),
     };
     let own = (removed == StoresRemoved::OwnAndNested).then_some(RemovedStore::Own);
+    let is_full_clone = || {
+        let store = views.store(vcs, dest).ok()?;
+        Some(CanonicalPath::of(store.home()?).same_directory(dest))
+    };
+    let in_place_of_a_linked_one = (own.is_none() && is_full_clone() == Some(true))
+        .then(|| RemovedStore::Nested(NestedStore::the_checkout_itself()));
     Ok(own
         .into_iter()
+        .chain(in_place_of_a_linked_one)
         .chain(nested.into_iter().map(RemovedStore::Nested))
         .collect())
 }
@@ -3670,8 +3677,11 @@ fn publish_or_drop(repo_path: &str, held: &HeldAll, publishing: &Publishing) -> 
         if any(|h| h.unread.is_some()) {
             kept.push("mend the repository that does not read");
         }
-        if any(|h| !h.is_submodule) {
+        if any(|h| !h.is_submodule && !h.is_the_checkout_itself()) {
             kept.push("move the clone out of the checkout");
+        }
+        if any(NestedHolds::is_the_checkout_itself) {
+            kept.push("move the checkout, a full clone, out of the workweave");
         }
         ways.push(kept.join(", or "));
     }

@@ -447,6 +447,17 @@ pub struct NestedStore {
 }
 
 impl NestedStore {
+    /// A full clone that stands where a linked checkout would, listed in itself.
+    pub fn the_checkout_itself() -> Self {
+        Self {
+            dir: PathBuf::new(),
+            store: PathBuf::new(),
+            is_submodule: false,
+            goes: NestedGoes::Store,
+            edits: None,
+        }
+    }
+
     /// Whether the commits it holds go, as against its files alone.
     pub fn has_a_store(&self) -> bool {
         matches!(self.goes, NestedGoes::Store | NestedGoes::OnlyFetched)

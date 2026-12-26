@@ -218,13 +218,18 @@ Refuses, before it changes anything, if:
   landing held on its target, so the next landing into that branch, and a push
   or switch of it, run.
 - A repository nested in a checkout (a submodule's, or one somebody cloned or
-  made inside it, in an ignored directory too) **holds what no remote is
+  made inside it, in an ignored directory too), or a full clone in the place of a
+  checkout, **holds what no remote is
   confirmed to have**, edits and untracked files included
   (`dropped-repo-has-unique-commits`), or a remote does not answer
   (`remotes-unconfirmed`). Commit and push it, move the repository out of the
   checkout, or pass `--discard-unpublished`. The refusal names each repository
   in one line: how many commits, edited files and untracked files, the first
-  few by name.
+  few by name. A remote that is a directory of this machine counts only while a
+  repository stands there that the delete does not remove too. A server is not
+  asked about what a clone last fetched from it or pushed to it, so a branch it
+  has dropped since is not noticed: where that may be, fetch in the clone first,
+  pruning (git: `git fetch --prune`).
 - The workweave's branch is a feature other branches' records land into
   (`target` `dependents`), or is checked out in another workspace (`checkout`).
   Land the feature with `rwv land --retire`, which records each dependent as

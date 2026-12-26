@@ -105,6 +105,8 @@ included, which the removal goes on to read again to delete it.
    many such clones, and an untouched one goes with no network. Its questions share one
    deadline (`CLONES_ANSWER_WITHIN`), at which `bracket::run_until` ends git with every process it started,
    and they never prompt. With `--discard-unpublished` it is not asked.
+   A full clone in the place of a linked checkout, which no record of a store leads to, is
+   listed in itself (`NestedStore::the_checkout_itself`), so its own store is judged as a nested one is.
    The run is listed first (`sync::RemovalRun`): each checkout it removes with its private
    directory and its nested stores, and the workweave's directory. All of a delete or a
    retire is one run, so that no remote counts which a later checkout takes along.

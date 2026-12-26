@@ -283,6 +283,10 @@ impl NestedHolds {
         self.refs.is_empty() && self.edits.is_empty() && !self.is_stopped && self.unread.is_none()
     }
 
+    pub fn is_the_checkout_itself(&self) -> bool {
+        self.dir.as_os_str().is_empty()
+    }
+
     fn is_edits_alone(&self) -> bool {
         self.refs.is_empty() && !self.is_stopped && self.unread.is_none()
     }
@@ -336,14 +340,20 @@ fn counted(n: usize, what: &str) -> String {
     }
 }
 
+/// The repository at `dir` in a checkout, as a refusal names it.
+pub fn nested_name(is_submodule: bool, dir: &Path) -> String {
+    let at = crate::path_spelling::weave_relative(dir);
+    let at = crate::workspace::shown(Path::new(&at));
+    match (is_submodule, dir.as_os_str().is_empty()) {
+        (true, _) => format!("submodule {at}"),
+        (false, false) => format!("clone {at}"),
+        (false, true) => "the checkout, a full clone".to_owned(),
+    }
+}
+
 impl std::fmt::Display for NestedHolds {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let kind = match self.is_submodule {
-            true => "submodule",
-            false => "clone",
-        };
-        let dir = crate::path_spelling::weave_relative(&self.dir);
-        write!(f, "{kind} {}: ", crate::workspace::shown(Path::new(&dir)))?;
+        write!(f, "{}: ", nested_name(self.is_submodule, &self.dir))?;
         let mut holds = Vec::new();
         let refs: Vec<String> = self.refs.iter().map(|(held, _)| held.to_string()).collect();
         match (self.commits, refs.is_empty()) {

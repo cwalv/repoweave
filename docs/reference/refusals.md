@@ -2944,7 +2944,9 @@ list. Age, size and name decide nothing.
 **Exits.** Move what you want to keep and run the verb again; for a clone moved
 aside, the refusal prints the `rm -rf` that removes it;
 `--discard-unrecognized` (`rwv land --continue --discard-unrecognized` after a
-retire stopped here) removes the listed entries with no backup, and the line
+retire stopped here) removes the listed entries with no backup, once nothing
+that a clone moved aside alone holds refuses as `dropped-repo-has-unique-commits`,
+and the line
 printed for it repeats the other `--discard-*` flags the run was given;
 `rwv workweave set-disposable <path>...` declares paths that go without
 asking. A refused `rwv land --retire` has landed: the

@@ -218,7 +218,8 @@ Refuses, before it changes anything, if:
   landing held on its target, so the next landing into that branch, and a push
   or switch of it, run.
 - A repository nested in a checkout (a submodule's, or one somebody cloned or
-  made inside it, in an ignored directory too) **holds what no remote is
+  made inside it, in an ignored directory too), or a full clone in the place of a
+  checkout, **holds what no remote is
   confirmed to have**, edits and untracked files included
   (`dropped-repo-has-unique-commits`), or a remote does not answer
   (`remotes-unconfirmed`). Commit and push it, move the repository out of the

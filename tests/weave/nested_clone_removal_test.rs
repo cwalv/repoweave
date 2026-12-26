@@ -1299,28 +1299,30 @@ fn the_lines_a_retire_prints_lead_out() {
 #[test]
 fn the_lines_printed_over_a_clone_moved_aside_lead_out() {
     type Leaves = fn(&Weave, &Path);
-    let beside: [(Leaves, &str); 3] = [
+    const UNCOMMITTED: &str = "--discard-uncommitted";
+    const UNRECOGNIZED: &str = "--discard-unrecognized";
+    const UNPUBLISHED: &str = "--discard-unpublished";
+    let beside: [(Leaves, &[&str]); 3] = [
         (
             |weave, _| std::fs::write(weave.app().join("typed.txt"), TYPED).unwrap(),
-            "--discard-uncommitted",
+            &[UNCOMMITTED, UNRECOGNIZED],
         ),
         (
             |_, aside| std::fs::write(aside.join("typed.txt"), TYPED).unwrap(),
-            "--discard-uncommitted",
+            &[UNCOMMITTED, UNRECOGNIZED, UNPUBLISHED],
         ),
         (
             |weave, _| commit(&weave.clone_at(IGNORED), "work.txt", TYPED),
-            "--discard-unpublished",
+            &[UNRECOGNIZED, UNPUBLISHED],
         ),
     ];
-    for (leave, flag) in beside {
+    for (leave, flags) in beside {
         let weave = Weave::with_a_seat();
         let aside = weave.app().with_file_name(".app.rwv-replaced");
         weave.clone_into(&aside);
         leave(&weave, &aside);
-        let flags = [flag, "--discard-unrecognized"];
         let first = "rwv workweave delete seat";
-        typed_as_printed(first, weave.primary(), &weave.seat, &flags);
+        typed_as_printed(first, weave.primary(), &weave.seat, flags);
     }
 
     let weave = Weave::with_a_seat();
@@ -1328,6 +1330,116 @@ fn the_lines_printed_over_a_clone_moved_aside_lead_out() {
     commit(&weave.clone_at(IGNORED), "work.txt", TYPED);
     let flags = ["--discard-unrecognized", "--discard-unpublished"];
     typed_as_printed("rwv land --retire", &weave.seat, &weave.seat, &flags);
+}
+
+/// `clone` and `other` each the other's only remote, with a commit in both.
+fn only_each_other(weave: &Weave, clone: &Path, other: &Path) {
+    let (from, into) = (clone.to_str().unwrap(), other.to_str().unwrap());
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    commit(clone, "work.txt", TYPED);
+    common::git_in(weave.outside(), &["clone", "-q", from, into]);
+    let url = common::file_url(other);
+    common::git_in(clone, &["remote", "set-url", "origin", &url]);
+    common::git_in(clone, &["fetch", "-q", "--prune", "origin"]);
+}
+
+#[test]
+fn what_only_a_clone_moved_aside_has_too_is_on_no_remote() {
+    for (first, from_the_seat) in [
+        ("rwv workweave delete seat", false),
+        ("rwv land --retire", true),
+    ] {
+        let weave = Weave::with_a_seat();
+        let aside = weave.app().with_file_name(".app.rwv-replaced");
+        weave.clone_with(&aside, &["--no-tags"]);
+        let nest = common::under(weave.app(), IGNORED);
+        only_each_other(&weave, &aside, &nest);
+        let at = match from_the_seat {
+            true => weave.seat.clone(),
+            false => weave.primary().to_path_buf(),
+        };
+        let moved_aside = common::run_advised(first, &at);
+        weave.stays(&moved_aside, &aside, &["moved a full clone aside to"]);
+        let refused = common::run_advised(&offered(&describe(&moved_aside)), &at);
+        weave.stays(&refused, &nest, &["clone scratch/nest: ", "goes too"]);
+        weave.goes(&common::run_advised(&offered(&describe(&refused)), &at));
+    }
+}
+
+/// In place of a linked checkout: where `rwv doctor --fix` left it, or a person.
+#[test]
+fn what_only_a_full_clone_at_a_members_depth_holds_counts() {
+    type Leaves = fn(&Weave, &Path);
+    let holds: [(&str, Leaves); 3] = [
+        ("edits set aside", |_, at| {
+            std::fs::write(at.join("base.txt"), TYPED).unwrap();
+            common::git_in(at, &["stash", "-q"]);
+        }),
+        ("tag mine", |_, at| {
+            common::git_in(at, &["checkout", "-q", "--detach"]);
+            commit(at, "work.txt", TYPED);
+            common::git_in(at, &["tag", "mine"]);
+            common::git_in(at, &["checkout", "-q", "main"]);
+        }),
+        ("where no repository stands now", |weave, at| {
+            let hub = weave.outside().join("hub.git");
+            commit(at, "work.txt", TYPED);
+            bare_origin(weave, at, &hub);
+            std::fs::remove_dir_all(hub).unwrap();
+        }),
+    ];
+    let places: [(&str, &[&str]); 3] = [
+        (
+            ".app.rwv-replaced",
+            &["--discard-unrecognized", "--discard-unpublished"],
+        ),
+        ("extra", &["--discard-unpublished"]),
+        ("lib", &["--discard-unpublished"]),
+    ];
+    for (says, leave) in holds {
+        for (name, flags) in places {
+            for retires in [false, true] {
+                let weave = Weave::with_a_seat();
+                let at = weave.app().with_file_name(name);
+                if at.exists() {
+                    if retires {
+                        // A member the landing would compose first.
+                        continue;
+                    }
+                    std::fs::remove_dir_all(&at).unwrap();
+                }
+                weave.clone_with(&at, &["--no-tags"]);
+                leave(&weave, &at);
+                let (first, from) = match retires {
+                    true => ("rwv land --retire", weave.seat.clone()),
+                    false => ("rwv workweave delete seat", weave.primary().to_path_buf()),
+                };
+                let mut out = common::run_advised(first, &from);
+                for flag in flags {
+                    let said = describe(&out);
+                    assert!(!out.status.success(), "{name}: {said}");
+                    assert!(at.exists(), "{name}: {said}");
+                    if *flag == "--discard-unpublished" {
+                        assert!(said.contains("the checkout, a full clone: "), "{said}");
+                        assert!(said.contains(says), "{says}: {said}");
+                    }
+                    let line = offered(&said);
+                    assert!(line.contains(flag), "{line}");
+                    out = common::run_advised(&line, &from);
+                }
+                weave.goes(&out);
+            }
+        }
+    }
+}
+
+/// With no network either.
+#[test]
+fn a_full_clone_nobody_worked_in_goes_unasked() {
+    let weave = Weave::with_a_seat();
+    let extra = weave.clone_with(&weave.app().with_file_name("extra"), &["--no-tags"]);
+    unreachable(&weave, &extra);
+    weave.goes(&weave.delete(&[]));
 }
 
 #[test]

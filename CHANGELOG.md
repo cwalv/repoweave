@@ -92,9 +92,10 @@ skip-worktree, or work in a submodule that git is told to ignore, went with it.
 It now renames the clone to `.<repo>.rwv-replaced` beside the new checkout, says
 so, and prints the command that removes it, for when you need nothing in it.
 While it stands, `rwv workweave delete` and `rwv land --retire` refuse and name
-it, and `--discard-unrecognized` removes it with the workweave. A clone that is
-reached through a link, so that it may be another weave's, is left alone and the
-link is named.
+it, and `--discard-unrecognized` removes it with the workweave. What only that
+clone holds, such as a stash or an edit made since, refuses again until
+`--discard-unpublished` lets it go. A clone that is reached through a link, so
+that it may be another weave's, is left alone and the link is named.
 
 ### Changed: `rwv adopt` no longer removes the other weave's clone
 
@@ -286,6 +287,17 @@ stopped `rwv member remove --delete` half way: the member was out of `rwv.toml`
 and its checkout stayed. The checkout now goes, as it does with `rwv workweave
 delete`. Another user's directory that you may not list refuses before anything
 changes.
+
+### Fixed: a full clone in a checkout's place no longer goes with its stashes and tags
+
+Where a full clone stood in a workweave in place of a linked checkout, at a
+member's path or at one beside it that no project lists, `rwv workweave delete`
+and `rwv land --retire` asked only about commits on its branches and on its
+detached HEAD. A stash went with it without a word, and so did a tag on no
+branch, and commits whose only remote is a folder that is no longer there. Such a
+clone is now asked what a clone inside a checkout is. After
+`--discard-uncommitted` its edits need `--discard-unpublished` as well, since a
+restore point made in the clone would go with it.
 
 ### Fixed: a submodule's remote that is a folder on this machine is looked at
 
