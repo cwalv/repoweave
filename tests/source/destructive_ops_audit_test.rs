@@ -629,16 +629,13 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git.rs",
         pattern: "\"update-ref\"",
-        count: 3,
+        count: 2,
         callers: &[],
         justification: "(1) create_from_copy(): \
             detaches HEAD, with --no-deref, in a submodule repository the \
             same call cloned an instant before and that nothing else has \
-            seen; it touches no user ref. connect_upstream(): in that same \
-            repository, before it is handed on, deletes the branch the clone \
-            made of the one checked out in the local copy, where no \
-            remote-tracking branch reaches it; the copy it came from keeps \
-            it. \
+            seen; its branches are left as the clone made them; it touches \
+            no user ref. \
             (2) unmake_cloned_branch(): deletes the local branch a \
             `clone --no-checkout` made of the remote's default, in the \
             repository the same clone_repo call created an instant before, \

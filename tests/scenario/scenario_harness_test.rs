@@ -1080,6 +1080,12 @@ fn an_expired_submodule_head_log_takes_the_fetch() {
 }
 
 #[test]
+fn a_commit_only_the_primarys_stale_remote_branch_holds_keeps_the_workweave() {
+    runner::run(scenarios::a_workweave_delete_counts_no_stale_remote_branch_of_the_primary())
+        .assert_fully_decided_green();
+}
+
+#[test]
 fn discard_unpublished_applies_only_at_the_retire_stop() {
     runner::run(scenarios::discard_unpublished_applies_only_at_the_retire_stop())
         .assert_fully_decided_green();
@@ -2312,6 +2318,7 @@ every_scenario!(
         scenarios::DetachedWorktreeOf::Primary
     ),
     discard_unpublished_applies_only_at_the_retire_stop,
+    a_workweave_delete_counts_no_stale_remote_branch_of_the_primary,
     a_workweave_removal_judges_an_untouched_submodule_store_offline(
         scenarios::InTheSubmodule::Nothing,
         false

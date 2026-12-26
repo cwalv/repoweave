@@ -1,8 +1,8 @@
 //! What the stores inside a checkout hold that goes when it is removed.
 
 use super::{
-    held_beyond, held_by_name_in, held_by_no_ref, FetchedFrom, HeldAlone, Named, NestedGoes,
-    NestedStore, RemoteHandle, RemoteRefs, RemotesHold, Store, StoreView, Vcs, VcsError, Why,
+    held_beyond, held_by_no_ref, FetchedFrom, HeldAlone, Named, NestedGoes, NestedStore,
+    RemoteHandle, RemoteRefs, RemotesHold, Store, StoreView, Vcs, VcsError, Why,
 };
 use crate::path_spelling::CanonicalPath;
 use std::path::{Path, PathBuf};
@@ -47,15 +47,13 @@ impl RunRemoves {
         self.0.push(CanonicalPath::of(dir));
     }
 
-    fn takes(&self, dir: &Path) -> bool {
-        let dir = CanonicalPath::of(dir);
-        self.0.iter().any(|going| going.contains(&dir))
-    }
-
     /// Why a remote at `from` holds nothing once the run is done; `None` where
     /// all of it stays.
     fn why_lost(&self, from: FetchedFrom) -> Option<String> {
-        let takes = |dir: &PathBuf| self.takes(dir);
+        let takes = |dir: &PathBuf| {
+            let dir = CanonicalPath::of(dir);
+            self.0.iter().any(|going| going.contains(&dir))
+        };
         match from {
             FetchedFrom::Elsewhere { .. } => None,
             FetchedFrom::NoneThere(at) => Some(format!(
@@ -274,17 +272,7 @@ impl NestedHolds {
                     Named::Commit(id) => id.as_str().to_owned(),
                     Named::Object { id, .. } => id.clone(),
                 }));
-            let mut held = held_beyond(&store, &view, remotes)?;
-            let stays = |copy: &PathBuf| run.is_some_and(|run| !run.takes(copy));
-            let canonical = store.nested().and_then(|nested| nested.canonical_copy());
-            if let Some(copy) = canonical.filter(|copy| !held.refs.is_empty() && stays(copy)) {
-                // One that does not read holds nothing.
-                if let Ok(brought) = held_by_name_in(vcs, &copy, &held.refs) {
-                    let mut remotes = remotes.clone();
-                    remotes.brought.extend(brought);
-                    held = held_beyond(&store, &view, &remotes)?;
-                }
-            }
+            let held = held_beyond(&store, &view, remotes)?;
             self.refs = held.refs;
             self.commits = held.commits;
         }

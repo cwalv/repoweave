@@ -1127,6 +1127,42 @@ pub fn a_workweave_removal_judges_an_untouched_submodule_store_offline(
     )
 }
 
+/// A submodule commit made in a workweave on `feat` and published, which the
+/// primary's submodule fetched before the remote dropped `feat`: the primary
+/// has it on a stale remote-tracking branch alone, which a pruning fetch there
+/// takes, so the workweave's delete refuses and names the branch.
+pub fn a_workweave_delete_counts_no_stale_remote_branch_of_the_primary() -> Scenario {
+    let at = ww("w");
+    let sub =
+        |at: &Place, args: &[&str]| Step::git(at, Repo::App, &[&["-C", "sub"], args].concat());
+    let lib = Remote::origin(Repo::Lib);
+    let mut steps = app_gains_a_submodule();
+    steps.extend([
+        create("w"),
+        sub(&at, &["switch", "-q", "-c", "feat"]),
+        sub(&at, &["commit", "-q", "--allow-empty", "-m", "made-here"]),
+        sub(&at, &["push", "-q", "origin", "feat"]).pushes(lib, "feat"),
+        sub(&a(), &["fetch", "-q", "origin"]),
+        sub(&at, &["push", "-q", "origin", "--delete", "feat"])
+            .deletes(lib, "feat")
+            .may_strand(&[Repo::Lib]),
+        sub(&at, &["fetch", "-q", "--prune", "origin"]),
+        sub(&at, &["checkout", "-q", "--detach", "HEAD~1"]),
+        Step::rwv(&a(), &["workweave", "delete", "w"])
+            .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
+            .claim(Claim::OutputContains(
+                "submodule sub: 1 commit (branch feat)",
+            )),
+        sub(&a(), &["rev-parse", "--verify", "-q", "origin/feat"]),
+        Step::rwv(&a(), &["fetch"]).expect(Exit::Succeeds),
+        sub(&at, &["log", "-1", "--format=%s", "feat"]).claim(Claim::OutputContains("made-here")),
+    ]);
+    scenario(
+        "a workweave delete counts no stale remote branch of the primary",
+        steps,
+    )
+}
+
 /// `app` at `at` commits a new commit of its submodule `sub` and moves its
 /// gitlink to it, then `at` relocks.
 fn moves_the_submodule(at: &Place, publish: bool) -> Vec<Step> {

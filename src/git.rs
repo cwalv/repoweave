@@ -5057,10 +5057,6 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
         nested::removed_with(checkout)
     }
 
-    fn canonical_copy(&self) -> Option<PathBuf> {
-        canonical_copy_of(crate::vcs::StoreOps::shared_dir(self)).filter(|copy| copy.is_dir())
-    }
-
     fn itself(&self, checkout: &Path) -> crate::vcs::NestedStore {
         nested::itself(checkout)
     }
@@ -5172,25 +5168,14 @@ impl GitVcs {
         };
         let dest = workspace.join(&submodule.path);
         let cloned_remote = Self::only_remote(&dest)?;
-        // The clone took the branches of `source` for a remote's copies.
-        Self::run(["remote", "remove", cloned_remote.name()], &dest)?;
         Self::run(
-            Argv::from(["-c", "protocol.file.allow=always", "fetch", "--quiet"])
-                .text("--no-write-fetch-head")
-                .text("--update-shallow")
-                .path(&GitArg::from_path(source, "module data")?)
-                .text("+refs/remotes/*:refs/remotes/*")
-                .text("^refs/remotes/*/HEAD"),
+            [
+                "config",
+                "--remove-section",
+                &format!("remote.{}", cloned_remote.name()),
+            ],
             &dest,
         )?;
-        // It made one of its own of the one checked out there, too.
-        let made = Self::run(["for-each-ref", "--format=%(refname)", "refs/heads"], &dest)?;
-        for branch in made.lines() {
-            let published = ["for-each-ref", "--contains", branch, "refs/remotes"];
-            if Self::run(published, &dest)?.is_empty() {
-                Self::run(["update-ref", "-d", branch], &dest)?;
-            }
-        }
         for record in remotes.split_terminator('\0') {
             let (key, value) = record.split_once('\n').unwrap_or((record, ""));
             Self::run(["config", "--add", key, value], &dest)?;
