@@ -1100,6 +1100,13 @@ mod tests {
         );
         commit(&project.dir(), "beside", "beside\n");
         assert_eq!(project.last_wrote(&pin).unwrap(), LastWrote::ByWord);
+        let named_on_the_other_side = "4".repeat(40);
+        git(&project.dir(), &["switch", "-q", "-c", "side"]);
+        bring(&named_on_the_other_side, Some(repin::MEMBER_PIN));
+        git(&project.dir(), &["switch", "-q", "main"]);
+        bring(&named_on_the_other_side, None);
+        git(&project.dir(), &["merge", "-q", "--no-edit", "side"]);
+        assert_eq!(project.last_wrote(&pin).unwrap(), LastWrote::ByWord);
         std::fs::remove_file(project.dir().join("rwv.lock")).unwrap();
         assert_eq!(project.last_wrote(&pin).unwrap(), LastWrote::ByWord);
         assert_eq!(bring(&one, None), LastWrote::NoRecord);
