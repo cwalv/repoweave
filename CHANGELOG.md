@@ -233,6 +233,15 @@ now leave a folder that is not empty and say to move it away; run again after
 that, each finishes as before. `rwv member remove --delete` finishes such a
 removal too, as `rwv workweave delete` does, where it used to refuse.
 
+### Fixed: finishing a checkout that was cut short keeps what you staged there since
+
+Where a kill stopped rwv while it made a checkout and you then staged a change
+there, `rwv doctor --fix` finished the checkout and dropped what was staged, if
+the file itself no longer held it: you had deleted it, or put it back as it was.
+Nothing said so and no restore point held it. What is staged is now kept in the
+restore point the fix names, as an edited file already was, and so it is where
+another command finishes such a checkout.
+
 ### Fixed: deleting a workweave whose landing had stopped no longer leaves the landing's claim behind
 
 A landing that stopped in a workweave whose project checkout was then lost is

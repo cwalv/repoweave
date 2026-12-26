@@ -559,14 +559,11 @@ fn finish_create(
     }
     let snapshot = whole_state::snapshot(dir, &[])?;
     let tree = GitVcs::run_trimmed(["rev-parse", "HEAD^{tree}"], dir)?;
-    GitVcs::run(["read-tree", "HEAD"], dir)?;
-    let _ = super::git_command()
-        .args(["checkout-index", "-a", "-q"])
-        .current_dir(dir)
-        .output();
-    let kept = if !changed(run_in, &tree, &snapshot.working)? {
-        None
-    } else {
+    let edited = changed(run_in, &tree, &snapshot.working)?
+        || changed(run_in, &tree, &snapshot.next_commit)?
+        || snapshot.stages.iter().any(Option::is_some)
+        || snapshot.intent_to_add.is_some();
+    let kept = if edited {
         let (backup, _) = whole_state::keep_whole_state(
             dir,
             &source_of(marker.start.on.as_ref()),
@@ -575,9 +572,18 @@ fn finish_create(
             &snapshot,
             whole_state::Beside::Nothing,
         )?;
-        GitVcs::write_again(dir, &modified(run_in, &tree, &snapshot.working)?)?;
         Some(backup)
+    } else {
+        None
     };
+    GitVcs::run(["read-tree", "HEAD"], dir)?;
+    let _ = super::git_command()
+        .args(["checkout-index", "-a", "-q"])
+        .current_dir(dir)
+        .output();
+    if kept.is_some() {
+        GitVcs::write_again(dir, &modified(run_in, &tree, &snapshot.working)?)?;
+    }
     if record.locked {
         let dir_arg = GitArg::from_path(dir, "worktree path")?;
         GitVcs::run(Argv::from(["worktree", "unlock"]).path(&dir_arg), run_in)?;
