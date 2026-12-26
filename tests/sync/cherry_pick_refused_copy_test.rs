@@ -33,6 +33,8 @@ impl Port {
         cli::succeed(&["switch", "main"], &root);
         one(&main);
         commit(&main, "two", &[("NOTES", "two\n"), ("two.txt", "two\n")]);
+        let earlier = "--date=2001-02-03T04:05:06Z";
+        common::git_in(&main, &["commit", "-q", "--amend", "--no-edit", earlier]);
         commit(&main, "three", &[("three.txt", "three\n")]);
         let commits = common::git_in(&main, &["rev-parse", "HEAD~2", "HEAD~1", "HEAD"]);
         cli::succeed(&["lock", "--commit"], &root);
@@ -67,6 +69,21 @@ impl Port {
 
     fn refused(&self, args: &[&str]) -> String {
         cli::refused(&cli::run(args, &self.seat), RefusalKind::OpParked)
+    }
+
+    /// Run a git command that stops, or refuses.
+    fn git_stops(&self, args: &[&str]) {
+        let out = common::git().args(args).current_dir(&self.lib).output();
+        assert!(!out.unwrap().status.success(), "{args:?}");
+    }
+
+    /// Go on to `three`, `two` standing under `subject`: the end names `two`.
+    fn goes_on_over(&self, subject: &str) {
+        let out = cli::describe(&cli::succeed(&["cherry-pick", "--continue"], &self.seat));
+        assert_eq!(self.subjects(3), ["three", subject, "one"], "{out}");
+        let line = format!("no copy of {} was made", &self.commits[1][..12]);
+        assert!(out.contains(&line), "{out}");
+        assert!(!out.contains("dropped"), "{out}");
     }
 
     /// Run `args`, which stops before `two`, and again with `--continue`,
@@ -191,6 +208,52 @@ fn a_commit_made_where_git_refused_a_copy_does_not_pass_over_it() {
     let said = port.refused(&["cherry-pick", "--continue"]);
     assert!(said.contains("did not begin to copy"), "{said}");
     assert_eq!(port.subjects(2), ["mine", "one"]);
+
+    port.says_again(&said);
+    common::git_in(&port.seat, &printed(&said, "git -C")[1..]);
+    port.goes_on_over("mine");
+}
+
+#[test]
+fn a_stop_gits_own_continue_met_goes_on_once_the_operator_committed_it() {
+    let port = Port::new(true);
+    commit(&port.lib, "notes here", &[("NOTES", "here\n")]);
+    cli::succeed(&["lock", "--commit"], &port.seat);
+    port.refused(&["cherry-pick", "main"]);
+    port.answer("answer\n");
+    port.git_stops(&["cherry-pick", "--continue"]);
+    std::fs::write(port.lib.join("NOTES"), "both\n").unwrap();
+    common::git_in(&port.lib, &["add", "NOTES"]);
+    common::commit_staged(&port.lib, "my own words");
+    port.goes_on_over("my own words");
+    assert_eq!(port.holds("NOTES").as_deref(), Some("both\n"));
+}
+
+#[test]
+fn a_refused_copy_the_operator_made_by_hand_goes_on() {
+    let port = Port::answered();
+    std::fs::write(port.lib.join("two.txt"), "mine\n").unwrap();
+    port.stops_before_two(&["cherry-pick", "--continue"], "two.txt");
+    std::fs::remove_file(port.lib.join("two.txt")).unwrap();
+    common::git_in(&port.lib, &["cherry-pick", &port.commits[1]]);
+    port.goes_on_over("two");
+}
+
+#[test]
+fn a_copy_refused_after_gits_own_skip_names_the_file_in_the_way() {
+    let port = Port::answered();
+    std::fs::write(port.lib.join("two.txt"), "mine\n").unwrap();
+    port.git_stops(&["cherry-pick", "--skip"]);
+    let said = port.refused(&["cherry-pick", "--continue"]);
+    let two = &port.commits[1][..12];
+    let named = format!("{two} changes what has edits here: two.txt");
+    assert!(said.contains(&named), "{said}");
+    assert!(
+        said.contains("in its way after a `git cherry-pick --skip`"),
+        "{said}"
+    );
+    port.says_again(&said);
+    port.abort_keeps("two.txt", "mine\n");
 }
 
 #[test]
@@ -337,6 +400,13 @@ fn an_answer_beside_a_renamed_file_comes_back_by_the_printed_lines() {
         commit(main, "one", &[("README", "one\n")]);
     };
     comes_back_by_the_printed_lines(renames, Some("answer\n"), "checkout");
+}
+
+/// A file answered as the branch has it is none the copy changes.
+#[test]
+fn an_answer_that_keeps_the_branchs_side_comes_back_by_the_printed_line() {
+    let two_files = |main: &Path| commit(main, "one", &[("README", "one\n"), ("new", "new\n")]);
+    comes_back_by_the_printed_lines(two_files, Some("own\n"), "README");
 }
 
 #[test]

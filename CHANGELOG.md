@@ -386,7 +386,10 @@ A commit left out by git's own `cherry-pick --continue` is named at the end.
 A `git reset` or `git stash` typed at a conflict makes git forget which commit it
 had stopped at, and `rwv cherry-pick --continue` then went on without that one. It
 now refuses and names it. Run `rwv abort` and pick again, or leave the commit out on
-purpose with the `git cherry-pick --skip` the refusal prints, then `--continue`.
+purpose with the `git cherry-pick --skip` the refusal prints, then `--continue`. At
+the last of several commits git forgets the whole stop: `--continue` then ends the
+pick without that commit and says `no copy of <commit> was made here`. A file you had
+answered stays as you left it, uncommitted.
 
 If an earlier release told you "its change is already here", check that the change
 is on the branch before you delete what you picked from.

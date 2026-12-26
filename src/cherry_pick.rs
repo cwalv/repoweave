@@ -86,7 +86,8 @@ pub struct MemberPickOutput {
     pub path: String,
     /// Each commit copied, with the commit that copies it.
     pub copied: Vec<CopiedOutput>,
-    /// The commits whose copy came out empty, their change already here.
+    /// The commits no copy was made of: the change is here already, or the VCS
+    /// left the commit out.
     pub dropped: Vec<String>,
     /// The commits of the range this branch already holds, not copied.
     pub left_out: Vec<String>,

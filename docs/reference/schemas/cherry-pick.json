@@ -472,7 +472,7 @@
           }
         },
         "dropped": {
-          "description": "The commits whose copy came out empty, their change already here.",
+          "description": "The commits no copy was made of: the change is here already, or the VCS left the commit out.",
           "type": "array",
           "items": {
             "type": "string"

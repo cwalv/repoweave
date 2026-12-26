@@ -451,9 +451,9 @@ fn conclude_step(
     let skipped = skip_empty_copies(at, &state)?;
     let now = at.view()?;
     if let Some(stopped) = &now.stopped {
-        if let Some(next) = refused_copy(at, &state, &now)? {
+        if let Some(mut next) = refused_copy(at, &state, &now)? {
             state.vcs_said = said;
-            if next.is_untied {
+            if std::mem::take(&mut next.is_untied) {
                 state.stood = None;
             }
             write_state(at.private_dir, &state)?;
@@ -461,7 +461,7 @@ fn conclude_step(
             crate::test_pause::point("integrate-recorded");
             bracket.unmark()?;
             let effect = effect_of(before, &state, tip_of(dir, state.branch.as_ref())?);
-            return at_refused_copy(at, &state, &next.commit, effect, false);
+            return at_refused_copy(at, &state, &next, effect);
         }
         let conflicts = conflicts_of(dir, &now)?;
         if ok
@@ -571,6 +571,15 @@ struct PassedOver {
     /// It stopped, and the operator's own git took `CHERRY_PICK_HEAD` away;
     /// otherwise git refused to begin it.
     is_untied: bool,
+    /// `HEAD` is no longer where git left it, by a commit not known for a copy.
+    is_moved: bool,
+}
+
+/// The author, whom and whose time a copy keeps whatever its message says, and
+/// the subject.
+fn authored(dir: &Path, c: &CommitId) -> Result<[String; 2], VcsError> {
+    let read = |format| GitVcs::run(["log", "-1", "--date=raw", format, c.as_str()], dir);
+    Ok([read("--format=%an <%ae> %ad")?, read("--format=%s")?])
 }
 
 fn refused_copy(
@@ -584,17 +593,28 @@ fn refused_copy(
     }
     let (left_at, next) = GitVcs::sequence_left(at.dir, at.private_dir)?;
     let is_untied = state.stood.is_some() && state.stood == left_at;
+    let is_moved = now.on.commit() != left_at.as_ref();
     // The operator committed the stop.
-    if is_untied && now.on.commit() != left_at.as_ref() {
+    if is_untied && is_moved {
         return Ok(None);
     }
     let Some(next) = next else { return Ok(None) };
-    let is_copied = copies_made(at.dir, state)?
-        .iter()
-        .any(|(of, _)| of == &next);
+    let copies = copies_made(at.dir, state)?;
+    let mut is_copied = copies.iter().any(|(of, _)| of == &next);
+    if let (false, Some(left_at), Some(tip)) = (is_copied, &left_at, now.on.commit()) {
+        let since = commits_between(at.dir, left_at, tip)?;
+        let [author, subject] = authored(at.dir, &next)?;
+        for made in commits_between(at.dir, &state.start, tip)? {
+            let [by, says] = authored(at.dir, &made)?;
+            let is_of_another = copies.iter().any(|(_, copy)| *copy == made);
+            let is_alike = by == author && (says == subject || since.contains(&made));
+            is_copied |= is_alike && !is_of_another;
+        }
+    }
     Ok((!is_copied).then_some(PassedOver {
         commit: next,
         is_untied,
+        is_moved,
     }))
 }
 
@@ -615,50 +635,69 @@ fn copies_made(dir: &Path, state: &State) -> Result<Vec<(CommitId, CommitId)>, V
 fn at_refused_copy(
     at: At<'_>,
     state: &State,
-    next: &CommitId,
+    next: &PassedOver,
     effect: Effect,
-    is_untied: bool,
 ) -> Result<Integrated, VcsError> {
-    let mut said = match is_untied {
-        true => format!(
-            "{} is not copied, and git would go on without it: a `git reset` or `git stash` \
-             since the stop took from git which commit it had stopped at. `git -C {} \
-             cherry-pick --skip` and then `--continue` leave it out on purpose, and what is \
-             staged with it",
-            next.short(),
-            crate::workspace::quoted(at.dir)
-        ),
-        false => format!("git did not begin to copy {}", next.short()),
+    let view = at.view()?;
+    let dir = crate::workspace::quoted(at.dir);
+    let paths = |args: &[&str], of: &CommitId, among: &[String]| -> Result<Vec<String>, VcsError> {
+        let among = among.iter().map(String::as_str);
+        let args = args.iter().copied().chain([of.as_str(), "--"]).chain(among);
+        let found = GitVcs::run(args.collect::<Vec<_>>(), at.dir)?;
+        let found = found.split('\0').filter(|f| !f.is_empty());
+        Ok(found.map(str::to_owned).collect())
     };
-    if let Some(why) = crate::vcs::said_beside(&state.vcs_said).filter(|_| !is_untied) {
+    let changed = ["diff-tree", "--no-commit-id", "--name-only", "-r", "-z"];
+    let listed = |files: &[String]| {
+        let files = files.iter().map(Path::new).map(crate::workspace::quoted);
+        files.collect::<Vec<_>>().join(" ")
+    };
+    let of = next.commit.short();
+    let mut said = match (next.is_untied, next.is_moved) {
+        (true, _) => format!(
+            "{of} is not copied, and git would go on without it: a `git reset` or `git stash` \
+             since the stop took from git which commit it had stopped at, or a file was in its \
+             way after a `git cherry-pick --skip`. `git -C {dir} cherry-pick --skip` and then \
+             `--continue` leave it out on purpose, and what is staged with it"
+        ),
+        (false, true) => format!(
+            "git did not begin to copy {of}, or you committed it yourself: no copy of it is \
+             recorded. If you did, this and then rwv's own `--continue` go on from your \
+             commit:\n  git -C {dir} cherry-pick --continue"
+        ),
+        (false, false) => format!("git did not begin to copy {of}"),
+    };
+    let is_seen = !next.is_untied && !next.is_moved;
+    if let Some(why) = crate::vcs::said_beside(&state.vcs_said).filter(|_| is_seen) {
         said.push_str(&format!(":\n{why}"));
     }
+    let mut edited = paths(&changed, &next.commit, &[])?;
+    edited.retain(|file| view.edits.iter().any(|e| e.path == *file));
+    if !is_seen && !edited.is_empty() {
+        said += &format!("\n{of} changes what has edits here: {}", listed(&edited));
+    }
     for (of, made) in copies_made(at.dir, state)? {
-        let (of, made) = (of.short(), made.short());
-        said.push_str(&format!("\n{of} is copied, as {made}"));
-        if state.stood.is_some() {
-            let dir = crate::workspace::quoted(at.dir);
-            let files = |filter: &str| -> Result<String, VcsError> {
-                let args = ["diff-tree", "--no-commit-id", "--name-only", "-r", "-z"];
-                let found = GitVcs::run([&args[..], &[filter, made]].concat(), at.dir)?;
-                let found = found.split('\0').filter(|f| !f.is_empty());
-                let found = found.map(|f| crate::workspace::quoted(Path::new(f)));
-                Ok(found.collect::<Vec<_>>().join(" "))
-            };
-            let (stand, gone) = (files("--diff-filter=d")?, files("--diff-filter=D")?);
-            if !(stand.is_empty() && gone.is_empty()) {
-                said.push_str("; where it stops again, this brings your answer back:");
-            }
-            if !gone.is_empty() {
-                said.push_str(&format!("\n  git -C {dir} rm --ignore-unmatch -- {gone}"));
-            }
-            if !stand.is_empty() {
-                said.push_str(&format!("\n  git -C {dir} checkout {made} -- {stand}"));
-            }
+        let short = made.short();
+        said.push_str(&format!("\n{} is copied, as {short}", of.short()));
+        let mut files = paths(&changed, &of, &[])?;
+        files.extend(paths(&changed, &made, &[])?);
+        files.sort();
+        files.dedup();
+        if state.stood.is_none() || files.is_empty() {
+            continue;
+        }
+        let there = paths(&["ls-tree", "-r", "-z", "--name-only"], &made, &files)?;
+        let (stand, gone): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| there.contains(f));
+        said.push_str("; where it stops again, this brings your answer back:");
+        if !gone.is_empty() {
+            said += &format!("\n  git -C {dir} rm --ignore-unmatch -- {}", listed(&gone));
+        }
+        if !stand.is_empty() {
+            said += &format!("\n  git -C {dir} checkout {short} -- {}", listed(&stand));
         }
     }
     Ok(Integrated::Stopped {
-        view: at.view()?,
+        view,
         effect,
         conflicts: Vec::new(),
         vcs_said: said,
@@ -998,9 +1037,9 @@ pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsErro
     else {
         return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
     };
-    if let Some(PassedOver { commit, is_untied }) = refused_copy(at, &state, seen)? {
+    if let Some(next) = refused_copy(at, &state, seen)? {
         let effect = Effect::Many(Vec::new());
-        return at_refused_copy(at, &state, &commit, effect, is_untied).map(Resumed::Integration);
+        return at_refused_copy(at, &state, &next, effect).map(Resumed::Integration);
     }
     let conflicts = conflicts_of(dir, seen)?;
     if !conflicts.is_empty() {
