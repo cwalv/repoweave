@@ -1388,6 +1388,32 @@ fn a_member_removal_leaves_a_clone_moved_aside_and_counts_it_as_a_remote() {
     }
 }
 
+/// So nothing is asked of it, and no flag offered that would not remove it.
+#[test]
+fn a_member_removal_leaves_a_full_clone_in_the_members_place() {
+    for flags in [&[][..], &["--discard-unpublished"]] {
+        let weave = Weave::with_a_seat();
+        let app = weave.app();
+        let url = common::file_url(common::under(weave.primary(), APP));
+        std::fs::remove_dir_all(&app).unwrap();
+        let clone = ["clone", "-q", &url, app.to_str().unwrap()];
+        common::git_in(weave.outside(), &clone);
+        commit(&app, "work.txt", TYPED);
+        common::git_in(&app, &["push", "-q", "origin", "HEAD:refs/heads/work"]);
+        std::fs::write(app.join("work.txt"), "set aside\n").unwrap();
+        common::git_in(&app, &["stash", "-q"]);
+        let out = run(
+            &[&["member", "remove", "--delete", APP], flags].concat(),
+            &weave.seat,
+        );
+        let said = describe(&out);
+        assert!(said.contains("not the checkout registered there"), "{said}");
+        assert!(!said.contains("a full clone: "), "{said}");
+        let kept = common::git_in(&app, &["stash", "list"]);
+        assert!(!kept.trim().is_empty(), "{said}");
+    }
+}
+
 /// The other member's checkout goes in the same run.
 #[test]
 fn a_full_clone_that_is_the_only_remote_of_a_clone_in_another_member_goes_with_neither() {

@@ -3555,7 +3555,13 @@ fn stores_removed_with(
         let store = views.store(vcs, dest).ok()?;
         Some(CanonicalPath::of(store.home()?).same_directory(dest))
     };
-    let in_place_of_a_linked_one = (own.is_none() && is_full_clone() == Some(true))
+    // A removal of one member leaves a full clone standing where its linked
+    // checkout is registered.
+    let takes_the_whole_workweave = matches!(
+        cause,
+        RemovalCause::WorkweaveDelete(..) | RemovalCause::Retire(_)
+    );
+    let in_place_of_a_linked_one = (takes_the_whole_workweave && is_full_clone() == Some(true))
         .then(|| RemovedStore::Nested(NestedStore::the_checkout_itself()));
     Ok(own
         .into_iter()
