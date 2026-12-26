@@ -6,6 +6,17 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Upgrade: from 0.28.3 to this release
+
+Nothing needs to be run. `rwv.toml`, `rwv.lock`, the markers, the workweave index and
+the record of a stopped operation keep the form they have in 0.28.3, and this release
+continues or aborts an operation 0.28.3 stopped. From an earlier release, read 0.28.3's
+Upgrade section first.
+
+1. **Scripts that run `rwv land`, `rwv sync` or `rwv pull --merge-upstream`.** Where one side took back the pin of a `dependency` or `reference` member, or removed the member, and the other moved it on, they now refuse with `pin` `unmerged` before anything moves, where the newer commit won.
+2. **Scripts that read `rwv doctor --json`.** A workweave whose project folder is gone, and that rwv had not begun to delete, is reported as `project-checkout-gone`, no longer as `unfinished-delete`.
+3. **Scripts that run `rwv doctor --fix`.** It now brings such a workweave's project folder back, where it deleted the workweave.
+
 ### Fixed: `rwv doctor --fix` sees ignored files whatever git is told to show
 
 With `status.showUntrackedFiles = no` in a person's git config, git lists no
