@@ -73,6 +73,7 @@ fn a_context_base_cannot_be_written_as_a_literal() {
                 project,
                 detection_cache,
                 workweave: None,
+                is_rehearsal: false,
             }
         }
         "#,

@@ -458,7 +458,7 @@ mod tests {
             own(&clone.join(".git")).unwrap().hooks,
             Vec::<String>::new()
         );
-        write(&clone, ".git/hooks/commit-msg", "#!/bin/sh\nexit 1\n");
+        write(&clone, ".git/hooks/commit-msg", "#!/bin/sh\necho mine\n");
         assert_eq!(own(&clone.join(".git")).unwrap().hooks, ["commit-msg"]);
     }
 

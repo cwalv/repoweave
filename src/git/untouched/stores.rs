@@ -2,7 +2,7 @@
 //! folder is gone, and what a person set up in a store.
 
 use super::{
-    answered, checkout_state, entries_of, is_a_store, is_reftable, metadata_of, output,
+    answered, checkout_state, entries_of, failed, is_a_store, is_reftable, metadata_of, output,
     read_failed, record_of, resolved, text_of,
 };
 use crate::git::nested::{jj_store_of, repositories_in, Place};
@@ -373,8 +373,11 @@ pub(super) fn branch_moved(at: &Path) -> Result<BranchMoved, VcsError> {
         Some(0) => true,
         Some(1) => false,
         _ => {
-            let why = String::from_utf8_lossy(&relation.stderr);
-            return Err(super::failed(&args, &private_dir, &why));
+            return Err(failed(
+                &args,
+                &private_dir,
+                &String::from_utf8_lossy(&relation.stderr),
+            ));
         }
     };
     let by = match newest == Some(head) {

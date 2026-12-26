@@ -493,7 +493,9 @@ fn read_in(folder: &Path, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
 }
 
 fn folder_with(path: &str, content: Option<&[u8]>) -> anyhow::Result<tempfile::TempDir> {
-    let folder = tempfile::tempdir().context("failed to make a temporary folder")?;
+    let folder = crate::path_spelling::resolve(&std::env::temp_dir())
+        .and_then(tempfile::TempDir::new_in)
+        .context("failed to make a temporary folder")?;
     if let Some(content) = content {
         let full = folder.path().join(native_relative(path));
         let above = full.parent().unwrap_or(folder.path());

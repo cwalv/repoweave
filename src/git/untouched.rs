@@ -997,8 +997,7 @@ fn ids_of(dir: &Path, paths: &[&str]) -> Result<Vec<Result<String, String>>, Vcs
             return Err(failed(&args, dir, "it left a file out"));
         }
         if !out.status.success() {
-            let why = String::from_utf8_lossy(&out.stderr);
-            ids.push(Err(why.trim().to_owned()));
+            ids.push(Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()));
         }
     }
     Ok(ids)
