@@ -4,102 +4,6 @@ This changelog starts at 0.23.0. Releases 0.4.0 through 0.22.0 shipped without
 entries, and none are reconstructed here — the gap is a gap in the record, not a
 claim that nothing changed in them.
 
-## Unreleased
-
-### Upgrade: from 0.28.3 to this release
-
-Nothing needs to be run. `rwv.toml`, `rwv.lock`, the markers, the workweave index and
-the record of a stopped operation keep the form they have in 0.28.3, and this release
-continues or aborts an operation 0.28.3 stopped. From an earlier release, read 0.28.3's
-Upgrade section first.
-
-1. **Scripts that run `rwv land`, `rwv sync` or `rwv pull --merge-upstream`.** Where one side took back the pin of a `dependency` or `reference` member, or removed the member, and the other moved it on, they now refuse with `pin` `unmerged` before anything moves, where the newer commit won.
-2. **Scripts that read `rwv doctor --json`.** A workweave whose project folder is gone, and that rwv had not begun to delete, is reported as `project-checkout-gone`, no longer as `unfinished-delete`.
-3. **Scripts that run `rwv doctor --fix`.** It now brings such a workweave's project folder back, where it deleted the workweave.
-
-### Fixed: `rwv doctor --fix` sees ignored files whatever git is told to show
-
-With `status.showUntrackedFiles = no` in a person's git config, git lists no
-ignored file either. Where a full clone stood in a member's place in a workweave,
-`rwv doctor --fix` then moved it aside and printed the `rm -rf` for it without a
-word on the `.env` in it, and that file went with the line. It now asks git for
-ignored files whatever that setting says, and refuses and names the file as it does
-without the setting.
-
-### Fixed: a file of yours in a `.rwv-trash` folder stays
-
-A removal moves what it removes into a folder `.rwv-trash` beside it and empties that
-folder first, and `rwv doctor --fix` empties one a removal was cut short in. A file
-somebody had put into such a folder went with it, unnamed: with `rwv doctor --fix`,
-with `rwv member remove --delete` beside another member, and with `rwv workweave
-delete` or `rwv land --retire` in the folder the workweaves are in. Only what a
-removal moved there is deleted now, and your file stays, the folder with it. A
-workweave that has such a file inside it is still not removed over it.
-
-### Fixed: `rwv setup claude` never leaves half a settings file
-
-`rwv setup claude`, with and without `--uninstall`, wrote `~/.claude/settings.json` in
-place: a kill or a full disk in that moment left part of the file, or none of it. It
-now writes a new file beside it and puts that in its place at once, so you have the old
-settings or the new ones, whole. The file keeps its permissions, and where
-`settings.json` is a link, as to a folder of dotfiles, the link stays and the file it
-leads to is the one replaced. That file's folder has to be writable for this.
-
-### Fixed: `rwv doctor --fix` no longer deletes a workweave whose project folder you deleted
-
-Where `projects/<project>` in a workweave was deleted by hand, `rwv doctor` took it for
-a `rwv workweave delete` cut short, though every member stood, and `rwv doctor --fix`
-deleted the whole workweave. It refused over edits, untracked files and commits, but a
-file git ignores, such as a `.env`, went without a word. Only a workweave that rwv
-itself had begun to delete is finished now. For the other, `rwv doctor` says what is
-gone (`project-checkout-gone`), and `--fix` brings the folder back, at the commit it was on
-and with what was staged there.
-
-### Fixed: a member's checkout you deleted by hand comes back with what was staged in it
-
-Where a member's folder in a workweave was deleted by hand, `rwv update`, which `rwv
-status` names for it, and `rwv doctor --fix` made the checkout anew from its branch. What
-had been staged there went without a word, and so did a commit made on no branch and the
-work in its submodules, though git still had all of it. The checkout now comes back as it
-was: at its commit, on its branch or on none, with what was staged, its submodules, and a
-rebase or merge that had stopped. Edits that were not staged went with the folder. Where
-the branch moved or was deleted in the meantime and the checkout held more, it comes back
-detached at the commit it was on. A `rwv land` into a workweave with such a folder brings
-it back too, and stops over that work as it does over work in a folder that is there.
-
-One thing doesn't come back: where git has no log of that checkout, because
-`core.logAllRefUpdates` is off or the log expired, and what was staged was exactly an
-older commit's content, as a staged `git revert -n` of the last commit is. rwv can't tell
-that from a branch that moved on, and makes the checkout at the branch's tip.
-
-### Fixed: `rwv abort` takes back all of a `rwv member move` that was killed
-
-A `rwv member move` killed while it wrote its change in a project left the moved entry
-in that project's `rwv.toml` and `rwv.lock`, staged there or not, and `rwv abort` said
-that everything was back as it was. The next commit in the project then took the change
-along, and could drop the member from both projects. The abort now takes the entry and
-its pin back out of both files, and in the project the member left puts them back in.
-Your own edits in these files stay; one you had staged may be unstaged.
-
-### Fixed: a pin taken back on one side is no longer moved on silently by the other
-
-Where `main` took a member's pin back and a workweave had moved it on, the newer
-commit won: `rwv land`, `rwv sync`, `rwv pull --merge-upstream` and a `git merge` of the
-project undid the step back, and at most a count of commits beyond the pin said so. The
-same went for a member one side had removed and the other had moved.
-
-For a member of role `dependency` or `reference` all four now ask (`pin` `unmerged`):
-the line says who took the pin back, from where to where, and the commands beneath it
-settle it on either side's commit. `git merge` leaves `rwv.lock` conflicted. Once
-answered, the same question does not come again.
-
-A member you develop, `owned` or `fork`, still lands: its commits are on its branch
-whatever the pin says. `rwv land`, `rwv sync` and `rwv pull` now say that the change
-comes again, and print the `git revert` that takes it back for good.
-
-Not covered: a pin you move back in a member whose checkout stands on its branch moves
-on again at the next `rwv lock`, as before. Undo the change itself with `git revert`.
-
 ## 0.28.3
 
 ### Upgrade: from 0.28.2 to this release
@@ -117,7 +21,9 @@ aborts an operation 0.28.2 stopped. From an earlier release, read 0.28.2's Upgra
 3. **Scripts that run `rwv member remove --delete`.** At the primary it now refuses while the `rwv.toml` of any project in the weave cannot be read, and over a clone that a link makes another weave's too; in a workweave, over a full clone in the member's place.
 4. **Scripts that run `rwv cherry-pick`.** Where a file is in the way of a commit it now stops with exit 1, where it left the commit out and exited 0.
 5. **After `rwv adopt`.** The other weave's clone of a member this weave has already now stays on disk. Remove it with the command adopt prints.
-6. **Going back to 0.28.2.** A removal that this release was stopped in has to be finished by this release: 0.28.2 cannot read its record. 0.28.2 refuses in a weave this release has migrated until its own `rwv doctor --migrate` has put the old command back.
+6. **Scripts that run `rwv land`, `rwv sync` or `rwv pull --merge-upstream`.** Where one side took back the pin of a `dependency` or `reference` member, or removed the member, and the other moved it on, they now refuse with `pin` `unmerged` before anything moves, where one side won without a question.
+7. **Scripts that run `rwv doctor`.** A workweave whose project folder is gone, and that rwv had not begun to delete, is `project-checkout-gone` in `--json`, no longer `unfinished-delete`, and `--fix` brings the folder back, where it deleted the workweave.
+8. **Going back to 0.28.2.** A removal that this release was stopped in has to be finished by this release: 0.28.2 cannot read its record. 0.28.2 refuses in a weave this release has migrated until its own `rwv doctor --migrate` has put the old command back.
 
 ### Breaking: a merge that finds no `rwv` marks the conflict in `rwv.lock`
 
@@ -200,9 +106,12 @@ and is always an empty list.
 Where a full clone stood in a workweave in place of a linked checkout,
 `rwv doctor --fix` replaced it and removed it, once it found no commit, edit,
 untracked file or ignored file of its own in it. An edit in a file marked
-skip-worktree, or work in a submodule that git is told to ignore, went with it.
-It now renames the clone to `.<repo>.rwv-replaced` beside the new checkout, says
-so, and prints the command that removes it, for when you need nothing in it.
+skip-worktree, or work in a submodule that git is told to ignore, went with it, and
+with `status.showUntrackedFiles = no` in your git config so did an ignored file, such
+as a `.env`: git lists none then. Ignored files are now found whatever that setting
+says, and refuse as they do without it. Where the clone holds none of all that, the
+fix now renames it to `.<repo>.rwv-replaced` beside the new checkout, says so, and
+prints the command that removes it, for when you need nothing in it.
 While it stands, `rwv workweave delete` and `rwv land --retire` refuse and name
 it, and `--discard-unrecognized` removes it with the workweave. What only that
 clone holds, such as a stash or an edit made since, refuses again until
@@ -394,6 +303,33 @@ Nothing said so and no restore point held it. What is staged is now kept in the
 restore point the fix names, as an edited file already was, and so it is where
 another command finishes such a checkout.
 
+### Fixed: a member's checkout you deleted by hand comes back with what was staged in it
+
+Where a member's folder in a workweave was deleted by hand, `rwv update`, which `rwv
+status` names for it, and `rwv doctor --fix` made the checkout anew from its branch. What
+had been staged there went without a word, and so did a commit made on no branch and the
+work in its submodules, though git still had all of it. The checkout now comes back as it
+was: at its commit, on its branch or on none, with what was staged, its submodules, and a
+rebase or merge that had stopped. Edits that were not staged went with the folder. Where
+the branch moved or was deleted in the meantime and the checkout held more, it comes back
+detached at the commit it was on. A `rwv land` into a workweave with such a folder brings
+it back too, and stops over that work as it does over work in a folder that is there.
+
+One thing doesn't come back: where git has no log of that checkout, because
+`core.logAllRefUpdates` is off or the log expired, and what was staged was exactly an
+older commit's content, as a staged `git revert -n` of the last commit is. rwv can't tell
+that from a branch that moved on, and makes the checkout at the branch's tip.
+
+### Fixed: `rwv doctor --fix` no longer deletes a workweave whose project folder you deleted
+
+Where `projects/<project>` in a workweave was deleted by hand, `rwv doctor` took it for
+a `rwv workweave delete` cut short, though every member stood, and `rwv doctor --fix`
+deleted the whole workweave. It refused over edits, untracked files and commits, but a
+file git ignores, such as a `.env`, went without a word. Only a workweave that rwv
+itself had begun to delete is finished now. For the other, `rwv doctor` says what is
+gone (`project-checkout-gone`), and `--fix` brings the folder back, at the commit it was on
+and with what was staged there.
+
 ### Fixed: deleting a workweave whose landing had stopped no longer leaves the landing's claim behind
 
 A landing that stopped in a workweave whose project checkout was then lost is
@@ -412,6 +348,16 @@ folder. Where a link of that name stood there, `rwv workweave delete`, `rwv land
 --retire` and `rwv member remove --delete` deleted everything in the folder it led
 to, and `rwv doctor --fix` could. The link and that folder are now left as they
 are, and what is removed is deleted where it stands.
+
+### Fixed: a file of yours in a `.rwv-trash` folder stays
+
+A removal moves what it removes into a folder `.rwv-trash` beside it and empties that
+folder first, and `rwv doctor --fix` empties one a removal was cut short in. A file
+somebody had put into such a folder went with it, unnamed: with `rwv doctor --fix`,
+with `rwv member remove --delete` in the primary weave, and with `rwv workweave
+delete` or `rwv land --retire` in the folder the workweaves are in. Only what a
+removal moved there is deleted now, and your file stays, the folder with it. A
+workweave that has such a file inside it is not removed over it.
 
 ### Fixed: `rwv member remove --delete` over a directory closed to you
 
@@ -546,6 +492,44 @@ that brings them back. A commit that was only amended on the target, or rebased,
 gets no line. One made into a single commit with others is named, as it can't be
 told from a lost one. To find one an earlier release left out, look as in the entry
 above.
+
+### Fixed: a pin taken back on one side is no longer moved on silently by the other
+
+Where `main` took a member's pin back and a workweave had moved it on, the newer
+commit won: `rwv land`, `rwv sync`, `rwv pull --merge-upstream` and a `git merge` of the
+project undid the step back, and at most a count of commits beyond the pin said so. Where
+one side had removed the member and the other had moved its pin, the removal won, and
+no line named the move.
+
+For a member of role `dependency` or `reference` all four now ask (`pin` `unmerged`):
+the line says who took the pin back, from where to where, and the commands beneath it
+settle it on either side's commit. `git merge` leaves `rwv.lock` conflicted. Once
+answered, the same question does not come again.
+
+A member you develop, `owned` or `fork`, still lands: its commits are on its branch
+whatever the pin says. `rwv land`, `rwv sync` and `rwv pull` now say that the change
+comes again, and print the `git revert` that takes it back for good.
+
+Not covered: a pin you move back in a member whose checkout stands on its branch moves
+on again at the next `rwv lock`, as before. Undo the change itself with `git revert`.
+
+### Fixed: `rwv abort` takes back all of a `rwv member move` that was killed
+
+A `rwv member move` killed while it wrote its change in a project left the moved entry
+in that project's `rwv.toml` and `rwv.lock`, staged there or not, and `rwv abort` said
+that everything was back as it was. The next commit in the project then took the change
+along, and could drop the member from both projects. The abort now takes the entry and
+its pin back out of both files, and in the project the member left puts them back in.
+Your own edits in these files stay; one you had staged may be unstaged.
+
+### Fixed: `rwv setup claude` never leaves half a settings file
+
+`rwv setup claude`, with and without `--uninstall`, wrote `~/.claude/settings.json` in
+place: a kill or a full disk in that moment left part of the file, or none of it. It
+now writes a new file beside it and puts that in its place at once, so you have the old
+settings or the new ones, whole. The file keeps its permissions, and where
+`settings.json` is a link, as to a folder of dotfiles, the link stays and the file it
+leads to is the one replaced. That file's folder has to be writable for this.
 
 ## 0.28.2
 
