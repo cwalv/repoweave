@@ -74,6 +74,17 @@ pub trait Untouched {
         path: &str,
     ) -> Result<Vec<Option<Vec<u8>>>, VcsError>;
 
+    /// The values recorded under `key` by `commit` and all before it, of those
+    /// that change the file at `path`. A history the store has only a part of is
+    /// an error.
+    fn annotated_up_to(
+        &self,
+        at: &CheckoutAt,
+        commit: &CommitId,
+        path: &str,
+        key: &str,
+    ) -> Result<Vec<String>, VcsError>;
+
     /// Those of `ids` that `store` has now.
     fn held(&self, store: &StoreAt, ids: &[CommitId]) -> Result<Vec<CommitId>, VcsError>;
 }

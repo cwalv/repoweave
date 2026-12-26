@@ -11,7 +11,7 @@ use crate::integration::{
 use crate::manifest::{IntegrationConfig, LockFile, Manifest, ProjectName, RepoPath};
 use crate::path_spelling::native_relative;
 use crate::repin::{self, Repin};
-use crate::vcs::{CommitId, Range, Recorded, Vcs, VcsError};
+use crate::vcs::{CommitId, Recorded, Vcs, VcsError};
 use crate::workspace::{project_dir, WorkspaceSession};
 use anyhow::Context;
 use serde_json::Value;
@@ -96,9 +96,13 @@ impl<'a> ProjectFiles<'a> {
         } = self.vcs.untouched().recorded(&self.at, path)?;
         let file = self.on_disk(path)?;
         let mut pieces = Vec::new();
-        for (kind, content) in kinds.into_iter().zip([committed, next, file]) {
+        let contents = [committed, next, file];
+        for (kind, content) in kinds.into_iter().zip(&contents) {
             match self.pieces(path, content.as_deref())? {
                 Some(read) => pieces.push((kind, read)),
+                None if path == LockFile::FILE_NAME => {
+                    return Ok(Parts::Whole(with_marks_told(whole, contents)))
+                }
                 None => return Ok(of.clone()),
             }
         }
@@ -456,15 +460,11 @@ impl<'a> ProjectFiles<'a> {
         &self,
         commit: CommitId,
     ) -> Result<BTreeSet<(RepoPath, CommitId)>, VcsError> {
-        let commits = self.vcs.open_store(&self.at.0)?.history().commits(&Range {
-            to: vec![commit],
-            touching: vec![LockFile::FILE_NAME.to_owned()],
-            ..Range::default()
-        })?;
-        Ok(commits
-            .iter()
-            .flat_map(|commit| commit.annotation_values(repin::KEY))
-            .filter_map(Repin::parse)
+        let untouched = self.vcs.untouched();
+        let lock = LockFile::FILE_NAME;
+        let repins = untouched.annotated_up_to(&self.at, &commit, lock, repin::KEY)?;
+        let repins = repins.iter().filter_map(|repin| Repin::parse(repin));
+        Ok(repins
             .filter(|repin| repin.verb == repin::MEMBER_PIN)
             .map(|repin| (repin.member, repin.to))
             .collect())
@@ -504,6 +504,32 @@ fn folder_with(path: &str, content: Option<&[u8]>) -> anyhow::Result<tempfile::T
             .with_context(|| format!("failed to write {}", full.display()))?;
     }
     Ok(folder)
+}
+
+/// `versions` of a lock, each text told that has conflict marks. No line of a
+/// lock that reads begins as a mark does.
+fn with_marks_told(versions: &Versions, contents: [Option<Vec<u8>>; 3]) -> Versions {
+    let is_mark = |line: &[u8]| {
+        let marks = [b"<<<<<<<", b"=======", b">>>>>>>"];
+        marks.iter().any(|mark| line.starts_with(*mark))
+    };
+    let [committed, staged, file] =
+        contents.map(|text| text.is_some_and(|text| text.split(|b| *b == b'\n').any(is_mark)));
+    let told = |text: &Text, has_marks: bool| Text {
+        kind: match has_marks {
+            true => TextKind::Conflicted,
+            false => text.kind,
+        },
+        digest: text.digest.clone(),
+    };
+    Versions {
+        committed: versions.committed.as_ref().map(|t| told(t, committed)),
+        staged: match &versions.staged {
+            Staged::Text(text) => Staged::Text(told(text, staged)),
+            other => other.clone(),
+        },
+        file: versions.file.as_ref().map(|t| told(t, file)),
+    }
 }
 
 /// Each member's entry in a lock, `None` where it doesn't read as one.
@@ -778,6 +804,23 @@ mod tests {
             }
         }
 
+        /// What kind of text the commit, the index and the folder have of a
+        /// file that wasn't split.
+        fn kinds(&self, path: &str) -> [Option<TextKind>; 3] {
+            let Some(PathTexts::Compared {
+                versions: Parts::Whole(versions),
+                ..
+            }) = self.differing().remove(path)
+            else {
+                panic!("{path} was split")
+            };
+            let staged = match versions.staged {
+                Staged::Text(text) => Some(text),
+                _ => None,
+            };
+            [versions.committed, staged, versions.file].map(|text| text.map(|text| text.kind))
+        }
+
         fn file(&self, path: &str) -> Written {
             Written::File(PathAt {
                 checkout: CheckoutAt(self.dir()),
@@ -963,17 +1006,64 @@ mod tests {
             .collect();
         assert_eq!((rwvs.len(), changed), (2, vec![&lib]));
 
-        write(&project.dir(), "rwv.lock", "<<<<<<< ours\n");
-        assert!(matches!(
-            project.differing()["rwv.lock"],
-            PathTexts::Compared {
-                versions: Parts::Whole(_),
-                ..
-            }
-        ));
+        write(&project.dir(), "rwv.lock", "no lock\n");
+        let kinds = [TextKind::File; 3].map(Some);
+        assert_eq!(project.kinds("rwv.lock"), kinds);
         project
             .last_wrote(&project.region("rwv.lock", lib))
             .unwrap_err();
+    }
+
+    #[test]
+    fn a_lock_with_conflict_marks_says_so_after_git_was_told_it_is_settled_too() {
+        let project = Project::new();
+        write(
+            &project.dir(),
+            "rwv.lock",
+            &lock(&[pin_of(&"1".repeat(40))]),
+        );
+        project.commit_all();
+        let settled = Some(TextKind::File);
+        let marks = Some(TextKind::Conflicted);
+        for of_one in ["<<<<<<< ours\n", "{\n=======\r\n}\n", "}\n>>>>>>> theirs\n"] {
+            write(&project.dir(), "rwv.lock", of_one);
+            assert_eq!(project.kinds("rwv.lock"), [settled, settled, marks]);
+            git(&project.dir(), &["add", "rwv.lock"]);
+            assert_eq!(project.kinds("rwv.lock"), [settled, marks, marks]);
+            git(&project.dir(), &["reset", "-q"]);
+        }
+    }
+
+    #[test]
+    fn whether_a_person_named_a_pin_is_unread_where_the_history_is_not_all_here() {
+        let project = Project::new();
+        let pins = ["1", "2", "3"].map(|one| lock(&[pin_of(&one.repeat(40))]));
+        for pins in &pins {
+            commit(&project.dir(), "rwv.lock", pins);
+        }
+        let from = project.root.path().join("from");
+        std::fs::rename(project.dir(), &from).unwrap();
+        for key in ["uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"] {
+            git(&from, &["config", key, "true"]);
+        }
+        let pin = project.region("rwv.lock", Region::Pin(RepoPath::new(LIB).unwrap()));
+        let url = format!("file://{}", from.display());
+        for (how, reads) in [
+            ("--no-tags", true),
+            ("--filter=tree:0", false),
+            ("--depth=2", false),
+        ] {
+            let dir = project.dir();
+            git(
+                project.root.path(),
+                &["clone", "-q", how, &url, dir.to_str().unwrap()],
+            );
+            let before = everything_below(project.root.path());
+            let last = project.last_wrote(&pin);
+            assert_eq!(last.is_ok(), reads, "{how}: {last:?}");
+            assert_eq!(everything_below(project.root.path()), before, "{how}");
+            std::fs::rename(&dir, project.root.path().join(how)).unwrap();
+        }
     }
 
     #[test]

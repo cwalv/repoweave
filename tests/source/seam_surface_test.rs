@@ -76,6 +76,7 @@ const SEAM: &[Trait] = &[
             ("branch_moved", Designed),
             ("submodule_recorded", Designed),
             ("texts_at", Designed),
+            ("annotated_up_to", Designed),
             ("held", Designed),
         ],
     ),

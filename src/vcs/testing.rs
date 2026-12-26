@@ -727,6 +727,16 @@ impl crate::vcs::Untouched for FakeVcs {
         unsupported("texts_at")
     }
 
+    fn annotated_up_to(
+        &self,
+        _at: &crate::whose::change::CheckoutAt,
+        _commit: &CommitId,
+        _path: &str,
+        _key: &str,
+    ) -> Result<Vec<String>, VcsError> {
+        unsupported("annotated_up_to")
+    }
+
     fn held(
         &self,
         _store: &crate::whose::change::StoreAt,

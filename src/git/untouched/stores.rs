@@ -416,6 +416,43 @@ pub(super) fn texts_at(
     Ok(texts)
 }
 
+pub(super) fn annotated_up_to(
+    at: &Path,
+    commit: &CommitId,
+    path: &str,
+    key: &str,
+) -> Result<Vec<String>, VcsError> {
+    let store = store_read_at(at).ok_or_else(|| VcsError::unreadable(at, "it has no store"))?;
+    let store = store.as_path();
+    // Git takes a commit whose parents weren't fetched for a first one.
+    let cut = store.join("shallow");
+    if metadata_of(&cut)?.is_some() {
+        let cut = std::fs::read_to_string(&cut).map_err(read_failed(&cut))?;
+        let first = answered(&["rev-list", "--max-parents=0", commit.as_str()], store)?;
+        let first = String::from_utf8_lossy(&first).into_owned();
+        if let Some(cut) = first.lines().find(|id| cut.lines().any(|cut| cut == *id)) {
+            let why = format!("it has none of the history before {cut}");
+            return Err(VcsError::unreadable(store, why));
+        }
+    }
+    let format = format!("--format=%(trailers:key={key},valueonly,unfold)");
+    let args = [
+        "-c",
+        "log.showSignature=false",
+        "--literal-pathspecs",
+        "log",
+        "--no-color",
+        "--full-history",
+        &format,
+        commit.as_str(),
+        "--",
+        path,
+    ];
+    let values = String::from_utf8_lossy(&answered(&args, store)?).into_owned();
+    let values = values.lines().filter(|value| !value.is_empty());
+    Ok(values.map(str::to_owned).collect())
+}
+
 /// Those of `ids` the store has, without asking a remote for the others.
 pub(super) fn held(store: &Path, ids: &[CommitId]) -> Result<Vec<CommitId>, VcsError> {
     let names: Vec<&str> = ids.iter().map(CommitId::as_str).collect();

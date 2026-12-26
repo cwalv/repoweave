@@ -82,6 +82,16 @@ impl Untouched for GitVcs {
         stores::texts_at(&store.0, commits, path)
     }
 
+    fn annotated_up_to(
+        &self,
+        at: &CheckoutAt,
+        commit: &CommitId,
+        path: &str,
+        key: &str,
+    ) -> Result<Vec<String>, VcsError> {
+        stores::annotated_up_to(&at.0, commit, path, key)
+    }
+
     fn held(&self, store: &StoreAt, ids: &[CommitId]) -> Result<Vec<CommitId>, VcsError> {
         stores::held(&store.0, ids)
     }
