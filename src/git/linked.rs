@@ -769,12 +769,13 @@ fn bring_back(registration: &Path, checkout: &Path) -> Result<Repaired, VcsError
     if registration.join("locked").exists() {
         return Ok(Repaired::Left(RegistrationPrune::Locked));
     }
-    let git = |args: &[&str]| in_store(registration, registration, args);
+    let index = registration.join("index");
+    let git = |args: &[&str]| in_store(registration, &index, registration, args);
     let head = git(&["rev-parse", "--verify", "-q", "HEAD^{commit}"]).ok();
     let log = std::fs::read_to_string(registration.join("logs/HEAD")).unwrap_or_default();
     let logged = log.lines().last().and_then(|line| line.split(' ').nth(1));
     let logged = logged.filter(|at| git(&["cat-file", "-e", &format!("{at}^{{commit}}")]).is_ok());
-    let has_index = registration.join("index").is_file() && git(&["ls-files", "-u"]).is_ok();
+    let has_index = index.is_file() && git(&["ls-files", "-u"]).is_ok();
     if !has_index || head.is_none() && logged.is_none() {
         return Ok(Repaired::NoRecord);
     }
@@ -803,15 +804,24 @@ fn bring_back(registration: &Path, checkout: &Path) -> Result<Repaired, VcsError
 /// Write into `dir`, which is to stand at `at`, the files `git_dir` has marked
 /// for the next commit, and link it; the same for each submodule kept there.
 fn write_out(git_dir: &Path, at: &CanonicalPath, dir: &Path) -> Result<(), VcsError> {
+    // Git works on a copy: a lock a killed git left on the index stops nothing.
+    let (index, copy) = (git_dir.join("index"), git_dir.join("index.rwv-relink"));
+    if !index.is_file() {
+        return Ok(());
+    }
     std::fs::create_dir_all(dir).map_err(io(format!("failed to create {}", dir.display())))?;
-    let git = |args: &[&str]| in_store(git_dir, dir, args);
-    git(&["checkout-index", "--all", "--quiet"])?;
+    let _ = std::fs::remove_file(git_dir.join("index.rwv-relink.lock"));
+    std::fs::copy(&index, &copy).map_err(io(format!("failed to read {}", index.display())))?;
+    let git = |args: &[&str]| in_store(git_dir, &copy, dir, args);
+    git(&["checkout-index", "--index", "--all", "--quiet"])?;
     let no_hooks = format!("core.hooksPath={}", git_dir.display());
     for path in git(&["diff", "--name-only", "--diff-filter=U", "-z"])?.split_terminator('\0') {
         let path = format!(":(literal){path}");
         // Git writes no conflict where one side deleted the file.
         let _ = git(&["-c", &no_hooks, "checkout", "--merge", "--", &path]);
     }
+    crate::test_pause::point("bring-back-written");
+    std::fs::rename(&copy, &index).map_err(io(format!("failed to write {}", index.display())))?;
     link(git_dir, dir)?;
     for store in super::module_stores(&git_dir.join("modules")) {
         let files = GitVcs::run_trimmed(["config", "--file", "config", "core.worktree"], &store);
@@ -826,9 +836,13 @@ fn write_out(git_dir: &Path, at: &CanonicalPath, dir: &Path) -> Result<(), VcsEr
     Ok(())
 }
 
-fn in_store(git_dir: &Path, files: &Path, args: &[&str]) -> Result<String, VcsError> {
-    let (dir, tree) = (git_dir.to_string_lossy(), files.to_string_lossy());
-    let env = [("GIT_DIR", &*dir), ("GIT_WORK_TREE", &*tree)];
+fn in_store(git_dir: &Path, index: &Path, files: &Path, args: &[&str]) -> Result<String, VcsError> {
+    let [dir, index, tree] = [git_dir, index, files].map(Path::to_string_lossy);
+    let env = [
+        ("GIT_DIR", &*dir),
+        ("GIT_INDEX_FILE", &*index),
+        ("GIT_WORK_TREE", &*tree),
+    ];
     let out = GitVcs::run_bytes_in(args, files, &[], &env)?;
     Ok(String::from_utf8_lossy(&out).trim_end().to_owned())
 }

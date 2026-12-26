@@ -458,6 +458,102 @@ fn what_was_staged_in_a_deleted_checkout_comes_back() {
     );
 }
 
+/// Files committed with LF are written back with CRLF, another size than the
+/// index has of them.
+#[test]
+fn a_checkout_brought_back_with_other_line_endings_reads_as_it_did() {
+    for is_split in [false, true] {
+        reads_as_it_did_with_other_line_endings(is_split);
+    }
+}
+
+fn reads_as_it_did_with_other_line_endings(is_split: bool) {
+    let was = std::cell::RefCell::new(String::new());
+    brought_back(
+        |w| {
+            let at = w.checkout();
+            common::LineEndings::Converted.pin(&at);
+            if is_split {
+                common::git_in(&at, &["config", "core.splitIndex", "true"]);
+            }
+            std::fs::create_dir(at.join("sub")).unwrap();
+            for file in ["keep", "mod", "del", "skipped", "sub/a", "sub/b"] {
+                stage(&at, file, "one\ntwo\n");
+            }
+            stage(&at, "sub/.gitattributes", "a eol=crlf\nb eol=lf\n");
+            common::git_in(&at, &["commit", "--quiet", "-m", "files"]);
+            stage(&at, "mod", "three\n");
+            stage(&at, "add", "four\n");
+            common::git_in(&at, &["rm", "--quiet", "del"]);
+            std::fs::write(at.join("intended"), "").unwrap();
+            common::git_in(&at, &["add", "--intent-to-add", "intended"]);
+            common::git_in(&at, &["update-index", "--skip-worktree", "skipped"]);
+            std::fs::remove_file(at.join("skipped")).unwrap();
+            was.replace(status(&at));
+        },
+        |_| {},
+        |w, said| {
+            let at = w.checkout();
+            assert_eq!(status(&at), *was.borrow(), "{said}");
+            // raw bytes: the line endings are what is asserted
+            let bytes = |file: &str| std::fs::read(at.join(file)).unwrap();
+            assert_eq!(bytes("keep"), b"one\r\ntwo\r\n");
+            assert_eq!(bytes("sub/a"), b"one\r\ntwo\r\n");
+            assert_eq!(bytes("sub/b"), b"one\ntwo\n");
+            assert!(!at.join("skipped").exists());
+            common::git_in(&at, &["rm", "--quiet", "--cached", "intended"]);
+            common::git_in(&at, &["commit", "--quiet", "-m", "staged"]);
+            std::fs::remove_file(at.join("intended")).unwrap();
+            common::git_in(&at, &["update-index", "--no-skip-worktree", "skipped"]);
+            common::git_in(&at, &["checkout", "--", "skipped"]);
+            rwv(&w.workweave, &["lock", "--commit"]);
+        },
+    );
+}
+
+/// A git killed in the checkout leaves its lock on the index in the record.
+#[test]
+fn a_lock_a_killed_git_left_on_the_index_does_not_keep_a_checkout_away() {
+    let record = std::cell::RefCell::new(PathBuf::new());
+    brought_back(
+        |w| {
+            stage(&w.checkout(), "new", "staged\n");
+            let dir = common::git_in(w.checkout(), &["rev-parse", "--absolute-git-dir"]);
+            record.replace(dir.into());
+            std::fs::write(record.borrow().join("index.lock"), "").unwrap();
+        },
+        |_| {},
+        |w, said| {
+            assert!(record.borrow().join("index.lock").exists(), "{said}");
+            assert_eq!(status(&w.checkout()), format!("## {BRANCH}\nA  new\n"));
+        },
+    );
+}
+
+#[test]
+fn a_checkout_whose_making_again_was_killed_comes_back_by_the_next_run() {
+    for killed in [&["update"][..], &["doctor", "--fix"]] {
+        brought_back(
+            |w| stage(&w.checkout(), "new", "staged\n"),
+            |w| {
+                let mut cmd = common::rwv_std();
+                cmd.args(killed).current_dir(&w.workweave);
+                let pause = w._tmp.path().join("pause");
+                common::pause::Paused::spawn(cmd, "bring-back-written", &pause)
+                    .expect("held before the index is replaced")
+                    .kill();
+                assert!(!w.checkout().exists());
+            },
+            |w, said| {
+                let there = format!("## {BRANCH}\nA  new\n");
+                assert_eq!(status(&w.checkout()), there, "{said}");
+                let left = common::git_in(w.canonical(), &["worktree", "list", "--porcelain"]);
+                assert_eq!(left.matches("worktree ").count(), 2, "{left}");
+            },
+        );
+    }
+}
+
 #[test]
 fn a_commit_no_branch_has_in_a_deleted_checkout_comes_back() {
     let commit = std::cell::RefCell::new(String::new());
@@ -535,8 +631,9 @@ fn a_submodule_of_a_deleted_checkout_comes_back_with_what_only_it_held() {
             args.extend(add);
             common::git_in(w.checkout(), &args);
             common::git_in(w.checkout(), &["commit", "--quiet", "-m", "submodule"]);
-            let commit = ["commit", "--quiet", "--allow-empty", "-m", "only here"];
-            common::git_in(submodule(w), &commit);
+            common::LineEndings::Converted.pin(&submodule(w));
+            stage(&submodule(w), "file", "one\ntwo\n");
+            common::git_in(submodule(w), &["commit", "--quiet", "-m", "only here"]);
             stage(&submodule(w), "new", "staged\n");
             was.replace(stands(&submodule(w)));
         },

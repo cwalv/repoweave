@@ -3546,6 +3546,13 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "only cherry-pick copies the project's files.",
     },
     Row {
+        point: "bring-back-written",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "passed only where a checkout whose directory was deleted by hand is made again from the store's record of it, which no shape has; the verb run again finishes it, held by tests/weave/workweave_relink_test.rs.",
+    },
+    Row {
         point: "claim-held",
         cells: &[],
         same_as: &[],
