@@ -6,7 +6,7 @@ use super::change::{
 };
 use super::facts::{
     unread, AtPath, Brings, Folder, Integration, LastWrote, Parts, PathTexts, RootEntry, Staged,
-    Standing, Texts, Versions, WhyUnread, WouldWrite, Writes, Written,
+    Standing, TextKind, Texts, Versions, WhyUnread, WouldWrite, Writes, Written,
 };
 use super::{Doubt, Found, Hold, Kept, List, Noted, Persons, Seen};
 use crate::manifest::{LockFile, Manifest};
@@ -174,6 +174,10 @@ impl List<'_> {
         manner: Manner,
     ) -> Result<(), Doubt> {
         if let Some(PathTexts::Compared { versions, .. }) = self.text_at(found, at)? {
+            if is_unsettled_lock(at, versions) && !manner.all_is_the_persons {
+                found.held.push(Hold::Unsettled(at.clone()));
+                return Ok(());
+            }
             let versions = manner.standing_versions(versions, brings);
             if versions.any(&|part| is_written(brings, part), Versions::staged_alone) {
                 found.keep(Persons::StagedText(at.clone()));
@@ -260,9 +264,17 @@ impl List<'_> {
         manner: Manner,
         goes: &dyn Fn(Option<&Region>) -> bool,
     ) -> Result<(), Doubt> {
+        let is_unsettled = is_unsettled_lock(at, versions);
+        if is_unsettled && !manner.all_is_the_persons {
+            found.held.push(Hold::Unsettled(at.clone()));
+            return Ok(());
+        }
         match versions {
             Parts::Whole(versions) => {
-                let owner = self.owner(&Written::File(at.clone()), versions)?;
+                let owner = match is_unsettled {
+                    true => Owner::Persons,
+                    false => self.owner(&Written::File(at.clone()), versions)?,
+                };
                 self.part_goes(found, at, versions, hidden, manner, owner);
             }
             Parts::Split { rwvs, rest } => {
@@ -423,7 +435,7 @@ impl List<'_> {
             }
             Some(PathTexts::Compared { hidden, versions }) => (*hidden, versions),
         };
-        if versions.any(&|_| true, |part| part.staged == Staged::Unsettled) {
+        if versions.any(&|_| true, Versions::is_unsettled) {
             found.held.push(Hold::Unsettled(at.clone()));
             return Ok(());
         }
@@ -508,6 +520,13 @@ impl List<'_> {
     }
 
     fn pin(&self, found: &mut Found, at: &RegionAt, deed: &RegionDeed) -> Result<(), Doubt> {
+        let texts = self.text_at(found, &at.file)?;
+        if let Some(PathTexts::Compared { versions, .. }) = texts {
+            if is_unsettled_lock(&at.file, versions) {
+                found.held.push(Hold::Unsettled(at.file.clone()));
+                return Ok(());
+            }
+        }
         match deed {
             RegionDeed::FollowsCopy(to) => {
                 found.named.push(Noted::PinFollows {
@@ -519,16 +538,12 @@ impl List<'_> {
             RegionDeed::Goes | RegionDeed::IntoCommit => return Ok(()),
             RegionDeed::WritesOver | RegionDeed::Repaired => {}
         }
-        let versions = match self.text_at(found, &at.file)? {
+        let versions = match texts {
             Some(PathTexts::Compared {
                 hidden,
                 versions: Parts::Whole(versions),
             }) => {
                 let at = at.file.clone();
-                if versions.staged == Staged::Unsettled {
-                    found.held.push(Hold::Unsettled(at));
-                    return Ok(());
-                }
                 match self.owner(&Written::File(at.clone()), versions)? {
                     Owner::AsCommitted | Owner::Rwvs => {}
                     Owner::RwvsChanged | Owner::Persons => {
@@ -541,10 +556,6 @@ impl List<'_> {
             Some(PathTexts::Compared { versions, .. }) => versions.region(&at.region),
             _ => None,
         };
-        if versions.is_some_and(|pin| pin.staged == Staged::Unsettled) {
-            found.held.push(Hold::Unsettled(at.file.clone()));
-            return Ok(());
-        }
         let by_word = self.is_set_by_word(at, versions)?;
         if by_word && self.words.regions.contains(at) {
             found.named.push(Noted::PinGoes(at.clone()));
@@ -612,6 +623,10 @@ fn is_written(brings: Option<&Parts<Brings>>, part: Option<&Region>) -> bool {
 fn unread_path(at: &PathAt, why: &str) -> Doubt {
     let why = WhyUnread::CouldNotRead(format!("{}: {why}", at.path));
     unread::<Texts>(&at.checkout, why).into()
+}
+
+fn is_unsettled_lock(at: &PathAt, versions: &Parts<Versions>) -> bool {
+    at.path == LockFile::FILE_NAME && versions.any(&|_| true, Versions::is_unsettled)
 }
 
 fn is_an_input(at: &PathAt) -> bool {
@@ -727,6 +742,18 @@ impl Versions {
         }
     }
 
+    /// It has both sides of a conflict, whether git was told that it's settled
+    /// or not.
+    fn is_unsettled(&self) -> bool {
+        let staged = match &self.staged {
+            Staged::Nothing => None,
+            Staged::Text(text) => Some(text),
+            Staged::Unsettled => return true,
+        };
+        let mut texts = staged.into_iter().chain(&self.file);
+        texts.any(|text| text.kind == TextKind::Conflicted)
+    }
+
     fn is_tracked(&self) -> bool {
         self.committed.is_some() || self.staged != Staged::Nothing
     }
@@ -745,7 +772,7 @@ impl Versions {
 #[cfg(test)]
 mod tests {
     use super::super::change::{Change, CheckoutDeed, Leaving, RootAt, Words};
-    use super::super::facts::{Digest, Facts, RepositoriesInside, RootEntries};
+    use super::super::facts::{Digest, Facts, RepositoriesInside, RootEntries, Text};
     use super::super::fixture::*;
     use super::super::{Kept, Verdict};
     use super::*;
@@ -1764,6 +1791,102 @@ mod tests {
             pin_written(&facts, &no_word()),
             held([Hold::Unsettled(at("rwv.lock"))])
         );
+    }
+
+    /// A lock with both sides of a conflict, to be settled yet and handed to
+    /// git with its marks.
+    fn unsettled_locks() -> [PathTexts; 2] {
+        let marks = Text {
+            kind: TextKind::Conflicted,
+            ..text("marks")
+        };
+        [Staged::Unsettled, Staged::Text(marks.clone())].map(|staged| PathTexts::Compared {
+            hidden: false,
+            versions: Parts::Whole(Versions {
+                committed: Some(text("old")),
+                staged,
+                file: Some(marks.clone()),
+            }),
+        })
+    }
+
+    #[test]
+    fn an_unsettled_lock_is_held_whatever_is_done_to_it_and_whatever_was_said() {
+        let of_a_pin = [
+            RegionDeed::WritesOver,
+            RegionDeed::Repaired,
+            RegionDeed::Goes,
+            RegionDeed::IntoCommit,
+            RegionDeed::FollowsCopy(commit(NEXT)),
+        ]
+        .map(|deed| Change::Region(part("rwv.lock", pin()), deed));
+        let of_the_file = [
+            PathDeed::WritesOver(Over::Aligned),
+            PathDeed::WritesOver(Over::FastForward),
+            PathDeed::WritesOver(Over::Replay),
+            PathDeed::ToolWrites,
+            PathDeed::Goes,
+            PathDeed::Repaired,
+            PathDeed::IntoCommit(Takes::AsItStands),
+            PathDeed::IntoCommit(Takes::OwnChange),
+            PathDeed::IntoCommit(Takes::ToolOutput {
+                ran_in_this_run: true,
+            }),
+        ]
+        .map(|deed| path("rwv.lock", deed));
+        let of_the_checkout = [
+            goes(Leaving::WithItsWorkweave),
+            Change::Checkout(app(), CheckoutDeed::HandedToGit),
+        ];
+        let words = Words {
+            paths: BTreeSet::from([at("rwv.lock")]),
+            regions: BTreeSet::from([part("rwv.lock", pin())]),
+            ..word_for_edits()
+        };
+        let changes = of_a_pin.into_iter().chain(of_the_file);
+        let changes: Vec<Change> = changes.chain(of_the_checkout).collect();
+        let mut others = Vec::new();
+        for lock in unsettled_locks() {
+            for standing in [Standing::File, Standing::SameBytes] {
+                let mut facts = holding([("rwv.lock", lock.clone())]);
+                let brought = Parts::Whole(brings("old", "new"));
+                writes(&mut facts, "rwv.lock", brought, standing);
+                let file = Written::File(at("rwv.lock"));
+                let own = WouldWrite::RwvsOwn { now: None };
+                facts.would_write.read(file.clone(), own);
+                facts.last_wrote.read(file, LastWrote::NoRecord);
+                let region = Written::Region(part("rwv.lock", pin()));
+                facts.last_wrote.read(region, LastWrote::NoRecord);
+                for change in &changes {
+                    for words in [&no_word(), &words] {
+                        let verdict = one(&facts, change.clone(), words);
+                        if verdict != held([Hold::Unsettled(at("rwv.lock"))]) {
+                            others.push(format!("{change:?}: {verdict:?}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(others.is_empty(), "{}", others.join("\n"));
+    }
+
+    #[test]
+    fn on_the_way_back_an_unsettled_lock_is_kept_and_written() {
+        for lock in unsettled_locks() {
+            let mut facts = holding([("rwv.lock", lock)]);
+            let brought = Parts::Whole(brings("old", "new"));
+            writes(&mut facts, "rwv.lock", brought, Standing::File);
+            let file = Written::File(at("rwv.lock"));
+            let own = WouldWrite::RwvsOwn { now: None };
+            facts.would_write.read(file.clone(), own);
+            let of_the_marks = LastWrote::Content(Digest::of(b"marks"));
+            facts.last_wrote.read(file, of_the_marks);
+            let back = PathDeed::WritesOver(Over::WayBack);
+            assert_eq!(
+                one(&facts, path("rwv.lock", back), &no_word()),
+                keep([persons_edit("rwv.lock")])
+            );
+        }
     }
 
     #[test]

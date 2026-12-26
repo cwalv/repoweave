@@ -127,6 +127,8 @@ pub enum TextKind {
     File,
     Program,
     Link,
+    /// A file in which both sides of a conflict stand between marks.
+    Conflicted,
     /// The commit a submodule stands at, which is all its parent records of it.
     Submodule,
 }

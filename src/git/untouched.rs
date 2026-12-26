@@ -972,7 +972,7 @@ fn store_ids(
                 link_ids.extend(at.recorded().map(|(entry, _)| entry.id.as_str()));
                 links.push(read);
             }
-            TextKind::Submodule => {}
+            TextKind::Submodule | TextKind::Conflicted => {}
         }
     }
     let recorded = contents_of(dir, &link_ids)?;
