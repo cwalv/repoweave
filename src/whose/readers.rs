@@ -829,7 +829,7 @@ mod tests {
     }
 
     #[test]
-    fn a_text_the_store_lacks_is_unread_and_not_absent() {
+    fn a_text_the_store_lacks_is_unread_and_no_remote_is_asked_for_it() {
         let weave = Weave::new();
         let id = git(&weave.feat(), &["rev-parse", "HEAD:a"]);
         write(&weave.feat(), "a", "mine\n");
@@ -850,6 +850,9 @@ mod tests {
             &["config", "uploadpack.allowAnySHA1InWant", "true"],
         );
         std::fs::remove_file(object).unwrap();
+        let differing = weave.differing();
+        assert!(matches!(differing["a"], PathTexts::CouldNotRead(_)));
+
         let config = |key, value| git(&weave.clone_dir(), &["config", key, value]);
         config("remote.lender.url", lender.to_str().unwrap());
         config("remote.lender.promisor", "true");
@@ -857,8 +860,7 @@ mod tests {
         config("extensions.partialClone", "lender");
 
         let before = everything_below(weave.root.path());
-        let differing = weave.differing();
-        assert!(matches!(differing["a"], PathTexts::CouldNotRead(_)));
+        weave.texts().unwrap_err();
         assert_eq!(everything_below(weave.root.path()), before);
         assert_eq!(git(&weave.feat(), &["cat-file", "blob", &id]), "a");
     }

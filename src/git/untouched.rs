@@ -48,8 +48,7 @@ fn output(args: &[&str], dir: &Path, input: &[u8]) -> Result<Output, VcsError> {
         .args(["-c", "core.fsmonitor=false"])
         .args(Argv::from(args.iter().copied()))
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        // A git too old for that fetches, but by no protocol.
+        // It fetches an object a partial clone lacks, but by no protocol.
         .env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_CEILING_DIRECTORIES", ceiling.as_str())
         .current_dir(dir)
