@@ -44,6 +44,7 @@ use crate::state_file::{StateFile, StatePath};
 use crate::workweave_index;
 use anyhow::Context;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 /// File name of the rwv-owned digest state file, written in the same
@@ -81,24 +82,69 @@ pub enum OwnedDigestCheck {
 /// state file records. Text is hashed with its line endings as LF, so a
 /// checkout under `core.autocrlf=true` holding the generation with CRLF
 /// matches it.
-pub(crate) fn owned_digest(content: &[u8]) -> String {
-    match std::str::from_utf8(content) {
-        Ok(text) => exact_digest(text.replace("\r\n", "\n").as_bytes()),
-        Err(_) => exact_digest(content),
-    }
+pub(crate) fn owned_digest(mut content: &[u8]) -> String {
+    let digests = digests_of(&mut content);
+    digests.expect("memory always reads").0
 }
 
-/// [`owned_digest`] of the very bytes, their line endings as they stand.
-pub(crate) fn exact_digest(content: &[u8]) -> String {
+/// [`owned_digest`] of all `content` holds, read piece by piece, and the same
+/// of the very bytes, their line endings as they stand.
+pub(crate) fn digests_of(content: &mut dyn Read) -> std::io::Result<(String, String)> {
     use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(content);
-    let mut hex = String::with_capacity(7 + digest.len() * 2);
-    hex.push_str("sha256:");
-    for b in digest {
-        use std::fmt::Write;
-        let _ = write!(hex, "{b:02x}");
+    let (mut as_text, mut exact) = (Sha256::new(), Sha256::new());
+    let mut is_text = true;
+    let mut piece = vec![0; 64 * 1024];
+    // What of the piece waits for the next: a character cut in two, or a CR.
+    let mut waiting = 0;
+    loop {
+        let read = match content.read(&mut piece[waiting..]) {
+            Ok(read) => read,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        let filled = waiting + read;
+        exact.update(&piece[waiting..filled]);
+        if is_text {
+            let text = match std::str::from_utf8(&piece[..filled]) {
+                Ok(text) => text,
+                Err(e) if e.error_len().is_none() && read > 0 => {
+                    let whole = &piece[..e.valid_up_to()];
+                    std::str::from_utf8(whole).expect("it was found valid up to there")
+                }
+                Err(_) => {
+                    is_text = false;
+                    ""
+                }
+            };
+            let text = match read {
+                0 => text,
+                _ => text.strip_suffix('\r').unwrap_or(text),
+            };
+            as_text.update(text.replace("\r\n", "\n").as_bytes());
+            let hashed = text.len();
+            piece.copy_within(hashed..filled, 0);
+            waiting = filled - hashed;
+        }
+        if !is_text {
+            waiting = 0;
+        }
+        if read == 0 {
+            break;
+        }
     }
-    hex
+    let spelled = |hasher: Sha256| {
+        let mut hex = "sha256:".to_owned();
+        for b in hasher.finalize() {
+            use std::fmt::Write;
+            let _ = write!(hex, "{b:02x}");
+        }
+        hex
+    };
+    let exact = spelled(exact);
+    Ok(match is_text {
+        true => (spelled(as_text), exact),
+        false => (exact.clone(), exact),
+    })
 }
 
 /// One ledger entry: the digest of the content rwv accepted, and — when rwv
@@ -1193,6 +1239,44 @@ mod tests {
         let binary_crlf = [0xff, b'\r', b'\n'];
         let binary_lf = [0xff, b'\n'];
         assert_ne!(owned_digest(&binary_crlf), owned_digest(&binary_lf));
+    }
+
+    #[test]
+    fn a_digest_is_the_same_however_the_content_is_cut_into_pieces() {
+        struct ByteByByte<'a>(&'a [u8]);
+        impl Read for ByteByByte<'_> {
+            fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+                let one = into.len().min(1);
+                self.0.read(&mut into[..one])
+            }
+        }
+        let sha = |bytes: &[u8]| {
+            use sha2::{Digest, Sha256};
+            format!("sha256:{:x}", Sha256::digest(bytes))
+        };
+        let texts: [(&[u8], &[u8]); 7] = [
+            (b"", b""),
+            (b"a\r\nb\r\n", b"a\nb\n"),
+            (b"a\r\r\nb\r", b"a\r\nb\r"),
+            (
+                "\u{fc}\u{20ac}\u{1f41f}\r\n".as_bytes(),
+                "\u{fc}\u{20ac}\u{1f41f}\n".as_bytes(),
+            ),
+            (b"a\r\n\xff\r\n", b"a\r\n\xff\r\n"),
+            (b"a\r\n\xe2\x82", b"a\r\n\xe2\x82"),
+            (b"\xc3\r\n", b"\xc3\r\n"),
+        ];
+        for (content, as_text) in texts {
+            let expected = (sha(as_text), sha(content));
+            assert_eq!(digests_of(&mut ByteByByte(content)).unwrap(), expected);
+            assert_eq!(digests_of(&mut &*content).unwrap(), expected);
+        }
+        let long = "\u{20ac}\r\n".repeat(100_000);
+        let expected = (
+            sha(long.replace("\r\n", "\n").as_bytes()),
+            sha(long.as_bytes()),
+        );
+        assert_eq!(digests_of(&mut long.as_bytes()).unwrap(), expected);
     }
 
     #[cfg(unix)]

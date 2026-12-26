@@ -533,7 +533,7 @@ mod tests {
                 let content = match () {
                     _ if meta.is_symlink() => format!("{:?}", std::fs::read_link(&path).unwrap()),
                     _ if meta.is_dir() => String::new(),
-                    _ => format!("{:?}", Digest::of_exactly(&std::fs::read(&path).unwrap())),
+                    _ => format!("{:?}", std::fs::read(&path).unwrap()),
                 };
                 if meta.is_dir() {
                     folders.push(path.clone());
@@ -854,6 +854,65 @@ mod tests {
         let differing = weave.differing();
         assert!(matches!(differing["secret"], PathTexts::CouldNotRead(_)));
         assert_eq!(differing["new"], compared(None, None, Some("new\n"), false));
+    }
+
+    #[test]
+    fn what_git_says_beside_a_whole_answer_leaves_no_path_unread() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        let of_an_attribute = "a !text=1\n!b text\n";
+        write(&feat, ".gitattributes", of_an_attribute);
+        write(&feat, "a", "mine\n");
+        let graft = git(&feat, &["rev-parse", "HEAD"]);
+        write(&weave.store().0, "info/grafts", &graft);
+        git(&feat, &["config", "--global", "trace2.normalTarget", "2"]);
+        git(&feat, &["config", "--global", "core.safecrlf", "warn"]);
+
+        let said = try_git(&feat, &["status"]).stderr;
+        assert!(!said.is_empty());
+        let old = Some("a\n");
+        let expected = [
+            ("a", compared(old, old, Some("mine\n"), false)),
+            (
+                ".gitattributes",
+                compared(None, None, Some(of_an_attribute), false),
+            ),
+        ];
+        let expected = expected.map(|(path, texts)| (path.to_owned(), texts));
+        assert_eq!(weave.differing(), BTreeMap::from(expected));
+        weave.linked().unwrap();
+        weave.only_here(&Thing::Store(weave.store())).unwrap();
+        weave.only_here(&weave.checkout()).unwrap();
+    }
+
+    #[test]
+    fn a_missing_filter_leaves_only_the_files_it_is_for_unread() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        for path in ["d.large", "e", "f.large"] {
+            commit(&feat, path, "old\n");
+        }
+        for path in ["d.large", "e", "f.large"] {
+            write(&feat, path, "mine\n");
+        }
+        write(
+            &weave.store().0,
+            "info/attributes",
+            "*.large filter=large\n",
+        );
+        let config = |key, value| git(&feat, &["config", key, value]);
+        config("filter.large.clean", "no-such-program-here");
+        let old = Some("old\n");
+        let expected = compared(old, old, Some("mine\n"), false);
+        let differing = weave.differing();
+        assert_eq!(differing["d.large"], expected);
+        assert_eq!(differing["e"], expected);
+
+        config("filter.large.required", "true");
+        let differing = weave.differing();
+        assert!(matches!(differing["d.large"], PathTexts::CouldNotRead(_)));
+        assert!(matches!(differing["f.large"], PathTexts::CouldNotRead(_)));
+        assert_eq!(differing["e"], expected);
     }
 
     #[test]

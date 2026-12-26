@@ -9,6 +9,7 @@ use crate::naming::ProjectName;
 use crate::vcs::{CommitId, HeldAlone, RawRefName, RemoteHandle, StoppedKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::io::Read;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -139,9 +140,12 @@ impl Digest {
         Self(crate::owned_state::owned_digest(content))
     }
 
-    /// Of a text that differs from another by its line ends alone.
-    pub fn of_exactly(content: &[u8]) -> Self {
-        Self(crate::owned_state::exact_digest(content))
+    /// All `content` holds, read piece by piece: as [`of`](Self::of) has it,
+    /// and of the very bytes, for a text that differs from another by its line
+    /// ends alone.
+    pub fn of_all(content: &mut dyn Read) -> std::io::Result<(Self, Self)> {
+        let (owned, exact) = crate::owned_state::digests_of(content)?;
+        Ok((Self(owned), Self(exact)))
     }
 
     pub fn recorded(digest: impl Into<String>) -> Self {

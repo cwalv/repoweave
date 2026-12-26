@@ -1,7 +1,6 @@
 //! Reads of a repository that leave every byte of it as it was.
 
 use super::argv::{Argv, GitArg};
-use super::history::Objects;
 use super::view::Layout;
 use super::{
     as_stdin_path_line, commondir_target, git_command, printed_path, same_location,
@@ -18,9 +17,9 @@ use crate::whose::facts::{
     Versions,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::{ErrorKind, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
+use std::process::{ExitStatus, Stdio};
 
 impl Untouched for GitVcs {
     fn checkout_state(
@@ -40,12 +39,45 @@ impl Untouched for GitVcs {
     }
 }
 
+/// What git answered on its two outputs, the first as `read` made of it.
+struct Answered<T> {
+    status: ExitStatus,
+    printed: T,
+    stderr: Vec<u8>,
+}
+
+/// Each place git can be set to trace to, which would be its stderr.
+const TRACES: [&str; 13] = [
+    "GIT_TRACE",
+    "GIT_TRACE_CURL",
+    "GIT_TRACE_FSMONITOR",
+    "GIT_TRACE_PACKET",
+    "GIT_TRACE_PACKFILE",
+    "GIT_TRACE_PACK_ACCESS",
+    "GIT_TRACE_PERFORMANCE",
+    "GIT_TRACE_REFS",
+    "GIT_TRACE_SETUP",
+    "GIT_TRACE_SHALLOW",
+    "GIT_TRACE2",
+    "GIT_TRACE2_EVENT",
+    "GIT_TRACE2_PERF",
+];
+
 /// Run git so that it refreshes no index, starts no file watcher, fetches no
 /// object the store lacks, and answers for no repository around a broken one.
-fn output(args: &[&str], dir: &Path, input: &[u8]) -> Result<Output, VcsError> {
-    let spawned = |e| VcsError::io(format!("failed to run git {args:?}"), e);
+fn run<T>(
+    args: &[&str],
+    dir: &Path,
+    input: &[u8],
+    read: impl FnOnce(&mut dyn BufRead) -> std::io::Result<T>,
+) -> Result<Answered<T>, VcsError> {
+    let failed_to_run = |e| VcsError::io(format!("failed to run git {args:?}"), e);
     let ceiling = GitArg::from_path(dir.parent().unwrap_or(dir), "parent directory")?;
-    let mut child = git_command()
+    let mut git = git_command();
+    for trace in TRACES {
+        git.env(trace, "0");
+    }
+    let mut child = git
         .args(["-c", "core.fsmonitor=false"])
         .args(Argv::from(args.iter().copied()))
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -58,29 +90,71 @@ fn output(args: &[&str], dir: &Path, input: &[u8]) -> Result<Output, VcsError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(spawned)?;
+        .map_err(failed_to_run)?;
     let mut stdin = child.stdin.take().expect("stdin was piped");
-    let (written, output) = std::thread::scope(|s| {
+    let stdout = child.stdout.take().expect("stdout was piped");
+    let mut errors = child.stderr.take().expect("stderr was piped");
+    let (written, printed, stderr) = std::thread::scope(|s| {
         let writer = s.spawn(move || stdin.write_all(input));
-        let output = child.wait_with_output();
-        (writer.join().expect("stdin writer panicked"), output)
+        let errors = s.spawn(move || {
+            let mut stderr = Vec::new();
+            errors.read_to_end(&mut stderr).map(|_| stderr)
+        });
+        // Git ends once this is dropped, read to its end or not.
+        let printed = read(&mut BufReader::new(stdout));
+        (
+            writer.join().expect("stdin writer panicked"),
+            printed,
+            errors.join().expect("stderr reader panicked"),
+        )
     });
-    let output = output.map_err(spawned)?;
-    if output.status.success() {
-        written.map_err(spawned)?;
+    let status = child.wait().map_err(failed_to_run)?;
+    if status.success() {
+        written.map_err(failed_to_run)?;
     }
-    Ok(output)
+    Ok(Answered {
+        status,
+        printed: printed.map_err(failed_to_run)?,
+        stderr: stderr.map_err(failed_to_run)?,
+    })
 }
 
-/// What git answered, where it read all it was asked about. Over a folder it
-/// may not open and a ref it can't read git warns, leaves it out and
-/// succeeds, so a warning is a failure here.
-fn whole(args: &[&str], dir: &Path, input: &[u8]) -> Result<Vec<u8>, VcsError> {
-    let out = output(args, dir, input)?;
-    match out.status.success() && out.stderr.is_empty() {
-        true => Ok(out.stdout),
+fn output(args: &[&str], dir: &Path, input: &[u8]) -> Result<Answered<Vec<u8>>, VcsError> {
+    run(args, dir, input, |stdout| {
+        let mut printed = Vec::new();
+        stdout.read_to_end(&mut printed).map(|_| printed)
+    })
+}
+
+/// What git answers where it fails rather than leave a thing out. What it
+/// says on stderr beside an answer is no part of it.
+fn answered(args: &[&str], dir: &Path) -> Result<Vec<u8>, VcsError> {
+    let out = output(args, dir, &[])?;
+    match out.status.success() {
+        true => Ok(out.printed),
         false => Err(failed(args, dir, &String::from_utf8_lossy(&out.stderr))),
     }
+}
+
+/// What git answers about its refs. A ref it can't read it warns of, leaves
+/// out and succeeds, so a warning is a failure here.
+fn every_ref(args: &[&str], dir: &Path) -> Result<Vec<u8>, VcsError> {
+    let out = output(args, dir, &[])?;
+    match out.status.success() && out.stderr.is_empty() {
+        true => Ok(out.printed),
+        false => Err(failed(args, dir, &String::from_utf8_lossy(&out.stderr))),
+    }
+}
+
+/// What git's status prints. A folder it may not open it warns of, leaves out
+/// and succeeds; it warns as well of settings it passes over, which leaves
+/// nothing out. So where it warns, whether everything opens is looked at here.
+fn whole_status(args: &[&str], dir: &Path) -> Result<Vec<u8>, VcsError> {
+    let out = output(args, dir, &[])?;
+    if out.status.success() && (out.stderr.is_empty() || every_folder_reads(dir).is_ok()) {
+        return Ok(out.printed);
+    }
+    Err(failed(args, dir, &String::from_utf8_lossy(&out.stderr)))
 }
 
 fn failed(args: &[&str], dir: &Path, stderr: &str) -> VcsError {
@@ -328,7 +402,7 @@ fn branch_in(private_dir: &Path) -> Result<Option<RawRefName>, VcsError> {
     let out = output(&args, private_dir, &[])?;
     match out.status.code() {
         Some(0) => {
-            let full = String::from_utf8_lossy(&out.stdout);
+            let full = String::from_utf8_lossy(&out.printed);
             GitVcs::local_branch_name_from_full_ref(full.trim(), private_dir).map(Some)
         }
         Some(1) => Ok(None),
@@ -342,7 +416,7 @@ fn branch_in(private_dir: &Path) -> Result<Option<RawRefName>, VcsError> {
 
 fn head_commit(private_dir: &Path) -> Result<CommitId, VcsError> {
     let args = ["rev-parse", "--verify", "HEAD"];
-    let printed = whole(&args, private_dir, &[])?;
+    let printed = answered(&args, private_dir)?;
     CommitId::parse(String::from_utf8_lossy(&printed).trim())
         .map_err(|e| failed(&args, private_dir, &format!("{e:#}")))
 }
@@ -434,7 +508,7 @@ impl Compared {
 fn every_difference(dir: &Path) -> Result<BTreeMap<String, PathTexts>, VcsError> {
     let mut found = BTreeMap::new();
     let mut compared = status(dir, &mut found)?;
-    let listing = whole(&["ls-files", "-v", "-s", "-z"], dir, &[])?;
+    let listing = answered(&["ls-files", "-v", "-s", "-z"], dir)?;
     for record in listing.split(|b| *b == 0).filter(|r| !r.is_empty()) {
         let unread = || failed(&["ls-files"], dir, &String::from_utf8_lossy(record));
         let tab = record.iter().position(|b| *b == b'\t').ok_or_else(unread)?;
@@ -491,7 +565,7 @@ fn status(
         // Its own files are its own checkout's to tell.
         "--ignore-submodules=dirty",
     ];
-    let printed = whole(&args, dir, &[])?;
+    let printed = whole_status(&args, dir)?;
     let mut compared = BTreeMap::new();
     for record in printed.split(|b| *b == 0).filter(|r| !r.is_empty()) {
         let unread = || failed(&args, dir, &String::from_utf8_lossy(record));
@@ -691,7 +765,7 @@ fn setting(slot: &mut Option<bool>, key: &str, dir: &Path) -> Result<bool, Strin
         return Ok(*known);
     }
     let args = ["config", "--type=bool", "--default=true", "--get", key];
-    let printed = whole(&args, dir, &[]).map_err(|e| format!("{e:#}"))?;
+    let printed = answered(&args, dir).map_err(|e| format!("{e:#}"))?;
     Ok(*slot.insert(printed.trim_ascii() == b"true"))
 }
 
@@ -718,20 +792,19 @@ fn read_at(
             _ => Ok(None),
         };
     }
-    let as_bytes = |kind, bytes: &[u8]| OnDisk {
-        text: Text {
-            kind,
-            digest: Digest::of(bytes),
-        },
-        exact: Digest::of_exactly(bytes),
+    let of = |kind, (digest, exact)| OnDisk {
+        text: Text { kind, digest },
+        exact,
         stored_as: None,
     };
     if meta.is_symlink() {
         let to = std::fs::read_link(&full).map_err(why)?;
-        let to = to.as_os_str().as_encoded_bytes();
-        return Ok(Some(as_bytes(TextKind::Link, to)));
+        let mut to = to.as_os_str().as_encoded_bytes();
+        let read = Digest::of_all(&mut to).map_err(why)?;
+        return Ok(Some(of(TextKind::Link, read)));
     }
-    let bytes = std::fs::read(&full).map_err(why)?;
+    let mut file = std::fs::File::open(&full).map_err(why)?;
+    let read = Digest::of_all(&mut file).map_err(why)?;
     let kind = match (&at.mode, recorded) {
         (Some(mode), _) => kind_of(mode),
         (None, Some(TextKind::Link)) if !setting(&mut settings.links, "core.symlinks", dir)? => {
@@ -745,7 +818,7 @@ fn read_at(
         _ if super::executable_bit_matches(&meta, true) && cfg!(unix) => TextKind::Program,
         _ => TextKind::File,
     };
-    Ok(Some(as_bytes(kind, &bytes)))
+    Ok(Some(of(kind, read)))
 }
 
 /// A submodule nobody checked out is as its parent records it.
@@ -762,7 +835,7 @@ fn submodule_at(full: &Path, at: &Compared) -> Result<Option<OnDisk>, String> {
         }
     };
     match metadata_of(&store_path_in(full)) {
-        Ok(Some(_)) => whole(&["rev-parse", "--verify", "HEAD"], full, &[])
+        Ok(Some(_)) => answered(&["rev-parse", "--verify", "HEAD"], full)
             .map(|id| Some(of(String::from_utf8_lossy(&id).trim().to_owned())))
             .map_err(|e| format!("{e:#}")),
         Ok(None) => Ok(at.next().map(|entry| of(entry.id.clone()))),
@@ -777,8 +850,7 @@ fn store_ids(
     compared: &BTreeMap<String, Compared>,
     on_disk: &mut BTreeMap<&str, Result<Option<OnDisk>, String>>,
 ) -> Result<(), VcsError> {
-    let mut asked: Vec<&mut OnDisk> = Vec::new();
-    let mut paths = String::new();
+    let mut files: Vec<&str> = Vec::new();
     let mut links: Vec<&mut OnDisk> = Vec::new();
     let mut link_ids = BTreeSet::new();
     for (path, read) in on_disk.iter_mut() {
@@ -788,30 +860,12 @@ fn store_ids(
             continue;
         }
         match read.text.kind {
-            TextKind::File | TextKind::Program => {
-                paths.push_str(&as_stdin_path_line(path));
-                paths.push('\n');
-                asked.push(read);
-            }
+            TextKind::File | TextKind::Program => files.push(path),
             TextKind::Link => {
                 link_ids.extend(at.recorded().map(|(entry, _)| entry.id.as_str()));
                 links.push(read);
             }
             TextKind::Submodule => {}
-        }
-    }
-    if !asked.is_empty() {
-        let args = ["hash-object", "--stdin-paths"];
-        let printed = whole(&args, dir, paths.as_bytes())?;
-        let ids: Vec<String> = String::from_utf8_lossy(&printed)
-            .lines()
-            .map(str::to_owned)
-            .collect();
-        if ids.len() != asked.len() {
-            return Err(failed(&args, dir, "it left a file out"));
-        }
-        for (read, id) in asked.into_iter().zip(ids) {
-            read.stored_as = Some(id);
         }
     }
     let recorded = contents_of(dir, &link_ids)?;
@@ -821,7 +875,39 @@ fn store_ids(
             .find(|(_, digest)| digest.as_ref() == Some(&read.text.digest))
             .map(|(id, _)| (*id).to_owned());
     }
+    for (path, id) in files.iter().zip(ids_of(dir, &files)?) {
+        let read = on_disk.get_mut(path).expect("each was read above");
+        match (id, read) {
+            (Ok(id), Ok(Some(read))) => read.stored_as = Some(id),
+            (Err(why), read) => *read = Err(why),
+            (Ok(_), _) => {}
+        }
+    }
     Ok(())
+}
+
+/// What git would store each file as. It ends at the first it can't tell,
+/// where a filter it needs is missing, so it's asked again for those after it.
+fn ids_of(dir: &Path, paths: &[&str]) -> Result<Vec<Result<String, String>>, VcsError> {
+    let args = ["hash-object", "--stdin-paths"];
+    let mut ids: Vec<Result<String, String>> = Vec::new();
+    while ids.len() < paths.len() {
+        let lines = paths[ids.len()..].iter();
+        let asked: String = lines
+            .map(|path| as_stdin_path_line(path).into_owned() + "\n")
+            .collect();
+        let out = output(&args, dir, asked.as_bytes())?;
+        let printed = String::from_utf8_lossy(&out.printed);
+        ids.extend(printed.lines().map(|id| Ok(id.to_owned())));
+        if out.status.success() && ids.len() != paths.len() {
+            return Err(failed(&args, dir, "it left a file out"));
+        }
+        if !out.status.success() {
+            let why = String::from_utf8_lossy(&out.stderr);
+            ids.push(Err(why.trim().to_owned()));
+        }
+    }
+    Ok(ids)
 }
 
 /// The digest of each object's content, `None` for one the store lacks.
@@ -834,21 +920,45 @@ fn contents_of<'a>(
     }
     let args = ["cat-file", "--batch"];
     let asked: String = ids.iter().map(|id| format!("{id}\n")).collect();
-    let printed = whole(&args, dir, asked.as_bytes())?;
-    let mut objects = Objects::new(&printed);
-    ids.iter()
-        .map(|id| {
-            let content = objects.next(&args, dir)?;
-            Ok((*id, content.map(|(_, body)| Digest::of(body))))
-        })
-        .collect()
+    let out = run(&args, dir, asked.as_bytes(), |stdout| {
+        let read = ids.iter().map(|id| Ok((*id, next_object(stdout)?)));
+        Ok(read.collect::<std::io::Result<_>>())
+    })?;
+    match out.status.success() {
+        true => out
+            .printed
+            .map_err(|e| failed(&args, dir, &format!("{e:#}"))),
+        false => Err(failed(&args, dir, &String::from_utf8_lossy(&out.stderr))),
+    }
+}
+
+/// The digest of the next object `cat-file --batch` prints.
+fn next_object(stdout: &mut dyn BufRead) -> std::io::Result<Option<Digest>> {
+    let mut header = String::new();
+    stdout.read_line(&mut header)?;
+    if header.ends_with(" missing\n") {
+        return Ok(None);
+    }
+    let size = header.trim_end().split(' ').nth(2);
+    let size: u64 = size.and_then(|size| size.parse().ok()).ok_or_else(|| {
+        let why = format!("an object is printed as {header:?}");
+        std::io::Error::new(ErrorKind::InvalidData, why)
+    })?;
+    let mut content = stdout.take(size);
+    let (digest, _) = Digest::of_all(&mut content)?;
+    if content.limit() > 0 {
+        return Err(ErrorKind::UnexpectedEof.into());
+    }
+    stdout.read_exact(&mut [0])?;
+    Ok(Some(digest))
 }
 
 fn store_holds(store: &Path) -> Result<StoreHolds, VcsError> {
     let handle = super::handle::open_store(store)?;
     let common_dir = handle.shared_dir().to_path_buf();
+    // Git lists the refs below a folder it may not open as none.
     every_folder_reads(&common_dir.join("refs"))?;
-    whole(&["for-each-ref", "--format=%(refname)"], &common_dir, &[])?;
+    every_ref(&["for-each-ref", "--format=%(refname)"], &common_dir)?;
     let mut view = handle.view()?;
     view.others.retain(|name, _| !is_of_one_checkout(name));
     let home = view.checkouts.iter().find(|checkout| checkout.home);
@@ -891,11 +1001,10 @@ fn is_of_one_checkout(name: &str) -> bool {
     own.iter().any(|prefix| name.starts_with(prefix))
 }
 
-/// Git lists the refs below a folder it may not open as none.
 fn every_folder_reads(folder: &Path) -> Result<(), VcsError> {
     for entry in entries_of(folder)? {
         let path = entry.path();
-        if entry.file_type().map_err(read_failed(&path))?.is_dir() {
+        if entry.metadata().map_err(read_failed(&path))?.is_dir() {
             every_folder_reads(&path)?;
         }
     }
@@ -920,7 +1029,7 @@ fn set_aside(common_dir: &Path, any: bool) -> Result<Vec<CommitId>, VcsError> {
         STASH,
         "--",
     ];
-    let printed = whole(&args, common_dir, &[])?;
+    let printed = answered(&args, common_dir)?;
     String::from_utf8_lossy(&printed)
         .lines()
         .map(|id| CommitId::parse(id).map_err(|e| failed(&args, common_dir, &format!("{e:#}"))))
@@ -980,7 +1089,7 @@ fn tips_of(
     if !is_reftable(common_dir) && entries_of(&refs)?.is_empty() {
         return Ok(tips);
     }
-    for line in String::from_utf8_lossy(&whole(&args, private_dir, &[])?).lines() {
+    for line in String::from_utf8_lossy(&every_ref(&args, private_dir)?).lines() {
         let unread = || failed(&args, private_dir, line);
         let (id, name) = line.split_once(' ').ok_or_else(unread)?;
         let commit = CommitId::parse(id).map_err(|_| unread())?;
