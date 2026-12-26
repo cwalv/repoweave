@@ -183,8 +183,7 @@ From HEAD detached at O (after the writes) or at N (resuming a stop), read B:
 - **B gone:** HEAD detached at N; stop `BranchGone`, naming the action that creates the branch at N.
   N stays reachable through J.
 - **B held by another checkout:** HEAD detached at N; stop `BranchElsewhere(dir)`, naming the action
-  that takes B out of that checkout (or `PruneRegistrations` when that checkout's directory is
-  gone). The attach never leaves two checkouts on one branch.
+  that takes B out of that checkout. The attach never leaves two checkouts on one branch.
 
 `resume` on a carry stopped with a hold is bracketed (phase `Attaching` or `MovingOn`): it re-reads
 B and runs this from HEAD detached at N. A set-back is not resumed: it is the detached form of

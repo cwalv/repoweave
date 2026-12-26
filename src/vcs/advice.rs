@@ -27,7 +27,6 @@ pub enum Action {
         paths: Args,
         mark: Unseen,
     },
-    PruneRegistrations,
     CreateBranch {
         name: Arg,
         at: Arg,
@@ -165,7 +164,6 @@ impl Action {
             Action::ClearBusyMark => "clear the VCS's in-use mark",
             Action::TurnOnRecording => "turn on the checkout's record of its moves",
             Action::CompareAgain { .. } => "have the VCS compare the paths again",
-            Action::PruneRegistrations => "prune the records of checkouts that are gone",
             Action::CreateBranch { .. } => "create the branch at the commit",
             Action::SwitchTo(_) => "switch to the branch",
             Action::Detach { .. } => "stand on no branch",

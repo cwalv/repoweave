@@ -145,11 +145,12 @@ before failing, check `stderr` (which holds the hook's or the VCS's own
 output) to confirm the cause.
 
 **Exits.** Read `stderr` for the hook's own reason and satisfy it. The
-destination is registered, so remove the worktree with the VCS, or prune the record if the directory is
-already gone, before re-running. (For git, `git -C <repo> worktree remove
-<path>`, or `git -C <repo> worktree prune`. Where a link stands at `<path>`, take
-the link away and prune: `worktree remove` follows it and empties what it leads
-to.)
+destination is registered, so remove the worktree with the VCS before re-running. (For
+git, `git -C <repo> worktree remove <path>`, which drops the record too where the
+directory is already gone. Where a link stands at `<path>`, take the link away
+first: `worktree remove` follows it and empties what it leads to. Do not run `git
+worktree prune` for it: that drops the record of every checkout whose directory is
+gone, with what was staged there.)
 
 ### `merge-failed`
 

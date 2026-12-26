@@ -388,7 +388,7 @@ impl GitVcs {
                 }
             }
             let private_dir = git_dir_link(&dir).map(|link| link.git_dir().to_path_buf());
-            if holds.is_none() && !gone {
+            if holds.is_none() && !gone && dir.exists() {
                 holds = match &private_dir {
                     Some(private) => rebasing_in(private),
                     None => Self::rebasing(&dir)?,

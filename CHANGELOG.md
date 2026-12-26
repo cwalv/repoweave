@@ -331,6 +331,15 @@ itself had begun to delete is finished now. For the other, `rwv doctor` says wha
 gone (`project-checkout-gone`), and `--fix` brings the folder back, at the commit it was on
 and with what was staged there.
 
+### Fixed: a locked checkout whose folder is gone no longer stops other commands
+
+Where a checkout you hold with `git worktree lock` stood on no branch and its folder was
+gone, `rwv status`, `rwv lock`, `rwv workweave create` and others failed with `failed to
+spawn git`, or said that the project's clone is not a repository and offered `git init`.
+They now go on. Where such a record is in the way of the checkout `rwv workweave create`
+is to make, it names `git worktree unlock`, and no longer passes on git's own advice to
+prune, which drops the record with whatever was staged there.
+
 ### Fixed: deleting a workweave whose landing had stopped no longer leaves the landing's claim behind
 
 A landing that stopped in a workweave whose project checkout was then lost is

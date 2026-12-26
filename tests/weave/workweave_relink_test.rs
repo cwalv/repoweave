@@ -1029,6 +1029,63 @@ fn a_locked_registration_of_a_removed_checkout_is_left_and_named() {
     assert_eq!(status(&w.checkout()), format!("## {BRANCH}\n"));
 }
 
+/// The one command a refusal over the locked record of `gone` in `clone` names:
+/// git's own words name a prune beside it, which drops what the record holds.
+fn assert_names_unlock_alone(said: &str, clone: &Path, gone: &Path) {
+    let [clone, gone] = [clone, gone].map(repoweave::path_spelling::command_word);
+    let unlock = format!("`git -C {clone} worktree unlock {gone}`");
+    assert!(said.contains(&unlock), "{said}");
+    assert!(!said.contains("prune"), "{said}");
+}
+
+#[test]
+fn a_locked_project_checkout_deleted_by_hand_stays_as_recorded_until_it_is_unlocked() {
+    for is_on_branch in [true, false] {
+        let w = Weave::new();
+        let (clone, project) = ("projects/demo", w.workweave.join("projects/demo"));
+        let clone = w.primary.join(clone);
+        if !is_on_branch {
+            common::git_in(&project, &["checkout", "--quiet", "--detach"]);
+        }
+        stage(&project, "new", "staged\n");
+        let was = stands(&project);
+        let at = project.to_string_lossy().into_owned();
+        common::git_in(&clone, &["worktree", "lock", &at]);
+        std::fs::remove_dir_all(&project).unwrap();
+
+        for _ in 0..2 {
+            let refused = run(&w.workweave, &["doctor", "--fix"]);
+            assert!(!refused.status.success());
+            assert_names_unlock_alone(&text(&refused), &clone, &project);
+            assert!(!project.exists());
+            let records = common::git_in(&clone, &["worktree", "list", "--porcelain"]);
+            assert_eq!(records.matches("\nlocked").count(), 1, "{records}");
+        }
+        common::git_in(&clone, &["worktree", "unlock", &at]);
+        let said = doctor_fix(&w.workweave);
+        assert_eq!(stands(&project), was, "{said}");
+    }
+}
+
+#[test]
+fn a_create_where_a_locked_record_of_a_gone_checkout_stands_names_the_unlock_alone() {
+    let w = Weave::new();
+    let gone = w.checkout();
+    common::git_in(&gone, &["checkout", "--quiet", "--detach"]);
+    let at = gone.to_string_lossy().into_owned();
+    common::git_in(w.canonical(), &["worktree", "lock", &at]);
+    std::fs::remove_dir_all(&w.workweave).unwrap();
+    rwv(&w.primary, &["workweave", "delete", "feat"]);
+
+    let create = ["workweave", "create", "feat"];
+    let refused = run(&w.primary, &create);
+    assert!(!refused.status.success());
+    assert_names_unlock_alone(&text(&refused), &w.canonical(), &gone);
+    assert!(!w.workweave.exists());
+    common::git_in(w.canonical(), &["worktree", "unlock", &at]);
+    rwv(&w.primary, &create);
+}
+
 // ---------------------------------------------------------------------------
 // The canonical clone is deleted while the workweave's lock pins a commit it
 // never pushed: no clone holds the pin or the branch again. The finding

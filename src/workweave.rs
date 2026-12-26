@@ -1805,21 +1805,9 @@ pub(crate) fn materialize_member(
             return made(views.head(vcs, &dest)?, None, Relink::Repaired, branch);
         }
     }
-    if !in_place
-        && drop_gone(vcs, views, &canonical, &dest)?
-            == crate::vcs::Repaired::Left(RegistrationPrune::Locked)
-    {
-        crate::refuse!(
-            RefusalKind::WorkweaveDrift,
-            "{repo_path}: the canonical clone at {} holds a locked registration of {}, whose \
-             directory is gone, so no linked checkout can be made there. Unlock it with `{}` if \
-             nothing else uses it, then re-run.",
-            canonical.display(),
-            dest.display(),
-            crate::vcs::spelled(vcs, crate::vcs::Action::UnlockCheckout("<worktree>"))
-                .replace("<checkout>", &crate::workspace::quoted(&canonical))
-                .replace("<worktree>", &crate::workspace::quoted(&dest)),
-        );
+    if !in_place {
+        drop_gone_unlocked(vcs, views, MEMBER_CLONE, &canonical, &dest)
+            .with_context(|| repo_path.to_string())?;
     }
 
     let resolve_start = || -> anyhow::Result<ResolvedRevisionId> {
@@ -2835,10 +2823,12 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         let repo_abs = source_root.join(repo_path.as_path());
         let worktree_dest = workweave_dir.join(repo_path.as_path());
 
-        let mut result: anyhow::Result<()> = worktree_dest
-            .parent()
-            .map(|p| std::fs::create_dir_all(p).map_err(anyhow::Error::from))
-            .unwrap_or(Ok(()));
+        let clear =
+            drop_gone_unlocked(vcs.as_ref(), views, MEMBER_CLONE, &repo_abs, &worktree_dest);
+        let mut result = clear.and_then(|()| match worktree_dest.parent() {
+            Some(parent) => std::fs::create_dir_all(parent).map_err(anyhow::Error::from),
+            None => Ok(()),
+        });
         let mut placement: Option<FilePlacement> = None;
 
         if result.is_ok() {
@@ -2976,24 +2966,8 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     let project_dir = project_dir(source_root, project);
     {
         std::fs::create_dir_all(project_wt_dest.parent().unwrap())?;
-        if drop_gone(project_vcs.as_ref(), views, &project_dir, &project_wt_dest)?
-            == crate::vcs::Repaired::Left(RegistrationPrune::Locked)
-        {
-            crate::refuse!(
-                RefusalKind::WorkweaveDrift,
-                "the project clone at {} holds a locked registration of {}, whose directory \
-                 is gone, so no linked checkout can be made there. Unlock it with `{}` if nothing \
-                 else uses it, then re-run.",
-                project_dir.display(),
-                project_wt_dest.display(),
-                crate::vcs::spelled(
-                    project_vcs.as_ref(),
-                    crate::vcs::Action::UnlockCheckout("<worktree>")
-                )
-                .replace("<checkout>", &crate::workspace::quoted(&project_dir))
-                .replace("<worktree>", &crate::workspace::quoted(&project_wt_dest)),
-            );
-        }
+        let vcs = project_vcs.as_ref();
+        drop_gone_unlocked(vcs, views, PROJECT_CLONE, &project_dir, &project_wt_dest)?;
         rollback.record_checkout(project_dir.clone(), project_wt_dest.clone());
         let birth = match &ephemeral {
             Some(ephemeral) => birth_ephemeral_worktree(
@@ -4939,9 +4913,11 @@ pub(crate) fn remake_project_checkout(
     let vcs = project_vcs();
     let store = project_dir(primary, &project);
     let recorded = crate::vcs::RegistrationRepair::Reattach { checkout: dir };
-    if views.repair_registrations(vcs.as_ref(), &store, recorded)? == crate::vcs::Repaired::Done {
+    let repaired = views.repair_registrations(vcs.as_ref(), &store, recorded)?;
+    if repaired == crate::vcs::Repaired::Done {
         return Ok(true);
     }
+    refuse_locked_gone(vcs.as_ref(), repaired, PROJECT_CLONE, &store, dir)?;
     let branch = EphemeralRefName::mint(
         &WorkweaveId {
             project: project.clone(),
@@ -5132,6 +5108,44 @@ fn drop_gone(
         vcs,
         store,
         crate::vcs::RegistrationRepair::DropGone { checkout },
+    )
+}
+
+const PROJECT_CLONE: &str = "the project clone";
+const MEMBER_CLONE: &str = "the canonical clone";
+
+/// [`drop_gone`], refusing where a lock keeps the record.
+fn drop_gone_unlocked(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    clone: &str,
+    store: &Path,
+    gone: &Path,
+) -> anyhow::Result<()> {
+    refuse_locked_gone(vcs, drop_gone(vcs, views, store, gone)?, clone, store, gone)
+}
+
+/// Refuse to make the checkout at `gone` where `left` says a lock keeps
+/// `store`'s record of it.
+fn refuse_locked_gone(
+    vcs: &dyn Vcs,
+    left: crate::vcs::Repaired,
+    clone: &str,
+    store: &Path,
+    gone: &Path,
+) -> anyhow::Result<()> {
+    if left != crate::vcs::Repaired::Left(RegistrationPrune::Locked) {
+        return Ok(());
+    }
+    let unlock =
+        crate::vcs::spelled_in(vcs, crate::vcs::Action::UnlockCheckout("<worktree>"), store)
+            .replace("<worktree>", &crate::workspace::quoted(gone));
+    crate::refuse!(
+        RefusalKind::WorkweaveDrift,
+        "{clone} at {} holds a locked registration of {}, whose directory is gone, so no linked \
+         checkout can be made there. Unlock it with `{unlock}` if nothing else uses it, then re-run.",
+        store.display(),
+        gone.display(),
     )
 }
 

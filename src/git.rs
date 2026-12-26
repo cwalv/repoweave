@@ -2920,7 +2920,6 @@ impl Vcs for GitVcs {
                 paths,
                 mark: crate::vcs::Unseen::OutsideCheckout,
             } => format!("update-index --no-skip-worktree -- {}", words(paths)),
-            Action::PruneRegistrations => "worktree prune".to_owned(),
             Action::CreateBranch { name, at } => {
                 format!("branch {} {}", words(&[name]), words(&[at]))
             }
