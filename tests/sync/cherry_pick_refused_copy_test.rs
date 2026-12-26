@@ -1,0 +1,224 @@
+//! A copy git refuses to begin, over what stands in its way, is not one whose
+//! change is already here.
+
+use crate::common::{self, cli};
+use repoweave::refusal::RefusalKind;
+use std::path::{Path, PathBuf};
+
+const LIB: &str = "local/org/lib";
+
+struct Port {
+    _ws: common::PushWorkspace,
+    seat: PathBuf,
+    lib: PathBuf,
+    /// The commits to copy, oldest first: `one` changes `README`, `two`
+    /// changes `NOTES` and adds `two.txt`, `three` adds `three.txt`.
+    commits: Vec<String>,
+}
+
+impl Port {
+    /// A seat to port the three commits to, `README` changed there as well
+    /// where the first of them is to stop.
+    fn new(stops: bool) -> Self {
+        let ws = common::build_workspace("app", &[(LIB, "owned")]);
+        let root = ws.workspace.clone();
+        let main = root.join(LIB);
+        commit(&main, "notes", &[("NOTES", "notes\n")]);
+        cli::succeed(&["lock", "--commit"], &root);
+        cli::succeed(&["branch", "create", "stable", "--declared"], &root);
+        cli::succeed(&["switch", "main"], &root);
+        commit(&main, "one", &[("README", "one\n")]);
+        commit(&main, "two", &[("NOTES", "two\n"), ("two.txt", "two\n")]);
+        commit(&main, "three", &[("three.txt", "three\n")]);
+        let commits = common::git_in(&main, &["rev-parse", "HEAD~2", "HEAD~1", "HEAD"]);
+        cli::succeed(&["lock", "--commit"], &root);
+        cli::succeed(&["switch", "stable"], &root);
+        cli::succeed(&["workweave", "create", "--project", "app", "p"], &root);
+        let seat = root.parent().unwrap().join(".workweaves/app--p");
+        let lib = seat.join(LIB);
+        if stops {
+            commit(&lib, "own", &[("README", "own\n")]);
+            cli::succeed(&["lock", "--commit"], &seat);
+        }
+        Self {
+            _ws: ws,
+            seat,
+            lib,
+            commits: commits.lines().map(str::to_owned).collect(),
+        }
+    }
+
+    /// The port stopped at `one`, its answer staged.
+    fn answered() -> Self {
+        let port = Self::new(true);
+        port.refused(&["cherry-pick", "main"]);
+        port.answer("answer\n");
+        port
+    }
+
+    fn answer(&self, text: &str) {
+        std::fs::write(self.lib.join("README"), text).unwrap();
+        common::git_in(&self.lib, &["add", "README"]);
+    }
+
+    fn refused(&self, args: &[&str]) -> String {
+        cli::refused(&cli::run(args, &self.seat), RefusalKind::OpParked)
+    }
+
+    /// Run `args`, which stops before `two`, and again with `--continue`,
+    /// which says the same and leaves all as it stands.
+    fn stops_before_two(&self, args: &[&str], in_the_way: &str) -> String {
+        let said = self.refused(args);
+        let two = &self.commits[1][..12];
+        assert!(
+            said.contains(&format!("did not begin to copy {two}")),
+            "{said}"
+        );
+        assert!(said.contains(in_the_way), "{said}");
+        assert!(!said.contains("already here"), "{said}");
+        assert_eq!(self.subjects(1), ["one"], "{said}");
+        self.says_again(&said);
+        said
+    }
+
+    fn says_again(&self, said: &str) {
+        let stands = || {
+            let of = |args: &[&str]| common::git_in(&self.lib, args);
+            (
+                of(&["rev-parse", "HEAD"]),
+                of(&["status", "--porcelain"]),
+                of(&["diff", "HEAD"]),
+            )
+        };
+        let before = stands();
+        assert_eq!(self.refused(&["cherry-pick", "--continue"]), said);
+        assert_eq!(stands(), before);
+    }
+
+    fn subjects(&self, n: usize) -> Vec<String> {
+        let log = common::git_in(&self.lib, &["log", &format!("-{n}"), "--format=%s"]);
+        log.lines().map(str::to_owned).collect()
+    }
+
+    fn holds(&self, file: &str) -> Option<String> {
+        std::fs::read_to_string(self.lib.join(file)).ok()
+    }
+}
+
+fn commit(repo: &Path, subject: &str, files: &[(&str, &str)]) {
+    for (file, text) in files {
+        std::fs::write(repo.join(file), text).unwrap();
+        common::git_in(repo, &["add", file]);
+    }
+    common::commit_staged(repo, subject);
+}
+
+/// The words of the line `said` prints that starts with `start`.
+fn printed<'a>(said: &'a str, start: &str) -> Vec<&'a str> {
+    let line = said.lines().map(str::trim).find(|l| l.starts_with(start));
+    let line = line.unwrap_or_else(|| panic!("no `{start}` is printed:\n{said}"));
+    line.split_whitespace().collect()
+}
+
+#[test]
+fn a_copy_an_untracked_file_is_in_the_way_of_is_not_called_already_here() {
+    let port = Port::new(false);
+    let start = common::git_in(&port.lib, &["rev-parse", "HEAD"]);
+    std::fs::write(port.lib.join("two.txt"), "mine\n").unwrap();
+    let said = port.stops_before_two(&["cherry-pick", "main"], "two.txt");
+    assert!(!said.contains("your answer"), "{said}");
+    assert_eq!(port.holds("two.txt").as_deref(), Some("mine\n"));
+
+    std::fs::rename(port.lib.join("two.txt"), port.seat.join("scratch.txt")).unwrap();
+    port.says_again(&said);
+    cli::succeed(&printed(&said, "rwv abort")[1..], &port.seat);
+    assert_eq!(common::git_in(&port.lib, &["rev-parse", "HEAD"]), start);
+    cli::succeed(&printed(&said, "rwv cherry-pick")[1..], &port.seat);
+    assert_eq!(port.subjects(3), ["three", "two", "one"]);
+}
+
+#[test]
+fn an_answer_given_before_a_copy_git_refused_comes_back_by_the_printed_line() {
+    let port = Port::answered();
+    std::fs::write(port.lib.join("NOTES"), "mine\n").unwrap();
+    let said = port.stops_before_two(&["cherry-pick", "--continue"], "NOTES");
+    assert_eq!(port.holds("NOTES").as_deref(), Some("mine\n"));
+
+    common::git_in(&port.lib, &["checkout", "--", "NOTES"]);
+    port.says_again(&said);
+    cli::succeed(&printed(&said, "rwv abort")[1..], &port.seat);
+    assert_eq!(port.subjects(1), ["own"]);
+    common::git_in(&port.lib, &["gc", "--quiet", "--prune=now"]);
+    let stopped = port.refused(&printed(&said, "rwv cherry-pick")[1..]);
+    assert!(
+        stopped.contains("stopped on a conflict (README)"),
+        "{stopped}"
+    );
+    common::git_in(&port.seat, &printed(&said, "git -C")[1..]);
+    assert_eq!(port.holds("README").as_deref(), Some("answer\n"));
+    cli::succeed(&["cherry-pick", "--continue"], &port.seat);
+    assert_eq!(port.subjects(3), ["three", "two", "one"]);
+    assert_eq!(port.holds("README").as_deref(), Some("answer\n"));
+}
+
+#[test]
+fn a_commit_made_where_git_refused_a_copy_does_not_pass_over_it() {
+    let port = Port::answered();
+    std::fs::write(port.lib.join("NOTES"), "mine\n").unwrap();
+    port.stops_before_two(&["cherry-pick", "--continue"], "NOTES");
+    common::git_in(&port.lib, &["add", "NOTES"]);
+    common::commit_staged(&port.lib, "mine");
+    let said = port.refused(&["cherry-pick", "--continue"]);
+    assert!(said.contains("did not begin to copy"), "{said}");
+    assert_eq!(port.subjects(2), ["mine", "one"]);
+}
+
+#[test]
+fn a_commit_gits_own_continue_passed_over_is_named_at_the_end() {
+    let port = Port::answered();
+    std::fs::write(port.lib.join("NOTES"), "mine\n").unwrap();
+    port.stops_before_two(&["cherry-pick", "--continue"], "NOTES");
+    common::git_in(&port.lib, &["checkout", "--", "NOTES"]);
+    common::git_in(&port.lib, &["cherry-pick", "--continue"]);
+    let out = cli::describe(&cli::succeed(&["cherry-pick", "--continue"], &port.seat));
+    let two = &port.commits[1][..12];
+    assert!(out.contains(&format!("no copy of {two} was made")), "{out}");
+    assert!(!out.contains(&format!("dropped {two}")), "{out}");
+    assert_eq!(port.subjects(2), ["three", "one"]);
+}
+
+/// Typed straight away, what is in the way still there: `abort` leaves it, or
+/// says where it keeps it.
+#[test]
+fn an_abort_where_git_refused_a_copy_loses_nothing_that_was_in_the_way() {
+    for (stops, file, tracked) in [
+        (false, "two.txt", true),
+        (true, "NOTES", true),
+        (true, "NOTES", false),
+    ] {
+        let port = match stops {
+            true => Port::answered(),
+            false => Port::new(false),
+        };
+        if !tracked {
+            common::git_in(&port.lib, &["rm", "--quiet", "--cached", file]);
+        }
+        std::fs::write(port.lib.join(file), "mine\n").unwrap();
+        let args: &[&str] = match stops {
+            true => &["cherry-pick", "--continue"],
+            false => &["cherry-pick", "main"],
+        };
+        port.stops_before_two(args, file);
+        let out = cli::describe(&cli::succeed(&["abort"], &port.seat));
+        if port.holds(file).as_deref() == Some("mine\n") {
+            continue;
+        }
+        let (_, restore) = out
+            .split_once("brings the discarded edits back: rwv ")
+            .unwrap_or_else(|| panic!("{file} is gone, and nothing says where to:\n{out}"));
+        let restore = restore.lines().next().unwrap();
+        let restore: Vec<&str> = restore.split_whitespace().collect();
+        cli::succeed(&restore, &port.seat);
+        assert_eq!(port.holds(file).as_deref(), Some("mine\n"), "{out}");
+    }
+}

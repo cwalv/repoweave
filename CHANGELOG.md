@@ -366,6 +366,21 @@ of `rwv member remove --delete` too. The `--discard-uncommitted` line of the fir
 refusal over edits names its project as well, which 0.28.2 left out where the
 project was the active one.
 
+### Fixed: `rwv cherry-pick` no longer calls a commit it left out "already here"
+
+With a file in the way of the second commit of a member, such as an untracked file
+of the same name, git copies the first and refuses to begin the second. `rwv
+cherry-pick` then left that commit out, copied the ones after it, said "its change
+is already here", and ended as done. It now stops, and names the commit, the
+file in the way and what is copied so far. git cannot go on from there without
+leaving the commit out, so `--continue` says the same again. Move the file aside,
+run `rwv abort`, and pick again: `abort` keeps the copies in a restore point, and
+the stop prints the command that brings back the answer you gave to a conflict.
+A commit left out by git's own `cherry-pick --continue` is named at the end.
+
+If an earlier release told you "its change is already here", check that the change
+is on the branch before you delete what you picked from.
+
 ## 0.28.2
 
 ### Upgrade: from 0.28.0 or 0.28.1 to this release

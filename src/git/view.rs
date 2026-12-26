@@ -582,6 +582,7 @@ fn standing(
             .and_then(|id| CommitId::parse(id.trim()).ok()),
         None => stopped
             .as_ref()
+            .filter(|s| s.kind != StoppedKind::Copy || s.at.is_some())
             .and_then(|s| s.record.as_ref())
             .and_then(|key| {
                 super::integrate::read_state(at.private_dir)

@@ -1654,6 +1654,35 @@ fn conflict_stop(
     )
 }
 
+/// What is said of a commit this run did not itself find to change nothing.
+fn no_copy_of(repo: &str, commit: &CommitId) -> String {
+    format!(
+        "{repo}: no copy of {} was made here; its change may already be here, or the VCS left it \
+         out: look before you delete what it came from",
+        commit.short()
+    )
+}
+
+/// A copy the VCS refused to begin, which going on would leave out.
+fn not_begun(repo: &str, record: &PickRecord, vcs_said: &str) -> anyhow::Error {
+    let mut again = format!("rwv {VERB} {}", record.rev.short());
+    if let Some(n) = record.mainline {
+        again.push_str(&format!(" -m {n}"));
+    }
+    for repo in &record.except {
+        let repo = crate::workspace::quoted(Path::new(repo));
+        again.push_str(&format!(" --except {repo}"));
+    }
+    crate::refusal::refusal(
+        RefusalKind::OpParked,
+        format!(
+            "rwv {VERB}: the copy in {repo} cannot go on.\n{vcs_said}\nMove what is in the way \
+             aside, then put everything back as it was, which keeps the copies in a restore \
+             point\n  rwv abort\nand copy it all again\n  {again}"
+        ),
+    )
+}
+
 /// A step the VCS refused once the op had started: the op is held.
 fn held(repo: &str, what: &str, error: &dyn std::fmt::Display) -> anyhow::Error {
     crate::refusal::refusal(
@@ -1985,9 +2014,13 @@ fn copy_members(
         let dir = here.member_dir(path);
         let vcs = vcs_for(entry.vcs_type);
         let vcs = vcs.as_ref();
-        if copies(vcs, views, &dir, op, pick)?.is_some() {
+        if let Some(made) = copies(vcs, views, &dir, op, pick)? {
+            for (from, _) in made.map.iter().filter(|(_, to)| to.is_none()) {
+                say(output, &no_copy_of(path.as_str(), from));
+            }
             continue;
         }
+        let resumes = views.checkout(vcs, &dir)?.stopped.is_some();
         let what = match pick.commits.as_slice() {
             [only] => only.short().to_string(),
             [first, .., last] => format!("{}..{}", first.short(), last.short()),
@@ -2007,7 +2040,11 @@ fn copy_members(
         )
         .map_err(|e| held(path.as_str(), &what, &e))?;
         crate::test_pause::point("cherry-pick-member-copied");
-        if let crate::take_in::Taken::Stopped { paths, .. } = taken {
+        if let crate::take_in::Taken::Stopped { paths, vcs_said } = taken {
+            let seen = views.checkout(vcs, &dir)?;
+            if paths.is_empty() && seen.stopped.as_ref().is_some_and(|s| s.at.is_none()) {
+                return Err(not_begun(path.as_str(), record, &vcs_said));
+            }
             return Err(conflict_stop(path.as_str(), &dir, &paths, &what, "", vcs));
         }
         let rewrites = crate::take_in::rewrites(vcs, views, &dir, &key)?.unwrap_or_default();
@@ -2016,6 +2053,7 @@ fn copy_members(
                 output,
                 &match to {
                     Some(to) => format!("{path}: copied {} as {}", from.short(), to.short()),
+                    None if resumes => no_copy_of(path.as_str(), from),
                     None => format!(
                         "{path}: dropped {}; its change is already here",
                         from.short()

@@ -451,6 +451,15 @@ fn conclude_step(
     let skipped = skip_empty_copies(at, &state)?;
     let now = at.view()?;
     if let Some(stopped) = &now.stopped {
+        if let Some(next) = refused_copy(at, &state, stopped)? {
+            state.vcs_said = said;
+            write_state(at.private_dir, &state)?;
+            super::bring::write_stop(dir, &state.key, stopped.kind, false, &state.start, false)?;
+            crate::test_pause::point("integrate-recorded");
+            bracket.unmark()?;
+            let effect = effect_of(before, &state, tip_of(dir, state.branch.as_ref())?);
+            return at_refused_copy(at, &state, &next, effect);
+        }
         let conflicts = conflicts_of(dir, &now)?;
         if ok
             && conflicts.is_empty()
@@ -553,8 +562,91 @@ fn done(
     Ok(Integrated::Done { view, effect })
 }
 
+/// The commit git refused to begin copying, where the copy `state` is of stands
+/// before one. `git cherry-pick --continue` passes over it.
+fn refused_copy(
+    at: At<'_>,
+    state: &State,
+    stopped: &crate::vcs::Stopped,
+) -> Result<Option<CommitId>, VcsError> {
+    if state.operation != Operation::Copy
+        || state.conclude == Conclude::ByCore
+        || stopped.at.is_some()
+    {
+        return Ok(None);
+    }
+    let (left_at, next) = GitVcs::sequence_left(at.dir, at.private_dir)?;
+    // A stop the operator committed stands where git's sequence stopped there.
+    if state.stood.is_some() && state.stood == left_at {
+        return Ok(None);
+    }
+    let Some(next) = next else { return Ok(None) };
+    let is_copied = copies_made(at.dir, state)?
+        .iter()
+        .any(|(of, _)| of == &next);
+    Ok(Some(next).filter(|_| !is_copied))
+}
+
+/// Each commit `state`'s copy made so far, after the one it is a copy of.
+fn copies_made(dir: &Path, state: &State) -> Result<Vec<(CommitId, CommitId)>, VcsError> {
+    let Some(tip) = tip_of(dir, state.branch.as_ref())? else {
+        return Ok(Vec::new());
+    };
+    let mut copies = Vec::new();
+    for made in commits_between(dir, &state.start, &tip)? {
+        if let Some(of) = copied_from(dir, &made)? {
+            copies.push((of, made));
+        }
+    }
+    Ok(copies)
+}
+
+fn at_refused_copy(
+    at: At<'_>,
+    state: &State,
+    next: &CommitId,
+    effect: Effect,
+) -> Result<Integrated, VcsError> {
+    let mut said = format!("git did not begin to copy {}", next.short());
+    if let Some(why) = crate::vcs::said_beside(&state.vcs_said) {
+        said.push_str(&format!(":\n{why}"));
+    }
+    for (of, made) in copies_made(at.dir, state)? {
+        let (of, made) = (of.short(), made.short());
+        said.push_str(&format!("\n{of} is copied, as {made}"));
+        if state.stood.is_some() {
+            let args = [
+                "diff-tree",
+                "--no-commit-id",
+                "--name-only",
+                "-r",
+                "-z",
+                made,
+            ];
+            let files = GitVcs::run(args, at.dir)?;
+            let files = files.split('\0').filter(|f| !f.is_empty());
+            let files: Vec<_> = files
+                .map(|f| crate::workspace::quoted(Path::new(f)))
+                .collect();
+            said.push_str(&format!(
+                "; where it stops again, this brings your answer back:\n  git -C {} checkout \
+                 {made} -- {}",
+                crate::workspace::quoted(at.dir),
+                files.join(" ")
+            ));
+        }
+    }
+    Ok(Integrated::Stopped {
+        view: at.view()?,
+        effect,
+        conflicts: Vec::new(),
+        vcs_said: said,
+    })
+}
+
 /// A copy git stopped because its result holds no change is skipped: the
-/// record reads it as dropped.
+/// record reads it as dropped. One git refused to begin leaves the same index,
+/// and no `CHERRY_PICK_HEAD`.
 fn skip_empty_copies(at: At<'_>, state: &State) -> Result<bool, VcsError> {
     let mut skipped = false;
     if state.operation != Operation::Copy || state.conclude == Conclude::ByCore {
@@ -565,7 +657,7 @@ fn skip_empty_copies(at: At<'_>, state: &State) -> Result<bool, VcsError> {
         let empty = now
             .stopped
             .as_ref()
-            .is_some_and(|s| s.kind == StoppedKind::Copy)
+            .is_some_and(|s| s.kind == StoppedKind::Copy && s.at.is_some())
             && conflicts_of(at.dir, &now)?.is_empty()
             && GitVcs::index_matches_head(at.dir)?;
         if !empty {
@@ -757,7 +849,8 @@ fn conflicts_resolved_by_rerere(dir: &Path) -> Result<bool, VcsError> {
 }
 
 /// Whether the copy standing at `dir` stopped at a commit whose changes the
-/// tip already holds: nothing is marked for the next commit.
+/// tip already holds, or before one git refused to begin: nothing is marked
+/// for the next commit.
 fn copy_stopped_empty(dir: &Path) -> Result<bool, VcsError> {
     let mut command = super::git_command();
     command
@@ -884,6 +977,10 @@ pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsErro
     else {
         return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
     };
+    if let Some(next) = refused_copy(at, &state, stopped)? {
+        let effect = Effect::Many(Vec::new());
+        return at_refused_copy(at, &state, &next, effect).map(Resumed::Integration);
+    }
     let conflicts = conflicts_of(dir, seen)?;
     if !conflicts.is_empty() {
         return Ok(Resumed::Integration(Integrated::Stopped {
@@ -1175,7 +1272,10 @@ pub(super) fn resolve(
     if let Some(stopped) = &now.stopped {
         let cut = conflicts_of(dir, &now)?.is_empty() && state.conclude == Conclude::ByVcs;
         state.cut_short = cut;
-        state.stood = now.on.commit().cloned();
+        match refused_copy(at, &state, stopped)? {
+            Some(_) => state.vcs_said.clear(),
+            None => state.stood = now.on.commit().cloned(),
+        }
         write_state(at.private_dir, &state)?;
         super::bring::write_stop(dir, &key, stopped.kind, cut, &start, false)?;
         bracket.unmark()?;
@@ -2890,6 +2990,89 @@ mod tests {
             "{resumed:?}"
         );
         assert_eq!(id(d, "main~1"), hand);
+    }
+
+    /// `resumed` stopped before `next`, which git refused to begin copying.
+    fn assert_refused(resumed: Resumed, next: &CommitId) {
+        let Resumed::Integration(Integrated::Stopped {
+            view,
+            conflicts,
+            vcs_said,
+            ..
+        }) = resumed
+        else {
+            panic!("{resumed:?}");
+        };
+        assert!(conflicts.is_empty(), "{conflicts:?}");
+        assert!(view.stopped.is_some_and(|s| s.at.is_none()));
+        let named = format!("did not begin to copy {}", next.short());
+        assert!(vcs_said.contains(&named), "{vcs_said}");
+    }
+
+    /// The JSON is a 0.28.2 record of a copy stopped at its first commit.
+    #[test]
+    fn a_copy_0_28_2_stopped_does_not_pass_over_a_commit_git_refuses_to_begin() {
+        let (t, _) = fixture(true);
+        let d = t.path();
+        let (t1, t2) = (id(d, "topic~1"), id(d, "topic"));
+        git(d, &["switch", "-q", "main"]);
+        let start = id(d, "main");
+        let out = crate::test_env::command("git")
+            .args(["cherry-pick", "-x", t1.as_str(), t2.as_str()])
+            .current_dir(d)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let k = key(1);
+        let recorded = format!(
+            r#"{{"key":{},"operation":"copy","branch":"main","start":"{start}","onto":null,"from":null,"sources":["{t1}","{t2}"],"derived":null,"conclude":"by-vcs","order":null,"message":null,"cut-short":false,"stood":"{start}","vcs-said":"error: could not apply"}}"#,
+            serde_json::to_string(&k).unwrap()
+        );
+        let private = super::super::bring::private_dir_of(d).unwrap();
+        std::fs::write(private.join(INTEGRATION_FILE), recorded).unwrap();
+        type_f(d, &["add", "f"]);
+        std::fs::write(d.join("t2"), "mine\n").unwrap();
+        let c = open(d);
+        assert_refused(c.resume(&c.view().unwrap()).unwrap(), &t2);
+        assert_eq!(id(d, "main~1"), start);
+        std::fs::remove_file(d.join("t2")).unwrap();
+        assert_refused(c.resume(&c.view().unwrap()).unwrap(), &t2);
+        assert!(c.store().record(&k).unwrap().unwrap().done.is_none());
+    }
+
+    #[test]
+    fn a_copy_killed_where_git_refused_to_begin_a_commit_does_not_pass_over_it() {
+        let (t, _) = fixture(false);
+        let d = t.path();
+        let (t1, t2) = (id(d, "topic~1"), id(d, "topic"));
+        git(d, &["switch", "-q", "main"]);
+        let c = open(d);
+        let marker = Marker::new(
+            Operation::Copy,
+            Some(key(1)),
+            Standpoint::of(&c.view().unwrap()),
+            Intent::Copy {
+                branch: Some(crate::vcs::RawRefName::new("main")),
+                start: id(d, "main"),
+                commits: vec![t1.clone(), t2.clone()],
+            },
+        );
+        std::fs::write(d.join("t2"), "mine\n").unwrap();
+        let out = crate::test_env::command("git")
+            .args(["cherry-pick", "-x", t1.as_str(), t2.as_str()])
+            .current_dir(d)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let private = super::super::bring::private_dir_of(d).unwrap();
+        let marked = serde_json::to_vec(&marker).unwrap();
+        std::fs::write(private.join("rwv-marker"), marked).unwrap();
+        let recovered = c.recover(&c.view().unwrap(), RecoverHow::Resolve).unwrap();
+        assert!(matches!(recovered, Recovered::LeftStopped { .. }));
+        for _ in 0..2 {
+            assert_refused(c.resume(&c.view().unwrap()).unwrap(), &t2);
+        }
+        assert_eq!(std::fs::read_to_string(d.join("t2")).unwrap(), "mine\n");
     }
 
     #[test]

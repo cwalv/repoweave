@@ -6,6 +6,30 @@ use crate::vcs::{CommitId, VcsError};
 use std::path::Path;
 
 impl GitVcs {
+    /// Where git's sequence last left the checkout, and the commit it is to
+    /// pick next, or stopped at.
+    pub(super) fn sequence_left(
+        checkout: &Path,
+        private_dir: &Path,
+    ) -> Result<(Option<CommitId>, Option<CommitId>), VcsError> {
+        let read = |name| std::fs::read_to_string(private_dir.join("sequencer").join(name));
+        let left_at = read("abort-safety").ok();
+        let todo = read("todo").unwrap_or_default();
+        let next = todo.lines().find_map(|line| {
+            let mut words = line.split_whitespace();
+            words.next().filter(|word| matches!(*word, "pick" | "p"))?;
+            words.next()
+        });
+        let next = next.map(|named| {
+            let args = ["rev-parse", "--verify", &format!("{named}^{{commit}}")];
+            commit_id(&Self::run_trimmed(args, checkout)?, &args, checkout)
+        });
+        Ok((
+            left_at.and_then(|id| CommitId::parse(id.trim()).ok()),
+            next.transpose()?,
+        ))
+    }
+
     pub(super) fn cherry_pick_head(checkout: &Path) -> Result<Option<CommitId>, VcsError> {
         let args = ["rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD^{commit}"];
         let output = git_command()
