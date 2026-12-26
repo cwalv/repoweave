@@ -613,7 +613,8 @@ mod fixture {
 mod tests {
     use super::change::{
         BranchAt, CheckoutDeed, EntryDeed, InsideDeed, Leaving, Over, PathDeed, RecordAt,
-        RecordDeed, RefDeed, RegionDeed, RemoteBranchAt, RemoteDeed, RootAt, StoreDeed, Takes,
+        RecordDeed, RefDeed, Region, RegionDeed, RemoteBranchAt, RemoteDeed, RootAt, StoreDeed,
+        Takes,
     };
     use super::facts::Texts;
     use super::fixture::*;

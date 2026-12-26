@@ -300,7 +300,7 @@ fn store_of(at: &RefAt) -> &StoreAt {
 
 #[cfg(test)]
 mod tests {
-    use super::super::change::{BranchAt, RegionAt, Words};
+    use super::super::change::{BranchAt, Region, RegionAt, Words};
     use super::super::facts::{Facts, OnRef, StartedBy, WrittenBy};
     use super::super::fixture::*;
     use super::super::Kept;
