@@ -598,6 +598,14 @@ impl crate::vcs::History for FakeHistory {
         unsupported("changed_paths")
     }
 
+    fn derived_among(
+        &self,
+        _paths: &[String],
+        _at: &CommitId,
+    ) -> Result<BTreeSet<String>, VcsError> {
+        unsupported("derived_among")
+    }
+
     fn diff(&self, _from: &CommitId, _to: &CommitId) -> Result<String, VcsError> {
         unsupported("diff")
     }

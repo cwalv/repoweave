@@ -236,6 +236,10 @@ const SEAM: &[Trait] = &[
             ("files", Designed),
             ("changed_paths", Designed),
             (
+                "derived_among",
+                Extra("which of many paths a commit declares derived"),
+            ),
+            (
                 "diff",
                 Extra("the change between two commits' trees as text the operator reads"),
             ),
