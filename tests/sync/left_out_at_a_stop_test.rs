@@ -115,13 +115,20 @@ fn a_commit_left_out_at_a_stop_is_named_kept_and_brought_back_by_the_printed_lin
 }
 
 #[test]
-fn a_commit_answered_or_there_already_is_not_named_and_leaves_no_restore_point() {
+fn a_commit_is_named_only_where_neither_its_answer_nor_the_branch_holds_its_change() {
     let at = Stopped::new(&["sync"]);
     std::fs::write(at.seat.join(APP).join("f"), "both\n").unwrap();
     at.git(&["add", "f"]);
     let out = at.goes_on("sync");
     assert!(!out.contains("left out"), "{out}");
     assert_eq!(at.kept(), [""; 0], "{out}");
+
+    let at = Stopped::new(&["sync"]);
+    std::fs::write(at.seat.join(APP).join("f"), "main\n").unwrap();
+    at.git(&["add", "f"]);
+    let out = at.goes_on("sync");
+    brings_back(&out, &at.commits[0]);
+    assert_eq!(at.kept().len(), 1, "{out}");
 
     let at = Stopped::with(&["lock"], |primary, seat| {
         let one = git_in(seat.join(APP), &["rev-parse", "HEAD~1"]);
@@ -153,7 +160,7 @@ fn each_repo_that_left_a_commit_out_has_a_line_of_its_own() {
     let mut shown = String::new();
     for _ in 0..2 {
         for repo in [&project, &at.seat.join(APP)] {
-            if git_in(repo, &["ls-files", "-u"]) != "" {
+            if !git_in(repo, &["ls-files", "-u"]).is_empty() {
                 git_in(repo, &["reset", "-q", "--hard"]);
             }
         }
@@ -221,7 +228,8 @@ fn a_landing_that_cannot_keep_the_commit_stops_and_ends_once_it_can() {
         at.git(&["reset", "-q", "--hard"]);
         let main = git_in(at.primary.join(APP), &["rev-parse", "HEAD"]);
         let refs = at.primary.join(APP).join(".git/refs/rwv/backup/proj--seat");
-        let mode = |mode| std::fs::set_permissions(&refs, PermissionsExt::from_mode(mode)).unwrap();
+        let mode =
+            |mode| std::fs::set_permissions(&refs, std::fs::Permissions::from_mode(mode)).unwrap();
         mode(0o555);
         let stopped = cli::run(&[verb[0], "--continue"], &at.seat);
         let said = cli::describe(&stopped);

@@ -109,6 +109,11 @@ const NOT_A_PROGRAM: &[(&str, &str, &str)] = &[
         "makes a directory writable or not",
     ),
     (
+        "tests/sync/left_out_at_a_stop_test.rs",
+        "set_permissions(&refs, std::fs::Permissions::from_mode(mode))",
+        "closes the directory of a branch's restore points, or opens it again",
+    ),
+    (
         "tests/weave/workweave_create_rollback_test.rs",
         "chmod 500 '{}'",
         "a hook makes a directory unwritable",
