@@ -1227,7 +1227,10 @@ deleted since, and the checkout held more than the branch does, it comes back
 detached at the commit it was on. Without a record that reads, the checkout is
 made on the workweave's branch at its own tip, or at the pinned revision where
 the branch is gone. A symlink is removed first, and what it points at is left as
-it is. No network is involved.
+it is. No network is involved. Where two of its names differ only in case and the
+disk holds them as one, the checkout has the file of one and shows the other as
+changed, as after a checkout by git. Where its files cannot be written, the line gives
+git's reason and the two commands that give the folder back with what was staged.
 
 `rwv workweave delete` and `rwv land --retire` do not look at that record: what only it
 holds goes with the workweave, unnamed. Bring the checkout back first where you may want

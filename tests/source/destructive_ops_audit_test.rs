@@ -518,7 +518,7 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git/linked.rs",
         pattern: "remove_file",
-        count: 3,
+        count: 4,
         callers: &[],
         justification: "delete_all_but_link: the removal's own deletion of a \
             checkout's files, after its keep-first restore point and marker (see the \
@@ -528,7 +528,9 @@ const ALLOWLIST: &[Allowed] = &[
             names a git directory that is not there, so the link git just \
             wrote for the new registration can take its place. \
             copy_of_index: removes the lock of a git killed on the copy of an index \
-            this function makes, a name of its own.",
+            this function makes, a name of its own. \
+            Unfinished::drop: removes that copy, or what bring_back staged of a \
+            checkout and could not finish, each a name of rwv's own.",
     },
     Allowed {
         file: "git/restore_backup.rs",

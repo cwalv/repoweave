@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+use crate::case_equivalence_test::filesystem_folds_case;
 use crate::common;
 
 const MEMBER: &str = "local/acme/alpha";
@@ -756,6 +757,135 @@ fn a_submodule_of_a_deleted_checkout_comes_back_with_what_only_it_held() {
                 common::read_normalized(submodule(w).join("new")),
                 "staged\n"
             );
+        },
+    );
+}
+
+/// Stage a file, a link or a submodule's commit at `path` of `checkout` whatever
+/// stands on the disk in a spelling of that path.
+fn stage_entry(checkout: &Path, mode: &str, path: &str, text: &str) {
+    let source = checkout.with_file_name("staged-text");
+    std::fs::write(&source, text).unwrap();
+    let hash = ["hash-object", "-w", "--no-filters", "--"];
+    let blob = common::git_in(
+        checkout,
+        &[&hash[..], &[&source.to_string_lossy()]].concat(),
+    );
+    std::fs::remove_file(source).unwrap();
+    let entry = format!("{mode},{},{path}", blob.trim());
+    let add = ["-c", "core.ignorecase=false", "update-index", "--add"];
+    common::git_in(checkout, &[&add[..], &["--cacheinfo", &entry]].concat());
+}
+
+/// What a making again leaves beside a checkout, or in its record, unfinished.
+fn left_unfinished(w: &Weave) -> Vec<String> {
+    let beside = w.checkout().parent().unwrap().to_path_buf();
+    let records = w.canonical().join(".git/worktrees");
+    let records = std::fs::read_dir(records).unwrap();
+    let mut dirs: Vec<PathBuf> = records.map(|record| record.unwrap().path()).collect();
+    dirs.push(beside);
+    dirs.iter()
+        .flat_map(|dir| std::fs::read_dir(dir).unwrap())
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains("rwv-relink"))
+        .collect()
+}
+
+const NOT_FOLDING_HERE_RELINK: &str = "this filesystem does not fold case, so bringing back \
+     a checkout two of whose names are one here is unexercised";
+
+#[test]
+fn a_checkout_two_of_whose_names_are_one_on_this_disk_comes_back_as_git_makes_it() {
+    let folds = std::cell::Cell::new(true);
+    brought_back(
+        |w| {
+            folds.set(filesystem_folds_case(w._tmp.path()));
+            stage_entry(&w.checkout(), "100644", "case", "lower\n");
+            stage_entry(&w.checkout(), "100644", "CASE", "UPPER\n");
+            common::git_in(w.checkout(), &["commit", "--quiet", "-m", "case"]);
+            stage(&w.checkout(), "new", "staged\n");
+        },
+        |_| {},
+        |w, said| {
+            let differs = match folds.get() {
+                true => " M CASE\n",
+                false => "",
+            };
+            let there = format!("## {BRANCH}\n{differs}A  new\n");
+            assert_eq!(status(&w.checkout()), there, "{said}");
+            let case = common::read_normalized(w.checkout().join("case"));
+            assert_eq!(case, "lower\n");
+            assert_eq!(left_unfinished(w), Vec::<String>::new());
+        },
+    );
+    if !folds.get() {
+        common::report_skip(NOT_FOLDING_HERE_RELINK);
+    }
+}
+
+#[test]
+fn a_link_named_like_a_submodules_folder_leads_no_write_out_of_a_checkout_brought_back() {
+    let outside = |w: &Weave| w._tmp.path().join("outside");
+    let folds = std::cell::Cell::new(true);
+    brought_back(
+        |w| {
+            folds.set(filesystem_folds_case(w._tmp.path()));
+            std::fs::create_dir_all(outside(w).join("sub")).unwrap();
+            let url = common::file_url(w._tmp.path().join("origins/acme/alpha.git"));
+            let add = ["submodule", "--quiet", "add", &url, "LIBS/sub"];
+            let local = ["-c", "protocol.file.allow=always"];
+            common::git_in(w.checkout(), &[&local[..], &add[..]].concat());
+            stage_entry(
+                &w.checkout(),
+                "120000",
+                "libs",
+                &outside(w).to_string_lossy(),
+            );
+            common::git_in(w.checkout(), &["commit", "--quiet", "-m", "link"]);
+        },
+        |_| {},
+        |w, said| {
+            assert!(said.contains("brought back from the record"), "{said}");
+            let written = std::fs::read_dir(outside(w).join("sub")).unwrap().count();
+            assert_eq!(written, 0, "{said}");
+        },
+    );
+    if !folds.get() {
+        common::report_skip(NOT_FOLDING_HERE_RELINK);
+    }
+}
+
+#[test]
+fn a_checkout_that_cannot_be_written_leaves_nothing_behind_and_its_line_gives_the_folder_back() {
+    let lost = std::cell::RefCell::new(String::new());
+    brought_back(
+        |w| {
+            stage(&w.checkout(), "lost", "nowhere else\n");
+            common::git_in(w.checkout(), &["commit", "--quiet", "-m", "lost"]);
+            stage(&w.checkout(), "new", "staged\n");
+            let blob = common::git_in(w.checkout(), &["rev-parse", "HEAD:lost"]);
+            lost.replace(blob.trim().to_owned());
+        },
+        |w| {
+            let (dir, file) = (&lost.borrow()[..2], &lost.borrow()[2..]);
+            let object = w.canonical().join(".git/objects").join(dir).join(file);
+            std::fs::rename(object, w._tmp.path().join("taken")).unwrap();
+        },
+        |w, said| {
+            assert!(said.contains(&*lost.borrow()), "git's reason: {said}");
+            assert_eq!(left_unfinished(w), Vec::<String>::new());
+            let at = repoweave::path_spelling::command_word(&w.checkout());
+            let clone = repoweave::path_spelling::command_word(&w.canonical());
+            let steps = [
+                format!("`mkdir {at}`"),
+                format!("`git -C {clone} worktree repair`"),
+            ];
+            assert_names(said, &steps.each_ref().map(String::as_str));
+
+            std::fs::create_dir(w.checkout()).unwrap();
+            common::git_in(w.canonical(), &["worktree", "repair"]);
+            let marked = common::git_in(w.checkout(), &["diff", "--cached", "--name-only"]);
+            assert_eq!(marked.trim(), "new");
         },
     );
 }

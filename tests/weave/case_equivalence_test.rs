@@ -75,7 +75,7 @@ const NOT_FOLDING_HERE_DOCTOR: &str = "this filesystem does not fold case, so do
 /// The twin is derived from the one base name rather than written twice, so no
 /// edit can leave a pair that is not a pair and answer "does not fold" for
 /// that reason. `dir` is left as it was found.
-fn filesystem_folds_case(dir: &Path) -> bool {
+pub fn filesystem_folds_case(dir: &Path) -> bool {
     const PROBE: &str = "rwv-case-probe";
     let one = dir.join(PROBE);
     let twin = dir.join(PROBE.to_ascii_uppercase());

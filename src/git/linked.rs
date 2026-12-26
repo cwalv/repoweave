@@ -12,6 +12,7 @@ use crate::vcs::{
     LinkedRecovered, On, Operation, RawRefName, RecordKey, RecoverHow, Refusal, Registered,
     RegistrationPrune, RegistrationRepair, Removed, Repaired, ResolvedRevisionId, VcsError, Why,
 };
+use crate::workweave::{outlasting_child_handles, remove_tree_outlasting_child_handles};
 use std::path::{Path, PathBuf};
 
 const LINKED_DIR: &str = "rwv-linked";
@@ -132,9 +133,7 @@ fn delete_all_but_link(dir: &Path, common_dir: &Path) -> Result<(), VcsError> {
         }
         let path = entry.path();
         let removed = match entry.file_type() {
-            Ok(kind) if kind.is_dir() => {
-                crate::workweave::remove_tree_outlasting_child_handles(&path)
-            }
+            Ok(kind) if kind.is_dir() => remove_tree_outlasting_child_handles(&path),
             _ => std::fs::remove_file(&path),
         };
         removed.map_err(io(format!("failed to remove {}", path.display())))?;
@@ -657,7 +656,7 @@ fn finish_remove(
             });
         }
         if dir.exists() {
-            crate::workweave::outlasting_child_handles(|| std::fs::remove_dir(dir))
+            outlasting_child_handles(|| std::fs::remove_dir(dir))
                 .map_err(io(format!("failed to remove {}", dir.display())))?;
         }
         let registered_arg = GitArg::from_path(&record.path, "worktree path")?;
@@ -728,7 +727,7 @@ pub(super) fn repair(run_in: &Path, repair: RegistrationRepair<'_>) -> Result<Re
                 return Ok(Repaired::NoRecord);
             };
             if checkout.symlink_metadata().is_err() {
-                return bring_back(&registration, checkout);
+                return bring_back(run_in, &registration, checkout);
             }
             link(&registration, checkout)?;
             let checkout_arg = GitArg::from_path(checkout, "worktree path")?;
@@ -765,9 +764,14 @@ fn link(git_dir: &Path, dir: &Path) -> Result<(), VcsError> {
 
 /// Make `checkout`, whose directory is gone, again as `registration` records
 /// it. It moves into place whole: a kill before leaves only the record.
-fn bring_back(registration: &Path, checkout: &Path) -> Result<Repaired, VcsError> {
+fn bring_back(run_in: &Path, registration: &Path, checkout: &Path) -> Result<Repaired, VcsError> {
     if registration.join("locked").exists() {
         return Ok(Repaired::Left(RegistrationPrune::Locked));
+    }
+    let staging = Unfinished(staging_beside(checkout));
+    if staging.0.exists() {
+        remove_tree_outlasting_child_handles(&staging.0)
+            .map_err(io(format!("failed to remove {}", staging.0.display())))?;
     }
     let index = registration.join("index");
     let git = |args: &[&str]| in_store(registration, &index, registration, args);
@@ -776,7 +780,7 @@ fn bring_back(registration: &Path, checkout: &Path) -> Result<Repaired, VcsError
     let is_on_branch = git(&["symbolic-ref", "-q", "HEAD"]).is_ok();
     let on_a_tree_passed = || -> Option<String> {
         let copy = copy_of_index(registration).ok()?;
-        let tree = in_store(registration, &copy, registration, &["write-tree"]).ok()?;
+        let tree = in_store(registration, &copy.0, registration, &["write-tree"]).ok()?;
         let passed = git(&["log", "--no-show-signature", "--format=%H %T", "HEAD"]).ok()?;
         let mut passed = passed.lines().filter_map(|line| line.split_once(' '));
         Some(passed.find(|(_, its)| *its == tree)?.0.to_owned())
@@ -802,23 +806,38 @@ fn bring_back(registration: &Path, checkout: &Path) -> Result<Repaired, VcsError
         }
         git(&["update-ref", "--no-deref", "HEAD", at])?;
     }
-    let staging = staging_beside(checkout);
-    if staging.exists() {
-        crate::workweave::remove_tree_outlasting_child_handles(&staging)
-            .map_err(io(format!("failed to remove {}", staging.display())))?;
-    }
-    write_out(registration, &CanonicalPath::of(checkout), &staging)?;
-    crate::workweave::outlasting_child_handles(|| std::fs::rename(&staging, checkout))
-        .map_err(io(format!("failed to create {}", checkout.display())))?;
-    Ok(Repaired::Done)
+    let made = write_out(registration, &CanonicalPath::of(checkout), &staging.0).and_then(|()| {
+        outlasting_child_handles(|| std::fs::rename(&staging.0, checkout))
+            .map_err(io(format!("failed to create {}", checkout.display())))
+    });
+    let [store, dir] = [run_in, checkout].map(crate::workspace::quoted);
+    made.map(|()| Repaired::Done).map_err(|e| VcsError::Failed {
+        what: format!("could not write {dir}"),
+        detail: format!(
+            "{e:#}\nWhat was staged there is kept. Mend that and run this again, or have the folder \
+             with its files deleted: `mkdir {dir}`, then `git -C {store} worktree repair`"
+        ),
+        ran: false,
+    })
 }
 
 /// Git works on a copy: a lock a killed git left on the index stops nothing.
-fn copy_of_index(git_dir: &Path) -> Result<PathBuf, VcsError> {
-    let (index, copy) = (git_dir.join("index"), git_dir.join("index.rwv-relink"));
+fn copy_of_index(git_dir: &Path) -> Result<Unfinished, VcsError> {
+    let index = git_dir.join("index");
+    let copy = Unfinished(git_dir.join("index.rwv-relink"));
     let _ = std::fs::remove_file(git_dir.join("index.rwv-relink.lock"));
-    std::fs::copy(&index, &copy).map_err(io(format!("failed to read {}", index.display())))?;
+    std::fs::copy(&index, &copy.0).map_err(io(format!("failed to copy {}", index.display())))?;
     Ok(copy)
+}
+
+/// A file or directory removed when dropped, unless it moved to its place.
+struct Unfinished(PathBuf);
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0)
+            .or_else(|_| remove_tree_outlasting_child_handles(&self.0));
+    }
 }
 
 /// Write into `dir`, which is to stand at `at`, the files `git_dir` has marked
@@ -830,8 +849,8 @@ fn write_out(git_dir: &Path, at: &CanonicalPath, dir: &Path) -> Result<(), VcsEr
     }
     std::fs::create_dir_all(dir).map_err(io(format!("failed to create {}", dir.display())))?;
     let copy = copy_of_index(git_dir)?;
-    let git = |args: &[&str]| in_store(git_dir, &copy, dir, args);
-    git(&["checkout-index", "--index", "--all", "--quiet"])?;
+    let git = |args: &[&str]| in_store(git_dir, &copy.0, dir, args);
+    git(&["checkout-index", "--index", "--all", "--force"])?;
     let no_hooks = format!("core.hooksPath={}", git_dir.display());
     for path in git(&["diff", "--name-only", "--diff-filter=U", "-z"])?.split_terminator('\0') {
         let path = format!(":(literal){path}");
@@ -839,15 +858,16 @@ fn write_out(git_dir: &Path, at: &CanonicalPath, dir: &Path) -> Result<(), VcsEr
         let _ = git(&["-c", &no_hooks, "checkout", "--merge", "--", &path]);
     }
     crate::test_pause::point("bring-back-written");
-    std::fs::rename(&copy, &index).map_err(io(format!("failed to write {}", index.display())))?;
+    std::fs::rename(&copy.0, &index).map_err(io(format!("failed to write {}", index.display())))?;
     link(git_dir, dir)?;
     for store in super::module_stores(&git_dir.join("modules")) {
         let files = GitVcs::run_trimmed(["config", "--file", "config", "core.worktree"], &store);
         let stood = CanonicalPath::of(
             &store.join(super::printed_path(files.as_deref().unwrap_or_default())),
         );
-        let within = stood.as_path().strip_prefix(at.as_path());
-        if let Some(dir) = within.ok().map(|w| dir.join(w)).filter(|dir| dir.is_dir()) {
+        let within = stood.as_path().strip_prefix(at.as_path()).ok();
+        let within = within.filter(|w| !w.ancestors().any(|w| dir.join(w).is_symlink()));
+        if let Some(dir) = within.map(|w| dir.join(w)).filter(|dir| dir.is_dir()) {
             write_out(&store, &stood, &dir)?;
         }
     }
