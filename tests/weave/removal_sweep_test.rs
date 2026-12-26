@@ -47,15 +47,19 @@ enum Reason {
     TheProjectSaysItMayGo,
 }
 
+fn spelled(place: &Path) -> String {
+    place.to_str().unwrap().replace('\\', "/")
+}
+
 fn is_in(place: &Path, dir: &str) -> bool {
-    let place = place.to_str().unwrap().replace('\\', "/");
+    let place = spelled(place);
     place == dir || place.starts_with(&format!("{dir}/"))
 }
 
 fn kind(project: &str, place: &Path) -> Option<Kind> {
     let within = |dir: &str| is_in(place, dir);
     let project = format!("projects/{project}");
-    Some(match place.to_str()? {
+    Some(match spelled(place).as_str() {
         "" => Kind::Root,
         "local" | "local/owner" | "projects" | "projects/team" => Kind::AboveACheckout,
         ".cargo" | ".tool" => Kind::HoldsWhatRwvLinked,
@@ -339,7 +343,7 @@ fn sweep(verb: Verb, thing: Thing) {
         };
         let leaf = named.file_name().unwrap().to_str().unwrap();
         let in_a_checkout = matches!(kind, Kind::InTheMember | Kind::InTheProject);
-        let whole = named.to_str().unwrap().replace('\\', "/");
+        let whole = spelled(&named);
         if !said.contains(if in_a_checkout { leaf } else { &whole }) {
             complain("not named");
         }
