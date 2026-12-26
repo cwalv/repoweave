@@ -1628,7 +1628,7 @@ pub struct UnconfirmedRemote {
 /// into an operator message is the one use of its name, so it displays and
 /// does nothing else: it has no `as_str`, no constructor outside the backends
 /// and no comparison with text.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RemoteHandle(String);
 
 /// Where a remote would be fetched from now.

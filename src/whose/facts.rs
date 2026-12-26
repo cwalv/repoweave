@@ -1,0 +1,630 @@
+//! What was read before anything is judged, one type for each question.
+//!
+//! Three things stay apart for every question: nobody asked it, it couldn't
+//! be read, and it was read and there is nothing. The first two are
+//! [`Unread`], and only the third is an answer.
+
+use super::change::{BranchAt, CheckoutAt, PathAt, RegionAt, RemoteTipAt, RootAt, StoreAt, Thing};
+use crate::naming::ProjectName;
+use crate::vcs::{CommitId, HeldAlone, RawRefName, RemoteHandle, StoppedKind};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Question {
+    WhereItLeads,
+    WhichTextsStand,
+    WhatTheMoveWrites,
+    WhatStandsInTheWay,
+    WhatRwvLastWrote,
+    WhatRwvWouldWrite,
+    StateOfTheCheckout,
+    WhoMovedTheBranch,
+    WhatTheRecordHolds,
+    WhichRepositoriesAreInside,
+    WhatOnlyThisHolds,
+    WhatStandsOnIt,
+    WhetherARemoteHasIt,
+    WhetherItLanded,
+    WhatStandsAtTheRoot,
+    WhetherTheTipWasEverOurs,
+    WhatIsThePersonsInTheStore,
+}
+
+/// An answer to one [`Question`], and what the question is asked of.
+pub trait Fact {
+    const ASKS: Question;
+    type Of: Ord + Clone + fmt::Display;
+}
+
+/// A question that has no answer, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub question: Question,
+    pub of: String,
+    pub why: WhyUnread,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WhyUnread {
+    NotAsked,
+    CouldNotRead(String),
+    /// It was asked without counting on this thing going too, which may have
+    /// been what held the rest.
+    AskedWithout(Thing),
+}
+
+/// Every answer read to one question.
+#[derive(Debug, Clone)]
+pub struct Answers<F: Fact>(BTreeMap<F::Of, Result<F, String>>);
+
+impl<F: Fact> Default for Answers<F> {
+    fn default() -> Self {
+        Self(BTreeMap::new())
+    }
+}
+
+impl<F: Fact> Answers<F> {
+    pub fn read(&mut self, of: F::Of, answer: F) {
+        self.0.insert(of, Ok(answer));
+    }
+
+    pub fn could_not_read(&mut self, of: F::Of, reason: impl Into<String>) {
+        self.0.insert(of, Err(reason.into()));
+    }
+
+    pub fn of(&self, of: &F::Of) -> Result<&F, Unread> {
+        match self.0.get(of) {
+            Some(Ok(answer)) => Ok(answer),
+            Some(Err(reason)) => Err(unread::<F>(of, WhyUnread::CouldNotRead(reason.clone()))),
+            None => Err(unread::<F>(of, WhyUnread::NotAsked)),
+        }
+    }
+}
+
+pub(super) fn unread<F: Fact>(of: &F::Of, why: WhyUnread) -> Unread {
+    Unread {
+        question: F::ASKS,
+        of: of.to_string(),
+        why,
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Facts {
+    pub leads: Answers<Leads>,
+    pub texts: Answers<Texts>,
+    pub writes: Answers<Writes>,
+    pub standing: Answers<Standing>,
+    pub last_wrote: Answers<LastWrote>,
+    pub would_write: Answers<WouldWrite>,
+    pub state: Answers<CheckoutState>,
+    pub branch_moved: Answers<BranchMoved>,
+    pub gone_record: Answers<GoneRecord>,
+    pub inside: Answers<RepositoriesInside>,
+    pub only_here: Answers<OnlyHere>,
+    pub on_store: Answers<OnStore>,
+    pub on_branch: Answers<OnBranch>,
+    pub at_remote: Answers<AtRemote>,
+    pub landed: Answers<Landed>,
+    pub root_entries: Answers<RootEntries>,
+    pub ever_ours: Answers<EverOurs>,
+    pub own_in_store: Answers<OwnInStore>,
+}
+
+/// A text by its content and kind: equal values are equal texts. Whether the
+/// file may be written isn't part of it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Text {
+    pub kind: TextKind,
+    pub digest: Digest,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TextKind {
+    File,
+    Program,
+    Link,
+}
+
+/// Content by the digest rwv records for the files it generates.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Digest(String);
+
+impl Digest {
+    pub fn of(content: &[u8]) -> Self {
+        Self(crate::owned_state::owned_digest(content))
+    }
+
+    pub fn recorded(digest: impl Into<String>) -> Self {
+        Self(digest.into())
+    }
+}
+
+/// A file as one text, or with rwv's parts told from the person's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Parts<T> {
+    Whole(T),
+    Split {
+        rwvs: BTreeMap<super::change::Region, T>,
+        rest: T,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Folder(pub PathBuf);
+
+impl fmt::Display for Folder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.display().fmt(f)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Leads {
+    WhereItStands,
+    ThroughLink { to: PathBuf, whose: PlaceOf },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlaceOf {
+    /// No weave has it as its own but by this link.
+    NobodyElse,
+    ThePrimary,
+    Workweave(PathBuf),
+    OtherWeave(PathBuf),
+}
+
+impl Fact for Leads {
+    const ASKS: Question = Question::WhereItLeads;
+    type Of = Folder;
+}
+
+/// The paths of a checkout that aren't simply as its commit has them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Texts {
+    looked_at: LookedAt,
+    differing: BTreeMap<String, PathTexts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LookedAt {
+    Everything,
+    Only(BTreeSet<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PathTexts {
+    Compared {
+        /// Git is told not to look at it, so only its bytes tell.
+        hidden: bool,
+        versions: Parts<Versions>,
+    },
+    /// Absent because git was told so.
+    Sparse,
+    Ignored {
+        /// An enabled integration declares the name as its tool's output.
+        tool_output: bool,
+    },
+}
+
+/// What stands at a path, or in one part of a file: `None` where that has
+/// nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Versions {
+    pub committed: Option<Text>,
+    pub staged: Staged,
+    pub file: Option<Text>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Staged {
+    Nothing,
+    Text(Text),
+    /// Both sides of a conflict.
+    Unsettled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum AtPath<'a> {
+    /// As the commit has it, or absent from both.
+    AsCommitted,
+    Differs(&'a PathTexts),
+    NotLookedAt,
+}
+
+impl Texts {
+    pub fn of_the_whole_checkout(differing: BTreeMap<String, PathTexts>) -> Self {
+        Self {
+            looked_at: LookedAt::Everything,
+            differing,
+        }
+    }
+
+    pub fn of_only(paths: BTreeSet<String>, differing: BTreeMap<String, PathTexts>) -> Self {
+        Self {
+            looked_at: LookedAt::Only(paths),
+            differing,
+        }
+    }
+
+    /// Everything that differs, where the whole checkout was looked at.
+    pub(super) fn all(&self) -> Option<&BTreeMap<String, PathTexts>> {
+        match self.looked_at {
+            LookedAt::Everything => Some(&self.differing),
+            LookedAt::Only(_) => None,
+        }
+    }
+
+    /// An ignored folder answers for everything below it.
+    pub(super) fn at(&self, path: &str) -> AtPath<'_> {
+        if let Some(texts) = self.differing.get(path) {
+            return AtPath::Differs(texts);
+        }
+        let above = path.match_indices('/').map(|(end, _)| &path[..end]);
+        for folder in above {
+            if let Some(ignored @ PathTexts::Ignored { .. }) = self.differing.get(folder) {
+                return AtPath::Differs(ignored);
+            }
+        }
+        match &self.looked_at {
+            LookedAt::Everything => AtPath::AsCommitted,
+            LookedAt::Only(paths) if paths.contains(path) => AtPath::AsCommitted,
+            LookedAt::Only(_) => AtPath::NotLookedAt,
+        }
+    }
+}
+
+impl Fact for Texts {
+    const ASKS: Question = Question::WhichTextsStand;
+    type Of = CheckoutAt;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Writes {
+    pub from: CommitId,
+    pub to: CommitId,
+    pub paths: BTreeMap<String, Parts<Brings>>,
+    pub submodules: BTreeSet<String>,
+}
+
+/// What a move does to one path, or to one part of a file; `to` is `None`
+/// where it takes the path away.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Brings {
+    pub from: Option<Text>,
+    pub to: Option<Text>,
+}
+
+impl Brings {
+    pub(super) fn changes(&self) -> bool {
+        self.from != self.to
+    }
+}
+
+impl Fact for Writes {
+    const ASKS: Question = Question::WhatTheMoveWrites;
+    type Of = CheckoutAt;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    Nothing,
+    /// The very bytes the move brings.
+    SameBytes,
+    File,
+    Folder {
+        files: Vec<String>,
+        repositories: Vec<CheckoutAt>,
+    },
+    Repository(CheckoutAt),
+}
+
+impl Fact for Standing {
+    const ASKS: Question = Question::WhatStandsInTheWay;
+    type Of = PathAt;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Written {
+    File(PathAt),
+    Region(RegionAt),
+}
+
+impl fmt::Display for Written {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::File(at) => at.fmt(f),
+            Self::Region(at) => at.fmt(f),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LastWrote {
+    /// No digest is recorded, so nothing says the text is rwv's.
+    NoRecord,
+    Content(Digest),
+    /// rwv wrote it because a person said so: a pin set to a commit.
+    ByWord,
+}
+
+impl Fact for LastWrote {
+    const ASKS: Question = Question::WhatRwvLastWrote;
+    type Of = Written;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WouldWrite {
+    /// No enabled integration declares it, and it's no file of rwv's.
+    Nothing,
+    /// `now` is `None` where only the tool can say.
+    Generated {
+        integration: Integration,
+        now: Option<Digest>,
+    },
+    RwvsOwn {
+        now: Option<Digest>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Integration {
+    WasOn,
+    GoesOnInThisRun,
+    GoesOffInThisRun,
+}
+
+impl Fact for WouldWrite {
+    const ASKS: Question = Question::WhatRwvWouldWrite;
+    type Of = Written;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckoutState {
+    pub stands: Stands,
+    /// The reason given with the lock, which may be empty.
+    pub locked: Option<String>,
+    pub stopped: Option<StoppedIn>,
+    /// `None` where it's on no branch.
+    pub on: Option<RawRefName>,
+    pub used_by_another_process: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stands {
+    /// Linked to a store that lies elsewhere.
+    Linked {
+        store: StoreAt,
+    },
+    /// The folder the store itself lies in, where a clone belongs.
+    HomeOf {
+        store: StoreAt,
+    },
+    /// A clone where a linked checkout belongs.
+    CloneInstead {
+        store: StoreAt,
+    },
+    Link {
+        to: PathBuf,
+    },
+    Missing,
+    StoreGone {
+        store: StoreAt,
+    },
+    NoRepository,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoppedIn {
+    pub operation: StoppedKind,
+    pub branches_held: Vec<RawRefName>,
+}
+
+impl Fact for CheckoutState {
+    const ASKS: Question = Question::StateOfTheCheckout;
+    type Of = CheckoutAt;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchMoved {
+    No,
+    Yes {
+        by: MovedBy,
+        files_at: CommitId,
+        contains_files_at: bool,
+    },
+    /// No log says where the files stand.
+    NoLog,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MovedBy {
+    HereWithMessage,
+    HereWithoutMessage,
+    Elsewhere,
+}
+
+impl Fact for BranchMoved {
+    const ASKS: Question = Question::WhoMovedTheBranch;
+    type Of = CheckoutAt;
+}
+
+/// What a store's record of a checkout holds whose folder is gone.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GoneRecord {
+    pub staged: Vec<String>,
+    pub commits: Vec<CommitId>,
+    pub own_refs: Vec<String>,
+    pub stopped: Option<StoppedKind>,
+    pub submodule_stores: Vec<StoreAt>,
+}
+
+impl Fact for GoneRecord {
+    const ASKS: Question = Question::WhatTheRecordHolds;
+    type Of = CheckoutAt;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RepositoriesInside(pub BTreeMap<CheckoutAt, Inside>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inside {
+    pub store: StoreAt,
+    /// The store goes with the folder it was found in.
+    pub store_is_inside: bool,
+    pub submodule: bool,
+    pub work: WorkInside,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkInside {
+    /// Its log shows only clone, checkout and reset.
+    OnlyFetched {
+        from_a_folder_here: bool,
+    },
+    Possible,
+}
+
+impl Fact for RepositoriesInside {
+    const ASKS: Question = Question::WhichRepositoriesAreInside;
+    type Of = Folder;
+}
+
+/// The commits that nothing of a person's holds but this, once everything in
+/// `beside` is gone too.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OnlyHere {
+    pub beside: BTreeSet<Thing>,
+    pub tips: Vec<(HeldAlone, CommitId)>,
+}
+
+impl Fact for OnlyHere {
+    const ASKS: Question = Question::WhatOnlyThisHolds;
+    type Of = Thing;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OnStore {
+    pub checkouts: Vec<CheckoutAt>,
+    /// Clones that take their objects from it.
+    pub borrowers: Vec<PathBuf>,
+    pub projects: Vec<ListedBy>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListedBy {
+    Project(ProjectName),
+    /// Its list can't be read, so it may.
+    MayBe(ProjectName),
+}
+
+impl Fact for OnStore {
+    const ASKS: Question = Question::WhatStandsOnIt;
+    type Of = StoreAt;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OnBranch {
+    pub landing_into_it: Vec<RawRefName>,
+    pub checkouts: Vec<CheckoutAt>,
+    /// The live locks that pin a commit only this branch holds.
+    pub pinned_by: Vec<(String, CommitId)>,
+}
+
+impl Fact for OnBranch {
+    const ASKS: Question = Question::WhatStandsOnIt;
+    type Of = BranchAt;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CommitAt {
+    pub store: StoreAt,
+    pub commit: CommitId,
+}
+
+impl fmt::Display for CommitAt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} in {}", self.commit.short(), self.store)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AtRemote {
+    Has(RemoteHandle),
+    None,
+    /// None that answered has it, and these didn't answer.
+    NoAnswer(Vec<RemoteHandle>),
+}
+
+impl Fact for AtRemote {
+    const ASKS: Question = Question::WhetherARemoteHasIt;
+    type Of = CommitAt;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Landed {
+    Into(RawRefName),
+    Not {
+        target: RawRefName,
+        commits: Vec<CommitId>,
+    },
+}
+
+impl Fact for Landed {
+    const ASKS: Question = Question::WhetherItLanded;
+    type Of = BranchAt;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RootEntries(pub BTreeMap<String, RootEntry>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RootEntry {
+    Rwvs,
+    CopyAsMade,
+    CopyChanged,
+    Disposable,
+    ToolOutput,
+    LinkAsMade { to: PathBuf },
+    LinkLedElsewhere { to: PathBuf },
+    Undeclared,
+}
+
+impl Fact for RootEntries {
+    const ASKS: Question = Question::WhatStandsAtTheRoot;
+    type Of = RootAt;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EverOurs {
+    Yes,
+    No { theirs: Vec<WrittenBy> },
+    CannotTell,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrittenBy {
+    pub commit: CommitId,
+    pub author: String,
+}
+
+impl Fact for EverOurs {
+    const ASKS: Question = Question::WhetherTheTipWasEverOurs;
+    type Of = RemoteTipAt;
+}
+
+/// What a person set up in a store beside commits; what git and rwv write by
+/// themselves isn't in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnInStore {
+    pub hooks: Vec<String>,
+    pub config: Vec<String>,
+    pub excludes: Vec<String>,
+}
+
+impl Fact for OwnInStore {
+    const ASKS: Question = Question::WhatIsThePersonsInTheStore;
+    type Of = StoreAt;
+}

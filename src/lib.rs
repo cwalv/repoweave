@@ -253,6 +253,7 @@ pub mod url_remote;
 pub mod vcs;
 pub mod views;
 pub mod weave_moved;
+pub mod whose;
 mod wire_token;
 pub mod workspace;
 pub mod workweave;
