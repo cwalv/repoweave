@@ -107,7 +107,7 @@ fn doctor_reports_what_a_killed_removal_left_and_fix_deletes_it() {
     let (_, said) = run(&root, &["doctor"]);
     assert!(said.contains("abandoned-trash"), "{said}");
     assert!(
-        said.contains("github/acme/gone"),
+        said.replace('\\', "/").contains("github/acme/gone"),
         "the finding names where it was moved from: {said}"
     );
     assert!(said.contains("`rwv doctor --fix` deletes it"), "{said}");
