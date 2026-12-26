@@ -195,7 +195,7 @@ impl List<'_> {
                 self.checkout_moves(&mut found, at, *over)?
             }
             Change::Path(at, PathDeed::WritesOver(over)) => {
-                self.place(&mut found, &at.checkout)?;
+                self.place(&mut found, &at.checkout, true)?;
                 let writes = self.facts.writes.of(&at.checkout)?;
                 let brings = writes
                     .paths
@@ -208,13 +208,20 @@ impl List<'_> {
         Ok(found)
     }
 
-    fn place(&self, found: &mut Found, at: &CheckoutAt) -> Result<(), Doubt> {
+    /// A place only the person's link leads to may be written, and nothing in
+    /// it taken away.
+    fn place(
+        &self,
+        found: &mut Found,
+        at: &CheckoutAt,
+        may_be_behind_a_link: bool,
+    ) -> Result<(), Doubt> {
         match self.facts.leads.of(&Folder(at.0.clone()))? {
-            Leads::WhereItStands
-            | Leads::ThroughLink {
+            Leads::WhereItStands => {}
+            Leads::ThroughLink {
                 whose: PlaceOf::NobodyElse,
                 ..
-            } => {}
+            } if may_be_behind_a_link => {}
             Leads::ThroughLink { whose, .. } => found.held.push(Hold::PlaceOf(whose.clone())),
         }
         Ok(())
@@ -239,7 +246,7 @@ impl List<'_> {
         at: &CheckoutAt,
         leaving: Leaving,
     ) -> Result<(), Doubt> {
-        self.place(found, at)?;
+        self.place(found, at, false)?;
         let state = self.state(found, at)?;
         if let Some(reason) = &state.locked {
             found.held.push(Hold::Locked {
@@ -319,7 +326,7 @@ impl List<'_> {
     }
 
     fn checkout_moves(&self, found: &mut Found, at: &CheckoutAt, over: Over) -> Result<(), Doubt> {
-        self.place(found, at)?;
+        self.place(found, at, true)?;
         let state = self.state(found, at)?;
         match &state.stands {
             Stands::Linked { .. } | Stands::HomeOf { .. } => {}
@@ -837,6 +844,41 @@ mod tests {
             assert_eq!(kept, [Kept::GeneratedFile(at.clone())]);
             assert!(kept[0].is_rwvs());
         }
+    }
+
+    #[test]
+    fn what_a_link_of_the_persons_leads_to_is_written_and_never_taken_away() {
+        let mut facts = nothing_in_it();
+        facts.writes.read(
+            app(),
+            Writes {
+                from: commit(COMMIT),
+                to: commit(NEXT),
+                paths: BTreeMap::new(),
+                submodules: BTreeSet::new(),
+            },
+        );
+        let moves = || Change::Checkout(app(), CheckoutDeed::Moves(Over::Forward));
+        let mut through = |whose: PlaceOf| {
+            let to = PathBuf::from("/disk/app");
+            facts
+                .leads
+                .read(Folder(app().0), Leads::ThroughLink { to, whose });
+            [moves(), goes(Leaving::WithItsWorkweave)]
+                .map(|change| one(&facts, change, &nobody_said_a_word()))
+        };
+        let held = |whose| Verdict::Held {
+            by: vec![Hold::PlaceOf(whose)],
+            unknown: vec![],
+        };
+        assert_eq!(
+            through(PlaceOf::NobodyElse),
+            [Verdict::Free, held(PlaceOf::NobodyElse)]
+        );
+        assert_eq!(
+            through(PlaceOf::ThePrimary),
+            [held(PlaceOf::ThePrimary), held(PlaceOf::ThePrimary)]
+        );
     }
 
     #[test]
