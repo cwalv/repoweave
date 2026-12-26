@@ -1121,6 +1121,41 @@ fn an_edit_saved_once_a_clone_was_asked_for_stays() {
     assert!(edited.exists(), "{said}");
 }
 
+/// The delete goes on to a full clone once the checkouts before it are gone.
+#[cfg(feature = "test-pause")]
+#[test]
+fn what_is_made_in_a_full_clone_after_it_was_judged_stays() {
+    type Makes = fn(&Path);
+    let made: [(Makes, &str); 4] = [
+        (|extra| commit(extra, "work.txt", TYPED), "1 commit"),
+        (
+            |extra| std::fs::write(extra.join("base.txt"), TYPED).unwrap(),
+            "1 edited file (base.txt)",
+        ),
+        (
+            |extra| {
+                std::fs::write(extra.join("base.txt"), TYPED).unwrap();
+                common::git_in(extra, &["stash", "-q"]);
+            },
+            "edits set aside",
+        ),
+        (
+            |extra| commit(&extra.join("vendor/nest"), "work.txt", TYPED),
+            "clone vendor/nest: 1 commit",
+        ),
+    ];
+    for (make, named) in made {
+        let weave = Weave::with_a_seat();
+        let extra = weave.clone_with(&weave.app().with_file_name("extra"), &["--no-tags"]);
+        weave.clone_with(&extra.join("vendor/nest"), &["--no-tags"]);
+        std::fs::write(extra.join(".git/info/exclude"), "vendor/\n").unwrap();
+        let held = held_before_deleting(&weave, &[]);
+        make(&extra);
+        weave.stays(&held.release(), &extra, &[named]);
+        weave.stays(&weave.delete(&[]), &extra, &[]);
+    }
+}
+
 /// The consent is for the clones the person was named.
 #[cfg(feature = "test-pause")]
 #[test]

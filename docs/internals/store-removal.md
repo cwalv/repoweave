@@ -59,6 +59,12 @@ A workweave checkout that is itself a standalone store, with no primary-side
 clone to compare against, is refused (`clone-topology`, `RefusalKind::CloneTopology`) rather than removed:
 nothing has established that its objects exist anywhere else.
 
+Where a whole workweave goes, a full clone standing in the place of a linked checkout is
+listed as a store too (`NestedCheckouts::itself`), before those nested in it. No engine step
+removes it, as it goes with the directory, so the delete asks `vcs::refuse_over_nested` of it
+where it would remove a linked checkout. `rwv member remove --delete` leaves such a clone
+and refuses before it writes (`standalone-in-workweave`).
+
 ### The engine's own refusal
 
 `LinkedCheckouts::remove_checkout` asks the same of every store `removed_with` lists,

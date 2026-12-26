@@ -299,6 +299,10 @@ clone is now asked what a clone inside a checkout is. After
 `--discard-uncommitted` its edits need `--discard-unpublished` as well, since a
 restore point made in the clone would go with it.
 
+A commit, an edit or a stash made in such a clone while the delete was asking
+another repository's remote went as well, where in a linked checkout it stops the
+delete. It now stops it there, too.
+
 ### Fixed: a submodule's remote that is a folder on this machine is looked at
 
 A submodule nobody worked in went without a word though the folder it was cloned

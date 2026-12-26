@@ -5084,6 +5084,22 @@ pub(crate) fn same_op(
     )
 }
 
+/// Refuse the removal of the full clone at `dir` over what it, or a store
+/// nested in it, holds that no remote has and `judged` did not read there.
+fn refuse_full_clone_since(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    judged: &[crate::vcs::NestedHolds],
+) -> Result<(), VcsError> {
+    let store = vcs.open_store(dir)?;
+    let Some(nested) = store.nested() else {
+        return Ok(());
+    };
+    let mut stores = vec![nested.itself(dir)];
+    stores.extend(nested.removed_with(dir)?);
+    crate::vcs::refuse_over_nested(vcs, dir, &stores, judged).map(|_| ())
+}
+
 fn not_removed(repo: impl std::fmt::Display, why: &VcsError) -> String {
     match why.why() {
         Some(crate::vcs::Why::Moved) => format!(
@@ -6434,6 +6450,12 @@ fn delete_workweave_inner_at(
         // above has already refused one with dependents, so removing the
         // workweave directory is all this one needs.
         if worktree_path.exists() && repo_store == CanonicalPath::of(&worktree_path) {
+            let let_go = let_go_in(&worktree_path);
+            if let Err(e) = refuse_full_clone_since(vcs.as_ref(), &worktree_path, let_go) {
+                let msg = not_removed(checkout.label(), &e);
+                eprintln!("rwv workweave delete: error: {msg}");
+                errors.push(msg);
+            }
             continue;
         }
 
