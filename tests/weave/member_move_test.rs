@@ -400,7 +400,8 @@ fn edit_by_hand(w: &Weave, project: &str) {
 }
 
 fn by_hand(text: &str) -> String {
-    format!("# a person's\n{text}")
+    let ending = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    format!("# a person's{ending}{text}")
 }
 
 #[test]
@@ -413,9 +414,16 @@ fn abort_takes_back_what_a_killed_move_had_staged_and_no_edit_of_a_persons() {
         AndStagedAfterTheKill,
     }
     use Edited::*;
-    for killed_in in ["tools", "app"] {
+    let endings = [
+        common::LineEndings::Verbatim,
+        common::LineEndings::Converted,
+    ];
+    for (killed_in, on_disk) in ["tools", "app"]
+        .iter()
+        .flat_map(|p| endings.map(|on_disk| (*p, on_disk)))
+    {
         for edited in [Never, BeforeTheMove, AfterTheKill, AndStagedAfterTheKill] {
-            let case = format!("killed in {killed_in}, edited {edited:?}");
+            let case = format!("killed in {killed_in}, edited {edited:?}, {on_disk:?}");
             let (w, finished) = (weave(), weave());
             for w in [&w, &finished] {
                 if edited == Never {
@@ -425,11 +433,21 @@ fn abort_takes_back_what_a_killed_move_had_staged_and_no_edit_of_a_persons() {
                     std::fs::write(app.join("rwv.toml"), noted).unwrap();
                     common::git_in(&app, &["commit", "-qam", "a note"]);
                 }
+                for project in ["app", "tools"] {
+                    let dir = project_dir(&w.ws, project);
+                    on_disk.pin(&dir);
+                    std::fs::remove_file(dir.join("rwv.toml")).unwrap();
+                    common::git_in(&dir, &["checkout", "--", "rwv.toml"]);
+                }
                 if edited == BeforeTheMove {
                     edit_by_hand(w, killed_in);
                 }
             }
-            let texts = || ["app", "tools"].map(|p| (manifest(&w.ws, p), lock(&w.ws, p)));
+            // The manifest byte for byte; the lock is rwv's own, written with LF.
+            let texts = || {
+                let lock = |p| lock(&w.ws, p).replace("\r\n", "\n");
+                ["app", "tools"].map(|p| (manifest(&w.ws, p), lock(p)))
+            };
             let mut before = texts();
             match killed_in {
                 "tools" => move_killed_at(&w, "commit-marked"),

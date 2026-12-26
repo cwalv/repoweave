@@ -279,8 +279,8 @@ fn committed(views: &crate::views::Views, dir: &std::path::Path) -> anyhow::Resu
 }
 
 /// Take what a move cut short left in either project's `rwv.toml` and
-/// `rwv.lock` back to its commit's: the text whole where that is all the
-/// file changed, else the moved entries alone.
+/// `rwv.lock` back to its commit's: the text whole, with the line endings the
+/// file has, where that is all the file changed, else the moved entries alone.
 pub(crate) fn put_back(
     views: &crate::views::Views,
     root: &Path,
@@ -299,10 +299,13 @@ pub(crate) fn put_back(
         if (repos.iter()).all(|r| now.get_entry(r).is_some() == head.get_entry(r).is_some()) {
             continue;
         }
+        let here = std::fs::read_to_string(&path)?;
         let text = committed_text(vcs, views, &dir).unwrap_or_default();
+        let text = text.trim_start_matches('\u{feff}').to_owned();
+        let text = crate::manifest::in_the_form_of(&here, text);
         let set =
             |of: &Manifest, m: &mut Manifest| as_in(&of.repositories, repos, &mut m.repositories);
-        match Manifest::edit_text(&text, |m| set(&now, m))?.0 == std::fs::read_to_string(&path)? {
+        match Manifest::edit_text(&text, |m| set(&now, m))?.0 == here {
             true => crate::durable_file::replace(&path, text.as_bytes())?,
             false => drop(Manifest::edit_file(&path, |m| set(&head, m))?),
         }
