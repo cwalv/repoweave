@@ -267,6 +267,14 @@ now leave a folder that is not empty and say to move it away; run again after
 that, each finishes as before. `rwv member remove --delete` finishes such a
 removal too, as `rwv workweave delete` does, where it used to refuse.
 
+### Fixed: a half-made checkout is offered its repair, not a commit
+
+Where rwv was killed making a member's checkout, the files it had not written yet
+read as deleted. `rwv lock`, `rwv land` and others then offered `git commit --all`,
+which recorded those deletions, and `rwv land` took them to the target: every file
+of the member was gone there, though the commit before still had them. They now name
+`rwv doctor --fix`, which finishes the checkout.
+
 ### Fixed: finishing a checkout that was cut short keeps what you staged there since
 
 Where a kill stopped rwv while it made a checkout and you then staged a change

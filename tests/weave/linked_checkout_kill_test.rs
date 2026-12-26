@@ -620,3 +620,72 @@ fn doctor_fix_finishes_a_delete_killed_with_only_its_journal_left() {
         "the seat's branch goes too: {branches}"
     );
 }
+
+/// Files that were never written read as deleted, so a commit of all edits would
+/// record deletions nobody made.
+#[test]
+fn a_half_made_member_checkout_is_offered_its_repair_and_no_commit_of_all_edits() {
+    let app = "github/acme/app";
+    let delete = ["workweave", "delete", "--project", "proj", "seat"];
+    let verbs: [(&[&str], bool); 8] = [
+        (&["status"], true),
+        (&["doctor"], true),
+        (&["lock"], true),
+        (&["lock", "--commit"], true),
+        (&["land"], true),
+        (&["sync"], true),
+        (&["update"], true),
+        (&delete, false),
+    ];
+    let of = common::build_workspace("proj", &[(app, "owned")]);
+    let ws = &of.workspace;
+    let create = ["workweave", "create", "--project", "proj", "seat"];
+    common::cli::succeed(&create, ws);
+    let seat = ws.parent().unwrap().join(".workweaves/proj--seat");
+    let checkout = seat.join(app);
+    for (verb, in_the_seat) in verbs {
+        let path = checkout.to_str().unwrap();
+        common::git_in(ws.join(app), &["worktree", "remove", path]);
+        killed_at(&seat, ws.parent().unwrap(), &["update"], "create-added");
+        std::fs::remove_dir_all(ws.with_file_name("pause")).unwrap();
+        assert!(!checkout.join("README").exists());
+
+        let (_, said) = run(if in_the_seat { &seat } else { ws }, verb);
+
+        let commits_the_member =
+            |line: &str| line.contains("commit --all") && !line.contains("projects");
+        assert!(!said.lines().any(commits_the_member), "{verb:?}: {said}");
+        let judges_edits = said.contains("edits dirty");
+        assert_eq!(
+            judges_edits,
+            !matches!(verb[0], "status" | "doctor" | "sync" | "update"),
+            "{verb:?}: {said}"
+        );
+        assert!(
+            !judges_edits || said.contains("rwv doctor --fix"),
+            "{verb:?}: {said}"
+        );
+
+        let said = doctor_fix(&seat);
+        assert!(checkout.join("README").exists(), "{verb:?}: {said}");
+        let edits = common::git_in(&checkout, &["status", "--porcelain"]);
+        assert_eq!(edits, "", "{verb:?}: {said}");
+    }
+}
+
+/// A checkout that is whole may miss every file because a person deleted them.
+#[test]
+fn files_a_person_deleted_in_a_whole_checkout_are_offered_as_their_edit() {
+    let app = "github/acme/app";
+    let of = common::build_workspace("proj", &[(app, "owned")]);
+    let ws = &of.workspace;
+    let create = ["workweave", "create", "--project", "proj", "seat"];
+    common::cli::succeed(&create, ws);
+    let seat = ws.parent().unwrap().join(".workweaves/proj--seat");
+    std::fs::remove_file(seat.join(app).join("README")).unwrap();
+
+    let (_, said) = run(&seat, &["lock"]);
+
+    assert!(said.contains("commit --all"), "{said}");
+    assert!(!said.contains("doctor --fix"), "{said}");
+}
