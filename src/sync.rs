@@ -8671,11 +8671,11 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
             "the op record holds no source tip to relock from"
         )
     })?;
-    let (target, target_name) = ctx
+    let target = ctx
         .take_in
         .receiving
         .get(&RepoKey::Project)
-        .map(|r| (&r.tip, format!("'{}'", r.branch)))
+        .map(|r| &r.tip)
         .ok_or_else(|| {
             crate::untokened!(
                 InternalInvariant,
@@ -8732,13 +8732,14 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
         },
         &reach,
     );
+    let named_target = format!("'{}'", target_name(ctx));
     let mut unmerged = Report::default();
     for finding in &merged.findings {
         if let crate::lock_merge::PinFinding::Unmerged(asked) = finding {
             if !matches!(asked.why, crate::lock_merge::Why::Removed(_)) {
                 unmerged.add(crate::project_merge::asked_line(
                     asked,
-                    ("this feature", &target_name),
+                    ("this feature", &named_target),
                     "land",
                     vcs,
                     &ctx.cwd_workspace_dir.join(asked.member.as_path()),
@@ -8748,7 +8749,7 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
         }
     }
     unmerged.into_result()?;
-    reach.say_again("land", ("this feature", &target_name), &merged)?;
+    reach.say_again("land", ("this feature", &named_target), &merged)?;
     let mut pins = merged.pins;
     let named = crate::lock::lock_held(
         LockFile::path_in(dir).read_to_string().ok().as_deref(),
