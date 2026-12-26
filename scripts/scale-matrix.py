@@ -85,9 +85,7 @@ EXCEPTIONS = [
     ("switch --detach HEAD", "procs_unch", 435),
     ("branch create", "procs_unch", 580),
     ("branch rename", "procs_unch", 290),
-    # 290 while create reads a member's checkouts once; it asks each clone again for a
-    # record of a folder that is gone, also where the first reading shows none.
-    ("workweave create", "procs_unch", 377),
+    ("workweave create", "procs_unch", 290),
     ("workweave delete", "procs_unch", 522),
     ("member pin", "procs_unch", 8),
     ("member set-role", "procs_unch", 2),

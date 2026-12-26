@@ -5122,6 +5122,9 @@ fn drop_gone_unlocked(
     store: &Path,
     gone: &Path,
 ) -> anyhow::Result<()> {
+    if views.store(vcs, store)?.registration(gone).is_none() {
+        return Ok(());
+    }
     refuse_locked_gone(vcs, drop_gone(vcs, views, store, gone)?, clone, store, gone)
 }
 

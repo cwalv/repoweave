@@ -3,7 +3,8 @@
 //!
 //!   - a verb that needs no member's state starts none in any member;
 //!   - `member set-role` reads the member it names and no other;
-//!   - `status` asks each checkout's topology of git once.
+//!   - `status` asks each checkout's topology of git once;
+//!   - `workweave create` lists each member's checkouts once.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -230,5 +231,29 @@ fn an_update_that_moves_no_member_lists_no_files_and_resolves_no_pin_in_any_of_t
         for verb in ["ls-files", "check-attr", "--verify"] {
             assert_eq!(ran(&all, &checkout, verb), 0, "{member}: git {verb}");
         }
+    }
+}
+
+/// The one listing shows a record of a checkout that is gone, if there is one.
+#[test]
+fn a_create_over_no_gone_checkout_lists_each_members_checkouts_once() {
+    let w = weave();
+    let ws = &w.workspace;
+    let all = traced(
+        &["workweave", "create", "feat"],
+        ws,
+        &w._tmp.path().join("trace.json"),
+    );
+    for member in MEMBERS {
+        let started: Vec<&[String]> = all
+            .iter()
+            .filter(|s| in_checkout(s, &ws.join(member)))
+            .map(|s| &s.argv[1..])
+            .collect();
+        let lists = started
+            .iter()
+            .filter(|args| args.windows(2).any(|two| two == ["worktree", "list"]))
+            .count();
+        assert_eq!(lists, 1, "in {member}: {started:#?}");
     }
 }

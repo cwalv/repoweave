@@ -92,12 +92,6 @@ lands anything. The refusal names the commands that bring the folder back: `rwv
 update` for a member, three git commands for the project. Then the checkout is judged
 as any other. A record git cannot read still goes with the workweave.
 
-### Changed: `rwv workweave create` takes a little longer
-
-It now asks each member's clone whether a checkout was there before whose folder is
-gone. For thirty members that is about two seconds more on a busy Mac and about a tenth
-of a second on Linux; it was not measured on Windows. A later release will take it back.
-
 ### Changed: `--discard-unpublished` lets the edits in a submodule go
 
 `rwv workweave delete`, `rwv land --continue` and `rwv member remove --delete`
