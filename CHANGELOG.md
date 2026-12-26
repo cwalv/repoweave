@@ -410,8 +410,8 @@ say, the operation stops, and `--continue` ends it once there is room.
 If an earlier release did this to you, git may still have the commit. In the
 workspace you typed it in, `git reflog` lists it for as long as that workweave
 stands. After that, `git fsck --unreachable --no-reflogs` in the primary weave's
-clone of the repo lists it until git cleans up, which it does after two weeks at
-the earliest unless you ask for it sooner; `git show <commit>` shows you which one
+clone of the repo lists it until git cleans up, which leaves out what is younger
+than two weeks unless you ask otherwise; `git show <commit>` shows you which one
 it is, and `git branch <name> <commit>` keeps it.
 
 ## 0.28.2
