@@ -355,13 +355,16 @@ fn a_merging_sync_says_what_the_target_took_back_comes_again() {
 
 #[test]
 fn pull_merge_upstream_says_what_the_upstream_took_back_comes_again() {
+    let push = |repo| {
+        Step::git(&a(), repo, &["push", "origin", "main"]).pushes(Remote::origin(repo), "main")
+    };
     let mut steps = lib_gains_two_and_a_merge();
     steps.extend([
-        Step::rwv(&a(), &["push"]).expect(Exit::Succeeds),
+        push(Repo::Lib),
+        push(Repo::Proj),
         Step::new_machine(Machine::B),
         pin_lib(&a(), "HEAD~2"),
-        Step::git(&a(), Repo::Proj, &["push", "origin", "main"])
-            .pushes(Remote::origin(Repo::Proj), "main"),
+        push(Repo::Proj).may_rewind(&[Repo::Lib]),
         Step::commit(&b(), Repo::Lib, "w-lib"),
         lock(&b()),
         Step::rwv(&b(), &["pull", "--merge-upstream"])
