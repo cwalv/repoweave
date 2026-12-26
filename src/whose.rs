@@ -318,3 +318,568 @@ impl List<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod fixture {
+    use super::change::*;
+    use super::facts::*;
+    use super::*;
+    use std::collections::BTreeMap;
+
+    pub(super) const COMMIT: &str = "1111111111111111111111111111111111111111";
+    pub(super) const NEXT: &str = "2222222222222222222222222222222222222222";
+
+    pub(super) fn commit(id: &str) -> CommitId {
+        CommitId::parse(id).unwrap()
+    }
+
+    pub(super) fn name(name: &str) -> RawRefName {
+        RawRefName::new(name)
+    }
+
+    /// The checkout most tests ask about, linked to [`store`].
+    pub(super) fn app() -> CheckoutAt {
+        CheckoutAt(PathBuf::from("/w/feat/app"))
+    }
+
+    pub(super) fn store() -> StoreAt {
+        StoreAt(PathBuf::from("/w/app/.git"))
+    }
+
+    pub(super) fn at(path: &str) -> PathAt {
+        PathAt::new(&app(), path)
+    }
+
+    pub(super) fn part(path: &str, region: Region) -> RegionAt {
+        RegionAt {
+            file: at(path),
+            region,
+        }
+    }
+
+    pub(super) fn members() -> Region {
+        Region::Managed("members".to_owned())
+    }
+
+    pub(super) fn text(content: &str) -> Text {
+        Text {
+            kind: TextKind::File,
+            digest: Digest::of(content.as_bytes()),
+        }
+    }
+
+    /// `""` where nothing stands.
+    pub(super) fn versions(committed: &str, staged: &str, file: &str) -> Versions {
+        let some = |content: &str| (!content.is_empty()).then(|| text(content));
+        Versions {
+            committed: some(committed),
+            staged: some(staged).map_or(Staged::Nothing, Staged::Text),
+            file: some(file),
+        }
+    }
+
+    pub(super) fn whole(committed: &str, staged: &str, file: &str) -> PathTexts {
+        PathTexts::Compared {
+            hidden: false,
+            versions: Parts::Whole(versions(committed, staged, file)),
+        }
+    }
+
+    pub(super) fn split(region: Region, rwvs: Versions, rest: Versions) -> PathTexts {
+        PathTexts::Compared {
+            hidden: false,
+            versions: Parts::Split {
+                rwvs: BTreeMap::from([(region, rwvs)]),
+                rest,
+            },
+        }
+    }
+
+    pub(super) fn ignored() -> PathTexts {
+        PathTexts::Ignored { tool_output: false }
+    }
+
+    pub(super) fn differing<const N: usize>(paths: [(&str, PathTexts); N]) -> Texts {
+        Texts::of_the_whole_checkout(paths.map(|(p, t)| (p.to_owned(), t)).into())
+    }
+
+    pub(super) fn state(stands: Stands) -> CheckoutState {
+        CheckoutState {
+            stands,
+            locked: None,
+            stopped: None,
+            on: Some(name("feat")),
+            used_by_another_process: false,
+        }
+    }
+
+    pub(super) fn linked() -> CheckoutState {
+        state(Stands::Linked { store: store() })
+    }
+
+    pub(super) fn stopped(started_by: StartedBy) -> CheckoutState {
+        CheckoutState {
+            stopped: Some(StoppedIn {
+                operation: StoppedKind::Replay,
+                started_by,
+                branches_held: vec![name("feat")],
+            }),
+            ..linked()
+        }
+    }
+
+    pub(super) fn folder(at: &CheckoutAt) -> Folder {
+        Folder(at.0.clone())
+    }
+
+    /// Every question a linked checkout is asked when it goes, each answered
+    /// with nothing there.
+    pub(super) fn nothing_in_it() -> Facts {
+        let mut facts = Facts::default();
+        facts.leads.read(folder(&app()), Leads::WhereItStands);
+        facts.state.read(app(), linked());
+        facts.texts.read(app(), differing([]));
+        facts
+            .inside
+            .read(folder(&app()), RepositoriesInside::default());
+        facts
+            .only_here
+            .read(Thing::Checkout(app()), OnlyHere::default());
+        facts
+    }
+
+    pub(super) fn holding<const N: usize>(paths: [(&str, PathTexts); N]) -> Facts {
+        let mut facts = nothing_in_it();
+        for (path, _) in &paths {
+            nobody_generates(&mut facts, path);
+        }
+        facts.texts.read(app(), differing(paths));
+        facts
+    }
+
+    pub(super) fn nobody_generates(facts: &mut Facts, path: &str) {
+        let file = Written::File(at(path));
+        facts.would_write.read(file, WouldWrite::Nothing);
+    }
+
+    /// rwv last wrote `last` there, and only the tool can say what it would
+    /// write now.
+    pub(super) fn generates(
+        facts: &mut Facts,
+        what: Written,
+        integration: Integration,
+        last: Option<&str>,
+    ) {
+        let would = WouldWrite::Generated {
+            integration,
+            now: None,
+        };
+        facts.would_write.read(what.clone(), would);
+        let last = last.map_or(LastWrote::NoRecord, |last| {
+            LastWrote::Content(Digest::of(last.as_bytes()))
+        });
+        facts.last_wrote.read(what, last);
+    }
+
+    pub(super) fn brings(from: &str, to: &str) -> Brings {
+        let some = |content: &str| (!content.is_empty()).then(|| text(content));
+        Brings {
+            from: some(from),
+            to: some(to),
+        }
+    }
+
+    pub(super) fn writes(facts: &mut Facts, path: &str, parts: Parts<Brings>, stands: Standing) {
+        writes_in(facts, &app(), [(path, parts)], []);
+        facts.standing.read(at(path), stands);
+    }
+
+    pub(super) fn writes_in<const N: usize, const S: usize>(
+        facts: &mut Facts,
+        checkout: &CheckoutAt,
+        paths: [(&str, Parts<Brings>); N],
+        submodules: [&str; S],
+    ) {
+        facts.writes.read(
+            checkout.clone(),
+            Writes {
+                from: commit(COMMIT),
+                to: commit(NEXT),
+                paths: paths.map(|(p, b)| (p.to_owned(), b)).into(),
+                submodules: submodules.map(str::to_owned).into(),
+            },
+        );
+    }
+
+    pub(super) fn no_word() -> Words {
+        Words::default()
+    }
+
+    pub(super) fn word_for_edits() -> Words {
+        Words {
+            edits_in: BTreeSet::from([app()]),
+            ..Words::default()
+        }
+    }
+
+    pub(super) fn word_for(path: &str) -> Words {
+        Words {
+            paths: BTreeSet::from([at(path)]),
+            ..Words::default()
+        }
+    }
+
+    pub(super) fn every_word() -> Words {
+        let clone = app().inside("clone");
+        Words {
+            edits_in: BTreeSet::from([app(), clone.clone()]),
+            commits_on_no_branch_in: BTreeSet::from([app(), clone.clone()]),
+            paths: BTreeSet::from([at("clone")]),
+            repositories_inside: BTreeSet::from([clone]),
+            ..Words::default()
+        }
+    }
+
+    pub(super) fn one(facts: &Facts, change: Change, words: &Words) -> Verdict {
+        let mut verdicts = judge(facts, &[change], words);
+        assert_eq!(verdicts.len(), 1);
+        verdicts.remove(0)
+    }
+
+    pub(super) fn goes(leaving: Leaving) -> Change {
+        Change::Checkout(app(), CheckoutDeed::Goes(leaving))
+    }
+
+    pub(super) fn moves(over: Over) -> Change {
+        Change::Checkout(app(), CheckoutDeed::Moves(over))
+    }
+
+    pub(super) fn path(path: &str, deed: PathDeed) -> Change {
+        Change::Path(at(path), deed)
+    }
+
+    pub(super) fn held<const N: usize>(by: [Hold; N]) -> Verdict {
+        Verdict::Held {
+            by: by.into(),
+            unknown: vec![],
+        }
+    }
+
+    pub(super) fn keep<const N: usize>(kept: [Kept; N]) -> Verdict {
+        Verdict::Keep {
+            kept: kept.into(),
+            named: vec![],
+        }
+    }
+
+    pub(super) fn named<const N: usize>(noted: [Noted; N]) -> Verdict {
+        Verdict::Named(noted.into())
+    }
+
+    pub(super) fn edit(path: &str, seen: Seen) -> Hold {
+        Hold::Edit { at: at(path), seen }
+    }
+
+    pub(super) fn persons_edit(path: &str) -> Kept {
+        Kept::Persons(Persons::Edit(at(path)))
+    }
+
+    pub(super) fn staged_text(path: &str) -> Kept {
+        Kept::Persons(Persons::StagedText(at(path)))
+    }
+
+    pub(super) fn on_no_branch(id: &str) -> (HeldAlone, CommitId) {
+        let kind = crate::vcs::HeldKind::CheckedOut;
+        let name = String::new();
+        (HeldAlone { kind, name }, commit(id))
+    }
+
+    pub(super) fn tips<const N: usize>(tips: [(HeldAlone, CommitId); N]) -> OnlyHere {
+        OnlyHere {
+            beside: BTreeSet::new(),
+            tips: tips.into(),
+        }
+    }
+
+    pub(super) fn doubts(verdict: Verdict) -> Vec<Doubt> {
+        match verdict {
+            Verdict::Unknown(doubts) => doubts,
+            other => panic!("expected unknown, got {other:?}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::change::{
+        BranchAt, CheckoutDeed, EntryDeed, InsideDeed, Leaving, Over, PathDeed, RecordAt,
+        RecordDeed, RefDeed, RegionDeed, RemoteBranchAt, RemoteDeed, RootAt, StoreDeed, Takes,
+    };
+    use super::facts::Texts;
+    use super::fixture::*;
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn only_a_generated_file_carries_the_mark_and_neither_a_region_nor_a_persons_thing() {
+        assert_eq!(
+            Kept::GeneratedFile(at("Cargo.lock")).mark(),
+            Some(RestorePointMark::Generated)
+        );
+        assert_eq!(Kept::Region(part("Cargo.toml", members())).mark(), None);
+        let (held, id) = on_no_branch(COMMIT);
+        let branch = RefAt::Branch(BranchAt {
+            store: store(),
+            branch: name("feat"),
+        });
+        for persons in [
+            Persons::Edit(at("a")),
+            Persons::StagedText(at("a")),
+            Persons::Ignored(at("a")),
+            Persons::Commit(held, id.clone()),
+            Persons::Branch(branch),
+            Persons::RemoteTip(id),
+            Persons::Record(app()),
+        ] {
+            assert_eq!(Kept::Persons(persons.clone()).mark(), None, "{persons:?}");
+        }
+    }
+
+    #[test]
+    fn a_question_nobody_asked_and_one_that_could_not_be_read_are_told_apart_and_never_free() {
+        let mut unreadable = nothing_in_it();
+        unreadable
+            .texts
+            .could_not_read(app(), "the index is damaged");
+        let mut unasked = nothing_in_it();
+        unasked.texts = Default::default();
+        let mut half_asked = nothing_in_it();
+        half_asked.texts.read(
+            app(),
+            Texts::of_only(BTreeSet::from(["src/a.rs".to_owned()]), BTreeMap::new()),
+        );
+        let why = |facts: &Facts| {
+            let verdict = one(facts, goes(Leaving::WithItsWorkweave), &no_word());
+            match doubts(verdict).as_slice() {
+                [Doubt::Unread(unread)] => unread.why.clone(),
+                other => panic!("expected one unread fact, got {other:?}"),
+            }
+        };
+        assert_eq!(
+            why(&unreadable),
+            WhyUnread::CouldNotRead("the index is damaged".to_owned())
+        );
+        assert_eq!(why(&unasked), WhyUnread::NotAsked);
+        assert_eq!(why(&half_asked), WhyUnread::NotAsked);
+    }
+
+    fn every_deed_that_asks_a_fact() -> Vec<Change> {
+        let pin = Region::Pin(crate::manifest::RepoPath::new("local/app").unwrap());
+        let mut changes = vec![];
+        for takes in [
+            Takes::AsItStands,
+            Takes::OwnChange,
+            Takes::ToolOutput {
+                ran_in_this_run: true,
+            },
+        ] {
+            changes.push(path("a", PathDeed::IntoCommit(takes)));
+        }
+        for deed in [PathDeed::ToolWrites, PathDeed::Goes, PathDeed::Repaired] {
+            changes.push(path("a", deed));
+        }
+        for over in [
+            Over::Aligned,
+            Over::FastForward,
+            Over::Replay,
+            Over::WayBack,
+        ] {
+            changes.push(path("a", PathDeed::WritesOver(over)));
+            changes.push(moves(over));
+            changes.push(Change::Inside(app(), InsideDeed::Follows(over)));
+        }
+        for deed in [
+            RegionDeed::WritesOver,
+            RegionDeed::Goes,
+            RegionDeed::IntoCommit,
+            RegionDeed::Repaired,
+        ] {
+            changes.push(Change::Region(part("a", members()), deed));
+        }
+        changes.push(Change::Region(
+            part("rwv.lock", pin.clone()),
+            RegionDeed::WritesOver,
+        ));
+        let entry = EntryAt {
+            root: RootAt(PathBuf::from("/w/feat")),
+            name: "notes".to_owned(),
+        };
+        for deed in [
+            EntryDeed::WritesOver,
+            EntryDeed::TakenIn,
+            EntryDeed::Goes,
+            EntryDeed::GoesWithItsRoot,
+        ] {
+            changes.push(Change::Entry(entry.clone(), deed));
+        }
+        for leaving in [
+            Leaving::WithItsWorkweave,
+            Leaving::MemberDeleted,
+            Leaving::MemberDropped,
+        ] {
+            changes.push(goes(leaving));
+        }
+        for leaving in [Leaving::WithItsWorkweave, Leaving::MemberDeleted] {
+            let home = app();
+            changes.push(Change::Store(store(), StoreDeed::Goes { home, leaving }));
+        }
+        changes.push(Change::Store(store(), StoreDeed::MovesWhole));
+        for deed in [
+            CheckoutDeed::CatchesUp,
+            CheckoutDeed::HandedToGit,
+            CheckoutDeed::LeavesItsBranch,
+            CheckoutDeed::LeavesItsCommit,
+            CheckoutDeed::CommitTaken,
+            CheckoutDeed::Repaired,
+            CheckoutDeed::MovesWhole,
+            CheckoutDeed::WriteBitsSet,
+        ] {
+            changes.push(Change::Checkout(app(), deed));
+        }
+        let branch = RefAt::Branch(BranchAt {
+            store: store(),
+            branch: name("feat"),
+        });
+        for deed in [
+            RefDeed::Moves,
+            RefDeed::GivesWay,
+            RefDeed::Renamed,
+            RefDeed::BuiltOn {
+                tip: commit(NEXT),
+                pin: part("rwv.lock", pin),
+            },
+            RefDeed::Goes,
+            RefDeed::GoesWithItsBranch,
+        ] {
+            changes.push(Change::Ref(branch.clone(), deed));
+        }
+        let at_remote = RemoteBranchAt {
+            store: store(),
+            remote: RemoteHandle::new("origin"),
+            branch: name("feat"),
+        };
+        let tip = commit(NEXT);
+        for deed in [
+            RemoteDeed::Overwritten {
+                tip: tip.clone(),
+                declared: false,
+            },
+            RemoteDeed::Goes { tip },
+        ] {
+            changes.push(Change::RemoteBranch(at_remote.clone(), deed));
+        }
+        changes.push(Change::Record(RecordAt::Checkout(app()), RecordDeed::Goes));
+        changes
+    }
+
+    #[test]
+    fn with_nothing_read_no_deed_that_asks_a_fact_is_free() {
+        for change in every_deed_that_asks_a_fact() {
+            let verdict = one(&Facts::default(), change.clone(), &no_word());
+            assert!(
+                matches!(verdict, Verdict::Unknown(_)),
+                "{change:?} is {verdict:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_read_does_not_hide_the_edit_beside_it() {
+        let mut facts = holding([("src/a.rs", whole("old", "old", "mine"))]);
+        facts
+            .inside
+            .could_not_read(folder(&app()), "permission denied");
+        let verdict = one(&facts, goes(Leaving::WithItsWorkweave), &no_word());
+        let Verdict::Held { by, unknown } = verdict else {
+            panic!("the edit holds it");
+        };
+        assert_eq!(by, [edit("src/a.rs", Seen::Changed)]);
+        assert_eq!(unknown.len(), 1);
+    }
+
+    #[test]
+    fn what_can_be_left_alone_by_itself_needs_a_line_of_its_own() {
+        let pin = Region::Pin(crate::manifest::RepoPath::new("local/app").unwrap());
+        let mut facts = holding([(
+            "rwv.lock",
+            split(
+                pin.clone(),
+                versions("old", "old", "mine"),
+                versions("", "", ""),
+            ),
+        )]);
+        writes_in(&mut facts, &app(), [], ["vendor/sub"]);
+        let submodule = app().inside("vendor/sub");
+        assert_eq!(
+            doubts(one(&facts, moves(Over::FastForward), &no_word())),
+            [Doubt::NotListed(Thing::Inside(submodule.clone()))]
+        );
+        let follows = Change::Inside(submodule, InsideDeed::Follows(Over::FastForward));
+        assert_eq!(
+            judge(&facts, &[moves(Over::FastForward), follows], &no_word())[0],
+            Verdict::Free
+        );
+
+        let brought = facts::Parts::Split {
+            rwvs: BTreeMap::from([(pin.clone(), brings("old", "new"))]),
+            rest: brings("", ""),
+        };
+        writes(&mut facts, "rwv.lock", brought, facts::Standing::File);
+        assert_eq!(
+            doubts(one(&facts, moves(Over::Replay), &no_word())),
+            [Doubt::NotListed(Thing::Region(part("rwv.lock", pin)))]
+        );
+        assert_eq!(
+            doubts(one(&facts, moves(Over::WayBack), &no_word())),
+            [Doubt::NotListed(Thing::Path(at("rwv.lock")))]
+        );
+    }
+
+    #[test]
+    fn who_else_holds_a_commit_counts_only_if_asked_beside_all_that_goes() {
+        let branch = RefAt::Branch(BranchAt {
+            store: store(),
+            branch: name("feat"),
+        });
+        let list = [
+            goes(Leaving::WithItsWorkweave),
+            Change::Ref(branch.clone(), RefDeed::Goes),
+        ];
+        let mut facts = nothing_in_it();
+        let first = |facts: &Facts| judge(facts, &list, &no_word()).remove(0);
+        match doubts(first(&facts)).as_slice() {
+            [Doubt::Unread(unread)] => assert_eq!(
+                unread.why,
+                WhyUnread::AskedWithout(Thing::Ref(branch.clone()))
+            ),
+            other => panic!("expected one unread fact, got {other:?}"),
+        }
+        facts.only_here.read(
+            Thing::Checkout(app()),
+            OnlyHere {
+                beside: BTreeSet::from([Thing::Ref(branch)]),
+                tips: vec![],
+            },
+        );
+        assert_eq!(first(&facts), Verdict::Free);
+    }
+
+    #[test]
+    fn there_is_one_verdict_for_each_change_in_the_order_of_the_list() {
+        let out = |file: &str| path(file, PathDeed::OutOfCommits);
+        assert_eq!(
+            judge(&Facts::default(), &[out("a"), out("b")], &no_word()),
+            ["a", "b"].map(|file| named([Noted::StaysUncommitted(at(file))]))
+        );
+    }
+}

@@ -690,3 +690,1118 @@ impl Versions {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::change::{Change, CheckoutDeed, Leaving, RootAt, Words};
+    use super::super::facts::{Digest, Facts, RepositoriesInside, RootEntries};
+    use super::super::fixture::*;
+    use super::super::{Kept, Verdict};
+    use super::*;
+    use crate::manifest::RepoPath;
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+
+    fn file(path: &str) -> Written {
+        Written::File(at(path))
+    }
+
+    fn generated_file(path: &str) -> Kept {
+        Kept::GeneratedFile(at(path))
+    }
+
+    /// One file of each kind, all of them standing where the deed goes.
+    fn a_file_of_each_kind() -> Facts {
+        let mut facts = holding([
+            ("rwvs", whole("old", "old", "from rwv")),
+            ("generated", whole("old", "old", "changed")),
+            ("edited", whole("old", "old", "mine")),
+            ("untracked", whole("", "", "mine")),
+            ("ignored", ignored()),
+        ]);
+        for path in ["rwvs", "generated"] {
+            generates(&mut facts, file(path), Integration::WasOn, Some("from rwv"));
+        }
+        let kinds = ["rwvs", "generated", "edited", "untracked", "ignored"];
+        for path in kinds {
+            facts.standing.read(at(path), Standing::File);
+        }
+        let brought = kinds.map(|path| (path, Parts::Whole(brings("old", "new"))));
+        writes_in(&mut facts, &app(), brought, []);
+        facts
+    }
+
+    fn each(deed: PathDeed, words: &Words) -> [Verdict; 5] {
+        let facts = a_file_of_each_kind();
+        ["rwvs", "generated", "edited", "untracked", "ignored"]
+            .map(|file| one(&facts, path(file, deed.clone()), words))
+    }
+
+    fn word_for_all_of_them() -> Words {
+        Words {
+            paths: ["rwvs", "generated", "edited", "untracked", "ignored"]
+                .map(at)
+                .into(),
+            ..Words::default()
+        }
+    }
+
+    fn asked(ignored: Verdict) -> [Verdict; 5] {
+        [
+            Verdict::Free,
+            keep([generated_file("generated")]),
+            held([edit("edited", Seen::Changed)]),
+            held([edit("untracked", Seen::Untracked)]),
+            ignored,
+        ]
+    }
+
+    fn all_kept() -> [Verdict; 5] {
+        [
+            Verdict::Free,
+            keep([generated_file("generated")]),
+            keep([persons_edit("edited")]),
+            keep([persons_edit("untracked")]),
+            keep([Kept::Persons(Persons::Ignored(at("ignored")))]),
+        ]
+    }
+
+    #[test]
+    fn written_over_by_a_switch_or_a_fast_forward_an_ignored_file_is_held_like_an_edit() {
+        for over in [Over::Aligned, Over::FastForward] {
+            assert_eq!(
+                each(PathDeed::WritesOver(over), &no_word()),
+                asked(held([Hold::Ignored(at("ignored"))]))
+            );
+        }
+    }
+
+    #[test]
+    fn written_over_by_a_rebase_or_a_merge_an_ignored_file_goes_named_and_an_edit_is_held() {
+        assert_eq!(
+            each(PathDeed::WritesOver(Over::Replay), &no_word()),
+            asked(named([Noted::IgnoredGoes(at("ignored"))]))
+        );
+    }
+
+    #[test]
+    fn a_path_named_to_be_restored_is_kept_and_written_whatever_stands_there() {
+        assert_eq!(
+            each(PathDeed::WritesOver(Over::Aligned), &word_for_all_of_them()),
+            all_kept()
+        );
+    }
+
+    #[test]
+    fn a_path_that_goes_alone_is_judged_as_one_written_over() {
+        let ignored_is_held = held([Hold::Ignored(at("ignored"))]);
+        assert_eq!(each(PathDeed::Goes, &no_word()), asked(ignored_is_held));
+        assert_eq!(each(PathDeed::Goes, &word_for_all_of_them()), all_kept());
+    }
+
+    #[test]
+    fn a_repair_leaves_edits_and_ignored_files_until_the_word() {
+        let ignored_is_held = held([Hold::Ignored(at("ignored"))]);
+        assert_eq!(each(PathDeed::Repaired, &no_word()), asked(ignored_is_held));
+        assert_eq!(
+            each(PathDeed::Repaired, &word_for_all_of_them()),
+            all_kept()
+        );
+    }
+
+    #[test]
+    fn a_tool_goes_on_from_a_file_no_integration_declares_once_that_is_kept_as_the_persons() {
+        assert_eq!(each(PathDeed::ToolWrites, &no_word()), all_kept());
+    }
+
+    #[test]
+    fn out_of_the_commits_every_file_stays_and_is_named() {
+        let stays = ["rwvs", "generated", "edited", "untracked", "ignored"]
+            .map(|path| named([Noted::StaysUncommitted(at(path))]));
+        assert_eq!(each(PathDeed::OutOfCommits, &no_word()), stays);
+    }
+
+    #[test]
+    fn into_a_commit_as_it_stands_goes_no_file_but_rwvs_inputs() {
+        let edits = ["rwvs", "generated", "edited"].map(|path| held([edit(path, Seen::Changed)]));
+        let [rwvs, generated, edited] = edits;
+        assert_eq!(
+            each(PathDeed::IntoCommit(Takes::AsItStands), &no_word()),
+            [
+                rwvs,
+                generated,
+                edited,
+                held([edit("untracked", Seen::Untracked)]),
+                held([Hold::Ignored(at("ignored"))]),
+            ]
+        );
+        let facts = holding([
+            ("rwv.toml", whole("old", "old", "mine")),
+            ("sub/rwv.toml", whole("old", "old", "mine")),
+        ]);
+        let deed = || PathDeed::IntoCommit(Takes::AsItStands);
+        assert_eq!(
+            one(&facts, path("rwv.toml", deed()), &no_word()),
+            Verdict::Free
+        );
+        assert_eq!(
+            one(&facts, path("sub/rwv.toml", deed()), &no_word()),
+            held([edit("sub/rwv.toml", Seen::Changed)])
+        );
+    }
+
+    #[test]
+    fn a_tools_output_goes_into_a_commit_only_from_this_run_and_over_an_untouched_file() {
+        let deed = |ran_in_this_run| PathDeed::IntoCommit(Takes::ToolOutput { ran_in_this_run });
+        let left_out = |path| held([Hold::ChangedBefore(at(path))]);
+        let ignored_is_held = || held([Hold::Ignored(at("ignored"))]);
+        assert_eq!(
+            each(deed(true), &no_word()),
+            [
+                Verdict::Free,
+                left_out("generated"),
+                left_out("edited"),
+                left_out("untracked"),
+                ignored_is_held(),
+            ]
+        );
+        assert_eq!(
+            each(deed(false), &no_word()),
+            [
+                left_out("rwvs"),
+                left_out("generated"),
+                left_out("edited"),
+                left_out("untracked"),
+                ignored_is_held(),
+            ]
+        );
+        let clean = nothing_in_it();
+        assert_eq!(
+            one(&clean, path("Cargo.lock", deed(true)), &no_word()),
+            Verdict::Free
+        );
+    }
+
+    #[test]
+    fn a_new_lock_file_no_tool_wrote_in_this_run_is_named_and_left_out() {
+        let mut facts = holding([("Cargo.lock", whole("", "", "from cargo"))]);
+        generates(&mut facts, file("Cargo.lock"), Integration::WasOn, None);
+        let deed = |ran_in_this_run| PathDeed::IntoCommit(Takes::ToolOutput { ran_in_this_run });
+        assert_eq!(
+            one(&facts, path("Cargo.lock", deed(false)), &no_word()),
+            held([Hold::ChangedBefore(at("Cargo.lock"))])
+        );
+    }
+
+    #[test]
+    fn a_setter_commits_its_own_change_and_names_every_other_edit() {
+        let facts = holding([
+            ("rwv.toml", whole("old", "old", "mine")),
+            (".gitattributes", whole("old", "old", "mine")),
+            ("notes.md", whole("", "", "mine")),
+        ]);
+        for file in ["rwv.toml", ".gitattributes", "notes.md"] {
+            assert_eq!(
+                one(
+                    &facts,
+                    path(file, PathDeed::IntoCommit(Takes::OwnChange)),
+                    &no_word()
+                ),
+                named([Noted::StaysUncommitted(at(file))])
+            );
+        }
+        assert_eq!(
+            one(
+                &facts,
+                path("README.md", PathDeed::IntoCommit(Takes::OwnChange)),
+                &no_word()
+            ),
+            Verdict::Free
+        );
+    }
+
+    #[test]
+    fn a_hidden_manifest_goes_into_the_commit_and_a_hidden_edit_beside_a_setter_is_named() {
+        let hidden = |committed: &str, file: &str| PathTexts::Compared {
+            hidden: true,
+            versions: Parts::Whole(versions(committed, committed, file)),
+        };
+        let facts = holding([("rwv.toml", hidden("old", "mine"))]);
+        assert_eq!(
+            one(
+                &facts,
+                path("rwv.toml", PathDeed::IntoCommit(Takes::AsItStands)),
+                &no_word()
+            ),
+            Verdict::Free
+        );
+        assert_eq!(
+            one(
+                &facts,
+                path("rwv.toml", PathDeed::IntoCommit(Takes::OwnChange)),
+                &no_word()
+            ),
+            named([Noted::StaysUncommitted(at("rwv.toml"))])
+        );
+    }
+
+    #[test]
+    fn a_staged_text_that_stands_nowhere_else_is_kept_before_its_file_is_committed() {
+        for file in ["rwv.toml", "rwv.lock"] {
+            let facts = holding([(file, whole("old", "staged", "mine"))]);
+            assert_eq!(
+                one(
+                    &facts,
+                    path(file, PathDeed::IntoCommit(Takes::AsItStands)),
+                    &no_word()
+                ),
+                keep([staged_text(file)])
+            );
+        }
+        for file in ["rwv.toml", ".gitattributes"] {
+            let facts = holding([(file, whole("old", "staged", "mine"))]);
+            assert_eq!(
+                one(
+                    &facts,
+                    path(file, PathDeed::IntoCommit(Takes::OwnChange)),
+                    &no_word()
+                ),
+                Verdict::Keep {
+                    kept: vec![staged_text(file)],
+                    named: vec![Noted::StaysUncommitted(at(file))],
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_staged_text_that_stands_nowhere_else_is_kept_where_the_file_has_the_incoming_bytes() {
+        let mut facts = holding([("a", whole("A", "X", "Y"))]);
+        writes(
+            &mut facts,
+            "a",
+            Parts::Whole(brings("A", "Y")),
+            Standing::SameBytes,
+        );
+        for over in [Over::Aligned, Over::FastForward, Over::Replay] {
+            assert_eq!(
+                one(&facts, moves(over), &no_word()),
+                keep([staged_text("a")])
+            );
+        }
+    }
+
+    #[test]
+    fn a_staged_text_goes_with_the_edit_it_was_staged_from_and_both_are_kept() {
+        let facts = holding([("a", whole("A", "X", "Y"))]);
+        assert_eq!(
+            one(&facts, goes(Leaving::WithItsWorkweave), &word_for_edits()),
+            keep([persons_edit("a"), staged_text("a")])
+        );
+        let mut facts = holding([("Cargo.lock", whole("A", "X", "Y"))]);
+        generates(&mut facts, file("Cargo.lock"), Integration::WasOn, None);
+        assert_eq!(
+            one(&facts, goes(Leaving::WithItsWorkweave), &no_word()),
+            keep([generated_file("Cargo.lock"), staged_text("Cargo.lock")])
+        );
+    }
+
+    #[test]
+    fn both_sides_of_a_conflict_go_into_no_commit() {
+        let conflicted = PathTexts::Compared {
+            hidden: false,
+            versions: Parts::Whole(Versions {
+                staged: Staged::Unsettled,
+                ..versions("old", "", "marks")
+            }),
+        };
+        let facts = holding([("rwv.toml", conflicted)]);
+        for takes in [Takes::AsItStands, Takes::OwnChange] {
+            assert_eq!(
+                one(
+                    &facts,
+                    path("rwv.toml", PathDeed::IntoCommit(takes)),
+                    &no_word()
+                ),
+                held([Hold::Unsettled(at("rwv.toml"))])
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_with_the_incoming_bytes_is_no_question() {
+        let mut facts = holding([("new.rs", whole("", "", "new"))]);
+        writes(
+            &mut facts,
+            "new.rs",
+            Parts::Whole(brings("", "new")),
+            Standing::SameBytes,
+        );
+        for over in [Over::Aligned, Over::FastForward, Over::Replay] {
+            assert_eq!(one(&facts, moves(over), &no_word()), Verdict::Free);
+        }
+    }
+
+    #[test]
+    fn an_edit_on_a_path_nothing_writes_goes_along_and_holds_only_what_is_handed_to_git() {
+        let hidden = PathTexts::Compared {
+            hidden: true,
+            versions: Parts::Whole(versions("old", "old", "mine")),
+        };
+        let mut facts = holding([
+            ("edited", whole("old", "old", "mine")),
+            ("hidden", hidden),
+            ("untracked", whole("", "", "mine")),
+            (".env", ignored()),
+            ("rwv.toml", whole("old", "old", "mine")),
+        ]);
+        writes_in(
+            &mut facts,
+            &app(),
+            [("other", Parts::Whole(brings("old", "new")))],
+            [],
+        );
+        facts.standing.read(at("other"), Standing::File);
+        for over in [Over::Aligned, Over::FastForward, Over::Replay] {
+            assert_eq!(one(&facts, moves(over), &no_word()), Verdict::Free);
+        }
+        assert_eq!(
+            one(
+                &facts,
+                Change::Checkout(app(), CheckoutDeed::HandedToGit),
+                &no_word()
+            ),
+            held([
+                edit("edited", Seen::Changed),
+                edit("rwv.toml", Seen::Changed)
+            ])
+        );
+    }
+
+    #[test]
+    fn a_hidden_path_is_held_where_its_bytes_were_changed_and_only_there() {
+        let hidden = |file: &str| {
+            let mut facts = holding([(
+                "a",
+                PathTexts::Compared {
+                    hidden: true,
+                    versions: Parts::Whole(versions("old", "old", file)),
+                },
+            )]);
+            let brought = Parts::Whole(brings("old", "new"));
+            writes(&mut facts, "a", brought, Standing::File);
+            one(&facts, moves(Over::FastForward), &no_word())
+        };
+        assert_eq!(hidden("old"), Verdict::Free);
+        assert_eq!(hidden("mine"), held([edit("a", Seen::Hidden)]));
+    }
+
+    #[test]
+    fn sparse_is_neither_an_edit_nor_a_deletion() {
+        let mut facts = holding([("a", PathTexts::Sparse)]);
+        let brought = Parts::Whole(brings("old", "new"));
+        writes(&mut facts, "a", brought, Standing::Nothing);
+        assert_eq!(one(&facts, moves(Over::Replay), &no_word()), Verdict::Free);
+        assert_eq!(
+            one(&facts, goes(Leaving::MemberDropped), &no_word()),
+            Verdict::Free
+        );
+    }
+
+    #[test]
+    fn a_folder_in_the_way_is_held_by_what_a_person_has_in_it() {
+        let mut facts = holding([("a/mine", whole("", "", "mine")), ("a/log", ignored())]);
+        writes(
+            &mut facts,
+            "a",
+            Parts::Whole(brings("", "new")),
+            Standing::Folder {
+                files: vec!["mine".to_owned(), "log".to_owned(), "tracked".to_owned()],
+                repositories: vec![app().inside("a/clone")],
+            },
+        );
+        assert_eq!(
+            one(&facts, moves(Over::FastForward), &no_word()),
+            held([
+                edit("a/mine", Seen::Untracked),
+                Hold::Ignored(at("a/log")),
+                Hold::Clone(app().inside("a/clone")),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_changed_lock_file_never_holds_a_move_and_is_kept_with_the_mark() {
+        let mut facts = holding([("Cargo.lock", whole("old", "old", "updated"))]);
+        generates(&mut facts, file("Cargo.lock"), Integration::WasOn, None);
+        let brought = Parts::Whole(brings("old", "new"));
+        writes(&mut facts, "Cargo.lock", brought, Standing::File);
+        for over in [Over::Aligned, Over::FastForward, Over::Replay] {
+            assert_eq!(
+                one(&facts, moves(over), &no_word()),
+                keep([generated_file("Cargo.lock")])
+            );
+        }
+    }
+
+    #[test]
+    fn on_the_way_back_everything_that_stands_is_kept_as_the_persons_but_what_is_generated_and_ignored(
+    ) {
+        let hidden = PathTexts::Compared {
+            hidden: true,
+            versions: Parts::Whole(versions("old", "old", "mine")),
+        };
+        let mut facts = holding([
+            ("edited", whole("old", "old", "mine")),
+            ("hidden", hidden),
+            ("Cargo.lock", whole("old", "old", "updated")),
+            (".env", ignored()),
+            ("gita/repos.csv", ignored()),
+        ]);
+        for path in ["Cargo.lock", "gita/repos.csv"] {
+            generates(&mut facts, file(path), Integration::WasOn, None);
+        }
+        let paths = ["edited", "hidden", "Cargo.lock", ".env", "gita/repos.csv"];
+        for path in paths {
+            facts.standing.read(at(path), Standing::File);
+        }
+        let brought = paths.map(|path| (path, Parts::Whole(brings("old", "new"))));
+        writes_in(&mut facts, &app(), brought, []);
+        let verdicts = paths.map(|p| {
+            one(
+                &facts,
+                path(p, PathDeed::WritesOver(Over::WayBack)),
+                &no_word(),
+            )
+        });
+        assert_eq!(
+            verdicts,
+            [
+                keep([persons_edit("edited")]),
+                keep([persons_edit("hidden")]),
+                keep([persons_edit("Cargo.lock")]),
+                keep([Kept::Persons(Persons::Ignored(at(".env")))]),
+                named([Noted::IgnoredGoes(at("gita/repos.csv"))]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_clone_on_a_path_to_be_written_is_held_whatever_was_said() {
+        let clone = app().inside("clone");
+        let mut facts = holding([("clone", whole("old", "old", ""))]);
+        writes(
+            &mut facts,
+            "clone",
+            Parts::Whole(brings("old", "new")),
+            Standing::Repository(clone.clone()),
+        );
+        let mut deeds = vec![PathDeed::ToolWrites, PathDeed::Goes, PathDeed::Repaired];
+        for over in [
+            Over::Aligned,
+            Over::FastForward,
+            Over::Replay,
+            Over::WayBack,
+        ] {
+            deeds.push(PathDeed::WritesOver(over));
+        }
+        for deed in deeds {
+            for word in [no_word(), every_word()] {
+                assert_eq!(
+                    one(&facts, path("clone", deed.clone()), &word),
+                    held([Hold::Clone(clone.clone())]),
+                    "{deed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_clone_in_an_ignored_folder_goes_named_under_a_rebase_and_is_held_everywhere_else() {
+        let clone = app().inside("clone");
+        let mut facts = holding([("clone", ignored())]);
+        writes(
+            &mut facts,
+            "clone",
+            Parts::Whole(brings("", "new")),
+            Standing::Repository(clone.clone()),
+        );
+        assert_eq!(
+            one(&facts, moves(Over::Replay), &no_word()),
+            named([Noted::CloneGoes(clone.clone())])
+        );
+        for over in [Over::Aligned, Over::FastForward] {
+            assert_eq!(
+                one(&facts, moves(over), &no_word()),
+                held([Hold::Clone(clone.clone())])
+            );
+        }
+        assert_eq!(
+            one(
+                &facts,
+                path("clone", PathDeed::WritesOver(Over::WayBack)),
+                &every_word()
+            ),
+            held([Hold::Clone(clone)])
+        );
+    }
+
+    #[test]
+    fn a_generated_file_that_git_ignores_goes_named_only_where_its_integration_was_on() {
+        let on = |integration| {
+            let mut facts = holding([("gita/repos.csv", ignored())]);
+            generates(&mut facts, file("gita/repos.csv"), integration, None);
+            facts.standing.read(at("gita/repos.csv"), Standing::File);
+            facts
+        };
+        let deeds = [PathDeed::ToolWrites, PathDeed::Goes, PathDeed::Repaired];
+        for integration in [Integration::WasOn, Integration::GoesOffInThisRun] {
+            for deed in deeds.clone() {
+                assert_eq!(
+                    one(&on(integration), path("gita/repos.csv", deed), &no_word()),
+                    named([Noted::IgnoredGoes(at("gita/repos.csv"))])
+                );
+            }
+        }
+        let switched_on = on(Integration::GoesOnInThisRun);
+        assert_eq!(
+            one(
+                &switched_on,
+                path("gita/repos.csv", PathDeed::ToolWrites),
+                &no_word()
+            ),
+            keep([Kept::Persons(Persons::Ignored(at("gita/repos.csv")))])
+        );
+    }
+
+    #[test]
+    fn what_stood_at_the_paths_of_an_integration_switched_on_is_kept_as_the_persons() {
+        let mut facts = holding([("gita/groups.csv", whole("", "", "mine"))]);
+        generates(
+            &mut facts,
+            file("gita/groups.csv"),
+            Integration::GoesOnInThisRun,
+            None,
+        );
+        facts.standing.read(at("gita/groups.csv"), Standing::File);
+        assert_eq!(
+            one(
+                &facts,
+                path("gita/groups.csv", PathDeed::ToolWrites),
+                &no_word()
+            ),
+            keep([persons_edit("gita/groups.csv")])
+        );
+    }
+
+    #[test]
+    fn a_changed_file_of_an_integration_that_goes_off_is_kept_with_the_mark_and_goes() {
+        let mut facts = holding([("Cargo.lock", whole("old", "old", "updated"))]);
+        generates(
+            &mut facts,
+            file("Cargo.lock"),
+            Integration::GoesOffInThisRun,
+            Some("old"),
+        );
+        facts.standing.read(at("Cargo.lock"), Standing::File);
+        assert_eq!(
+            one(&facts, path("Cargo.lock", PathDeed::Goes), &no_word()),
+            keep([generated_file("Cargo.lock")])
+        );
+    }
+
+    #[test]
+    fn a_changed_generated_file_is_kept_before_its_tool_goes_on_from_it() {
+        let mut facts = holding([("Cargo.lock", whole("old", "old", "updated"))]);
+        generates(
+            &mut facts,
+            file("Cargo.lock"),
+            Integration::WasOn,
+            Some("old"),
+        );
+        facts.standing.read(at("Cargo.lock"), Standing::File);
+        for deed in [PathDeed::ToolWrites, PathDeed::Repaired] {
+            assert_eq!(
+                one(&facts, path("Cargo.lock", deed), &no_word()),
+                keep([generated_file("Cargo.lock")])
+            );
+        }
+    }
+
+    #[test]
+    fn a_lock_as_rwv_last_wrote_it_is_written_over_and_any_other_edit_of_it_is_held() {
+        let lock = |file_text: &str| {
+            let mut facts = holding([("rwv.lock", whole("old", "old", file_text))]);
+            facts
+                .would_write
+                .read(file("rwv.lock"), WouldWrite::RwvsOwn { now: None });
+            facts.last_wrote.read(
+                file("rwv.lock"),
+                LastWrote::Content(Digest::of(b"from rwv")),
+            );
+            let brought = Parts::Whole(brings("old", "new"));
+            writes(&mut facts, "rwv.lock", brought, Standing::File);
+            one(&facts, moves(Over::Replay), &no_word())
+        };
+        assert_eq!(lock("from rwv"), Verdict::Free);
+        assert_eq!(lock("mine"), held([edit("rwv.lock", Seen::Changed)]));
+    }
+
+    fn with_region(rwvs: Versions, rest: Versions) -> Facts {
+        let mut facts = holding([("Cargo.toml", split(members(), rwvs, rest))]);
+        generates(
+            &mut facts,
+            Written::Region(part("Cargo.toml", members())),
+            Integration::WasOn,
+            Some("rwv's"),
+        );
+        facts
+    }
+
+    fn region(deed: RegionDeed) -> Change {
+        Change::Region(part("Cargo.toml", members()), deed)
+    }
+
+    fn word_for_the_region() -> Words {
+        Words {
+            regions: BTreeSet::from([part("Cargo.toml", members())]),
+            ..Words::default()
+        }
+    }
+
+    #[test]
+    fn a_line_of_the_persons_in_rwvs_part_leaves_that_part_until_the_word() {
+        let theirs = with_region(
+            versions("old", "old", "rwv's and mine"),
+            versions("rest", "rest", "rest"),
+        );
+        let changed = part("Cargo.toml", members());
+        for deed in [RegionDeed::WritesOver, RegionDeed::Repaired] {
+            assert_eq!(
+                one(&theirs, region(deed.clone()), &no_word()),
+                held([Hold::Region(changed.clone())])
+            );
+            assert_eq!(
+                one(&theirs, region(deed), &word_for_the_region()),
+                keep([Kept::Region(changed.clone())])
+            );
+        }
+        let rwvs = with_region(
+            versions("old", "old", "rwv's"),
+            versions("rest", "rest", "mine"),
+        );
+        let committed = with_region(
+            versions("by hand", "by hand", "by hand"),
+            versions("rest", "rest", "mine"),
+        );
+        for facts in [rwvs, committed] {
+            for deed in [RegionDeed::WritesOver, RegionDeed::Repaired] {
+                assert_eq!(one(&facts, region(deed), &no_word()), Verdict::Free);
+            }
+        }
+    }
+
+    #[test]
+    fn a_changed_part_is_kept_and_goes_when_its_integration_goes_off() {
+        let facts = with_region(
+            versions("old", "old", "rwv's and mine"),
+            versions("rest", "rest", "mine"),
+        );
+        assert_eq!(
+            one(&facts, region(RegionDeed::Goes), &no_word()),
+            keep([Kept::Region(part("Cargo.toml", members()))])
+        );
+    }
+
+    #[test]
+    fn with_its_folder_a_changed_part_of_rwvs_is_kept_and_the_persons_part_is_held() {
+        let whole_folder = || goes(Leaving::WithItsWorkweave);
+        let in_rwvs_part = with_region(
+            versions("old", "old", "rwv's and mine"),
+            versions("rest", "rest", "rest"),
+        );
+        assert_eq!(
+            one(&in_rwvs_part, whole_folder(), &no_word()),
+            keep([Kept::Region(part("Cargo.toml", members()))])
+        );
+        let in_the_rest = with_region(
+            versions("old", "old", "old"),
+            versions("rest", "rest", "mine"),
+        );
+        assert_eq!(
+            one(&in_the_rest, whole_folder(), &no_word()),
+            held([edit("Cargo.toml", Seen::Changed)])
+        );
+    }
+
+    #[test]
+    fn a_part_nobody_generates_is_the_persons() {
+        let mut facts = with_region(
+            versions("mine", "mine", "mine"),
+            versions("rest", "rest", "rest"),
+        );
+        let part = part("Cargo.toml", members());
+        facts
+            .would_write
+            .read(Written::Region(part.clone()), WouldWrite::Nothing);
+        for deed in [
+            RegionDeed::WritesOver,
+            RegionDeed::Repaired,
+            RegionDeed::Goes,
+            RegionDeed::IntoCommit,
+        ] {
+            assert_eq!(
+                one(&facts, region(deed), &no_word()),
+                held([Hold::Region(part.clone())])
+            );
+        }
+    }
+
+    #[test]
+    fn a_part_that_cannot_be_worked_out_is_unknown_even_where_it_is_as_committed() {
+        let mut facts = nothing_in_it();
+        facts.would_write.could_not_read(
+            Written::Region(part("Cargo.toml", members())),
+            "the folder of lib is missing",
+        );
+        let verdict = one(&facts, region(RegionDeed::WritesOver), &no_word());
+        assert_eq!(doubts(verdict).len(), 1);
+    }
+
+    #[test]
+    fn only_rwvs_part_goes_into_a_commit_and_the_persons_part_stays_out_staged_or_not() {
+        for staged in ["rest", "mine"] {
+            let facts = with_region(
+                versions("old", "old", "rwv's"),
+                versions("rest", staged, "mine"),
+            );
+            assert_eq!(
+                one(&facts, region(RegionDeed::IntoCommit), &no_word()),
+                Verdict::Free
+            );
+            assert_eq!(
+                one(
+                    &facts,
+                    path("Cargo.toml", PathDeed::IntoCommit(Takes::OwnChange)),
+                    &no_word()
+                ),
+                named([Noted::StaysUncommitted(at("Cargo.toml"))])
+            );
+        }
+        let only_rwvs = with_region(
+            versions("old", "old", "rwv's"),
+            versions("rest", "rest", "rest"),
+        );
+        assert_eq!(
+            one(
+                &only_rwvs,
+                path("Cargo.toml", PathDeed::IntoCommit(Takes::OwnChange)),
+                &no_word()
+            ),
+            Verdict::Free
+        );
+    }
+
+    fn move_over(rwvs: (&str, &str), rest: (&str, &str), over: Over, facts: Facts) -> Verdict {
+        let mut facts = facts;
+        let brought = Parts::Split {
+            rwvs: BTreeMap::from([(members(), brings(rwvs.0, rwvs.1))]),
+            rest: brings(rest.0, rest.1),
+        };
+        writes(&mut facts, "Cargo.toml", brought, Standing::File);
+        one(&facts, moves(over), &no_word())
+    }
+
+    #[test]
+    fn a_line_in_rwvs_part_is_kept_where_a_composing_move_changes_that_part_and_stays_elsewhere() {
+        let theirs = || {
+            with_region(
+                versions("old", "old", "rwv's and mine"),
+                versions("rest", "rest", "rest"),
+            )
+        };
+        let changed = part("Cargo.toml", members());
+        for over in [Over::FastForward, Over::Replay] {
+            assert_eq!(
+                move_over(("old", "new"), ("rest", "rest"), over, theirs()),
+                keep([Kept::Region(changed.clone())])
+            );
+        }
+        assert_eq!(
+            move_over(("old", "new"), ("rest", "rest"), Over::Aligned, theirs()),
+            named([Noted::RegionStays(changed)])
+        );
+        assert_eq!(
+            move_over(("old", "old"), ("rest", "new"), Over::Replay, theirs()),
+            Verdict::Free
+        );
+    }
+
+    #[test]
+    fn an_edit_in_the_persons_part_is_held_only_where_the_move_changes_that_part() {
+        let theirs = || {
+            with_region(
+                versions("old", "old", "old"),
+                versions("rest", "rest", "mine"),
+            )
+        };
+        for over in [Over::Aligned, Over::FastForward, Over::Replay] {
+            assert_eq!(
+                move_over(("old", "new"), ("rest", "rest"), over, theirs()),
+                Verdict::Free
+            );
+            assert_eq!(
+                move_over(("old", "new"), ("rest", "new"), over, theirs()),
+                held([edit("Cargo.toml", Seen::Changed)])
+            );
+        }
+    }
+
+    #[test]
+    fn the_word_for_a_checkout_covers_a_persons_text_in_a_part_nobody_generates() {
+        let mut facts = with_region(versions("a", "a", "mine"), versions("rest", "rest", "rest"));
+        let region = part("Cargo.toml", members());
+        facts
+            .would_write
+            .read(Written::Region(region.clone()), WouldWrite::Nothing);
+        let deed = || goes(Leaving::WithItsWorkweave);
+        assert_eq!(
+            one(&facts, deed(), &no_word()),
+            held([Hold::Region(region)])
+        );
+        assert_eq!(
+            one(&facts, deed(), &word_for_edits()),
+            keep([persons_edit("Cargo.toml")])
+        );
+    }
+
+    fn pin() -> Region {
+        Region::Pin(RepoPath::new("local/app").unwrap())
+    }
+
+    fn pinned(committed: &str, file: &str, last: LastWrote) -> Facts {
+        let mut facts = holding([(
+            "rwv.lock",
+            split(
+                pin(),
+                versions(committed, committed, file),
+                versions("rest", "rest", "rest"),
+            ),
+        )]);
+        facts
+            .last_wrote
+            .read(Written::Region(part("rwv.lock", pin())), last);
+        facts
+    }
+
+    fn pin_written(facts: &Facts, words: &Words) -> Verdict {
+        let change = Change::Region(part("rwv.lock", pin()), RegionDeed::WritesOver);
+        one(facts, change, words)
+    }
+
+    #[test]
+    fn a_pin_set_by_word_is_moved_by_no_verb_committed_or_typed_in() {
+        let by_the_verb = pinned("back", "back", LastWrote::ByWord);
+        let typed_in = pinned("old", "back", LastWrote::Content(Digest::of(b"old")));
+        let typed_in_with_no_record = pinned("old", "back", LastWrote::NoRecord);
+        for facts in [by_the_verb, typed_in, typed_in_with_no_record] {
+            assert_eq!(
+                pin_written(&facts, &no_word()),
+                held([Hold::Pin(part("rwv.lock", pin()))])
+            );
+        }
+        let follow_the_checkout_again = Words {
+            regions: BTreeSet::from([part("rwv.lock", pin())]),
+            ..Words::default()
+        };
+        assert_eq!(
+            pin_written(
+                &pinned("back", "back", LastWrote::ByWord),
+                &follow_the_checkout_again
+            ),
+            named([Noted::PinGoes(part("rwv.lock", pin()))])
+        );
+    }
+
+    #[test]
+    fn a_pin_rwv_recorded_is_moved_whether_it_was_committed_or_not() {
+        let recorded = LastWrote::Content(Digest::of(b"recorded"));
+        for facts in [
+            pinned("recorded", "recorded", LastWrote::NoRecord),
+            pinned("old", "recorded", recorded),
+        ] {
+            assert_eq!(pin_written(&facts, &no_word()), Verdict::Free);
+        }
+    }
+
+    #[test]
+    fn a_pin_with_both_sides_of_a_conflict_is_held() {
+        let mut facts = pinned("old", "marks", LastWrote::NoRecord);
+        let unsettled = Versions {
+            staged: Staged::Unsettled,
+            ..versions("old", "", "marks")
+        };
+        let lock = split(pin(), unsettled, versions("rest", "rest", "rest"));
+        facts.texts.read(app(), differing([("rwv.lock", lock)]));
+        assert_eq!(
+            pin_written(&facts, &no_word()),
+            held([Hold::Unsettled(at("rwv.lock"))])
+        );
+    }
+
+    #[test]
+    fn a_pin_follows_the_copy_a_rebase_made_of_its_commit_and_that_is_said() {
+        let facts = pinned("back", "back", LastWrote::ByWord);
+        let deed = RegionDeed::FollowsCopy(commit(NEXT));
+        assert_eq!(
+            one(
+                &facts,
+                Change::Region(part("rwv.lock", pin()), deed),
+                &no_word()
+            ),
+            named([Noted::PinFollows {
+                pin: part("rwv.lock", pin()),
+                to: commit(NEXT),
+            }])
+        );
+    }
+
+    #[test]
+    fn another_entry_typed_into_the_lock_stays_out_of_a_setters_commit_and_is_named() {
+        let facts = pinned("old", "back", LastWrote::NoRecord);
+        let deed = PathDeed::IntoCommit(Takes::OwnChange);
+        assert_eq!(
+            one(&facts, path("rwv.lock", deed), &no_word()),
+            named([Noted::StaysUncommitted(at("rwv.lock"))])
+        );
+    }
+
+    #[test]
+    fn a_pin_typed_in_holds_the_folder_it_goes_with_and_one_rwv_recorded_does_not() {
+        let recorded = LastWrote::Content(Digest::of(b"recorded"));
+        assert_eq!(
+            one(
+                &pinned("old", "recorded", recorded),
+                goes(Leaving::WithItsWorkweave),
+                &no_word()
+            ),
+            Verdict::Free
+        );
+        assert_eq!(
+            one(
+                &pinned("old", "back", LastWrote::NoRecord),
+                goes(Leaving::WithItsWorkweave),
+                &no_word()
+            ),
+            held([Hold::Pin(part("rwv.lock", pin()))])
+        );
+    }
+
+    fn root() -> RootAt {
+        RootAt(PathBuf::from("/w/feat"))
+    }
+
+    fn entry(name: &str) -> EntryAt {
+        EntryAt {
+            root: root(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn at_the_root(what: RootEntry) -> Facts {
+        let mut facts = Facts::default();
+        let entries = BTreeMap::from([("it".to_owned(), what)]);
+        facts.root_entries.read(root(), RootEntries(entries));
+        facts
+            .inside
+            .read(Folder(root().0.join("it")), RepositoriesInside::default());
+        facts
+    }
+
+    fn entry_is(what: RootEntry, deed: EntryDeed, words: &Words) -> Verdict {
+        one(&at_the_root(what), Change::Entry(entry("it"), deed), words)
+    }
+
+    fn word_for_the_entry() -> Words {
+        Words {
+            entries: BTreeSet::from([entry("it")]),
+            ..Words::default()
+        }
+    }
+
+    fn elsewhere() -> PathBuf {
+        PathBuf::from("/home/notes")
+    }
+
+    #[test]
+    fn with_its_root_goes_what_rwv_made_unsaid_and_what_is_declared_disposable_named() {
+        let with = |what| entry_is(what, EntryDeed::GoesWithItsRoot, &no_word());
+        let link = RootEntry::LinkAsMade { to: elsewhere() };
+        for rwvs in [RootEntry::Rwvs, RootEntry::CopyAsMade, link] {
+            assert_eq!(with(rwvs), Verdict::Free);
+        }
+        for declared in [RootEntry::Disposable, RootEntry::ToolOutput] {
+            assert_eq!(with(declared), named([Noted::EntryGoes(entry("it"))]));
+        }
+    }
+
+    #[test]
+    fn a_file_of_the_persons_at_a_root_is_held_and_goes_for_good_by_the_word() {
+        for theirs in [RootEntry::CopyChanged, RootEntry::Undeclared] {
+            for deed in [EntryDeed::GoesWithItsRoot, EntryDeed::Goes] {
+                assert_eq!(
+                    entry_is(theirs.clone(), deed, &no_word()),
+                    held([Hold::Entry(entry("it"), theirs.clone())])
+                );
+                assert_eq!(
+                    entry_is(theirs.clone(), deed, &word_for_the_entry()),
+                    named([Noted::EntryGoesForGood(entry("it"))])
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_persons_link_goes_with_its_root_or_by_the_word_named_with_where_it_led() {
+        let link = || RootEntry::PersonsLink { to: elsewhere() };
+        let goes = named([Noted::LinkGoes {
+            at: root().0.join("it"),
+            to: elsewhere(),
+        }]);
+        assert_eq!(
+            entry_is(link(), EntryDeed::GoesWithItsRoot, &no_word()),
+            goes
+        );
+        assert_eq!(
+            entry_is(link(), EntryDeed::Goes, &word_for_the_entry()),
+            goes
+        );
+        for deed in [EntryDeed::Goes, EntryDeed::WritesOver, EntryDeed::TakenIn] {
+            assert_eq!(
+                entry_is(link(), deed, &no_word()),
+                held([Hold::Entry(entry("it"), link())])
+            );
+        }
+    }
+
+    #[test]
+    fn where_rwvs_link_belongs_a_real_file_stays_and_only_a_repair_takes_a_tools_in() {
+        for real in [RootEntry::Undeclared, RootEntry::ToolOutput] {
+            assert_eq!(
+                entry_is(real.clone(), EntryDeed::WritesOver, &word_for_the_entry()),
+                held([Hold::Entry(entry("it"), real)])
+            );
+        }
+        assert_eq!(
+            entry_is(RootEntry::ToolOutput, EntryDeed::TakenIn, &no_word()),
+            Verdict::Free
+        );
+    }
+
+    #[test]
+    fn nothing_under_a_name_at_a_root_that_was_read_is_free() {
+        let facts = at_the_root(RootEntry::Undeclared);
+        let other = Change::Entry(entry("other"), EntryDeed::WritesOver);
+        assert_eq!(one(&facts, other, &no_word()), Verdict::Free);
+    }
+}
