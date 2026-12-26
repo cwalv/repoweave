@@ -4101,6 +4101,11 @@ impl MemberDepthCheckout {
             format!("{} (not a manifest member)", self.repo_path)
         }
     }
+
+    /// A clone [`replace_standalone_member`] left beside the checkout it made.
+    fn is_moved_aside(&self) -> bool {
+        !self.in_manifest && self.repo_path.as_str().ends_with(REPLACED)
+    }
 }
 
 /// Every member the manifest names, whether or not it is on disk, then every
@@ -4249,7 +4254,11 @@ fn refuse_if_checkouts_host_foreign_worktrees(
     let mut bring_in: Vec<String> = Vec::new();
     let mut unnamed_stranded = false;
 
-    let mut check = |vcs: &dyn Vcs, checkout: &Path, label: String, in_manifest: bool| {
+    let mut check = |vcs: &dyn Vcs,
+                     checkout: &Path,
+                     label: String,
+                     in_manifest: bool,
+                     is_moved_aside: bool| {
         if !checkout.exists() {
             return;
         }
@@ -4294,6 +4303,10 @@ fn refuse_if_checkouts_host_foreign_worktrees(
                 lines.push(format!("    - {}", wt.display()));
             }
             hazards.push(lines.join("\n"));
+            return;
+        }
+        // Its commits are asked about with everything else only it holds.
+        if is_moved_aside {
             return;
         }
         let held_in = crate::workspace::quoted(checkout);
@@ -4346,7 +4359,13 @@ fn refuse_if_checkouts_host_foreign_worktrees(
 
     // Project worktree.
     let project_wt = project_dir(workweave_dir, project);
-    check(project_vcs, &project_wt, project_rel_path(project), true);
+    check(
+        project_vcs,
+        &project_wt,
+        project_rel_path(project),
+        true,
+        false,
+    );
 
     for checkout in member_depth_checkouts(workweave_dir, manifest)? {
         check(
@@ -4354,6 +4373,7 @@ fn refuse_if_checkouts_host_foreign_worktrees(
             &workweave_dir.join(checkout.repo_path.as_path()),
             checkout.label(),
             checkout.in_manifest,
+            checkout.is_moved_aside(),
         );
     }
 

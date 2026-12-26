@@ -1388,6 +1388,58 @@ fn a_member_removal_leaves_a_clone_moved_aside_and_counts_it_as_a_remote() {
     }
 }
 
+/// Its own refusal goes by the repair it prints, and what is left then is a
+/// clone moved aside like any other.
+#[test]
+fn a_full_clone_with_a_commit_goes_by_the_lines_printed_over_it() {
+    for detached in [false, true] {
+        let weave = Weave::with_a_seat();
+        let app = weave.app();
+        std::fs::remove_dir_all(&app).unwrap();
+        let primary = common::under(weave.primary(), APP);
+        common::git_in(&primary, &["worktree", "prune"]);
+        let exclude = weave.primary().join("projects/proj/.git/info/exclude");
+        std::fs::write(exclude, "*.code-workspace\n").unwrap();
+        let bare = weave
+            .outside()
+            .join(format!("{}.git", APP.replace('/', "_")));
+        let url = common::file_url(&bare);
+        let clone = ["clone", "-q", &url, app.to_str().unwrap()];
+        common::git_in(weave.outside(), &clone);
+        common::git_in(&app, &["checkout", "-q", "-b", "proj--seat"]);
+        if !detached {
+            commit(&app, "work.txt", TYPED);
+            let said = describe(&weave.delete(&[]));
+            for start in ["git -C ", "rwv -C "] {
+                let line = said.lines().find_map(|l| l.trim().strip_prefix(start));
+                let line = format!("{start}{}", line.unwrap_or_else(|| panic!("{said}")));
+                let out = common::run_advised(&line, weave.primary());
+                assert!(out.status.success(), "`{line}`: {}", describe(&out));
+            }
+        } else {
+            succeed(&["doctor", "--fix"], &weave.seat);
+        }
+        let aside = app.with_file_name(".app.rwv-replaced");
+        assert!(aside.exists());
+        if detached {
+            common::git_in(&aside, &["checkout", "-q", "--detach"]);
+            commit(&aside, "work.txt", TYPED);
+        }
+        let said = describe(&weave.delete(&[]));
+        assert!(!said.contains("canonical store"), "{said}");
+        let flags = match detached {
+            false => &["--discard-unrecognized", "--discard-unpublished"][..],
+            true => &[
+                "--discard-unlanded",
+                "--discard-unrecognized",
+                "--discard-unpublished",
+            ],
+        };
+        let first = "rwv workweave delete seat";
+        typed_as_printed(first, weave.primary(), &weave.seat, flags);
+    }
+}
+
 /// So nothing is asked of it, and no flag offered that would not remove it.
 #[test]
 fn a_member_removal_leaves_a_full_clone_in_the_members_place() {
