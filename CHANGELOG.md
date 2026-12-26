@@ -67,6 +67,11 @@ the branch moved or was deleted in the meantime and the checkout held more, it c
 detached at the commit it was on. A `rwv land` into a workweave with such a folder brings
 it back too, and stops over that work as it does over work in a folder that is there.
 
+One thing doesn't come back: where git has no log of that checkout, because
+`core.logAllRefUpdates` is off or the log expired, and what was staged was exactly an
+older commit's content, as a staged `git revert -n` of the last commit is. rwv can't tell
+that from a branch that moved on, and makes the checkout at the branch's tip.
+
 ### Fixed: `rwv abort` takes back all of a `rwv member move` that was killed
 
 A `rwv member move` killed while it wrote its change in a project left the moved entry
