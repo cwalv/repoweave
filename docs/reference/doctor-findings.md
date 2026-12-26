@@ -1235,8 +1235,9 @@ git's reason and the two commands that give the folder back with what was staged
 
 While that record reads, `rwv workweave delete` and `rwv land --retire` refuse
 (`workweave-drift`) before they remove anything, and name the commands that bring the
-checkout back. A record that does not read is dropped with the workweave, and so is
-that of any checkout where the workweave's whole folder is gone.
+checkout back. A record that does not read is dropped with the workweave. So is that
+of any checkout where the workweave's whole folder is gone, or where the project's
+checkout is gone too and a stopped operation is what the delete ends.
 
 #### `missing-unfetched`
 
