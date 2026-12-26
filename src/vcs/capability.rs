@@ -421,6 +421,10 @@ pub trait NestedCheckouts: Send + Sync {
     /// worktree's.
     fn removed_with(&self, checkout: &Path) -> Result<Vec<NestedStore>, VcsError>;
 
+    /// Where the canonical clone keeps its own copy of this store's
+    /// repository, this one being nested in a linked checkout of that clone.
+    fn canonical_copy(&self) -> Option<PathBuf>;
+
     /// This store as one its checkout's removal takes, `checkout` being the
     /// full clone itself.
     fn itself(&self, checkout: &Path) -> NestedStore;

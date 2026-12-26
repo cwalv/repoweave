@@ -25,6 +25,27 @@ delete` or `rwv land --retire` in the folder the workweaves are in. Only what a
 removal moved there is deleted now, and your file stays, the folder with it. A
 workweave that has such a file inside it is still not removed over it.
 
+### Fixed: a workweave's submodule no longer takes the primary's own branch for a published one
+
+A workweave gets its submodules from the primary's copies of them, and there a branch
+of the primary's own that nobody had published stood as `origin/<branch>`, like one the
+server has. Say you checked such a commit out in the workweave and then amended it in
+the primary: rwv took it for published, named a command that moves the submodule off
+it, and with a server for a remote the next `rwv workweave delete` took the only copy
+without a word. And where the submodule's remote is a folder on this machine, a
+workweave nobody had worked in was not removed while the primary's submodule stood on an
+unpublished branch.
+
+A workweave's submodule now has the remote branches the primary has fetched, and no
+others. When a workweave is removed, a submodule's commit that the primary holds at that
+moment, on a branch or a tag of its own too, stays there and refuses nothing. One that
+the primary no longer holds and no remote has refuses, and is named.
+
+`git switch <branch>` in a workweave's submodule no longer finds a branch that only the
+primary has; `git switch --detach <commit>` still reaches its commits. Workweaves made
+before keep the wrong remote branches until `git fetch --prune` is run in their
+submodules.
+
 ## 0.28.3
 
 ### Upgrade: from 0.28.2 to this release

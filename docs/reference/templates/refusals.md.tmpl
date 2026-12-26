@@ -385,7 +385,9 @@ few by name, or why it could not be read. The remotes are asked first, so the co
 is with what they hold now (those of a clone made inside the checkout only for what its
 last fetch does not account for), and what a ref of a remote names, a tag's commit included, is
 that remote's; a remote that does not answer is
-[`remotes-unconfirmed`](#remotes-unconfirmed). In a workweave, it is also a
+[`remotes-unconfirmed`](#remotes-unconfirmed). A commit of a workweave's submodule that a
+branch, a tag or a remote-tracking branch in the primary's copy of that submodule holds now stays with
+that copy, and does not count. In a workweave, it is also a
 worktree tip the canonical clone does not contain.
 
 **Why.** Dropping a repo removes its checkout. If it holds the only copy of

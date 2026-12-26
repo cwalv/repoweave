@@ -56,6 +56,7 @@ pub use nested::{
     nested_lines, nested_name, refuse_over_nested, refuse_over_nested_since, LostRemote,
     NestedEdit, NestedHolds, RemotesLeft, RunRemoves,
 };
+use reach::held_by_name_in;
 pub use reach::{
     all_reached, held_beyond, held_by_no_ref, held_by_no_remote, listed_backups,
     reached_by_no_branch, reached_by_remote, refs_unreachable_from, stray_commits, summaries,

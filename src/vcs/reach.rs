@@ -4,9 +4,10 @@
 use super::{
     CommitId, CommitInfo, CommitSummary, HeldAlone, HeldKind, ListedBackup, Named, OtherKind,
     Range, RawRefName, RemoteHandle, RemoteTracking, RestorePointMark, SavepointEntry, Store,
-    StoreView, VcsError,
+    StoreView, Vcs, VcsError,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::Path;
 
 impl StoreView {
     /// The tip of every remote's copy of every branch, as last fetched.
@@ -592,6 +593,26 @@ impl Pool {
         }
         remotes
     }
+}
+
+/// The commits of `refs` that a branch, a tag or a remote's copy in the store
+/// at `other` reaches.
+pub(super) fn held_by_name_in(
+    vcs: &dyn Vcs,
+    other: &Path,
+    refs: &[(HeldAlone, Named)],
+) -> Result<Vec<CommitId>, VcsError> {
+    let other = vcs.open_store(other)?;
+    let mut names = other.view()?.every_ref();
+    let is_name = |kind| {
+        matches!(
+            kind,
+            HeldKind::Branch | HeldKind::Tag | HeldKind::RemoteCopy
+        )
+    };
+    names.retain(|(held, _)| is_name(held.kind));
+    let of = commits_of(refs).into_iter().collect();
+    reached_in(&other, &of, &commits_of(&names))
 }
 
 /// Those of `of` that `store` has and that one of `tips` it has reaches.

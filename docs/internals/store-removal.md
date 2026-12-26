@@ -106,6 +106,12 @@ included, which the removal goes on to read again to delete it.
    brings the tips of the remote's branches, moving no ref; into a shallow store, only
    those it has a copy of, since any other would bring the history it was cut from.
    Stores are asked side by side. A remote that did not answer is named (`remote`, cause).
+   A submodule's store in a linked checkout counts besides what the canonical clone's copy
+   of it (`NestedCheckouts::canonical_copy`) holds by a branch, a tag or a remote-tracking
+   branch as it reads now, where the run doesn't remove that copy: `NestedHolds::read` asks
+   it of what no remote accounts for, for each judgment and for the engine's own refusal
+   alike. Where it has everything, no remote elsewhere is asked. A copy that is gone or
+   doesn't read holds nothing.
    A nested clone that is no submodule is first read against its remotes as last fetched,
    and asked about only where that leaves a ref over that is no stash: somebody may keep
    many such clones, and an untouched one goes with no network. Its questions share one

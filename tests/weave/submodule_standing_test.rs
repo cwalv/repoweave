@@ -403,7 +403,8 @@ fn a_submodule_with_an_operation_in_progress_is_left_and_only_ending_it_is_named
 }
 
 /// A seat made while its member recorded a published commit, `at`, that the
-/// member's canonical clone has since left for the one before.
+/// member's canonical clone has since left for the one before, and that no
+/// copy of a remote's branch in the submodule has.
 struct TakenBack {
     seat: Seat,
     at: String,
@@ -422,6 +423,8 @@ fn taken_back() -> TakenBack {
     });
     let one = seat.app.join(ONE);
     assert_eq!(git(&one, &["rev-parse", "HEAD"]), at);
+    let copy = "refs/remotes/origin/main";
+    git(&one, &["update-ref", copy, &recorded]);
     assert_eq!(git(&one, &["for-each-ref", "--contains", &at]), "");
     primary_records(&seat.weave, &seat.member, &recorded);
     TakenBack { seat, at, recorded }
@@ -487,4 +490,160 @@ fn fetching_a_recorded_commit_the_submodule_lacks_is_named_before_recording_it()
     git(&seat.app, &["submodule", "update", "--checkout", "--", ONE]);
     let at = git(&seat.app.join(ONE), &["rev-parse", "HEAD"]);
     assert_eq!(at, recorded);
+}
+
+/// Commits on a branch `mine` in the canonical clone's copy of each of `subs`,
+/// published nowhere, and stands it there; the commits, in order.
+fn branches_in_the_primary(canonical: &Path, subs: &[&str]) -> Vec<String> {
+    let made = subs.iter().map(|sub| {
+        let sub = canonical.join(sub);
+        git(&sub, &["switch", "-c", "mine"]);
+        commits_in(&sub, 1);
+        git(&sub, &["rev-parse", "HEAD"])
+    });
+    made.collect()
+}
+
+#[test]
+fn a_seats_submodule_has_the_copies_its_remote_has_and_no_branch_of_the_primarys() {
+    const RELATIVE: &str = "libs/relative";
+    const NESTED: &str = "libs/sub/deep";
+    let subs = [ONE, RELATIVE, NESTED];
+    let seat = seat_after(|weave, member| {
+        git(
+            &weave.upstream_app,
+            &["submodule", "add", "../lib", RELATIVE],
+        );
+        git(&weave.upstream_app, &["commit", "-m", "add relative"]);
+        rwv(&weave.primary, &["update", "--remote"]);
+        weave.lock_and_commit();
+        let canonical = weave.canonical(member);
+        git(
+            &canonical,
+            &["submodule", "update", "--init", "--", RELATIVE],
+        );
+        branches_in_the_primary(&canonical, &subs);
+    });
+    let canonical = seat.weave.canonical(&seat.member);
+    let refs = |sub: &Path| -> Vec<String> {
+        let listed = git(
+            sub,
+            &["for-each-ref", "--format=%(refname) %(objectname)%(symref)"],
+        );
+        let listed = listed.lines().map(str::to_owned);
+        listed.filter(|r| !r.contains("/HEAD ")).collect()
+    };
+    for sub in subs {
+        let mut published = refs(&canonical.join(sub));
+        published.retain(|r| !r.starts_with("refs/heads/"));
+        assert!(!published.is_empty(), "{sub}");
+        assert_eq!(refs(&seat.app.join(sub)), published, "{sub}");
+    }
+
+    git(
+        &canonical.join(ONE),
+        &["remote", "set-url", "origin", "git://127.0.0.1:9/lib"],
+    );
+    let (done, said) = rwv_output(&seat.weave.primary, &["workweave", "delete", "s"]);
+    assert!(done, "nobody worked in it: {said}");
+}
+
+#[test]
+fn no_move_is_named_off_a_commit_that_only_the_primary_ever_had_on_a_branch() {
+    let mut made = Vec::new();
+    let seat = seat_after(|weave, member| {
+        made = branches_in_the_primary(&weave.canonical(member), &[ONE]);
+    });
+    let made = made.remove(0);
+    let one = seat.app.join(ONE);
+    git(&one, &["checkout", "--detach", &made]);
+    let primarys = seat.weave.canonical(&seat.member).join(ONE);
+    git(
+        &primarys,
+        &["commit", "--amend", "--allow-empty", "-m", "reworded"],
+    );
+
+    let said = seat.refused_delete();
+
+    let unnamed = format!("no branch, tag or remote's copy holds {}", &made[..12]);
+    assert!(said.contains(&unnamed), "{said}");
+    assert!(said.contains(&format!("branch <branch> {made}")), "{said}");
+    assert!(!said.contains("submodule update"), "{said}");
+}
+
+/// How the canonical clone's copies of the submodules are published.
+#[derive(Clone, Copy, Debug)]
+enum Remote {
+    FolderHere,
+    ServerThatDoesNotAnswer,
+}
+
+/// A seat, untouched, made after the canonical clone recorded at [`ONE`] and,
+/// two deep, at `libs/sub/deep` commits that only its own branches hold.
+fn seat_on_what_only_the_primary_has(remote: Remote) -> Seat {
+    seat_after(|weave, member| {
+        let canonical = weave.canonical(member);
+        let sub = canonical.join("libs/sub");
+        branches_in_the_primary(&canonical, &[ONE, "libs/sub/deep"]);
+        git(&sub, &["switch", "-c", "mine"]);
+        git(&sub, &["commit", "-m", "move deep", "--", "deep"]);
+        git(&canonical, &["commit", "-a", "-m", "move both"]);
+        weave.lock_and_commit();
+        if let Remote::ServerThatDoesNotAnswer = remote {
+            for sub in [&canonical.join(ONE), &sub, &sub.join("deep")] {
+                let url = ["remote", "set-url", "origin", "git://127.0.0.1:9/lib"];
+                git(sub, &url);
+            }
+        }
+    })
+}
+
+const REMOTES: [Remote; 2] = [Remote::FolderHere, Remote::ServerThatDoesNotAnswer];
+
+#[test]
+fn a_removal_counts_what_a_branch_of_the_primarys_copy_holds_now() {
+    for remote in REMOTES {
+        let seat = seat_on_what_only_the_primary_has(remote);
+        let (done, said) = rwv_output(&seat.weave.primary, &["workweave", "delete", "s"]);
+        assert!(done, "{remote:?}: the primary has it all: {said}");
+
+        let seat = seat_on_what_only_the_primary_has(remote);
+        let remove = ["member", "remove", seat.member.as_str(), "--delete"];
+        let (done, said) = rwv_output(&seat.workweave(), &remove);
+        assert!(done, "{remote:?}: the primary has it all: {said}");
+        let (done, said) = rwv_output(&seat.weave.primary, &remove);
+        assert!(!done, "{remote:?}: nobody else has it: {said}");
+    }
+}
+
+#[test]
+fn a_removal_refuses_over_what_the_primarys_copy_no_longer_holds() {
+    let amended = |sub: &Path| {
+        git(
+            sub,
+            &["commit", "--amend", "--allow-empty", "-m", "reworded"],
+        );
+    };
+    let store = |sub: &Path| PathBuf::from(git(sub, &["rev-parse", "--absolute-git-dir"]));
+    let gone = |sub: &Path| {
+        let store = store(sub);
+        std::fs::rename(&store, store.with_extension("away")).unwrap();
+    };
+    let unreadable = |sub: &Path| std::fs::write(store(sub).join("HEAD"), "?\n").unwrap();
+    let ways = [
+        ("amended", &amended as &dyn Fn(&Path)),
+        ("gone", &gone),
+        ("unreadable", &unreadable),
+    ];
+    for remote in REMOTES {
+        for (way, change) in ways {
+            for at in [ONE, "libs/sub/deep"] {
+                let seat = seat_on_what_only_the_primary_has(remote);
+                change(&seat.weave.canonical(&seat.member).join(at));
+                let said = seat.refused_delete();
+                let named = format!("submodule {at}: 1 commit");
+                assert!(said.contains(&named), "{remote:?}, {way}: {said}");
+            }
+        }
+    }
 }

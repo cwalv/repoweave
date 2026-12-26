@@ -3486,8 +3486,14 @@ fn ask_nested(
                 });
                 ask_of(here, &mut holds)?;
             }
+            let counting_none = RemotesHold {
+                asked: with_a_url(&left.view).into_iter().collect(),
+                ..RemotesHold::as_fetched()
+            };
             let asks = match ask {
-                Ask::EachRemote => nested.goes == NestedGoes::Store,
+                Ask::EachRemote => {
+                    nested.goes == NestedGoes::Store && !read(&counting_none).refs.is_empty()
+                }
                 Ask::OfWhatIsLeft { .. } => holds.refs.iter().any(may_be_on_a_remote),
                 Ask::ThoseHere { .. } => false,
             };

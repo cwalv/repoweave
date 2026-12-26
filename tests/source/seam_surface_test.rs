@@ -307,6 +307,10 @@ const SEAM: &[Trait] = &[
                 Extra("the nested stores a checkout's removal takes, each judged before it goes"),
             ),
             (
+                "canonical_copy",
+                Extra("the copy that stays when a linked checkout's nested store goes"),
+            ),
+            (
                 "itself",
                 Extra("a full clone in a checkout's place, as one of the stores its removal takes"),
             ),
