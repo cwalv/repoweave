@@ -949,7 +949,8 @@ impl CheckViolation {
                 | WorkweaveTreeIntegrityKind::UnreadableMarker { .. }
                 | WorkweaveTreeIntegrityKind::NestedWorkweaveDir { .. }
                 | WorkweaveTreeIntegrityKind::MisnamedDir { .. }
-                | WorkweaveTreeIntegrityKind::DuplicateName { .. } => ReportOnly,
+                | WorkweaveTreeIntegrityKind::DuplicateName { .. }
+                | WorkweaveTreeIntegrityKind::ProjectCheckoutGone { .. } => ReportOnly,
                 WorkweaveTreeIntegrityKind::UnfinishedDelete { .. } => Auto,
             },
             CheckViolation::Provenance { sub_kind, .. } => match sub_kind {
@@ -2482,6 +2483,11 @@ pub enum WorkweaveTreeIntegrityKind<P> {
         project: ProjectName,
         workweave_name: WorkweaveName,
     },
+    /// A registered workweave whose project checkout is gone, no delete begun. Report-only.
+    ProjectCheckoutGone {
+        /// What stands, and how the checkout is brought back.
+        detail: String,
+    },
 }
 
 impl WorkweaveTreeIntegrityKind<PathBuf> {
@@ -2549,6 +2555,7 @@ impl WorkweaveTreeIntegrityKind<PathBuf> {
                 settle,
                 removable: removable.iter().map(|dir| WirePath::of(dir)).collect(),
             },
+            Self::ProjectCheckoutGone { detail } => Wire::ProjectCheckoutGone { detail },
             Self::UnfinishedDelete {
                 project,
                 workweave_name,
@@ -4285,6 +4292,29 @@ fn scan_unreadable_owned_state(ws_root: &Path) -> Vec<CheckViolation> {
         .collect()
 }
 
+fn checkout_gone(ws: &Path, project: &ProjectName, at: &Path) -> String {
+    use crate::vcs::Action::{RelinkCheckouts, WriteRecorded};
+    let vcs = crate::vcs::project_vcs();
+    let line = |action, dir| crate::vcs::spelled_in(vcs.as_ref(), action, dir);
+    format!(
+        "the checkout of project `{project}` is gone, and no delete of this workweave began: \
+         what else is in it stands. `mkdir -p {}`, then `{}`, then `{}` bring it back with the \
+         changes marked for its next commit, from the record the repo has of it while that stands",
+        crate::workspace::quoted(at),
+        line(RelinkCheckouts, &project_dir(ws, project)),
+        line(WriteRecorded, at),
+    )
+}
+
+/// Whether `checkout` is where the project checkout of a standing workweave
+/// belongs.
+fn is_a_workweaves_project(checkout: &Path) -> bool {
+    checkout.ancestors().skip(2).any(|root| {
+        matches!(crate::workspace::WorkweaveMarker::read(root), Ok(Some(marker))
+            if project_dir(root, marker.project()) == checkout)
+    })
+}
+
 fn scan_registry_reconciliation(
     views: &crate::views::Views,
     ws_root: &Path,
@@ -4371,16 +4401,21 @@ fn scan_registry_reconciliation(
             match validation {
                 crate::workweave::RegistryEntryValidation::Valid => {
                     recorded_valid_paths.insert((project.as_str().to_string(), path.clone()));
-                    if project_dir(path.as_path(), &project)
-                        .symlink_metadata()
-                        .is_err()
+                    let checkout = project_dir(path.as_path(), &project);
+                    if checkout.symlink_metadata().is_err()
                         && matches!(crate::op_state::read_owner(path.as_path()), Ok(None))
                     {
+                        let deleting = crate::state_file::StateFile::DeleteJournal;
                         violations.push(CheckViolation::WorkweaveTreeIntegrity {
                             workweave_dir: path.as_path().to_path_buf(),
-                            sub_kind: WorkweaveTreeIntegrityKind::UnfinishedDelete {
-                                project: project.clone(),
-                                workweave_name: name.clone(),
+                            sub_kind: match deleting.in_dir(path.as_path()).exists() {
+                                true => WorkweaveTreeIntegrityKind::UnfinishedDelete {
+                                    project: project.clone(),
+                                    workweave_name: name.clone(),
+                                },
+                                false => WorkweaveTreeIntegrityKind::ProjectCheckoutGone {
+                                    detail: checkout_gone(ws_root, &project, &checkout),
+                                },
                             },
                         });
                         continue;
@@ -7815,6 +7850,8 @@ fn scan_state_hygiene(
             .any(|root| CanonicalPath::of(root).contains(&registered))
         {
             *sub_kind = RegistrationDirectoryKind::HeldByOperation;
+        } else if is_a_workweaves_project(worktree_path) {
+            continue;
         }
         violations.push(finding);
     }
@@ -9665,6 +9702,9 @@ impl CheckViolation {
                         project
                     ),
                     WorkweaveTreeIntegrityKind::UnreadableMarker { detail } => detail.clone(),
+                    WorkweaveTreeIntegrityKind::ProjectCheckoutGone { detail } => {
+                        format!("{}: {detail}", workweave_dir.display())
+                    }
                     WorkweaveTreeIntegrityKind::NestedWorkweaveDir {
                         project,
                         workweave_name,

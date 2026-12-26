@@ -55,6 +55,16 @@ settings or the new ones, whole. The file keeps its permissions, and where
 `settings.json` is a link, as to a folder of dotfiles, the link stays and the file it
 leads to is the one replaced. That file's folder has to be writable for this.
 
+### Fixed: `rwv doctor --fix` no longer deletes a workweave whose project folder you deleted
+
+Where `projects/<project>` in a workweave was deleted by hand, `rwv doctor` took it for
+a `rwv workweave delete` cut short, though every member stood, and `rwv doctor --fix`
+deleted the whole workweave. It refused over edits, untracked files and commits, but a
+file git ignores, such as a `.env`, went without a word. Only a workweave that rwv
+itself had begun to delete is finished now. For the other, `rwv doctor` says what is
+gone (`project-checkout-gone`) and prints the commands that bring it back, at the commit
+it was on and with what was staged there, and `--fix` takes nothing away.
+
 ## 0.28.3
 
 ### Upgrade: from 0.28.2 to this release

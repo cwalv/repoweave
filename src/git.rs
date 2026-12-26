@@ -2930,6 +2930,8 @@ impl Vcs for GitVcs {
             Action::CommitEdits => "commit --all -m <message>".to_owned(),
             Action::ShowEdits => "status".to_owned(),
             Action::RemoveCheckout(dir) => format!("worktree remove {}", words(&[dir])),
+            Action::RelinkCheckouts => "worktree repair".to_owned(),
+            Action::WriteRecorded => "restore .".to_owned(),
             Action::PushAs { remote, at, branch } => {
                 format!("push {} {at}:refs/heads/{branch}", words(&[remote]))
             }

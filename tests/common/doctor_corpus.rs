@@ -228,6 +228,7 @@ pub fn case_token(v: &CheckViolation) -> String {
                 WorkweaveTreeIntegrityKind::MisnamedDir { .. } => "misnamed-dir",
                 WorkweaveTreeIntegrityKind::DuplicateName { .. } => "duplicate-name",
                 WorkweaveTreeIntegrityKind::UnfinishedDelete { .. } => "unfinished-delete",
+                WorkweaveTreeIntegrityKind::ProjectCheckoutGone { .. } => "project-checkout-gone",
                 WorkweaveTreeIntegrityKind::NestedWorkweaveDir { .. } => "nested-workweave-dir",
             };
             format!("workweave-tree-integrity/{tail}")
@@ -775,6 +776,19 @@ pub fn corpus() -> Vec<CheckViolation> {
             sub_kind: WorkweaveTreeIntegrityKind::UnfinishedDelete {
                 project: project(),
                 workweave_name: WorkweaveName::new("feat-a").unwrap(),
+            },
+        },
+        CheckViolation::WorkweaveTreeIntegrity {
+            workweave_dir: path("/ws/.workweaves/proj--feat-a"),
+            sub_kind: WorkweaveTreeIntegrityKind::ProjectCheckoutGone {
+                detail: "the checkout of project `proj` is gone, and no delete of this \
+                         workweave began: what else is in it stands. \
+                         `mkdir -p /ws/.workweaves/proj--feat-a/projects/proj`, then \
+                         `git -C /ws/projects/proj worktree repair`, then \
+                         `git -C /ws/.workweaves/proj--feat-a/projects/proj restore .` bring \
+                         it back with the changes marked for its next commit, from the record \
+                         the repo has of it while that stands"
+                    .into(),
             },
         },
         CheckViolation::WorkweaveTreeIntegrity {

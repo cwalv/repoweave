@@ -295,9 +295,9 @@ A violation prints the shortest trace from an initial state, and for
   operation), applies the rule (the feature branch deleted where the target
   holds all of it, then its branch record dropped), removes the directory,
   and forgets the index entry. rwv is killed between any two steps. A rerun
-  of `rwv workweave delete`, or `rwv doctor --fix`, finishes a workweave
-  whose project checkout is gone and that holds no op record, reading the
-  feature from the journal; one whose op record stands is finished by
+  of `rwv workweave delete`, or `rwv doctor --fix` where the journal stands,
+  finishes a workweave whose project checkout is gone and that holds no op
+  record, reading the feature from the journal; one whose op record stands is finished by
   `rwv land --continue`. While a checkout stands the operator commits on
   the feature, and the commit may land. A feature branch deleted holding
   work the target lacks is `LOSS`; a workweave gone from the index and disk

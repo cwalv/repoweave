@@ -97,7 +97,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`unreadable-workweave-index`](#unreadable-workweave-index) / `newer` | Error | Report-only |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `dangling-parent`, `unregistered-workweave`, `stale-registry-entry` | Warning | Auto-fixable |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `parent-chain-anomaly`, `unregistered-dir`, `foreign-primary`, `foreign-primary-other-workspace`, `unreadable-marker`, `misnamed-dir`, `nested-workweave-dir` | Warning | Report-only |
-| [`workweave-tree-integrity`](#workweave-tree-integrity) / `duplicate-name` | Warning | Report-only |
+| [`workweave-tree-integrity`](#workweave-tree-integrity) / `duplicate-name`, `project-checkout-gone` | Warning | Report-only |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `unfinished-delete` | Warning | Auto-fixable |
 | [`workweave-drift`](#workweave-drift) / `missing`, `dangling-link` | Error | Auto-fixable |
 | [`workweave-drift`](#workweave-drift) / `missing-unfetched` | Error | Report-only |
@@ -1100,13 +1100,31 @@ rwv's to perform, and in the unrecoverable case the target is not derivable.
 **Warning. Auto-fixable.** A registered workweave whose project checkout is
 gone: a `rwv workweave delete`, or a landing run with `--retire`, was cut short
 after it removed the workweave's checkouts and before the workweave itself was
-gone. Its marker and its index entry still name it. A workweave an operation is
+gone. The note it wrote before it removed anything says so; without one it is
+[`project-checkout-gone`](#project-checkout-gone). Its marker and its index entry still name it. A workweave an operation is
 stopped in is not reported: that operation's own `--continue` or `rwv abort`
 ends it, and `op-stopped` names them.
 
 **What to do:** `rwv workweave delete <name> --project <project>` finishes it,
 and `rwv doctor --fix` runs that delete. The delete refuses, as it always does,
 where anything unlanded is at stake, and its refusal names what to do.
+
+#### `project-checkout-gone`
+
+**Warning. Report-only.** A registered workweave whose project checkout, `projects/<project>`
+in it, is gone though no delete of the workweave began: rwv notes one in the workweave
+before it removes anything. Somebody deleted that directory. The members' checkouts and
+every other file stand, and the project's repository still records which commit and branch
+the checkout was on and what was staged there. `--fix` keeps that record. Until the
+checkout is back, the verbs that read the project's `rwv.toml` there fail.
+
+**What to do:** run the three commands the finding prints, in their order. They bring the
+checkout back on its branch or commit, with what was staged; an edit that was not staged
+went with the directory. Where `git worktree prune` has dropped the record, the last of
+them fails, and
+`git -C <weave>/projects/<project> worktree add <workweave>/projects/<project> <branch>`
+makes the checkout again as last committed. `rwv workweave delete` drops the record and
+what only it holds, so bring the checkout back first where you may want that.
 
 #### `duplicate-name`
 

@@ -3801,6 +3801,28 @@
             }
           },
           "additionalProperties": false
+        },
+        {
+          "description": "A registered workweave whose project checkout is gone, no delete begun. Report-only.",
+          "type": "object",
+          "required": [
+            "project-checkout-gone"
+          ],
+          "properties": {
+            "project-checkout-gone": {
+              "type": "object",
+              "required": [
+                "detail"
+              ],
+              "properties": {
+                "detail": {
+                  "description": "What stands, and how the checkout is brought back.",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "additionalProperties": false
         }
       ]
     }

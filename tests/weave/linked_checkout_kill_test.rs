@@ -621,6 +621,85 @@ fn doctor_fix_finishes_a_delete_killed_with_only_its_journal_left() {
     );
 }
 
+/// So is one whose project checkout stands on no branch, which leaves the
+/// journal no branch to name.
+#[test]
+fn doctor_fix_finishes_a_killed_delete_of_a_workweave_on_no_branch() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    let create = ["workweave", "create", "--project", "web-app", "w"];
+    let (created, said) = run(&ws, &create);
+    assert!(created, "{said}");
+    let seat = tmp.path().join(".workweaves/web-app--w");
+    common::git_in(seat.join("projects/web-app"), &["checkout", "--detach"]);
+    let delete = ["workweave", "delete", "--project", "web-app", "w"];
+    killed_at(&ws, tmp.path(), &delete, "tree-trashed");
+    assert!(!seat.join("projects").exists());
+
+    let fixed = doctor_fix(&ws);
+
+    assert!(fixed.contains("finished deleting workweave `w`"), "{fixed}");
+    assert!(!seat.exists(), "{fixed}");
+}
+
+/// A project checkout somebody deleted is no delete of the workweave cut
+/// short: every file there stands, and the commands doctor prints bring the
+/// checkout back with what only the repo's record of it holds.
+#[test]
+fn doctor_fix_leaves_a_workweave_whose_project_checkout_somebody_deleted() {
+    for on_no_branch in [false, true] {
+        let tmp = common::tempdir().unwrap();
+        let ws = weave(tmp.path());
+        let create = ["workweave", "create", "--project", "web-app", "w"];
+        let (created, said) = run(&ws, &create);
+        assert!(created, "{said}");
+        let seat = tmp.path().join(".workweaves/web-app--w");
+        let member = seat.join("github/org/repo");
+        let project = seat.join("projects/web-app");
+        std::fs::write(member.join(".gitignore"), ".env\n").unwrap();
+        common::git_in(&member, &["add", ".gitignore"]);
+        common::git_in(&member, &["commit", "-m", "ignore"]);
+        std::fs::write(member.join(".env"), "only here\n").unwrap();
+        if on_no_branch {
+            common::git_in(&project, &["checkout", "--detach"]);
+        }
+        common::git_in(&project, &["commit", "--allow-empty", "-m", "more"]);
+        std::fs::write(project.join("NOTES"), "staged\n").unwrap();
+        common::git_in(&project, &["add", "NOTES"]);
+        let stands = |project: &Path| {
+            let at = common::git_in(project, &["rev-parse", "HEAD"]);
+            at + &common::git_in(project, &["status", "--short", "--branch"])
+        };
+        let before = stands(&project);
+        std::fs::remove_dir_all(&project).unwrap();
+
+        let (_, said) = run(&ws, &["doctor"]);
+        assert!(said.contains("project-checkout-gone"), "{said}");
+        assert!(!said.contains("unfinished-delete"), "{said}");
+        for _ in 0..2 {
+            let fixed = doctor_fix(&ws);
+            assert!(member.join(".env").exists(), "{fixed}");
+            assert!(fixed.contains("project-checkout-gone"), "{fixed}");
+        }
+
+        let made = common::advised_command(&said, "mkdir -p ");
+        std::fs::create_dir_all(made.trim_start_matches("mkdir -p ")).unwrap();
+        for ends in ["worktree repair", "restore ."] {
+            let advised = said.split('`').find(|span| span.ends_with(ends)).unwrap();
+            let out = common::run_advised(advised, &ws);
+            assert!(out.status.success(), "{advised}: {out:?}");
+        }
+        assert_eq!(stands(&project), before);
+        assert_eq!(
+            common::read_normalized(project.join("NOTES")),
+            "staged\n",
+            "{before}"
+        );
+        let (_, said) = run(&ws, &["doctor"]);
+        assert!(!said.contains("workweave-tree-integrity"), "{said}");
+    }
+}
+
 /// Files that were never written read as deleted, so a commit of all edits would
 /// record deletions nobody made.
 #[test]

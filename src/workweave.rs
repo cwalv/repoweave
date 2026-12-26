@@ -5562,8 +5562,9 @@ fn judge_detached_commits(
 /// checkout no longer stands, the branch its registration has checked out,
 /// when its record is a feature's. A detached or declared workspace has none.
 /// The file a workweave delete writes in the workweave before it removes
-/// anything: the feature branch and its target, which a rerun reads once the
-/// project checkout that named them is gone. It goes with the marker, last.
+/// anything: the feature branch and its target where there is one, which a rerun
+/// reads once the project checkout that named them is gone. It goes with the
+/// marker, last, so a workweave without it is none a delete began on.
 pub(crate) const DELETING_FILE: &str = ".rwv-deleting";
 
 /// The feature branch and target a cut-short delete journaled in
@@ -6382,10 +6383,11 @@ fn delete_workweave_inner_at(
             &took_in,
         )?;
     }
-    if let (Some((branch, target)), true) = (&feature, workweave_dir.exists()) {
+    if workweave_dir.exists() {
+        let named = feature.as_ref().map(|(b, t)| format!("{b}\n{t}\n"));
         crate::state_file::StateFile::DeleteJournal
             .in_dir(&workweave_dir)
-            .publish(format!("{}\n{}\n", branch.as_str(), target.as_str()).as_bytes())?;
+            .publish(named.unwrap_or_default().as_bytes())?;
     }
     let rule = match feature {
         Some((branch, recorded)) => Some(crate::deletion::Rule::open(
