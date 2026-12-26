@@ -470,6 +470,7 @@ Every refusal is judged before anything moves, and all of them are reported toge
 | `pin` | `taken for one run` | A repo the sync would replay holds commits it took in for one run from a branch that has not landed in the branch taken in (above) |
 | `pin` | `backwards` | A member's checkout does not contain the pin this branch's lock holds for it (behind it, diverged from it, or the pin in no ref here), as `rwv land` refuses it: the sync would move the pin off it with no name. The `rwv member pin` the refusal prints moves it by name; a member `--reset-to-target` names is not judged |
 | `pin` | `none` | This branch's lock has no entry for a member, as `rwv land` refuses it |
+| `pin` | `unmerged` | This branch and the target each decided about a `dependency` or `reference` member, and taking either side would undo the other's decision: one took its pin back and the other moved it, the target removed it and this branch moved its pin, or neither pin contains the other. See [the lock across a merge](../explanation/joints/history-and-lineage.md#the-lock-across-a-merge) |
 | `pin` | `unreachable` | The target pins a commit this clone lacks; `rwv fetch` looks for it |
 | `pin` | `not on declared branch` | `--from` on a declared branch, for a member the named branch declares elsewhere |
 | `push-branch` | `behind` | A branch the sync would move is behind its push branch: take that in first |

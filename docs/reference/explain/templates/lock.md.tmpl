@@ -28,7 +28,9 @@ keeps every pin.
 selects) at the commit its checkout is at, judged against the pin the lock
 holds for it. Every other pin stays as it was.
 
-- **Forward** (the checkout is ahead of its pin): recorded.
+- **Forward** (the checkout is ahead of its pin): recorded. So is a checkout
+  that stayed on its branch when `rwv member pin` moved its pin back: the pin
+  moves on again.
 - **No pin** (the lock has no entry for the member, or no lock file; or the
   member has no commit yet): the member keeps none, and the run reports `pin`
   `none`. A first pin comes from a

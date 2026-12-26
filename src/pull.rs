@@ -733,6 +733,17 @@ fn merge_project(
             )?;
             let mut report = Report::default();
             report.extend(edits.map(|edits| edits.judge(vcs.as_ref())));
+            crate::project_merge::judge_joined_pins(
+                &crate::project_merge::MemberReach {
+                    views,
+                    root: ctx.active_path(),
+                    manifest: &Manifest::from_path(&dir.join(Manifest::FILE_NAME))?,
+                },
+                dir,
+                "pull",
+                (&sides.second, &sides.first, "the upstream"),
+                &mut report,
+            )?;
             if let (Some(lineage), Some((merged, merging))) = (
                 &lineage,
                 crate::project_merge::member_merges_planned(

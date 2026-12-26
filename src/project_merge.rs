@@ -8,7 +8,10 @@
 //! project commit is written last, carrying the relock.
 
 use crate::activate::ActivateOptions;
-use crate::lock_merge::{merge_pins, Held, Parent, PinFinding, PinMerge, Reach};
+use crate::diagnosis::{Form, Judged, Report, State};
+use crate::lock_merge::{
+    merge_pins, Asked, Held, MergedPins, Parent, PinFinding, PinMerge, Reach, Why,
+};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
 use crate::merge_base::MergeBase;
 use crate::op_state::{self, RefMove};
@@ -92,15 +95,7 @@ pub(crate) fn member_merges_planned(
         MergeBase::of(vcs, views, dir, &sides.first, &sides.second)?.map(|base| base.held());
     let held = |commit: &CommitId| crate::unmerged::held_at(vcs, dir, commit);
     let (first, second) = (held(&sides.first)?, held(&sides.second)?);
-    let merged_declared: BTreeMap<RepoPath, String> = manifest
-        .iter_entries()
-        .map(|(path, entry)| {
-            (
-                path.clone(),
-                entry.branch.local_counterpart().as_str().to_owned(),
-            )
-        })
-        .collect();
+    let merged_declared = crate::lock_merge::Held::declaring(&manifest).declared;
     let merging = both_changed(
         &manifest,
         (base_held.as_ref(), &first, &second),
@@ -485,10 +480,65 @@ pub(crate) fn conflict_stop(
     crate::refusal::refusal(RefusalKind::OpParked, text)
 }
 
-struct MemberReach<'a> {
-    views: &'a crate::views::Views,
-    root: &'a Path,
-    manifest: &'a Manifest,
+/// The members of a workspace, one's pins compared in its checkout.
+pub(crate) struct MemberReach<'a> {
+    pub(crate) views: &'a crate::views::Views,
+    pub(crate) root: &'a Path,
+    pub(crate) manifest: &'a Manifest,
+}
+
+impl MemberReach<'_> {
+    /// Say of each member that is its branch that the merged pin holds again
+    /// what a parent took its pin back from, and how to take the change itself
+    /// back. `first` and `second` name the parents.
+    pub(crate) fn say_again(
+        &self,
+        verb: &str,
+        (first, second): (&str, &str),
+        merged: &MergedPins,
+    ) -> anyhow::Result<()> {
+        for finding in &merged.findings {
+            let PinFinding::Again(asked) = finding else {
+                continue;
+            };
+            let member = &asked.member;
+            let (by, to) = match asked.why {
+                Why::TakenBack(Parent::First) => (first, &asked.first),
+                _ => (second, &asked.second),
+            };
+            let (Some(was), Some(to), Some(pin)) = (&asked.base, to, merged.pins.get(member))
+            else {
+                continue;
+            };
+            let Some(entry) = self.manifest.get_entry(member) else {
+                continue;
+            };
+            let vcs = vcs_for(entry.vcs_type);
+            let dir = self.root.join(member.as_path());
+            let taken_back = self
+                .views
+                .store_handle(vcs.as_ref(), &dir)?
+                .history()
+                .commits(&crate::vcs::Range::beyond(was, to))?;
+            let ids: Vec<&str> = taken_back
+                .iter()
+                .filter(|commit| commit.parents.len() < 2)
+                .map(|commit| commit.id.as_str())
+                .collect();
+            let undo = crate::vcs::spelled(vcs.as_ref(), crate::vcs::Action::UndoCommits("<ids>"))
+                .replace("<checkout>", &crate::workspace::quoted(&dir))
+                .replace("<ids>", &ids.join(" "));
+            eprintln!(
+                "rwv {verb}: {member}: {by} took its pin back from {0} to {1}; this pins {2}, \
+                 which holds {0} again. To take the change itself back: `{undo}`, then `rwv lock \
+                 --commit`",
+                was.short(),
+                to.short(),
+                pin.short(),
+            );
+        }
+        Ok(())
+    }
 }
 
 impl Reach for MemberReach<'_> {
@@ -501,11 +551,91 @@ impl Reach for MemberReach<'_> {
                 &self.root.join(member.as_path()),
             )
             .ok()?;
-        match store.history().is_ancestor(ancestor, of) {
-            Err(crate::vcs::VcsError::NotInStore { .. }) => Some(false),
-            reached => reached.ok(),
-        }
+        store.history().is_ancestor(ancestor, of).ok()
     }
+}
+
+/// The refusal of a member the merge has to ask about, `ours` and `theirs`
+/// naming its first and second parent. `offered` is the commit it prints a
+/// pin at, the second parent's where `None`.
+pub(crate) fn asked_line(
+    asked: &Asked,
+    (ours, theirs): (&str, &str),
+    verb: &'static str,
+    vcs: &dyn Vcs,
+    dir: &Path,
+    offered: Option<&CommitId>,
+) -> Judged {
+    let mut judging = State::PinUnmerged
+        .of(&asked.member)
+        .member()
+        .checkout(dir)
+        .bind("<m>", &asked.member)
+        .subject(asked.told(ours, theirs))
+        .by_verb(verb);
+    if let (Some(mine), Some(other)) = (&asked.first, &asked.second) {
+        let taken_back = matches!(asked.why, Why::TakenBack(_));
+        judging = judging
+            .bind("<rev>", offered.unwrap_or(other))
+            .bind("<pin>", if taken_back { mine } else { other });
+    }
+    judging
+        .only_forms(match (asked.why, verb) {
+            (Why::TakenBack(_), "pull") => &[Form::C25, Form::KeepOwnPinPull],
+            (Why::TakenBack(_), _) => &[Form::C25, Form::KeepOwnPin],
+            (Why::Removed(_), _) => &[Form::C11MemberRemove],
+            (Why::Apart | Why::Unseen, _) => &[Form::C26, Form::C25],
+        })
+        .judge(vcs)
+}
+
+/// Refuse, before a merge of `theirs` into `ours` moves anything, each
+/// `dependency` or `reference` member it has to ask about. A pull goes on over
+/// pins neither of which contains the other, and `rwv push` asks.
+pub(crate) fn judge_joined_pins(
+    reach: &MemberReach<'_>,
+    project_dir: &Path,
+    verb: &'static str,
+    (ours, theirs, name): (&CommitId, &CommitId, &str),
+    report: &mut Report,
+) -> anyhow::Result<()> {
+    let vcs = project_vcs();
+    let held = |commit| crate::unmerged::held_at(vcs.as_ref(), project_dir, commit);
+    let base = MergeBase::of(vcs.as_ref(), reach.views, project_dir, ours, theirs)?
+        .map(|base| base.held());
+    let first = held(ours)?;
+    let pins = merge_pins(
+        &PinMerge {
+            base: base.as_ref(),
+            first: &first,
+            second: &held(theirs)?,
+            merged_declared: &first.declared,
+            member_merges: &BTreeMap::new(),
+        },
+        reach,
+    );
+    for finding in &pins.findings {
+        let PinFinding::Unmerged(asked) = finding else {
+            continue;
+        };
+        let Some(entry) = reach.manifest.get_entry(&asked.member) else {
+            continue;
+        };
+        if first.by_branch.contains(&asked.member)
+            || verb == "pull" && matches!(asked.why, Why::Apart | Why::Unseen)
+        {
+            continue;
+        }
+        report.add(asked_line(
+            asked,
+            ("this branch", name),
+            verb,
+            vcs_for(entry.vcs_type).as_ref(),
+            &reach.root.join(asked.member.as_path()),
+            None,
+        ));
+    }
+    Ok(())
 }
 
 /// One project merge: what it joins and the workspace it runs in.
@@ -606,15 +736,7 @@ impl ProjectMerge<'_> {
         let held = |commit: &CommitId| crate::unmerged::held_at(vcs, &dir, commit);
         let base_held = base.as_ref().map(MergeBase::held);
         let (first_held, second_held) = (held(&sides.first)?, held(&sides.second)?);
-        let merged_declared: BTreeMap<RepoPath, String> = manifest
-            .iter_entries()
-            .map(|(path, entry)| {
-                (
-                    path.clone(),
-                    entry.branch.local_counterpart().as_str().to_owned(),
-                )
-            })
-            .collect();
+        let merged_declared = crate::lock_merge::Held::declaring(&manifest).declared;
 
         let member_merges = match &self.members {
             MemberMerging::BothChanged(lineage) => {
@@ -688,6 +810,11 @@ impl ProjectMerge<'_> {
             &reach,
         );
         self.report(&pins.findings);
+        let names = match self.head {
+            Parent::First => ("this branch", "the branch merged in"),
+            Parent::Second => ("the branch merged in", "this branch"),
+        };
+        reach.say_again(self.verb, names, &pins)?;
         let resolved: Vec<(RepoPath, ResolvedRevisionId)> = pins
             .pins
             .iter()
@@ -963,17 +1090,18 @@ impl ProjectMerge<'_> {
     fn report(&self, findings: &[PinFinding]) {
         for finding in findings {
             match finding {
-                PinFinding::Unmerged {
-                    member,
-                    first,
-                    second,
-                } => eprintln!(
-                    "rwv {}: {member}: both sides moved the pin under one branch and neither \
-                     contains the other ({} and {}); the pin of the first parent is kept, and \
-                     `rwv push` refuses until a commit holds both",
+                PinFinding::Again(_) => {}
+                PinFinding::Unmerged(asked) => eprintln!(
+                    "rwv {}: {}: {}; {}",
                     self.verb,
-                    first.short(),
-                    second.short()
+                    asked.member,
+                    asked.told("the first parent", "the second parent"),
+                    match asked.why {
+                        Why::Removed(_) => "the merged rwv.toml says whether it is listed",
+                        _ =>
+                            "the pin of the first parent is kept, and `rwv push` refuses until a \
+                             commit holds both",
+                    }
                 ),
                 PinFinding::DeclaredDiffer {
                     member,

@@ -847,10 +847,7 @@ impl Sides {
                 held.pins.insert(path.clone(), pin);
             }
             if let Some(entry) = manifest.and_then(|m| m.get_entry(path)) {
-                held.declared.insert(
-                    path.clone(),
-                    entry.branch.local_counterpart().as_str().to_owned(),
-                );
+                held.declare(path, entry);
             }
             held
         };
@@ -1135,10 +1132,11 @@ pub fn judge(
             dir: &mdir,
             vcs: mvcs.as_ref(),
         };
-        if sides.theirs.get_entry(path).is_none()
-            && plan_added_member(views, landing, &sides, &member, as_mode, &mut plan)?
-        {
-            continue;
+        if sides.theirs.get_entry(path).is_none() {
+            judge_unmerged_pin(views, landing, &sides, &member, None, report)?;
+            if plan_added_member(views, landing, &sides, &member, as_mode, &mut plan)? {
+                continue;
+            }
         }
         if !matches!(entry.role, Role::Owned | Role::Fork) {
             judge_carried_pin(views, landing, &sides, &member, &mut plan, report)?;
@@ -1477,12 +1475,7 @@ fn backward_pin(
         dir: &dir,
     };
     let (landed, finding) = sides.merged_pin(path, &reach)?;
-    if landed == theirs
-        || matches!(
-            finding,
-            Some(crate::lock_merge::PinFinding::Unmerged { .. })
-        )
-    {
+    if landed == theirs || matches!(finding, Some(crate::lock_merge::PinFinding::Unmerged(_))) {
         return None;
     }
     let reaches = crate::lock_merge::Reach::reaches(&reach, path, &theirs, &landed);
@@ -2228,10 +2221,9 @@ struct Merged {
 }
 
 /// The lock merge of a member's pin the landing does not compose, where the
-/// feature changed it: pins both sides changed under one declared branch,
-/// neither containing the other, refuse, offering a pin at `onto` where it
-/// holds both, else at `T`'s. `None` where the feature left the pin, or it
-/// refused.
+/// feature changed it: what the merge has to ask about refuses, offering a
+/// pin at `onto` where neither pin contains the other and it holds both, else
+/// at `T`'s. `None` where the feature left the pin, or it refused.
 fn judge_unmerged_pin(
     views: &crate::views::Views,
     landing: &Landing,
@@ -2251,37 +2243,30 @@ fn judge_unmerged_pin(
     let Some((landed, finding)) = sides.merged_pin(path, &reach) else {
         return Ok(None);
     };
-    let Some(crate::lock_merge::PinFinding::Unmerged { second, .. }) = &finding else {
+    let Some(crate::lock_merge::PinFinding::Unmerged(asked)) = &finding else {
         return Ok(Some(Merged {
             mine,
             landed,
             finding,
         }));
     };
-    let mut offered = second.clone();
-    if let Some(onto) = onto {
+    let mut offered = None;
+    if let (Some(onto), Some(second), crate::lock_merge::Why::Apart) =
+        (onto, &asked.second, asked.why)
+    {
         let store = views.store_handle(vcs, dir)?;
         if store.history().is_ancestor(&mine, onto)? && store.history().is_ancestor(second, onto)? {
-            offered = onto.clone();
+            offered = Some(onto);
         }
     }
-    report.add(
-        State::PinUnmerged
-            .of(path)
-            .member()
-            .checkout(dir)
-            .bind("<m>", path)
-            .bind("<pin>", second)
-            .bind("<rev>", &offered)
-            .subject(format!(
-                "this feature pins {} and '{}' pins {}, neither containing the other",
-                mine.short(),
-                landing.target,
-                second.short()
-            ))
-            .by_verb("land")
-            .judge(vcs),
-    );
+    report.add(crate::project_merge::asked_line(
+        asked,
+        ("this feature", &format!("'{}'", landing.target)),
+        "land",
+        vcs,
+        dir,
+        offered,
+    ));
     Ok(None)
 }
 

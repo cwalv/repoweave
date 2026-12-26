@@ -91,7 +91,9 @@ fn held_from(
 ) -> Held {
     let store = vcs.open_store(dir).ok();
     let text = |path: &str| store.as_ref()?.history().text(commit, path).ok()?;
-    let mut held = Held::default();
+    let mut held = text(Manifest::FILE_NAME)
+        .and_then(|text| Manifest::reads_at_commit(&text))
+        .map_or_else(Held::default, |manifest| Held::declaring(&manifest));
     let lock = crate::lock::lock_held(
         text(LockFile::FILE_NAME).as_deref(),
         dir,
@@ -100,16 +102,6 @@ fn held_from(
     if let Some(lock) = settle(lock) {
         for (path, entry) in lock.iter_entries() {
             held.pins.insert(path.clone(), entry.version.clone());
-        }
-    }
-    if let Some(manifest) =
-        text(Manifest::FILE_NAME).and_then(|text| Manifest::reads_at_commit(&text))
-    {
-        for (path, entry) in manifest.iter_entries() {
-            held.declared.insert(
-                path.clone(),
-                entry.branch.local_counterpart().as_str().to_owned(),
-            );
         }
     }
     held

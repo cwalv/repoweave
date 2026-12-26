@@ -46,6 +46,15 @@ impl Weave {
         weave
     }
 
+    fn following_app_at_its_pin() -> Weave {
+        let weave = Weave::new();
+        let manifest = weave.project().join("rwv.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, text.replace("\"owned\"", "\"dependency\"")).unwrap();
+        common::git_in(weave.project(), &["commit", "-qam", "role"]);
+        weave
+    }
+
     fn app(&self) -> PathBuf {
         self.root.join(APP)
     }
@@ -254,6 +263,58 @@ fn a_pin_diverged_under_one_branch_is_left_conflicted_with_both_pins_marked() {
     common::cli::refused(&status, State::EditsLockUnresolved);
     let lock = weave.rwv(&["lock"]);
     common::cli::refused(&lock, State::EditsLockUnresolved);
+}
+
+fn left_conflicted_saying(out: &std::process::Output, weave: &Weave, words: &str) {
+    let said = common::cli::describe(out);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains(words), "{said}");
+    assert_eq!(weave.lock_stages(), ["1", "2", "3"]);
+}
+
+#[test]
+fn a_pin_one_side_took_back_and_the_other_moved_on_is_left_conflicted() {
+    let weave = Weave::following_app_at_its_pin();
+    let back = weave.app_tip();
+    let base = weave.app_commit("main", "main", "a2");
+    weave.pin(&base);
+    common::git_in(weave.project(), &["commit", "-qam", "a2"]);
+    let on = weave.app_commit("main", "main", "a3");
+    weave.project_branch("feat", "main", |w| w.pin(&on));
+    weave.project_branch("other", "main", |w| w.pin(&back));
+
+    let out = weave.project_git(&["merge", "--no-edit", "feat"]);
+    left_conflicted_saying(&out, &weave, "took this pin back");
+}
+
+#[test]
+fn a_member_one_side_removed_and_the_other_moved_is_left_conflicted() {
+    let weave = Weave::following_app_at_its_pin();
+    let on = weave.app_commit("main", "main", "a2");
+    weave.project_branch("feat", "main", |w| w.pin(&on));
+    weave.project_branch("other", "main", |w| {
+        std::fs::write(w.project().join("rwv.toml"), "[repositories]\n").unwrap();
+        common::fixture_lock(&w.project(), &[]);
+    });
+
+    let out = weave.project_git(&["merge", "--no-edit", "feat"]);
+    left_conflicted_saying(&out, &weave, "removed it");
+}
+
+#[test]
+fn a_member_that_is_its_branch_takes_the_pin_moved_on() {
+    let weave = Weave::new();
+    let back = weave.app_tip();
+    let base = weave.app_commit("main", "main", "a2");
+    weave.pin(&base);
+    common::git_in(weave.project(), &["commit", "-qam", "a2"]);
+    let on = weave.app_commit("main", "main", "a3");
+    weave.project_branch("feat", "main", |w| w.pin(&on));
+    weave.project_branch("other", "main", |w| w.pin(&back));
+
+    let out = weave.project_git(&["merge", "--no-edit", "feat"]);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert_eq!(weave.pinned(), on);
 }
 
 #[test]

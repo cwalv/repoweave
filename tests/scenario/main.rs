@@ -9,6 +9,7 @@ mod land_without_checkout_test;
 mod left_out_commit_test;
 mod one_run_landing_test;
 mod one_run_take_test;
+mod pin_decided_by_both_sides_test;
 mod post_op_align_test;
 mod records_invariant_test;
 mod scenario_harness_test;

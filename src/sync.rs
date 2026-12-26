@@ -8656,23 +8656,6 @@ fn landing_feature(ctx: &OpContext<'_>) -> anyhow::Result<crate::records::Branch
         .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{name}: {e:?}"))
 }
 
-/// Answers whether one pin of a member reaches another, in the source's
-/// checkout of it.
-struct SourceReach<'a> {
-    root: &'a Path,
-    manifest: &'a Manifest,
-}
-
-impl crate::lock_merge::Reach for SourceReach<'_> {
-    fn reaches(&self, member: &RepoPath, ancestor: &CommitId, of: &CommitId) -> Option<bool> {
-        let entry = self.manifest.get_entry(member)?;
-        vcs_for(entry.vcs_type)
-            .open_store(&self.root.join(member.as_path()))
-            .and_then(|store| store.history().is_ancestor(ancestor, of))
-            .ok()
-    }
-}
-
 /// The landing's lock: the three-way merge of the source's and the
 /// target's pins against their merge base's lock, each member the landing
 /// composed at its composed tip, committed as an unnamed relock. A member the
@@ -8699,7 +8682,8 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
                 "the op record holds no target tip to relock onto"
             )
         })?;
-    let reach = SourceReach {
+    let reach = crate::project_merge::MemberReach {
+        views,
         root: &ctx.cwd_workspace_dir,
         manifest,
     };
@@ -8717,15 +8701,7 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
         first.pins.insert(path.clone(), pin.clone());
     }
     let second = held(target)?;
-    let merged_declared: std::collections::BTreeMap<RepoPath, String> = manifest
-        .iter_entries()
-        .map(|(path, entry)| {
-            (
-                path.clone(),
-                entry.branch.local_counterpart().as_str().to_owned(),
-            )
-        })
-        .collect();
+    let merged_declared = crate::lock_merge::Held::declaring(manifest).declared;
     let mut member_merges: std::collections::BTreeMap<RepoPath, CommitId> =
         std::collections::BTreeMap::new();
     for (path, entry) in manifest.iter_entries() {
@@ -8758,31 +8734,21 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
     );
     let mut unmerged = Report::default();
     for finding in &merged.findings {
-        if let crate::lock_merge::PinFinding::Unmerged {
-            member,
-            first,
-            second,
-        } = finding
-        {
-            unmerged.add(
-                State::PinUnmerged
-                    .of(member)
-                    .member()
-                    .bind("<m>", member)
-                    .bind("<pin>", second)
-                    .bind("<rev>", second)
-                    .subject(format!(
-                        "this feature pins {} and the target pins {}, neither containing the \
-                         other",
-                        first.short(),
-                        second.short()
-                    ))
-                    .by_verb("land")
-                    .judge(vcs),
-            );
+        if let crate::lock_merge::PinFinding::Unmerged(asked) = finding {
+            if !matches!(asked.why, crate::lock_merge::Why::Removed(_)) {
+                unmerged.add(crate::project_merge::asked_line(
+                    asked,
+                    ("this feature", "the target"),
+                    "land",
+                    vcs,
+                    &ctx.cwd_workspace_dir.join(asked.member.as_path()),
+                    None,
+                ));
+            }
         }
     }
     unmerged.into_result()?;
+    reach.say_again("land", ("this feature", "the target"), &merged)?;
     let mut pins = merged.pins;
     let named = crate::lock::lock_held(
         LockFile::path_in(dir).read_to_string().ok().as_deref(),
@@ -8936,7 +8902,8 @@ fn repinned(
     was: &std::collections::BTreeMap<RepoPath, CommitId>,
     now: &std::collections::BTreeMap<RepoPath, CommitId>,
 ) -> Vec<op_state::LandingReport> {
-    let reach = SourceReach {
+    let reach = crate::project_merge::MemberReach {
+        views,
         root: &ctx.cwd_workspace_dir,
         manifest,
     };

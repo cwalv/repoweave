@@ -348,15 +348,20 @@ fn decide(
         });
     let mut ours_manifest = None;
     if let Some((ours_commit, theirs_commit)) = &sides {
-        yours_held.declared = declared_at(vcs, views, dir, ours_commit);
-        incoming_held.declared = declared_at(vcs, views, dir, theirs_commit);
+        let declared = |pins, commit: &CommitId| Held {
+            pins,
+            ..manifest_at(vcs, views, dir, commit)
+                .map_or_else(Held::default, |manifest| Held::declaring(&manifest))
+        };
+        yours_held = declared(yours_held.pins, ours_commit);
+        incoming_held = declared(incoming_held.pins, theirs_commit);
         if let Ok([only]) = <[CommitId; 1]>::try_from(
             views
                 .store_handle(vcs, dir)
                 .and_then(|store| store.history().merge_bases(ours_commit, theirs_commit))
                 .unwrap_or_default(),
         ) {
-            base_held.declared = declared_at(vcs, views, dir, &only);
+            base_held = declared(base_held.pins, &only);
         }
         ours_manifest = manifest_at(vcs, views, dir, ours_commit);
     }
@@ -406,16 +411,12 @@ fn decide(
     let mut unsettled = Vec::new();
     for finding in &merged.findings {
         match finding {
-            PinFinding::Unmerged {
-                member,
-                first,
-                second,
-            } => unsettled.push(format!(
-                "{member}: both sides moved the pin under one branch and neither contains the \
-                 other ({} and {}); left conflicted with both pins marked",
-                first.short(),
-                second.short()
+            PinFinding::Unmerged(asked) => unsettled.push(format!(
+                "{}: {}; left conflicted with both sides marked",
+                asked.member,
+                asked.told("yours", "incoming")
             )),
+            PinFinding::Again(_) => {}
             PinFinding::DeclaredDiffer {
                 member,
                 kept_pin,
@@ -489,27 +490,6 @@ fn manifest_at(
     Manifest::reads_at_commit(&text)
 }
 
-fn declared_at(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    commit: &CommitId,
-) -> BTreeMap<RepoPath, String> {
-    manifest_at(vcs, views, dir, commit)
-        .map(|manifest| {
-            manifest
-                .iter_entries()
-                .map(|(path, entry)| {
-                    (
-                        path.clone(),
-                        entry.branch.local_counterpart().as_str().to_owned(),
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 struct MemberReach<'a> {
     views: &'a crate::views::Views,
     root: Option<&'a Path>,
@@ -526,9 +506,6 @@ impl Reach for MemberReach<'_> {
                 &self.root?.join(member.as_path()),
             )
             .ok()?;
-        match store.history().is_ancestor(ancestor, of) {
-            Err(crate::vcs::VcsError::NotInStore { .. }) => Some(false),
-            reached => reached.ok(),
-        }
+        store.history().is_ancestor(ancestor, of).ok()
     }
 }

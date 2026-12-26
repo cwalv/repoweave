@@ -2464,20 +2464,43 @@ impl State {
                         reaching neither pin the merge left unmerged, waives it (`pin` \
                         waived); a commit made outside rwv records none, and a record whose old \
                         pin no parent's lock holds, or whose new pin its own lock does not, \
-                        waives nothing and is listed. At a landing: the feature and the target each changed a \
-                        `dependency` or `reference` member's pin since their merge base, and \
-                        neither pin contains the other",
+                        waives nothing and is listed. Before a merge: both sides decided about a \
+                        `dependency` or `reference` member since their merge base, and taking \
+                        either side would undo the other's decision. One took its pin back to a \
+                        commit the base's pin contains, or removed the member, and the other \
+                        moved the pin; or neither pin contains the other",
                 refused_by: &[
                     By("push"),
                     When(
                         "land",
                         "for a `dependency` or `reference` member whose pin the feature and the \
-                         target each changed, neither containing the other, before anything \
-                         moves",
+                         target each changed, one of them taking it back or neither pin \
+                         containing the other, and for one whose pin the feature changed and the \
+                         target removed, before anything moves",
+                    ),
+                    When(
+                        "sync",
+                        "for a `dependency` or `reference` member whose pin this branch and the \
+                         target each changed, one of them taking it back or neither pin \
+                         containing the other, and for one whose pin this branch changed and the \
+                         target removed, before anything moves",
+                    ),
+                    When(
+                        "pull --merge-upstream",
+                        "for a `dependency` or `reference` member whose pin one side took back \
+                         and the other changed, or that the upstream removed and this branch \
+                         moved, before anything moves",
                     ),
                 ],
                 offers: &[Form::C26, Form::C25],
-                verb_offers: &[],
+                verb_offers: &[
+                    ("land", Form::KeepOwnPin),
+                    ("land", Form::C11MemberRemove),
+                    ("sync", Form::KeepOwnPin),
+                    ("sync", Form::C11MemberRemove),
+                    ("pull", Form::KeepOwnPinPull),
+                    ("pull", Form::C11MemberRemove),
+                ],
             },
             Self::ProtectedDeclared => &StateRow {
                 axis: Axis::Protected,
@@ -2987,6 +3010,7 @@ pub enum ChoiceId {
     C23,
     C24,
     C25,
+    KeepOwnPin,
     C26,
     C27,
     C30,
@@ -3225,6 +3249,12 @@ impl ChoiceId {
                 id: Some("C25"),
                 phrase: "pin it at a commit you choose on its declared branch",
                 keeps_work: "re-pins by name; restore point for a checkout on no branch",
+            },
+            Self::KeepOwnPin => &ChoiceRow {
+                id: None,
+                phrase: "keep this side's: take the other side in at its pin, then pin yours \
+                         again",
+                keeps_work: "re-pins by name; the pin is then this side's change alone",
             },
             Self::C26 => &ChoiceRow {
                 id: Some("C26"),
@@ -3798,6 +3828,8 @@ pub enum Form {
     C23SetHistoryRepo,
     C24,
     C25,
+    KeepOwnPin,
+    KeepOwnPinPull,
     C25AtCherryPick,
     C26,
     C26AtCherryPick,
@@ -3916,7 +3948,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 157] = [
+    pub const ALL: [Form; 159] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3985,6 +4017,8 @@ impl Form {
         Self::C23SetHistoryRepo,
         Self::C24,
         Self::C25,
+        Self::KeepOwnPin,
+        Self::KeepOwnPinPull,
         Self::C25AtCherryPick,
         Self::C26,
         Self::C26AtCherryPick,
@@ -4558,6 +4592,26 @@ impl Form {
             Self::C25 => &FormRow {
                 choice: C::C25,
                 steps: &[Rwv("rwv member pin <m> <rev> --commit")],
+                at: W::WithBranch,
+                shipped: true,
+            },
+            Self::KeepOwnPin => &FormRow {
+                choice: C::KeepOwnPin,
+                steps: &[
+                    Rwv("rwv member pin <m> <rev> --commit"),
+                    Rwv("rwv sync"),
+                    Rwv("rwv member pin <m> <pin> --commit"),
+                ],
+                at: W::WithBranch,
+                shipped: true,
+            },
+            Self::KeepOwnPinPull => &FormRow {
+                choice: C::KeepOwnPin,
+                steps: &[
+                    Rwv("rwv member pin <m> <rev> --commit"),
+                    Rwv("rwv pull --merge-upstream"),
+                    Rwv("rwv member pin <m> <pin> --commit"),
+                ],
                 at: W::WithBranch,
                 shipped: true,
             },

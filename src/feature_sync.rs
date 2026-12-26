@@ -8,7 +8,7 @@
 
 use crate::diagnosis::{ChoiceId, Fact, FactKind, Form, Judged, Judging, Report, State};
 use crate::lineage::{Lineage, PinHistory, Verdict};
-use crate::lock_merge::{merge_pins, Held, Parent, PinMerge, Reach};
+use crate::lock_merge::{merge_pins, Held, Parent, PinMerge};
 use crate::manifest::{
     History, LockFile, Manifest, ProjectName, RepoEntry, RepoKey, RepoOperand, RepoPath, Role,
 };
@@ -1297,6 +1297,19 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
             &attached,
             &receiving,
             true,
+            &mut report,
+        )?;
+    }
+    if !resets_project {
+        crate::project_merge::judge_joined_pins(
+            &crate::project_merge::MemberReach {
+                views,
+                root: sync.ctx.active_path(),
+                manifest: &ours,
+            },
+            dir,
+            "sync",
+            (&head, &source, &format!("'{}'", sync.source_name())),
             &mut report,
         )?;
     }
@@ -3667,21 +3680,6 @@ fn remap(
     Ok(())
 }
 
-struct MemberReach<'a> {
-    root: &'a Path,
-    manifest: &'a Manifest,
-}
-
-impl Reach for MemberReach<'_> {
-    fn reaches(&self, member: &RepoPath, ancestor: &CommitId, of: &CommitId) -> Option<bool> {
-        let entry = self.manifest.get_entry(member)?;
-        vcs_for(entry.vcs_type)
-            .open_store(&self.root.join(member.as_path()))
-            .and_then(|store| store.history().is_ancestor(ancestor, of))
-            .ok()
-    }
-}
-
 /// The members `--reset-to-target` names: the lock commit re-pins them by
 /// name.
 fn journaled_rebases(
@@ -3717,7 +3715,8 @@ fn relock(
     let vcs = sync.vcs.as_ref();
     let dir = &sync.dir;
     let manifest = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
-    let reach = MemberReach {
+    let reach = crate::project_merge::MemberReach {
+        views,
         root: sync.ctx.active_path(),
         manifest: &manifest,
     };
@@ -3737,15 +3736,7 @@ fn relock(
             .map(|b| held(&b))
             .transpose()?;
         let ours = held(pre_head)?;
-        let merged_declared: BTreeMap<RepoPath, String> = manifest
-            .iter_entries()
-            .map(|(path, entry)| {
-                (
-                    path.clone(),
-                    entry.branch.local_counterpart().as_str().to_owned(),
-                )
-            })
-            .collect();
+        let merged_declared = crate::lock_merge::Held::declaring(&manifest).declared;
         let merged = merge_pins(
             &PinMerge {
                 base: base.as_ref(),
@@ -3756,6 +3747,8 @@ fn relock(
             },
             &reach,
         );
+        let names = ("this branch", sync.source_name());
+        reach.say_again("sync", names, &merged)?;
         merged.pins
     };
     let resolved: Vec<(RepoPath, ResolvedRevisionId)> =

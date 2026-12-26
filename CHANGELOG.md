@@ -87,6 +87,25 @@ along, and could drop the member from both projects. The abort now takes the ent
 its pin back out of both files, and in the project the member left puts them back in.
 Your own edits in these files stay; one you had staged may be unstaged.
 
+### Fixed: a pin taken back on one side is no longer moved on silently by the other
+
+Where `main` took a member's pin back and a workweave had moved it on, the newer
+commit won: `rwv land`, `rwv sync`, `rwv pull --merge-upstream` and a `git merge` of the
+project undid the step back, and at most a count of commits beyond the pin said so. The
+same went for a member one side had removed and the other had moved.
+
+For a member of role `dependency` or `reference` all four now ask (`pin` `unmerged`):
+the line says who took the pin back, from where to where, and the commands beneath it
+settle it on either side's commit. `git merge` leaves `rwv.lock` conflicted. Once
+answered, the same question does not come again.
+
+A member you develop, `owned` or `fork`, still lands: its commits are on its branch
+whatever the pin says. `rwv land`, `rwv sync` and `rwv pull` now say that the change
+comes again, and print the `git revert` that takes it back for good.
+
+Not covered: a pin you move back in a member whose checkout stands on its branch moves
+on again at the next `rwv lock`, as before. Undo the change itself with `git revert`.
+
 ## 0.28.3
 
 ### Upgrade: from 0.28.2 to this release

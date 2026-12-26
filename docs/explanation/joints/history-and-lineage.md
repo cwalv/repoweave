@@ -199,12 +199,38 @@ the feature's; one the merged `rwv.toml` drops leaves.
 Where no member merge ran (a raw merge, a `dependency` or `reference` member, a member
 only one side changed), pins merge three ways per member against the merge base's
 lock: a side that changed the pin wins; both changing it alike keeps that pin; both
-changing it under one declared branch keeps the pin containing the other, and diverged
-pins print `pin` `unmerged`; the two sides declaring the member differently keep the
-pin of the side whose declared branch the merge keeps, listing the commits the other
-side's pin added that the kept branch lacks. The lock merge driver applies the same
-rule in merges rwv does not make, reading both sides' `rwv.toml` at the commits
-being merged.
+moving it on under one declared branch keeps the pin containing the other; the two
+sides declaring the member differently keep the pin of the side whose declared branch
+the merge keeps, listing the commits the other side's pin added that the kept branch
+lacks.
+
+A `dependency` or `reference` member is what its pin says, so where taking either side
+would undo what the other decided, the merge asks:
+
+- one side took the pin back, to a commit the merge base's pin contains, and the other
+  moved it;
+- one side removed the member, and the other moved its pin;
+- neither pin contains the other, or the clone lacks a commit it takes to tell.
+
+An upstream that was rewritten took nothing back: neither pin is one the merge base's
+contains, and containment settles them.
+
+`rwv land`, `rwv sync` and `rwv pull --merge-upstream` ask before anything moves, as
+`pin` `unmerged`. Pins of which neither contains the other are the exception at the
+pull: it keeps the first parent's, prints both, and `rwv push` refuses until a commit
+holds both. The lock merge driver applies the same rule in merges rwv does not make,
+reading both sides' `rwv.toml` at the commits being merged, and leaves `rwv.lock`
+conflicted. A rebase you run with git asks at each commit where both sides changed a pin.
+
+`rwv member pin <m> <rev> --commit` at the other side's pin answers with that pin. To
+keep yours, take the other side in at its pin, then pin yours again: it is then your
+side's change alone, and nothing asks about it again.
+
+An `owned` or `fork` member is what its branch holds, and taking its pin back takes
+nothing off the branch. Nothing is asked: the pin containing the other is kept, and
+where that holds again what a side took its pin back from, land, sync and pull say so
+and print the commands that take the change itself back, a commit that undoes it and
+`rwv lock --commit`.
 
 ## Related
 
