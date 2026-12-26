@@ -451,14 +451,17 @@ fn conclude_step(
     let skipped = skip_empty_copies(at, &state)?;
     let now = at.view()?;
     if let Some(stopped) = &now.stopped {
-        if let Some(next) = refused_copy(at, &state, stopped)? {
+        if let Some(next) = refused_copy(at, &state, &now)? {
             state.vcs_said = said;
+            if next.is_untied {
+                state.stood = None;
+            }
             write_state(at.private_dir, &state)?;
             super::bring::write_stop(dir, &state.key, stopped.kind, false, &state.start, false)?;
             crate::test_pause::point("integrate-recorded");
             bracket.unmark()?;
             let effect = effect_of(before, &state, tip_of(dir, state.branch.as_ref())?);
-            return at_refused_copy(at, &state, &next, effect);
+            return at_refused_copy(at, &state, &next.commit, effect, false);
         }
         let conflicts = conflicts_of(dir, &now)?;
         if ok
@@ -562,29 +565,37 @@ fn done(
     Ok(Integrated::Done { view, effect })
 }
 
-/// The commit git refused to begin copying, where the copy `state` is of stands
-/// before one. `git cherry-pick --continue` passes over it.
+/// A commit that has no copy, and that `git cherry-pick --continue` passes over.
+struct PassedOver {
+    commit: CommitId,
+    /// It stopped, and the operator's own git took `CHERRY_PICK_HEAD` away;
+    /// otherwise git refused to begin it.
+    is_untied: bool,
+}
+
 fn refused_copy(
     at: At<'_>,
     state: &State,
-    stopped: &crate::vcs::Stopped,
-) -> Result<Option<CommitId>, VcsError> {
-    if state.operation != Operation::Copy
-        || state.conclude == Conclude::ByCore
-        || stopped.at.is_some()
-    {
+    now: &CheckoutView,
+) -> Result<Option<PassedOver>, VcsError> {
+    let is_before_one = now.stopped.as_ref().is_some_and(|s| s.at.is_none());
+    if state.operation != Operation::Copy || state.conclude == Conclude::ByCore || !is_before_one {
         return Ok(None);
     }
     let (left_at, next) = GitVcs::sequence_left(at.dir, at.private_dir)?;
-    // A stop the operator committed stands where git's sequence stopped there.
-    if state.stood.is_some() && state.stood == left_at {
+    let is_untied = state.stood.is_some() && state.stood == left_at;
+    // The operator committed the stop.
+    if is_untied && now.on.commit() != left_at.as_ref() {
         return Ok(None);
     }
     let Some(next) = next else { return Ok(None) };
     let is_copied = copies_made(at.dir, state)?
         .iter()
         .any(|(of, _)| of == &next);
-    Ok((!is_copied).then_some(next))
+    Ok((!is_copied).then_some(PassedOver {
+        commit: next,
+        is_untied,
+    }))
 }
 
 /// Each commit `state`'s copy made so far, after the one it is a copy of.
@@ -606,9 +617,20 @@ fn at_refused_copy(
     state: &State,
     next: &CommitId,
     effect: Effect,
+    is_untied: bool,
 ) -> Result<Integrated, VcsError> {
-    let mut said = format!("git did not begin to copy {}", next.short());
-    if let Some(why) = crate::vcs::said_beside(&state.vcs_said) {
+    let mut said = match is_untied {
+        true => format!(
+            "{} is not copied, and git would go on without it: a `git reset` or `git stash` \
+             since the stop took from git which commit it had stopped at. `git -C {} \
+             cherry-pick --skip` and then `--continue` leave it out on purpose, and what is \
+             staged with it",
+            next.short(),
+            crate::workspace::quoted(at.dir)
+        ),
+        false => format!("git did not begin to copy {}", next.short()),
+    };
+    if let Some(why) = crate::vcs::said_beside(&state.vcs_said).filter(|_| !is_untied) {
         said.push_str(&format!(":\n{why}"));
     }
     for (of, made) in copies_made(at.dir, state)? {
@@ -977,9 +999,9 @@ pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsErro
     else {
         return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
     };
-    if let Some(next) = refused_copy(at, &state, stopped)? {
+    if let Some(PassedOver { commit, is_untied }) = refused_copy(at, &state, seen)? {
         let effect = Effect::Many(Vec::new());
-        return at_refused_copy(at, &state, &next, effect).map(Resumed::Integration);
+        return at_refused_copy(at, &state, &commit, effect, is_untied).map(Resumed::Integration);
     }
     let conflicts = conflicts_of(dir, seen)?;
     if !conflicts.is_empty() {
@@ -1272,7 +1294,7 @@ pub(super) fn resolve(
     if let Some(stopped) = &now.stopped {
         let cut = conflicts_of(dir, &now)?.is_empty() && state.conclude == Conclude::ByVcs;
         state.cut_short = cut;
-        match refused_copy(at, &state, stopped)? {
+        match refused_copy(at, &state, &now)? {
             Some(_) => state.vcs_said.clear(),
             None => state.stood = now.on.commit().cloned(),
         }

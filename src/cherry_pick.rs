@@ -1676,9 +1676,9 @@ fn not_begun(repo: &str, record: &PickRecord, vcs_said: &str) -> anyhow::Error {
     crate::refusal::refusal(
         RefusalKind::OpParked,
         format!(
-            "rwv {VERB}: the copy in {repo} cannot go on.\n{vcs_said}\nMove what is in the way \
-             aside, then put everything back as it was, which keeps the copies in a restore \
-             point\n  rwv abort\nand copy it all again\n  {again}"
+            "rwv {VERB}: the copy in {repo} cannot go on.\n{vcs_said}\nMove aside what is in \
+             the way, if anything is, then put everything back as it was, which keeps the \
+             copies and what stands here in a restore point\n  rwv abort\nand copy it all again\n  {again}"
         ),
     )
 }

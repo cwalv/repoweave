@@ -95,6 +95,22 @@ impl Port {
         assert_eq!(stands(), before);
     }
 
+    /// Abort, after which `file` holds `text`, or does once the printed command
+    /// has brought it back.
+    fn abort_keeps(&self, file: &str, text: &str) {
+        let out = cli::describe(&cli::succeed(&["abort"], &self.seat));
+        if self.holds(file).as_deref() == Some(text) {
+            return;
+        }
+        let (_, restore) = out
+            .split_once("brings the discarded edits back: rwv ")
+            .unwrap_or_else(|| panic!("{file} is gone, and nothing says where to:\n{out}"));
+        let restore = restore.lines().next().unwrap();
+        let restore: Vec<&str> = restore.split_whitespace().collect();
+        cli::succeed(&restore, &self.seat);
+        assert_eq!(self.holds(file).as_deref(), Some(text), "{out}");
+    }
+
     fn subjects(&self, n: usize) -> Vec<String> {
         let log = common::git_in(&self.lib, &["log", &format!("-{n}"), "--format=%s"]);
         log.lines().map(str::to_owned).collect()
@@ -187,6 +203,94 @@ fn a_commit_gits_own_continue_passed_over_is_named_at_the_end() {
     assert_eq!(port.subjects(2), ["three", "one"]);
 }
 
+/// At a stop that is answered, git's own commands take from git which commit it
+/// had stopped at. Its `cherry-pick --continue` goes on without that one.
+#[test]
+fn an_answer_git_no_longer_ties_to_its_commit_is_not_left_out() {
+    let ways: &[&[&[&str]]] = &[
+        &[&["reset", "--quiet"], &["add", "README"]],
+        &[&["reset", "--quiet"]],
+        &[&["reset", "--quiet", "--hard"]],
+        &[&["stash", "--quiet"], &["stash", "pop", "--quiet"]],
+        &[
+            &["commit", "--quiet", "--no-edit"],
+            &["reset", "--quiet", "--soft", "HEAD~1"],
+        ],
+    ];
+    for way in ways {
+        let port = Port::answered();
+        for args in *way {
+            common::git_in(&port.lib, args);
+        }
+        let said = port.refused(&["cherry-pick", "--continue"]);
+        let one = &port.commits[0][..12];
+        assert!(
+            said.contains(&format!("{one} is not copied")),
+            "{way:?}: {said}"
+        );
+        assert!(!said.contains("did not begin"), "{way:?}: {said}");
+        assert_eq!(port.subjects(1), ["own"], "{way:?}: {said}");
+        port.says_again(&said);
+        let stands = match way.last() {
+            Some(["reset", "--quiet", "--hard"]) => "own\n",
+            _ => "answer\n",
+        };
+        port.abort_keeps("README", stands);
+        assert_eq!(port.subjects(1), ["own"], "{way:?}");
+    }
+}
+
+#[test]
+fn a_stash_taken_at_a_stop_is_there_after_the_refusal_and_the_abort() {
+    let port = Port::answered();
+    common::git_in(&port.lib, &["stash", "--quiet"]);
+    let stash = common::git_in(&port.lib, &["stash", "list"]);
+    port.refused(&["cherry-pick", "--continue"]);
+    cli::succeed(&["abort"], &port.seat);
+    assert_eq!(common::git_in(&port.lib, &["stash", "list"]), stash);
+    let kept = common::git_in(&port.lib, &["show", "stash@{0}:README"]);
+    assert_eq!(kept.trim(), "answer");
+}
+
+/// Each way past a stop that leaves the operator's own commit there, or leaves
+/// the commit out on purpose.
+#[test]
+fn a_stop_the_operator_settled_with_git_goes_on() {
+    let own: &[&[&str]] = &[&["commit", "--quiet", "--message", "mine"]];
+    let amended: &[&[&str]] = &[
+        &["commit", "--quiet", "--message", "first"],
+        &["commit", "--quiet", "--amend", "--message", "mine"],
+    ];
+    let skipped: &[&[&str]] = &[&["cherry-pick", "--skip"]];
+    let skipped_late: &[&[&str]] = &[&["reset", "--quiet"], &["cherry-pick", "--skip"]];
+    let by_git: &[&[&str]] = &[&["cherry-pick", "--continue"]];
+    for (deeds, below, one_is_named) in [
+        (own, "mine", true),
+        (amended, "mine", true),
+        (skipped, "own", true),
+        (skipped_late, "own", true),
+        (by_git, "one", false),
+    ] {
+        let port = Port::answered();
+        port.answer("another answer\n");
+        for args in deeds {
+            common::git_in(&port.lib, args);
+        }
+        let out = cli::describe(&cli::succeed(&["cherry-pick", "--continue"], &port.seat));
+        assert_eq!(
+            port.subjects(3),
+            ["three", "two", below],
+            "{deeds:?}: {out}"
+        );
+        let line = format!("no copy of {} was made", &port.commits[0][..12]);
+        assert_eq!(out.contains(&line), one_is_named, "{deeds:?}: {out}");
+        assert!(!out.contains("dropped"), "{deeds:?}: {out}");
+        if below != "own" {
+            assert_eq!(port.holds("README").as_deref(), Some("another answer\n"));
+        }
+    }
+}
+
 /// Typed straight away, what is in the way still there: `abort` leaves it, or
 /// says where it keeps it.
 #[test]
@@ -209,16 +313,6 @@ fn an_abort_where_git_refused_a_copy_loses_nothing_that_was_in_the_way() {
             false => &["cherry-pick", "main"],
         };
         port.stops_before_two(args, file);
-        let out = cli::describe(&cli::succeed(&["abort"], &port.seat));
-        if port.holds(file).as_deref() == Some("mine\n") {
-            continue;
-        }
-        let (_, restore) = out
-            .split_once("brings the discarded edits back: rwv ")
-            .unwrap_or_else(|| panic!("{file} is gone, and nothing says where to:\n{out}"));
-        let restore = restore.lines().next().unwrap();
-        let restore: Vec<&str> = restore.split_whitespace().collect();
-        cli::succeed(&restore, &port.seat);
-        assert_eq!(port.holds(file).as_deref(), Some("mine\n"), "{out}");
+        port.abort_keeps(file, "mine\n");
     }
 }
