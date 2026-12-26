@@ -637,25 +637,24 @@ fn at_refused_copy(
         let (of, made) = (of.short(), made.short());
         said.push_str(&format!("\n{of} is copied, as {made}"));
         if state.stood.is_some() {
-            let args = [
-                "diff-tree",
-                "--no-commit-id",
-                "--name-only",
-                "-r",
-                "-z",
-                made,
-            ];
-            let files = GitVcs::run(args, at.dir)?;
-            let files = files.split('\0').filter(|f| !f.is_empty());
-            let files: Vec<_> = files
-                .map(|f| crate::workspace::quoted(Path::new(f)))
-                .collect();
-            said.push_str(&format!(
-                "; where it stops again, this brings your answer back:\n  git -C {} checkout \
-                 {made} -- {}",
-                crate::workspace::quoted(at.dir),
-                files.join(" ")
-            ));
+            let dir = crate::workspace::quoted(at.dir);
+            let files = |filter: &str| -> Result<String, VcsError> {
+                let args = ["diff-tree", "--no-commit-id", "--name-only", "-r", "-z"];
+                let found = GitVcs::run([&args[..], &[filter, made]].concat(), at.dir)?;
+                let found = found.split('\0').filter(|f| !f.is_empty());
+                let found = found.map(|f| crate::workspace::quoted(Path::new(f)));
+                Ok(found.collect::<Vec<_>>().join(" "))
+            };
+            let (stand, gone) = (files("--diff-filter=d")?, files("--diff-filter=D")?);
+            if !(stand.is_empty() && gone.is_empty()) {
+                said.push_str("; where it stops again, this brings your answer back:");
+            }
+            if !gone.is_empty() {
+                said.push_str(&format!("\n  git -C {dir} rm --ignore-unmatch -- {gone}"));
+            }
+            if !stand.is_empty() {
+                said.push_str(&format!("\n  git -C {dir} checkout {made} -- {stand}"));
+            }
         }
     }
     Ok(Integrated::Stopped {

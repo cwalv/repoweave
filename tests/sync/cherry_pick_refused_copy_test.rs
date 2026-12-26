@@ -20,14 +20,18 @@ impl Port {
     /// A seat to port the three commits to, `README` changed there as well
     /// where the first of them is to stop.
     fn new(stops: bool) -> Self {
+        Self::with(stops, |main| commit(main, "one", &[("README", "one\n")]))
+    }
+
+    fn with(stops: bool, one: impl Fn(&Path)) -> Self {
         let ws = common::build_workspace("app", &[(LIB, "owned")]);
         let root = ws.workspace.clone();
         let main = root.join(LIB);
-        commit(&main, "notes", &[("NOTES", "notes\n")]);
+        commit(&main, "notes", &[("NOTES", "notes\n"), ("old", "old\n")]);
         cli::succeed(&["lock", "--commit"], &root);
         cli::succeed(&["branch", "create", "stable", "--declared"], &root);
         cli::succeed(&["switch", "main"], &root);
-        commit(&main, "one", &[("README", "one\n")]);
+        one(&main);
         commit(&main, "two", &[("NOTES", "two\n"), ("two.txt", "two\n")]);
         commit(&main, "three", &[("three.txt", "three\n")]);
         let commits = common::git_in(&main, &["rev-parse", "HEAD~2", "HEAD~1", "HEAD"]);
@@ -288,6 +292,50 @@ fn a_stop_the_operator_settled_with_git_goes_on() {
         if below != "own" {
             assert_eq!(port.holds("README").as_deref(), Some("another answer\n"));
         }
+    }
+}
+
+#[test]
+fn an_answer_with_a_file_renamed_or_deleted_comes_back_by_the_printed_lines() {
+    let renames = |main: &Path| {
+        common::git_in(main, &["mv", "old", "new"]);
+        commit(main, "one", &[("README", "one\n")]);
+    };
+    let deletes = |main: &Path| {
+        common::git_in(main, &["rm", "--quiet", "README"]);
+        common::commit_staged(main, "one");
+    };
+    let ones: [(&dyn Fn(&Path), _, _); 2] = [
+        (&renames, Some("answer\n"), ["git -C", "checkout"]),
+        (&deletes, None, ["git -C", "rm"]),
+    ];
+    for (one, answer, [git, verb]) in ones {
+        let port = Port::with(true, one);
+        port.refused(&["cherry-pick", "main"]);
+        match answer {
+            Some(text) => port.answer(text),
+            None => drop(common::git_in(&port.lib, &["rm", "--quiet", "README"])),
+        }
+        let stands = || common::git_in(&port.lib, &["ls-files", "--stage"]);
+        let answered = stands();
+        std::fs::write(port.lib.join("NOTES"), "mine\n").unwrap();
+        let said = port.stops_before_two(&["cherry-pick", "--continue"], "NOTES");
+        common::git_in(&port.lib, &["checkout", "--", "NOTES"]);
+        cli::succeed(&["abort"], &port.seat);
+        port.refused(&printed(&said, "rwv cherry-pick")[1..]);
+        assert_ne!(stands(), answered);
+
+        let lines = said.lines().map(str::trim).filter(|l| l.starts_with(git));
+        let lines: Vec<Vec<&str>> = lines.map(|l| l.split_whitespace().collect()).collect();
+        assert!(lines.iter().any(|line| line.contains(&verb)), "{said}");
+        for line in &lines {
+            assert!(!line.ends_with(&["--"]), "{said}");
+            common::git_in(&port.seat, &line[1..]);
+        }
+        assert_eq!(stands(), answered, "{said}");
+        assert_eq!(port.holds("README").as_deref(), answer, "{said}");
+        cli::succeed(&["cherry-pick", "--continue"], &port.seat);
+        assert_eq!(port.subjects(3), ["three", "two", "one"]);
     }
 }
 
