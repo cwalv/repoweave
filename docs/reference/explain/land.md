@@ -108,9 +108,12 @@ nothing could be landed into. Then, under an op record:
    new record where the dependent is checked out. That workspace reports
    `target` `record changed` until it does. When the workweave
    was the directory the verb ran in, the last line names the workspace to
-   continue in. Entries of the workweave's root that nothing declares
-   disposable stop the retire after the landing, listed, with the workweave
-   in place (`unrecognized-root-entries`); so does a store nested in a
+   continue in. An ignored file goes with its checkout, and so does an edit the VCS
+   was told not to look for (git: in a file marked skip-worktree or
+   assume-unchanged).
+   Entries outside the checkouts that nothing declares disposable, `projects/`
+   beside the project included, stop the retire after the landing, listed, with
+   the workweave in place (`unrecognized-root-entries`); so does a store nested in a
    checkout, a submodule's or a clone's somebody made there, holding what no
    remote is confirmed to have. A server is not asked about what a clone in a
    checkout last fetched from it or pushed to it, so a branch it has dropped
@@ -361,7 +364,7 @@ for it and no `--history` gives one, refuses as `unmigrated` `history-unset`:
 `rwv doctor --migrate` prints the `rwv branch set-history` line that records one.
 
 At the retire, after the landing, `unrecognized-root-entries` stops it where
-the workweave's root holds entries nothing declares disposable.
+the workweave holds, outside its checkouts, entries nothing declares disposable.
 
 `missing-lock-merge-driver` refuses where
 the project repo's lock merge driver is absent or was set up by an earlier

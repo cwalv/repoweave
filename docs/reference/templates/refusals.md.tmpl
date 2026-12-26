@@ -1336,16 +1336,17 @@ directory too.
 ### `unrecognized-root-entries`
 
 **Condition.** A workweave being removed, by `rwv workweave delete` or by
-`rwv land --retire`, holds at its root entries nothing declares disposable, or
+`rwv land --retire`, holds, outside its checkouts, entries nothing declares
+disposable, at its root, beside a member or in `projects/` beside the project, or
 a full clone that `rwv doctor --fix` moved aside to `.<repo>.rwv-replaced`, and
 `--discard-unrecognized` does not consent to losing them.
 
 **Why.** A seat's root is where briefs, reports and logs end up, content held
 nowhere else, and removing the directory would lose them with no way back.
 Only a declaration makes an entry disposable: rwv's own files, the paths an
-enabled integration generates at the root, the `[workweave]` `link` entries,
+enabled integration generates at the root, the links the `[workweave]` `link` entries made,
 `copy` entries still byte-identical to their source, and the `disposable`
-list. Age, size and name decide nothing.
+list. Age, size and name decide nothing. A directory that holds no file goes too.
 
 **Exits.** Move what you want to keep and run the verb again; for a clone moved
 aside, the refusal prints the `rm -rf` that removes it;

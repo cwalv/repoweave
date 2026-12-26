@@ -50,6 +50,7 @@ mod reference_member_worktree_test;
 mod refusal_repair_test;
 mod refusal_verb_advice_test;
 mod registry_test;
+mod removal_sweep_test;
 mod role_verb_test;
 mod root_identity_resolution_test;
 mod runtime_name_resolution_test;

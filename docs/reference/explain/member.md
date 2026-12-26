@@ -514,7 +514,8 @@ not refuse the delete: its name and the upstream configured for it go with
 the clone.
 
 Ignored files go with the checkout, as they do when the VCS removes a working
-tree.
+tree, and so does an edit the VCS was told not to look for (git: in a file marked
+skip-worktree or assume-unchanged).
 
 (See `rwv explain workweave` for the workweave topology model.)
 

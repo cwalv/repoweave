@@ -5864,9 +5864,8 @@ fn judge_root_entries(
         .into_iter()
         .flatten()
         .collect();
-    let mut made: std::collections::BTreeSet<String> =
-        std::collections::BTreeSet::from([crate::workspace::PROJECTS_DIR.to_owned()]);
-    let mut declared: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+    let mut made: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut declared = vec![(project_rel_dir(project), Declared::Whole)];
     let mut replaced = std::collections::BTreeSet::new();
     for manifest in &manifests {
         replaced.extend(
@@ -5879,13 +5878,13 @@ fn judge_root_entries(
         declared.extend(
             manifest
                 .iter_entries()
-                .map(|(path, _)| (path.as_path().to_path_buf(), None)),
+                .map(|(path, _)| (path.as_path().to_path_buf(), Declared::Whole)),
         );
         declared.extend(
             member_depth_checkouts(workweave_dir, manifest)
                 .into_iter()
                 .flatten()
-                .map(|checkout| (checkout.repo_path.as_path().to_path_buf(), None)),
+                .map(|checkout| (checkout.repo_path.as_path().to_path_buf(), Declared::Whole)),
         );
     }
     let copy_source = crate::workspace::WorkweaveMarker::read(workweave_dir)
@@ -5893,15 +5892,18 @@ fn judge_root_entries(
         .flatten()
         .map(|marker| marker.parent().as_path().to_path_buf());
     for config in manifests.iter().filter_map(|m| m.workweave.as_ref()) {
-        for path in config.link.iter().chain(&config.disposable) {
-            declared.push((PathBuf::from(path), None));
+        for path in &config.link {
+            declared.push((PathBuf::from(path), Declared::Link));
+        }
+        for path in &config.disposable {
+            declared.push((PathBuf::from(path), Declared::Whole));
         }
         if let Some(source) = &copy_source {
             declared.extend(
                 config
                     .copy
                     .iter()
-                    .map(|path| (PathBuf::from(path), Some(source.join(path)))),
+                    .map(|path| (PathBuf::from(path), Declared::CopyOf(source.join(path)))),
             );
         }
     }
@@ -5913,17 +5915,10 @@ fn judge_root_entries(
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
     made.extend(crate::activate::surfaced_names(workweave_dir, &names));
-    made.extend(
-        names
-            .iter()
-            .filter(|name| !made.contains(*name) && holds_only_surfaced(workweave_dir, name))
-            .cloned()
-            .collect::<Vec<_>>(),
-    );
     let mut unrecognized: Vec<String> = names
-        .into_iter()
-        .filter(|name| !made.contains(name) && !name.starts_with(".rwv"))
-        .filter(|name| !declared_in_full(workweave_dir, Path::new(name), &declared))
+        .iter()
+        .filter(|name| !made.contains(*name) && !crate::state_file::is_rwvs_own(name))
+        .flat_map(|name| undeclared(workweave_dir, name, &declared))
         .collect();
     unrecognized.sort();
     replaced.extend(
@@ -5960,31 +5955,46 @@ fn generated_names(workweave_dir: &Path, manifest: &Manifest) -> Vec<String> {
         .collect()
 }
 
-/// Whether `rel` under `root` is covered by `declared`, each a path and, for a
-/// copy, the source it must still equal: itself declared, or a directory every
-/// entry of which is covered.
-fn declared_in_full(root: &Path, rel: &Path, declared: &[(PathBuf, Option<PathBuf>)]) -> bool {
-    if let Some((_, source)) = declared.iter().find(|(path, _)| path == rel) {
-        return source
-            .as_ref()
-            .is_none_or(|source| same_tree(&root.join(rel), source, Copied::Whole));
-    }
-    if !declared.iter().any(|(path, _)| {
-        path.components().zip(rel.components()).count() == rel.components().count()
-            && path.components().zip(rel.components()).all(|(a, b)| a == b)
-    }) {
-        return false;
-    }
+/// What stands where a declaration says a removal may take it.
+enum Declared {
+    Whole,
+    /// Only a link goes: what it leads to stays.
+    Link,
+    /// Only while it is still the same as this.
+    CopyOf(PathBuf),
+}
+
+/// What of `rel` below `root` no declaration covers: `rel` itself, or, where
+/// something below it is declared, each entry beside that. What holds no file
+/// but links rwv surfaced is left out.
+fn undeclared(root: &Path, rel: &str, declared: &[(PathBuf, Declared)]) -> Vec<String> {
     let at = root.join(rel);
-    if !std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir()) {
-        return false;
-    }
-    let Ok(entries) = std::fs::read_dir(&at) else {
-        return false;
+    let found = declared.iter().find(|(path, _)| path == Path::new(rel));
+    let is_covered = match found {
+        Some((_, Declared::Whole)) => true,
+        Some((_, Declared::Link)) => at.is_symlink(),
+        Some((_, Declared::CopyOf(source))) => same_tree(&at, source, Copied::Whole),
+        None => false,
     };
-    entries
+    if is_covered || holds_only_surfaced(root, rel) {
+        return Vec::new();
+    }
+    let depth = Path::new(rel).components().count();
+    let is_above = declared.iter().any(|(path, _)| {
+        let same = path.components().zip(Path::new(rel).components());
+        same.filter(|(a, b)| a == b).count() == depth
+    });
+    let below = (found.is_none() && is_above && !at.is_symlink())
+        .then(|| std::fs::read_dir(&at).ok())
+        .flatten();
+    let Some(below) = below else {
+        return vec![rel.to_owned()];
+    };
+    below
         .flatten()
-        .all(|entry| declared_in_full(root, &rel.join(entry.file_name()), declared))
+        .map(|entry| format!("{rel}/{}", entry.file_name().to_string_lossy()))
+        .flat_map(|rel| undeclared(root, &rel, declared))
+        .collect()
 }
 
 /// How much of its source a copy must hold.
@@ -6093,7 +6103,7 @@ fn refuse_unrecognized_entries(
     let mut declare = "";
     if !root.unrecognized.is_empty() {
         holds.push(format!(
-            "workweave `{}` ({}) holds {} at its root that nothing declares disposable: {}.",
+            "workweave `{}` ({}) holds {} that nothing declares disposable: {}.",
             name.as_str(),
             workweave_dir.display(),
             entry_count(root.unrecognized.len()),

@@ -466,7 +466,7 @@ pub(crate) fn create_new(path: &Path, bytes: &[u8]) -> Result<(), CreateNewError
     create_new_with(Publisher::native_at(path), path, bytes)
 }
 
-const PROBE: &str = ".rwv-publish-probe";
+pub(crate) const PROBE: &str = ".rwv-publish-probe";
 
 /// Refuse, as a publish there would, where `dir` makes neither publish mode:
 /// what an operation runs before its first write, for each directory it knows
@@ -967,7 +967,7 @@ fn temp_name(file_name: &str, serial: u64) -> String {
 
 /// Whether `name` spells a temp [`staged_temp`] makes for a file whose name
 /// begins with `published`.
-fn is_temp_of(name: &str, published: &str) -> bool {
+pub(crate) fn is_temp_of(name: &str, published: &str) -> bool {
     let Some((base, tail)) = name.rsplit_once(TEMP_MARK) else {
         return false;
     };

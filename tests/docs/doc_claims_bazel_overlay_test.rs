@@ -214,7 +214,7 @@ fn a_retire_refuses_the_build_residue_and_its_discard_removes_links_not_what_the
         common::cli::describe(&refused)
     );
     assert!(stderr.contains("unrecognized-root-entries"), "{stderr}");
-    let listed = format!("holds {} entries at its root", residue.len());
+    let listed = format!("holds {} entries that nothing", residue.len());
     assert!(stderr.contains(&listed), "expected `{listed}`:\n{stderr}");
     for entry in &residue {
         assert!(
@@ -261,9 +261,7 @@ fn set_disposable_covers_exact_names_and_the_execroot_link_still_refuses() {
         common::cli::describe(&refused)
     );
     assert!(
-        stderr.contains(
-            "holds 1 entry at its root that nothing declares disposable: .bazel-edge--seat."
-        ),
+        stderr.contains("holds 1 entry that nothing declares disposable: .bazel-edge--seat."),
         "{stderr}"
     );
 

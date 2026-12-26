@@ -934,9 +934,7 @@ fn retire_beside_rwvs_surfaced_links_refuses_only_over_what_the_operator_left() 
     let stderr = refused_unrecognized(&run(&s1, &["land", "--retire"]));
 
     assert!(
-        stderr.contains(
-            "holds 1 entry at its root that nothing declares disposable: NOTE-AT-ROOT.md."
-        ),
+        stderr.contains("holds 1 entry that nothing declares disposable: NOTE-AT-ROOT.md."),
         "{stderr}"
     );
 }

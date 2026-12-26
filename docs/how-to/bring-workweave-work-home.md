@@ -25,10 +25,11 @@ moves. Then:
    the target's new pins.
 4. **Retire on `--retire`.** The workweave's worktrees, the branches that
    belong to it by the deletion rule, and its directory are removed. The
-   directory goes whole, with the ignored files in its checkouts. Its root
-   holds what rwv made, what an integration generates there, and what the
-   project declares disposable; any other entry stops the retire after the
-   landing, listed, and the workweave stays. Move what you want to keep and
+   directory goes whole, with the ignored files in its checkouts. Beside the
+   checkouts it holds what rwv made, what an integration generates there, and
+   what the project declares disposable; any other entry, at the root, beside a
+   member or in `projects/`, stops the retire after the landing, listed, and the
+   workweave stays. Move what you want to keep and
    run `rwv land --continue`, or run `rwv land --continue
    --discard-unrecognized` to remove those entries, with no backup. For
    scratch every workweave of the project leaves at its root, such as a log

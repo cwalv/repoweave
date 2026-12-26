@@ -288,6 +288,17 @@ and its checkout stayed. The checkout now goes, as it does with `rwv workweave
 delete`. Another user's directory that you may not list refuses before anything
 changes.
 
+### Fixed: what you left in `projects/` no longer goes with the workweave
+
+`rwv workweave delete` and `rwv land --retire` refuse over what nothing declares
+disposable at a workweave's root or beside a member, but a file, a folder or a
+clone in `projects/` beside the project went with the workweave without a word. So
+did a folder where a `[workweave]` `link` entry's link had stood, and a file at the
+root whose name begins with `.rwv`. All of them now refuse
+(`unrecognized-root-entries`), and `--discard-unrecognized` lets them go. The
+refusal names each entry by its path, such as `projects/notes`, where it named
+the folder at the root it is in. A folder with no file in it goes wherever it is.
+
 ### Fixed: `rwv member remove --delete` over a full clone in a workweave refuses before it writes
 
 Where a full clone stood in a workweave in place of the member's linked checkout,

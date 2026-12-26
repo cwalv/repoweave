@@ -152,10 +152,13 @@ impl Running {
     }
 }
 
+/// What [`beside`] adds to the name of the file it is beside.
+pub(crate) const BESIDE: &str = ".running";
+
 /// The lock file [`Running::hold_beside`] keeps for `state`.
 pub fn beside(state: &Path) -> std::path::PathBuf {
     let mut name = state.file_name().unwrap_or_default().to_os_string();
-    name.push(".running");
+    name.push(BESIDE);
     state.with_file_name(name)
 }
 

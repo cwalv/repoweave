@@ -238,19 +238,20 @@ Refuses, before it changes anything, if:
   feature --target <T>`, or land it first. `rwv workweave create --branch <dep>`
   opens a dependent checked out nowhere, and `rwv sync --recurse` brings a stack
   of workweaves up to date (`rwv explain sync`).
-- The workweave's root holds entries nothing declares disposable
-  (`unrecognized-root-entries`). Disposable by declaration alone: rwv's own
-  files, the paths an enabled integration that governs a member generates at the root
-  (cargo's `target`, `node_modules`, `.venv`), the `[workweave]` `link` entries, `copy`
-  entries still byte-identical to their source, and the `disposable` list. The
-  refusal lists the rest. `--discard-unrecognized` removes them, with no
+- The workweave holds, outside its checkouts, entries nothing declares disposable
+  (`unrecognized-root-entries`): at its root, beside a member, or in `projects/`
+  beside the project. Disposable by declaration alone: rwv's own files, the paths an enabled integration that governs a member generates at the root
+  (cargo's `target`, `node_modules`, `.venv`), the links the `[workweave]` `link` entries made, `copy`
+  entries still byte-identical to their source, and the `disposable` list. A
+  directory that holds no file goes too. The refusal lists the rest. `--discard-unrecognized` removes them, with no
   backup, for that run; `rwv land --retire` lands, then stops with the workweave in place,
   and `rwv land --continue --discard-unrecognized` finishes it.
 
 It then removes the worktrees, prunes their registrations and removes the
 workweave directory whole: ignored files in a checkout go with it, as they do
-when the VCS removes a working tree, and the entries of the root that
-`--discard-unrecognized` consents to, named in one line before they go. The workweave's own branches are the rule's: the branch
+when the VCS removes a working tree, and so does an edit the VCS was told
+not to look for (git: in a file marked skip-worktree or assume-unchanged); then
+the entries that `--discard-unrecognized` consents to, named in one line before they go. The workweave's own branches are the rule's: the branch
 the workweave is aligned for, when its record is a feature, and the branch of
 that name in each member that lists it.
 

@@ -374,6 +374,8 @@ fn sources(
         .collect()
 }
 
+pub(crate) const PLACE_PROBE: &str = ".rwv-place-probe-";
+
 /// Whether anything can be placed from `source` into `dest` in `mode`, asked
 /// once by placing a file `source` has at one of `paths` and removing it, so
 /// a mode the filesystem lacks costs one attempt rather than a read of every
@@ -390,7 +392,7 @@ fn can_place_from<'a>(
     else {
         return false;
     };
-    let probe = dest.join(format!(".rwv-place-probe-{}", std::process::id()));
+    let probe = dest.join(format!("{PLACE_PROBE}{}", std::process::id()));
     let from = source.join(sample);
     let placed = match mode {
         Mode::Reflink => fs.reflink(&from, &probe),

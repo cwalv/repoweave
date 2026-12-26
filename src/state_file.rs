@@ -76,6 +76,19 @@ pub enum StateFile {
     OneRunTakesClaim,
 }
 
+/// Whether a file called `name` is one rwv writes for itself: a [`StateFile`]
+/// of its namespace, the lock file beside one, or a temp or probe a killed run
+/// left.
+pub(crate) fn is_rwvs_own(name: &str) -> bool {
+    let is = |file: &str| name == file || crate::durable_file::is_temp_of(name, file);
+    let state = name.strip_suffix(crate::liveness::BESIDE).unwrap_or(name);
+    let is_state = |file: &StateFile| state == file.file_name() || is(file.file_name());
+    let probed = name.strip_prefix(crate::share::PLACE_PROBE);
+    name.starts_with(".rwv") && StateFile::ALL.iter().any(is_state)
+        || is(crate::durable_file::PROBE)
+        || probed.is_some_and(|pid| pid.parse::<u32>().is_ok())
+}
+
 /// Files in rwv's namespace that rwv reads and rewrites but does not own: an
 /// operator authors them and may hold the only copy of what they mean. They
 /// are not state rwv attests, so they have no [`StateFile`].
@@ -248,6 +261,29 @@ impl std::fmt::Display for StatePath {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn a_name_is_rwvs_own_in_full_and_not_by_how_it_begins() {
+        for own in [
+            ".rwv-op",
+            ".rwv-op.running",
+            ".rwv-workweave",
+            ".rwv-deleting",
+        ] {
+            assert!(is_rwvs_own(own), "{own}");
+        }
+        for own in [".rwv-publish-probe", ".rwv-place-probe-17"] {
+            assert!(is_rwvs_own(own), "{own}");
+        }
+        for other in [
+            ".rwv-notes",
+            ".rwv-op-notes",
+            ".rwv-place-probe-notes",
+            "rwv.lock",
+        ] {
+            assert!(!is_rwvs_own(other), "{other}");
+        }
+    }
 
     #[test]
     fn names_are_distinct() {
