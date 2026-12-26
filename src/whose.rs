@@ -58,6 +58,8 @@ pub enum Noted {
     },
     EntryGoes(EntryAt),
     OwnInStoreGoes(OwnInStore),
+    /// The clone whose checkout goes, and which keeps its record of it.
+    CloneElsewhere(StoreAt),
     /// By the person's word, and no store stays that could keep it.
     GoesForGood(Persons),
     EntryGoesForGood(EntryAt),
@@ -132,6 +134,11 @@ pub enum Hold {
     ChangedBefore(PathAt),
     Entry(EntryAt, RootEntry),
     Clone(CheckoutAt),
+    /// It belongs to this other clone, in which rwv writes nothing.
+    LinkedElsewhere {
+        at: CheckoutAt,
+        store: StoreAt,
+    },
     Link {
         at: CheckoutAt,
         to: PathBuf,

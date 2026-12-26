@@ -424,6 +424,10 @@ pub enum Stands {
     Linked {
         store: StoreAt,
     },
+    /// Linked to a clone that isn't the weave's.
+    LinkedElsewhere {
+        store: StoreAt,
+    },
     /// The folder the store itself lies in, where a clone belongs.
     HomeOf {
         store: StoreAt,

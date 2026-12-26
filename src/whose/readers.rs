@@ -43,9 +43,14 @@ pub fn checkout_state(
         Belongs::LinkedTo(store) => Some(store),
     };
     let (mut state, started_by) = vcs.untouched().checkout_state(at, store)?;
-    if let (Belongs::LinkedTo(_), Stands::HomeOf { store }) = (belongs, &state.stands) {
-        let store = store.clone();
-        state.stands = Stands::CloneInstead { store };
+    if let Belongs::LinkedTo(ours) = belongs {
+        state.stands = match state.stands {
+            Stands::HomeOf { store } => Stands::CloneInstead { store },
+            Stands::Linked { store } if !is_same_place(&store.0, &ours.0) => {
+                Stands::LinkedElsewhere { store }
+            }
+            stands => stands,
+        };
     }
     if let Stands::Missing { its_root_too } = &mut state.stands {
         let stands = root.0.try_exists();
@@ -1011,6 +1016,43 @@ mod tests {
         crate::symlink::create(target, &feat, crate::symlink::LinkTarget::Directory).unwrap();
         let to = PathBuf::from("away");
         assert_eq!(weave.linked().unwrap().stands, Stands::Link { to });
+    }
+
+    #[test]
+    fn a_checkout_of_another_clone_is_told_from_the_weaves_own() {
+        let weave = Weave::new();
+        let from = weave.clone_dir();
+        let other = weave.root.path().join("other");
+        let paths = [from.to_str().unwrap(), other.to_str().unwrap()];
+        git(weave.root.path(), &[&["clone", "-q"][..], &paths].concat());
+        let place = weave.root.path().join("place");
+        let add = ["worktree", "add", "-q", "-b", "mine"];
+        git(&other, &[&add[..], &[place.to_str().unwrap()]].concat());
+        let lost = commit(&place, "c", "lost\n");
+        git(&place, &["switch", "-q", "--detach"]);
+        git(&other, &["branch", "-q", "-D", "mine"]);
+
+        let state = |of: StoreAt| {
+            let at = CheckoutAt(place.clone());
+            let belongs = Belongs::LinkedTo(of);
+            checkout_state(git_vcs().as_ref(), &at, &weave.at_root(), &belongs).unwrap()
+        };
+        let store = StoreAt(other.join(".git"));
+        let stands = Stands::LinkedElsewhere {
+            store: store.clone(),
+        };
+        assert_eq!(state(weave.store()).stands, stands);
+        let spelled_otherwise = StoreAt(other.join("..").join("other").join(".git"));
+        assert_eq!(
+            state(spelled_otherwise).stands,
+            Stands::Linked {
+                store: store.clone()
+            }
+        );
+        let this = Thing::Checkout(CheckoutAt(place.clone()));
+        let holders = Holders::read(git_vcs().as_ref(), &store).unwrap();
+        let only = holders.only_here(&this, &BTreeSet::new()).unwrap();
+        assert_eq!(commits(only), [lost]);
     }
 
     #[test]

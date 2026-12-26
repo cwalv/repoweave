@@ -263,6 +263,7 @@ impl List<'_> {
                         found.held.push(Hold::Clone(checkout.clone()));
                     }
                     Stands::Linked { .. }
+                    | Stands::LinkedElsewhere { .. }
                     | Stands::HomeOf { .. }
                     | Stands::StoreGone { .. }
                     | Stands::NoRepository => {

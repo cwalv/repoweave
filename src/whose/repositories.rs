@@ -10,7 +10,7 @@ use super::facts::{
     Stands, StartedBy, Versions, WhyUnread, WorkInside,
 };
 use super::files::Manner;
-use super::{Doubt, Found, Hold, List, Noted, Persons};
+use super::{Doubt, Found, Hold, Kept, List, Noted, Persons};
 use crate::vcs::{HeldAlone, HeldKind};
 
 impl List<'_> {
@@ -88,6 +88,10 @@ impl List<'_> {
         match stands {
             Stands::Linked { .. } | Stands::HomeOf { .. } => return true,
             Stands::CloneInstead { .. } => found.held.push(Hold::Clone(at.clone())),
+            Stands::LinkedElsewhere { store } => found.held.push(Hold::LinkedElsewhere {
+                at: at.clone(),
+                store: store.clone(),
+            }),
             Stands::Link { to } => found.held.push(Hold::Link {
                 at: at.clone(),
                 to: to.clone(),
@@ -270,6 +274,9 @@ impl List<'_> {
                 self.clone_goes(found, at, store, leaving, false);
                 return Ok(());
             }
+            Stands::LinkedElsewhere { store } if with_all => {
+                return self.anothers_checkout_goes(found, at, store, state);
+            }
             Stands::Link { to } if leaving != Leaving::MemberDropped => {
                 found.named.push(Noted::LinkGoes {
                     at: at.0.clone(),
@@ -305,6 +312,40 @@ impl List<'_> {
         found.note(inside);
         let word = self.words.commits_on_no_branch_in.contains(at);
         self.commits_only_here(found, &Thing::Checkout(at.clone()), word)
+    }
+
+    /// Nothing is written in the clone it is linked to, so nothing in it can be
+    /// kept first, and no word is given for it.
+    fn anothers_checkout_goes(
+        &self,
+        found: &mut Found,
+        at: &CheckoutAt,
+        store: &StoreAt,
+        state: &CheckoutState,
+    ) -> Result<(), Doubt> {
+        let leaving = Leaving::WithItsWorkweave;
+        let folder = Folder(at.0.clone());
+        self.place(found, at, false)?;
+        if let Some(reason) = &state.locked {
+            let reason = reason.clone();
+            found.held.push(Hold::Locked { reason });
+        }
+        self.working_tree_goes(found, &folder, at, leaving, false);
+        let inside = self.repositories_go(found, &folder, leaving);
+        found.note(inside);
+        let commits = self.commits_only_here(found, &Thing::Checkout(at.clone()), false);
+        found.note(commits);
+        for kept in std::mem::take(&mut found.kept) {
+            found.held.push(match kept {
+                Kept::Persons(Persons::Commit(held, commit)) => Hold::Commit(held, commit),
+                _ => Hold::LinkedElsewhere {
+                    at: at.clone(),
+                    store: store.clone(),
+                },
+            });
+        }
+        found.named.push(Noted::CloneElsewhere(store.clone()));
+        Ok(())
     }
 
     /// One folder that is missing may only be away, so its record goes where
@@ -1576,6 +1617,100 @@ mod tests {
                 Hold::Stopped(StoppedKind::Replay),
                 Hold::StandsOnIt(elsewhere)
             ])
+        );
+    }
+
+    fn linked_elsewhere() -> Facts {
+        let mut facts = nothing_in_it();
+        let store = clones_store();
+        let stands = Stands::LinkedElsewhere { store };
+        facts.state.read(app(), state(stands));
+        writes_in(&mut facts, &app(), [], []);
+        facts
+    }
+
+    #[test]
+    fn a_checkout_of_another_clone_goes_with_its_workweave_where_nothing_is_a_persons() {
+        let mut facts = linked_elsewhere();
+        facts.texts.read(app(), differing([(".env", ignored())]));
+        assert_eq!(
+            one(&facts, goes(Leaving::WithItsWorkweave), &no_word()),
+            named([
+                Noted::IgnoredGoes(at(".env")),
+                Noted::CloneElsewhere(clones_store())
+            ])
+        );
+    }
+
+    #[test]
+    fn in_a_checkout_of_another_clone_no_word_covers_anything_and_nothing_is_kept_first() {
+        let going = || goes(Leaving::WithItsWorkweave);
+        let mut generated = linked_elsewhere();
+        let changed = whole("old", "old", "updated");
+        let texts = differing([("Cargo.lock", changed), ("mine", whole("", "", "mine"))]);
+        generated.texts.read(app(), texts);
+        generates(
+            &mut generated,
+            super::super::facts::Written::File(at("Cargo.lock")),
+            super::super::facts::Integration::WasOn,
+            None,
+        );
+        let edits = [
+            edit("Cargo.lock", Seen::Changed),
+            edit("mine", Seen::Untracked),
+        ];
+
+        let mut commits = linked_elsewhere();
+        let kinds = [HeldKind::CheckedOut, HeldKind::OfOneCheckout];
+        let tips = kinds.map(|kind| {
+            let name = "HEAD".to_owned();
+            (HeldAlone { kind, name }, commit(COMMIT))
+        });
+        let only_here = beside_app(tips.clone());
+        commits.only_here.read(Thing::Checkout(app()), only_here);
+        let tips = tips.map(|(held, commit)| Hold::Commit(held, commit));
+
+        let mut busy = linked_elsewhere();
+        let standing = Stands::LinkedElsewhere {
+            store: clones_store(),
+        };
+        let its_state = CheckoutState {
+            stands: standing,
+            ..locked(stopped(StartedBy::ThePerson))
+        };
+        busy.state.read(app(), its_state);
+        let stops = [lock_holds(), Hold::Stopped(StoppedKind::Replay)];
+
+        for word in [no_word(), every_word(), word_for_edits()] {
+            assert_eq!(one(&generated, going(), &word), held(edits.clone()));
+            assert_eq!(one(&commits, going(), &word), held(tips.clone()));
+            assert_eq!(one(&busy, going(), &word), held(stops.clone()));
+        }
+    }
+
+    #[test]
+    fn a_checkout_of_another_clone_is_left_by_every_deed_that_moves_or_repairs_it() {
+        let facts = linked_elsewhere();
+        let hold = held([Hold::LinkedElsewhere {
+            at: app(),
+            store: clones_store(),
+        }]);
+        for deed in [
+            CheckoutDeed::Goes(Leaving::MemberDeleted),
+            CheckoutDeed::Goes(Leaving::MemberDropped),
+            CheckoutDeed::Moves(Over::Aligned),
+            CheckoutDeed::Moves(Over::Replay),
+            CheckoutDeed::CatchesUp,
+            CheckoutDeed::HandedToGit,
+            CheckoutDeed::LeavesItsBranch,
+            CheckoutDeed::Repaired,
+        ] {
+            assert_eq!(one(&facts, checkout(deed), &every_word()), hold);
+        }
+        let record = Change::Record(RecordAt::Checkout(app()), RecordDeed::Goes);
+        assert_eq!(
+            one(&facts, record, &every_word()),
+            held([Hold::StillStands(app())])
         );
     }
 
