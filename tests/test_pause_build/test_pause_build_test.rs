@@ -12,7 +12,8 @@
 //! The marker is the prefix every variable the feature reads begins with,
 //! `RWV_TEST_`: the only code in the binary that spells one is the code that
 //! reads it, so a build holding none of those bytes holds no read of any of
-//! them, whichever is added next.
+//! them, whichever is added next. The comparison of a removal with `judge` is
+//! looked for by words of its own as well.
 
 use crate::common;
 
@@ -20,7 +21,9 @@ use common::pause::ARMING_VARIABLE;
 
 const TEST_VARIABLE_PREFIX: &str = "RWV_TEST_";
 
-fn spawned_rwv_spells_a_test_variable() -> bool {
+const ONLY_THE_COMPARISON_SAYS: &str = "goes without a line";
+
+fn spawned_rwv_spells(marker: &str) -> bool {
     let spawned = assert_cmd::cargo::cargo_bin("rwv");
     let canonical = |path: &std::path::Path| {
         repoweave::path_spelling::resolve(path)
@@ -33,28 +36,31 @@ fn spawned_rwv_spells_a_test_variable() -> bool {
     );
     let bytes = std::fs::read(&spawned)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", spawned.display()));
-    assert!(ARMING_VARIABLE.starts_with(TEST_VARIABLE_PREFIX));
-    let marker = TEST_VARIABLE_PREFIX.as_bytes();
+    let marker = marker.as_bytes();
     bytes.windows(marker.len()).any(|window| window == marker)
 }
 
 #[test]
 fn the_rwv_an_integration_test_runs_carries_the_pause_exactly_when_built_with_the_feature() {
     let featured = cfg!(feature = "test-pause");
-    assert_eq!(
-        spawned_rwv_spells_a_test_variable(),
-        featured,
-        "built {} the test-pause feature, the spawned rwv {} a test variable",
-        if featured { "with" } else { "without" },
-        if featured { "lacks" } else { "carries" },
-    );
+    assert!(ARMING_VARIABLE.starts_with(TEST_VARIABLE_PREFIX));
+    for marker in [TEST_VARIABLE_PREFIX, ONLY_THE_COMPARISON_SAYS] {
+        assert_eq!(
+            spawned_rwv_spells(marker),
+            featured,
+            "built {} the test-pause feature, the spawned rwv {} \"{marker}\"",
+            if featured { "with" } else { "without" },
+            if featured { "lacks" } else { "carries" },
+        );
+    }
 }
 
 #[test]
 #[ignore = "scripts/ci-local.sh's no-test-pause stage runs it, in the build releases make"]
 fn the_build_releases_make_carries_no_pause() {
     assert!(
-        !spawned_rwv_spells_a_test_variable(),
+        !spawned_rwv_spells(TEST_VARIABLE_PREFIX),
         "the rwv built with no feature flags spells a test variable: a release would read one"
     );
+    assert!(!spawned_rwv_spells(ONLY_THE_COMPARISON_SAYS));
 }

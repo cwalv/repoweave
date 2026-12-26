@@ -7,6 +7,8 @@
 //! say.
 
 pub mod change;
+#[cfg(feature = "test-pause")]
+pub(crate) mod compared;
 pub mod facts;
 mod files;
 mod names;

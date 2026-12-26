@@ -170,6 +170,14 @@ pub fn allowed_env_from(parent: &[(OsString, OsString)], home: &Path) -> Vec<(Os
             .find(|(name, _)| name == FSYNC_SWITCH)
             .map_or_else(|| "0".into(), |(_, value)| value.clone()),
     ));
+    if let Some(into) = std::env::var_os(super::compared::INTO) {
+        let test = std::thread::current()
+            .name()
+            .unwrap_or("test")
+            .replace("::", ".");
+        let file = Path::new(&into).join(format!("{test}..rwv{}", std::process::id()));
+        env.push((super::compared::VARIABLE.into(), file.into()));
+    }
     env.push(("GIT_EDITOR".into(), "true".into()));
     env.push(("GIT_SEQUENCE_EDITOR".into(), "true".into()));
     env.extend(tool_caches());

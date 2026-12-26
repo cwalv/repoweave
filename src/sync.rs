@@ -10421,20 +10421,46 @@ fn run_retire(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         Checkout::Workweave {
             dir, name, project, ..
         } => {
-            let retired = retire_workweave_after_landing(
-                views,
-                ctx.project_vcs.as_ref(),
-                &ctx.cwd_ctx,
-                dir.as_path(),
+            let (name, target) = (
                 name.require(dir.as_path(), project)?,
-                project,
-                &ctx.cwd_project_dir,
                 landed_into(ctx, project)?,
-                ctx.discard_unlanded,
-                ctx.discard_unpublished,
-                ctx.discard_unrecognized,
-                || release_records(views, ctx),
-            )?;
+            );
+            let retire = || {
+                retire_workweave_after_landing(
+                    views,
+                    ctx.project_vcs.as_ref(),
+                    &ctx.cwd_ctx,
+                    dir.as_path(),
+                    name,
+                    project,
+                    &ctx.cwd_project_dir,
+                    target.clone(),
+                    ctx.discard_unlanded,
+                    ctx.discard_unpublished,
+                    ctx.discard_unrecognized,
+                    || release_records(views, ctx),
+                )
+            };
+            #[cfg(feature = "test-pause")]
+            let retire = || {
+                let said = crate::whose::removal::Said {
+                    edits: false,
+                    commits: ctx.discard_unlanded.is_some(),
+                    repositories_inside: ctx.discard_unpublished.is_some(),
+                    entries: ctx.discard_unrecognized.is_some(),
+                };
+                crate::workweave::compared::a_workweave_into(
+                    ctx.cwd_ctx.primary_path(),
+                    project,
+                    dir.as_path(),
+                    Some(&target),
+                    &crate::deletion::RemoteDeletes::default(),
+                    said,
+                    retire,
+                    |retired| &retired.deletion,
+                )
+            };
+            let retired = retire()?;
             views.waited();
             eprintln!("retired workweave {}", retired.name().as_str());
             if emit_text {
@@ -10543,20 +10569,27 @@ fn retire_feature_in_primary(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         return Ok(());
     }
     let remote_deletes = crate::deletion::RemoteDeletes::default();
-    let rule = crate::deletion::Rule::open(
-        views,
-        crate::deletion::Request {
+    let delete = || {
+        #[cfg(feature = "test-pause")]
+        crate::whose::compared::removes();
+        let request = crate::deletion::Request {
             primary: ctx.cwd_ctx.primary_path(),
             project,
-            branch: feature,
-            target,
+            branch: feature.clone(),
+            target: target.clone(),
             discard_unlanded: None,
             remote_deletes: &remote_deletes,
             leaving: None,
             verb: "land",
-        },
-    )?;
-    let outcome = rule.apply(views)?;
+        };
+        crate::deletion::Rule::open(views, request)?.apply(views)
+    };
+    #[cfg(feature = "test-pause")]
+    let delete = || {
+        let primary = ctx.cwd_ctx.primary_path();
+        crate::workweave::compared::a_branch(primary, project, &feature, &target, delete)
+    };
+    let outcome = delete()?;
     if ctx.handler.emit_text() {
         outcome.print();
     }

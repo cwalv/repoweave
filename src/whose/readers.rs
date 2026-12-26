@@ -142,6 +142,26 @@ impl Holders {
         linked.map(|checkout| checkout.dir.clone())
     }
 
+    /// The folder of the store's own checkout.
+    #[cfg(feature = "test-pause")]
+    pub(super) fn home(&self) -> Option<&Path> {
+        self.holds.checkouts.first().map(|own| own.dir.as_path())
+    }
+
+    #[cfg(feature = "test-pause")]
+    pub(super) fn refs_named(&self) -> impl Iterator<Item = RefAt> {
+        let backups = self.holds.view.kept.backups.iter();
+        let backups: Vec<RefAt> = backups
+            .map(|backup| RefAt::RestorePoint {
+                store: self.at.clone(),
+                name: backup.name.clone(),
+                mark: backup.mark,
+            })
+            .collect();
+        let refs = self.refs().into_iter().map(|(at, _, _)| at);
+        refs.chain(backups)
+    }
+
     /// Those that have `branch` checked out, or stopped in an operation that
     /// moves it.
     pub(super) fn checkouts_on(&self, branch: &RawRefName) -> Result<Vec<CheckoutAt>, VcsError> {

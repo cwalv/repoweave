@@ -2,6 +2,7 @@
 
 pub mod cleared_env;
 pub mod cli;
+pub mod compared;
 pub mod compile_probe;
 pub mod contract;
 pub mod doctor_corpus;

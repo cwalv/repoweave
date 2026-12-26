@@ -5300,19 +5300,137 @@ pub fn delete_workweave(
             );
         }
     }
-    delete_workweave_inner_at(
-        views,
-        ws_root,
-        project,
-        name,
-        &workweave_dir,
-        discard_uncommitted,
-        discard_unlanded,
-        discard_unpublished,
-        discard_unrecognized,
-        remote_deletes,
-        Deleter::Operator,
-    )
+    let delete = || {
+        delete_workweave_inner_at(
+            views,
+            ws_root,
+            project,
+            name,
+            &workweave_dir,
+            discard_uncommitted,
+            discard_unlanded,
+            discard_unpublished,
+            discard_unrecognized,
+            remote_deletes,
+            Deleter::Operator,
+        )
+    };
+    #[cfg(feature = "test-pause")]
+    let delete = || {
+        let said = crate::whose::removal::Said {
+            edits: discard_uncommitted.is_some(),
+            commits: discard_unlanded.is_some(),
+            repositories_inside: discard_unpublished.is_some(),
+            entries: discard_unrecognized.is_some(),
+        };
+        compared::a_workweave(
+            ws_root,
+            project,
+            &workweave_dir,
+            remote_deletes,
+            said,
+            delete,
+        )
+    };
+    delete()
+}
+
+#[cfg(feature = "test-pause")]
+pub(crate) mod compared {
+    use super::*;
+    use crate::whose::change::RootAt;
+    use crate::whose::compared::{beside, Beside, Did};
+    use crate::whose::removal::{Asked, Said};
+
+    /// Take away the workweave at `dir` with `delete`, compared.
+    pub(super) fn a_workweave(
+        ws_root: &Path,
+        project: &ProjectName,
+        dir: &Path,
+        remote_deletes: &crate::deletion::RemoteDeletes,
+        said: Said,
+        delete: impl FnOnce() -> anyhow::Result<WorkweaveDeletion>,
+    ) -> anyhow::Result<WorkweaveDeletion> {
+        a_workweave_into(
+            ws_root,
+            project,
+            dir,
+            None,
+            remote_deletes,
+            said,
+            delete,
+            |done| done,
+        )
+    }
+
+    /// As [`a_workweave`], judged against the branch it has just landed into.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn a_workweave_into<T>(
+        ws_root: &Path,
+        project: &ProjectName,
+        dir: &Path,
+        landed_into: Option<&crate::records::BranchName>,
+        remote_deletes: &crate::deletion::RemoteDeletes,
+        said: Said,
+        delete: impl FnOnce() -> anyhow::Result<T>,
+        done: impl Fn(&T) -> &WorkweaveDeletion,
+    ) -> anyhow::Result<T> {
+        let vcs = project_vcs();
+        let (primary, root) = (RootAt(ws_root.into()), RootAt(dir.into()));
+        let asked = |views: &crate::views::Views| {
+            let feature = standing_feature_of(views, ws_root, project, dir)?;
+            Ok(Beside {
+                asked: Asked {
+                    vcs: vcs.as_ref(),
+                    primary: &primary,
+                    project,
+                    workweave: Some(&root),
+                    feature: feature.map(|(branch, recorded)| {
+                        (branch, landed_into.cloned().unwrap_or(recorded))
+                    }),
+                    remote_deletes,
+                },
+                said,
+            })
+        };
+        beside(asked, delete, |answer| {
+            let done = done(answer);
+            Did {
+                discarded: Some(&done.discarded),
+                branches: done.rule.as_ref(),
+            }
+        })
+    }
+
+    /// Take away with `delete` the branch of a feature that landed, compared.
+    pub(crate) fn a_branch(
+        ws_root: &Path,
+        project: &ProjectName,
+        branch: &crate::records::BranchName,
+        target: &crate::records::BranchName,
+        delete: impl FnOnce() -> anyhow::Result<crate::deletion::Outcome>,
+    ) -> anyhow::Result<crate::deletion::Outcome> {
+        let vcs = project_vcs();
+        let primary = RootAt(ws_root.into());
+        let remote_deletes = crate::deletion::RemoteDeletes::default();
+        let asked = |_: &crate::views::Views| {
+            Ok(Beside {
+                asked: Asked {
+                    vcs: vcs.as_ref(),
+                    primary: &primary,
+                    project,
+                    workweave: None,
+                    feature: Some((branch.clone(), target.clone())),
+                    remote_deletes: &remote_deletes,
+                },
+                said: Said::default(),
+            })
+        };
+        beside(asked, delete, |outcome| Did {
+            discarded: None,
+            branches: Some(outcome),
+        })
+    }
 }
 
 /// Keep, as restore points, the work in `workweave_dir`'s checkouts that the discard
@@ -5667,6 +5785,25 @@ fn feature_of(
         )?
         .refused()),
     }
+}
+
+/// [`feature_of`], where the project still has that branch.
+fn standing_feature_of(
+    views: &crate::views::Views,
+    ws_root: &Path,
+    project: &ProjectName,
+    workweave_dir: &Path,
+) -> anyhow::Result<Option<(crate::records::BranchName, crate::records::BranchName)>> {
+    let vcs = project_vcs();
+    let feature = feature_of(views, ws_root, project, workweave_dir)?;
+    Ok(feature.filter(|(branch, _)| {
+        views
+            .store(vcs.as_ref(), &project_dir(ws_root, project))
+            .is_ok_and(|store| {
+                let branch = crate::vcs::RawRefName::new(branch.as_str().to_owned());
+                store.tip(&branch).is_some()
+            })
+    }))
 }
 
 /// The envelope `rwv workweave delete --json` prints.
@@ -6326,6 +6463,8 @@ fn delete_workweave_inner_at(
     remote_deletes: &crate::deletion::RemoteDeletes,
     deleter: Deleter,
 ) -> anyhow::Result<WorkweaveDeletion> {
+    #[cfg(feature = "test-pause")]
+    crate::whose::compared::removes();
     let project_vcs = project_vcs();
     if let Some(trash) = crate::trash::beside(workweave_dir) {
         crate::trash::empty(&trash)
@@ -6476,15 +6615,7 @@ fn delete_workweave_inner_at(
         refuse_gone((ws_root, &workweave_dir), project, &manifest, is_retiring)?;
     }
 
-    let feature = feature_of(views, ws_root, project, &workweave_dir)?.filter(|(branch, _)| {
-        views
-            .store(project_vcs.as_ref(), &project_dir(ws_root, project))
-            .is_ok_and(|store| {
-                store
-                    .tip(&crate::vcs::RawRefName::new(branch.as_str().to_owned()))
-                    .is_some()
-            })
-    });
+    let feature = standing_feature_of(views, ws_root, project, &workweave_dir)?;
     if let (Some((branch, _)), true) = (&feature, workweave_dir.exists()) {
         let took_in = crate::alignment::took_in(
             project_vcs.as_ref(),
