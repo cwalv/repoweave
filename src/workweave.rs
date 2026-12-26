@@ -3635,8 +3635,8 @@ fn reuse_existing_workweave(
         crate::refuse!(
             RefusalKind::TargetDirOccupied,
             "cannot create workweave `{}` for project `{}`: {} holds no .rwv-workweave marker, \
-             so it is no workweave rwv can address. Clear it yourself, or create the workweave \
-             under {exit}.",
+             so it is no workweave rwv can address. Look at what it holds first, since files \
+             of yours may be there; then clear it yourself, or create the workweave under {exit}.",
             name.as_str(),
             project.as_str(),
             workweave_dir.display()

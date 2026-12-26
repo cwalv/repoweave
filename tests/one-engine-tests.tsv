@@ -228,6 +228,9 @@ promise: a checkout whose making was killed is named by status and doctor	git	ho
 promise: what a person did since in a checkout whose making was killed is kept	git	holds: weave jj_killed_checkout_test::what_was_done_in_a_checkout_since_its_making_was_killed_is_kept
   weave linked_checkout_kill_test::a_killed_create_whose_head_moved_is_left_for_the_operator
   weave linked_checkout_kill_test::an_edit_made_in_a_killed_create_is_kept_and_the_record_written_again
+  weave linked_checkout_kill_test::a_change_staged_in_a_killed_create_whose_file_is_gone_is_kept
+  weave linked_checkout_kill_test::a_change_staged_in_a_killed_create_whose_file_was_put_back_is_kept
+  weave linked_checkout_kill_test::a_new_file_staged_in_a_killed_create_and_since_deleted_is_kept
 promise: finishing a removal a kill stopped takes nothing somebody put in its folder since	git	none: the jj engine moves the folder away whole in one step, so no removal it finishes deletes one that stands
   weave linked_checkout_kill_test::a_folder_started_anew_after_a_killed_removal_stays_for_doctor
   weave linked_checkout_kill_test::a_folder_started_anew_after_a_killed_retire_stays_for_a_continued_land

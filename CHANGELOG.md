@@ -499,6 +499,20 @@ in the clone first where that matters. This goes for the clone's own fetch: what
 a second clone of the same repository last fetched says nothing for commits in
 one somebody worked in.
 
+### Changed: `rwv workweave create` over a folder with no marker says to look into it first
+
+Where a create was cut short, the next one refused over the folder it left and
+said to clear it. Files of yours may stand there since, and it now says so.
+
+### Fixed: finishing a checkout that was cut short keeps what you staged there since
+
+Where a kill stopped rwv while it made a checkout and you then staged a change
+there, `rwv doctor --fix` finished the checkout and dropped what was staged, if
+the file itself no longer held it: you had deleted it, or put it back as it was.
+Nothing said so and no restore point held it. What is staged is now kept in the
+restore point the fix names, as an edited file already was, and so it is where
+another command finishes such a checkout.
+
 ### Fixed: `rwv member remove --delete` sees a branch its fetch does not look for
 
 Where a member's clone fetches only some branches, as after `git remote

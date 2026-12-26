@@ -258,6 +258,77 @@ fn an_edit_made_in_a_killed_create_is_kept_and_the_record_written_again() {
     );
 }
 
+/// `then` is done to a change staged in `file`, which leaves the index alone
+/// holding it: `status` is what git then says.
+#[cfg(not(feature = "jj-engine"))]
+fn a_change_only_the_index_holds_is_kept(status: &str, file: &str, then: fn(&Path)) {
+    let staged = "staged after the kill\n";
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    killed_at(
+        &ws,
+        tmp.path(),
+        &["workweave", "create", "--project", "web-app", "w"],
+        "create-added",
+    );
+    let checkout = marked_checkout(&ws);
+    common::git_in(&checkout, &["checkout-index", "-a"]);
+    std::fs::write(checkout.join(file), staged).unwrap();
+    common::git_in(&checkout, &["add", file]);
+    then(&checkout.join(file));
+    assert_eq!(
+        common::git_in(&checkout, &["status", "--porcelain"]).trim(),
+        format!("{status} {file}")
+    );
+
+    let said = doctor_fix(&ws);
+
+    assert!(no_marker_stands(&ws), "{said}");
+    assert_eq!(
+        common::git_in(&checkout, &["status", "--porcelain"]).trim(),
+        "",
+        "a recovered create ends as its record: {said}"
+    );
+    let kept = common::git_in(
+        store_of(&ws, &checkout),
+        &["for-each-ref", "--format=%(refname)", "refs/rwv/backup"],
+    );
+    let kept = kept.trim();
+    let name = kept.strip_prefix("refs/rwv/backup/").unwrap_or_else(|| {
+        panic!("no restore point holds what was staged: {said}");
+    });
+    assert!(said.contains(name), "{said}");
+    assert_eq!(
+        common::git_in(&checkout, &["show", &format!("{kept}^2:{file}")]).trim(),
+        staged.trim(),
+        "{said}"
+    );
+}
+
+#[cfg(not(feature = "jj-engine"))]
+#[test]
+fn a_change_staged_in_a_killed_create_whose_file_is_gone_is_kept() {
+    a_change_only_the_index_holds_is_kept("MD", "README", |file| {
+        std::fs::remove_file(file).unwrap();
+    });
+}
+
+#[cfg(not(feature = "jj-engine"))]
+#[test]
+fn a_change_staged_in_a_killed_create_whose_file_was_put_back_is_kept() {
+    a_change_only_the_index_holds_is_kept("MM", "README", |file| {
+        std::fs::write(file, "init\n").unwrap();
+    });
+}
+
+#[cfg(not(feature = "jj-engine"))]
+#[test]
+fn a_new_file_staged_in_a_killed_create_and_since_deleted_is_kept() {
+    a_change_only_the_index_holds_is_kept("AD", "mine", |file| {
+        std::fs::remove_file(file).unwrap();
+    });
+}
+
 #[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_killed_create_whose_head_moved_is_left_for_the_operator() {
