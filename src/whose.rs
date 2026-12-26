@@ -14,6 +14,7 @@ mod names;
 mod on_disk;
 pub mod parts;
 pub mod readers;
+pub mod removal;
 mod repositories;
 pub mod stores;
 pub mod weave;

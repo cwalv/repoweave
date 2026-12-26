@@ -465,7 +465,7 @@ pub(super) fn takes_the_ref(thing: &Thing, at: &RefAt) -> bool {
 }
 
 impl RefAt {
-    fn store(&self) -> &StoreAt {
+    pub(super) fn store(&self) -> &StoreAt {
         match self {
             RefAt::Branch(at) => &at.store,
             RefAt::RemoteCopy(at) => &at.store,

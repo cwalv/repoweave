@@ -3442,7 +3442,7 @@ enum Ask {
 }
 
 /// How long the clones in a checkout, asked side by side, have for an answer.
-const CLONES_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
+pub(crate) const CLONES_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// A store nested in the checkout at `dest`. Where `ask` has its remotes asked,
 /// they are asked what they have, and only where that does not settle it is it

@@ -38,7 +38,7 @@ pub struct LostRemote {
 }
 
 /// Everything one run removes, listed before any of it is judged.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct RunRemoves(Vec<CanonicalPath>);
 
 impl RunRemoves {

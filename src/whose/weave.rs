@@ -265,7 +265,7 @@ pub fn root_entries(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::change::{BranchAt, RemoteBranchAt, StoreAt};
     use super::super::facts::RootEntry;
     use super::super::on_disk::*;
@@ -275,16 +275,16 @@ mod tests {
     use crate::symlink::{create, LinkTarget};
     use crate::vcs::{RawRefName, RemoteHandle};
 
-    const LIB: &str = "github/acme/lib";
+    pub(in crate::whose) const LIB: &str = "github/acme/lib";
 
     /// A primary with the project `app`, which lists [`LIB`], and its workweave
     /// `feat`.
-    struct Two {
+    pub(in crate::whose) struct Two {
         root: tempfile::TempDir,
     }
 
     impl Two {
-        fn new() -> Self {
+        pub(in crate::whose) fn new() -> Self {
             let root = crate::tempdir().unwrap();
             let two = Self { root };
             std::fs::create_dir_all(two.lib()).unwrap();
@@ -304,15 +304,15 @@ mod tests {
             two
         }
 
-        fn primary(&self) -> PathBuf {
+        pub(in crate::whose) fn primary(&self) -> PathBuf {
             self.root.path().join("weave")
         }
 
-        fn feat(&self) -> PathBuf {
+        pub(in crate::whose) fn feat(&self) -> PathBuf {
             self.root.path().join("app--feat")
         }
 
-        fn lib(&self) -> PathBuf {
+        pub(in crate::whose) fn lib(&self) -> PathBuf {
             self.primary().join(LIB)
         }
 
@@ -323,7 +323,7 @@ mod tests {
             commit(&dir, "rwv.toml", manifest);
         }
 
-        fn at_primary(&self) -> RootAt {
+        pub(in crate::whose) fn at_primary(&self) -> RootAt {
             RootAt(self.primary())
         }
 
@@ -343,18 +343,18 @@ mod tests {
         }
     }
 
-    fn app() -> ProjectName {
+    pub(in crate::whose) fn app() -> ProjectName {
         ProjectName::new("app").unwrap()
     }
 
-    fn listing(member: &str, rest: &str) -> String {
+    pub(in crate::whose) fn listing(member: &str, rest: &str) -> String {
         format!(
             "[repositories.\"{member}\"]\ntype = \"git\"\n\
              url = \"https://example.invalid/lib\"\nbranch = \"main\"\nrole = \"owned\"\n{rest}"
         )
     }
 
-    fn mark(workweave: &Path, primary: &Path) {
+    pub(in crate::whose) fn mark(workweave: &Path, primary: &Path) {
         let name = WorkweaveName::new("feat").unwrap();
         let marker = WorkweaveMarker::new(primary, app(), name, primary);
         marker.write(workweave).unwrap();
@@ -491,7 +491,7 @@ mod tests {
     }
 
     /// Record each branch of the project `app` as landing into another.
-    fn record(two: &Two, records: &[(&str, &str)]) {
+    pub(in crate::whose) fn record(two: &Two, records: &[(&str, &str)]) {
         let app = two.primary().join("projects/app");
         git(&app, &["switch", "-q", "--orphan", "rwv-records"]);
         for (branch, record) in records {
@@ -500,7 +500,7 @@ mod tests {
         git(&app, &["switch", "-q", "main"]);
     }
 
-    fn onto(target: &str) -> String {
+    pub(in crate::whose) fn onto(target: &str) -> String {
         format!("mode = \"feature\"\ntarget = \"{target}\"\nas = \"declared\"\n")
     }
 

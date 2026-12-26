@@ -75,6 +75,16 @@ impl<F: Fact> Answers<F> {
         self.0.insert(of, Err(reason.into()));
     }
 
+    #[cfg(test)]
+    pub(super) fn asked(&self) -> impl Iterator<Item = &F::Of> {
+        self.0.keys()
+    }
+
+    /// Every answer, without those that couldn't be read.
+    pub(super) fn all(&self) -> impl Iterator<Item = &F> {
+        self.0.values().flatten()
+    }
+
     pub fn of(&self, of: &F::Of) -> Result<&F, Unread> {
         match self.0.get(of) {
             Some(Ok(answer)) => Ok(answer),
