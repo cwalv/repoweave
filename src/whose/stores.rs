@@ -379,7 +379,19 @@ mod tests {
         let inside = inside(&fetched).unwrap();
         let broken = &inside[&CheckoutAt(fetched.join("broken"))];
         assert_eq!(broken.work, WorkInside::Possible);
-        assert!(broken.store_is_inside);
+        assert!(broken.store_is_inside && !broken.submodule);
+    }
+
+    #[test]
+    fn a_repository_in_one_that_does_not_read_may_be_a_submodule_of_it() {
+        let weave = Weave::new();
+        let outer = cloned(weave.root.path(), "clone", "outer");
+        cloned(weave.root.path(), "clone", "outer/broken");
+        cloned(weave.root.path(), "clone", "outer/broken/deeper");
+        let deeper = CheckoutAt(outer.join("broken/deeper"));
+        assert!(!inside(&outer).unwrap()[&deeper].submodule);
+        std::fs::remove_file(outer.join("broken/.git/HEAD")).unwrap();
+        assert!(inside(&outer).unwrap()[&deeper].submodule);
     }
 
     #[cfg(unix)]
