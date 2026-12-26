@@ -110,8 +110,9 @@ included, which the removal goes on to read again to delete it.
    of it (`NestedCheckouts::canonical_copy`) holds by a branch, a tag or a remote-tracking
    branch as it reads now, where the run doesn't remove that copy: `NestedHolds::read` asks
    it of what no remote accounts for, for each judgment and for the engine's own refusal
-   alike. Where it has everything, no remote elsewhere is asked. A copy that is gone or
-   doesn't read holds nothing.
+   alike. The remotes are asked first all the same, and one that does not answer refuses:
+   that copy names no commit that only the record of the submodule's checkout still has.
+   A copy that is gone or doesn't read holds nothing.
    A nested clone that is no submodule is first read against its remotes as last fetched,
    and asked about only where that leaves a ref over that is no stash: somebody may keep
    many such clones, and an untouched one goes with no network. Its questions share one

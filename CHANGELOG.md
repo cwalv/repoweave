@@ -50,7 +50,9 @@ unpublished branch.
 A workweave's submodule now has the remote branches the primary has fetched, and no
 others. When a workweave is removed, a submodule's commit that the primary holds at that
 moment, on a branch or a tag of its own too, stays there and refuses nothing. One that
-the primary no longer holds and no remote has refuses, and is named.
+the primary no longer holds and no remote has refuses, and is named. The submodule's
+remotes are still asked first, and where one does not answer the removal refuses, as
+before.
 
 `git switch <branch>` in a workweave's submodule no longer finds a branch that only the
 primary has; `git switch --detach <commit>` still reaches its commits. Workweaves made

@@ -598,22 +598,30 @@ fn seat_on_what_only_the_primary_has(remote: Remote) -> Seat {
     })
 }
 
-const REMOTES: [Remote; 2] = [Remote::FolderHere, Remote::ServerThatDoesNotAnswer];
-
 #[test]
 fn a_removal_counts_what_a_branch_of_the_primarys_copy_holds_now() {
-    for remote in REMOTES {
-        let seat = seat_on_what_only_the_primary_has(remote);
-        let (done, said) = rwv_output(&seat.weave.primary, &["workweave", "delete", "s"]);
-        assert!(done, "{remote:?}: the primary has it all: {said}");
+    let seat = seat_on_what_only_the_primary_has(Remote::FolderHere);
+    let (done, said) = rwv_output(&seat.weave.primary, &["workweave", "delete", "s"]);
+    assert!(done, "the primary has it all: {said}");
 
-        let seat = seat_on_what_only_the_primary_has(remote);
-        let remove = ["member", "remove", seat.member.as_str(), "--delete"];
-        let (done, said) = rwv_output(&seat.workweave(), &remove);
-        assert!(done, "{remote:?}: the primary has it all: {said}");
-        let (done, said) = rwv_output(&seat.weave.primary, &remove);
-        assert!(!done, "{remote:?}: nobody else has it: {said}");
-    }
+    let seat = seat_on_what_only_the_primary_has(Remote::FolderHere);
+    let remove = ["member", "remove", seat.member.as_str(), "--delete"];
+    let (done, said) = rwv_output(&seat.workweave(), &remove);
+    assert!(done, "the primary has it all: {said}");
+    let (done, said) = rwv_output(&seat.weave.primary, &remove);
+    assert!(!done, "nobody else has it: {said}");
+}
+
+/// What the primary's copy holds answers for no remote.
+#[test]
+fn a_removal_refuses_where_a_remote_does_not_answer_though_the_primary_has_it_all() {
+    let seat = seat_on_what_only_the_primary_has(Remote::ServerThatDoesNotAnswer);
+    let said = seat.refused_delete();
+    assert!(said.contains("could not be confirmed"), "{said}");
+    let remove = ["member", "remove", seat.member.as_str(), "--delete"];
+    let (done, said) = rwv_output(&seat.workweave(), &remove);
+    assert!(!done && said.contains("could not be confirmed"), "{said}");
+    assert!(seat.app.join(ONE).join(".git").exists());
 }
 
 #[test]
@@ -635,7 +643,7 @@ fn a_removal_refuses_over_what_the_primarys_copy_no_longer_holds() {
         ("gone", &gone),
         ("unreadable", &unreadable),
     ];
-    for remote in REMOTES {
+    for remote in [Remote::FolderHere, Remote::ServerThatDoesNotAnswer] {
         for (way, change) in ways {
             for at in [ONE, "libs/sub/deep"] {
                 let seat = seat_on_what_only_the_primary_has(remote);
