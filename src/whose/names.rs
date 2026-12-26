@@ -553,6 +553,14 @@ mod tests {
                     change(&at, RefDeed::Goes),
                     &word_for_refs([at.clone()])
                 ),
+                named([Noted::RestorePointGoes(at.clone())])
+            );
+            let mut held_elsewhere = facts;
+            held_elsewhere
+                .only_here
+                .read(Thing::Ref(at.clone()), tips([]));
+            assert_eq!(
+                one(&held_elsewhere, change(&at, RefDeed::Goes), &no_word()),
                 named([Noted::RestorePointGoes(at)])
             );
         }

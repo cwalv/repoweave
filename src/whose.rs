@@ -522,13 +522,6 @@ mod fixture {
         }
     }
 
-    pub(super) fn word_for(path: &str) -> Words {
-        Words {
-            paths: BTreeSet::from([at(path)]),
-            ..Words::default()
-        }
-    }
-
     pub(super) fn every_word() -> Words {
         let clone = app().inside("clone");
         Words {
