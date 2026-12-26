@@ -5498,7 +5498,7 @@ pub(crate) fn refuse_gone(
                 RefusalKind::WorkweaveDrift,
                 "{}: its folder is gone, but its clone still has the commit and the changes marked \
                  for the next one. Have it back with `{back}`, then run this again",
-                place.display()
+                crate::path_spelling::weave_relative(&place)
             );
         }
     }
