@@ -72,6 +72,7 @@ impl Holders {
     /// this store hasn't, it can't be told what those lead to.
     pub fn at_remote(
         &self,
+        vcs: &dyn Vcs,
         commits: &BTreeSet<CommitId>,
         run: &RunRemoves,
     ) -> Result<Vec<(CommitAt, AtRemote)>, VcsError> {
@@ -88,7 +89,7 @@ impl Holders {
             };
             let named = |id: &CommitId| refs.ids.contains(id.as_str());
             let tips: Vec<CommitId> = refs.ids.iter().flat_map(|id| CommitId::parse(id)).collect();
-            let known = self.store.history().held(&tips)?;
+            let known = vcs.untouched().held(&self.at, &tips)?;
             let says_all = known.len() == tips.len() && !is_cut(remote);
             for id in commits {
                 let asked = BTreeSet::from([id.clone()]);
@@ -535,7 +536,10 @@ mod tests {
         let asked = |run: &RunRemoves| -> Vec<AtRemote> {
             let each = [&pushed, &tip, &mine];
             let commits = each.iter().map(|id| (*id).clone()).collect();
-            let answers = weave.holders().at_remote(&commits, run).unwrap();
+            let answers = weave
+                .holders()
+                .at_remote(git_vcs().as_ref(), &commits, run)
+                .unwrap();
             let of = |id: &CommitId| answers.iter().find(|(at, _)| at.commit == *id);
             each.map(|id| of(id).unwrap().1.clone()).to_vec()
         };
@@ -667,7 +671,41 @@ mod tests {
         holders.landed(&weave.branch("feat"), &main).unwrap();
         let tip = CommitId::parse(&git(&weave.feat(), &["rev-parse", "HEAD"])).unwrap();
         let run = RunRemoves::default();
-        holders.at_remote(&BTreeSet::from([tip]), &run).unwrap();
+        let vcs = git_vcs();
+        let commits = BTreeSet::from([tip]);
+        holders.at_remote(vcs.as_ref(), &commits, &run).unwrap();
         assert_eq!(everything_below(weave.root.path()), before);
+    }
+
+    #[test]
+    fn nothing_a_partial_clone_lacks_is_fetched_to_answer() {
+        let weave = Weave::new();
+        let (root, there) = (weave.root.path(), weave.clone_dir());
+        commit(&there, "rwv.lock", "old\n");
+        commit(&there, "rwv.lock", "new\n");
+        git(&there, &["config", "uploadpack.allowFilter", "true"]);
+        git(&there, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        let url = format!("file://{}", there.display());
+        let partial = ["clone", "-q", "--filter=blob:none", &url, "partial"];
+        git(root, &partial);
+        let old = CommitId::parse(&git(&there, &["rev-parse", "main~1"])).unwrap();
+        let first = CommitId::parse(&git(&there, &["rev-parse", "main~2"])).unwrap();
+        let unknown = commit(&there, "d", "unknown there\n");
+
+        let vcs = git_vcs();
+        let store = StoreAt(root.join("partial/.git"));
+        let read = vcs.untouched();
+        let before = everything_below(root);
+        let texts = |at: &CommitId| read.texts_at(&store, &[at.clone()], "rwv.lock");
+        texts(&old).unwrap_err();
+        assert_eq!(texts(&first).unwrap(), [None]);
+        let ids = [old.clone(), unknown.clone()];
+        assert_eq!(read.held(&store, &ids).unwrap(), [old.clone()]);
+        let holders = Holders::read(vcs.as_ref(), &store).unwrap();
+        let asked = BTreeSet::from([old]);
+        let run = RunRemoves::default();
+        let answers = holders.at_remote(vcs.as_ref(), &asked, &run).unwrap();
+        assert!(matches!(answers[..], [(_, AtRemote::NoAnswer(_))]));
+        assert_eq!(everything_below(root), before);
     }
 }

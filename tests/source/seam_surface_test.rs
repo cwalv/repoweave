@@ -75,6 +75,8 @@ const SEAM: &[Trait] = &[
             ("borrows_from", Designed),
             ("branch_moved", Designed),
             ("submodule_recorded", Designed),
+            ("texts_at", Designed),
+            ("held", Designed),
         ],
     ),
     (

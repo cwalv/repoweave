@@ -72,6 +72,19 @@ impl Untouched for GitVcs {
     fn submodule_recorded(&self, at: &CheckoutAt, path: &str) -> Result<Vec<CommitId>, VcsError> {
         stores::submodule_recorded(&at.0, path)
     }
+
+    fn texts_at(
+        &self,
+        store: &StoreAt,
+        commits: &[CommitId],
+        path: &str,
+    ) -> Result<Vec<Option<Vec<u8>>>, VcsError> {
+        stores::texts_at(&store.0, commits, path)
+    }
+
+    fn held(&self, store: &StoreAt, ids: &[CommitId]) -> Result<Vec<CommitId>, VcsError> {
+        stores::held(&store.0, ids)
+    }
 }
 
 /// What git answered on its two outputs, the first as `read` made of it.

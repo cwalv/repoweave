@@ -64,6 +64,18 @@ pub trait Untouched {
     /// The commits the checkout at `at` records of the submodule at `path`, in
     /// its commit and in the next.
     fn submodule_recorded(&self, at: &CheckoutAt, path: &str) -> Result<Vec<CommitId>, VcsError>;
+
+    /// The file at `path` as each of `commits` has it, `None` where one has
+    /// none. A text the store lacks is an error.
+    fn texts_at(
+        &self,
+        store: &StoreAt,
+        commits: &[CommitId],
+        path: &str,
+    ) -> Result<Vec<Option<Vec<u8>>>, VcsError>;
+
+    /// Those of `ids` that `store` has now.
+    fn held(&self, store: &StoreAt, ids: &[CommitId]) -> Result<Vec<CommitId>, VcsError>;
 }
 
 /// What a store keeps of one checkout beside commits.

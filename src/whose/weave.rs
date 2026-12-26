@@ -8,7 +8,7 @@ use crate::manifest::{LockFile, Manifest};
 use crate::naming::ProjectName;
 use crate::path_spelling::CanonicalPath;
 use crate::records::{BranchName, Entry, View};
-use crate::vcs::{project_vcs, CommitId, ContentAt, Vcs};
+use crate::vcs::{project_vcs, CommitId, Vcs};
 use crate::workspace::{self, WorkweaveMarker};
 use anyhow::Context;
 use std::collections::BTreeSet;
@@ -137,11 +137,12 @@ pub fn live_locks(primary: &RootAt) -> anyhow::Result<Vec<LiveLock>> {
             }
         };
         let branches = Holders::read(vcs.as_ref(), &store)?.branches();
-        let at: Vec<ContentAt<'_>> = branches.iter().map(|(_, _, tip)| tip.into()).collect();
-        let handle = vcs.open_store(&store.0)?;
-        let texts = handle.history().texts_in_each(&at, LockFile::FILE_NAME)?;
+        let tips: Vec<CommitId> = branches.iter().map(|(_, _, tip)| tip.clone()).collect();
+        let locks_there = vcs.untouched().texts_at(&store, &tips, LockFile::FILE_NAME);
+        let texts =
+            locks_there.with_context(|| format!("failed to read the locks of {project}"))?;
         for ((at, label, _), text) in branches.into_iter().zip(texts) {
-            let text = text.unwrap_or_default();
+            let text = String::from_utf8_lossy(&text.unwrap_or_default()).into_owned();
             let words = text.split(|c: char| !c.is_ascii_alphanumeric());
             locks.push(LiveLock {
                 label: format!("{project} {label}"),

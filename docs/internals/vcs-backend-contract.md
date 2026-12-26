@@ -77,7 +77,7 @@ Designed: `identity`, `open`, `open_store`, `project_store`, `untouched`, `advic
 
 ### `Untouched` (`src/vcs/untouched.rs`)
 
-Designed: `checkout_state`, `every_difference`, `recorded`, `store_holds`, `repositories_inside`, `record_holds`, `own_in_store`, `borrows_from`, `branch_moved`, `submodule_recorded`.
+Designed: `checkout_state`, `every_difference`, `recorded`, `store_holds`, `repositories_inside`, `record_holds`, `own_in_store`, `borrows_from`, `branch_moved`, `submodule_recorded`, `texts_at`, `held`.
 
 Each leaves the repository byte for byte as it was: no refreshed index, no lock, no fetch, no program that stays. What does not read whole is an error, never an answer with a part left out.
 

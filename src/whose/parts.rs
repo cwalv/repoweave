@@ -841,6 +841,18 @@ mod tests {
     }
 
     #[test]
+    fn a_line_of_a_persons_that_is_as_one_of_rwvs_leaves_rwvs_part_as_it_was() {
+        let own = |all: &str, rest: &str| {
+            let [all, rest] = [all, rest].map(|text| Content::read(text.as_bytes()).unwrap());
+            all.without(&rest).in_any_order()
+        };
+        assert_eq!(
+            own("open\nx\nclose\n", ""),
+            own("open\nx\nclose\nx\n", "x\n")
+        );
+    }
+
+    #[test]
     fn a_persons_line_is_told_from_one_inside_rwvs_part() {
         let project = Project::new();
         project.authored();

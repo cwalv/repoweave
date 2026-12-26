@@ -2,8 +2,8 @@
 //! folder is gone, and what a person set up in a store.
 
 use super::{
-    answered, checkout_state, entries_of, failed, is_a_store, is_reftable, metadata_of, output,
-    read_failed, record_of, resolved, text_of,
+    answered, checkout_state, entries_of, failed, is_a_store, is_reftable, metadata_of, objects,
+    output, read_failed, record_of, resolved, text_of,
 };
 use crate::git::nested::{jj_store_of, repositories_in, Place};
 use crate::git::{
@@ -389,6 +389,38 @@ pub(super) fn branch_moved(at: &Path) -> Result<BranchMoved, VcsError> {
         files_at,
         contains_files_at,
     })
+}
+
+/// Each file as its commit has it, `None` where that has none.
+pub(super) fn texts_at(
+    store: &Path,
+    commits: &[CommitId],
+    path: &str,
+) -> Result<Vec<Option<Vec<u8>>>, VcsError> {
+    let names: Vec<String> = commits.iter().map(|at| format!("{at}:{path}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let texts = objects(store, &names, |_, content| {
+        let mut text = Vec::new();
+        content.read_to_end(&mut text).map(|_| text)
+    })?;
+    for (commit, text) in commits.iter().zip(&texts) {
+        let args = ["ls-tree", "-z", commit.as_str(), "--", path];
+        if text.is_none() && !answered(&args, store)?.is_empty() {
+            let why = format!("it lacks {path} as {} has it", commit.short());
+            return Err(VcsError::unreadable(store, why));
+        }
+    }
+    Ok(texts)
+}
+
+/// Those of `ids` the store has, without asking a remote for the others.
+pub(super) fn held(store: &Path, ids: &[CommitId]) -> Result<Vec<CommitId>, VcsError> {
+    let names: Vec<&str> = ids.iter().map(CommitId::as_str).collect();
+    let found = objects(store, &names, |_, content| {
+        std::io::copy(content, &mut std::io::sink()).map(|_| ())
+    })?;
+    let held = ids.iter().zip(found).filter(|(_, found)| found.is_some());
+    Ok(held.map(|(id, _)| id.clone()).collect())
 }
 
 /// The commits a checkout records for the submodule at `path`: in its own

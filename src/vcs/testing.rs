@@ -717,6 +717,23 @@ impl crate::vcs::Untouched for FakeVcs {
     ) -> Result<Vec<CommitId>, VcsError> {
         unsupported("submodule_recorded")
     }
+
+    fn texts_at(
+        &self,
+        _store: &crate::whose::change::StoreAt,
+        _commits: &[CommitId],
+        _path: &str,
+    ) -> Result<Vec<Option<Vec<u8>>>, VcsError> {
+        unsupported("texts_at")
+    }
+
+    fn held(
+        &self,
+        _store: &crate::whose::change::StoreAt,
+        _ids: &[CommitId],
+    ) -> Result<Vec<CommitId>, VcsError> {
+        unsupported("held")
+    }
 }
 
 impl Vcs for FakeVcs {
