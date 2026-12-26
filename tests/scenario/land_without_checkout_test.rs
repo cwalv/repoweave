@@ -224,3 +224,144 @@ fn a_member_whose_work_has_landed_does_not_stop_the_next_landing() {
     ]);
     assert_lands_without(steps, Repo::Lib);
 }
+
+/// What stood in the target's checkout before somebody deleted it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Held {
+    Nothing,
+    AStagedEdit,
+    AStoppedMerge,
+    ACommitOnNoBranch,
+}
+
+/// `w` and `x`, `x` holding a commit of `app` and of `lib` to land into `w`.
+fn target_and_seat() -> Sandbox {
+    sandbox(vec![
+        create("w"),
+        create("x"),
+        Step::commit(&ww("x"), Repo::App, "x-app"),
+        Step::commit(&ww("x"), Repo::Lib, "x-lib"),
+        Step::rwv(&ww("x"), &["lock", "--commit"]).expect(Exit::Succeeds),
+    ])
+}
+
+/// Leaves `held` in `w`'s checkout of `repo`, then deletes the checkout.
+fn delete_holding(sb: &Sandbox, repo: Repo, held: Held) {
+    let dir = seat_dir(sb, repo);
+    let git = |args: &[&str]| sb.git_ok(&dir, args);
+    match held {
+        Held::Nothing => {}
+        Held::AStagedEdit => {
+            std::fs::write(dir.join("README"), "staged\n").unwrap();
+            git(&["add", "README"]);
+        }
+        Held::AStoppedMerge => {
+            git(&["branch", "side"]);
+            git(&["switch", "-q", "side"]);
+            git(&["commit", "-q", "--allow-empty", "-m", "side"]);
+            git(&["switch", "-q", "proj--w"]);
+            git(&["merge", "-q", "--no-ff", "--no-commit", "side"]);
+        }
+        Held::ACommitOnNoBranch => {
+            git(&["switch", "-q", "--detach"]);
+            git(&["commit", "-q", "--allow-empty", "-m", "only here"]);
+        }
+    }
+    delete_checkout(sb, repo);
+}
+
+fn rwv_in_x(sb: &Sandbox, args: &[&str]) -> (Option<i32>, String) {
+    let out = sb.rwv(&sb.place_root(&ww("x")), args);
+    let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
+    (out.status.code(), said)
+}
+
+const INTO_W: [&str; 3] = ["land", "--target", "proj--w"];
+
+#[test]
+fn a_deleted_checkout_of_the_target_is_made_again_and_moved() {
+    let sb = target_and_seat();
+    delete_holding(&sb, Repo::App, Held::Nothing);
+    let (code, said) = rwv_in_x(&sb, &INTO_W);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        subjects(&sb, Repo::App, "proj--w").contains("x-app"),
+        "{said}"
+    );
+    let status = sb.git_ok(
+        &seat_dir(&sb, Repo::App),
+        &["status", "--short", "--branch"],
+    );
+    assert_eq!(status.trim(), "## proj--w", "{said}");
+}
+
+/// The landing says it moved the target only where it did: a checkout that
+/// comes back with work in it stops the landing as one that stands would.
+#[test]
+fn a_deleted_checkout_of_the_target_that_held_work_stops_the_landing() {
+    for held in [
+        Held::AStagedEdit,
+        Held::AStoppedMerge,
+        Held::ACommitOnNoBranch,
+    ] {
+        let sb = target_and_seat();
+        delete_holding(&sb, Repo::App, held);
+        let before = every_ref(&sb)[0].clone();
+        let (code, said) = rwv_in_x(&sb, &INTO_W);
+        assert_eq!(code, Some(1), "{held:?}: {said}");
+        assert!(said.contains("brought back from"), "{held:?}: {said}");
+        assert!(!said.contains("land: done"), "{held:?}: {said}");
+        assert!(
+            !subjects(&sb, Repo::App, "proj--w").contains("x-app"),
+            "{held:?}: {said}"
+        );
+        assert!(
+            !subjects(&sb, Repo::Proj, "proj--w").contains("x-app"),
+            "{held:?}: {before}"
+        );
+        let app = seat_dir(&sb, Repo::App);
+        match held {
+            Held::AStagedEdit => {
+                assert_eq!(sb.git_ok(&app, &["status", "--short"]), "M  README");
+                sb.git_ok(&app, &["stash", "push", "-q"]);
+                let (code, said) = rwv_in_x(&sb, &["land", "--continue"]);
+                assert_eq!(code, Some(0), "{said}");
+                assert!(
+                    subjects(&sb, Repo::App, "proj--w").contains("x-app"),
+                    "{said}"
+                );
+                assert!(!sb.git_ok(&app, &["stash", "list"]).is_empty(), "{said}");
+            }
+            Held::AStoppedMerge => {
+                sb.git_ok(&app, &["rev-parse", "--verify", "MERGE_HEAD"]);
+            }
+            _ => assert_eq!(
+                sb.git_ok(&app, &["log", "-1", "--format=%s"]).trim(),
+                "only here"
+            ),
+        }
+    }
+}
+
+/// `app` was made again and moved before `lib` stopped the landing.
+#[test]
+fn an_abort_puts_back_the_branch_moved_in_a_checkout_the_landing_made_again() {
+    let sb = target_and_seat();
+    let tips = || {
+        [Repo::Proj, Repo::App, Repo::Lib].map(|repo| {
+            sb.git_ok(
+                &primary_dir(&sb, repo),
+                &["rev-parse", "proj--w", "proj--x"],
+            )
+        })
+    };
+    let before = tips();
+    delete_holding(&sb, Repo::App, Held::Nothing);
+    delete_holding(&sb, Repo::Lib, Held::AStagedEdit);
+    let (code, said) = rwv_in_x(&sb, &INTO_W);
+    assert_eq!(code, Some(1), "{said}");
+    sb.git_ok(&seat_dir(&sb, Repo::Lib), &["stash", "push", "-q"]);
+    let (code, aborted) = rwv_in_x(&sb, &["abort"]);
+    assert_eq!(code, Some(0), "{said}\n{aborted}");
+    assert_eq!(tips(), before, "{said}\n{aborted}");
+}

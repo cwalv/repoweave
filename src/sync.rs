@@ -9213,6 +9213,8 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                         if let Some(step) = &step {
                             op_state::linked_done(&ctx.owner_workspace_dir, step, &[])?;
                         }
+                        let start = ctx.target_savepoint_key();
+                        create_savepoint(vcs.as_ref(), views, &target_repo, &start)?;
                         if let Some(files) = born.files {
                             ctx.handler.record_placement(PlacementOutput::new(
                                 repo_path,
@@ -9222,8 +9224,8 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                         }
                         if emit_text {
                             outln!(
-                                "  {repo_path}: materialized in target at {}{}",
-                                cwd_tip.id().short(),
+                                "  {repo_path}: materialized in target, {}{}",
+                                born.summary(),
                                 crate::share::files_note(born.files)
                             );
                         }
@@ -9233,15 +9235,16 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                             eprintln!("  {repo_path}: materialize in target failed: {e:#}");
                         }
                         any_ff_failure = true;
+                        continue;
                     }
                 },
                 Checkout::Primary { .. } => {
                     if emit_text {
                         eprintln!("  {}: skipped (not on disk in target)", repo_path);
                     }
+                    continue;
                 }
             }
-            continue;
         }
         journal_fast_forward(ctx, &key, cwd_tip.id())?;
         match ff_advance_repo(

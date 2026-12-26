@@ -64,7 +64,8 @@ work in its submodules, though git still had all of it. The checkout now comes b
 was: at its commit, on its branch or on none, with what was staged, its submodules, and a
 rebase or merge that had stopped. Edits that were not staged went with the folder. Where
 the branch moved or was deleted in the meantime and the checkout held more, it comes back
-detached at the commit it was on.
+detached at the commit it was on. A `rwv land` into a workweave with such a folder brings
+it back too, and stops over that work as it does over work in a folder that is there.
 
 ### Fixed: `rwv abort` takes back all of a `rwv member move` that was killed
 
