@@ -23,7 +23,7 @@ impl List<'_> {
                 self.commits_only_a_ref_holds(found, at, true)
             }
             RefDeed::Renamed => {
-                for checkout in &self.facts.on_ref.of(at)?.checkouts {
+                for checkout in &self.on_ref(at)?.checkouts {
                     if let Some(stopped) = &self.facts.state.of(checkout)?.stopped {
                         found.held.push(Hold::Stopped(stopped.operation));
                     }
@@ -79,7 +79,7 @@ impl List<'_> {
         at: &RefAt,
         tip: &CommitId,
     ) -> Result<(), Doubt> {
-        let pinned = &self.facts.on_ref.of(at)?.pinned_by;
+        let pinned = &self.on_ref(at)?.pinned_by;
         if pinned.iter().any(|(_, commit)| commit == tip) {
             found.named.push(Noted::TakenAlong(tip.clone()));
             return Ok(());
@@ -105,7 +105,7 @@ impl List<'_> {
     }
 
     fn pins_hold(&self, found: &mut Found, at: &RefAt) -> Result<(), Doubt> {
-        for (lock, commit) in &self.facts.on_ref.of(at)?.pinned_by {
+        for (lock, commit) in &self.on_ref(at)?.pinned_by {
             found.held.push(Hold::PinnedBy {
                 lock: lock.clone(),
                 commit: commit.clone(),
@@ -117,7 +117,7 @@ impl List<'_> {
     /// What others stand on stays whatever was said.
     fn branch_goes(&self, found: &mut Found, at: &RefAt) -> Result<(), Doubt> {
         self.pins_hold(found, at)?;
-        let on_it = self.facts.on_ref.of(at)?;
+        let on_it = self.on_ref(at)?;
         for branch in &on_it.landing_into_it {
             let goes_too = self.going.iter().any(
                 |thing| matches!(thing, Thing::Ref(RefAt::Branch(at)) if at.branch == *branch),
@@ -404,6 +404,7 @@ mod tests {
         let feat = branch("feat");
         let mut facts = landed(&feat);
         let on_it = OnRef {
+            beside: BTreeSet::new(),
             landing_into_it: vec![name("child")],
             checkouts: vec![app()],
             pinned_by: vec![("web-app main".to_owned(), commit(COMMIT))],
@@ -425,6 +426,7 @@ mod tests {
             ])
         );
         let on_it = OnRef {
+            beside: BTreeSet::from([Thing::Ref(branch("child"))]),
             landing_into_it: vec![name("child")],
             ..OnRef::default()
         };
@@ -757,6 +759,11 @@ mod tests {
         let copy = RefAt::RemoteCopy(remote_branch());
         let gone = || at_the_remote(RemoteDeed::Goes { tip: commit(NEXT) });
         let mut facts = landed(&copy);
+        let on_it = OnRef {
+            beside: BTreeSet::from([Thing::RemoteBranch(remote_branch())]),
+            ..OnRef::default()
+        };
+        facts.on_ref.read(copy.clone(), on_it);
         assert_eq!(one(&facts, gone(), &no_word()), went_into_main(&copy));
         facts.landed.read(copy.clone(), not_landed());
         assert_eq!(one(&facts, gone(), &no_word()), held([not_landed_holds()]));

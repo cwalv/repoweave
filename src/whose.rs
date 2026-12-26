@@ -21,7 +21,8 @@ use change::{
     Change, CheckoutAt, ConfigAt, EntryAt, PathAt, RefAt, RegionAt, StoreAt, Thing, Words,
 };
 use facts::{
-    unread, Facts, ListedBy, OnlyHere, OwnInStore, PlaceOf, RootEntry, Unread, WhyUnread, WrittenBy,
+    unread, Fact, Facts, GoneRecord, ListedBy, OnRef, OnlyHere, OwnInStore, PlaceOf, RootEntry,
+    Unread, WhyUnread, WrittenBy,
 };
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -318,13 +319,38 @@ impl List<'_> {
     /// What only `this` holds, read with everything in mind that goes with it.
     fn only_here(&self, this: &Thing) -> Result<&OnlyHere, Doubt> {
         let only_here = self.facts.only_here.of(this)?;
-        let not_counted_on = |thing: &&Thing| *thing != this && !only_here.beside.contains(*thing);
+        self.asked_beside_all::<OnlyHere>(this, this, &only_here.beside)?;
+        Ok(only_here)
+    }
+
+    fn gone_record(&self, at: &CheckoutAt) -> Result<&GoneRecord, Doubt> {
+        let record = self.facts.gone_record.of(at)?;
+        let its_record = Thing::Record(change::RecordAt::Checkout(at.clone()));
+        let mut beside = record.beside.clone();
+        beside.insert(its_record);
+        self.asked_beside_all::<GoneRecord>(at, &Thing::Checkout(at.clone()), &beside)?;
+        Ok(record)
+    }
+
+    fn on_ref(&self, at: &RefAt) -> Result<&OnRef, Doubt> {
+        let on_it = self.facts.on_ref.of(at)?;
+        self.asked_beside_all::<OnRef>(at, &Thing::Ref(at.clone()), &on_it.beside)?;
+        Ok(on_it)
+    }
+
+    fn asked_beside_all<F: Fact>(
+        &self,
+        of: &F::Of,
+        this: &Thing,
+        beside: &BTreeSet<Thing>,
+    ) -> Result<(), Doubt> {
+        let not_counted_on = |thing: &&Thing| *thing != this && !beside.contains(*thing);
         match self.going.iter().find(not_counted_on) {
             Some(thing) => {
                 let why = WhyUnread::AskedWithout(thing.clone());
-                Err(unread::<OnlyHere>(this, why).into())
+                Err(unread::<F>(of, why).into())
             }
-            None => Ok(only_here),
+            None => Ok(()),
         }
     }
 }
@@ -619,7 +645,7 @@ mod tests {
         RecordDeed, RefDeed, Region, RegionDeed, RemoteBranchAt, RemoteDeed, RootAt, StoreDeed,
         Takes,
     };
-    use super::facts::Texts;
+    use super::facts::{Question, Stands, Texts};
     use super::fixture::*;
     use super::*;
     use std::collections::BTreeMap;
@@ -871,11 +897,37 @@ mod tests {
         facts.only_here.read(
             Thing::Checkout(app()),
             OnlyHere {
-                beside: BTreeSet::from([Thing::Ref(branch)]),
+                beside: BTreeSet::from([Thing::Ref(branch.clone())]),
                 tips: vec![],
             },
         );
         assert_eq!(first(&facts), Verdict::Free);
+
+        let without = |thing: Thing, question| Unread {
+            question,
+            of: String::new(),
+            why: WhyUnread::AskedWithout(thing),
+        };
+        let asked =
+            |facts: &Facts, n: usize| match doubts(judge(facts, &list, &no_word()).remove(n))
+                .as_slice()
+            {
+                [Doubt::Unread(unread)] => Unread {
+                    of: String::new(),
+                    ..unread.clone()
+                },
+                other => panic!("expected one unread fact, got {other:?}"),
+            };
+        facts.on_ref.read(branch.clone(), OnRef::default());
+        let its_checkout = Thing::Checkout(app());
+        let of_the_pins = without(its_checkout, Question::WhatStandsOnIt);
+        assert_eq!(asked(&facts, 1), of_the_pins);
+
+        let missing = state(Stands::Missing { its_root_too: true });
+        facts.state.read(app(), missing);
+        facts.gone_record.read(app(), GoneRecord::default());
+        let of_the_record = without(Thing::Ref(branch), Question::WhatTheRecordHolds);
+        assert_eq!(asked(&facts, 0), of_the_record);
     }
 
     #[test]

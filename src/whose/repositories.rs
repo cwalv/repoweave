@@ -5,9 +5,9 @@ use super::change::{
     StoreAt, StoreDeed, Thing,
 };
 use super::facts::{
-    unread, AtPath, AtRemote, BranchMoved, CheckoutState, CommitAt, Folder, GoneRecord, Inside,
-    Landed, Leads, MovedBy, OwnInStore, Parts, PathTexts, PlaceOf, RepositoriesInside, Standing,
-    Stands, StartedBy, Versions, WhyUnread, WorkInside,
+    unread, AtPath, AtRemote, BranchMoved, CheckoutState, CommitAt, Folder, Inside, Landed, Leads,
+    MovedBy, OwnInStore, Parts, PathTexts, PlaceOf, RepositoriesInside, Standing, Stands,
+    StartedBy, Versions, WhyUnread, WorkInside,
 };
 use super::files::Manner;
 use super::{Doubt, Found, Hold, Kept, List, Noted, Persons};
@@ -244,7 +244,7 @@ impl List<'_> {
                     let reason = reason.clone();
                     found.held.push(Hold::Locked { reason });
                 }
-                self.facts.gone_record.of(at)?;
+                self.gone_record(at)?;
             }
             Stands::Link { to } if self.words.links.contains(at) => {
                 found.named.push(Noted::LinkGoes {
@@ -283,7 +283,7 @@ impl List<'_> {
                     to: to.clone(),
                 });
                 if with_all {
-                    let holds_nothing = *self.facts.gone_record.of(at)? == GoneRecord::default();
+                    let holds_nothing = self.gone_record(at)?.holds_nothing();
                     self.missing_checkout_goes(found, at, holds_nothing)?;
                 }
                 return Ok(());
@@ -414,7 +414,7 @@ impl List<'_> {
             let reason = reason.clone();
             found.held.push(Hold::Locked { reason });
         }
-        let record = self.facts.gone_record.of(at)?;
+        let record = self.gone_record(at)?;
         if let Some(stopped) = record.stopped {
             found.held.push(Hold::Stopped(stopped));
         }
@@ -728,7 +728,7 @@ fn everything(_: Option<&Region>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::change::{Change, RecordDeed, RefDeed, Words};
-    use super::super::facts::{Facts, ListedBy, OnRef, OnStore, OnlyHere};
+    use super::super::facts::{Facts, GoneRecord, ListedBy, OnRef, OnStore, OnlyHere};
     use super::super::fixture::*;
     use super::super::{Doubt, Kept, Seen, Verdict};
     use super::*;
@@ -2191,6 +2191,7 @@ mod tests {
         facts.on_ref.read(
             feat.clone(),
             OnRef {
+                beside: BTreeSet::from([Thing::Checkout(app())]),
                 checkouts: vec![app()],
                 ..OnRef::default()
             },

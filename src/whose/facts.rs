@@ -492,14 +492,27 @@ impl Fact for BranchMoved {
     type Of = CheckoutAt;
 }
 
-/// What a store's record of a checkout holds whose folder is gone.
+/// What a store's record of a checkout holds whose folder is gone, the commits
+/// once everything in `beside` is gone too.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GoneRecord {
+    pub beside: BTreeSet<Thing>,
     pub staged: Vec<String>,
     pub commits: Vec<CommitId>,
     pub own_refs: Vec<String>,
     pub stopped: Option<StoppedKind>,
     pub submodule_stores: Vec<StoreAt>,
+}
+
+impl GoneRecord {
+    pub(super) fn holds_nothing(&self) -> bool {
+        let beside = self.beside.clone();
+        *self
+            == Self {
+                beside,
+                ..Self::default()
+            }
+    }
 }
 
 impl Fact for GoneRecord {
@@ -568,8 +581,10 @@ impl Fact for OnStore {
     type Of = StoreAt;
 }
 
+/// What stands on a ref, the pins once everything in `beside` is gone too.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OnRef {
+    pub beside: BTreeSet<Thing>,
     pub landing_into_it: Vec<RawRefName>,
     /// Those that have it checked out, or stopped in an operation that moves
     /// it in the end.
