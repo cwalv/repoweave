@@ -592,7 +592,8 @@ pub(crate) fn asked_line(
             (Why::TakenBack(_), "pull") => &[Form::C25, Form::KeepOwnPinPull],
             (Why::TakenBack(_), _) => &[Form::C25, Form::KeepOwnPin],
             (Why::Removed(_), _) => &[Form::C11MemberRemove],
-            (Why::Apart | Why::Unseen, _) => &[Form::C26, Form::C25],
+            (Why::Apart | Why::Unseen, _) if asked.by_branch => &[Form::C26, Form::C25],
+            (Why::Apart | Why::Unseen, _) => &[Form::C25],
         })
         .judge(vcs)
 }

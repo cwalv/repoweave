@@ -105,6 +105,8 @@ pub struct Asked {
     pub first: Option<CommitId>,
     pub second: Option<CommitId>,
     pub why: Why,
+    /// Both parents have it as [`Held::by_branch`].
+    pub by_branch: bool,
 }
 
 impl Asked {
@@ -116,6 +118,8 @@ impl Asked {
             first: pin(merge.first),
             second: pin(merge.second),
             why,
+            by_branch: [merge.first, merge.second].map(|side| side.by_branch.contains(member))
+                == [true, true],
         }
     }
 
@@ -500,6 +504,7 @@ mod tests {
                 first: Some(commit(2)),
                 second: Some(commit(3)),
                 why: Why::Apart,
+                by_branch: false,
             })]
         );
     }

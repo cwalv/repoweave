@@ -9,7 +9,7 @@ use crate::common::scenario_sandbox::{Machine, Place, Remote, Repo, Seed};
 use crate::common::scenario_steps::{a, b, create, ww, LIB};
 use repoweave::diagnosis::State;
 use repoweave::manifest::Role;
-use runner::{Claim, Exit, Forge, Scenario, Step};
+use runner::{Claim, Exit, Forge, MergeHow, Scenario, Step};
 
 #[derive(Clone, Copy)]
 enum TakenBack {
@@ -111,6 +111,54 @@ fn asks(by: TakenBack, verb: &'static [&'static str]) {
             }),
     ]);
     run("a pin taken back and moved on is asked about", steps);
+}
+
+/// Neither pin contains the other: the one line printed, typed as it stands,
+/// leaves nothing for the next verb to refuse.
+#[test]
+fn the_line_printed_over_pins_apart_leads_through_sync_and_land() {
+    for verb in ["sync", "land"] {
+        let lib_side = |how| {
+            Step::forge(match how {
+                None => Forge::Commit {
+                    repo: Repo::Lib,
+                    branch: "side",
+                    mark: "lib-side",
+                },
+                Some(how) => Forge::Merge {
+                    repo: Repo::Lib,
+                    branch: "side",
+                    how,
+                },
+            })
+        };
+        run(
+            "the line printed over pins apart leads through sync and land",
+            vec![
+                create("w"),
+                lib_side(None),
+                lib_moves_to("lib-on"),
+                lib_side(Some(MergeHow::Merge)),
+                Step::rwv(&a(), &["fetch"]).expect(Exit::Succeeds),
+                pin_lib(&a(), "origin/main~1"),
+                pin_lib(&ww("w"), "origin/main^2"),
+                Step::commit(&ww("w"), Repo::App, "w-app"),
+                Step::rwv(&ww("w"), &[verb, "--history", "linear"])
+                    .expect(Exit::refuses(Repo::Lib, State::PinUnmerged))
+                    .claim(Claim::OutputContains("neither containing the other"))
+                    .claim(Claim::OutputLacks("merge --no-ff"))
+                    .claim(Claim::LocalStateUnchanged(a()))
+                    .claim(Claim::LocalStateUnchanged(ww("w"))),
+                Step::rwv_printed(&ww("w"), "rwv member pin local/remotes/lib ")
+                    .expect(Exit::Succeeds)
+                    .may_rewind(&[Repo::Lib]),
+                Step::rwv(&ww("w"), &["sync", "--history", "linear"]).expect(Exit::Succeeds),
+                Step::rwv(&ww("w"), &["land", "--history", "linear"])
+                    .expect(Exit::Succeeds)
+                    .claim(pins_lib_on(in_main())),
+            ],
+        );
+    }
 }
 
 #[test]
