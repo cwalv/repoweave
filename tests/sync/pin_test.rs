@@ -407,6 +407,42 @@ fn member_pin_records_a_commit_by_name_in_either_direction() {
     assert_eq!(files_of_head(&project(&w)), ["rwv.lock"]);
 }
 
+/// The checkout stays at the branch's tip, beyond the pin: a lock run there
+/// records that tip again, so what the verb prints must keep the pin instead.
+#[test]
+fn what_member_pin_prints_next_leaves_the_pin_where_it_was_put() {
+    let w = two_members();
+    let app = member(&w, APP);
+    let first = git_in(&app, &["rev-parse", "HEAD"]);
+    commit_in(&app, "app-one");
+    let committed = || {
+        let held = git_in(project(&w), &["show", "HEAD:rwv.lock"]);
+        let held: serde_json::Value = serde_json::from_str(&held).unwrap();
+        held["repositories"][APP]["version"].clone()
+    };
+    for rev in [first.as_str(), "HEAD~1"] {
+        succeeded(&run(&w, &["lock", "--commit"]));
+        let text = succeeded(&run(&w, &["member", "pin", APP, rev]));
+        assert!(text.contains("beyond the pin"), "{text}");
+        assert_ne!(committed(), first.as_str());
+        let next: Vec<&str> = text.lines().filter(|l| l.starts_with("next: ")).collect();
+        assert_eq!(next.len(), 1, "{text}");
+        let (_, line) = next[0].split_once(": rwv ").unwrap();
+        succeeded(&run(&w, &line.split(' ').collect::<Vec<_>>()));
+        assert_eq!(committed(), first.as_str(), "{line}");
+
+        succeeded(&run(&w, &["lock", "--commit"]));
+        let text = succeeded(&run(&w, &["member", "pin", APP, rev, "--commit"]));
+        assert!(text.contains("beyond the pin"), "{text}");
+        assert!(
+            !text.contains("next: ") && !text.contains("rwv lock"),
+            "{text}"
+        );
+        assert_eq!(committed(), first.as_str());
+        assert_eq!(pin_of(&project(&w), APP).as_deref(), Some(first.as_str()));
+    }
+}
+
 #[test]
 fn member_pin_refuses_before_it_writes_or_moves_anything() {
     let w = two_members();

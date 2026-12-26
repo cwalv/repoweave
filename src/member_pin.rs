@@ -174,7 +174,12 @@ pub fn run_pin(
             }
             Applied::Left { judged } => report_lines(judged),
         }
-        report_standing(views, ctx, &project_name, &path, dir, vcs.as_ref(), &to)?;
+        let named = crate::workspace::quoted(&path.as_path());
+        let line = format!("rwv member pin {named} {} --commit", to.id().as_str());
+        let next = commit
+            .is_none()
+            .then(|| crate::workspace::spelled_here(line));
+        report_standing(views, ctx, &project_name, &member, &to, next)?;
     } else {
         eprintln!(
             "rwv member pin: {path}: this workspace holds no checkout of it; `rwv update` \
@@ -228,22 +233,34 @@ fn report_lines(lines: Vec<Judged>) {
 
 /// Where the checkout stands against the pin it was just given, when that is
 /// not at it: a pin behind the branch's tip leaves the checkout at the tip.
+/// What the state offers there records that tip over the pin, so `next`, which
+/// commits the pin itself, is printed in its place.
 fn report_standing(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &crate::manifest::ProjectName,
-    path: &RepoPath,
-    dir: &std::path::Path,
-    vcs: &dyn crate::vcs::Vcs,
+    member: &Member<'_>,
     pin: &crate::vcs::ResolvedRevisionId,
+    next: Option<String>,
 ) -> anyhow::Result<()> {
+    let (path, dir, vcs) = (member.path, member.dir, member.vcs);
     let head = views.head(vcs, dir)?;
     let live =
         crate::pins::live_pins_sharing(views, ctx.primary_path(), ctx.active_path(), project)?;
     let held = live.get(path).map(Vec::as_slice).unwrap_or_default();
     let standing = crate::pins::standing(vcs, views, dir, &head, pin, held)?;
-    if let Some(line) = crate::pins::judge(path, dir, vcs, views, &standing, (&head, pin), None) {
-        report_lines(vec![line]);
+    let Some(line) = crate::pins::judge(path, dir, vcs, views, &standing, (&head, pin), None)
+    else {
+        return Ok(());
+    };
+    let mut report = Report::default();
+    report.add(line);
+    if !matches!(standing, crate::pins::Standing::Behind { .. }) {
+        report = report.without_choices();
+        if let Some(next) = next {
+            report.note(format!("next: commit the pin: {next}"));
+        }
     }
+    eprint!("{}", report.render_completed("member pin"));
     Ok(())
 }

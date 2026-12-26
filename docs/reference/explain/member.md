@@ -776,7 +776,8 @@ Then, in order:
    the tip of the branch the member is on leaves the checkout at that tip, and
    the verb reports where it stands against the pin: `pin` `ahead`, or `unpinned`
    when nothing else holds the commits beyond it. The next `rwv lock` records
-   the tip again.
+   the tip again, so without `--commit` the verb prints this command with it, which
+   commits the pin as it stands.
 4. With `--commit`, the lock is committed.
 
 A workweave that holds no worktree of the member gets the pin only; `rwv

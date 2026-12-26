@@ -405,6 +405,13 @@ where one at the root or beside a member did.
 They are judged a second time after remotes were asked, which can take 20 seconds: a
 file you save there meanwhile refuses too, where it went without a word.
 
+### Fixed: `rwv member pin` no longer prints a command that undoes the pin
+
+After a pin to an older commit, `rwv member pin` named `rwv lock --commit` as the next
+step, with `--commit` too. That records the checkout's own commit, so it moved the pin
+forward again. Without `--commit`, it now prints the `rwv member pin` command that commits
+the pin; with it, no next step.
+
 ### Fixed: `rwv member remove --delete` over a full clone in a workweave refuses before it writes
 
 Where a full clone stood in a workweave in place of the member's linked checkout,

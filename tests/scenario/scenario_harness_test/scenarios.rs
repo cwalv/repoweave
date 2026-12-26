@@ -5242,7 +5242,7 @@ pub fn member_pin_behind() -> Scenario {
             .may_rewind(&[Repo::Lib])
             .claim(Claim::Judged(Repo::Lib, State::PinAhead))
             .claim(Claim::OutputContains("pinned-by: proj keeps-lib-three"))
-            .claim(Claim::OutputContains("rwv lock --commit"))
+            .claim(Claim::OutputLacks("rwv lock --commit"))
             .claim(Claim::PinContains {
                 site: LockSite::Checkout(a(), Repo::Proj, "main".to_owned()),
                 member: Repo::Lib,
