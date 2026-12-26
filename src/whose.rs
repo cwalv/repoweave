@@ -509,7 +509,11 @@ impl List<'_> {
                     }
                     match self.owner(&Written::Region(part.clone()), versions) {
                         Ok(Owner::RwvsChanged) => found.kept.push(Kept::Region(part)),
-                        Ok(Owner::Persons) => found.held.push(Hold::Region(part)),
+                        Ok(Owner::Persons) => found.persons(
+                            let_go || self.words.regions.contains(&part),
+                            Persons::Edit(at.clone()),
+                            Hold::Region(part),
+                        ),
                         Ok(Owner::AsCommitted | Owner::Rwvs) => {}
                         Err(doubt) => found.unknown.push(doubt),
                     }
@@ -1001,6 +1005,78 @@ mod tests {
         );
         assert_eq!(why(&unasked), WhyUnread::NotAsked);
         assert_eq!(why(&half_asked), WhyUnread::NotAsked);
+    }
+
+    #[test]
+    fn with_nothing_read_no_deed_is_free() {
+        let at = PathAt::new(&app(), "a");
+        let mut changes = vec![Change::Path(at, PathDeed::Goes)];
+        for over in [Over::Forward, Over::Replay, Over::WayBack] {
+            let at = PathAt::new(&app(), "a");
+            changes.push(Change::Path(at, PathDeed::WritesOver(over)));
+            changes.push(Change::Checkout(app(), CheckoutDeed::Moves(over)));
+        }
+        for leaving in [
+            Leaving::WithItsWorkweave,
+            Leaving::MemberDeleted,
+            Leaving::MemberDropped,
+        ] {
+            changes.push(goes(leaving));
+        }
+        let verdicts = judge(&Facts::default(), &changes, &nobody_said_a_word());
+        assert_eq!(verdicts.len(), changes.len());
+        for (change, verdict) in changes.iter().zip(verdicts) {
+            assert!(
+                matches!(verdict, Verdict::Unknown(_)),
+                "{change:?} is {verdict:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_word_for_a_checkout_covers_a_persons_text_in_a_part_nobody_generates() {
+        let part = Region::Managed("members".to_owned());
+        let at = PathAt::new(&app(), "Cargo.toml");
+        let region = RegionAt {
+            file: at.clone(),
+            region: part.clone(),
+        };
+        let mut facts = nothing_in_it();
+        facts.texts.read(
+            app(),
+            differing([(
+                "Cargo.toml",
+                PathTexts::Compared {
+                    hidden: false,
+                    versions: Parts::Split {
+                        rwvs: BTreeMap::from([(part, versions("a", "mine"))]),
+                        rest: versions("profile", "profile"),
+                    },
+                },
+            )]),
+        );
+        facts
+            .would_write
+            .read(Written::Region(region.clone()), WouldWrite::Nothing);
+        let deed = || goes(Leaving::WithItsWorkweave);
+        assert_eq!(
+            one(&facts, deed(), &nobody_said_a_word()),
+            Verdict::Held {
+                by: vec![Hold::Region(region)],
+                unknown: vec![],
+            }
+        );
+        let word = Words {
+            edits_in: BTreeSet::from([app()]),
+            ..Words::default()
+        };
+        assert_eq!(
+            one(&facts, deed(), &word),
+            Verdict::Keep {
+                kept: vec![Kept::Persons(Persons::Edit(at))],
+                named: vec![],
+            }
+        );
     }
 
     #[test]
