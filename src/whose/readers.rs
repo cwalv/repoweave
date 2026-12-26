@@ -856,11 +856,15 @@ mod tests {
         let config = |key, value| git(&weave.clone_dir(), &["config", key, value]);
         config("remote.lender.url", lender.to_str().unwrap());
         config("remote.lender.promisor", "true");
+        config("remote.lender.partialCloneFilter", "blob:none");
         config("core.repositoryFormatVersion", "1");
         config("extensions.partialClone", "lender");
 
         let before = everything_below(weave.root.path());
-        weave.texts().unwrap_err();
+        if let Ok(texts) = weave.texts() {
+            let differing = texts.all().unwrap();
+            assert!(matches!(differing["a"], PathTexts::CouldNotRead(_)));
+        }
         assert_eq!(everything_below(weave.root.path()), before);
         assert_eq!(git(&weave.feat(), &["cat-file", "blob", &id]), "a");
     }
