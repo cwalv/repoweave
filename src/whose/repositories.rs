@@ -1221,7 +1221,19 @@ mod tests {
             .read(Thing::Checkout(app()), tips([(bisect.clone(), id.clone())]));
         assert_eq!(
             one(&facts, goes(Leaving::WithItsWorkweave), &no_word()),
-            keep([Kept::Persons(Persons::Commit(bisect, id))])
+            keep([Kept::Persons(Persons::Commit(bisect, id.clone()))])
+        );
+
+        let began = HeldAlone {
+            kind: HeldKind::Other,
+            name: "where its rebase began".to_owned(),
+        };
+        facts
+            .only_here
+            .read(Thing::Checkout(app()), tips([(began.clone(), id.clone())]));
+        assert_eq!(
+            one(&facts, goes(Leaving::WithItsWorkweave), &no_word()),
+            held([Hold::Commit(began, id)])
         );
     }
 
@@ -1716,6 +1728,7 @@ mod tests {
         assert_eq!(
             one(&facts, store_goes(Leaving::MemberDeleted), &every_word()),
             held([
+                Hold::Ignored(in_primary(".env")),
                 Hold::Edit {
                     at: in_primary("edited"),
                     seen: Seen::Changed
@@ -1724,7 +1737,6 @@ mod tests {
                     at: in_primary("hidden"),
                     seen: Seen::Hidden
                 },
-                Hold::Ignored(in_primary(".env")),
                 Hold::OwnInStore(own_things()),
                 Hold::Commit(restore_point, commit(COMMIT)),
                 Hold::Commit(note, commit(NEXT)),
