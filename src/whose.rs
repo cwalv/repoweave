@@ -647,7 +647,10 @@ mod tests {
         RecordDeed, RefDeed, Region, RegionDeed, RemoteBranchAt, RemoteDeed, RootAt, StoreDeed,
         Takes,
     };
-    use super::facts::{Question, Stands, Texts};
+    use super::facts::{
+        AtRemote, BranchMoved, CheckoutState, CommitAt, Landed, LastWrote, MovedBy, OnStore,
+        Question, RootEntries, Stands, Texts, WouldWrite, Written,
+    };
     use super::fixture::*;
     use super::*;
     use std::collections::BTreeMap;
@@ -820,6 +823,110 @@ mod tests {
             let verdict = one(&Facts::default(), change.clone(), &no_word());
             assert!(
                 matches!(verdict, Verdict::Unknown(_)),
+                "{change:?} is {verdict:?}"
+            );
+        }
+    }
+
+    /// Every question answered, with nothing there, but for what a move writes,
+    /// what stands in its way, and whether a remote's tip was ever ours.
+    fn all_but_the_questions_of_moves() -> Facts {
+        let mut facts = holding([]);
+        nobody_generates(&mut facts, "a");
+        let branch = RefAt::Branch(BranchAt {
+            store: store(),
+            branch: name("feat"),
+        });
+        let at_remote = RemoteBranchAt {
+            store: store(),
+            remote: RemoteHandle::new("origin"),
+            branch: name("feat"),
+        };
+        for thing in [
+            Thing::Store(store()),
+            Thing::Inside(app()),
+            Thing::Ref(branch.clone()),
+        ] {
+            facts.only_here.read(thing, OnlyHere::default());
+        }
+        let beside = BTreeSet::from([Thing::RemoteBranch(at_remote.clone())]);
+        for at in [branch, RefAt::RemoteCopy(at_remote)] {
+            let on_it = OnRef {
+                beside: beside.clone(),
+                ..OnRef::default()
+            };
+            facts.on_ref.read(at.clone(), on_it);
+            facts.landed.read(at, Landed::Into(name("main")));
+        }
+        let moved = BranchMoved::Yes {
+            by: MovedBy::Elsewhere,
+            files_at: commit(COMMIT),
+            contains_files_at: true,
+        };
+        facts.branch_moved.read(app(), moved);
+        facts.on_store.read(store(), OnStore::default());
+        facts.own_in_store.read(store(), OwnInStore::default());
+        let tip = CommitAt {
+            store: store(),
+            commit: commit(NEXT),
+        };
+        facts.at_remote.read(tip, AtRemote::None);
+        let root = RootAt(PathBuf::from("/w/feat"));
+        facts.root_entries.read(root, RootEntries::default());
+        let pin = Region::Pin(crate::manifest::RepoPath::new("local/app").unwrap());
+        for region in [part("a", members()), part("rwv.lock", pin)] {
+            let region = Written::Region(region);
+            facts.would_write.read(region.clone(), WouldWrite::Nothing);
+            facts.last_wrote.read(region, LastWrote::NoRecord);
+        }
+        facts
+    }
+
+    #[test]
+    fn a_deed_is_unknown_while_nobody_asked_what_it_writes_what_is_in_its_way_or_whose_tip_it_was()
+    {
+        let needs = |change: &Change| match change {
+            Change::Path(_, deed) => !matches!(deed, PathDeed::IntoCommit(_)),
+            Change::Checkout(_, deed) => {
+                matches!(deed, CheckoutDeed::Moves(_) | CheckoutDeed::CatchesUp)
+            }
+            Change::Inside(_, deed) => matches!(deed, InsideDeed::Follows(_)),
+            Change::RemoteBranch(_, deed) => matches!(deed, RemoteDeed::Overwritten { .. }),
+            _ => false,
+        };
+        for change in every_deed_that_asks_a_fact() {
+            let mut facts = all_but_the_questions_of_moves();
+            if matches!(change, Change::Inside(..)) {
+                facts.state.read(
+                    app(),
+                    CheckoutState {
+                        on: None,
+                        ..linked()
+                    },
+                );
+            }
+            let verdict = one(&facts, change.clone(), &no_word());
+            let doubts = match &verdict {
+                Verdict::Unknown(doubts) => doubts.as_slice(),
+                _ => &[],
+            };
+            let asked = doubts.iter().map(|doubt| match doubt {
+                Doubt::Unread(unread) => (unread.question, unread.why.clone()),
+                Doubt::NotListed(thing) => panic!("{change:?} has no line for {thing}"),
+            });
+            let of_moves = [
+                Question::WhatTheMoveWrites,
+                Question::WhatStandsInTheWay,
+                Question::WhetherTheTipWasEverOurs,
+            ];
+            let asked: Vec<_> = asked.collect();
+            let is_of_moves = |(question, why): &(Question, WhyUnread)| {
+                of_moves.contains(question) && *why == WhyUnread::NotAsked
+            };
+            assert!(asked.iter().all(is_of_moves), "{change:?} is {verdict:?}");
+            assert_eq!(
+                !asked.is_empty(),
+                needs(&change),
                 "{change:?} is {verdict:?}"
             );
         }
