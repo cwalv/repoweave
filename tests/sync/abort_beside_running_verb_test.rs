@@ -1,6 +1,7 @@
 //! `rwv abort` and `rwv <verb> --continue`, run beside a `sync` or a `land`
 //! that is alive and held at a pause point, refuse and change nothing; the
-//! live verb then finishes as if they had not been run.
+//! live verb then finishes as if they had not been run. So do both beside an
+//! abort that is held.
 //!
 //! The fixture is a primary weave and a workweave of three members and the
 //! project, each a linked worktree of the primary's clone, with `main` moved
@@ -257,6 +258,40 @@ fn continue_beside_a_landing_between_two_repos_is_refused_in_the_source() {
 #[test]
 fn continue_beside_a_landing_between_two_repos_is_refused_in_the_target() {
     beside(LAND, true, LAND_BETWEEN, LAND_AGAIN, true);
+}
+
+#[test]
+fn abort_and_continue_beside_an_abort_are_refused() {
+    for other in [&["abort"][..], LAND_AGAIN] {
+        for point in ["abort-begun", "abort-executed"] {
+            let f = fixture(true);
+            let before = heads(&f);
+            let mut land = common::rwv_std();
+            land.args(LAND).current_dir(&f.ww);
+            common::pause::Paused::spawn(land, "landed", &f.tmp.path().join("landing"))
+                .unwrap_or_else(|e| panic!("{e}"))
+                .kill();
+            let mut abort = common::rwv_std();
+            abort.arg("abort").current_dir(&f.ww);
+            let held = common::pause::Paused::spawn(abort, point, &f.tmp.path().join("abort"))
+                .unwrap_or_else(|e| panic!("{e}"));
+            let stood = heads(&f);
+
+            let beside = common::cli::run(other, &f.ww);
+
+            let said = common::cli::describe(&beside);
+            common::cli::refused(&beside, repoweave::refusal::RefusalKind::OpInProgress);
+            assert_eq!(heads(&f), stood, "{other:?} at {point}: {said}");
+            let ended = held.release();
+            let ended_said = common::cli::describe(&ended);
+            assert!(
+                ended.status.success(),
+                "{other:?} at {point}: {said}\n{ended_said}"
+            );
+            assert_eq!(heads(&f), before, "{other:?} at {point}: {ended_said}");
+            assert!(!f.ww.join(".rwv-op.running").exists(), "{point}");
+        }
+    }
 }
 
 #[test]

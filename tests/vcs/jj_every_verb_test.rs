@@ -23,8 +23,8 @@ type World = BTreeMap<String, String>;
 const LIB: &str = "github/acme/lib";
 const PROJ: &str = "projects/proj";
 
-struct Fixture {
-    l: Landing,
+pub(super) struct Fixture {
+    pub(super) l: Landing,
     others: Vec<common::PushWorkspace>,
     /// What stood before the verb a case goes on with.
     began: RefCell<Option<World>>,
@@ -42,7 +42,7 @@ fn bare_named(l: &Landing, name: &str) -> String {
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::of(Landing::new())
     }
 
@@ -66,7 +66,7 @@ impl Fixture {
     }
 
     /// The primary with a second member, `lib`, which no seat has.
-    fn with_lib(self) -> Self {
+    pub(super) fn with_lib(self) -> Self {
         let url = bare_named(&self.l, "lib");
         self.at_primary(&["member", "add", &url]);
         let lib = self.lib();
@@ -74,7 +74,7 @@ impl Fixture {
         self
     }
 
-    fn lib(&self) -> String {
+    pub(super) fn lib(&self) -> String {
         let text = std::fs::read_to_string(project(&self.l).join("rwv.toml")).unwrap();
         let table: toml::Table = text.parse().unwrap();
         let members = table["repositories"].as_table().unwrap();
@@ -194,7 +194,7 @@ fn diverged_upstream(f: Fixture) -> Fixture {
 }
 
 /// The upstream project pins a commit of `app` that nobody here has.
-fn upstream_ahead() -> Fixture {
+pub(super) fn upstream_ahead() -> Fixture {
     let f = Fixture::new();
     let had = git(&f.l.app, &["rev-parse", "main"]);
     let f = f.published();

@@ -90,6 +90,8 @@ vcs jj_person_at_home_test	jj	none: git keeps no commit of a checkout's files th
 vcs jj_restored_repository_test	jj	none: a jj store naming commits that a repository put back from an older copy lacks exists only on the jj engine
 vcs jj_stop_ended_by_git_test	jj	none: the test is that a verb which only reads opens no jj session over a stop git ended, and the git engine has no session to open
 vcs jj_undo_upstream_test	jj	none: what an undo takes off a branch that had come from its upstream, and the way by hand its refusal gives; the git engine undoes nothing
+vcs jj_undo_beside_test	jj	none: the git engine keeps no operation log, so no undo runs there beside another verb; an abort beside one that runs is held by sync abort_beside_running_verb_test
+vcs jj_undo_killed_test	jj	none: the git engine keeps no operation log, so it has no undo to kill; an abort killed there is held by the kill matrix
 vcs jj_undo_protections_test	jj	none: what an undo of a logged verb refuses, and what it holds before it changes a repo; the git engine undoes nothing
 vcs jj_undo_stops_test	jj	none: the git engine keeps no operation log, so there is no undo whose range could hold a commit made between two rounds of an entry
 vcs jj_undo_test	jj	holds: vcs undo_on_git_test (the refusal of an undo after a landing; not the undo itself, which the git engine has no log to do)

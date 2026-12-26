@@ -121,7 +121,7 @@ fn jj_repo(dir: &Path) -> (Workspace, Arc<ReadonlyRepo>) {
 /// What a `jj` command run next in each checkout finds is what git has: it moves
 /// no branch and no HEAD, and names each branch and what the files are of as git
 /// does.
-fn assert_jj_agrees(l: &Landing, when: &str) {
+pub(super) fn assert_jj_agrees(l: &Landing, when: &str) {
     let refs = |dir: &Path| git(dir, &["for-each-ref", "refs/heads"]);
     for dir in checkouts(l) {
         let stood = (refs(&dir), git(&dir, &["rev-parse", "HEAD"]));
@@ -1508,7 +1508,7 @@ fn killed_then_a_commit_by_hand(point: &str) -> Killed {
 
 /// Every entry of the log has ended or is taken back by one that has; the
 /// verbs of those taken back, which never ended themselves.
-fn assert_all_settled(l: &Landing, said: &str) -> Vec<String> {
+pub(super) fn assert_all_settled(l: &Landing, said: &str) -> Vec<String> {
     let log = entries_of(l);
     let mut taken_back = Vec::new();
     for entry in &log {

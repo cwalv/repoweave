@@ -38,6 +38,10 @@ mod jj_restored_repository_test;
 #[cfg(feature = "jj-engine")]
 mod jj_stop_ended_by_git_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]
+mod jj_undo_beside_test;
+#[cfg(all(feature = "jj-engine", feature = "test-pause"))]
+mod jj_undo_killed_test;
+#[cfg(all(feature = "jj-engine", feature = "test-pause"))]
 mod jj_undo_protections_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]
 mod jj_undo_stops_test;

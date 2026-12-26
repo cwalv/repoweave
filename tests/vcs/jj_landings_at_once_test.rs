@@ -9,15 +9,15 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 /// Two seats, each with a commit of its own to land on `main`.
-struct Two {
-    l: Landing,
-    seats: [PathBuf; 2],
+pub(super) struct Two {
+    pub(super) l: Landing,
+    pub(super) seats: [PathBuf; 2],
 }
 
 const MINE: [&str; 2] = ["new.txt", "other.txt"];
 
 impl Two {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let l = Landing::new();
         let other = seat_of(&l.w, "other");
         let theirs = other.join(APP);
@@ -32,7 +32,7 @@ impl Two {
         self.l.rwv(args).current_dir(at).output().unwrap()
     }
 
-    fn held(&self, at: &Path, args: &[&str], step: &str) -> Paused {
+    pub(super) fn held(&self, at: &Path, args: &[&str], step: &str) -> Paused {
         let mut verb = self.l.rwv(args);
         verb.current_dir(at);
         let of = at.file_name().unwrap().to_str().unwrap();
@@ -40,7 +40,7 @@ impl Two {
         Paused::spawn(verb, step, &dir).unwrap_or_else(|e| panic!("{step}: {e}"))
     }
 
-    fn landed(&self, which: usize) -> bool {
+    pub(super) fn landed(&self, which: usize) -> bool {
         let listed = git(&self.l.app, &["ls-tree", "--name-only", "main"]);
         listed.lines().any(|name| name == MINE[which])
     }
@@ -286,7 +286,7 @@ fn a_landing_beside_an_unfinished_verb_names_the_way_on_and_leaves_nothing_behin
 }
 
 /// An undo `entry`, held after its plan is made and before its entry begins.
-fn undo_held_after_its_plan(two: &Two, entry: &str) -> Paused {
+pub(super) fn undo_held_after_its_plan(two: &Two, entry: &str) -> Paused {
     let mut undo = two.l.rwv(&["undo", entry]);
     undo.env("RWV_TEST_PAUSE_IN", primary(&two.l));
     let dir = primary(&two.l).parent().unwrap().join("hold-planned");

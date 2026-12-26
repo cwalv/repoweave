@@ -6,6 +6,15 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Fixed: a second `rwv abort`, or a `--continue`, beside an abort that runs is refused
+
+Two aborts of one operation typed at the same moment both ran, and one could end
+with `foreign-tip` over repos the other had just put back. A `--continue` typed
+as an abort started, before it had written that it began, ran too. An abort now
+holds the operation as a `--continue` does, and the second command refuses
+(`op-in-progress`), names the operation and changes nothing. Once the abort has
+ended there is nothing left to abort, and it says so.
+
 ### Fixed: deleting a workweave whose landing had stopped no longer leaves the landing's claim behind
 
 A landing that stopped in a workweave whose project checkout was then lost is

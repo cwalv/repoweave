@@ -2588,8 +2588,8 @@ fn refuse_beside_running(owner_workspace: &Path, verb: OpVerb) -> anyhow::Result
         let named = who.map_or_else(String::new, |who| format!(" (its lock file names {who})"));
         crate::refuse!(
             RefusalKind::OpInProgress,
-            "`rwv {verb}` is still running the operation recorded at {dir}{named}, so nothing \
-             here touches it. Run this again once it has ended.",
+            "a process still runs, continues or aborts the `rwv {verb}` recorded at {dir}{named}, \
+             so nothing here touches it. Run this again once it has ended.",
             verb = verb_words(verb),
             dir = owner_workspace.display(),
         );
@@ -2623,20 +2623,9 @@ fn hold_running(owner_workspace: &Path, verb: OpVerb) -> anyhow::Result<()> {
     }
 }
 
-/// Refuse `rwv abort` while a process runs the operation `workspace_dir`
-/// holds or leases to.
-pub fn refuse_while_running(workspace_dir: &Path) -> anyhow::Result<()> {
-    match resolve_to_owner(workspace_dir) {
-        Ok(Some(resolved)) => {
-            refuse_beside_running(resolved.owner_workspace.as_path(), resolved.record.verb)
-        }
-        _ => Ok(()),
-    }
-}
-
 /// Hold the operation `workspace_dir` holds or leases to as one this
-/// `--continue` runs: refused while another process runs it.
-pub fn hold_to_continue(workspace_dir: &Path) -> anyhow::Result<()> {
+/// `--continue` or abort runs: refused while another process runs it.
+pub fn hold_to_end(workspace_dir: &Path) -> anyhow::Result<()> {
     match resolve_to_owner(workspace_dir) {
         Ok(Some(resolved)) => {
             hold_running(resolved.owner_workspace.as_path(), resolved.record.verb)
