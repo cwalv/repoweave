@@ -175,7 +175,9 @@ impl List<'_> {
     ) -> Result<(), Doubt> {
         if let Some(PathTexts::Compared { versions, .. }) = self.text_at(found, at)? {
             if is_unsettled_lock(at, versions) && !manner.all_is_the_persons {
-                found.held.push(Hold::Unsettled(at.clone()));
+                let word = self.words.paths.contains(at);
+                let (edit, hold) = (Persons::Edit(at.clone()), Hold::Unsettled(at.clone()));
+                found.persons(word, edit, hold);
                 return Ok(());
             }
             let versions = manner.standing_versions(versions, brings);
@@ -265,7 +267,7 @@ impl List<'_> {
         goes: &dyn Fn(Option<&Region>) -> bool,
     ) -> Result<(), Doubt> {
         let is_unsettled = is_unsettled_lock(at, versions);
-        if is_unsettled && !manner.all_is_the_persons {
+        if is_unsettled && !manner.let_go {
             found.held.push(Hold::Unsettled(at.clone()));
             return Ok(());
         }
@@ -1811,7 +1813,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unsettled_lock_is_held_whatever_is_done_to_it_and_whatever_was_said() {
+    fn an_unsettled_lock_is_held_whatever_is_done_to_it_but_for_the_word_for_edits() {
         let of_a_pin = [
             RegionDeed::WritesOver,
             RegionDeed::Repaired,
@@ -1827,6 +1829,9 @@ mod tests {
             PathDeed::ToolWrites,
             PathDeed::Goes,
             PathDeed::Repaired,
+        ]
+        .map(|deed| path("rwv.lock", deed));
+        let into_a_commit = [
             PathDeed::IntoCommit(Takes::AsItStands),
             PathDeed::IntoCommit(Takes::OwnChange),
             PathDeed::IntoCommit(Takes::ToolOutput {
@@ -1834,17 +1839,27 @@ mod tests {
             }),
         ]
         .map(|deed| path("rwv.lock", deed));
-        let of_the_checkout = [
-            goes(Leaving::WithItsWorkweave),
-            Change::Checkout(app(), CheckoutDeed::HandedToGit),
-        ];
-        let words = Words {
+        let to_git = Change::Checkout(app(), CheckoutDeed::HandedToGit);
+        let of_its_checkout = vec![goes(Leaving::WithItsWorkweave)];
+        let uncovered = of_a_pin.into_iter().chain(into_a_commit).chain([to_git]);
+        let for_the_path = Words {
             paths: BTreeSet::from([at("rwv.lock")]),
-            regions: BTreeSet::from([part("rwv.lock", pin())]),
-            ..word_for_edits()
+            ..no_word()
         };
-        let changes = of_a_pin.into_iter().chain(of_the_file);
-        let changes: Vec<Change> = changes.chain(of_the_checkout).collect();
+        let for_the_pin = Words {
+            regions: BTreeSet::from([part("rwv.lock", pin())]),
+            ..no_word()
+        };
+        let words = [&no_word(), &for_the_pin, &for_the_path, &word_for_edits()];
+        let changes = [
+            (uncovered.collect(), None),
+            (of_the_file.to_vec(), Some(&for_the_path)),
+            (of_its_checkout, Some(&word_for_edits())),
+        ];
+        let changes: Vec<(Change, Option<&Words>)> = changes
+            .into_iter()
+            .flat_map(|(changes, word)| changes.into_iter().map(move |change| (change, word)))
+            .collect();
         let mut others = Vec::new();
         for lock in unsettled_locks() {
             for standing in [Standing::File, Standing::SameBytes] {
@@ -1857,10 +1872,14 @@ mod tests {
                 facts.last_wrote.read(file, LastWrote::NoRecord);
                 let region = Written::Region(part("rwv.lock", pin()));
                 facts.last_wrote.read(region, LastWrote::NoRecord);
-                for change in &changes {
-                    for words in [&no_word(), &words] {
+                for (change, covers) in &changes {
+                    for words in words {
+                        let expected = match *covers == Some(words) {
+                            true => keep([persons_edit("rwv.lock")]),
+                            false => held([Hold::Unsettled(at("rwv.lock"))]),
+                        };
                         let verdict = one(&facts, change.clone(), words);
-                        if verdict != held([Hold::Unsettled(at("rwv.lock"))]) {
+                        if verdict != expected {
                             others.push(format!("{change:?}: {verdict:?}"));
                         }
                     }
