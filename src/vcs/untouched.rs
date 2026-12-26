@@ -12,7 +12,8 @@ use std::path::PathBuf;
 pub trait Untouched {
     /// How the checkout at `at` stands. Where no checkout of its own stands
     /// there, what is locked, stopped and checked out is told from the record
-    /// `store` keeps of it.
+    /// `store` keeps of it. Whether more than its own folder is missing, and
+    /// whether rwv's record names a stop of the VCS's, is not looked at.
     fn checkout_state(
         &self,
         at: &CheckoutAt,

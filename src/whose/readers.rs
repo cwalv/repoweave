@@ -1,7 +1,9 @@
 //! The facts, read from what stands on this disk. Nothing is written, no
 //! remote is asked, and what can't be read whole is an error.
 
-use super::change::{BranchAt, CheckoutAt, RecordAt, RefAt, RemoteBranchAt, StoreAt, Thing};
+use super::change::{
+    BranchAt, CheckoutAt, RecordAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing,
+};
 use super::facts::{Answers, CheckoutState, Fact, OnlyHere, PathTexts, Stands, Texts};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
@@ -32,6 +34,7 @@ pub enum Belongs {
 pub fn checkout_state(
     vcs: &dyn Vcs,
     at: &CheckoutAt,
+    root: &RootAt,
     belongs: &Belongs,
 ) -> Result<CheckoutState, VcsError> {
     let store = match belongs {
@@ -42,6 +45,10 @@ pub fn checkout_state(
     if let (Belongs::LinkedTo(_), Stands::HomeOf { store }) = (belongs, &state.stands) {
         let store = store.clone();
         state.stands = Stands::CloneInstead { store };
+    }
+    if let Stands::Missing { its_root_too } = &mut state.stands {
+        let stands = root.0.try_exists();
+        *its_root_too = !stands.map_err(|e| VcsError::unreadable(&root.0, format!("{e:#}")))?;
     }
     Ok(state)
 }
@@ -158,7 +165,13 @@ impl Holders {
             | RefAt::RestorePoint { store, .. }
             | RefAt::Other { store, .. } => store,
         };
-        self.is_this(store) && ours.of_store(store) == *other
+        self.is_this(store)
+            && match (ours, other) {
+                (RefAt::RestorePoint { name, .. }, RefAt::RestorePoint { name: other, .. }) => {
+                    name == other
+                }
+                _ => ours.of_store(store) == *other,
+            }
     }
 
     /// Every ref a person's commits may hang on.
@@ -196,6 +209,7 @@ impl Holders {
                 let at = RefAt::RestorePoint {
                     store: store(),
                     name,
+                    mark: backup.mark,
                 };
                 refs.push((at, what, backup.tip.id().clone()));
             }
@@ -414,6 +428,10 @@ mod tests {
             self.root.path().join("feat")
         }
 
+        fn at_root(&self) -> RootAt {
+            RootAt(self.root.path().to_path_buf())
+        }
+
         fn store(&self) -> StoreAt {
             StoreAt(self.clone_dir().join(".git"))
         }
@@ -425,7 +443,12 @@ mod tests {
 
         fn linked(&self) -> Result<CheckoutState, VcsError> {
             let belongs = Belongs::LinkedTo(self.store());
-            checkout_state(git_vcs().as_ref(), &CheckoutAt(self.feat()), &belongs)
+            checkout_state(
+                git_vcs().as_ref(),
+                &CheckoutAt(self.feat()),
+                &self.at_root(),
+                &belongs,
+            )
         }
 
         fn texts(&self) -> Result<Texts, VcsError> {
@@ -618,7 +641,12 @@ mod tests {
             ("folder/.env", PathTexts::Ignored { tool_output: false }),
             ("target", PathTexts::Ignored { tool_output: true }),
             ("build", PathTexts::Ignored { tool_output: false }),
-            ("inner", PathTexts::Repository),
+            (
+                "inner",
+                PathTexts::Repository {
+                    in_a_files_place: false,
+                },
+            ),
         ];
         let expected = expected.map(|(path, texts)| (path.to_owned(), texts));
         assert_eq!(weave.differing(), BTreeMap::from(expected));
@@ -896,7 +924,13 @@ mod tests {
         assert!(state.used_by_another_process);
 
         let clone = CheckoutAt(weave.clone_dir());
-        let state = checkout_state(git_vcs().as_ref(), &clone, &Belongs::Clone).unwrap();
+        let state = checkout_state(
+            git_vcs().as_ref(),
+            &clone,
+            &weave.at_root(),
+            &Belongs::Clone,
+        )
+        .unwrap();
         assert_eq!(state.stands, Stands::HomeOf { store });
     }
 
@@ -935,12 +969,19 @@ mod tests {
         std::fs::remove_dir_all(&feat).unwrap();
 
         let state = weave.linked().unwrap();
-        assert_eq!(state.stands, Stands::Missing);
+        let its_root_too = false;
+        assert_eq!(state.stands, Stands::Missing { its_root_too });
         assert_eq!(state.locked.as_deref(), Some(""));
         let stopped = state.stopped.unwrap();
         assert_eq!(stopped.operation, StoppedKind::Replay);
         assert_eq!(stopped.branches_held, [RawRefName::new("feat")]);
         assert_eq!(state.on, None);
+
+        let belongs = Belongs::LinkedTo(weave.store());
+        let root = RootAt(weave.root.path().join("deleted"));
+        let state = checkout_state(git_vcs().as_ref(), &CheckoutAt(feat), &root, &belongs);
+        let its_root_too = true;
+        assert_eq!(state.unwrap().stands, Stands::Missing { its_root_too });
     }
 
     #[test]
@@ -976,7 +1017,12 @@ mod tests {
         std::fs::create_dir(&copy).unwrap();
         std::fs::copy(weave.feat().join(".git"), copy.join(".git")).unwrap();
         let belongs = Belongs::LinkedTo(weave.store());
-        let of_copy = checkout_state(git_vcs().as_ref(), &CheckoutAt(copy), &belongs);
+        let of_copy = checkout_state(
+            git_vcs().as_ref(),
+            &CheckoutAt(copy),
+            &weave.at_root(),
+            &belongs,
+        );
         of_copy.unwrap_err();
         weave.linked().unwrap();
     }

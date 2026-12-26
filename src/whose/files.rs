@@ -131,18 +131,40 @@ impl List<'_> {
         }
     }
 
-    pub(super) fn text_at(&self, at: &PathAt) -> Result<Option<&PathTexts>, Doubt> {
+    /// Another repository at the path holds it, and leaves nothing else to be
+    /// said of it.
+    fn text_at(&self, found: &mut Found, at: &PathAt) -> Result<Option<&PathTexts>, Doubt> {
         match self.facts.texts.of(&at.checkout)?.at(&at.path) {
             AtPath::AsCommitted => Ok(None),
+            AtPath::InRepository(place) => {
+                found.held.push(Hold::Clone(at.checkout.inside(place)));
+                Ok(None)
+            }
+            AtPath::Differs(PathTexts::CouldNotRead(why)) => Err(unread_path(at, why)),
             AtPath::Differs(texts) => Ok(Some(texts)),
             AtPath::NotLookedAt => Err(unread::<Texts>(&at.checkout, WhyUnread::NotAsked).into()),
         }
     }
 
-    /// Everything that differs in a checkout that was looked at whole.
-    pub(super) fn all_texts(&self, at: &CheckoutAt) -> Result<&BTreeMap<String, PathTexts>, Doubt> {
-        let all = self.facts.texts.of(at)?.all();
-        all.ok_or_else(|| unread::<Texts>(at, WhyUnread::NotAsked).into())
+    /// Everything that differs in a checkout that was looked at whole. What
+    /// doesn't read among it is noted.
+    pub(super) fn all_texts(
+        &self,
+        found: &mut Found,
+        checkout: &CheckoutAt,
+    ) -> Result<Vec<(PathAt, &PathTexts)>, Doubt> {
+        let all = self.facts.texts.of(checkout)?.all();
+        let all = all.ok_or_else(|| unread::<Texts>(checkout, WhyUnread::NotAsked))?;
+        let mut read = Vec::new();
+        for (path, texts) in all {
+            let at = PathAt::new(checkout, path);
+            if let PathTexts::CouldNotRead(why) = texts {
+                found.unknown.push(unread_path(&at, why));
+            } else {
+                read.push((at, texts));
+            }
+        }
+        Ok(read)
     }
 
     fn only_the_index_is_written(
@@ -152,7 +174,7 @@ impl List<'_> {
         brings: Option<&Parts<Brings>>,
         manner: Manner,
     ) -> Result<(), Doubt> {
-        if let Some(PathTexts::Compared { versions, .. }) = self.text_at(at)? {
+        if let Some(PathTexts::Compared { versions, .. }) = self.text_at(found, at)? {
             let versions = manner.standing_versions(versions, brings);
             if versions.any(&|part| is_written(brings, part), Versions::staged_alone) {
                 found.keep(Persons::StagedText(at.clone()));
@@ -168,7 +190,8 @@ impl List<'_> {
         clone: &CheckoutAt,
         manner: Manner,
     ) -> Result<(), Doubt> {
-        let ignored = matches!(self.text_at(at)?, Some(PathTexts::Ignored { .. }));
+        let texts = self.facts.texts.of(&at.checkout)?.at(&at.path);
+        let ignored = matches!(texts, AtPath::Differs(PathTexts::Ignored { .. }));
         if ignored && manner.ignored_go {
             found.named.push(Noted::CloneGoes(clone.clone()));
         } else {
@@ -189,8 +212,8 @@ impl List<'_> {
             let_go: manner.let_go || self.words.paths.contains(at),
             ..manner
         };
-        match self.text_at(at)? {
-            None => Ok(()),
+        match self.text_at(found, at)? {
+            None | Some(PathTexts::Repository { .. } | PathTexts::CouldNotRead(_)) => Ok(()),
             Some(PathTexts::Sparse | PathTexts::Ignored { .. }) if !stands => Ok(()),
             Some(PathTexts::Sparse) => {
                 let hold = Hold::Edit {
@@ -390,8 +413,11 @@ impl List<'_> {
     }
 
     fn path_into_commit(&self, found: &mut Found, at: &PathAt, takes: Takes) -> Result<(), Doubt> {
-        let (hidden, versions) = match self.text_at(at)? {
-            None | Some(PathTexts::Sparse) => return Ok(()),
+        let (hidden, versions) = match self.text_at(found, at)? {
+            None
+            | Some(PathTexts::Sparse | PathTexts::Repository { .. } | PathTexts::CouldNotRead(_)) => {
+                return Ok(())
+            }
             Some(PathTexts::Ignored { .. }) => {
                 found.held.push(Hold::Ignored(at.clone()));
                 return Ok(());
@@ -452,8 +478,11 @@ impl List<'_> {
             found.held.push(Hold::Region(at.clone()));
             return Ok(());
         }
-        let versions = match self.text_at(&at.file)? {
-            None | Some(PathTexts::Sparse) => return Ok(()),
+        let versions = match self.text_at(found, &at.file)? {
+            None
+            | Some(PathTexts::Sparse | PathTexts::Repository { .. } | PathTexts::CouldNotRead(_)) => {
+                return Ok(())
+            }
             Some(PathTexts::Ignored { .. }) if would.is_generated_and_was_on() => return Ok(()),
             Some(PathTexts::Ignored { .. }) => None,
             Some(PathTexts::Compared { versions, .. }) => versions.region(&at.region),
@@ -491,7 +520,25 @@ impl List<'_> {
             RegionDeed::Goes | RegionDeed::IntoCommit => return Ok(()),
             RegionDeed::WritesOver | RegionDeed::Repaired => {}
         }
-        let versions = match self.text_at(&at.file)? {
+        let versions = match self.text_at(found, &at.file)? {
+            Some(PathTexts::Compared {
+                hidden,
+                versions: Parts::Whole(versions),
+            }) => {
+                let at = at.file.clone();
+                if versions.staged == Staged::Unsettled {
+                    found.held.push(Hold::Unsettled(at));
+                    return Ok(());
+                }
+                match self.owner(&Written::File(at.clone()), versions)? {
+                    Owner::AsCommitted | Owner::Rwvs => {}
+                    Owner::RwvsChanged | Owner::Persons => {
+                        let seen = versions.seen(*hidden);
+                        found.held.push(Hold::Edit { at, seen });
+                    }
+                }
+                None
+            }
             Some(PathTexts::Compared { versions, .. }) => versions.region(&at.region),
             _ => None,
         };
@@ -561,6 +608,11 @@ fn is_written(brings: Option<&Parts<Brings>>, part: Option<&Region>) -> bool {
             rwvs.get(region).is_some_and(Brings::changes)
         }
     }
+}
+
+fn unread_path(at: &PathAt, why: &str) -> Doubt {
+    let why = WhyUnread::CouldNotRead(format!("{}: {why}", at.path));
+    unread::<Texts>(&at.checkout, why).into()
 }
 
 fn is_an_input(at: &PathAt) -> bool {
@@ -1217,6 +1269,60 @@ mod tests {
     }
 
     #[test]
+    fn a_repository_where_a_path_leads_holds_that_path_whatever_was_said() {
+        let clone = app().inside("clone");
+        let words = Words {
+            edits_in: BTreeSet::from([app()]),
+            paths: ["clone", "clone/a"].map(at).into(),
+            regions: ["clone", "clone/a"].map(|p| part(p, members())).into(),
+            ..every_word()
+        };
+        for in_a_files_place in [true, false] {
+            for stands in [Standing::File, Standing::Nothing, Standing::SameBytes] {
+                let there = PathTexts::Repository { in_a_files_place };
+                let mut facts = holding([("clone", there)]);
+                let paths = ["clone", "clone/a"];
+                for path in paths {
+                    facts.standing.read(at(path), stands.clone());
+                    nobody_generates(&mut facts, path);
+                    for of in [members(), pin()] {
+                        let would = WouldWrite::RwvsOwn { now: None };
+                        let of = Written::Region(part(path, of));
+                        facts.would_write.read(of.clone(), would);
+                        facts.last_wrote.read(of, LastWrote::NoRecord);
+                    }
+                }
+                let brought = paths.map(|path| (path, Parts::Whole(brings("old", "new"))));
+                writes_in(&mut facts, &app(), brought, []);
+                for to in paths {
+                    let over = |over| path(to, PathDeed::WritesOver(over));
+                    for deed in [
+                        over(Over::Aligned),
+                        over(Over::FastForward),
+                        over(Over::Replay),
+                        over(Over::WayBack),
+                        path(to, PathDeed::ToolWrites),
+                        path(to, PathDeed::Goes),
+                        path(to, PathDeed::Repaired),
+                        path(to, PathDeed::IntoCommit(Takes::AsItStands)),
+                        path(to, PathDeed::IntoCommit(Takes::OwnChange)),
+                        Change::Region(part(to, members()), RegionDeed::WritesOver),
+                        Change::Region(part(to, members()), RegionDeed::Goes),
+                        Change::Region(part(to, members()), RegionDeed::IntoCommit),
+                        Change::Region(part(to, pin()), RegionDeed::WritesOver),
+                    ] {
+                        assert_eq!(
+                            one(&facts, deed.clone(), &words),
+                            held([Hold::Clone(clone.clone())]),
+                            "{deed:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_clone_in_an_ignored_folder_goes_named_under_a_rebase_and_is_held_everywhere_else() {
         let clone = app().inside("clone");
         let mut facts = holding([("clone", ignored())]);
@@ -1632,6 +1738,33 @@ mod tests {
         ] {
             assert_eq!(pin_written(&facts, &no_word()), Verdict::Free);
         }
+    }
+
+    #[test]
+    fn a_lock_whose_entries_cannot_be_told_apart_is_no_pins_to_write() {
+        let mut facts = holding([("rwv.lock", whole("old", "old", "no lock"))]);
+        facts.last_wrote.read(
+            Written::Region(part("rwv.lock", pin())),
+            LastWrote::NoRecord,
+        );
+        assert_eq!(
+            pin_written(&facts, &no_word()),
+            held([edit("rwv.lock", Seen::Changed)])
+        );
+        let unsettled = PathTexts::Compared {
+            hidden: false,
+            versions: Parts::Whole(Versions {
+                staged: Staged::Unsettled,
+                ..versions("old", "", "marks")
+            }),
+        };
+        facts
+            .texts
+            .read(app(), differing([("rwv.lock", unsettled)]));
+        assert_eq!(
+            pin_written(&facts, &no_word()),
+            held([Hold::Unsettled(at("rwv.lock"))])
+        );
     }
 
     #[test]

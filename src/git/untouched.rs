@@ -14,7 +14,8 @@ use crate::vcs::{
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
-    CheckoutState, Digest, Parts, PathTexts, Staged, Stands, StoppedIn, Text, TextKind, Versions,
+    CheckoutState, Digest, Parts, PathTexts, Staged, Stands, StartedBy, StoppedIn, Text, TextKind,
+    Versions,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{ErrorKind, Write};
@@ -128,13 +129,16 @@ fn is_reftable(common_dir: &Path) -> bool {
 }
 
 fn checkout_state(at: &Path, store: Option<&Path>) -> Result<CheckoutState, VcsError> {
+    let missing = Stands::Missing {
+        its_root_too: false,
+    };
     let Some(meta) = metadata_of(at)? else {
         return match store {
             Some(store) if metadata_of(store)?.is_none() => {
                 let store = StoreAt(store.to_path_buf());
                 Ok(of_nothing(Stands::StoreGone { store }))
             }
-            _ => from_its_record(at, store, Stands::Missing),
+            _ => from_its_record(at, store, missing),
         };
     };
     if meta.is_symlink() {
@@ -295,15 +299,16 @@ fn standing(
         stopped = view::recorded_stop(&layout, &On::Detached { at })?;
     }
     let stopped = stopped
-        .map(|stopped| (stopped.kind, stopped.moves_when_done))
-        .or(interrupted.map(|_| (StoppedKind::Other, None)));
+        .map(|stopped| (stopped.kind, StartedBy::ThePerson, stopped.moves_when_done))
+        .or(interrupted.map(|_| (StoppedKind::Other, StartedBy::Rwv, None)));
     let stopped = match stopped {
-        Some((operation, moves)) => {
+        Some((operation, started_by, moves)) => {
             let mut branches_held: Vec<RawRefName> = moves.into_iter().collect();
             branches_held.retain(|branch| Some(branch) != on.as_ref());
             branches_held.extend(branches_a_rebase_takes_along(private_dir)?);
             Some(StoppedIn {
                 operation,
+                started_by,
                 branches_held,
             })
         }
@@ -530,7 +535,12 @@ fn status(
                 compared.insert(path_at(path), conflicted);
             }
             b'?' if record.ends_with(b"/") => {
-                found.insert(path_at(&record[2..]), PathTexts::Repository);
+                found.insert(
+                    path_at(&record[2..]),
+                    PathTexts::Repository {
+                        in_a_files_place: false,
+                    },
+                );
             }
             b'?' => {
                 // A path only taken out of the index has a record of its own too.
@@ -1007,6 +1017,7 @@ mod tests {
         cut_short.holder = "pid 4294967295 host nowhere".to_owned();
         bracket::write_marker(&private_dir, &cut_short, false).unwrap();
         let stopped = checkout_state(dir.path(), None).unwrap().stopped.unwrap();
-        assert_eq!(stopped.operation, StoppedKind::Other);
+        let of_rwvs = (StoppedKind::Other, StartedBy::Rwv);
+        assert_eq!((stopped.operation, stopped.started_by), of_rwvs);
     }
 }

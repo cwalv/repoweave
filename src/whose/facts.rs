@@ -215,9 +215,13 @@ pub enum PathTexts {
         /// An enabled integration declares the name as its tool's output.
         tool_output: bool,
     },
-    /// Another repository, tracked by nobody here: what is in it is told by
-    /// [`RepositoriesInside`] alone.
-    Repository,
+    /// Another repository: what is in it is told by [`RepositoriesInside`]
+    /// alone.
+    Repository {
+        /// Git tracks a file at this path, and takes the repository for a
+        /// change of it.
+        in_a_files_place: bool,
+    },
     /// Something stands there, and why it can't be told what.
     CouldNotRead(String),
 }
@@ -244,6 +248,8 @@ pub(super) enum AtPath<'a> {
     /// As the commit has it, or absent from both.
     AsCommitted,
     Differs(&'a PathTexts),
+    /// In another repository, which stands at this path here.
+    InRepository(&'a str),
     NotLookedAt,
 }
 
@@ -270,15 +276,16 @@ impl Texts {
         }
     }
 
-    /// An ignored folder answers for everything below it.
-    pub(super) fn at(&self, path: &str) -> AtPath<'_> {
-        if let Some(texts) = self.differing.get(path) {
-            return AtPath::Differs(texts);
-        }
+    /// An ignored folder and another repository answer for everything below
+    /// them.
+    pub(super) fn at<'a>(&'a self, path: &'a str) -> AtPath<'a> {
         let above = path.match_indices('/').map(|(end, _)| &path[..end]);
-        for folder in above {
-            if let Some(ignored @ PathTexts::Ignored { .. }) = self.differing.get(folder) {
-                return AtPath::Differs(ignored);
+        for place in above.chain([path]) {
+            match self.differing.get(place) {
+                Some(PathTexts::Repository { .. }) => return AtPath::InRepository(place),
+                Some(ignored @ PathTexts::Ignored { .. }) => return AtPath::Differs(ignored),
+                Some(texts) if place == path => return AtPath::Differs(texts),
+                _ => {}
             }
         }
         match &self.looked_at {
@@ -441,6 +448,7 @@ pub struct StoppedIn {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartedBy {
+    /// Its own record names it, or it's a write of its own that was cut short.
     Rwv,
     ThePerson,
 }

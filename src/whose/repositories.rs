@@ -5,8 +5,9 @@ use super::change::{
     StoreAt, StoreDeed, Thing,
 };
 use super::facts::{
-    AtRemote, BranchMoved, CheckoutState, CommitAt, Folder, GoneRecord, Inside, Landed, Leads,
-    MovedBy, OwnInStore, PathTexts, PlaceOf, Standing, Stands, StartedBy, WorkInside,
+    unread, AtPath, AtRemote, BranchMoved, CheckoutState, CommitAt, Folder, GoneRecord, Inside,
+    Landed, Leads, MovedBy, OwnInStore, Parts, PathTexts, PlaceOf, RepositoriesInside, Standing,
+    Stands, StartedBy, Versions, WhyUnread, WorkInside,
 };
 use super::files::Manner;
 use super::{Doubt, Found, Hold, List, Noted, Persons};
@@ -69,12 +70,11 @@ impl List<'_> {
             CheckoutDeed::Repaired => self.checkout_repaired(found, at),
             CheckoutDeed::MovesWhole => self.place(found, at, false),
             CheckoutDeed::WriteBitsSet => {
-                for (path, texts) in self.all_texts(at)? {
+                for (at, texts) in self.all_texts(found, at)? {
                     if matches!(texts, PathTexts::Compared { hidden, versions }
                         if versions.not_as_committed(*hidden).is_some())
                     {
-                        let path = PathAt::new(at, path);
-                        found.named.push(Noted::StaysWritable(path));
+                        found.named.push(Noted::StaysWritable(at));
                     }
                 }
                 Ok(())
@@ -186,18 +186,20 @@ impl List<'_> {
         }
         self.place(found, at, true)?;
         self.in_use(found, state, true);
-        for (path, texts) in self.all_texts(at)? {
-            if let PathTexts::Compared {
-                hidden: false,
-                versions,
-            } = texts
-            {
-                if !versions.is_untracked() {
-                    let at = PathAt::new(at, path);
+        for (at, texts) in self.all_texts(found, at)? {
+            match texts {
+                PathTexts::Compared {
+                    hidden: false,
+                    versions,
+                } if !versions.is_untracked() => {
                     let manner = Manner::default();
                     let part = self.versions_go(found, &at, versions, false, manner, &everything);
                     found.note(part);
                 }
+                PathTexts::Repository {
+                    in_a_files_place: true,
+                } => found.held.push(Hold::Clone(at.checkout.inside(&at.path))),
+                _ => {}
             }
         }
         Ok(())
@@ -331,10 +333,11 @@ impl List<'_> {
             let_go: self.words.edits_in.contains(at),
             ..Manner::default()
         };
-        for (path, texts) in self.all_texts(at)? {
-            let at = PathAt::new(at, path);
+        let folder = Folder(at.0.clone());
+        for (at, texts) in self.all_texts(found, at)? {
             match texts {
-                PathTexts::Sparse => {}
+                PathTexts::Sparse | PathTexts::CouldNotRead(_) => {}
+                PathTexts::Repository { .. } => self.told_inside(found, &folder, &at),
                 PathTexts::Ignored { tool_output } => {
                     self.ignored_goes_with_its_folder(found, at, *tool_output, leaving);
                 }
@@ -396,7 +399,7 @@ impl List<'_> {
     ) -> Result<(), Doubt> {
         for (held, commit) in &self.only_here(this)?.tips {
             found.persons(
-                let_go || held.kind != HeldKind::CheckedOut,
+                let_go || held.kind == HeldKind::OfOneCheckout,
                 Persons::Commit(held.clone(), commit.clone()),
                 Hold::Commit(held.clone(), commit.clone()),
             );
@@ -404,22 +407,27 @@ impl List<'_> {
         Ok(())
     }
 
-    /// Any edit in it, whoever wrote the file; with the word it goes for good.
+    /// Any edit in it, whoever wrote the file.
     fn edits_hold(&self, found: &mut Found, at: &CheckoutAt, word: bool) -> Result<(), Doubt> {
-        for (path, texts) in self.all_texts(at)? {
-            let PathTexts::Compared { hidden, versions } = texts else {
-                continue;
-            };
-            if let Some(seen) = versions.not_as_committed(*hidden) {
-                let at = PathAt::new(at, path);
-                let hold = Hold::Edit {
-                    at: at.clone(),
-                    seen,
-                };
-                found.persons_for_good(word, Persons::Edit(at), hold);
+        for (at, texts) in self.all_texts(found, at)? {
+            if let PathTexts::Compared { hidden, versions } = texts {
+                edit_holds(found, at, *hidden, versions, word);
             }
         }
         Ok(())
+    }
+
+    /// Another repository at `at` is judged with everything found inside
+    /// `folder`, and is unread where it wasn't found there.
+    fn told_inside(&self, found: &mut Found, folder: &Folder, at: &PathAt) {
+        let place = at.checkout.inside(&at.path);
+        if let Ok(inside) = self.facts.inside.of(folder) {
+            if !inside.0.contains_key(&place) {
+                let why = WhyUnread::CouldNotRead(format!("it says nothing of {place}"));
+                let doubt = unread::<RepositoriesInside>(folder, why);
+                found.unknown.push(doubt.into());
+            }
+        }
     }
 
     pub(super) fn repositories_go_with_their_workweave(
@@ -449,7 +457,7 @@ impl List<'_> {
                 }
                 found.named.push(Noted::CloneGoes(at.clone()));
             } else if leaving == Leaving::WithItsWorkweave {
-                self.repository_goes_with_its_workweave(found, at, inside);
+                self.repository_goes_with_its_workweave(found, folder, at, inside);
             } else {
                 found.held.push(Hold::Clone(at.clone()));
             }
@@ -460,15 +468,16 @@ impl List<'_> {
     fn repository_goes_with_its_workweave(
         &self,
         found: &mut Found,
+        folder: &Folder,
         at: &CheckoutAt,
         inside: &Inside,
     ) {
         let leaving = Leaving::WithItsWorkweave;
         let word = self.words.repositories_inside.contains(at);
         if inside.store_is_inside {
-            self.clone_goes_alone(found, at, &inside.store, leaving, word);
+            self.clone_goes_alone(found, folder, at, &inside.store, leaving, word);
         } else {
-            self.working_tree_goes(found, at, leaving, word);
+            self.working_tree_goes(found, folder, at, leaving, word);
             let commits = self.commits_only_here(found, &Thing::Checkout(at.clone()), word);
             found.note(commits);
         }
@@ -484,20 +493,22 @@ impl List<'_> {
         leaving: Leaving,
         word: bool,
     ) {
-        self.clone_goes_alone(found, home, store, leaving, word);
-        let inside = self.repositories_go(found, &Folder(home.0.clone()), leaving);
+        let folder = Folder(home.0.clone());
+        self.clone_goes_alone(found, &folder, home, store, leaving, word);
+        let inside = self.repositories_go(found, &folder, leaving);
         found.note(inside);
     }
 
     fn clone_goes_alone(
         &self,
         found: &mut Found,
+        folder: &Folder,
         home: &CheckoutAt,
         store: &StoreAt,
         leaving: Leaving,
         word: bool,
     ) {
-        self.working_tree_goes(found, home, leaving, word);
+        self.working_tree_goes(found, folder, home, leaving, word);
         match self.facts.own_in_store.of(store) {
             Ok(own) if *own == OwnInStore::default() => {}
             Ok(own) if leaving == Leaving::WithItsWorkweave => {
@@ -516,6 +527,7 @@ impl List<'_> {
     fn working_tree_goes(
         &self,
         found: &mut Found,
+        folder: &Folder,
         home: &CheckoutAt,
         leaving: Leaving,
         word: bool,
@@ -524,13 +536,19 @@ impl List<'_> {
             Ok(state) => self.in_use(found, state, false),
             Err(unread) => found.unknown.push(unread.into()),
         }
-        let edits = self.edits_hold(found, home, word);
-        found.note(edits);
-        if let Ok(all) = self.all_texts(home) {
-            for (path, texts) in all {
-                if let PathTexts::Ignored { tool_output } = texts {
-                    let at = PathAt::new(home, path);
+        let texts = match self.all_texts(found, home) {
+            Ok(texts) => texts,
+            Err(doubt) => return found.unknown.push(doubt),
+        };
+        for (at, texts) in texts {
+            match texts {
+                PathTexts::Sparse | PathTexts::CouldNotRead(_) => {}
+                PathTexts::Repository { .. } => self.told_inside(found, folder, &at),
+                PathTexts::Ignored { tool_output } => {
                     self.ignored_goes_with_its_folder(found, at, *tool_output, leaving);
+                }
+                PathTexts::Compared { hidden, versions } => {
+                    edit_holds(found, at, *hidden, versions, word);
                 }
             }
         }
@@ -639,7 +657,8 @@ impl List<'_> {
         self.edits_hold(found, at, false)?;
         for (path, brings) in &self.facts.writes.of(at)?.paths {
             let at = PathAt::new(at, path);
-            let is_an_edit = matches!(self.text_at(&at)?, Some(PathTexts::Compared { .. }));
+            let texts = self.facts.texts.of(&at.checkout)?.at(&at.path);
+            let is_an_edit = matches!(texts, AtPath::Differs(PathTexts::Compared { .. }));
             let is_a_clone = matches!(self.facts.standing.of(&at)?, Standing::Repository(_));
             if !is_an_edit || is_a_clone {
                 let part = self.path_written(found, &at, Some(brings), Manner::of(over));
@@ -650,6 +669,17 @@ impl List<'_> {
     }
 }
 
+/// With the word it goes for good.
+fn edit_holds(found: &mut Found, at: PathAt, hidden: bool, versions: &Parts<Versions>, word: bool) {
+    if let Some(seen) = versions.not_as_committed(hidden) {
+        let hold = Hold::Edit {
+            at: at.clone(),
+            seen,
+        };
+        found.persons_for_good(word, Persons::Edit(at), hold);
+    }
+}
+
 fn everything(_: Option<&Region>) -> bool {
     true
 }
@@ -657,9 +687,7 @@ fn everything(_: Option<&Region>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::change::{Change, RecordDeed, RefDeed, Words};
-    use super::super::facts::{
-        Facts, ListedBy, OnRef, OnStore, OnlyHere, Parts, RepositoriesInside,
-    };
+    use super::super::facts::{Facts, ListedBy, OnRef, OnStore, OnlyHere};
     use super::super::fixture::*;
     use super::super::{Doubt, Kept, Seen, Verdict};
     use super::*;
@@ -825,6 +853,28 @@ mod tests {
             one(&facts, checkout(CheckoutDeed::MovesWhole), &no_word()),
             Verdict::Free
         );
+    }
+
+    #[test]
+    fn a_write_of_rwvs_that_was_cut_short_holds_as_an_operation_rwv_stopped() {
+        let mut facts = nothing_in_it();
+        writes_in(&mut facts, &app(), [], []);
+        let mut state = stopped(StartedBy::Rwv);
+        state.stopped.as_mut().unwrap().operation = StoppedKind::Other;
+        facts.state.read(app(), state);
+        for over in [Over::WayBack, Over::Replay] {
+            assert_eq!(one(&facts, moves(over), &no_word()), Verdict::Free);
+        }
+        let cut_short = held([Hold::Stopped(StoppedKind::Other)]);
+        for leaving in LEAVING {
+            assert_eq!(one(&facts, goes(leaving), &every_word()), cut_short);
+        }
+        for deed in [
+            CheckoutDeed::Moves(Over::Aligned),
+            CheckoutDeed::CommitTaken,
+        ] {
+            assert_eq!(one(&facts, checkout(deed), &every_word()), cut_short);
+        }
     }
 
     #[test]
@@ -1163,7 +1213,7 @@ mod tests {
         );
 
         let bisect = HeldAlone {
-            kind: HeldKind::Other,
+            kind: HeldKind::OfOneCheckout,
             name: "refs/bisect/good".to_owned(),
         };
         facts
@@ -1277,6 +1327,62 @@ mod tests {
             one(&from(true), goes(Leaving::MemberDropped), &no_word()),
             held([Hold::Clone(inside())])
         );
+    }
+
+    #[test]
+    fn a_repository_git_tells_as_one_path_is_judged_by_what_is_inside_it() {
+        let there =
+            |in_a_files_place| differing([("clone", PathTexts::Repository { in_a_files_place })]);
+        for in_a_files_place in [true, false] {
+            let mut facts = with_a_clone_inside(WorkInside::Possible, false);
+            facts.texts.read(app(), there(in_a_files_place));
+            assert_eq!(
+                one(&facts, goes(Leaving::WithItsWorkweave), &no_word()),
+                named([Noted::CloneGoes(inside())])
+            );
+            assert_eq!(
+                one(&facts, goes(Leaving::MemberDropped), &every_word()),
+                held([Hold::Clone(inside())])
+            );
+            facts
+                .inside
+                .read(folder(&app()), RepositoriesInside::default());
+            let verdict = one(&facts, goes(Leaving::WithItsWorkweave), &every_word());
+            assert_eq!(doubts(verdict).len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_repository_holds_what_is_handed_to_git_only_where_git_tracks_a_file() {
+        let handed = |in_a_files_place| {
+            let there = PathTexts::Repository { in_a_files_place };
+            let facts = holding([("clone", there)]);
+            one(&facts, checkout(CheckoutDeed::HandedToGit), &every_word())
+        };
+        assert_eq!(handed(true), held([Hold::Clone(inside())]));
+        assert_eq!(handed(false), Verdict::Free);
+    }
+
+    #[test]
+    fn a_path_that_does_not_read_is_unknown_whatever_was_said_and_hides_no_edit() {
+        let unread = || PathTexts::CouldNotRead("permission denied".to_owned());
+        let deeds = || {
+            let mut deeds = LEAVING.map(CheckoutDeed::Goes).to_vec();
+            deeds.push(CheckoutDeed::HandedToGit);
+            deeds.push(CheckoutDeed::WriteBitsSet);
+            deeds
+        };
+        let facts = holding([("secret", unread())]);
+        for deed in deeds() {
+            let verdict = one(&facts, checkout(deed), &every_word());
+            assert_eq!(doubts(verdict).len(), 1);
+        }
+        let facts = holding([("a", whole("old", "old", "mine")), ("secret", unread())]);
+        let Verdict::Held { by, unknown } = one(&facts, goes(Leaving::MemberDropped), &no_word())
+        else {
+            panic!("the edit holds it");
+        };
+        assert_eq!((by, unknown.len()), (vec![edit("a", Seen::Changed)], 1));
     }
 
     #[test]
