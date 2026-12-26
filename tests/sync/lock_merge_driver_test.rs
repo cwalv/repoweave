@@ -279,41 +279,96 @@ fn a_copy_whose_sides_are_not_two_heads_leaves_a_diverged_pin_conflicted() {
     assert!(weave.lock_text().starts_with("<<<<<<< "));
 }
 
-#[test]
-fn a_driver_that_cannot_run_leaves_gits_conflict_and_no_verb_reads_the_side_left_in_the_file() {
-    let weave = Weave::new();
-    let a2 = weave.app_commit("main", "main", "a2");
-    weave.project_branch("feat", "main", |w| w.pin(&a2));
-    weave.project_branch("other", "main", |w| {
-        std::fs::write(w.project().join("notes"), "n\n").unwrap();
-        common::git_in(w.project(), &["add", "notes"]);
-        w.pin(&"d".repeat(40));
-    });
-
-    let out = common::git()
+/// Merge `feat`, which moved `app`, into `other`, which moved it elsewhere,
+/// with `path` as the `PATH` the driver's shell finds `rwv` on.
+fn merge_with_path(weave: &Weave, path: std::ffi::OsString) -> std::process::Output {
+    common::git()
         .args(["merge", "--no-edit", "feat"])
         .current_dir(weave.project())
-        .env("PATH", path_without_rwv())
+        .env("PATH", path)
         .env("GIT_AUTHOR_NAME", "Test")
         .env("GIT_AUTHOR_EMAIL", "test@test.com")
         .env("GIT_COMMITTER_NAME", "Test")
         .env("GIT_COMMITTER_EMAIL", "test@test.com")
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+fn both_sides_moved_app() -> (Weave, String, String) {
+    let weave = Weave::new();
+    let theirs = weave.app_commit("main", "main", "a2");
+    let ours = "d".repeat(40);
+    weave.project_branch("feat", "main", |w| w.pin(&theirs));
+    weave.project_branch("other", "main", |w| w.pin(&ours));
+    (weave, ours, theirs)
+}
+
+#[test]
+fn a_driver_that_finds_no_rwv_leaves_both_pins_marked_and_no_verb_reads_the_lock() {
+    let (weave, ours, theirs) = both_sides_moved_app();
+    let out = merge_with_path(&weave, path_without_rwv());
     assert!(!out.status.success(), "{}", common::cli::describe(&out));
+    assert_eq!(weave.lock_stages(), ["1", "2", "3"]);
+    let text = weave.lock_text();
+    let marks: Vec<&str> = text
+        .lines()
+        .filter(|line| ["<<<<<<<", "=======", ">>>>>>>"].contains(&&line[..line.len().min(7)]))
+        .collect();
     assert_eq!(
-        weave.lock_stages(),
-        ["1", "2", "3"],
-        "git records the conflict in the index"
+        marks,
+        ["<<<<<<< yours", "=======", ">>>>>>> incoming"],
+        "{text}"
     );
-    assert_eq!(
-        weave.pinned(),
-        "d".repeat(40),
-        "git leaves this side in the working file, unmarked: a lock that parses"
-    );
+    assert!(text.contains(&ours) && text.contains(&theirs), "{text}");
     for args in [&["status"][..], &["lock"], &["lock", "--commit"], &["log"]] {
         common::cli::refused(&weave.rwv(args), State::EditsLockUnresolved);
     }
+}
+
+#[test]
+fn a_driver_whose_rwv_stops_before_it_writes_leaves_both_pins_marked() {
+    let (weave, ours, theirs) = both_sides_moved_app();
+    let stub = weave.root.parent().unwrap().join("stub");
+    std::fs::create_dir_all(&stub).unwrap();
+    common::write_executable(&stub.join("rwv"), "#!/bin/sh\nexit 1\n");
+    let rest = path_without_rwv();
+    let path = std::iter::once(stub).chain(std::env::split_paths(&rest));
+    let out = merge_with_path(&weave, std::env::join_paths(path).unwrap());
+    assert!(!out.status.success(), "{}", common::cli::describe(&out));
+    let text = weave.lock_text();
+    assert!(text.contains("<<<<<<< yours"), "{text}");
+    assert!(text.contains(&ours) && text.contains(&theirs), "{text}");
+}
+
+/// The command falls back to git's own merge only where rwv wrote nothing: over
+/// what it wrote, git would set its marks inside rwv's.
+#[test]
+fn a_conflict_rwv_wrote_is_marked_once_and_ends_the_driver_with_3() {
+    let (weave, ours, theirs) = both_sides_moved_app();
+    let out = weave.project_git(&["merge", "--no-edit", "feat"]);
+    assert!(!out.status.success(), "{}", common::cli::describe(&out));
+    let text = weave.lock_text();
+    assert_eq!(text.matches("<<<<<<< ").count(), 1, "{text}");
+    assert_eq!(text.matches(">>>>>>> ").count(), 1, "{text}");
+    assert!(text.contains(&ours) && text.contains(&theirs), "{text}");
+
+    common::git_in(weave.project(), &["merge", "--abort"]);
+    let side = |name: &str, rev: &str| {
+        let file = weave.root.parent().unwrap().join(name);
+        let lock = common::git_in(weave.project(), &["show", &format!("{rev}:rwv.lock")]);
+        std::fs::write(&file, lock).unwrap();
+        file.display().to_string()
+    };
+    let (base, yours) = (side("base", "main"), side("yours", "other"));
+    let incoming = side("incoming", "feat");
+    let driver = |yours: &str| {
+        let out = weave.rwv(&["lock", "--merge-driver", &base, yours, &incoming]);
+        (out.status.code(), common::cli::describe(&out))
+    };
+    let (code, said) = driver(&yours);
+    assert_eq!(code, Some(3), "{said}");
+    let (code, said) = driver("no-such-file");
+    assert_eq!(code, Some(1), "{said}");
 }
 
 // ---------------------------------------------------------------------------
@@ -498,6 +553,51 @@ fn lock_driver_migration() {
         "git's ordinary conflict"
     );
     common::cli::refused(&weave.rwv(&["lock"]), State::EditsLockUnresolved);
+}
+
+#[test]
+fn the_command_an_earlier_release_defined_is_refused_and_migrate_rewrites_it() {
+    let weave = Weave::new();
+    common::git_in(
+        weave.project(),
+        &[
+            "config",
+            "merge.rwv-lock.driver",
+            "rwv lock --merge-driver %O %A %B",
+        ],
+    );
+    let head = common::git_in(weave.project(), &["rev-parse", "HEAD"]);
+    let findings = common::doctor_findings(&weave.root);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.starts_with("unmigrated lock-driver")),
+        "{findings:?}"
+    );
+    common::cli::refused(
+        &weave.rwv(&["lock"]),
+        repoweave::refusal::RefusalKind::Unmigrated,
+    );
+
+    let migrated = weave.rwv(&["doctor", "--migrate"]);
+    assert!(
+        migrated.status.success(),
+        "{}",
+        common::cli::describe(&migrated)
+    );
+    assert_eq!(
+        common::git_in(
+            weave.project(),
+            &["config", "--get", "merge.rwv-lock.driver"]
+        ),
+        common::LOCK_DRIVER_COMMAND
+    );
+    assert_eq!(
+        common::git_in(weave.project(), &["rev-parse", "HEAD"]),
+        head,
+        "the declaration was current, so nothing is committed"
+    );
+    assert!(weave.rwv(&["lock"]).status.success());
 }
 
 #[test]

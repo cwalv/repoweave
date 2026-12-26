@@ -8,17 +8,31 @@ claim that nothing changed in them.
 
 ### Upgrade: from 0.28.2 to this release
 
-Nothing needs to be run. `rwv.toml`, `rwv.lock`, the markers, the workweave index
-and the record of a stopped operation keep the form they have in 0.28.2, and this
-release continues or aborts an operation 0.28.2 stopped. From an earlier release,
-read 0.28.2's Upgrade section first.
+**Run `rwv doctor --migrate` once in each weave, from anywhere in it.** It rewrites
+one line in the git config of each project's clone, the command that merges
+`rwv.lock`: see the first entry below. Until then every verb that writes a project
+refuses there and names that command; nothing is lost by waiting. `rwv.toml`,
+`rwv.lock`, the markers, the workweave index and the record of a stopped operation
+keep the form they have in 0.28.2, and this release continues, once migrated, or
+aborts an operation 0.28.2 stopped. From an earlier release, read 0.28.2's Upgrade section first.
 
 1. **Scripts that pass `--discard-unpublished`.** It now also deletes the edits in submodules and in clones inside a checkout, for good. Take the flag out where that isn't meant.
-2. **Scripts that delete workweaves.** A clone with work in it inside a checkout now refuses, and some build tools leave such clones: see the first entry below. So does any clone or submodule whose remote is a folder on this machine that is not there now, even one nobody worked in. `rwv workweave delete` and `rwv land --retire` refuse too over files of yours in `projects/` beside the project, and over a clone that `rwv doctor --fix` moved aside, until they are gone or `--discard-unrecognized` is given.
+2. **Scripts that delete workweaves.** A clone with work in it inside a checkout now refuses, and some build tools leave such clones: see "a checkout is not removed over a clone inside it" below. So does any clone or submodule whose remote is a folder on this machine that is not there now, even one nobody worked in. `rwv workweave delete` and `rwv land --retire` refuse too over files of yours in `projects/` beside the project, and over a clone that `rwv doctor --fix` moved aside, until they are gone or `--discard-unrecognized` is given.
 3. **Scripts that run `rwv member remove --delete`.** At the primary it now refuses while the `rwv.toml` of any project in the weave cannot be read, and over a clone that a link makes another weave's too; in a workweave, over a full clone in the member's place.
 4. **Scripts that run `rwv cherry-pick`.** Where a file is in the way of a commit it now stops with exit 1, where it left the commit out and exited 0.
 5. **After `rwv adopt`.** The other weave's clone of a member this weave has already now stays on disk. Remove it with the command adopt prints.
-6. **Going back to 0.28.2.** A removal that this release was stopped in has to be finished by this release: 0.28.2 cannot read its record.
+6. **Going back to 0.28.2.** A removal that this release was stopped in has to be finished by this release: 0.28.2 cannot read its record. 0.28.2 refuses in a weave this release has migrated until its own `rwv doctor --migrate` has put the old command back.
+
+### Breaking: a merge that finds no `rwv` marks the conflict in `rwv.lock`
+
+git runs `rwv` to merge `rwv.lock` in a merge you make by hand. Where it found no
+`rwv` on the `PATH`, in a graphical git client for example, it reported a conflict,
+but left your side alone in the file with no conflict marks, and a commit dropped the
+other side's pins. The command in the clone's config now lets git merge the text
+then, so both sides stand between marks. A clone made by an earlier release has the
+old command and is refused as `unmigrated` `lock-driver` until `rwv doctor --migrate`
+rewrites it. `rwv lock --merge-driver` ends with 3 where it left the lock conflicted,
+and with 1 only where it failed.
 
 ### Changed: a checkout is not removed over a clone inside it that holds work
 

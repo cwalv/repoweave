@@ -138,7 +138,8 @@ impl Port {
     }
 
     fn holds(&self, file: &str) -> Option<String> {
-        std::fs::read_to_string(self.lib.join(file)).ok()
+        let text = std::fs::read_to_string(self.lib.join(file)).ok()?;
+        Some(text.replace("\r\n", "\n"))
     }
 }
 

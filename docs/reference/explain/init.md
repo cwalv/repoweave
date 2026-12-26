@@ -48,8 +48,9 @@ a new one. A name inside an existing project's directory refuses
 6. Writes a skeletal `rwv.toml`: a bare `[repositories]` table and the
    top-level `history` `--history` names.
 7. Sets up the lock merge driver: `rwv.lock merge=rwv-lock` in
-   `.gitattributes`, and `merge.rwv-lock.driver` naming `rwv lock
-   --merge-driver %O %A %B` in the project repo's config.
+   `.gitattributes`, and `merge.rwv-lock.driver` in the project repo's config,
+   which runs `rwv lock --merge-driver`, and falls back to the VCS's own text
+   merge (for git, `git merge-file`) where no `rwv` is found.
 8. If `--provider` is given, adds a git remote using the registry's clone URL
    pattern and records it as the project repo's url remote, the remote `rwv
    push` publishes the project repo to.

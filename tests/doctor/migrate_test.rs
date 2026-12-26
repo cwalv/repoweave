@@ -597,7 +597,7 @@ fn the_lock_merge_driver_names_the_bridge_in_its_checkout() {
         .unwrap();
     assert_eq!(
         out.status.code(),
-        Some(1),
+        Some(3),
         "{}",
         common::cli::describe(&out)
     );

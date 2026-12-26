@@ -94,7 +94,7 @@ pub trait MergeDriver: Send + Sync {
     /// definition is read from every scope of configuration the VCS consults.
     ///
     /// For git: `merge` as `check-attr` reads it, `rwv-lock` for `rwv.lock`,
-    /// and `merge.rwv-lock.driver` naming `rwv lock --merge-driver %O %A %B`.
+    /// and `merge.rwv-lock.driver` naming the command this release defines.
     /// `rwv-ours`, a local `merge.rwv-ours.*` entry, or
     /// `merge.rwv-lock.driver` naming another command, is superseded.
     fn state(&self, c: &Checkout) -> Result<LockDriverSetup, VcsError>;
