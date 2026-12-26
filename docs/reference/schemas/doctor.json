@@ -3803,7 +3803,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A registered workweave whose project checkout is gone, no delete begun. Report-only.",
+          "description": "A registered workweave whose project checkout is gone, no delete begun. Auto-fixable.",
           "type": "object",
           "required": [
             "project-checkout-gone"
@@ -3812,11 +3812,10 @@
             "project-checkout-gone": {
               "type": "object",
               "required": [
-                "detail"
+                "project"
               ],
               "properties": {
-                "detail": {
-                  "description": "What stands, and how the checkout is brought back.",
+                "project": {
                   "type": "string"
                 }
               }

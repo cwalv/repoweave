@@ -97,8 +97,8 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`unreadable-workweave-index`](#unreadable-workweave-index) / `newer` | Error | Report-only |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `dangling-parent`, `unregistered-workweave`, `stale-registry-entry` | Warning | Auto-fixable |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `parent-chain-anomaly`, `unregistered-dir`, `foreign-primary`, `foreign-primary-other-workspace`, `unreadable-marker`, `misnamed-dir`, `nested-workweave-dir` | Warning | Report-only |
-| [`workweave-tree-integrity`](#workweave-tree-integrity) / `duplicate-name`, `project-checkout-gone` | Warning | Report-only |
-| [`workweave-tree-integrity`](#workweave-tree-integrity) / `unfinished-delete` | Warning | Auto-fixable |
+| [`workweave-tree-integrity`](#workweave-tree-integrity) / `duplicate-name` | Warning | Report-only |
+| [`workweave-tree-integrity`](#workweave-tree-integrity) / `unfinished-delete`, `project-checkout-gone` | Warning | Auto-fixable |
 | [`workweave-drift`](#workweave-drift) / `missing`, `dangling-link` | Error | Auto-fixable |
 | [`workweave-drift`](#workweave-drift) / `missing-unfetched` | Error | Report-only |
 | [`workweave-drift`](#workweave-drift) / `dangling-link-unfetched` | Error | Report-only by default (`--abandon-lost-pins`) |
@@ -1111,20 +1111,18 @@ where anything unlanded is at stake, and its refusal names what to do.
 
 #### `project-checkout-gone`
 
-**Warning. Report-only.** A registered workweave whose project checkout, `projects/<project>`
+**Warning. Auto-fixable.** A registered workweave whose project checkout, `projects/<project>`
 in it, is gone though no delete of the workweave began: rwv notes one in the workweave
 before it removes anything. Somebody deleted that directory. The members' checkouts and
 every other file stand, and the project's repository still records which commit and branch
-the checkout was on and what was staged there. `--fix` keeps that record. Until the
-checkout is back, the verbs that read the project's `rwv.toml` there fail.
+the checkout was on and what was staged there. Until the checkout is back, the verbs that
+read the project's `rwv.toml` there fail.
 
-**What to do:** run the three commands the finding prints, in their order. They bring the
-checkout back on its branch or commit, with what was staged; an edit that was not staged
-went with the directory. Where `git worktree prune` has dropped the record, the last of
-them fails, and
-`git -C <weave>/projects/<project> worktree add <workweave>/projects/<project> <branch>`
-makes the checkout again as last committed. `rwv workweave delete` drops the record and
-what only it holds, so bring the checkout back first where you may want that.
+**What to do:** `rwv doctor --fix` brings the checkout back from that record as it brings
+back a member's ([`missing`](#missing)). Without a record it makes the checkout on the
+workweave's branch, as last committed; where that branch is gone too, the finding stays, and
+`rwv workweave delete` removes the workweave. That delete drops the record and what only it
+holds, so bring the checkout back first where you may want that.
 
 #### `duplicate-name`
 
@@ -1211,13 +1209,19 @@ the commit, and `rwv update`, after which `rwv land` lands it.
 #### `missing`
 
 **Error. Auto-fixable.** No checkout is at the member's slot: nothing is there,
-or a symlink is, dangling or not. The canonical clone holds the workweave's
-branch or the revision `rwv.lock` pins.
+or a symlink is, dangling or not. The canonical clone holds a record of the
+checkout, the workweave's branch or the revision `rwv.lock` pins.
 
-**What to do:** `rwv doctor --fix` creates the worktree on the workweave's
-branch at its own tip, or at the pinned revision where the branch is gone,
-removing a symlink first and leaving what it points at as it is. No network is
-involved.
+**What to do:** `rwv doctor --fix`, or `rwv update` in the workweave. Where the
+checkout's directory was deleted by hand, the canonical clone still records the
+commit and branch it was on and what was staged there: the checkout comes back
+from that record, its submodules and a stopped rebase or merge with it. Edits
+that were not staged went with the directory. Where its branch has moved or was
+deleted since, and the checkout held more than the branch does, it comes back
+detached at the commit it was on. Without a record that reads, the checkout is
+made on the workweave's branch at its own tip, or at the pinned revision where
+the branch is gone. A symlink is removed first, and what it points at is left as
+it is. No network is involved.
 
 #### `missing-unfetched`
 
@@ -1361,10 +1365,14 @@ A git worktree registration that no longer leads to a worktree.
 
 **Warning. Auto-fixable.** Nothing stands at the registered path.
 
-**What to do:** `rwv doctor --fix` drops the registration. The repair is
-information-preserving by construction: the only state dropped is a pointer to
-a directory that already is not there. A locked registration is left in place
-and still reported.
+**What to do:** `rwv doctor --fix` drops the registration, and with it what was
+staged in that checkout and any commit it was on that no branch has. To have the
+checkout back instead, make its directory again, run `git worktree repair` in the
+repo and `git restore .` in the directory. A locked registration is left in place
+and still reported. The checkout of a member or a project that a workweave still
+lists is never reported here: [`missing`](#missing) or
+[`project-checkout-gone`](#project-checkout-gone) names it, and its fix brings it
+back.
 
 #### `directory-stands`
 

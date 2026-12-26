@@ -643,10 +643,10 @@ fn doctor_fix_finishes_a_killed_delete_of_a_workweave_on_no_branch() {
 }
 
 /// A project checkout somebody deleted is no delete of the workweave cut
-/// short: every file there stands, and the commands doctor prints bring the
-/// checkout back with what only the repo's record of it holds.
+/// short: every file there stands, and the repair brings the checkout back
+/// with what only the repo's record of it holds.
 #[test]
-fn doctor_fix_leaves_a_workweave_whose_project_checkout_somebody_deleted() {
+fn doctor_fix_brings_back_a_project_checkout_somebody_deleted() {
     for on_no_branch in [false, true] {
         let tmp = common::tempdir().unwrap();
         let ws = weave(tmp.path());
@@ -676,19 +676,9 @@ fn doctor_fix_leaves_a_workweave_whose_project_checkout_somebody_deleted() {
         let (_, said) = run(&ws, &["doctor"]);
         assert!(said.contains("project-checkout-gone"), "{said}");
         assert!(!said.contains("unfinished-delete"), "{said}");
-        for _ in 0..2 {
-            let fixed = doctor_fix(&ws);
-            assert!(member.join(".env").exists(), "{fixed}");
-            assert!(fixed.contains("project-checkout-gone"), "{fixed}");
-        }
-
-        let made = common::advised_command(&said, "mkdir -p ");
-        std::fs::create_dir_all(made.trim_start_matches("mkdir -p ")).unwrap();
-        for ends in ["worktree repair", "restore ."] {
-            let advised = said.split('`').find(|span| span.ends_with(ends)).unwrap();
-            let out = common::run_advised(advised, &ws);
-            assert!(out.status.success(), "{advised}: {out:?}");
-        }
+        let fixed = doctor_fix(&ws);
+        assert!(member.join(".env").exists(), "{fixed}");
+        assert!(fixed.contains("brought back"), "{fixed}");
         assert_eq!(stands(&project), before);
         assert_eq!(
             common::read_normalized(project.join("NOTES")),

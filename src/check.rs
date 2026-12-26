@@ -949,9 +949,9 @@ impl CheckViolation {
                 | WorkweaveTreeIntegrityKind::UnreadableMarker { .. }
                 | WorkweaveTreeIntegrityKind::NestedWorkweaveDir { .. }
                 | WorkweaveTreeIntegrityKind::MisnamedDir { .. }
-                | WorkweaveTreeIntegrityKind::DuplicateName { .. }
-                | WorkweaveTreeIntegrityKind::ProjectCheckoutGone { .. } => ReportOnly,
-                WorkweaveTreeIntegrityKind::UnfinishedDelete { .. } => Auto,
+                | WorkweaveTreeIntegrityKind::DuplicateName { .. } => ReportOnly,
+                WorkweaveTreeIntegrityKind::UnfinishedDelete { .. }
+                | WorkweaveTreeIntegrityKind::ProjectCheckoutGone { .. } => Auto,
             },
             CheckViolation::Provenance { sub_kind, .. } => match sub_kind {
                 ProvenanceKind::RemoteUrlMismatch { .. }
@@ -2483,11 +2483,8 @@ pub enum WorkweaveTreeIntegrityKind<P> {
         project: ProjectName,
         workweave_name: WorkweaveName,
     },
-    /// A registered workweave whose project checkout is gone, no delete begun. Report-only.
-    ProjectCheckoutGone {
-        /// What stands, and how the checkout is brought back.
-        detail: String,
-    },
+    /// A registered workweave whose project checkout is gone, no delete begun. Auto-fixable.
+    ProjectCheckoutGone { project: ProjectName },
 }
 
 impl WorkweaveTreeIntegrityKind<PathBuf> {
@@ -2555,7 +2552,7 @@ impl WorkweaveTreeIntegrityKind<PathBuf> {
                 settle,
                 removable: removable.iter().map(|dir| WirePath::of(dir)).collect(),
             },
-            Self::ProjectCheckoutGone { detail } => Wire::ProjectCheckoutGone { detail },
+            Self::ProjectCheckoutGone { project } => Wire::ProjectCheckoutGone { project },
             Self::UnfinishedDelete {
                 project,
                 workweave_name,
@@ -4292,26 +4289,19 @@ fn scan_unreadable_owned_state(ws_root: &Path) -> Vec<CheckViolation> {
         .collect()
 }
 
-fn checkout_gone(ws: &Path, project: &ProjectName, at: &Path) -> String {
-    use crate::vcs::Action::{RelinkCheckouts, WriteRecorded};
-    let vcs = crate::vcs::project_vcs();
-    let line = |action, dir| crate::vcs::spelled_in(vcs.as_ref(), action, dir);
-    format!(
-        "the checkout of project `{project}` is gone, and no delete of this workweave began: \
-         what else is in it stands. `mkdir -p {}`, then `{}`, then `{}` bring it back with the \
-         changes marked for its next commit, from the record the repo has of it while that stands",
-        crate::workspace::quoted(at),
-        line(RelinkCheckouts, &project_dir(ws, project)),
-        line(WriteRecorded, at),
-    )
-}
-
-/// Whether `checkout` is where the project checkout of a standing workweave
-/// belongs.
-fn is_a_workweaves_project(checkout: &Path) -> bool {
-    checkout.ancestors().skip(2).any(|root| {
-        matches!(crate::workspace::WorkweaveMarker::read(root), Ok(Some(marker))
-            if project_dir(root, marker.project()) == checkout)
+/// Whether `checkout` is where a workweave that stands has its project or a
+/// member: its repair makes the checkout again from the store's record of it.
+fn is_a_workweaves_place(checkout: &Path) -> bool {
+    checkout.ancestors().skip(1).any(|root| {
+        let Ok(Some(marker)) = crate::workspace::WorkweaveMarker::read(root) else {
+            return false;
+        };
+        let project = project_dir(root, marker.project());
+        checkout == project
+            || Manifest::from_path(&project.join(Manifest::FILE_NAME)).map_or(true, |manifest| {
+                let mut listed = manifest.iter_repo_paths();
+                listed.any(|repo| checkout == root.join(repo.as_path()))
+            })
     })
 }
 
@@ -4414,7 +4404,7 @@ fn scan_registry_reconciliation(
                                     workweave_name: name.clone(),
                                 },
                                 false => WorkweaveTreeIntegrityKind::ProjectCheckoutGone {
-                                    detail: checkout_gone(ws_root, &project, &checkout),
+                                    project: project.clone(),
                                 },
                             },
                         });
@@ -7000,10 +6990,9 @@ fn scan_gaps(
                     .store(&*vcs, &canonical)
                     .map(|view| view.resolved_tip(&branch))
                     .is_ok_and(|tip| tip.is_some())
-                    || (slot == GapSlot::DanglingLink
-                        && views
-                            .store(&*vcs, &canonical)
-                            .is_ok_and(|view| view.registration(&slot_path).is_some())));
+                    || views
+                        .store(&*vcs, &canonical)
+                        .is_ok_and(|view| view.registration(&slot_path).is_some()));
             gaps.push(MemberGap {
                 workweave: workweave.clone(),
                 workweave_dir: workweave_dir.clone(),
@@ -7850,7 +7839,7 @@ fn scan_state_hygiene(
             .any(|root| CanonicalPath::of(root).contains(&registered))
         {
             *sub_kind = RegistrationDirectoryKind::HeldByOperation;
-        } else if is_a_workweaves_project(worktree_path) {
+        } else if is_a_workweaves_place(worktree_path) {
             continue;
         }
         violations.push(finding);
@@ -8375,9 +8364,9 @@ fn unreached_savepoint_tips(
 /// - [`CheckViolation::StaleCheckoutRegistration`] with
 ///   [`RegistrationDirectoryKind::DirectoryGone`] →
 ///   [`crate::vcs::RegistrationRepair::DropGone`] of its path in
-///   the registering repo. Information-preserving by construction: the only
-///   state dropped is a pointer to a directory that does not exist, and a
-///   locked registration, or one whose directory has come back, is kept.
+///   the registering repo. What was staged there and a commit no branch has
+///   go with it, so a registration of a workweave's own checkout never gets
+///   here; a locked one, or one whose directory has come back, is kept.
 /// - [`CheckViolation::OrphanedStartingState`], either kind → each tip filed
 ///   under the key that no branch reaches when the fix runs is kept as a
 ///   restore point, then every starting state under the key is dropped. This is the
@@ -9298,10 +9287,10 @@ impl CheckViolation {
                     DriftKind::Missing => (
                         "missing checkout",
                         format!(
-                            " — the canonical clone holds the workweave's branch or the \
-                             revision rwv.lock pins; `{fix}` creates the checkout on that \
-                             branch at its own tip, or at that revision where the branch is \
-                             gone"
+                            " — `{fix}` brings the checkout back from the record the \
+                             canonical clone has of it, with the changes marked for its next \
+                             commit, else creates it on the workweave's branch at its own tip, \
+                             or at the revision rwv.lock pins where the branch is gone"
                         ),
                     ),
                     DriftKind::DanglingLink => (
@@ -9702,9 +9691,13 @@ impl CheckViolation {
                         project
                     ),
                     WorkweaveTreeIntegrityKind::UnreadableMarker { detail } => detail.clone(),
-                    WorkweaveTreeIntegrityKind::ProjectCheckoutGone { detail } => {
-                        format!("{}: {detail}", workweave_dir.display())
-                    }
+                    WorkweaveTreeIntegrityKind::ProjectCheckoutGone { project } => format!(
+                        "{}: the checkout of project `{project}` is gone, and no delete of this \
+                         workweave began: what else is in it stands. `{fix}` brings the checkout \
+                         back from the record the project's clone has of it, with the changes \
+                         marked for its next commit, else on the workweave's branch",
+                        workweave_dir.display()
+                    ),
                     WorkweaveTreeIntegrityKind::NestedWorkweaveDir {
                         project,
                         workweave_name,
@@ -12099,6 +12092,25 @@ fn apply_finding_repairs(
                     false
                 }
             },
+
+            CheckViolation::WorkweaveTreeIntegrity {
+                workweave_dir,
+                sub_kind: WorkweaveTreeIntegrityKind::ProjectCheckoutGone { project },
+            } => {
+                let (weave, at) = (ctx.primary_path(), project_dir(workweave_dir, project));
+                match crate::workweave::remake_project_checkout(views, weave, workweave_dir, &at) {
+                    Ok(false) => false,
+                    Ok(true) => {
+                        outln!("[fixed] core: brought back {}", at.display());
+                        true
+                    }
+                    Err(e) => {
+                        let what = format!("could not bring back {}", at.display());
+                        fix_errors.push(crate::integration::IssueMessage::failed(what, &e));
+                        false
+                    }
+                }
+            }
 
             CheckViolation::WorkweaveTreeIntegrity {
                 workweave_dir,

@@ -884,20 +884,21 @@ fn a_gone_registration_kept_under_a_held_workspace_is_reported() {
 fn a_gone_registration_held_by_a_stopped_sync_is_judged_once_the_abort_ends_it() {
     let stopped = stop_a_sync();
     std::fs::remove_dir_all(&stopped.seat.lib).unwrap();
-    let sub_kinds = |out: &Output| -> Vec<String> {
+    let sub_kinds = |out: &Output, kind: &str| -> Vec<String> {
         let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         json["violations"]
             .as_array()
             .unwrap()
             .iter()
-            .filter(|v| v["kind"] == "stale-checkout-registration")
+            .filter(|v| v["kind"] == kind)
             .map(|v| v["sub_kind"].as_str().unwrap_or_default().to_owned())
             .collect()
     };
+    let registration = "stale-checkout-registration";
     rwv(&stopped.primary.root, &["doctor", "--fix"]);
     let kept = rwv(&stopped.primary.root, &["doctor", "--json"]);
     assert_eq!(
-        sub_kinds(&kept),
+        sub_kinds(&kept, registration),
         vec!["held-by-operation"],
         "{}",
         common::cli::describe(&kept)
@@ -918,8 +919,8 @@ fn a_gone_registration_held_by_a_stopped_sync_is_judged_once_the_abort_ends_it()
     );
     let ended = rwv(&stopped.primary.root, &["doctor", "--json"]);
     assert_eq!(
-        sub_kinds(&ended),
-        vec!["directory-gone"],
+        sub_kinds(&ended, "workweave-drift"),
+        vec!["missing"],
         "{}",
         common::cli::describe(&ended)
     );
@@ -928,7 +929,7 @@ fn a_gone_registration_held_by_a_stopped_sync_is_judged_once_the_abort_ends_it()
 
     let after = rwv(&stopped.primary.root, &["doctor", "--json"]);
     assert!(
-        sub_kinds(&after).is_empty(),
+        sub_kinds(&after, registration).is_empty(),
         "{}",
         common::cli::describe(&after)
     );

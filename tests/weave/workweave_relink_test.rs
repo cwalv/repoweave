@@ -73,8 +73,12 @@ impl Weave {
     }
 }
 
+fn run(dir: &Path, args: &[&str]) -> Output {
+    common::rwv().args(args).current_dir(dir).output().unwrap()
+}
+
 fn rwv(dir: &Path, args: &[&str]) -> Output {
-    let out = common::rwv().args(args).current_dir(dir).output().unwrap();
+    let out = run(dir, args);
     assert!(
         out.status.success(),
         "rwv {args:?} in {} failed:\n{}{}",
@@ -89,12 +93,7 @@ fn rwv(dir: &Path, args: &[&str]) -> Output {
 /// standing; a branch ahead of the lock leaves a stale-lock error by design,
 /// so callers judge the state by [`findings`].
 fn doctor_fix(dir: &Path) -> String {
-    let out = common::rwv()
-        .args(["doctor", "--fix"])
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    text(&out)
+    text(&run(dir, &["doctor", "--fix"]))
 }
 
 fn text(out: &Output) -> String {
@@ -282,7 +281,7 @@ fn a_surviving_registration_is_relinked_keeping_head_index_and_branch() {
 
     let fixed = doctor_fix(&w.workweave);
     assert!(
-        fixed.contains("relinked through the registration"),
+        fixed.contains("brought back from the record the canonical clone kept of it"),
         "{fixed}"
     );
 
@@ -408,6 +407,205 @@ fn doctor_fix_restores_a_removed_checkout_whose_branch_moved() {
 #[test]
 fn doctor_fix_restores_a_removed_checkout_whose_branch_did_not_move() {
     follow_doctor_fix(Branch::Unmoved);
+}
+
+// ---------------------------------------------------------------------------
+// What only the canonical clone's record of a gone checkout holds comes back.
+// ---------------------------------------------------------------------------
+
+/// What a person reads of a checkout: its commit, its branch, what is marked
+/// for the next commit.
+fn stands(checkout: &Path) -> (String, String) {
+    (head(checkout), status(checkout))
+}
+
+fn stage(checkout: &Path, file: &str, text: &str) {
+    std::fs::write(checkout.join(file), text).unwrap();
+    common::git_in(checkout, &["add", file]);
+}
+
+/// Prepare a weave, delete its member checkout by hand, let `after` change
+/// what stands, and check what `rwv update`, and in a weave of its own
+/// `rwv doctor --fix`, leave there.
+fn brought_back(prepare: impl Fn(&Weave), after: impl Fn(&Weave), check: impl Fn(&Weave, &str)) {
+    for verb in [&["update"][..], &["doctor", "--fix"]] {
+        let w = Weave::new();
+        prepare(&w);
+        std::fs::remove_dir_all(w.checkout()).unwrap();
+        after(&w);
+        check(&w, &text(&run(&w.workweave, verb)));
+    }
+}
+
+#[test]
+fn what_was_staged_in_a_deleted_checkout_comes_back() {
+    let left_by_a_kill = |w: &Weave| w.checkout().with_file_name(".alpha.rwv-relink");
+    brought_back(
+        |w| stage(&w.checkout(), "new", "staged\n"),
+        |w| {
+            std::fs::create_dir(left_by_a_kill(w)).unwrap();
+            std::fs::write(left_by_a_kill(w).join("new"), "half").unwrap();
+        },
+        |w, said| {
+            assert!(said.contains("brought back from the record"), "{said}");
+            assert_eq!(status(&w.checkout()), format!("## {BRANCH}\nA  new\n"));
+            assert_eq!(
+                common::read_normalized(w.checkout().join("new")),
+                "staged\n"
+            );
+            assert!(!left_by_a_kill(w).exists());
+        },
+    );
+}
+
+#[test]
+fn a_commit_no_branch_has_in_a_deleted_checkout_comes_back() {
+    let commit = std::cell::RefCell::new(String::new());
+    brought_back(
+        |w| {
+            common::git_in(w.checkout(), &["checkout", "--quiet", "--detach"]);
+            commit.replace(w.commit_unlanded());
+        },
+        |_| {},
+        |w, said| {
+            assert!(said.contains("kept of it, detached at"), "{said}");
+            let there = (commit.borrow().clone(), "## HEAD (no branch)\n".to_owned());
+            assert_eq!(stands(&w.checkout()), there, "{said}");
+        },
+    );
+}
+
+/// On the branch where it stands now, what is staged would take back what the
+/// branch gained.
+#[test]
+fn what_was_staged_comes_back_on_its_own_commit_where_the_branch_moved_or_is_gone() {
+    let was = std::cell::RefCell::new(String::new());
+    for gone in [false, true] {
+        brought_back(
+            |w| {
+                was.replace(head(&w.checkout()));
+                stage(&w.checkout(), "new", "staged\n");
+            },
+            |w| {
+                let branch = format!("refs/heads/{BRANCH}");
+                let tree = format!("{branch}^{{tree}}");
+                let beyond = ["commit-tree", "-p", &branch, "-m", "beyond", &tree];
+                let beyond = common::git_in(w.canonical(), &beyond);
+                match gone {
+                    true => common::git_in(w.canonical(), &["update-ref", "-d", &branch]),
+                    false => common::git_in(w.canonical(), &["update-ref", &branch, beyond.trim()]),
+                };
+            },
+            |w, said| {
+                let there = (
+                    was.borrow().clone(),
+                    "## HEAD (no branch)\nA  new\n".to_owned(),
+                );
+                assert_eq!(stands(&w.checkout()), there, "{said}");
+            },
+        );
+    }
+}
+
+#[test]
+fn a_checkout_whose_record_does_not_read_is_made_anew() {
+    brought_back(
+        |w| stage(&w.checkout(), "new", "staged\n"),
+        |w| {
+            let records = w.canonical().join(".git/worktrees");
+            let record = std::fs::read_dir(records).unwrap().next().unwrap().unwrap();
+            std::fs::write(record.path().join("index"), "broken").unwrap();
+        },
+        |w, said| {
+            assert!(said.contains("attached to its branch"), "{said}");
+            assert_eq!(status(&w.checkout()), format!("## {BRANCH}\n"));
+        },
+    );
+}
+
+#[test]
+fn a_submodule_of_a_deleted_checkout_comes_back_with_what_only_it_held() {
+    let was = std::cell::RefCell::new((String::new(), String::new()));
+    let submodule = |w: &Weave| w.checkout().join("vendor/sub");
+    brought_back(
+        |w| {
+            let url = common::file_url(w._tmp.path().join("origins/acme/alpha.git"));
+            let add = ["submodule", "--quiet", "add", &url, "vendor/sub"];
+            let mut args = vec!["-c", "protocol.file.allow=always"];
+            args.extend(add);
+            common::git_in(w.checkout(), &args);
+            common::git_in(w.checkout(), &["commit", "--quiet", "-m", "submodule"]);
+            let commit = ["commit", "--quiet", "--allow-empty", "-m", "only here"];
+            common::git_in(submodule(w), &commit);
+            stage(&submodule(w), "new", "staged\n");
+            was.replace(stands(&submodule(w)));
+        },
+        |_| {},
+        |w, said| {
+            assert_eq!(stands(&submodule(w)), *was.borrow(), "{said}");
+            assert_eq!(
+                common::read_normalized(submodule(w).join("new")),
+                "staged\n"
+            );
+        },
+    );
+}
+
+#[test]
+fn a_rebase_stopped_in_a_deleted_checkout_comes_back_with_its_conflict() {
+    brought_back(
+        |w| {
+            let at = w.checkout();
+            let commit = |text| {
+                stage(&at, "README", text);
+                common::git_in(&at, &["commit", "--quiet", "-m", text]);
+            };
+            common::git_in(&at, &["checkout", "--quiet", "-b", "other"]);
+            commit("theirs");
+            common::git_in(&at, &["checkout", "--quiet", BRANCH]);
+            commit("mine");
+            let mut rebase = common::git();
+            let stopped = rebase.current_dir(&at).args(["rebase", "other"]).output();
+            assert!(!stopped.unwrap().status.success());
+        },
+        |_| {},
+        |w, said| {
+            let conflict = common::read_normalized(w.checkout().join("README"));
+            assert!(conflict.contains("<<<<<<<"), "{said}\n{conflict}");
+            let resolved = common::git_in(w.checkout(), &["rebase", "--abort"]);
+            assert_eq!(
+                status(&w.checkout()),
+                format!("## {BRANCH}\n"),
+                "{resolved}"
+            );
+        },
+    );
+}
+
+/// Neither a repair of records alone, nor one in the primary beside a workweave
+/// whose disk is away, drops what a record holds.
+#[test]
+fn a_repair_drops_no_record_of_a_checkout_that_can_come_back() {
+    let w = Weave::new();
+    let beside = ["workweave", "create", "--project", "demo", "away"];
+    rwv(&w.primary, &beside);
+    let sibling = w.workweave.with_file_name("demo--away");
+    let elsewhere = w._tmp.path().join("unplugged");
+    stage(&common::under(&sibling, MEMBER), "new", "away\n");
+    let was = stands(&common::under(&sibling, MEMBER));
+    std::fs::rename(&sibling, &elsewhere).unwrap();
+    stage(&w.checkout(), "new", "staged\n");
+    std::fs::remove_dir_all(w.checkout()).unwrap();
+
+    let records_only = ["doctor", "--fix", "--kind", "stale-checkout-registration"];
+    run(&w.primary, &records_only);
+    let said = doctor_fix(&w.primary);
+
+    let there = format!("## {BRANCH}\nA  new\n");
+    assert_eq!(status(&w.checkout()), there, "{said}");
+    assert!(!sibling.exists());
+    std::fs::rename(&elsewhere, &sibling).unwrap();
+    assert_eq!(stands(&common::under(&sibling, MEMBER)), was);
 }
 
 // ---------------------------------------------------------------------------

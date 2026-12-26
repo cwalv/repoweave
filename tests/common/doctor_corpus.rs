@@ -781,14 +781,7 @@ pub fn corpus() -> Vec<CheckViolation> {
         CheckViolation::WorkweaveTreeIntegrity {
             workweave_dir: path("/ws/.workweaves/proj--feat-a"),
             sub_kind: WorkweaveTreeIntegrityKind::ProjectCheckoutGone {
-                detail: "the checkout of project `proj` is gone, and no delete of this \
-                         workweave began: what else is in it stands. \
-                         `mkdir -p /ws/.workweaves/proj--feat-a/projects/proj`, then \
-                         `git -C /ws/projects/proj worktree repair`, then \
-                         `git -C /ws/.workweaves/proj--feat-a/projects/proj restore .` bring \
-                         it back with the changes marked for its next commit, from the record \
-                         the repo has of it while that stands"
-                    .into(),
+                project: ProjectName::new("proj").unwrap(),
             },
         },
         CheckViolation::WorkweaveTreeIntegrity {

@@ -204,7 +204,8 @@ pub enum RegistrationRepair<'a> {
     /// directory is away, from being dropped.
     ReleaseHold { checkout: &'a Path },
     /// Point `checkout` back at the store's record of it, where the store
-    /// has one. HEAD, index and files are kept as they stand.
+    /// has one. HEAD, index and files are kept as they stand; where nothing
+    /// stands at its path, its files are those the index has.
     Reattach { checkout: &'a Path },
     /// Register `checkout`, a directory of files whose link to a store
     /// resolves nowhere, on `branch`: created at `create_at` when given,
@@ -227,9 +228,10 @@ pub enum RegistrationRepair<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Repaired {
     Done,
-    /// [`RegistrationRepair::DropGone`] left the registration.
+    /// The registration was left as it is, a held one by
+    /// [`RegistrationRepair::Reattach`] too where nothing stands at its path.
     Left(RegistrationPrune),
-    /// [`RegistrationRepair::Reattach`] found no record of the checkout.
+    /// [`RegistrationRepair::Reattach`] found no record of the checkout that reads.
     NoRecord,
 }
 

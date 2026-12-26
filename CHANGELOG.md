@@ -44,7 +44,9 @@ the primary no longer holds and no remote has refuses, and is named.
 `git switch <branch>` in a workweave's submodule no longer finds a branch that only the
 primary has; `git switch --detach <commit>` still reaches its commits. Workweaves made
 before keep the wrong remote branches until `git fetch --prune` is run in their
-submodules.
+submodules. `rwv sync` now moves a workweave's submodule back with its member where the
+commit the submodule stands on is on a published branch; before, it left the submodule
+there and named the line that moves it.
 
 ### Fixed: `rwv setup claude` never leaves half a settings file
 
@@ -62,8 +64,19 @@ a `rwv workweave delete` cut short, though every member stood, and `rwv doctor -
 deleted the whole workweave. It refused over edits, untracked files and commits, but a
 file git ignores, such as a `.env`, went without a word. Only a workweave that rwv
 itself had begun to delete is finished now. For the other, `rwv doctor` says what is
-gone (`project-checkout-gone`) and prints the commands that bring it back, at the commit
-it was on and with what was staged there, and `--fix` takes nothing away.
+gone (`project-checkout-gone`), and `--fix` brings the folder back, at the commit it was on
+and with what was staged there.
+
+### Fixed: a member's checkout you deleted by hand comes back with what was staged in it
+
+Where a member's folder in a workweave was deleted by hand, `rwv update`, which `rwv
+status` names for it, and `rwv doctor --fix` made the checkout anew from its branch. What
+had been staged there went without a word, and so did a commit made on no branch and the
+work in its submodules, though git still had all of it. The checkout now comes back as it
+was: at its commit, on its branch or on none, with what was staged, its submodules, and a
+rebase or merge that had stopped. Edits that were not staged went with the folder. Where
+the branch moved or was deleted in the meantime and the checkout held more, it comes back
+detached at the commit it was on.
 
 ### Fixed: `rwv abort` takes back all of a `rwv member move` that was killed
 

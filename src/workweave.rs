@@ -1675,17 +1675,15 @@ pub(crate) struct Materialized {
     pub(crate) files: Option<FilePlacement>,
     /// What survived in the canonical clone for it, and so what was done.
     pub(crate) relink: Relink,
-    /// The workweave's ephemeral branch it is on; none where the member sits
-    /// detached at its pin.
-    pub(crate) branch: Option<EphemeralRefName>,
+    pub(crate) branch: Option<RawRefName>,
 }
 
 /// How [`materialize_member`] gave a workweave its member's worktree, decided
 /// by what the canonical clone still held for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Relink {
-    /// The clone still registered the checkout; only its link was rewritten,
-    /// so HEAD, index and files are as they were.
+    /// The clone still registered the checkout: HEAD and index are as they
+    /// were, and the files too, or where none stood, those the index has.
     Repaired,
     /// The workweave's branch survived and the checkout was put on it where
     /// it stands.
@@ -1698,16 +1696,20 @@ impl Materialized {
     /// What was done, for a line naming the checkout before it.
     pub(crate) fn summary(&self) -> String {
         let at = self.at.id().short();
-        let Some(branch) = &self.branch else {
-            return format!("detached at {at}");
+        let on = match &self.branch {
+            Some(branch) => format!("on `{branch}`"),
+            None => "detached".to_owned(),
         };
-        match self.relink {
-            Relink::Repaired => format!(
-                "relinked through the registration the canonical clone kept, on `{branch}` at \
-                 {at}"
+        match (self.relink, &self.branch) {
+            (Relink::Repaired, _) => format!(
+                "brought back from the record the canonical clone kept of it, {on} at {at}, with \
+                 the changes marked for its next commit"
             ),
-            Relink::Attached => format!("attached to its branch `{branch}` at its own tip {at}"),
-            Relink::Created => format!("on branch `{branch}`, created at {at}"),
+            (_, None) => format!("detached at {at}"),
+            (Relink::Attached, Some(branch)) => {
+                format!("attached to its branch `{branch}` at its own tip {at}")
+            }
+            (Relink::Created, Some(branch)) => format!("on branch `{branch}`, created at {at}"),
         }
     }
 }
@@ -1719,13 +1721,14 @@ impl Materialized {
 ///
 /// What the canonical clone still holds decides how, and no ref is moved or
 /// deleted to get there:
-/// - a registration of the slot: the link is repaired;
+/// - a registration of the slot: the link is repaired, or the directory made
+///   again as recorded;
 /// - the workweave's ephemeral branch: the worktree is attached to it at its
 ///   own tip, which may hold commits the lock does not;
 /// - neither: the branch is created at `start`.
 ///
-/// A registration whose directory is gone is dropped first, unless it is
-/// locked. A dangling checkout keeps its files: they are registered in place.
+/// A registration that does not read and whose directory is gone is dropped
+/// first, unless it is locked. A dangling checkout keeps its files: they are registered in place.
 /// A link standing at the slot holds no checkout: it is removed first, and
 /// what it points at is left as it is.
 ///
@@ -1781,24 +1784,30 @@ pub(crate) fn materialize_member(
         .flat(),
     );
     let in_place = is_dangling_link(&dest);
-    if in_place {
-        let reattached = views.repair_registrations(
-            vcs,
-            &canonical,
-            crate::vcs::RegistrationRepair::Reattach { checkout: &dest },
-        );
+    let made = |at, files, relink, branch| {
+        crate::settle::settle(vcs, &dest, role)?;
+        let recurse = recurse_submodules;
+        populate_member_submodules(vcs, views, &dest, repo_path, role, recurse, "rwv: ");
+        Ok(Materialized {
+            at,
+            files,
+            relink,
+            branch,
+        })
+    };
+    if in_place || policy == BranchPolicy::Restore && dest.symlink_metadata().is_err() {
+        let recorded = crate::vcs::RegistrationRepair::Reattach { checkout: &dest };
+        let reattached = views.repair_registrations(vcs, &canonical, recorded);
         if reattached.with_context(|| format!("cannot relink {repo_path}"))?
             == crate::vcs::Repaired::Done
         {
-            return Ok(Materialized {
-                at: views.head(vcs, &dest)?,
-                files: None,
-                relink: Relink::Repaired,
-                branch: Some(branch),
-            });
+            let branch = views.on(vcs, &dest)?.branch().cloned();
+            return made(views.head(vcs, &dest)?, None, Relink::Repaired, branch);
         }
-    } else if drop_gone(vcs, views, &canonical, &dest)?
-        == crate::vcs::Repaired::Left(RegistrationPrune::Locked)
+    }
+    if !in_place
+        && drop_gone(vcs, views, &canonical, &dest)?
+            == crate::vcs::Repaired::Left(RegistrationPrune::Locked)
     {
         crate::refuse!(
             RefusalKind::WorkweaveDrift,
@@ -1833,22 +1842,7 @@ pub(crate) fn materialize_member(
             key,
         )
         .with_context(|| format!("cannot materialize {repo_path}"))?;
-        crate::settle::settle(vcs, &dest, role)?;
-        populate_member_submodules(
-            vcs,
-            views,
-            &dest,
-            repo_path,
-            role,
-            recurse_submodules,
-            "rwv: ",
-        );
-        return Ok(Materialized {
-            at,
-            files,
-            relink: Relink::Created,
-            branch: None,
-        });
+        return made(at, files, Relink::Created, None);
     }
 
     let store = store_behind(vcs, views, &canonical);
@@ -1886,22 +1880,7 @@ pub(crate) fn materialize_member(
             .with_context(|| format!("creating the linked checkout of {repo_path} failed"))?;
         files
     };
-    crate::settle::settle(vcs, &dest, role)?;
-    populate_member_submodules(
-        vcs,
-        views,
-        &dest,
-        repo_path,
-        role,
-        recurse_submodules,
-        "rwv: ",
-    );
-    Ok(Materialized {
-        at,
-        files,
-        relink,
-        branch: Some(branch),
-    })
+    made(at, files, relink, Some(raw))
 }
 
 /// Register the files standing at `dest` as a worktree on `branch`: attached
@@ -4913,7 +4892,9 @@ pub(crate) fn remake_own_removed(
     }
     let mut pending = Vec::new();
     for RemovedCheckout { dir, .. } in &removed {
-        if !dir.exists() && remake_project_checkout(views, ctx, dir)? {
+        if !dir.exists()
+            && remake_project_checkout(views, ctx.primary_path(), ctx.active_path(), dir)?
+        {
             eprintln!(
                 "rwv {verb}: made again the checkout {} this operation had removed",
                 dir.display()
@@ -4936,14 +4917,15 @@ pub(crate) fn remake_own_removed(
     Ok(pending)
 }
 
-/// Make again the project checkout of the workweave `ctx` stands in, where
-/// `dir` is it, on the workweave's branch where it stands; whether it was.
-fn remake_project_checkout(
+/// Make again the project checkout of the workweave at `seat`, where `dir` is
+/// it, as the project's clone in the weave at `primary` records it, else on the
+/// workweave's branch where it stands; whether it was.
+pub(crate) fn remake_project_checkout(
     views: &crate::views::Views,
-    ctx: &crate::workspace::WorkspaceContext,
+    primary: &Path,
+    seat: &Path,
     dir: &Path,
 ) -> anyhow::Result<bool> {
-    let seat = ctx.active_path();
     let Some(marker) = crate::workspace::WorkweaveMarker::read(seat)? else {
         return Ok(false);
     };
@@ -4951,11 +4933,15 @@ fn remake_project_checkout(
     if CanonicalPath::of(&project_dir(seat, &project)) != CanonicalPath::of(dir) {
         return Ok(false);
     }
-    let Some(name) = workweave_name_for_path(ctx.primary_path(), &project, seat)? else {
+    let Some(name) = workweave_name_for_path(primary, &project, seat)? else {
         return Ok(false);
     };
     let vcs = project_vcs();
-    let store = project_dir(ctx.primary_path(), &project);
+    let store = project_dir(primary, &project);
+    let recorded = crate::vcs::RegistrationRepair::Reattach { checkout: dir };
+    if views.repair_registrations(vcs.as_ref(), &store, recorded)? == crate::vcs::Repaired::Done {
+        return Ok(true);
+    }
     let branch = EphemeralRefName::mint(
         &WorkweaveId {
             project: project.clone(),

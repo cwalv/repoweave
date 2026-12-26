@@ -47,10 +47,6 @@ pub enum Action {
     ShowEdits,
     /// Remove the linked checkout at the path.
     RemoveCheckout(Arg),
-    /// Link each recorded checkout whose directory stands to the store again.
-    RelinkCheckouts,
-    /// Write each tracked file as it is marked for the next commit.
-    WriteRecorded,
     /// Publish `at` to `remote` as its branch `branch`.
     PushAs {
         remote: Arg,
@@ -177,8 +173,6 @@ impl Action {
             Action::CommitEdits => "commit the edits",
             Action::ShowEdits => "list the checkout's edits",
             Action::RemoveCheckout(_) => "remove the linked checkout",
-            Action::RelinkCheckouts => "link the recorded checkouts to the store again",
-            Action::WriteRecorded => "write the files as marked for the next commit",
             Action::PushAs { .. } => "publish the commit to the remote as the branch",
             Action::PublishTo(_) => "make the remote where branches publish",
             Action::AddRemote { .. } => "add the remote",

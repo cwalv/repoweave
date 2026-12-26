@@ -478,7 +478,7 @@ const ALLOWLIST: &[Allowed] = &[
             The fourth site is RegistrationRepair::DropGone, WITHOUT \
             `--force`, only after it read the registration as unlocked and \
             found nothing at its path, so git drops the administrative entry \
-            alone. Its callers are workweave::drop_gone (materialize_member \
+            alone. Its callers are workweave::drop_gone (materialize_member, where nothing in the registration reads or its branch holds all of it, \
             and create_workweave, for the slot they are about to fill, and \
             prune_registrations_under, for registrations at or inside a \
             directory its caller removed or never made, and the rollback of \
@@ -496,6 +496,24 @@ const ALLOWLIST: &[Allowed] = &[
             created empty in the same call, only when the `git worktree add \
             --no-checkout` into it failed. It holds nothing but what that add \
             wrote; the checkout being registered is never under it.",
+    },
+    Allowed {
+        file: "git/linked.rs",
+        pattern: "\"checkout\"",
+        count: 1,
+        callers: &[],
+        justification: "write_out: writes each file in conflict, with its \
+            conflict, into the directory a checkout deleted by hand is made \
+            again in, which holds nothing but what this call wrote.",
+    },
+    Allowed {
+        file: "git/linked.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "bring_back: detaches the HEAD of a checkout whose \
+            directory is gone at the commit its own log names last, where its \
+            branch stands elsewhere or nowhere. `--no-deref`: no branch moves.",
     },
     Allowed {
         file: "git/linked.rs",

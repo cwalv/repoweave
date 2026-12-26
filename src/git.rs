@@ -1872,7 +1872,8 @@ impl GitVcs {
             .map(|r| r.path())
             .find(|registration| {
                 std::fs::read_to_string(registration.join("gitdir")).is_ok_and(|named| {
-                    same_location(&registration.join(printed_path(named.trim())), &link)
+                    let named = registration.join(printed_path(named.trim()));
+                    CanonicalPath::of(&named) == CanonicalPath::of(&link)
                 })
             }))
     }
@@ -2930,8 +2931,6 @@ impl Vcs for GitVcs {
             Action::CommitEdits => "commit --all -m <message>".to_owned(),
             Action::ShowEdits => "status".to_owned(),
             Action::RemoveCheckout(dir) => format!("worktree remove {}", words(&[dir])),
-            Action::RelinkCheckouts => "worktree repair".to_owned(),
-            Action::WriteRecorded => "restore .".to_owned(),
             Action::PushAs { remote, at, branch } => {
                 format!("push {} {at}:refs/heads/{branch}", words(&[remote]))
             }

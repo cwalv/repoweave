@@ -550,9 +550,7 @@ fn finish_create(
         let registration =
             GitVcs::registration_dir(run_in, dir)?.ok_or_else(|| refused(dir, Why::Moved))?;
         std::fs::create_dir_all(dir).map_err(io(format!("failed to create {}", dir.display())))?;
-        let link = store_path_in(dir);
-        std::fs::write(&link, format!("gitdir: {}\n", registration.display()))
-            .map_err(io(format!("failed to write {}", link.display())))?;
+        link(&registration, dir)?;
     }
     if head_of(dir).as_ref() != Some(at) || branch_of(dir) != marker.start.on {
         return Err(refused(dir, Why::Moved));
@@ -729,9 +727,10 @@ pub(super) fn repair(run_in: &Path, repair: RegistrationRepair<'_>) -> Result<Re
             let Some(registration) = registration else {
                 return Ok(Repaired::NoRecord);
             };
-            let link = store_path_in(checkout);
-            std::fs::write(&link, format!("gitdir: {}\n", registration.display()))
-                .map_err(io(format!("failed to write {}", link.display())))?;
+            if checkout.symlink_metadata().is_err() {
+                return bring_back(&registration, checkout);
+            }
+            link(&registration, checkout)?;
             let checkout_arg = GitArg::from_path(checkout, "worktree path")?;
             GitVcs::run(
                 Argv::from(["worktree", "repair"]).path(&checkout_arg),
@@ -758,13 +757,95 @@ pub(super) fn repair(run_in: &Path, repair: RegistrationRepair<'_>) -> Result<Re
     }
 }
 
+fn link(git_dir: &Path, dir: &Path) -> Result<(), VcsError> {
+    let link = store_path_in(dir);
+    std::fs::write(&link, format!("gitdir: {}\n", git_dir.display()))
+        .map_err(io(format!("failed to write {}", link.display())))
+}
+
+/// Make `checkout`, whose directory is gone, again as `registration` records
+/// it. It moves into place whole: a kill before leaves only the record.
+fn bring_back(registration: &Path, checkout: &Path) -> Result<Repaired, VcsError> {
+    if registration.join("locked").exists() {
+        return Ok(Repaired::Left(RegistrationPrune::Locked));
+    }
+    let git = |args: &[&str]| in_store(registration, registration, args);
+    let head = git(&["rev-parse", "--verify", "-q", "HEAD^{commit}"]).ok();
+    let log = std::fs::read_to_string(registration.join("logs/HEAD")).unwrap_or_default();
+    let logged = log.lines().last().and_then(|line| line.split(' ').nth(1));
+    let logged = logged.filter(|at| git(&["cat-file", "-e", &format!("{at}^{{commit}}")]).is_ok());
+    let has_index = registration.join("index").is_file() && git(&["ls-files", "-u"]).is_ok();
+    if !has_index || head.is_none() && logged.is_none() {
+        return Ok(Repaired::NoRecord);
+    }
+    // The index was made on the commit logged last, which the branch may have left since.
+    let is_on_branch = git(&["symbolic-ref", "-q", "HEAD"]).is_ok();
+    if let Some(at) = logged.filter(|at| is_on_branch && head.as_deref() != Some(at)) {
+        if super::module_stores(&registration.join("modules")).is_empty()
+            && git(&["diff-index", "--cached", "--quiet", at]).is_ok()
+            && git(&["merge-base", "--is-ancestor", at, "HEAD"]).is_ok()
+        {
+            return Ok(Repaired::NoRecord);
+        }
+        git(&["update-ref", "--no-deref", "HEAD", at])?;
+    }
+    let staging = staging_beside(checkout);
+    if staging.exists() {
+        crate::workweave::remove_tree_outlasting_child_handles(&staging)
+            .map_err(io(format!("failed to remove {}", staging.display())))?;
+    }
+    write_out(registration, &CanonicalPath::of(checkout), &staging)?;
+    crate::workweave::outlasting_child_handles(|| std::fs::rename(&staging, checkout))
+        .map_err(io(format!("failed to create {}", checkout.display())))?;
+    Ok(Repaired::Done)
+}
+
+/// Write into `dir`, which is to stand at `at`, the files `git_dir` has marked
+/// for the next commit, and link it; the same for each submodule kept there.
+fn write_out(git_dir: &Path, at: &CanonicalPath, dir: &Path) -> Result<(), VcsError> {
+    std::fs::create_dir_all(dir).map_err(io(format!("failed to create {}", dir.display())))?;
+    let git = |args: &[&str]| in_store(git_dir, dir, args);
+    git(&["checkout-index", "--all", "--quiet"])?;
+    let no_hooks = format!("core.hooksPath={}", git_dir.display());
+    for path in git(&["diff", "--name-only", "--diff-filter=U", "-z"])?.split_terminator('\0') {
+        let path = format!(":(literal){path}");
+        // Git writes no conflict where one side deleted the file.
+        let _ = git(&["-c", &no_hooks, "checkout", "--merge", "--", &path]);
+    }
+    link(git_dir, dir)?;
+    for store in super::module_stores(&git_dir.join("modules")) {
+        let files = GitVcs::run_trimmed(["config", "--file", "config", "core.worktree"], &store);
+        let stood = CanonicalPath::of(
+            &store.join(super::printed_path(files.as_deref().unwrap_or_default())),
+        );
+        let within = stood.as_path().strip_prefix(at.as_path());
+        if let Some(dir) = within.ok().map(|w| dir.join(w)).filter(|dir| dir.is_dir()) {
+            write_out(&store, &stood, &dir)?;
+        }
+    }
+    Ok(())
+}
+
+fn in_store(git_dir: &Path, files: &Path, args: &[&str]) -> Result<String, VcsError> {
+    let (dir, tree) = (git_dir.to_string_lossy(), files.to_string_lossy());
+    let env = [("GIT_DIR", &*dir), ("GIT_WORK_TREE", &*tree)];
+    let out = GitVcs::run_bytes_in(args, files, &[], &env)?;
+    Ok(String::from_utf8_lossy(&out).trim_end().to_owned())
+}
+
+/// Where what then moves to `checkout` is built, on its filesystem.
+fn staging_beside(checkout: &Path) -> PathBuf {
+    let leaf = checkout.file_name().unwrap_or_default();
+    checkout.with_file_name(format!(".{}.rwv-relink", leaf.to_string_lossy()))
+}
+
 fn register_in_place(
     store: &Path,
     checkout: &Path,
     branch: &RawRefName,
     create_at: Option<&ResolvedRevisionId>,
 ) -> Result<(), VcsError> {
-    let (Some(parent), Some(leaf)) = (checkout.parent(), checkout.file_name()) else {
+    let Some(leaf) = checkout.file_name() else {
         return Err(io(format!("{} names no directory", checkout.display()))(
             std::io::Error::from(std::io::ErrorKind::InvalidInput),
         ));
@@ -772,7 +853,7 @@ fn register_in_place(
     // `git worktree add` will not register a directory that already holds
     // files, so the registration is made on an empty sibling under the
     // same leaf name and its link moved into `checkout`.
-    let staging = parent.join(format!(".{}.rwv-relink", leaf.to_string_lossy()));
+    let staging = staging_beside(checkout);
     let staged = staging.join(leaf);
     std::fs::create_dir(&staging).map_err(io(format!(
         "failed to create {} to register {}",

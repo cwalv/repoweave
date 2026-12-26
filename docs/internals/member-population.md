@@ -391,14 +391,16 @@ the link pointed at is never touched. The slot of a member the workweave's
   checkout is gone or whose worktree link dangles (`workweave-drift`
   `missing` and `dangling-link`, and `rwv update` in the workweave). It acts on
   what the canonical clone still holds: a registration of the slot is
-  reattached (`RegistrationRepair::Reattach`, git's `worktree repair`);
+  reattached (`RegistrationRepair::Reattach`, git's `worktree repair`), and
+  where the slot is empty its files are written from the registration's index;
   else the workweave's branch is checked out where it stands
   (`BranchPolicy::Restore` in `birth_ephemeral_worktree`, or
   `RegistrationRepair::RegisterInPlace` for a slot that keeps its files); else the
   branch is created at the start revision. A
   `dependency` or `reference` member is relinked detached at the start revision
-  and takes no branch. A stale
-  registration of a removed slot is dropped first
+  and takes no branch. A
+  registration of a removed slot that does not read, or whose branch moved on
+  holding all it had, is dropped first
   (`RegistrationRepair::DropGone`), never a locked one. No branch is
   deleted or moved on any of these paths.
 - **Existing checkouts.** A `reference` checkout made before read-only
