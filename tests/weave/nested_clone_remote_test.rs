@@ -517,6 +517,39 @@ fn served(weave: &Weave, nest: &Path, bare: &Path) {
     reach_origin_through(nest, &serves);
 }
 
+/// The server saves the file as it answers.
+#[test]
+fn a_file_saved_outside_the_checkouts_while_a_remote_is_asked_is_judged_too() {
+    let flagged = "rwv workweave delete seat --discard-unrecognized";
+    for line in ["rwv workweave delete seat", "rwv land --retire", flagged] {
+        for file in ["notes.md", "projects/notes.md"] {
+            let (weave, nest, hub) = with_a_hub();
+            common::git_in(&nest, &["update-ref", "-d", "refs/remotes/origin/main"]);
+            let (saved, serves) = (weave.seat.join(file), weave.outside().join("serves"));
+            let answers = format!("exec git upload-pack {}\n", in_sh(&hub));
+            let saves = format!("echo mine > {}\n{answers}", in_sh(&saved));
+            std::fs::write(&serves, saves).unwrap();
+            reach_origin_through(&nest, &serves);
+            let retires = line == "rwv land --retire";
+            let at = [weave.primary(), &weave.seat][usize::from(retires)];
+            let mut out = common::run_advised(line, at);
+            let said = describe(&out);
+            assert!(
+                said.contains("nothing declares disposable") && said.contains(file),
+                "{said}"
+            );
+            if line != flagged {
+                weave.stays(&out, &saved, &["unrecognized-root-entries"]);
+                std::fs::rename(&saved, weave.outside().join("kept")).unwrap();
+                std::fs::write(&serves, answers).unwrap();
+                let rerun = said.split('`').find(|words| words.starts_with("rwv "));
+                out = common::run_advised(rerun.unwrap(), at);
+            }
+            weave.goes(&out);
+        }
+    }
+}
+
 /// One heard that the server dropped the branch; the other last fetched it.
 #[test]
 fn what_one_clone_last_fetched_does_not_overrule_what_the_server_answers_another() {

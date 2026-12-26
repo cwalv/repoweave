@@ -316,6 +316,9 @@ the folder at the root it is in. A folder with no file in it goes wherever it is
 the `.DS_Store` file that the Mac's Finder writes no longer refuses anywhere there,
 where one at the root or beside a member did.
 
+They are judged a second time after remotes were asked, which can take 20 seconds: a
+file you save there meanwhile refuses too, where it went without a word.
+
 ### Fixed: `rwv member remove --delete` over a full clone in a workweave refuses before it writes
 
 Where a full clone stood in a workweave in place of the member's linked checkout,

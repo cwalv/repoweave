@@ -6331,20 +6331,23 @@ fn delete_workweave_inner_at(
         }
     }
     refusals.into_result_beside(read)?;
-    let root = match workweave_dir.exists() {
-        true => judge_root_entries(&workweave_dir, project, &manifest),
-        false => RootJudgment::default(),
-    };
-    let discarding = discard_unrecognized.is_some();
-    if !discarding && !root.is_empty() {
-        return Err(refuse_unrecognized_entries(
+    let judged_root = || {
+        let root = match workweave_dir.exists() {
+            true => judge_root_entries(&workweave_dir, project, &manifest),
+            false => RootJudgment::default(),
+        };
+        if discard_unrecognized.is_some() || root.is_empty() {
+            return Ok(root);
+        }
+        Err(refuse_unrecognized_entries(
             &workweave_dir,
             name,
             &root,
             &deleter,
             rerun,
-        ));
-    }
+        ))
+    };
+    judged_root()?;
     let let_go = judge_nested_stores(
         views,
         ws_root,
@@ -6428,6 +6431,8 @@ fn delete_workweave_inner_at(
     } else {
         Vec::new()
     };
+    // What came while remotes were asked is judged too.
+    let root = judged_root()?;
     for plan in &discards {
         for clone in &plan.clones {
             eprintln!(
