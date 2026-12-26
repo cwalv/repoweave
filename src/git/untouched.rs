@@ -49,6 +49,8 @@ fn output(args: &[&str], dir: &Path, input: &[u8]) -> Result<Output, VcsError> {
         .args(Argv::from(args.iter().copied()))
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
+        // A git too old for that fetches, but by no protocol.
+        .env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_CEILING_DIRECTORIES", ceiling.as_str())
         .current_dir(dir)
         .stdin(Stdio::piped())
@@ -975,4 +977,36 @@ fn tips_of(
         tips.push((held(HeldKind::OfOneCheckout, name), commit));
     }
     Ok(tips)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::bracket;
+    use super::*;
+    use crate::vcs::Operation;
+
+    #[test]
+    fn a_write_of_rwvs_that_was_cut_short_is_told_as_stopped() {
+        let dir = crate::tempdir().unwrap();
+        let init = ["init", "-q", "--initial-branch=main"];
+        git_command()
+            .args(init)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(checkout_state(dir.path(), None).unwrap().stopped, None);
+
+        let private_dir = dir.path().join(".git");
+        let start = bracket::Standpoint {
+            on: None,
+            tip: None,
+        };
+        let at = CommitId::parse(&"0".repeat(40)).unwrap();
+        let intent = bracket::Intent::Detach { at };
+        let mut cut_short = bracket::Marker::new(Operation::Advance, None, start, intent);
+        cut_short.holder = "pid 4294967295 host nowhere".to_owned();
+        bracket::write_marker(&private_dir, &cut_short, false).unwrap();
+        let stopped = checkout_state(dir.path(), None).unwrap().stopped.unwrap();
+        assert_eq!(stopped.operation, StoppedKind::Other);
+    }
 }

@@ -559,6 +559,12 @@ mod tests {
         write(&feat, "b", "edited again\n");
         git(&feat, &["update-index", "--assume-unchanged", "b"]);
         write(&feat, "a", "a\n");
+        let watcher = weave.root.path().join("watcher");
+        crate::write_executable(&watcher, "#!/bin/sh\necho ran >> \"$0.log\"\n");
+        git(
+            &feat,
+            &["config", "core.fsmonitor", watcher.to_str().unwrap()],
+        );
 
         let before = everything_below(weave.root.path());
         weave.linked().unwrap();
@@ -833,9 +839,28 @@ mod tests {
             .join("objects")
             .join(&id[..2])
             .join(&id[2..]);
+        let lender = weave.root.path().join("lender");
+        let clone = ["clone", "-q", "--no-local", "clone"];
+        git(
+            weave.root.path(),
+            &[&clone[..], &[lender.to_str().unwrap()]].concat(),
+        );
+        git(
+            &lender,
+            &["config", "uploadpack.allowAnySHA1InWant", "true"],
+        );
         std::fs::remove_file(object).unwrap();
+        let config = |key, value| git(&weave.clone_dir(), &["config", key, value]);
+        config("remote.lender.url", lender.to_str().unwrap());
+        config("remote.lender.promisor", "true");
+        config("core.repositoryFormatVersion", "1");
+        config("extensions.partialClone", "lender");
+
+        let before = everything_below(weave.root.path());
         let differing = weave.differing();
         assert!(matches!(differing["a"], PathTexts::CouldNotRead(_)));
+        assert_eq!(everything_below(weave.root.path()), before);
+        assert_eq!(git(&weave.feat(), &["cat-file", "blob", &id]), "a");
     }
 
     #[test]
@@ -1007,6 +1032,11 @@ mod tests {
             assert!(only.tips.is_empty(), "{name} holds it: {only:?}");
             git(&weave.clone_dir(), &["update-ref", "-d", name]);
         }
+        let other = weave.root.path().join("other");
+        let add = ["worktree", "add", "-q", "--detach", other.to_str().unwrap()];
+        git(&weave.clone_dir(), &[&add[..], &[lost.as_str()]].concat());
+        assert!(weave.only_here(&this).unwrap().tips.is_empty());
+        git(&other, &["switch", "-q", "--detach", "main"]);
         for name in ["refs/bisect/bad", "refs/rwv/backup/feat/rebased-0123"] {
             git(&weave.clone_dir(), &["update-ref", name, lost.as_str()]);
             let only = weave.only_here(&this).unwrap();
