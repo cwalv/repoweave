@@ -14,9 +14,11 @@ release continues or aborts an operation 0.28.2 stopped. From an earlier release
 read 0.28.2's Upgrade section first.
 
 1. **Scripts that pass `--discard-unpublished`.** It now also deletes the edits in submodules and in clones inside a checkout, for good. Take the flag out where that isn't meant.
-2. **Scripts that delete workweaves.** A clone with work in it inside a checkout now refuses, and some build tools leave such clones: see the first entry below. So does any clone or submodule whose remote is a folder on this machine that is not there now, even one nobody worked in.
-3. **After `rwv adopt`.** The other weave's clone of a member this weave has already now stays on disk. Remove it with the command adopt prints.
-4. **Going back to 0.28.2.** A removal that this release was stopped in has to be finished by this release: 0.28.2 cannot read its record.
+2. **Scripts that delete workweaves.** A clone with work in it inside a checkout now refuses, and some build tools leave such clones: see the first entry below. So does any clone or submodule whose remote is a folder on this machine that is not there now, even one nobody worked in. `rwv workweave delete` and `rwv land --retire` refuse too over files of yours in `projects/` beside the project, and over a clone that `rwv doctor --fix` moved aside, until they are gone or `--discard-unrecognized` is given.
+3. **Scripts that run `rwv member remove --delete`.** At the primary it now refuses while the `rwv.toml` of any project in the weave cannot be read, and over a clone that a link makes another weave's too; in a workweave, over a full clone in the member's place.
+4. **Scripts that run `rwv cherry-pick`.** Where a file is in the way of a commit it now stops with exit 1, where it left the commit out and exited 0.
+5. **After `rwv adopt`.** The other weave's clone of a member this weave has already now stays on disk. Remove it with the command adopt prints.
+6. **Going back to 0.28.2.** A removal that this release was stopped in has to be finished by this release: 0.28.2 cannot read its record.
 
 ### Changed: a checkout is not removed over a clone inside it that holds work
 
