@@ -2323,6 +2323,8 @@ fn act(
         .as_ref()
         .map(|owner| crate::backup::made_by(views, owner, sync.ctx.active_path()))
         .unwrap_or_default();
+    let keep = |owner| crate::backup::keep_left_out(views, owner, sync.ctx.active_path());
+    owner.as_ref().map_or(Ok(()), keep)?;
     settle_takes(sync, take_in, &pre_manifest, output)?;
     crate::landing_claim::LandingClaim::release_held_by(
         sync.vcs.as_ref(),

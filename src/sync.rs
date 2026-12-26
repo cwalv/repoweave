@@ -10448,6 +10448,7 @@ fn landed_into(
 
 fn run_retire(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     let views = &ctx.views;
+    keep_left_out(ctx)?;
     drop_rebased_backups(ctx);
     crate::test_pause::point("retire");
     let emit_text = ctx.handler.emit_text();
@@ -10615,6 +10616,9 @@ fn retire_feature_in_primary(ctx: &OpContext<'_>) -> anyhow::Result<()> {
 
 fn cleanup(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     let views = &ctx.views;
+    if !ctx.retire {
+        keep_left_out(ctx)?;
+    }
     // Savepoint refs (`refs/rwv/pre-op/*`) live in the shared clone refdb, not
     // in any worktree, so `git update-ref -d` from ANY live worktree of the
     // same clone drops the shared ref. Crucially, in the `land --retire`
@@ -10815,6 +10819,12 @@ pub(crate) fn release_records_in(
             let _ = views.release(&*vcs, &dir, &key, crate::vcs::RecordRelease::All);
         }
     }
+}
+
+fn keep_left_out(ctx: &OpContext<'_>) -> anyhow::Result<()> {
+    let owner = op_state::read_owner(&ctx.owner_workspace_dir)?;
+    let keep = |owner| crate::backup::keep_left_out(&ctx.views, owner, &ctx.cwd_workspace_dir);
+    owner.as_ref().map_or(Ok(()), keep)
 }
 
 /// Drop the `rebased` restore points the landing journaled, once it has landed,

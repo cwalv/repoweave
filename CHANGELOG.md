@@ -394,6 +394,26 @@ answered stays as you left it, uncommitted.
 If an earlier release told you "its change is already here", check that the change
 is on the branch before you delete what you picked from.
 
+### Fixed: a commit left out where a sync or landing stopped is named and kept
+
+Where `rwv sync` or `rwv land` stopped at a conflict and you typed `git reset
+--hard` or `git rebase --skip` there, `--continue` went on without that commit and
+ended as done. It didn't say so, and nothing held the commit any more; with `rwv land
+--retire` its branch was gone as well. The operation still goes on without it, as
+git's own `rebase --continue` does, but it now keeps the branch as it was in a
+restore point that outlives the operation and the workweave. One line for each repo
+names the commits left out, the restore point and the command that brings them
+back. A commit that changes nothing, or whose change the branch you took in has
+already, gets no line. Where the restore point cannot be written, on a full disk
+say, the operation stops, and `--continue` ends it once there is room.
+
+If an earlier release did this to you, git may still have the commit. In the
+workspace you typed it in, `git reflog` lists it for as long as that workweave
+stands. After that, `git fsck --unreachable --no-reflogs` in the primary weave's
+clone of the repo lists it until git cleans up, which it does after two weeks at
+the earliest unless you ask for it sooner; `git show <commit>` shows you which one
+it is, and `git branch <name> <commit>` keeps it.
+
 ## 0.28.2
 
 ### Upgrade: from 0.28.0 or 0.28.1 to this release

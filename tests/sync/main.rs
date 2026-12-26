@@ -34,6 +34,7 @@ mod land_memberless_project_test;
 mod land_reports_resume_test;
 mod land_test;
 mod late_added_member_test;
+mod left_out_at_a_stop_test;
 mod lock_by_name_test;
 mod lock_commit_whole_file_test;
 mod lock_merge_driver_test;

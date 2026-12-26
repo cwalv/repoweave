@@ -62,7 +62,9 @@ rewrites a branch, rwv keeps the branch's tip as a `rebased` restore point, whic
 follows. The restore point of a branch that was never published goes when the operation
 completes, since the rebased commits then hold its work; where carrying a dependent
 along drops one of its commits, the restore point stays, since no rebased commit holds that
-work. The restore point of a published branch stays until it is republished: its push then
+work. Where a commit was left out at a stop, its conflict resolved by dropping it, a plain
+restore point of the tip is kept that outlives the operation and the branch, and the operation
+names the commit, the restore point and the command that brings the commit back. The restore point of a published branch stays until it is republished: its push then
 shows diverged, and `rwv sync` and `rwv push` print `rwv push --overwrite <repo>`,
 leased to the tip the restore point holds, as the way to republish it. Once that push lands,
 the restore point goes. A machine that did not make the rebase sees only the ordinary choices

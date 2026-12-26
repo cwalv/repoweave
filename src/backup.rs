@@ -7,7 +7,7 @@
 //! in every project of the weave, not only the one the verb runs in.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use schemars::JsonSchema;
@@ -17,12 +17,14 @@ use crate::add_remove::find_project;
 use crate::cli::consent::DroppingKeptVersionsConsent;
 use crate::diagnosis::State;
 use crate::manifest::{Manifest, ProjectName, RepoOperand, RepoPath};
+use crate::op_state::OwnerRecord;
 use crate::parallel::OutputMode;
 use crate::pins::{live_pins, LivePin};
 use crate::vcs::{
     project_vcs, vcs_for, Backup, BackupHeld, BackupKept, BackupWitness, CommitId, DestroyProof,
     HeldState, ListedBackup, Operation, RemoteTracking, RestorePointMark, Vcs, VcsError,
 };
+use crate::views::Views;
 use crate::workspace::{project_dir, WorkspaceContext};
 
 pub const BACKUP_SCHEMA_URL: &str = crate::schema_url::schema_url!("restore-point");
@@ -1297,6 +1299,65 @@ pub(crate) fn made_by(
         });
     }
     made
+}
+
+/// Name what the replays of `op` left out and no commit they took in makes, and
+/// keep it in a restore point that outlives the op and the branch.
+pub(crate) fn keep_left_out(views: &Views, op: &OwnerRecord, root: &Path) -> anyhow::Result<()> {
+    use crate::vcs::{spelled_in, Action, BackupSource, RawRefName};
+    use crate::{feature_sync::patch_equivalents as twins, remap::changes_nothing_but_the_lock};
+    let target = op.target.as_ref().map_or(root, |target| target.as_path());
+    for crate::op_state::Keyed { intent: r, key } in op.keyed_rebases() {
+        let Some((dir, vcs)) = op_checkout(op, root, &r.repo) else {
+            continue;
+        };
+        let vcs = vcs.as_ref();
+        let rewrites = crate::take_in::rewrites(vcs, views, &dir, &key);
+        let mut none = rewrites.ok().flatten().map_or(vec![], |r| r.map);
+        none.retain(|(_, now)| now.is_none());
+        if none.is_empty() {
+            continue;
+        }
+        let there = twins(vcs, views, &dir, &r.from, &r.onto).map_or(vec![], |found| found.matched);
+        let store = views.store_handle(vcs, &dir)?;
+        let (mut left, mut ids) = (Vec::new(), Vec::new());
+        for (id, _) in none {
+            let is_lock = changes_nothing_but_the_lock(vcs, views, &dir, &id, None);
+            if is_lock.unwrap_or(false) || there.iter().any(|(twin, _)| *twin == id) {
+                continue;
+            }
+            let commit = store.history().commit(&id).ok().flatten();
+            if let Some(commit) = commit.filter(|c| c.parents.len() == 1) {
+                left.push(format!("{} {:?}", id.short(), commit.summary));
+                ids.push(id.to_string());
+            }
+        }
+        if left.is_empty() {
+            continue;
+        }
+        let branch = BackupSource::Branch(RawRefName::new(&r.branch));
+        let kept = views.store_write(vcs, &dir, |store, _| store.keep(&branch, &r.from, None));
+        let kept = kept.context(
+            "the operation did its work, but could not keep a commit its rebase left out; once it \
+             can, `--continue` ends the operation",
+        )?;
+        let at = op_checkout(op, target, &r.repo).map_or(dir.clone(), |(at, _)| at);
+        let (ids, of_merges, into) = (ids.join(" "), false, None);
+        let copy = Action::CopyCommits {
+            ids: "<ids>",
+            of_merges,
+            into,
+        };
+        eprintln!(
+            "rwv: {}: the rebase left out {}, and no commit here makes the same change by itself; \
+             restore point {} keeps it, and this brings it back: {}",
+            RepoOperand::of(&r.repo, &op.project),
+            left.join(", "),
+            kept.backup().name,
+            spelled_in(vcs, copy, &at).replace("<ids>", &ids),
+        );
+    }
+    Ok(())
 }
 
 /// Drop `rebased` restore points an op journaled, once nothing needs them: its
