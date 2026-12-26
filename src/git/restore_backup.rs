@@ -1404,7 +1404,8 @@ fn sole_home_by_mark(mark: Option<RestorePointMark>) -> bool {
             | RestorePointMark::Aborted
             | RestorePointMark::AbortedWorkingCopy
             | RestorePointMark::KeptBeforeRestore
-            | RestorePointMark::SetAsideTakenBack,
+            | RestorePointMark::SetAsideTakenBack
+            | RestorePointMark::Generated,
         )
         | None => false,
     }

@@ -2,7 +2,7 @@
 //! it said may go.
 
 use crate::manifest::RepoPath;
-use crate::vcs::{BackupName, CommitId, RawRefName, RemoteHandle};
+use crate::vcs::{BackupName, CommitId, RawRefName, RemoteHandle, RestorePointMark};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
@@ -58,10 +58,20 @@ pub struct BranchAt {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RefAt {
     Branch(BranchAt),
-    Tag { store: StoreAt, tag: RawRefName },
+    Tag {
+        store: StoreAt,
+        tag: RawRefName,
+    },
     RemoteCopy(RemoteBranchAt),
-    RestorePoint { store: StoreAt, name: BackupName },
-    Other { store: StoreAt, spelled: String },
+    RestorePoint {
+        store: StoreAt,
+        name: BackupName,
+        mark: Option<RestorePointMark>,
+    },
+    Other {
+        store: StoreAt,
+        spelled: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -133,8 +143,10 @@ pub enum Change {
 /// What brings the text that is written over a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Over {
-    /// A switch, a fast-forward, a checkout aligned to its pin, a restore.
-    Forward,
+    /// A switch, a checkout aligned to its pin, or paths restored.
+    Aligned,
+    /// A verb that composes, where the branch has nothing of its own.
+    FastForward,
     /// A rebase, a merge or a pick, which git lets write over ignored files.
     Replay,
     /// The way back to before an operation, which keeps all it takes off.
@@ -156,8 +168,9 @@ pub enum Leaving {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathDeed {
     WritesOver(Over),
-    /// A tool writes it, going on from the file as it stands.
+    /// A tool or an integration writes the whole of it.
     ToolWrites,
+    /// This path alone goes, not the folder around it.
     Goes,
     IntoCommit(Takes),
     OutOfCommits,
@@ -167,13 +180,12 @@ pub enum PathDeed {
 /// How much of a file a commit takes in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Takes {
+    /// All of it, which only a file rwv reads as its input may do.
     AsItStands,
     /// Only what the verb itself was asked to change.
     OwnChange,
     /// What a tool wrote; the facts are those from before it ran.
-    ToolOutput {
-        ran_in_this_run: bool,
-    },
+    ToolOutput { ran_in_this_run: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,7 +200,10 @@ pub enum RegionDeed {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryDeed {
+    /// Something of rwv's belongs under its name.
     WritesOver,
+    /// Its text goes on in the project, and a link takes its place.
+    TakenIn,
     Goes,
     GoesWithItsRoot,
 }
@@ -199,16 +214,29 @@ pub enum CheckoutDeed {
     Moves(Over),
     /// Its files are brought to where its branch already stands.
     CatchesUp,
+    /// Git rebases or merges in it, which it refuses over a tracked edit
+    /// anywhere.
+    HandedToGit,
+    /// It's put on its project's branch, away from the one it's on.
     LeavesItsBranch,
+    /// It moves on from a commit it stands on with no branch.
+    LeavesItsCommit,
+    /// A commit is made on it, or the one it stands on is recorded.
+    CommitTaken,
     Goes(Leaving),
-    /// It's made where it's missing, or made right where it stands.
+    /// It's made where it's missing.
     Repaired,
     MovesWhole,
+    WriteBitsSet,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreDeed {
-    Goes(Leaving),
+    /// `home` is the checkout whose folder it lies in, and goes with it.
+    Goes {
+        home: CheckoutAt,
+        leaving: Leaving,
+    },
     MovesWhole,
 }
 
@@ -216,12 +244,25 @@ pub enum StoreDeed {
 pub enum InsideDeed {
     /// A submodule goes to the commit its parent now records.
     Follows(Over),
+    /// The person switched following off.
+    StaysBehind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefDeed {
-    Moves { to: CommitId },
+    Moves,
+    /// Something else takes its name, or its remote dropped it.
+    GivesWay,
+    Renamed,
+    /// A landing puts commits on top of `tip`, which the target's `pin` isn't
+    /// at.
+    BuiltOn {
+        tip: CommitId,
+        pin: RegionAt,
+    },
     Goes,
+    /// The restore point of a branch's rebase, which keeps nothing for good.
+    GoesWithItsBranch,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,15 +272,25 @@ pub enum RemoteDeed {
     Goes { tip: CommitId },
 }
 
+/// How the text of a record reads that is about to be written anew.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordText {
+    Reads,
+    Unreadable,
+    FromANewerRwv,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordDeed {
-    WrittenAnew,
+    WrittenAnew(RecordText),
     Goes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigDeed {
-    Set,
+    Set {
+        a_value_stands: bool,
+    },
     /// The verb was asked to change this very value.
     AskedFor,
     Repaired,
@@ -266,8 +317,13 @@ impl Change {
         matches!(
             self,
             Self::Checkout(_, CheckoutDeed::Goes(_))
-                | Self::Store(_, StoreDeed::Goes(_))
-                | Self::Ref(_, _)
+                | Self::Checkout(_, CheckoutDeed::LeavesItsCommit)
+                | Self::Store(_, StoreDeed::Goes { .. })
+                | Self::Ref(
+                    _,
+                    RefDeed::Moves | RefDeed::GivesWay | RefDeed::Goes | RefDeed::GoesWithItsBranch
+                )
+                | Self::RemoteBranch(_, RemoteDeed::Overwritten { .. } | RemoteDeed::Goes { .. })
                 | Self::Record(RecordAt::Checkout(_), RecordDeed::Goes)
         )
     }
@@ -286,6 +342,10 @@ pub struct Words {
     pub refs: BTreeSet<RefAt>,
     pub remote_tips: BTreeSet<RemoteTipAt>,
     pub records: BTreeSet<RecordAt>,
+    /// Links of theirs where a checkout belongs.
+    pub links: BTreeSet<CheckoutAt>,
+    /// Restore points that are the only home of a version rwv kept.
+    pub only_homes: BTreeSet<RefAt>,
 }
 
 impl PathAt {
@@ -361,6 +421,20 @@ impl fmt::Display for RemoteTipAt {
     }
 }
 
+impl fmt::Display for RefAt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Branch(at) => at.fmt(f),
+            Self::Tag { store, tag } => write!(f, "tag {tag} in {store}"),
+            Self::RemoteCopy(at) => at.fmt(f),
+            Self::RestorePoint { store, name, .. } => {
+                write!(f, "restore point {name} in {store}")
+            }
+            Self::Other { store, spelled } => write!(f, "{spelled} in {store}"),
+        }
+    }
+}
+
 impl fmt::Display for Thing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -370,13 +444,7 @@ impl fmt::Display for Thing {
             Self::Checkout(at) => write!(f, "the checkout {at}"),
             Self::Store(at) => write!(f, "the clone {at}"),
             Self::Inside(at) => write!(f, "the repository {at}"),
-            Self::Ref(RefAt::Branch(at)) => at.fmt(f),
-            Self::Ref(RefAt::Tag { store, tag }) => write!(f, "tag {tag} in {store}"),
-            Self::Ref(RefAt::RemoteCopy(at)) => at.fmt(f),
-            Self::Ref(RefAt::RestorePoint { store, name }) => {
-                write!(f, "restore point {name} in {store}")
-            }
-            Self::Ref(RefAt::Other { store, spelled }) => write!(f, "{spelled} in {store}"),
+            Self::Ref(at) => at.fmt(f),
             Self::RemoteBranch(at) => at.fmt(f),
             Self::Record(RecordAt::Checkout(at)) => write!(f, "the record of {at}"),
             Self::Record(RecordAt::Branch { project, name }) => {

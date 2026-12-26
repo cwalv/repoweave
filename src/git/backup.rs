@@ -21,6 +21,7 @@ const SET_ASIDE_PREFIX: &str = "set-aside-";
 const SET_ASIDE_TAKEN_BACK_PREFIX: &str = "set-aside-taken-back-";
 const CARRY_PREFIX: &str = "carry-";
 const KEPT_BEFORE_RESTORE_PREFIX: &str = "kept-before-restore-";
+const GENERATED_PREFIX: &str = "generated-";
 const ABORTED_SLOT: &str = "aborted";
 const ABORTED_WORKING_COPY_SLOT: &str = "aborted-working-copy";
 
@@ -40,6 +41,7 @@ fn id_text(mark: Option<RestorePointMark>, hex: &str) -> String {
         Some(RestorePointMark::SetAsideTakenBack) => format!("{SET_ASIDE_TAKEN_BACK_PREFIX}{hex}"),
         Some(RestorePointMark::Carry) => format!("{CARRY_PREFIX}{hex}"),
         Some(RestorePointMark::KeptBeforeRestore) => format!("{KEPT_BEFORE_RESTORE_PREFIX}{hex}"),
+        Some(RestorePointMark::Generated) => format!("{GENERATED_PREFIX}{hex}"),
         Some(RestorePointMark::Aborted) => ABORTED_SLOT.to_owned(),
         Some(RestorePointMark::AbortedWorkingCopy) => ABORTED_WORKING_COPY_SLOT.to_owned(),
     }
@@ -78,6 +80,8 @@ fn mark_of(id: &str) -> Option<RestorePointMark> {
         Some(RestorePointMark::Carry)
     } else if id.starts_with(KEPT_BEFORE_RESTORE_PREFIX) {
         Some(RestorePointMark::KeptBeforeRestore)
+    } else if id.starts_with(GENERATED_PREFIX) {
+        Some(RestorePointMark::Generated)
     } else {
         None
     }
@@ -482,7 +486,11 @@ mod tests {
     fn a_mark_is_part_of_the_name_and_is_read_back() {
         let p = repo();
         let tip = commit(p.path(), "work");
-        let every = [None, Some(RestorePointMark::Rebased)];
+        let every = [
+            None,
+            Some(RestorePointMark::Rebased),
+            Some(RestorePointMark::Generated),
+        ];
         for mark in every {
             GitVcs::write_backup_ref(p.path(), &feature("b"), &tip, mark).unwrap();
         }

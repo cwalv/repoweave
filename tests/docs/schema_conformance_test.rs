@@ -678,6 +678,12 @@ fn backup_corpus() -> Vec<(&'static str, Value)> {
                                 Some(RestorePointMark::Carry),
                                 false,
                             ),
+                            backup(
+                                "main/generated-555555555555",
+                                '5',
+                                Some(RestorePointMark::Generated),
+                                false,
+                            ),
                         ],
                     },
                     RepoRestorePointsOutput {
@@ -1629,6 +1635,10 @@ fn status_backups() -> Vec<repoweave::backup::RepoRestorePointsOutput> {
             backup(
                 "main/carry-444444444444",
                 Some(repoweave::vcs::RestorePointMark::Carry),
+            ),
+            backup(
+                "main/generated-555555555555",
+                Some(repoweave::vcs::RestorePointMark::Generated),
             ),
         ],
     }]

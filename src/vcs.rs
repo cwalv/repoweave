@@ -1480,7 +1480,19 @@ pub enum RefRestorePlan {
 
 /// What a restore point says about the step that made it. An ordinary restore point says
 /// nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum RestorePointMark {
     /// Made before a rebase rewrote the branch.
@@ -1503,6 +1515,8 @@ pub enum RestorePointMark {
     /// The whole state before a carry, naming its plan; or what a carry's
     /// finish replaced.
     Carry,
+    /// A generated file as it stood before it was written over.
+    Generated,
 }
 
 /// What a restore point backs up.

@@ -4,7 +4,7 @@
 //! be read, and it was read and there is nothing. The first two are
 //! [`Unread`], and only the third is an answer.
 
-use super::change::{BranchAt, CheckoutAt, PathAt, RegionAt, RemoteTipAt, RootAt, StoreAt, Thing};
+use super::change::{CheckoutAt, PathAt, RefAt, RegionAt, RemoteTipAt, RootAt, StoreAt, Thing};
 use crate::naming::ProjectName;
 use crate::vcs::{CommitId, HeldAlone, RawRefName, RemoteHandle, StoppedKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -105,7 +105,7 @@ pub struct Facts {
     pub inside: Answers<RepositoriesInside>,
     pub only_here: Answers<OnlyHere>,
     pub on_store: Answers<OnStore>,
-    pub on_branch: Answers<OnBranch>,
+    pub on_ref: Answers<OnRef>,
     pub at_remote: Answers<AtRemote>,
     pub landed: Answers<Landed>,
     pub root_entries: Answers<RootEntries>,
@@ -149,7 +149,8 @@ impl Digest {
     }
 }
 
-/// A file as one text, or with rwv's parts told from the person's.
+/// A file as one text, or with rwv's parts told from the person's. A part
+/// rwv would add and that isn't there yet stands there with no text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Parts<T> {
     Whole(T),
@@ -418,10 +419,13 @@ pub enum Stands {
     CloneInstead {
         store: StoreAt,
     },
+    /// A link, to something that isn't this member's checkout.
     Link {
         to: PathBuf,
     },
-    Missing,
+    Missing {
+        its_root_too: bool,
+    },
     StoreGone {
         store: StoreAt,
     },
@@ -431,7 +435,14 @@ pub enum Stands {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoppedIn {
     pub operation: StoppedKind,
+    pub started_by: StartedBy,
     pub branches_held: Vec<RawRefName>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartedBy {
+    Rwv,
+    ThePerson,
 }
 
 impl Fact for CheckoutState {
@@ -505,7 +516,9 @@ impl Fact for RepositoriesInside {
 }
 
 /// The commits that nothing of a person's holds but this, once everything in
-/// `beside` is gone too.
+/// `beside` is gone too. The commit a parent records for a submodule is held by
+/// the parent. A checkout's own commit, on no branch, is
+/// [`HeldKind::CheckedOut`](crate::vcs::HeldKind::CheckedOut).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OnlyHere {
     pub beside: BTreeSet<Thing>,
@@ -538,16 +551,18 @@ impl Fact for OnStore {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct OnBranch {
+pub struct OnRef {
     pub landing_into_it: Vec<RawRefName>,
+    /// Those that have it checked out, or stopped in an operation that moves
+    /// it in the end.
     pub checkouts: Vec<CheckoutAt>,
-    /// The live locks that pin a commit only this branch holds.
+    /// The live locks that pin a commit only this holds.
     pub pinned_by: Vec<(String, CommitId)>,
 }
 
-impl Fact for OnBranch {
+impl Fact for OnRef {
     const ASKS: Question = Question::WhatStandsOnIt;
-    type Of = BranchAt;
+    type Of = RefAt;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -586,7 +601,7 @@ pub enum Landed {
 
 impl Fact for Landed {
     const ASKS: Question = Question::WhetherItLanded;
-    type Of = BranchAt;
+    type Of = RefAt;
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -599,8 +614,13 @@ pub enum RootEntry {
     CopyChanged,
     Disposable,
     ToolOutput,
-    LinkAsMade { to: PathBuf },
-    LinkLedElsewhere { to: PathBuf },
+    LinkAsMade {
+        to: PathBuf,
+    },
+    /// A link the person made, or made lead elsewhere.
+    PersonsLink {
+        to: PathBuf,
+    },
     Undeclared,
 }
 
