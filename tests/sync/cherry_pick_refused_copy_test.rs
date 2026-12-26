@@ -295,48 +295,57 @@ fn a_stop_the_operator_settled_with_git_goes_on() {
     }
 }
 
+/// The port stopped where `one` meets `README`, answered with `answer`, `None`
+/// its deletion: the lines the refusal prints, `verb` among them, make the
+/// next stop stand as the answer did.
+fn comes_back_by_the_printed_lines(one: impl Fn(&Path), answer: Option<&str>, verb: &str) {
+    let port = Port::with(true, one);
+    port.refused(&["cherry-pick", "main"]);
+    match answer {
+        Some(text) => port.answer(text),
+        None => drop(common::git_in(&port.lib, &["rm", "--quiet", "README"])),
+    }
+    let stands = || common::git_in(&port.lib, &["ls-files", "--stage"]);
+    let answered = stands();
+    std::fs::write(port.lib.join("NOTES"), "mine\n").unwrap();
+    let said = port.stops_before_two(&["cherry-pick", "--continue"], "NOTES");
+    common::git_in(&port.lib, &["checkout", "--", "NOTES"]);
+    cli::succeed(&["abort"], &port.seat);
+    port.refused(&printed(&said, "rwv cherry-pick")[1..]);
+    assert_ne!(stands(), answered);
+
+    let lines = said.lines().map(str::trim);
+    let lines: Vec<Vec<&str>> = lines
+        .filter(|line| line.starts_with("git -C"))
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    assert!(lines.iter().any(|line| line.contains(&verb)), "{said}");
+    for line in &lines {
+        assert_ne!(line.last(), Some(&"--"), "{said}");
+        common::git_in(&port.seat, &line[1..]);
+    }
+    assert_eq!(stands(), answered, "{said}");
+    assert_eq!(port.holds("README").as_deref(), answer, "{said}");
+    cli::succeed(&["cherry-pick", "--continue"], &port.seat);
+    assert_eq!(port.subjects(3), ["three", "two", "one"]);
+}
+
 #[test]
-fn an_answer_with_a_file_renamed_or_deleted_comes_back_by_the_printed_lines() {
+fn an_answer_beside_a_renamed_file_comes_back_by_the_printed_lines() {
     let renames = |main: &Path| {
         common::git_in(main, &["mv", "old", "new"]);
         commit(main, "one", &[("README", "one\n")]);
     };
+    comes_back_by_the_printed_lines(renames, Some("answer\n"), "checkout");
+}
+
+#[test]
+fn an_answer_that_deletes_the_file_comes_back_by_the_printed_line() {
     let deletes = |main: &Path| {
         common::git_in(main, &["rm", "--quiet", "README"]);
         common::commit_staged(main, "one");
     };
-    let ones: [(&dyn Fn(&Path), _, _); 2] = [
-        (&renames, Some("answer\n"), ["git -C", "checkout"]),
-        (&deletes, None, ["git -C", "rm"]),
-    ];
-    for (one, answer, [git, verb]) in ones {
-        let port = Port::with(true, one);
-        port.refused(&["cherry-pick", "main"]);
-        match answer {
-            Some(text) => port.answer(text),
-            None => drop(common::git_in(&port.lib, &["rm", "--quiet", "README"])),
-        }
-        let stands = || common::git_in(&port.lib, &["ls-files", "--stage"]);
-        let answered = stands();
-        std::fs::write(port.lib.join("NOTES"), "mine\n").unwrap();
-        let said = port.stops_before_two(&["cherry-pick", "--continue"], "NOTES");
-        common::git_in(&port.lib, &["checkout", "--", "NOTES"]);
-        cli::succeed(&["abort"], &port.seat);
-        port.refused(&printed(&said, "rwv cherry-pick")[1..]);
-        assert_ne!(stands(), answered);
-
-        let lines = said.lines().map(str::trim).filter(|l| l.starts_with(git));
-        let lines: Vec<Vec<&str>> = lines.map(|l| l.split_whitespace().collect()).collect();
-        assert!(lines.iter().any(|line| line.contains(&verb)), "{said}");
-        for line in &lines {
-            assert!(!line.ends_with(&["--"]), "{said}");
-            common::git_in(&port.seat, &line[1..]);
-        }
-        assert_eq!(stands(), answered, "{said}");
-        assert_eq!(port.holds("README").as_deref(), answer, "{said}");
-        cli::succeed(&["cherry-pick", "--continue"], &port.seat);
-        assert_eq!(port.subjects(3), ["three", "two", "one"]);
-    }
+    comes_back_by_the_printed_lines(deletes, None, "rm");
 }
 
 /// Typed straight away, what is in the way still there: `abort` leaves it, or
