@@ -344,7 +344,7 @@ fn tips(refs: &[NamedTip]) -> Vec<ResolvedRevisionId> {
     tips
 }
 
-fn branch_tip(
+pub(crate) fn branch_tip(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     dir: &Path,
@@ -374,6 +374,65 @@ fn holds(
 ) -> anyhow::Result<bool> {
     let view = views.store(vcs, dir)?;
     Ok(view.resolved_tip(name).is_some() || !view.copies_of(name).is_empty())
+}
+
+/// The branches a branch that lands into `target` lands on, in each member.
+pub(crate) struct LandsInto {
+    target: RawRefName,
+    mode: Mode,
+    now: Option<Manifest>,
+    history: Vec<Manifest>,
+}
+
+impl LandsInto {
+    pub(crate) fn read(
+        project: &dyn Vcs,
+        views: &crate::views::Views,
+        project_path: &Path,
+        home: Option<&RemoteHandle>,
+        target: &BranchName,
+        mode: Mode,
+    ) -> anyhow::Result<Self> {
+        let target = RawRefName::new(target.as_str());
+        let tip = branch_tip(project, views, project_path, &target, home)?;
+        let (now, texts) = match &tip {
+            Some(tip) => (
+                manifest_at(project, views, project_path, tip),
+                manifest_versions(project, views, project_path, tip)?,
+            ),
+            None => (None, Vec::new()),
+        };
+        let history = texts.iter();
+        Ok(Self {
+            target,
+            mode,
+            now,
+            history: history
+                .filter_map(|text| Manifest::reads_at_commit(text))
+                .collect(),
+        })
+    }
+
+    pub(crate) fn of_member(&self, member: &RepoPath) -> Vec<RawRefName> {
+        let declared = |manifest: &Manifest| {
+            let entry = manifest.get_entry(member)?;
+            Some(RawRefName::new(entry.branch.local_counterpart().as_str()))
+        };
+        let now = match self.mode {
+            Mode::Feature => Some(self.target.clone()),
+            Mode::Declared => self.now.as_ref().and_then(declared),
+        };
+        let mut names: Vec<RawRefName> = Vec::new();
+        for name in now
+            .into_iter()
+            .chain(self.history.iter().filter_map(declared))
+        {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
 }
 
 /// The members a branch the project repo does not have could be held in:
@@ -720,22 +779,15 @@ impl<'a> Rule<'a> {
                 self.request.project,
             ),
         )?;
-        let home = self.repos[0].url_remote.clone();
-        let project_path = self.repos[0].dir.clone();
-        let t_raw = RawRefName::new(self.request.target.as_str());
-        let project = self.repos[0].vcs.as_ref();
-        let t_tip = branch_tip(project, views, &project_path, &t_raw, home.as_ref())?;
-        let target_manifest = match &t_tip {
-            Some(tip) => manifest_at(project, views, &project_path, tip),
-            None => None,
-        };
-        let history: Vec<Manifest> = match &t_tip {
-            Some(tip) => manifest_versions(project, views, &project_path, tip)?
-                .iter()
-                .filter_map(|text| Manifest::reads_at_commit(text))
-                .collect(),
-            None => Vec::new(),
-        };
+        let project = &self.repos[0];
+        let lands_into = LandsInto::read(
+            project.vcs.as_ref(),
+            views,
+            &project.dir,
+            project.url_remote.as_ref(),
+            &self.request.target,
+            self.target_mode,
+        )?;
         let mut protected = Report::default();
         let mut declared: Vec<usize> = Vec::new();
         for (index, repo) in self.repos.iter_mut().enumerate().skip(1) {
@@ -766,26 +818,7 @@ impl<'a> Rule<'a> {
                 declared.push(index);
                 continue;
             }
-            let mut names: Vec<RawRefName> = Vec::new();
-            let mut note = |name: RawRefName| {
-                if !names.contains(&name) {
-                    names.push(name);
-                }
-            };
-            match self.target_mode {
-                Mode::Feature => note(t_raw.clone()),
-                Mode::Declared => {
-                    if let Some(entry) = target_manifest.as_ref().and_then(|m| m.get_entry(&path)) {
-                        note(RawRefName::new(entry.branch.local_counterpart().as_str()));
-                    }
-                }
-            }
-            for earlier in &history {
-                if let Some(entry) = earlier.get_entry(&path) {
-                    note(RawRefName::new(entry.branch.local_counterpart().as_str()));
-                }
-            }
-            repo.names_in_target = names;
+            repo.names_in_target = lands_into.of_member(&path);
         }
         protected.into_result()?;
         for index in declared.into_iter().rev() {
@@ -1458,7 +1491,7 @@ fn carried(
         })
 }
 
-fn manifest_at(
+pub(crate) fn manifest_at(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     dir: &Path,
