@@ -7057,7 +7057,8 @@ pub(crate) fn judge_retiring_checkouts(
             "--retire: {RETIRE_DIRTY_WAY_OUT}, then run the landing again"
         ));
     }
-    read
+    let at = (cwd_ctx.primary_path(), dir.as_path());
+    read.and(crate::workweave::refuse_gone(at, project, manifest, false))
 }
 
 const RETIRE_DIRTY_WAY_OUT: &str = "generated output a repo should never hold goes in that \

@@ -17,7 +17,7 @@ keep the form they have in 0.28.2, and this release continues, once migrated, or
 aborts an operation 0.28.2 stopped. From an earlier release, read 0.28.2's Upgrade section first.
 
 1. **Scripts that pass `--discard-unpublished`.** It now also deletes the edits in submodules and in clones inside a checkout, for good. Take the flag out where that isn't meant.
-2. **Scripts that delete workweaves.** A clone with work in it inside a checkout now refuses, and some build tools leave such clones: see "a checkout is not removed over a clone inside it" below. So does any clone or submodule whose remote is a folder on this machine that is not there now, even one nobody worked in. `rwv workweave delete` and `rwv land --retire` refuse too over files of yours in `projects/` beside the project, and over a clone that `rwv doctor --fix` moved aside, until they are gone or `--discard-unrecognized` is given.
+2. **Scripts that delete workweaves.** A clone with work in it inside a checkout now refuses, and some build tools leave such clones: see "a checkout is not removed over a clone inside it" below. So does any clone or submodule whose remote is a folder on this machine that is not there now, even one nobody worked in. `rwv workweave delete` and `rwv land --retire` refuse too over files of yours in `projects/` beside the project, and over a clone that `rwv doctor --fix` moved aside, until they are gone or `--discard-unrecognized` is given; and, whatever flag is given, where the folder of a checkout was deleted by hand and git still has the record of it, until it is back.
 3. **Scripts that run `rwv member remove --delete`.** At the primary it now refuses while the `rwv.toml` of any project in the weave cannot be read, and over a clone that a link makes another weave's too; in a workweave, over a full clone in the member's place.
 4. **Scripts that run `rwv cherry-pick`.** Where a file is in the way of a commit it now stops with exit 1, where it left the commit out and exited 0.
 5. **After `rwv adopt`.** The other weave's clone of a member this weave has already now stays on disk. Remove it with the command adopt prints. In `--json`, `kept` now means that both clones stay, and `shared`, that the two weaves use one clone, is new.
@@ -79,6 +79,18 @@ checkout, CMake's `FetchContent` with a patch step, meson's git wraps. So does
 one that a test run left under `target/`. Move the repository out of the
 checkout, or commit and publish what you want to keep, or let all of it go with
 `--discard-unpublished`; the refusal prints the line.
+
+### Changed: a workweave with a checkout whose folder you deleted is not deleted until it is back
+
+Where the folder of a member's or the project's checkout in a workweave was deleted by
+hand, git still has the record of that checkout: the commit it was on and what was
+staged there. `rwv workweave delete` removed the workweave and dropped that record
+without a word, and with it staged work and commits on no branch; so did `rwv land
+--retire`, where the branch had nothing left to land. They now refuse
+(`workweave-drift`) before they remove anything, and `rwv land --retire` before it
+lands anything. The refusal names the commands that bring the folder back: `rwv
+update` for a member, three git commands for the project. Then the checkout is judged
+as any other. A record git cannot read still goes with the workweave.
 
 ### Changed: `--discard-unpublished` lets the edits in a submodule go
 

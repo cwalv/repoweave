@@ -1816,6 +1816,12 @@ fn a_retire_takes_nothing_out_of_a_checkout_a_link_leads_to() {
 
     assert!(said.contains("`rwv land --continue`"), "{said}");
     moved.way_on(&said);
+    let refused = describe(&run(&["land", "--continue"], &weave.seat));
+    assert!(refused.contains("its folder is gone"), "{refused}");
+    std::fs::create_dir_all(&moved.link).unwrap();
+    let clone = common::under(weave.primary(), APP);
+    common::git_in(&clone, &["worktree", "repair"]);
+    common::git_in(&moved.link, &["restore", "."]);
     let out = run(&["land", "--continue"], &weave.seat);
     weave.goes(&out);
     moved.stands(&describe(&out));

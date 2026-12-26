@@ -1127,8 +1127,9 @@ read the project's `rwv.toml` there fail.
 **What to do:** `rwv doctor --fix` brings the checkout back from that record as it brings
 back a member's ([`missing`](#missing)). Without a record it makes the checkout on the
 workweave's branch, as last committed; where that branch is gone too, the finding stays, and
-`rwv workweave delete` removes the workweave. That delete drops the record and what only it
-holds, so bring the checkout back first where you may want that.
+`rwv workweave delete` removes the workweave. While there is a record that reads, that
+delete refuses and names the commands that bring the checkout back, except where a stopped
+operation is what it ends: then the record goes, and what only it holds.
 
 #### `duplicate-name`
 
@@ -1232,9 +1233,10 @@ disk holds them as one, the checkout has the file of one and shows the other as
 changed, as after a checkout by git. Where its files cannot be written, the line gives
 git's reason and the two commands that give the folder back with what was staged.
 
-`rwv workweave delete` and `rwv land --retire` do not look at that record: what only it
-holds goes with the workweave, unnamed. Bring the checkout back first where you may want
-that.
+While that record reads, `rwv workweave delete` and `rwv land --retire` refuse
+(`workweave-drift`) before they remove anything, and name the commands that bring the
+checkout back. A record that does not read is dropped with the workweave, and so is
+that of any checkout where the workweave's whole folder is gone.
 
 #### `missing-unfetched`
 

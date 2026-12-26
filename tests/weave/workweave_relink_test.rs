@@ -1087,6 +1087,154 @@ fn a_create_where_a_locked_record_of_a_gone_checkout_stands_names_the_unlock_alo
 }
 
 // ---------------------------------------------------------------------------
+// A checkout's folder was deleted by hand, and the workweave is to go: the
+// clone's record of the checkout, and what only it has, would go with it.
+// ---------------------------------------------------------------------------
+
+const DELETE: [&str; 3] = ["workweave", "delete", "feat"];
+
+fn refused(dir: &Path, args: &[&str], gone: &str) -> String {
+    let out = run(dir, args);
+    let said = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{args:?}: {said}");
+    assert!(
+        said.contains(&format!("{gone}: its folder is gone")),
+        "{said}"
+    );
+    said
+}
+
+/// Type the three lines a refusal over the folder of `gone` names.
+fn by_git(said: &str, clone: &Path, gone: &Path) {
+    let [at, store] = [gone, clone].map(repoweave::path_spelling::command_word);
+    let steps = [
+        format!("`mkdir -p {at}`"),
+        format!("`git -C {store} worktree repair`"),
+        format!("`git -C {at} restore .`"),
+    ];
+    assert_names(said, &steps.each_ref().map(String::as_str));
+    std::fs::create_dir_all(gone).unwrap();
+    common::git_in(clone, &["worktree", "repair"]);
+    common::git_in(gone, &["restore", "."]);
+}
+
+#[test]
+fn a_delete_over_a_checkout_whose_folder_is_gone_takes_nothing_and_names_what_brings_it_back() {
+    for (place, is_listed) in [(MEMBER, true), (MEMBER, false), ("projects/demo", true)] {
+        let w = Weave::new();
+        let (gone, clone) = (w.workweave.join(place), w.primary.join(place));
+        common::git_in(&gone, &["checkout", "--quiet", "--detach"]);
+        stage(&gone, "kept", "on no branch\n");
+        common::git_in(&gone, &["commit", "--quiet", "-m", "kept"]);
+        stage(&gone, "new", "staged\n");
+        let was = stands(&gone);
+        if !is_listed {
+            rwv(&w.workweave, &["member", "remove", MEMBER]);
+        }
+        std::fs::remove_dir_all(&gone).unwrap();
+        let before = common::git_in(&clone, &["worktree", "list", "--porcelain"]);
+        let stay = [MEMBER, "projects/demo"].map(|c| w.workweave.join(c).join(".git").exists());
+
+        let said = refused(&w.primary, &DELETE, place);
+
+        let after = common::git_in(&clone, &["worktree", "list", "--porcelain"]);
+        assert_eq!(after, before);
+        let stood = [MEMBER, "projects/demo"].map(|c| w.workweave.join(c).join(".git").exists());
+        assert_eq!(stood, stay);
+        assert!(!w.workweave.join(".rwv-deleting").exists());
+        if place == MEMBER && is_listed {
+            assert_names(&said, &[" update`"]);
+            rwv(&w.workweave, &["update"]);
+        } else {
+            by_git(&said, &clone, &gone);
+        }
+        assert_eq!(stands(&gone), was);
+        let judged = run(&w.primary, &DELETE);
+        assert_eq!(judged.status.code(), Some(1));
+        assert!(text(&judged).contains("edits dirty"), "{}", text(&judged));
+    }
+}
+
+#[test]
+fn a_retire_over_a_checkout_whose_folder_is_gone_lands_nothing_until_it_is_back() {
+    let w = Weave::new();
+    w.commit_unlanded();
+    rwv(&w.workweave, &["lock", "--commit"]);
+    stage(&w.checkout(), "new", "staged\n");
+    std::fs::remove_dir_all(w.checkout()).unwrap();
+    let was = head(&w.canonical());
+
+    let said = refused(&w.workweave, &["land", "--retire"], MEMBER);
+
+    assert_eq!(head(&w.canonical()), was);
+    assert_names(&said, &["`rwv update`"]);
+    rwv(&w.workweave, &["update"]);
+    common::git_in(w.checkout(), &["commit", "--quiet", "-m", "new"]);
+    rwv(&w.workweave, &["land", "--retire"]);
+    assert!(!w.workweave.exists());
+    assert!(w.canonical().join("new").is_file());
+}
+
+#[test]
+fn a_landed_workweave_whose_checkouts_folder_is_gone_stays_until_it_is_back() {
+    let w = Weave::new();
+    let tip = w.commit_unlanded();
+    rwv(&w.workweave, &["lock", "--commit"]);
+    std::fs::write(w.workweave.join("mine.txt"), "mine\n").unwrap();
+    assert!(!run(&w.workweave, &["land", "--retire"]).status.success());
+    std::fs::remove_file(w.workweave.join("mine.txt")).unwrap();
+    stage(&w.checkout(), "new", "staged\n");
+    std::fs::remove_dir_all(w.checkout()).unwrap();
+
+    let said = refused(&w.workweave, &["land", "--continue"], MEMBER);
+
+    assert_eq!(head(&w.canonical()), tip, "the landing is done");
+    by_git(&said, &w.canonical(), &w.checkout());
+    let judged = text(&run(&w.workweave, &["land", "--continue"]));
+    assert!(judged.contains("edits dirty"), "{judged}");
+    common::git_in(w.checkout(), &["rm", "--quiet", "--force", "new"]);
+    rwv(&w.workweave, &["land", "--continue"]);
+    assert!(!w.workweave.exists());
+}
+
+#[test]
+fn a_delete_goes_on_over_a_gone_checkout_whose_record_gives_nothing_back() {
+    for place in [MEMBER, "projects/demo"] {
+        let w = Weave::new();
+        let gone = w.workweave.join(place);
+        let record = common::git_in(&gone, &["rev-parse", "--absolute-git-dir"]);
+        std::fs::remove_dir_all(&gone).unwrap();
+        std::fs::write(Path::new(record.trim()).join("index"), "broken\n").unwrap();
+        rwv(&w.primary, &DELETE);
+        assert!(!w.workweave.exists());
+    }
+}
+
+/// The removal was killed inside git, with the folder deleted and the record not.
+#[cfg(feature = "test-pause")]
+#[test]
+fn a_removal_cut_short_after_it_took_a_folder_is_no_folder_deleted_by_hand() {
+    for (cut, on) in [
+        (&DELETE[..], &DELETE[..]),
+        (&["land", "--retire"], &["land", "--continue"]),
+    ] {
+        let w = Weave::new();
+        let dir = match cut == DELETE {
+            true => &w.primary,
+            false => &w.workweave,
+        };
+        let mut cmd = common::rwv_std();
+        cmd.args(cut).current_dir(dir);
+        common::pause::Paused::spawn(cmd, "remove-marked", &w._tmp.path().join("pause"))
+            .unwrap_or_else(|e| panic!("{e}"))
+            .kill();
+        std::fs::remove_dir_all(w.checkout()).unwrap();
+        rwv(dir, on);
+        assert!(!w.workweave.exists());
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The canonical clone is deleted while the workweave's lock pins a commit it
 // never pushed: no clone holds the pin or the branch again. The finding
 // names the consent that relinks the checkout without them.

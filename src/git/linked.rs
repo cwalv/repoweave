@@ -762,6 +762,17 @@ fn link(git_dir: &Path, dir: &Path) -> Result<(), VcsError> {
         .map_err(io(format!("failed to write {}", link.display())))
 }
 
+/// `store`'s record of `checkout`, whose directory is gone, where it has the files
+/// staged there and no create or remove of rwv's own stopped there.
+pub(crate) fn record_of_gone(store: &Path, checkout: &Path) -> Option<PathBuf> {
+    let record = GitVcs::registration_dir(store, checkout).ok()??;
+    let stopped = writes(&record.join("../..")).unwrap_or_default();
+    let files = ["ls-files", "--error-unmatch", "."];
+    let is_whole = stopped.iter().all(|w| !same_location(&w.dir, checkout))
+        && in_store(&record, &record.join("index"), &record, &files).is_ok();
+    is_whole.then_some(record)
+}
+
 /// Make `checkout`, whose directory is gone, again as `registration` records
 /// it. It moves into place whole: a kill before leaves only the record.
 fn bring_back(run_in: &Path, registration: &Path, checkout: &Path) -> Result<Repaired, VcsError> {

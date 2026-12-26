@@ -526,7 +526,8 @@ fn killed_with_its_tree_in_the_trash(member: &str) -> (common::PushWorkspace, Pa
     let at = common::under(&seat, member);
     let primary = common::under(&of.workspace, member);
     let url = common::git_in(&primary, &["remote", "get-url", "origin"]);
-    std::fs::remove_dir_all(&at).unwrap();
+    let linked = at.to_str().unwrap();
+    common::git_in(&primary, &["worktree", "remove", linked]);
     let set_aside = outside.join("set-aside");
     std::fs::rename(&primary, &set_aside).unwrap();
     common::git_in(&outside, &["clone", "-q", url.trim(), at.to_str().unwrap()]);

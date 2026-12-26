@@ -37,6 +37,7 @@ mod history;
 mod integrate;
 pub(crate) use integrate::INTEGRATION_FILE;
 mod linked;
+pub(crate) use linked::record_of_gone;
 mod merge;
 mod nested;
 mod pick;

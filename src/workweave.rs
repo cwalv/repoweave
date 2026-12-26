@@ -5472,6 +5472,39 @@ fn judge_detached(
     ))
 }
 
+/// Refuse to remove the workweave at `seat`, of members `listed` in the weave at
+/// `primary`, where the folder of a checkout is gone and git still records it.
+pub(crate) fn refuse_gone(
+    (primary, seat): (&Path, &Path),
+    project: &ProjectName,
+    listed: &Manifest,
+    is_retiring: bool,
+) -> anyhow::Result<()> {
+    let own = PathBuf::from(project_rel_path(project));
+    let here = Manifest::from_path(&seat.join(&own).join(Manifest::FILE_NAME));
+    let places = |m: &Manifest| m.iter_repo_paths().map(|p| p.as_path()).collect();
+    let here: Vec<PathBuf> = here.map_or_else(|_| Vec::new(), |m| places(&m));
+    for place in [vec![own], here.clone(), places(listed)].concat() {
+        let (gone, store) = (seat.join(&place), primary.join(&place));
+        if gone.symlink_metadata().is_err() && crate::git::record_of_gone(&store, &gone).is_some() {
+            let [dir, clone] = [&gone, &store].map(|path| crate::workspace::quoted(path));
+            let back = match here.contains(&place) && !is_retiring {
+                true => crate::workspace::rwv_line(seat, "update"),
+                false => format!(
+                    "mkdir -p {dir}`, `git -C {clone} worktree repair`, `git -C {dir} restore ."
+                ),
+            };
+            crate::refuse!(
+                RefusalKind::WorkweaveDrift,
+                "{}: its folder is gone, but its clone still has the commit and the changes marked \
+                 for the next one. Have it back with `{back}`, then run this again",
+                place.display()
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Refuse to remove `checkout`, one the store in `home` registered, where a
 /// link stands on the way to it. The way on ends with that registration gone,
 /// and with it what alone keeps the commits of a detached HEAD, so those are
@@ -6358,6 +6391,10 @@ fn delete_workweave_inner_at(
         cause,
         discard_unpublished,
     )?;
+    if lost_operation.is_none() && workweave_dir.exists() {
+        let is_retiring = !matches!(deleter, Deleter::Operator);
+        refuse_gone((ws_root, &workweave_dir), project, &manifest, is_retiring)?;
+    }
 
     let feature = feature_of(views, ws_root, project, &workweave_dir)?.filter(|(branch, _)| {
         views
