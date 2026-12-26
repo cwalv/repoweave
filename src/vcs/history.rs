@@ -39,6 +39,9 @@ pub trait History: Send + Sync {
     /// back between them is absent.
     fn changed_paths(&self, from: &CommitId, to: &CommitId) -> Result<Vec<String>, VcsError>;
 
+    /// Those of `paths` that `at` declares derived.
+    fn derived_among(&self, paths: &[String], at: &CommitId) -> Result<BTreeSet<String>, VcsError>;
+
     /// The change from `from`'s tree to `to`'s as the VCS shows it to an
     /// operator, as text: a comparison of two trees, as `changed_paths` is.
     ///
@@ -185,6 +188,8 @@ pub struct CommitInfo {
     pub parents: Vec<CommitId>,
     /// The first line of its message.
     pub summary: String,
+    /// Who wrote it, and when; the same in every copy a rebase or an amend makes.
+    pub authored: String,
     /// Its message, less every annotation it records.
     pub message: String,
     pub annotations: Vec<Annotation>,

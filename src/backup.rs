@@ -1303,11 +1303,21 @@ pub(crate) fn made_by(
 
 /// Name what the replays of `op` left out and no commit they took in makes, and
 /// keep it in a restore point that outlives the op and the branch.
-pub(crate) fn keep_left_out(views: &Views, op: &OwnerRecord, root: &Path) -> anyhow::Result<()> {
+pub(crate) fn keep_left_out(
+    views: &Views,
+    op: &OwnerRecord,
+    root: &Path,
+    is_continued: bool,
+) -> anyhow::Result<()> {
     use crate::feature_sync::patch_equivalents as twins;
-    use crate::vcs::{spelled_in, Action, BackupSource, RawRefName};
+    use crate::manifest::{LockFile, RepoKey};
+    use crate::vcs::{spelled_in, Action, BackupSource, CommitInfo, Range, RawRefName};
     let target = op.target.as_ref().map_or(root, |target| target.as_path());
     for crate::op_state::Keyed { intent: r, key } in op.keyed_rebases() {
+        let is_carried_past_its_base = r.base != r.onto;
+        if !is_continued && !is_carried_past_its_base {
+            continue;
+        }
         let Some((dir, vcs)) = op_checkout(op, root, &r.repo) else {
             continue;
         };
@@ -1324,16 +1334,37 @@ pub(crate) fn keep_left_out(views: &Views, op: &OwnerRecord, root: &Path) -> any
         let mut left: Vec<_> = dropped
             .filter_map(|(id, _)| history.commit(id).ok()?)
             .collect();
+        if is_carried_past_its_base {
+            let below = history.commits(&Range::beyond(&r.base, &r.onto))?;
+            left.extend(below.into_iter().rev().filter(|c| c.parents.len() == 1));
+        }
         if left.is_empty() {
             continue;
         }
         let there = twins(vcs, views, &dir, &r.from, &r.onto).map_or(vec![], |found| found.matched);
-        let is_derived = |path: &String| done.derived_resolved.contains(path);
-        left.retain(|commit| {
+        let mut of_onto = history.commits(&Range::beyond(&r.onto, &r.from))?;
+        of_onto.retain(|c| !there.iter().any(|(_, twin)| *twin == c.id));
+        let paths = |commit: &CommitInfo| {
             let parent = commit.parents.first();
-            let changed = parent.and_then(|p| history.changed_paths(p, &commit.id).ok());
-            let is_there = there.iter().any(|(twin, _)| *twin == commit.id);
-            !is_there && !changed.is_some_and(|paths| paths.iter().all(is_derived))
+            parent.and_then(|p| history.changed_paths(p, &commit.id).ok())
+        };
+        let all: Vec<_> = left.iter().filter_map(paths).flatten().collect();
+        let mut derived = history.derived_among(&all, &r.onto)?;
+        if r.repo == RepoKey::Project {
+            derived.insert(LockFile::FILE_NAME.to_owned());
+        }
+        left.retain(|commit| {
+            let is_namesake =
+                |c: &CommitInfo| (&c.authored, &c.summary) == (&commit.authored, &commit.summary);
+            let mut takes_namesake = || {
+                of_onto
+                    .iter()
+                    .position(is_namesake)
+                    .map(|at| of_onto.remove(at))
+            };
+            let is_there =
+                there.iter().any(|(id, _)| *id == commit.id) || takes_namesake().is_some();
+            !is_there && !paths(commit).is_some_and(|p| p.iter().all(|p| derived.contains(p)))
         });
         if left.is_empty() {
             continue;
@@ -1357,8 +1388,8 @@ pub(crate) fn keep_left_out(views: &Views, op: &OwnerRecord, root: &Path) -> any
             into,
         };
         eprintln!(
-            "rwv: {}: the rebase left out {}, and no commit here makes the same change by itself; \
-             restore point {} keeps it, and this brings it back: {}",
+            "rwv: {}: the rebase left out {}, and no commit here makes the same change by itself, \
+             though one made of several may; restore point {} keeps it, and this brings it back: {}",
             RepoOperand::of(&r.repo, &op.project),
             named.join(", "),
             kept.backup().name,

@@ -10825,9 +10825,10 @@ pub(crate) fn release_records_in(
 }
 
 fn keep_left_out(ctx: &OpContext<'_>) -> anyhow::Result<()> {
-    let owner = op_state::read_owner(&ctx.owner_workspace_dir)?.filter(|_| ctx.is_continued);
-    let keep = |owner| crate::backup::keep_left_out(&ctx.views, owner, &ctx.cwd_workspace_dir);
-    owner.as_ref().map_or(Ok(()), keep)
+    let Some(owner) = op_state::read_owner(&ctx.owner_workspace_dir)? else {
+        return Ok(());
+    };
+    crate::backup::keep_left_out(&ctx.views, &owner, &ctx.cwd_workspace_dir, ctx.is_continued)
 }
 
 /// Drop the `rebased` restore points the landing journaled, once it has landed,

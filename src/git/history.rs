@@ -174,7 +174,7 @@ impl GitHistory {
             "-z",
             "--no-color",
             "--topo-order",
-            "--format=%H%x1f%P%x1f%s%x1f%(trailers:only,unfold)%x1f%B",
+            "--format=%H%x1f%P%x1f%s%x1f%an <%ae> %at%x1f%(trailers:only,unfold)%x1f%B",
         ];
         if range.first_parent {
             args.push("--first-parent");
@@ -204,7 +204,7 @@ impl GitHistory {
     }
 
     fn commit_info(&self, args: &[&str], record: &str) -> Result<CommitInfo, VcsError> {
-        let mut fields = record.splitn(5, '\x1f');
+        let mut fields = record.splitn(6, '\x1f');
         let mut next = || {
             fields
                 .next()
@@ -216,6 +216,7 @@ impl GitHistory {
             .map(|parent| self.id(args, parent))
             .collect::<Result<_, _>>()?;
         let summary = next()?.to_owned();
+        let authored = next()?.to_owned();
         let annotations: Vec<Annotation> = next()?
             .lines()
             .filter_map(|line| line.split_once(": "))
@@ -246,6 +247,7 @@ impl GitHistory {
             id,
             parents,
             summary,
+            authored,
             message,
             annotations,
             copied_from,
@@ -663,6 +665,10 @@ impl History for GitHistory {
             (from.clone(), to.clone()),
             || self.read_changed_paths(from, to),
         )
+    }
+
+    fn derived_among(&self, paths: &[String], at: &CommitId) -> Result<BTreeSet<String>, VcsError> {
+        super::carry_plan::derived_paths(self.run_in(), at, paths.iter())
     }
 
     fn diff(&self, from: &CommitId, to: &CommitId) -> Result<String, VcsError> {

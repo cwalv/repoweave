@@ -64,7 +64,10 @@ completes, since the rebased commits then hold its work; where carrying a depend
 along drops one of its commits, the restore point stays, since no rebased commit holds that
 work. Where a commit was left out at a stop, its conflict resolved by dropping it, a plain
 restore point of the tip is kept that outlives the operation and the branch, and the operation
-names the commit, the restore point and the command that brings the commit back. The restore point of a published branch stays until it is republished: its push then
+names the commit, the restore point and the command that brings the commit back. The same is
+done where `rwv sync` carries a branch's own commits past a base its target no longer holds,
+for each commit below that base the target holds in no form: neither the same change, nor a
+commit of the same author, time and subject. The restore point of a published branch stays until it is republished: its push then
 shows diverged, and `rwv sync` and `rwv push` print `rwv push --overwrite <repo>`,
 leased to the tip the restore point holds, as the way to republish it. Once that push lands,
 the restore point goes. A machine that did not make the rebase sees only the ordinary choices

@@ -436,6 +436,21 @@ clone of the repo lists it until git cleans up, which leaves out what is younger
 than two weeks unless you ask otherwise; `git show <commit>` shows you which one
 it is, and `git branch <name> <commit>` keeps it.
 
+### Fixed: a landing taken back on its target is named and kept when the next sync leaves it out
+
+You landed a workweave, took the landing back in the primary weave with `git reset`,
+the target went on, and so did you in the workweave. The next `rwv sync` then
+carried only your newer commits over. The ones you had landed were left out, since
+the target had been rewritten without them, and no line said so. After `rwv land`
+no branch held them any more. They are still left out, for the same happens where the
+target holds them in another form, but `rwv sync` now looks whether it does. For each
+repo it names the commits the target has lost, keeps the branch as it was in a
+restore point that outlives the operation and the workweave, and prints the command
+that brings them back. A commit that was only amended on the target, or rebased,
+gets no line. One made into a single commit with others is named, as it can't be
+told from a lost one. To find one an earlier release left out, look as in the entry
+above.
+
 ## 0.28.2
 
 ### Upgrade: from 0.28.0 or 0.28.1 to this release

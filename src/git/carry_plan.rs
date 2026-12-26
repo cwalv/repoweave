@@ -264,7 +264,7 @@ pub(super) fn plan(
         merged_work: tree_listing(checkout, &work_merge.tree)?,
     };
     let mut paths = plan_paths(&trees, &work_merge, &index_merge);
-    let derived = derived_paths(checkout, &onto, &paths)?;
+    let derived = derived_paths(checkout, &onto, paths.iter().map(|p| &p.path))?;
     let outside_cone = outside_sparse_rules(checkout, &paths, &index)?;
     for planned in &mut paths {
         planned.derived = derived.contains(&planned.path);
@@ -1267,12 +1267,12 @@ fn kept_only_in_backup(planned: &PlannedPath, trees: &Trees) -> Vec<Version> {
     kept
 }
 
-fn derived_paths(
+pub(super) fn derived_paths<'a>(
     checkout: &Path,
     onto: &CommitId,
-    paths: &[PlannedPath],
+    paths: impl ExactSizeIterator<Item = &'a String>,
 ) -> Result<BTreeSet<String>, VcsError> {
-    if paths.is_empty() {
+    if paths.len() == 0 {
         return Ok(BTreeSet::new());
     }
     let attributes = format!("--attr-source={}", onto.as_str());
@@ -1280,7 +1280,7 @@ fn derived_paths(
         checkout,
         &[attributes.as_str(), "check-attr", "-z", "--stdin", "merge"],
         &[],
-        Some(&nul_list(paths.iter().map(|p| &p.path))),
+        Some(&nul_list(paths)),
     )?;
     let fields = nul_fields(&listing)?;
     Ok(fields
