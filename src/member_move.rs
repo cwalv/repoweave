@@ -4,13 +4,14 @@
 //! `--continue` finishes what a stop or a kill left, and `rwv abort` puts both
 //! branches back.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
 use crate::activate::{ActivateOptions, RestorePoint};
 use crate::add_remove::{find_project, settle_manifest_and_lock};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath};
+use crate::manifest_commit::{committed_lock, committed_text};
 use crate::merge_upstream::Op;
 use crate::op_state::{MoveRecord, OpVerb, TakeInRecord};
 use crate::refusal::{refusal, RefusalKind};
@@ -276,6 +277,47 @@ fn committed(views: &crate::views::Views, dir: &std::path::Path) -> anyhow::Resu
         None => Manifest::from_path(&dir.join(Manifest::FILE_NAME)),
     }
 }
+
+/// Take what a move cut short left in either project's `rwv.toml` and
+/// `rwv.lock` back to its commit's: the text whole where that is all the
+/// file changed, else the moved entries alone.
+pub(crate) fn put_back(
+    views: &crate::views::Views,
+    root: &Path,
+    from: &ProjectName,
+    MoveRecord { to, repos }: &MoveRecord,
+) -> anyhow::Result<()> {
+    fn as_in<T: Clone>(of: &Entries<T>, repos: &[RepoPath], here: &mut Entries<T>) {
+        here.retain(|repo, _| !repos.contains(repo));
+        let moved = of.iter().filter(|(repo, _)| repos.contains(repo));
+        here.extend(moved.map(|(repo, entry)| (repo.clone(), entry.clone())));
+    }
+    let vcs = &*project_vcs();
+    for dir in [from, to].map(|project| project_dir(root, project)) {
+        let path = dir.join(Manifest::FILE_NAME);
+        let (now, head) = (Manifest::from_path(&path)?, committed(views, &dir)?);
+        if (repos.iter()).all(|r| now.get_entry(r).is_some() == head.get_entry(r).is_some()) {
+            continue;
+        }
+        let text = committed_text(vcs, views, &dir).unwrap_or_default();
+        let set =
+            |of: &Manifest, m: &mut Manifest| as_in(&of.repositories, repos, &mut m.repositories);
+        match Manifest::edit_text(&text, |m| set(&now, m))?.0 == std::fs::read_to_string(&path)? {
+            true => crate::durable_file::replace(&path, text.as_bytes())?,
+            false => drop(Manifest::edit_file(&path, |m| set(&head, m))?),
+        }
+        let head = committed_lock(vcs, views, &dir)?;
+        if let Some((mut lock, head)) = crate::lock::read_old_lock(&dir)?.zip(head) {
+            as_in(&head.repositories, repos, &mut lock.repositories);
+            crate::lock::write_lock_in(views, &lock, &dir)?;
+        }
+        let files = [Manifest::FILE_NAME, LockFile::FILE_NAME];
+        views.stage(vcs, &dir, crate::vcs::Staging::Unstage(&files))?;
+    }
+    Ok(())
+}
+
+type Entries<T> = std::collections::BTreeMap<RepoPath, T>;
 
 fn message(verb: &str, repos: &[RepoPath], other: &ProjectName, role: &str) -> String {
     let lines: Vec<String> = repos

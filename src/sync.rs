@@ -12140,6 +12140,9 @@ fn abort_op(
     if tally.clean() {
         put_back_takes(views, record, &cwd_project_dir)?;
         put_back_cleared(views, record)?;
+        if let Some(moving) = record.take_in.as_ref().and_then(|t| t.moving.as_ref()) {
+            crate::member_move::put_back(views, &workspace_dir, &op_project_name, moving)?;
+        }
         let mut released = std::collections::BTreeSet::new();
         for dir in std::iter::once(&workspace_dir).chain(&other_ws_dir) {
             drop_reached_rebased_backups(views, dir, &op_project_name);

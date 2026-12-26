@@ -69,7 +69,7 @@ pub(crate) fn committed_manifest(
         .with_context(|| format!("the committed {} does not parse", Manifest::FILE_NAME))
 }
 
-fn committed_text(
+pub(crate) fn committed_text(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     project_dir: &Path,
@@ -83,7 +83,7 @@ fn committed_text(
         .ok()?
 }
 
-fn committed_lock(
+pub(crate) fn committed_lock(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     project_dir: &Path,

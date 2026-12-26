@@ -380,6 +380,88 @@ fn move_killed_at(w: &Weave, point: &str) {
     );
 }
 
+/// What a move leaves that is killed as it commits in the source: the
+/// destination's commit made, and in the source, staged and not committed,
+/// what `finished` holds there, a like weave whose move goes through.
+fn move_killed_as_it_commits_in_the_source(w: &Weave, finished: &Weave) {
+    move_killed_at(w, "member-move-entered");
+    let args = ["member", "move", &finished.member, "--to", "tools"];
+    cli::succeed(&args, &finished.ws);
+    let app = project_dir(&w.ws, "app");
+    std::fs::write(app.join("rwv.toml"), manifest(&finished.ws, "app")).unwrap();
+    // raw lock bytes: the lock another weave's move wrote, byte for byte
+    std::fs::write(app.join("rwv.lock"), lock(&finished.ws, "app")).unwrap();
+    common::git_in(&app, &["add", "rwv.toml", "rwv.lock"]);
+}
+
+fn edit_by_hand(w: &Weave, project: &str) {
+    let path = project_dir(&w.ws, project).join("rwv.toml");
+    std::fs::write(path, by_hand(&manifest(&w.ws, project))).unwrap();
+}
+
+fn by_hand(text: &str) -> String {
+    format!("# a person's\n{text}")
+}
+
+#[test]
+fn abort_takes_back_what_a_killed_move_had_staged_and_no_edit_of_a_persons() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Edited {
+        Never,
+        BeforeTheMove,
+        AfterTheKill,
+        AndStagedAfterTheKill,
+    }
+    use Edited::*;
+    for killed_in in ["tools", "app"] {
+        for edited in [Never, BeforeTheMove, AfterTheKill, AndStagedAfterTheKill] {
+            let case = format!("killed in {killed_in}, edited {edited:?}");
+            let (w, finished) = (weave(), weave());
+            for w in [&w, &finished] {
+                if edited == Never {
+                    let app = project_dir(&w.ws, "app");
+                    let text = manifest(&w.ws, "app");
+                    let noted = text.replace("[repositories", "# noted\n[repositories");
+                    std::fs::write(app.join("rwv.toml"), noted).unwrap();
+                    common::git_in(&app, &["commit", "-qam", "a note"]);
+                }
+                if edited == BeforeTheMove {
+                    edit_by_hand(w, killed_in);
+                }
+            }
+            let texts = || ["app", "tools"].map(|p| (manifest(&w.ws, p), lock(&w.ws, p)));
+            let mut before = texts();
+            match killed_in {
+                "tools" => move_killed_at(&w, "commit-marked"),
+                _ => move_killed_as_it_commits_in_the_source(&w, &finished),
+            }
+            assert_ne!(texts(), before, "{case}: the kill came too early");
+            if matches!(edited, AfterTheKill | AndStagedAfterTheKill) {
+                edit_by_hand(&w, killed_in);
+                let (manifest, _) = &mut before[usize::from(killed_in == "tools")];
+                *manifest = by_hand(manifest);
+            }
+            if edited == AndStagedAfterTheKill {
+                common::git_in(project_dir(&w.ws, killed_in), &["add", "rwv.toml"]);
+            }
+
+            let aborted = cli::run(&["abort"], &w.ws);
+
+            let said = cli::describe(&aborted);
+            assert!(aborted.status.success(), "{case}: {said}");
+            assert_eq!(texts(), before, "{case}: {said}");
+            for p in ["app", "tools"] {
+                let status = common::git_in(project_dir(&w.ws, p), &["status", "--porcelain"]);
+                let stays = edited != Never && p == killed_in;
+                let left = if stays { "M rwv.toml" } else { "" };
+                let status: Vec<&str> = status.split_whitespace().collect();
+                assert_eq!(status.join(" "), left, "{case}, {p}: {said}");
+            }
+            leaves_nothing_of_the_op(&w);
+        }
+    }
+}
+
 const KILLED_AFTER: [&str; 2] = ["member-move-entered", "member-move-left"];
 
 #[test]

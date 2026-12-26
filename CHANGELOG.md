@@ -65,6 +65,15 @@ itself had begun to delete is finished now. For the other, `rwv doctor` says wha
 gone (`project-checkout-gone`) and prints the commands that bring it back, at the commit
 it was on and with what was staged there, and `--fix` takes nothing away.
 
+### Fixed: `rwv abort` takes back all of a `rwv member move` that was killed
+
+A `rwv member move` killed while it wrote its change in a project left the moved entry
+in that project's `rwv.toml` and `rwv.lock`, staged there or not, and `rwv abort` said
+that everything was back as it was. The next commit in the project then took the change
+along, and could drop the member from both projects. The abort now takes the entry and
+its pin back out of both files, and in the project the member left puts them back in.
+Your own edits in these files stay; one you had staged may be unstaged.
+
 ## 0.28.3
 
 ### Upgrade: from 0.28.2 to this release
