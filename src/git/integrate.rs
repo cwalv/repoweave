@@ -584,7 +584,7 @@ fn refused_copy(
     let is_copied = copies_made(at.dir, state)?
         .iter()
         .any(|(of, _)| of == &next);
-    Ok(Some(next).filter(|_| !is_copied))
+    Ok((!is_copied).then_some(next))
 }
 
 /// Each commit `state`'s copy made so far, after the one it is a copy of.
