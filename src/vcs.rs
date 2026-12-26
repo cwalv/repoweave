@@ -27,6 +27,7 @@ mod restore;
 mod store_view;
 #[cfg(test)]
 pub(crate) mod testing;
+mod untouched;
 mod view;
 
 pub use advice::{resolving, spelled, spelled_in, Action, Arg, Args, Including, Spelling, Unseen};
@@ -71,6 +72,7 @@ pub use store_view::{
     MoveWarrant, Named, OtherKind, OtherRef, Publish, RecordRelease, Registered, RemoteFacts,
     RemoteRefs, RemoteRoles, SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
 };
+pub use untouched::{CheckoutHolds, StoreHolds, Untouched};
 pub use view::{
     Busy, BusyBy, CheckoutView, ConflictKind, Edit, EditKind, Hold, Holder, Interrupted,
     NotCompared, On, Operation, Progress, Standing, StepFailed, Stopped, StoppedKind, Unknown,
@@ -3318,6 +3320,9 @@ pub trait Vcs: Send + Sync {
     /// The records branch and the lock's merge driver, where this backend
     /// keeps a project repo.
     fn project_store(&self) -> Option<&dyn ProjectStore>;
+
+    /// The reads that leave a repository byte for byte as it was.
+    fn untouched(&self) -> &dyn Untouched;
 
     /// Create an empty repository at `dest`, creating the directory and any
     /// missing parents first.

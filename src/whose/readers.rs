@@ -1,0 +1,1143 @@
+//! The facts, read from what stands on this disk. Nothing is written, no
+//! remote is asked, and what can't be read whole is an error.
+
+use super::change::{BranchAt, CheckoutAt, RecordAt, RefAt, RemoteBranchAt, StoreAt, Thing};
+use super::facts::{Answers, CheckoutState, Fact, OnlyHere, PathTexts, Stands, Texts};
+use crate::path_spelling::CanonicalPath;
+use crate::vcs::{
+    held_beyond, BackupName, CommitId, HeldAlone, HeldKind, Named, OtherKind, Range, RawRefName,
+    RemotesHold, RestorePointMark, Store, StoreHolds, Vcs, VcsError,
+};
+use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
+
+impl<F: Fact> Answers<F> {
+    /// The answer a reader gave, or why it gave none.
+    pub fn take(&mut self, of: F::Of, read: Result<F, VcsError>) {
+        match read {
+            Ok(answer) => self.read(of, answer),
+            Err(why) => self.could_not_read(of, format!("{why:#}")),
+        }
+    }
+}
+
+/// What the weave has at a checkout's place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Belongs {
+    Clone,
+    /// A checkout linked to this store.
+    LinkedTo(StoreAt),
+}
+
+pub fn checkout_state(
+    vcs: &dyn Vcs,
+    at: &CheckoutAt,
+    belongs: &Belongs,
+) -> Result<CheckoutState, VcsError> {
+    let store = match belongs {
+        Belongs::Clone => None,
+        Belongs::LinkedTo(store) => Some(store),
+    };
+    let mut state = vcs.untouched().checkout_state(at, store)?;
+    if let (Belongs::LinkedTo(_), Stands::HomeOf { store }) = (belongs, &state.stands) {
+        let store = store.clone();
+        state.stands = Stands::CloneInstead { store };
+    }
+    Ok(state)
+}
+
+/// The texts of every path of the checkout. `tool_outputs` are the names the
+/// enabled integrations declare as what their tools write.
+pub fn texts(
+    vcs: &dyn Vcs,
+    at: &CheckoutAt,
+    tool_outputs: &BTreeSet<String>,
+) -> Result<Texts, VcsError> {
+    let mut differing = vcs.untouched().every_difference(at)?;
+    for (path, texts) in &mut differing {
+        if let PathTexts::Ignored { tool_output } = texts {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            *tool_output = tool_outputs.contains(name);
+        }
+    }
+    Ok(Texts::of_the_whole_checkout(differing))
+}
+
+/// What names the commits of one store, read once for every thing of it that
+/// goes.
+#[derive(Debug)]
+pub struct Holders {
+    at: StoreAt,
+    store: Store,
+    holds: StoreHolds,
+}
+
+type Tips = Vec<(HeldAlone, CommitId)>;
+
+impl Holders {
+    pub fn read(vcs: &dyn Vcs, at: &StoreAt) -> Result<Self, VcsError> {
+        Ok(Self {
+            at: at.clone(),
+            store: vcs.open_store(&at.0)?,
+            holds: vcs.untouched().store_holds(at)?,
+        })
+    }
+
+    /// The commits nothing of a person's holds in this store but `this`, once
+    /// everything in `beside` is gone too.
+    pub fn only_here(&self, this: &Thing, beside: &BTreeSet<Thing>) -> Result<OnlyHere, VcsError> {
+        let mut beside = beside.clone();
+        beside.remove(this);
+        let mut tips = match this {
+            Thing::Store(store) if self.is_this(store) => self.everything()?,
+            Thing::Checkout(at) | Thing::Record(RecordAt::Checkout(at)) => {
+                let tips = self.of_checkout(at)?;
+                self.beyond_what_stays(tips, this, &beside)?
+            }
+            Thing::Ref(at) => self.beyond_what_stays(self.of_ref(at)?, this, &beside)?,
+            _ => {
+                let why = format!("{this} is nothing that holds commits in it");
+                return Err(VcsError::unreadable(&self.at.0, why));
+            }
+        };
+        let mut seen = HashSet::new();
+        tips.retain(|tip| seen.insert(tip.clone()));
+        Ok(OnlyHere { beside, tips })
+    }
+
+    fn is_this(&self, store: &StoreAt) -> bool {
+        is_same_place(&store.0, &self.at.0)
+    }
+
+    fn of_checkout(&self, at: &CheckoutAt) -> Result<Tips, VcsError> {
+        let mut checkouts = self.holds.checkouts.iter();
+        match checkouts.find(|checkout| is_same_place(&checkout.dir, &at.0)) {
+            Some(checkout) => checkout
+                .tips
+                .clone()
+                .map_err(|why| VcsError::unreadable(&at.0, why)),
+            None => {
+                let why = format!("{} has no record of it", self.at);
+                Err(VcsError::unreadable(&at.0, why))
+            }
+        }
+    }
+
+    fn of_ref(&self, at: &RefAt) -> Result<Tips, VcsError> {
+        let refs = self.refs().into_iter();
+        let tips: Tips = refs
+            .filter(|(named, _, _)| self.is_same_ref(named, at))
+            .map(|(_, held, commit)| (held, commit))
+            .collect();
+        let is_a_rebases =
+            matches!(at, RefAt::RestorePoint { name, .. } if self.rebased().contains(name));
+        match tips.is_empty() && !is_a_rebases {
+            true => {
+                let why = format!("no commit is read at {}", Thing::Ref(at.clone()));
+                Err(VcsError::unreadable(&self.at.0, why))
+            }
+            false => Ok(tips),
+        }
+    }
+
+    /// The restore points a rebase left, which go with their branch and hold
+    /// nothing.
+    fn rebased(&self) -> HashSet<&BackupName> {
+        let backups = self.holds.view.kept.backups.iter();
+        backups
+            .filter(|backup| backup.mark == Some(RestorePointMark::Rebased))
+            .map(|backup| &backup.name)
+            .collect()
+    }
+
+    fn is_same_ref(&self, ours: &RefAt, other: &RefAt) -> bool {
+        let store = match other {
+            RefAt::Branch(at) => &at.store,
+            RefAt::RemoteCopy(at) => &at.store,
+            RefAt::Tag { store, .. }
+            | RefAt::RestorePoint { store, .. }
+            | RefAt::Other { store, .. } => store,
+        };
+        self.is_this(store) && ours.of_store(store) == *other
+    }
+
+    /// Every ref a person's commits may hang on.
+    fn refs(&self) -> Vec<(RefAt, HeldAlone, CommitId)> {
+        let view = &self.holds.view;
+        let store = || self.at.clone();
+        let held = |kind, name: &str| HeldAlone {
+            kind,
+            name: name.to_owned(),
+        };
+        let rebased = self.rebased();
+        let mut refs = Vec::new();
+        for (name, facts) in &view.branches {
+            let at = RefAt::Branch(BranchAt {
+                store: store(),
+                branch: name.clone(),
+            });
+            refs.push((at, held(HeldKind::Branch, name.as_str()), facts.tip.clone()));
+        }
+        for remote in &view.remotes {
+            for (name, tip) in &remote.copies {
+                let spelled = format!("{}/{name}", remote.handle);
+                let at = RefAt::RemoteCopy(RemoteBranchAt {
+                    store: store(),
+                    remote: remote.handle.clone(),
+                    branch: name.clone(),
+                });
+                refs.push((at, held(HeldKind::RemoteCopy, &spelled), tip.clone()));
+            }
+        }
+        for backup in &view.kept.backups {
+            if !rebased.contains(&backup.name) {
+                let name = backup.name.clone();
+                let what = held(HeldKind::Backup, name.as_str());
+                let at = RefAt::RestorePoint {
+                    store: store(),
+                    name,
+                };
+                refs.push((at, what, backup.tip.id().clone()));
+            }
+        }
+        for (spelled, other) in &view.others {
+            let (at, kind) = match other.kind {
+                OtherKind::Tag => {
+                    let tag = RawRefName::new(&other.name);
+                    let at = RefAt::Tag {
+                        store: store(),
+                        tag,
+                    };
+                    (Some(at), HeldKind::Tag)
+                }
+                OtherKind::SetAsideEdits => (None, HeldKind::SetAsideEdits),
+                OtherKind::Listed => (None, HeldKind::Listed),
+                OtherKind::Other => (None, HeldKind::Other),
+            };
+            let at = at.unwrap_or_else(|| RefAt::Other {
+                store: store(),
+                spelled: spelled.clone(),
+            });
+            let commits = match (&other.names, other.kind) {
+                (Named::Commit(_), OtherKind::SetAsideEdits) => self.holds.set_aside.clone(),
+                (Named::Commit(commit), _) => vec![commit.clone()],
+                (Named::Object { .. }, _) => Vec::new(),
+            };
+            let what = held(kind, &other.name);
+            let each = commits.into_iter();
+            refs.extend(each.map(|commit| (at.clone(), what.clone(), commit)));
+        }
+        refs
+    }
+
+    fn beyond_what_stays(
+        &self,
+        tips: Tips,
+        this: &Thing,
+        beside: &BTreeSet<Thing>,
+    ) -> Result<Tips, VcsError> {
+        let going = || beside.iter().chain([this]);
+        if going().any(|thing| matches!(thing, Thing::Store(store) if self.is_this(store))) {
+            return Ok(tips);
+        }
+        let ref_goes = |at: &RefAt| {
+            going().any(|thing| matches!(thing, Thing::Ref(gone) if self.is_same_ref(at, gone)))
+        };
+        let checkout_goes = |dir: &Path| {
+            going().any(|thing| match thing {
+                Thing::Checkout(gone) | Thing::Record(RecordAt::Checkout(gone)) => {
+                    is_same_place(dir, &gone.0)
+                }
+                _ => false,
+            })
+        };
+        let refs = self.refs().into_iter();
+        let mut stays: BTreeSet<CommitId> = refs
+            .filter(|(at, _, _)| !ref_goes(at))
+            .map(|(_, _, commit)| commit)
+            .collect();
+        for checkout in &self.holds.checkouts {
+            if let (false, Ok(tips)) = (checkout_goes(&checkout.dir), &checkout.tips) {
+                let of_one = |held: &HeldAlone| held.kind == HeldKind::OfOneCheckout;
+                let tips = tips.iter().filter(|(held, _)| !of_one(held));
+                stays.extend(tips.map(|(_, commit)| commit.clone()));
+            }
+        }
+        let to: BTreeSet<CommitId> = tips.iter().map(|(_, commit)| commit.clone()).collect();
+        if to.is_empty() {
+            return Ok(tips);
+        }
+        let lost = self.store.history().commits(&Range {
+            to: to.into_iter().collect(),
+            excluding: stays.into_iter().collect(),
+            ..Range::default()
+        })?;
+        let lost: HashSet<CommitId> = lost.into_iter().map(|commit| commit.id).collect();
+        let mut tips = tips;
+        tips.retain(|(_, commit)| lost.contains(commit));
+        Ok(tips)
+    }
+
+    /// Every tip of the store, none held by what a remote was last seen to
+    /// have: that is asked of the remotes.
+    fn everything(&self) -> Result<Tips, VcsError> {
+        let view = &self.holds.view;
+        let nothing_from_remotes = RemotesHold {
+            asked: view.remotes.iter().map(|r| r.handle.clone()).collect(),
+            ..RemotesHold::default()
+        };
+        let rebased = self.rebased();
+        let is_a_rebases = |held: &HeldAlone| {
+            held.kind == HeldKind::Backup && rebased.iter().any(|name| name.as_str() == held.name)
+        };
+        let mut tips = Tips::new();
+        for (held, named) in held_beyond(&self.store, view, &nothing_from_remotes)?.refs {
+            if is_a_rebases(&held) {
+                continue;
+            }
+            let commit = match named {
+                Named::Commit(commit) => commit,
+                Named::Object { id, .. } => CommitId::parse(&id)
+                    .map_err(|e| VcsError::unreadable(&self.at.0, format!("{e:#}")))?,
+            };
+            tips.push((held, commit));
+        }
+        let edits = HeldAlone {
+            kind: HeldKind::SetAsideEdits,
+            name: String::new(),
+        };
+        let set_aside = self.holds.set_aside.iter();
+        tips.extend(set_aside.map(|commit| (edits.clone(), commit.clone())));
+        let named: HashSet<CommitId> = tips.iter().map(|(_, commit)| commit.clone()).collect();
+        for checkout in &self.holds.checkouts {
+            let own = checkout
+                .tips
+                .clone()
+                .map_err(|why| VcsError::unreadable(&checkout.dir, why))?;
+            let is_named_already = |held: &HeldAlone, commit: &CommitId| {
+                held.kind == HeldKind::CheckedOut && named.contains(commit)
+            };
+            tips.extend(
+                own.into_iter()
+                    .filter(|(held, at)| !is_named_already(held, at)),
+            );
+        }
+        Ok(tips)
+    }
+}
+
+impl RefAt {
+    /// The same ref, with the store spelled as `store` is.
+    fn of_store(&self, store: &StoreAt) -> RefAt {
+        let mut same = self.clone();
+        match &mut same {
+            RefAt::Branch(at) => at.store = store.clone(),
+            RefAt::RemoteCopy(at) => at.store = store.clone(),
+            RefAt::Tag { store: at, .. }
+            | RefAt::RestorePoint { store: at, .. }
+            | RefAt::Other { store: at, .. } => *at = store.clone(),
+        }
+        same
+    }
+}
+
+fn is_same_place(a: &Path, b: &Path) -> bool {
+    CanonicalPath::of(a) == CanonicalPath::of(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::facts::{Digest, Parts, Staged, Text, TextKind, Versions};
+    use super::*;
+    use crate::git::{git_command_in_test, git_vcs};
+    use crate::vcs::StoppedKind;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    fn try_git(dir: &Path, args: &[&str]) -> std::process::Output {
+        git_command_in_test()
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap()
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = try_git(dir, args);
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    fn write(dir: &Path, path: &str, text: &str) {
+        let at = dir.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+
+    fn commit(dir: &Path, path: &str, text: &str) -> CommitId {
+        write(dir, path, text);
+        git(dir, &["add", "-f", path]);
+        git(dir, &["commit", "-q", "-m", text]);
+        CommitId::parse(&git(dir, &["rev-parse", "HEAD"])).unwrap()
+    }
+
+    /// A clone on `main`, and a checkout linked to it on `feat`.
+    struct Weave {
+        root: tempfile::TempDir,
+    }
+
+    impl Weave {
+        fn new() -> Self {
+            let root = crate::tempdir().unwrap();
+            let weave = Self { root };
+            let clone = weave.clone_dir();
+            std::fs::create_dir(&clone).unwrap();
+            git(&clone, &["init", "-q", "--initial-branch=main"]);
+            commit(&clone, "a", "a\n");
+            commit(&clone, "b", "b\n");
+            let feat = weave.feat();
+            let args = ["worktree", "add", "-q", "-b", "feat"];
+            git(&clone, &[&args[..], &[feat.to_str().unwrap()]].concat());
+            weave
+        }
+
+        fn clone_dir(&self) -> PathBuf {
+            self.root.path().join("clone")
+        }
+
+        fn feat(&self) -> PathBuf {
+            self.root.path().join("feat")
+        }
+
+        fn store(&self) -> StoreAt {
+            StoreAt(self.clone_dir().join(".git"))
+        }
+
+        /// Git's own folder for the linked checkout.
+        fn record(&self) -> PathBuf {
+            self.store().0.join("worktrees").join("feat")
+        }
+
+        fn linked(&self) -> Result<CheckoutState, VcsError> {
+            let belongs = Belongs::LinkedTo(self.store());
+            checkout_state(git_vcs().as_ref(), &CheckoutAt(self.feat()), &belongs)
+        }
+
+        fn texts(&self) -> Result<Texts, VcsError> {
+            texts_in(&self.feat())
+        }
+
+        fn differing(&self) -> BTreeMap<String, PathTexts> {
+            self.texts().unwrap().all().unwrap().clone()
+        }
+
+        fn only_here(&self, this: &Thing) -> Result<OnlyHere, VcsError> {
+            self.only_here_beside(this, &[])
+        }
+
+        fn only_here_beside(&self, this: &Thing, beside: &[Thing]) -> Result<OnlyHere, VcsError> {
+            let beside = beside.iter().cloned().collect();
+            Holders::read(git_vcs().as_ref(), &self.store())?.only_here(this, &beside)
+        }
+
+        /// Everything but what a removal of the checkout's folder leaves.
+        fn detached(&self, text: &str) -> CommitId {
+            git(&self.feat(), &["switch", "-q", "--detach"]);
+            commit(&self.feat(), "c", text)
+        }
+
+        fn checkout(&self) -> Thing {
+            Thing::Checkout(CheckoutAt(self.feat()))
+        }
+
+        fn branch(&self, name: &str) -> RefAt {
+            RefAt::Branch(BranchAt {
+                store: self.store(),
+                branch: RawRefName::new(name),
+            })
+        }
+    }
+
+    fn texts_in(dir: &Path) -> Result<Texts, VcsError> {
+        let tools = BTreeSet::from(["target".to_owned()]);
+        texts(git_vcs().as_ref(), &CheckoutAt(dir.to_path_buf()), &tools)
+    }
+
+    fn file(content: &str) -> Text {
+        Text {
+            kind: TextKind::File,
+            digest: Digest::of(content.as_bytes()),
+        }
+    }
+
+    fn compared(
+        committed: Option<&str>,
+        staged: Option<&str>,
+        on_disk: Option<&str>,
+        hidden: bool,
+    ) -> PathTexts {
+        PathTexts::Compared {
+            hidden,
+            versions: Parts::Whole(Versions {
+                committed: committed.map(file),
+                staged: staged.map_or(Staged::Nothing, |text| Staged::Text(file(text))),
+                file: on_disk.map(file),
+            }),
+        }
+    }
+
+    fn commits(only_here: OnlyHere) -> Vec<CommitId> {
+        let mut commits: Vec<CommitId> = only_here.tips.into_iter().map(|(_, c)| c).collect();
+        commits.sort();
+        commits.dedup();
+        commits
+    }
+
+    /// Every file and folder below `root` with its bytes, its mode and when it
+    /// was last written.
+    fn everything_below(root: &Path) -> BTreeMap<PathBuf, String> {
+        let mut found = BTreeMap::new();
+        let mut folders = vec![root.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap() {
+                let path = entry.unwrap().path();
+                let meta = path.symlink_metadata().unwrap();
+                let content = match () {
+                    _ if meta.is_symlink() => format!("{:?}", std::fs::read_link(&path).unwrap()),
+                    _ if meta.is_dir() => String::new(),
+                    _ => format!("{:?}", Digest::of_exactly(&std::fs::read(&path).unwrap())),
+                };
+                if meta.is_dir() {
+                    folders.push(path.clone());
+                }
+                let (mode, written) = (meta.permissions(), meta.modified().unwrap());
+                found.insert(path, format!("{content} {mode:?} {written:?}"));
+            }
+        }
+        found
+    }
+
+    /// A folder or file nobody may open while this stands.
+    #[cfg(unix)]
+    struct Closed(PathBuf, std::fs::Permissions);
+
+    #[cfg(unix)]
+    impl Closed {
+        fn new(path: PathBuf) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            assert!(!nix::unistd::geteuid().is_root(), "root opens every folder");
+            let before = path.metadata().unwrap().permissions();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+            Self(path, before)
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Closed {
+        fn drop(&mut self) {
+            std::fs::set_permissions(&self.0, self.1.clone()).unwrap();
+        }
+    }
+
+    #[test]
+    fn reading_every_fact_leaves_each_file_as_it_was() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        let past = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        for file in [feat.join("a"), weave.record().join("gitdir")] {
+            let opened = std::fs::File::options().append(true).open(file).unwrap();
+            opened.set_modified(past).unwrap();
+        }
+        write(&feat, "b", "edited\n");
+        write(&feat, "new", "new\n");
+        git(&feat, &["stash", "push", "-q"]);
+        write(&feat, "b", "edited again\n");
+        git(&feat, &["update-index", "--assume-unchanged", "b"]);
+        write(&feat, "a", "a\n");
+
+        let before = everything_below(weave.root.path());
+        weave.linked().unwrap();
+        weave.texts().unwrap();
+        weave.only_here(&weave.checkout()).unwrap();
+        weave.only_here(&Thing::Store(weave.store())).unwrap();
+        assert_eq!(everything_below(weave.root.path()), before);
+    }
+
+    #[test]
+    fn each_path_that_differs_is_told_with_its_three_texts() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        for path in [
+            "edited",
+            "staged",
+            "both",
+            "gone",
+            "untracked-again",
+            "same",
+        ] {
+            commit(&feat, path, "old\n");
+        }
+        commit(&feat, ".gitignore", "*.env\ntarget/\nbuild/\n");
+        git(&feat, &["config", "status.showUntrackedFiles", "no"]);
+        write(&feat, "edited", "mine\n");
+        write(&feat, "staged", "next\n");
+        write(&feat, "both", "next\n");
+        git(&feat, &["add", "staged", "both"]);
+        write(&feat, "both", "old\n");
+        std::fs::remove_file(feat.join("gone")).unwrap();
+        git(&feat, &["rm", "-q", "--cached", "untracked-again"]);
+        write(&feat, "folder/new", "new\n");
+        write(&feat, "folder/.env", "secret\n");
+        write(&feat, "target/debug/x", "x\n");
+        write(&feat, "build/x", "x\n");
+        git(&feat, &["init", "-q", "inner"]);
+        commit(&feat.join("inner"), "own", "own\n");
+
+        let old = Some("old\n");
+        let expected = [
+            ("edited", compared(old, old, Some("mine\n"), false)),
+            (
+                "staged",
+                compared(old, Some("next\n"), Some("next\n"), false),
+            ),
+            ("both", compared(old, Some("next\n"), old, false)),
+            ("gone", compared(old, old, None, false)),
+            ("untracked-again", compared(old, None, old, false)),
+            ("folder/new", compared(None, None, Some("new\n"), false)),
+            ("folder/.env", PathTexts::Ignored { tool_output: false }),
+            ("target", PathTexts::Ignored { tool_output: true }),
+            ("build", PathTexts::Ignored { tool_output: false }),
+            ("inner", PathTexts::Repository),
+        ];
+        let expected = expected.map(|(path, texts)| (path.to_owned(), texts));
+        assert_eq!(weave.differing(), BTreeMap::from(expected));
+    }
+
+    #[test]
+    fn a_path_git_is_told_not_to_look_at_is_told_only_where_it_differs() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        for path in ["assumed", "skipped", "untouched", "removed", "outside"] {
+            commit(&feat, path, "old\n");
+        }
+        git(
+            &feat,
+            &[
+                "update-index",
+                "--assume-unchanged",
+                "assumed",
+                "untouched",
+                "removed",
+            ],
+        );
+        git(
+            &feat,
+            &["update-index", "--skip-worktree", "skipped", "outside"],
+        );
+        write(&feat, "assumed", "mine\n");
+        write(&feat, "skipped", "mine\n");
+        std::fs::remove_file(feat.join("removed")).unwrap();
+        std::fs::remove_file(feat.join("outside")).unwrap();
+
+        let old = Some("old\n");
+        let expected = [
+            ("assumed", compared(old, old, Some("mine\n"), true)),
+            ("skipped", compared(old, old, Some("mine\n"), true)),
+            ("removed", compared(old, old, None, true)),
+            ("outside", PathTexts::Sparse),
+        ];
+        let expected = expected.map(|(path, texts)| (path.to_owned(), texts));
+        assert_eq!(weave.differing(), BTreeMap::from(expected));
+    }
+
+    #[test]
+    fn a_folder_left_out_of_a_sparse_checkout_is_no_deletion() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        commit(&feat, "in/x", "x\n");
+        commit(&feat, "out/y", "y\n");
+        git(&feat, &["sparse-checkout", "set", "in"]);
+        assert!(!feat.join("out").exists());
+        assert_eq!(weave.differing()["out/y"], PathTexts::Sparse);
+        assert!(!weave.differing().contains_key("in/x"));
+
+        let next = git(&feat, &["rev-parse", "HEAD:in/x"]);
+        let staged = format!("100644,{next},out/y");
+        git(&feat, &["update-index", "--cacheinfo", &staged]);
+        git(&feat, &["update-index", "--skip-worktree", "out/y"]);
+        let next = Some("x\n");
+        let expected = compared(Some("y\n"), next, next, false);
+        assert_eq!(weave.differing()["out/y"], expected);
+    }
+
+    #[test]
+    fn line_ends_git_converts_are_no_difference_and_those_it_keeps_are_one() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        commit(
+            &feat,
+            ".gitattributes",
+            "kept -text\nconverted text\nstaged text\n",
+        );
+        for path in ["kept", "converted", "staged"] {
+            commit(&feat, path, "one\ntwo\n");
+        }
+        write(&feat, "converted", "one\r\ntwo\r\n");
+        write(&feat, "kept", "one\r\ntwo\r\n");
+        write(&feat, "staged", "one\r\nthree\r\n");
+        git(&feat, &["add", "staged"]);
+
+        let mut differing = weave.differing();
+        let mut versions = |path: &str| match differing.remove(path) {
+            Some(PathTexts::Compared {
+                versions: Parts::Whole(versions),
+                ..
+            }) => versions,
+            other => panic!("{path}: {other:?}"),
+        };
+        let kept = versions("kept");
+        assert_ne!(kept.file, kept.committed);
+        let staged = versions("staged");
+        assert_eq!(staged.file.map(Staged::Text), Some(staged.staged));
+        assert!(!differing.contains_key("converted"), "{differing:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_and_a_programs_bit_are_part_of_the_text() {
+        use std::os::unix::fs::PermissionsExt;
+        let weave = Weave::new();
+        let feat = weave.feat();
+        std::fs::set_permissions(feat.join("a"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_file(feat.join("b")).unwrap();
+        std::os::unix::fs::symlink("a", feat.join("b")).unwrap();
+        git(&feat, &["update-index", "--assume-unchanged", "b"]);
+
+        let differing = weave.differing();
+        let on_disk = |path: &str| match &differing[path] {
+            PathTexts::Compared {
+                versions: Parts::Whole(versions),
+                ..
+            } => versions.file.clone().unwrap(),
+            other => panic!("{path}: {other:?}"),
+        };
+        assert_eq!(on_disk("a").kind, TextKind::Program);
+        assert_eq!(on_disk("a").digest, Digest::of(b"a\n"));
+        assert_eq!(on_disk("b").kind, TextKind::Link);
+        assert_eq!(on_disk("b").digest, Digest::of(b"a"));
+    }
+
+    #[test]
+    fn a_submodule_at_another_commit_differs_whatever_its_settings_hide() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        let from = weave.clone_dir();
+        let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+        git(
+            &feat,
+            &[&add[..], &[from.to_str().unwrap(), "sub"]].concat(),
+        );
+        git(&feat, &["commit", "-q", "-m", "sub"]);
+        git(&feat, &["config", "submodule.sub.ignore", "all"]);
+        write(&feat.join("sub"), "a", "its own edit\n");
+        assert!(weave.differing().is_empty());
+
+        let moved = commit(&feat.join("sub"), "c", "c\n");
+        let PathTexts::Compared {
+            versions: Parts::Whole(versions),
+            ..
+        } = &weave.differing()["sub"]
+        else {
+            panic!("a submodule is compared");
+        };
+        let file = versions.file.as_ref().unwrap();
+        assert_eq!(file.kind, TextKind::Submodule);
+        assert_eq!(file.digest, Digest::recorded(moved.as_str()));
+        assert_ne!(versions.committed.as_ref(), Some(file));
+    }
+
+    #[test]
+    fn both_sides_of_a_conflict_are_unsettled() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        commit(&weave.clone_dir(), "a", "theirs\n");
+        commit(&feat, "a", "ours\n");
+        assert!(!try_git(&feat, &["merge", "-q", "main"]).status.success());
+        let PathTexts::Compared {
+            versions: Parts::Whole(versions),
+            ..
+        } = &weave.differing()["a"]
+        else {
+            panic!("a conflicted path is compared");
+        };
+        assert_eq!(versions.staged, Staged::Unsettled);
+        assert_eq!(versions.committed, Some(file("ours\n")));
+    }
+
+    #[test]
+    fn a_broken_index_a_missing_folder_and_a_store_gone_are_no_empty_list_of_texts() {
+        let weave = Weave::new();
+        std::fs::write(weave.record().join("index"), "broken").unwrap();
+        weave.texts().unwrap_err();
+        std::fs::remove_file(weave.record().join("index")).unwrap();
+        git(&weave.feat(), &["reset", "-q"]);
+        weave.texts().unwrap();
+        std::fs::rename(weave.clone_dir(), weave.root.path().join("elsewhere")).unwrap();
+        weave.texts().unwrap_err();
+        std::fs::remove_dir_all(weave.feat()).unwrap();
+        weave.texts().unwrap_err();
+    }
+
+    #[test]
+    fn a_repository_that_is_none_does_not_answer_with_the_one_around_it() {
+        let weave = Weave::new();
+        let inner = weave.clone_dir().join("inner");
+        std::fs::create_dir_all(inner.join(".git")).unwrap();
+        texts_in(&inner).unwrap_err();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_nobody_may_open_leaves_no_answer_for_the_whole_checkout() {
+        let weave = Weave::new();
+        write(&weave.feat(), "secret/x", "x\n");
+        let _closed = Closed::new(weave.feat().join("secret"));
+        weave.texts().unwrap_err();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_nobody_may_open_is_unread_by_itself() {
+        let weave = Weave::new();
+        write(&weave.feat(), "secret", "x\n");
+        write(&weave.feat(), "new", "new\n");
+        let _closed = Closed::new(weave.feat().join("secret"));
+        let differing = weave.differing();
+        assert!(matches!(differing["secret"], PathTexts::CouldNotRead(_)));
+        assert_eq!(differing["new"], compared(None, None, Some("new\n"), false));
+    }
+
+    #[test]
+    fn a_text_the_store_lacks_is_unread_and_not_absent() {
+        let weave = Weave::new();
+        let id = git(&weave.feat(), &["rev-parse", "HEAD:a"]);
+        write(&weave.feat(), "a", "mine\n");
+        let object = weave
+            .store()
+            .0
+            .join("objects")
+            .join(&id[..2])
+            .join(&id[2..]);
+        std::fs::remove_file(object).unwrap();
+        let differing = weave.differing();
+        assert!(matches!(differing["a"], PathTexts::CouldNotRead(_)));
+    }
+
+    #[test]
+    fn a_checkout_says_its_store_its_branch_and_its_lock() {
+        let weave = Weave::new();
+        let state = weave.linked().unwrap();
+        let store = weave.store();
+        assert_eq!(
+            state.stands,
+            Stands::Linked {
+                store: store.clone()
+            }
+        );
+        assert_eq!(state.on, Some(RawRefName::new("feat")));
+        assert_eq!((state.locked, state.stopped), (None, None));
+        assert!(!state.used_by_another_process);
+
+        let feat = weave.feat();
+        let lock = ["worktree", "lock", "--reason", "on a stick"];
+        git(
+            &weave.clone_dir(),
+            &[&lock[..], &[feat.to_str().unwrap()]].concat(),
+        );
+        std::fs::write(weave.record().join("index.lock"), "").unwrap();
+        let state = weave.linked().unwrap();
+        assert_eq!(state.locked.as_deref(), Some("on a stick"));
+        assert!(state.used_by_another_process);
+
+        let clone = CheckoutAt(weave.clone_dir());
+        let state = checkout_state(git_vcs().as_ref(), &clone, &Belongs::Clone).unwrap();
+        assert_eq!(state.stands, Stands::HomeOf { store });
+    }
+
+    #[test]
+    fn a_clone_and_a_link_and_a_bare_folder_in_a_checkouts_place_are_told_apart() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        std::fs::remove_file(feat.join(".git")).unwrap();
+        assert_eq!(weave.linked().unwrap().stands, Stands::NoRepository);
+
+        git(&feat, &["init", "-q"]);
+        let store = StoreAt(feat.join(".git"));
+        assert_eq!(
+            weave.linked().unwrap().stands,
+            Stands::CloneInstead { store }
+        );
+
+        std::fs::rename(&feat, weave.root.path().join("away")).unwrap();
+        let target = Path::new("away");
+        crate::symlink::create(target, &feat, crate::symlink::LinkTarget::Directory).unwrap();
+        let to = PathBuf::from("away");
+        assert_eq!(weave.linked().unwrap().stands, Stands::Link { to });
+    }
+
+    #[test]
+    fn a_missing_folder_is_told_with_what_its_record_says() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        commit(&weave.clone_dir(), "a", "theirs\n");
+        commit(&feat, "a", "ours\n");
+        assert!(!try_git(&feat, &["rebase", "-q", "main"]).status.success());
+        git(
+            &weave.clone_dir(),
+            &["worktree", "lock", feat.to_str().unwrap()],
+        );
+        std::fs::remove_dir_all(&feat).unwrap();
+
+        let state = weave.linked().unwrap();
+        assert_eq!(state.stands, Stands::Missing);
+        assert_eq!(state.locked.as_deref(), Some(""));
+        let stopped = state.stopped.unwrap();
+        assert_eq!(stopped.operation, StoppedKind::Replay);
+        assert_eq!(stopped.branches_held, [RawRefName::new("feat")]);
+        assert_eq!(state.on, None);
+    }
+
+    #[test]
+    fn a_stopped_rebase_holds_each_branch_it_takes_along() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        commit(&weave.clone_dir(), "a", "theirs\n");
+        commit(&feat, "c", "c\n");
+        git(&feat, &["branch", "lower"]);
+        commit(&feat, "a", "ours\n");
+        let rebase = ["rebase", "-q", "--update-refs", "main"];
+        assert!(!try_git(&feat, &rebase).status.success());
+        let held = weave.linked().unwrap().stopped.unwrap().branches_held;
+        assert_eq!(held, ["feat", "lower"].map(RawRefName::new));
+    }
+
+    #[test]
+    fn a_store_gone_and_a_record_gone_are_two_answers() {
+        let weave = Weave::new();
+        let away = weave.root.path().join("elsewhere");
+        std::fs::rename(weave.clone_dir(), &away).unwrap();
+        let store = weave.store();
+        assert_eq!(weave.linked().unwrap().stands, Stands::StoreGone { store });
+        std::fs::rename(&away, weave.clone_dir()).unwrap();
+        std::fs::remove_dir_all(weave.record()).unwrap();
+        weave.linked().unwrap_err();
+    }
+
+    #[test]
+    fn a_copied_checkout_does_not_answer_with_the_record_of_the_first() {
+        let weave = Weave::new();
+        let copy = weave.root.path().join("copy");
+        std::fs::create_dir(&copy).unwrap();
+        std::fs::copy(weave.feat().join(".git"), copy.join(".git")).unwrap();
+        let belongs = Belongs::LinkedTo(weave.store());
+        let of_copy = checkout_state(git_vcs().as_ref(), &CheckoutAt(copy), &belongs);
+        of_copy.unwrap_err();
+        weave.linked().unwrap();
+    }
+
+    #[test]
+    fn a_state_that_does_not_read_is_no_state_at_all() {
+        for broken in ["HEAD", "commondir", "gitdir"] {
+            let weave = Weave::new();
+            std::fs::write(weave.record().join(broken), "").unwrap();
+            assert!(weave.linked().is_err(), "{broken}");
+        }
+        let weave = Weave::new();
+        std::fs::write(weave.feat().join(".git"), "").unwrap();
+        weave.linked().unwrap_err();
+        std::fs::remove_dir_all(weave.feat()).unwrap();
+        std::fs::write(weave.record().join("gitdir"), "").unwrap();
+        weave.linked().unwrap_err();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_or_its_record_nobody_may_open_is_not_missing() {
+        let weave = Weave::new();
+        let rebase = weave.record().join("rebase-merge/head-name");
+        write(
+            &weave.record(),
+            "rebase-merge/head-name",
+            "refs/heads/feat\n",
+        );
+        for closed in [weave.feat(), weave.record(), rebase] {
+            let _closed = Closed::new(closed);
+            weave.linked().unwrap_err();
+        }
+        std::fs::remove_dir_all(weave.feat()).unwrap();
+        let _closed = Closed::new(weave.store().0.join("worktrees"));
+        weave.linked().unwrap_err();
+    }
+
+    #[test]
+    fn a_commit_on_no_branch_is_only_here_until_something_else_reaches_it() {
+        let weave = Weave::new();
+        let this = weave.checkout();
+        assert!(weave.only_here(&this).unwrap().tips.is_empty());
+        let lost = weave.detached("lost");
+        let only = weave.only_here(&this).unwrap();
+        assert_eq!(only.tips[0].0.kind, HeldKind::CheckedOut);
+        assert_eq!(commits(only), std::slice::from_ref(&lost));
+
+        let holders = [
+            "refs/heads/kept",
+            "refs/tags/kept",
+            "refs/remotes/origin/kept",
+            "refs/notes/kept",
+            "refs/rwv/backup/kept/0123",
+        ];
+        for name in holders {
+            git(&weave.clone_dir(), &["update-ref", name, lost.as_str()]);
+            let only = weave.only_here(&this).unwrap();
+            assert!(only.tips.is_empty(), "{name} holds it: {only:?}");
+            git(&weave.clone_dir(), &["update-ref", "-d", name]);
+        }
+        for name in ["refs/bisect/bad", "refs/rwv/backup/feat/rebased-0123"] {
+            git(&weave.clone_dir(), &["update-ref", name, lost.as_str()]);
+            let only = weave.only_here(&this).unwrap();
+            assert_eq!(commits(only), std::slice::from_ref(&lost), "{name}");
+            git(&weave.clone_dir(), &["update-ref", "-d", name]);
+        }
+    }
+
+    #[test]
+    fn what_goes_beside_it_holds_nothing_for_it() {
+        let weave = Weave::new();
+        let lost = weave.detached("lost");
+        git(&weave.feat(), &["branch", "beside"]);
+        let this = weave.checkout();
+        assert!(weave.only_here(&this).unwrap().tips.is_empty());
+
+        let beside = Thing::Ref(weave.branch("beside"));
+        let both = [beside.clone(), this.clone()];
+        let only = weave.only_here_beside(&this, &both).unwrap();
+        assert_eq!(only.beside, BTreeSet::from([beside.clone()]));
+        assert_eq!(commits(only), std::slice::from_ref(&lost));
+        let only = weave.only_here_beside(&beside, &both).unwrap();
+        assert_eq!(commits(only), std::slice::from_ref(&lost));
+
+        let store = [Thing::Store(weave.store())];
+        let only = weave.only_here_beside(&this, &store).unwrap();
+        assert_eq!(commits(only), [lost]);
+    }
+
+    #[test]
+    fn a_checkouts_own_refs_and_the_edits_a_rebase_put_aside_are_only_here() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        commit(&weave.clone_dir(), "a", "theirs\n");
+        commit(&feat, "a", "ours\n");
+        let own = git(&feat, &["commit-tree", "-m", "own", "HEAD^{tree}"]);
+        git(&feat, &["update-ref", "refs/worktree/own", &own]);
+        write(&feat, "b", "edited\n");
+        let rebase = ["rebase", "-q", "--autostash", "main"];
+        assert!(!try_git(&feat, &rebase).status.success());
+
+        let only = weave.only_here(&weave.checkout()).unwrap();
+        let kinds: Vec<HeldKind> = only.tips.iter().map(|(held, _)| held.kind).collect();
+        assert_eq!(kinds, [HeldKind::SetAsideEdits, HeldKind::OfOneCheckout]);
+        assert_eq!(only.tips[1].1.as_str(), own);
+    }
+
+    #[test]
+    fn the_record_of_a_missing_folder_holds_what_its_checkout_held() {
+        let weave = Weave::new();
+        let lost = weave.detached("lost");
+        std::fs::remove_dir_all(weave.feat()).unwrap();
+        let record = Thing::Record(RecordAt::Checkout(CheckoutAt(weave.feat())));
+        assert_eq!(commits(weave.only_here(&record).unwrap()), [lost]);
+    }
+
+    #[test]
+    fn a_store_holds_every_ref_and_every_entry_of_what_was_set_aside() {
+        let weave = Weave::new();
+        let clone = weave.clone_dir();
+        let feat = weave.feat();
+        for edit in ["first\n", "second\n"] {
+            write(&clone, "a", edit);
+            git(&clone, &["stash", "push", "-q"]);
+        }
+        let entry = |n: &str| CommitId::parse(&git(&clone, &["rev-parse", n])).unwrap();
+        let on_feat = commit(&feat, "c", "on feat\n");
+        git(&feat, &["update-ref", "refs/remotes/origin/feat", "HEAD"]);
+        git(
+            &clone,
+            &["remote", "add", "origin", "https://example.invalid/x"],
+        );
+        let mut expected = vec![
+            entry("stash@{0}"),
+            entry("stash@{1}"),
+            on_feat,
+            entry("main"),
+        ];
+        expected.sort();
+        let only = weave.only_here(&Thing::Store(weave.store())).unwrap();
+        assert!(only
+            .tips
+            .iter()
+            .all(|(held, _)| held.kind != HeldKind::RemoteCopy));
+        assert_eq!(commits(only), expected);
+    }
+
+    #[test]
+    fn a_ref_that_does_not_read_is_no_ref_missing_from_the_list() {
+        let weave = Weave::new();
+        let broken = weave.store().0.join("refs/heads/broken");
+        std::fs::write(&broken, "nothing\n").unwrap();
+        weave.only_here(&Thing::Store(weave.store())).unwrap_err();
+        std::fs::remove_file(&broken).unwrap();
+        weave.only_here(&Thing::Store(weave.store())).unwrap();
+        let gone = Thing::Ref(weave.branch("never-was"));
+        weave.only_here(&gone).unwrap_err();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_part_of_the_store_nobody_may_open_is_not_empty() {
+        let weave = Weave::new();
+        write(&weave.clone_dir(), "a", "edited\n");
+        git(&weave.clone_dir(), &["stash", "push", "-q"]);
+        git(&weave.clone_dir(), &["branch", "team/one"]);
+        for closed in [
+            "refs/heads/team",
+            "refs/heads/team/one",
+            "logs/refs/stash",
+            "worktrees",
+        ] {
+            let _closed = Closed::new(weave.store().0.join(closed));
+            let read = weave.only_here(&Thing::Store(weave.store()));
+            assert!(read.is_err(), "{closed}: {read:?}");
+        }
+    }
+
+    #[test]
+    fn a_checkout_whose_record_is_broken_leaves_the_store_unread_and_its_neighbours_told() {
+        let weave = Weave::new();
+        let other = weave.root.path().join("other");
+        git(
+            &weave.clone_dir(),
+            &["worktree", "add", "-q", other.to_str().unwrap()],
+        );
+        std::fs::write(weave.store().0.join("worktrees/other/HEAD"), "").unwrap();
+        weave.only_here(&weave.checkout()).unwrap();
+        weave
+            .only_here(&Thing::Checkout(CheckoutAt(other)))
+            .unwrap_err();
+        weave.only_here(&Thing::Store(weave.store())).unwrap_err();
+    }
+}

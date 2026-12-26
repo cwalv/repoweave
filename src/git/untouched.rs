@@ -1,0 +1,978 @@
+//! Reads of a repository that leave every byte of it as it was.
+
+use super::argv::{Argv, GitArg};
+use super::history::Objects;
+use super::view::Layout;
+use super::{
+    as_stdin_path_line, commondir_target, git_command, printed_path, same_location,
+    store_above_worktree_dir, store_path_in, view, GitVcs, LOCAL_BRANCH_NAMESPACE,
+};
+use crate::path_spelling::CanonicalPath;
+use crate::vcs::{
+    CheckoutHolds, CommitId, HeldAlone, HeldKind, On, RawRefName, Registered, StoppedKind,
+    StoreHolds, Untouched, VcsError,
+};
+use crate::whose::change::{CheckoutAt, StoreAt};
+use crate::whose::facts::{
+    CheckoutState, Digest, Parts, PathTexts, Staged, Stands, StoppedIn, Text, TextKind, Versions,
+};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
+
+impl Untouched for GitVcs {
+    fn checkout_state(
+        &self,
+        at: &CheckoutAt,
+        store: Option<&StoreAt>,
+    ) -> Result<CheckoutState, VcsError> {
+        checkout_state(&at.0, store.map(|store| store.0.as_path()))
+    }
+
+    fn every_difference(&self, at: &CheckoutAt) -> Result<BTreeMap<String, PathTexts>, VcsError> {
+        every_difference(&at.0)
+    }
+
+    fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError> {
+        store_holds(&store.0)
+    }
+}
+
+/// Run git so that it refreshes no index, starts no file watcher, fetches no
+/// object the store lacks, and answers for no repository around a broken one.
+fn output(args: &[&str], dir: &Path, input: &[u8]) -> Result<Output, VcsError> {
+    let spawned = |e| VcsError::io(format!("failed to run git {args:?}"), e);
+    let ceiling = GitArg::from_path(dir.parent().unwrap_or(dir), "parent directory")?;
+    let mut child = git_command()
+        .args(["-c", "core.fsmonitor=false"])
+        .args(Argv::from(args.iter().copied()))
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_CEILING_DIRECTORIES", ceiling.as_str())
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(spawned)?;
+    let mut stdin = child.stdin.take().expect("stdin was piped");
+    let (written, output) = std::thread::scope(|s| {
+        let writer = s.spawn(move || stdin.write_all(input));
+        let output = child.wait_with_output();
+        (writer.join().expect("stdin writer panicked"), output)
+    });
+    let output = output.map_err(spawned)?;
+    if output.status.success() {
+        written.map_err(spawned)?;
+    }
+    Ok(output)
+}
+
+/// What git answered, where it read all it was asked about. Over a folder it
+/// may not open and a ref it can't read git warns, leaves it out and
+/// succeeds, so a warning is a failure here.
+fn whole(args: &[&str], dir: &Path, input: &[u8]) -> Result<Vec<u8>, VcsError> {
+    let out = output(args, dir, input)?;
+    match out.status.success() && out.stderr.is_empty() {
+        true => Ok(out.stdout),
+        false => Err(failed(args, dir, &String::from_utf8_lossy(&out.stderr))),
+    }
+}
+
+fn failed(args: &[&str], dir: &Path, stderr: &str) -> VcsError {
+    let args = args.iter().map(|arg| (*arg).to_owned()).collect();
+    VcsError::command_failed(args, dir, stderr)
+}
+
+fn read_failed(path: &Path) -> impl Fn(std::io::Error) -> VcsError + '_ {
+    move |e| VcsError::io(format!("failed to read {}", path.display()), e)
+}
+
+fn is_absent(e: &std::io::Error) -> bool {
+    matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+}
+
+/// The text of a file, `None` only where no such file stands.
+fn text_of(path: &Path) -> Result<Option<String>, VcsError> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if is_absent(&e) => Ok(None),
+        Err(e) => Err(read_failed(path)(e)),
+    }
+}
+
+fn metadata_of(path: &Path) -> Result<Option<std::fs::Metadata>, VcsError> {
+    match path.symlink_metadata() {
+        Ok(meta) => Ok(Some(meta)),
+        Err(e) if is_absent(&e) => Ok(None),
+        Err(e) => Err(read_failed(path)(e)),
+    }
+}
+
+/// The entries of a folder, none only where there is no such folder.
+fn entries_of(folder: &Path) -> Result<Vec<std::fs::DirEntry>, VcsError> {
+    match std::fs::read_dir(folder) {
+        Ok(entries) => entries
+            .collect::<Result<_, _>>()
+            .map_err(read_failed(folder)),
+        Err(e) if is_absent(&e) => Ok(Vec::new()),
+        Err(e) => Err(read_failed(folder)(e)),
+    }
+}
+
+fn is_reftable(common_dir: &Path) -> bool {
+    common_dir.join("reftable").is_dir()
+}
+
+fn checkout_state(at: &Path, store: Option<&Path>) -> Result<CheckoutState, VcsError> {
+    let Some(meta) = metadata_of(at)? else {
+        return match store {
+            Some(store) if metadata_of(store)?.is_none() => {
+                let store = StoreAt(store.to_path_buf());
+                Ok(of_nothing(Stands::StoreGone { store }))
+            }
+            _ => from_its_record(at, store, Stands::Missing),
+        };
+    };
+    if meta.is_symlink() {
+        let to = std::fs::read_link(at).map_err(read_failed(at))?;
+        return from_its_record(at, store, Stands::Link { to });
+    }
+    let entry = store_path_in(at);
+    let private_dir = match metadata_of(&entry)? {
+        None if metadata_of(&at.join(".jj"))?.is_some() => {
+            let why = "a jj repository without git's own folder stands there";
+            return Err(VcsError::unreadable(at, why));
+        }
+        None => return from_its_record(at, store, Stands::NoRepository),
+        Some(_) if entry.metadata().map_err(read_failed(&entry))?.is_dir() => entry,
+        Some(_) => {
+            let link = text_of(&entry)?.unwrap_or_default();
+            let named = link.lines().find_map(|line| line.strip_prefix("gitdir:"));
+            match named.map(str::trim).filter(|named| !named.is_empty()) {
+                Some(named) => at.join(printed_path(named)),
+                None => {
+                    let why = format!("{} names no git directory", entry.display());
+                    return Err(VcsError::unreadable(at, why));
+                }
+            }
+        }
+    };
+    if metadata_of(&private_dir)?.is_none() {
+        return no_record_left(at, &private_dir);
+    }
+    if text_of(&private_dir.join("commondir"))?.is_none() {
+        let store = StoreAt(resolved(&private_dir));
+        return standing(&private_dir, &private_dir, Stands::HomeOf { store });
+    }
+    let common_dir = commondir_target(&private_dir)
+        .ok_or_else(|| VcsError::unreadable(at, "its record names no store"))?;
+    let store = StoreAt(resolved(&common_dir));
+    if metadata_of(&common_dir)?.is_none() {
+        return Ok(of_nothing(Stands::StoreGone { store }));
+    }
+    refuse_a_copy(at, &private_dir)?;
+    standing(&private_dir, &common_dir, Stands::Linked { store })
+}
+
+fn resolved(dir: &Path) -> PathBuf {
+    CanonicalPath::of(dir).into_path_buf()
+}
+
+fn of_nothing(stands: Stands) -> CheckoutState {
+    CheckoutState {
+        stands,
+        locked: None,
+        stopped: None,
+        on: None,
+        used_by_another_process: false,
+    }
+}
+
+fn no_record_left(at: &Path, private_dir: &Path) -> Result<CheckoutState, VcsError> {
+    let is_linked = private_dir
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == "worktrees");
+    let store = match store_above_worktree_dir(private_dir) {
+        Some(store) if is_linked => store,
+        _ => private_dir.to_path_buf(),
+    };
+    if metadata_of(&store)?.is_some() {
+        let why = format!("{} keeps no record of it any more", store.display());
+        return Err(VcsError::unreadable(at, why));
+    }
+    let store = StoreAt(resolved(&store));
+    Ok(of_nothing(Stands::StoreGone { store }))
+}
+
+/// A folder copied with its link shares the record of the checkout it was
+/// copied from: what that says is not of the copy.
+fn refuse_a_copy(at: &Path, private_dir: &Path) -> Result<(), VcsError> {
+    let recorded = recorded_dir(private_dir)?;
+    if CanonicalPath::of(&recorded).same_directory(at) {
+        return Ok(());
+    }
+    let link = text_of(&store_path_in(&recorded)).unwrap_or_default();
+    match link.is_some() && link == text_of(&store_path_in(at))? {
+        true => Err(VcsError::unreadable(
+            at,
+            format!("its record is that of {}", recorded.display()),
+        )),
+        false => Ok(()),
+    }
+}
+
+/// Where the checkout whose record is `private_dir` was made or last moved.
+fn recorded_dir(private_dir: &Path) -> Result<PathBuf, VcsError> {
+    let note = private_dir.join("gitdir");
+    let named = text_of(&note)?.filter(|named| !named.trim().is_empty());
+    named
+        .map(|named| private_dir.join(printed_path(named.trim())))
+        .as_deref()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .ok_or_else(|| VcsError::unreadable(private_dir, "it names no checkout"))
+}
+
+fn from_its_record(
+    at: &Path,
+    store: Option<&Path>,
+    stands: Stands,
+) -> Result<CheckoutState, VcsError> {
+    let Some(store) = store else {
+        return Ok(of_nothing(stands));
+    };
+    match record_of(at, store)? {
+        Some(private_dir) => standing(&private_dir, store, stands),
+        None => Ok(of_nothing(stands)),
+    }
+}
+
+/// The record `store` keeps of the checkout at `at`. A record that doesn't
+/// say whose it is may be this one's.
+fn record_of(at: &Path, store: &Path) -> Result<Option<PathBuf>, VcsError> {
+    let mut unread = Ok(None);
+    for entry in entries_of(&store.join("worktrees"))? {
+        let private_dir = entry.path();
+        match recorded_dir(&private_dir) {
+            Ok(dir) if same_location(&dir, at) => return Ok(Some(private_dir)),
+            Ok(_) => {}
+            Err(e) => unread = Err(e),
+        }
+    }
+    unread
+}
+
+/// What the checkout's own git directory says, whatever stands at its folder.
+fn standing(
+    private_dir: &Path,
+    common_dir: &Path,
+    stands: Stands,
+) -> Result<CheckoutState, VcsError> {
+    let layout = Layout {
+        dir: private_dir,
+        private_dir,
+        common_dir,
+    };
+    let on = branch_in(private_dir)?;
+    // Where these stand and don't read, the calls below see none.
+    super::bracket::read_marker(private_dir)?;
+    for names_a_branch in [
+        "rebase-merge/head-name",
+        "rebase-apply/head-name",
+        "BISECT_START",
+    ] {
+        text_of(&private_dir.join(names_a_branch))?;
+    }
+    let (interrupted, busy) = super::bracket::observe(private_dir);
+    let mut stopped = view::stopped(&layout, is_reftable(common_dir))?;
+    if stopped.is_none() && on.is_none() {
+        let at = head_commit(private_dir)?;
+        stopped = view::recorded_stop(&layout, &On::Detached { at })?;
+    }
+    let stopped = stopped
+        .map(|stopped| (stopped.kind, stopped.moves_when_done))
+        .or(interrupted.map(|_| (StoppedKind::Other, None)));
+    let stopped = match stopped {
+        Some((operation, moves)) => {
+            let mut branches_held: Vec<RawRefName> = moves.into_iter().collect();
+            branches_held.retain(|branch| Some(branch) != on.as_ref());
+            branches_held.extend(branches_a_rebase_takes_along(private_dir)?);
+            Some(StoppedIn {
+                operation,
+                branches_held,
+            })
+        }
+        None => None,
+    };
+    Ok(CheckoutState {
+        stands,
+        locked: text_of(&private_dir.join("locked"))?.map(|reason| reason.trim().to_owned()),
+        stopped,
+        on,
+        used_by_another_process: busy.is_some() || view::busy(private_dir).is_some(),
+    })
+}
+
+fn branch_in(private_dir: &Path) -> Result<Option<RawRefName>, VcsError> {
+    let args = ["symbolic-ref", "-q", "HEAD"];
+    let out = output(&args, private_dir, &[])?;
+    match out.status.code() {
+        Some(0) => {
+            let full = String::from_utf8_lossy(&out.stdout);
+            GitVcs::local_branch_name_from_full_ref(full.trim(), private_dir).map(Some)
+        }
+        Some(1) => Ok(None),
+        _ => Err(failed(
+            &args,
+            private_dir,
+            &String::from_utf8_lossy(&out.stderr),
+        )),
+    }
+}
+
+fn head_commit(private_dir: &Path) -> Result<CommitId, VcsError> {
+    let args = ["rev-parse", "--verify", "HEAD"];
+    let printed = whole(&args, private_dir, &[])?;
+    CommitId::parse(String::from_utf8_lossy(&printed).trim())
+        .map_err(|e| failed(&args, private_dir, &format!("{e:#}")))
+}
+
+/// The branches `rebase --update-refs` moves when it ends, each on a line of
+/// its own before the two commits it goes from and to.
+fn branches_a_rebase_takes_along(private_dir: &Path) -> Result<Vec<RawRefName>, VcsError> {
+    let listed = text_of(&private_dir.join("rebase-merge").join("update-refs"))?;
+    Ok(listed
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.strip_prefix(LOCAL_BRANCH_NAMESPACE))
+        .map(RawRefName::new)
+        .collect())
+}
+
+/// A version git records: its mode and object, as git spells them.
+#[derive(Clone, PartialEq, Eq)]
+struct Entry {
+    mode: String,
+    id: String,
+}
+
+impl Entry {
+    fn new(mode: &[u8], id: &[u8]) -> Option<Self> {
+        let of = |bytes| String::from_utf8_lossy(bytes).into_owned();
+        (mode != b"000000").then(|| Self {
+            mode: of(mode),
+            id: of(id),
+        })
+    }
+
+    fn kind(&self) -> TextKind {
+        kind_of(&self.mode)
+    }
+}
+
+fn kind_of(mode: &str) -> TextKind {
+    match mode {
+        "100755" => TextKind::Program,
+        "120000" => TextKind::Link,
+        super::GITLINK => TextKind::Submodule,
+        _ => TextKind::File,
+    }
+}
+
+enum Next {
+    Nothing,
+    Version(Entry),
+    Unsettled,
+}
+
+struct Compared {
+    hidden: bool,
+    /// No file stands there, and none is to: the checkout is a sparse one.
+    left_out: bool,
+    committed: Option<Entry>,
+    next: Next,
+    /// The mode git reads the file with, where it looked at the file.
+    mode: Option<String>,
+    /// Whether the file is what the index records; `None` where git didn't
+    /// say.
+    file_is_next: Option<bool>,
+}
+
+impl Compared {
+    fn untracked() -> Self {
+        Self {
+            hidden: false,
+            left_out: false,
+            committed: None,
+            next: Next::Nothing,
+            mode: None,
+            file_is_next: None,
+        }
+    }
+
+    fn next(&self) -> Option<&Entry> {
+        match &self.next {
+            Next::Version(entry) => Some(entry),
+            Next::Nothing | Next::Unsettled => None,
+        }
+    }
+}
+
+/// `every_difference` reads one status and one listing of the index: git's
+/// status passes over the paths it is told not to look at, and only the
+/// listing names those.
+fn every_difference(dir: &Path) -> Result<BTreeMap<String, PathTexts>, VcsError> {
+    let mut found = BTreeMap::new();
+    let mut compared = status(dir, &mut found)?;
+    let listing = whole(&["ls-files", "-v", "-s", "-z"], dir, &[])?;
+    for record in listing.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        let unread = || failed(&["ls-files"], dir, &String::from_utf8_lossy(record));
+        let tab = record.iter().position(|b| *b == b'\t').ok_or_else(unread)?;
+        let (head, path) = (&record[..tab], &record[tab + 1..]);
+        let fields: Vec<&[u8]> = head.split(|b| *b == b' ').collect();
+        let [tag, mode, id, _] = fields[..] else {
+            return Err(unread());
+        };
+        let is_outside = tag.eq_ignore_ascii_case(b"s");
+        if !is_outside && !tag.iter().any(u8::is_ascii_lowercase) {
+            continue;
+        }
+        let path = String::from_utf8_lossy(path).into_owned();
+        let stands = metadata_of(&dir.join(&path)).map_or(true, |meta| meta.is_some());
+        match compared.get_mut(&path) {
+            Some(changed) if is_outside && !stands => changed.left_out = true,
+            Some(changed) => {
+                changed.hidden = true;
+                changed.mode = None;
+                changed.file_is_next = None;
+            }
+            None if is_outside && !stands => {
+                found.insert(path, PathTexts::Sparse);
+            }
+            None => {
+                let entry = Entry::new(mode, id).ok_or_else(unread)?;
+                let hidden = Compared {
+                    hidden: true,
+                    left_out: false,
+                    committed: Some(entry.clone()),
+                    next: Next::Version(entry),
+                    mode: None,
+                    file_is_next: None,
+                };
+                compared.insert(path, hidden);
+            }
+        }
+    }
+    found.extend(texts_of(dir, compared)?);
+    Ok(found)
+}
+
+fn status(
+    dir: &Path,
+    found: &mut BTreeMap<String, PathTexts>,
+) -> Result<BTreeMap<String, Compared>, VcsError> {
+    let args = [
+        "status",
+        "--porcelain=v2",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+        "--ignored=matching",
+        // Its own files are its own checkout's to tell.
+        "--ignore-submodules=dirty",
+    ];
+    let printed = whole(&args, dir, &[])?;
+    let mut compared = BTreeMap::new();
+    for record in printed.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        let unread = || failed(&args, dir, &String::from_utf8_lossy(record));
+        let fields = |n| -> Vec<&[u8]> { record.splitn(n, |b| *b == b' ').collect() };
+        let path_at = |path: &[u8]| {
+            let path = String::from_utf8_lossy(path);
+            path.strip_suffix('/').unwrap_or(&path).to_owned()
+        };
+        let mode = |mode: &[u8]| {
+            let mode = String::from_utf8_lossy(mode).into_owned();
+            Some(mode).filter(|mode| mode != "000000")
+        };
+        match record[0] {
+            b'1' => {
+                let [_, xy, _, head, next, file, head_id, next_id, path] = fields(9)[..] else {
+                    return Err(unread());
+                };
+                let changed = Compared {
+                    hidden: false,
+                    left_out: false,
+                    committed: Entry::new(head, head_id),
+                    next: Entry::new(next, next_id).map_or(Next::Nothing, Next::Version),
+                    mode: mode(file),
+                    // It says modified of a file whose lines alone end otherwise.
+                    file_is_next: (xy.get(1) == Some(&b'.')).then_some(true),
+                };
+                compared.insert(path_at(path), changed);
+            }
+            b'u' => {
+                let [_, _, _, _, ours, _, file, _, ours_id, _, path] = fields(11)[..] else {
+                    return Err(unread());
+                };
+                let conflicted = Compared {
+                    hidden: false,
+                    left_out: false,
+                    committed: Entry::new(ours, ours_id),
+                    next: Next::Unsettled,
+                    mode: mode(file),
+                    file_is_next: None,
+                };
+                compared.insert(path_at(path), conflicted);
+            }
+            b'?' if record.ends_with(b"/") => {
+                found.insert(path_at(&record[2..]), PathTexts::Repository);
+            }
+            b'?' => {
+                // A path only taken out of the index has a record of its own too.
+                let path = path_at(&record[2..]);
+                compared.entry(path).or_insert_with(Compared::untracked);
+            }
+            b'!' => {
+                let ignored = PathTexts::Ignored { tool_output: false };
+                found.insert(path_at(&record[2..]), ignored);
+            }
+            _ => return Err(unread()),
+        }
+    }
+    Ok(compared)
+}
+
+/// What stands at a path, with what git would store of it where that decides
+/// which recorded version it is.
+struct OnDisk {
+    text: Text,
+    /// The digest of the very bytes, where [`Digest::of`] passes over how lines
+    /// end.
+    exact: Digest,
+    stored_as: Option<String>,
+}
+
+fn texts_of(
+    dir: &Path,
+    compared: BTreeMap<String, Compared>,
+) -> Result<BTreeMap<String, PathTexts>, VcsError> {
+    let mut on_disk: BTreeMap<&str, Result<Option<OnDisk>, String>> = BTreeMap::new();
+    let mut settings = Settings::default();
+    for (path, at) in &compared {
+        on_disk.insert(path, read_at(dir, path, at, &mut settings));
+    }
+    store_ids(dir, &compared, &mut on_disk)?;
+    let is_file = |path: &str, entry: &Entry, is_known: Option<bool>| {
+        let Some(Ok(Some(file))) = on_disk.get(path) else {
+            return false;
+        };
+        is_known.unwrap_or_else(|| {
+            file.text.kind == entry.kind() && file.stored_as.as_ref() == Some(&entry.id)
+        })
+    };
+    let mut wanted: BTreeSet<&str> = BTreeSet::new();
+    for (path, at) in &compared {
+        for (entry, is_known) in at.recorded() {
+            if entry.kind() != TextKind::Submodule && !is_file(path, entry, is_known) {
+                wanted.insert(&entry.id);
+            }
+        }
+    }
+    let contents = contents_of(dir, &wanted)?;
+    let texts = compared.iter().filter_map(|(path, at)| {
+        let read = match &on_disk[path.as_str()] {
+            Ok(read) => read.as_ref(),
+            Err(why) => return Some((path.clone(), PathTexts::CouldNotRead(why.clone()))),
+        };
+        let recorded = |entry: &Entry, is_known| match (entry.kind(), read) {
+            (_, Some(file)) if is_file(path, entry, is_known) => Ok(file.text.clone()),
+            (kind @ TextKind::Submodule, _) => Ok(Text {
+                kind,
+                digest: Digest::recorded(entry.id.clone()),
+            }),
+            (kind, _) => match contents.get(entry.id.as_str()) {
+                Some(Some(digest)) => Ok(Text {
+                    kind,
+                    digest: digest.clone(),
+                }),
+                _ => Err("this clone lacks the text git records for it".to_owned()),
+            },
+        };
+        let committed = at
+            .committed
+            .as_ref()
+            .map(|entry| recorded(entry, at.committed_is_file()))
+            .transpose();
+        let staged = match &at.next {
+            Next::Nothing => Ok(Staged::Nothing),
+            Next::Unsettled => Ok(Staged::Unsettled),
+            Next::Version(entry) => recorded(entry, at.file_is_next).map(Staged::Text),
+        };
+        let (committed, staged) = match (committed, staged) {
+            (Ok(committed), Ok(staged)) => (committed, staged),
+            (Err(why), _) | (_, Err(why)) => {
+                return Some((path.clone(), PathTexts::CouldNotRead(why)))
+            }
+        };
+        let mut file = match (at.left_out, &staged) {
+            (true, Staged::Text(staged)) => Some(staged.clone()),
+            _ => read.map(|file| file.text.clone()),
+        };
+        if let (Some(read), Some(text)) = (read, &mut file) {
+            let differs_by_line_ends = |text: &Text| {
+                at.recorded().any(|(entry, is_known)| {
+                    !is_file(path, entry, is_known)
+                        && recorded(entry, is_known).is_ok_and(|recorded| recorded == *text)
+                })
+            };
+            if differs_by_line_ends(text) {
+                text.digest = read.exact.clone();
+            }
+        }
+        let is_as_committed = file == committed
+            && match &staged {
+                Staged::Nothing => committed.is_none(),
+                Staged::Text(staged) => Some(staged) == committed.as_ref(),
+                Staged::Unsettled => false,
+            };
+        let versions = Parts::Whole(Versions {
+            committed,
+            staged,
+            file,
+        });
+        let hidden = at.hidden;
+        (!is_as_committed).then(|| (path.clone(), PathTexts::Compared { hidden, versions }))
+    });
+    Ok(texts.collect())
+}
+
+impl Compared {
+    fn committed_is_file(&self) -> Option<bool> {
+        match (&self.committed, self.next()) {
+            (committed, Some(next)) if committed.as_ref() == Some(next) => self.file_is_next,
+            (_, Some(_)) if self.file_is_next == Some(true) => Some(false),
+            _ => None,
+        }
+    }
+
+    fn recorded(&self) -> impl Iterator<Item = (&Entry, Option<bool>)> {
+        let committed = self.committed.iter();
+        committed
+            .map(|entry| (entry, self.committed_is_file()))
+            .chain(self.next().map(|entry| (entry, self.file_is_next)))
+    }
+}
+
+/// How git reads files here, asked once and only for a path its status passes
+/// over.
+#[derive(Default)]
+struct Settings {
+    exec_bits: Option<bool>,
+    links: Option<bool>,
+}
+
+fn setting(slot: &mut Option<bool>, key: &str, dir: &Path) -> Result<bool, String> {
+    if let Some(known) = slot {
+        return Ok(*known);
+    }
+    let args = ["config", "--type=bool", "--default=true", "--get", key];
+    let printed = whole(&args, dir, &[]).map_err(|e| format!("{e:#}"))?;
+    Ok(*slot.insert(printed.trim_ascii() == b"true"))
+}
+
+fn read_at(
+    dir: &Path,
+    path: &str,
+    at: &Compared,
+    settings: &mut Settings,
+) -> Result<Option<OnDisk>, String> {
+    if path.contains(char::REPLACEMENT_CHARACTER) {
+        return Err("its name is not UTF-8".to_owned());
+    }
+    let full = dir.join(path);
+    let why = |e: std::io::Error| format!("{e:#}");
+    let meta = match full.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if is_absent(&e) => return Ok(None),
+        Err(e) => return Err(why(e)),
+    };
+    let recorded = at.next().or(at.committed.as_ref()).map(Entry::kind);
+    if meta.is_dir() {
+        return match recorded {
+            Some(TextKind::Submodule) => submodule_at(&full, at),
+            _ => Ok(None),
+        };
+    }
+    let as_bytes = |kind, bytes: &[u8]| OnDisk {
+        text: Text {
+            kind,
+            digest: Digest::of(bytes),
+        },
+        exact: Digest::of_exactly(bytes),
+        stored_as: None,
+    };
+    if meta.is_symlink() {
+        let to = std::fs::read_link(&full).map_err(why)?;
+        let to = to.as_os_str().as_encoded_bytes();
+        return Ok(Some(as_bytes(TextKind::Link, to)));
+    }
+    let bytes = std::fs::read(&full).map_err(why)?;
+    let kind = match (&at.mode, recorded) {
+        (Some(mode), _) => kind_of(mode),
+        (None, Some(TextKind::Link)) if !setting(&mut settings.links, "core.symlinks", dir)? => {
+            TextKind::Link
+        }
+        (None, Some(kind @ (TextKind::File | TextKind::Program)))
+            if !setting(&mut settings.exec_bits, "core.fileMode", dir)? =>
+        {
+            kind
+        }
+        _ if super::executable_bit_matches(&meta, true) && cfg!(unix) => TextKind::Program,
+        _ => TextKind::File,
+    };
+    Ok(Some(as_bytes(kind, &bytes)))
+}
+
+/// A submodule nobody checked out is as its parent records it.
+fn submodule_at(full: &Path, at: &Compared) -> Result<Option<OnDisk>, String> {
+    let of = |id: String| {
+        let digest = Digest::recorded(id.clone());
+        OnDisk {
+            text: Text {
+                kind: TextKind::Submodule,
+                digest: digest.clone(),
+            },
+            exact: digest,
+            stored_as: Some(id),
+        }
+    };
+    match metadata_of(&store_path_in(full)) {
+        Ok(Some(_)) => whole(&["rev-parse", "--verify", "HEAD"], full, &[])
+            .map(|id| Some(of(String::from_utf8_lossy(&id).trim().to_owned())))
+            .map_err(|e| format!("{e:#}")),
+        Ok(None) => Ok(at.next().map(|entry| of(entry.id.clone()))),
+        Err(e) => Err(format!("{e:#}")),
+    }
+}
+
+/// Ask git what it would store of each file that git's status didn't compare
+/// with every version recorded.
+fn store_ids(
+    dir: &Path,
+    compared: &BTreeMap<String, Compared>,
+    on_disk: &mut BTreeMap<&str, Result<Option<OnDisk>, String>>,
+) -> Result<(), VcsError> {
+    let mut asked: Vec<&mut OnDisk> = Vec::new();
+    let mut paths = String::new();
+    let mut links: Vec<&mut OnDisk> = Vec::new();
+    let mut link_ids = BTreeSet::new();
+    for (path, read) in on_disk.iter_mut() {
+        let at = &compared[*path];
+        let Ok(Some(read)) = read else { continue };
+        if at.recorded().all(|(_, is_known)| is_known.is_some()) {
+            continue;
+        }
+        match read.text.kind {
+            TextKind::File | TextKind::Program => {
+                paths.push_str(&as_stdin_path_line(path));
+                paths.push('\n');
+                asked.push(read);
+            }
+            TextKind::Link => {
+                link_ids.extend(at.recorded().map(|(entry, _)| entry.id.as_str()));
+                links.push(read);
+            }
+            TextKind::Submodule => {}
+        }
+    }
+    if !asked.is_empty() {
+        let args = ["hash-object", "--stdin-paths"];
+        let printed = whole(&args, dir, paths.as_bytes())?;
+        let ids: Vec<String> = String::from_utf8_lossy(&printed)
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        if ids.len() != asked.len() {
+            return Err(failed(&args, dir, "it left a file out"));
+        }
+        for (read, id) in asked.into_iter().zip(ids) {
+            read.stored_as = Some(id);
+        }
+    }
+    let recorded = contents_of(dir, &link_ids)?;
+    for read in links {
+        read.stored_as = recorded
+            .iter()
+            .find(|(_, digest)| digest.as_ref() == Some(&read.text.digest))
+            .map(|(id, _)| (*id).to_owned());
+    }
+    Ok(())
+}
+
+/// The digest of each object's content, `None` for one the store lacks.
+fn contents_of<'a>(
+    dir: &Path,
+    ids: &BTreeSet<&'a str>,
+) -> Result<HashMap<&'a str, Option<Digest>>, VcsError> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let args = ["cat-file", "--batch"];
+    let asked: String = ids.iter().map(|id| format!("{id}\n")).collect();
+    let printed = whole(&args, dir, asked.as_bytes())?;
+    let mut objects = Objects::new(&printed);
+    ids.iter()
+        .map(|id| {
+            let content = objects.next(&args, dir)?;
+            Ok((*id, content.map(|(_, body)| Digest::of(body))))
+        })
+        .collect()
+}
+
+fn store_holds(store: &Path) -> Result<StoreHolds, VcsError> {
+    let handle = super::handle::open_store(store)?;
+    let common_dir = handle.shared_dir().to_path_buf();
+    every_folder_reads(&common_dir.join("refs"))?;
+    whole(&["for-each-ref", "--format=%(refname)"], &common_dir, &[])?;
+    let mut view = handle.view()?;
+    view.others.retain(|name, _| !is_of_one_checkout(name));
+    let home = view.checkouts.iter().find(|checkout| checkout.home);
+    let mut checkouts = vec![CheckoutHolds {
+        dir: home.map_or_else(|| common_dir.clone(), |home| home.dir.clone()),
+        tips: tips_of(home, &common_dir, &common_dir).map_err(|e| format!("{e:#}")),
+    }];
+    for entry in entries_of(&common_dir.join("worktrees"))? {
+        let private_dir = entry.path();
+        let recorded = recorded_dir(&private_dir);
+        let tips = recorded.as_ref().map_err(|e| format!("{e:#}"));
+        let tips = tips.and_then(|dir| {
+            let mut listed = view.checkouts.iter();
+            let checkout = listed
+                .find(|checkout| !checkout.home && same_location(&checkout.dir, dir))
+                .ok_or("git doesn't list it")?;
+            tips_of(Some(checkout), &private_dir, &common_dir).map_err(|e| format!("{e:#}"))
+        });
+        checkouts.push(CheckoutHolds {
+            dir: recorded.unwrap_or(private_dir),
+            tips,
+        });
+    }
+    Ok(StoreHolds {
+        checkouts,
+        set_aside: set_aside(&common_dir, view.others.contains_key(STASH))?,
+        view,
+    })
+}
+
+const STASH: &str = "refs/stash";
+
+fn held(kind: HeldKind, name: &str) -> HeldAlone {
+    let name = name.to_owned();
+    HeldAlone { kind, name }
+}
+
+fn is_of_one_checkout(name: &str) -> bool {
+    let own = ["refs/bisect/", "refs/worktree/", "refs/rewritten/"];
+    own.iter().any(|prefix| name.starts_with(prefix))
+}
+
+/// Git lists the refs below a folder it may not open as none.
+fn every_folder_reads(folder: &Path) -> Result<(), VcsError> {
+    for entry in entries_of(folder)? {
+        let path = entry.path();
+        if entry.file_type().map_err(read_failed(&path))?.is_dir() {
+            every_folder_reads(&path)?;
+        }
+    }
+    Ok(())
+}
+
+fn set_aside(common_dir: &Path, any: bool) -> Result<Vec<CommitId>, VcsError> {
+    if !any {
+        return Ok(Vec::new());
+    }
+    let log = common_dir.join("logs").join(STASH);
+    if !is_reftable(common_dir) {
+        text_of(&log)?;
+        let entries = view::logged_newest_first(&log).into_iter();
+        return Ok(entries.filter_map(|entry| entry.to).collect());
+    }
+    let args = [
+        "log",
+        "-g",
+        "--no-show-signature",
+        "--format=%H",
+        STASH,
+        "--",
+    ];
+    let printed = whole(&args, common_dir, &[])?;
+    String::from_utf8_lossy(&printed)
+        .lines()
+        .map(|id| CommitId::parse(id).map_err(|e| failed(&args, common_dir, &format!("{e:#}"))))
+        .collect()
+}
+
+/// What only this checkout's own git directory names: the commit it stands on
+/// while on no branch, where an operation stopped in it began, the edits that
+/// one put aside, and its own refs. `checkout` is `None` for a store without
+/// one.
+fn tips_of(
+    checkout: Option<&Registered>,
+    private_dir: &Path,
+    common_dir: &Path,
+) -> Result<Vec<(HeldAlone, CommitId)>, VcsError> {
+    let began = |what| held(HeldKind::Other, what);
+    let edits = held(HeldKind::SetAsideEdits, "");
+    let named = [
+        ("rebase-merge/orig-head", began("where its rebase began")),
+        ("rebase-apply/orig-head", began("where its rebase began")),
+        ("BISECT_START", began("where its bisect began")),
+        ("rebase-merge/autostash", edits.clone()),
+        ("rebase-apply/autostash", edits.clone()),
+        ("MERGE_AUTOSTASH", edits),
+    ];
+    let mut tips = Vec::new();
+    if let Some(checkout) = checkout {
+        match (&checkout.at, &checkout.holds) {
+            (Some(at), _) => tips.push((held(HeldKind::CheckedOut, at.short()), at.clone())),
+            (None, Some(_)) => {}
+            (None, None) => {
+                return Err(VcsError::unreadable(&checkout.dir, "its HEAD doesn't read"))
+            }
+        }
+    }
+    for (file, held) in named {
+        let path = private_dir.join(file);
+        let Some(text) = text_of(&path)? else {
+            continue;
+        };
+        match CommitId::parse(text.trim()) {
+            Ok(commit) => tips.push((held, commit)),
+            // A bisect begun on a branch names that branch.
+            Err(_) if file == "BISECT_START" => {}
+            Err(e) => return Err(VcsError::unreadable(path, format!("{e:#}"))),
+        }
+    }
+    let refs = private_dir.join("refs");
+    every_folder_reads(&refs)?;
+    let args = [
+        "for-each-ref",
+        "--format=%(objectname) %(refname)",
+        "refs/bisect",
+        "refs/worktree",
+        "refs/rewritten",
+    ];
+    if !is_reftable(common_dir) && entries_of(&refs)?.is_empty() {
+        return Ok(tips);
+    }
+    for line in String::from_utf8_lossy(&whole(&args, private_dir, &[])?).lines() {
+        let unread = || failed(&args, private_dir, line);
+        let (id, name) = line.split_once(' ').ok_or_else(unread)?;
+        let commit = CommitId::parse(id).map_err(|_| unread())?;
+        tips.push((held(HeldKind::OfOneCheckout, name), commit));
+    }
+    Ok(tips)
+}

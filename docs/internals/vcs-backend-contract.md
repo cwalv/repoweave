@@ -67,13 +67,19 @@ Each trait declares exactly the methods listed here; `each_seam_trait_declares_e
 
 ### `Vcs` (`src/vcs.rs`)
 
-Designed: `identity`, `open`, `open_store`, `project_store`, `advice`.
+Designed: `identity`, `open`, `open_store`, `project_store`, `untouched`, `advice`.
 
 - `init_repo`: the designed init, for a repository with a checkout of its own.
 - `init_bare_repo`: the designed init, for a repository with no checkout of its own.
 - `clone_repo`: the designed clone, by the name it was built under.
 - `mend_marked_bare`: the repair of a clone `open` refuses as marked bare, which no handle exists to make.
 - `has_commit_identity`: the VCS's settings, read before the repository a verb commits in exists, where no view can hold them.
+
+### `Untouched` (`src/vcs/untouched.rs`)
+
+Designed: `checkout_state`, `every_difference`, `store_holds`.
+
+Each leaves the repository byte for byte as it was: no refreshed index, no lock, no fetch, no program that stays. What does not read whole is an error, never an answer with a part left out.
 
 ### `StoreOps` (`src/vcs/handle.rs`)
 

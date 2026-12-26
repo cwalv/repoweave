@@ -36,7 +36,13 @@ struct Allowed {
     reason: &'static str,
 }
 
-const ALLOWED: &[Allowed] = &[];
+const ALLOWED: &[Allowed] = &[Allowed {
+    file: "git/untouched.rs",
+    needle: "out.stderr.is_empty()",
+    reason: "over a folder it may not open and a ref it can't read git leaves the entry out, \
+             exits 0, and says so in no format for machines; whether it warned is asked, never \
+             what it said",
+}];
 
 /// Methods whose answer depends on the characters of the text they are
 /// called on, as opposed to its shape.

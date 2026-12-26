@@ -378,7 +378,7 @@ fn sequenced(private_dir: &Path) -> Option<StoppedKind> {
     }
 }
 
-fn stopped(at: &Layout, reftable: bool) -> Result<Option<Stopped>, VcsError> {
+pub(super) fn stopped(at: &Layout, reftable: bool) -> Result<Option<Stopped>, VcsError> {
     let private = |name: &str| at.private_dir.join(name);
     let Some(kind) = marker(at.private_dir) else {
         return Ok(None);
@@ -510,7 +510,7 @@ fn ref_file_commit(at: &Layout, branch: &str) -> Option<CommitId> {
         })
 }
 
-fn recorded_stop(at: &Layout, on: &On) -> Result<Option<Stopped>, VcsError> {
+pub(super) fn recorded_stop(at: &Layout, on: &On) -> Result<Option<Stopped>, VcsError> {
     use super::checkout_record::RecordBody;
     let Some(record) = super::checkout_record::read(at.private_dir)? else {
         return Ok(None);
@@ -666,7 +666,7 @@ fn files_last_brought_to(
     Ok(stood)
 }
 
-fn logged_newest_first(log: &Path) -> Vec<HeadLogged> {
+pub(super) fn logged_newest_first(log: &Path) -> Vec<HeadLogged> {
     let Ok(text) = std::fs::read_to_string(log) else {
         return Vec::new();
     };
@@ -700,7 +700,7 @@ fn recording_off(dir: &Path) -> Result<bool, VcsError> {
     ))
 }
 
-fn busy(private_dir: &Path) -> Option<Busy> {
+pub(super) fn busy(private_dir: &Path) -> Option<Busy> {
     let mark = private_dir.join("index.lock");
     let meta = mark.symlink_metadata().ok()?;
     Some(Busy {

@@ -8,6 +8,7 @@
 
 pub mod change;
 pub mod facts;
+pub mod readers;
 
 use crate::vcs::{CommitId, HeldAlone, StoppedKind};
 use change::{

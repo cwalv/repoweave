@@ -694,17 +694,17 @@ impl History for GitHistory {
 }
 
 /// The objects `cat-file --batch` printed, in the order asked.
-struct Objects<'a> {
+pub(super) struct Objects<'a> {
     rest: &'a [u8],
 }
 
 impl<'a> Objects<'a> {
-    fn new(out: &'a [u8]) -> Self {
+    pub(super) fn new(out: &'a [u8]) -> Self {
         Self { rest: out }
     }
 
     /// The next object's header and body, `None` for one the store lacks.
-    fn next(
+    pub(super) fn next(
         &mut self,
         args: &[&str],
         repo: &Path,

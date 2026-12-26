@@ -34,6 +34,7 @@ const SEAM: &[Trait] = &[
             ("open", Designed),
             ("open_store", Designed),
             ("project_store", Designed),
+            ("untouched", Designed),
             ("advice", Designed),
             (
                 "init_repo",
@@ -58,6 +59,15 @@ const SEAM: &[Trait] = &[
                      where no view can hold them",
                 ),
             ),
+        ],
+    ),
+    (
+        "Untouched",
+        "vcs/untouched.rs",
+        &[
+            ("checkout_state", Designed),
+            ("every_difference", Designed),
+            ("store_holds", Designed),
         ],
     ),
     (

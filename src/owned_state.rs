@@ -82,13 +82,16 @@ pub enum OwnedDigestCheck {
 /// checkout under `core.autocrlf=true` holding the generation with CRLF
 /// matches it.
 pub(crate) fn owned_digest(content: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
     match std::str::from_utf8(content) {
-        Ok(text) => hasher.update(text.replace("\r\n", "\n")),
-        Err(_) => hasher.update(content),
+        Ok(text) => exact_digest(text.replace("\r\n", "\n").as_bytes()),
+        Err(_) => exact_digest(content),
     }
-    let digest = hasher.finalize();
+}
+
+/// [`owned_digest`] of the very bytes, their line endings as they stand.
+pub(crate) fn exact_digest(content: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(content);
     let mut hex = String::with_capacity(7 + digest.len() * 2);
     hex.push_str("sha256:");
     for b in digest {

@@ -636,6 +636,30 @@ impl crate::vcs::History for FakeHistory {
     }
 }
 
+impl crate::vcs::Untouched for FakeVcs {
+    fn checkout_state(
+        &self,
+        _at: &crate::whose::change::CheckoutAt,
+        _store: Option<&crate::whose::change::StoreAt>,
+    ) -> Result<crate::whose::facts::CheckoutState, VcsError> {
+        unsupported("checkout_state")
+    }
+
+    fn every_difference(
+        &self,
+        _at: &crate::whose::change::CheckoutAt,
+    ) -> Result<BTreeMap<String, crate::whose::facts::PathTexts>, VcsError> {
+        unsupported("every_difference")
+    }
+
+    fn store_holds(
+        &self,
+        _store: &crate::whose::change::StoreAt,
+    ) -> Result<crate::vcs::StoreHolds, VcsError> {
+        unsupported("store_holds")
+    }
+}
+
 impl Vcs for FakeVcs {
     fn identity(&self) -> &crate::vcs::Identity {
         static IDENTITY: std::sync::OnceLock<crate::vcs::Identity> = std::sync::OnceLock::new();
@@ -674,6 +698,10 @@ impl Vcs for FakeVcs {
 
     fn project_store(&self) -> Option<&dyn crate::vcs::ProjectStore> {
         None
+    }
+
+    fn untouched(&self) -> &dyn crate::vcs::Untouched {
+        self
     }
 
     fn init_repo(&self, _dest: &Path) -> Result<(), VcsError> {

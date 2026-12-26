@@ -139,6 +139,11 @@ impl Digest {
         Self(crate::owned_state::owned_digest(content))
     }
 
+    /// Of a text that differs from another by its line ends alone.
+    pub fn of_exactly(content: &[u8]) -> Self {
+        Self(crate::owned_state::exact_digest(content))
+    }
+
     pub fn recorded(digest: impl Into<String>) -> Self {
         Self(digest.into())
     }
@@ -242,7 +247,7 @@ pub(super) enum AtPath<'a> {
 }
 
 impl Texts {
-    pub fn of_the_whole_checkout(differing: BTreeMap<String, PathTexts>) -> Self {
+    pub(super) fn of_the_whole_checkout(differing: BTreeMap<String, PathTexts>) -> Self {
         Self {
             looked_at: LookedAt::Everything,
             differing,

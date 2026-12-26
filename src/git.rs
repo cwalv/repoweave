@@ -53,6 +53,7 @@ mod rwv_ref;
 mod scratch;
 mod store_view;
 mod topology;
+mod untouched;
 mod view;
 mod whole_state;
 
@@ -2839,6 +2840,10 @@ impl Vcs for GitVcs {
 
     fn project_store(&self) -> Option<&dyn crate::vcs::ProjectStore> {
         Some(self)
+    }
+
+    fn untouched(&self) -> &dyn crate::vcs::Untouched {
+        self
     }
 
     fn init_repo(&self, dest: &Path) -> Result<(), VcsError> {
