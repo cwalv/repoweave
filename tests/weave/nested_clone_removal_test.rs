@@ -1366,6 +1366,58 @@ fn what_only_a_clone_moved_aside_has_too_is_on_no_remote() {
     }
 }
 
+/// It stands beside the member, and only the member goes.
+#[test]
+fn a_member_removal_leaves_a_clone_moved_aside_and_counts_it_as_a_remote() {
+    for at_the_primary in [false, true] {
+        let weave = Weave::with_a_seat();
+        let from = match at_the_primary {
+            true => {
+                weave.goes(&weave.delete(&[]));
+                weave.primary().to_path_buf()
+            }
+            false => weave.seat.clone(),
+        };
+        let app = common::under(&from, APP);
+        let aside = app.with_file_name(".app.rwv-replaced");
+        weave.clone_with(&aside, &["--no-tags"]);
+        only_each_other(&weave, &aside, &common::under(&app, IGNORED));
+        succeed(&["member", "remove", "--delete", APP], &from);
+        assert!(!app.exists());
+        assert!(aside.join("work.txt").is_file());
+    }
+}
+
+/// The other member's checkout goes in the same run.
+#[test]
+fn a_full_clone_that_is_the_only_remote_of_a_clone_in_another_member_goes_with_neither() {
+    for name in ["extra", "app"] {
+        let weave = Weave::with_a_seat();
+        let full = weave.app().with_file_name(name);
+        if full.exists() {
+            std::fs::remove_dir_all(&full).unwrap();
+        }
+        weave.clone_with(&full, &["--no-tags"]);
+        let nest = common::under(common::under(&weave.seat, LIB), IGNORED);
+        only_each_other(&weave, &full, &nest);
+        let first = weave.delete(&[]);
+        let said = describe(&first);
+        assert!(!first.status.success(), "{said}");
+        assert!(full.exists() && nest.exists(), "{said}");
+        // One checkout is named at a time; once its clone is out, the other is.
+        let kept = weave.outside().join("kept");
+        let (moved, other, says) = match said.contains("clone scratch/nest: ") {
+            true => (&nest, &full, "the checkout, a full clone: "),
+            false => (&full, &nest, "clone scratch/nest: "),
+        };
+        std::fs::rename(moved, &kept).unwrap();
+        let second = weave.delete(&[]);
+        let said = describe(&second);
+        assert!(!second.status.success() && other.exists(), "{said}");
+        assert!(said.contains(says), "{said}");
+    }
+}
+
 /// In place of a linked checkout: where `rwv doctor --fix` left it, or a person.
 #[test]
 fn what_only_a_full_clone_at_a_members_depth_holds_counts() {
