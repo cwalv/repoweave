@@ -4,6 +4,17 @@ This changelog starts at 0.23.0. Releases 0.4.0 through 0.22.0 shipped without
 entries, and none are reconstructed here — the gap is a gap in the record, not a
 claim that nothing changed in them.
 
+## Unreleased
+
+### Fixed: `rwv doctor --fix` sees ignored files whatever git is told to show
+
+With `status.showUntrackedFiles = no` in a person's git config, git lists no
+ignored file either. Where a full clone stood in a member's place in a workweave,
+`rwv doctor --fix` then moved it aside and printed the `rm -rf` for it without a
+word on the `.env` in it, and that file went with the line. It now asks git for
+ignored files whatever that setting says, and refuses and names the file as it does
+without the setting.
+
 ## 0.28.3
 
 ### Upgrade: from 0.28.2 to this release
