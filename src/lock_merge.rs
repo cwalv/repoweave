@@ -472,14 +472,8 @@ mod tests {
             (Some(3), None, None, 3, false),
         ] {
             let (first, second) = (owned(first), owned(second));
-            let merged = merge(
-                Some(owned(Some(2))),
-                first,
-                second,
-                Some("main"),
-                ran,
-                &chain,
-            );
+            let base = Some(owned(Some(2)));
+            let merged = merge(base, first, second, Some("main"), ran, &chain);
             assert_eq!(pinned(&merged), Some(commit(kept)));
             assert_eq!(matches!(merged.findings[..], [PinFinding::Again(_)]), again);
             assert_eq!(merged.findings.is_empty(), !again);

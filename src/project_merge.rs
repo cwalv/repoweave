@@ -517,16 +517,12 @@ impl MemberReach<'_> {
             };
             let vcs = vcs_for(entry.vcs_type);
             let dir = self.root.join(member.as_path());
-            let taken_back = self
-                .views
-                .store_handle(vcs.as_ref(), &dir)?
+            let store = self.views.store_handle(vcs.as_ref(), &dir)?;
+            let mut taken_back = store
                 .history()
                 .commits(&crate::vcs::Range::beyond(was, to))?;
-            let ids: Vec<&str> = taken_back
-                .iter()
-                .filter(|commit| commit.parents.len() < 2)
-                .map(|commit| commit.id.as_str())
-                .collect();
+            taken_back.retain(|commit| commit.parents.len() < 2);
+            let ids: Vec<&str> = taken_back.iter().map(|c| c.id.as_str()).collect();
             let undo = crate::vcs::spelled(vcs.as_ref(), crate::vcs::Action::UndoCommits("<ids>"))
                 .replace("<ids>", &ids.join(" "));
             let (place, undo, lock) = match site(member) {
@@ -630,22 +626,21 @@ pub(crate) fn judge_joined_pins(
         let PinFinding::Unmerged(asked) = finding else {
             continue;
         };
-        let Some(entry) = reach.manifest.get_entry(&asked.member) else {
-            continue;
-        };
-        if first.by_branch.contains(&asked.member)
-            || verb == "pull" && matches!(asked.why, Why::Apart | Why::Unseen)
-        {
-            continue;
+        let entry = reach.manifest.get_entry(&asked.member);
+        let goes_on = first.by_branch.contains(&asked.member)
+            || verb == "pull" && matches!(asked.why, Why::Apart | Why::Unseen);
+        if let Some(entry) = entry.filter(|_| !goes_on) {
+            let checkout = reach.root.join(asked.member.as_path());
+            let (names, vcs) = (("this branch", name), vcs_for(entry.vcs_type));
+            report.add(asked_line(
+                asked,
+                names,
+                verb,
+                vcs.as_ref(),
+                &checkout,
+                None,
+            ));
         }
-        report.add(asked_line(
-            asked,
-            ("this branch", name),
-            verb,
-            vcs_for(entry.vcs_type).as_ref(),
-            &reach.root.join(asked.member.as_path()),
-            None,
-        ));
     }
     Ok(())
 }

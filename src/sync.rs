@@ -8733,18 +8733,14 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
         &reach,
     );
     let named_target = format!("'{}'", target_name(ctx));
+    use crate::project_merge::asked_line;
     let mut unmerged = Report::default();
     for finding in &merged.findings {
         if let crate::lock_merge::PinFinding::Unmerged(asked) = finding {
             if !matches!(asked.why, crate::lock_merge::Why::Removed(_)) {
-                unmerged.add(crate::project_merge::asked_line(
-                    asked,
-                    ("this feature", &named_target),
-                    "land",
-                    vcs,
-                    &ctx.cwd_workspace_dir.join(asked.member.as_path()),
-                    None,
-                ));
+                let names = ("this feature", named_target.as_str());
+                let checkout = ctx.cwd_workspace_dir.join(asked.member.as_path());
+                unmerged.add(asked_line(asked, names, "land", vcs, &checkout, None));
             }
         }
     }
@@ -8752,13 +8748,11 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
     reach.say_again("land", ("this feature", &named_target), &merged, |member| {
         use op_state::Moves::{AsRef, InPlace};
         let receiving = ctx.take_in.receiving.get(&RepoKey::Member(member.clone()));
-        match (receiving, &ctx.dest_workspace_dir) {
-            (Some(r), _) if matches!(r.moves, AsRef { .. } | InPlace { .. }) => {
-                Err(r.branch.clone())
-            }
-            (_, Some(target)) => Ok(target.clone()),
-            (r, None) => Err(r.map_or_else(|| target_name(ctx), |r| r.branch.clone())),
-        }
+        let there = |_: &PathBuf| {
+            !receiving.is_some_and(|r| matches!(r.moves, AsRef { .. } | InPlace { .. }))
+        };
+        let target = ctx.dest_workspace_dir.clone().filter(there);
+        target.ok_or_else(|| receiving.map_or_else(|| target_name(ctx), |r| r.branch.clone()))
     })?;
     let mut pins = merged.pins;
     let named = crate::lock::lock_held(
