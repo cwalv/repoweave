@@ -3259,7 +3259,7 @@ fn refuse_stopped_in(
             continue;
         };
         // Each removal has judged its checkouts for one before.
-        if *nested == NestedStore::the_checkout_itself() {
+        if nested.is_the_checkout_itself() {
             continue;
         }
         let readable = !matches!(nested.goes, NestedGoes::Unreadable(_));
@@ -3561,8 +3561,13 @@ fn stores_removed_with(
         cause,
         RemovalCause::WorkweaveDelete(..) | RemovalCause::Retire(_)
     );
+    let itself = || {
+        let store = views.store_handle(vcs, dest).ok()?;
+        Some(store.nested()?.itself(dest))
+    };
     let in_place_of_a_linked_one = (takes_the_whole_workweave && is_full_clone() == Some(true))
-        .then(|| RemovedStore::Nested(NestedStore::the_checkout_itself()));
+        .then(|| itself().unwrap_or_else(NestedStore::the_checkout_itself))
+        .map(RemovedStore::Nested);
     Ok(own
         .into_iter()
         .chain(in_place_of_a_linked_one)

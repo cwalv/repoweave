@@ -421,6 +421,10 @@ pub trait NestedCheckouts: Send + Sync {
     /// worktree's.
     fn removed_with(&self, checkout: &Path) -> Result<Vec<NestedStore>, VcsError>;
 
+    /// This store as one its checkout's removal takes, `checkout` being the
+    /// full clone itself.
+    fn itself(&self, checkout: &Path) -> NestedStore;
+
     /// The stores this store keeps for its linked checkout at `checkout`,
     /// beside its record of that checkout, at any depth, each absolute: what
     /// goes with the record whether or not the checkout stands.
@@ -456,6 +460,10 @@ impl NestedStore {
             goes: NestedGoes::Store,
             edits: None,
         }
+    }
+
+    pub fn is_the_checkout_itself(&self) -> bool {
+        self.dir.as_os_str().is_empty()
     }
 
     /// Whether the commits it holds go, as against its files alone.

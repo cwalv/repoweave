@@ -52,6 +52,12 @@ pub(super) fn removed_with(checkout: &Path) -> Result<Vec<NestedStore>, VcsError
     Ok(stores)
 }
 
+pub(super) fn itself(checkout: &Path) -> NestedStore {
+    let mut store = NestedStore::the_checkout_itself();
+    excuse_what_it_fetched(checkout, &mut store);
+    store
+}
+
 pub(super) fn kept_beside(registration: PathBuf) -> Vec<NestedStore> {
     let kept = modules_beneath(vec![registration.clone()], HashSet::new());
     let mut stores: Vec<NestedStore> = kept.into_iter().map(submodule_store).collect();

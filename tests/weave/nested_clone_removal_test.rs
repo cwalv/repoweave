@@ -1572,6 +1572,19 @@ fn a_full_clone_nobody_worked_in_goes_unasked() {
     weave.goes(&weave.delete(&[]));
 }
 
+/// As one inside a checkout does.
+#[test]
+fn a_full_clone_nobody_worked_in_with_another_push_address_goes_unasked() {
+    let weave = Weave::with_a_seat();
+    let extra = weave.clone_with(&weave.app().with_file_name("extra"), &["--no-tags"]);
+    unreachable(&weave, &extra);
+    let elsewhere = ["remote", "set-url", "--push", "origin"];
+    common::git_in(&extra, &[&elsewhere[..], &["ssh://127.0.0.1:9/x"]].concat());
+    let (out, asked) = traced_delete(&weave, &[]);
+    weave.goes(&out);
+    assert!(!asked, "{}", describe(&out));
+}
+
 #[test]
 fn the_line_a_member_removal_prints_keeps_the_flag_for_a_shared_clone() {
     let weave = Weave::with_a_seat();

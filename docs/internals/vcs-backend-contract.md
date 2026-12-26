@@ -140,6 +140,7 @@ Designed: `state`, `install`, `declare`, `merging_commits`.
 - `discard`: a nested checkout's creation undone.
 - `fetch`: a recorded commit fetched into the local copy.
 - `removed_with`: the nested stores a checkout's removal takes, each judged before it goes.
+- `itself`: a full clone in a checkout's place, as one of the stores its removal takes.
 - `kept_for`: the nested stores kept for a linked checkout's record, which go with it.
 
 ### `Placer` (`src/vcs/capability.rs`)

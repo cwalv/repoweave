@@ -5048,6 +5048,10 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
         nested::removed_with(checkout)
     }
 
+    fn itself(&self, checkout: &Path) -> crate::vcs::NestedStore {
+        nested::itself(checkout)
+    }
+
     fn kept_for(&self, checkout: &Path) -> Result<Vec<crate::vcs::NestedStore>, VcsError> {
         Ok(GitVcs::registration_dir(&self.run_in(), checkout)?
             .map(nested::kept_beside)

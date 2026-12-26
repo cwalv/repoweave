@@ -303,6 +303,10 @@ const SEAM: &[Trait] = &[
                 Extra("the nested stores a checkout's removal takes, each judged before it goes"),
             ),
             (
+                "itself",
+                Extra("a full clone in a checkout's place, as one of the stores its removal takes"),
+            ),
+            (
                 "kept_for",
                 Extra("the nested stores kept for a linked checkout's record, which go with it"),
             ),
