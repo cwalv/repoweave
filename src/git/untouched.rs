@@ -10,7 +10,7 @@ use crate::op_state::OpId;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     CheckoutHolds, CommitId, HeldAlone, HeldKind, On, RawRefName, RecordHolds, RecordKey, Recorded,
-    Registered, StoppedKind, StoreHolds, Untouched, VcsError,
+    Registered, SetBy, StoppedKind, StoreHolds, Untouched, VcsError,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
@@ -82,14 +82,15 @@ impl Untouched for GitVcs {
         stores::texts_at(&store.0, commits, path)
     }
 
-    fn annotated_up_to(
+    fn who_set(
         &self,
         at: &CheckoutAt,
         commit: &CommitId,
         path: &str,
         key: &str,
-    ) -> Result<Vec<String>, VcsError> {
-        stores::annotated_up_to(&at.0, commit, path, key)
+        is_it: &dyn Fn(&[u8]) -> bool,
+    ) -> Result<SetBy, VcsError> {
+        stores::who_set(&at.0, commit, path, key, is_it)
     }
 
     fn held(&self, store: &StoreAt, ids: &[CommitId]) -> Result<Vec<CommitId>, VcsError> {

@@ -74,16 +74,17 @@ pub trait Untouched {
         path: &str,
     ) -> Result<Vec<Option<Vec<u8>>>, VcsError>;
 
-    /// The values recorded under `key` by `commit` and all before it, of those
-    /// that change the file at `path`. A history the store has only a part of is
-    /// an error.
-    fn annotated_up_to(
+    /// Who made the file at `path` one that `is_it` is true of, as `commit` has
+    /// it: `commit` or commits before it whose parents all have another, or
+    /// none, with the values each records under `key`.
+    fn who_set(
         &self,
         at: &CheckoutAt,
         commit: &CommitId,
         path: &str,
         key: &str,
-    ) -> Result<Vec<String>, VcsError>;
+        is_it: &dyn Fn(&[u8]) -> bool,
+    ) -> Result<SetBy, VcsError>;
 
     /// Those of `ids` that `store` has now.
     fn held(&self, store: &StoreAt, ids: &[CommitId]) -> Result<Vec<CommitId>, VcsError>;
@@ -124,4 +125,13 @@ pub struct CheckoutHolds {
     /// The branch it's on, and those that what is stopped in it moves in the
     /// end.
     pub branches: Result<Vec<RawRefName>, String>,
+}
+
+/// See [`Untouched::who_set`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SetBy {
+    pub values: Vec<String>,
+    /// Where the search came to an end that isn't the history's: a commit
+    /// further back may have set it, and not the one it ended at.
+    pub not_all_here: Option<String>,
 }

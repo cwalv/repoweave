@@ -72,7 +72,7 @@ pub use store_view::{
     MoveWarrant, Named, OtherKind, OtherRef, Publish, RecordRelease, Registered, RemoteFacts,
     RemoteRefs, RemoteRoles, SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
 };
-pub use untouched::{CheckoutHolds, RecordHolds, Recorded, StoreHolds, Untouched};
+pub use untouched::{CheckoutHolds, RecordHolds, Recorded, SetBy, StoreHolds, Untouched};
 pub use view::{
     Busy, BusyBy, CheckoutView, ConflictKind, Edit, EditKind, Hold, Holder, Interrupted,
     NotCompared, On, Operation, Progress, Standing, StepFailed, Stopped, StoppedKind, Unknown,

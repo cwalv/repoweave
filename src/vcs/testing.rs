@@ -727,14 +727,15 @@ impl crate::vcs::Untouched for FakeVcs {
         unsupported("texts_at")
     }
 
-    fn annotated_up_to(
+    fn who_set(
         &self,
         _at: &crate::whose::change::CheckoutAt,
         _commit: &CommitId,
         _path: &str,
         _key: &str,
-    ) -> Result<Vec<String>, VcsError> {
-        unsupported("annotated_up_to")
+        _is_it: &dyn Fn(&[u8]) -> bool,
+    ) -> Result<crate::vcs::SetBy, VcsError> {
+        unsupported("who_set")
     }
 
     fn held(

@@ -11,12 +11,12 @@ use crate::git::{
     PROJECT_URL_REMOTE_KEY, RWV_MERGE_DRIVER_PREFIX,
 };
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::{CommitId, FetchedFrom, RecordHolds, RemoteHandle, VcsError};
+use crate::vcs::{CommitId, FetchedFrom, RecordHolds, RemoteHandle, SetBy, VcsError};
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
     BranchMoved, Inside, MovedBy, OwnInStore, RepositoriesInside, Stands, WorkInside,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 pub(super) fn repositories_inside(folder: &Path) -> Result<RepositoriesInside, VcsError> {
@@ -416,41 +416,119 @@ pub(super) fn texts_at(
     Ok(texts)
 }
 
-pub(super) fn annotated_up_to(
+/// How many commits' texts are read at once: few where the first ones tell.
+const FIRST_READ: usize = 8;
+
+pub(super) fn who_set(
     at: &Path,
     commit: &CommitId,
     path: &str,
     key: &str,
-) -> Result<Vec<String>, VcsError> {
+    is_it: &dyn Fn(&[u8]) -> bool,
+) -> Result<SetBy, VcsError> {
     let store = store_read_at(at).ok_or_else(|| VcsError::unreadable(at, "it has no store"))?;
     let store = store.as_path();
-    // Git takes a commit whose parents weren't fetched for a first one.
     let cut = store.join("shallow");
-    if metadata_of(&cut)?.is_some() {
-        let cut = std::fs::read_to_string(&cut).map_err(read_failed(&cut))?;
-        let first = answered(&["rev-list", "--max-parents=0", commit.as_str()], store)?;
-        let first = String::from_utf8_lossy(&first).into_owned();
-        if let Some(cut) = first.lines().find(|id| cut.lines().any(|cut| cut == *id)) {
-            let why = format!("it has none of the history before {cut}");
-            return Err(VcsError::unreadable(store, why));
+    let cut = match metadata_of(&cut)? {
+        Some(_) => std::fs::read_to_string(&cut).map_err(read_failed(&cut))?,
+        None => String::new(),
+    };
+    let printed = answered(&["rev-list", "--parents", commit.as_str()], store)?;
+    let printed = String::from_utf8_lossy(&printed).into_owned();
+    let history: Vec<Vec<&str>> = printed.lines().map(|l| l.split(' ').collect()).collect();
+    let place: HashMap<&str, usize> = history.iter().map(|l| l[0]).zip(0..).collect();
+    let mut texts: Vec<Option<HasIt>> = vec![None; history.len()];
+    let mut read_at_once = FIRST_READ;
+    let mut has_it = |of: usize| -> Result<HasIt, VcsError> {
+        if texts[of].is_none() {
+            let next: Vec<usize> = (of..history.len())
+                .filter(|n| texts[*n].is_none())
+                .take(read_at_once)
+                .collect();
+            read_at_once *= 4;
+            let names: Vec<String> = next
+                .iter()
+                .map(|n| format!("{}:{path}", history[*n][0]))
+                .collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let found = objects(store, &names, |_, content| {
+                let mut text = Vec::new();
+                content.read_to_end(&mut text).map(|_| is_it(&text))
+            })?;
+            for (n, found) in next.into_iter().zip(found) {
+                texts[n] = Some(found.map_or(HasIt::NoText, HasIt::Read));
+            }
         }
+        let answer = texts[of].expect("it was read above");
+        Ok(match answer {
+            // The commit has no such file, or the store lacks what says so.
+            HasIt::NoText => {
+                let listed = output(&["ls-tree", "-z", history[of][0], "--", path], store, &[])?;
+                match listed.status.success() && listed.printed.is_empty() {
+                    true => HasIt::Read(false),
+                    false => HasIt::NoText,
+                }
+            }
+            read => read,
+        })
+    };
+    let mut found = SetBy::default();
+    let mut pending = vec![place[commit.as_str()]];
+    let mut seen = BTreeSet::new();
+    let mut set_it = Vec::new();
+    if has_it(pending[0])? == HasIt::Read(false) {
+        return Ok(found);
     }
-    let format = format!("--format=%(trailers:key={key},valueonly,unfold)");
-    let args = [
-        "-c",
-        "log.showSignature=false",
-        "--literal-pathspecs",
-        "log",
-        "--no-color",
-        "--full-history",
-        &format,
-        commit.as_str(),
-        "--",
-        path,
-    ];
-    let values = String::from_utf8_lossy(&answered(&args, store)?).into_owned();
-    let values = values.lines().filter(|value| !value.is_empty());
-    Ok(values.map(str::to_owned).collect())
+    while let Some(of) = pending.pop() {
+        if !seen.insert(of) {
+            continue;
+        }
+        let [id, parents @ ..] = &history[of][..] else {
+            continue;
+        };
+        if cut.lines().any(|cut| cut == *id) {
+            found.not_all_here = Some(format!("the history before {id} isn't here"));
+            set_it.push(*id);
+            continue;
+        }
+        let mut with_it = Vec::new();
+        for parent in parents {
+            match has_it(place[parent])? {
+                HasIt::Read(true) => with_it.push(place[parent]),
+                HasIt::Read(false) => {}
+                HasIt::NoText => {
+                    found.not_all_here = Some(format!("{path} as {parent} has it isn't here"));
+                }
+            }
+        }
+        if with_it.is_empty() {
+            set_it.push(*id);
+        }
+        pending.extend(with_it);
+    }
+    if !set_it.is_empty() {
+        let format = format!("--format=%(trailers:key={key},valueonly,unfold)");
+        let args = [
+            "-c",
+            "log.showSignature=false",
+            "log",
+            "--no-color",
+            "--no-walk",
+            &format,
+        ];
+        let values = answered(&[&args[..], &set_it].concat(), store)?;
+        let values = String::from_utf8_lossy(&values).into_owned();
+        let values = values.lines().filter(|value| !value.is_empty());
+        found.values = values.map(str::to_owned).collect();
+    }
+    Ok(found)
+}
+
+/// Whether a commit's text is the one looked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HasIt {
+    Read(bool),
+    NoText,
 }
 
 /// Those of `ids` the store has, without asking a remote for the others.
