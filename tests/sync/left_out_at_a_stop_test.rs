@@ -147,6 +147,25 @@ fn a_commit_is_named_only_where_neither_its_answer_nor_the_branch_holds_its_chan
     assert_eq!(at.kept(), [""; 0], "{out}");
 }
 
+/// Of the same author, second and subject, but of another change.
+#[test]
+fn a_commit_the_target_holds_altered_is_named_where_it_was_left_out_at_a_stop() {
+    for deed in [&["rebase", "--skip"][..], &["reset", "-q", "--hard"]] {
+        let at = Stopped::with(&["sync"], |primary, seat| {
+            let one = git_in(seat.join(APP), &["rev-parse", "HEAD~1"]);
+            let main = primary.join(APP);
+            git_in(&main, &["cherry-pick", &one]);
+            std::fs::write(main.join("f"), "altered\n").unwrap();
+            git_in(&main, &["commit", "-q", "-a", "--amend", "--no-edit"]);
+            cli::succeed(&["lock", "--commit"], primary);
+        });
+        at.git(deed);
+        let out = at.goes_on("sync");
+        brings_back(&out, &at.commits[0]);
+        assert_eq!(at.kept().len(), 1, "{deed:?}: {out}");
+    }
+}
+
 #[test]
 fn an_empty_commit_and_one_of_derived_content_alone_are_not_named() {
     for deed in [&[][..], &["reset", "-q", "--hard"]] {

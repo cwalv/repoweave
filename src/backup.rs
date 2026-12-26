@@ -1334,6 +1334,7 @@ pub(crate) fn keep_left_out(
         let mut left: Vec<_> = dropped
             .filter_map(|(id, _)| history.commit(id).ok()?)
             .collect();
+        let at_a_stop: Vec<_> = left.iter().map(|c| c.id.clone()).collect();
         if is_carried_past_its_base {
             let below = history.commits(&Range::beyond(&r.base, &r.onto))?;
             left.extend(below.into_iter().rev().filter(|c| c.parents.len() == 1));
@@ -1362,8 +1363,8 @@ pub(crate) fn keep_left_out(
                     .position(is_namesake)
                     .map(|at| of_onto.remove(at))
             };
-            let is_there =
-                there.iter().any(|(id, _)| *id == commit.id) || takes_namesake().is_some();
+            let is_there = there.iter().any(|(id, _)| *id == commit.id)
+                || (!at_a_stop.contains(&commit.id) && takes_namesake().is_some());
             !is_there && !paths(commit).is_some_and(|p| p.iter().all(|p| derived.contains(p)))
         });
         if left.is_empty() {
