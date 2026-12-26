@@ -45,7 +45,7 @@ impl Manner {
             changed_regions_stay: over == Over::Aligned,
             all_is_the_persons: over == Over::WayBack,
             files_stand_at_from: false,
-            pins_have_lines: true,
+            pins_have_lines: over != Over::WayBack,
         }
     }
 }
@@ -1632,6 +1632,27 @@ mod tests {
         ] {
             assert_eq!(pin_written(&facts, &no_word()), Verdict::Free);
         }
+    }
+
+    #[test]
+    fn on_the_way_back_a_pin_set_by_word_is_kept_and_its_lock_written() {
+        let mut facts = pinned("old", "back", LastWrote::ByWord);
+        facts.standing.read(at("rwv.lock"), Standing::File);
+        let brought = Parts::Split {
+            rwvs: BTreeMap::from([(pin(), brings("old", "older"))]),
+            rest: brings("rest", "rest"),
+        };
+        writes_in(&mut facts, &app(), [("rwv.lock", brought)], []);
+        let back = || path("rwv.lock", PathDeed::WritesOver(Over::WayBack));
+        assert_eq!(
+            one(&facts, back(), &no_word()),
+            keep([persons_edit("rwv.lock")])
+        );
+        let recorded = LastWrote::Content(Digest::of(b"back"));
+        facts
+            .last_wrote
+            .read(Written::Region(part("rwv.lock", pin())), recorded);
+        assert_eq!(one(&facts, back(), &no_word()), Verdict::Free);
     }
 
     #[test]
