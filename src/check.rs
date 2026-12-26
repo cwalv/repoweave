@@ -12103,7 +12103,7 @@ fn apply_finding_repairs(
                     Ok(true) => {
                         outln!(
                             "[fixed] core: brought back {}; `git -C {} diff --cached` shows what is \
-                             staged there",
+                             marked for its next commit",
                             at.display(),
                             crate::workspace::quoted(&at)
                         );
