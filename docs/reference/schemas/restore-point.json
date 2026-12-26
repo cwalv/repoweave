@@ -121,6 +121,13 @@
           "enum": [
             "carry"
           ]
+        },
+        {
+          "description": "A generated file as it stood before it was written over.",
+          "type": "string",
+          "enum": [
+            "generated"
+          ]
         }
       ]
     },
