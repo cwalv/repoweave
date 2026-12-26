@@ -486,11 +486,7 @@ impl List<'_> {
         leaving: Leaving,
     ) -> Result<(), Doubt> {
         for (at, inside) in &self.facts.inside.of(folder)?.0 {
-            let only_fetched = inside.work
-                == WorkInside::OnlyFetched {
-                    from_a_folder_here: false,
-                };
-            if only_fetched {
+            if inside.work.is_none() {
                 if inside.submodule {
                     let word = self.words.repositories_inside.contains(at);
                     let edits = self.edits_hold(found, at, word);

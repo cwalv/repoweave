@@ -10,6 +10,7 @@ use crate::vcs::{
     CommitId, HeldKind, RawRefName, RemoteHandle, RemotesLeft, RunRemoves, Vcs, VcsError,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 impl Holders {
     /// What the record of a checkout holds whose folder is gone, `state` being
@@ -68,13 +69,15 @@ impl Holders {
     }
 
     /// Whether a remote that stays has each of `commits`, asked now, `run`
-    /// being all that goes. Nothing is fetched, so where a remote has commits
-    /// this store hasn't, it can't be told what those lead to.
+    /// being all that goes. One that hasn't answered `by` then gave no answer.
+    /// Nothing is fetched, so where a remote has commits this store hasn't, it
+    /// can't be told what those lead to.
     pub fn at_remote(
         &self,
         vcs: &dyn Vcs,
         commits: &BTreeSet<CommitId>,
         run: &RunRemoves,
+        by: Instant,
     ) -> Result<Vec<(CommitAt, AtRemote)>, VcsError> {
         let left = RemotesLeft::read(&self.store, Some(run))?;
         let is_cut = |remote: &RemoteHandle| left.cut.iter().any(|(cut, _)| cut == remote);
@@ -83,7 +86,7 @@ impl Holders {
         let mut found = BTreeMap::new();
         for remote in left.view.remotes.iter().filter(|r| !r.urls.is_empty()) {
             let remote = &remote.handle;
-            let Ok(refs) = self.store.ask_remote(remote, None) else {
+            let Ok(refs) = self.store.ask_remote(remote, Some(by)) else {
                 without.values_mut().for_each(|by| by.push(remote.clone()));
                 continue;
             };
@@ -142,6 +145,10 @@ mod tests {
     use crate::git::git_vcs;
     use crate::vcs::StoppedKind;
     use std::path::{Path, PathBuf};
+
+    fn soon() -> Instant {
+        Instant::now() + std::time::Duration::from_secs(60)
+    }
 
     impl Weave {
         fn holders(&self) -> Holders {
@@ -550,7 +557,7 @@ mod tests {
             let commits = each.iter().map(|id| (*id).clone()).collect();
             let answers = weave
                 .holders()
-                .at_remote(git_vcs().as_ref(), &commits, run)
+                .at_remote(git_vcs().as_ref(), &commits, run, soon())
                 .unwrap();
             let of = |id: &CommitId| answers.iter().find(|(at, _)| at.commit == *id);
             each.map(|id| of(id).unwrap().1.clone()).to_vec()
@@ -559,6 +566,10 @@ mod tests {
         let has = || AtRemote::Has(origin.clone());
         let no_answer = || AtRemote::NoAnswer(vec![origin.clone()]);
         assert_eq!(asked(&stays), [has(), has(), AtRemote::None]);
+        let (vcs, commits) = (git_vcs(), BTreeSet::from([tip.clone()]));
+        let holders = weave.holders();
+        let too_late = holders.at_remote(vcs.as_ref(), &commits, &stays, Instant::now());
+        assert_eq!(too_late.unwrap()[0].1, no_answer());
 
         let mut goes = RunRemoves::default();
         goes.add(&remote);
@@ -685,7 +696,9 @@ mod tests {
         let run = RunRemoves::default();
         let vcs = git_vcs();
         let commits = BTreeSet::from([tip]);
-        holders.at_remote(vcs.as_ref(), &commits, &run).unwrap();
+        holders
+            .at_remote(vcs.as_ref(), &commits, &run, soon())
+            .unwrap();
         assert_eq!(everything_below(weave.root.path()), before);
     }
 
@@ -716,7 +729,9 @@ mod tests {
         let holders = Holders::read(vcs.as_ref(), &store).unwrap();
         let asked = BTreeSet::from([old]);
         let run = RunRemoves::default();
-        let answers = holders.at_remote(vcs.as_ref(), &asked, &run).unwrap();
+        let answers = holders
+            .at_remote(vcs.as_ref(), &asked, &run, soon())
+            .unwrap();
         assert!(matches!(answers[..], [(_, AtRemote::NoAnswer(_))]));
         assert_eq!(everything_below(root), before);
     }

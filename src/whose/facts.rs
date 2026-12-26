@@ -543,6 +543,16 @@ pub enum WorkInside {
     Possible,
 }
 
+impl WorkInside {
+    /// Nobody worked in it, and its remote stands elsewhere: no question.
+    pub fn is_none(self) -> bool {
+        let nobody_worked = Self::OnlyFetched {
+            from_a_folder_here: false,
+        };
+        self == nobody_worked
+    }
+}
+
 impl Fact for RepositoriesInside {
     const ASKS: Question = Question::WhichRepositoriesAreInside;
     type Of = Folder;
