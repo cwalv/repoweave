@@ -1787,6 +1787,7 @@ fn settle_diverged(
             crate::merge_upstream::judge_dependents(
                 project_vcs.as_ref(),
                 views,
+                project,
                 &project_dir,
                 branch.as_str(),
                 &mut report,

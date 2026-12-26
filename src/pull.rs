@@ -648,6 +648,7 @@ fn reset_project(
     crate::merge_upstream::judge_dependents(
         vcs.as_ref(),
         views,
+        project,
         dir,
         attached.as_str(),
         &mut report,

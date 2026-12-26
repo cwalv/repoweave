@@ -5574,9 +5574,8 @@ impl Judging {
             .map(|view| view.holders(&crate::vcs::RawRefName::new(branch)))?
             .into_iter()
             .find_map(|checkout| {
-                let root = checkout.parent()?.parent()?;
-                (crate::workspace::project_dir(root, project) == checkout)
-                    .then(|| root.to_path_buf())
+                let root = crate::workspace::root_of_project_dir(&checkout, project)?;
+                (crate::workspace::project_dir(&root, project) == checkout).then_some(root)
             });
         Ok(match held {
             Some(root) => self.bind_place("<b-checkout>", &root),
@@ -5635,6 +5634,7 @@ impl Judging {
         vcs: &dyn Vcs,
         views: &crate::views::Views,
         project_dir: &Path,
+        project: &crate::manifest::ProjectName,
         dependent: &str,
         target: Option<&str>,
     ) -> Self {
@@ -5659,7 +5659,7 @@ impl Judging {
         let workspace = holders
             .into_iter()
             .next()
-            .and_then(|checkout| Some(checkout.parent()?.parent()?.to_path_buf()));
+            .and_then(|checkout| crate::workspace::root_of_project_dir(&checkout, project));
         match workspace {
             Some(workspace) => self.dependents_workspace = Some(workspace),
             None => self.without.extend([ChoiceId::C35, ChoiceId::C36]),

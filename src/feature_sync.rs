@@ -1152,7 +1152,15 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         report.add(judged);
         Act::Nothing
     } else if resets_project {
-        judge_reset_site(vcs, views, dir, &label, &sync.branch, &mut report)?;
+        judge_reset_site(
+            vcs,
+            views,
+            &sync.project,
+            dir,
+            &label,
+            &sync.branch,
+            &mut report,
+        )?;
         Act::Reset(source.clone())
     } else if let Some(took) = project_took_in(sync, &head, &source)? {
         match took {
@@ -1341,12 +1349,13 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
 fn judge_reset_site(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
+    project: &ProjectName,
     dir: &Path,
     label: &str,
     branch: &str,
     report: &mut Report,
 ) -> anyhow::Result<()> {
-    crate::merge_upstream::judge_dependents(vcs, views, dir, branch, report)?;
+    crate::merge_upstream::judge_dependents(vcs, views, project, dir, branch, report)?;
     let held = JudgedCheckout::here(label, dir).held_by_edits(vcs, views, Counting::Reported)?;
     report.extend(held.map(|held| held.judge(vcs)));
     Ok(())
@@ -3238,16 +3247,17 @@ fn refuse_taking_in_mid_operation(sync: &Sync<'_>) -> anyhow::Result<()> {
         .store(sync.vcs.as_ref(), &sync.dir)
         .map(|view| view.holders(&source))?
     {
-        let Some(workspace) = checkout.parent().and_then(Path::parent) else {
+        let Some(workspace) = crate::workspace::root_of_project_dir(&checkout, &sync.project)
+        else {
             continue;
         };
-        if crate::path_spelling::CanonicalPath::of(workspace) == own {
+        if crate::path_spelling::CanonicalPath::of(&workspace) == own {
             continue;
         }
-        let Some(record) = crate::op_state::read_owner(workspace)? else {
+        let Some(record) = crate::op_state::read_owner(&workspace)? else {
             continue;
         };
-        let at = crate::workspace::quoted(workspace);
+        let at = crate::workspace::quoted(&workspace);
         crate::refuse!(
             RefusalKind::OpInProgress,
             "rwv sync: '{source}' is in the middle of `rwv {verb}` at {at}, which has moved part \

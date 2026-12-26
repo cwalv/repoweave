@@ -783,7 +783,14 @@ fn judge_leaving_target(
                      left on the old copies; a record moves no commit"
                 ),
             ])
-            .dependent(vcs, views, dir, branch.as_str(), Some(from.as_str()))
+            .dependent(
+                vcs,
+                views,
+                dir,
+                project,
+                branch.as_str(),
+                Some(from.as_str()),
+            )
             .bind(
                 "<ww>",
                 branch
@@ -848,7 +855,7 @@ fn judge_declaring_over_dependents(
                      declaring '{branch}' would let its record move off them",
                     unlanded.len()
                 )])
-                .dependent(vcs, views, dir, &dependent, Some(target.as_str()))
+                .dependent(vcs, views, dir, project, &dependent, Some(target.as_str()))
                 .bind(
                     "<ww>",
                     dependent

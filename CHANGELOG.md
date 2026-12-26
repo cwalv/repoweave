@@ -110,6 +110,19 @@ to it, it says so and prints no command. In `--json`,
 `kept` now means that both clones stay. It refuses where it did before, but for a
 clone the two weaves share, below.
 
+### Fixed: a project named in several parts lands, and its sync stops where it should
+
+In a project whose name has more than one part (`a/b`), `rwv land` always
+refused with "checkout in another workspace (the primary)", though nothing was
+wrong there, so work in such a project could not land, `rwv land --retire`
+could not retire its workweave, and `rwv workweave delete` then stopped on the
+unlanded work. `rwv sync` also took in a branch that a landing standing in
+another workspace had moved only in part, which it refuses in a project with a
+one-part name. The same lookup is made in the places that name the workspace
+holding a branch (`rwv sync`, a stack of branches, the lines that say where to
+run a fix), so they read the workspace right in a project of any number of
+parts.
+
 ### Fixed: `rwv adopt` moves no clone that may be another's
 
 Where a link in the other weave led to a clone in a third one, `rwv adopt` moved

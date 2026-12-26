@@ -78,7 +78,7 @@ fn holding(
         .store(vcs, project_dir)
         .map(|view| view.holders(&RawRefName::new(branch)))?;
     Ok(held.into_iter().find_map(|checkout| {
-        let workspace = checkout.parent()?.parent()?.to_path_buf();
+        let workspace = crate::workspace::root_of_project_dir(&checkout, project)?;
         (crate::path_spelling::CanonicalPath::of(&crate::records::project_repo(
             &workspace, project,
         )) == crate::path_spelling::CanonicalPath::of(&checkout))

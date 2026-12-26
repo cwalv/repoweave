@@ -768,8 +768,8 @@ struct StoppedOp {
 
 impl StoppedOp {
     fn holding(checkout: &ProjectCheckout) -> Option<Self> {
-        let workspace = checkout.dir.parent()?.parent()?;
-        let owner = crate::op_state::resolve_to_owner(workspace).ok()??;
+        let workspace = crate::workspace::root_of_project_dir(&checkout.dir, &checkout.project)?;
+        let owner = crate::op_state::resolve_to_owner(&workspace).ok()??;
         Some(StoppedOp {
             workspace: owner.owner_workspace.as_path().to_path_buf(),
             verb: owner.record.verb,
@@ -846,7 +846,7 @@ impl FloorSite {
             ByHand::PinNamesById => (
                 names_pinned(&std::fs::read_to_string(&self.place).unwrap_or_default())
                     .into_iter()
-                    .map(|(member, vcs, name)| pin_by_id(&file, &at.dir, &member, vcs, &name))
+                    .map(|(member, vcs, name)| pin_by_id(&file, at, &member, vcs, &name))
                     .collect(),
                 &[crate::manifest::LockFile::FILE_NAME],
             ),
@@ -917,12 +917,12 @@ fn names_pinned(text: &str) -> Vec<(String, crate::manifest::VcsType, String)> {
 /// resolve it.
 fn pin_by_id(
     file: &dyn std::fmt::Display,
-    checkout: &Path,
+    checkout: &ProjectCheckout,
     member: &str,
     vcs: crate::manifest::VcsType,
     name: &str,
 ) -> String {
-    let workspace = checkout.parent().and_then(Path::parent);
+    let workspace = crate::workspace::root_of_project_dir(&checkout.dir, &checkout.project);
     let member_dir = workspace.map(|workspace| workspace.join(member));
     let resolved = member_dir.as_deref().map(|dir| {
         crate::views::Views::new()

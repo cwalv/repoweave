@@ -370,9 +370,10 @@ fn left_in_workspace(
     let [held_at] = holders.as_slice() else {
         return Ok(None);
     };
-    let Some(workspace) = held_at.parent().and_then(Path::parent) else {
+    let Some(workspace) = crate::workspace::root_of_project_dir(held_at, repos.project) else {
         return Ok(None);
     };
+    let workspace = workspace.as_path();
     if CanonicalPath::of(&crate::records::project_repo(workspace, repos.project))
         != CanonicalPath::of(held_at)
     {
@@ -549,6 +550,7 @@ pub(crate) fn judge(
                 vcs.as_ref(),
                 views,
                 &project_dir,
+                repos.project,
                 dependent,
                 Some(uncarried.parent.as_str()),
             ),
@@ -660,6 +662,7 @@ fn judge_protection(
                     repos.vcs(&RepoKey::Project)?.as_ref(),
                     views,
                     &repos.dir(&RepoKey::Project),
+                    repos.project,
                     dependent.as_str(),
                     Some(t),
                 )

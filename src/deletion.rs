@@ -467,6 +467,7 @@ impl<'a> Rule<'a> {
                             project_vcs.as_ref(),
                             views,
                             &project_path,
+                            request.project,
                             dependent.as_str(),
                             Some(request.target.as_str()),
                         )

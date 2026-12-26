@@ -301,6 +301,13 @@ pub(crate) fn project_dir(root: &Path, project: &ProjectName) -> PathBuf {
     projects_dir(root).join(native_relative(project.as_str()))
 }
 
+/// The weave root `project_dir(root, project)` is `dir` of: `dir` less its
+/// `projects/` and one directory for each part of the project's name.
+pub(crate) fn root_of_project_dir(dir: &Path, project: &ProjectName) -> Option<PathBuf> {
+    let depth = project_rel_dir(project).components().count();
+    dir.ancestors().nth(depth).map(Path::to_path_buf)
+}
+
 /// `projects/<project>` — the same directory, relative to a weave root.
 pub(crate) fn project_rel_dir(project: &ProjectName) -> PathBuf {
     Path::new(PROJECTS_DIR).join(native_relative(project.as_str()))
