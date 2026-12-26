@@ -46,6 +46,15 @@ primary has; `git switch --detach <commit>` still reaches its commits. Workweave
 before keep the wrong remote branches until `git fetch --prune` is run in their
 submodules.
 
+### Fixed: `rwv setup claude` never leaves half a settings file
+
+`rwv setup claude`, with and without `--uninstall`, wrote `~/.claude/settings.json` in
+place: a kill or a full disk in that moment left part of the file, or none of it. It
+now writes a new file beside it and puts that in its place at once, so you have the old
+settings or the new ones, whole. The file keeps its permissions, and where
+`settings.json` is a link, as to a folder of dotfiles, the link stays and the file it
+leads to is the one replaced. That file's folder has to be writable for this.
+
 ## 0.28.3
 
 ### Upgrade: from 0.28.2 to this release

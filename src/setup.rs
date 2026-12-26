@@ -124,7 +124,7 @@ pub fn claude_uninstall_at(settings_path: &Path) -> anyhow::Result<()> {
 
     if removed_count > 0 {
         let output = serde_json::to_string_pretty(&root)?;
-        std::fs::write(settings_path, format!("{output}\n"))
+        crate::durable_file::replace_operators(settings_path, format!("{output}\n").as_bytes())
             .with_context(|| format!("failed to write {}", settings_path.display()))?;
         outln!(
             "Removed {} rwv hook entr{} from {}",
@@ -188,7 +188,7 @@ fn claude_inner(settings_path: &Path) -> anyhow::Result<()> {
 
     if changed {
         let output = serde_json::to_string_pretty(&root)?;
-        std::fs::write(settings_path, format!("{output}\n"))
+        crate::durable_file::replace_operators(settings_path, format!("{output}\n").as_bytes())
             .with_context(|| format!("failed to write {}", settings_path.display()))?;
         outln!("Registered rwv hooks in {}", settings_path.display());
     } else {

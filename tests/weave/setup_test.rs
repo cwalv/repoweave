@@ -217,3 +217,80 @@ fn uninstall_after_install_puts_back_the_operators_own_hooks() {
     }));
     assert_eq!(install_then_uninstall(&before), before);
 }
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn setup_killed_as_it_writes_leaves_the_settings_whole() {
+    let tmp = common::tempdir().unwrap();
+    let claude_dir = tmp.path().join(".claude");
+    fs::create_dir_all(&claude_dir).unwrap();
+    let path = claude_dir.join("settings.json");
+    fs::write(&path, pretty(serde_json::json!({ "theme": "dark" }))).unwrap();
+    for (n, args) in [
+        &["setup", "claude"][..],
+        &["setup", "claude", "--uninstall"][..],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let before = fs::read_to_string(&path).unwrap();
+        let setup = || {
+            let mut rwv = common::rwv_std();
+            rwv.args(args)
+                .env("HOME", tmp.path())
+                .env("USERPROFILE", tmp.path());
+            rwv
+        };
+        let hold = tmp.path().join(format!("hold-{n}"));
+        common::pause::Paused::spawn(setup(), "durable-file-staged", &hold)
+            .unwrap_or_else(|e| panic!("{args:?}: {e}"))
+            .kill();
+        assert_eq!(fs::read_to_string(&path).unwrap(), before, "{args:?}");
+
+        let out = setup().output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        assert_ne!(fs::read_to_string(&path).unwrap(), before, "{args:?}");
+        let left = fs::read_dir(&claude_dir).unwrap().count();
+        assert_eq!(left, 1, "{args:?} left something beside the settings");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_writes_through_a_link_and_keeps_the_files_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = common::tempdir().unwrap();
+    let dotfiles = tmp.path().join("dotfiles");
+    let claude_dir = tmp.path().join(".claude");
+    fs::create_dir_all(&dotfiles).unwrap();
+    fs::create_dir_all(&claude_dir).unwrap();
+    let kept = dotfiles.join("claude.json");
+    let link = claude_dir.join("settings.json");
+    fs::write(&kept, "{}").unwrap();
+    std::os::unix::fs::symlink("../dotfiles/claude.json", &link).unwrap();
+    let setup = |args: &[&str]| {
+        let mut rwv = common::rwv_std();
+        rwv.args(args)
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path());
+        rwv.output().unwrap()
+    };
+    for args in [
+        &["setup", "claude"][..],
+        &["setup", "claude", "--uninstall"][..],
+    ] {
+        let before = fs::read_to_string(&kept).unwrap();
+        fs::set_permissions(&kept, fs::Permissions::from_mode(0o400)).unwrap();
+        let out = setup(args);
+        assert!(!out.status.success(), "{args:?} wrote a read-only file");
+        assert_eq!(fs::read_to_string(&kept).unwrap(), before, "{args:?}");
+
+        fs::set_permissions(&kept, fs::Permissions::from_mode(0o600)).unwrap();
+        let out = setup(args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        assert_ne!(fs::read_to_string(&kept).unwrap(), before, "{args:?}");
+        assert!(link.is_symlink(), "{args:?} replaced the link");
+        let now = fs::metadata(&kept).unwrap().permissions().mode();
+        assert_eq!(now & 0o777, 0o600, "{args:?}");
+    }
+}

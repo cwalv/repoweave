@@ -360,7 +360,27 @@ pub(crate) fn after_release<T>(
 /// `rename(2)` is atomic within a filesystem, so a concurrent reader sees
 /// either the old file or the new one, never a splice of the two.
 pub(crate) fn replace(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    replace_with(Publisher::native_at(path), path, bytes, Flush::Everything)
+    replace_with(
+        Publisher::native_at(path),
+        path,
+        bytes,
+        Flush::Everything,
+        None,
+    )
+}
+
+/// [`replace`] for a file of the operator's: a link to it stays a link, it
+/// keeps its permissions, and one closed to writing is not replaced.
+pub(crate) fn replace_operators(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let path = &crate::path_spelling::resolve(path)?;
+    let open = std::fs::OpenOptions::new().write(true).open(path)?;
+    replace_with(
+        Publisher::native_at(path),
+        path,
+        bytes,
+        Flush::Everything,
+        Some(open.metadata()?.permissions()),
+    )
 }
 
 /// [`replace`] for a file whose previous content is itself a valid state, and
@@ -368,7 +388,13 @@ pub(crate) fn replace(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 /// the rename, so a power loss shows the old file or the new one whole, but
 /// the rename is not forced to disk, so it can show the old one.
 pub(crate) fn replace_refining(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    replace_with(Publisher::native_at(path), path, bytes, Flush::Contents)
+    replace_with(
+        Publisher::native_at(path),
+        path,
+        bytes,
+        Flush::Contents,
+        None,
+    )
 }
 
 /// What a publish forces to disk.
@@ -387,12 +413,13 @@ fn replace_with(
     path: &Path,
     bytes: &[u8],
     flush: Flush,
+    permissions: Option<std::fs::Permissions>,
 ) -> anyhow::Result<()> {
     let parent = parent_of(path);
     sweep_abandoned_temps(path);
     let mut restage = Restage::new();
     loop {
-        let mut staged = staged_temp(path, bytes, publisher.lock, flush)
+        let mut staged = staged_temp(path, bytes, publisher.lock, flush, permissions.clone())
             .with_context(|| format!("failed to stage a write of {}", path.display()))?;
         let tmp = staged.ready_to_publish();
         match rename_over(tmp, path) {
@@ -483,7 +510,7 @@ pub(crate) fn refuse_without_exclusive_publish(dir: &Path) -> anyhow::Result<()>
     let path = dir.join(PROBE);
     let publisher = Publisher::native_at(&path);
     sweep_abandoned_temps(&path);
-    let Ok(mut staged) = staged_temp(&path, b"", publisher.lock, Flush::Nothing) else {
+    let Ok(mut staged) = staged_temp(&path, b"", publisher.lock, Flush::Nothing, None) else {
         return Ok(());
     };
     let serial = TMP_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -506,7 +533,7 @@ fn create_new_with(publisher: Publisher, path: &Path, bytes: &[u8]) -> Result<()
     let mut restage = Restage::new();
     let held_deadline = std::time::Instant::now() + CLAIM_WAIT;
     let published = loop {
-        let mut staged = staged_temp(path, bytes, publisher.lock, Flush::Everything)
+        let mut staged = staged_temp(path, bytes, publisher.lock, Flush::Everything, None)
             .map_err(CreateNewError::Io)?;
         let tmp = staged.ready_to_publish();
         let published = loop {
@@ -980,13 +1007,14 @@ pub(crate) fn is_temp_of(name: &str, published: &str) -> bool {
                 && serial.parse::<u64>().is_ok())
 }
 
-/// Write `bytes` into a sibling temp of `path`, fsync it, and hold it. On
-/// failure nothing is left behind and `path` has not been touched.
+/// Write `bytes` into a sibling temp of `path`, given `permissions` while it is
+/// still empty, fsync it, and hold it. On failure nothing is left behind and `path` has not been touched.
 fn staged_temp(
     path: &Path,
     bytes: &[u8],
     lock: fn(&crate::liveness::LockedFile) -> std::io::Result<()>,
     flush: Flush,
+    permissions: Option<std::fs::Permissions>,
 ) -> std::io::Result<Staged> {
     let file_name = path
         .file_name()
@@ -1001,7 +1029,7 @@ fn staged_temp(
                 std::thread::sleep(CLAIM_POLL)
             }
             Err(e) => return Err(e),
-            Ok(created) => break stage_into(created, &tmp_path, bytes, flush),
+            Ok(created) => break stage_into(created, &tmp_path, bytes, flush, permissions),
         }
     }
 }
@@ -1011,8 +1039,11 @@ fn stage_into(
     tmp_path: &Path,
     bytes: &[u8],
     flush: Flush,
+    permissions: Option<std::fs::Permissions>,
 ) -> std::io::Result<Staged> {
-    match f.file_mut().write_all(bytes).and_then(|()| match flush {
+    let permitted = permissions.map_or(Ok(()), |given| f.file().set_permissions(given));
+    let written = permitted.and_then(|()| f.file_mut().write_all(bytes));
+    match written.and_then(|()| match flush {
         Flush::Nothing => Ok(()),
         _ => sync_file(f.file()),
     }) {
@@ -1459,8 +1490,8 @@ mod tests {
                     .unwrap_or_else(|e| panic!("lock failure {i}, {mode}: {e:?}"));
                 assert_eq!(std::fs::read(&path).unwrap(), b"x");
                 let path = tmp.path().join(format!("replaced-{mode}"));
-                replace_with(publisher, &path, b"one", Flush::Everything).unwrap();
-                replace_with(publisher, &path, b"two", Flush::Everything)
+                replace_with(publisher, &path, b"one", Flush::Everything, None).unwrap();
+                replace_with(publisher, &path, b"two", Flush::Everything, None)
                     .unwrap_or_else(|e| panic!("lock failure {i}, {mode}: {e:#}"));
                 assert_eq!(std::fs::read(&path).unwrap(), b"two");
             }
@@ -1577,6 +1608,7 @@ mod tests {
             b"in flight",
             Publisher::native().lock,
             Flush::Everything,
+            None,
         )
         .unwrap();
         replace(&path, b"x").unwrap();
