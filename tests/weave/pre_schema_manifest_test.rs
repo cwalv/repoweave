@@ -603,7 +603,7 @@ fn unknown_keys_are_removed_by_the_repair_and_the_named_setters_write_what_was_m
             "github/acme/server",
         ])
         .assert()
-        .success();
+        .code(3);
     let written = Manifest::from_path(&weave.project.join("rwv.toml")).unwrap();
     assert_eq!(
         written

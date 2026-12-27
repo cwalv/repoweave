@@ -141,7 +141,12 @@ fn doctor_names_the_setter_and_running_it_lets_update_clone() {
     );
 
     let out = common::run_advised(&advised, &weave.ws);
-    assert!(out.status.success(), "{advised}: {}", text(&out));
+    assert_eq!(out.status.code(), Some(3), "{advised}: {}", text(&out));
+    assert!(
+        text(&out).contains("whose folder is missing"),
+        "{}",
+        text(&out)
+    );
     let out = run(&["update"], &weave.ws);
     assert!(out.status.success(), "{}", text(&out));
     assert!(weave.ws.join(MEMBER).join(".git").exists());

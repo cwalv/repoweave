@@ -466,7 +466,7 @@ fn a_member_added_with_new_from_a_workweave_is_created_after_its_first_commit() 
         ],
         &seat,
     );
-    assert!(added.status.success(), "{}", describe(&added));
+    assert_eq!(added.status.code(), Some(3), "{}", describe(&added));
     let stderr = String::from_utf8_lossy(&added.stderr);
     assert!(
         stderr.contains("`rwv member pin local/acme/fresh HEAD` then `rwv doctor --fix`"),
