@@ -4,6 +4,16 @@ This changelog starts at 0.23.0. Releases 0.4.0 through 0.22.0 shipped without
 entries, and none are reconstructed here — the gap is a gap in the record, not a
 claim that nothing changed in them.
 
+## Unreleased
+
+### Fixed: `rwv restore-point restore` deletes no repository that stands in its way
+
+Where you had cloned or run `git init` in a place that a restore point holds a file
+for, `rwv restore-point restore` deleted that repository with its commits, exit 0, and
+said nothing of it. It now refuses before it writes anything, exit 1, and names the
+repository to move out of the way. One that git ignores is not seen yet, and is still
+written over.
+
 ## 0.28.4
 
 ### Fixed: the commands rwv prints run in Command Prompt too

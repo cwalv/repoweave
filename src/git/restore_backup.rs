@@ -669,6 +669,20 @@ fn conflicted_refused(what: &BackupRestore, now: &State, t: &State) -> Vec<Held>
         .collect()
 }
 
+/// An untracked repository that writing the files of `t` over those of `now`
+/// would write in or delete. A submodule's entry writes neither.
+fn repository_in_the_way(dir: &Path, now: &State, t: &State) -> Result<Option<String>, VcsError> {
+    let mut written = differing(&now.files, &t.files);
+    written.retain(|path| !matches!(t.files.get(path), Some((mode, _)) if mode == super::GITLINK));
+    let inside = whole_state::repositories_inside(dir)?;
+    let is_written_over = |repository: &&Vec<u8>| {
+        let mut written = written.iter();
+        written.any(|path| whole_state::share_a_place(path.as_bytes(), repository))
+    };
+    let found = inside.iter().find(is_written_over);
+    Ok(found.map(|path| String::from_utf8_lossy(path).into_owned()))
+}
+
 fn not_compared(dir: &Path, paths: &BTreeSet<String>) -> Result<BTreeSet<String>, VcsError> {
     if paths.is_empty() {
         return Ok(BTreeSet::new());
@@ -1220,6 +1234,17 @@ pub(super) fn restore_backup(
     if !unresolved.is_empty() {
         return Err(bracket.refuse(Why::EditsHeld(unresolved), now_view));
     }
+    if let Some(repository) = repository_in_the_way(dir, &now, &t)? {
+        return Err(VcsError::Failed {
+            what: format!("restore {repository}"),
+            detail: format!(
+                "a git repository stands at {}, and it would be deleted. Move it out of the \
+                 way, then run this again",
+                dir.join(&repository).display()
+            ),
+            ran: false,
+        });
+    }
     let files_at = now_view.on.commit().cloned();
     let t_trees = {
         let scratch = Scratch::take(dir)?;
@@ -1726,6 +1751,43 @@ mod tests {
         assert!(!p.join("new").exists());
         assert_eq!(git(p, &["ls-files", "new"]), "");
         assert_eq!(std::fs::read_to_string(p.join("a")).unwrap(), "edited\n");
+    }
+
+    #[test]
+    fn a_point_that_names_a_repository_inside_by_its_commit_is_restored_beside_it() {
+        let d = crate::tempdir().unwrap();
+        let p = d.path();
+        let nest = p.join("nest");
+        std::fs::create_dir(&nest).unwrap();
+        for at in [p, nest.as_path()] {
+            git(at, &["init", "-q", "-b", "main"]);
+            git(at, &["config", "user.email", "t@t"]);
+            git(at, &["config", "user.name", "t"]);
+        }
+        std::fs::write(nest.join("z"), "mine\n").unwrap();
+        git(&nest, &["add", "z"]);
+        git(&nest, &["commit", "-qm", "mine"]);
+        std::fs::write(p.join("a"), "a\n").unwrap();
+        git(p, &["add", "a"]);
+        git(p, &["commit", "-qm", "base"]);
+        let head = CommitId::parse(&git(p, &["rev-parse", "HEAD"])).unwrap();
+        std::fs::write(p.join("a"), "edited\n").unwrap();
+        git(p, &["add", "nest"]);
+        let holding_it = whole_state::snapshot(p, &[]).unwrap();
+        let source = BackupSource::Branch(RawRefName::new("main"));
+        let beside = whole_state::Beside::Nothing;
+        let (k, _) =
+            whole_state::keep_whole_state(p, &source, None, Some(&head), &holding_it, beside)
+                .unwrap();
+        git(p, &["reset", "-q", "--hard"]);
+        assert!(nest.join("z").exists());
+
+        let checkout = GitVcs.open(p).unwrap();
+        checkout
+            .restore_backup(&checkout.view().unwrap(), &k.name, BackupRestore::Whole)
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(p.join("a")).unwrap(), "edited\n");
+        assert_eq!(std::fs::read_to_string(nest.join("z")).unwrap(), "mine\n");
     }
 
     /// Where the checkout folds case, a path the carry's plan wrote whose

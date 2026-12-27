@@ -139,6 +139,31 @@ pub(super) struct Snapshot {
     pub(super) intent_to_add: Option<String>,
 }
 
+/// The untracked repositories in `checkout`, the ignored ones apart.
+pub(super) fn repositories_inside(checkout: &Path) -> Result<Vec<Vec<u8>>, VcsError> {
+    let list = [
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "-z",
+        "--full-name",
+        ":/",
+    ];
+    let untracked = GitVcs::run_bytes_in(&list, checkout, &[], &[])?;
+    let paths = untracked.split(|b| *b == 0);
+    let repositories = paths.filter_map(|path| path.strip_suffix(b"/"));
+    Ok(repositories.map(<[u8]>::to_vec).collect())
+}
+
+/// Whether one of two paths is the other or stands below it.
+pub(super) fn share_a_place(one: &[u8], other: &[u8]) -> bool {
+    let is_or_below = |path: &[u8], above: &[u8]| {
+        let rest = path.strip_prefix(above);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(b"/"))
+    };
+    is_or_below(one, other) || is_or_below(other, one)
+}
+
 /// Read `checkout`'s working copy and next-commit record into trees,
 /// writing nothing the checkout reads: each from its own byte copy of the
 /// index. `forced` names ignored paths to take as well.
