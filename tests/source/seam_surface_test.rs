@@ -133,6 +133,10 @@ const SEAM: &[Trait] = &[
                 Extra("a remote's commits brought to a store whose refs are to stay"),
             ),
             (
+                "tags_with",
+                Extra("the tags a push would send along, which only the VCS's own settings say"),
+            ),
+            (
                 "take_tags",
                 Extra("the tag half of a fetch: moves the tags core judged no live lock pins"),
             ),
