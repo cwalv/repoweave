@@ -61,7 +61,7 @@ use crate::whose::change::{Region, RegionAt};
 use crate::whose::notes;
 use crate::whose::parts::ProjectFiles;
 use crate::whose::regions::{self, PartLeft};
-use crate::whose::tools::{of_tools, OfTools};
+use crate::whose::tools::of_tools;
 use crate::workspace::{
     manifest_placements, observe_root, project_dir, project_rel_dir, strip_projects_prefix,
     Checkout, RootObservation, WorkspaceContext, WorkspaceSession, PROJECTS_DIR,
@@ -1268,6 +1268,10 @@ fn activate_in_phases(
         .transpose()
         .map_err(ActivationFailure::BeforeHooks)?
         .unwrap_or_default();
+    let own_window = skip.is_none().then(|| notes::Window::open(files));
+    let own_window = own_window
+        .transpose()
+        .map_err(ActivationFailure::BeforeHooks)?;
 
     let Some(noticed) = author_and_surface(
         project_vcs.as_ref(),
@@ -1296,7 +1300,7 @@ fn activate_in_phases(
         skip,
         mode,
         &noticed,
-        &before,
+        own_window.map(|window| (window, before.held)),
     );
     match mode {
         ActivationMode::Context | ActivationMode::Materialize(_) => {
@@ -1479,7 +1483,7 @@ fn run_hooks(
     skip: Option<HookSkip>,
     mode: ActivationMode,
     noticed: &[String],
-    before: &OfTools,
+    own_window: Option<(notes::Window<'_>, BTreeSet<String>)>,
 ) -> anyhow::Result<Activated> {
     let (mut skipped, mut made) = (Vec::new(), BTreeSet::new());
     let permit = match skip {
@@ -1494,11 +1498,12 @@ fn run_hooks(
         )?;
         let (session, project) = (ctx_base.session(), ctx_base.project());
         let files = || ProjectFiles::new(project_vcs, session, project, manifest, manifest);
-        let own_window = notes::Window::open(files())?;
         let hooks = run_activate_hooks(permit, integrations, manifest, ctx_base);
-        own_window.close_beside(&before.held)?;
+        if let Some((own_window, held)) = own_window {
+            own_window.close_beside(&held)?;
+        }
         for (path, integration) in files().by_tools() {
-            if hooks.ran.contains(integration) && before.go_in.contains(&path) {
+            if hooks.ran.contains(integration) {
                 made.insert(path);
             }
         }
