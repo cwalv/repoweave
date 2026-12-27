@@ -11,7 +11,7 @@
 use super::change::{Change, CheckoutAt, RecordAt, RefAt, StoreAt, Thing};
 use super::facts::{Facts, Stands, WhyUnread};
 use super::readers::Holders;
-use super::removal::{Asked, Removal, Said};
+use super::removal::{journal_in, Asked, Removal, Said};
 use super::{judge, Doubt, Hold, Kept, Noted, Persons, Seen, Verdict};
 use crate::deletion::{Outcome, Reason};
 use crate::diagnosis::{Report, State};
@@ -87,6 +87,8 @@ struct Read {
     verdicts: Vec<Verdict>,
     stores: BTreeMap<StoreAt, Holders>,
     touched: Vec<PathBuf>,
+    /// A removal cut short, or refused, had left its note.
+    was_on_its_way: bool,
 }
 
 fn read(views: &Views, beside: Beside) -> anyhow::Result<Read> {
@@ -114,6 +116,10 @@ fn read(views: &Views, beside: Beside) -> anyhow::Result<Read> {
             .filter(|(at, stamp)| before.get(*at) != Some(stamp) || after.get(*at) != Some(stamp))
             .map(|(at, _)| at.clone())
             .collect(),
+        was_on_its_way: plan
+            .root
+            .as_ref()
+            .is_some_and(|root| journal_in(root).exists()),
         plan,
         changes,
         facts,
@@ -199,8 +205,9 @@ impl Read {
                 "unread": judged.unread,
             }));
         }
-        if let Ok(did) = &today {
-            differences.extend(self.gone_without_a_line(did));
+        match &today {
+            Ok(did) => differences.extend(self.gone_without_a_line(did)),
+            Err(_) => differences.extend(self.said_to_be_on_its_way()),
         }
         let elsewhere = self.facts.state.all().filter(|state| {
             matches!(&state.stands, Stands::Linked { store }
@@ -528,6 +535,24 @@ impl Read {
                 .asks
                 .extend(things.chain(checkouts).map(|thing| (thing, asks)));
         }
+    }
+
+    /// The note of a removal that was refused all the same, by which a repair
+    /// ends the removal later. No word is written before the last question.
+    fn said_to_be_on_its_way(&self) -> Option<serde_json::Value> {
+        let journal = journal_in(self.plan.root.as_ref()?);
+        let mut lines = self.changes.iter().zip(&self.verdicts);
+        let is_refused = lines.any(|(change, verdict)| {
+            let thing = change.thing();
+            matches!(thing, Thing::Checkout(_) | Thing::Entry(_)) && verdict.holds()
+        });
+        (is_refused && !self.was_on_its_way && journal.exists()).then(|| {
+            json!({
+                "of": "a record",
+                "what": "writes no more: a refused removal is on its way",
+                "thing": journal.display().to_string(),
+            })
+        })
     }
 
     /// What the run took away in a store it went to, and the list has no line

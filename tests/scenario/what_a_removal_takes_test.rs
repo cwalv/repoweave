@@ -375,6 +375,7 @@ fn a_checkout_whose_link_to_its_clone_is_gone_is_refused_but_for_a_member_the_se
     assert!(!seat.dir.exists());
 }
 
+const ON_ITS_WAY: &str = "a record: writes no more: a refused removal is on its way";
 const REFUSED_AFTER_THE_LANDING: &str = "the landing is done and the workweave was not deleted";
 
 #[test]
@@ -388,7 +389,7 @@ fn a_locked_checkout_is_met_half_way_and_what_is_left_is_judged_as_it_stands() {
         .is(
             1,
             &["git worktree lock"],
-            &["a checkout: asks beforehand: locked"],
+            &["a checkout: asks beforehand: locked", ON_ITS_WAY],
         )
         .judge(LIB, "holds", "locked");
     assert!(!seat.at(APP).exists() && lib.exists());
@@ -409,7 +410,7 @@ fn a_locked_checkout_is_met_half_way_and_what_is_left_is_judged_as_it_stands() {
         .is(
             1,
             &["git worktree lock", REFUSED_AFTER_THE_LANDING],
-            &["a checkout: asks beforehand: locked"],
+            &["a checkout: asks beforehand: locked", ON_ITS_WAY],
         )
         .judge(LIB, "holds", "locked");
 }
@@ -619,7 +620,10 @@ fn a_checkout_of_another_clone_goes_named_with_it_and_no_word_covers_what_is_in_
         let app = seat.at(APP);
         let app = app.to_str().unwrap();
         weave.git(&weave.clone_of(APP), &["worktree", "remove", app]);
-        weave.git(&other, &["worktree", "add", "-q", "-b", name, app]);
+        weave.git(
+            &other,
+            &["worktree", "add", "-q", "-b", &seat.branch(), app],
+        );
         seat
     };
     const NAMES_IT: &str = "a checkout: names now: the other clone";
@@ -627,6 +631,14 @@ fn a_checkout_of_another_clone_goes_named_with_it_and_no_word_covers_what_is_in_
     write(&seat.at(APP), ".env", "secret\n");
     seat.delete(&[])
         .is(0, GOES, &["a checkout: names now: ignored files", NAMES_IT]);
+
+    let seat = instead("retired");
+    write(&seat.at(APP), ".env", "secret\n");
+    seat.retire().is(
+        0,
+        &["retired workweave"],
+        &["a checkout: names now: ignored files", NAMES_IT],
+    );
 
     let seat = instead("edited");
     append(&seat.at(APP), "README", "mine\n");
@@ -899,6 +911,13 @@ fn a_clone_no_list_names_is_an_undeclared_entry_and_the_word_for_one_covers_what
     assert!(!told.said.contains("tools/x"), "{}", told.said);
     seat.delete(&["--discard-unrecognized"])
         .is(0, &["with no backup: tools"], &[NAMES_IT]);
+
+    let seat = weave.seat("retired");
+    let clone = seat.clone_to(&from, "tools/x");
+    weave.commit_in(&clone, "mine", "mine\n");
+    seat.retire()
+        .is(1, &[REFUSED_AFTER_THE_LANDING, "tools"], &[NAMES_IT])
+        .judge("tools at ", "holds", "a repository inside");
 }
 
 #[cfg(unix)]

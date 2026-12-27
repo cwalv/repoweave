@@ -55,7 +55,8 @@ pub struct Removal {
     pub rebased: Vec<RefAt>,
     /// The record of the branch, where no copy of it stays at a remote.
     pub records: Vec<RecordAt>,
-    /// The notes outside the root that name what goes, and are written anew.
+    /// The notes outside the root that name what goes, and are written anew,
+    /// and the one at the root that says it is on its way.
     pub notes: Vec<PathBuf>,
 }
 
@@ -176,8 +177,9 @@ impl Removal {
             if exists(&root.0)? {
                 let found = weave::root_entries(root, asked.project, asked.primary)?;
                 plan.entries = found.0.into_keys().collect();
+                plan.notes.push(journal_in(root));
             }
-            plan.notes = notes_naming(views, asked, root)?;
+            plan.notes.extend(notes_naming(views, asked, root)?);
         }
         if let Some((branch, target)) = &asked.feature {
             plan.add_branches(views, asked, branch, target)?;
@@ -307,6 +309,16 @@ impl Removal {
     }
 }
 
+/// The note that a removal of what stands at `root` is on its way, by which one
+/// cut short is told and ended.
+pub(super) fn journal_in(root: &RootAt) -> PathBuf {
+    place(&StateFile::DeleteJournal.in_dir(&root.0))
+}
+
+fn place(of: &StatePath) -> PathBuf {
+    of.dir().join(of.file().file_name())
+}
+
 fn exists(at: &Path) -> anyhow::Result<bool> {
     match at.symlink_metadata() {
         Ok(_) => Ok(true),
@@ -376,7 +388,6 @@ fn checkouts_below(asked: &Asked, root: &RootAt) -> anyhow::Result<Vec<CheckoutG
 fn notes_naming(views: &Views, asked: &Asked, root: &RootAt) -> anyhow::Result<Vec<PathBuf>> {
     let (primary, project) = (&asked.primary.0, asked.project);
     let index = crate::workweave_index::index_path(primary, project);
-    let place = |of: &StatePath| of.dir().join(of.file().file_name());
     let mut notes: Vec<PathBuf> = index.iter().map(place).collect();
     let projects = std::slice::from_ref(project);
     for (_, dir) in crate::workweave::list_workweave_dirs_of(views, primary, projects) {

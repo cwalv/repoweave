@@ -219,6 +219,12 @@ pub const ALLOWED: &[Difference] = &[
         because: "The verb sees a repository in a disposable folder only at the depth of a member.",
         met_by: &["what_a_removal_takes_test::what_is_declared_at_the_root_goes_and_a_copy_only_as_it_was_made"],
     },
+    Difference {
+        of: "a record",
+        what: "writes no more: a refused removal is on its way",
+        because: "A removal that is refused writes nothing, or a repair could end it later.",
+        met_by: &["what_a_removal_takes_test::a_locked_checkout_is_met_half_way_and_what_is_left_is_judged_as_it_stands"],
+    },
 ];
 
 /// The tests that let another run change the weave between the reading of one
