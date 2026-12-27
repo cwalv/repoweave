@@ -223,38 +223,31 @@ struct Steps {
 impl Steps {
     fn moving(&self) -> Vec<(RefAt, Option<CheckoutAt>)> {
         let moves = self.refs.iter().flat_map(|of| &of.moves);
-        let moves = moves.map(|(_, one, checkout)| (one.at.clone(), checkout.clone()));
+        let moves = moves.map(|(_, (one, checkout))| (one.at.clone(), checkout.clone()));
         moves.collect()
     }
 
-    /// A store that is asked for two of these at once refuses the second, so
-    /// what no checkout is on goes with any of its store.
+    /// A store that is asked for two of these at once refuses the second.
     fn moves(&mut self, n: usize, one: RefMove, checkout: Option<CheckoutAt>) {
         let store = one.at.store().clone();
         let is_with = |of: &&mut Together| of.store == store;
         let together = match self.refs.iter_mut().find(is_with) {
             Some(together) => together,
             None => {
-                let (runs_in, moves) = (None, Vec::new());
-                self.refs.push(Together {
-                    store,
-                    runs_in,
-                    moves,
-                });
+                let moves = Vec::new();
+                self.refs.push(Together { store, moves });
                 self.refs.last_mut().expect("it was pushed above")
             }
         };
-        together.runs_in = together.runs_in.take().or_else(|| checkout.clone());
-        together.moves.push((n, one, checkout));
+        together.moves.push((n, (one, checkout)));
     }
 }
 
-/// Refs of a store that the VCS moves in one go, run in the checkout that its
-/// own command would be typed in, and each with the one checkout on it.
+/// Refs of a store that the VCS moves in one go, each with the one checkout on
+/// it.
 struct Together {
     store: StoreAt,
-    runs_in: Option<CheckoutAt>,
-    moves: Vec<(usize, RefMove, Option<CheckoutAt>)>,
+    moves: Vec<(usize, (RefMove, Option<CheckoutAt>))>,
 }
 
 /// What of a change stands or is left by itself.
@@ -1404,12 +1397,10 @@ impl Run<'_, '_> {
         let moving = steps.moving();
         let mut of_store = Vec::new();
         for of in steps.refs {
-            let moves = of.moves.into_iter().map(|(at, one, _)| (at, one));
-            let (at, moves): (Vec<usize>, Vec<RefMove>) = moves.unzip();
-            let (store, runs_in) = (of.store, of.runs_in);
+            let (at, moves): (Vec<usize>, Vec<_>) = of.moves.into_iter().unzip();
             let refs = self.writer.refs;
             let ready = self.prepared("prepare the refs", |by| {
-                refs.prepare(by, &store, runs_in.as_ref(), &moves, &why)
+                refs.prepare(by, &of.store, &moves, &why)
             });
             let ready = ready.map_err(|e| format!("{e:#}"))?;
             prepared.push(ready);

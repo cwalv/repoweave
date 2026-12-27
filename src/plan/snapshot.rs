@@ -116,8 +116,7 @@ struct Read {
     files: Answers<Found>,
     checkouts: BTreeMap<StoreAt, OnBranches>,
     refs: BTreeMap<StoreAt, Option<Rc<ListedRefs>>>,
-    /// Of the last checkout of a store that was asked about.
-    moves: BTreeMap<StoreAt, (Moves, Rc<Moved>)>,
+    moves: BTreeMap<StoreAt, Vec<(Moves, Rc<Moved>)>>,
     stood: BTreeMap<CheckoutAt, Rc<StoodAs>>,
     /// What the plans before bring paths to.
     brought: BTreeMap<CheckoutAt, Places>,
@@ -276,14 +275,15 @@ impl<'w> Snapshot<'w> {
         of: Moves,
         moved: impl FnOnce() -> Result<Moved, Unread>,
     ) -> Result<Moved, Unread> {
-        if let Some((known, moved)) = self.read.borrow().moves.get(store) {
-            if *known == of {
+        if let Some(all) = self.read.borrow().moves.get(store) {
+            if let Some((_, moved)) = all.iter().find(|(known, _)| *known == of) {
                 return Ok(Moved::clone(moved));
             }
         }
         let moved = Rc::new(moved()?);
         let kept = (of, Rc::clone(&moved));
-        self.read.borrow_mut().moves.insert(store.clone(), kept);
+        let mut read = self.read.borrow_mut();
+        read.moves.entry(store.clone()).or_default().push(kept);
         Ok(Moved::clone(&moved))
     }
 

@@ -484,28 +484,31 @@ pub(crate) mod sample {
             }
         }
 
-        #[cfg(unix)]
-        fn brings_the_other(
+        /// Bring the clone itself, which is on its main, to the commit `to`.
+        pub(crate) fn brings_clone(
             &self,
             draft: &mut Draft<CommitId>,
+            clone: &str,
             to: &str,
             otherwise: crate::plan::Otherwise,
         ) {
             let main = BranchAt {
-                store: self.store("b"),
+                store: self.store(clone),
                 branch: RawRefName::new("main"),
             };
-            let at = CheckoutAt(self.dir.join("b"));
-            draft.brings_otherwise(at, main, self.commit("b", to), otherwise);
+            let at = CheckoutAt(self.dir.join(clone));
+            draft.brings_otherwise(at, main, self.commit(clone, to), otherwise);
         }
 
         /// Commands that write where [`next`](Self::next) doesn't, and by that
         /// sweep there what a killed run laid for an entry that never came.
         #[cfg(unix)]
-        pub(crate) fn goes_and_comes_in_the_other_store(&self) -> Outcome<()> {
+        pub(crate) fn goes_and_comes_in_the_clones(&self) -> Outcome<()> {
             for to in ["one", "three"] {
                 let plan = self.plan(|draft| {
-                    self.brings_the_other(draft, to, crate::plan::Otherwise::default())
+                    for clone in ["a", "b"] {
+                        self.brings_clone(draft, clone, to, crate::plan::Otherwise::default());
+                    }
                 });
                 self.writer().write(&plan, &self.typed("other")).this?;
             }
@@ -525,9 +528,9 @@ pub(crate) mod sample {
             }
         }
 
-        /// A checkout in each of two stores, one of which comes to stand in
-        /// conflict and with a text of its own staged, and refs beside a branch that
-        /// the other is on.
+        /// Two checkouts of one store, with refs beside their branches, and one of
+        /// another, which comes to stand in conflict and with a text of its own
+        /// staged.
         #[cfg(unix)]
         pub(crate) fn sample_of_stores(&self, draft: &mut Draft<CommitId>) {
             self.sample(&[Kind::Checkout], draft);
@@ -548,7 +551,8 @@ pub(crate) mod sample {
                 taken_up: [(own.clone(), stands)].into(),
                 stays_staged: [(own, text("refs/x/mended"))].into(),
             };
-            self.brings_the_other(draft, "two", otherwise);
+            self.brings_clone(draft, "a", "two", crate::plan::Otherwise::default());
+            self.brings_clone(draft, "b", "two", otherwise);
             for (name, to) in [("made", Some("three")), ("goes", None)] {
                 let at = RefAt::Other {
                     store: self.store("a"),

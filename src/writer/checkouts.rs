@@ -555,6 +555,70 @@ mod tests {
         assert!(!at.0.join("src/foo").exists());
     }
 
+    /// The workweave's checkout of "a" and that clone itself, brought on as one.
+    fn both_of_a(weave: &Weave) -> Plan {
+        weave.plan(|draft| {
+            weave.sample(&[Kind::Checkout], draft);
+            weave.brings_clone(draft, "a", "two", Otherwise::default());
+        })
+    }
+
+    #[test]
+    fn two_checkouts_of_one_store_move_in_one_go_and_back() {
+        for storage in crate::git::ref_storages() {
+            let dir = crate::tempdir().unwrap();
+            let weave = Weave::make(&dir.path().join("weave"), storage);
+            let both = [weave.member(), CheckoutAt(weave.dir.join("a"))];
+            let before = both.each_ref().map(state);
+            let went = weave
+                .writer()
+                .write(&both_of_a(&weave), &weave.typed("write"));
+            let id = went.this.unwrap().unwrap().id;
+            for (at, to) in both.iter().zip(["after", "two"]) {
+                assert_eq!(
+                    git(&at.0, &["rev-parse", "HEAD"]),
+                    weave.commit("a", to).as_str()
+                );
+                assert_eq!(status(&at.0), "");
+                // In tables git writes the log of the checkout alone that it runs in.
+                let log = match storage {
+                    [] => "HEAD",
+                    _ => "@{0}",
+                };
+                let log = git(&at.0, &["reflog", "-1", "--format=%gs", log]);
+                assert!(log.contains(&id), "{storage:?} {at}: {log}");
+            }
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+            undo(&weave);
+            assert_eq!(both.each_ref().map(state), before);
+        }
+    }
+
+    #[test]
+    fn a_checkout_that_is_on_another_branch_by_then_has_neither_branch_moved() {
+        for storage in crate::git::ref_storages() {
+            let dir = crate::tempdir().unwrap();
+            let weave = Weave::make(&dir.path().join("weave"), storage);
+            let a = weave.dir.join("a");
+            let plan = both_of_a(&weave);
+            let switches = Before(|_, what: &str| {
+                if what == "prepare the refs" {
+                    git(&a, &["symbolic-ref", "HEAD", "refs/heads/back"]);
+                }
+            });
+            let writer = weave.watched(&switches);
+            let went = writer.write(&plan, &weave.typed("write")).this;
+            assert!(went.is_err(), "{went:?}");
+            for branch in ["main", "back"] {
+                let stands = git(&a, &["rev-parse", branch]);
+                assert_eq!(stands, weave.commit("a", "three").as_str(), "{branch}");
+            }
+            let member = git(&weave.member().0, &["rev-parse", "HEAD"]);
+            assert_eq!(member, weave.commit("a", "before").as_str());
+            assert_eq!(std::fs::read_to_string(a.join("f")).unwrap(), "three");
+        }
+    }
+
     /// Git knows such an edit only by the index being no newer than the file.
     #[test]
     fn an_edit_as_long_and_as_old_as_the_text_before_is_still_seen_afterwards() {

@@ -87,14 +87,14 @@ pub trait RefWrites: StandingRefs {
 
     /// Have the VCS lock every ref in `moves`, find each where its move says it
     /// is, and ask whoever may refuse. `why` goes into the log of each ref,
-    /// where [`StandingRefs::logged`] finds the run it names. It is run in the
-    /// checkout `within`, where one of the refs is checked out.
+    /// where [`StandingRefs::logged`] finds the run it names. Beside each is the
+    /// checkout that is on it, whose own log says it too where the VCS can write
+    /// that of more than one.
     fn prepare(
         &self,
         by: &Numbered,
         store: &StoreAt,
-        within: Option<&CheckoutAt>,
-        moves: &[RefMove],
+        moves: &[(RefMove, Option<CheckoutAt>)],
         why: &str,
     ) -> Result<Box<dyn PreparedRefs>, VcsError>;
 

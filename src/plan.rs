@@ -947,7 +947,6 @@ fn clash<C: LeadsTo>(
     changes: &[Change<C>],
 ) -> Result<Option<String>, Unread> {
     let mut refs = BTreeMap::new();
-    let mut brought: BTreeMap<&StoreAt, &CheckoutAt> = BTreeMap::new();
     for change in changes {
         match change {
             Change::Ref(it) => {
@@ -956,12 +955,6 @@ fn clash<C: LeadsTo>(
             Change::Checkout(it) => {
                 if let Some(why) = it.only_staged() {
                     return Ok(Some(why));
-                }
-                if let Some(other) = brought.insert(&it.branch.at.store, &it.at) {
-                    return Ok(Some(format!(
-                        "{} and {other} have one store, and rwv can't move both in one go yet",
-                        it.at
-                    )));
                 }
             }
             Change::File(_) => {}

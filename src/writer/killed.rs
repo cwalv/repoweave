@@ -445,7 +445,7 @@ mod tests {
             let next = || {
                 self.weave.next(&writer).this?;
                 match self.plan == STORES && !self.weave.left_by_rwv().is_empty() {
-                    true => self.weave.goes_and_comes_in_the_other_store(),
+                    true => self.weave.goes_and_comes_in_the_clones(),
                     false => Ok(()),
                 }
             };

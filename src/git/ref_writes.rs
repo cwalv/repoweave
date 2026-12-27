@@ -177,21 +177,22 @@ impl RefWrites for GitVcs {
         id: &CommitId,
     ) -> Result<Box<dyn PreparedRefs>, VcsError> {
         let log = log_of_entries();
-        let update = format!("update {log}\0{id}\0\0");
-        prepared(store, None, &[log], update, "rwv", &FALLBACK_IDENTITY)
+        let update = format!("{ITSELF}update {log}\0{id}\0\0");
+        prepared(store, &[], &[log], update, "rwv", &FALLBACK_IDENTITY)
     }
 
     fn prepare(
         &self,
         _: &Numbered,
         store: &StoreAt,
-        within: Option<&CheckoutAt>,
-        moves: &[RefMove],
+        moves: &[(RefMove, Option<CheckoutAt>)],
         why: &str,
     ) -> Result<Box<dyn PreparedRefs>, VcsError> {
         let mut updates = String::new();
         let mut names = Vec::new();
-        for one in moves {
+        let mut checkouts: Vec<&CheckoutAt> = Vec::new();
+        let is_of_tables = store.0.join("reftable").is_dir();
+        for (one, checkout) in moves {
             let name = self.full_name(&one.at)?;
             if name.contains('\0') {
                 return Err(VcsError::unreadable(
@@ -199,6 +200,19 @@ impl RefWrites for GitVcs {
                     format!("{name:?} is no ref"),
                 ));
             }
+            let checkout = checkout.as_ref().filter(|at| at.0.is_dir());
+            checkouts.extend(checkout);
+            // By its HEAD git writes the log of a checkout that it doesn't run in,
+            // which it can't write in tables. That it's still on this branch is
+            // for the caller to see, once this is locked.
+            let by_its_head = checkout.filter(|_| checkouts.len() > 1 && !is_of_tables);
+            if let (Some(at), Some(from), Some(to)) = (by_its_head, &one.from, &one.to) {
+                let head = head_of(store, at)?;
+                updates += &format!("update {head}\0{to}\0{from}\0");
+                names.push(name);
+                continue;
+            }
+            updates += ITSELF;
             updates += &match (&one.from, &one.to) {
                 (Some(from), Some(to)) => format!("update {name}\0{to}\0{from}\0"),
                 (None, Some(to)) => format!("create {name}\0{to}\0"),
@@ -207,7 +221,7 @@ impl RefWrites for GitVcs {
             };
             names.push(name);
         }
-        prepared(store, within, &names, updates, why, &[])
+        prepared(store, &checkouts, &names, updates, why, &[])
     }
 
     fn ended(&self, process: &Process) -> bool {
@@ -229,28 +243,50 @@ impl RefWrites for GitVcs {
     }
 }
 
-/// `updates` prepared by a git that has locked the refs `names`.
+/// Before a line, has git take the ref it names and none that this leads to.
+const ITSELF: &str = "option no-deref\0";
+
+/// The folder of git's own for the checkout at `at`, which is one of `store`.
+fn own_folder(store: &StoreAt, at: &Path) -> Result<PathBuf, VcsError> {
+    let of = topology::of(at)?;
+    if CanonicalPath::of(&of.common_dir) != CanonicalPath::of(&store.0) {
+        // The checkout of a weave that was copied still leads to the first.
+        let why = format!("it's no checkout of {store}, by its own .git");
+        return Err(VcsError::unreadable(at, why));
+    }
+    Ok(of.git_dir.clone())
+}
+
+/// The name that the HEAD of the checkout at `at` has in all others.
+fn head_of(store: &StoreAt, at: &CheckoutAt) -> Result<String, VcsError> {
+    let folder = CanonicalPath::of(&own_folder(store, &at.0)?).into_path_buf();
+    let store = CanonicalPath::of(&store.0);
+    let linked = folder.strip_prefix(store.as_path().join("worktrees"));
+    Ok(match linked.ok().and_then(Path::to_str) {
+        Some(linked) => format!("worktrees/{linked}/HEAD"),
+        None => "main-worktree/HEAD".to_owned(),
+    })
+}
+
+/// `updates` prepared by a git that has locked the refs `names`. It runs in the
+/// first of `checkouts`, which are on some of them.
 fn prepared(
     store: &StoreAt,
-    within: Option<&CheckoutAt>,
+    checkouts: &[&CheckoutAt],
     names: &[String],
     updates: String,
     why: &str,
     identity: &[(&str, &str)],
 ) -> Result<Box<dyn PreparedRefs>, VcsError> {
     let removes = updates.split('\0').any(|word| word.starts_with("delete "));
-    let stands = |at: &&CheckoutAt| at.0.is_dir();
-    let run_in = match within.filter(stands) {
+    let run_in = match checkouts.first() {
         Some(at) => at.0.clone(),
         None => refs::where_a_person_types(&store.0)?,
     };
-    let of = topology::of(&run_in)?;
-    if CanonicalPath::of(&of.common_dir) != CanonicalPath::of(&store.0) {
-        // The checkout of a weave that was copied still leads to the first.
-        let why = format!("it's no checkout of {store}, by its own .git");
-        return Err(VcsError::unreadable(&run_in, why));
-    }
-    let locks = locks_of(&store.0, &of.git_dir, names, removes);
+    let others = checkouts.iter().skip(1).map(|at| at.0.as_path());
+    let folders = [run_in.as_path()].into_iter().chain(others);
+    let folders: Result<Vec<_>, _> = folders.map(|at| own_folder(store, at)).collect();
+    let locks = locks_of(&store.0, &folders?, names, removes);
     let mut transaction = Transaction::start(store.0.clone(), &run_in, why, locks, identity)?;
     transaction.say(format!("start\0{updates}prepare\0").as_bytes())?;
     transaction.hears("start: ok")?;
@@ -274,21 +310,24 @@ fn beside_what_stands(complaints: &str, locks: &[PathBuf]) -> String {
 
 /// The files git makes to lock the refs `names`. It makes each so that it fails
 /// where one stands, so those that stand while it holds them are its own. The
-/// HEAD of the checkout it runs in, whose own folder is `git_dir`, is among them
-/// where that leads to one of them; that of another checkout never is.
-fn locks_of(store: &Path, git_dir: &Path, names: &[String], removes: bool) -> Vec<PathBuf> {
+/// HEAD of a checkout with its own folder among `git_dirs` is one of them where
+/// that leads to one of them; that of another checkout never is.
+fn locks_of(store: &Path, git_dirs: &[PathBuf], names: &[String], removes: bool) -> Vec<PathBuf> {
     let of_tables = |of: &Path| of.join("reftable").join("tables.list.lock");
     if store.join("reftable").is_dir() {
-        let mut locks = vec![of_tables(store), of_tables(git_dir)];
+        let mut locks = vec![of_tables(store)];
+        locks.extend(git_dirs.iter().map(|git_dir| of_tables(git_dir)));
         locks.dedup();
         return locks;
     }
     let of_a_ref = |name: &String| store.join(format!("{name}.lock"));
     let mut locks: Vec<PathBuf> = names.iter().map(of_a_ref).collect();
-    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok();
-    let head = head.as_deref().and_then(|head| head.strip_prefix("ref:"));
-    if head.is_some_and(|head| names.iter().any(|name| name == head.trim())) {
-        locks.push(git_dir.join("HEAD.lock"));
+    for git_dir in git_dirs {
+        let head = std::fs::read_to_string(git_dir.join("HEAD")).ok();
+        let head = head.as_deref().and_then(|head| head.strip_prefix("ref:"));
+        if head.is_some_and(|head| names.iter().any(|name| name == head.trim())) {
+            locks.push(git_dir.join("HEAD.lock"));
+        }
     }
     if removes {
         locks.push(store.join("packed-refs.lock"));
@@ -316,15 +355,7 @@ struct Transaction {
     files: Vec<PathBuf>,
 }
 
-const ARGS: [&str; 7] = [
-    "update-ref",
-    "--no-deref",
-    "--create-reflog",
-    "--stdin",
-    "-z",
-    "-m",
-    "rwv",
-];
+const ARGS: [&str; 4] = ["update-ref", "--create-reflog", "--stdin", "-z"];
 
 impl Transaction {
     fn start(
@@ -336,8 +367,7 @@ impl Transaction {
     ) -> Result<Self, VcsError> {
         let failed = |e| VcsError::io(format!("failed to run git {ARGS:?}"), e);
         let complaints = tempfile::tempfile().map_err(failed)?;
-        let mut args = ARGS;
-        args[6] = why;
+        let args = [&ARGS[..], &["-m", why]].concat();
         let us = std::process::id();
         let us = format!("{us} {}", process_birth(us).unwrap_or_default());
         let mut git = git_command();
@@ -394,7 +424,7 @@ impl Transaction {
         let read = self.complaints.seek(SeekFrom::Start(0));
         let _ = read.and_then(|_| self.complaints.read_to_end(&mut complaints));
         let complaints = beside_what_stands(&String::from_utf8_lossy(&complaints), &self.locks);
-        super::records::failed(&ARGS[..4], &self.store, complaints)
+        super::records::failed(&ARGS, &self.store, complaints)
     }
 
     /// Close its input and wait until it has ended, its locks gone with it.
