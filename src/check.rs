@@ -109,8 +109,8 @@ pub enum CheckViolation {
         /// member's tip, the checkout on a branch, so `rwv land` pins what
         /// it holds.
         landing_records: bool,
-        /// Who set the pin, for a checkout beyond one that `rwv lock` leaves.
-        set_by: Option<String>,
+        /// Why `rwv lock` leaves the pin, for a checkout beyond one.
+        why_left: Option<String>,
     },
 
     /// A workweave without the worktree a member its `rwv.lock` pins needs —
@@ -6664,7 +6664,7 @@ fn scan_pins(
             actual: None,
             listed: Vec::new(),
             landing_records: false,
-            set_by: None,
+            why_left: None,
         };
         let whose = WhosePins::of(Some(&world.workspace_dir), &project.name, &project.manifest);
         let feature = matches!(
@@ -6732,9 +6732,9 @@ fn scan_pins(
                     continue;
                 }
             };
-            let set_by = match standing {
+            let why_left = match standing {
                 crate::pins::Standing::Ahead(_) | crate::pins::Standing::Unpinned(_) => {
-                    whose.whose(repo).set_by()
+                    whose.whose(repo).why_left()
                 }
                 _ => None,
             };
@@ -6770,7 +6770,7 @@ fn scan_pins(
                 actual: Some(head.clone()),
                 listed,
                 landing_records,
-                set_by,
+                why_left,
             });
         }
     }
@@ -9192,7 +9192,7 @@ impl CheckViolation {
                 actual,
                 listed,
                 landing_records,
-                set_by,
+                why_left,
             } => {
                 let current = actual
                     .as_ref()
@@ -9206,10 +9206,10 @@ impl CheckViolation {
                     _ => String::new(),
                 };
                 let pin_current = rwv.line(&format!("member pin {repo} {current}"));
-                let (pin, lock) = match set_by {
+                let (pin, lock) = match why_left {
                     None => ("its pin".to_owned(), rwv.line("lock --commit")),
-                    Some(who) => (
-                        format!("its pin, which a lock leaves (set by {who})"),
+                    Some(why) => (
+                        format!("its pin, which a lock leaves ({why})"),
                         rwv.line(&format!("member pin {repo} HEAD --commit")),
                     ),
                 };

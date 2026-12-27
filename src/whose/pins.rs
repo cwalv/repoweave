@@ -35,6 +35,15 @@ impl Whose {
             Self::NobodyCanSay(why) => Some(format!("nobody can say: {why}")),
         }
     }
+
+    /// Why `rwv lock` leaves the pin; `None` for one it moves.
+    pub(crate) fn why_left(&self) -> Option<String> {
+        match self {
+            Self::Rwvs => None,
+            Self::Persons => Some("set by name".to_owned()),
+            Self::NobodyCanSay(why) => Some(format!("nobody can say who set it: {why}")),
+        }
+    }
 }
 
 /// Whose the pins are that the lock in one workspace has. They are looked up

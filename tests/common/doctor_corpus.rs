@@ -386,7 +386,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             actual: None,
             listed: Vec::new(),
             landing_records: false,
-            set_by: None,
+            why_left: None,
         },
         CheckViolation::Pin {
             project: project(),
@@ -396,7 +396,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             actual: None,
             listed: Vec::new(),
             landing_records: false,
-            set_by: None,
+            why_left: None,
         },
         CheckViolation::Pin {
             project: project(),
@@ -406,7 +406,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             actual: Some(other_rev()),
             listed: Vec::new(),
             landing_records: false,
-            set_by: None,
+            why_left: None,
         },
         CheckViolation::Pin {
             project: project(),
@@ -416,7 +416,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             actual: Some(other_rev()),
             listed: Vec::new(),
             landing_records: false,
-            set_by: None,
+            why_left: None,
         },
         CheckViolation::Pin {
             project: project(),
@@ -426,7 +426,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             actual: Some(other_rev()),
             listed: vec!["bbbbbbbbbbbb a commit nothing else holds".into()],
             landing_records: false,
-            set_by: None,
+            why_left: None,
         },
         CheckViolation::Pin {
             project: project(),
@@ -436,7 +436,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             actual: Some(other_rev()),
             listed: Vec::new(),
             landing_records: false,
-            set_by: None,
+            why_left: None,
         },
         CheckViolation::MemberPermissions {
             workweave: Some(workweave()),

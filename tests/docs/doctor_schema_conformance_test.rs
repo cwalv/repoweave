@@ -103,7 +103,7 @@ fn corpus() -> Vec<CheckViolation> {
             )),
             listed: Vec::new(),
             landing_records: false,
-            set_by: None,
+            why_left: None,
         },
         CheckViolation::Pin {
             project: project(),
@@ -113,7 +113,7 @@ fn corpus() -> Vec<CheckViolation> {
             actual: None,
             listed: Vec::new(),
             landing_records: false,
-            set_by: None,
+            why_left: None,
         },
         CheckViolation::WorkweaveDrift {
             workweave: Some(workweave()),

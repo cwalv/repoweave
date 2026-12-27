@@ -416,11 +416,18 @@ fn a_port_onto_a_pin_set_by_name_says_so_and_its_line_leads_on() {
 
 #[test]
 fn doctor_names_the_line_that_moves_a_pin_set_by_name() {
-    for is_pushed in [false, true] {
+    for (is_pushed, is_known) in [(false, true), (true, true), (true, false)] {
         let weave = Weave::new();
-        weave.lib_beyond_its_pin();
+        let to = weave.head_of(LIB);
+        commit_in(&weave.member(LIB), "one");
+        weave.done(&["lock", "--commit"]);
+        weave.done(&["member", "pin", LIB, &to]);
         if is_pushed {
             git_in(weave.member(LIB), &["push", "-q", "origin", "main"]);
+        }
+        if !is_known {
+            break_the_notes(&weave);
+            weave.done(&["materialize"]);
         }
         let of_the_pin = || {
             let out = String::from_utf8(weave.run(&["doctor"]).stdout).unwrap();
@@ -429,11 +436,12 @@ fn doctor_names_the_line_that_moves_a_pin_set_by_name() {
                 .map(str::to_owned)
         };
         let said = of_the_pin().unwrap();
+        let why = match is_known {
+            true => "leaves (set by name)",
+            false => "leaves (nobody can say who set it: ",
+        };
         let line = format!("`rwv member pin {LIB} HEAD --commit` records");
-        assert!(
-            said.contains("set by name") && said.contains(&line),
-            "{said}"
-        );
+        assert!(said.contains(why) && said.contains(&line), "{said}");
         assert!(!said.contains("rwv lock --commit"), "{said}");
         weave.done(&["member", "pin", LIB, "HEAD", "--commit"]);
         assert_eq!(of_the_pin(), None);
