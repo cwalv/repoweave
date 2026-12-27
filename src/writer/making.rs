@@ -154,6 +154,11 @@ pub(super) mod tests {
         TreeId::from_object_name(&git(dir, &["rev-parse", &format!("{of}^{{tree}}")]))
     }
 
+    fn hook_in(hooks: &Path, name: &str, script: &str) {
+        std::fs::create_dir_all(hooks).unwrap();
+        crate::write_executable(&hooks.join(name), format!("#!/bin/sh\n{script}\n"));
+    }
+
     /// A project in the clone "b" that pins the member, with an edit of a
     /// person's, and the tree of its next commit.
     pub(in super::super) struct Project {
@@ -257,16 +262,7 @@ pub(super) mod tests {
         }
 
         pub(in super::super) fn hook(&self, name: &str, script: &str) {
-            let hooks = self.at.0.join(".git/hooks");
-            std::fs::create_dir_all(&hooks).unwrap();
-            let hook = hooks.join(name);
-            std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let may_run = std::fs::Permissions::from_mode(0o755);
-                std::fs::set_permissions(&hook, may_run).unwrap();
-            }
+            hook_in(&self.at.0.join(".git/hooks"), name, script);
         }
 
         fn status(&self) -> String {
@@ -395,6 +391,43 @@ pub(super) mod tests {
             assert_eq!(project.has("by-hook"), theirs, "{why}");
             assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{why}");
         }
+    }
+
+    #[test]
+    fn hooks_by_a_relative_path_are_those_of_the_checkout_tracked_or_not() {
+        for (hooks, tracked) in [(".husky/_", false), (".githooks", true)] {
+            let (_dir, weave) = made();
+            let b = weave.dir.join("b");
+            hook_in(&b.join(hooks), "pre-commit", "echo not so; exit 1");
+            if !tracked {
+                std::fs::write(b.join(".gitignore"), hooks).unwrap();
+            }
+            let project = Project::made(&weave);
+            git(&b, &["config", "core.hooksPath", hooks]);
+            let before = project.stands(&weave);
+            let went = project.write(&weave, &Otherwise::default()).this;
+            let Err(NotWritten::Refused(why)) = went else {
+                panic!("{hooks}: {went:?}");
+            };
+            assert!(why.contains("not so"), "{why}");
+            assert_eq!(project.stands(&weave), before, "{hooks}");
+        }
+    }
+
+    #[test]
+    fn a_hook_that_asks_git_of_its_own_accord_finds_the_checkout_and_its_settings() {
+        let (_dir, weave) = made();
+        let b = weave.dir.join("b");
+        let asks = "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\n\
+                    top=$(git rev-parse --show-toplevel)\n\
+                    echo \"$(cat \"$top/own\"), $(git config --get core.hooksPath)\" > \"$1\"";
+        hook_in(&b.join(".githooks"), "commit-msg", asks);
+        let project = Project::made(&weave);
+        git(&b, &["config", "core.hooksPath", ".githooks"]);
+        let went = project.write(&weave, &Otherwise::default()).this;
+        assert!(matches!(went, Ok(Planned::Plan(Some(_)))), "{went:?}");
+        let message = git(&b, &["log", "-1", "--format=%B"]);
+        assert_eq!(message.trim_end(), "a person's, .githooks");
     }
 
     #[test]

@@ -31,11 +31,7 @@ impl MakesCommits for GitVcs {
     }
 
     fn has_hooks_for(&self, dir: &Path, commit: &ToMake) -> Result<bool, VcsError> {
-        let names = asked_about(commit).map(|name| format!("hooks/{name}"));
-        let mut args = vec!["rev-parse", "--path-format=absolute"];
-        args.extend(names.iter().flat_map(|name| ["--git-path", name]));
-        let places = GitVcs::run_trimmed(args.as_slice(), dir)?;
-        Ok(places.lines().any(|place| Path::new(place).exists()))
+        Ok(hooks_for(dir, commit)?.iter().any(Option::is_some))
     }
 
     fn lay_whole(
@@ -64,7 +60,7 @@ impl MakesCommits for GitVcs {
         folder: &Path,
     ) -> Result<Result<ToMake, String>, VcsError> {
         let laid = Laid::of(at, folder)?;
-        let [first, prepares, last] = asked_about(&commit);
+        let hooks = hooks_for(&at.0, &commit)?;
         let message = folder.join("COMMIT_EDITMSG");
         let io = |e| VcsError::io(format!("failed to pass on {}", message.display()), e);
         std::fs::write(&message, format!("{}\n", commit.message.trim_end())).map_err(io)?;
@@ -74,13 +70,15 @@ impl MakesCommits for GitVcs {
             0 | 1 => "message",
             _ => "merge",
         };
-        let asks: [(&str, &[&str]); 3] = [
-            (first, &[]),
-            (prepares, &["--", named, source]),
-            (last, &["--", named]),
-        ];
-        for (hook, about) in asks {
-            let args = [&["hook", "run", "--ignore-missing", hook], about].concat();
+        let about: [&[&str]; 3] = [&[], &["--", named, source], &["--", named]];
+        for ((hook, place), about) in asked_about(&commit).into_iter().zip(hooks).zip(about) {
+            let Some(place) = place else {
+                continue;
+            };
+            let passes_on = passes_on(folder, hook, &place)?;
+            let passes_on = GitArg::from_path(&passes_on, "folder")?;
+            let by = format!("core.hooksPath={}", passes_on.as_str());
+            let args = [&["-c", &by, "hook", "run", hook], about].concat();
             match laid.git(&args, &[]) {
                 Err(VcsError::Failed { detail, .. }) => {
                     return Ok(Err(format!("its {hook} hook refused: {}", detail.trim())));
@@ -120,6 +118,49 @@ fn asked_about(commit: &ToMake) -> [&'static str; 3] {
         _ => "pre-merge-commit",
     };
     [first, "prepare-commit-msg", "commit-msg"]
+}
+
+/// Where each of [`asked_about`] stands for the checkout at `dir`, `None` where
+/// git would find none to run.
+fn hooks_for(dir: &Path, commit: &ToMake) -> Result<[Option<String>; 3], VcsError> {
+    let names = asked_about(commit).map(|name| format!("hooks/{name}"));
+    let mut args = vec!["rev-parse", "--path-format=absolute"];
+    args.extend(names.iter().flat_map(|name| ["--git-path", name]));
+    let places = GitVcs::run_trimmed(args.as_slice(), dir)?;
+    let mut places = places.lines();
+    Ok(names.map(|_| places.next().filter(|at| runs(at)).map(str::to_owned)))
+}
+
+#[cfg(unix)]
+fn runs(hook: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(hook)
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn runs(hook: &str) -> bool {
+    [hook.to_owned(), format!("{hook}.exe")]
+        .iter()
+        .any(|at| Path::new(at).is_file())
+}
+
+/// Make a folder of hooks with one that runs the `hook` at `place`, which a
+/// relative path wouldn't lead to from where the commit lies. Any git that the
+/// hook starts would take this folder for its own setting if it weren't unset.
+fn passes_on(folder: &Path, hook: &str, place: &str) -> Result<PathBuf, VcsError> {
+    let hooks = folder.join("hooks");
+    let at = hooks.join(hook);
+    let place = place.replace('\'', r"'\''");
+    let text = format!("#!/bin/sh\nunset GIT_CONFIG_PARAMETERS\nexec '{place}' \"$@\"\n");
+    let made = std::fs::create_dir_all(&hooks).and_then(|()| std::fs::write(&at, text));
+    #[cfg(unix)]
+    let made = made.and_then(|()| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755))
+    });
+    made.map_err(|e| VcsError::io(format!("failed to make {}", at.display()), e))?;
+    Ok(hooks)
 }
 
 /// The files and the index of a commit that isn't made yet, which git takes for
