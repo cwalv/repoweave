@@ -150,9 +150,10 @@ fn advice(dir: &Path, args: &[&str], marker: &str) -> String {
 }
 
 fn assert_names(advice: &str, steps: &[&str]) {
+    let slashed = |text: &str| text.replace('\\', "/");
     for step in steps {
         assert!(
-            advice.contains(step),
+            slashed(advice).contains(&slashed(step)),
             "the advice must name {step}: {advice}"
         );
     }

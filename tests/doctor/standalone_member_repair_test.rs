@@ -317,8 +317,10 @@ fn doctor_fix_replaces_the_clone_with_a_worktree_at_the_commit_it_had_checked_ou
         .assert()
         .success();
 
+    let slashed = |text: &str| text.replace('\\', "/");
+    let stands = slashed(aside(&weave).to_str().unwrap());
     assert!(
-        out.contains(&format!("stands at {}", aside(&weave).display()))
+        slashed(&out).contains(&format!("stands at {stands}"))
             && out.contains("delete it")
             && !out.contains("rm -rf"),
         "{out}"

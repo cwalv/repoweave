@@ -1193,7 +1193,7 @@ fn hold_what_status_hides(weave: &Weave) {
     std::fs::write(clone.join("README.md"), "my work\n").unwrap();
 }
 
-/// `path` as rwv prints it on every platform.
+/// `path` as rwv prints a left clone on every platform.
 fn printed(path: &Path) -> String {
     path.to_str().unwrap().replace('\\', "/")
 }

@@ -175,9 +175,11 @@ fn a_member_the_pool_holds_at_the_pin_keeps_the_pools_clone() {
     assert!(out.status.success(), "{}", common::cli::describe(&out));
     let said = common::cli::describe(&out);
     assert!(source.join(LIB).join(".git").exists(), "{said}");
-    let printed = String::from_utf8_lossy(&out.stdout).into_owned();
+    let slashed = |text: &str| text.replace('\\', "/");
+    let printed = slashed(&String::from_utf8_lossy(&out.stdout));
+    let left = slashed(source.join(LIB).to_str().unwrap());
     assert!(
-        printed.contains(&format!("clone at {} stays", source.join(LIB).display()))
+        printed.contains(&format!("clone at {left} stays"))
             && printed.contains("delete it")
             && !printed.contains('`'),
         "{said}"
