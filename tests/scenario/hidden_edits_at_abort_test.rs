@@ -78,16 +78,14 @@ fn abort_keeps_a_hidden_edit_it_goes_over_and_says_how_to_hide_the_file_again() 
         assert_eq!(read(&weave.at(repo), path), began, "{flag}: {said}");
         assert!(holds(&weave, repo, KEPT, path, "hidden\n"), "{said}");
         assert_eq!(mark(&weave, repo, path), format!("H {path}"));
-        hide_as_said(&weave, repo, &said, path);
-        assert_eq!(mark(&weave, repo, path), marked);
-        for flag in flag.split(' ') {
-            let look = flag.replacen("--", "--no-", 1);
-            let look = ["update-index", look.as_str(), path];
-            weave.sb.git_ok(&weave.at(repo), &look);
-        }
-        let restore = ["restore-point", "restore", repo, KEPT, "--", path];
-        weave.ends(&weave.seat, &restore);
+        let back = format!("{repo}: this brings the discarded edits back: rwv ");
+        let (_, below) = said.split_once(&back).unwrap_or_else(|| panic!("{said}"));
+        let (back, below) = below.split_once('\n').unwrap();
+        let back: Vec<&str> = back.split(' ').collect();
+        weave.ends(&weave.seat, &back);
+        hide_as_said(&weave, repo, below, path);
         assert_eq!(read(&weave.at(repo), path), "hidden\n");
+        assert_eq!(mark(&weave, repo, path), marked);
     }
 }
 

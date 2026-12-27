@@ -203,8 +203,8 @@ them:
   <repo-path>: canceled the rebase in progress
   <repo-path>: canceled the rebase in progress and restored
   <repo-path>: what abort discarded is kept as restore point <slot>[, <slot>] (<outcome>); this shows it: rwv -C <workspace> restore-point show <repo-path> <slot> [<slot>...]
-  <repo-path>: <file> had an edit hidden from view: it is kept in restore point <slot>, and the file is no longer hidden; this hides it again: <command>
   <repo-path>: this brings the discarded edits back: rwv -C <workspace> restore-point restore <repo-path> <branch>/aborted-working-copy
+  <repo-path>: <file> had an edit hidden from view: it is kept in restore point <slot>, and the file is no longer hidden; once you have brought it back, this hides it again: <command>
   <repo-path>: left stopped in a merge, which this operation never starts there
   <repo-path>: what the operation rebased is kept as restore point <branch>/rebased-<id>; this shows it: rwv -C <workspace> restore-point show <repo-path> <branch>/rebased-<id>
 ```

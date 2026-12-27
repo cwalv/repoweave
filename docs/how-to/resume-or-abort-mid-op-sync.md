@@ -78,7 +78,7 @@ A branch the landing moved without a checkout is put back once every checkout is
 
 The first printed command shows what the slots hold that neither the starting state nor any branch or remote-tracking branch reaches. The second, printed where abort kept a working copy's edits, puts them back in that checkout.
 
-An edit in a file you told the VCS not to look at (git: marked assume-unchanged or skip-worktree) is kept too where abort goes over that file. The file has lost its mark afterwards, so that the edit shows once you bring it back, and a line names the file and the command that sets the mark again. Such a file that abort does not go over keeps its edit and its mark.
+An edit in a file you told the VCS not to look at (git: marked assume-unchanged or skip-worktree) is kept too where abort goes over that file. The file has lost its mark afterwards, so that the edit shows once you bring it back, and a line names the file and the command that sets the mark again. Run that after the edit is back: a restore leaves a file with such a mark as it is. Such a file that abort does not go over keeps its edit and its mark.
 
 Abort keeps all of a checkout before it writes there. A file it is not allowed to read stops it for that repository, exit 1; make the file readable or move it away, then run `rwv abort` again.
 

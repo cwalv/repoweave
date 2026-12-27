@@ -1950,7 +1950,7 @@ impl BackupWitness {
             };
             format!(
                 "{} had an edit hidden from view: it is kept in restore point {}, and the file is \
-                 no longer hidden; this hides it again:{commands}",
+                 no longer hidden; once you have brought it back, this hides it again:{commands}",
                 file.path, self.backup.name
             )
         })

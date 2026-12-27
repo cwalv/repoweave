@@ -262,7 +262,7 @@ committed `i.tsx` or `d.tsx` beside it.
 Where `rwv abort` went over a file you had marked assume-unchanged or skip-worktree, your
 edit in it was lost, or the abort stopped halfway, exit 1, and again every time. The edit
 is now in the restore point with your others. The file has lost its mark afterwards; abort
-names it, with the command that sets the mark again.
+names it, with the command that sets the mark again once the edit is back.
 
 ### Fixed: what `rwv abort` keeps of a repo is all in one restore point
 
