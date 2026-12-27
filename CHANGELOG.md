@@ -99,8 +99,9 @@ commit that the commit its member records contains is now moved along, as the
 refusals already said it could be. One standing on a commit of its own that the
 recorded one does not contain, on a branch, with edits, in an operation in
 progress, or whose recorded commit is held nowhere here, is left where it stands,
-as before; so is one with an ignored file in the way, as the next entry says. A workweave an earlier release left in that state still refuses,
-and the line it prints is needed once; after that the submodule goes along.
+as before; so is one with an ignored file in the way, as the next entry says. A
+workweave an earlier release left in that state still refuses, and the line it
+prints is needed once; after that the submodule goes along.
 
 ### Fixed: moving a submodule along no longer overwrites a file git ignores in it
 

@@ -273,8 +273,8 @@ pub fn run_pull(
     if listed_again.unconfirmed > 0 {
         crate::refuse!(
             RefusalKind::PartialRunAborted,
-            "pull took in the project branch, but could not fetch {}, which it lists again and \
-             whose clone is already here; `rwv fetch` them once reachable, then `rwv update`",
+            "pull took in the project branch, but could not fetch {}, whose clone here lacks the \
+             commit the lock pins; `rwv fetch` once reachable, then `rwv update`",
             listed_again
                 .records
                 .iter()
