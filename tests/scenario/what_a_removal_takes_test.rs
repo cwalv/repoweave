@@ -1210,3 +1210,38 @@ fn rwvs_part_of_a_generated_file_is_kept_unasked_and_the_persons_part_asked_abou
         seat.delete(&[]).is(1, &["edits dirty", file]);
     }
 }
+
+/// Each run is killed as the checkout it removed went, till none is left.
+#[test]
+fn a_retire_with_no_checkout_left_ends_and_leaves_what_came_since_to_a_delete() {
+    let weave = Weave::new();
+    let seat = weave.seat("killed");
+    weave.commit_in(&seat.at(APP), "work", "work\n");
+    let mut kills = 0;
+    while seat.at(PROJECT).exists() {
+        let args: &[&str] = match kills {
+            0 => &["land", "--retire"],
+            _ => &["land", "--continue"],
+        };
+        let pause = weave.sb.root.join(format!("pause-{kills}"));
+        let held = Paused::spawn(weave.command(&seat.dir, args), "remove-deleted", &pause);
+        held.unwrap_or_else(|e| panic!("run {kills}: {e}")).kill();
+        kills += 1;
+        assert!(kills < 9);
+    }
+    std::fs::write(seat.dir.join("since"), "mine\n").unwrap();
+    let told = weave.told(weave.command(&seat.dir, &["land", "--continue"]));
+    assert_eq!(told.exit, 3, "{}", told.said);
+    for said in ["since", "rwv workweave delete killed"] {
+        assert!(told.said.contains(said), "{said}: {}", told.said);
+    }
+    assert!(!told.said.contains("rwv update"), "{}", told.said);
+    assert!(seat.dir.join("since").exists());
+    assert!(!seat.dir.join(".rwv-op").exists(), "the landing is over");
+    let deleted = seat.delete(&["--discard-unrecognized"]);
+    assert_eq!(deleted.exit, 0, "{}", deleted.said);
+    assert!(!seat.dir.exists());
+    let doctor = weave.told(weave.command(&weave.root, &["doctor", "--all"]));
+    assert_eq!(doctor.exit, 0, "{}", doctor.said);
+    assert!(!doctor.said.contains("orphaned"), "{}", doctor.said);
+}

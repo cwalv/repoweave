@@ -298,9 +298,9 @@ A violation prints the shortest trace from an initial state, and for
   as asked and still is, then its branch record, removes the directory, and
   forgets the index entry. rwv is killed between any two steps. A rerun
   reads the feature from the journal once the project checkout is gone.
-  While that checkout stands an op record is the landing's, which
-  `rwv land --continue` goes on with; without it `rwv workweave delete`
-  finishes, as `rwv doctor --fix` does where no op record stands either.
+  `rwv land --continue` goes on with a workweave whose op record stands. A
+  delete refuses it while that checkout stands and finishes it once it is
+  gone, as `rwv doctor --fix` does where no op record stands either.
   While a checkout stands the operator commits on the feature, and the commit
   may land (`--edits`); between runs something comes to stand in the workweave
   that nobody gave a word for (`--puts`). What is saved there while a run

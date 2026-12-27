@@ -923,6 +923,7 @@ impl<'a> Removing<'a> {
             );
         }
         self.take_checkouts(&judged, &nested, &mut done)?;
+        crate::test_pause::point("workweave-delete-checkouts-gone");
         if let Some(record) = &lost_operation {
             release_leases_of(record, dir);
         }

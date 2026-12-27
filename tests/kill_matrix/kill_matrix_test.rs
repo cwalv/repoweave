@@ -4080,6 +4080,13 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "only a landing that fast-forwards a checked-out target; a landing as refs moves refs and does not pass it.",
     },
     Row {
+        point: "workweave-delete-checkouts-gone",
+        cells: &[("workweave_delete", Start), ("land_linear_retiring", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "reached only where a whole workweave goes: by its operator's delete, or as the last step of a landing that retires it.",
+    },
+    Row {
         point: "workweave-delete-folder-removed",
         cells: &[("workweave_delete", Start)],
         same_as: &[],
@@ -4474,6 +4481,41 @@ fn a_stale_record_stays_when_another_workweave_goes_until_a_branch_delete() {
     ]);
     let report = scenario_runner::run(Scenario {
         name: "a stale record stays when another workweave goes",
+        seed: default_seed(),
+        steps,
+    });
+    let failed = failures(&report);
+    assert!(failed.is_empty(), "{failed}");
+}
+
+/// The matrix kills a run at the first checkout it removes; here each run is
+/// killed at the one it removes, the project's last.
+#[test]
+fn a_retire_killed_as_each_checkout_went_is_continued_to_its_end() {
+    let mut steps = linear_seat();
+    for (args, held) in [
+        (LAND_RETIRE, "a member's"),
+        (LAND_CONTINUE, "the project's"),
+    ] {
+        steps.push(Step::rwv_paused(&ww("w1"), args, "remove-deleted", held));
+        steps.push(Step::kill(held));
+    }
+    steps.extend([
+        Step::rwv(&ww("w1"), LAND_CONTINUE)
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("retired workweave w1"))
+            .claim(Claim::WorkweaveGone(ww("w1")))
+            .claim(Claim::RecordIs {
+                machine: Machine::A,
+                branch: "proj--w1",
+                record: None,
+            }),
+        Step::rwv(&a(), &["status"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks("proj--w1")),
+    ]);
+    let report = scenario_runner::run(Scenario {
+        name: "a retire killed as each checkout went",
         seed: default_seed(),
         steps,
     });

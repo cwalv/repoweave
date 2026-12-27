@@ -6179,7 +6179,15 @@ fn load_continuing_context<'a>(
     let owner_workspace_dir = owner_workspace.into_path_buf();
     let cwd_workspace_dir = owner_workspace_dir.clone();
     let cwd_project_name = record.project.clone();
-    let cwd_project_dir = project_dir(&owner_workspace_dir, &cwd_project_name);
+    let own_project_dir = project_dir(&owner_workspace_dir, &cwd_project_name);
+    let own_stands = own_project_dir
+        .try_exists()
+        .with_context(|| format!("failed to read {}", own_project_dir.display()))?;
+    let retire_took_it = matches!(record.phase, op_state::OpPhase::Retire) && !own_stands;
+    let cwd_project_dir = match retire_took_it {
+        true => project_dir(cwd_ctx.primary_path(), &cwd_project_name),
+        false => own_project_dir,
+    };
     let dest_workspace_dir = record.target.as_ref().map(|t| t.as_path().to_path_buf());
     let dest_project_dir = dest_workspace_dir
         .as_deref()
@@ -10083,11 +10091,14 @@ fn source_aligns(ctx: &OpContext<'_>) -> bool {
     ctx.verb == op_state::OpVerb::Land && (ctx.switches_primary.is_some() || source_stays(ctx))
 }
 
-/// Whether the workweave the landing came from stands when it ends.
+/// Whether the workweave the landing came from stands when it ends, its
+/// project checkout with it.
 fn source_stays(ctx: &OpContext<'_>) -> bool {
     !ctx.retire
         || matches!(ctx.cwd_ctx.checkout, Checkout::Workweave { .. })
-            && ctx.cwd_workspace_dir.exists()
+            && project_dir(&ctx.cwd_workspace_dir, &ctx.cwd_project_name)
+                .try_exists()
+                .unwrap_or(true)
 }
 
 /// Align the workspace `ctx` names to the branch the landing left it on.

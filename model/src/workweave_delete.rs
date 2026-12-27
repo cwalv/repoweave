@@ -12,10 +12,10 @@
 //! forgets the index entry. rwv is killed between any two steps.
 //!
 //! A rerun reads the feature from the journal once the project checkout is
-//! gone. While that checkout stands an op record is the landing's, which
-//! `rwv land --continue` goes on with and a delete refuses; without it the
-//! landing has nothing to go on from, and `rwv workweave delete` finishes, as
-//! `rwv doctor --fix` does where no op record stands either.
+//! gone. `rwv land --continue` goes on with a workweave whose op record
+//! stands. A delete refuses it while that checkout stands and finishes it
+//! once it is gone, as `rwv doctor --fix` does where no op record stands
+//! either.
 //!
 //! While a checkout stands the operator commits on the feature, unlanded, and
 //! may land it. A commit made after the asking stops the removal of its
@@ -123,12 +123,9 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
                 return "no workweave by that name: refused".into();
             }
             s.slot = false;
-            if s.op_record && s.checkouts != s.continuing {
+            if s.op_record && s.checkouts && !s.continuing {
                 s.proc = None;
-                return match s.continuing {
-                    true => "no project checkout to go on from: fails".into(),
-                    false => "an operation's record stands: refused, naming its verb".into(),
-                };
+                return "an operation's record stands: refused, naming its verb".into();
             }
             if !s.dir {
                 s.proc = Some(Pc::Forget);
@@ -391,7 +388,7 @@ impl Model for WorkweaveDeleteModel {
             if s.proc.is_none() {
                 s.held = false;
                 s.proc = Some(Pc::Judge);
-                s.continuing = s.op_record && s.checkouts;
+                s.continuing = s.op_record;
             }
             step(&self.cfg, &mut s);
             n += 1;

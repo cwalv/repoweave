@@ -93,6 +93,13 @@ commit took the file and the staged text was gone. It is now kept as a restore p
 first, and named. `rwv lock --commit` also names the untracked files it leaves, and
 refuses while the project repo is in a `git bisect`, before it writes anything.
 
+### Fixed: `rwv land --continue` ends a retire that was killed near its end
+
+Where `rwv land --retire` was killed after it had removed the workweave's last checkout,
+every `rwv land --continue` failed with "has no object store to hold a landing claim in".
+Nothing was lost, and `rwv workweave delete` ended it, but nothing said so. `rwv land
+--continue` now takes away the rest.
+
 ### Changed: `rwv workweave delete` and `rwv land --retire` ask about more, and about less
 
 Both now judge everything in the workweave in one go before they change anything, and
