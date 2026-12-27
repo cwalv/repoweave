@@ -1200,29 +1200,32 @@ mod tests {
     fn whatever_a_person_put_in_a_notes_place_stays_and_the_entry_ends() {
         in_files(|template| {
             for left in [halfway as fn(&Case) -> bool, entered_and_nothing_moved] {
-                let puts = ["link", "dangling link", "folder", "no folder"];
-                for (of, put) in puts
-                    .iter()
-                    .flat_map(|put| ["changes", "made", "goes"].map(|of| (of, *put)))
-                {
+                for put in ["link", "dangling link", "folder", "no folder"] {
                     let (dir, case) = killed_where(template, &all(), Dies::Rwv, left);
-                    let at = case.weave.note(of);
+                    let notes = ["changes", "made", "goes"].map(|of| case.weave.note(of));
                     let theirs = dir.path().join("theirs");
                     std::fs::write(&theirs, "a person's").unwrap();
-                    let _ = std::fs::remove_file(&at);
-                    match put {
-                        "link" => std::os::unix::fs::symlink(&theirs, &at).unwrap(),
-                        "dangling link" => {
-                            std::os::unix::fs::symlink(dir.path().join("no"), &at).unwrap();
-                        }
-                        "folder" => std::fs::create_dir(&at).unwrap(),
-                        _ => std::fs::remove_dir_all(at.parent().unwrap()).unwrap(),
+                    let folder = notes[0].parent().unwrap();
+                    std::fs::remove_dir_all(folder).unwrap();
+                    if put != "no folder" {
+                        std::fs::create_dir(folder).unwrap();
                     }
-                    let kind = || at.symlink_metadata().map(|it| it.file_type()).ok();
-                    let stood = kind();
-                    let ended = case.weave.end_open();
-                    assert_eq!(ended.map(|ended| ended.len()).unwrap(), 1, "{of}, {put}");
-                    assert_eq!(kind(), stood, "{of}, {put}");
+                    for at in &notes {
+                        let nowhere = dir.path().join("nowhere");
+                        match put {
+                            "link" => std::os::unix::fs::symlink(&theirs, at).unwrap(),
+                            "dangling link" => std::os::unix::fs::symlink(nowhere, at).unwrap(),
+                            "folder" => std::fs::create_dir(at).unwrap(),
+                            _ => {}
+                        }
+                    }
+                    let kinds = || {
+                        let kind = |at: &PathBuf| at.symlink_metadata().map(|it| it.file_type());
+                        notes.iter().map(|at| kind(at).ok()).collect::<Vec<_>>()
+                    };
+                    let stood = kinds();
+                    assert_eq!(case.weave.end_open().unwrap().len(), 1, "{put}");
+                    assert_eq!(kinds(), stood, "{put}");
                     assert_eq!(std::fs::read(&theirs).unwrap(), b"a person's");
                     assert_eq!(case.weave.entry_files(), Vec::<PathBuf>::new());
                 }

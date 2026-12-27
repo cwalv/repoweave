@@ -6,12 +6,18 @@ pub(crate) mod sample {
     use crate::git::{git_command_in_test, git_vcs, ref_writes};
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{planned, Bytes, Change, Draft, LeadsTo, Plan, Planned};
-    use crate::vcs::{CommitId, RawRefName, RemoteHandle, Vcs};
-    use crate::whose::change::{BranchAt, RefAt, RemoteBranchAt, StoreAt};
+    #[cfg(unix)]
+    use crate::vcs::RemoteHandle;
+    use crate::vcs::{CommitId, RawRefName, Vcs};
+    #[cfg(unix)]
+    use crate::whose::change::RemoteBranchAt;
+    use crate::whose::change::{BranchAt, RefAt, StoreAt};
     use crate::workspace::WorkspaceContext;
     use crate::writer::effects::{Unwatched, Watch};
     use crate::writer::entry;
-    use crate::writer::{Ended, Outcome, Typed, Went, Writer, CLAIM};
+    #[cfg(unix)]
+    use crate::writer::{Ended, Outcome};
+    use crate::writer::{Typed, Went, Writer, CLAIM};
     use std::path::{Path, PathBuf};
 
     /// Each kind of change is a line here: every test that goes through the kinds
@@ -304,6 +310,9 @@ pub(crate) mod sample {
             let write = std::panic::AssertUnwindSafe(|| writer.write(plan, &self.typed("write")));
             assert!(std::panic::catch_unwind(write).is_err(), "it got through");
             assert_eq!(self.entry_files().len(), 1);
+            while !self.left_by_git().is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
         }
 
         /// End what stands open in the first clone, and do nothing else.
