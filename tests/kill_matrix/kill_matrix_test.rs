@@ -2232,7 +2232,7 @@ fn kept_by_a_reset(shape: &Shape) -> Vec<Step> {
 /// ended forward.
 ///
 /// An adoption leaves A's clone of a member B has one of, listed by no
-/// project either: the run that ends it prints the command that removes it.
+/// project either: the run that ends it says that it may be deleted.
 fn left_clone_cleared(shape: &Shape) -> Vec<Step> {
     match shape.id {
         "sync_linear_dropping" => vec![
@@ -2244,13 +2244,10 @@ fn left_clone_cleared(shape: &Shape) -> Vec<Step> {
                 )),
             Step::rwv(&a(), &["member", "remove", DOCS, "--delete"]).expect(Exit::Succeeds),
         ],
-        "adopt" | "adopt_copying" => vec![Step::rwv_printed_quoted(
-            &a(),
-            "rm -rf ⟨sandbox⟩/machine-a/weave/local/remotes/lib",
-            "",
+        "adopt" | "adopt_copying" => vec![Step::tamper(
+            "delete the clone the adoption left",
+            Tamper::DeleteFolder(Machine::A, "weave/local/remotes/lib"),
         )
-        .expect(Exit::Succeeds)
-        .claim(Claim::DirGone(Machine::A, "weave/local/remotes/lib"))
         .claim(Claim::DirStands(Machine::B, "weave/local/remotes/lib"))],
         _ => Vec::new(),
     }
@@ -3953,10 +3950,10 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "restore-branch",
-        cells: &[("land_linear_as_refs", DuringAbort), ("land_linear_carrying", DuringAbort), ("land_linear_in_place", DuringAbort), ("land_linear_in_place_drifted", DuringAbort), ("sync_linear_carrying", DuringAbort), ("update_remote_reset_to_upstream_as_refs", DuringAbort), ("update_remote_merge_upstream_as_refs", DuringAbort)],
+        cells: &[("land_linear_retiring", DuringAbort), ("land_linear_as_refs", DuringAbort), ("land_linear_carrying", DuringAbort), ("land_linear_in_place", DuringAbort), ("land_linear_in_place_drifted", DuringAbort), ("sync_linear_carrying", DuringAbort), ("update_remote_reset_to_upstream_as_refs", DuringAbort), ("update_remote_merge_upstream_as_refs", DuringAbort)],
         same_as: &[],
         timing_dependent: false,
-        elsewhere: "only an abort that puts back a branch an operation moved as a ref passes it: after update --remote moved one checked out nowhere, after a linear carry, or after a landing moved a receiving branch as a ref (the project branch of a detached target included); the other shapes move no branch as a ref, or are aborted before they do.",
+        elsewhere: "only an abort that puts back a branch an operation moved as a ref passes it: after update --remote moved one checked out nowhere, after a linear carry, after a landing moved a receiving branch as a ref (the project branch of a detached target included), or where the target's checkout left the branch the landing moved in it; the other shapes move no branch as a ref, or are aborted before they do.",
     },
     Row {
         point: "retire",

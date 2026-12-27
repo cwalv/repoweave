@@ -306,9 +306,10 @@ pub enum LockPin {
     AsPrinted,
 }
 
-/// What a scenario does to a record rwv keeps.
+/// What a scenario does by hand to a record rwv keeps, or a folder it left.
 #[derive(Debug, Clone)]
 pub enum Tamper {
+    DeleteFolder(Machine, &'static str),
     DeleteMarker(Place),
     /// Overwrite the marker with text no parser reads.
     CorruptMarker(Place),
@@ -2756,6 +2757,10 @@ impl Run<'_> {
         let sb = self.sandbox;
         let io = |what: &std::path::Path, e: std::io::Error| format!("{}: {e}", what.display());
         match tamper {
+            Tamper::DeleteFolder(machine, rel) => {
+                let dir = sb.machine_dir(*machine).join(rel);
+                std::fs::remove_dir_all(&dir).map_err(|e| io(&dir, e))
+            }
             Tamper::DeleteMarker(at) => {
                 let marker = sb.place_root(at).join(".rwv-workweave");
                 std::fs::remove_file(&marker).map_err(|e| io(&marker, e))
