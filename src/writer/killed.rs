@@ -32,6 +32,7 @@ mod tests {
     const DIR: &str = "RWV_TEST_WRITER_DIR";
     const PLAN: &str = "RWV_TEST_WRITER_PLAN";
     const FETCH: &str = "fetch";
+    const STORES: &str = "stores";
     const TOLD: &str = "told";
     const STOP: &str = "RWV_TEST_WRITER_STOP";
     const DIES: &str = "RWV_TEST_WRITER_DIES";
@@ -240,6 +241,9 @@ mod tests {
                 }
             });
         }
+        if name == STORES {
+            return weave.plan(|draft| weave.sample_of_stores(draft));
+        }
         let named = |kind: &&Kind| name.split(',').any(|name| name == format!("{kind:?}"));
         let kinds: Vec<Kind> = Kind::ALL.iter().filter(named).copied().collect();
         let named = |kind: &&ActKind| name.split(',').any(|name| name == format!("{kind:?}"));
@@ -334,7 +338,7 @@ mod tests {
                 if let Change::Checkout(it) = change {
                     let old = it.at.0.join(format!(".rwv-{}/old", self.entry_of_it()));
                     for path in it.paths.keys() {
-                        let is_at = |n| self.weave.file_is(path, n);
+                        let is_at = |n| self.weave.file_is(it, path, n);
                         let is_gap = !it.at.0.join(path).exists() && old.join(path).exists();
                         assert!(is_at(0) || is_at(1) || is_gap, "{at}: {path}");
                     }
@@ -549,24 +553,41 @@ mod tests {
         test(&Weave::make(&dir.path().join("template"), &[]));
     }
 
+    /// Answers how many effects `plan` has.
+    fn killed_everywhere(template: &Weave, plan: &str, dies: Dies) -> usize {
+        until_through(|n| {
+            let dir = crate::tempdir().unwrap();
+            let case = Case::of(template, dir.path(), plan, dies);
+            let at = format!("{plan}, {dies:?} dies, effect {n}");
+            if !case.killed(Deed::Write, n) {
+                case.all_are(&Side::To, &at);
+                return false;
+            }
+            case.all_stand_at_a_side(&at);
+            let to_end_at = case.is_to_end_at(Side::To);
+            case.the_next_command_ends_it(&at);
+            case.ended_at(to_end_at, &at);
+            true
+        })
+    }
+
     fn forward(dies: Dies) {
         storages(|template| {
             for kinds in plans() {
-                let stopped = until_through(|n| {
-                    let dir = crate::tempdir().unwrap();
-                    let case = Case::new(template, dir.path(), &kinds, dies);
-                    let at = format!("{kinds:?}, {dies:?} dies, effect {n}");
-                    if !case.killed(Deed::Write, n) {
-                        case.all_are(&Side::To, &at);
-                        return false;
-                    }
-                    case.all_stand_at_a_side(&at);
-                    let to_end_at = case.is_to_end_at(Side::To);
-                    case.the_next_command_ends_it(&at);
-                    case.ended_at(to_end_at, &at);
-                    true
-                });
+                let stopped = killed_everywhere(template, &name_of(&kinds), dies);
                 assert!(stopped > 5 + kinds.len(), "{kinds:?}: {stopped} effects");
+            }
+        });
+    }
+
+    #[test]
+    fn checkouts_of_two_stores_killed_anywhere_all_end_on_one_side() {
+        storages(|template| {
+            let conflict = ["update-ref", "refs/jj/conflicts/goes", "refs/x/one"];
+            git(&template.dir.join("a"), &conflict);
+            for dies in [Dies::Rwv, Dies::GitToo] {
+                let stopped = killed_everywhere(template, STORES, dies);
+                assert!(stopped > 20, "{stopped} effects");
             }
         });
     }

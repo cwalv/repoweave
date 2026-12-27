@@ -172,11 +172,36 @@ pub(crate) mod sample {
             }
         }
 
-        /// Whether the text at `path` in the member is that of the side `n`.
-        pub(crate) fn file_is(&self, path: &str, n: usize) -> bool {
+        /// Whether the text at `path` in the checkout of `it` is that of the side
+        /// `n`.
+        pub(crate) fn file_is(&self, it: &OfCheckout, path: &str, n: usize) -> bool {
+            match it.at == self.member() {
+                true => self.members_file_is(path, n),
+                false => {
+                    let commit = [&it.branch.from, &it.branch.to][n];
+                    let shown = git(&it.at.0, &["show", &format!("{commit}:{path}")]);
+                    std::fs::read_to_string(it.at.0.join(path)).ok() == Some(shown)
+                }
+            }
+        }
+
+        fn members_file_is(&self, path: &str, n: usize) -> bool {
             let is = |(at, _): &&(&str, &str)| *at == path;
             let expected = FILES[n].iter().find(is).map(|(_, text)| (*text).to_owned());
             std::fs::read_to_string(self.member().0.join(path)).ok() == expected
+        }
+
+        fn checkout_stands(&self, it: &OfCheckout) -> Side {
+            if it.at == self.member() {
+                return self.member_stands(it);
+            }
+            let tip = git(&it.at.0, &["rev-parse", "HEAD"]);
+            let status = git(&it.at.0, &["status", "--porcelain"]);
+            match status.is_empty() {
+                true if tip == it.branch.from.as_str() => Side::From,
+                true if tip == it.branch.to.as_str() => Side::To,
+                _ => Side::Neither(Some(format!("{tip} {status}"))),
+            }
         }
 
         fn member_stands(&self, it: &OfCheckout) -> Side {
@@ -205,7 +230,7 @@ pub(crate) mod sample {
                 // One that is taken back leads the other way.
                 let side = usize::from(name == Some("after"));
                 (on(ends[n]) || next.as_ref().is_some_and(on))
-                    && it.paths.keys().all(|path| self.file_is(path, side))
+                    && it.paths.keys().all(|path| self.members_file_is(path, side))
                     && listed.iter().all(|line| index.contains(&line.as_str()))
                     && index.len() == listed.len() + index.iter().filter(others).count()
             };
@@ -438,6 +463,25 @@ pub(crate) mod sample {
             }
         }
 
+        /// A checkout in each of two stores, and refs beside a branch that one is
+        /// on.
+        #[cfg(unix)]
+        pub(crate) fn sample_of_stores(&self, draft: &mut Draft<CommitId>) {
+            self.sample(&[Kind::Checkout], draft);
+            let RefAt::Branch(main) = self.branch("b", "main") else {
+                unreachable!();
+            };
+            let b = CheckoutAt(self.dir.join("b"));
+            draft.brings(b, main, self.commit("b", "two"));
+            for (name, to) in [("made", Some("three")), ("goes", None)] {
+                let at = RefAt::Other {
+                    store: self.store("a"),
+                    spelled: format!("refs/jj/conflicts/{name}"),
+                };
+                draft.moves(at, to.map(|to| self.commit("a", to)));
+            }
+        }
+
         /// Have a person's work stand where `change` is of, if git lets them and
         /// they'd write there at all.
         pub(crate) fn disturb(&self, change: &Change) -> bool {
@@ -501,7 +545,7 @@ pub(crate) mod sample {
                         };
                         (said(&now), said(&it.sides.from), said(&it.sides.to))
                     }
-                    Change::Checkout(it) => return self.member_stands(it),
+                    Change::Checkout(it) => return self.checkout_stands(it),
                 };
                 match now {
                     now if now == from => Side::From,
@@ -648,7 +692,15 @@ pub(crate) mod sample {
         /// The folders aside, wherever a sample has a file.
         pub(crate) fn asides(&self) -> Vec<PathBuf> {
             let record = self.store("a").0.join("worktrees/member");
-            let folders = [self.dir.join("notes"), self.seat(), self.member().0, record];
+            let b = self.dir.join("b");
+            let folders = [
+                self.dir.join("notes"),
+                self.seat(),
+                self.member().0,
+                record,
+                b.join(".git"),
+                b,
+            ];
             let all = folders.iter().flat_map(std::fs::read_dir).flatten();
             let mut all: Vec<_> = all.map(|entry| entry.unwrap().path()).collect();
             all.retain(|at| {
@@ -702,6 +754,7 @@ pub(crate) mod sample {
         match at {
             RefAt::Branch(at) => format!("refs/heads/{}", at.branch),
             RefAt::RemoteCopy(at) => format!("refs/remotes/{}/{}", at.remote.name(), at.branch),
+            RefAt::Other { spelled, .. } => spelled.clone(),
             other => panic!("no sample moves {other}"),
         }
     }
