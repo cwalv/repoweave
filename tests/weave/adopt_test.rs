@@ -205,13 +205,13 @@ fn sharing(tmp: &Path, at: &str, listed: bool) -> (PathBuf, PathBuf) {
     if listed {
         add_member(&dest, "app", LIB, &url);
     }
-    let link = common::under(tmp.join("src"), at);
-    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-    let points_at = repoweave::symlink::LinkTarget::Directory;
-    repoweave::symlink::create(&dest.join(at), &link, points_at).unwrap();
     let source = weave(tmp, "src", "tools", &[]);
     rwv_ok(&source, &["member", "add", &url, "--role", "owned"]);
     rwv_ok(&source, &["lock", "--project", "tools"]);
+    let link = common::under(&source, at);
+    std::fs::rename(&link, tmp.join("replaced")).unwrap();
+    let points_at = repoweave::symlink::LinkTarget::Directory;
+    repoweave::symlink::create(&dest.join(at), &link, points_at).unwrap();
     let lib = dest.join(LIB);
     commit_in(&lib, "only-here.txt", "x\n");
     std::fs::write(lib.join(".git/info/exclude"), "secret.txt\n").unwrap();
@@ -380,13 +380,12 @@ fn an_incoming_clone_behind_a_link_is_named_with_the_link() {
     let tmp = common::tempdir().unwrap();
     let url = origin(tmp.path(), "acme/lib");
     let third = weave(tmp.path(), "third", "theirs", &[(LIB, &url)]);
-    let link = tmp.path().join("src/local");
-    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-    let points_at = repoweave::symlink::LinkTarget::Directory;
-    repoweave::symlink::create(&third.join("local"), &link, points_at).unwrap();
     let source = weave(tmp.path(), "src", "tools", &[]);
     rwv_ok(&source, &["member", "add", &url, "--role", "owned"]);
     rwv_ok(&source, &["lock", "--project", "tools"]);
+    let link = source.join("local");
+    std::fs::rename(&link, tmp.path().join("replaced")).unwrap();
+    link_to(&third.join("local"), &link);
     let dest = weave(tmp.path(), "dest", "app", &[(LIB, &url)]);
 
     let out = adopt(&dest, &[&source.join("projects/tools")]);

@@ -2079,16 +2079,20 @@ the project clone whose store it is) to a filesystem that makes hard links
 **Condition.** `rwv member add <url>` (or shorthand) for a repo the manifest does not
 list yet places at a path that already holds a clone whose configured
 `origin` URL is not equivalent to the one given, or that has no `origin` at
-all.
+all. `rwv member add` in every form also refuses so where a link on the way to the
+place, or at it, leads into another workspace.
 
 **Why.** A clone already at the placement stands in for the one `add` would
 make only when it is a clone of that URL. Registering any other clone under
 the URL given would record a remote the checkout does not track. The
 comparison reads the configured URL, not one a `url.<base>.insteadOf` rule
-rewrites, and treats a `file://` URL as equal to the path it encodes.
+rewrites, and treats a `file://` URL as equal to the path it encodes. A clone in
+another workspace is that one's member: this add would set its files' permissions
+and make checkouts of it. A link to a clone that no workspace has is followed.
 
 **Exits.** Register the existing clone under the URL it records with `rwv member add
---adopt <path>`, or move it aside and re-run the add. Nothing was written.
+--adopt <path>`, or move it aside and re-run the add. Take a link into another
+workspace away, and the add makes a clone here. Nothing was written.
 
 ### `foreign-clone-in-workweave`
 

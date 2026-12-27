@@ -14,7 +14,8 @@ use crate::refusal::RefusalKind;
 use crate::registry;
 use crate::skipped::SkippedEffect;
 use crate::update::{bring_members, CloneDuty, MemberOutcomeOutput, MemberPin};
-use crate::vcs::{project_vcs, vcs_for, PinOutcome};
+use crate::vcs::{project_vcs, vcs_for, PinOutcome, Vcs};
+use crate::views::Views;
 use crate::workspace::{projects_dir, Resolution};
 use anyhow::Context;
 use schemars::JsonSchema;
@@ -59,17 +60,30 @@ impl CloneJsonOutput {
     }
 }
 
-/// Remove the project repo this clone just made at `project_dir`, which the
-/// clone refused to start in when anything was there.
-/// Remove the clone at `project_dir` and each directory in `made`, deepest
-/// first: what the clone added to the weave, and nothing that stood before.
-fn take_back_clone(project_dir: &Path, made: &[PathBuf]) -> anyhow::Result<()> {
-    std::fs::remove_dir_all(project_dir)
-        .with_context(|| format!("failed to remove {}", project_dir.display()))?;
-    for dir in made {
-        std::fs::remove_dir(dir).with_context(|| format!("failed to remove {}", dir.display()))?;
+/// Remove the repo this run made at `repo`, unless something was put into it
+/// since.
+pub(crate) fn take_back(vcs: &dyn Vcs, views: &Views, repo: &Path) -> Result<(), String> {
+    match crate::sync::made_holds(vcs, views, repo) {
+        Ok(None) => std::fs::remove_dir_all(repo).map_err(|e| format!("{e:#}")),
+        Ok(Some(_)) => Err("something was put into it since".to_owned()),
+        Err(e) => Err(format!("{e:#}")),
     }
-    Ok(())
+}
+
+/// [`take_back`] the clone at `project_dir`, and each directory in `made`,
+/// deepest first; what is left on disk, in words.
+fn take_back_clone(vcs: &dyn Vcs, views: &Views, project_dir: &Path, made: &[PathBuf]) -> String {
+    if let Err(why) = take_back(vcs, views, project_dir) {
+        return format!(
+            "The clone at {} stays: {why}. Move it away before you clone again",
+            project_dir.display()
+        );
+    }
+    let left = made.iter().find(|dir| std::fs::remove_dir(dir).is_err());
+    match left {
+        Some(dir) => format!("{} was left on disk", dir.display()),
+        None => "Nothing was left on disk".to_owned(),
+    }
 }
 
 /// The directory `rwv clone <source> <dir>` makes its weave in: `dir`, read
@@ -153,7 +167,7 @@ pub fn run_clone(
     init_manifest: Option<crate::manifest::History>,
     activation: ActivateOptions,
 ) -> anyhow::Result<()> {
-    let views = &crate::views::Views::new();
+    let views = &Views::new();
     let project_vcs = project_vcs();
 
     let url = resolve_source(source)?;
@@ -216,19 +230,19 @@ pub fn run_clone(
     match (has_manifest, init_manifest) {
         (true, None) => {}
         (true, Some(_)) => {
-            take_back_clone(&project_dir, &made)?;
+            let left = take_back_clone(project_vcs.as_ref(), views, &project_dir, &made);
             crate::refuse!(
                 RefusalKind::InapplicableFlag,
                 "`--init-manifest` writes the `rwv.toml` a repository lacks, and {source} has \
-                 one. Nothing was left on disk. Run `rwv clone {source}`."
+                 one. {left}. Run `rwv clone {source}`."
             );
         }
         (false, None) => {
-            take_back_clone(&project_dir, &made)?;
+            let left = take_back_clone(project_vcs.as_ref(), views, &project_dir, &made);
             crate::refuse!(
                 RefusalKind::NotAProject,
                 "{source} holds no `rwv.toml`, so it is not a project (an empty repository \
-                 holds none). Nothing was left on disk. To make it one, run `rwv clone \
+                 holds none). {left}. To make it one, run `rwv clone \
                  {source} --init-manifest --history <linear|merge|ff-only>`."
             );
         }
@@ -256,8 +270,8 @@ pub fn run_clone(
             &crate::workspace::project_rel_path(&name),
         );
         if let Err(refused) = named {
-            take_back_clone(&project_dir, &made)?;
-            return Err(refused.into());
+            let left = take_back_clone(project_vcs.as_ref(), views, &project_dir, &made);
+            return Err(anyhow::Error::from(refused).context(left));
         }
     }
 

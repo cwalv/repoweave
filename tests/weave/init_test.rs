@@ -1263,6 +1263,36 @@ fn a_refused_clone_into_an_empty_directory_leaves_it_empty() {
     }
 }
 
+/// A hook of the person's writes into the clone before it is taken back.
+#[cfg(unix)]
+#[test]
+fn a_refused_clone_keeps_what_was_put_into_it() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_empty_workspace(tmp.path());
+    let source = common::file_url(plain_repo(tmp.path(), "plain"));
+    let template = tmp.path().join("template");
+    let hook = template.join("hooks/post-checkout");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    common::write_executable(&hook, "#!/bin/sh\necho mine > notes\n");
+
+    let out = rwv()
+        .args(["clone", &source])
+        .env("GIT_TEMPLATE_DIR", &template)
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+
+    let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::NotAProject);
+    let clone = ws.join("projects/plain");
+    let stays = format!("The clone at {} stays", clone.display());
+    assert!(stderr.contains(&stays), "{stderr}");
+    assert!(!stderr.contains("Nothing was left"), "{stderr}");
+    assert_eq!(
+        std::fs::read_to_string(clone.join("notes")).unwrap(),
+        "mine\n"
+    );
+}
+
 #[test]
 fn clone_of_an_empty_repo_refuses_and_its_printed_line_makes_the_first_commit() {
     let tmp = common::tempdir().unwrap();

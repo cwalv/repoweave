@@ -90,6 +90,15 @@ over one they would have to move, and say what stands there; they sent you to `r
 before, which did not help. Move it out of the workweave, and `rwv update` makes the
 checkout.
 
+### Fixed: `rwv member add` and `rwv clone` leave what isn't theirs
+
+Where a link at a member's place leads into another weave, `rwv member add` took the
+clone there as this weave's member, set the write bits of its files and made checkouts of
+it. It refuses now and names the link. A link to a clone no weave has is used as before,
+and `rwv member add --adopt` takes one by the link's path, which it refused. When `rwv
+clone` or `rwv member add --new` fails and takes back the repo it made, a file that
+something else put into it meanwhile stays, with the repo, and is named; it was deleted.
+
 ### Fixed: a new workweave starts with what git tracks as it was committed
 
 `rwv workweave create` copied a `Cargo.lock` you had changed and not committed over the
@@ -117,7 +126,9 @@ such a member, do the rest and exit 3. `--forget-gone-workspace` no longer unloc
 you locked with `git worktree lock`; `rwv doctor` names a locked record as
 `record-held`, and the `git worktree unlock` line it prints works for a checkout
 reached through a link too. One `rwv doctor --fix` now brings back the project's
-checkout and the members' together, where it took two.
+checkout and the members' together, where it took two. `rwv workweave delete` and `rwv
+member remove` dropped, with nothing kept, the record of a checkout you had made inside
+one they removed and then deleted by hand; it stays, and `rwv doctor` names it.
 
 ### Changed: `rwv switch` asks about every file in its way before anything moves
 

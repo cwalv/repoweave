@@ -11,7 +11,7 @@ src/activate.rs	wrong-checkout-kind	tests/doctor/provenance_test.rs	1
 src/add_remove.rs	(untokened:internal-invariant)	-	2
 src/add_remove.rs	(untokened:owed)	-	1
 src/add_remove.rs	adopt-path-outside-weave	tests/weave/invocation_relative_paths_test.rs	1
-src/add_remove.rs	foreign-clone-at-placement	tests/weave/member_place_test.rs	1
+src/add_remove.rs	foreign-clone-at-placement	tests/weave/add_remove_test.rs	2
 src/add_remove.rs	foreign-clone-in-workweave	tests/weave/invocation_relative_paths_test.rs	1
 src/add_remove.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	2
 src/add_remove.rs	malformed-repo-path	-	1
@@ -227,7 +227,7 @@ src/member_pin.rs	name no-such-branch	tests/scenario/scenario_harness_test/scena
 src/member_pin.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
 src/member_place.rs	(untokened:environment-passthrough)	-	1
 src/member_place.rs	clone-topology	tests/doctor/provenance_test.rs	1
-src/member_place.rs	foreign-clone-at-placement	tests/weave/member_place_test.rs	1
+src/member_place.rs	foreign-clone-at-placement	tests/weave/add_remove_test.rs	1
 src/member_place.rs	missing-canonical-clone	tests/weave/member_place_test.rs	1
 src/member_place.rs	non-clone-at-placement	tests/weave/invocation_relative_paths_test.rs	2
 src/member_place.rs	occupied-placement	tests/docs/refusal_arrival_test.rs	2

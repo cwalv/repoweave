@@ -686,6 +686,8 @@ pub fn run_add(
     })();
     added.map_err(|e| {
         left.refused(
+            vcs.as_ref(),
+            views,
             e,
             &manifest_path,
             &repo_path,
@@ -915,11 +917,29 @@ fn refuse_non_clone_at_placements(
     repo_path: &RepoPath,
     retry: &str,
 ) -> anyhow::Result<()> {
+    refuse_link_into_another(ctx, repo_path, retry)?;
     let placements = [ctx.primary_path(), ctx.active_path()];
     for at in placements.map(|root| root.join(repo_path.as_path())) {
         refuse_non_clone_at(vcs, views, &at, repo_path, retry)?;
     }
     Ok(())
+}
+
+/// A link at the primary's place is followed, but not into another workspace,
+/// whose member the clone there would be.
+fn refuse_link_into_another(
+    ctx: &WorkspaceContext,
+    repo_path: &RepoPath,
+    retry: &str,
+) -> anyhow::Result<()> {
+    let place = ctx.primary_path().join(repo_path.as_path());
+    let Some(link) = crate::workspace::link_into_another(ctx.primary_path(), &place) else {
+        return Ok(());
+    };
+    crate::refuse!(
+        RefusalKind::ForeignCloneAtPlacement,
+        "rwv member add: {link}. Nothing was changed. Take the link away, then run `{retry}`"
+    )
 }
 
 fn refuse_non_clone_at(
@@ -1082,6 +1102,8 @@ pub fn run_add_adopt(
     })();
     added.map_err(|e| {
         left.refused(
+            vcs.as_ref(),
+            views,
             e,
             &manifest_path,
             &repo_path,
@@ -1100,7 +1122,8 @@ pub fn run_add_adopt(
 /// symlink points, as it does for the OS. Named inside a workweave, a clone
 /// already there that is not a worktree of the primary's clone refuses:
 /// adopting would register the primary's copy while the operator pointed at
-/// another.
+/// another. A link at the place itself is followed only where it leads out of
+/// every root: the member is then the link's own place.
 fn adopt_placement(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -1113,18 +1136,23 @@ fn adopt_placement(
         Checkout::Workweave { dir, .. } => Some(dir),
         Checkout::Primary { .. } => None,
     };
-    let placed = [Some(primary), workweave]
-        .into_iter()
-        .flatten()
-        .filter_map(
-            |root| match RepoPath::below(root.as_path(), named.as_path()) {
+    let place_of = |at: &Path| {
+        [Some(primary), workweave]
+            .into_iter()
+            .flatten()
+            .filter_map(|root| match RepoPath::below(root.as_path(), at) {
                 Ok(repo_path) => Some((root, Ok(repo_path))),
                 Err(BelowError::Unspellable(why)) => Some((root, Err(why))),
                 Err(BelowError::NotBelow) => None,
-            },
-        )
-        .max_by_key(|(root, _)| root.as_path().components().count());
-    let Some((root, spelled)) = placed else {
+            })
+            .max_by_key(|(root, _)| root.as_path().components().count())
+    };
+    let of_the_link = || {
+        let (parent, leaf) = (path.parent()?, path.file_name()?);
+        let at = CanonicalPath::of(parent).into_path_buf().join(leaf);
+        crate::vcs::is_a_link(&at).then(|| place_of(&at)).flatten()
+    };
+    let Some((root, spelled)) = place_of(named.as_path()).or_else(of_the_link) else {
         let roots = match workweave {
             Some(ww) => format!(
                 "this workweave ('{}') or the primary weave ('{}')",
@@ -1156,6 +1184,8 @@ fn adopt_placement(
         }
     };
     let canonical = primary.as_path().join(repo_path.as_path());
+    let retry = format!("rwv member add --adopt {}", path.display());
+    refuse_link_into_another(ctx, &repo_path, &retry)?;
     if let Some(ww) = workweave.filter(|ww| *ww == root) {
         let checkout = ww.as_path().join(repo_path.as_path());
         if views.handle(vcs, &checkout).is_ok() && !shares_store(vcs, views, &checkout, &canonical)
@@ -1172,13 +1202,7 @@ fn adopt_placement(
                 canonical.display()
             );
         }
-        refuse_non_clone_at(
-            vcs,
-            views,
-            &checkout,
-            &repo_path,
-            &format!("rwv member add --adopt {}", path.display()),
-        )?;
+        refuse_non_clone_at(vcs, views, &checkout, &repo_path, &retry)?;
     }
     Ok((repo_path, canonical))
 }
@@ -1225,12 +1249,14 @@ fn place_member_noting(
 
 enum Made {
     Dir(PathBuf),
+    /// What the repo made after it was cloned from, with nothing pushed to it.
+    Upstream(PathBuf),
     Repo(PathBuf),
 }
 
 /// What an add created on its way to a refusal. A creation's own
-/// directories and repositories hold nothing but what the add put there, so
-/// they are taken back; a clone fetched from an existing remote, and a
+/// directories and repositories are taken back, unless something else was put
+/// into one; a clone fetched from an existing remote, and a
 /// workweave worktree, are kept for a re-run to reuse, and named.
 #[derive(Default)]
 struct AddLeftovers {
@@ -1257,6 +1283,8 @@ impl AddLeftovers {
     /// add stands, and what it created is the member.
     fn refused(
         self,
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
         err: anyhow::Error,
         manifest_path: &Path,
         repo_path: &RepoPath,
@@ -1271,23 +1299,32 @@ impl AddLeftovers {
         let remove =
             crate::workspace::spelled_here(format!("rwv member remove {repo_path} --delete"));
         let mut lines = Vec::new();
+        let mut is_kept = false;
         for made in self.made.into_iter().rev() {
-            match made {
-                Made::Repo(repo) if repo.exists() => match std::fs::remove_dir_all(&repo) {
-                    Ok(()) => {
-                        lines.push(format!("removed {}, which it had created", repo.display()))
-                    }
-                    Err(e) => lines.push(format!(
-                        "{} was created by it and could not be removed ({e:#}): once the cause \
-                         is fixed, `{rerun}` reuses it",
-                        repo.display()
-                    )),
-                },
-                Made::Repo(_) => {}
+            let (repo, removed) = match made {
                 Made::Dir(dir) => {
                     let _ = std::fs::remove_dir(dir);
+                    continue;
                 }
-            }
+                Made::Upstream(repo) | Made::Repo(repo) if is_kept || !repo.exists() => continue,
+                Made::Upstream(repo) => {
+                    let removed = std::fs::remove_dir_all(&repo);
+                    (repo, removed.map_err(|e| format!("{e:#}")))
+                }
+                Made::Repo(repo) => {
+                    let removed = crate::clone::take_back(vcs, views, &repo);
+                    is_kept = removed.is_err();
+                    (repo, removed)
+                }
+            };
+            lines.push(match removed {
+                Ok(()) => format!("removed {}, which it had created", repo.display()),
+                Err(why) => format!(
+                    "{} was created by it and could not be removed ({why}): once the cause is \
+                     fixed, `{rerun}` reuses it",
+                    repo.display()
+                ),
+            });
         }
         if let Some(worktree) = &self.worktree {
             lines.push(format!(
@@ -2060,6 +2097,7 @@ pub fn run_add_new(
     // operator should know. This is not a refusal.
     warn_if_shared_clone(ctx.primary_path(), &project, &repo_path, &dest, role);
 
+    refuse_link_into_another(ctx, &repo_path, &format!("rwv member add {address} --new"))?;
     let mut left = AddLeftovers::default();
     let mut cloned_from: Option<&Path> = None;
     let added = (|| -> anyhow::Result<Placed> {
@@ -2094,7 +2132,7 @@ pub fn run_add_new(
                     if let Some(parent) = bare_path.parent() {
                         left.make_dir_all(parent)?;
                     }
-                    left.made.push(Made::Repo(bare_path.clone()));
+                    left.made.push(Made::Upstream(bare_path.clone()));
                     vcs.init_bare_repo(bare_path).with_context(|| {
                         format!("failed to init bare upstream at {}", bare_path.display())
                     })?;
@@ -2230,6 +2268,8 @@ pub fn run_add_new(
     })();
     added.map_err(|e| {
         left.refused(
+            vcs.as_ref(),
+            views,
             e,
             &manifest_path,
             &repo_path,
@@ -2320,6 +2360,8 @@ mod tests {
         let parent = tmp.path().join("owner");
         let repo = parent.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
+        let vcs = crate::git::git_vcs();
+        vcs.init_repo(&repo).unwrap();
         let writable = std::fs::metadata(&parent).unwrap().permissions().mode();
         std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(writable & !0o222))
             .unwrap();
@@ -2327,6 +2369,8 @@ mod tests {
         left.made.push(Made::Repo(repo.clone()));
 
         let err = left.refused(
+            vcs.as_ref(),
+            &crate::views::Views::new(),
             anyhow::anyhow!("hooks failed"),
             &tmp.path().join("rwv.toml"),
             &RepoPath::new("local/owner/repo").unwrap(),
@@ -2341,6 +2385,37 @@ mod tests {
                 && !said.contains("by hand"),
             "{said}"
         );
+    }
+
+    #[test]
+    fn a_created_repo_something_was_put_into_stays_with_the_upstream_behind_it() {
+        let tmp = crate::tempdir().unwrap();
+        let [upstream, repo] = ["upstream", "repo"].map(|name| tmp.path().join(name));
+        let vcs = crate::git::git_vcs();
+        vcs.init_bare_repo(&upstream).unwrap();
+        vcs.init_repo(&repo).unwrap();
+        for put_in in [true, false] {
+            let notes = repo.join("notes");
+            match put_in {
+                true => std::fs::write(&notes, "mine").unwrap(),
+                false => std::fs::remove_file(&notes).unwrap(),
+            }
+            let mut left = AddLeftovers::default();
+            left.made.push(Made::Upstream(upstream.clone()));
+            left.made.push(Made::Repo(repo.clone()));
+            let err = left.refused(
+                vcs.as_ref(),
+                &crate::views::Views::new(),
+                anyhow::anyhow!("hooks failed"),
+                &tmp.path().join("rwv.toml"),
+                &RepoPath::new("local/owner/repo").unwrap(),
+                "rwv member add local/owner/repo --new",
+            );
+            let said = format!("{err:#}");
+            assert_eq!(said.contains("something was put into it"), put_in, "{said}");
+            assert_eq!(notes.exists(), put_in);
+            assert_eq!([upstream.exists(), repo.exists()], [put_in; 2], "{said}");
+        }
     }
 
     // -----------------------------------------------------------------------

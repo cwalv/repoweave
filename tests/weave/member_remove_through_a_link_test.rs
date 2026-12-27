@@ -34,6 +34,14 @@ fn weave(tmp: &Path, name: &str, clones: Option<&Path>) -> PathBuf {
     root
 }
 
+/// As [`weave`], its folder of clones since replaced by a link to `other`'s.
+fn weave_linked_into(tmp: &Path, other: &Path) -> PathBuf {
+    let root = weave(tmp, "ws", None);
+    std::fs::rename(root.join("local"), tmp.join("replaced")).unwrap();
+    symlink(other.join("local"), root.join("local")).unwrap();
+    root
+}
+
 /// `member remove <path> --delete` in `root` takes the member off the list and
 /// leaves the clone at `clone`, saying `why`.
 fn stays(root: &Path, path: &str, clone: &Path, why: &str) {
@@ -56,7 +64,7 @@ fn another_weaves_clone_stays() {
     let other = weave(tmp.path(), "other", None);
     let of_something_else = other.join("local/projects");
     std::fs::create_dir(of_something_else).unwrap();
-    let root = weave(tmp.path(), "ws", Some(&other.join("local")));
+    let root = weave_linked_into(tmp.path(), &other);
 
     let link = format!("a link stands at {}", root.join("local").display());
     stays(&root, LIB, &other.join(LIB), &link);
@@ -173,7 +181,7 @@ fn a_link_in_the_members_place_in_another_weave_stays() {
     let tmp = common::tempdir().unwrap();
     origin(tmp.path());
     let other = weave(tmp.path(), "other", None);
-    let root = weave(tmp.path(), "ws", Some(&other.join("local")));
+    let root = weave_linked_into(tmp.path(), &other);
     let kept = tmp.path().join("kept");
     std::fs::rename(other.join(LIB), &kept).unwrap();
     symlink(&kept, other.join(LIB)).unwrap();

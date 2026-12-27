@@ -210,7 +210,8 @@ rwv clone github/owner/myproject --json | jq -r '.left[].path'
   which adds the project to that weave; the second asks for a new or empty
   directory, or `--allow-non-empty-dir`.
 - *`<source>` holds no `rwv.toml`, so it is not a project* (`not-a-project`) —
-  the repository is not a project. Nothing was left on disk; the line it
+  the repository is not a project. Nothing was left on disk, unless something
+  was put into the clone since, which then stays and is named; the line it
   prints, `rwv clone <source> --init-manifest --history <linear|merge|ff-only>`,
   makes it one.
 - *no repoweave workspace found and … is not empty* — the current directory

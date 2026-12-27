@@ -2715,3 +2715,66 @@ fn add_new_warns_shared_clone_names_other_project_and_role() {
         "project-b manifest should contain the added repo, got:\n{manifest_b}"
     );
 }
+
+/// A link at a member's place in the primary, to a clone of its remote in
+/// `at`; the weave, and the remote's url.
+#[cfg(unix)]
+fn a_link_at_the_place(tmp: &tempfile::TempDir, at: &Path) -> (PathBuf, String) {
+    let bare = tmp.path().join("origins/acme/x.git");
+    std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
+    init_bare_repo_with_commit(&bare);
+    let url = common::file_url(&bare);
+    let (workspace, _) = setup_workspace_with_project(tmp, &[]);
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    common::git_in(tmp.path(), &["clone", "-q", &url, at.to_str().unwrap()]);
+    let place = workspace.join("local/acme/x");
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(at, &place).unwrap();
+    (workspace, url)
+}
+
+#[cfg(unix)]
+#[test]
+fn add_takes_the_clone_a_link_leads_to_where_no_other_workspace_has_it() {
+    for adopt in [false, true] {
+        let tmp = common::tempdir().unwrap();
+        let mine = tmp.path().join("mine/x");
+        let (workspace, url) = a_link_at_the_place(&tmp, &mine);
+        let args = match adopt {
+            true => vec!["member", "add", "--adopt", "local/acme/x"],
+            false => vec!["member", "add", &url],
+        };
+        rwv().args(args).current_dir(&workspace).assert().success();
+        let manifest =
+            std::fs::read_to_string(workspace.join("projects/test-project/rwv.toml")).unwrap();
+        assert!(manifest.contains("local/acme/x"), "{adopt}: {manifest}");
+        assert!(workspace.join("local/acme/x").is_symlink(), "{adopt}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn add_over_a_link_into_another_weave_refuses_and_changes_nothing() {
+    for adopt in [false, true] {
+        let tmp = common::tempdir().unwrap();
+        let other = tmp.path().join("other");
+        let theirs = other.join("local/acme/x");
+        let (workspace, url) = a_link_at_the_place(&tmp, &theirs);
+        std::fs::create_dir_all(other.join("projects/demo")).unwrap();
+        write_manifest(&other.join("projects/demo"), &[]);
+        let manifest = workspace.join("projects/test-project/rwv.toml");
+        let before = std::fs::read_to_string(&manifest).unwrap();
+        let args = match adopt {
+            true => vec!["member", "add", "--adopt", "local/acme/x"],
+            false => vec!["member", "add", &url],
+        };
+        let out = rwv().args(args).current_dir(&workspace).output().unwrap();
+        let stderr = common::cli::refused(
+            &out,
+            repoweave::refusal::RefusalKind::ForeignCloneAtPlacement,
+        );
+        assert!(stderr.contains("in another workspace"), "{stderr}");
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), before);
+        assert_eq!(common::git_in(&theirs, &["status", "--porcelain"]), "");
+    }
+}
