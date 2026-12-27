@@ -14,8 +14,9 @@ use crate::vcs::{
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
-    BranchMoved, CheckoutState, Digest, Folder, OwnInStore, Parts, PathTexts, RepositoriesInside,
-    Staged, Stands, StartedBy, StoppedIn, Text, TextKind, Versions, WorkInside,
+    BranchMoved, Brings, CheckoutState, Digest, Folder, OwnInStore, Parts, PathTexts,
+    RepositoriesInside, Staged, Stands, StartedBy, StoppedIn, Text, TextKind, Versions, WorkInside,
+    Writes,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
@@ -33,12 +34,30 @@ impl Untouched for GitVcs {
         checkout_state(&at.0, store.map(|store| store.0.as_path()))
     }
 
-    fn every_difference(&self, at: &CheckoutAt) -> Result<BTreeMap<String, PathTexts>, VcsError> {
-        every_difference(&at.0)
+    fn every_difference(
+        &self,
+        at: &CheckoutAt,
+        files_at: Option<&CommitId>,
+    ) -> Result<BTreeMap<String, PathTexts>, VcsError> {
+        every_difference(&at.0, files_at)
     }
 
-    fn recorded(&self, at: &CheckoutAt, path: &str) -> Result<Recorded, VcsError> {
-        recorded(&at.0, path)
+    fn recorded(
+        &self,
+        at: &CheckoutAt,
+        path: &str,
+        files_at: Option<&CommitId>,
+    ) -> Result<Recorded, VcsError> {
+        recorded(&at.0, path, files_at)
+    }
+
+    fn move_writes(
+        &self,
+        at: &CheckoutAt,
+        from: &CommitId,
+        to: &CommitId,
+    ) -> Result<Writes, VcsError> {
+        move_writes(&at.0, from, to)
     }
 
     fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError> {
@@ -579,6 +598,9 @@ struct Compared {
     /// No file stands there, and none is to: the checkout is a sparse one.
     left_out: bool,
     committed: Option<Entry>,
+    /// Where `committed` is of a commit the branch was moved away from: what
+    /// the one it was moved to has.
+    moved_to: Option<Option<Entry>>,
     next: Next,
     /// The mode git reads the file with, where it looked at the file.
     mode: Option<String>,
@@ -593,6 +615,7 @@ impl Compared {
             hidden: false,
             left_out: false,
             committed: None,
+            moved_to: None,
             next: Next::Nothing,
             mode: None,
             file_is_next: None,
@@ -610,7 +633,10 @@ impl Compared {
 /// `every_difference` reads one status and one listing of the index: git's
 /// status passes over the paths it is told not to look at, and only the
 /// listing names those.
-fn every_difference(dir: &Path) -> Result<BTreeMap<String, PathTexts>, VcsError> {
+fn every_difference(
+    dir: &Path,
+    files_at: Option<&CommitId>,
+) -> Result<BTreeMap<String, PathTexts>, VcsError> {
     let mut found = BTreeMap::new();
     if metadata_of(&store_path_in(dir))?.is_none() && is_a_store(dir) {
         return Ok(found);
@@ -647,11 +673,20 @@ fn every_difference(dir: &Path) -> Result<BTreeMap<String, PathTexts>, VcsError>
                     hidden: true,
                     left_out: false,
                     committed: Some(entry.clone()),
+                    moved_to: None,
                     next: Next::Version(entry),
                     mode: None,
                     file_is_next: None,
                 };
                 compared.insert(path, hidden);
+            }
+        }
+    }
+    if let Some(files_at) = files_at {
+        for (path, [left, now]) in changed_between(dir, files_at.as_str(), "HEAD")? {
+            if let Some(at) = compared.get_mut(&path) {
+                at.committed = left;
+                at.moved_to = Some(now);
             }
         }
     }
@@ -665,6 +700,79 @@ fn every_difference(dir: &Path) -> Result<BTreeMap<String, PathTexts>, VcsError>
     });
     found.extend(texts_of(dir, compared)?);
     Ok(found)
+}
+
+/// Each path two commits have otherwise, as the first and as the second has it.
+fn changed_between(
+    dir: &Path,
+    from: &str,
+    to: &str,
+) -> Result<BTreeMap<String, [Option<Entry>; 2]>, VcsError> {
+    let args = [
+        "diff-tree",
+        "-r",
+        "-z",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        // A setting may leave them out otherwise.
+        "--ignore-submodules=none",
+        from,
+        to,
+    ];
+    let printed = answered(&args, dir)?;
+    let mut fields = printed.split(|b| *b == 0).filter(|field| !field.is_empty());
+    let mut changed = BTreeMap::new();
+    while let Some(told) = fields.next() {
+        let unread = || failed(&args, dir, &String::from_utf8_lossy(told));
+        let path = fields.next().ok_or_else(unread)?;
+        let told: Vec<&[u8]> = told.split(|b| *b == b' ').collect();
+        let [mode, next_mode, id, next_id, _] = told[..] else {
+            return Err(unread());
+        };
+        let mode = mode.strip_prefix(b":").ok_or_else(unread)?;
+        let path = String::from_utf8_lossy(path).into_owned();
+        changed.insert(path, [Entry::new(mode, id), Entry::new(next_mode, next_id)]);
+    }
+    Ok(changed)
+}
+
+fn move_writes(dir: &Path, from: &CommitId, to: &CommitId) -> Result<Writes, VcsError> {
+    let changed = changed_between(dir, from.as_str(), to.as_str())?;
+    let is_submodule = |entry: &Entry| entry.kind() == TextKind::Submodule;
+    let entries = changed.values().flatten().flatten();
+    let files = entries.filter(|entry| !is_submodule(entry));
+    let contents = contents_of(dir, &files.map(|entry| entry.id.as_str()).collect())?;
+    let mut writes = Writes {
+        from: from.clone(),
+        to: to.clone(),
+        paths: BTreeMap::new(),
+        submodules: BTreeSet::new(),
+    };
+    for (path, sides) in &changed {
+        if sides.iter().flatten().any(is_submodule) {
+            writes.submodules.insert(path.clone());
+        }
+        let text = |entry: &Option<Entry>| -> Result<Option<Text>, VcsError> {
+            let Some(entry) = entry.as_ref().filter(|entry| !is_submodule(entry)) else {
+                return Ok(None);
+            };
+            let digest = contents[entry.id.as_str()].clone().ok_or_else(|| {
+                let why = format!("this clone lacks a text git records for {path}");
+                VcsError::unreadable(dir, why)
+            })?;
+            let kind = entry.kind();
+            Ok(Some(Text { kind, digest }))
+        };
+        let brings = Brings {
+            from: text(&sides[0])?,
+            to: text(&sides[1])?,
+        };
+        if brings.from.is_some() || brings.to.is_some() {
+            writes.paths.insert(path.clone(), Parts::Whole(brings));
+        }
+    }
+    Ok(writes)
 }
 
 fn is_a_repository(at: &Path) -> bool {
@@ -708,6 +816,7 @@ fn status(
                     hidden: false,
                     left_out: false,
                     committed: Entry::new(head, head_id),
+                    moved_to: None,
                     next: Entry::new(next, next_id).map_or(Next::Nothing, Next::Version),
                     mode: mode(file),
                     // It says modified of a file whose lines alone end otherwise.
@@ -723,6 +832,7 @@ fn status(
                     hidden: false,
                     left_out: false,
                     committed: Entry::new(ours, ours_id),
+                    moved_to: None,
                     next: Next::Unsettled,
                     mode: mode(file),
                     file_is_next: None,
@@ -789,7 +899,28 @@ fn texts_of(
         }
     }
     let contents = contents_of(dir, &wanted)?;
+    let is_as_moved = |path: &str, at: &Compared| {
+        let commits_have = [Some(&at.committed), at.moved_to.as_ref()].into_iter();
+        let mut commits_have = commits_have.flatten();
+        let staged = match &at.next {
+            Next::Nothing => commits_have.clone().any(Option::is_none),
+            Next::Version(next) => commits_have.clone().any(|e| e.as_ref() == Some(next)),
+            Next::Unsettled => false,
+        };
+        let file = match &on_disk[path] {
+            Ok(None) if !at.left_out => commits_have.any(Option::is_none),
+            Ok(None) => true,
+            Ok(Some(_)) => commits_have
+                .flatten()
+                .any(|entry| is_file(path, entry, at.is_file(entry))),
+            Err(_) => false,
+        };
+        at.moved_to.is_some() && staged && file
+    };
     let texts = compared.iter().filter_map(|(path, at)| {
+        if is_as_moved(path, at) {
+            return None;
+        }
         let read = match &on_disk[path.as_str()] {
             Ok(read) => read.as_ref(),
             Err(why) => return Some((path.clone(), PathTexts::CouldNotRead(why.clone()))),
@@ -811,7 +942,7 @@ fn texts_of(
         let committed = at
             .committed
             .as_ref()
-            .map(|entry| recorded(entry, at.committed_is_file()))
+            .map(|entry| recorded(entry, at.is_file(entry)))
             .transpose();
         let staged = match &at.next {
             Next::Nothing => Ok(Staged::Nothing),
@@ -862,19 +993,20 @@ impl Compared {
         recorded.is_some_and(|entry| entry.kind() == TextKind::Submodule)
     }
 
-    fn committed_is_file(&self) -> Option<bool> {
-        match (&self.committed, self.next()) {
-            (committed, Some(next)) if committed.as_ref() == Some(next) => self.file_is_next,
-            (_, Some(_)) if self.file_is_next == Some(true) => Some(false),
+    /// Whether the file is what `entry` records, as far as git said.
+    fn is_file(&self, entry: &Entry) -> Option<bool> {
+        match self.next() {
+            Some(next) if next == entry => self.file_is_next,
+            Some(_) if self.file_is_next == Some(true) => Some(false),
             _ => None,
         }
     }
 
     fn recorded(&self) -> impl Iterator<Item = (&Entry, Option<bool>)> {
-        let committed = self.committed.iter();
-        committed
-            .map(|entry| (entry, self.committed_is_file()))
-            .chain(self.next().map(|entry| (entry, self.file_is_next)))
+        let of_commits = self.committed.iter().chain(self.moved_to.iter().flatten());
+        of_commits
+            .chain(self.next())
+            .map(|entry| (entry, self.is_file(entry)))
     }
 }
 
@@ -947,7 +1079,8 @@ fn read_at(
     Ok(Some(of(kind, read)))
 }
 
-/// A submodule nobody checked out is as its parent records it.
+/// A submodule nobody checked out is as its parent records it, and one whose
+/// branch was moved from under its files is where those stand.
 fn submodule_at(full: &Path, at: &Compared) -> Result<Option<OnDisk>, String> {
     let of = |id: String| {
         let digest = Digest::recorded(id.clone());
@@ -961,9 +1094,15 @@ fn submodule_at(full: &Path, at: &Compared) -> Result<Option<OnDisk>, String> {
         }
     };
     match metadata_of(&store_path_in(full)) {
-        Ok(Some(_)) => answered(&["rev-parse", "--verify", "HEAD"], full)
-            .map(|id| Some(of(String::from_utf8_lossy(&id).trim().to_owned())))
-            .map_err(|e| format!("{e:#}")),
+        Ok(Some(_)) => {
+            let moved = stores::branch_moved(full).ok();
+            if let Some(files_at) = moved.as_ref().and_then(BranchMoved::files_go_along) {
+                return Ok(Some(of(files_at.as_str().to_owned())));
+            }
+            answered(&["rev-parse", "--verify", "HEAD"], full)
+                .map(|id| Some(of(String::from_utf8_lossy(&id).trim().to_owned())))
+                .map_err(|e| format!("{e:#}"))
+        }
         Ok(None) => Ok(at.next().map(|entry| of(entry.id.clone()))),
         Err(e) => Err(format!("{e:#}")),
     }
@@ -1069,10 +1208,11 @@ fn objects<T>(
     }
 }
 
-fn recorded(dir: &Path, path: &str) -> Result<Recorded, VcsError> {
+fn recorded(dir: &Path, path: &str, files_at: Option<&CommitId>) -> Result<Recorded, VcsError> {
+    let committed_in = files_at.map_or("HEAD", CommitId::as_str);
     let names = [
         "HEAD^{commit}",
-        &format!("HEAD:{path}"),
+        &format!("{committed_in}:{path}"),
         &format!(":0:{path}"),
     ];
     let read = objects(dir, &names, |id, content| {

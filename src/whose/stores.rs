@@ -150,7 +150,9 @@ pub fn own_in_store(
 #[cfg(test)]
 mod tests {
     use super::super::change::{BranchAt, RemoteBranchAt};
-    use super::super::facts::{BranchMoved, Folder, Inside, MovedBy, Stands, WorkInside};
+    use super::super::facts::{
+        BranchMoved, Folder, Inside, MovedBy, Parts, PathTexts, Stands, WorkInside, Writes,
+    };
     use super::super::on_disk::*;
     use super::*;
     use crate::git::git_vcs;
@@ -672,6 +674,120 @@ mod tests {
             BranchMoved::No,
             "its files are at it"
         );
+    }
+
+    /// `feat` moved from outside to a commit with other texts at six paths, its
+    /// files left where they stood: the commit they stand at, and that one.
+    fn moved_from_outside(weave: &Weave) -> [CommitId; 2] {
+        let feat = weave.feat();
+        with_a_submodule(weave);
+        for path in ["edited", "taken", "gone", "staged"] {
+            commit(&feat, path, "old\n");
+        }
+        let left = commit(&feat, "moved", "old\n");
+        for path in ["edited", "taken", "moved", "staged"] {
+            write(&feat, path, "new\n");
+        }
+        write(&feat, "in/added", "new\n");
+        git(&feat, &["rm", "-q", "gone"]);
+        commit(&feat.join("sub"), "own", "next\n");
+        git(&feat, &["add", "-A"]);
+        git(&feat, &["commit", "-q", "-m", "next"]);
+        let to = CommitId::parse(&git(&feat, &["rev-parse", "HEAD"])).unwrap();
+        git(&feat, &["reset", "-q", "--hard", left.as_str()]);
+        git(&feat.join("sub"), &["reset", "-q", "--hard", "HEAD~1"]);
+        let moves = ["update-ref", "refs/heads/feat", to.as_str()];
+        git(&weave.clone_dir(), &moves);
+        [left, to]
+    }
+
+    fn differing_from(weave: &Weave, files_at: &CommitId) -> BTreeMap<String, PathTexts> {
+        let (vcs, at) = (git_vcs(), CheckoutAt(weave.feat()));
+        let texts =
+            super::super::readers::texts(vcs.as_ref(), &at, Some(files_at), &BTreeSet::new(), None);
+        texts.unwrap().all().unwrap().clone()
+    }
+
+    #[test]
+    fn files_left_behind_differ_only_where_somebody_changed_them() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        let [left, _] = moved_from_outside(&weave);
+        assert_eq!(differing_from(&weave, &left), BTreeMap::new());
+
+        write(&feat, "edited", "mine\n");
+        write(&feat, "taken", "new\n");
+        write(&feat, "staged", "mine\n");
+        git(&feat, &["add", "staged"]);
+        write(&feat, "staged", "old\n");
+        write(&feat, "a", "mine\n");
+        write(&feat, "in/added", "mine\n");
+        let one = |committed: &str, staged: &str, file: &str| {
+            use super::super::fixture::whole;
+            whole(committed, staged, file)
+        };
+        let expected = [
+            ("edited", one("old\n", "old\n", "mine\n")),
+            ("staged", one("old\n", "mine\n", "old\n")),
+            ("a", one("a\n", "a\n", "mine\n")),
+            ("in/added", one("", "", "mine\n")),
+        ];
+        let expected = expected.map(|(path, texts)| (path.to_owned(), texts));
+        assert_eq!(differing_from(&weave, &left), BTreeMap::from(expected));
+    }
+
+    #[test]
+    fn a_move_from_one_commit_to_another_writes_each_path_they_have_otherwise() {
+        use super::super::fixture::brings;
+        let weave = Weave::new();
+        let [left, to] = moved_from_outside(&weave);
+        let at = CheckoutAt(weave.feat());
+        let writes = git_vcs().untouched().move_writes(&at, &left, &to).unwrap();
+        let changed = ["edited", "moved", "staged", "taken"].map(|path| (path, "old\n", "new\n"));
+        let others = [("gone", "old\n", ""), ("in/added", "", "new\n")];
+        let paths = changed.into_iter().chain(others);
+        let paths = paths.map(|(path, from, to)| (path.to_owned(), Parts::Whole(brings(from, to))));
+        let expected = Writes {
+            from: left.clone(),
+            to,
+            paths: paths.collect(),
+            submodules: BTreeSet::from(["sub".to_owned()]),
+        };
+        assert_eq!(writes, expected);
+        let none = git_vcs()
+            .untouched()
+            .move_writes(&at, &left, &left)
+            .unwrap();
+        assert_eq!((none.paths.len(), none.submodules.len()), (0, 0));
+    }
+
+    #[test]
+    fn a_submodule_whose_branch_was_moved_under_it_stands_where_its_files_do() {
+        let weave = Weave::new();
+        with_a_submodule(&weave);
+        let sub = weave.feat().join("sub");
+        git(&sub, &["switch", "-q", "-c", "work"]);
+        let before = git(&sub, &["rev-parse", "HEAD"]);
+        let ahead = commit(&sub, "own", "ahead\n");
+        git(&sub, &["branch", "ahead"]);
+        git(&sub, &["reset", "-q", "--hard", &before]);
+        assert_eq!(weave.differing(), BTreeMap::new());
+        let point_at = |id: &str| git(&sub, &["update-ref", "refs/heads/work", id]);
+        point_at(ahead.as_str());
+        assert_eq!(weave.differing(), BTreeMap::new());
+        git(&sub, &["reset", "-q", "--hard"]);
+        assert!(weave.differing().contains_key("sub"));
+    }
+
+    #[test]
+    fn a_store_without_a_checkout_has_no_files_its_branch_could_leave_behind() {
+        let weave = Weave::new();
+        let bare = weave.root.path().join("bare");
+        let from = weave.clone_dir();
+        let clone = ["clone", "-q", "--bare", from.to_str().unwrap(), "bare"];
+        git(weave.root.path(), &clone);
+        let moved = git_vcs().untouched().branch_moved(&CheckoutAt(bare));
+        assert_eq!(moved.unwrap(), BranchMoved::No);
     }
 
     #[test]

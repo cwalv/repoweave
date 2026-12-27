@@ -11,7 +11,7 @@ use crate::integration::{
 use crate::manifest::{IntegrationConfig, LockFile, Manifest, ProjectName, RepoPath};
 use crate::path_spelling::native_relative;
 use crate::repin::{self, Repin};
-use crate::vcs::{Recorded, Vcs, VcsError};
+use crate::vcs::{CommitId, Recorded, Vcs, VcsError};
 use crate::workspace::{project_dir, WorkspaceSession};
 use anyhow::Context;
 use serde_json::Value;
@@ -73,8 +73,14 @@ impl<'a> ProjectFiles<'a> {
     }
 
     /// The versions of a file with rwv's parts told from the person's, where it
-    /// has any and they can be told.
-    pub fn parts(&self, path: &str, of: &Parts<Versions>) -> anyhow::Result<Parts<Versions>> {
+    /// has any and they can be told. What is committed is that of `files_at`,
+    /// where the files stand at that instead.
+    pub fn parts(
+        &self,
+        path: &str,
+        of: &Parts<Versions>,
+        files_at: Option<&CommitId>,
+    ) -> anyhow::Result<Parts<Versions>> {
         let Parts::Whole(whole) = of else {
             return Ok(of.clone());
         };
@@ -91,7 +97,7 @@ impl<'a> ProjectFiles<'a> {
         }
         let Recorded {
             committed, next, ..
-        } = self.vcs.untouched().recorded(&self.at, path)?;
+        } = self.vcs.untouched().recorded(&self.at, path, files_at)?;
         let file = self.on_disk(path)?;
         let mut pieces = Vec::new();
         let contents = [committed, next, file];
@@ -432,7 +438,7 @@ impl<'a> ProjectFiles<'a> {
         let recorded = self
             .vcs
             .untouched()
-            .recorded(&self.at, LockFile::FILE_NAME)?;
+            .recorded(&self.at, LockFile::FILE_NAME, None)?;
         let lock = self.on_disk(LockFile::FILE_NAME)?.or(recorded.committed);
         let Some(lock) = lock else { return Ok(false) };
         let lock = std::str::from_utf8(&lock).context("rwv.lock is no text")?;
@@ -787,7 +793,8 @@ mod tests {
         fn differing(&self) -> BTreeMap<String, PathTexts> {
             let at = CheckoutAt(self.dir());
             let vcs = git_vcs();
-            let read = self.with(|files| texts(vcs.as_ref(), &at, &BTreeSet::new(), Some(files)));
+            let read =
+                self.with(|files| texts(vcs.as_ref(), &at, None, &BTreeSet::new(), Some(files)));
             read.unwrap().all().unwrap().clone()
         }
 

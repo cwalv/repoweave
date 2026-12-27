@@ -349,6 +349,9 @@ pub(super) fn borrows_from(borrower: &Path, lender: &Path) -> Result<bool, VcsEr
 }
 
 pub(super) fn branch_moved(at: &Path) -> Result<BranchMoved, VcsError> {
+    if metadata_of(&store_path_in(at))?.is_none() && super::is_a_store(at) {
+        return Ok(BranchMoved::No);
+    }
     let stands = checkout_state(at, None)?.0.stands;
     let (private_dir, common_dir) = match stands {
         Stands::HomeOf { store } => (Some(store.0.clone()), store.0),

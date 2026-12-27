@@ -251,6 +251,11 @@ pub enum InsideDeed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefDeed {
     Moves,
+    /// To a commit that has all it had.
+    MovesForward,
+    /// To copies of its commits. What it held is held by the restore point that
+    /// goes with it, and what the rebase left out is told once it's through.
+    Rebased,
     /// Something else takes its name, or its remote dropped it.
     GivesWay,
     Renamed,
@@ -321,7 +326,11 @@ impl Change {
                 | Self::Store(_, StoreDeed::Goes { .. })
                 | Self::Ref(
                     _,
-                    RefDeed::Moves | RefDeed::GivesWay | RefDeed::Goes | RefDeed::GoesWithItsBranch
+                    RefDeed::Moves
+                        | RefDeed::Rebased
+                        | RefDeed::GivesWay
+                        | RefDeed::Goes
+                        | RefDeed::GoesWithItsBranch
                 )
                 | Self::RemoteBranch(_, RemoteDeed::Overwritten { .. } | RemoteDeed::Goes { .. })
                 | Self::Record(RecordAt::Checkout(_), RecordDeed::Goes)

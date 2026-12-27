@@ -69,16 +69,18 @@ pub fn checkout_state(
     Ok(state)
 }
 
-/// The texts of every path of the checkout. `tool_outputs` are the names the
-/// enabled integrations declare as what their tools write; `files` are those of
-/// the project whose checkout this is, where it is one.
+/// The texts of every path of the checkout, which stand at `files_at` where
+/// its branch was moved to another commit and they go along. `tool_outputs` are
+/// the names the enabled integrations declare as what their tools write;
+/// `files` are those of the project whose checkout this is, where it is one.
 pub fn texts(
     vcs: &dyn Vcs,
     at: &CheckoutAt,
+    files_at: Option<&CommitId>,
     tool_outputs: &BTreeSet<String>,
     files: Option<&ProjectFiles>,
 ) -> Result<Texts, VcsError> {
-    let mut differing = vcs.untouched().every_difference(at)?;
+    let mut differing = vcs.untouched().every_difference(at, files_at)?;
     for (path, texts) in &mut differing {
         if let PathTexts::Ignored { tool_output } = texts {
             let name = path.rsplit('/').next().unwrap_or(path);
@@ -88,14 +90,16 @@ pub fn texts(
     if let Some(files) = files {
         for (path, texts) in &mut differing {
             if let PathTexts::Compared { versions, .. } = texts {
-                match files.parts(path, versions) {
+                match files.parts(path, versions, files_at) {
                     Ok(parts) => *versions = parts,
                     Err(why) => *texts = PathTexts::CouldNotRead(format!("{why:#}")),
                 }
             }
         }
     }
-    Ok(Texts::of_the_whole_checkout(differing))
+    let mut texts = Texts::of_the_whole_checkout(differing);
+    texts.files_at = files_at.cloned();
+    Ok(texts)
 }
 
 /// What names the commits of one store, read once for every thing of it that

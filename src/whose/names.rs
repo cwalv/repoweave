@@ -22,6 +22,7 @@ impl List<'_> {
                 }
                 self.commits_only_a_ref_holds(found, at, true)
             }
+            RefDeed::MovesForward | RefDeed::Rebased => Ok(()),
             RefDeed::Renamed => {
                 for checkout in &self.on_ref(at)?.checkouts {
                     if let Some(stopped) = &self.facts.state.of(checkout)?.stopped {
@@ -538,6 +539,17 @@ mod tests {
             ),
             Verdict::Free
         );
+    }
+
+    #[test]
+    fn a_branch_that_goes_on_or_is_rebased_is_not_kept_as_if_it_lost_its_commits() {
+        let facts = only_held_by(&branch("feat"), HeldKind::Branch);
+        for deed in [RefDeed::MovesForward, RefDeed::Rebased] {
+            assert_eq!(
+                one(&facts, change(&branch("feat"), deed), &no_word()),
+                Verdict::Free
+            );
+        }
     }
 
     #[test]

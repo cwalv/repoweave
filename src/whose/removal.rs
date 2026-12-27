@@ -8,8 +8,8 @@ use super::change::{
     RemoteTipAt, RootAt, StoreAt, Thing, Words,
 };
 use super::facts::{
-    Facts, Folder, Landed, LastWrote, OnlyHere, Parts, PathTexts, Stands, Texts, WorkInside,
-    WouldWrite, Written,
+    BranchMoved, Facts, Folder, Landed, LastWrote, OnlyHere, Parts, PathTexts, Stands, Texts,
+    WorkInside, WouldWrite, Written,
 };
 use super::parts::ProjectFiles;
 use super::readers::{checkout_state, texts, Belongs, Holders};
@@ -531,7 +531,10 @@ impl<'a> Reader<'a> {
             _ => Ok(None),
         };
         let its_files = files.as_ref().ok().and_then(Option::as_ref);
-        let read = texts(asked.vcs, at, &self.tool_outputs, its_files);
+        let moved = asked.vcs.untouched().branch_moved(at);
+        let files_at = moved.as_ref().ok().and_then(BranchMoved::files_go_along);
+        let read = texts(asked.vcs, at, files_at, &self.tool_outputs, its_files);
+        self.facts.branch_moved.take(at.clone(), moved);
         let all = read
             .as_ref()
             .ok()

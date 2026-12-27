@@ -5,6 +5,7 @@ use crate::op_state::OpId;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
     BranchMoved, CheckoutState, Folder, OwnInStore, PathTexts, RepositoriesInside, WorkInside,
+    Writes,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -27,11 +28,32 @@ pub trait Untouched {
 
     /// Every path of the whole checkout at `at` that isn't simply as its commit
     /// has it, those the VCS is told not to look at included. No setting
-    /// narrows it.
-    fn every_difference(&self, at: &CheckoutAt) -> Result<BTreeMap<String, PathTexts>, VcsError>;
+    /// narrows it. Where the branch was moved and left the files behind at
+    /// `files_at`, that is the commit they are compared with, and a path with
+    /// what the branch has now is no difference either.
+    fn every_difference(
+        &self,
+        at: &CheckoutAt,
+        files_at: Option<&CommitId>,
+    ) -> Result<BTreeMap<String, PathTexts>, VcsError>;
 
-    /// The texts recorded of one file of the checkout at `at`, as they are.
-    fn recorded(&self, at: &CheckoutAt, path: &str) -> Result<Recorded, VcsError>;
+    /// The texts recorded of one file of the checkout at `at`, as they are,
+    /// with that of `files_at` for its commit's where one is given.
+    fn recorded(
+        &self,
+        at: &CheckoutAt,
+        path: &str,
+        files_at: Option<&CommitId>,
+    ) -> Result<Recorded, VcsError>;
+
+    /// What a move of the checkout at `at` from one commit to another writes,
+    /// by the two commits alone.
+    fn move_writes(
+        &self,
+        at: &CheckoutAt,
+        from: &CommitId,
+        to: &CommitId,
+    ) -> Result<Writes, VcsError>;
 
     /// Everything in `store` that names a commit.
     fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError>;

@@ -81,6 +81,7 @@ const SEAM: &[Trait] = &[
             ("own_in_store", Designed),
             ("borrows_from", Designed),
             ("branch_moved", Designed),
+            ("move_writes", Designed),
             ("submodule_recorded", Designed),
             ("texts_at", Designed),
             ("who_set", Designed),

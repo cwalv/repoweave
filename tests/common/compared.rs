@@ -1,7 +1,7 @@
 //! What a removal of a workweave answers, beside what `judge` says of the same
-//! removal: every difference a test meets is one [`ALLOWED`] or [`NO_LINE_YET`]
-//! names, or [`RACED`] tells of its test, and every one named in the first two
-//! is met by the test it names.
+//! removal: every difference a test meets is one [`ALLOWED`] names, or [`RACED`]
+//! tells of its test, and every one [`ALLOWED`] names is met by the test it
+//! names.
 
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -18,7 +18,7 @@ pub const INTO: &str = "RWV_COMPARED_INTO";
 pub struct Difference {
     pub of: &'static str,
     pub what: &'static str,
-    /// Why `judge` is right, or what is still to be decided.
+    /// Why `judge` is right.
     pub because: &'static str,
     /// The tests that meet it, by module and name.
     pub met_by: &'static [&'static str],
@@ -221,29 +221,6 @@ pub const ALLOWED: &[Difference] = &[
     },
 ];
 
-/// Met in the tests named here and in no other: what the verb does first has no
-/// line in the list of changes yet.
-pub const NO_LINE_YET: &[Difference] = &[
-    Difference {
-        of: "a checkout",
-        what: "asks now: a repository inside",
-        because: "The branch moved from elsewhere and the files stand where it stood. The verb \
-                  brings them along first; the list has no line for that yet.",
-        met_by: &[
-            "scenario_harness_test::a_workweave_delete_goes_on_over_a_submodule_holding_only_drift",
-        ],
-    },
-    Difference {
-        of: "a checkout",
-        what: "asks now: edits",
-        because: "As for the repository inside: its parent tells the same moved branch as an \
-                  edit of its own.",
-        met_by: &[
-            "scenario_harness_test::a_workweave_delete_goes_on_over_a_submodule_holding_only_drift",
-        ],
-    },
-];
-
 /// The tests that let another run change the weave between the reading of one
 /// removal and its end, and what that looks like. Which of it is met is a
 /// matter of time.
@@ -285,9 +262,6 @@ pub fn faults(text: &str, test: &str, met: &mut BTreeSet<(String, String)>) -> V
             let (of, what) = (told("of"), told("what"));
             let is_it = |known: &&Difference| known.of == of && known.what == what;
             let is_named = ALLOWED.iter().any(|known| is_it(&known))
-                || NO_LINE_YET
-                    .iter()
-                    .any(|known| is_it(&known) && known.met_by.contains(&test))
                 || RACED.0.contains(&test) && RACED.1.contains(&(of.as_str(), what.as_str()));
             if !is_named {
                 let (thing, verdict) = (told("thing"), told("verdict"));
@@ -315,8 +289,7 @@ pub fn faults(text: &str, test: &str, met: &mut BTreeSet<(String, String)>) -> V
             count("compared")
         ));
     }
-    let named = ALLOWED.iter().chain(NO_LINE_YET);
-    for known in named.filter(|known| known.met_by.contains(&test)) {
+    for known in ALLOWED.iter().filter(|known| known.met_by.contains(&test)) {
         if !met.contains(&(known.of.to_owned(), known.what.to_owned())) {
             faults.push(format!(
                 "a line out of date: this test no longer meets \"{}: {}\"",

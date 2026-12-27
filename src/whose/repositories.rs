@@ -6,12 +6,12 @@ use super::change::{
 };
 use super::facts::{
     unread, AtPath, AtRemote, BranchMoved, CheckoutState, CommitAt, Folder, Inside, Landed, Leads,
-    MovedBy, OwnInStore, Parts, PathTexts, PlaceOf, RepositoriesInside, Standing, Stands,
-    StartedBy, Versions, WhyUnread, WorkInside,
+    OwnInStore, Parts, PathTexts, PlaceOf, RepositoriesInside, Standing, Stands, StartedBy,
+    Versions, WhyUnread, WorkInside, Writes,
 };
 use super::files::Manner;
 use super::{Doubt, Found, Hold, Kept, List, Noted, Persons};
-use crate::vcs::{HeldAlone, HeldKind};
+use crate::vcs::{CommitId, HeldAlone, HeldKind};
 
 impl List<'_> {
     /// A place only the person's link leads to may be written, and nothing in
@@ -63,7 +63,10 @@ impl List<'_> {
                 Ok(())
             }
             CheckoutDeed::CommitTaken => {
-                self.in_use(found, self.facts.state.of(at)?, false);
+                let state = self.facts.state.of(at)?;
+                if self.stands_as_it_should(found, at, &state.stands) {
+                    self.in_use(found, state, false);
+                }
                 Ok(())
             }
             CheckoutDeed::Goes(leaving) => self.checkout_goes(found, at, *leaving),
@@ -72,7 +75,7 @@ impl List<'_> {
             CheckoutDeed::WriteBitsSet => {
                 for (at, texts) in self.all_texts(found, at)? {
                     if matches!(texts, PathTexts::Compared { hidden, versions }
-                        if versions.not_as_committed(*hidden).is_some())
+                        if !versions.is_untracked() && versions.not_as_committed(*hidden).is_some())
                     {
                         found.named.push(Noted::StaysWritable(at));
                     }
@@ -103,13 +106,77 @@ impl List<'_> {
         false
     }
 
-    fn checkout_moves(&self, found: &mut Found, at: &CheckoutAt, over: Over) -> Result<(), Doubt> {
+    /// `None` with the reason in `found`, as above: where its place is
+    /// another's, that and not what stands there.
+    fn to_be_moved(
+        &self,
+        found: &mut Found,
+        at: &CheckoutAt,
+    ) -> Result<Option<&CheckoutState>, Doubt> {
         let state = self.facts.state.of(at)?;
-        if !self.stands_as_it_should(found, at, &state.stands) {
-            return Ok(());
+        if !matches!(state.stands, Stands::Missing { .. }) {
+            self.place(found, at, true)?;
+            if !found.held.is_empty() {
+                return Ok(None);
+            }
         }
-        self.place(found, at, true)?;
+        let stands = self.stands_as_it_should(found, at, &state.stands);
+        Ok(stands.then_some(state))
+    }
+
+    /// The commit a checkout's files stand at and go along from, where its
+    /// branch was moved to one that doesn't contain it.
+    fn commit_left(&self, at: &CheckoutAt) -> Result<Option<(HeldAlone, CommitId)>, Doubt> {
+        let moved = self.facts.branch_moved.of(at)?;
+        let contained = matches!(
+            moved,
+            BranchMoved::Yes {
+                contains_files_at: true,
+                ..
+            }
+        );
+        Ok(moved
+            .files_go_along()
+            .filter(|_| !contained)
+            .map(|files_at| {
+                let held = HeldAlone {
+                    kind: HeldKind::CheckedOut,
+                    name: files_at.short().to_owned(),
+                };
+                (held, files_at.clone())
+            }))
+    }
+
+    fn commit_left_is_kept(&self, found: &mut Found, at: &CheckoutAt) -> Result<(), Doubt> {
+        if let Some((held, commit)) = self.commit_left(at)? {
+            found.keep(Persons::Commit(held, commit));
+        }
+        Ok(())
+    }
+
+    /// Where nothing can be kept first.
+    fn commit_left_holds(
+        &self,
+        found: &mut Found,
+        at: &CheckoutAt,
+        word: bool,
+    ) -> Result<(), Doubt> {
+        if let Some((held, commit)) = self.commit_left(at)? {
+            let here = Hold::Commit(held.clone(), commit.clone());
+            found.persons_for_good(word, Persons::Commit(held, commit), here);
+        }
+        Ok(())
+    }
+
+    fn checkout_moves(&self, found: &mut Found, at: &CheckoutAt, over: Over) -> Result<(), Doubt> {
+        let Some(state) = self.to_be_moved(found, at)? else {
+            return Ok(());
+        };
         self.in_use(found, state, matches!(over, Over::Replay | Over::WayBack));
+        if *self.facts.branch_moved.of(at)? == BranchMoved::NoLog && over != Over::WayBack {
+            found.held.push(Hold::NoLog);
+        }
+        self.commit_left_is_kept(found, at)?;
         self.files_move(found, at, Manner::of(over), over == Over::WayBack)
     }
 
@@ -121,6 +188,11 @@ impl List<'_> {
         each_path_has_a_line: bool,
     ) -> Result<(), Doubt> {
         let writes = self.facts.writes.of(at)?;
+        let files_at = self.facts.branch_moved.of(at)?.files_go_along();
+        if files_at.is_some_and(|files_at| *files_at != writes.from) {
+            return Err(unread::<Writes>(at, WhyUnread::NotAsked).into());
+        }
+        self.compared_where_they_stand(at, self.facts.texts.of(at)?)?;
         for submodule in &writes.submodules {
             self.needs_a_line(found, Thing::Inside(at.inside(submodule)));
         }
@@ -137,59 +209,37 @@ impl List<'_> {
     }
 
     fn checkout_catches_up(&self, found: &mut Found, at: &CheckoutAt) -> Result<(), Doubt> {
-        let state = self.facts.state.of(at)?;
-        if !self.stands_as_it_should(found, at, &state.stands) {
+        let Some(state) = self.to_be_moved(found, at)? else {
+            return Ok(());
+        };
+        self.in_use(found, state, false);
+        let moved = self.facts.branch_moved.of(at)?;
+        if moved.files_go_along().is_none() {
+            match moved {
+                BranchMoved::No => {}
+                BranchMoved::NoLog => found.held.push(Hold::NoLog),
+                BranchMoved::Yes { .. } => found.held.push(Hold::MovedByThePerson),
+            }
             return Ok(());
         }
-        self.place(found, at, true)?;
-        self.in_use(found, state, false);
-        match self.facts.branch_moved.of(at)? {
-            BranchMoved::No => return Ok(()),
-            BranchMoved::NoLog => {
-                found.held.push(Hold::NoLog);
-                return Ok(());
-            }
-            BranchMoved::Yes {
-                by: MovedBy::HereWithMessage,
-                ..
-            }
-            | BranchMoved::Yes {
-                by: MovedBy::HereWithoutMessage,
-                contains_files_at: false,
-                ..
-            } => {
-                found.held.push(Hold::MovedByThePerson);
-                return Ok(());
-            }
-            BranchMoved::Yes {
-                files_at,
-                contains_files_at,
-                ..
-            } => {
-                if !contains_files_at {
-                    let stood_on = HeldAlone {
-                        kind: HeldKind::CheckedOut,
-                        name: files_at.short().to_owned(),
-                    };
-                    found.keep(Persons::Commit(stood_on, files_at.clone()));
-                }
-            }
-        }
+        self.commit_left_is_kept(found, at)?;
         let manner = Manner {
             let_go: self.words.edits_in.contains(at),
-            files_stand_at_from: true,
             ..Manner::of(Over::Aligned)
         };
         self.files_move(found, at, manner, false)
     }
 
     fn checkout_handed_to_git(&self, found: &mut Found, at: &CheckoutAt) -> Result<(), Doubt> {
-        let state = self.facts.state.of(at)?;
-        if !self.stands_as_it_should(found, at, &state.stands) {
+        let Some(state) = self.to_be_moved(found, at)? else {
+            return Ok(());
+        };
+        self.in_use(found, state, true);
+        if *self.facts.branch_moved.of(at)? == BranchMoved::NoLog {
+            found.held.push(Hold::NoLog);
             return Ok(());
         }
-        self.place(found, at, true)?;
-        self.in_use(found, state, true);
+        self.commit_left_is_kept(found, at)?;
         for (at, texts) in self.all_texts(found, at)? {
             match texts {
                 PathTexts::Compared {
@@ -379,6 +429,7 @@ impl List<'_> {
             ..Manner::default()
         };
         let folder = Folder(at.0.clone());
+        self.commit_left_is_kept(found, at)?;
         for (at, texts) in self.all_texts(found, at)? {
             match texts {
                 PathTexts::Sparse | PathTexts::CouldNotRead(_) => {}
@@ -463,7 +514,7 @@ impl List<'_> {
                 edit_holds(found, at, *hidden, versions, word);
             }
         }
-        Ok(())
+        self.commit_left_holds(found, at, word)
     }
 
     /// Another repository at `at` is judged with everything found inside
@@ -593,6 +644,8 @@ impl List<'_> {
             Ok(texts) => texts,
             Err(doubt) => return found.unknown.push(doubt),
         };
+        let left = self.commit_left_holds(found, home, word);
+        found.note(left);
         for (at, texts) in texts {
             match texts {
                 PathTexts::Sparse | PathTexts::CouldNotRead(_) => {}
@@ -716,7 +769,11 @@ impl List<'_> {
         }
         self.commits_only_here(found, &Thing::Inside(at.clone()), false)?;
         self.edits_hold(found, at, false)?;
-        for (path, brings) in &self.facts.writes.of(at)?.paths {
+        let writes = self.facts.writes.of(at)?;
+        for submodule in &writes.submodules {
+            self.needs_a_line(found, Thing::Inside(at.inside(submodule)));
+        }
+        for (path, brings) in &writes.paths {
             let at = PathAt::new(at, path);
             let texts = self.facts.texts.of(&at.checkout)?.at(&at.path);
             let is_an_edit = matches!(texts, AtPath::Differs(PathTexts::Compared { .. }));
@@ -748,12 +805,14 @@ fn everything(_: Option<&Region>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::change::{Change, RecordDeed, RefDeed, Words};
-    use super::super::facts::{Facts, GoneRecord, ListedBy, OnRef, OnStore, OnlyHere};
+    use super::super::facts::{
+        Facts, GoneRecord, ListedBy, MovedBy, OnRef, OnStore, OnlyHere, Question, Texts,
+    };
     use super::super::fixture::*;
     use super::super::{Doubt, Kept, Seen, Verdict};
     use super::*;
     use crate::naming::ProjectName;
-    use crate::vcs::{CommitId, RemoteHandle, StoppedKind};
+    use crate::vcs::{RemoteHandle, StoppedKind};
     use std::collections::BTreeSet;
     use std::path::PathBuf;
 
@@ -1359,6 +1418,7 @@ mod tests {
         };
         facts.state.read(home.clone(), state(own));
         facts.texts.read(home.clone(), differing([]));
+        facts.branch_moved.read(home.clone(), BranchMoved::No);
         facts
             .own_in_store
             .read(store.clone(), OwnInStore::default());
@@ -1660,6 +1720,7 @@ mod tests {
             }),
         );
         facts.texts.read(beside_it.clone(), differing([]));
+        facts.branch_moved.read(beside_it.clone(), BranchMoved::No);
         facts
             .only_here
             .read(Thing::Checkout(beside_it.clone()), beside_app([]));
@@ -2028,22 +2089,40 @@ mod tests {
         assert_eq!(one(&facts, moved, &no_word()), Verdict::Free);
     }
 
+    /// The branch went from [`COMMIT`] to [`NEXT`], and the files are still
+    /// those of the first.
     fn moved_under(by: MovedBy, contains_files_at: bool) -> Facts {
-        let mut facts = holding([
-            ("moved", whole("new", "old", "old")),
-            ("elsewhere", whole("same", "same", "mine")),
-        ]);
+        let moved = BranchMoved::Yes {
+            by,
+            files_at: commit(COMMIT),
+            contains_files_at,
+        };
+        let mut facts = match moved.files_go_along() {
+            Some(_) => holding([]),
+            None => holding([("moved", whole("new", "old", "old"))]),
+        };
+        facts
+            .texts
+            .read(app(), as_moved(&moved, facts.texts.of(&app()).unwrap()));
         let brought = Parts::Whole(brings("old", "new"));
         writes(&mut facts, "moved", brought, Standing::File);
-        facts.branch_moved.read(
-            app(),
-            BranchMoved::Yes {
-                by,
-                files_at: commit(COMMIT),
-                contains_files_at,
-            },
-        );
+        nobody_generates(&mut facts, "moved");
+        facts.branch_moved.read(app(), moved);
         facts
+    }
+
+    fn as_moved(moved: &BranchMoved, texts: &Texts) -> Texts {
+        let mut texts = texts.clone();
+        texts.files_at = moved.files_go_along().cloned();
+        texts
+    }
+
+    fn commit_they_stood_at() -> (HeldAlone, CommitId) {
+        let left = HeldAlone {
+            kind: HeldKind::CheckedOut,
+            name: commit(COMMIT).short().to_owned(),
+        };
+        (left, commit(COMMIT))
     }
 
     fn catches_up(facts: &Facts, words: &Words) -> Verdict {
@@ -2062,13 +2141,10 @@ mod tests {
 
     #[test]
     fn files_go_along_with_a_branch_moved_sideways_from_elsewhere_and_the_old_commit_is_kept() {
-        let left = HeldAlone {
-            kind: HeldKind::CheckedOut,
-            name: commit(COMMIT).short().to_owned(),
-        };
+        let (left, id) = commit_they_stood_at();
         assert_eq!(
             catches_up(&moved_under(MovedBy::Elsewhere, false), &no_word()),
-            keep([Kept::Persons(Persons::Commit(left, commit(COMMIT)))])
+            keep([Kept::Persons(Persons::Commit(left, id))])
         );
     }
 
@@ -2095,9 +2171,9 @@ mod tests {
     #[test]
     fn a_file_both_moved_and_edited_holds_the_whole_checkout_until_the_word() {
         let mut facts = moved_under(MovedBy::Elsewhere, true);
-        facts
-            .texts
-            .read(app(), differing([("moved", whole("new", "old", "mine"))]));
+        let mut mine = differing([("moved", whole("old", "old", "mine"))]);
+        mine.files_at = Some(commit(COMMIT));
+        facts.texts.read(app(), mine);
         assert_eq!(
             catches_up(&facts, &no_word()),
             held([edit("moved", Seen::Changed)])
@@ -2106,6 +2182,175 @@ mod tests {
             catches_up(&facts, &word_for_edits()),
             keep([persons_edit("moved")])
         );
+    }
+
+    fn deeds_that_take_the_files_along() -> [Change; 4] {
+        [
+            goes(Leaving::WithItsWorkweave),
+            checkout(CheckoutDeed::HandedToGit),
+            moves(Over::Aligned),
+            moves(Over::Replay),
+        ]
+    }
+
+    #[test]
+    fn files_left_behind_by_their_branch_are_no_edits_to_a_deed_that_takes_them_along() {
+        let (left, id) = commit_they_stood_at();
+        for deed in deeds_that_take_the_files_along() {
+            for by in [MovedBy::Elsewhere, MovedBy::HereWithoutMessage] {
+                let forward = moved_under(by, true);
+                assert_eq!(one(&forward, deed.clone(), &no_word()), Verdict::Free);
+            }
+            assert_eq!(
+                one(&moved_under(MovedBy::Elsewhere, false), deed, &no_word()),
+                keep([Kept::Persons(Persons::Commit(left.clone(), id.clone()))])
+            );
+        }
+    }
+
+    #[test]
+    fn files_the_person_left_behind_are_edits_to_every_deed() {
+        for deed in deeds_that_take_the_files_along() {
+            for (by, contains_files_at) in [
+                (MovedBy::HereWithMessage, true),
+                (MovedBy::HereWithoutMessage, false),
+            ] {
+                assert_eq!(
+                    one(
+                        &moved_under(by, contains_files_at),
+                        deed.clone(),
+                        &no_word()
+                    ),
+                    held([edit("moved", Seen::Changed)]),
+                    "{deed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_log_nothing_is_moved_and_a_removal_takes_what_stands_for_edits() {
+        let mut facts = holding([("a", whole("old", "old", "mine"))]);
+        writes_in(&mut facts, &app(), [], []);
+        facts.branch_moved.read(app(), BranchMoved::NoLog);
+        for deed in [checkout(CheckoutDeed::HandedToGit), moves(Over::Aligned)] {
+            assert_eq!(one(&facts, deed, &every_word()), held([Hold::NoLog]));
+        }
+        assert_eq!(one(&facts, moves(Over::WayBack), &no_word()), Verdict::Free);
+        let removed = goes(Leaving::WithItsWorkweave);
+        assert_eq!(
+            one(&facts, removed.clone(), &no_word()),
+            held([edit("a", Seen::Changed)])
+        );
+        assert_eq!(
+            one(&facts, removed, &word_for_edits()),
+            keep([persons_edit("a")])
+        );
+    }
+
+    #[test]
+    fn texts_or_a_move_told_from_another_commit_than_the_files_stand_at_are_unknown() {
+        let moved = || moved_under(MovedBy::Elsewhere, true);
+        let question = |facts: &Facts, deed| match doubts(one(facts, deed, &no_word()))[..] {
+            [Doubt::Unread(ref unread)] => unread.question,
+            ref other => panic!("expected one unread fact, got {other:?}"),
+        };
+        let mut told_from_the_branch = moved();
+        told_from_the_branch.texts.read(app(), differing([]));
+        for deed in deeds_that_take_the_files_along() {
+            assert_eq!(
+                question(&told_from_the_branch, deed),
+                Question::WhichTextsStand
+            );
+        }
+        let mut from_the_branch = moved();
+        let writes = from_the_branch.writes.of(&app()).unwrap().clone();
+        let from = commit(NEXT);
+        let from_it = Writes { from, ..writes };
+        from_the_branch.writes.read(app(), from_it);
+        assert_eq!(
+            question(&from_the_branch, moves(Over::Aligned)),
+            Question::WhatTheMoveWrites
+        );
+    }
+
+    #[test]
+    fn a_repository_inside_whose_branch_went_back_holds_the_commit_its_files_stand_at() {
+        let moved = |contains_files_at| BranchMoved::Yes {
+            by: MovedBy::Elsewhere,
+            files_at: commit(COMMIT),
+            contains_files_at,
+        };
+        for work in [
+            WorkInside::Possible,
+            WorkInside::OnlyFetched {
+                from_a_folder_here: false,
+            },
+        ] {
+            let with = |moved: BranchMoved| {
+                let mut facts = with_a_clone_inside(work, true);
+                let texts = as_moved(&moved, &differing([]));
+                facts.texts.read(inside(), texts);
+                facts.branch_moved.read(inside(), moved);
+                facts
+            };
+            let goes = goes(Leaving::WithItsWorkweave);
+            let clone_goes = Noted::CloneGoes(inside());
+            assert_eq!(
+                one(&with(moved(true)), goes.clone(), &no_word()),
+                named([clone_goes.clone()])
+            );
+            let (left, id) = commit_they_stood_at();
+            let hold = Hold::Commit(left.clone(), id.clone());
+            assert_eq!(
+                one(&with(moved(false)), goes.clone(), &no_word()),
+                held([Hold::Inside(inside(), vec![hold])])
+            );
+            let gone = Noted::GoesForGood(Persons::Commit(left, id));
+            let verdict = one(&with(moved(false)), goes, &word_for_the_clone());
+            assert_eq!(verdict, named([gone, clone_goes]));
+        }
+    }
+
+    #[test]
+    fn a_missing_folder_is_told_where_its_commit_is_recorded_or_it_would_move() {
+        let missing = Stands::Missing {
+            its_root_too: false,
+        };
+        let mut facts = Facts::default();
+        facts.state.read(app(), state(missing));
+        for deed in [
+            CheckoutDeed::CommitTaken,
+            CheckoutDeed::Moves(Over::Aligned),
+        ] {
+            assert_eq!(
+                one(&facts, checkout(deed), &no_word()),
+                named([Noted::FolderMissing(app())])
+            );
+        }
+    }
+
+    #[test]
+    fn what_stands_in_the_primary_behind_a_link_is_told_by_its_place() {
+        let mut facts = standing(Stands::CloneInstead {
+            store: store(),
+            work: WorkInside::Possible,
+        });
+        let leads = Leads::ThroughLink {
+            to: PathBuf::from("/w/app"),
+            whose: PlaceOf::ThePrimary,
+        };
+        facts.leads.read(folder(&app()), leads);
+        for deed in [
+            CheckoutDeed::Moves(Over::Aligned),
+            CheckoutDeed::CatchesUp,
+            CheckoutDeed::HandedToGit,
+        ] {
+            assert_eq!(
+                one(&facts, checkout(deed), &no_word()),
+                held([Hold::PlaceOf(PlaceOf::ThePrimary)])
+            );
+        }
     }
 
     #[test]
@@ -2165,7 +2410,11 @@ mod tests {
 
     #[test]
     fn write_bits_are_set_on_files_as_committed_and_an_edited_one_stays_writable() {
-        let facts = holding([("a", whole("old", "old", "mine")), ("target", ignored())]);
+        let facts = holding([
+            ("a", whole("old", "old", "mine")),
+            ("notes", whole("", "", "mine")),
+            ("target", ignored()),
+        ]);
         assert_eq!(
             one(&facts, checkout(CheckoutDeed::WriteBitsSet), &no_word()),
             named([Noted::StaysWritable(at("a"))])
@@ -2183,6 +2432,7 @@ mod tests {
         };
         facts.state.read(inside(), detached);
         facts.texts.read(inside(), differing([]));
+        facts.branch_moved.read(inside(), BranchMoved::No);
         facts.only_here.read(Thing::Inside(inside()), tips([]));
         let brought = Parts::Whole(brings("", "new"));
         writes_in(&mut facts, &inside(), [("new", brought)], []);
@@ -2209,6 +2459,19 @@ mod tests {
             facts.state.read(inside(), state(missing));
         });
         assert_eq!(follows(&not_there, Over::Aligned), Verdict::Free);
+    }
+
+    #[test]
+    fn a_submodule_that_brings_one_of_its_own_along_needs_a_line_for_it() {
+        let deeper = inside().inside("deeper");
+        let facts = submodule(|facts| writes_in(facts, &inside(), [], ["deeper"]));
+        assert_eq!(
+            doubts(follows(&facts, Over::Aligned)),
+            [Doubt::NotListed(Thing::Inside(deeper.clone()))]
+        );
+        let follow = |at| Change::Inside(at, InsideDeed::Follows(Over::Aligned));
+        let both = [follow(inside()), follow(deeper)];
+        assert_eq!(judge_first(&facts, &both), Verdict::Free);
     }
 
     #[test]

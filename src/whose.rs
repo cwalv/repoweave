@@ -501,6 +501,7 @@ mod fixture {
         facts.leads.read(folder(&app()), Leads::WhereItStands);
         facts.state.read(app(), linked());
         facts.texts.read(app(), differing([]));
+        facts.branch_moved.read(app(), BranchMoved::No);
         facts
             .inside
             .read(folder(&app()), RepositoriesInside::default());
@@ -887,6 +888,9 @@ mod tests {
             files_at: commit(COMMIT),
             contains_files_at: true,
         };
+        let mut texts = differing([("a", whole("old", "old", "old"))]);
+        texts.files_at = moved.files_go_along().cloned();
+        facts.texts.read(app(), texts);
         facts.branch_moved.read(app(), moved);
         facts.on_store.read(store(), OnStore::default());
         facts.own_in_store.read(store(), OwnInStore::default());

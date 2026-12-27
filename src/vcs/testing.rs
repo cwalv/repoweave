@@ -654,14 +654,25 @@ impl crate::vcs::Untouched for FakeVcs {
     fn every_difference(
         &self,
         _at: &crate::whose::change::CheckoutAt,
+        _files_at: Option<&CommitId>,
     ) -> Result<BTreeMap<String, crate::whose::facts::PathTexts>, VcsError> {
         unsupported("every_difference")
+    }
+
+    fn move_writes(
+        &self,
+        _at: &crate::whose::change::CheckoutAt,
+        _from: &CommitId,
+        _to: &CommitId,
+    ) -> Result<crate::whose::facts::Writes, VcsError> {
+        unsupported("move_writes")
     }
 
     fn recorded(
         &self,
         _at: &crate::whose::change::CheckoutAt,
         _path: &str,
+        _files_at: Option<&CommitId>,
     ) -> Result<crate::vcs::Recorded, VcsError> {
         unsupported("recorded")
     }

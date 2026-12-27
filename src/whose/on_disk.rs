@@ -186,6 +186,7 @@ pub(super) fn texts_in(dir: &Path) -> Result<Texts, VcsError> {
     texts(
         git_vcs().as_ref(),
         &CheckoutAt(dir.to_path_buf()),
+        None,
         &tools,
         None,
     )

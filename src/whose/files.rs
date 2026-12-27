@@ -29,9 +29,6 @@ pub(super) struct Manner {
     pub(super) changed_regions_stay: bool,
     /// Everything that stands is what the person has made of it since.
     pub(super) all_is_the_persons: bool,
-    /// The files stand at the commit the move comes from, although the branch
-    /// doesn't.
-    pub(super) files_stand_at_from: bool,
     /// Each pin that is written over has a line of its own.
     pub(super) pins_have_lines: bool,
 }
@@ -43,7 +40,6 @@ impl Manner {
             ignored_go: over == Over::Replay,
             changed_regions_stay: over == Over::Aligned,
             all_is_the_persons: over == Over::WayBack,
-            files_stand_at_from: false,
             pins_have_lines: over != Over::WayBack,
         }
     }
@@ -152,7 +148,9 @@ impl List<'_> {
         found: &mut Found,
         checkout: &CheckoutAt,
     ) -> Result<Vec<(PathAt, &PathTexts)>, Doubt> {
-        let all = self.facts.texts.of(checkout)?.all();
+        let texts = self.facts.texts.of(checkout)?;
+        self.compared_where_they_stand(checkout, texts)?;
+        let all = texts.all();
         let all = all.ok_or_else(|| unread::<Texts>(checkout, WhyUnread::NotAsked))?;
         let mut read = Vec::new();
         for (path, texts) in all {
@@ -164,6 +162,19 @@ impl List<'_> {
             }
         }
         Ok(read)
+    }
+
+    /// Texts that were compared with another commit than the one the files
+    /// stand at tell nothing.
+    pub(super) fn compared_where_they_stand(
+        &self,
+        at: &CheckoutAt,
+        texts: &Texts,
+    ) -> Result<(), Doubt> {
+        match self.facts.branch_moved.of(at)?.files_go_along() == texts.files_at.as_ref() {
+            true => Ok(()),
+            false => Err(unread::<Texts>(at, WhyUnread::NotAsked).into()),
+        }
     }
 
     fn only_the_index_is_written(
@@ -180,7 +191,6 @@ impl List<'_> {
                 found.persons(word, edit, hold);
                 return Ok(());
             }
-            let versions = manner.standing_versions(versions, brings);
             if versions.any(&|part| is_written(brings, part), Versions::staged_alone) {
                 found.keep(Persons::StagedText(at.clone()));
             }
@@ -218,6 +228,10 @@ impl List<'_> {
             ..manner
         };
         match self.text_at(found, at)? {
+            None if stands && found.held.is_empty() && brings.is_some_and(is_new) => {
+                let why = "what stands there is no file git tells by this name";
+                Err(unread_path(at, why))
+            }
             None | Some(PathTexts::Repository { .. } | PathTexts::CouldNotRead(_)) => Ok(()),
             Some(PathTexts::Sparse | PathTexts::Ignored { .. }) if !stands => Ok(()),
             Some(PathTexts::Sparse) => {
@@ -242,8 +256,7 @@ impl List<'_> {
                 Ok(())
             }
             Some(PathTexts::Compared { hidden, versions }) => {
-                let versions = manner.standing_versions(versions, brings);
-                self.versions_go(found, at, &versions, *hidden, manner, &|part| {
+                self.versions_go(found, at, versions, *hidden, manner, &|part| {
                     is_written(brings, part)
                 })
             }
@@ -622,6 +635,14 @@ fn is_written(brings: Option<&Parts<Brings>>, part: Option<&Region>) -> bool {
     }
 }
 
+/// Whether the move finds none of the file.
+fn is_new(brings: &Parts<Brings>) -> bool {
+    match brings {
+        Parts::Whole(whole) => whole.from.is_none(),
+        Parts::Split { rwvs, rest } => rwvs.values().chain([rest]).all(|part| part.from.is_none()),
+    }
+}
+
 fn unread_path(at: &PathAt, why: &str) -> Doubt {
     let why = WhyUnread::CouldNotRead(format!("{}: {why}", at.path));
     unread::<Texts>(&at.checkout, why).into()
@@ -633,45 +654,6 @@ fn is_unsettled_lock(at: &PathAt, versions: &Parts<Versions>) -> bool {
 
 fn is_an_input(at: &PathAt) -> bool {
     [Manifest::FILE_NAME, LockFile::FILE_NAME].contains(&at.path.as_str())
-}
-
-impl Manner {
-    fn standing_versions(
-        self,
-        versions: &Parts<Versions>,
-        brings: Option<&Parts<Brings>>,
-    ) -> Parts<Versions> {
-        let from = |versions: &Versions, brings: &Brings| Versions {
-            committed: brings.from.clone(),
-            ..versions.clone()
-        };
-        match (versions, brings) {
-            _ if !self.files_stand_at_from => versions.clone(),
-            (Parts::Whole(versions), Some(Parts::Whole(brings))) => {
-                Parts::Whole(from(versions, brings))
-            }
-            (
-                Parts::Split { rwvs, rest },
-                Some(Parts::Split {
-                    rwvs: brought,
-                    rest: rest_brought,
-                }),
-            ) => Parts::Split {
-                rwvs: rwvs
-                    .iter()
-                    .map(|(region, versions)| {
-                        let versions = match brought.get(region) {
-                            Some(brings) => from(versions, brings),
-                            None => versions.clone(),
-                        };
-                        (region.clone(), versions)
-                    })
-                    .collect(),
-                rest: from(rest, rest_brought),
-            },
-            _ => versions.clone(),
-        }
-    }
 }
 
 impl WouldWrite {
@@ -774,7 +756,7 @@ impl Versions {
 #[cfg(test)]
 mod tests {
     use super::super::change::{Change, CheckoutDeed, Leaving, RootAt, Words};
-    use super::super::facts::{Digest, Facts, RepositoriesInside, RootEntries, Text};
+    use super::super::facts::{Digest, Facts, Question, RepositoriesInside, RootEntries, Text};
     use super::super::fixture::*;
     use super::super::{Kept, Verdict};
     use super::*;
@@ -1119,6 +1101,28 @@ mod tests {
         );
         for over in [Over::Aligned, Over::FastForward, Over::Replay] {
             assert_eq!(one(&facts, moves(over), &no_word()), Verdict::Free);
+        }
+    }
+
+    #[test]
+    fn what_stands_in_the_way_and_git_tells_nothing_of_by_that_name_is_unknown() {
+        for (stands, brought) in [("lib", "lib/x"), ("readme", "README")] {
+            let mut facts = holding([(stands, whole("", "", "mine"))]);
+            let new = || Parts::Whole(brings("", "new"));
+            writes(&mut facts, brought, new(), Standing::File);
+            for over in [Over::Aligned, Over::FastForward, Over::Replay] {
+                match doubts(one(&facts, moves(over), &no_word())).as_slice() {
+                    [Doubt::Unread(unread)] => {
+                        assert_eq!(unread.question, Question::WhichTextsStand);
+                    }
+                    other => panic!("expected one unread fact, got {other:?}"),
+                }
+            }
+            writes(&mut facts, brought, new(), Standing::Nothing);
+            assert_eq!(
+                one(&facts, moves(Over::FastForward), &no_word()),
+                Verdict::Free
+            );
         }
     }
 
@@ -2059,7 +2063,7 @@ mod tests {
     #[test]
     fn the_word_for_an_entry_covers_a_repository_in_it_that_is_told_without_the_word() {
         use super::super::change::StoreAt;
-        use super::super::facts::{Inside, WorkInside};
+        use super::super::facts::{BranchMoved, Inside, WorkInside};
         let tools = CheckoutAt(root().0.join("it/tools"));
         let of_the_entry = |what| {
             let mut facts = at_the_root(what);
@@ -2075,6 +2079,7 @@ mod tests {
             facts.inside.read(Folder(root().0.join("it")), inside);
             let mine = differing([("a", whole("", "", "mine"))]);
             facts.texts.read(tools.clone(), mine);
+            facts.branch_moved.read(tools.clone(), BranchMoved::No);
             facts
         };
         let edited = PathAt::new(&tools, "a");

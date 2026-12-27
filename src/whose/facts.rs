@@ -210,6 +210,9 @@ impl Fact for Leads {
 /// The paths of a checkout that aren't simply as its commit has them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Texts {
+    /// The commit its files stand at, where its branch was moved to another:
+    /// what differs from that is told.
+    pub(super) files_at: Option<CommitId>,
     looked_at: LookedAt,
     differing: BTreeMap<String, PathTexts>,
 }
@@ -274,6 +277,7 @@ pub(super) enum AtPath<'a> {
 impl Texts {
     pub(super) fn of_the_whole_checkout(differing: BTreeMap<String, PathTexts>) -> Self {
         Self {
+            files_at: None,
             looked_at: LookedAt::Everything,
             differing,
         }
@@ -281,6 +285,7 @@ impl Texts {
 
     pub fn of_only(paths: BTreeSet<String>, differing: BTreeMap<String, PathTexts>) -> Self {
         Self {
+            files_at: None,
             looked_at: LookedAt::Only(paths),
             differing,
         }
@@ -500,6 +505,26 @@ pub enum MovedBy {
     HereWithMessage,
     HereWithoutMessage,
     Elsewhere,
+}
+
+impl BranchMoved {
+    /// The commit the files stand at, where they go along with the branch: it
+    /// was moved from elsewhere, or forward and without a word in the log.
+    pub fn files_go_along(&self) -> Option<&CommitId> {
+        match self {
+            Self::Yes {
+                by: MovedBy::Elsewhere,
+                files_at,
+                ..
+            }
+            | Self::Yes {
+                by: MovedBy::HereWithoutMessage,
+                files_at,
+                contains_files_at: true,
+            } => Some(files_at),
+            Self::Yes { .. } | Self::No | Self::NoLog => None,
+        }
+    }
 }
 
 impl Fact for BranchMoved {
