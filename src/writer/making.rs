@@ -138,7 +138,7 @@ impl Run<'_, '_> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::on_disk::sample::{git, made, Weave};
-    use super::super::{NotWritten, Went};
+    use super::super::{NotWritten, Went, Writer};
     use super::*;
     use crate::plan::{Commit, Draft, Otherwise, Planned, PlannedTree};
     use crate::vcs::{RawRefName, Tracked, TreeId};
@@ -178,8 +178,16 @@ pub(super) mod tests {
             std::fs::write(b.join("new"), "new\n").unwrap();
             git(&b, &["add", "."]);
             let next = git(&b, &["write-tree"]);
+            git(&b, &["update-ref", "refs/x/next", &next]);
             git(&b, &["reset", "-q", "--hard"]);
             std::fs::write(b.join("own"), "a person's\n").unwrap();
+            Self::of(weave)
+        }
+
+        /// The one that was made in `weave`, or in what that is a copy of.
+        pub(in super::super) fn of(weave: &Weave) -> Self {
+            let b = weave.dir.join("b");
+            let next = git(&b, &["rev-parse", "refs/x/next"]);
             let text = |of: &str| {
                 let id = git(&b, &["rev-parse", &format!("refs/x/{of}:f")]);
                 let mode = "100644".to_owned();
@@ -193,7 +201,7 @@ pub(super) mod tests {
         }
 
         /// Lead the member to a new commit, and the project to one that pins it.
-        pub(in super::super) fn plan(
+        fn plan(
             &self,
             weave: &Weave,
             mut draft: Draft<Commit>,
@@ -234,11 +242,18 @@ pub(super) mod tests {
         }
 
         fn write(&self, weave: &Weave, otherwise: &Otherwise) -> Went<Planned<Option<Ended>>> {
+            self.write_with(&weave.writer(), weave, otherwise)
+        }
+
+        pub(in super::super) fn write_with(
+            &self,
+            writer: &Writer<'_>,
+            weave: &Weave,
+            otherwise: &Otherwise,
+        ) -> Went<Planned<Option<Ended>>> {
             let planner =
                 |_: &Snapshot<'_>, draft: Draft<Commit>| self.plan(weave, draft, otherwise.clone());
-            weave
-                .writer()
-                .write_planned(&planner, &weave.typed("write"))
+            writer.write_planned(&planner, &weave.typed("write"))
         }
 
         pub(in super::super) fn hook(&self, name: &str, script: &str) {
@@ -273,15 +288,17 @@ pub(super) mod tests {
                 && pinned(git(&self.at.0, &["show", &format!("HEAD:{LOCK}")]))
         }
 
-        /// What tells where both stand, and what a person has in the project.
+        /// What tells where both stand, and what a person has in the project. A
+        /// folder of a killed run's may lie untracked.
         pub(in super::super) fn stands(&self, weave: &Weave) -> [String; 6] {
             let member = &weave.member().0;
+            let tracked = ["status", "--porcelain", "--untracked-files=no"];
             [
                 git(member, &["rev-parse", "HEAD"]),
-                git(member, &["status", "--porcelain"]),
+                git(member, &tracked),
                 git(&self.at.0, &["rev-parse", "HEAD"]),
                 git(&self.at.0, &["ls-files", "-s"]),
-                self.status(),
+                git(&self.at.0, &tracked),
                 self.has("own").unwrap_or_default(),
             ]
         }
@@ -368,13 +385,14 @@ pub(super) mod tests {
             let project = Project::made(&weave);
             project.hook(hook, script);
             disturbs(&project);
-            let before = project.stands(&weave);
+            let (before, theirs) = (project.stands(&weave), project.has("by-hook"));
             let went = project.write(&weave, &Otherwise::default()).this;
             let Err(NotWritten::Refused(why)) = went else {
                 panic!("{expected}: {went:?}");
             };
             assert!(why.contains(expected), "{why}");
             assert_eq!(project.stands(&weave), before, "{why}");
+            assert_eq!(project.has("by-hook"), theirs, "{why}");
             assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{why}");
         }
     }

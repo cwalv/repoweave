@@ -10,6 +10,7 @@ mod tests {
     use crate::whose::change::{BranchAt, RefAt, StoreAt};
     use crate::writer::effects::Watch;
     use crate::writer::entry::Needs;
+    use crate::writer::making::tests::Project;
     use crate::writer::on_disk::sample::{git, Weave};
     use std::path::{Path, PathBuf};
 
@@ -94,6 +95,11 @@ mod tests {
         let mut typed = weave.typed(&deed);
         typed.kept_in = store(&weave, 0);
         match deed.as_str() {
+            "makes" => {
+                let project = Project::of(&weave);
+                let went = project.write_with(&writer, &weave, &Otherwise::default());
+                assert!(went.this.is_ok(), "{went:?}");
+            }
             "asks" | "brings" => {
                 let (at, on, to) = (
                     weave.member(),
@@ -221,6 +227,19 @@ mod tests {
         let brings = by_step(&counted.gits("brings"));
         assert!(brings.len() > 5, "{brings:?}");
         assert_eq!(by_step(&counted.gits("asks")), brings);
+    }
+
+    #[test]
+    fn to_make_a_commit_without_hooks_starts_a_few_gits() {
+        let counted = Counted::new(Size { stores: 1, refs: 1 }, &[]);
+        Project::made(&counted.weave);
+        let gits = counted.gits("makes");
+        let of = |what: &str| gits.iter().filter(|(doing, _)| doing == what).count();
+        assert_eq!(
+            (of("write pins"), of("make a commit")),
+            (5, 2 * 4),
+            "{gits:#?}"
+        );
     }
 
     #[test]

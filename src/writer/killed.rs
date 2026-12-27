@@ -16,12 +16,15 @@ mod tests {
     mod by_word;
 
     use crate::plan::snapshot::Snapshot;
-    use crate::plan::{planned, Change, Draft, FileAt, ForThePerson, Lack, Plan, Planned};
+    use crate::plan::{
+        planned, Change, Draft, FileAt, ForThePerson, Lack, Otherwise, Plan, Planned,
+    };
     use crate::vcs::CommitId;
     use crate::whose::change::Thing;
     use crate::whose::facts::Unread;
     use crate::writer::effects::Watch;
     use crate::writer::entry::Entry;
+    use crate::writer::making::tests::Project;
     use crate::writer::on_disk::sample::{below, git, ActKind, Kind, Side, Weave};
     use crate::writer::{Became, Ended, NotWritten, Told, Typed, Way, Went, Writer};
     use std::cell::{Cell, RefCell};
@@ -55,6 +58,7 @@ mod tests {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Deed {
         Write,
+        Makes,
         Undo,
         Next,
         NextAtLast,
@@ -140,6 +144,13 @@ mod tests {
         let writer = weave.watched(&watch);
         let went = match deed.as_str() {
             "write" => writer.write(&plan_named(&weave, &var(PLAN)), &weave.typed("write")),
+            "makes" => {
+                let went = Project::of(&weave).write_with(&writer, &weave, &Otherwise::default());
+                Went {
+                    before: went.before,
+                    this: went.this.map(|_| None),
+                }
+            }
             "undo" => {
                 let entries = writer.finished(&weave.store("a")).unwrap();
                 let last = entries[0].as_ref().unwrap();
@@ -595,6 +606,36 @@ mod tests {
                 let stopped = killed_everywhere(template, STORES, dies);
                 assert!(stopped > 20, "{stopped} effects");
             }
+        });
+    }
+
+    /// From the entry on it's a run like any other.
+    #[test]
+    fn a_run_killed_while_it_makes_commits_has_changed_nothing() {
+        in_files(|template| {
+            let project = Project::made(template);
+            project.hook("pre-commit", "echo added > by-hook; git add by-hook");
+            let before = project.stands(template);
+            let made = until_through(|n| {
+                let dir = crate::tempdir().unwrap();
+                let case = Case::of(template, dir.path(), "", Dies::Rwv);
+                case.killed(Deed::Makes, n);
+                if !case.weave.entry_files().is_empty() {
+                    return false;
+                }
+                let project = Project::of(&case.weave);
+                assert_eq!(project.stands(&case.weave), before, "{n}");
+                let went = project.write_with(
+                    &case.the_next_commands(&n.to_string()),
+                    &case.weave,
+                    &Otherwise::default(),
+                );
+                assert!(went.this.is_ok(), "{n}: {went:?}");
+                assert!(project.is_at_the_new_ones(&case.weave), "{n}");
+                assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{n}");
+                true
+            });
+            assert!(made > 15, "{made} effects");
         });
     }
 
