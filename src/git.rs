@@ -4955,7 +4955,7 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
                 standing: standing.clone(),
                 why,
                 by_hand: format!(
-                    "`{in_it} checkout --no-overwrite-ignore --detach {}` moves it",
+                    "`{in_it} checkout --detach --no-overwrite-ignore {}` moves it",
                     submodule.commit
                 ),
             })
@@ -4974,7 +4974,7 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
         if read_now(&dest)?.reports_edits() {
             return left("it holds edits".to_owned());
         }
-        let checkout = ["checkout", "--quiet", "--no-overwrite-ignore", "--detach"];
+        let checkout = ["checkout", "--quiet", "--detach", "--no-overwrite-ignore"];
         let to = submodule.commit.as_str();
         if let Err(e) = GitVcs::run(Argv::from(checkout).text(to), &dest) {
             return standing.overwrites().map_or(Err(e), left);

@@ -389,7 +389,7 @@ pub trait NestedCheckouts: Send + Sync {
     /// a name or overwrite a file the VCS ignores, or whose recorded commit is
     /// held nowhere here is left, with why.
     ///
-    /// For git: `checkout --no-overwrite-ignore --detach` in the submodule,
+    /// For git: `checkout --detach --no-overwrite-ignore` in the submodule,
     /// after a fetch of the commit from its copy under `module_data`'s
     /// `modules` where its own store lacks it, which runs before anything is
     /// judged, so the line a checkout left is given runs where it stands.
