@@ -3,7 +3,8 @@
 //! The commit's tree is the working copy (tracked and untracked files, the
 //! ignored paths a caller forces, never other ignored ones; an
 //! assume-unchanged or skip-worktree entry as indexed, since git reads its
-//! file as unchanged). Its parents, by position: the commit the files
+//! file as unchanged; a repository inside, with or without a commit, not at
+//! all, unless it took the place of a tracked path). Its parents, by position: the commit the files
 //! stand on (absent before the first commit, which the message says), the next-commit record, and a carry's
 //! plan or a restore's target where one is given (the target named in the
 //! message). The next-commit record's tree is the index's
@@ -164,6 +165,35 @@ pub(super) fn share_a_place(one: &[u8], other: &[u8]) -> bool {
     is_or_below(one, other) || is_or_below(other, one)
 }
 
+/// The repositories inside `checkout` as pathspecs that leave them out, each
+/// ended by NUL. One in the place of a path the commit or the index has is not
+/// among them: whoever keeps such a state writes that path next.
+fn repositories_apart(checkout: &Path, indexed: &[Entry]) -> Result<Vec<u8>, VcsError> {
+    let inside = repositories_inside(checkout)?;
+    if inside.is_empty() {
+        return Ok(Vec::new());
+    }
+    let committed = match GitVcs::ref_tip(checkout, "HEAD")? {
+        Some(_) => GitVcs::run_bytes_in(
+            &["ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"],
+            checkout,
+            &[],
+            &[],
+        )?,
+        None => Vec::new(),
+    };
+    let committed = committed.split(|b| *b == 0).filter(|path| !path.is_empty());
+    let indexed = indexed.iter().map(|entry| entry.path.as_slice());
+    let tracked: Vec<&[u8]> = committed.chain(indexed).collect();
+    let is_apart = |repository: &Vec<u8>| {
+        let mut tracked = tracked.iter();
+        !tracked.any(|path| share_a_place(path, repository))
+    };
+    let apart = inside.into_iter().filter(is_apart);
+    let left_out = apart.map(|path| [b":(top,exclude,literal)", path.as_slice(), b"\0"].concat());
+    Ok(left_out.flatten().collect())
+}
+
 /// Read `checkout`'s working copy and next-commit record into trees,
 /// writing nothing the checkout reads: each from its own byte copy of the
 /// index. `forced` names ignored paths to take as well.
@@ -252,7 +282,14 @@ pub(super) fn snapshot(checkout: &Path, forced: &[String]) -> Result<Snapshot, V
     };
 
     let in_work = [("GIT_INDEX_FILE", work.as_str())];
-    GitVcs::run_bytes_in(&["add", "-A"], checkout, &[], &in_work)?;
+    let mut but_repositories = repositories_apart(checkout, &listed)?;
+    let mut all = vec!["add", "-A"];
+    if !but_repositories.is_empty() {
+        all.extend(["--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"]);
+        but_repositories.splice(0..0, *b":/\0");
+    }
+    let all = all.as_slice();
+    GitVcs::run_bytes_in(all, checkout, &but_repositories, &in_work)?;
     if !forced.is_empty() {
         let mut add = vec!["add", "-f", "--"];
         add.extend(forced.iter().map(String::as_str));
@@ -691,6 +728,106 @@ mod tests {
         git(p, &["add", "-N", "ita"]);
         std::fs::remove_file(p.join("ita")).unwrap();
         assert!(!is_clean(p), "an intent-to-add entry");
+    }
+
+    /// A repository at `at` with a file of its own, and a commit of it where
+    /// `has_commit`.
+    fn repository_inside(at: &Path, has_commit: bool) {
+        std::fs::create_dir_all(at).unwrap();
+        git(at, &["init", "-q", "-b", "main"]);
+        std::fs::write(at.join("mine"), "mine\n").unwrap();
+        if has_commit {
+            git(at, &["add", "mine"]);
+            git(at, &["commit", "-q", "-m", "mine"]);
+        }
+    }
+
+    fn paths_of(dir: &Path, tree: &str) -> Vec<String> {
+        let listed = git(dir, &["ls-tree", "-r", "--name-only", tree]);
+        listed.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_repository_inside_is_no_part_of_it_with_or_without_a_commit() {
+        for has_commit in [false, true] {
+            let d = repo();
+            repository_inside(&d.path().join("nest"), has_commit);
+            repository_inside(&d.path().join("new/nest"), has_commit);
+            std::fs::write(d.path().join("new/beside"), "beside\n").unwrap();
+            std::fs::write(d.path().join("a"), "edited\n").unwrap();
+            let working = snapshot(d.path(), &[]).unwrap().working;
+            assert_eq!(paths_of(d.path(), &working), ["a", "b", "new/beside"]);
+            assert_eq!(blob(d.path(), &working, "a"), "edited");
+        }
+    }
+
+    #[test]
+    fn a_checkout_with_only_a_repository_inside_is_clean() {
+        let d = repo();
+        repository_inside(&d.path().join("nest"), true);
+        assert!(is_clean(d.path()));
+
+        let unborn = crate::tempdir().unwrap();
+        git(unborn.path(), &["init", "-q", "-b", "main"]);
+        repository_inside(&unborn.path().join("nest"), false);
+        assert!(is_clean(unborn.path()));
+    }
+
+    #[test]
+    fn a_repository_inside_is_left_out_where_every_tracked_file_is_hidden_or_not_checked_out() {
+        let d = repo();
+        git(d.path(), &["update-index", "--skip-worktree", "a", "b"]);
+        std::fs::write(d.path().join("a"), "hidden\n").unwrap();
+        repository_inside(&d.path().join("nest"), false);
+        assert!(is_clean(d.path()));
+
+        let d = repo();
+        std::fs::create_dir(d.path().join("out")).unwrap();
+        std::fs::write(d.path().join("out/c"), "c\n").unwrap();
+        git(d.path(), &["add", "out/c"]);
+        git(d.path(), &["commit", "-q", "-m", "out"]);
+        git(d.path(), &["sparse-checkout", "set", "--cone"]);
+        assert!(!d.path().join("out").exists());
+        repository_inside(&d.path().join("nest"), false);
+        assert!(is_clean(d.path()));
+    }
+
+    #[test]
+    fn a_repository_whose_name_reads_as_a_pattern_takes_nothing_else_out() {
+        let d = repo();
+        repository_inside(&d.path().join("[ab]"), false);
+        std::fs::write(d.path().join("a"), "edited\n").unwrap();
+        std::fs::remove_file(d.path().join("b")).unwrap();
+        let working = snapshot(d.path(), &[]).unwrap().working;
+        assert_eq!(paths_of(d.path(), &working), ["a"]);
+        assert_eq!(blob(d.path(), &working, "a"), "edited");
+    }
+
+    #[test]
+    fn a_submodule_is_still_kept_by_its_commit() {
+        let d = repo();
+        let inside = d.path().join("sub");
+        repository_inside(&inside, true);
+        git(d.path(), &["add", "sub"]);
+        git(d.path(), &["commit", "-q", "-m", "sub"]);
+        git(&inside, &["commit", "-q", "--allow-empty", "-m", "on"]);
+        let working = snapshot(d.path(), &[]).unwrap().working;
+        let at = git(d.path(), &["rev-parse", &format!("{working}:sub")]);
+        assert_eq!(at, git(&inside, &["rev-parse", "HEAD"]));
+    }
+
+    #[test]
+    fn a_repository_without_a_commit_in_the_place_of_a_tracked_path_is_not_left_out() {
+        let places = [("a", "a", false), ("a", "a", true), ("a", "a/nest", false)];
+        for (tracked, at, is_out_of_the_index) in places {
+            let d = repo();
+            if is_out_of_the_index {
+                git(d.path(), &["rm", "-q", "--cached", tracked]);
+            }
+            std::fs::remove_file(d.path().join(tracked)).unwrap();
+            repository_inside(&d.path().join(at), false);
+            assert!(snapshot(d.path(), &[]).is_err(), "{at}");
+        }
     }
 
     #[test]

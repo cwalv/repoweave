@@ -4698,29 +4698,15 @@ fn remove_checkout(
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<Option<String>, VcsError> {
     let removed = if path.exists() {
-        // Of a removal cut short, what stands is not all its restore point holds.
-        let is_whole = cut_short_at(vcs, views, store, path).is_ok_and(|cut| cut.is_none());
-        let held_only_repositories = is_whole
-            && views.checkout(vcs, path).is_ok_and(|view| {
-                let repositories = repositories_among(&view, path).len();
-                view.on.branch().is_some()
-                    && repositories > 0
-                    && view.reported().count() == repositories
-            });
         remove_linked_letting_go(vcs, views, store, path, let_go, key).map(|removed| {
             removed.kept.map(|kept| {
-                let (name, path) = (&kept.name, path.display());
-                match held_only_repositories {
-                    true => eprintln!(
-                        "rwv: restore point {name} names the commit each repository inside {path} \
-                         stood on, and holds none of their files"
-                    ),
-                    false => eprintln!(
-                        "rwv: what {path} held that no branch does is kept as restore point \
-                         {name} (`rwv restore-point list`)"
-                    ),
-                }
-                kept.name.to_string()
+                let name = kept.name.to_string();
+                eprintln!(
+                    "rwv: what {} held that no branch does is kept as restore point {name} (`rwv \
+                     restore-point list`)",
+                    path.display()
+                );
+                name
             })
         })
     } else {
@@ -6766,8 +6752,8 @@ fn delete_workweave_inner_at(
     for plan in &discards {
         for clone in &plan.clones {
             eprintln!(
-                "rwv: {}: {clone} is a repository of its own, and goes: the restore point names the \
-                 commit it stands on and holds none of its files",
+                "rwv: {}: {clone} is a repository of its own, and goes: no restore point holds its \
+                 commits or its files",
                 plan.label
             );
         }

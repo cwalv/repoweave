@@ -6,6 +6,22 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Fixed: an operation comes to its end over a folder in which you ran `git init`
+
+Where an untracked folder in a repo was itself a git repository without a commit yet,
+`rwv abort` failed there with "does not have a commit checked out", exit 1, and again
+every time, until you moved the folder or made a commit in it. Everything else that
+keeps your edits in a restore point failed the same way: `rwv restore-point restore`,
+`rwv workweave delete --discard-uncommitted` over an empty one, `rwv doctor --fix`
+where it rewrites `rwv.toml`. They now come to their end, and the folder stays. Only
+where it stands in the place of a file that git tracks or that `rwv abort` brings back
+does it still have to be moved first.
+
+A repository of your own inside a repo, with or without a commit, is no longer part of
+a restore point, unless it stands in the place of a file that git tracks. One with a
+commit was in it by the id of that commit alone, and bringing it back made an empty
+folder; in such a place it still is.
+
 ### Fixed: `rwv restore-point restore` deletes no repository that stands in its way
 
 Where you had cloned or run `git init` in a place that a restore point holds a file

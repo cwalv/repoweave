@@ -147,8 +147,8 @@ fn an_untracked_clone_is_never_called_kept() {
     let out = weave.delete(&["--discard-uncommitted", "--discard-unpublished"]);
     weave.goes(&out);
     let said = describe(&out);
-    assert!(said.contains("holds none of its files"), "{said}");
-    assert!(said.contains("and holds none of their files"), "{said}");
+    let loses = "nest/ is a repository of its own, and goes: no restore point holds its commits";
+    assert!(said.contains(loses), "{said}");
     assert!(!said.contains("kept as restore point"), "{said}");
 }
 
@@ -1053,7 +1053,6 @@ fn keeps_mine_and_says_so(store: &Path, out: &Output) {
     assert!(kept.contains("mine.txt"), "{kept}");
     let said = describe(out);
     assert!(said.contains("is kept as restore point"), "{said}");
-    assert!(!said.contains("holds none of their files"), "{said}");
 }
 
 #[cfg(feature = "test-pause")]
