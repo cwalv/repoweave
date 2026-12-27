@@ -1570,11 +1570,7 @@ fn refresh_paths_if_left(
         RefreshScope::FilesOnly => "-u",
         RefreshScope::RecordOnly => "-i",
     });
-    args.extend([
-        "--no-recurse-submodules",
-        left.as_str(),
-        target.tree.as_str(),
-    ]);
+    args.extend([left.as_str(), target.tree.as_str()]);
     let mut command = git_command();
     for (key, value) in &env {
         command.env(key, value);

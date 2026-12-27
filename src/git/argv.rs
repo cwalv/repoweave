@@ -37,6 +37,12 @@ const GIT_ENV_VARS: &[&str] = &[
 /// carries can search for.
 const MESSAGE_LOCALE: &str = "C";
 
+/// The commands `submodule.recurse` bids bring or publish submodules' commits,
+/// which they do as the operator set it. Every other git runs with it off:
+/// where it is on, git moves a submodule along with its repository's files,
+/// over the edits, ignored files and unnamed commits in it.
+const BRINGS_OR_PUBLISHES: &[&str] = &["clone", "fetch", "push"];
+
 /// The `git` Apple's command line tools install: a go-between that looks up
 /// the selected developer directory at every start, then runs the git there.
 #[cfg(target_os = "macos")]
@@ -357,16 +363,39 @@ impl GitCommand {
     }
 
     pub(super) fn spawn(&mut self) -> io::Result<Child> {
-        (self.on_start)(&self.command);
+        self.starting();
         self.command.spawn()
+    }
+
+    /// What every start goes through, once its arguments are all given.
+    ///
+    /// The setting goes in the environment, so the gits git starts have it
+    /// too, after what the operator gives there, of which the last counts.
+    fn starting(&mut self) {
+        let mut words = self.command.get_args().filter_map(OsStr::to_str);
+        let mut verb = words.next();
+        while verb.is_some_and(|word| word.starts_with('-')) {
+            verb = words.nth(usize::from(verb == Some("-c")));
+        }
+        if !verb.is_some_and(|verb| BRINGS_OR_PUBLISHES.contains(&verb)) {
+            // A command a unit test starts inherits nothing.
+            let given = std::env::var("GIT_CONFIG_COUNT")
+                .ok()
+                .filter(|_| !cfg!(test));
+            let given: usize = given.and_then(|n| n.parse().ok()).unwrap_or(0);
+            self.env("GIT_CONFIG_COUNT", &(given + 1).to_string())
+                .env(&format!("GIT_CONFIG_KEY_{given}"), "submodule.recurse")
+                .env(&format!("GIT_CONFIG_VALUE_{given}"), "false");
+        }
+        (self.on_start)(&self.command);
     }
 
     /// The command run by `/bin/sh -c script <git> <args>`, in the same
     /// directory and environment, so `script` decides when and whether git
     /// runs, which it does as `"$0" "$@"`.
     #[cfg(unix)]
-    pub(super) fn into_wrapped(self, script: &str) -> Command {
-        (self.on_start)(&self.command);
+    pub(super) fn into_wrapped(mut self, script: &str) -> Command {
+        self.starting();
         let mut sh = Command::new("/bin/sh");
         #[cfg(test)]
         sh.env_clear();
@@ -391,7 +420,7 @@ impl GitCommand {
     pub(super) fn into_suspended(mut self) -> Command {
         use std::os::windows::process::CommandExt;
         const CREATE_SUSPENDED: u32 = 0x0000_0004;
-        (self.on_start)(&self.command);
+        self.starting();
         self.command.creation_flags(CREATE_SUSPENDED);
         self.command
     }
@@ -502,6 +531,43 @@ mod tests {
                     .any(|(name, value)| name == *var && value.is_some()),
                 "{var} reaches the git this command spawns"
             );
+        }
+    }
+
+    #[test]
+    fn a_git_moves_no_submodule_by_itself_unless_it_brings_or_publishes_commits() {
+        let read_by = |args: &[&str]| {
+            let mut command = GitCommand::new(|_| {});
+            command.args(args.iter().copied()).starting();
+            let set = command.command.get_envs();
+            set.filter_map(|(key, value)| Some((key.to_str()?, value?.to_str()?)))
+                .filter(|(key, _)| key.starts_with("GIT_CONFIG_") && !key.ends_with("SYSTEM"))
+                .map(|(key, value)| format!("{key}={value}"))
+                .collect::<Vec<_>>()
+        };
+        for verb in [
+            "checkout",
+            "switch",
+            "reset",
+            "read-tree",
+            "merge",
+            "rebase",
+        ] {
+            for before in [&[][..], &["-c", "core.splitIndex=false"], &["-c", "fetch"]] {
+                assert_eq!(
+                    read_by(&[before, &[verb, "fetch"]].concat()),
+                    [
+                        "GIT_CONFIG_COUNT=1",
+                        "GIT_CONFIG_KEY_0=submodule.recurse",
+                        "GIT_CONFIG_VALUE_0=false"
+                    ],
+                    "git {before:?} {verb}"
+                );
+            }
+        }
+        for verb in ["clone", "fetch", "push"] {
+            assert_eq!(read_by(&[verb]), [""; 0], "git {verb}");
+            assert_eq!(read_by(&["-c", "a.b=c", verb]), [""; 0], "git -c {verb}");
         }
     }
 

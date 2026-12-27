@@ -174,7 +174,10 @@ For each repo in the active project's manifest it runs the pruning fetch of the
 repo's object store (the one `rwv fetch` runs, under the store's fetch claim; in a
 repo configured to prune tags, git: `fetch.pruneTags`, it deletes the local tags
 the remote lacks), resolves the manifest's `branch` on the remote, advances the
-checkout onto it, and then records the new tips in `rwv.lock`.
+checkout onto it, moves the member's submodules to the commits it records, and then
+records the new tips in `rwv.lock`. A submodule holding edits, commits without a name
+or an ignored file in the way is left where it stands, with a warning, and the lock is
+not written over it.
 
 ### What the lock records
 

@@ -134,6 +134,27 @@ is there. The refusal `edits` `submodule behind` names the file too, and prints 
 line that would overwrite it. An ignored file the new commit has nothing in place of
 is no obstacle.
 
+### Fixed: with git's `submodule.recurse` on, a command no longer takes your work out of a submodule
+
+Where your git config sets `submodule.recurse=true`, the git that rwv starts moved
+submodules by itself, and said nothing. `rwv abort` threw away the edits you had made
+in a member's submodule since the operation stopped, in no restore point, under "every
+repo the operation moved is back as it was"; a commit made there on no branch was left
+without a name. `rwv switch` and `rwv update --remote --reset-to-upstream` replaced a
+file git ignores (`.env`) with the one of that name in the new commit, and `rwv sync`,
+`rwv pull` and `rwv land` did that in a submodule of a submodule. 0.28.3 did all this
+too. `rwv sync --reset-to-target` and `rwv abort` could also fail halfway there, where a
+submodule did not hold the commit yet.
+
+rwv now moves submodules the same way whatever that setting says: one that is clean goes
+along with its member, and one that holds edits, commits without a name or a file in the
+way stays, with a warning that says why. What a fetch or a push does with submodules is
+still as you set it. Hooks that git runs under an rwv command read the setting as off.
+
+Two commands bring submodules along that did not without the setting: `rwv abort`, whose
+last line names each one it left, and `rwv update --remote`, which stopped at the lock with
+`edits` `submodule behind` over a clean one.
+
 ## 0.28.3
 
 ### Upgrade: from 0.28.2 to this release

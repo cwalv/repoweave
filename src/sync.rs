@@ -12060,7 +12060,9 @@ fn abort_op(
         left: plan.missing.clone(),
         ..AbortTally::default()
     };
-    execute_abort_plan(views, plan, &mut tally);
+    let workspaces = [Some(workspace_dir.as_path()), other_ws_dir.as_deref()];
+    let workspaces: Vec<&Path> = workspaces.into_iter().flatten().collect();
+    execute_abort_plan(views, &op_project_name, &workspaces, plan, &mut tally);
     crate::test_pause::point("abort-executed");
 
     if tally.clean() {
@@ -14569,7 +14571,7 @@ fn abort_leaving_target(
     let plan = plan.source_only();
     let filed = plan.filed(views);
     let mut tally = AbortTally::default();
-    execute_abort_plan(views, plan, &mut tally);
+    execute_abort_plan(views, project, &[&source_dir], plan, &mut tally);
     if tally.clean() {
         leave_target(views, record, standing, stores, &mut tally);
     }
@@ -14900,8 +14902,16 @@ fn plan_landing_refs(
 /// Do what `plan` says, in its order, each write checked against the state
 /// the plan found, and report each outcome into `tally`. The first step
 /// that does not do what the plan named stops it: nothing after it runs,
-/// and what ran before it is a state a rerun reads as done.
-fn execute_abort_plan(views: &crate::views::Views, plan: AbortPlan, tally: &mut AbortTally) {
+/// and what ran before it is a state a rerun reads as done. With every step
+/// run, the submodules of each member moved in `workspaces` go back with it.
+fn execute_abort_plan(
+    views: &crate::views::Views,
+    project: &ProjectName,
+    workspaces: &[&Path],
+    plan: AbortPlan,
+    tally: &mut AbortTally,
+) {
+    let moved = plan.restored_tips().checkouts;
     let mut in_place_before = None;
     let mut steps = plan.steps.into_iter();
     while let Some(step) = steps.next() {
@@ -14915,6 +14925,18 @@ fn execute_abort_plan(views: &crate::views::Views, plan: AbortPlan, tally: &mut 
             }
             return;
         }
+    }
+    for workspace in workspaces {
+        let members = moved.iter();
+        let members = members.filter_map(|dir| RepoPath::below(workspace, dir).ok());
+        let left = crate::update::follow_member_submodules(
+            views,
+            workspace,
+            &project_dir(workspace, project),
+            &crate::member_selection::MemberSelection::only(&members.collect::<Vec<_>>()),
+            "abort",
+        );
+        tally.left.extend(left.unwrap_or_default());
     }
 }
 

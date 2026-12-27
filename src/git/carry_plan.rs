@@ -894,14 +894,7 @@ impl<'a> Private<'a> {
 
     fn run(&self, index: &str, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, VcsError> {
         let hooks = format!("core.hooksPath={}", self.hooks);
-        let mut full = vec![
-            "-c",
-            "core.splitIndex=false",
-            "-c",
-            "submodule.recurse=false",
-            "-c",
-            hooks.as_str(),
-        ];
+        let mut full = vec!["-c", "core.splitIndex=false", "-c", hooks.as_str()];
         full.extend_from_slice(args);
         run_bytes(self.checkout, &full, &[("GIT_INDEX_FILE", index)], input)
     }

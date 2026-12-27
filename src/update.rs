@@ -301,30 +301,36 @@ pub(crate) fn align_after_landing(
     )
 }
 
-/// Move the populated submodules of each member checkout of `ctx`'s
-/// workspace that recurses into them to the commits their members record.
-fn follow_member_submodules(
+/// Move the populated submodules of each member checkout of `workspace`
+/// that recurses into them to the commits their members record. The ones left
+/// where they stand are returned.
+pub(crate) fn follow_member_submodules(
     views: &crate::views::Views,
-    ctx: &WorkspaceContext,
+    workspace: &Path,
     project_dir: &Path,
     selection: &MemberSelection,
     verb: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<String>> {
     let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
+    let mut left = Vec::new();
     for (repo_path, entry) in manifest.iter_entries() {
         if !selection.covers(repo_path, entry.role)
             || entry.recurse_submodules == crate::manifest::SubmoduleRecursion::Skip
         {
             continue;
         }
-        let member = ctx.active_path().join(repo_path.as_path());
+        let member = workspace.join(repo_path.as_path());
         if !member.exists() {
             continue;
         }
-        crate::share::follow_submodules(vcs_for(entry.vcs_type).as_ref(), views, &member)
-            .report(&format!("rwv {verb}: "), repo_path);
+        let done =
+            crate::share::follow_submodules(vcs_for(entry.vcs_type).as_ref(), views, &member);
+        done.report(&format!("rwv {verb}: "), repo_path);
+        for (submodule, _) in &done.left {
+            left.push(format!("{repo_path}/{submodule}"));
+        }
     }
-    Ok(())
+    Ok(left)
 }
 
 /// The alignment `sync` runs once the project branch has taken in its
@@ -604,7 +610,8 @@ fn update_members_for(
     };
     report.outcomes_merge(&aligned);
     report.judged.extend(aligned.judged.iter().cloned());
-    follow_member_submodules(views, ctx, &project_dir, selection, flavor.verb)?;
+    let workspace = ctx.active_path();
+    follow_member_submodules(views, workspace, &project_dir, selection, flavor.verb)?;
     if output.is_json() {
         for (rp, dir, files) in &aligned.placed {
             report

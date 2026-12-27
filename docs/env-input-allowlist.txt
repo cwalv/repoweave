@@ -22,6 +22,7 @@
 # or the condition, not a date).
 
 env-input:vars_os()  # enumerates the environment for the GITHEAD_<id> names git exports to the merge it runs, a handoff from git to the process it started; no rwv verb sets or documents one
+env-input:GIT_CONFIG_COUNT  # how many settings the operator gives git through its GIT_CONFIG_KEY_<n> variables, read only to add `submodule.recurse=false` after them for the git rwv starts; its settings are git's, and rwv takes no meaning from them. Goes when git takes that setting some way that reaches the gits it starts itself and adds nothing to what an error prints
 env-input:PATHEXT  # Windows' definition of executable, read as the `which` crate reads it for dispatch, so plugin discovery lists the verbs dispatch resolves; never a handoff surface
 env-input:PATH  # read on macOS only, as the lookup that starts `git` reads it, to tell whether the git found is Apple's /usr/bin/git go-between and start the git it names instead; never a handoff surface
 env-input:PWD  # the shell's name for the current directory, whose links the system has resolved; taken only where it is absolute and the filesystem says it is that same directory, and read only to tell whether a deletion was typed through a link in a workweave's place: it never moves the address. Goes when a system call answers the current directory as it was entered

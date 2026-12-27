@@ -662,6 +662,15 @@ fn update_for_project(
         );
     }
 
+    let advanced = crate::member_selection::MemberSelection::new(filter.clone());
+    crate::update::follow_member_submodules(
+        views,
+        active_root,
+        &project_dir,
+        &advanced,
+        "update --remote",
+    )?;
+
     // Record the advanced members' tips. This happens after the worker pool
     // has joined: the lock is shared project-wide state, and concurrent writes
     // would race. The `--role` / `--repo` filter selects the members recorded

@@ -54,7 +54,7 @@ pub(super) fn weave() -> Weave {
 }
 
 impl Weave {
-    fn project_dir(&self) -> PathBuf {
+    pub(super) fn project_dir(&self) -> PathBuf {
         self.primary.join("projects").join(PROJECT)
     }
 

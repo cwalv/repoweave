@@ -42,6 +42,11 @@ what the checkout holds:
 A branch moved as a ref is put back the same way, its tip kept first in its
 slot where nothing else reaches it.
 
+The submodules of a member abort moved go back with it, to the commits it records. One
+that holds edits, commits without a name or an ignored file in the way is left
+where it stands, whoever changed it, with a warning that says why and how to move it;
+the last line names it.
+
 ### The restore point slots
 
 Each branch has one slot, `<branch>/aborted`, for the tip abort last reset

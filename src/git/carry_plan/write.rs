@@ -955,8 +955,6 @@ impl CarryScratch {
             "-c".to_owned(),
             "core.splitIndex=false".to_owned(),
             "-c".to_owned(),
-            "submodule.recurse=false".to_owned(),
-            "-c".to_owned(),
             format!("core.hooksPath={}", self.hooks.display()),
         ];
         for c in config {

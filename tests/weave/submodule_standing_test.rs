@@ -7,25 +7,25 @@ use std::path::{Path, PathBuf};
 use super::submodule_update_test::{git, init_repo, rwv, rwv_output, weave, Weave};
 use crate::common;
 
-const ONE: &str = "libs/one";
+pub(super) const ONE: &str = "libs/one";
 const TWO: &str = "libs/two";
 
-struct Seat {
-    weave: Weave,
-    member: String,
+pub(super) struct Seat {
+    pub(super) weave: Weave,
+    pub(super) member: String,
     /// The member's checkout in the workweave `s`.
-    app: PathBuf,
+    pub(super) app: PathBuf,
 }
 
 /// A seat whose member records the third commit of one repository at [`ONE`]
 /// and at [`TWO`].
-fn seat() -> Seat {
+pub(super) fn seat() -> Seat {
     seat_after(|_, _| ())
 }
 
 /// [`seat`], made once `first` has done its work in the canonical clone of the
 /// member it is given.
-fn seat_after(first: impl FnOnce(&Weave, &str)) -> Seat {
+pub(super) fn seat_after(first: impl FnOnce(&Weave, &str)) -> Seat {
     let weave = weave();
     let lib = upstream_lib(&weave);
     init_repo(&lib, &["lib.txt"]);
@@ -44,13 +44,13 @@ fn seat_after(first: impl FnOnce(&Weave, &str)) -> Seat {
     Seat { weave, member, app }
 }
 
-fn upstream_lib(weave: &Weave) -> PathBuf {
+pub(super) fn upstream_lib(weave: &Weave) -> PathBuf {
     weave.upstream_app.parent().unwrap().join("lib")
 }
 
 /// Has the member's canonical clone record `commit`, which the submodule's
 /// upstream has, at [`ONE`].
-fn primary_records(weave: &Weave, member: &str, commit: &str) {
+pub(super) fn primary_records(weave: &Weave, member: &str, commit: &str) {
     let canonical = weave.canonical(member);
     let one = canonical.join(ONE);
     git(&one, &["fetch", "origin"]);
@@ -59,7 +59,7 @@ fn primary_records(weave: &Weave, member: &str, commit: &str) {
     weave.lock_and_commit();
 }
 
-fn commits_in(sub: &Path, n: usize) {
+pub(super) fn commits_in(sub: &Path, n: usize) {
     for _ in 0..n {
         git(sub, &["commit", "--allow-empty", "-m", "made here"]);
     }
@@ -70,7 +70,7 @@ fn steps_back(sub: &Path) {
 }
 
 impl Seat {
-    fn workweave(&self) -> PathBuf {
+    pub(super) fn workweave(&self) -> PathBuf {
         let ww = self.app.ancestors().nth(3).unwrap().to_path_buf();
         assert!(ww.join(".rwv-workweave").exists(), "{}", ww.display());
         ww
@@ -549,7 +549,7 @@ fn fetching_a_recorded_commit_the_submodule_lacks_is_named_before_recording_it()
 }
 
 /// Has git ignore `path` in `checkout`, and puts a file of mine there.
-fn ignored_file(checkout: &Path, path: &str) {
+pub(super) fn ignored_file(checkout: &Path, path: &str) {
     let at = ["rev-parse", "--path-format=absolute", "--git-path"];
     let exclude = PathBuf::from(git(checkout, &[&at[..], &["info/exclude"]].concat()));
     std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
@@ -560,7 +560,7 @@ fn ignored_file(checkout: &Path, path: &str) {
     assert_eq!(git(checkout, &["status", "--porcelain"]), "");
 }
 
-fn commit_file(repo: &Path, path: &str) -> String {
+pub(super) fn commit_file(repo: &Path, path: &str) -> String {
     let file = common::under(repo, path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(file, "theirs\n").unwrap();
@@ -569,13 +569,19 @@ fn commit_file(repo: &Path, path: &str) -> String {
     git(repo, &["rev-parse", "HEAD"])
 }
 
-fn is_mine(checkout: &Path, path: &str) -> bool {
+pub(super) fn is_mine(checkout: &Path, path: &str) -> bool {
     std::fs::read_to_string(common::under(checkout, path)).is_ok_and(|text| text == "mine\n")
 }
 
 /// `said` leaves `submodule` over `named`, and the line it gives refuses while
 /// what is `mine` stands there, and moves the submodule once it is gone.
-fn assert_left_over(said: &str, submodule: &Path, mine: &str, named: &str, recorded: &str) {
+pub(super) fn assert_left_over(
+    said: &str,
+    submodule: &Path,
+    mine: &str,
+    named: &str,
+    recorded: &str,
+) {
     let stood = git(submodule, &["rev-parse", "HEAD"]);
     let left = format!(
         "1 commit behind the recorded one: it has untracked file(s) that would be overwritten: \
@@ -657,41 +663,6 @@ fn an_ignored_file_the_recorded_commit_lacks_does_not_hold_a_submodule() {
 
     assert_eq!(git(&one, &["rev-parse", "HEAD"]), recorded, "{said}");
     assert!(is_mine(&one, "out/f"), "{said}");
-}
-
-#[test]
-fn an_ignored_file_in_a_submodule_of_a_submodule_is_not_overwritten() {
-    let weave = weave();
-    let member = weave.add();
-    weave.lock_and_commit();
-    let sub = weave.seat("s").join(&member).join("libs/sub");
-    ignored_file(&sub.join("deep"), ".env");
-    let upstream = weave.upstream_app.parent().unwrap();
-    let recorded = commit_file(&upstream.join("deep"), ".env");
-    let canonical = weave.canonical(&member);
-    git(&upstream.join("sub/deep"), &["fetch", "origin"]);
-    git(&upstream.join("sub/deep"), &["checkout", &recorded]);
-    git(
-        &upstream.join("sub"),
-        &["commit", "-m", "move deep", "--", "deep"],
-    );
-    let sub_recorded = git(&upstream.join("sub"), &["rev-parse", "HEAD"]);
-    git(&canonical.join("libs/sub"), &["fetch", "origin"]);
-    git(
-        &canonical.join("libs/sub"),
-        &["checkout", "--detach", &sub_recorded],
-    );
-    git(
-        &canonical.join("libs/sub"),
-        &["submodule", "update", "--", "deep"],
-    );
-    git(&canonical, &["commit", "-m", "move sub", "--", "libs/sub"]);
-    weave.lock_and_commit();
-
-    let said = rwv(sub.ancestors().nth(5).unwrap(), &["sync"]);
-
-    assert_eq!(git(&sub, &["rev-parse", "HEAD"]), sub_recorded, "{said}");
-    assert_left_over(&said, &sub.join("deep"), ".env", ".env", &recorded);
 }
 
 #[test]
