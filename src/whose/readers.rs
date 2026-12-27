@@ -72,7 +72,8 @@ pub fn checkout_state(
 /// The texts of every path of the checkout, which stand at `files_at` where
 /// its branch was moved to another commit and they go along. `tool_outputs` are
 /// the names the enabled integrations declare as what their tools write;
-/// `files` are those of the project whose checkout this is, where it is one.
+/// `files` are those of the project whose checkout this is, where it is one:
+/// what rwv keeps for itself beside them is no path of the person's.
 pub fn texts(
     vcs: &dyn Vcs,
     at: &CheckoutAt,
@@ -88,6 +89,9 @@ pub fn texts(
         }
     }
     if let Some(files) = files {
+        differing.retain(|path, texts| {
+            !matches!(texts, PathTexts::Ignored { .. }) || !crate::state_file::is_rwvs_own(path)
+        });
         for (path, texts) in &mut differing {
             if let PathTexts::Compared { versions, .. } = texts {
                 match files.parts(path, versions, files_at) {

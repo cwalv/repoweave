@@ -1090,14 +1090,10 @@ fn rwvs_part_of_a_generated_file_is_kept_unasked_and_the_persons_part_asked_abou
     weave.git(&project, &["add", "-A"]);
     weave.git(&project, &["commit", "-qm", "generated"]);
 
-    const LEFT_OUT: &str = "a checkout: names now: ignored files";
     let seat = weave.seat("clean");
     write(&seat.dir, "target/debug/app", "built\n");
-    seat.delete(&[]).is(
-        0,
-        GOES,
-        &[LEFT_OUT, "an entry: names now: a declared entry"],
-    );
+    seat.delete(&[])
+        .is(0, GOES, &["an entry: names now: a declared entry"]);
     let region = "\"local/remotes/app\"";
     for (name, file, had, now) in [
         ("lock", "Cargo.lock", "version", "# changed\nversion"),

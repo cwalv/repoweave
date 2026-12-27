@@ -1392,6 +1392,25 @@ mod tests {
         project.would_write(&region).unwrap();
     }
 
+    #[test]
+    fn an_ignored_file_is_rwvs_own_only_by_its_name_beside_the_projects_files() {
+        let project = Project::new();
+        commit(&project.dir(), ".gitignore", ".rwv*\n.env\n");
+        for path in [".rwv-owned-digests", ".rwv-notes", ".env", "a/.env"] {
+            write(&project.dir(), path, "x\n");
+        }
+        write(&project.dir(), "a/.rwv-owned-digests", "x\n");
+        let ignored = |differing: BTreeMap<String, PathTexts>| -> Vec<String> {
+            let ignored =
+                |(path, texts)| matches!(texts, PathTexts::Ignored { .. }).then_some(path);
+            differing.into_iter().filter_map(ignored).collect()
+        };
+        let persons = [".env", ".rwv-notes", "a/.env", "a/.rwv-owned-digests"];
+        assert_eq!(ignored(project.differing()), persons);
+        let as_a_members = texts_in(&project.dir()).unwrap().all().unwrap().clone();
+        assert!(ignored(as_a_members).contains(&".rwv-owned-digests".to_owned()));
+    }
+
     fn written(own: &str) -> LastWrote {
         LastWrote::Content(Digest::of(own.as_bytes()))
     }
