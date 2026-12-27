@@ -1800,6 +1800,86 @@ fn a_killed_verbs_scratch_is_swept_by_the_next_call_and_a_running_ones_is_left()
     drop(running);
 }
 
+/// A carry killed holding its scratch folder is swept by the same command run
+/// again, and the sweep takes nothing of another workweave's: its record, the
+/// file staged there and the commit on no branch stand, though its folder is
+/// gone.
+#[test]
+fn sweeping_a_killed_carrys_scratch_leaves_another_workweaves_gone_record() {
+    let f = fixture();
+    std::fs::create_dir_all(&f.scratch).unwrap();
+    let seat = f.scratch.join("feat");
+    let created = common::cli::run(
+        &[
+            "workweave",
+            "create",
+            "--project",
+            PROJECT,
+            "feat",
+            "--dir",
+            seat.to_str().unwrap(),
+        ],
+        &f.primary,
+    );
+    assert!(
+        created.status.success(),
+        "{}",
+        common::cli::describe(&created)
+    );
+    let other = common::under(&seat, LIB);
+    common::git_in(&other, &["checkout", "-q", "--detach"]);
+    let on_no_branch = commit_file(&other, "orphan.txt", "orphan\n", "on no branch");
+    std::fs::write(other.join("staged.txt"), "staged\n").unwrap();
+    common::git_in(&other, &["add", "staged.txt"]);
+    let record = PathBuf::from(common::git_in(&other, &["rev-parse", "--absolute-git-dir"]));
+    std::fs::remove_dir_all(&other).unwrap();
+
+    std::fs::write(f.ww_lib.join("notes.txt"), "mine\n").unwrap();
+    f.move_with("ww/project", |elsewhere| {
+        std::fs::write(elsewhere.join("notes.txt"), "three\n").unwrap();
+    });
+    let mut carry = common::rwv_std();
+    carry.args(merge(&f.ww_lib)).current_dir(&f.ww);
+    common::pause::Paused::spawn(carry, "scratch-taken", &f.scratch.join("killed"))
+        .expect("the carry reaches its scratch")
+        .kill();
+    let left = drift_scratch(&f.ww_lib);
+    assert_eq!(left.len(), 1, "the kill leaves its owner file: {left:?}");
+    let hooks = PathBuf::from(common::git_in(
+        &f.ww_lib,
+        &["rev-parse", "--absolute-git-dir"],
+    ))
+    .join(format!("{}-hooks", left[0]));
+    std::fs::create_dir(&hooks).unwrap();
+    assert!(hooks.is_dir());
+
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
+
+    let said = common::cli::describe(&out);
+    assert_eq!(drift_scratch(&f.ww_lib), Vec::<String>::new(), "{said}");
+    assert!(record.is_dir(), "its record is gone: {said}");
+    let staged = |args: &[&str]| {
+        common::git_in(
+            &f.primary_lib,
+            &[
+                &[
+                    "--git-dir",
+                    record.to_str().unwrap(),
+                    "--work-tree",
+                    f.primary_lib.to_str().unwrap(),
+                ],
+                args,
+            ]
+            .concat(),
+        )
+    };
+    assert!(
+        staged(&["ls-files"]).lines().any(|l| l == "staged.txt"),
+        "{said}"
+    );
+    assert_eq!(staged(&["rev-parse", "HEAD"]), on_no_branch, "{said}");
+}
+
 /// Where the filesystem has no advisory locks the refresh still runs: the
 /// lock only tells a sweep a file is not abandoned.
 #[test]

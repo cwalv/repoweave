@@ -36,7 +36,7 @@ impl Scratch {
             .filter(|name| *name != stem && is_owner_name(name))
             .collect();
         for name in abandoned {
-            liveness::with_abandoned(&dir.join(&name), || remove_scratch(repo, &dir, &name));
+            liveness::with_abandoned(&dir.join(&name), || remove_scratch_files(&dir, &name));
         }
         let file = hold_owner(&owner).map_err(io)?;
         crate::test_pause::point("scratch-taken");
@@ -134,31 +134,23 @@ impl Drop for Scratch {
     }
 }
 
-/// Remove the owner file `stem` in `dir` and every scratch file or checkout
+/// Remove the owner file `stem` in `dir` and every scratch file or directory
 /// named for it.
-fn remove_scratch_files(dir: &Path, stem: &str) -> bool {
+fn remove_scratch_files(dir: &Path, stem: &str) {
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
+        return;
     };
     let named = format!("{stem}-");
-    let mut removed_checkout = false;
     for entry in entries.flatten() {
         if entry.file_name().to_string_lossy().starts_with(&named) {
             if entry.path().is_dir() {
-                removed_checkout |= std::fs::remove_dir_all(entry.path()).is_ok();
+                let _ = std::fs::remove_dir_all(entry.path());
             } else {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
     }
     let _ = std::fs::remove_file(dir.join(stem));
-    removed_checkout
-}
-
-fn remove_scratch(repo: &Path, dir: &Path, stem: &str) {
-    if remove_scratch_files(dir, stem) {
-        let _ = GitVcs::run(["worktree", "prune"], repo);
-    }
 }
 
 /// Edit `path` in `checkout` as a save landing in the second git recorded its
@@ -262,6 +254,43 @@ mod tests {
         assert!(own.exists());
         drop(scratch);
         assert!(!own.exists());
+    }
+
+    #[test]
+    fn a_sweep_drops_no_git_record_of_a_checkout_whose_folder_is_gone() {
+        let tmp = repo();
+        let git = |args: &[&str]| {
+            let out = crate::test_env::command("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(tmp.path())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+        let git_dir = tmp.path().join(".git");
+        let (_, dead_checkout) = plant(&git_dir, 4_000_001);
+        let other = tmp.path().join("other");
+        let beside = tmp.path().join("beside");
+        git(&["worktree", "add", "-q", "--detach", other.to_str().unwrap()]);
+        git(&[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            beside.to_str().unwrap(),
+        ]);
+        std::fs::remove_dir_all(&other).unwrap();
+        assert!(dead_checkout.is_dir());
+
+        drop(Scratch::take(tmp.path()).unwrap());
+
+        let listed = git(&["worktree", "list", "--porcelain"]);
+        assert!(listed.contains("other"), "{listed}");
+        assert!(listed.contains("beside"), "{listed}");
+        assert!(!dead_checkout.exists());
     }
 
     /// Giving every take of a process the pid alone as its stem reddens

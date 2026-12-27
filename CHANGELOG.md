@@ -4,6 +4,16 @@ This changelog starts at 0.23.0. Releases 0.4.0 through 0.22.0 shipped without
 entries, and none are reconstructed here — the gap is a gap in the record, not a
 claim that nothing changed in them.
 
+## 0.28.4
+
+### Fixed: clearing what a killed command left no longer drops another workweave's record
+
+Where `rwv doctor --fix --merge-edited-drift` (or a command like it) was killed and
+you ran it again, git's records of every workweave folder that had been deleted
+by hand went with the leftovers, along with the files staged in them and commits
+on no branch, and nothing said so. Clearing the leftovers now removes the
+leftover folders only.
+
 ## 0.28.3
 
 ### Upgrade: from 0.28.2 to this release
