@@ -368,6 +368,39 @@ fn what_stops_over_a_pin_set_by_name_says_so_and_its_line_leads_on() {
 }
 
 #[test]
+fn the_lines_for_a_branch_not_checked_out_here_run_where_it_is() {
+    let push = ["push", "--dry-run", "--branch", "feat"];
+    let line = format!("member pin {LIB} HEAD --commit");
+    for is_in_a_workweave in [false, true] {
+        let mut weave = Weave::in_a_workweave();
+        let primary = weave.w.workspace.clone();
+        let seat = std::mem::replace(&mut weave.at, primary.clone());
+        weave.done(&["branch", "create", "feat"]);
+        weave.done(&["switch", "main"]);
+        weave.at = seat.clone();
+        weave.done(&["switch", "feat"]);
+        weave.lib_beyond_its_pin();
+        git_in(weave.member(LIB), &["push", "-q", "origin", "feat"]);
+        if !is_in_a_workweave {
+            weave.done(&["switch", &format!("{PROJECT}--w")]);
+        }
+        weave.at = primary;
+        let said = weave.done(&push);
+        assert!(said.contains("pin ahead"), "{said}");
+        assert!(!said.contains("lock --commit"), "{said}");
+        let (whose, lines) = match is_in_a_workweave {
+            true => ("name", format!("    rwv -C {} {line}\n", seat.display())),
+            false => (
+                "nobody can say",
+                format!("    rwv switch feat\n    rwv {line}\n"),
+            ),
+        };
+        assert!(said.contains(&format!("pin-set-by: {whose}")), "{said}");
+        assert!(said.contains(&lines), "{said}");
+    }
+}
+
+#[test]
 fn a_port_onto_a_pin_set_by_name_says_so_and_its_line_leads_on() {
     let mut weave = Weave::in_a_workweave();
     commit_in(&weave.member(LIB), "ported");
