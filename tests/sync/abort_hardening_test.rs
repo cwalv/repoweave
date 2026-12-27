@@ -825,6 +825,51 @@ fn abort_does_not_name_a_deleted_primary_clone_the_op_never_moved() {
         ));
 }
 
+/// A pull's or an update's record names the members it fetched: one it does
+/// not name, whose clone is gone from the primary, is not said to be missing.
+#[test]
+fn a_pull_or_update_names_a_clone_missing_from_the_primary_only_where_its_record_does() {
+    for verb in ["pull", "update-remote"] {
+        for named in [true, false] {
+            let tmp = common::tempdir().unwrap();
+            let ws = make_fixture(tmp.path(), "primary");
+            let op_id = "20991231T000005Z";
+            let project_pre = common::git_in(&ws.project_dir, &["rev-parse", "HEAD"]);
+            plant_savepoint(&ws.project_dir, op_id, &project_pre);
+            plant_owner_record(&ws.root, op_id, "replay", &[]);
+            let record = ws.root.join(".rwv-op");
+            let mut json: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+            json["verb"] = verb.into();
+            if !named {
+                json["take_in"]["upstream_tips"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(SERVER_PATH)
+                    .unwrap();
+            }
+            std::fs::write(&record, json.to_string()).unwrap();
+            std::fs::remove_dir_all(&ws.server_dir).unwrap();
+
+            let out = rwv().arg("abort").current_dir(&ws.root).output().unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let line = if named {
+                format!(
+                    "rwv abort: done: every other repo the operation moved is back as it was; \
+                     left where each stands: {SERVER_PATH} (its checkout is missing)\n"
+                )
+            } else {
+                "rwv abort: done: every repo the operation moved is back as it was\n".to_owned()
+            };
+            assert!(
+                out.status.success() && stdout.ends_with(&line),
+                "{verb}, named {named}:\n{stdout}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Cross-cutting: pre-abort refs are written on every clean abort.
 // ---------------------------------------------------------------------------

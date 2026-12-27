@@ -94,7 +94,8 @@ impl StoreOps for GitStore {
             refname.as_str(),
             "--",
         ];
-        let log = GitVcs::run(args, &self.run_in())?;
+        let log = GitVcs::run_bytes_in(&args, &self.run_in(), &[], &[])?;
+        let log = String::from_utf8_lossy(&log);
         // Newest first: from an abort's entry down to the older one standing where
         // it went back to, the log holds only what the abort took back.
         let (mut stood, mut back_at) = (Vec::new(), Vec::new());

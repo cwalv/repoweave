@@ -48,7 +48,10 @@ operation stood stopped, `rwv abort` left that repo where it stood but still
 ended with "every repo the operation moved is back as it was". It now ends with
 "every other repo the operation moved is back as it was; left where each
 stands:" and names each repo it left, with "(its checkout is missing)" where
-the folder is gone and the operation had saved its starting state. Where every repo is back, the line is as before.
+the folder is gone and the operation had saved its starting state, or its own
+record says it moved the repo; a member that was never cloned here is not named.
+A checkout a landing moved in a third workweave is named too, as missing or as
+off the branch. Where every repo is back, the line is as before.
 
 ### Fixed: clearing what a killed command left no longer drops another workweave's record
 

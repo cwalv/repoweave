@@ -1979,6 +1979,50 @@ fn an_overwrite_of_a_commit_the_branch_never_held_asks_and_runs_by_name() {
     );
 }
 
+/// A log message that is not UTF-8, in the commit subject or through
+/// `i18n.logOutputEncoding`, is no reason for an overwrite to stop.
+#[test]
+fn an_overwrite_goes_on_over_a_log_message_that_is_not_utf8() {
+    for log_encoding in [false, true] {
+        let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+        let member = ws.workspace.join("local/org/a");
+        feature_with_work(&ws, "x");
+        rwv()
+            .args(["push"])
+            .current_dir(&ws.workspace)
+            .assert()
+            .success();
+        common::git_in(&member, &["reset", "-q", "--hard", "HEAD~1"]);
+        if log_encoding {
+            common::git_in(&member, &["config", "i18n.logOutputEncoding", "ISO-8859-1"]);
+        }
+        std::fs::write(member.join("rewritten.txt"), "r").unwrap();
+        common::git_in(&member, &["add", "."]);
+        let subject = member.join("subject.txt");
+        std::fs::write(&subject, b"caf\xe9\n").unwrap();
+        common::git_in(&member, &["commit", "-q", "-F", subject.to_str().unwrap()]);
+        std::fs::remove_file(&subject).unwrap();
+        relock_by_name(&ws);
+        let theirs = colleague_pushes(&ws, "theirs.txt");
+
+        let out = push(&ws, &["--overwrite", "local/org/a"]);
+        let stderr = common::cli::refused(&out, State::PushBranchForeignTip);
+        assert!(stderr.contains(&theirs[..12]), "{log_encoding}: {stderr}");
+
+        let by_id = format!("local/org/a={}", &theirs[..12]);
+        let out = push(&ws, &["--overwrite", &by_id]);
+        assert!(
+            out.status.success(),
+            "{log_encoding}: {}",
+            common::cli::describe(&out)
+        );
+        assert_eq!(
+            member_tip_on_remote(&ws),
+            common::git_in(&member, &["rev-parse", "HEAD"])
+        );
+    }
+}
+
 const BOTH: [&str; 4] = ["--overwrite", "local/org/a", "--overwrite", "local/org/b"];
 
 /// Two members whose published `x` was rewritten here, the second's so that

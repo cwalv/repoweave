@@ -12720,7 +12720,10 @@ fn plan_abort_workspace(
             && members.0.get(path).is_some_and(|vcs_type| {
                 views
                     .store(&*OpMembers::vcs(*vcs_type), &primary.join(path.as_path()))
-                    .map_or(true, |view| view.saved_tip(&restore_key).is_some())
+                    .map_or_else(
+                        |_| record_names_as_moved(record, side, path),
+                        |view| view.saved_tip(&restore_key).is_some(),
+                    )
             })
     }) {
         plan.missing.push(format!(
@@ -12848,6 +12851,19 @@ fn may_have_rewritten_files(
                     .any(|(moved, _)| *moved == key)
         }
         _ => may_file_a_starting_state(record, side, path),
+    }
+}
+
+/// Whether the op's own record names the member at `path` as one it moved,
+/// for a member with no clone in the primary to say.
+fn record_names_as_moved(record: &op_state::OwnerRecord, side: AbortSide, path: &RepoPath) -> bool {
+    match record.verb {
+        OpVerb::Land => may_have_rewritten_files(record, side, path),
+        OpVerb::CherryPick => record.may_move(path),
+        _ => record
+            .take_in
+            .as_ref()
+            .is_some_and(|take_in| take_in.moves(path)),
     }
 }
 
@@ -13501,6 +13517,8 @@ fn plan_in_place(
             };
             if !views.handle(&*vcs, &dir).is_ok() {
                 if wrote.is_some() {
+                    plan.missing
+                        .push(format!("{label} (its checkout is missing)"));
                     plan_in_place_as_ref(
                         views, plan, record, vcs, stores, path, receiving, &key, label, named, None,
                     );
@@ -13510,6 +13528,8 @@ fn plan_in_place(
             if wrote.is_some_and(|wrote| {
                 left_off_its_branch(vcs.as_ref(), views, &dir, &receiving.branch, wrote, &key)
             }) {
+                plan.missing
+                    .push(format!("{label} (its checkout is off the branch)"));
                 plan_in_place_as_ref(
                     views,
                     plan,
