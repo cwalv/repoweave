@@ -424,6 +424,8 @@ impl GitHistory {
             "log",
             "-p",
             "--no-color",
+            "--no-textconv",
+            "--no-ext-diff",
             "--no-walk=unsorted",
             "--format=commit %H",
         ];
@@ -466,7 +468,15 @@ impl GitHistory {
         else {
             return Ok(found);
         };
-        let args = ["diff", "--no-color", base.as_str(), newest.as_str(), "--"];
+        let args = [
+            "diff",
+            "--no-color",
+            "--no-textconv",
+            "--no-ext-diff",
+            base.as_str(),
+            newest.as_str(),
+            "--",
+        ];
         let combined = self.run(&args, &[&base, newest], &[])?;
         if !combined.iter().all(u8::is_ascii_whitespace) {
             let args = ["patch-id", "--stable"];

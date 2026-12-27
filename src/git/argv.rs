@@ -43,6 +43,28 @@ const MESSAGE_LOCALE: &str = "C";
 /// over the edits, ignored files and unnamed commits in it.
 const BRINGS_OR_PUBLISHES: &[&str] = &["clone", "fetch", "push"];
 
+/// The command rwv records its own files and keeps a person's edits with.
+/// `core.safecrlf` would have it fail over a line ending git then converts
+/// anyway, and rwv could neither commit its lock nor keep the edits.
+const WRITES_RWV_OWN_FILES_OR_KEEPS_EDITS: &[&str] = &["add"];
+
+/// What every rebase rwv starts or continues is held at, whatever the
+/// operator's config says: each of these would otherwise move refs the rebase
+/// was not asked to move (`updateRefs`), reorder or squash what it replays
+/// (`autoSquash`, `rebaseMerges`), stash and re-apply edits rwv judged absent
+/// (`autoStash`), take a backend that cannot record what it replayed
+/// (`backend`), or stop on a failed record step and retry it
+/// (`rescheduleFailedExec`). A key a git release does not know is ignored
+/// there.
+const HELD_FOR_A_REBASE: [(&str, &str); 6] = [
+    ("rebase.updateRefs", "false"),
+    ("rebase.autoSquash", "false"),
+    ("rebase.autoStash", "false"),
+    ("rebase.rebaseMerges", "false"),
+    ("rebase.backend", "merge"),
+    ("rebase.rescheduleFailedExec", "false"),
+];
+
 /// `text` in single quotes, as git writes a `-c` key and value into
 /// `GIT_CONFIG_PARAMETERS`: a key that holds `=` (a branch named `a=b`) is
 /// whole only that way.
@@ -395,8 +417,22 @@ impl GitCommand {
         while verb.is_some_and(|word| word.starts_with('-')) {
             verb = words.nth(usize::from(verb == Some("-c")));
         }
-        if !verb.is_some_and(|verb| BRINGS_OR_PUBLISHES.contains(&verb)) {
+        let verb_in = |these: &[&str]| verb.is_some_and(|verb| these.contains(&verb));
+        let (brings, writes, rebases) = (
+            verb_in(BRINGS_OR_PUBLISHES),
+            verb_in(WRITES_RWV_OWN_FILES_OR_KEEPS_EDITS),
+            verb_in(&["rebase"]),
+        );
+        if !brings {
             self.set_aside("submodule.recurse".to_owned(), "false");
+        }
+        if writes {
+            self.set_aside("core.safecrlf".to_owned(), "false");
+        }
+        if rebases {
+            for (key, value) in HELD_FOR_A_REBASE {
+                self.set_aside(key.to_owned(), value);
+            }
         }
         let mut parameters = std::env::var_os("GIT_CONFIG_PARAMETERS")
             .filter(|_| !cfg!(test))
@@ -566,14 +602,7 @@ mod tests {
                 .map(|(key, value)| format!("{key}={value}"))
                 .collect::<Vec<_>>()
         };
-        for verb in [
-            "checkout",
-            "switch",
-            "reset",
-            "read-tree",
-            "merge",
-            "rebase",
-        ] {
+        for verb in ["checkout", "switch", "reset", "read-tree", "merge"] {
             for before in [&[][..], &["-c", "core.splitIndex=false"], &["-c", "fetch"]] {
                 assert_eq!(
                     read_by(&[before, &[verb, "fetch"]].concat()),
@@ -582,9 +611,23 @@ mod tests {
                 );
             }
         }
+        let rebase = read_by(&["rebase"]);
+        assert_eq!(rebase.len(), 1);
+        for held in [
+            "'submodule.recurse'='false'",
+            "'rebase.updateRefs'='false'",
+            "'rebase.backend'='merge'",
+        ] {
+            assert!(rebase[0].contains(held), "{held}: {rebase:?}");
+        }
         for verb in ["clone", "fetch", "push"] {
-            assert_eq!(read_by(&[verb]), [""; 0], "git {verb}");
-            assert_eq!(read_by(&["-c", "a.b=c", verb]), [""; 0], "git -c {verb}");
+            for before in [&[][..], &["-c", "a.b=c"]] {
+                assert_eq!(
+                    read_by(&[before, &[verb]].concat()),
+                    [""; 0],
+                    "git {before:?} {verb}"
+                );
+            }
         }
     }
 

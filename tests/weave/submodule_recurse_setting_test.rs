@@ -82,7 +82,7 @@ fn bring_to(checkout: &Path, commit: &str) {
 }
 
 /// Has `superproject` record `commit`, which the submodule's upstream has.
-pub(super) fn records(superproject: &Path, submodule: &str, commit: &str) -> String {
+fn records(superproject: &Path, submodule: &str, commit: &str) -> String {
     bring_to(&superproject.join(submodule), commit);
     git(superproject, &["commit", "-m", "move it", "--", submodule]);
     head(superproject)

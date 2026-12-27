@@ -278,7 +278,7 @@ pub(super) fn integrate(
             };
             let (record, todo) = GitVcs::start_replay_record(dir, &start, onto)?;
             command
-                .args(super::rebase_config_args(super::replay_keeps(
+                .args(super::derived_content_git_args(super::replay_keeps(
                     dir, derived,
                 )?))
                 .args([
@@ -1101,7 +1101,7 @@ fn continue_command(at: At<'_>, state: &State) -> Result<GitCommand, VcsError> {
     match state.operation {
         Operation::Replay => {
             command
-                .args(super::rebase_config_args(super::replay_keeps(
+                .args(super::derived_content_git_args(super::replay_keeps(
                     at.dir,
                     state.derived.as_ref().expect("a replay keeps its policy"),
                 )?))

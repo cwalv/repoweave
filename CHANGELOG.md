@@ -11,6 +11,28 @@ claim that nothing changed in them.
 1. **Scripts that run `rwv lock` or `rwv update --remote`.** A pin set with `rwv member pin` to another commit than the one checked out now stays, and each run names it and exits 3 while the checkout is elsewhere. Earlier releases recorded every such pin alike, so one that only recorded what was checked out counts too, once: type `rwv member pin <member> HEAD --commit` for each member whose pin should follow its checkout again. `rwv lock` also refuses an `rwv.lock` that does not parse, where it wrote a new one without pins, and, in a workweave, a pin from a full clone, a link or another clone's checkout in a member's place.
 2. **All who push a project should upgrade together.** A lock commit can now record that nobody can say who set a pin, and `rwv push` of an earlier release takes that record for a pin set by name.
 
+### Fixed: rwv holds its git settings against `git -c` as well
+
+A git alias that runs `rwv` as `git -c submodule.recurse=true <alias>` got past what rwv
+sets aside, and `rwv abort`, `switch` and the like then moved a submodule over the
+edits, ignored files and commits in it. So did `-c branch.<name>.mergeOptions=...` over
+a merge, which then brought less than it reported. What rwv sets aside now holds against
+`-c` as well as against your config files and `GIT_CONFIG_*`, for the gits git starts
+too, and for a branch named with an `=` in it.
+
+### Fixed: `rwv cherry-pick` no longer calls a different picture "already here"
+
+Where `diff.<driver>.textconv` (or `diff.external`) shows two different binary files
+alike, `rwv cherry-pick` compared the shown text, took the commit for one already held
+and copied nothing. It compares what the commits hold now.
+
+### Fixed: `core.safecrlf=true` with `core.autocrlf=true` no longer keeps rwv from committing `rwv.lock`
+
+`rwv lock --commit`, `rwv sync` and `rwv member add` stopped at git's "LF would be replaced
+by CRLF" over the file rwv itself writes, and `rwv abort` and `rwv restore-point` could not
+keep the edits they were about to discard. rwv sets the check aside for those writes only;
+where you commit, it stays yours.
+
 ### Changed: `rwv lock` leaves a pin you set by name where you put it
 
 After `rwv member pin <member> <rev>` the next `rwv lock` moved the pin on to what was

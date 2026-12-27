@@ -444,3 +444,40 @@ fn an_abort_where_git_refused_a_copy_loses_nothing_that_was_in_the_way() {
         port.abort_keeps(file, "mine\n");
     }
 }
+
+#[test]
+fn a_picture_that_differs_is_not_already_here_whatever_a_textconv_shows_of_both() {
+    let port = Port::with(false, |main| {
+        commit(
+            main,
+            "one",
+            &[("b.pic", "PIC\0px=THEIRS\0"), ("note", "n\n")],
+        )
+    });
+    let attributes = common::git_in(
+        &port.lib,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "info/attributes",
+        ],
+    );
+    std::fs::create_dir_all(Path::new(&attributes).parent().unwrap()).unwrap();
+    std::fs::write(attributes, "*.pic diff=pic\n").unwrap();
+    common::git_in(
+        &port.lib,
+        &["config", "--global", "diff.pic.textconv", "echo camera #"],
+    );
+    commit(
+        &port.lib,
+        "mine",
+        &[("b.pic", "PIC\0px=MINE\0"), ("note", "n\n")],
+    );
+    cli::succeed(&["lock", "--commit"], &port.seat);
+
+    let said = port.refused(&["cherry-pick", "main"]);
+
+    assert!(said.contains("stopped on a conflict (b.pic)"), "{said}");
+    assert!(!said.contains("already here"), "{said}");
+}

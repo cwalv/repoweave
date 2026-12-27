@@ -570,32 +570,6 @@ fn unsupported(repo: &Path) -> VcsError {
     }
 }
 
-/// Config every rebase rwv starts or continues is held at, whatever the
-/// operator's own config says: each of these would otherwise move refs the
-/// rebase was not asked to move (`updateRefs`), reorder or squash what it
-/// replays (`autoSquash`, `rebaseMerges`), stash and re-apply edits rwv
-/// judged absent (`autoStash`), take a backend that cannot record what it
-/// replayed (`backend`), or stop on a failed record step and retry it
-/// (`rescheduleFailedExec`). A key a git release does not know is ignored
-/// there.
-const REBASE_PINNED_CONFIG: [&str; 6] = [
-    "rebase.updateRefs=false",
-    "rebase.autoSquash=false",
-    "rebase.autoStash=false",
-    "rebase.rebaseMerges=false",
-    "rebase.backend=merge",
-    "rebase.rescheduleFailedExec=false",
-];
-
-fn rebase_config_args(kept: Option<Kept>) -> Vec<String> {
-    let mut args = derived_content_git_args(kept);
-    for pinned in REBASE_PINNED_CONFIG {
-        args.push("-c".to_owned());
-        args.push(pinned.to_owned());
-    }
-    args
-}
-
 /// Split a git `-z` stream into its records.
 ///
 /// Git terminates — rather than separates — each record under `-z`, so the

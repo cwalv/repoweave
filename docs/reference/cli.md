@@ -93,6 +93,23 @@ release it found; with no `git` it can start, it refuses with
 completions`, `rwv setup claude`, `--help`, `--version` and an external verb
 (a plugin, which rwv starts without reading a repository) run without git.
 
+### Your git settings
+
+Every git setting of yours stays in force, in a config file, in the environment or
+given with `-c` to an alias that runs `rwv`, except those that would make rwv's git
+move, delete or hide what rwv did not name. For every git rwv starts, and the gits
+that git starts in turn, rwv sets aside:
+
+- `submodule.recurse`, except where it clones, fetches or pushes, and
+  `branch.<name>.mergeOptions` for the merges it makes, and the `rebase.*` settings
+  that move refs, reorder, set edits aside or retry: they would move a submodule, a branch or
+  a file rwv did not name;
+- `diff.<driver>.textconv` and `diff.external` where rwv compares commits;
+- `core.safecrlf` where rwv records `rwv.lock` and its other files or keeps edits it
+  would discard.
+
+Hooks, signing, filters, merge drivers, line endings and names stay yours.
+
 ## Verbs
 
 Verbs are listed in workflow order, the order `rwv --help` groups them in: join a project, work, take in newer work, land, publish, recover from a stopped operation, check the weave, and configure a project. The verbs that serve scripts and agent harnesses follow under [Scripting helpers](#scripting-helpers).

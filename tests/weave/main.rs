@@ -57,6 +57,7 @@ mod removal_sweep_test;
 mod role_verb_test;
 mod root_identity_resolution_test;
 mod runtime_name_resolution_test;
+mod safecrlf_setting_test;
 mod selector_test;
 mod setup_test;
 mod submodule_recurse_setting_test;
