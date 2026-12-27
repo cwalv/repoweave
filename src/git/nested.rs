@@ -20,7 +20,7 @@ pub(super) fn removed_with(checkout: &Path) -> Result<Vec<NestedStore>, VcsError
     let gone = [checkout, own.git_dir.as_path()];
     let mut found = recorded(checkout, gone)?;
     let known: HashSet<PathBuf> = found.iter().map(|f| f.store.dir.clone()).collect();
-    for place in repositories_in(checkout)? {
+    for place in repositories_in(checkout, false)? {
         match place {
             Place::Git(dir) if known.contains(&dir) => {}
             Place::Git(dir) => found.push(read(checkout, gone, dir, false)),
@@ -259,9 +259,10 @@ pub(super) enum Place {
 }
 
 /// The directory of every repository in the files of `checkout`, ignored ones
-/// included, outermost first. A bare one that the checkout tracks as files of
-/// its own is no repository of anybody's.
-pub(super) fn repositories_in(checkout: &Path) -> Result<Vec<Place>, VcsError> {
+/// included, outermost first, with `itself_too` the empty path for `checkout`.
+/// A bare one that the checkout tracks as files of its own is no repository of
+/// anybody's.
+pub(super) fn repositories_in(checkout: &Path, itself_too: bool) -> Result<Vec<Place>, VcsError> {
     let mut found = Vec::new();
     let mut pending = VecDeque::from([PathBuf::new()]);
     while let Some(within) = pending.pop_front() {
@@ -290,7 +291,7 @@ pub(super) fn repositories_in(checkout: &Path) -> Result<Vec<Place>, VcsError> {
                 below.push(name);
             }
         }
-        if !within.as_os_str().is_empty() {
+        if itself_too || !within.as_os_str().is_empty() {
             let has = |name: &str| below.iter().any(|dir| dir == name);
             let has_git = has_link && is_repository(&store_path_in(&dir));
             if has_git {

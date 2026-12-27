@@ -1,10 +1,11 @@
 //! The facts of a thing that the weave round it tells: where its place leads,
 //! what stands on it, and what stands at a workweave's root.
 
-use super::change::{CheckoutAt, RefAt, RootAt, Thing};
+use super::change::{CheckoutAt, RefAt, RootAt, StoreAt, Thing};
 use super::facts::{Folder, Leads, ListedBy, OnRef, OnStore, PlaceOf, RootEntries, Stands};
 use super::readers::{is_same_place, takes_the_ref, Holders};
-use crate::manifest::{LockFile, Manifest};
+use super::removal::store_at;
+use crate::manifest::{LockFile, Manifest, RepoPath};
 use crate::naming::ProjectName;
 use crate::path_spelling::CanonicalPath;
 use crate::records::{BranchName, Entry, View};
@@ -239,6 +240,42 @@ fn landing_into(
     Ok(landing)
 }
 
+/// The checkouts below `root` that none of `listed` names and that are linked
+/// to a clone of the weave whose primary is `primary`, each with its store. Any
+/// other repository there, and one that doesn't read, is none of the weave's.
+pub fn checkouts_beside(
+    vcs: &dyn Vcs,
+    root: &RootAt,
+    primary: &RootAt,
+    listed: &[&Manifest],
+) -> anyhow::Result<Vec<(PathBuf, StoreAt)>> {
+    let of_a_list = |place: &RepoPath| listed.iter().any(|listed| listed.contains_repo(place));
+    let mut found = Vec::new();
+    for place in workspace::scan_member_depth_repos(&root.0) {
+        let at = CheckoutAt(root.0.join(place.as_path()));
+        if of_a_list(&place) {
+            continue;
+        }
+        let state = vcs.untouched().checkout_state(&at, None);
+        let Ok(Stands::Linked { store }) = state.map(|(state, _)| state.stands) else {
+            continue;
+        };
+        let mut clones = workspace::scan_member_depth_repos(&primary.0);
+        clones.extend(listed.iter().flat_map(|l| l.iter_repo_paths()).cloned());
+        for clone in clones {
+            let of = store_at(vcs, &primary.0.join(clone.as_path())).ok();
+            if of
+                .flatten()
+                .is_some_and(|of| is_same_place(&of.0, &store.0))
+            {
+                found.push((place.as_path().to_path_buf(), store));
+                break;
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// What stands at the root of the workweave `root` of `project`, whose weave
 /// has its primary at `primary`: a member's or the project's own folder is
 /// rwv's here, and told as the checkout it is.
@@ -259,7 +296,11 @@ pub fn root_entries(
     let marker = WorkweaveMarker::read(&root.0)?
         .with_context(|| format!("{root} carries no marker of a workweave"))?;
     let source = marker.parent().as_path();
-    let stands = crate::workweave::what_stands_at_root(&root.0, project, &manifests, Some(source))?;
+    let beside = checkouts_beside(project_vcs().as_ref(), root, primary, &manifests)?;
+    let beside: Vec<PathBuf> = beside.into_iter().map(|(place, _)| place).collect();
+    let source = Some(source);
+    let stands =
+        crate::workweave::what_stands_at_root(&root.0, project, &manifests, &beside, source)?;
     let entries = stands.into_iter().map(|at| (at.name, at.entry));
     Ok(RootEntries(entries.collect()))
 }
@@ -702,7 +743,7 @@ pub(super) mod tests {
         let manifest = Manifest::from_toml_str(&listing(LIB, "")).unwrap();
         let at_root = || {
             let source = two.primary();
-            crate::workweave::what_stands_at_root(&feat, &app(), &[&manifest], Some(&source))
+            crate::workweave::what_stands_at_root(&feat, &app(), &[&manifest], &[], Some(&source))
         };
         assert!(at_root().unwrap().iter().any(|at| !at.is_declared));
         for (dir, mode, named) in cases {

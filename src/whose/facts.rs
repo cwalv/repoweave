@@ -4,7 +4,9 @@
 //! be read, and it was read and there is nothing. The first two are
 //! [`Unread`], and only the third is an answer.
 
-use super::change::{CheckoutAt, PathAt, RefAt, RegionAt, RemoteTipAt, RootAt, StoreAt, Thing};
+use super::change::{
+    BranchAt, CheckoutAt, PathAt, RefAt, RegionAt, RemoteTipAt, RootAt, StoreAt, Thing,
+};
 use crate::naming::ProjectName;
 use crate::vcs::{CommitId, HeldAlone, RawRefName, RemoteHandle, StoppedKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -447,6 +449,7 @@ pub enum Stands {
     /// A clone where a linked checkout belongs.
     CloneInstead {
         store: StoreAt,
+        work: WorkInside,
     },
     /// A link, to something that isn't this member's checkout.
     Link {
@@ -611,6 +614,8 @@ pub struct OnRef {
     /// Those that have it checked out, or stopped in an operation that moves
     /// it in the end.
     pub checkouts: Vec<CheckoutAt>,
+    /// Those of its members that only a project's branch names.
+    pub of_its_members: Vec<BranchAt>,
     /// The live locks that pin a commit only this holds.
     pub pinned_by: Vec<(String, CommitId)>,
 }

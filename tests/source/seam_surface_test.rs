@@ -70,6 +70,13 @@ const SEAM: &[Trait] = &[
             ("recorded", Designed),
             ("store_holds", Designed),
             ("repositories_inside", Designed),
+            (
+                "work_in",
+                Extra(
+                    "whether anybody worked in one clone, asked of a clone that stands in a \
+                     checkout's place, which no walk of a folder comes by",
+                ),
+            ),
             ("record_holds", Designed),
             ("own_in_store", Designed),
             ("borrows_from", Designed),

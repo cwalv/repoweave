@@ -676,8 +676,13 @@ impl crate::vcs::Untouched for FakeVcs {
     fn repositories_inside(
         &self,
         _folder: &crate::whose::facts::Folder,
+        _itself_too: bool,
     ) -> Result<crate::whose::facts::RepositoriesInside, VcsError> {
         unsupported("repositories_inside")
+    }
+
+    fn work_in(&self, _store: &crate::whose::change::StoreAt) -> crate::whose::facts::WorkInside {
+        crate::whose::facts::WorkInside::Possible
     }
 
     fn record_holds(

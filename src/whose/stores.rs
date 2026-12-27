@@ -181,7 +181,7 @@ mod tests {
 
     fn inside(folder: &Path) -> Result<BTreeMap<CheckoutAt, Inside>, VcsError> {
         let folder = Folder(folder.to_path_buf());
-        let inside = git_vcs().untouched().repositories_inside(&folder)?;
+        let inside = git_vcs().untouched().repositories_inside(&folder, false)?;
         Ok(inside.0)
     }
 

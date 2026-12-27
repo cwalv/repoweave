@@ -8,8 +8,8 @@ use super::change::{
     RemoteTipAt, RootAt, StoreAt, Thing, Words,
 };
 use super::facts::{
-    Facts, Folder, Landed, LastWrote, OnlyHere, Parts, PathTexts, Stands, Texts, WouldWrite,
-    Written,
+    Facts, Folder, Landed, LastWrote, OnlyHere, Parts, PathTexts, Stands, Texts, WorkInside,
+    WouldWrite, Written,
 };
 use super::parts::ProjectFiles;
 use super::readers::{checkout_state, texts, Belongs, Holders};
@@ -316,7 +316,7 @@ fn exists(at: &Path) -> anyhow::Result<bool> {
 }
 
 /// The store of the clone at `dir`, `None` where none stands there.
-fn store_at(vcs: &dyn Vcs, dir: &Path) -> Result<Option<StoreAt>, VcsError> {
+pub(super) fn store_at(vcs: &dyn Vcs, dir: &Path) -> Result<Option<StoreAt>, VcsError> {
     let at = CheckoutAt(dir.to_path_buf());
     let (state, _) = vcs.untouched().checkout_state(&at, None)?;
     Ok(match state.stands {
@@ -332,18 +332,26 @@ fn records_of(views: &Views, asked: &Asked) -> anyhow::Result<View> {
 }
 
 /// The place of the project, of every member the primary or the workweave
-/// itself lists, and of every repository that stands where one could.
+/// itself lists, and of every other checkout linked to a clone of the weave's.
 fn checkouts_below(asked: &Asked, root: &RootAt) -> anyhow::Result<Vec<CheckoutGoes>> {
     let own = project_rel_dir(asked.project);
     let manifest = |root: &Path| Manifest::from_path(&root.join(&own).join(Manifest::FILE_NAME));
     let mut places = BTreeSet::from([own.clone()]);
-    let listed = [manifest(&asked.primary.0)?];
-    for manifest in listed.into_iter().chain(manifest(&root.0).ok()) {
-        places.extend(manifest.iter_repo_paths().map(|path| path.as_path()));
-    }
-    let standing = crate::workspace::scan_member_depth_repos(&root.0);
-    places.extend(standing.iter().map(|path| path.as_path()));
-    let mut found = Vec::new();
+    let listed: Vec<Manifest> = [manifest(&asked.primary.0)?]
+        .into_iter()
+        .chain(manifest(&root.0).ok())
+        .collect();
+    let listed: Vec<&Manifest> = listed.iter().collect();
+    let members = listed.iter().flat_map(|listed| listed.iter_repo_paths());
+    places.extend(members.map(|path| path.as_path().to_path_buf()));
+    let beside = weave::checkouts_beside(asked.vcs, root, asked.primary, &listed)?;
+    let mut found: Vec<CheckoutGoes> = beside
+        .into_iter()
+        .map(|(place, of)| CheckoutGoes {
+            at: CheckoutAt(root.0.join(place)),
+            of,
+        })
+        .collect();
     for place in places {
         let at = CheckoutAt(root.0.join(&place));
         let clone = asked.primary.0.join(&place);
@@ -359,6 +367,7 @@ fn checkouts_below(asked: &Asked, root: &RootAt) -> anyhow::Result<Vec<CheckoutG
             found.push(CheckoutGoes { at, of });
         }
     }
+    found.sort_by(|a, b| a.at.cmp(&b.at));
     Ok(found)
 }
 
@@ -398,7 +407,8 @@ struct Reader<'a> {
 
 impl Removal {
     /// Every fact its lines are judged by, read with all of it going. What
-    /// can't be read is told so for the one thing it is asked of.
+    /// can't be read is told so for the one thing it is asked of, and so is a
+    /// folder closed to its owner: whoever goes by these facts opens it first.
     pub fn facts(&self, views: &Views, asked: &Asked) -> Facts {
         let changes = self.changes();
         let going = changes.iter().filter(|change| change.lets_go());
@@ -410,8 +420,12 @@ impl Removal {
             let found = weave::root_entries(root, asked.project, asked.primary);
             reader.facts.root_entries.take(root.clone(), found);
         }
+        let is_a_checkouts = |at: &Path| self.checkouts.iter().any(|goes| goes.at.0 == at);
         for entry in self.entries() {
-            reader.repositories_in(&Folder(entry.root.0.join(&entry.name)));
+            let folder = Folder(entry.root.0.join(&entry.name));
+            if !is_a_checkouts(&folder.0) {
+                reader.repositories_in(&folder, true);
+            }
         }
         reader.branches_go(self, records_of(views, asked));
         reader.facts
@@ -484,12 +498,12 @@ impl<'a> Reader<'a> {
             Stands::Linked { store } | Stands::LinkedElsewhere { store } => {
                 self.texts_of(at);
                 self.only_here(&Thing::Checkout(at.clone()), store);
-                self.repositories_in(&folder);
+                self.repositories_in(&folder, false);
             }
-            Stands::CloneInstead { store } | Stands::HomeOf { store } => {
+            Stands::CloneInstead { store, work } => {
                 self.texts_of(at);
-                self.clone_goes(store, at);
-                self.repositories_in(&folder);
+                self.clone_goes(store, at, *work);
+                self.repositories_in(&folder, false);
             }
             Stands::Missing { .. } | Stands::Link { .. } => {
                 let beside = self.beside.clone();
@@ -502,7 +516,7 @@ impl<'a> Reader<'a> {
                     self.commits_of(store);
                 }
             }
-            Stands::StoreGone { .. } | Stands::NoRepository => {}
+            Stands::HomeOf { .. } | Stands::StoreGone { .. } | Stands::NoRepository => {}
         }
     }
 
@@ -593,20 +607,22 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn clone_goes(&mut self, store: &StoreAt, home: &CheckoutAt) {
+    fn clone_goes(&mut self, store: &StoreAt, home: &CheckoutAt, work: WorkInside) {
         let asked = self.asked;
         let own = super::stores::own_in_store(asked.vcs, store, &self.per_weave);
         self.facts.own_in_store.take(store.clone(), own);
-        self.commits_of(store);
+        if !work.is_none() {
+            self.commits_of(store);
+        }
         let (primary, but) = (asked.primary, Some(asked.project));
         let on_it = |of: &Holders| weave::on_store(asked.vcs, of, home, primary, but);
         let on_it = self.in_store(store, on_it);
         self.facts.on_store.take(store.clone(), on_it);
     }
 
-    fn repositories_in(&mut self, folder: &Folder) {
+    fn repositories_in(&mut self, folder: &Folder, itself_too: bool) {
         let vcs = self.asked.vcs;
-        let read = vcs.untouched().repositories_inside(folder);
+        let read = vcs.untouched().repositories_inside(folder, itself_too);
         let found = read.as_ref().map(|found| found.0.clone());
         let found = found.unwrap_or_default();
         self.facts.inside.take(folder.clone(), read);
@@ -621,7 +637,7 @@ impl<'a> Reader<'a> {
                 continue;
             }
             if inside.store_is_inside {
-                self.clone_goes(&inside.store, &at);
+                self.clone_goes(&inside.store, &at, inside.work);
             } else {
                 self.only_here(&Thing::Checkout(at), &inside.store);
             }
@@ -649,7 +665,13 @@ impl<'a> Reader<'a> {
         let project = project_dir(&self.asked.primary.0, self.asked.project);
         let project = store_at(self.asked.vcs, &project).ok().flatten();
         for at in refs {
-            let read = self.on_ref(at, &locks, &records, project.as_ref());
+            let mut read = self.on_ref(at, &locks, &records, project.as_ref());
+            if let (Ok(on_it), RefAt::Branch(own)) = (&mut read, at) {
+                if Some(&own.store) == project.as_ref() {
+                    let all = plan.branches.iter().map(|goes| goes.at.clone());
+                    on_it.of_its_members = all.filter(|at| at != own).collect();
+                }
+            }
             self.facts.on_ref.take(at.clone(), read);
         }
         for (at, lands_into) in &landing {
@@ -946,23 +968,65 @@ mod tests {
     }
 
     #[test]
-    fn a_clone_at_a_members_depth_stays_told_as_one_in_a_checkouts_place() {
+    fn beside_the_checkouts_one_linked_to_a_clone_of_the_weave_is_a_checkout_and_no_other() {
         let two = Two::new();
         let declares = "[workweave]\ndisposable = [\"scratch\"]\n";
         let seats = two.feat().join("projects/app");
         commit(&seats, "rwv.toml", &listing(LIB, declares));
-        let clone = two.feat().join("scratch/some/clone");
-        std::fs::create_dir_all(&clone).unwrap();
-        git(&clone, &["init", "-q", "--initial-branch=main"]);
-        commit(&clone, "a", "a\n");
+        let elsewhere = two.primary().with_file_name("elsewhere");
+        let clones = ["scratch/some/clone", "github/acme/clone"].map(|at| two.feat().join(at));
+        for clone in clones.iter().chain([&elsewhere]) {
+            std::fs::create_dir_all(clone).unwrap();
+            git(clone, &["init", "-q", "--initial-branch=main"]);
+            commit(clone, "a", "a\n");
+        }
+        let linked = |of: &Path, name: &str| {
+            let at = two.feat().join("github/acme").join(name);
+            let add = ["worktree", "add", "-q", "--detach", at.to_str().unwrap()];
+            git(of, &add);
+            at
+        };
+        let ours = linked(&two.lib(), "second");
+        let theirs = linked(&elsewhere, "theirs");
+        let broken = two.feat().join("github/acme/broken");
+        std::fs::create_dir_all(&broken).unwrap();
+        write(&broken, ".git", "gitdir: /nowhere\n");
+
         let (plan, facts) = planned(&two);
-        assert!(plan.checkouts.iter().any(|goes| goes.at.0 == clone));
+        let checkouts: Vec<PathBuf> = plan.checkouts.iter().map(|c| c.at.0.clone()).collect();
+        let places = [two.feat().join(LIB), ours, two.feat().join("projects/app")];
+        assert_eq!(checkouts, places);
+        assert!(is_same_place(
+            &plan.checkouts[1].of.0,
+            &two.lib().join(".git")
+        ));
+        let told = |of: &str| {
+            let folder = Folder(two.feat().join(of));
+            let inside = &facts.inside.of(&folder).unwrap().0;
+            inside.keys().map(|at| at.0.clone()).collect::<Vec<_>>()
+        };
         assert!(plan.entries.contains(&"scratch".to_owned()));
-        let state = facts.state.of(&CheckoutAt(clone)).unwrap();
-        assert!(
-            matches!(state.stands, Stands::CloneInstead { .. }),
-            "{state:?}"
-        );
+        assert_eq!(told("scratch"), [clones[0].clone()]);
+        for (name, at) in [("clone", &clones[1]), ("theirs", &theirs)] {
+            let name = format!("github/acme/{name}");
+            assert!(plan.entries.contains(&name), "{:?}", plan.entries);
+            assert_eq!(told(&name), std::slice::from_ref(at));
+        }
+    }
+
+    #[test]
+    fn a_projects_branch_is_told_with_those_of_its_members() {
+        let two = Two::new();
+        let (plan, facts) = planned(&two);
+        let of_its_members = |goes: &BranchGoes| {
+            let at = RefAt::Branch(goes.at.clone());
+            facts.on_ref.of(&at).unwrap().of_its_members.clone()
+        };
+        let [project, member] = &plan.branches[..] else {
+            panic!("{:?}", plan.branches)
+        };
+        assert_eq!(of_its_members(project), std::slice::from_ref(&member.at));
+        assert_eq!(of_its_members(member), []);
     }
 
     #[test]
@@ -981,9 +1045,20 @@ mod tests {
                 commit(&nest, "mine", "mine\n");
             }
         }
+        let home = two.feat().join(LIB);
+        let beside = two.feat().join("github/acme/moved");
+        std::fs::rename(&home, &beside).unwrap();
+        git(
+            &two.feat(),
+            &["clone", "-q", two.lib().to_str().unwrap(), LIB],
+        );
+        let away = ["config", "remote.origin.url", "ssh://127.0.0.1:1/x"];
+        git(&home, &away);
         let (_, facts) = planned(&two);
+        let state = facts.state.of(&CheckoutAt(home.clone())).unwrap();
+        assert!(matches!(&state.stands, Stands::CloneInstead { work, .. } if work.is_none()));
         let asked: BTreeSet<&StoreAt> = facts.at_remote.asked().map(|at| &at.store).collect();
-        let worked = app.join("worked/.git");
+        let worked = beside.join("worked/.git");
         let asked: Vec<bool> = asked
             .iter()
             .map(|store| is_same_place(&store.0, &worked))

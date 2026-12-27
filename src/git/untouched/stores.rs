@@ -19,7 +19,10 @@ use crate::whose::facts::{
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-pub(super) fn repositories_inside(folder: &Path) -> Result<RepositoriesInside, VcsError> {
+pub(super) fn repositories_inside(
+    folder: &Path,
+    itself_too: bool,
+) -> Result<RepositoriesInside, VcsError> {
     let mut found = RepositoriesInside::default();
     let stands = metadata_of(folder)?;
     let stands = stands.ok_or_else(|| VcsError::unreadable(folder, "no folder stands there"))?;
@@ -41,13 +44,13 @@ pub(super) fn repositories_inside(folder: &Path) -> Result<RepositoriesInside, V
             _ => {}
         }
     }
-    let places = repositories_in(folder)?;
+    let places = repositories_in(folder, itself_too)?;
     let mut submodules = submodules_of(folder)?;
     // What lies in one that doesn't read may be a submodule of it.
     let mut unread = Vec::new();
     for place in &places {
         if let Place::Git(dir) = place {
-            let at = folder.join(dir);
+            let at = below(folder, dir);
             match store_read_at(&at) {
                 Some(_) => submodules.extend(submodules_of(&at)?),
                 None => unread.push(at),
@@ -57,13 +60,13 @@ pub(super) fn repositories_inside(folder: &Path) -> Result<RepositoriesInside, V
     for place in places {
         let (at, reads, store) = match place {
             Place::Git(dir) => {
-                let at = folder.join(dir);
+                let at = below(folder, &dir);
                 let store = store_read_at(&at);
                 let named = store.clone().unwrap_or_else(|| store_path_in(&at));
                 (at, store.is_some(), named)
             }
             Place::Jj(dir) => {
-                let at = folder.join(dir);
+                let at = below(folder, &dir);
                 let store = jj_store_of(&at).unwrap_or_else(|_| at.join(".jj"));
                 (at, false, store)
             }
@@ -111,6 +114,14 @@ pub(super) fn repositories_inside(folder: &Path) -> Result<RepositoriesInside, V
     Ok(found)
 }
 
+/// `folder` itself where `path` names nothing below it.
+fn below(folder: &Path, path: &Path) -> PathBuf {
+    match path.as_os_str().is_empty() {
+        true => folder.to_path_buf(),
+        false => folder.join(path),
+    }
+}
+
 /// The store of the checkout at `at`, `None` where that doesn't read: reading
 /// it for itself tells why.
 fn store_read_at(at: &Path) -> Option<PathBuf> {
@@ -122,7 +133,7 @@ fn store_read_at(at: &Path) -> Option<PathBuf> {
 
 /// Cloning brings tags, so one that only names a commit is no work in a clone.
 /// In a submodule it counts as work, and its remotes are asked.
-fn work_in(store: &Path, is_submodule: bool) -> WorkInside {
+pub(super) fn work_in(store: &Path, is_submodule: bool) -> WorkInside {
     let at = GitVcs::work_dir_for_store(store);
     if !GitVcs::holds_only_what_it_fetched_at(&at, !is_submodule).unwrap_or(false) {
         return WorkInside::Possible;

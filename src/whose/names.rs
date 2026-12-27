@@ -5,7 +5,7 @@ use super::change::{
     RemoteDeed, RemoteTipAt, StoreAt, Thing,
 };
 use super::facts::{AtRemote, CommitAt, EverOurs, Landed, LastWrote, Stands, Written};
-use super::{Doubt, Found, Hold, List, Noted, Persons, Verdict};
+use super::{Doubt, Found, Hold, List, Noted, Persons};
 use crate::vcs::{CommitId, HeldAlone, HeldKind, RestorePointMark};
 
 impl List<'_> {
@@ -126,6 +126,17 @@ impl List<'_> {
                 found.held.push(Hold::LandsIntoIt(branch.clone()));
             }
         }
+        for branch in &on_it.of_its_members {
+            let at = RefAt::Branch(branch.clone());
+            let mut lines = self.changes.iter();
+            let goes = lines.any(|change| {
+                matches!(change, Change::Ref(gone, RefDeed::Goes) if *gone == at)
+                    && !self.verdict(change).holds()
+            });
+            if !goes {
+                found.held.push(Hold::NamesOneThatStays(branch.clone()));
+            }
+        }
         for checkout in &on_it.checkouts {
             if !self.going.contains(&Thing::Checkout(checkout.clone())) {
                 found.held.push(Hold::StandsOnIt(checkout.clone()));
@@ -243,12 +254,7 @@ impl List<'_> {
                     matches!(change, Change::Ref(RefAt::Branch(branch), RefDeed::Goes)
                         if branch.branch == *name)
                 });
-                let stays = |change: &Change| {
-                    matches!(
-                        self.verdict(change),
-                        Verdict::Held { .. } | Verdict::Unknown(_)
-                    )
-                };
+                let stays = |change: &Change| self.verdict(change).holds();
                 let all_go = its_lines.clone().count() > 0 && !its_lines.any(stays);
                 if !all_go {
                     found.held.push(Hold::ItsBranchStays(name.clone()));
@@ -304,7 +310,7 @@ mod tests {
     use super::super::change::{BranchAt, Region, RegionAt, Words};
     use super::super::facts::{Facts, OnRef, StartedBy, WrittenBy};
     use super::super::fixture::*;
-    use super::super::Kept;
+    use super::super::{Kept, Verdict};
     use super::*;
     use crate::manifest::RepoPath;
     use crate::vcs::{BackupName, RawRefName, RemoteHandle, StoppedKind};
@@ -405,6 +411,7 @@ mod tests {
         let mut facts = landed(&feat);
         let on_it = OnRef {
             beside: BTreeSet::new(),
+            of_its_members: Vec::new(),
             landing_into_it: vec![name("child")],
             checkouts: vec![app()],
             pinned_by: vec![("web-app main".to_owned(), commit(COMMIT))],
@@ -439,6 +446,52 @@ mod tests {
             super::super::judge(&facts, &child_goes_too, &no_word())[0],
             went_into_main(&feat)
         );
+    }
+
+    #[test]
+    fn a_projects_branch_and_its_record_stay_while_a_branch_of_a_member_does() {
+        let of = |place: &str| {
+            let store = StoreAt(PathBuf::from(place));
+            let branch = name("feat");
+            BranchAt { store, branch }
+        };
+        let (own, app, lib) = (
+            of("/w/projects/p/.git"),
+            of("/w/app/.git"),
+            of("/w/lib/.git"),
+        );
+        let at = |branch: &BranchAt| RefAt::Branch(branch.clone());
+        let mut facts = landed(&at(&own));
+        let beside = [&own, &app, &lib].map(|branch| Thing::Ref(at(branch)));
+        let on_it = OnRef {
+            beside: beside.into(),
+            ..OnRef::default()
+        };
+        for member in [&app, &lib] {
+            facts.on_ref.read(at(member), on_it.clone());
+            let landed = Landed::Into(name("main"));
+            facts.landed.read(at(member), landed);
+        }
+        let of_its_members = vec![app.clone(), lib.clone()];
+        let on_it = OnRef {
+            of_its_members,
+            ..on_it
+        };
+        facts.on_ref.read(at(&own), on_it);
+        let line = |branch| change(&at(branch), RefDeed::Goes);
+        let all = [line(&own), line(&app), line(&lib), branch_record("feat")];
+        let judged = |facts: &Facts, list: &[Change]| super::super::judge(facts, list, &no_word());
+        let gone = [&own, &app, &lib].map(|branch| went_into_main(&at(branch)));
+        assert_eq!(judged(&facts, &all)[..3], gone);
+        assert_eq!(judged(&facts, &all)[3], Verdict::Free);
+
+        let stays = |branch: &BranchAt| held([Hold::NamesOneThatStays(branch.clone())]);
+        assert_eq!(judged(&facts, &[line(&own), line(&lib)])[0], stays(&app));
+        facts.landed.read(at(&lib), not_landed());
+        let verdicts = judged(&facts, &all);
+        assert_eq!(verdicts[0], stays(&lib));
+        assert_eq!(verdicts[1], went_into_main(&at(&app)));
+        assert_eq!(verdicts[3], held([Hold::ItsBranchStays(name("feat"))]));
     }
 
     fn remote_branch() -> RemoteBranchAt {

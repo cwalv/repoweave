@@ -595,7 +595,7 @@ impl List<'_> {
             (_, EntryDeed::WritesOver | EntryDeed::TakenIn) => found.held.push(hold),
             (RootEntry::Disposable | RootEntry::ToolOutput, EntryDeed::GoesWithItsRoot) => {
                 found.named.push(Noted::EntryGoes(at.clone()));
-                self.repositories_go_with_their_workweave(found, &Folder(path))?;
+                self.repositories_go_with_their_workweave(found, &Folder(path), false)?;
             }
             (_, EntryDeed::Goes | EntryDeed::GoesWithItsRoot) => {
                 if word {
@@ -603,7 +603,7 @@ impl List<'_> {
                 } else {
                     found.held.push(hold);
                 }
-                self.repositories_go_with_their_workweave(found, &Folder(path))?;
+                self.repositories_go_with_their_workweave(found, &Folder(path), word)?;
             }
         }
         Ok(())
@@ -2054,6 +2054,59 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_word_for_an_entry_covers_a_repository_in_it_that_is_told_without_the_word() {
+        use super::super::change::StoreAt;
+        use super::super::facts::{Inside, WorkInside};
+        let tools = CheckoutAt(root().0.join("it/tools"));
+        let of_the_entry = |what| {
+            let mut facts = at_the_root(what);
+            let inside = Inside {
+                store: StoreAt(tools.0.join(".git")),
+                store_is_inside: true,
+                submodule: false,
+                work: WorkInside::OnlyFetched {
+                    from_a_folder_here: false,
+                },
+            };
+            let inside = RepositoriesInside([(tools.clone(), inside)].into());
+            facts.inside.read(Folder(root().0.join("it")), inside);
+            let mine = differing([("a", whole("", "", "mine"))]);
+            facts.texts.read(tools.clone(), mine);
+            facts
+        };
+        let edited = PathAt::new(&tools, "a");
+        let holds = Hold::Inside(
+            tools.clone(),
+            vec![Hold::Edit {
+                at: edited.clone(),
+                seen: Seen::Untracked,
+            }],
+        );
+        let goes = || Change::Entry(entry("it"), EntryDeed::GoesWithItsRoot);
+        let undeclared = of_the_entry(RootEntry::Undeclared);
+        assert_eq!(
+            one(&undeclared, goes(), &no_word()),
+            held([
+                Hold::Entry(entry("it"), RootEntry::Undeclared),
+                holds.clone()
+            ])
+        );
+        assert_eq!(
+            one(&undeclared, goes(), &word_for_the_entry()),
+            named([
+                Noted::EntryGoesForGood(entry("it")),
+                Noted::GoesForGood(Persons::Edit(edited)),
+                Noted::CloneGoes(tools.clone()),
+            ])
+        );
+        let disposable = of_the_entry(RootEntry::Disposable);
+        assert_eq!(
+            one(&disposable, goes(), &word_for_the_entry()),
+            held([holds])
+        );
     }
 
     #[test]

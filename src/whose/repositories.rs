@@ -7,7 +7,7 @@ use super::change::{
 use super::facts::{
     unread, AtPath, AtRemote, BranchMoved, CheckoutState, CommitAt, Folder, Inside, Landed, Leads,
     MovedBy, OwnInStore, Parts, PathTexts, PlaceOf, RepositoriesInside, Standing, Stands,
-    StartedBy, Versions, WhyUnread,
+    StartedBy, Versions, WhyUnread, WorkInside,
 };
 use super::files::Manner;
 use super::{Doubt, Found, Hold, Kept, List, Noted, Persons};
@@ -269,9 +269,9 @@ impl List<'_> {
         let with_all = leaving == Leaving::WithItsWorkweave;
         match &state.stands {
             Stands::Linked { .. } => {}
-            Stands::CloneInstead { store } if with_all => {
+            Stands::CloneInstead { store, work } if with_all => {
                 self.place(found, at, false)?;
-                self.clone_goes(found, at, store, leaving, false);
+                self.clone_goes(found, at, store, leaving, *work);
                 return Ok(());
             }
             Stands::LinkedElsewhere { store } if with_all => {
@@ -308,7 +308,7 @@ impl List<'_> {
         }
         let files = self.files_go_with_their_folder(found, at, leaving);
         found.note(files);
-        let inside = self.repositories_go(found, &Folder(at.0.clone()), leaving);
+        let inside = self.repositories_go(found, &Folder(at.0.clone()), leaving, false);
         found.note(inside);
         let word = self.words.commits_on_no_branch_in.contains(at);
         self.commits_only_here(found, &Thing::Checkout(at.clone()), word)
@@ -331,17 +331,21 @@ impl List<'_> {
             found.held.push(Hold::Locked { reason });
         }
         self.working_tree_goes(found, &folder, at, leaving, false);
-        let inside = self.repositories_go(found, &folder, leaving);
+        let inside = self.repositories_go(found, &folder, leaving, false);
         found.note(inside);
         let commits = self.commits_only_here(found, &Thing::Checkout(at.clone()), false);
         found.note(commits);
-        for kept in std::mem::take(&mut found.kept) {
-            found.held.push(match kept {
-                Kept::Persons(Persons::Commit(held, commit)) => Hold::Commit(held, commit),
-                _ => Hold::LinkedElsewhere {
-                    at: at.clone(),
-                    store: store.clone(),
-                },
+        let kept = std::mem::take(&mut found.kept);
+        let stays = !found.held.is_empty() || !kept.is_empty();
+        for kept in kept {
+            if let Kept::Persons(Persons::Commit(held, commit)) = kept {
+                found.held.push(Hold::Commit(held, commit));
+            }
+        }
+        if stays {
+            found.held.push(Hold::LinkedElsewhere {
+                at: at.clone(),
+                store: store.clone(),
             });
         }
         found.named.push(Noted::CloneElsewhere(store.clone()));
@@ -419,10 +423,12 @@ impl List<'_> {
             found.held.push(Hold::Stopped(stopped));
         }
         for store in &record.submodule_stores {
-            let word = CheckoutAt(store.0.clone());
-            let word = self.words.repositories_inside.contains(&word);
-            let part = self.stores_commits_go(found, store, word);
-            found.note(part);
+            let at = CheckoutAt(store.0.clone());
+            let word = self.words.repositories_inside.contains(&at);
+            let mut its = Found::default();
+            let part = self.stores_commits_go(&mut its, store, word);
+            its.note(part);
+            found.note_inside(&at, its);
         }
         if record.staged.is_empty() && record.commits.is_empty() && record.own_refs.is_empty() {
             found.named.push(Noted::RecordGoes(at.clone()));
@@ -477,8 +483,9 @@ impl List<'_> {
         &self,
         found: &mut Found,
         folder: &Folder,
+        word: bool,
     ) -> Result<(), Doubt> {
-        self.repositories_go(found, folder, Leaving::WithItsWorkweave)
+        self.repositories_go(found, folder, Leaving::WithItsWorkweave, word)
     }
 
     fn repositories_go(
@@ -486,18 +493,22 @@ impl List<'_> {
         found: &mut Found,
         folder: &Folder,
         leaving: Leaving,
+        word: bool,
     ) -> Result<(), Doubt> {
         for (at, inside) in &self.facts.inside.of(folder)?.0 {
+            let word = word || self.words.repositories_inside.contains(at);
+            let mut its = Found::default();
             if inside.work.is_none() {
-                let word = self.words.repositories_inside.contains(at);
-                let edits = self.edits_hold(found, at, word);
-                found.note(edits);
-                found.named.push(Noted::CloneGoes(at.clone()));
+                let edits = self.edits_hold(&mut its, at, word);
+                its.note(edits);
             } else if leaving == Leaving::WithItsWorkweave {
-                self.repository_goes_with_its_workweave(found, folder, at, inside);
+                self.repository_goes_with_its_workweave(&mut its, folder, at, inside, word);
             } else {
                 found.held.push(Hold::Clone(at.clone()));
+                continue;
             }
+            its.named.push(Noted::CloneGoes(at.clone()));
+            found.note_inside(at, its);
         }
         Ok(())
     }
@@ -508,34 +519,41 @@ impl List<'_> {
         folder: &Folder,
         at: &CheckoutAt,
         inside: &Inside,
+        word: bool,
     ) {
         let leaving = Leaving::WithItsWorkweave;
-        let word = self.words.repositories_inside.contains(at);
         if inside.store_is_inside {
             self.clone_goes_alone(found, folder, at, &inside.store, leaving, word);
+            let commits = self.stores_commits_go(found, &inside.store, word);
+            found.note(commits);
         } else {
             self.working_tree_goes(found, folder, at, leaving, word);
             let commits = self.commits_only_here(found, &Thing::Checkout(at.clone()), word);
             found.note(commits);
         }
-        found.named.push(Noted::CloneGoes(at.clone()));
     }
 
-    /// A clone and every repository inside it.
+    /// A clone and every repository inside it, by no word. `work` is what was
+    /// done in it.
     fn clone_goes(
         &self,
         found: &mut Found,
         home: &CheckoutAt,
         store: &StoreAt,
         leaving: Leaving,
-        word: bool,
+        work: WorkInside,
     ) {
         let folder = Folder(home.0.clone());
-        self.clone_goes_alone(found, &folder, home, store, leaving, word);
-        let inside = self.repositories_go(found, &folder, leaving);
+        self.clone_goes_alone(found, &folder, home, store, leaving, false);
+        if !work.is_none() {
+            let commits = self.stores_commits_go(found, store, false);
+            found.note(commits);
+        }
+        let inside = self.repositories_go(found, &folder, leaving, false);
         found.note(inside);
     }
 
+    /// But for its commits.
     fn clone_goes_alone(
         &self,
         found: &mut Found,
@@ -554,8 +572,6 @@ impl List<'_> {
             Ok(own) => found.held.push(Hold::OwnInStore(own.clone())),
             Err(unread) => found.unknown.push(unread.into()),
         }
-        let commits = self.stores_commits_go(found, store, word);
-        found.note(commits);
         let standing = self.what_stands_on(found, store, Some(folder));
         found.note(standing);
     }
@@ -668,7 +684,7 @@ impl List<'_> {
             }
             StoreDeed::Goes { home, leaving } => {
                 self.place(found, home, false)?;
-                self.clone_goes(found, home, at, *leaving, false);
+                self.clone_goes(found, home, at, *leaving, WorkInside::Possible);
                 Ok(())
             }
         }
@@ -732,7 +748,7 @@ fn everything(_: Option<&Region>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::change::{Change, RecordDeed, RefDeed, Words};
-    use super::super::facts::{Facts, GoneRecord, ListedBy, OnRef, OnStore, OnlyHere, WorkInside};
+    use super::super::facts::{Facts, GoneRecord, ListedBy, OnRef, OnStore, OnlyHere};
     use super::super::fixture::*;
     use super::super::{Doubt, Kept, Seen, Verdict};
     use super::*;
@@ -1184,7 +1200,10 @@ mod tests {
             one(&facts, goes(Leaving::WithItsWorkweave), &no_word()),
             held([
                 Hold::Stopped(StoppedKind::Search),
-                Hold::Commit(mine.clone(), id.clone())
+                Hold::Inside(
+                    CheckoutAt(submodule.0.clone()),
+                    vec![Hold::Commit(mine.clone(), id.clone())]
+                )
             ])
         );
         let word = Words {
@@ -1206,6 +1225,7 @@ mod tests {
         );
         let clone = Stands::CloneInstead {
             store: clones_store(),
+            work: WorkInside::Possible,
         };
         assert_eq!(
             one(&standing(clone), record_goes(), &no_word()),
@@ -1295,6 +1315,10 @@ mod tests {
 
     fn inside() -> CheckoutAt {
         app().inside("clone")
+    }
+
+    fn held_inside<const N: usize>(by: [Hold; N]) -> Verdict {
+        held([Hold::Inside(inside(), by.into())])
     }
 
     fn clones_store() -> StoreAt {
@@ -1465,7 +1489,7 @@ mod tests {
                 .read(inside(), differing([("a", whole("old", "old", "mine"))]));
             assert_eq!(
                 one(&facts, goes(Leaving::WithItsWorkweave), &no_word()),
-                held([Hold::Edit {
+                held_inside([Hold::Edit {
                     at: PathAt::new(&inside(), "a"),
                     seen: Seen::Changed
                 }])
@@ -1518,7 +1542,7 @@ mod tests {
         let edited = PathAt::new(&inside(), "a");
         assert_eq!(
             one(&facts, goes(Leaving::WithItsWorkweave), &no_word()),
-            held([
+            held_inside([
                 Hold::Edit {
                     at: edited.clone(),
                     seen: Seen::Changed
@@ -1560,7 +1584,7 @@ mod tests {
         at_the_remote(&mut facts, &clones_store(), &id, silent);
         assert_eq!(
             one(&facts, deleted(), &no_word()),
-            held([Hold::Unconfirmed {
+            held_inside([Hold::Unconfirmed {
                 held: mine.clone(),
                 commit: id.clone(),
                 no_answer: vec![origin]
@@ -1599,7 +1623,7 @@ mod tests {
         );
         assert_eq!(
             one(&facts, deleted(), &no_word()),
-            held([Hold::Stopped(StoppedKind::Replay), Hold::Commit(alone, id)])
+            held_inside([Hold::Stopped(StoppedKind::Replay), Hold::Commit(alone, id)])
         );
     }
 
@@ -1648,7 +1672,7 @@ mod tests {
         );
         assert_eq!(
             one(&facts, goes(Leaving::WithItsWorkweave), &every_word()),
-            held([
+            held_inside([
                 Hold::Stopped(StoppedKind::Replay),
                 Hold::StandsOnIt(elsewhere)
             ])
@@ -1690,9 +1714,14 @@ mod tests {
             super::super::facts::Integration::WasOn,
             None,
         );
+        let its_clone = || Hold::LinkedElsewhere {
+            at: app(),
+            store: clones_store(),
+        };
         let edits = [
             edit("Cargo.lock", Seen::Changed),
             edit("mine", Seen::Untracked),
+            its_clone(),
         ];
 
         let mut commits = linked_elsewhere();
@@ -1703,7 +1732,8 @@ mod tests {
         });
         let only_here = beside_app(tips.clone());
         commits.only_here.read(Thing::Checkout(app()), only_here);
-        let tips = tips.map(|(held, commit)| Hold::Commit(held, commit));
+        let [on_none, of_one] = tips.map(|(held, commit)| Hold::Commit(held, commit));
+        let tips = [on_none, of_one, its_clone()];
 
         let mut busy = linked_elsewhere();
         let standing = Stands::LinkedElsewhere {
@@ -1714,7 +1744,11 @@ mod tests {
             ..locked(stopped(StartedBy::ThePerson))
         };
         busy.state.read(app(), its_state);
-        let stops = [lock_holds(), Hold::Stopped(StoppedKind::Replay)];
+        let stops = [
+            lock_holds(),
+            Hold::Stopped(StoppedKind::Replay),
+            its_clone(),
+        ];
 
         for word in [no_word(), every_word(), word_for_edits()] {
             assert_eq!(one(&generated, going(), &word), held(edits.clone()));
@@ -1754,6 +1788,7 @@ mod tests {
         empty_clone(&mut facts, &app(), &clones_store());
         let instead = Stands::CloneInstead {
             store: clones_store(),
+            work: WorkInside::Possible,
         };
         facts.state.read(app(), state(instead));
         facts
@@ -1786,11 +1821,37 @@ mod tests {
             assert_eq!(
                 one(&facts, deleted(), &word),
                 held([
+                    Hold::StandsOnIt(elsewhere.clone()),
                     Hold::Commit(mine.clone(), id.clone()),
-                    Hold::StandsOnIt(elsewhere.clone())
                 ])
             );
         }
+    }
+
+    #[test]
+    fn a_clone_nobody_worked_in_is_asked_about_no_commit_in_a_checkouts_place_either() {
+        let (mine, id) = on_a_branch(COMMIT);
+        let with = |work| {
+            let mut facts = a_clone_instead();
+            let store = clones_store();
+            let its_state = state(Stands::CloneInstead { store, work });
+            facts.state.read(app(), its_state);
+            let there = beside_app([(mine.clone(), id.clone())]);
+            facts.only_here.read(Thing::Store(clones_store()), there);
+            facts
+        };
+        let fetched = |from_a_folder_here| WorkInside::OnlyFetched { from_a_folder_here };
+        let deleted = || goes(Leaving::WithItsWorkweave);
+        let mut edited = with(fetched(false));
+        assert_eq!(one(&edited, deleted(), &no_word()), Verdict::Free);
+        let unasked = one(&with(fetched(true)), deleted(), &no_word());
+        assert_eq!(doubts(unasked).len(), 1);
+        let changed = whole("old", "old", "mine");
+        edited.texts.read(app(), differing([("a", changed)]));
+        assert_eq!(
+            one(&edited, deleted(), &every_word()),
+            held([edit("a", Seen::Changed)])
+        );
     }
 
     #[test]

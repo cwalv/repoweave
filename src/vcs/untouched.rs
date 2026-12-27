@@ -4,7 +4,7 @@ use super::{CommitId, HeldAlone, RawRefName, StoreView, VcsError};
 use crate::op_state::OpId;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
-    BranchMoved, CheckoutState, Folder, OwnInStore, PathTexts, RepositoriesInside,
+    BranchMoved, CheckoutState, Folder, OwnInStore, PathTexts, RepositoriesInside, WorkInside,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -37,9 +37,16 @@ pub trait Untouched {
     fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError>;
 
     /// Every repository in the files of `folder`, ignored parts too, and every
-    /// submodule's store that goes with it and has no checkout there. A link is
-    /// not followed.
-    fn repositories_inside(&self, folder: &Folder) -> Result<RepositoriesInside, VcsError>;
+    /// submodule's store that goes with it and has no checkout there, with
+    /// `itself_too` the one whose files they are. A link is not followed.
+    fn repositories_inside(
+        &self,
+        folder: &Folder,
+        itself_too: bool,
+    ) -> Result<RepositoriesInside, VcsError>;
+
+    /// Whether anybody worked in the clone whose store is `store`.
+    fn work_in(&self, store: &StoreAt) -> WorkInside;
 
     /// What `store` keeps of the checkout at `at` beside the commits: `None`
     /// where it has no record of one.

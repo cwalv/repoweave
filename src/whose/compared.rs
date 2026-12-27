@@ -173,7 +173,11 @@ impl Read {
                 (Err(_), None) => unreachable!("a refusal was read above"),
             };
             let of = kind(&thing);
-            for what in differences_in(&thing, &judged, &today, refused.as_ref(), &self.said) {
+            let mut found = differences_in(&thing, &judged, &today, refused.as_ref(), &self.said);
+            for what in &mut found {
+                what.push_str(self.in_which_case(&thing, &judged, what));
+            }
+            for what in found {
                 differences.push(json!({
                     "of": of,
                     "what": what,
@@ -189,7 +193,10 @@ impl Read {
                 "of": of,
                 "thing": thing.to_string(),
                 "today": format!("{today:?}"),
-                "judge": format!("{judged:?}"),
+                "holds": judged.holds,
+                "keeps": judged.keeps,
+                "names": judged.names,
+                "unread": judged.unread,
             }));
         }
         if let Ok(did) = &today {
@@ -209,6 +216,39 @@ impl Read {
             "linked_to_another_store": elsewhere.count(),
             "touched": self.touched,
         })
+    }
+
+    /// What sets a difference there is a reason for apart from the same one
+    /// without it.
+    fn in_which_case(&self, thing: &Thing, judged: &Judged, what: &str) -> &'static str {
+        let mut lines = self.changes.iter().zip(&self.verdicts);
+        let mut a_branch_stays = || {
+            lines.any(|(change, verdict)| {
+                matches!(change.thing(), Thing::Ref(RefAt::Branch(_))) && verdict.holds()
+            })
+        };
+        let keeps = |kept: &str| judged.keeps.contains(kept);
+        let is_a_clone = |at: &super::change::EntryAt| {
+            let folder = at.root.0.join(&at.name);
+            let inside = self.facts.inside.of(&super::facts::Folder(folder.clone()));
+            inside.is_ok_and(|inside| inside.0.contains_key(&CheckoutAt(folder)))
+        };
+        match (thing, what) {
+            (_, "leaves no more: a member's stays") if !a_branch_stays() => ", for none does",
+            (Thing::Record(_), "takes now") if !a_branch_stays() => ", for no branch stays",
+            (_, "asks no more: edits") if keeps("generated") || keeps("region") => {
+                ", for they are rwv's"
+            }
+            (_, "asks now: edits" | "asks now: commits")
+                if judged.holds.contains("the other clone") =>
+            {
+                ", of another clone"
+            }
+            (Thing::Entry(at), "asks now: an undeclared entry") if is_a_clone(at) => {
+                ", which is a clone"
+            }
+            _ => "",
+        }
     }
 
     fn judged(&self, thing: &Thing, verdict: &Verdict) -> Judged {
@@ -238,6 +278,9 @@ impl Read {
                     let why = match &unread.why {
                         WhyUnread::NotAsked => "nobody asked".to_owned(),
                         WhyUnread::AskedWithout(thing) => format!("asked without {}", kind(thing)),
+                        WhyUnread::CouldNotRead(why) if why.contains("ermission denied") => {
+                            return "closed to its owner".to_owned()
+                        }
                         WhyUnread::CouldNotRead(why) => why.clone(),
                     };
                     format!("{:?} of {}: {why}", unread.question, unread.of)
@@ -249,41 +292,29 @@ impl Read {
     /// Whether the hold is on what a checkout holds itself, on a clone that
     /// stands in its place, or on something in a repository inside it.
     fn holds(&self, thing: &Thing, hold: &Hold) -> &'static str {
-        let checkout = match thing {
-            Thing::Checkout(at) => Some(at),
+        let state = match thing {
+            Thing::Checkout(at) => self.facts.state.of(at).ok(),
             _ => None,
         };
-        let state = checkout.and_then(|at| self.facts.state.of(at).ok());
         let is_clone = matches!(
             state.map(|state| &state.stands),
             Some(Stands::CloneInstead { .. })
         );
-        let own_tips = self.facts.only_here.of(thing).ok();
-        let is_own = |hold: &Hold| match hold {
-            Hold::Edit { at, .. } => Some(&at.checkout) == checkout,
-            Hold::Stopped(_) => state.is_some_and(|state| state.stopped.is_some()),
-            Hold::Commit(held, commit) => own_tips.is_some_and(|own| {
-                own.tips
-                    .iter()
-                    .any(|tip| (&tip.0, &tip.1) == (held, commit))
-            }),
-            _ => false,
-        };
         match hold {
+            Hold::Inside(..) => "a repository inside",
             Hold::Edit { .. } | Hold::Stopped(_) | Hold::Commit(..) | Hold::Unconfirmed { .. }
                 if is_clone =>
             {
                 "a clone in its place"
             }
-            Hold::Edit { seen, .. } if is_own(hold) => match seen {
+            Hold::Edit { seen, .. } => match seen {
                 Seen::Hidden => "hidden edits",
                 Seen::Changed | Seen::Untracked => "edits",
             },
-            Hold::Stopped(_) if is_own(hold) => "a stopped operation",
-            Hold::Commit(..) if is_own(hold) => "commits",
-            Hold::Edit { .. } | Hold::Stopped(_) | Hold::Commit(..) | Hold::Unconfirmed { .. } => {
-                "a repository inside"
-            }
+            Hold::Stopped(_) => "a stopped operation",
+            Hold::Commit(..) => "commits",
+            Hold::LinkedElsewhere { .. } => "the other clone",
+            Hold::NamesOneThatStays(_) => "a member's stays",
             Hold::Region(_) | Hold::Pin(_) | Hold::Unsettled(_) => "edits",
             Hold::Entry(..) => "an undeclared entry",
             Hold::Locked { .. } => "locked",
@@ -441,6 +472,19 @@ impl Read {
                 .others
                 .push("some checkout wasn't removed".to_owned());
         } else if !told && refused.asks.is_empty() {
+            let is_told_by_its_path = |at: &std::path::Path| text.contains(&*at.to_string_lossy());
+            let things = self.changes.iter().map(Change::thing);
+            let unread = things.filter(|thing| match thing {
+                Thing::Checkout(at) => is_told_by_its_path(&at.0),
+                Thing::Entry(at) => {
+                    let at = at.root.0.join(&at.name);
+                    named.iter().all(|(thing, _)| {
+                        !matches!(thing, Thing::Checkout(checkout) if checkout.0 == at)
+                    }) && is_told_by_its_path(&at)
+                }
+                _ => false,
+            });
+            refused.asks = unread.map(|thing| (thing, UNREAD)).collect();
             let token = kind.map(|kind| format!("{kind:?}"));
             refused.others.push(token.unwrap_or(text));
         }
@@ -533,6 +577,9 @@ impl Read {
     }
 }
 
+/// What a refusal says of a thing by its path alone, whose state it can't tell.
+const UNREAD: &str = "how it stands";
+
 /// What a refusal says, and of which thing.
 #[derive(Debug, Default)]
 struct Refused {
@@ -584,7 +631,10 @@ fn differences_in(
         for asks in &today.asks {
             if is_ref {
                 found.push(format!("no longer stops everything: {asks}"));
-            } else if !judged.holds.contains(asks) && !is_unread {
+            } else if !judged.holds.contains(asks)
+                && !is_unread
+                && !(*asks == UNREAD && !judged.holds.is_empty())
+            {
                 found.push(format!("asks no more: {asks}"));
             }
         }
@@ -598,6 +648,14 @@ fn differences_in(
             }
             if *holds == "locked" && !refused.others.is_empty() {
                 found.push("asks beforehand: locked".to_owned());
+            }
+            let is_named_alone = match *holds {
+                "the other clone" => true,
+                "a repository inside" => matches!(thing, Thing::Entry(_)),
+                _ => false,
+            };
+            if is_named_alone && !today.asks.is_empty() {
+                found.push(format!("names now: {holds}"));
             }
         }
         return found;
@@ -623,8 +681,10 @@ fn differences_in(
             _ => {}
         }
     } else {
-        let asks = judged.holds.iter();
-        found.extend(asks.map(|holds| format!("asks now: {holds}")));
+        found.extend(judged.holds.iter().map(|holds| match *holds {
+            "the other clone" => format!("names now: {holds}"),
+            _ => format!("asks now: {holds}"),
+        }));
     }
     if judged.holds.is_empty() && !is_unread {
         let as_today = |kept: &str| match kept {

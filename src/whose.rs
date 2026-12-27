@@ -23,7 +23,7 @@ pub mod weave;
 
 use crate::vcs::{CommitId, HeldAlone, RawRefName, RemoteHandle, RestorePointMark, StoppedKind};
 use change::{
-    Change, CheckoutAt, ConfigAt, EntryAt, PathAt, RefAt, RegionAt, StoreAt, Thing, Words,
+    BranchAt, Change, CheckoutAt, ConfigAt, EntryAt, PathAt, RefAt, RegionAt, StoreAt, Thing, Words,
 };
 use facts::{
     unread, Fact, Facts, GoneRecord, ListedBy, OnRef, OnlyHere, OwnInStore, PlaceOf, RootEntry,
@@ -112,6 +112,13 @@ pub enum Persons {
     Record(CheckoutAt),
 }
 
+impl Verdict {
+    /// Whether the thing stays as it is.
+    pub(crate) fn holds(&self) -> bool {
+        matches!(self, Self::Held { .. } | Self::Unknown(_))
+    }
+}
+
 impl Kept {
     /// The mark of its restore point, which lets a prune take it. A region is
     /// changed by a person, never by a tool.
@@ -154,6 +161,8 @@ pub enum Hold {
     FolderMissing(CheckoutAt),
     StillStands(CheckoutAt),
     Commit(HeldAlone, CommitId),
+    /// What only this repository inside the thing holds.
+    Inside(CheckoutAt, Vec<Hold>),
     /// Nobody can say whether these remotes have it.
     Unconfirmed {
         held: HeldAlone,
@@ -183,6 +192,8 @@ pub enum Hold {
         commits: Vec<CommitId>,
     },
     LandsIntoIt(RawRefName),
+    /// This branch of a member stays, and only the project's names it.
+    NamesOneThatStays(BranchAt),
     PinnedBy {
         lock: String,
         commit: CommitId,
@@ -261,6 +272,16 @@ impl Found {
     /// One part that can't be read doesn't hide what the others say.
     fn note(&mut self, part: Result<(), Doubt>) {
         self.unknown.extend(part.err());
+    }
+
+    /// What was found of the repository `at` inside this thing.
+    fn note_inside(&mut self, at: &CheckoutAt, its: Found) {
+        self.unknown.extend(its.unknown);
+        self.kept.extend(its.kept);
+        self.named.extend(its.named);
+        if !its.held.is_empty() {
+            self.held.push(Hold::Inside(at.clone(), its.held));
+        }
     }
 
     fn keep(&mut self, persons: Persons) {

@@ -6033,7 +6033,13 @@ fn judge_root_entries(
         .ok()
         .flatten()
         .map(|marker| marker.parent().as_path().to_path_buf());
-    let stands = what_stands_at_root(workweave_dir, project, &manifests, source.as_deref())?;
+    let mut beside = Vec::new();
+    for manifest in &manifests {
+        let checkouts = member_depth_checkouts(workweave_dir, manifest)?.into_iter();
+        beside.extend(checkouts.map(|c| c.repo_path.as_path().to_path_buf()));
+    }
+    let source = source.as_deref();
+    let stands = what_stands_at_root(workweave_dir, project, &manifests, &beside, source)?;
     let unrecognized = stands.into_iter().filter(|at| !at.is_declared);
     let mut judged = RootJudgment {
         unrecognized: unrecognized.map(|at| at.name).collect(),
@@ -6085,12 +6091,14 @@ pub(crate) struct AtRoot {
 /// project itself, a member's first path component, a file an integration owns,
 /// a link rwv surfaced, what an enabled integration's tools generate at the
 /// root, rwv's own state, a `[workweave]` `link` or `disposable` entry, and a
-/// `copy` entry still identical to the copy of it `source` holds. Nothing is
+/// `copy` entry still identical to the copy of it `source` holds. `beside` are
+/// the checkouts told as a member's though no manifest lists them. Nothing is
 /// judged by age, size or name. A file Finder writes again is left out.
 pub(crate) fn what_stands_at_root(
     workweave_dir: &Path,
     project: &ProjectName,
     manifests: &[&Manifest],
+    beside: &[PathBuf],
     source: Option<&Path>,
 ) -> anyhow::Result<Vec<AtRoot>> {
     let mut made: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -6102,17 +6110,8 @@ pub(crate) fn what_stands_at_root(
                 .iter_entries()
                 .map(|(path, _)| (path.as_path().to_path_buf(), Declared::Checkout)),
         );
-        declared.extend(
-            member_depth_checkouts(workweave_dir, manifest)?
-                .into_iter()
-                .map(|checkout| {
-                    (
-                        checkout.repo_path.as_path().to_path_buf(),
-                        Declared::Checkout,
-                    )
-                }),
-        );
     }
+    declared.extend(beside.iter().map(|at| (at.clone(), Declared::Checkout)));
     for config in manifests.iter().filter_map(|m| m.workweave.as_ref()) {
         for path in &config.link {
             let to = source.map(|source| source.join(path));

@@ -15,7 +15,7 @@ use crate::vcs::{
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
     BranchMoved, CheckoutState, Digest, Folder, OwnInStore, Parts, PathTexts, RepositoriesInside,
-    Staged, Stands, StartedBy, StoppedIn, Text, TextKind, Versions,
+    Staged, Stands, StartedBy, StoppedIn, Text, TextKind, Versions, WorkInside,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
@@ -45,8 +45,16 @@ impl Untouched for GitVcs {
         store_holds(&store.0)
     }
 
-    fn repositories_inside(&self, folder: &Folder) -> Result<RepositoriesInside, VcsError> {
-        stores::repositories_inside(&folder.0)
+    fn repositories_inside(
+        &self,
+        folder: &Folder,
+        itself_too: bool,
+    ) -> Result<RepositoriesInside, VcsError> {
+        stores::repositories_inside(&folder.0, itself_too)
+    }
+
+    fn work_in(&self, store: &StoreAt) -> WorkInside {
+        stores::work_in(&store.0, false)
     }
 
     fn record_holds(
