@@ -258,6 +258,17 @@ mod tests {
             still.map(|file| file.path).collect()
         }
 
+        /// Whether an entry was written since the last git took its locks.
+        fn the_entry_knows_every_git(&self) -> bool {
+            let open = self.weave.writer().open().unwrap().entries.into_iter();
+            let noted: Vec<String> = open
+                .flat_map(|entry| entry.git)
+                .map(|held| held.process.pid.to_string())
+                .collect();
+            let ran = std::fs::read_to_string(self.dir.join(GIT)).unwrap();
+            ran.lines().count() > 0 && ran.lines().all(|pid| noted.iter().any(|one| one == pid))
+        }
+
         /// The next command ends whatever stands open. Where git died before an
         /// entry could note its locks they are nobody's, so a person removes those
         /// it names.
@@ -266,6 +277,11 @@ mod tests {
                 self.wait_for_git();
             }
             let noted = self.noted();
+            if self.the_entry_knows_every_git() {
+                let left = self.weave.left_by_git();
+                let unknown: Vec<_> = left.iter().filter(|file| !noted.contains(file)).collect();
+                assert!(unknown.is_empty(), "{at}: no entry notes {unknown:?}");
+            }
             let mut tries = 0;
             while let Err(why) = self.weave.next(&self.weave.writer()).this {
                 let why = why.to_string();

@@ -638,6 +638,7 @@ mod tests {
             let said = plan.relies_on().iter().map(ToString::to_string);
             said.filter(|said| said.contains(&of.to_string())).count()
         };
+        now.tip(&moves).unwrap();
         let (first, second) = (asks(&goes), asks(&moves));
         assert_eq!((about(&first, &goes), about(&first, &moves)), (2, 0));
         assert_eq!((about(&second, &goes), about(&second, &moves)), (0, 2));
