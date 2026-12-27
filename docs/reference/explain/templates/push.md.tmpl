@@ -80,8 +80,9 @@ each repo it would publish to or refuse, pruning, and judges those again; a repo
 with nothing to publish is not contacted unless the lock the project branch
 publishes pins it at a commit the published lock does not (for a feature not
 yet published, the lock its target published), in which case it is fetched
-before that pin is judged. A remote the fetch could not
-complete that the push publishes to or judges a pin by refuses it (`push-branch`
+before that pin is judged. In a repo configured to prune tags (git:
+`fetch.pruneTags`) that fetch deletes the local tags the remote lacks. A remote
+the fetch could not complete that the push publishes to or judges a pin by refuses it (`push-branch`
 `unconfirmed`, the cause listed). Then it judges each branch on the
 `push-branch` kind and refuses the ones that cannot publish: `no push target`,
 `foreign upstream` (it takes in from a branch of another name), and `diverged`

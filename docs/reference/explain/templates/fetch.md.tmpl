@@ -54,6 +54,17 @@ member pin` moves the pin. Nothing but the tag changes either way, and the
 exit status stays 0. `--json` carries each as an entry of `moved_tags` on the
 repo's record, `taken` or `held`.
 
+### A tag the remote lacks
+
+`fetch` leaves a tag only this repo has where it is, unless the repo is configured
+to prune tags (git: `fetch.pruneTags` or `remote.<name>.pruneTags` set to true).
+Then it deletes every local tag the remote lacks, in the repo and in its
+submodules, without naming it, as the VCS's own pruning fetch does. Where such a
+tag was the last hold on a commit, nothing holds that commit any more. `fetch`
+always prunes, so the setting takes effect here where the VCS's plain fetch would
+delete no tag.
+`rwv pull`, `rwv update --remote` and `rwv push` run the same fetch.
+
 ### A pin no remote-tracking branch reaches
 
 After the fetch, a member that has a remote reports each commit that some

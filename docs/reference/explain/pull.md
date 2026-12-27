@@ -35,7 +35,8 @@ the checkout has edits.
 1. **Fetch.** The same pruning fetch as `rwv fetch`, of the project repo and
    every member. A repo the fetch could not complete refuses the pull before
    anything is taken in; `rwv update` aligns the members to the lock as it
-   stands without the network.
+   stands without the network. In a repo configured to prune tags (git:
+   `fetch.pruneTags`) the fetch deletes the local tags the remote lacks.
 2. **The project branch.** Before it moves, the project repo is judged for
    a VCS operation in progress, an uncommitted `rwv.toml` or `rwv.lock`, and
    uncommitted changes to files the fast-forward would overwrite (`edits`),
