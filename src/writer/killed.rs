@@ -57,6 +57,7 @@ mod tests {
         Undo,
         Next,
         NextAtLast,
+        #[cfg(feature = "test-pause")]
         NextAndTold,
         WithAChild,
         Stopped,
