@@ -2,8 +2,8 @@
 //! to the starting state it filed, keeping first whatever that discards.
 
 use super::{
-    BackupWitness, BusyBy, Checkout, CheckoutView, CommitId, Effect, Operation, RawRefName,
-    RecordKey, StoppedKind,
+    first_few, BackupWitness, BusyBy, Checkout, CheckoutView, CommitId, Effect, Operation,
+    RawRefName, RecordKey, StoppedKind,
 };
 use crate::op_state::SavepointKey;
 use std::path::PathBuf;
@@ -89,8 +89,14 @@ pub enum LostWithIt {
     Commits,
     /// No commit is in it yet.
     Files,
-    /// A submodule whose commits stay: what none of them holds.
-    Edits,
+    /// The edits and new files in a submodule whose commits stay.
+    Edits(Vec<String>),
+    /// The ignored files in a submodule whose commits stay, which has no edits;
+    /// the command `deleted_by` deletes them.
+    Ignored {
+        paths: Vec<String>,
+        deleted_by: String,
+    },
     /// The commits of a submodule that lie in its folder; the command `moved_by`
     /// moves them into the repository around it.
     SubmodulesCommits {
@@ -104,7 +110,14 @@ impl RepositoryInTheWay {
         let at = self.at.display();
         match &self.lost {
             LostWithIt::Commits | LostWithIt::Files => format!("move {at} out of the way"),
-            LostWithIt::Edits => format!("commit the edits and files in {at}, or move them away"),
+            LostWithIt::Edits(paths) => {
+                let few = first_few(paths);
+                format!("commit what no commit in {at} holds ({few}), or move it away")
+            }
+            LostWithIt::Ignored { deleted_by, .. } => format!(
+                "move away what you need of the ignored files in {at}; this deletes the rest: \
+                 {deleted_by}"
+            ),
             LostWithIt::SubmodulesCommits { moved_by } => {
                 format!("move its commits into the repository around it: {moved_by}")
             }
@@ -118,11 +131,22 @@ impl std::fmt::Display for RepositoryInTheWay {
         let lost = match &self.lost {
             LostWithIt::Commits => "commits",
             LostWithIt::Files => "files",
-            LostWithIt::Edits => {
+            LostWithIt::Edits(paths) => {
                 return write!(
                     f,
-                    "the submodule at {at} has edits or files no commit holds, and they would be lost; they \
-                     have to be committed or moved away first"
+                    "the submodule at {at} has edits or new files that no commit holds ({}), and \
+                     they would be lost; commit them there or move them away first",
+                    first_few(paths)
+                )
+            }
+            LostWithIt::Ignored { paths, deleted_by } => {
+                return write!(
+                    f,
+                    "the submodule at {at} has files that no commit holds, ignored ones only: {} \
+                     ({}), and they would be lost; move away what you need first; this deletes the \
+                     rest: {deleted_by}",
+                    paths.len(),
+                    first_few(paths)
                 )
             }
             LostWithIt::SubmodulesCommits { moved_by } => {

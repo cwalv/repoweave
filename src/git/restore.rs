@@ -525,7 +525,7 @@ impl Unreported {
             let hides =
                 marks.map(|(_, mark)| format!("git -C {at} update-index {mark} -- {named}"));
             Unhidden {
-                hides_again: hides.collect::<Vec<_>>().join(" && "),
+                hides_again: hides.collect(),
                 path,
             }
         });

@@ -232,10 +232,10 @@ repository has moved.
 
 A submodule in such a place is in the way only where something of it would go with its
 folder. One with edits or files no commit holds, ignored ones too, is refused, where
-`rwv abort` deleted them. So is one whose commits lie in its own folder, as after
-`git submodule add` of a clone that was there already; the refusal names the
-`git submodule absorbgitdirs` command that moves them into the repo around it. The
-commits of any other submodule stay.
+`rwv abort` deleted them; for ignored files alone the refusal names the command that
+deletes them. So is one whose commits lie in its own folder, as after `git submodule add`
+of a clone that was there already; the refusal names the `git submodule absorbgitdirs`
+command that moves them into the repo around it. The commits of any other submodule stay.
 
 `rwv restore-point restore`, with `--whole` or no path named, says of a file it leaves
 because a repository of yours stands in its place that it is left.

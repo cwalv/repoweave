@@ -5,7 +5,9 @@ use super::git_init_inside_test::{read, write, Weave, APP, KEPT, LIB};
 
 fn hide(weave: &Weave, repo: &str, flag: &str, path: &str) {
     let at = weave.at(repo);
-    weave.sb.git_ok(&at, &["update-index", flag, path]);
+    for flag in flag.split(' ') {
+        weave.sb.git_ok(&at, &["update-index", flag, path]);
+    }
     write(&at, path, "hidden\n");
 }
 
@@ -22,22 +24,31 @@ fn mark(weave: &Weave, repo: &str, path: &str) -> String {
     listed.trim().to_owned()
 }
 
-/// Runs the command `said` prints to hide `path` again.
+/// Runs each command `said` prints to hide `path` again.
 fn hide_as_said(weave: &Weave, repo: &str, said: &str, path: &str) {
-    let line = said.lines().find(|line| {
-        line.contains(&format!("{path} had an edit hidden from view")) && line.contains(KEPT)
-    });
-    let line = line.unwrap_or_else(|| panic!("no line for {path}:\n{said}"));
-    let (_, command) = line.split_once("this hides it again: ").unwrap();
-    for command in command.split(" && ") {
-        let words: Vec<&str> = command.split(' ').collect();
-        assert_eq!(words[..2], ["git", "-C"]);
-        assert_eq!(std::path::Path::new(words[2]), weave.at(repo));
-        weave.sb.git_ok(&weave.at(repo), &words[3..]);
+    let told = format!("{path} had an edit hidden from view: it is kept in restore point {KEPT}");
+    let (_, after) = said
+        .split_once(&told)
+        .unwrap_or_else(|| panic!("no line for {path}:\n{said}"));
+    let (_, commands) = after.split_once("this hides it again:").unwrap();
+    let (first, below) = commands.split_once('\n').unwrap();
+    let listed = below
+        .lines()
+        .take_while(|line| line.starts_with("    git "));
+    for command in [first].into_iter().chain(listed).map(str::trim) {
+        let words: Vec<&str> = command.split_whitespace().collect();
+        let [_, _, at, git @ ..] = &words[..] else {
+            continue;
+        };
+        assert_eq!(std::path::Path::new(at), weave.at(repo));
+        weave.sb.git_ok(&weave.at(repo), git);
     }
 }
 
-const HIDDEN: [(&str, &str, &str, &str, &str); 4] = [
+const BOTH: &str = "--assume-unchanged --skip-worktree";
+
+const HIDDEN: [(&str, &str, &str, &str, &str); 5] = [
+    (APP, "both", BOTH, "s both", "first\n"),
     (APP, "both", "--assume-unchanged", "h both", "first\n"),
     (APP, "both", "--skip-worktree", "S both", "first\n"),
     (LIB, "README", "--assume-unchanged", "h README", "lib\n"),
@@ -61,9 +72,11 @@ fn abort_keeps_a_hidden_edit_it_goes_over_and_says_how_to_hide_the_file_again() 
         assert_eq!(mark(&weave, repo, path), format!("H {path}"));
         hide_as_said(&weave, repo, &said, path);
         assert_eq!(mark(&weave, repo, path), marked);
-        let look = flag.replacen("--", "--no-", 1);
-        let look = ["update-index", look.as_str(), path];
-        weave.sb.git_ok(&weave.at(repo), &look);
+        for flag in flag.split(' ') {
+            let look = flag.replacen("--", "--no-", 1);
+            let look = ["update-index", look.as_str(), path];
+            weave.sb.git_ok(&weave.at(repo), &look);
+        }
         let restore = ["restore-point", "restore", repo, KEPT, "--", path];
         weave.ends(&weave.seat, &restore);
         assert_eq!(read(&weave.at(repo), path), "hidden\n");

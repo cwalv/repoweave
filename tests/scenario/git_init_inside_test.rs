@@ -102,6 +102,15 @@ impl Weave {
         self.sb.git_ok(repo, &["add", "-A"]);
     }
 
+    /// Runs the git command `said` prints after `before`, which names `at`.
+    fn runs_as_told(&self, said: &str, before: &str, at: &Path) {
+        let (_, command) = said.split_once(before).unwrap();
+        let words: Vec<&str> = command.lines().next().unwrap().split(' ').collect();
+        assert_eq!(words[..2], ["git", "-C"]);
+        assert_eq!(Path::new(words[2]), at);
+        self.sb.git_ok(at, &words[3..]);
+    }
+
     /// The submodule at `place` of `repo`, its files fetched.
     fn fill(&self, repo: &str, place: &str) -> PathBuf {
         let fill = ["-c", "protocol.file.allow=always", "submodule", "update"];
@@ -746,10 +755,19 @@ fn abort_puts_the_file_back_where_the_operation_brought_a_submodule() {
         let told = weave.told(&weave.seat, &["abort"]);
 
         assert_eq!(told.exit, 1, "{}", told.said);
-        let words = format!("the submodule at {} has edits", sub.display());
+        let words = format!("the submodule at {} has edits or new files", sub.display());
         assert!(told.said.contains(&words), "{}", told.said);
         assert_eq!(read(&sub, "z"), "edited\n");
+        write(&sub, ".gitignore", ".env\n");
         weave.commit(&sub, "the person's");
+        write(&sub, ".env", "mine\n");
+
+        let told = weave.told(&weave.seat, &["abort"]);
+
+        assert_eq!(told.exit, 1, "{}", told.said);
+        assert!(told.said.contains("only: 1 (.env)"), "{}", told.said);
+        assert_eq!(read(&sub, ".env"), "mine\n");
+        weave.runs_as_told(&told.said, "this deletes the rest: ", &sub);
         weave.ends(&weave.seat, &["abort"]);
         assert_eq!(read(&weave.at(repo), "both"), "first\n");
     }
@@ -780,10 +798,7 @@ fn abort_ends_over_a_clone_added_as_a_submodule_once_its_commits_have_moved_as_t
         .git_ok(&app, &["submodule", "add", "-q", "./gone", "gone"]);
     let told = weave.told(&weave.seat, &["abort"]);
     assert_eq!(told.exit, 1, "{}", told.said);
-    let (_, command) = told.said.split_once("around it: git -C ").unwrap();
-    let words: Vec<&str> = command.lines().next().unwrap().split(' ').collect();
-    assert_eq!(Path::new(words[0]), app);
-    weave.sb.git_ok(&app, &words[1..]);
+    weave.runs_as_told(&told.said, "around it: ", &app);
     weave.ends(&weave.seat, &["abort"]);
     assert_eq!(read(&app, "gone"), "once here\n");
     let module = ["rev-parse", "--git-path", "modules/gone/refs/heads"];

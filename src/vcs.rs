@@ -1906,12 +1906,12 @@ pub struct BackupWitness {
 }
 
 /// A file the VCS had been told not to look at, whose edit a restore point
-/// holds: it is looked at again, until the command `hides_again` is run.
+/// holds: it is looked at again, until each command of `hides_again` is run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Unhidden {
     pub path: String,
-    pub hides_again: String,
+    pub hides_again: Vec<String>,
 }
 
 impl BackupWitness {
@@ -1944,10 +1944,14 @@ impl BackupWitness {
     /// A line for each file the VCS looks at again.
     pub fn says_unhidden(&self) -> impl Iterator<Item = String> + '_ {
         self.unhidden.iter().map(|file| {
+            let commands = match &file.hides_again[..] {
+                [one] => format!(" {one}"),
+                several => format!("\n    {}", several.join("\n    ")),
+            };
             format!(
                 "{} had an edit hidden from view: it is kept in restore point {}, and the file is \
-                 no longer hidden; this hides it again: {}",
-                file.path, self.backup.name, file.hides_again
+                 no longer hidden; this hides it again:{commands}",
+                file.path, self.backup.name
             )
         })
     }

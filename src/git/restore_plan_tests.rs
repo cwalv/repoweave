@@ -1170,10 +1170,10 @@ fn a_submodule_whose_store_its_checkout_keeps_is_in_the_way_only_with_edits() {
         assert_eq!(lost_at_sub(&p), None);
         commit(&p.join("sub"), "mine");
         assert_eq!(lost_at_sub(&p), None, "a commit stays in the store");
-        for edited in ["sub/z", "sub/new", "sub/in/new"] {
+        for (edited, named) in [("sub/z", "z"), ("sub/new", "new"), ("sub/in/new", "in")] {
             put(&p, edited, "a person's");
-            let edits = Some((p.join("sub"), LostWithIt::Edits));
-            assert_eq!(lost_at_sub(&p), edits, "{edited}");
+            let edits = LostWithIt::Edits(vec![named.to_owned()]);
+            assert_eq!(lost_at_sub(&p), Some((p.join("sub"), edits)), "{edited}");
             for around in ["sub/in", "sub"] {
                 git(&p.join(around), &["add", "-A"]);
                 git(
@@ -1183,15 +1183,56 @@ fn a_submodule_whose_store_its_checkout_keeps_is_in_the_way_only_with_edits() {
             }
             assert_eq!(lost_at_sub(&p), None, "{edited} in a commit");
         }
-        let excluded = git(&p.join("sub"), &["rev-parse", "--git-path", "info/exclude"]);
-        std::fs::write(p.join("sub").join(excluded), "ignored").unwrap();
-        put(&p, "sub/ignored", "a person's");
-        assert_eq!(lost_at_sub(&p), Some((p.join("sub"), LostWithIt::Edits)));
-        std::fs::rename(p.join("sub/ignored"), p.with_extension("ignored")).unwrap();
+        put(&p, "sub/z", "hidden");
+        git(&p.join("sub"), &["update-index", "--assume-unchanged", "z"]);
+        let edits = LostWithIt::Edits(vec!["z".to_owned()]);
+        assert_eq!(lost_at_sub(&p), Some((p.join("sub"), edits)));
+        std::fs::rename(p.join("sub/z"), p.with_extension("moved")).unwrap();
+        assert_eq!(lost_at_sub(&p), None, "the hidden edit moved away");
         git(&p, &["rm", "-q", "--cached", "sub"]);
         git(&p, &["commit", "-qm", "drops it, and its folder stands"]);
         assert_eq!(lost_at_sub(&p), None);
     }
+}
+
+#[test]
+fn a_submodule_with_ignored_files_is_in_the_way_until_the_command_told_has_run() {
+    let tmp = crate::tempdir().unwrap();
+    for p in main_and_linked(tmp.path()) {
+        submodule_at(&p, false);
+        let excluded = git(&p.join("sub"), &["rev-parse", "--git-path", "info/exclude"]);
+        std::fs::write(p.join("sub").join(excluded), ".env\nbuilt/\nclone/").unwrap();
+        put(&p, "sub/built/a", "a person's");
+        put(&p, "sub/.env", "a person's");
+        put(&p, "sub/clone/z", "a person's");
+        git(&p.join("sub/clone"), &["init", "-q"]);
+        commit(&p.join("sub/clone"), "mine");
+        let lost = lost_at_sub(&p);
+        assert_eq!(lost, Some((p.join("sub/clone"), LostWithIt::Commits)));
+        std::fs::rename(p.join("sub/clone"), p.with_extension("clone")).unwrap();
+
+        let lost = lost_at_sub(&p);
+
+        let Some((_, LostWithIt::Ignored { paths, deleted_by })) = lost else {
+            panic!("{lost:?}");
+        };
+        assert_eq!(paths, [".env", "built/"]);
+        let words: Vec<&str> = deleted_by.split(' ').collect();
+        assert_eq!(words[..2], ["git", "-C"]);
+        assert_eq!(Path::new(words[2]), p.join("sub"));
+        git(&p.join("sub"), &words[3..]);
+        assert_eq!(lost_at_sub(&p), None);
+    }
+}
+
+#[test]
+fn a_submodule_git_cannot_read_ends_the_look_with_an_error() {
+    let tmp = repo();
+    let p = tmp.path();
+    submodule_at(p, false);
+    std::fs::write(p.join(".git/modules/sub/index"), "no index").unwrap();
+    let written = BTreeSet::from(["sub".to_owned()]);
+    super::nested::repository_in_the_way(p, &written).unwrap_err();
 }
 
 #[test]

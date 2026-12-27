@@ -113,7 +113,8 @@ A submodule that stands there is in the way only where something of it would go 
 
 | The submodule | What to do |
 |---|---|
-| Has edits or files that none of its commits holds, ignored ones included | commit them in the submodule, or move them away |
+| Has edits or new files that none of its commits holds | commit them in the submodule, or move them away |
+| Has ignored files only | move away what you need; the command the refusal prints deletes the rest |
 | Keeps its commits in its own folder, as after `git submodule add` of a clone that was there already | run the `git submodule absorbgitdirs` command the refusal prints: it moves them into the repository around it |
 | Any other | nothing: abort takes its folder away, and its commits stay in the repository around it |
 

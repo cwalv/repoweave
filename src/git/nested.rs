@@ -2,7 +2,9 @@
 
 use super::{module_stores, store_path_in, subdirectories, topology, GitVcs};
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::{CommitId, LostWithIt, NestedGoes, NestedStore, RepositoryInTheWay, VcsError};
+use crate::vcs::{
+    Action, CommitId, LostWithIt, NestedGoes, NestedStore, RepositoryInTheWay, VcsError,
+};
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -365,6 +367,7 @@ pub(super) fn repository_in_the_way(
         }
         found.dedup();
         let mut passed: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut ignored = None;
         for at in found {
             let within = |(around, _): &&(PathBuf, PathBuf)| at.strip_prefix(around).is_ok();
             let (around, outer) = match passed.iter().rev().find(within) {
@@ -373,14 +376,23 @@ pub(super) fn repository_in_the_way(
             };
             let files = checkout.join(&at);
             let lost = match kept_by(outer, &files) {
-                Some(git_dir) if !has_edits(&files)? => {
+                Some(git_dir) => {
                     passed.push((at, git_dir));
-                    continue;
+                    match uncommitted_in(&files)? {
+                        None => continue,
+                        Some(lost @ LostWithIt::Ignored { .. }) => {
+                            ignored.get_or_insert(RepositoryInTheWay { at: files, lost });
+                            continue;
+                        }
+                        Some(lost) => lost,
+                    }
                 }
-                Some(_) => LostWithIt::Edits,
                 None => lost_with((&around, outer), &files)?,
             };
             return Ok(Some(RepositoryInTheWay { at: files, lost }));
+        }
+        if ignored.is_some() {
+            return Ok(ignored);
         }
     }
     Ok(None)
@@ -396,10 +408,27 @@ fn kept_by(outer: &Path, files: &Path) -> Option<PathBuf> {
     is_kept.then(|| read.git_dir.clone())
 }
 
-fn has_edits(files: &Path) -> Result<bool, VcsError> {
-    let status = ["status", "--porcelain", "-z", "--untracked-files=normal"];
-    let status = [&status[..], &["--ignored", "--ignore-submodules=none"]].concat();
-    Ok(!GitVcs::run(status, files)?.is_empty() || !super::unwatched_entries(files)?.is_empty())
+/// What no commit holds in the submodule at `files`, whose commits stay.
+fn uncommitted_in(files: &Path) -> Result<Option<LostWithIt>, VcsError> {
+    let hidden = super::unwatched_entries(files)?.into_keys();
+    let stands = |path: &String| files.join(path).symlink_metadata().is_ok();
+    let mut edits: Vec<String> = hidden.filter(stands).collect();
+    let mut ignored = Vec::new();
+    for entry in GitVcs::porcelain_status(files, super::StatusReach::Ignored)? {
+        match entry.staged {
+            b'!' => ignored.push(entry.path),
+            _ => edits.push(entry.path),
+        }
+    }
+    if !edits.is_empty() {
+        return Ok(Some(LostWithIt::Edits(edits)));
+    }
+    ignored.sort_by_key(|path| (path.ends_with('/'), path.clone()));
+    let deletes = Action::RemoveIgnored;
+    Ok((!ignored.is_empty()).then(|| LostWithIt::Ignored {
+        paths: ignored,
+        deleted_by: crate::vcs::spelled_in(&GitVcs, deletes, files),
+    }))
 }
 
 /// What goes with the folder `files` of a repository that keeps its own store,
