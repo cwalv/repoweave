@@ -391,3 +391,58 @@ fn the_line_beside_the_move_links_the_clones_own_checkouts_to_it_again() {
         assert_eq!(git_in(&other, &["rev-parse", "HEAD"]).len(), 40);
     }
 }
+
+/// Nobody can say whose it is.
+#[test]
+fn doctor_fix_writes_nothing_in_a_repository_that_does_not_read_and_says_so() {
+    type Breaks = fn(&Path);
+    let states: &[(&str, Breaks)] = &[
+        ("a config that does not parse", |git| {
+            std::fs::write(git.join("config"), "[core\n").unwrap();
+        }),
+        ("a config that can't be read", |git| {
+            std::fs::remove_file(git.join("config")).unwrap();
+            std::fs::create_dir(git.join("config")).unwrap();
+        }),
+        ("no objects", |git| {
+            std::fs::remove_dir_all(git.join("objects")).unwrap();
+        }),
+        ("no HEAD", |git| {
+            std::fs::remove_file(git.join("HEAD")).unwrap();
+        }),
+        ("no repository", |git| {
+            std::fs::remove_dir_all(git).unwrap();
+        }),
+    ];
+    for (what, breaks) in states {
+        let weave = Weave::with_a_clone("reference");
+        weave.with_a_submodule();
+        git_in(&weave.clone, &["submodule", "deinit", "-q", "sub"]);
+        breaks(&weave.clone.join(".git"));
+        let before = tree(&weave.clone);
+
+        let (code, said) = weave.doctor(&["--fix", "--kind", "member-permissions"]);
+
+        assert_eq!(code, Some(1), "{what}: {said}");
+        assert!(said.contains("member-permissions fix failed"), "{said}");
+        let changed = differing(&before, &tree(&weave.clone));
+        assert!(changed.is_empty(), "{what}: {changed:#?}\n{said}");
+        let (_, said) = weave.doctor(&["--fix"]);
+        let changed = differing(&before, &tree(&weave.clone));
+        assert!(changed.is_empty(), "{what}: {changed:#?}\n{said}");
+    }
+
+    let weave = Weave::with_a_clone("reference");
+    weave.with_a_submodule();
+    let other = weave.moved_out();
+    let place = weave.clone.to_str().unwrap();
+    git_in(&other, &["worktree", "add", "-qb", "other", place]);
+    std::fs::write(other.join(".git/config"), "[core\n").unwrap();
+    let before = [tree(&weave.clone), tree(&other)];
+    let (code, said) = weave.doctor(&["--fix"]);
+    assert_eq!(code, Some(1), "{said}");
+    for (before, now) in before.iter().zip([tree(&weave.clone), tree(&other)]) {
+        let changed = differing(before, &now);
+        assert!(changed.is_empty(), "{changed:#?}\n{said}");
+    }
+}

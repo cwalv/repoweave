@@ -6076,7 +6076,8 @@ fn scan_clone_topology(
             }
 
             let vcs = backends.at(&ww_checkout);
-            let Some(store) = anothers_store(&*vcs, views, &ww_checkout, &canonical_slot) else {
+            let store = anothers_store(&*vcs, views, &ww_checkout, &canonical_slot);
+            let Ok(Some(store)) = store else {
                 continue;
             };
             let sub_kind = if crate::workweave::is_own_store(&store, &ww_checkout) {
@@ -6148,10 +6149,10 @@ fn anothers_store(
     views: &crate::views::Views,
     slot: &Path,
     home: &Path,
-) -> Option<PathBuf> {
-    let store = views.store_handle(vcs, slot).ok()?;
+) -> Result<Option<PathBuf>, crate::vcs::VcsError> {
+    let store = views.store_handle(vcs, slot)?;
     let store = store.shared_dir().to_path_buf();
-    (!crate::workweave::is_own_store(&store, home)).then_some(store)
+    Ok((!crate::workweave::is_own_store(&store, home)).then_some(store))
 }
 
 /// Scan every workspace's member checkouts against where the workspace's
@@ -6375,7 +6376,9 @@ fn scan_uninitialized_submodules_in_workweaves(
             let empty_paths = crate::workweave::scan_uninitialized_submodules(&worktree);
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
             let home = ctx.primary_path().join(repo_path.as_path());
-            if empty_paths.is_empty() || anothers_store(&*vcs, views, &worktree, &home).is_some() {
+            if empty_paths.is_empty()
+                || matches!(anothers_store(&*vcs, views, &worktree, &home), Ok(Some(_)))
+            {
                 continue;
             }
             let (fetched, unfetched) =
@@ -6453,7 +6456,7 @@ fn repair_uninitialized_submodules(
             if entry.recurse_submodules == crate::manifest::SubmoduleRecursion::Skip
                 || !member.is_dir()
                 || crate::workweave::scan_uninitialized_submodules(&member).is_empty()
-                || anothers_store(&*vcs, views, &member, &home).is_some()
+                || !matches!(anothers_store(&*vcs, views, &member, &home), Ok(None))
             {
                 continue;
             }
@@ -6534,6 +6537,9 @@ struct MemberSlot {
     repo: RepoPath,
     vcs_type: crate::manifest::VcsType,
     role: Role,
+    /// Whether the store behind the checkout reads; nothing is written there
+    /// where it does not.
+    read: Result<(), crate::vcs::VcsError>,
 }
 
 /// Every member checkout of the primary when doctor runs there, for the
@@ -6560,16 +6566,23 @@ fn member_slots(
                 || !checkout.is_dir()
                 || crate::workweave::is_dangling_link(&checkout)
                 || !seen.insert(checkout.clone())
-                || workweave.is_some() && anothers_store(&*vcs, views, &checkout, &home).is_some()
             {
                 continue;
             }
+            let read = match &workweave {
+                None => Ok(()),
+                Some(_) => match anothers_store(&*vcs, views, &checkout, &home) {
+                    Ok(Some(_)) => continue,
+                    read => read.map(|_| ()),
+                },
+            };
             slots.push(MemberSlot {
                 workweave: workweave.clone(),
                 role: crate::settle::role_held(&checkout, entry.role),
                 checkout,
                 repo: repo.clone(),
                 vcs_type: entry.vcs_type,
+                read,
             });
         }
     };
@@ -6885,7 +6898,8 @@ fn repair_member_permissions(
             None => slot.repo.to_string(),
         };
         let vcs = crate::vcs::vcs_for(slot.vcs_type);
-        match crate::settle::settle(vcs.as_ref(), &slot.checkout, slot.role) {
+        let settle = |()| crate::settle::settle(vcs.as_ref(), &slot.checkout, slot.role);
+        match slot.read.map_err(anyhow::Error::from).and_then(settle) {
             Ok(changed) => {
                 if changed > 0 {
                     outln!(
