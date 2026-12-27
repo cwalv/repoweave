@@ -4,6 +4,21 @@ This changelog starts at 0.23.0. Releases 0.4.0 through 0.22.0 shipped without
 entries, and none are reconstructed here — the gap is a gap in the record, not a
 claim that nothing changed in them.
 
+## Unreleased
+
+### Fixed: `rwv pull` finds the pin of a member it lists again whose clone is already here
+
+Where a pulled `rwv.toml` listed a member again whose clone an earlier drop had left
+in place, and its upstream had moved since, `rwv pull` exited 0 with "pin unreachable",
+because it had fetched the members it listed before the project branch moved. A second
+`rwv pull` fixed it, and nothing said so. A pull now also fetches, after the project
+branch moves, each member that move lists and whose clone is already here, and no other:
+that fetch stands among the others in `fetched` of `--json`, and `--merge-upstream`,
+`--reset-to-upstream` and `--continue` do the same. Where it cannot reach one, `rwv pull`
+exits 1 naming it and `rwv fetch`; the project branch has moved by then, and `rwv update`
+follows. 0.28.3 did this after a drop by `rwv pull`; 0.28.4 does it after a landing as
+well, since the landing no longer deletes the clone.
+
 ## 0.28.4
 
 ### Fixed: landing, syncing or pulling no longer deletes your clone of a member that was removed
