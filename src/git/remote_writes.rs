@@ -55,17 +55,11 @@ impl RemoteWrites for GitVcs {
         }
         let told = String::from_utf8_lossy(&out.stdout);
         let said_no: Vec<_> = told.lines().filter(|line| line.starts_with('!')).collect();
-        let complaints = String::from_utf8_lossy(&out.stderr);
-        let complaints = complaints
-            .lines()
-            .filter(|line| !line.starts_with("hint: "));
         let summaries = said_no.iter().filter_map(|line| line.rsplit('\t').next());
-        let words: Vec<_> = summaries
-            .chain(complaints)
-            .map(str::trim)
-            .filter(|words| !words.is_empty())
-            .collect();
-        let words = words.join("; ");
+        let mut words = summaries.collect::<Vec<_>>().join("\n");
+        words += "\n";
+        words += &String::from_utf8_lossy(&out.stderr);
+        let words = words.trim().to_owned();
         let unanswered = |line: &&str| pushed_ref(line, &branch) == Some(PushedRef::Failed);
         Ok(match out.status.code() {
             Some(1) if !said_no.iter().any(unanswered) => Answered::No(words),

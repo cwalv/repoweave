@@ -95,7 +95,7 @@ impl Writer<'_> {
     /// command that comes upon it names it again.
     pub fn told(&self, ended: &Ended) -> Result<(), String> {
         match ended.owed().next() {
-            Some(_) => self.run().remove_files(&ended.id),
+            Some(_) => self.run().forget(&ended.id),
             None => Ok(()),
         }
     }
@@ -129,7 +129,7 @@ impl Run<'_, '_> {
         let why = match (&running, &noted) {
             (Err(e), _) => Some(format!("that it goes on can't be noted: {e:#}")),
             (Ok(_), Err(e)) if kept.is_err() => {
-                Some(format!("what is still to do can't be noted: {e}"))
+                Some(format!("what is still to do can't be noted: {e:#}"))
             }
             _ => None,
         };
@@ -187,7 +187,7 @@ impl Run<'_, '_> {
         drop(to_do.running);
         ended.file_stays = match owed.owes() {
             true => self.remove_beside(ended.id.as_str()).err(),
-            false => self.remove_files(&ended.id).err(),
+            false => self.forget(&ended.id).err(),
         };
     }
 
@@ -292,7 +292,7 @@ impl Run<'_, '_> {
             return None;
         }
         if !entry.owes() {
-            let stays = self.remove_files(entry.id()).err();
+            let stays = self.forget(entry.id()).err();
             return Some(super::ended(entry, kept, stays, Vec::new()));
         }
         let cut_short = |act: &Act| After {
@@ -315,7 +315,7 @@ impl Run<'_, '_> {
     }
 
     /// The entry last: while it stands, somebody comes to clear both.
-    fn remove_files(&self, id: &str) -> Result<(), String> {
+    fn forget(&self, id: &str) -> Result<(), String> {
         self.remove_beside(id)?;
         self.clears(&self.entries.file_of(id), "remove the entry")
     }

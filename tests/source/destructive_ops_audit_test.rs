@@ -614,6 +614,17 @@ const ALLOWLIST: &[Allowed] = &[
             when the locked write ends without renaming it over the index.",
     },
     Allowed {
+        file: "git/remote_writes.rs",
+        pattern: "--force-with-lease=",
+        count: 1,
+        callers: &[],
+        justification: "RemoteWrites::send, for a branch at a remote that the \
+            plan says is rewritten or deleted, and for no other: leased to the \
+            exact commit the plan saw, so the remote refuses where anybody \
+            pushed since. That commit is held in the store by \
+            refs/rwv/entries/log before anything is sent.",
+    },
+    Allowed {
         file: "git/store_view.rs",
         pattern: "--force-with-lease=",
         count: 2,
