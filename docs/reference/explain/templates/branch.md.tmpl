@@ -339,7 +339,8 @@ The set-history's carries `key` (`projects/<p>` for the top-level setting),
 - `0` — the branch was created, the record was written (or already held), the listing printed, the
   rename done, or `delete` deleted everything that belongs to the branch.
 - `3` — `delete` finished and the rule kept at least one branch; the output
-  lists each and why.
+  lists each and why. Or, in a workweave, `create` made the branch and a member has
+  something else in the place of its checkout, as `rwv explain update` lists.
 - non-zero — a refusal (`target`, `name`, `checkout`) or a branch the verb could
   not read.
 

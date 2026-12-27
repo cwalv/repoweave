@@ -93,6 +93,8 @@ left where it was with its choices. `--detach` prints `detached at <rev>`.
 ## Exit codes
 
 - `0` — the workspace is on the branch (or detached) and the members are aligned.
+- `3` — the same, in a workweave, but for a member with something else in the place of
+  its checkout, as `rwv explain update` lists; the output names it and what to do.
 - non-zero — a refusal, listing every repo judged, or a branch whose `rwv.toml`
   needs `rwv doctor --migrate` before its members can move.
 

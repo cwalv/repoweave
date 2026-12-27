@@ -462,8 +462,8 @@ Schema:
   written), or no changes were needed.
 - `3` — a member was left at a pin its clone lacks and its remote did not give; the
   other members are aligned, and it is listed (`judged`). In a workweave, also where a
-  member stays
-  without its checkout, because its clone's record of a deleted one is locked,
+  member stays without its checkout, because a link, a full clone or a checkout of
+  another clone stands in its place, or its clone's record of a deleted one is locked,
   holds a stopped operation or does not read; the output says what ends that, and
   the other members are aligned. With `--remote`: the lock
   is written, and a pin a person set was left at
