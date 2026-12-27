@@ -120,8 +120,14 @@ impl Run<'_, '_> {
             return Ok(Stands::Between);
         }
         let now = self.part_in(&whole.at, &sides.at)?;
-        let ours = stands(&whole.old)?
-            && self.part_in(&whole.old, &sides.at)?.as_ref() == Some(&sides.from);
+        // Git's file is copied to `old/` before the new one moves over it. The
+        // way back lays a new one too, but makes that from the run's own.
+        let is_from = |text: &Path| {
+            let part = self.part_in(text, &sides.at)?;
+            Ok::<_, String>(part.as_ref() == Some(&sides.from))
+        };
+        let waits = stands(&whole.new)? && stands(&whole.was)? && is_from(&whole.was)?;
+        let ours = !waits && stands(&whole.old)? && is_from(&whole.old)?;
         let is_put = ours && !stands(&whole.new)? && !stands(&whole.back)?;
         Ok(match now {
             Some(now) if now == sides.to => Stands::To { ours },
@@ -368,7 +374,7 @@ mod tests {
     use crate::whose::change::Thing;
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{git, plan_of, Kind, Side, Weave};
-    use crate::writer::NotWritten;
+    use crate::writer::{NotWritten, Writer};
     use std::cell::Cell;
     use std::path::PathBuf;
 
@@ -397,11 +403,11 @@ mod tests {
         for storage in crate::git::ref_storages() {
             let (_dir, weave) = made(storage);
             let plan = weave.plan_of_all(&PARTS);
-            let looks = Cell::new(0);
+            let refs = || git(&weave.dir.join("a"), &["for-each-ref", "refs/x"]);
+            let (looks, stood) = (Cell::new(0), refs());
             let watch = Around(|_| {
                 looks.set(looks.get() + 1);
-                let refs = git(&weave.dir.join("a"), &["for-each-ref", "refs/x"]);
-                assert_eq!(refs.lines().count(), 4, "{refs}");
+                assert_eq!(refs(), stood);
                 let first = weave.values("a", "core.repositoryformatversion");
                 assert_eq!(first.len(), 1);
             });
@@ -561,6 +567,43 @@ mod tests {
     }
 
     #[cfg(unix)]
+    /// Once between the look and the move, and again while the file is away.
+    #[test]
+    fn what_a_person_saved_twice_while_it_goes_back_stays_both_times() {
+        let (_dir, weave) = made(&[]);
+        let plan = weave.plan_of_all(&PARTS[3..]);
+        let before = std::fs::read(weave.manifest()).unwrap();
+        let (stopped, saved) = (Cell::new(false), Cell::new(0));
+        let save = |text: &str| {
+            saved.set(saved.get() + 1);
+            std::fs::write(weave.manifest(), text).unwrap();
+        };
+        let watch = Around(|what| match (what, saved.get()) {
+            ("take the text aside", 0) if stopped.get() => save("first\n"),
+            ("put back what was taken", 1) => save("second\n"),
+            _ => {}
+        });
+        let is_written = || std::fs::read(weave.manifest()).is_ok_and(|text| text != before);
+        let asked = || {
+            stopped.set(stopped.get() || is_written());
+            stopped.get()
+        };
+        let writer = Writer {
+            stopped: &asked,
+            ..weave.watched(&watch)
+        };
+        let went = writer.write(&plan, &weave.typed("write")).this;
+        let Err(NotWritten::WentBack(ended)) = went else {
+            panic!("{went:?}");
+        };
+        assert_eq!(std::fs::read(weave.manifest()).unwrap(), b"second\n");
+        let aside = ended
+            .still_aside
+            .iter()
+            .map(|at| std::fs::read(at).unwrap());
+        assert_eq!(Vec::from_iter(aside), [b"first\n"]);
+    }
+
     #[test]
     fn a_file_that_is_a_link_is_refused_by_name_before_anything_is_written() {
         let (_dir, weave) = made(&[]);

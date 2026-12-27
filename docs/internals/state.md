@@ -90,10 +90,13 @@ Where a run changes only a part of a file (a value in a store's `config`, a line
 in its `info/exclude`, a region of rwv's in a file a person edits), the folder
 aside also has `was/`, with the text the new one was made from. Where a person
 saved another text while theirs was in `old/`, that one stays there and is
-named. A `config` changes as git changes it, under `config.lock`
-and by one move over it (`src/writer/gits_file.rs`). That lock holds the entry's
-name, so one that a killed run left is told from git's, and the end of the entry
-removes it. Till then git writes nothing in that `config`.
+named.
+
+A store's `config` and a checkout's `index` change as git changes them, under
+`config.lock` and `index.lock` and by one move over them
+(`src/writer/gits_file.rs`). Such a lock says "rwv", the entry and the process,
+so one that a killed run left is told from git's. The end of the entry removes
+it, and till then git writes nothing in that file.
 
 ## Refs
 

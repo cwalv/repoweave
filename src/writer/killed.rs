@@ -389,6 +389,13 @@ mod tests {
             id.unwrap_or_default().to_string_lossy().into_owned()
         }
 
+        fn lies_in_the_store(&self, of: &str, name: &str) -> bool {
+            let store = self.weave.store("a").0;
+            let asides = self.weave.asides().into_iter();
+            let mut asides = asides.filter(|aside| aside.parent() == Some(&store));
+            asides.any(|aside| aside.join(of).join(name).exists())
+        }
+
         /// The one folder that lies beside the notes.
         fn aside(&self) -> PathBuf {
             let mut asides = self.weave.asides();
@@ -535,16 +542,21 @@ mod tests {
         dies: Dies,
         is_it: impl Fn(&Case) -> bool,
     ) -> (tempfile::TempDir, Case) {
-        for stop in 1.. {
-            let dir = crate::tempdir().unwrap();
-            let case = Case::of(template, dir.path(), plan, dies);
-            assert!(case.killed(Deed::Write, stop), "no kill left it so");
-            case.wait_for_git();
-            if is_it(&case) {
-                return (dir, case);
-            }
-        }
-        unreachable!()
+        let mut each = (1..).map(|stop| killed_at(template, plan, dies, stop));
+        each.find(|(_, case)| is_it(case)).unwrap()
+    }
+
+    fn killed_at(
+        template: &Weave,
+        plan: &str,
+        dies: Dies,
+        stop: usize,
+    ) -> (tempfile::TempDir, Case) {
+        let dir = crate::tempdir().unwrap();
+        let case = Case::of(template, dir.path(), plan, dies);
+        assert!(case.killed(Deed::Write, stop), "no kill left it so");
+        case.wait_for_git();
+        (dir, case)
     }
 
     /// One store's refs moved and the other's not.
@@ -806,7 +818,7 @@ mod tests {
     }
 
     /// By an editor, which heeds no lock.
-    fn edited(case: &Case, change: &Change) -> bool {
+    fn edited(case: &Case, change: &Change, value: &str) -> bool {
         let Change::Part(OfPart { sides, .. }) = change else {
             return false;
         };
@@ -817,7 +829,7 @@ mod tests {
         std::fs::copy(sides.at.file(), &theirs).unwrap();
         let file = theirs.to_str().unwrap();
         let set = ["config", "--file", file, "--replace-all", &at.key];
-        git(&case.dir, &[&set[..], &["a person's"]].concat());
+        git(&case.dir, &[&set[..], &[value]].concat());
         std::fs::rename(theirs, sides.at.file()).unwrap();
         true
     }
@@ -843,7 +855,10 @@ mod tests {
             _ => false,
         };
         let change = &case.changes[theirs];
-        assert!(case.weave.disturb(change) || edited(case, change), "{at}");
+        assert!(
+            case.weave.disturb(change) || edited(case, change, "a person's"),
+            "{at}"
+        );
         match &case.changes[theirs] {
             _ if through => true,
             Change::Ref(it) => sides[theirs] == Side::To && it.to.is_some(),
@@ -882,6 +897,47 @@ mod tests {
                     });
                 }
             }
+        });
+    }
+
+    /// Killed with a copy of the config in `old/` and the new one still in `new/`.
+    fn killed_with_a_config_that_waits(template: &Weave) -> (tempfile::TempDir, Case, usize) {
+        let kinds = name_of(&[Kind::Ref, Kind::Config]);
+        let (dir, case) = killed_where(template, &kinds, Dies::Rwv, |case| {
+            let lies = |of: &str| case.lies_in_the_store(of, "config");
+            lies("old") && lies("new")
+        });
+        let mut changes = case.changes.iter();
+        let changes = changes.position(|change| change.to_string().starts_with("rwv.changes "));
+        (dir, case, changes.unwrap())
+    }
+
+    #[test]
+    fn a_value_somebody_set_while_the_new_config_waited_leads_back() {
+        in_files(|template| {
+            let (_dir, case, theirs) = killed_with_a_config_that_waits(template);
+            assert!(edited(&case, &case.changes[theirs], "a person's"));
+            let ended = case.weave.end_open().unwrap();
+            assert_eq!(ended[0].way, Way::Back);
+            theirs_stands(&case, theirs, false, "waits");
+        });
+    }
+
+    #[test]
+    fn a_value_somebody_set_to_what_the_run_wanted_is_not_taken_back() {
+        in_files(|template| {
+            let (_dir, case, theirs) = killed_with_a_config_that_waits(template);
+            assert!(edited(&case, &case.changes[theirs], "new"));
+            assert_eq!(case.sides()[theirs], Side::To);
+            assert!(case.weave.disturb(&case.changes[0]));
+            let ended = case.weave.end_open().unwrap();
+            assert_eq!(ended[0].way, Way::Back);
+            assert_eq!(case.sides()[theirs], Side::To);
+            let left = left(&ended[0]);
+            assert!(
+                left.iter().any(|left| left.contains("rwv.changes")),
+                "{left:?}"
+            );
         });
     }
 
@@ -1321,8 +1377,10 @@ mod tests {
                 return crate::report_skip("this user reads every file");
             }
             // The checkout's side is asked of the store that can't be read.
-            let others = 3..case.changes.len() - 1;
-            let sides = |case: &Case| case.weave.sides_of(&case.changes[others.clone()]);
+            let others = case.changes.iter().skip(3);
+            let others = others.filter(|change| Kind::of(change) != Kind::Checkout);
+            let others: Vec<Change> = others.cloned().collect();
+            let sides = |case: &Case| case.weave.sides_of(&others);
             let before = sides(&case);
             let ended = case.weave.end_open();
             assert_eq!(sides(&case), before);
@@ -1405,8 +1463,10 @@ mod tests {
     #[test]
     fn a_run_that_was_taken_back_is_not_made_so_after_all() {
         in_files(|template| {
+            let at = |stop| killed_at(template, &name_of(Kind::ALL), Dies::Rwv, stop);
+            let first = (1..).find(|stop| halfway(&at(*stop).1)).unwrap();
             for second in 1.. {
-                let (_dir, case) = killed_where(template, &name_of(Kind::ALL), Dies::Rwv, halfway);
+                let (_dir, case) = at(first);
                 let back = |to: &str| {
                     let b = case.weave.dir.join("b");
                     git(
@@ -2002,6 +2062,7 @@ mod tests {
                 let in_b = |change: &Change| match change {
                     Change::Ref(it) => it.at.store().0 == b,
                     Change::Part(it) => it.sides.at.store().is_some_and(|store| store.0 == b),
+                    Change::Checkout(it) => it.branch.at.store.0 == b,
                     Change::File(_) => false,
                 };
                 let rest: Vec<Change> = case

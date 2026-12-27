@@ -713,8 +713,14 @@ next = 0
                     PartAt::Excluded(_) => false,
                     PartAt::Region(_) => {
                         // An editor saves what it holds though the file is away.
-                        let text = std::fs::read_to_string(self.manifest());
-                        let text = text.unwrap_or_else(|_| MANIFEST.to_owned());
+                        let manifest = self.manifest();
+                        let name = manifest.file_name().unwrap();
+                        let asides = self.asides().into_iter();
+                        let asides = asides.filter(|aside| aside.parent() == manifest.parent());
+                        let taken = asides.map(|aside| aside.join("old").join(name));
+                        let mut texts = std::iter::once(manifest.clone()).chain(taken);
+                        let text = texts.find_map(|at| std::fs::read_to_string(at).ok());
+                        let text = text.unwrap();
                         let is_uv = change.thing() == Thing::Region(self.region_at("uv"));
                         let theirs = match is_uv {
                             true => text.replace("[tool]\n", "[tool] # a person's\n"),

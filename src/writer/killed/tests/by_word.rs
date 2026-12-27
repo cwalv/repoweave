@@ -521,6 +521,29 @@ mod tests {
 
     /// The next command finds the entry kept and its file still there.
     #[test]
+    fn what_a_file_said_before_a_region_of_it_was_written_stays_and_is_named() {
+        in_files(|template| {
+            let kinds = name_of(&[Kind::Ref, Kind::Region]);
+            let (_dir, case) = killed_where(template, &kinds, Dies::Rwv, |case| {
+                let mut sides = case.changes.iter().zip(case.sides());
+                sides.any(|(change, side)| Kind::of(change) == Kind::Region && side == Side::To)
+            });
+            let weave = &case.weave;
+            let manifest = weave.manifest();
+            let old = case.aside().join("old").join(manifest.file_name().unwrap());
+            let [was, now] = [&old, &manifest].map(|at| std::fs::read(at).unwrap());
+            std::fs::write(weave.store("b").0.join("refs/heads/back"), "nonsense").unwrap();
+
+            let ended = stays(weave.writer().end_by_word(&id_of(weave)).unwrap());
+            assert!(ended.still_aside.contains(&old), "{ended}");
+            assert_eq!(
+                [&old, &manifest].map(|at| std::fs::read(at).unwrap()),
+                [was, now]
+            );
+        });
+    }
+
+    #[test]
     fn what_a_word_left_aside_stays_when_the_next_command_removes_the_entry() {
         in_files(|template| {
             let is_between = |case: &Case| {
