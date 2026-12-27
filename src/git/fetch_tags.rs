@@ -145,8 +145,7 @@ pub(super) fn branches_alone(
     without_tags(repo, remote, settings, "--prune")
 }
 
-/// [`branches_alone`], which prunes no copy but of a branch whose name begins
-/// with `pruned`.
+/// [`branches_alone`], which prunes no copy but that of the branch `pruned`.
 pub(super) fn before_deleting(
     repo: &Path,
     remote: &str,
@@ -156,11 +155,21 @@ pub(super) fn before_deleting(
     if let Err(said) = without_tags(repo, remote, settings, "--no-prune")? {
         return Ok(Err(said));
     }
-    // A name the remote lacks fails a fetch; a pattern does not.
-    let copies = format!("refs/remotes/{remote}/{pruned}*");
-    let of = format!("+{}{pruned}*:{copies}", super::LOCAL_BRANCH_NAMESPACE);
+    // A name the remote lacks fails a fetch; a pattern does not, and what else it
+    // reaches is left out by name.
+    let (heads, copies) = (
+        super::LOCAL_BRANCH_NAMESPACE,
+        format!("refs/remotes/{remote}/"),
+    );
     let more = ["--no-tags", "--refmap=", "--recurse-submodules=no"];
-    let argv = fetching(remote, "--prune", &more).text(of);
+    let mut argv =
+        fetching(remote, "--prune", &more).text(format!("+{heads}{pruned}*:{copies}{pruned}*"));
+    let held = GitVcs::run(["for-each-ref", "--format=%(refname)", &copies], repo)?;
+    let held = held.lines().filter_map(|copy| copy.strip_prefix(&copies));
+    let of_others = |name: &&str| name.starts_with(pruned.as_str()) && *name != pruned.as_str();
+    for other in held.filter(of_others) {
+        argv = argv.text(format!("^{heads}{other}"));
+    }
     answer(GitVcs::run_logged(argv, repo))
 }
 

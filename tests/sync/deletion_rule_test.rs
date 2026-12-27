@@ -762,27 +762,35 @@ fn a_push_branch_that_landed_only_here_stays_and_is_told_unless_its_repo_is_name
     assert!(said.contains(&told), "{said}");
 }
 
-/// A colleague's branch, fetched once and gone at the remote since: what
-/// asks the remote for the branch in hand leaves the last hold on its commits.
+/// Colleagues' branches, fetched once and gone at the remote since: what asks
+/// the remote for the branch in hand leaves the last hold on their commits.
 #[test]
-fn branch_delete_prunes_no_other_branch() {
+fn branch_delete_prunes_no_other_branch_though_its_name_begins_alike() {
     let w = weave(&[LIB]);
-    feature_branch(&w, "feat", &[LIB]);
+    feature_branch(&w, "x.1", &[LIB]);
     let lib = w.workspace.join(LIB);
-    common::git_in(&lib, &["switch", "-q", "feat"]);
+    common::git_in(&lib, &["switch", "-q", "x.1"]);
     commit_in(&lib, "work.txt");
-    common::git_in(&lib, &["push", "-q", "origin", "feat", "feat:theirs"]);
+    let theirs = ["x.1:theirs", "x.1:x.10", "x.1:x.1-b/c"];
+    common::git_in(
+        &lib,
+        &[&["push", "-q", "origin", "x.1"][..], &theirs].concat(),
+    );
     common::git_in(&lib, &["switch", "-q", "main"]);
-    let bare = bare_of(&w, LIB);
-    common::git_in(bare, &["branch", "-D", "theirs"]);
-    common::git_in(bare, &["branch", "-D", "feat"]);
+    common::git_in(
+        bare_of(&w, LIB),
+        &["branch", "-D", "x.1", "theirs", "x.10", "x.1-b/c"],
+    );
 
-    let out = run(&["branch", "delete", "feat"], &w.workspace);
+    let out = run(&["branch", "delete", "x.1"], &w.workspace);
 
     assert_eq!(out.status.code(), Some(3), "{}", describe(&out));
-    let copies = common::git_in(&lib, &["branch", "-r"]);
-    assert!(copies.contains("origin/theirs"), "{copies}");
-    assert!(!copies.contains("origin/feat"), "{copies}");
+    let copies = common::git_in(&lib, &["branch", "-r", "--format=%(refname:short)"]);
+    let copies: Vec<&str> = copies.lines().collect();
+    for theirs in ["origin/theirs", "origin/x.10", "origin/x.1-b/c"] {
+        assert!(copies.contains(&theirs), "{theirs} went: {copies:?}");
+    }
+    assert!(!copies.contains(&"origin/x.1"), "{copies:?}");
 }
 
 #[test]

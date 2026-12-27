@@ -188,7 +188,7 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// descend from its old one keeps the old tip as a restore point marked
     /// superseded. `claim` is the proof that no other rwv fetches into this
     /// store meanwhile. With `pruned`, every tag is left, and no copy is pruned
-    /// but of a branch whose name begins with it.
+    /// but that of this branch.
     fn fetch(
         &self,
         claim: &crate::fetch_claim::FetchClaim,
