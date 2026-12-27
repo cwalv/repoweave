@@ -137,8 +137,16 @@ pub(super) fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 pub(super) fn rwv_output(cwd: &Path, args: &[&str]) -> (bool, String) {
+    rwv_output_with(cwd, FILE_PROTOCOL, args)
+}
+
+pub(super) fn rwv_output_with(
+    cwd: &Path,
+    settings: &[(&str, &str)],
+    args: &[&str],
+) -> (bool, String) {
     let output = common::rwv()
-        .envs(common::git_config_env(FILE_PROTOCOL))
+        .envs(common::git_config_env(settings))
         .env("GIT_AUTHOR_NAME", "Test")
         .env("GIT_AUTHOR_EMAIL", "test@test.com")
         .env("GIT_COMMITTER_NAME", "Test")

@@ -8,7 +8,9 @@ use super::submodule_standing_test::{
     assert_left_over, commit_file, commits_in, ignored_file, is_mine, primary_records, seat,
     seat_after, upstream_lib, Seat, ONE,
 };
-use super::submodule_update_test::{git, init_repo, rwv, rwv_output, weave, Weave};
+use super::submodule_update_test::{
+    git, init_repo, rwv, rwv_output, rwv_output_with, weave, Weave,
+};
 use crate::common;
 
 const ON_AND_OFF: [&str; 2] = ["true", "false"];
@@ -27,6 +29,47 @@ fn rwv_where(recurse: &str, cwd: &Path, args: &[&str]) -> (bool, String) {
     let ran = rwv_output(cwd, args);
     git(cwd, &["config", "--global", "--unset", "submodule.recurse"]);
     ran
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Given {
+    InConfigFile,
+    InEnvironment,
+    ByDashC,
+}
+
+/// Run rwv with `submodule.recurse` on, given the way a person gives it: in
+/// the config file, in `GIT_CONFIG_*`, or as `git -c` to an alias that runs
+/// rwv.
+fn rwv_given(given: Given, cwd: &Path, args: &[&str]) -> (bool, String) {
+    match given {
+        Given::InConfigFile => rwv_where("true", cwd, args),
+        Given::InEnvironment => {
+            let settings = [
+                ("protocol.file.allow", "always"),
+                ("submodule.recurse", "true"),
+            ];
+            rwv_output_with(cwd, &settings, args)
+        }
+        Given::ByDashC => {
+            let rwv = env!("CARGO_BIN_EXE_rwv");
+            let alias = format!("!cd \"${{GIT_PREFIX:-.}}\" && '{rwv}' \"$@\"");
+            git(cwd, &["config", "--global", "alias.rwv-here", &alias]);
+            let out = common::git()
+                .envs(common::git_config_env(&[("protocol.file.allow", "always")]))
+                .args(["-c", "submodule.recurse=true", "rwv-here"])
+                .args(args)
+                .current_dir(cwd)
+                .output()
+                .unwrap();
+            git(cwd, &["config", "--global", "--unset", "alias.rwv-here"]);
+            let said = [out.stdout, out.stderr].concat();
+            (
+                out.status.success(),
+                String::from_utf8_lossy(&said).into_owned(),
+            )
+        }
+    }
 }
 
 fn head(repo: &Path) -> String {
@@ -144,6 +187,22 @@ fn an_abort_leaves_and_names_a_submodule_edited_at_the_stop() {
 #[test]
 fn an_abort_leaves_and_names_a_submodule_committed_in_at_the_stop() {
     an_abort_leaves_and_names_a_submodule_with(true);
+}
+
+#[test]
+fn an_abort_leaves_a_submodule_edited_at_the_stop_where_the_setting_is_given_to_git_however_it_is_given(
+) {
+    for given in [Given::InConfigFile, Given::InEnvironment, Given::ByDashC] {
+        let Stopped { seat, one, .. } = stopped("false", "app");
+        std::fs::write(one.join("lib.txt"), "mine\n").unwrap();
+
+        let (done, said) = rwv_given(given, &seat.workweave(), &["abort"]);
+
+        assert!(done, "{given:?}: {said}");
+        assert!(is_mine(&one, "lib.txt"), "{given:?}: {said}");
+        let why = format!("{}/{ONE}: submodule left where it stands", seat.member);
+        assert!(said.contains(&why), "{given:?}: {said}");
+    }
 }
 
 #[test]

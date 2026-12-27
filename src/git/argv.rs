@@ -43,6 +43,13 @@ const MESSAGE_LOCALE: &str = "C";
 /// over the edits, ignored files and unnamed commits in it.
 const BRINGS_OR_PUBLISHES: &[&str] = &["clone", "fetch", "push"];
 
+/// `text` in single quotes, as git writes a `-c` key and value into
+/// `GIT_CONFIG_PARAMETERS`: a key that holds `=` (a branch named `a=b`) is
+/// whole only that way.
+fn shell_quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
 /// The `git` Apple's command line tools install: a go-between that looks up
 /// the selected developer directory at every start, then runs the git there.
 #[cfg(target_os = "macos")]
@@ -377,8 +384,11 @@ impl GitCommand {
 
     /// What every start goes through, once its arguments are all given.
     ///
-    /// The settings go in the environment, so the gits git starts have them
-    /// too, after what the operator gives there, of which the last counts.
+    /// The settings are appended to `GIT_CONFIG_PARAMETERS`, where git keeps
+    /// the `-c` it was given and hands it to the gits it starts. Git reads it
+    /// after the config files and after `GIT_CONFIG_COUNT`, and the last
+    /// entry of a key counts, so a setting appended here wins over the
+    /// operator's `-c` as well.
     fn starting(&mut self) {
         let mut words = self.command.get_args().filter_map(OsStr::to_str);
         let mut verb = words.next();
@@ -388,16 +398,15 @@ impl GitCommand {
         if !verb.is_some_and(|verb| BRINGS_OR_PUBLISHES.contains(&verb)) {
             self.set_aside("submodule.recurse".to_owned(), "false");
         }
-        // A command a unit test starts inherits nothing.
-        let given = std::env::var("GIT_CONFIG_COUNT")
-            .ok()
-            .filter(|_| !cfg!(test));
-        let mut count: usize = given.and_then(|n| n.parse().ok()).unwrap_or(0);
+        let mut parameters = std::env::var_os("GIT_CONFIG_PARAMETERS")
+            .filter(|_| !cfg!(test))
+            .unwrap_or_default();
         for (key, value) in std::mem::take(&mut self.set_aside) {
-            self.env(&format!("GIT_CONFIG_KEY_{count}"), &key)
-                .env(&format!("GIT_CONFIG_VALUE_{count}"), value);
-            count += 1;
-            self.env("GIT_CONFIG_COUNT", &count.to_string());
+            if !parameters.is_empty() {
+                parameters.push(" ");
+            }
+            parameters.push(format!("{}={}", shell_quoted(&key), shell_quoted(value)));
+            self.command.env("GIT_CONFIG_PARAMETERS", &parameters);
         }
         (self.on_start)(&self.command);
     }
@@ -553,7 +562,7 @@ mod tests {
             command.args(args.iter().copied()).starting();
             let set = command.command.get_envs();
             set.filter_map(|(key, value)| Some((key.to_str()?, value?.to_str()?)))
-                .filter(|(key, _)| key.starts_with("GIT_CONFIG_") && !key.ends_with("SYSTEM"))
+                .filter(|(key, _)| *key == "GIT_CONFIG_PARAMETERS")
                 .map(|(key, value)| format!("{key}={value}"))
                 .collect::<Vec<_>>()
         };
@@ -568,11 +577,7 @@ mod tests {
             for before in [&[][..], &["-c", "core.splitIndex=false"], &["-c", "fetch"]] {
                 assert_eq!(
                     read_by(&[before, &[verb, "fetch"]].concat()),
-                    [
-                        "GIT_CONFIG_COUNT=1",
-                        "GIT_CONFIG_KEY_0=submodule.recurse",
-                        "GIT_CONFIG_VALUE_0=false"
-                    ],
+                    ["GIT_CONFIG_PARAMETERS='submodule.recurse'='false'"],
                     "git {before:?} {verb}"
                 );
             }
@@ -581,6 +586,21 @@ mod tests {
             assert_eq!(read_by(&[verb]), [""; 0], "git {verb}");
             assert_eq!(read_by(&["-c", "a.b=c", verb]), [""; 0], "git -c {verb}");
         }
+    }
+
+    #[test]
+    fn a_setting_held_aside_is_whole_where_its_key_holds_an_equals_sign_or_a_quote() {
+        let mut command = GitCommand::new(|_| {});
+        command.args(["merge"]);
+        command.set_aside("branch.a=b'c.mergeOptions".to_owned(), "");
+        command.starting();
+        let given = command.command.get_envs().find_map(|(key, value)| {
+            (key == "GIT_CONFIG_PARAMETERS").then(|| value.unwrap().to_str().unwrap().to_owned())
+        });
+        assert_eq!(
+            given.as_deref(),
+            Some("'branch.a=b'\\''c.mergeOptions'='' 'submodule.recurse'='false'")
+        );
     }
 
     #[test]
