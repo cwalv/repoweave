@@ -825,6 +825,37 @@ fn every_lock_older_than_the_new_part_is_in_the_one_line_that_commits_them() {
     assert_eq!(said.matches(OLD_LOCK).count(), 1, "{said}");
 }
 
+#[test]
+fn no_older_lock_is_told_of_where_none_was_ever_committed() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    let tracked = git_in(weave.project(), &["ls-files", "*lock*"]);
+    for lock in tracked.lines().filter(|lock| *lock != "rwv.lock") {
+        git_in(weave.project(), &["rm", "-q", "--cached", lock]);
+    }
+    common::commit_staged(weave.project(), "no lock");
+    let said = weave.done(REMOVE);
+    assert!(!weave.committed("Cargo.toml").contains("acme/lib"));
+    assert!(!said.contains(OLD_LOCK), "{said}");
+}
+
+/// npm's too, which rwv keeps no digest of to stop over.
+#[test]
+fn beside_an_older_lock_somebody_changed_no_line_commits_it() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    weave.commit_a_lock_of_npm();
+    weave.edit("package-lock.json", "\"p\"", "\"mine\"");
+    let said = weave.done(REMOVE);
+    assert!(said.contains(OLD_LOCK), "{said}");
+    let theirs = "  package-lock.json holds a change that rwv can't call its own";
+    assert!(said.contains(theirs), "{said}");
+    assert!(said.contains("\n    rwv materialize\n"), "{said}");
+    assert!(!said.contains(" commit -m "), "{said}");
+}
+
 /// No run of the tool would make a new one.
 #[test]
 fn an_integration_turned_off_by_hand_leaves_no_word_of_an_older_lock() {
