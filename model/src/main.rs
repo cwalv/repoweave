@@ -75,8 +75,9 @@ const USAGE: &str = "usage:
                   [--mut-resolution-withheld] [--mut-old-op-withholds] [--mut-working-from-head]
                   [--mut-second-restore-point] [COMMON]
                   LETTERS: m marker, h hold, f file, l ledger, r record, y history, x refs, i index, d driver, p floor
-  rwv-model workweave-delete [--retiring-landing] [--kills N] [--edits N] [--mut-journal-late]
-                             [--mut-rule-unchecked] [--mut-forget-first] [COMMON]
+  rwv-model workweave-delete [--retiring-landing] [--kills N] [--edits N] [--puts N]
+                             [--mut-journal-late] [--mut-rule-unchecked] [--mut-forget-first]
+                             [--mut-journal-first] [COMMON]
   rwv-model adopt [--members N] [--cross-fs] [--kills N] [--edits N] [--mut-both-unchecked]
                   [--mut-staging-trusted] [--mut-abort-skips-repoint] [--mut-remove-before-rename] [COMMON]
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
@@ -618,10 +619,12 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
                 },
                 kills: a.num("--kills", 2)? as u8,
                 edits: a.num("--edits", 1)? as u8,
+                puts: a.num("--puts", 1)? as u8,
                 mutants: workweave_delete::Mutants {
                     journal_late: a.has("--mut-journal-late"),
                     rule_unchecked: a.has("--mut-rule-unchecked"),
                     forget_first: a.has("--mut-forget-first"),
+                    journal_first: a.has("--mut-journal-first"),
                 },
             };
             println!("workweave-delete {cfg:?}");
@@ -991,8 +994,8 @@ const RELEASE: &[&str] = &[
     "claim --waiters 2 --budget 4 --progress 4 --kills 2 --pins 2 --record-loss",
     "claim --waiters 2 --budget 2 --dead-claim --pins 2",
     "trash --kills 8 --edits 4",
-    "workweave-delete --kills 10 --edits 3",
-    "workweave-delete --retiring-landing --kills 10 --edits 3",
+    "workweave-delete --kills 10 --edits 3 --puts 3",
+    "workweave-delete --retiring-landing --kills 10 --edits 3 --puts 3",
     "member-move --kills 8",
     "clear --kills 8 --edits 4",
     "adopt --cross-fs --kills 2 --edits 2 --check-reduction",
@@ -1062,6 +1065,7 @@ const RELEASE: &[&str] = &[
     "workweave-delete --kills 1 --edits 0 --mut-journal-late --expect WRONG-WRITE",
     "workweave-delete --kills 0 --edits 1 --mut-rule-unchecked --expect LOSS",
     "workweave-delete --kills 1 --edits 0 --mut-forget-first --expect RECOVERY-FAILS",
+    "workweave-delete --kills 0 --edits 0 --puts 1 --mut-journal-first --expect WRONG-WRITE",
     "member-move --kills 1 --mut-journal-after-commit --expect RECOVERY-FAILS",
     "member-move --kills 1 --mut-progress-from-disk --expect WRONG-WRITE",
     "clear --kills 0 --edits 1 --mut-clear-unchecked --expect LOSS",
