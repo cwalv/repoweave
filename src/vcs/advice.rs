@@ -107,10 +107,11 @@ pub enum Action {
     /// Merge the commit into the branch the checkout stands on, recording a
     /// merge even where the branch could move to it.
     MergeRecorded(Arg),
-    /// List the ignored files and directories removing them would delete.
-    ListIgnored,
     /// Delete the ignored files and directories.
     RemoveIgnored,
+    /// Link the checkouts at the paths to their store again after it was moved,
+    /// run where the store stands now.
+    LinkAgain(Arg),
     /// Take in what the remote holds.
     TakeInFrom(Arg),
     /// Record the branch the remote names as its default, as the remote
@@ -203,8 +204,8 @@ impl Action {
             Action::CopyCommits { .. } => "copy the commits onto the branch",
             Action::UndoCommits(_) => "add commits undoing the commits",
             Action::MergeRecorded(_) => "merge the commit, recording a merge",
-            Action::ListIgnored => "list the ignored files",
             Action::RemoveIgnored => "delete the ignored files",
+            Action::LinkAgain(_) => "link the checkouts to their store again",
             Action::TakeInFrom(_) => "take in what the remote holds",
             Action::LearnRemoteDefault(_) => "record the remote's default branch as it names it",
             Action::RecordRemoteDefault { .. } => "record the branch as the remote's default",

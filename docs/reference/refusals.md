@@ -2955,7 +2955,7 @@ directory too.
 **Condition.** A workweave being removed, by `rwv workweave delete` or by
 `rwv land --retire`, holds, outside its checkouts, entries nothing declares
 disposable, at its root, beside a member or in `projects/` beside the project, a full
-clone no `rwv.toml` names and one `rwv doctor --fix` moved aside to
+clone no `rwv.toml` names and one an earlier release moved aside to
 `.<repo>.rwv-replaced` included, and `--discard-unrecognized` does not consent to losing
 them. A repository in such an entry is named with what only it holds.
 

@@ -1928,268 +1928,42 @@ pub(crate) fn is_own_store(store: &Path, checkout: &Path) -> bool {
     CanonicalPath::of(store) == CanonicalPath::of(&crate::git::store_path_in(checkout))
 }
 
-/// Delete the workweave's branch in `canonical`'s store when everything on it
-/// is reached by `start`, so the worktree that replaces a standalone clone is
-/// born on a branch at the commit the clone had checked out. A branch holding
-/// anything `start` lacks stays, and the birth refuses it.
-fn release_branch_the_clone_reaches(
+/// The checkouts that stand linked to `clone`, as its own records spell them.
+pub(crate) fn linked_to(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
-    canonical: &Path,
-    project: &ProjectName,
-    workweave: &WorkweaveName,
-    start: &ResolvedRevisionId,
-) -> anyhow::Result<()> {
-    let store = store_behind(vcs, views, canonical);
-    let branch = EphemeralRefName::mint(
-        &WorkweaveId {
-            project: project.clone(),
-            name: workweave.clone(),
-        }
-        .flat(),
-    )
-    .to_raw();
-    if let Some(proof) = DestroyProof::landed(
-        vcs,
-        &store,
-        Site::Local,
-        &branch,
-        std::slice::from_ref(start),
-    )? {
-        views.store_write(vcs, &store, |_, _| {
-            Ok(((), crate::vcs::destroy(vcs, proof)?))
-        })?;
+    clone: &Path,
+) -> anyhow::Result<Vec<PathBuf>> {
+    let view = views.store(vcs, clone);
+    let view = view.context("which checkouts are linked to this clone could not be read")?;
+    Ok(view.linked_standing())
+}
+
+/// What to say of the checkouts `linked` to a clone beside a line that has it
+/// moved, which cuts each of them off.
+pub(crate) fn links_again(linked: &[PathBuf]) -> String {
+    if linked.is_empty() {
+        return String::new();
     }
-    Ok(())
+    let action = crate::vcs::Action::LinkAgain("<worktrees>");
+    let linked: Vec<String> = linked
+        .iter()
+        .map(|at| crate::workspace::quoted(at))
+        .collect();
+    let line = crate::vcs::spelled(crate::vcs::project_vcs().as_ref(), action);
+    let line = line.replace("<worktrees>", &linked.join(" "));
+    format!(
+        ". Moving it cuts off the checkouts linked to it; `{line}`, run in its new place, links \
+         them to it again"
+    )
 }
 
 const REPLACED: &str = ".rwv-replaced";
 
-/// Where, below a workweave's root, [`replace_standalone_member`] leaves the
-/// clone it replaces at `repo_path`.
-fn replaced_beside(repo_path: &RepoPath) -> PathBuf {
-    let leaf = repo_path
-        .as_str()
-        .rsplit_once('/')
-        .map_or(repo_path.as_str(), |(_, leaf)| leaf);
-    repo_path
-        .as_path()
-        .with_file_name(format!(".{leaf}{REPLACED}"))
-}
-
-/// Whether [`replaced_beside`] names what stands at `at`.
+/// Whether `at` has the name earlier releases gave a clone they moved aside.
 fn is_replaced(at: &Path) -> bool {
     let leaf = at.file_name().map(|leaf| leaf.to_string_lossy());
     leaf.is_some_and(|leaf| leaf.starts_with('.') && leaf.ends_with(REPLACED))
-}
-
-/// Replace the full clone at `repo_path` in the workweave at `workweave_dir`
-/// with the worktree [`materialize_member`] gives a member the workweave
-/// lacks, born at the revision the clone has checked out so the files on disk
-/// read as they did.
-///
-/// [`refuse_unless_replaceable`] runs first. The clone is renamed aside, never
-/// copied and never removed, and stands at the path returned; a birth that
-/// fails before anything stands at the slot renames it back.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn replace_standalone_member(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    primary_root: &Path,
-    workweave_dir: &Path,
-    project: &ProjectName,
-    workweave: &WorkweaveName,
-    repo_path: &RepoPath,
-    role: Role,
-    recurse_submodules: SubmoduleRecursion,
-) -> anyhow::Result<(Materialized, PathBuf)> {
-    let slot = workweave_dir.join(repo_path.as_path());
-    let canonical = primary_root.join(repo_path.as_path());
-    let aside = workweave_dir.join(replaced_beside(repo_path));
-    let at = refuse_unless_replaceable(vcs, views, project, &slot, &canonical, &aside)?;
-
-    let moved_aside = std::fs::rename(&slot, &aside).with_context(|| {
-        format!(
-            "failed to move the full clone at {} aside to {}",
-            slot.display(),
-            aside.display()
-        )
-    });
-    views.deleted(&slot);
-    moved_aside?;
-
-    // A worktree once registered at the slot is stale now that the slot is
-    // empty, and git refuses to add one where a registration stands.
-    let born = prune_registrations_under(vcs, views, &canonical, &slot)
-        .map_err(anyhow::Error::from)
-        .and_then(|()| {
-            release_branch_the_clone_reaches(vcs, views, &canonical, project, workweave, &at)?;
-            materialize_member(
-                vcs,
-                views,
-                primary_root,
-                workweave_dir,
-                project,
-                workweave,
-                repo_path,
-                role,
-                recurse_submodules,
-                at.id().as_str(),
-                BranchPolicy::Fresh,
-                None,
-            )
-        });
-    match born {
-        Ok(born) => Ok((born, aside)),
-        Err(e) if slot.symlink_metadata().is_err() => match std::fs::rename(&aside, &slot) {
-            Ok(()) => Err(e),
-            Err(restore) => Err(e.context(format!(
-                "the full clone of {repo_path} is left at {} (moving it back failed: {restore})",
-                aside.display()
-            ))),
-        },
-        Err(e) => Err(e.context(format!(
-            "the full clone of {repo_path} is left at {}",
-            aside.display()
-        ))),
-    }
-}
-
-/// Refuse to replace the full clone at `standalone` where a link leads to it,
-/// while it holds anything the canonical clone at `canonical` would not give
-/// back, while there is no full clone at `canonical` to link a worktree into,
-/// or while something already stands at `aside`, where the clone is to be
-/// moved. Every reason but the link is reported, not just the first. Returns the revision `standalone` has
-/// checked out.
-fn refuse_unless_replaceable(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    project: &ProjectName,
-    standalone: &Path,
-    canonical: &Path,
-    aside: &Path,
-) -> anyhow::Result<ResolvedRevisionId> {
-    let listed = |items: &[String]| format!("\n      {}", items.join("\n      "));
-    let mut reasons: Vec<String> = Vec::new();
-
-    if let Some(link) = crate::vcs::link_on_the_way(standalone) {
-        crate::refuse!(
-            RefusalKind::StandaloneInWorkweave,
-            "not replacing the full clone at {}: {}. Nothing behind it was touched. Take the \
-             link away; `rwv doctor --fix` then creates the linked checkout.",
-            standalone.display(),
-            crate::vcs::a_link_stands(&link),
-        );
-    }
-
-    if aside.symlink_metadata().is_ok() {
-        reasons.push(format!(
-            "{} already exists, and the clone would be moved there. An earlier repair leaves \
-             the clone it replaced under that name: once you need nothing in it, delete it.",
-            aside.display(),
-        ));
-    }
-
-    let canonical_is_clone = match views
-        .store_handle(vcs, canonical)
-        .ok()
-        .map(|store| store.shared_dir().to_path_buf())
-    {
-        None => {
-            reasons.push(format!(
-                "there is no canonical clone at {} to link a checkout into; \
-                 `rwv update --project {project}` in the primary weave materializes it.",
-                canonical.display()
-            ));
-            false
-        }
-        Some(store) if !is_own_store(&store, canonical) => {
-            reasons.push(format!(
-                "the canonical slot {} is itself a linked checkout of {}, not a full clone to link \
-                 a checkout into; `rwv doctor` reports it as clone-topology.",
-                canonical.display(),
-                store.display()
-            ));
-            false
-        }
-        Some(_) => true,
-    };
-
-    let own = CanonicalPath::of(standalone);
-    let dependents: Vec<String> = views
-        .store(vcs, standalone)
-        .map(|view| view.checkout_dirs())?
-        .into_iter()
-        .filter(|wt| CanonicalPath::of(wt) != own)
-        .map(|wt| wt.display().to_string())
-        .collect();
-    if !dependents.is_empty() {
-        reasons.push(format!(
-            "other checkouts link into its store, and moving it would cut them off; \
-             remove them first:{}",
-            listed(&dependents)
-        ));
-    }
-
-    let dirty = views
-        .checkout(vcs, standalone)
-        .map(|view| view.reported_paths())?;
-    if !dirty.is_empty() {
-        reasons.push(format!(
-            "it holds uncommitted or untracked files; commit, move or delete them:{}",
-            listed(&dirty)
-        ));
-    }
-
-    let ignored = views.handle(vcs, standalone)?.ignored()?;
-    if !ignored.is_empty() {
-        reasons.push(format!(
-            "it holds ignored files, which no commit records either. Move out any you \
-             need; if the rest are regenerable, such as build output or installed \
-             dependencies, `{}` lists what would go, and `{}` deletes it:{}",
-            crate::vcs::spelled_in(vcs, crate::vcs::Action::ListIgnored, standalone),
-            crate::vcs::spelled_in(vcs, crate::vcs::Action::RemoveIgnored, standalone),
-            listed(&ignored)
-        ));
-    }
-
-    if canonical_is_clone {
-        let unreached: Vec<String> = views
-            .refs_unreachable_from(vcs, standalone, canonical)?
-            .iter()
-            .map(ToString::to_string)
-            .collect();
-        if !unreached.is_empty() {
-            reasons.push(format!(
-                "these refs hold commits no ref of the canonical clone at {} reaches; land \
-                 those commits there, or delete the refs:{}",
-                canonical.display(),
-                listed(&unreached)
-            ));
-        }
-    }
-
-    let view = views.checkout(vcs, standalone)?;
-    let at = match view.on.commit() {
-        None => {
-            reasons.push(
-                "its checkout stands on no commit to create the linked checkout at.".to_owned(),
-            );
-            None
-        }
-        Some(at) => Some(ResolvedRevisionId::from(at.clone())),
-    };
-
-    match at {
-        Some(at) if reasons.is_empty() => Ok(at),
-        _ => crate::refuse!(
-            RefusalKind::StandaloneInWorkweave,
-            "not replacing the full clone at {} with a linked checkout of the canonical clone:\n  - {}\n\n\
-             Nothing was changed. Re-run `rwv doctor --fix` once each of these is resolved.",
-            standalone.display(),
-            reasons.join("\n  - "),
-        ),
-    }
 }
 
 /// Whether a hook refused the operation this error reports.

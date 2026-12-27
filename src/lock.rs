@@ -970,27 +970,32 @@ fn refuse_stand_in(
             return Ok(Some(judged.member().judge(vcs)));
         }
     }
-    let update = "move it away, then run `rwv update`";
-    let stands = |what: String, way_out: &str| {
+    let stands = |what: String| {
         let lacks = match pins.lacked_by_its_clone(vcs, path, head.id()) {
             true => ", which the weave's own clone lacks",
             false => "",
         };
         let at = head.id().short();
-        format!("{what} stands in the place of its checkout, at {at}{lacks}; {way_out}")
+        format!(
+            "{what} stands in the place of its checkout, at {at}{lacks}; move it away, then run \
+             `rwv update`"
+        )
     };
     let why = match held {
         Some(Hold::Stopped(_)) => "an operation is stopped in it; `rwv doctor` names it".to_owned(),
         Some(Hold::UsedByAnotherProcess) => "another process is at work in it".to_owned(),
-        Some(Hold::Clone(_)) => stands(
-            "a full clone".to_owned(),
-            "`rwv doctor --fix` puts the checkout there and sets the clone aside",
-        ),
-        Some(Hold::LinkedElsewhere { store, .. }) => {
-            stands(format!("a checkout of the clone {store}"), update)
+        Some(Hold::Clone(_)) => {
+            let linked = match crate::workweave::linked_to(vcs, views, dir) {
+                Ok(linked) => crate::workweave::links_again(&linked),
+                Err(e) => format!("; {e:#}"),
+            };
+            stands("a full clone".to_owned()) + &linked
         }
-        Some(Hold::Link { to, .. }) => stands(format!("a link to {}", to.display()), update),
-        Some(_) => stands("no checkout of the weave's clone".to_owned(), update),
+        Some(Hold::LinkedElsewhere { store, .. }) => {
+            stands(format!("a checkout of the clone {store}"))
+        }
+        Some(Hold::Link { to, .. }) => stands(format!("a link to {}", to.display())),
+        Some(_) => stands("no checkout of the weave's clone".to_owned()),
         None => format!("nobody can say what stands there: {}", doubts(&unknown)),
     };
     Err(crate::untokened!(

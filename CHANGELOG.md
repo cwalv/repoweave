@@ -332,6 +332,27 @@ restore point nor the repo has is refused before anything is written, exit 1. Pa
 still read from the repo's top; where you stand in a folder of the repo and the name would
 fit there, the refusal says which path that is. Where nothing differs, it says so.
 
+### Changed: `rwv doctor --fix` leaves a clone that stands in a checkout's place
+
+Where a full clone stood in a workweave in place of a member's linked checkout,
+`rwv doctor --fix` renamed it to `.<repo>.rwv-replaced` and made a new checkout. git's
+record of the checkout that had stood there before went with that, and with it what you
+had staged there, and a commit on no branch, without a word. Now the clone stays where it
+is, whatever it holds, and so does the record. Move the clone out of the workweave and
+`rwv doctor --fix` brings the checkout back, staged files and all. Where checkouts of its
+own are linked to the clone, `rwv doctor` prints the `git worktree repair` line that links
+them to it again after the move. While the clone stands there, `rwv doctor --fix` exits 1,
+also where it holds nothing of its own; it exited 0 after renaming one. In `--json` the
+finding has two new fields, `linked_checkouts` and `link`.
+
+### Fixed: `rwv doctor --fix` writes nothing in a repository that isn't the workweave's
+
+In a clone that stood in a checkout's place, and in a checkout of another clone, `rwv
+doctor --fix` took the write permission off the files of a `reference` member and left a
+note of its own in `.git`, also where a link led to it. In a checkout of another clone it
+checked out empty submodules too. It leaves both as they are, and `rwv doctor` no longer
+reports their permissions or submodules, only what stands there.
+
 ## 0.28.4
 
 ### Fixed: the commands rwv prints run in Command Prompt too

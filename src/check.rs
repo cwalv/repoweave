@@ -963,8 +963,8 @@ impl CheckViolation {
                 | ProvenanceKind::PlacementDisagreement { .. } => ReportOnly,
             },
             CheckViolation::CloneTopology { sub_kind, .. } => match sub_kind {
-                CloneTopologyKind::StandaloneInWorkweave { .. } => Auto,
-                CloneTopologyKind::DisconnectedWeaveClone { .. }
+                CloneTopologyKind::StandaloneInWorkweave { .. }
+                | CloneTopologyKind::DisconnectedWeaveClone { .. }
                 | CloneTopologyKind::WrongParentWorktree { .. }
                 | CloneTopologyKind::WeaveCloneIsWorktree { .. } => ReportOnly,
             },
@@ -2665,15 +2665,17 @@ pub enum CloneTopologyKind<P> {
     /// A member slot holding a symlink is not scanned: read through the link
     /// it is the canonical store itself. It is reported as `workweave-drift`.
     ///
-    /// `--fix` replaces the clone with a worktree of the canonical clone on
-    /// the workweave's ephemeral branch, at the commit the clone has checked
-    /// out, unless the clone holds something the canonical clone would not
-    /// give back: commits no canonical ref reaches, uncommitted, untracked or
-    /// ignored files, or worktrees of its own.
+    /// `--fix` leaves the clone, whatever it holds. Once it is moved out of
+    /// the workweave, `--fix` puts the checkout there.
     StandaloneInWorkweave {
         /// Absolute path of the standalone canonical store under
         /// `.workweaves/`.
         store_path: P,
+        /// The link below the workweave's root that leads to the clone, where
+        /// one does.
+        link: Option<P>,
+        /// Absolute path of each checkout linked to the clone.
+        linked_checkouts: Vec<P>,
     },
     /// The workspace at `<weave>/<repo_path>` is a full clone (its
     /// canonical store sits under itself), but one or more of this weave's
@@ -2716,8 +2718,14 @@ impl CloneTopologyKind<PathBuf> {
     pub fn into_wire(self) -> CloneTopologyKind<WirePath> {
         use CloneTopologyKind as Wire;
         match self {
-            Self::StandaloneInWorkweave { store_path } => Wire::StandaloneInWorkweave {
+            Self::StandaloneInWorkweave {
+                store_path,
+                link,
+                linked_checkouts,
+            } => Wire::StandaloneInWorkweave {
                 store_path: WirePath::of(&store_path),
+                link: link.as_deref().map(WirePath::of),
+                linked_checkouts: linked_checkouts.iter().map(|at| WirePath::of(at)).collect(),
             },
             Self::DisconnectedWeaveClone {
                 weave_store_path,
@@ -5965,9 +5973,8 @@ fn split_attribute_line(line: &str) -> Option<(&str, &str)> {
 ///    store is not CAN's store (and is not WW_i's own store either — that
 ///    case is `standalone-in-workweave`). Cross-DAG merged-checks are silent.
 ///
-/// The scanner is read-only. Only `standalone-in-workweave` has a `--fix`
-/// arm, `repair_standalone_members`; the other three need an object-store
-/// migration.
+/// The scanner is read-only, and `--fix` repairs none of the four: each is a
+/// repository of somebody's.
 ///
 /// A workspace that the VCS doesn't recognize as a repo at all is skipped
 /// (not a topology violation — it might just be a manifest entry that
@@ -5981,6 +5988,7 @@ fn scan_clone_topology(
     ws_root: &Path,
     repo_paths: &BTreeSet<RepoPath>,
     reach: &Reach,
+    unjudged: &mut Vec<String>,
 ) -> Vec<CheckViolation> {
     let mut violations = Vec::new();
     if repo_paths.is_empty() {
@@ -6067,49 +6075,38 @@ fn scan_clone_topology(
                 representative_ww_store = Some(ww_store_raw.clone());
             }
 
-            // Sub-kind: standalone-in-workweave.
-            //
-            // The workweave checkout is itself a full clone (its canonical
-            // store sits at `<workweave>/<repo>/.git`). This is the
-            // inverted-primary shape: the canonical has migrated into one
-            // workweave.
-            if crate::workweave::is_own_store(&ww_store_raw, &ww_checkout) {
-                violations.push(CheckViolation::CloneTopology {
-                    workspace_path: ww_checkout.clone(),
-                    repo: repo.clone(),
-                    sub_kind: CloneTopologyKind::StandaloneInWorkweave {
-                        store_path: ww_store_raw.clone(),
-                    },
-                });
-                // Don't also flag as wrong-parent — the diagnosis is the
-                // sharper one (this *is* a standalone store, not a worktree
-                // linked to the wrong parent).
+            let vcs = backends.at(&ww_checkout);
+            let Some(store) = anothers_store(&*vcs, views, &ww_checkout, &canonical_slot) else {
                 continue;
-            }
-
-            // Sub-kind: wrong-parent-worktree.
-            //
-            // The workweave checkout is a linked worktree of some store,
-            // but that store is not the weave canonical. Cross-DAG silent
-            // failures incoming.
-            //
-            // We compare against the *expected* canonical-store path
-            // (`<ws_root>/<repo>/.git`), not the canonical's actual
-            // resolved store: when the canonical itself is broken
-            // (weave-clone-is-worktree), the right thing to say about the
-            // workweave is still "it should have been linked to the
-            // canonical slot, but it's linked elsewhere". Two violations
-            // surface, both pointing at the topology problem.
-            if ww_store_canon != expected_store_canon {
-                violations.push(CheckViolation::CloneTopology {
-                    workspace_path: ww_checkout.clone(),
-                    repo: repo.clone(),
-                    sub_kind: CloneTopologyKind::WrongParentWorktree {
-                        expected_store_path: expected_store.clone(),
-                        actual_store_path: ww_store_raw.clone(),
-                    },
-                });
-            }
+            };
+            let sub_kind = if crate::workweave::is_own_store(&store, &ww_checkout) {
+                let linked_checkouts = crate::workweave::linked_to(&*vcs, views, &ww_checkout)
+                    .unwrap_or_else(|e| {
+                        unjudged.push(format!("{}: {e:#}", ww_checkout.display()));
+                        Vec::new()
+                    });
+                CloneTopologyKind::StandaloneInWorkweave {
+                    link: repo
+                        .as_path()
+                        .ancestors()
+                        .take_while(|below| !below.as_os_str().is_empty())
+                        .map(|below| ww_dir.join(below))
+                        .filter(|at| crate::vcs::is_a_link(at))
+                        .last(),
+                    linked_checkouts,
+                    store_path: store,
+                }
+            } else {
+                CloneTopologyKind::WrongParentWorktree {
+                    expected_store_path: expected_store.clone(),
+                    actual_store_path: store,
+                }
+            };
+            violations.push(CheckViolation::CloneTopology {
+                workspace_path: ww_checkout,
+                repo: repo.clone(),
+                sub_kind,
+            });
         }
 
         // Sub-kind: disconnected-weave-clone.
@@ -6141,6 +6138,20 @@ fn scan_clone_topology(
     }
 
     violations
+}
+
+/// The store behind `slot`, a member's place in a workweave, where it is not the
+/// one of the member's clone at `home`: a clone stands there, or a checkout of
+/// another one, and nothing of rwv's is written in either.
+fn anothers_store(
+    vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
+    slot: &Path,
+    home: &Path,
+) -> Option<PathBuf> {
+    let store = views.store_handle(vcs, slot).ok()?;
+    let store = store.shared_dir().to_path_buf();
+    (!crate::workweave::is_own_store(&store, home)).then_some(store)
 }
 
 /// Scan every workspace's member checkouts against where the workspace's
@@ -6362,10 +6373,11 @@ fn scan_uninitialized_submodules_in_workweaves(
                 continue;
             }
             let empty_paths = crate::workweave::scan_uninitialized_submodules(&worktree);
-            if empty_paths.is_empty() {
+            let vcs = crate::vcs::vcs_for(entry.vcs_type);
+            let home = ctx.primary_path().join(repo_path.as_path());
+            if empty_paths.is_empty() || anothers_store(&*vcs, views, &worktree, &home).is_some() {
                 continue;
             }
-            let vcs = crate::vcs::vcs_for(entry.vcs_type);
             let (fetched, unfetched) =
                 partition_uninitialized(vcs.as_ref(), views, &worktree, empty_paths);
             for (sub_kind, empty_paths) in [
@@ -6436,13 +6448,15 @@ fn repair_uninitialized_submodules(
     for (workweave, workweave_dir, loaded) in workweaves_in_scope(views, ctx, project_scope) {
         for (repo, entry) in loaded.manifest.iter_entries() {
             let member = workweave_dir.join(repo.as_path());
+            let vcs = crate::vcs::vcs_for(entry.vcs_type);
+            let home = ctx.primary_path().join(repo.as_path());
             if entry.recurse_submodules == crate::manifest::SubmoduleRecursion::Skip
                 || !member.is_dir()
                 || crate::workweave::scan_uninitialized_submodules(&member).is_empty()
+                || anothers_store(&*vcs, views, &member, &home).is_some()
             {
                 continue;
             }
-            let vcs = crate::vcs::vcs_for(entry.vcs_type);
             let populated = crate::share::populate_submodules(
                 vcs.as_ref(),
                 views,
@@ -6524,8 +6538,8 @@ struct MemberSlot {
 
 /// Every member checkout of the primary when doctor runs there, for the
 /// projects in scope, and of each workweave [`workweaves_in_scope`] names. A
-/// slot that is absent or a symlink is not a checkout. A clone several
-/// projects of the primary list is counted once.
+/// slot that is absent, a symlink or [`anothers_store`] is not a checkout. A clone
+/// several projects of the primary list is counted once.
 fn member_slots(
     views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
@@ -6540,10 +6554,13 @@ fn member_slots(
     let mut push = |workweave: Option<WorkweaveId>, dir: &Path, project: &Project| {
         for (repo, entry) in project.manifest.iter_entries() {
             let checkout = dir.join(repo.as_path());
+            let vcs = crate::vcs::vcs_for(entry.vcs_type);
+            let home = ctx.primary_path().join(repo.as_path());
             if checkout.is_symlink()
                 || !checkout.is_dir()
                 || crate::workweave::is_dangling_link(&checkout)
                 || !seen.insert(checkout.clone())
+                || workweave.is_some() && anothers_store(&*vcs, views, &checkout, &home).is_some()
             {
                 continue;
             }
@@ -7393,56 +7410,6 @@ fn refuse_unreported_consents(
         }
     }
     Ok(())
-}
-
-/// `--fix` for `standalone-in-workweave` in the workweaves
-/// [`workweaves_in_scope`] names: replace each member that is a full clone
-/// with a worktree of the canonical clone, or report why it was left.
-fn repair_standalone_members(
-    views: &crate::views::Views,
-    ctx: &crate::workspace::WorkspaceContext,
-    project_scope: Option<&ProjectName>,
-    fix_errors: &mut FixErrors,
-) {
-    for (workweave, workweave_dir, loaded) in workweaves_in_scope(views, ctx, project_scope) {
-        for (repo, entry) in loaded.manifest.iter_entries() {
-            let slot = workweave_dir.join(repo.as_path());
-            let vcs = crate::vcs::vcs_for(entry.vcs_type);
-            let standalone = views
-                .store_handle(&*vcs, &slot)
-                .ok()
-                .map(|store| store.shared_dir().to_path_buf())
-                .is_some_and(|store| crate::workweave::is_own_store(&store, &slot));
-            if !standalone {
-                continue;
-            }
-            match crate::workweave::replace_standalone_member(
-                vcs.as_ref(),
-                views,
-                ctx.primary_path(),
-                &workweave_dir,
-                &workweave.project,
-                &workweave.name,
-                repo,
-                entry.role,
-                entry.recurse_submodules,
-            ) {
-                Ok((born, aside)) => outln!(
-                    "[fixed] core: replaced the full clone of {repo} in workweave {workweave} \
-                     with a linked checkout of the canonical clone at {at}{files}\n  \
-                     the full clone now stands at {aside}. Once you need nothing in it, \
-                     delete it",
-                    at = born.at.id().short(),
-                    files = crate::share::files_note(born.files),
-                    aside = aside.display(),
-                ),
-                Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
-                    format!("clone-topology fix left {workweave}/{repo} standing"),
-                    &e,
-                )),
-            }
-        }
-    }
 }
 
 // State-hygiene scanning (stale worktree registrations, stale .rwv-op,
@@ -9884,14 +9851,27 @@ impl CheckViolation {
                 // is Error because every higher-tier check silently
                 // operates on incoherent input under these violations.
                 let msg = match &sub_kind {
-                    CloneTopologyKind::StandaloneInWorkweave { store_path } => format!(
-                        "clone-topology: standalone clone of `{repo}` lives in a workweave \
-                             ({}); the canonical store should be at `<weave>/{repo}` not under \
-                             `.workweaves/` (`{fix}` replaces it with a linked checkout of \
-                             the canonical clone unless it holds commits, files or linked checkouts \
-                             the canonical clone lacks)",
-                        store_path.display(),
-                    ),
+                    CloneTopologyKind::StandaloneInWorkweave {
+                        store_path: _,
+                        link,
+                        linked_checkouts,
+                    } => {
+                        let at = workspace_path.display();
+                        let way = match link {
+                            Some(link) => format!(
+                                "{}. Take the link away; `{fix}` then puts the checkout there",
+                                crate::vcs::a_link_stands(link),
+                            ),
+                            None => format!(
+                                "Move it out of the workweave; `{fix}` then puts the checkout there{}",
+                                crate::workweave::links_again(linked_checkouts),
+                            ),
+                        };
+                        format!(
+                            "clone-topology: a clone stands in the place of the checkout of \
+                             `{repo}` in this workweave ({at}); rwv leaves it as it is. {way}"
+                        )
+                    }
                     CloneTopologyKind::DisconnectedWeaveClone {
                         weave_store_path,
                         other_store_path,
@@ -9899,9 +9879,9 @@ impl CheckViolation {
                         "clone-topology: weave-path clone of `{repo}` at {} is disconnected \
                              — workweave checkouts of this repo use a different canonical store \
                              ({}); the weave clone publishes an unread object DAG. Where that \
-                             store is a workweave's own clone, `{fix}` replaces it with \
-                             a linked checkout of the weave clone, which clears this; otherwise \
-                             repair requires object-store re-parenting",
+                             store is a clone that stands in a workweave, this goes with the \
+                             finding on that clone; otherwise repair requires object-store \
+                             re-parenting",
                         weave_store_path.display(),
                         other_store_path.display(),
                     ),
@@ -13598,9 +13578,6 @@ pub fn run_check(
                 &mut fix_errors,
             );
         }
-        if repairs(ViolationKind::CloneTopology) {
-            repair_standalone_members(views, ctx, project_scope, &mut fix_errors);
-        }
         if repairs(ViolationKind::UninitializedSubmodule) {
             repair_uninitialized_submodules(views, ctx, project_scope);
         }
@@ -14452,6 +14429,7 @@ fn collect_doctor_violations(
         ctx.primary_path(),
         &input.known_repos,
         reach,
+        &mut unjudged,
     ));
 
     violations.extend(scan_alignment(

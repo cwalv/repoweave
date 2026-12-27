@@ -855,6 +855,8 @@ pub fn corpus() -> Vec<CheckViolation> {
             repo: repo(),
             sub_kind: CloneTopologyKind::StandaloneInWorkweave {
                 store_path: path("/ws/github/acme/repo"),
+                link: None,
+                linked_checkouts: vec![path("/linked")],
             },
         },
         CheckViolation::CloneTopology {

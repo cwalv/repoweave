@@ -600,19 +600,15 @@ fn retire_lands_then_leaves_root_entries_nothing_declares_and_names_the_delete_t
     assert!(!s1.exists());
 }
 
-/// A seat whose checkout of `lib` was a full clone until `doctor --fix` moved
-/// it aside, with an edit in it that git does not list.
+/// A seat with a clone of `lib` where an earlier release's `doctor --fix` moved
+/// one aside, with an edit in it that git does not list.
 fn seat_with_a_clone_moved_aside(weave: &Weave) -> (PathBuf, PathBuf) {
     let s1 = weave.seat("s1");
-    let lib = common::under(&s1, LIB);
-    std::fs::remove_dir_all(&lib).unwrap();
-    let lib_spelled = lib.to_string_lossy();
-    common::git_in(&s1, &["clone", "-q", &weave.url("lib"), &lib_spelled]);
-    common::git_in(&lib, &["update-index", "--skip-worktree", "README.md"]);
-    std::fs::write(lib.join("README.md"), "only here\n").unwrap();
-    succeed(&s1, &["doctor", "--fix"]);
-    let aside = lib.with_file_name(".lib.rwv-replaced");
-    assert!(aside.join("README.md").is_file());
+    let aside = common::under(&s1, LIB).with_file_name(".lib.rwv-replaced");
+    let at = aside.to_string_lossy();
+    common::git_in(&s1, &["clone", "-q", &weave.url("lib"), &at]);
+    common::git_in(&aside, &["update-index", "--skip-worktree", "README.md"]);
+    std::fs::write(aside.join("README.md"), "only here\n").unwrap();
     (s1, aside)
 }
 

@@ -428,10 +428,12 @@ fn adopt_of_a_workweave_clone_that_is_not_the_primarys_refuses_naming_both() {
     let report = String::from_utf8_lossy(&report.stdout);
     for line in report.lines().filter(|l| l.contains("clone-topology")) {
         assert!(
-            line.contains("rwv doctor --fix"),
+            line.contains("rwv doctor --fix") || line.contains("the finding on that clone"),
             "every clone-topology line the adopt leaves names the repair that clears it: {line}"
         );
     }
+    let own = w.workweave.join("github/o/dup");
+    std::fs::rename(&own, w.primary.with_file_name("moved out")).unwrap();
     let fixed = common::rwv()
         .args(["doctor", "--fix"])
         .current_dir(&w.workweave)
@@ -442,11 +444,7 @@ fn adopt_of_a_workweave_clone_that_is_not_the_primarys_refuses_naming_both() {
         "{}",
         String::from_utf8_lossy(&fixed.stdout)
     );
-    assert!(
-        w.workweave.join("github/o/dup/.git").is_file(),
-        "the workweave's own clone became a worktree of the primary's"
-    );
-    std::fs::remove_dir_all(w.workweave.join("github/o/.dup.rwv-replaced")).unwrap();
+    assert!(own.join(".git").is_file(), "a checkout of the primary's");
     common::assert_no_new_findings(&w.workweave, &findings_before);
 }
 

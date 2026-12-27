@@ -1410,11 +1410,6 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
                 "workweave-drift/dangling-link-unfetched",
             ]),
         ),
-        // --- repair_standalone_members ---------------------------------
-        (
-            "replaced the full clone of",
-            Findings(&["clone-topology/standalone-in-workweave"]),
-        ),
         // --- repair_uninitialized_submodules ----------------------------
         (
             "checked out submodule",

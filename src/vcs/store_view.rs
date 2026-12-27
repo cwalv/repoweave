@@ -699,6 +699,11 @@ impl StoreView {
         self.registered(|reg| reg.gone && reg.holds.as_ref() == Some(branch))
     }
 
+    /// Every checkout linked to the store that still stands.
+    pub fn linked_standing(&self) -> Vec<PathBuf> {
+        self.registered(|reg| !reg.home && !reg.gone)
+    }
+
     pub fn checkout_dirs(&self) -> Vec<PathBuf> {
         self.registered(|_| true)
     }

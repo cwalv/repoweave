@@ -232,7 +232,7 @@
       "description": "Discriminator for `CheckViolation::CloneTopology` findings.\n\nThe four sub-kinds enumerate the ways the bottom tier of the stability stack (clone-topology.md) can break: a member repo's slot at `<weave>/<repo_path>` must be a \"canonical store\" (a full clone), and every workweave checkout `<workweave>/<repo_path>` must be a linked workspace whose VCS common store resolves to that canonical store. Each variant names a distinct way the on-disk shape diverges from that spec.",
       "oneOf": [
         {
-          "description": "A full clone (its own canonical store) is hosted under `.workweaves/` instead of at the manifest's canonical slot. The inverted-primary case: the canonical store has migrated into one workweave and other workweaves' checkouts link into *it*, not into `<weave>/<repo_path>`.\n\nA member slot holding a symlink is not scanned: read through the link it is the canonical store itself. It is reported as `workweave-drift`.\n\n`--fix` replaces the clone with a worktree of the canonical clone on the workweave's ephemeral branch, at the commit the clone has checked out, unless the clone holds something the canonical clone would not give back: commits no canonical ref reaches, uncommitted, untracked or ignored files, or worktrees of its own.",
+          "description": "A full clone (its own canonical store) is hosted under `.workweaves/` instead of at the manifest's canonical slot. The inverted-primary case: the canonical store has migrated into one workweave and other workweaves' checkouts link into *it*, not into `<weave>/<repo_path>`.\n\nA member slot holding a symlink is not scanned: read through the link it is the canonical store itself. It is reported as `workweave-drift`.\n\n`--fix` leaves the clone, whatever it holds. Once it is moved out of the workweave, `--fix` puts the checkout there.",
           "type": "object",
           "required": [
             "standalone-in-workweave"
@@ -241,9 +241,28 @@
             "standalone-in-workweave": {
               "type": "object",
               "required": [
+                "linked_checkouts",
                 "store_path"
               ],
               "properties": {
+                "link": {
+                  "description": "The link below the workweave's root that leads to the clone, where one does.",
+                  "anyOf": [
+                    {
+                      "$ref": "#/definitions/WirePath"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "linked_checkouts": {
+                  "description": "Absolute path of each checkout linked to the clone.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/definitions/WirePath"
+                  }
+                },
                 "store_path": {
                   "description": "Absolute path of the standalone canonical store under `.workweaves/`.",
                   "allOf": [

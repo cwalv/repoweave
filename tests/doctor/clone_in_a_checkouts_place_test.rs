@@ -1,0 +1,393 @@
+//! A full clone that stands in a workweave in place of a member's linked
+//! checkout: `rwv doctor --fix` leaves it and what the canonical clone
+//! recorded of the checkout, and once it is moved out, the line doctor prints
+//! brings the checkout back.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use crate::common::{self, git_in};
+
+const MEMBER: &str = "local/org/widget";
+const BRANCH: &str = "app--seat";
+const STAGED: &str = "staged.txt";
+
+struct Weave {
+    tmp: tempfile::TempDir,
+    seat: PathBuf,
+    canonical: PathBuf,
+    clone: PathBuf,
+}
+
+impl Weave {
+    /// The checkout had a commit of its own and a file marked for commit when
+    /// its folder went and the clone took its place.
+    fn with_a_clone(role: &str) -> Self {
+        let tmp = common::tempdir().unwrap();
+        let primary = tmp.path().join("primary");
+        let canonical = common::under(&primary, MEMBER);
+        std::fs::create_dir_all(&canonical).unwrap();
+        git_in(&canonical, &["init", "-b", "main"]);
+        std::fs::write(canonical.join("README.md"), "widget\n").unwrap();
+        git_in(&canonical, &["add", "."]);
+        git_in(&canonical, &["commit", "-m", "initial"]);
+        let pin = git_in(&canonical, &["rev-parse", "HEAD"]);
+
+        let project = primary.join("projects/app");
+        std::fs::create_dir_all(&project).unwrap();
+        git_in(&project, &["init", "-b", "main"]);
+        common::set_up_lock_driver(&project);
+        let url = common::file_url(&canonical);
+        let manifest = format!(
+            "history = \"linear\"\n[repositories.\"{MEMBER}\"]\ntype = \"git\"\nurl = \"{url}\"\n\
+             branch = \"main\"\nrole = \"{role}\"\n"
+        );
+        std::fs::write(project.join("rwv.toml"), manifest).unwrap();
+        common::fixture_lock(&project, &[(MEMBER, url.as_str(), pin.as_str())]);
+        git_in(&project, &["add", "."]);
+        git_in(&project, &["commit", "-m", "manifest and lock"]);
+        common::record_trunk(&project);
+        std::fs::write(primary.join(".rwv-active"), "app\n").unwrap();
+        common::rwv()
+            .args(["workweave", "create", "--project", "app", "seat"])
+            .current_dir(&primary)
+            .assert()
+            .success();
+
+        let seat = tmp.path().join(".workweaves/app--seat");
+        let clone = common::under(&seat, MEMBER);
+        if role == "owned" {
+            git_in(&clone, &["commit", "-qm", "mine", "--allow-empty"]);
+            std::fs::write(clone.join(STAGED), "staged\n").unwrap();
+            git_in(&clone, &["add", STAGED]);
+        }
+        std::fs::remove_dir_all(&clone).unwrap();
+        let from = canonical.to_str().unwrap();
+        git_in(&primary, &["clone", "-q", from, clone.to_str().unwrap()]);
+        Self {
+            tmp,
+            seat,
+            canonical,
+            clone,
+        }
+    }
+
+    fn doctor(&self, args: &[&str]) -> (Option<i32>, String) {
+        let ran = common::rwv()
+            .arg("doctor")
+            .args(args)
+            .current_dir(&self.seat)
+            .output()
+            .unwrap();
+        (ran.status.code(), common::cli::describe(&ran))
+    }
+
+    fn lock(&self) -> String {
+        let ran = common::rwv()
+            .arg("lock")
+            .current_dir(&self.seat)
+            .output()
+            .unwrap();
+        common::cli::describe(&ran)
+    }
+
+    fn canonical_state(&self) -> String {
+        if !self.canonical.exists() {
+            return String::new();
+        }
+        let refs = git_in(&self.canonical, &["for-each-ref"]);
+        let records = git_in(&self.canonical, &["worktree", "list", "--porcelain"]);
+        format!("{refs}\n{records}")
+    }
+
+    /// A checkout of the clone's own, with a file marked for commit.
+    fn linked_to_the_clone(&self) -> PathBuf {
+        let other = self.tmp.path().join("other");
+        let at = other.to_str().unwrap();
+        git_in(&self.clone, &["worktree", "add", "-qb", "other", at]);
+        write(other.join(STAGED));
+        git_in(&other, &["add", STAGED]);
+        other
+    }
+
+    /// The member has a submodule, and the clone has it checked out.
+    fn with_a_submodule(&self) {
+        let library = self.tmp.path().join("library");
+        std::fs::create_dir_all(&library).unwrap();
+        git_in(&library, &["init", "-q", "-b", "main"]);
+        write(library.join("inner"));
+        git_in(&library, &["add", "."]);
+        git_in(&library, &["commit", "-qm", "inner"]);
+        let from = library.to_str().unwrap();
+        let submodule = ["-c", "protocol.file.allow=always", "submodule"];
+        let add = [&submodule[..], &["add", "-q", from, "sub"]].concat();
+        git_in(&self.canonical, &add);
+        git_in(&self.canonical, &["commit", "-qm", "a submodule"]);
+        git_in(&self.clone, &["pull", "-q", "origin", "main"]);
+        let init = [&submodule[..], &["update", "--init", "-q"]].concat();
+        git_in(&self.clone, &init);
+    }
+
+    fn moved_out(&self) -> PathBuf {
+        let to = self.tmp.path().join("moved out");
+        std::fs::rename(&self.clone, &to).unwrap();
+        to
+    }
+}
+
+fn write(at: PathBuf) {
+    std::fs::write(at, "only here\n").unwrap();
+}
+
+/// Every entry under `root`, `.git` included: its permissions, and its bytes
+/// or a link's target.
+fn tree(root: &Path) -> BTreeMap<PathBuf, (bool, Vec<u8>)> {
+    let mut out = BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = std::fs::symlink_metadata(&path).unwrap();
+            let bytes = if meta.is_symlink() {
+                let to = std::fs::read_link(&path).unwrap();
+                to.to_string_lossy().into_owned().into_bytes()
+            } else if meta.is_dir() {
+                pending.push(path.clone());
+                Vec::new()
+            } else {
+                std::fs::read(&path).unwrap()
+            };
+            out.insert(path, (meta.permissions().readonly(), bytes));
+        }
+    }
+    out
+}
+
+/// A read of git's own may write the index again; its stat data is nobody's.
+fn differing(
+    before: &BTreeMap<PathBuf, (bool, Vec<u8>)>,
+    after: &BTreeMap<PathBuf, (bool, Vec<u8>)>,
+) -> Vec<PathBuf> {
+    before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| !path.ends_with(".git/index") && before.get(*path) != after.get(*path))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn doctor_fix_leaves_a_clone_in_a_checkouts_place_whatever_it_holds() {
+    type Holds = fn(&Weave);
+    let states: &[(&str, &str, Holds)] = &[
+        ("nothing of its own", "owned", |_| {}),
+        ("nothing, for a reference", "reference", |_| {}),
+        ("a commit", "owned", |w| {
+            git_in(&w.clone, &["commit", "-qm", "only here", "--allow-empty"]);
+        }),
+        ("edits", "owned", |w| write(w.clone.join("README.md"))),
+        ("an edit git is told not to look at", "owned", |w| {
+            git_in(&w.clone, &["update-index", "--skip-worktree", "README.md"]);
+            write(w.clone.join("README.md"));
+        }),
+        ("a file git does not track", "owned", |w| {
+            write(w.clone.join("notes"));
+        }),
+        ("an ignored file", "owned", |w| {
+            std::fs::write(w.clone.join(".git/info/exclude"), "*.env\n").unwrap();
+            write(w.clone.join("local.env"));
+        }),
+        ("edits set aside", "owned", |w| {
+            write(w.clone.join("README.md"));
+            git_in(&w.clone, &["stash", "-q"]);
+        }),
+        ("no commit checked out", "owned", |w| {
+            git_in(&w.clone, &["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+        }),
+        ("another checkout linked to it", "owned", |w| {
+            w.linked_to_the_clone();
+        }),
+        ("a submodule put away again", "owned", |w| {
+            w.with_a_submodule();
+            git_in(&w.clone, &["submodule", "deinit", "-q", "sub"]);
+        }),
+        ("the only copy", "owned", |w| {
+            std::fs::remove_dir_all(&w.canonical).unwrap();
+        }),
+    ];
+    for (holds, role, leave) in states {
+        let weave = Weave::with_a_clone(role);
+        leave(&weave);
+        let clone = tree(&weave.clone);
+        let canonical = weave.canonical_state();
+
+        let (code, said) = weave.doctor(&["--fix"]);
+
+        assert_eq!(code, Some(1), "{holds}: {said}");
+        let changed = differing(&clone, &tree(&weave.clone));
+        assert!(changed.is_empty(), "{holds}: {changed:#?}\n{said}");
+        assert_eq!(weave.canonical_state(), canonical, "{holds}: {said}");
+        let beside = std::fs::read_dir(weave.clone.parent().unwrap()).unwrap();
+        assert_eq!(beside.count(), 1, "{holds}: {said}");
+        assert!(said.contains("Move it out of the workweave"), "{said}");
+        assert!(!said.contains(" clean -"), "{said}");
+        assert!(!said.contains("uninitialized-submodule"), "{said}");
+        let is_linked_to = said.contains("git worktree repair");
+        assert_eq!(is_linked_to, holds.contains("linked to it"), "{said}");
+    }
+}
+
+#[test]
+fn a_clone_moved_out_leaves_room_for_the_checkout_and_the_line_doctor_prints_brings_it_back() {
+    let weave = Weave::with_a_clone("owned");
+    write(weave.clone.join("README.md"));
+    let (_, said) = weave.doctor(&[]);
+    let line = common::advised_command(&said, "rwv doctor --fix");
+    let moved = weave.moved_out();
+
+    let ran = common::run_advised(&line, &weave.seat);
+
+    let said = common::cli::describe(&ran);
+    assert!(ran.status.success(), "`{line}`: {said}");
+    assert!(weave.clone.join(".git").is_file(), "{said}");
+    let on = git_in(&weave.clone, &["symbolic-ref", "--short", "HEAD"]);
+    assert_eq!(on, BRANCH);
+    let subject = git_in(&weave.clone, &["log", "-1", "--format=%s"]);
+    assert_eq!(subject, "mine");
+    let marked = git_in(&weave.clone, &["diff", "--cached", "--name-only"]);
+    assert_eq!(marked, STAGED);
+    let edited = common::read_normalized(moved.join("README.md"));
+    assert_eq!(edited, "only here\n");
+    let (_, said) = weave.doctor(&[]);
+    assert!(!said.contains("clone-topology"), "{said}");
+}
+
+#[test]
+fn a_clone_moved_out_that_was_the_only_copy_leaves_room_once_the_canonical_clone_is_back() {
+    let weave = Weave::with_a_clone("reference");
+    let bare = weave.tmp.path().join("bare.git");
+    std::fs::rename(weave.canonical.join(".git"), &bare).unwrap();
+    git_in(&bare, &["config", "core.bare", "true"]);
+    std::fs::remove_dir_all(&weave.canonical).unwrap();
+    weave.moved_out();
+
+    let (_, said) = weave.doctor(&["--fix"]);
+    let update = common::advised_command(&said, "rwv update");
+    let moved = [
+        ("GIT_CONFIG_COUNT".to_owned(), "1".to_owned()),
+        (
+            "GIT_CONFIG_KEY_0".to_owned(),
+            format!("url.{}.insteadOf", common::file_url(&bare)),
+        ),
+        (
+            "GIT_CONFIG_VALUE_0".to_owned(),
+            common::file_url(&weave.canonical),
+        ),
+    ];
+    let ran = common::run_advised_with_env(&update, &weave.seat, &moved);
+    assert!(ran.status.success(), "{}", common::cli::describe(&ran));
+    assert!(weave.clone.join(".git").is_file());
+}
+
+#[test]
+fn the_line_rwv_lock_prints_over_a_clone_brings_the_checkout_back() {
+    let weave = Weave::with_a_clone("owned");
+    git_in(&weave.clone, &["checkout", "-qb", BRANCH]);
+    git_in(
+        &weave.clone,
+        &["commit", "-qm", "only here", "--allow-empty"],
+    );
+    let said = weave.lock();
+    assert!(said.contains("a full clone stands"), "{said}");
+    assert!(!said.contains("git worktree repair"), "{said}");
+    let line = common::advised_command(&said, "rwv update");
+    weave.moved_out();
+
+    let ran = common::run_advised(&line, &weave.seat);
+
+    let said = common::cli::describe(&ran);
+    assert!(ran.status.success(), "{said}");
+    let marked = git_in(&weave.clone, &["diff", "--cached", "--name-only"]);
+    assert_eq!(marked, STAGED, "{said}");
+}
+
+/// The clone is somebody else's where a link leads to it.
+#[cfg(unix)]
+#[test]
+fn doctor_fix_writes_nothing_behind_a_link_that_leads_to_a_clone() {
+    let weave = Weave::with_a_clone("reference");
+    let owner = weave.clone.parent().unwrap().to_path_buf();
+    let elsewhere = weave.tmp.path().join("elsewhere");
+    std::fs::rename(&owner, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &owner).unwrap();
+    let before = tree(&elsewhere);
+
+    let (code, said) = weave.doctor(&["--fix"]);
+
+    assert_eq!(code, Some(1), "{said}");
+    let changed = differing(&before, &tree(&elsewhere));
+    assert!(changed.is_empty(), "{changed:#?}\n{said}");
+    assert!(owner.is_symlink(), "{said}");
+    let link = format!("a link stands at {}", owner.display());
+    assert!(said.contains(&link), "{said}");
+    assert!(!said.contains("Move it out"), "{said}");
+
+    let line = common::advised_command(&said, "rwv doctor --fix");
+    std::fs::remove_file(&owner).unwrap();
+    let ran = common::run_advised(&line, &weave.seat);
+    let said = common::cli::describe(&ran);
+    assert!(ran.status.success(), "{said}");
+    assert!(weave.clone.join(".git").is_file(), "{said}");
+    let changed = differing(&before, &tree(&elsewhere));
+    assert!(changed.is_empty(), "{changed:#?}\n{said}");
+}
+
+#[test]
+fn doctor_fix_leaves_a_checkout_of_another_clone_in_a_members_place() {
+    let weave = Weave::with_a_clone("reference");
+    weave.with_a_submodule();
+    let other = weave.moved_out();
+    let place = weave.clone.to_str().unwrap();
+    git_in(&other, &["worktree", "add", "-qb", "other", place]);
+    let before = [tree(&weave.clone), tree(&other)];
+    let canonical = weave.canonical_state();
+
+    let (code, said) = weave.doctor(&["--fix"]);
+
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("wrong-parent-worktree"), "{said}");
+    let now = [tree(&weave.clone), tree(&other)];
+    for (before, now) in before.iter().zip(&now) {
+        let changed = differing(before, now);
+        assert!(changed.is_empty(), "{changed:#?}\n{said}");
+    }
+    assert_eq!(weave.canonical_state(), canonical, "{said}");
+}
+
+#[test]
+fn the_line_beside_the_move_links_the_clones_own_checkouts_to_it_again() {
+    for of_lock in [false, true] {
+        let weave = Weave::with_a_clone("owned");
+        let other = weave.linked_to_the_clone();
+        let said = match of_lock {
+            true => {
+                git_in(&weave.clone, &["checkout", "-qb", BRANCH]);
+                git_in(&weave.clone, &["commit", "-qm", "mine", "--allow-empty"]);
+                weave.lock()
+            }
+            false => weave.doctor(&[]).1,
+        };
+        let line = common::advised_command(&said, "git worktree repair");
+        let moved = weave.moved_out();
+        weave.doctor(&["--fix"]);
+        assert!(weave.clone.join(".git").is_file());
+
+        let ran = common::run_advised(&line, &moved);
+
+        assert!(ran.status.success(), "{}", common::cli::describe(&ran));
+        let marked = git_in(&other, &["diff", "--cached", "--name-only"]);
+        assert_eq!(marked, STAGED);
+        git_in(&moved, &["worktree", "prune", "--expire=now"]);
+        assert_eq!(git_in(&other, &["rev-parse", "HEAD"]).len(), 40);
+    }
+}

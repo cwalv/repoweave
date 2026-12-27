@@ -108,8 +108,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`history-disagreement`](#history-disagreement) | Warning | Report-only |
 | [`stale-checkout-registration`](#stale-checkout-registration) / `directory-gone`, `directory-moved` | Warning | Auto-fixable |
 | [`stale-checkout-registration`](#stale-checkout-registration) / `directory-stands`, `workweave-directory-gone`, `held-by-operation` | Warning | Report-only |
-| [`clone-topology`](#clone-topology) / `standalone-in-workweave` | Error | Auto-fixable |
-| [`clone-topology`](#clone-topology) / `disconnected-weave-clone`, `wrong-parent-worktree`, `weave-clone-is-worktree` | Error | Report-only |
+| [`clone-topology`](#clone-topology) / `standalone-in-workweave`, `disconnected-weave-clone`, `wrong-parent-worktree`, `weave-clone-is-worktree` | Error | Report-only |
 | [`missing-canonical-clone`](#missing-canonical-clone) | Warning | Report-only |
 | [`uninitialized-submodule`](#uninitialized-submodule) / `fetched` | Warning | Auto-fixable |
 | [`uninitialized-submodule`](#uninitialized-submodule) / `unfetched` | Warning | Report-only |
@@ -1463,74 +1462,51 @@ resolves to that canonical store.
 
 All four sub-kinds are invisible to every higher-tier check, which operate on
 revisions and content rather than on physical object-store topology — so this
-finding is the only thing that reports them. `standalone-in-workweave` is the
-one `--fix` repairs: the canonical store is already where it belongs, so the
-repair replaces one checkout. The other three move an object store, which is
-out of `--fix` scope.
+finding is the only thing that reports them. `--fix` repairs none of them: each
+is a repository somebody made, and which of its places is the right one is
+theirs to say. Neither [`member-permissions`](#member-permissions) nor
+[`uninitialized-submodule`](#uninitialized-submodule) is reported or repaired in a
+workweave where such a repository stands in a member's place.
 
 The invariants and the reasoning are in
 [Clone topology](../explanation/joints/clone-topology.md).
 
 #### `standalone-in-workweave`
 
-**Auto-fixable.** A workweave's checkout of a member is a full clone instead
+**Report-only.** A workweave's checkout of a member is a full clone instead
 of a worktree of the canonical clone at `<weave>/<repo_path>`. Commits made
 there land in an object store nothing else reads, and when other workweaves
 link into it, the canonical store has in effect migrated into this workweave.
 The canonical clone usually reports `disconnected-weave-clone` alongside it,
-which clears once this is repaired.
+which clears once the checkout is back.
 
 A member slot holding a symlink is not scanned: read through the link it is
 the canonical store itself. It is reported as `workweave-drift`.
 
-**What to do:** `rwv doctor --fix`, in text mode, replaces the full clone with
-a worktree of the canonical clone on the workweave's `<project>--<workweave>`
-branch, born at the commit the clone had checked out. Run inside a workweave it repairs that workweave; run
-from the primary, every registered workweave of the projects in scope. It
-prints:
+**What to do:** move the clone out of the workweave, then run `rwv doctor
+--fix`, which puts the checkout there: from the canonical clone's record of the
+checkout that stood there before, with its branch and what was marked for its
+next commit, or else at the tip of the workweave's branch. `rwv doctor --fix`
+leaves the clone as it is, whatever it holds, and exits 1 while it stands. It
+writes nothing in it: no permissions of its files, no submodule.
 
-```
-[fixed] core: replaced the full clone of <repo> in workweave <project>--<name> with a linked checkout of the canonical clone at <sha> (<n> reflinked, <n> hardlinked, <n> written)
-  the full clone now stands at <path>. Once you need nothing in it, delete it
-```
+Where checkouts of its own are linked to the clone, moving it cuts them off. The
+finding then prints a `git worktree repair` line with their paths. Run it in the
+clone's new place, before anything prunes git's records there, and each is linked
+again with what is marked for its next commit.
 
-The repair removes nothing: it renames the full clone to `.<repo>.rwv-replaced`
-beside the new worktree, and what the new worktree lacks is still there, such as
-work in a submodule or an edit in a file marked skip-worktree. Until you remove
-it, [`orphaned-clone`](#orphaned-clone) reports it, and `rwv workweave delete` and
-`rwv land --retire` do not remove the workweave over it, as
-[`unrecognized-root-entries`](./refusals.md#unrecognized-root-entries).
+Where a link below the workweave's root leads to the clone, the finding names the
+link. Take the link away and leave the clone where it is.
 
-It refuses, changing nothing, while the clone holds anything it sees the
-canonical clone to lack: refs whose commits no ref of the canonical clone
-reaches, uncommitted or untracked files, or ignored files (build output and
-installed dependencies included). It also refuses while other worktrees link
-into the clone's store, when there is no canonical clone to link into, when the
-canonical slot is itself a worktree, when the clone's HEAD names no commit, and
-when the `.<repo>.rwv-replaced` of an earlier repair still stands beside the
-clone. Where a link leads to the clone, it touches nothing behind the link and
-names the link. The refusal is one error line, so `--fix` exits
-1, followed by every reason that applies, each with what it holds:
-
-```
-[error: core-finding] core: clone-topology fix left <project>--<name>/<repo> standing: not replacing the full clone at <path> with a linked checkout of the canonical clone:
-  - it holds ignored files, which no commit records either. Move out any you need; if the rest are regenerable, such as build output or installed dependencies, `git -C <path> clean -X -d -n` lists what would go, and `git -C <path> clean -X -d -f` deletes it:
-      node_modules/
-
-Nothing was changed. Re-run `rwv doctor --fix` once each of these is resolved.
-```
-
-Land the commits in the canonical clone or delete the refs, commit, move or
-delete the files, then re-run `rwv doctor --fix`. rwv never runs the `git
-clean` it names. Do not repair by hand with `git worktree add`: a worktree rwv
-did not create is not registered in the workweave's index.
+In `--json`, `linked_checkouts` lists those checkouts, and `link` is that link or
+`null`.
 
 **As a refusal.** `rwv workweave delete` refuses with this token when a full
 clone in a member's place holds what nothing else does: an edit, a commit no
 remote is confirmed to have, or a checkout linked to it, which
 deleting it would orphan. No flag waives it: move the clone out of the workweave, then run
-the delete again. The `--fix` refusal above carries the token too, and this entry is the
-one `rwv explain standalone-in-workweave` serves.
+the delete again. This entry is the one `rwv explain standalone-in-workweave`
+serves.
 
 #### `disconnected-weave-clone`
 
@@ -1540,8 +1516,8 @@ one or more of this weave's workweave checkouts of the same repo resolve to a
 graph nobody syncs to; push and pull become asymmetric and silent.
 
 **What to do:** where the other store is a workweave's full clone, reported as
-`standalone-in-workweave` beside this, `rwv doctor --fix` repairs that and this
-clears with it. Otherwise fetch any unique commits from the disconnected store
+`standalone-in-workweave` beside this, follow that finding and this clears with
+it. Otherwise fetch any unique commits from the disconnected store
 into the canonical clone at `<weave>/<repo_path>`, then recreate or re-link the
 affected workweave worktrees so they resolve to `<weave>/<repo_path>`.
 
@@ -1585,8 +1561,7 @@ auto-fix for the clone itself because doctor never clones — network access
 stays behind explicit verbs.
 
 A verb that needs the canonical clone to give a workweave its worktree
-refuses with this token, and `rwv doctor --fix` gives the same cause as a
-reason it cannot replace a full clone standing in a workweave. Both name
+refuses with this token and names
 `rwv update --project <project>`, `<project>` being the workweave's own. Run it
 at the primary weave: a bare `rwv update` there updates only the active
 project's members, so for a workweave of any other project it materializes

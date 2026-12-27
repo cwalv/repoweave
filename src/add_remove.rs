@@ -1120,8 +1120,8 @@ fn adopt_placement(
                 RefusalKind::ForeignCloneInWorkweave,
                 "rwv member add --adopt: '{}' is a clone of its own, not a linked checkout of the primary's \
                  clone at '{}'. --adopt registers the clone under the primary weave root; move \
-                 '{}' there, or name '{}' directly, then run `rwv doctor --fix`, which replaces \
-                 this workweave's clone with a linked checkout of it.",
+                 '{}' there, or name '{}' directly and move this clone out of the workweave, then \
+                 run `rwv doctor --fix`, which puts a linked checkout of it in this one's place.",
                 checkout.display(),
                 canonical.display(),
                 checkout.display(),
