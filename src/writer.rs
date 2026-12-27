@@ -264,17 +264,17 @@ impl<'a> Writer<'a> {
         let run = self.run();
         let mut before = Vec::new();
         let this = self.places(plan, typed).and_then(|(writes, looks)| {
-            run.holding(&writes, looks, &mut before, |_| {
+            run.holding(&writes, looks, &mut before, || {
                 run.begin(plan, writes.clone(), typed)
             })
         });
         Went { before, this }
     }
 
-    /// Make so what `planner` plans of the weave. Where it looked at anything
-    /// an open entry stands in, that is ended first and planned anew, a
-    /// question of the person's too. Where something moved between its look and
-    /// the writer's, it plans once more.
+    /// Make so what `planner` plans of the weave. Where something moved between
+    /// its look and the writer's, it plans once more, a question of the person's
+    /// too: so it does where an open entry stood in what it looked at, which is
+    /// ended in between.
     pub fn write_planned(
         &self,
         planner: &Planner<'_, CommitId>,
@@ -290,31 +290,22 @@ impl<'a> Writer<'a> {
                 _ => Ok((Needs::default(), looked_at(&looked.asked))),
             };
             let this = places.and_then(|(writes, looks)| {
-                run.holding(&writes, looks, &mut before, |ended_any| {
-                    if ended_any {
-                        return Ok(None);
-                    }
+                run.holding(&writes, looks, &mut before, || {
                     let planned = match looked.planned {
                         Ok(Planned::Plan(plan)) => {
                             let ended = run.begin(&plan, writes.clone(), typed)?;
-                            return Ok(Some(Planned::Plan(ended)));
+                            return Ok(Planned::Plan(ended));
                         }
                         other => other.map(|other| other.map(|_| None)),
                     };
                     run.look_again(&looked.asked).map_err(NotWritten::Moved)?;
-                    planned.map(Some).map_err(NotWritten::Unread)
+                    planned.map_err(NotWritten::Unread)
                 })
             });
-            let this = match this {
-                Ok(None) => continue,
-                Err(NotWritten::Moved(_)) if !moved => {
-                    moved = true;
-                    continue;
-                }
-                Ok(Some(planned)) => Ok(planned),
-                Err(why) => Err(why),
-            };
-            return Went { before, this };
+            if moved || !matches!(this, Err(NotWritten::Moved(_))) {
+                return Went { before, this };
+            }
+            moved = true;
         }
     }
 
@@ -323,7 +314,7 @@ impl<'a> Writer<'a> {
         let mut before = Vec::new();
         let nothing = Needs::default();
         self.run()
-            .holding(&nothing, needs.clone(), &mut before, |_| Ok(()))?;
+            .holding(&nothing, needs.clone(), &mut before, || Ok(()))?;
         Ok(before)
     }
 
@@ -412,13 +403,13 @@ fn ref_of(change: &Change) -> Option<&Between<RefAt, Option<CommitId>>> {
 
 impl Run<'_, '_> {
     /// Do `work` with every claim on `looks`, once the entries that stand
-    /// anywhere in it have ended, and say whether there were any.
+    /// anywhere in it have ended.
     fn holding<T>(
         &self,
         writes: &Needs,
         looks: Needs,
         before: &mut Vec<Ended>,
-        work: impl FnOnce(bool) -> Outcome<T>,
+        work: impl FnOnce() -> Outcome<T>,
     ) -> Outcome<T> {
         if let Some(rwv) = self.writer.refs.waits_for_us() {
             return Err(refused(format!(
@@ -428,8 +419,7 @@ impl Run<'_, '_> {
             )));
         }
         let (claims, open) = self.claim_all(writes, looks)?;
-        let any = !open.is_empty();
-        let done = self.end_all(open, before).and_then(|()| work(any));
+        let done = self.end_all(open, before).and_then(|()| work());
         self.release(claims);
         done
     }
@@ -1977,15 +1967,16 @@ mod tests {
         let ended = writer.write(&plan, &weave.typed("write")).this.unwrap();
         assert_eq!(ended.unwrap().way, Way::On);
         assert_eq!(mode(&at), 0o600);
+        mode_of(&at, 0o640);
+        let next = weave.plan(|draft| draft.writes(at.clone(), text("next")));
+        writer.write(&next, &weave.typed("next")).this.unwrap();
+        assert_eq!(mode(&at), 0o640);
+        mode_of(&at, 0o600);
         let kept = writer.finished(&weave.store("a")).unwrap();
         let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
         assert_eq!(mode(&at), 0o600);
-        let waiting = waiting.borrow();
-        assert!(
-            waiting.len() > 1 && waiting.iter().all(|mode| *mode == 0o600),
-            "{waiting:?}"
-        );
+        assert_eq!(waiting.into_inner(), [0o600, 0o640, 0o600]);
     }
 
     fn tag(weave: &Weave, name: &str) -> RefAt {

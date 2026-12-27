@@ -50,6 +50,13 @@ until it removes the record, which removes this file first. `rwv abort` and
 its lock, which reads as ended; where the filesystem has no advisory locks, the
 pid and host it names stand in.
 
+`.rwv-entries/` at the primary's root is no `StateFile` either: a folder with
+one file for each run of the writer (`src/writer.rs`) that hasn't ended, and
+nothing once all have. The next command that looks at anything a run has to
+write in ends it first. An entry spells the paths below the root from there, so
+it goes along when the weave is moved. While it writes, a run holds `rwv-writing`
+in that folder and in every store it looked at.
+
 ## Refs
 
 Every ref rwv writes is below `refs/rwv/` and in a namespace of `RwvRef`

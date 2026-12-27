@@ -1122,6 +1122,31 @@ mod tests {
         });
     }
 
+    /// One store is ahead, and a person at the other has the run go back.
+    #[test]
+    fn a_checkout_that_goes_to_a_ref_on_its_way_back_keeps_it_there() {
+        in_files(|template| {
+            let (_dir, case) = killed_where(template, &all(), Dies::Rwv, halfway);
+            let weave = &case.weave;
+            let b = weave.dir.join("b");
+            git(&b, &["update-ref", "refs/heads/back", "refs/x/apart"]);
+            let a = weave.dir.join("a");
+            let watch = Before(|what: &str| {
+                if what == "prepare the refs" {
+                    git(&a, &["switch", "-q", "moves"]);
+                }
+            });
+            let sides = case.sides();
+            let why = weave.next(&weave.watched(&watch)).this.unwrap_err();
+            assert!(matches!(why, NotWritten::Stuck { .. }), "{why}");
+            assert!(why.to_string().contains("is in use in"), "{why}");
+            assert_eq!(case.sides(), sides);
+            assert_eq!(git(&a, &["status", "--porcelain"]), "");
+            git(&a, &["switch", "-q", "main"]);
+            assert_eq!(weave.end_open().unwrap()[0].way, Way::Back);
+        });
+    }
+
     #[test]
     fn a_git_that_still_runs_is_waited_for() {
         in_files(|template| {
