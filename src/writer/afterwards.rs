@@ -125,7 +125,7 @@ impl Run<'_, '_> {
                 .effects
                 .make("say that it goes on", |by| disk::hold_beside(by, &file)),
         };
-        let noted = self.note_owed(&entry);
+        let noted = self.write_over(&entry);
         let why = match (&running, &noted) {
             (Err(e), _) => Some(format!("that it goes on can't be noted: {e:#}")),
             (Ok(_), Err(e)) if kept.is_err() => {
@@ -159,17 +159,6 @@ impl Run<'_, '_> {
         Ok(ended)
     }
 
-    fn note_owed(&self, entry: &Entry) -> Result<(), String> {
-        let file = self.entries.file_of(entry.id());
-        let text = entry.text(&self.entries.root);
-        let text = text.map_err(|e| format!("{e:#}"))?;
-        self.effects
-            .make("note what is still to do", |by| {
-                disk::publish_again(by, &file, &text)
-            })
-            .map_err(|e| format!("{}: {e:#}", file.display()))
-    }
-
     /// Do what `ended` owes, one after the other. An act whose end can't be
     /// noted is named after a kill though it was done.
     pub(super) fn do_afterwards(&self, ended: &mut Ended) {
@@ -181,7 +170,7 @@ impl Run<'_, '_> {
             ended.afterwards[n].did = self.does(it, &ended.told);
             if ended.afterwards[n].did == Did::Done {
                 owed.afterwards = ended.owed().map(|after| after.act.clone()).collect();
-                let _ = self.note_owed(&owed);
+                let _ = self.write_over(&owed);
             }
         }
         drop(to_do.running);

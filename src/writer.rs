@@ -1280,6 +1280,12 @@ impl Run<'_, '_> {
     }
 
     fn write_again(&self, doing: &mut Doing, entry: Entry) -> Result<(), String> {
+        self.write_over(&entry)?;
+        doing.entry = entry;
+        Ok(())
+    }
+
+    fn write_over(&self, entry: &Entry) -> Result<(), String> {
         let text = entry.text(&self.entries.root);
         let text = text.map_err(|e| format!("{e:#}"))?;
         let file = self.entries.file_of(entry.id());
@@ -1287,9 +1293,7 @@ impl Run<'_, '_> {
             .make("write the entry again", |by| {
                 disk::publish_again(by, &file, &text)
             })
-            .map_err(|e| format!("{e:#}"))?;
-        doing.entry = entry;
-        Ok(())
+            .map_err(|e| format!("{e:#}"))
     }
 
     /// Where the person stopped it, the entry says so before anything goes
