@@ -5,6 +5,7 @@
 pub(crate) mod sample {
     use crate::git::{git_command_in_test, git_vcs, ref_writes};
     use crate::naming::{ProjectName, WorkweaveName};
+    #[cfg(unix)]
     use crate::path_spelling::CanonicalPath;
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{planned, Bytes, Change, Content, Draft, FileAt, LeadsTo, Plan, Planned};

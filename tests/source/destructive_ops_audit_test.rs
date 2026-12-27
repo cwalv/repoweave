@@ -97,9 +97,32 @@ const ALLOWLIST: &[Allowed] = &[
         pattern: "remove_file",
         count: 1,
         callers: &[],
-        justification: "take_away: a file of rwv's outside every commit whose \
-            plan leads to none, only while it holds the bytes the plan read; \
-            the entry holds them, and its plan reversed writes them again.",
+        justification: "remove_aside: the .gitignore rwv itself put in the \
+            folder .rwv-<entry> beside a file it changes, once both `new/` \
+            and `old/` in it are gone, which remove_dir does only to an \
+            empty folder.",
+    },
+    Allowed {
+        file: "writer/disk.rs",
+        pattern: "remove_dir_all",
+        count: 1,
+        callers: &[],
+        justification: "sweep_aside: `new/` in a folder .rwv-<entry>, which \
+            holds what a run that died before it wrote its entry was going to \
+            put somewhere. Its one caller holds that folder's claim, so its \
+            maker is dead, has found no entry of that name while it holds it, \
+            and has found `old/`, where a person's text would lie, empty.",
+    },
+    Allowed {
+        file: "writer/disk.rs",
+        pattern: "symlink::remove(",
+        count: 1,
+        callers: &[],
+        justification: "clear: a link that lies in a folder .rwv-<entry>: in \
+            `new/`, one that the run or its entry laid there itself; in \
+            `old/`, only one that leads where the entry says it did, and the \
+            entry holds that. One that leads elsewhere is a person's, and is \
+            named and stays.",
     },
     Allowed {
         file: "git/integrate.rs",
@@ -1102,7 +1125,7 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "durable_file.rs",
         pattern: "remove_file",
-        count: 9,
+        count: 10,
         callers: &[],
         justification: "Temp-file cleanup for the two publish modes, never \
             able to name the published file itself, plus the claim release. \
@@ -1120,7 +1143,9 @@ const ALLOWLIST: &[Allowed] = &[
             that keeps failing rather than dropping it. (10) claim, taking \
             over a claim file on a filesystem with no advisory locks: removed \
             only once the file names a process on this host that no longer \
-            runs. (5) \
+            runs. (11) move_with, on a filesystem that has no rename which \
+            refuses to replace: the old name of a file, only once a link has \
+            given that very file its new one. (5) \
             remove_named, the landing claim's takeover lock: called only on \
             a lock its own op created with create_new, or one `rwv abort` \
             of that op finds naming it, so it removes rwv-internal \

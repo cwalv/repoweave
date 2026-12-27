@@ -210,17 +210,14 @@ pub(super) fn take(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()>
     sync_folder_of(at)
 }
 
-/// Give what stands at `at` a second name.
+/// Lay a copy of what stands at `at` aside.
 pub(super) fn keep(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()> {
     if exists(aside)? {
         durable_file::remove_named(aside)?;
     }
-    // Not every file system has links.
-    if std::fs::hard_link(at, aside).is_err() {
-        std::fs::copy(at, aside)?;
-        let copy = std::fs::OpenOptions::new().append(true).open(aside)?;
-        durable_file::sync_file(&copy)?;
-    }
+    std::fs::copy(at, aside)?;
+    let copy = std::fs::OpenOptions::new().append(true).open(aside)?;
+    durable_file::sync_file(&copy)?;
     sync_folder_of(aside)
 }
 
