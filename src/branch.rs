@@ -1921,7 +1921,7 @@ pub(crate) fn stale_records(
 }
 
 /// Drop the records of those of `branches` that exist nowhere, as
-/// [`ExistingBranches`] says. What exists is read once per attempt, as the
+/// `ExistingBranches` says. What exists is read once per attempt, as the
 /// write that drops reads the records; a writer that creates a branch creates
 /// it before it writes the record, and that write always commits, so a drop
 /// judged before the branch existed loses its compare-and-swap and judges
