@@ -573,7 +573,10 @@ mod tests {
             git(at, &["add", "changes"]);
             std::fs::write(at.join("changes"), "one").unwrap();
         };
-        let ways: [(&str, Does<'_>); 7] = [
+        let ways: [(&str, Does<'_>); 8] = [
+            ("changes", &|at| {
+                drop(git(at, &["rm", "-q", "--cached", "changes"]))
+            }),
             ("changes", &|at| {
                 std::fs::write(at.join("changes"), "a person's").unwrap()
             }),
