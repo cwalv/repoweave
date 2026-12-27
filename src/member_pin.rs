@@ -146,6 +146,7 @@ pub fn run_pin(
         .map(|e| e.version.clone());
     let new = lock::with_pins(&project.manifest, old.as_ref(), [(&path, &to)]);
     lock::write_lock_in(views, &new, &dir_of_project)?;
+    crate::owned_state::pin_set_by_word(&dir_of_project, &path)?;
     eprintln!("Wrote {lock_path}");
     eprintln!(
         "rwv member pin: {path}: pinned at {} (was {})",

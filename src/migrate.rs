@@ -97,7 +97,7 @@ impl Arm {
             Arm::MemberKeys => (Release(0, 17, 0), Release(0, 25, 0)),
             Arm::DiscardUnrecognized => (Release(0, 27, 1), Release(0, 27, 1)),
             Arm::LockDriver => (Release(0, 13, 0), Release(0, 28, 2)),
-            Arm::DigestsFormat => (Release(0, 14, 0), Release(0, 26, 1)),
+            Arm::DigestsFormat => (Release(0, 14, 0), Release(0, 28, 3)),
             Arm::OpRecordSchema => (Release(0, 6, 0), Release(0, 28, 1)),
             Arm::StartingStateRefs => (Release(0, 5, 0), Release(0, 25, 0)),
             Arm::BranchRecords => (Release(0, 9, 0), Release(0, 25, 0)),
@@ -119,9 +119,8 @@ impl Arm {
                 Arm::DigestsFormat,
                 Arm::BranchRecords,
             ],
-            Arm::MemberKeys | Arm::DiscardUnrecognized | Arm::LockDriver | Arm::DigestsFormat => {
-                &[]
-            }
+            Arm::DigestsFormat => &[Arm::MarkerName, Arm::MemberKeys, Arm::DiscardUnrecognized],
+            Arm::MemberKeys | Arm::DiscardUnrecognized | Arm::LockDriver => &[],
         }
     }
 
@@ -230,15 +229,23 @@ impl Arm {
                 refused_by: "every verb that writes the project repo or its lock",
             },
             Arm::DigestsFormat => &ArmEntry {
-                state: "A project's `.rwv-owned-digests` that is a flat map from each generated \
-                        file's name to its digest, in a workspace's project directory.",
-                why: "The record of the generated files rwv accepted also records the \
-                      weave-root links rwv surfaced, so it holds two fields, `generated` and \
-                      `surfaced-links`.",
-                effect: "Writes the ledger as `{\"generated\": <the map>, \"surfaced-links\": \
-                         []}`, under the ledger's claim, in every workspace for every \
-                         project. Every digest is kept, so what rwv accepted is still what \
-                         it accepted. It activates nothing and installs no hooks.",
+                state: "A project's `.rwv-owned-digests`, in a workspace's project directory, \
+                        that records which generated files rwv accepted and not what rwv last \
+                        wrote: it has no `last-wrote` field.",
+                why: "A file, or rwv's part of one, that is as rwv last wrote it may be \
+                      written again without a question, and one that is not may hold an edit \
+                      of yours. The record tells the two apart.",
+                effect: "Adds `last-wrote`, in every workspace for every project, and asks \
+                         nothing. rwv's part of a file, a generated file and a \
+                         `[workweave]` copy count as rwv's where they are as committed, as \
+                         rwv would write them now, or as the file they were copied from; an \
+                         uncommitted pin where it is the commit the member stands on. A \
+                         generated file of an enabled integration, or rwv's part of a file, \
+                         that is none of these is kept as a restore point first. Everything \
+                         else is taken for yours and left as it is. One list names what was \
+                         kept and what was taken for yours. Every digest recorded before is \
+                         kept. It activates nothing and installs no hooks. A project with no \
+                         record gets one where something of rwv's stands uncommitted in it.",
                 refused_by: "every verb that decides from the record of accepted generations, \
                              `rwv materialize` and `rwv activate` included",
             },
@@ -1214,7 +1221,7 @@ fn run_in(ledger: &'static [Row], primary: &Path) -> anyhow::Result<crate::check
     if !below.is_empty() {
         return Err(floor_refusal(&below));
     }
-    let had = Arm::ALL
+    let mut had = Arm::ALL
         .iter()
         .any(|arm| !arm_sites(&views, primary, *arm, &Reach::Weave).is_empty());
     for arm in Arm::ALL {
@@ -1235,7 +1242,7 @@ fn run_in(ledger: &'static [Row], primary: &Path) -> anyhow::Result<crate::check
                 Arm::IndexPath => index_path::migrate(&views, primary)?,
                 Arm::MemberKeys | Arm::DiscardUnrecognized => content::migrate(&views, primary)?,
                 Arm::LockDriver => lock_driver::migrate(&views, primary)?,
-                Arm::DigestsFormat => digests_format::migrate(&views, primary)?,
+                Arm::DigestsFormat => had |= digests_format::migrate(&views, primary)?,
                 Arm::OpRecordSchema => op_record::migrate(&views, primary)?,
                 Arm::StartingStateRefs => starting_state_refs::migrate(&views, primary)?,
                 Arm::BranchRecords => branch_records::migrate(&views, primary)?,

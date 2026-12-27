@@ -176,6 +176,47 @@ fn lock_in_primary_records_each_members_head_over_its_pin() {
     assert_eq!(entry_b.version.as_str(), &sha_b);
 }
 
+/// What `rwv lock` wrote is written down as rwv's, and a pin set by name is not.
+#[test]
+fn lock_writes_down_the_pins_it_took_and_member_pin_takes_the_note_back() {
+    let tmp = common::tempdir().unwrap();
+    let root = make_workspace(tmp.path(), "ws");
+    let member = "github/acme/server";
+    let first = init_git_repo(&root.join(member));
+    let project_dir = root.join("projects/my-app");
+    write_manifest(
+        &project_dir,
+        &[(member, "https://github.com/acme/server.git")],
+    );
+    common::make_project_repo(&project_dir);
+    first_pins(&root);
+    let lock = |args: &[&str]| {
+        let mut run = rwv_cmd();
+        run.args(args).current_dir(&root).assert().success();
+    };
+    lock(&["lock", "--commit"]);
+    let last_wrote = || -> serde_json::Value {
+        let ledger = std::fs::read_to_string(project_dir.join(".rwv-owned-digests")).unwrap();
+        serde_json::from_str::<serde_json::Value>(&ledger).unwrap()["last-wrote"].clone()
+    };
+
+    let second = advance(&root.join(member), "a");
+    lock(&["lock"]);
+    let after_lock = last_wrote();
+    assert_eq!(
+        after_lock["pins"][member],
+        serde_json::json!({"pin": second, "over": first}),
+        "{after_lock:#}"
+    );
+    assert!(
+        after_lock["files"]["rwv.lock"].is_string(),
+        "{after_lock:#}"
+    );
+
+    lock(&["member", "pin", member, &first]);
+    assert_eq!(last_wrote()["pins"], serde_json::json!({}));
+}
+
 /// `rwv lock` records what is there and nothing of when or in what order it
 /// ran: a second run with nothing changed in between leaves `rwv.lock`
 /// byte-identical, with its members in the order the first wrote them.

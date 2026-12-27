@@ -53,6 +53,7 @@ fn marker_primary(root: &Path) -> Option<PathBuf> {
 
 /// One checkout of a project: the workspace it sits in, and its directory.
 pub(super) struct Checkout {
+    pub(super) project: crate::manifest::ProjectName,
     pub(super) workspace: PathBuf,
     pub(super) dir: PathBuf,
 }
@@ -72,7 +73,12 @@ pub(super) fn checkouts(
             }
             let dir = crate::workspace::project_dir(&workspace, &project);
             if dir.is_dir() {
-                found.push(Checkout { workspace, dir });
+                let project = project.clone();
+                found.push(Checkout {
+                    project,
+                    workspace,
+                    dir,
+                });
             }
         }
     }

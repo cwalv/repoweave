@@ -815,7 +815,7 @@ State an earlier release wrote, which this release does not read until `rwv doct
 
 #### `digests-format`
 
-**Error. Migrated by `rwv doctor --migrate`.** A project's `.rwv-owned-digests` that is a flat map from each generated file's name to its digest, in a workspace's project directory. See [`digests-format`](./migrations.md#digests-format).
+**Error. Migrated by `rwv doctor --migrate`.** A project's `.rwv-owned-digests`, in a workspace's project directory, that records which generated files rwv accepted and not what rwv last wrote: it has no `last-wrote` field. See [`digests-format`](./migrations.md#digests-format).
 
 #### `op-record-schema`
 

@@ -242,6 +242,33 @@ pub(super) fn snapshot(checkout: &Path, forced: &[String]) -> Result<Snapshot, V
     })
 }
 
+/// The files of `files_at` with what stands at `paths` in place of theirs, and
+/// nothing taken for the next commit.
+pub(super) fn snapshot_of(
+    checkout: &Path,
+    files_at: Option<&CommitId>,
+    paths: &[String],
+) -> Result<Snapshot, VcsError> {
+    let scratch = Scratch::take(checkout)?;
+    let index = scratch.path("generated-index");
+    let env = [("GIT_INDEX_FILE", index.as_str())];
+    let run = |args: &[&str]| GitVcs::run_bytes_in(args, checkout, &[], &env).map(text);
+    match files_at {
+        Some(commit) => run(&["read-tree", commit.as_str()])?,
+        None => run(&["read-tree", "--empty"])?,
+    };
+    let base = run(&["write-tree"])?;
+    let mut add = vec!["--literal-pathspecs", "add", "-f", "--"];
+    add.extend(paths.iter().map(String::as_str));
+    run(&add)?;
+    Ok(Snapshot {
+        working: run(&["write-tree"])?,
+        next_commit: base,
+        stages: [None, None, None],
+        intent_to_add: None,
+    })
+}
+
 /// What a whole state keeps beside the checkout's own state, as its third
 /// parent: a carry's plan, or what a restore writes (named in the message,
 /// so the one parent never means two things).

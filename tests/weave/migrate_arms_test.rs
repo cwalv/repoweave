@@ -124,6 +124,73 @@ fn a_flat_ledger_is_written_in_the_current_shape_in_every_workspace_and_every_ve
     succeeded(rwv_at(&w.root, &["materialize"]));
 }
 
+fn restore_points(project: &Path) -> Vec<String> {
+    let listed = common::git_in(
+        project,
+        &["for-each-ref", "--format=%(refname)", "refs/rwv/backup"],
+    );
+    listed.lines().map(str::to_owned).collect()
+}
+
+#[test]
+fn a_changed_generated_file_no_record_names_is_kept_alone_and_the_second_run_does_nothing() {
+    let w = weave();
+    let project = project_of(&w.root);
+    let ledger = project.join(".rwv-owned-digests");
+    let manifest = project.join("rwv.toml");
+    let listed = std::fs::read_to_string(&manifest).unwrap();
+    let member = "github/acme/page";
+    let enabled = format!(
+        "{listed}\n[repositories.\"{member}\"]\ntype = \"git\"\nurl = \"https://example.invalid/page\"\n\
+         branch = \"main\"\nrole = \"owned\"\n\n[integrations.npm-workspaces]\nenabled = true\n"
+    );
+    let page = w.root.join(member);
+    std::fs::create_dir_all(&page).unwrap();
+    common::git_in(&page, &["init", "-q", "--initial-branch=main"]);
+    std::fs::write(page.join("package.json"), "{\"name\": \"page\"}\n").unwrap();
+    common::git_in(&page, &["add", "."]);
+    common::git_in(&page, &["commit", "-qm", "page"]);
+    std::fs::write(&manifest, enabled).unwrap();
+    std::fs::write(
+        project.join("package-lock.json"),
+        "{\"as\": \"committed\"}\n",
+    )
+    .unwrap();
+    common::git_in(&project, &["add", "rwv.toml", "package-lock.json"]);
+    common::git_in(&project, &["commit", "-qm", "npm"]);
+    std::fs::write(project.join("package-lock.json"), "{\"as\": \"changed\"}\n").unwrap();
+    std::fs::write(project.join("notes.md"), "mine\n").unwrap();
+    std::fs::write(&ledger, "{\"generated\": {}, \"surfaced-links\": []}").unwrap();
+
+    let out = succeeded(migrate(&w.root));
+    let points = restore_points(&project);
+    let [kept] = points.as_slice() else {
+        panic!("{points:?}\n{}", said(&out))
+    };
+    assert!(kept.contains("/generated-"), "{kept}");
+    let name = kept.trim_start_matches("refs/rwv/backup/");
+    assert!(
+        said(&out).contains(name) && said(&out).contains("package-lock.json"),
+        "{}",
+        said(&out)
+    );
+    let of_point = |path: &str| common::git_in(&project, &["show", &format!("{kept}:{path}")]);
+    assert!(of_point("package-lock.json").contains("changed"));
+    let holds = common::git_in(&project, &["ls-tree", "-r", "--name-only", kept]);
+    assert!(
+        !holds.contains("notes.md"),
+        "a person's file is in it: {holds}"
+    );
+    let now = std::fs::read_to_string(project.join("package-lock.json")).unwrap();
+    assert!(now.contains("changed"), "the file stays as it is: {now}");
+
+    let recorded = std::fs::read(&ledger).unwrap();
+    let again = succeeded(migrate(&w.root));
+    assert!(!said(&again).contains("[migrated]"), "{}", said(&again));
+    assert_eq!(std::fs::read(&ledger).unwrap(), recorded);
+    assert_eq!(restore_points(&project), points);
+}
+
 #[test]
 fn a_ledger_that_is_merely_damaged_is_still_rebuilt_by_materialize() {
     let w = weave();

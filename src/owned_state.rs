@@ -38,9 +38,11 @@
 //! identical story and can port by calling the same three helpers.
 
 use crate::integration::{Issue, IssueKind, IssueSource, Severity};
+use crate::manifest::{LockFile, RepoPath};
 use crate::path_spelling::{weave_relative, wire_path, CanonicalPath};
 use crate::refusal::RefusalKind;
 use crate::state_file::{StateFile, StatePath};
+use crate::vcs::CommitId;
 use crate::workweave_index;
 use anyhow::Context;
 use std::collections::{BTreeMap, BTreeSet};
@@ -258,6 +260,15 @@ pub fn require_readable_ledger(state_dir: &Path) -> anyhow::Result<()> {
     read_ledger(state_dir).map(drop)
 }
 
+/// Refuse, before a verb writes the project at `state_dir`, a ledger an
+/// earlier rwv wrote.
+pub(crate) fn refuse_unmigrated(state_dir: &Path) -> anyhow::Result<()> {
+    match unreadable_ledger(state_dir) {
+        Some(fault) if fault.earlier.is_some() => Err(unreadable_refusal(state_dir, &fault)),
+        _ => Ok(()),
+    }
+}
+
 /// The refusal every reader of an unreadable ledger at `state_dir` gives.
 pub fn unreadable_refusal(state_dir: &Path, fault: &LedgerFault) -> anyhow::Error {
     if let Some(earlier) = fault.earlier {
@@ -303,6 +314,35 @@ struct Ledger {
     /// removed, by weave-relative name.
     #[serde(default, rename = "surfaced-links")]
     surfaced_links: BTreeSet<String>,
+    #[serde(rename = "last-wrote")]
+    last_wrote: OwnTexts,
+}
+
+/// What rwv or a tool it ran last wrote of the project's files, by digest. A
+/// text that isn't in it is not known to be rwv's.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OwnTexts {
+    /// Files written whole, by their path in the project.
+    #[serde(default)]
+    pub(crate) files: BTreeMap<String, String>,
+    /// The part each integration has of a file a person edits too.
+    #[serde(default)]
+    pub(crate) regions: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default)]
+    pub(crate) pins: BTreeMap<RepoPath, PinWritten>,
+    /// What was copied into a workweave, by its path from the root.
+    #[serde(default)]
+    pub(crate) copies: BTreeMap<String, String>,
+}
+
+/// A pin rwv recorded from a checkout, and the committed one it stood beside.
+/// Once another one is committed, the same pin is a person's going back to it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PinWritten {
+    pub(crate) pin: CommitId,
+    pub(crate) over: Option<CommitId>,
 }
 
 impl Ledger {
@@ -314,11 +354,6 @@ impl Ledger {
         serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text)
             .is_ok_and(|held| held.keys().any(|key| fields.contains(&key.as_str())))
     }
-}
-
-/// Whether `text` is a JSON object naming a field of the ledger.
-pub(crate) fn names_a_ledger_field(text: &str) -> bool {
-    Ledger::holds_a_field_of(text)
 }
 
 /// Where `dir`'s ledger lives.
@@ -488,6 +523,116 @@ pub fn record_surfaced_links(dir: &Path, links: BTreeSet<String>) -> anyhow::Res
         }
         ledger.surfaced_links = links;
         write_owned_digests(claim, &ledger)
+    })
+}
+
+/// What rwv last wrote in the project directory `dir`.
+pub(crate) fn own_texts(dir: &Path) -> anyhow::Result<OwnTexts> {
+    Ok(read_ledger(dir)?.last_wrote)
+}
+
+pub(crate) fn edit_own_texts(dir: &Path, edit: impl FnOnce(&mut OwnTexts)) -> anyhow::Result<()> {
+    LedgerClaim::hold(dir, |claim| {
+        let mut ledger = read_ledger(claim.dir.as_path())?;
+        let before = ledger.last_wrote.clone();
+        edit(&mut ledger.last_wrote);
+        match ledger.last_wrote == before {
+            true => Ok(()),
+            false => write_owned_digests(claim, &ledger),
+        }
+    })
+}
+
+/// Write `dir`'s ledger as `text`, what an earlier rwv wrote there, made whole
+/// with `own`. Nothing is written, and `false` said, where it no longer holds
+/// that text.
+pub(crate) fn complete_ledger(
+    dir: &Path,
+    text: Option<&str>,
+    own: OwnTexts,
+) -> anyhow::Result<bool> {
+    let mut ledger = text.and_then(ledger_of_earlier).unwrap_or_default();
+    ledger.last_wrote = own;
+    LedgerClaim::hold(dir, |claim| {
+        if ledger_path(dir).read_to_string().ok().as_deref() != text {
+            return Ok(false);
+        }
+        crate::test_pause::point("migrate:digests-format:ledger");
+        write_owned_digests(claim, &ledger)?;
+        Ok(true)
+    })
+}
+
+/// The ledger an earlier rwv wrote, which recorded only the generated files it
+/// accepted: by their names alone at first, then with the links it surfaced.
+fn ledger_of_earlier(text: &str) -> Option<Ledger> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct WithLinks {
+        #[serde(default)]
+        generated: BTreeMap<String, LedgerEntry>,
+        #[serde(default, rename = "surfaced-links")]
+        surfaced_links: BTreeSet<String>,
+    }
+    let with_links = match serde_json::from_str::<WithLinks>(text) {
+        Ok(read) => read,
+        Err(_) => WithLinks {
+            generated: serde_json::from_str(text).ok()?,
+            surfaced_links: BTreeSet::new(),
+        },
+    };
+    Some(Ledger {
+        generated: with_links.generated,
+        surfaced_links: with_links.surfaced_links,
+        last_wrote: OwnTexts::default(),
+    })
+}
+
+/// The digests of the generated files that a ledger an earlier rwv wrote
+/// holds; `None` where `text` is none.
+pub(crate) fn accepted_by_earlier(text: &str) -> Option<BTreeMap<String, String>> {
+    let generated = ledger_of_earlier(text)?.generated.into_iter();
+    Some(
+        generated
+            .map(|(name, entry)| (name, entry.digest().to_owned()))
+            .collect(),
+    )
+}
+
+/// [`edit_own_texts`] for a verb that decides nothing from the ledger: one that
+/// doesn't parse is left to the verbs that make it again.
+fn edit_own_texts_where_it_reads(
+    dir: &Path,
+    edit: impl FnOnce(&mut OwnTexts),
+) -> anyhow::Result<()> {
+    match unreadable_ledger(dir) {
+        Some(fault) if fault.earlier.is_none() && !fault.newer => Ok(()),
+        _ => edit_own_texts(dir, edit),
+    }
+}
+
+/// Record that rwv wrote `text` as `dir`'s lock, `pins` taken from where the
+/// members stand.
+pub(crate) fn wrote_lock(
+    dir: &Path,
+    text: &str,
+    lock: &LockFile,
+    pins: BTreeMap<RepoPath, PinWritten>,
+) -> anyhow::Result<()> {
+    edit_own_texts_where_it_reads(dir, |own| {
+        let digest = owned_digest(text.as_bytes());
+        own.files.insert(LockFile::FILE_NAME.to_owned(), digest);
+        own.pins.extend(pins);
+        own.pins
+            .retain(|member, _| lock.get_entry(member).is_some());
+    })
+}
+
+/// Record that a person set the pin of `member`: whether rwv once wrote the
+/// same one says nothing any more.
+pub(crate) fn pin_set_by_word(dir: &Path, member: &RepoPath) -> anyhow::Result<()> {
+    edit_own_texts_where_it_reads(dir, |own| {
+        own.pins.remove(member);
     })
 }
 

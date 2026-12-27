@@ -49,7 +49,7 @@ use crate::whose::facts::RootEntry;
 use crate::workspace::{project_dir, project_rel_dir, project_rel_path, WorkweaveMarker};
 use crate::workweave_index;
 use anyhow::Context;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// Whether the checkout at `path` is a worktree whose link names a git
@@ -2319,7 +2319,8 @@ fn carry_untracked_managed_files(
     manifest: &Manifest,
     source_project_dir: &Path,
     dest_project_dir: &Path,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<String>> {
+    let mut carried = Vec::new();
     let dest_tracked = crate::views::Views::new()
         .tracked(vcs, dest_project_dir)
         .ok();
@@ -2352,8 +2353,9 @@ fn carry_untracked_managed_files(
                 dest_file.display()
             )
         })?;
+        carried.push(name);
     }
-    Ok(())
+    Ok(carried)
 }
 
 /// Fails if any component of `rel` under `root` is a symlink, dangling or not.
@@ -3021,8 +3023,9 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     // checkout above nor the attested-ledger carry below, which only knows
     // about files the ledger has an entry for. Carry those bytes here, before
     // the activation pass that follows verifies against them.
+    let mut carried = Vec::new();
     if project_dir.exists() && project_wt_dest.exists() {
-        if let Err(e) = carry_untracked_managed_files(
+        match carry_untracked_managed_files(
             project_vcs.as_ref(),
             source_root,
             project,
@@ -3030,11 +3033,12 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
             &project_dir,
             &project_wt_dest,
         ) {
-            eprintln!(
+            Ok(names) => carried.extend(names),
+            Err(e) => eprintln!(
                 "rwv workweave create: warning: could not carry untracked managed files \
                  into projects/{}: {e:#}",
                 project.as_str()
-            );
+            ),
         }
     }
 
@@ -3044,15 +3048,25 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     // the source resolved, giving the fork a different dependency set than the
     // workspace it forked from; copying is what makes the two agree.
     if project_dir.exists() && project_wt_dest.exists() && intent.start == intent.head {
-        if let Err(e) =
-            crate::owned_state::carry_attested_owned_files(&project_dir, &project_wt_dest)
-        {
-            eprintln!(
+        match crate::owned_state::carry_attested_owned_files(&project_dir, &project_wt_dest) {
+            Ok(names) => carried.extend(names),
+            Err(e) => eprintln!(
                 "rwv workweave create: warning: could not carry rwv-owned generated files \
                  into projects/{}: {e:#}",
                 project.as_str()
-            );
+            ),
         }
+    }
+    if !carried.is_empty() {
+        let session = crate::workspace::WorkspaceSession::new(&workweave_dir);
+        let files = crate::whose::parts::ProjectFiles::new(
+            project_vcs.as_ref(),
+            &session,
+            project,
+            &manifest,
+            &manifest,
+        );
+        crate::whose::notes::carried(&files, &carried)?;
     }
 
     if let Some(link) = crate::vcs::link_on_the_way(&workweave_dir) {
@@ -3064,13 +3078,21 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     // so artifacts follow the workspace being forked from.
     if let Some(ref ww_config) = manifest.workweave {
         // Copy entries.
+        let mut copied = BTreeMap::new();
         for entry in &ww_config.copy {
             let source = source_root.join(entry);
             let dest = workweave_dir.join(entry);
             if source.exists() {
                 rollback.copied.push((entry.into(), source.clone()));
                 copy_over(&workweave_dir, entry, &source, &dest)?;
+                if crate::workspace::link_below(&workweave_dir, &dest).is_none() {
+                    copied.insert(entry.clone(), digest_of_copy(&dest)?);
+                }
             }
+        }
+
+        if !copied.is_empty() && project_wt_dest.exists() {
+            crate::owned_state::edit_own_texts(&project_wt_dest, |own| own.copies.extend(copied))?;
         }
 
         // Link entries — absolute symlinks to the source's canonical paths.
@@ -6305,6 +6327,49 @@ fn same_tree(a: &Path, b: &Path, copied: Copied) -> bool {
         return false;
     };
     held == source || matches!(copied, Copied::SoFar) && source.starts_with(&held)
+}
+
+pub(crate) fn is_same_tree(a: &Path, b: &Path) -> bool {
+    same_tree(a, b, Copied::Whole)
+}
+
+/// All there is of a copy: the name, the kind and the bytes of everything in
+/// it.
+pub(crate) fn digest_of_copy(at: &Path) -> std::io::Result<String> {
+    fn listed(at: &Path, name: &Path, into: &mut Vec<u8>) -> std::io::Result<()> {
+        let meta = at.symlink_metadata()?;
+        let (kind, content) = if meta.is_symlink() {
+            let to = std::fs::read_link(at)?;
+            ("link", to.as_os_str().as_encoded_bytes().to_vec())
+        } else if meta.is_dir() {
+            ("folder", Vec::new())
+        } else {
+            let mut file = std::fs::File::open(at)?;
+            let (_, exact) = crate::owned_state::digests_of(&mut file)?;
+            ("file", exact.into_bytes())
+        };
+        for field in [
+            kind.as_bytes(),
+            name.as_os_str().as_encoded_bytes(),
+            &content,
+        ] {
+            into.extend_from_slice(&field.len().to_le_bytes());
+            into.extend_from_slice(field);
+        }
+        if meta.is_dir() {
+            let mut names = std::fs::read_dir(at)?
+                .map(|child| Ok(child?.file_name()))
+                .collect::<std::io::Result<Vec<_>>>()?;
+            names.sort();
+            for child in names.iter().filter(|name| !is_finders_own(&at.join(name))) {
+                listed(&at.join(child), &name.join(child), into)?;
+            }
+        }
+        Ok(())
+    }
+    let mut all = Vec::new();
+    listed(at, Path::new(""), &mut all)?;
+    Ok(crate::owned_state::owned_digest(&all))
 }
 
 const ENTRIES_SHOWN: usize = 20;

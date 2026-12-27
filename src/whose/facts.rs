@@ -165,6 +165,10 @@ impl Digest {
     pub fn recorded(digest: impl Into<String>) -> Self {
         Self(digest.into())
     }
+
+    pub(super) fn to_record(&self) -> String {
+        self.0.clone()
+    }
 }
 
 /// A file as one text, or with rwv's parts told from the person's. A part

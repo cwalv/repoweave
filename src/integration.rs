@@ -93,6 +93,10 @@ impl<'a> IntegrationContextBase<'a> {
         self.project
     }
 
+    pub(crate) fn session(&self) -> &'a WorkspaceSession {
+        self.session
+    }
+
     /// The context one integration runs with: this base, `manifest`'s repos,
     /// and the integration's own `config`.
     pub fn build_context(

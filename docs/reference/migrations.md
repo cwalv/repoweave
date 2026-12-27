@@ -91,13 +91,13 @@ left anywhere in the weave.
 
 ### `digests-format`
 
-**Written by** rwv 0.14.0 to 0.26.1. **Waits on** nothing.
+**Written by** rwv 0.14.0 to 0.28.3. **Waits on** `marker-name`, `member-keys`, `discard-unrecognized`.
 
-**State.** A project's `.rwv-owned-digests` that is a flat map from each generated file's name to its digest, in a workspace's project directory.
+**State.** A project's `.rwv-owned-digests`, in a workspace's project directory, that records which generated files rwv accepted and not what rwv last wrote: it has no `last-wrote` field.
 
-**Why it changed.** The record of the generated files rwv accepted also records the weave-root links rwv surfaced, so it holds two fields, `generated` and `surfaced-links`.
+**Why it changed.** A file, or rwv's part of one, that is as rwv last wrote it may be written again without a question, and one that is not may hold an edit of yours. The record tells the two apart.
 
-**What `--migrate` does.** Writes the ledger as `{"generated": <the map>, "surfaced-links": []}`, under the ledger's claim, in every workspace for every project. Every digest is kept, so what rwv accepted is still what it accepted. It activates nothing and installs no hooks.
+**What `--migrate` does.** Adds `last-wrote`, in every workspace for every project, and asks nothing. rwv's part of a file, a generated file and a `[workweave]` copy count as rwv's where they are as committed, as rwv would write them now, or as the file they were copied from; an uncommitted pin where it is the commit the member stands on. A generated file of an enabled integration, or rwv's part of a file, that is none of these is kept as a restore point first. Everything else is taken for yours and left as it is. One list names what was kept and what was taken for yours. Every digest recorded before is kept. It activates nothing and installs no hooks. A project with no record gets one where something of rwv's stands uncommitted in it.
 
 **Refused by** every verb that decides from the record of accepted generations, `rwv materialize` and `rwv activate` included.
 

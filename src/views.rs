@@ -1005,6 +1005,15 @@ impl Views {
     pub fn keep_edits(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Option<BackupWitness>, VcsError> {
         let handle = self.handle(vcs, dir)?;
         let kept = handle.keep_edits(&*self.checkout(vcs, dir)?);
+        self.kept(vcs, dir, kept)
+    }
+
+    fn kept(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        kept: Result<Option<(BackupWitness, Effect)>, VcsError>,
+    ) -> Result<Option<BackupWitness>, VcsError> {
         match self.took_refusal(vcs, dir, kept)? {
             Some((witness, effect)) => {
                 self.applied(vcs, dir, &effect)?;
@@ -1012,6 +1021,20 @@ impl Views {
             }
             None => Ok(None),
         }
+    }
+
+    /// Keep what stands at `paths` of the checkout at `dir`, generated files,
+    /// as a restore point marked as one of those; `None` where none differs from
+    /// its commit.
+    pub fn keep_generated(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        paths: &[String],
+    ) -> Result<Option<BackupWitness>, VcsError> {
+        let handle = self.handle(vcs, dir)?;
+        let kept = handle.keep_generated(&*self.checkout(vcs, dir)?, paths);
+        self.kept(vcs, dir, kept)
     }
 
     /// Carry out `plan` in the store `dir` belongs to, taking the view of

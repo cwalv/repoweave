@@ -277,8 +277,8 @@ fn the_ledger_carries_no_version_field() {
     assert!(
         sections
             .keys()
-            .all(|key| key == "generated" || key == "surfaced-links"),
-        "the ledger holds only its two sections; a version key would be a third: {ledger:#}"
+            .all(|key| ["generated", "surfaced-links", "last-wrote"].contains(&key.as_str())),
+        "the ledger holds only its three sections; a version key would be a fourth: {ledger:#}"
     );
     let entries = ledger["generated"]
         .as_object()

@@ -208,6 +208,14 @@ const SEAM: &[Trait] = &[
                 ),
             ),
             ("keep_edits", Designed),
+            (
+                "keep_generated",
+                Extra(
+                    "a backup of the files rwv generates alone, marked as one: what is marked so \
+                     may be taken away without a question, so nothing else that differs may be \
+                     in it",
+                ),
+            ),
             ("recover", Designed),
             ("read_backup", Designed),
             ("restore_backup", Designed),

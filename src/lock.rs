@@ -5,6 +5,7 @@ use crate::diagnosis::{Judged, Report, State};
 use crate::manifest::{
     LockEntry, LockFile, Manifest, Project, RepoPath, ResolvedLockEntry, ResolvedLockFile,
 };
+use crate::owned_state::PinWritten;
 use crate::repin::Naming;
 use crate::selector::RepoFilter;
 use crate::uncommitted::{Counting, JudgedCheckout};
@@ -1144,17 +1145,28 @@ pub(crate) fn relock(
         old.as_ref(),
         recorded.iter().map(|one| (&one.path, &one.to)),
     );
+    let text = render(&new)?;
     let held = lock_path.read_to_string().ok();
     if commit.is_some() && commit_pending(views, &project_dir, &new)? {
         let vcs = project_vcs();
         crate::commit_identity::require(relocking.verb, [(vcs.as_ref(), project_dir.as_path())])?;
     }
-    if held.as_deref() == Some(render(&new)?.as_str()) {
+    if held.as_deref() == Some(text.as_str()) {
         eprintln!("{lock_path} is unchanged");
     } else {
         write_lock_in(views, &new, &project_dir)?;
         eprintln!("Wrote {lock_path}");
     }
+    let committed = committed_lock(project_vcs().as_ref(), views, &project_dir);
+    let pins = recorded.iter().filter_map(|one| {
+        let over = committed
+            .as_ref()
+            .and_then(|lock| lock.get_entry(&one.path));
+        let over = over.map(|entry| entry.version.clone());
+        let pin = one.to.id().clone();
+        (over.as_ref() != Some(&pin)).then(|| (one.path.clone(), PinWritten { pin, over }))
+    });
+    crate::owned_state::wrote_lock(&project_dir, &text, &new, pins.collect())?;
     report_recorded(views, relocking, ctx, &project_name, &recorded);
     crate::entry_report::report(
         views,

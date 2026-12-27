@@ -57,6 +57,8 @@ use crate::skipped::{SkipReason, SkippedEffect};
 use crate::state_file::StatePath;
 use crate::symlink::LinkTarget;
 use crate::vcs::Vcs;
+use crate::whose::notes;
+use crate::whose::parts::ProjectFiles;
 use crate::workspace::{
     manifest_placements, observe_root, project_dir, project_rel_dir, strip_projects_prefix,
     Checkout, RootObservation, WorkspaceContext, WorkspaceSession, PROJECTS_DIR,
@@ -190,7 +192,26 @@ pub(crate) fn author_integration_files(root: &Path, project: &ProjectName) -> an
         &detection_cache,
         manifest.workweave.as_ref(),
     );
-    report_and_check_activation_issues(&run_activations(&integrations, &manifest, &ctx_base))
+    author(&integrations, &manifest, &ctx_base)
+}
+
+/// Have the integrations write what they write themselves, and write down what
+/// that is.
+fn author(
+    integrations: &[&dyn Integration],
+    manifest: &Manifest,
+    ctx_base: &IntegrationContextBase,
+) -> anyhow::Result<()> {
+    report_and_check_activation_issues(&run_activations(integrations, manifest, ctx_base))?;
+    let vcs = crate::vcs::project_vcs();
+    let (session, project) = (ctx_base.session(), ctx_base.project());
+    notes::authored(&ProjectFiles::new(
+        vcs.as_ref(),
+        session,
+        project,
+        manifest,
+        manifest,
+    ))
 }
 
 /// Run **intent-mode** activation bound to an explicit weave directory.
@@ -1152,8 +1173,7 @@ fn author_and_surface(
 ) -> anyhow::Result<Option<Vec<String>>> {
     match mode {
         ActivationMode::Intent => {
-            let issues = run_activations(integrations, manifest, ctx_base);
-            report_and_check_activation_issues(&issues)?;
+            author(integrations, manifest, ctx_base)?;
             settle_per_weave(project_vcs, integrations, manifest, ctx_base)?;
         }
         ActivationMode::Context => {
@@ -1286,7 +1306,15 @@ fn run_hooks(
             ctx_base.project(),
             ctx_base.workspace_root(),
         )?;
+        let own_window = notes::Window::open(ProjectFiles::new(
+            project_vcs,
+            ctx_base.session(),
+            ctx_base.project(),
+            manifest,
+            manifest,
+        ))?;
         let hooks = run_activate_hooks(permit, integrations, manifest, ctx_base);
+        own_window.close()?;
         hooks.skipped.iter().for_each(SkippedEffect::report);
         skipped.extend(hooks.skipped);
         let outcome = match mode {

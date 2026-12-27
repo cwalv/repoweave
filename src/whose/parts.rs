@@ -7,8 +7,10 @@ use super::facts::{
 };
 use crate::integration::{
     self, is_enabled, IntegrationContext, IntegrationContextBase, OwnedPath, SurfacedFile,
+    SurfacedSource,
 };
 use crate::manifest::{IntegrationConfig, LockFile, Manifest, ProjectName, RepoPath};
+use crate::owned_state::own_texts;
 use crate::path_spelling::native_relative;
 use crate::repin::{self, Repin};
 use crate::vcs::{CommitId, Recorded, Vcs, VcsError};
@@ -414,23 +416,96 @@ impl<'a> ProjectFiles<'a> {
         Ok(WouldWrite::Generated { integration, now })
     }
 
-    /// No digest is recorded of a region yet, nor of a pin.
     pub fn last_wrote(&self, of: &Written) -> anyhow::Result<LastWrote> {
         let recorded = match of {
             Written::File(at) if at.checkout == self.at => {
-                crate::owned_state::recorded_digest(&self.at.0, &at.path)?
+                own_texts(&self.at.0)?.files.remove(&at.path)
             }
             Written::Region(at) if at.file.checkout == self.at => match &at.region {
                 Region::Pin(member) if self.is_pinned_by_word(member)? => {
                     return Ok(LastWrote::ByWord)
                 }
-                Region::Pin(_) | Region::Managed(_) => None,
+                Region::Pin(member) => return self.pin_last_written(member),
+                Region::Managed(integration) => own_texts(&self.at.0)?
+                    .regions
+                    .get_mut(&at.file.path)
+                    .and_then(|of_file| of_file.remove(integration)),
             },
             _ => None,
         };
         Ok(recorded.map_or(LastWrote::NoRecord, |digest| {
             LastWrote::Content(Digest::recorded(digest))
         }))
+    }
+
+    /// What stands of the pin in the file, where rwv recorded it from the
+    /// member and no other one was committed since.
+    fn pin_last_written(&self, member: &RepoPath) -> anyhow::Result<LastWrote> {
+        let Some(written) = own_texts(&self.at.0)?.pins.remove(member) else {
+            return Ok(LastWrote::NoRecord);
+        };
+        let vcs = self.vcs.untouched();
+        let recorded = vcs.recorded(&self.at, LockFile::FILE_NAME, None)?;
+        let committed = recorded.committed;
+        let file = self.on_disk(LockFile::FILE_NAME)?;
+        let entry = |lock: Option<Vec<u8>>| {
+            let text = String::from_utf8(lock?).ok()?;
+            LockFile::from_json_str(&text)
+                .ok()?
+                .get_entry(member)
+                .cloned()
+        };
+        let committed = entry(committed).map(|entry| entry.version);
+        Ok(match entry(file) {
+            Some(pin) if (&pin.version, &committed) == (&written.pin, &written.over) => {
+                LastWrote::Content(Digest::of(&serde_json::to_vec(&pin)?))
+            }
+            _ => LastWrote::NoRecord,
+        })
+    }
+
+    pub(super) fn at(&self) -> &CheckoutAt {
+        &self.at
+    }
+
+    /// The files an enabled integration or its tool writes whole, each with
+    /// where that write lands.
+    pub(super) fn generated(&self) -> BTreeMap<String, SurfacedSource> {
+        let mut generated = BTreeMap::new();
+        for (n, integration) in self.integrations.iter().enumerate() {
+            if self.integration_state(n).is_some() {
+                let files = self.in_context(n, self.will_be, None, |ctx| {
+                    integration.generated_files(ctx)
+                });
+                generated.extend(files.into_iter().map(SurfacedFile::into_parts));
+            }
+        }
+        generated
+    }
+
+    /// The generated files and the parts integrations have of others, as they
+    /// stand. A part that can't be told from the rest isn't in it.
+    pub(crate) fn standing(&self) -> anyhow::Result<BTreeMap<Written, Digest>> {
+        let mut standing = BTreeMap::new();
+        let at = |path: &str| PathAt::new(&self.at, path);
+        for (path, &integration) in self.shared_files() {
+            if self.integration_state(integration).is_none() {
+                continue;
+            }
+            let content = self.on_disk(path)?;
+            let pieces = self.pieces(path, content.as_deref()).ok().flatten();
+            for (region, own) in pieces.map(|pieces| pieces.rwvs).unwrap_or_default() {
+                let file = at(path);
+                let of = Written::Region(RegionAt { file, region });
+                standing.insert(of, Digest::of(&own));
+            }
+        }
+        for path in self.generated().into_keys() {
+            if let Some(content) = self.on_disk(&path)? {
+                standing.insert(Written::File(at(&path)), Digest::of(&content));
+            }
+        }
+        Ok(standing)
     }
 
     /// Whether whoever last set the member's pin says that a person named it.
@@ -691,10 +766,12 @@ fn left_of(all: &Value, part: &Value) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::notes;
     use super::super::on_disk::*;
     use super::super::readers::texts;
     use super::*;
     use crate::git::git_vcs;
+    use crate::owned_state::PinWritten;
     use crate::vcs::CommitId;
     use crate::whose::facts::PathTexts;
     use std::path::PathBuf;
@@ -1280,7 +1357,11 @@ mod tests {
         let lock = project.file("Cargo.lock");
         assert_eq!(project.would_write(&lock).unwrap(), of_a_tool);
         assert_eq!(project.last_wrote(&lock).unwrap(), LastWrote::NoRecord);
-        crate::owned_state::stamp_owned_digest(&project.dir(), "Cargo.lock", b"x\r\n").unwrap();
+        crate::owned_state::edit_own_texts(&project.dir(), |own| {
+            let digest = crate::owned_state::owned_digest(b"x\r\n");
+            own.files.insert("Cargo.lock".to_owned(), digest);
+        })
+        .unwrap();
         let recorded = LastWrote::Content(Digest::of(b"x\n"));
         assert_eq!(project.last_wrote(&lock).unwrap(), recorded);
 
@@ -1309,5 +1390,217 @@ mod tests {
         project.would_write(&region).unwrap_err();
         project.will_be = everything_on();
         project.would_write(&region).unwrap();
+    }
+
+    fn written(own: &str) -> LastWrote {
+        LastWrote::Content(Digest::of(own.as_bytes()))
+    }
+
+    #[test]
+    fn what_the_integrations_wrote_is_known_as_rwvs_until_a_person_changes_it() {
+        let mut project = Project::new();
+        project.authored();
+        write(&project.dir(), "Cargo.lock", "by a tool\n");
+        project.with(notes::authored).unwrap();
+        for (path, integration) in SHARED {
+            let region = project.region(path, managed(integration));
+            let as_it_stands = |project: &Project| {
+                let (mut rwvs, _) = project.split(path);
+                let text = rwvs.remove(&managed(integration)).unwrap().file;
+                LastWrote::Content(text.unwrap().digest)
+            };
+            let last = project.last_wrote(&region).unwrap();
+            assert_eq!(last, as_it_stands(&project), "{path}");
+            let (from, to) = match path {
+                "app.code-workspace" => ("(primary)", "(mine)"),
+                _ => (LIB, "github/acme/mine"),
+            };
+            project.change(path, from, to);
+            assert_eq!(project.last_wrote(&region).unwrap(), last, "{path}");
+            assert_ne!(last, as_it_stands(&project), "{path}");
+            project.change(path, to, from);
+        }
+        let groups = std::fs::read_to_string(project.dir().join("gita/groups.csv")).unwrap();
+        let last = project.last_wrote(&project.file("gita/groups.csv"));
+        assert_eq!(last.unwrap(), written(&groups));
+        let of_a_tool = project.last_wrote(&project.file("Cargo.lock")).unwrap();
+        assert_eq!(of_a_tool, LastWrote::NoRecord);
+
+        let off = manifest("[integrations.cargo-workspace]\nenabled = false\n");
+        (project.was, project.will_be) = (off.clone(), off);
+        project.with(notes::authored).unwrap();
+        let region = project.region("Cargo.toml", managed("cargo-workspace"));
+        assert_eq!(project.last_wrote(&region).unwrap(), LastWrote::NoRecord);
+    }
+
+    #[test]
+    fn what_changed_while_the_tools_ran_is_what_they_wrote_and_nothing_else_is() {
+        let project = Project::new();
+        project.authored();
+        write(&project.dir(), "uv.lock", "stood before\n");
+        write(&project.dir(), "Cargo.lock", "stood before\n");
+        project.with(|files| {
+            let open = ProjectFiles::new(
+                files.vcs,
+                files.session,
+                files.project,
+                files.was,
+                files.will_be,
+            );
+            let window = notes::Window::open(open).unwrap();
+            write(&project.dir(), "package-lock.json", "made\n");
+            write(&project.dir(), "Cargo.lock", "brought up to date\n");
+            project.change("go.work", LIB, "github/acme/by-go");
+            window.close().unwrap();
+        });
+        let last = |path: &str| project.last_wrote(&project.file(path)).unwrap();
+        assert_eq!(last("package-lock.json"), written("made\n"));
+        assert_eq!(last("Cargo.lock"), written("brought up to date\n"));
+        assert_eq!(last("uv.lock"), LastWrote::NoRecord);
+        let of = |path, integration| {
+            let last = project.last_wrote(&project.region(path, managed(integration)));
+            last.unwrap()
+        };
+        assert_ne!(of("go.work", "go-work"), LastWrote::NoRecord);
+        assert_eq!(of("Cargo.toml", "cargo-workspace"), LastWrote::NoRecord);
+    }
+
+    fn pinned(commit: &str, over: Option<&str>) -> BTreeMap<RepoPath, PinWritten> {
+        let id = |commit: &str| CommitId::parse(commit).unwrap();
+        let written = PinWritten {
+            pin: id(commit),
+            over: over.map(id),
+        };
+        BTreeMap::from([(RepoPath::new(LIB).unwrap(), written)])
+    }
+
+    #[test]
+    fn a_pin_rwv_took_from_a_member_is_known_until_another_one_is_committed_or_named() {
+        let project = Project::new();
+        let [one, two, three] = ["1", "2", "3"].map(|n| n.repeat(40));
+        let dir = project.dir();
+        let member = RepoPath::new(LIB).unwrap();
+        let pin = project.region("rwv.lock", Region::Pin(member.clone()));
+        let write_as_rwv = |commit: &str, over: &str| {
+            let text = lock(&[pin_of(commit)]);
+            write(&dir, "rwv.lock", &text);
+            let read = LockFile::from_json_str(&text).unwrap();
+            crate::owned_state::wrote_lock(&dir, &text, &read, pinned(commit, Some(over))).unwrap();
+        };
+        let known = |project: &Project| {
+            let (rwvs, _) = project.split("rwv.lock");
+            let file = rwvs[&Region::Pin(member.clone())].file.clone().unwrap();
+            match project.last_wrote(&pin).unwrap() {
+                LastWrote::Content(digest) => digest == file.digest,
+                LastWrote::NoRecord => false,
+                LastWrote::ByWord => panic!("nobody named it"),
+            }
+        };
+        commit(&dir, "rwv.lock", &lock(&[pin_of(&one)]));
+        write_as_rwv(&two, &one);
+        assert!(known(&project));
+        project.change("rwv.lock", "invalid/lib", "invalid/moved");
+        assert!(known(&project), "only the address of the member is another");
+        project.change("rwv.lock", &two, &three);
+        assert!(!known(&project), "typed in by hand");
+
+        write_as_rwv(&two, &one);
+        commit(&dir, "rwv.lock", &lock(&[pin_of(&three)]));
+        write(&dir, "rwv.lock", &lock(&[pin_of(&two)]));
+        assert!(
+            !known(&project),
+            "put back by hand after another was landed"
+        );
+
+        write_as_rwv(&two, &three);
+        assert!(known(&project));
+        crate::owned_state::pin_set_by_word(&dir, &member).unwrap();
+        assert!(!known(&project), "named by `rwv member pin`");
+    }
+
+    impl Project {
+        fn told(&self, accepted: &[(&str, &str)]) -> notes::Told {
+            let views = crate::views::Views::new();
+            let accepted = accepted.iter();
+            let accepted = accepted.map(|(name, text)| {
+                let digest = crate::owned_state::owned_digest(text.as_bytes());
+                ((*name).to_owned(), digest)
+            });
+            let accepted = accepted.collect();
+            self.with(|files| {
+                let root = self.root.path();
+                notes::told(files.vcs, &views, files, &self.will_be, root, accepted).unwrap()
+            })
+        }
+    }
+
+    #[test]
+    fn of_files_nothing_is_written_down_of_only_a_changed_one_of_rwvs_is_to_be_kept() {
+        let project = Project::new();
+        project.authored();
+        let as_written = project.told(&[]);
+        assert!(as_written.uncommitted);
+        assert!(as_written.changed_files.is_empty() && as_written.changed_regions.is_empty());
+        assert_eq!(as_written.own.regions.len(), SHARED.len());
+
+        project.change("go.work", LIB, "github/acme/mine");
+        write(&project.dir(), "Cargo.lock", "committed\n");
+        project.commit_all();
+        let committed = project.told(&[]);
+        assert!(!committed.uncommitted);
+        assert!(committed.changed_files.is_empty() && committed.changed_regions.is_empty());
+        assert_eq!(committed.own.regions.len(), SHARED.len());
+
+        project.change("Cargo.toml", LIB, "github/acme/mine");
+        project.change("package.json", "{", "{\n  \"scripts\": {\"a\": \"b\"},");
+        write(&project.dir(), "Cargo.lock", "changed\n");
+        write(&project.dir(), "package-lock.json", "new\n");
+        write(
+            &project.dir(),
+            "pyproject.toml",
+            "[tool.ruff]\nline-length = 9\n",
+        );
+        write(&project.dir(), "notes.md", "mine\n");
+        let changed = project.told(&[]);
+        assert_eq!(changed.changed_regions, ["Cargo.toml"]);
+        assert_eq!(changed.changed_files, ["Cargo.lock", "package-lock.json"]);
+        assert_eq!(changed.own.regions.len(), SHARED.len() - 1);
+        assert!(!changed.own.files.contains_key("notes.md"));
+
+        let known = project.told(&[("Cargo.lock", "before\n")]);
+        assert_eq!(known.changed_files, ["package-lock.json"]);
+        let before = crate::owned_state::owned_digest(b"before\n");
+        assert_eq!(known.own.files["Cargo.lock"], before);
+    }
+
+    #[test]
+    fn an_uncommitted_pin_nothing_is_written_down_of_is_rwvs_only_where_the_member_stands_on_it() {
+        let project = Project::new();
+        let lib = project.root.path().join(LIB);
+        git(&lib, &["init", "-q", "--initial-branch=main"]);
+        let stands_on = commit(&lib, "a", "a\n");
+        let [one, two] = ["1", "2"].map(|n| n.repeat(40));
+        let member = RepoPath::new(LIB).unwrap();
+        commit(&project.dir(), "rwv.lock", &lock(&[pin_of(&one)]));
+        assert!(!project.told(&[]).uncommitted);
+        write(
+            &project.dir(),
+            "rwv.lock",
+            &lock(&[pin_of(stands_on.as_str())]),
+        );
+        let told = project.told(&[]);
+        assert_eq!(told.own.pins, pinned(stands_on.as_str(), Some(&one)));
+        assert!(told.maybe_theirs.is_empty() && told.own.files.contains_key("rwv.lock"));
+        write(&project.dir(), "rwv.lock", &lock(&[pin_of(&two)]));
+        let told = project.told(&[]);
+        assert!(told.own.pins.is_empty());
+        assert_eq!(
+            told.maybe_theirs,
+            [format!("the pin of {member} in rwv.lock")]
+        );
+        write(&project.dir(), "rwv.lock", "<<<<<<< ours\n");
+        let told = project.told(&[]);
+        assert_eq!(told.maybe_theirs, ["rwv.lock"]);
+        assert!(told.own.files.is_empty());
     }
 }

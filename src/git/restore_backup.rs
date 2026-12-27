@@ -215,23 +215,46 @@ pub(super) fn keep_edits(
     at: At<'_>,
     seen: &CheckoutView,
 ) -> Result<Option<(BackupWitness, Effect)>, VcsError> {
-    let dir = at.dir;
-    let files_at = match &seen.standing {
+    let now = whole_state::snapshot(at.dir, &[])?;
+    keep_snapshot(at, seen, &now, None)
+}
+
+pub(super) fn keep_generated(
+    at: At<'_>,
+    seen: &CheckoutView,
+    paths: &[String],
+) -> Result<Option<(BackupWitness, Effect)>, VcsError> {
+    let now = whole_state::snapshot_of(at.dir, files_at(seen).as_ref(), paths)?;
+    keep_snapshot(at, seen, &now, Some(RestorePointMark::Generated))
+}
+
+/// The commit the files stand on.
+fn files_at(seen: &CheckoutView) -> Option<CommitId> {
+    match &seen.standing {
         crate::vcs::Standing::Behind { files_at } => Some(files_at.clone()),
         crate::vcs::Standing::Current { .. } | crate::vcs::Standing::Unknown(_) => {
             seen.on.commit().cloned()
         }
-    };
-    let now = whole_state::snapshot(dir, &[])?;
+    }
+}
+
+fn keep_snapshot(
+    at: At<'_>,
+    seen: &CheckoutView,
+    now: &whole_state::Snapshot,
+    mark: Option<RestorePointMark>,
+) -> Result<Option<(BackupWitness, Effect)>, VcsError> {
+    let dir = at.dir;
+    let files_at = files_at(seen);
     if now.is_clean(dir, files_at.as_ref())? {
         return Ok(None);
     }
-    let kept = whole_state::commit(dir, files_at.as_ref(), &now, whole_state::Beside::Nothing)?;
+    let kept = whole_state::commit(dir, files_at.as_ref(), now, whole_state::Beside::Nothing)?;
     let source = match seen.on.branch() {
         Some(b) => BackupSource::Branch(b.clone()),
         None => BackupSource::DetachedHead,
     };
-    let backup = GitVcs::write_backup_ref(dir, &source, &kept.commit.into(), None)?;
+    let backup = GitVcs::write_backup_ref(dir, &source, &kept.commit.into(), mark)?;
     let effect = Effect::Backup {
         entry: backup.clone(),
         kept: true,

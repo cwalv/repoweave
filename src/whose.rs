@@ -12,6 +12,7 @@ pub(crate) mod compared;
 pub mod facts;
 mod files;
 mod names;
+pub(crate) mod notes;
 #[cfg(test)]
 mod on_disk;
 pub mod parts;

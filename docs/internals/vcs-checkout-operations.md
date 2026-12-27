@@ -168,7 +168,8 @@ rewrote in the record under its key.
 
 `keep_edits` backs up the working copy's whole state (both records where the VCS keeps
 two) before a destructive verb; it returns `None` where nothing differs from the commit
-the files stand on, and writes only the backup. `conflicts` reads the recorded conflicts,
+the files stand on, and writes only the backup. `keep_generated` backs up only the
+generated files it is given, marked as such. `conflicts` reads the recorded conflicts,
 sides and kinds in rwv's terms. `uncompared` says which of some paths the VCS does not
 compare with what it records, since a backup of the working copy would not keep them.
 

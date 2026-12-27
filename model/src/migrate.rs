@@ -240,8 +240,9 @@ impl Shape {
 /// The arms whose sites must be clear before the arm runs, transitively.
 fn after(arm: u8) -> u16 {
     match arm {
-        MARKER | CONTENT | DRIVER | LEDGER => 0,
+        MARKER | CONTENT | DRIVER => 0,
         INDEX => bit(MARKER),
+        LEDGER => bit(MARKER) | bit(CONTENT),
         OP_RECORD | RECORDS => bit(MARKER) | bit(INDEX),
         REFS => bit(MARKER) | bit(INDEX) | bit(OP_RECORD),
         _ => bit(MARKER) | bit(INDEX) | bit(CONTENT) | bit(DRIVER) | bit(LEDGER) | bit(RECORDS),
@@ -370,6 +371,9 @@ fn withheld(cfg: &Cfg, s: &S, arm: u8, i: usize) -> bool {
     let m = &cfg.mutants;
     let hold = s.ws[i].hold;
     if m.resolution_withheld && hold != Hold::None && (arm == MARKER || arm == INDEX) {
+        return true;
+    }
+    if arm == LEDGER && s.ws[i].marker != Marker::Current {
         return true;
     }
     match hold {

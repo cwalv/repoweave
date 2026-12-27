@@ -1,0 +1,267 @@
+//! What is written down of rwv's own files, so that a later run can tell them
+//! from a person's.
+
+use super::change::{PathAt, Region, RegionAt};
+use super::facts::{AtPath, Digest, Parts, PathTexts, Versions, WouldWrite, Written};
+use super::parts::ProjectFiles;
+use super::readers::texts;
+use crate::integration::SurfacedSource;
+use crate::manifest::{LockFile, Manifest};
+use crate::owned_state::{edit_own_texts, owned_digest, OwnTexts, PinWritten};
+use crate::vcs::{Standing, Vcs};
+use crate::views::Views;
+use crate::workspace::{member_checkout_dir, WorkweaveMarker};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+impl OwnTexts {
+    fn put(&mut self, of: &Written, digest: String) {
+        match of {
+            Written::File(at) => {
+                self.files.insert(at.path.clone(), digest);
+            }
+            Written::Region(RegionAt {
+                file,
+                region: Region::Managed(integration),
+            }) => {
+                let of_file = self.regions.entry(file.path.clone()).or_default();
+                of_file.insert(integration.clone(), digest);
+            }
+            Written::Region(_) => {}
+        }
+    }
+}
+
+/// The integrations have just written what they write themselves.
+pub(crate) fn authored(files: &ProjectFiles) -> anyhow::Result<()> {
+    let standing = files.standing()?;
+    let generated = files.generated();
+    let is_authored = |of: &Written| match of {
+        Written::File(at) => generated.get(&at.path) == Some(&SurfacedSource::WrittenAtSource),
+        Written::Region(_) => true,
+    };
+    edit_own_texts(&files.at().0, |own| {
+        own.regions.clear();
+        own.files
+            .retain(|name, _| name == LockFile::FILE_NAME || generated.contains_key(name));
+        for (of, digest) in standing.iter().filter(|(of, _)| is_authored(of)) {
+            own.put(of, digest.to_record());
+        }
+    })
+}
+
+/// `names` were copied from the project another workspace has.
+pub(crate) fn carried(files: &ProjectFiles, names: &[String]) -> anyhow::Result<()> {
+    let standing = files.standing()?;
+    edit_own_texts(&files.at().0, |own| {
+        for (of, digest) in &standing {
+            if names.contains(&of.path().path) {
+                own.put(of, digest.to_record());
+            }
+        }
+    })
+}
+
+/// The files as they stood before rwv ran the tools of the integrations: what
+/// differs once they are done is what they wrote.
+pub(crate) struct Window<'a> {
+    files: ProjectFiles<'a>,
+    before: BTreeMap<Written, Digest>,
+}
+
+impl<'a> Window<'a> {
+    pub(crate) fn open(files: ProjectFiles<'a>) -> anyhow::Result<Self> {
+        let before = files.standing()?;
+        Ok(Self { files, before })
+    }
+
+    pub(crate) fn close(self) -> anyhow::Result<()> {
+        let mut written = self.files.standing()?;
+        written.retain(|of, digest| self.before.get(of) != Some(digest));
+        edit_own_texts(&self.files.at().0, |own| {
+            for (of, digest) in &written {
+                own.put(of, digest.to_record());
+            }
+        })
+    }
+}
+
+/// What can be told of a project whose files were written by an rwv that wrote
+/// nothing down of them.
+#[derive(Debug, Default)]
+pub(crate) struct Told {
+    pub(crate) own: OwnTexts,
+    /// rwv's by their marker or their integration, and not as rwv has them:
+    /// their texts are to be kept before they count as what rwv last wrote.
+    pub(crate) changed_files: Vec<String>,
+    pub(crate) changed_regions: Vec<String>,
+    /// Nothing says that these are rwv's.
+    pub(crate) maybe_theirs: Vec<String>,
+    /// Something of rwv's stands there that no commit has.
+    pub(crate) uncommitted: bool,
+}
+
+/// `accepted` are the digests such an rwv did write down of generated files.
+pub(crate) fn told(
+    vcs: &dyn Vcs,
+    views: &Views,
+    files: &ProjectFiles,
+    manifest: &Manifest,
+    workspace: &Path,
+    accepted: BTreeMap<String, String>,
+) -> anyhow::Result<Told> {
+    let mut told = Told::default();
+    let files_at = match &views.checkout(vcs, &files.at().0)?.standing {
+        Standing::Behind { files_at } => Some(files_at.clone()),
+        Standing::Current { .. } | Standing::Unknown(_) => None,
+    };
+    let seen = texts(
+        vcs,
+        files.at(),
+        files_at.as_ref(),
+        &BTreeSet::new(),
+        Some(files),
+    )
+    .ok();
+    for (of, digest) in files.standing()? {
+        let path = &of.path().path;
+        let as_committed = match seen.as_ref().map(|seen| seen.at(path)) {
+            Some(AtPath::AsCommitted) => true,
+            Some(AtPath::Differs(PathTexts::Ignored { .. })) => {
+                told.own.put(&of, digest.to_record());
+                continue;
+            }
+            Some(AtPath::Differs(PathTexts::Compared { versions, .. })) => {
+                versions_of(&of, versions).is_some_and(|v| v.file == v.committed)
+            }
+            _ => false,
+        };
+        told.uncommitted |= !as_committed;
+        let is_accepted = matches!(&of, Written::File(_)) && accepted.contains_key(path);
+        let is_rwvs = as_committed || is_accepted || {
+            let now = files.would_write(&of).ok();
+            matches!(now, Some(WouldWrite::Generated { now: Some(now), .. }) if now == digest)
+        };
+        if !is_rwvs {
+            match (&seen, &of) {
+                (None, _) => {
+                    told.maybe_theirs.push(path.clone());
+                    continue;
+                }
+                (_, Written::File(_)) => told.changed_files.push(path.clone()),
+                (_, Written::Region(_)) => told.changed_regions.push(path.clone()),
+            }
+        }
+        told.own.put(&of, digest.to_record());
+    }
+    told.own.files.extend(accepted);
+    let recorded = vcs
+        .untouched()
+        .recorded(files.at(), LockFile::FILE_NAME, files_at.as_ref());
+    let committed = recorded.ok().and_then(|recorded| recorded.committed);
+    tell_of_the_lock(views, files, manifest, workspace, committed, &mut told)?;
+    tell_of_the_copies(manifest, workspace, &mut told)?;
+    Ok(told)
+}
+
+fn versions_of<'a>(of: &Written, versions: &'a Parts<Versions>) -> Option<&'a Versions> {
+    match (of, versions) {
+        (Written::Region(at), Parts::Split { rwvs, .. }) => rwvs.get(&at.region),
+        (_, Parts::Whole(versions)) => Some(versions),
+        (Written::File(_), Parts::Split { .. }) => None,
+    }
+}
+
+/// A pin nobody committed is rwv's where it's the commit the member stands on,
+/// for `rwv lock` would record just that.
+fn tell_of_the_lock(
+    views: &Views,
+    files: &ProjectFiles,
+    manifest: &Manifest,
+    workspace: &Path,
+    committed: Option<Vec<u8>>,
+    told: &mut Told,
+) -> anyhow::Result<()> {
+    let dir = &files.at().0;
+    let Ok(text) = LockFile::path_in(dir).read_to_string() else {
+        return Ok(());
+    };
+    let committed = committed.and_then(|text| String::from_utf8(text).ok());
+    if committed.as_deref().is_some_and(|committed| {
+        owned_digest(committed.as_bytes()) == owned_digest(text.as_bytes())
+    }) {
+        return Ok(());
+    }
+    let Ok(lock) = LockFile::from_json_str(&text) else {
+        told.maybe_theirs.push(LockFile::FILE_NAME.to_owned());
+        return Ok(());
+    };
+    told.uncommitted = true;
+    let digest = owned_digest(text.as_bytes());
+    if owned_digest(crate::lock::render(&lock)?.as_bytes()) == digest {
+        told.own
+            .files
+            .insert(LockFile::FILE_NAME.to_owned(), digest);
+    }
+    let committed = committed.and_then(|text| LockFile::from_json_str(&text).ok());
+    let marker = WorkweaveMarker::read(workspace)?;
+    let primary = marker.as_ref().map(|marker| marker.primary().as_path());
+    for (member, entry) in lock.iter_entries() {
+        let over = committed.as_ref().and_then(|lock| lock.get_entry(member));
+        let over = over.map(|entry| entry.version.clone());
+        if over.as_ref() == Some(&entry.version) {
+            continue;
+        }
+        let checkout = member_checkout_dir(member, primary.unwrap_or(workspace), Some(workspace));
+        let stands_on_it = manifest.get_entry(member).is_some_and(|listed| {
+            let vcs = crate::vcs::vcs_for(listed.vcs_type);
+            let head = views.head(vcs.as_ref(), checkout.path());
+            head.is_ok_and(|head| *head.id() == entry.version)
+        });
+        if stands_on_it {
+            let pin = entry.version.clone();
+            told.own
+                .pins
+                .insert(member.clone(), PinWritten { pin, over });
+        } else {
+            let pin = format!("the pin of {member} in {}", LockFile::FILE_NAME);
+            told.maybe_theirs.push(pin);
+        }
+    }
+    Ok(())
+}
+
+fn tell_of_the_copies(
+    manifest: &Manifest,
+    workspace: &Path,
+    told: &mut Told,
+) -> anyhow::Result<()> {
+    let Some(marker) = WorkweaveMarker::read(workspace)? else {
+        return Ok(());
+    };
+    let entries = manifest.workweave.iter().flat_map(|config| &config.copy);
+    for entry in entries {
+        let at = workspace.join(entry);
+        if at.symlink_metadata().is_err() {
+            continue;
+        }
+        told.uncommitted = true;
+        let source = marker.parent().as_path().join(entry);
+        match crate::workweave::digest_of_copy(&at) {
+            Ok(digest) if crate::workweave::is_same_tree(&at, &source) => {
+                told.own.copies.insert(entry.clone(), digest);
+            }
+            _ => told.maybe_theirs.push(entry.clone()),
+        }
+    }
+    Ok(())
+}
+
+impl Written {
+    fn path(&self) -> &PathAt {
+        match self {
+            Self::File(at) => at,
+            Self::Region(at) => &at.file,
+        }
+    }
+}

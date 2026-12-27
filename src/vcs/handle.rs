@@ -348,6 +348,16 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// the files stand on. Writes only the restore point.
     fn keep_edits(&self, seen: &CheckoutView) -> Result<Option<(BackupWitness, Effect)>, VcsError>;
 
+    /// Keep the texts that stand at `paths`, files rwv or a tool it runs
+    /// generates, as a restore point marked as one of those, and nothing else
+    /// that differs from the commit the files stand on. `None` where none of
+    /// them does.
+    fn keep_generated(
+        &self,
+        seen: &CheckoutView,
+        paths: &[String],
+    ) -> Result<Option<(BackupWitness, Effect)>, VcsError>;
+
     /// Of `paths`, those the VCS does not compare with what it records, as the
     /// checkout `seen` shows it: a restore point of its working copy would not keep
     /// them. It answers for any path, an edit or not, which a view does not

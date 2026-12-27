@@ -430,6 +430,13 @@ copy = [".env"]
     // Content should match.
     let content = std::fs::read_to_string(&copied_env).unwrap();
     assert_eq!(content, "SECRET=hunter2\n");
+    let ledger = ww_dir.join("projects/web-app/.rwv-owned-digests");
+    let ledger = std::fs::read_to_string(ledger).unwrap();
+    let ledger: serde_json::Value = serde_json::from_str(&ledger).unwrap();
+    assert!(
+        ledger["last-wrote"]["copies"][".env"].is_string(),
+        "the copy is written down as made: {ledger:#}"
+    );
 }
 
 /// The link source here is a directory, which is the only place the suite

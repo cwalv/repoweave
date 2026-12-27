@@ -639,6 +639,14 @@ impl CheckoutOps for GitCheckout {
         super::restore_backup::keep_edits(self.at()?, seen)
     }
 
+    fn keep_generated(
+        &self,
+        seen: &CheckoutView,
+        paths: &[String],
+    ) -> Result<Option<(BackupWitness, Effect)>, VcsError> {
+        super::restore_backup::keep_generated(self.at()?, seen, paths)
+    }
+
     fn uncompared(
         &self,
         _seen: &CheckoutView,
