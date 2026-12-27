@@ -247,10 +247,10 @@ fn a_pin_nobody_can_say_who_set_is_recorded_as_that_and_stays_until_it_is_said()
             weave.done(&["materialize"]);
         }
         if manifest_too {
-            let at = weave.project().join("rwv.toml");
-            let text = std::fs::read_to_string(&at).unwrap();
+            let manifest = weave.project().join("rwv.toml");
+            let text = std::fs::read_to_string(&manifest).unwrap();
             let more = "\n[workweave]\ncopy = [\".env\"]\n";
-            std::fs::write(&at, format!("{text}{more}")).unwrap();
+            std::fs::write(&manifest, format!("{text}{more}")).unwrap();
         }
         weave.ends(taken_in_by, exit);
         assert_eq!(weave.committed_pin(LIB), to, "{taken_in_by:?}");

@@ -533,7 +533,7 @@ pub fn surfaced_links(dir: &Path) -> anyhow::Result<BTreeSet<String>> {
 /// Record `links` as the weave-root links rwv holds surfaced into `dir`,
 /// replacing what the ledger recorded. Writes nothing when that is already
 /// the record, so a directory rwv never surfaced into gains no ledger. A
-/// ledger that does not read refuses: [`reset_unreadable_ledger`] is the one
+/// ledger that does not read refuses: `reset_unreadable_ledger` is the one
 /// writer that replaces those bytes, and it says so.
 pub fn record_surfaced_links(dir: &Path, links: BTreeSet<String>) -> anyhow::Result<()> {
     if read_ledger(dir)?.surfaced_links == links {
