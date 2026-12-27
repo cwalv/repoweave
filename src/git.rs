@@ -46,6 +46,8 @@ mod project;
 mod records;
 mod ref_writes;
 pub use ref_writes::ref_writes;
+mod remote_writes;
+pub use remote_writes::remote_writes;
 mod replay;
 mod restore;
 mod restore_backup;

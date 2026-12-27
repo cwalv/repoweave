@@ -4,7 +4,7 @@
 use super::{Bytes, Change, Commit, Content, FileAt, LeadsTo, NewCommit, Plan};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{CommitId, ListedRefs, RawRefName, StandingRefs, Untouched};
-use crate::whose::change::{CheckoutAt, RefAt, RootAt, StoreAt, Thing};
+use crate::whose::change::{CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -114,6 +114,20 @@ pub(super) fn file_named(at: &FileAt) -> FileAt {
         FileAt::InCheckout(it) => it.checkout = CheckoutAt(folder(&it.checkout.0)),
     }
     at
+}
+
+/// As [`named`].
+pub(super) fn remote_named(at: RemoteBranchAt) -> RemoteBranchAt {
+    let store = CanonicalPath::of(&at.store.0);
+    RemoteBranchAt {
+        store: StoreAt(store.into_path_buf()),
+        ..at
+    }
+}
+
+/// As [`named`].
+pub(super) fn folder_named(at: &Path) -> PathBuf {
+    CanonicalPath::of(at).into_path_buf()
 }
 
 /// The one spelling of `at`. The file itself may be a link, which is then what

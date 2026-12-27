@@ -7,6 +7,7 @@
 //! there a failure leads back. Then only refs are left, and the way leads on.
 //! How far a run came is read from what stands there, and noted nowhere.
 
+pub mod afterwards;
 mod aside;
 mod by_word;
 #[cfg(test)]
@@ -21,12 +22,16 @@ pub(crate) mod on_disk;
 
 use crate::durable_file::{ClaimError, ClaimFile};
 use crate::liveness;
+use crate::plan::afterwards::Afterwards;
 use crate::plan::snapshot::{Relied, Snapshot};
 use crate::plan::{self, Between, Change, Content, FileAt, Left, OfFile, Plan, Planned, Planner};
-use crate::vcs::{CommitId, Logged, PreparedRefs, RefMove, RefWrites, Untouched, VcsError};
+use crate::vcs::{
+    CommitId, Logged, PreparedRefs, RefMove, RefWrites, RemoteWrites, Untouched, VcsError,
+};
 use crate::whose::change::{RefAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use crate::workspace::WeaveRoot;
+use afterwards::{After, ToDo};
 use aside::{Aside, Swap, Writes};
 pub use by_word::{ByWord, Kept, Stays, Was};
 use disk::FileSeen;
@@ -46,9 +51,10 @@ pub struct Writer<'a> {
     pub root: WeaveRoot,
     pub untouched: &'a dyn Untouched,
     pub refs: &'a dyn RefWrites,
+    pub remotes: &'a dyn RemoteWrites,
     pub watch: &'a dyn Watch,
     /// Whether the person asked for it to stop, which leads back while no ref
-    /// has moved.
+    /// has moved, and leaves undone what would come afterwards.
     pub stopped: &'a dyn Fn() -> bool,
 }
 
@@ -106,6 +112,9 @@ pub struct Ended {
     pub file_stays: Option<String>,
     /// Texts of somebody's that lie in a folder aside and nowhere else.
     pub still_aside: Vec<PathBuf>,
+    /// What was to come after it, where it went on. Whoever says so to the
+    /// person says it to [`Writer::told`] too.
+    pub afterwards: Vec<After>,
 }
 
 /// `T` is `None` for a plan that changes nothing.
@@ -170,6 +179,8 @@ struct RefsRead<'e> {
 struct Doing {
     entry: Entry,
     published: bool,
+    /// What this very run is to do once it's written.
+    afterwards: Vec<Afterwards>,
 }
 
 /// Every new text of a plan beside its place, by the entry that is to come.
@@ -186,6 +197,7 @@ struct Run<'r, 'a> {
     /// The folders aside this run made, each claimed for as long as it needs it.
     asides: RefCell<BTreeMap<Aside, ClaimFile>>,
     still_aside: RefCell<Vec<PathBuf>>,
+    to_do: RefCell<Option<ToDo>>,
 }
 
 struct Claims(Vec<ClaimFile>);
@@ -210,9 +222,13 @@ impl<'a> Writer<'a> {
         Snapshot::of(self.untouched, self.refs)
     }
 
-    /// The entries that stand open, for a command that needs nothing in them.
+    /// The entries that stand open, for a command that needs nothing in them,
+    /// and those that have ended and [owe](Ended::owed) something nobody does.
     pub fn open(&self) -> std::io::Result<Open> {
-        self.entries().open()
+        let mut open = self.entries().open()?;
+        let entries = &mut open.entries;
+        entries.retain(|entry| entry.ended.is_none() || !self.is_at_work(entry.id()));
+        Ok(open)
     }
 
     /// What `store` keeps of the runs that ended, the newest first, with what
@@ -228,7 +244,9 @@ impl<'a> Writer<'a> {
 
     /// Those of [`ended`](Self::ended) that can be taken back.
     pub fn finished(&self, store: &StoreAt) -> Result<Vec<Result<Entry, Why>>, VcsError> {
-        let went_on = |entry: &Entry| entry.ended.as_ref().is_some_and(|how| how.way == Way::On);
+        let went_on = |entry: &Entry| {
+            entry.ended.as_ref().is_some_and(|how| how.way == Way::On) && !entry.changes.is_empty()
+        };
         let mut ended = self.ended(store)?;
         ended.retain(|entry| entry.as_ref().map_or(true, went_on));
         Ok(ended)
@@ -290,13 +308,16 @@ impl<'a> Writer<'a> {
         let places = run
             .no_hook_of_ours()
             .and_then(|()| self.places(plan, typed));
-        let this = places.and_then(|(writes, looks)| {
+        let mut this = places.and_then(|(writes, looks)| {
             let laid = run.lay_all(plan, &mut laid)?;
             run.holding(&writes, looks, &mut before, || {
                 run.begin(plan, writes.clone(), typed, laid)
             })
         });
         run.let_go_of(laid);
+        if let Ok(Some(ended)) = &mut this {
+            run.do_afterwards(ended);
+        }
         Went { before, this }
     }
 
@@ -324,7 +345,7 @@ impl<'a> Writer<'a> {
                 Ok(Planned::Plan(plan)) => self.places(plan, typed),
                 _ => Ok((Needs::default(), looked_at(&looked.asked))),
             };
-            let this = places.and_then(|(writes, looks)| {
+            let mut this = places.and_then(|(writes, looks)| {
                 let laid = match &looked.planned {
                     Ok(Planned::Plan(plan)) => Some(run.lay_all(plan, &mut laid)?),
                     _ => None,
@@ -343,6 +364,9 @@ impl<'a> Writer<'a> {
             });
             if moved || !matches!(this, Err(NotWritten::Moved(_))) {
                 run.let_go_of(laid);
+                if let Ok(Planned::Plan(Some(ended))) = &mut this {
+                    run.do_afterwards(ended);
+                }
                 return Went { before, this };
             }
             moved = true;
@@ -365,7 +389,8 @@ impl<'a> Writer<'a> {
         for change in plan.changes() {
             writes.needs(ref_of(change).map(|it| it.at.store()));
         }
-        if !plan.changes().is_empty() {
+        afterwards::places(plan.afterwards(), &mut writes);
+        if !plan.does_nothing() {
             let kept_in = crate::path_spelling::resolve(&typed.kept_in.0);
             let unread = |e| refused(format!("{}: {e:#}", typed.kept_in.0.display()));
             writes.stores.insert(kept_in.map_err(unread)?);
@@ -388,6 +413,7 @@ impl<'a> Writer<'a> {
             entries: self.entries(),
             asides: RefCell::default(),
             still_aside: RefCell::default(),
+            to_do: RefCell::default(),
         }
     }
 
@@ -420,7 +446,7 @@ impl<'a> Writer<'a> {
             changes: plan.changes().to_vec(),
             relies_on: plan.relies_on().iter().map(ToString::to_string).collect(),
             left: plan.left().iter().map(ToString::to_string).collect(),
-            afterwards: plan.afterwards().iter().map(ToString::to_string).collect(),
+            afterwards: plan.afterwards().iter().map(|it| it.act.clone()).collect(),
             git: Vec::new(),
             called_off: false,
             ended: None,
@@ -784,14 +810,13 @@ impl Run<'_, '_> {
 
     fn end_all(&self, open: Vec<Entry>, ended: &mut Vec<Ended>) -> Outcome<()> {
         for entry in open {
-            if let Some(kept) = self.kept(&entry)? {
-                let kept_in = StoreAt(entry.kept_in);
-                ended.push(self.remove_entry(kept, Ok(kept_in))?);
+            if self.has_ended(&entry, ended)? {
                 continue;
             }
             let mut doing = Doing {
                 entry,
                 published: true,
+                afterwards: Vec::new(),
             };
             let ways = match doing.entry.called_off {
                 true => [Way::Back, Way::On],
@@ -818,7 +843,7 @@ impl Run<'_, '_> {
         }
     }
 
-    /// `None` where `plan` changes nothing.
+    /// `None` where `plan` does nothing.
     fn begin(
         &self,
         plan: &Plan,
@@ -828,7 +853,7 @@ impl Run<'_, '_> {
     ) -> Outcome<Option<Ended>> {
         self.look_again(plan.relies_on())
             .map_err(NotWritten::Moved)?;
-        if plan.changes().is_empty() {
+        if plan.does_nothing() {
             return Ok(None);
         }
         let entry = self.writer.entry_of(plan, needs, typed, &laid.id);
@@ -838,6 +863,7 @@ impl Run<'_, '_> {
         let mut doing = Doing {
             entry,
             published: false,
+            afterwards: plan.afterwards().to_vec(),
         };
         let standing = doing.entry.changes.iter().map(|_| Stands::From).collect();
         let went = self.go(&mut doing, Way::On, standing);
@@ -870,7 +896,8 @@ impl Run<'_, '_> {
     }
 
     /// Every commit the entry goes from or to is held where it is, so that it
-    /// can go on, go back, and be taken back later.
+    /// can go on, go back, and be taken back later, and so is what a remote loses
+    /// afterwards.
     fn hold(&self, entry: &Entry) -> Result<(), VcsError> {
         for store in &entry.head.needs.stores {
             let text = format!("rwv holds what {} needs", entry.id());
@@ -885,6 +912,12 @@ impl Run<'_, '_> {
         let commits = of_store
             .flat_map(|it| [it.from.clone(), it.to.clone()])
             .flatten()
+            .chain(
+                entry
+                    .afterwards
+                    .iter()
+                    .flat_map(|act| act.commits_in(store)),
+            )
             .collect();
         self.hold_these(store, &commits, text)
     }
@@ -1374,7 +1407,10 @@ impl Run<'_, '_> {
             ..doing.entry.clone()
         };
         let kept = self.keep(&entry).map(|()| StoreAt(entry.kept_in.clone()));
-        self.remove_entry(entry, kept)
+        match way == Way::On && !entry.afterwards.is_empty() {
+            true => self.stays(entry, kept, &doing.afterwards),
+            false => self.remove_entry(entry, kept),
+        }
     }
 
     fn others_on(&self, changes: &[Change], became: &[Became]) -> Vec<String> {
@@ -1426,20 +1462,10 @@ impl Run<'_, '_> {
                 format!("{all}, and the entry can be neither kept ({kept}) nor removed ({stays})");
             return Err(self.stuck(&entry, vec![why]));
         }
-        let told = entry.changes.iter().map(Change::thing).zip(how.became);
         Ok(Ended {
-            id: entry.id().to_owned(),
-            verb: entry.verb.clone(),
-            way: how.way,
-            why: match how.way {
-                Way::On => Vec::new(),
-                Way::Back | Way::Neither => how.why,
-            },
-            told: told.map(|(thing, became)| Told { thing, became }).collect(),
-            others_on_it: how.others_on_it,
-            kept,
             file_stays,
             still_aside,
+            ..ended(&entry, kept)
         })
     }
 
@@ -1481,6 +1507,27 @@ fn claim_failed(e: ClaimError) -> String {
         ClaimError::Held(by) => format!("it's held by {by}"),
         ClaimError::Io(e) => format!("{e:#}"),
         ClaimError::Refused(e) => format!("{e:#}"),
+    }
+}
+
+/// What an entry that has ended says of itself.
+fn ended(entry: &Entry, kept: Result<StoreAt, String>) -> Ended {
+    let how = entry.ended.clone().expect("only of one that has ended");
+    let told = entry.changes.iter().map(Change::thing).zip(how.became);
+    Ended {
+        id: entry.id().to_owned(),
+        verb: entry.verb.clone(),
+        way: how.way,
+        why: match how.way {
+            Way::On => Vec::new(),
+            Way::Back | Way::Neither => how.why,
+        },
+        told: told.map(|(thing, became)| Told { thing, became }).collect(),
+        others_on_it: how.others_on_it,
+        kept,
+        file_stays: None,
+        still_aside: Vec::new(),
+        afterwards: Vec::new(),
     }
 }
 
@@ -1565,7 +1612,7 @@ impl std::error::Error for NotWritten {}
 mod tests {
     use super::effects::Watch;
     use super::entry::{Entries, Needs};
-    use super::on_disk::sample::{below, git, text, Kind, Side, Weave};
+    use super::on_disk::sample::{below, git, text, ActKind, Kind, Side, Weave};
     use super::{NotWritten, Way, Writer};
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{Change, Draft, Planned};
@@ -1695,6 +1742,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn nothing_that_comes_afterwards_changes_a_disk_but_a_numbered_effect() {
+        let (_dir, weave) = made(&[]);
+        let weave = weave.with_remotes();
+        let acts = weave.plan(|draft| {
+            let mut fails = weave.tool("fails");
+            fails.args = vec!["no-such-command".to_owned()];
+            draft.runs(fails, "type it", Vec::new());
+            weave.sample_acts(ActKind::ALL, draft);
+        });
+        let watch = NothingBetween {
+            dir: weave.dir.clone(),
+            left: RefCell::new(tree(&weave.dir)),
+            effects: Cell::new(0),
+        };
+        let writer = weave.watched(&watch);
+        let went = writer.write(&acts, &weave.typed("write"));
+        let ended = went.this.unwrap().unwrap();
+        assert_eq!(ended.owed().count(), 1);
+        writer.told(&ended).unwrap();
+        watch.is_as_left("at the end");
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
     /// The types let nothing in the writer change a disk without a number but by
     /// calling the standard library or another module past them.
     #[test]
@@ -1723,6 +1794,7 @@ mod tests {
         let tests = "#[cfg(test)]\nmod tests {";
         let elsewhere = [
             include_str!("writer.rs"),
+            include_str!("writer/afterwards.rs"),
             include_str!("writer/aside.rs"),
             include_str!("writer/entry.rs"),
             include_str!("writer/effects.rs"),

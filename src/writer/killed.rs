@@ -12,6 +12,7 @@
 
 #[cfg(test)]
 mod tests {
+    mod afterwards;
     mod by_word;
 
     use crate::plan::snapshot::Snapshot;
@@ -21,7 +22,7 @@ mod tests {
     use crate::whose::facts::Unread;
     use crate::writer::effects::Watch;
     use crate::writer::entry::Entry;
-    use crate::writer::on_disk::sample::{below, git, Kind, Side, Weave};
+    use crate::writer::on_disk::sample::{below, git, ActKind, Kind, Side, Weave};
     use crate::writer::{Became, Ended, NotWritten, Told, Typed, Way, Went, Writer};
     use std::cell::{Cell, RefCell};
     use std::path::{Path, PathBuf};
@@ -31,6 +32,7 @@ mod tests {
     const DIR: &str = "RWV_TEST_WRITER_DIR";
     const PLAN: &str = "RWV_TEST_WRITER_PLAN";
     const FETCH: &str = "fetch";
+    const TOLD: &str = "told";
     const STOP: &str = "RWV_TEST_WRITER_STOP";
     const DIES: &str = "RWV_TEST_WRITER_DIES";
     const OUTCOME: &str = "outcome";
@@ -39,6 +41,7 @@ mod tests {
     const CLAIMS: &str = "came-to-its-claims";
     const CHILD: &str = "child";
     const ASKED: &str = "RWV_TEST_WRITER_ASKED";
+    const NAMED: &str = "named";
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Dies {
@@ -203,6 +206,9 @@ mod tests {
             }
             other => panic!("{other}"),
         };
+        let named = went.before.iter().flat_map(Ended::owed);
+        let named: Vec<String> = named.map(ToString::to_string).collect();
+        std::fs::write(dir.join(NAMED), named.join("\n")).unwrap();
         let went = went.this;
         let went = went.map_or_else(|e| format!("{e:#}"), |_| "written".to_owned());
         std::fs::write(dir.join(OUTCOME), went).unwrap();
@@ -210,6 +216,13 @@ mod tests {
 
     /// The plan of a case, by the name its child is given.
     fn plan_named(weave: &Weave, name: &str) -> Plan {
+        if name == TOLD {
+            let mut tool = weave.tool("");
+            tool.program = "sh".to_owned();
+            let says = "echo \"${RWV_WRITING-nothing}\" > told";
+            tool.args = vec!["-c".to_owned(), says.to_owned()];
+            return weave.plan(|draft| draft.runs(tool.clone(), "type it", Vec::new()));
+        }
         if name == FETCH {
             let two = weave.commit("a", "two");
             return weave.plan(|draft| {
@@ -220,10 +233,15 @@ mod tests {
         }
         let named = |kind: &&Kind| name.split(',').any(|name| name == format!("{kind:?}"));
         let kinds: Vec<Kind> = Kind::ALL.iter().filter(named).copied().collect();
-        weave.plan_of_all(&kinds)
+        let named = |kind: &&ActKind| name.split(',').any(|name| name == format!("{kind:?}"));
+        let acts: Vec<ActKind> = ActKind::ALL.iter().filter(named).copied().collect();
+        weave.plan(|draft| {
+            weave.sample(&kinds, draft);
+            weave.sample_acts(&acts, draft);
+        })
     }
 
-    fn name_of(kinds: &[Kind]) -> String {
+    fn name_of(kinds: &[impl std::fmt::Debug]) -> String {
         let names: Vec<String> = kinds.iter().map(|kind| format!("{kind:?}")).collect();
         names.join(",")
     }
@@ -1406,6 +1424,22 @@ mod tests {
         });
     }
 
+    fn typed_in_a_shell(child: &std::process::Command) -> String {
+        let told = child
+            .get_envs()
+            .filter(|(name, _)| name.to_str().unwrap().starts_with("RWV_TEST_WRITER"));
+        let mut line = String::new();
+        for (name, value) in told {
+            let (name, value) = (name.to_str().unwrap(), value.unwrap());
+            line += &format!("{name}='{}' ", value.to_str().unwrap());
+        }
+        let words = std::iter::once(child.get_program()).chain(child.get_args());
+        for word in words {
+            line += &format!("'{}' ", word.to_str().unwrap());
+        }
+        line
+    }
+
     /// The outer run waits for its hook, and the hook for what it started: were
     /// that to wait for the outer run's claims, none would end.
     #[test]
@@ -1415,19 +1449,7 @@ mod tests {
             let case = Case::new(template, dir.path(), Kind::ALL, Dies::Rwv);
             let hooks = case.weave.dir.join("a/.git/hooks");
             std::fs::create_dir_all(&hooks).unwrap();
-            let inner = case.child(Deed::Next, 0);
-            let told = inner
-                .get_envs()
-                .filter(|(name, _)| name.to_str().unwrap().starts_with("RWV_TEST_WRITER"));
-            let mut line = String::new();
-            for (name, value) in told {
-                let (name, value) = (name.to_str().unwrap(), value.unwrap());
-                line += &format!("{name}='{}' ", value.to_str().unwrap());
-            }
-            let words = std::iter::once(inner.get_program()).chain(inner.get_args());
-            for word in words {
-                line += &format!("'{}' ", word.to_str().unwrap());
-            }
+            let line = typed_in_a_shell(&case.child(Deed::Next, 0));
             let (said, outcome) = (dir.path().join("said"), dir.path().join(OUTCOME));
             let script = format!(
                 "#!/bin/sh\n[ \"$1\" = prepared ] && grep -q refs/heads/moves || exit 0\n\

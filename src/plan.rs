@@ -2,13 +2,17 @@
 //! and what is to stand there, what that rests on, and what is left out. It
 //! prints and compares, and one in which nothing is open reverses.
 
+pub mod afterwards;
 pub mod snapshot;
 
 use crate::path_spelling::native_relative;
 use crate::state_file::OwnFile;
 use crate::vcs::CommitId;
-use crate::whose::change::{EntryAt, PathAt, RecordAt, RefAt, RegionAt, StoreAt, Thing};
+use crate::whose::change::{
+    EntryAt, PathAt, RecordAt, RefAt, RegionAt, RemoteBranchAt, StoreAt, Thing,
+};
 use crate::whose::facts::Unread;
+use afterwards::{Act, Afterwards, AtRemote, Does, Ground, Sent, Tool};
 use serde::{Deserialize, Serialize};
 use snapshot::{After, Relied, Snapshot};
 use std::collections::{BTreeMap, BTreeSet};
@@ -145,7 +149,7 @@ impl FileAt {
         }
     }
 
-    fn thing(&self) -> Thing {
+    pub(crate) fn thing(&self) -> Thing {
         match self.clone() {
             Self::Own(at) => Thing::Record(RecordAt::Note(at.path())),
             Self::AtRoot(at) => Thing::Entry(at),
@@ -268,13 +272,6 @@ pub struct Left {
     pub why: String,
 }
 
-/// What happens once everything is written, and what it depends on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Afterwards {
-    pub does: String,
-    pub only_if: Option<String>,
-}
-
 /// What only the person can say, with what they can type or do to say it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForThePerson {
@@ -306,13 +303,20 @@ pub struct Draft<C: LeadsTo> {
     to_make: C::ToMake,
     leads: Vec<Leads<C>>,
     pub left: Vec<Left>,
-    pub afterwards: Vec<Afterwards>,
+    acts: Vec<(Asked<C>, String, Vec<Ground<C>>)>,
 }
 
 #[derive(Debug, Clone)]
 enum Leads<C> {
     Ref(RefAt, Option<C>),
     File(FileAt, Option<Content>),
+}
+
+/// An act without where the branch it is of stands.
+#[derive(Debug, Clone)]
+enum Asked<C> {
+    Tool(Tool),
+    Remote(RemoteBranchAt, Sent<C>),
 }
 
 impl<C: LeadsTo> Draft<C> {
@@ -322,6 +326,26 @@ impl<C: LeadsTo> Draft<C> {
 
     pub fn writes(&mut self, file: FileAt, to: Option<Content>) {
         self.leads.push(Leads::File(file, to));
+    }
+
+    /// Have `tool` run once all is written, which a person has done by typing
+    /// `by_hand`.
+    pub fn runs(&mut self, tool: Tool, by_hand: &str, only_if: Vec<Ground<C>>) {
+        let asked = Asked::Tool(tool);
+        self.acts.push((asked, by_hand.to_owned(), only_if));
+    }
+
+    /// Have the remote's branch `at` led to `to`, as [`runs`](Self::runs). That
+    /// it stands there already is for the planner to see, or for the remote.
+    pub fn sends(
+        &mut self,
+        at: RemoteBranchAt,
+        to: Sent<C>,
+        by_hand: &str,
+        only_if: Vec<Ground<C>>,
+    ) {
+        let asked = Asked::Remote(at, to);
+        self.acts.push((asked, by_hand.to_owned(), only_if));
     }
 }
 
@@ -341,7 +365,7 @@ pub struct Plan<C: LeadsTo = CommitId> {
     changes: Vec<Change<C>>,
     relies_on: Vec<Relied>,
     left: Vec<Left>,
-    afterwards: Vec<Afterwards>,
+    afterwards: Vec<Afterwards<C>>,
 }
 
 /// A plan made on top of another, which holds only once that one is written.
@@ -396,7 +420,7 @@ fn following<C: LeadsTo>(
         to_make: C::to_make_after(asking.to_make()),
         leads: Vec::new(),
         left: Vec::new(),
-        afterwards: Vec::new(),
+        acts: Vec::new(),
     };
     let draft = match planner(asking, empty)? {
         Planned::Plan(draft) => draft,
@@ -406,6 +430,7 @@ fn following<C: LeadsTo>(
     };
     let mut changes = Vec::new();
     let (mut refs, mut files) = (BTreeSet::new(), BTreeSet::new());
+    let mut led = BTreeSet::new();
     for leads in draft.leads {
         let (change, stays) = match leads {
             Leads::Ref(at, to) => {
@@ -427,26 +452,92 @@ fn following<C: LeadsTo>(
             Change::Ref(it) => refs.insert(it.at.clone()),
             Change::File(it) => files.insert(snapshot::place_of(&it.sides.at.path())),
         };
+        let thing = change.thing();
         if !is_the_first {
-            let thing = change.thing();
             return Ok(Planned::Refused(format!("{thing} was given two ends")));
         }
+        led.insert(thing);
         changes.extend((!stays).then_some(change));
     }
     if let Some(why) = clash(asking, &changes)? {
         return Ok(Planned::Refused(why));
     }
+    let mut afterwards = Vec::new();
+    for (asked, by_hand, only_if) in draft.acts {
+        match act(asking, asked, by_hand, only_if, &led)? {
+            Ok(it) => afterwards.push(it),
+            Err(why) => return Ok(Planned::Refused(why)),
+        }
+    }
+    afterwards::in_order(&mut afterwards);
     let (relies_on, by_the_one_before) = asking.relied_on();
     let plan = Plan {
         to_make: draft.to_make,
         changes,
         relies_on,
         left: draft.left,
-        afterwards: draft.afterwards,
+        afterwards,
     };
     Ok(Planned::Plan(Following {
         plan,
         by_the_one_before,
+    }))
+}
+
+/// The act that was `asked`, or why it can't be planned. What a remote may lose
+/// by it has to be known here, or git has nothing to hold the remote to.
+fn act<C: LeadsTo>(
+    weave: &Snapshot<'_>,
+    asked: Asked<C>,
+    by_hand: String,
+    only_if: Vec<Ground<C>>,
+    led: &BTreeSet<Thing>,
+) -> Result<Result<Afterwards<C>, String>, Unread> {
+    let does = match asked {
+        Asked::Tool(tool) => Does::Tool(Tool {
+            dir: snapshot::folder_named(&tool.dir),
+            ..tool
+        }),
+        Asked::Remote(at, to) => {
+            let at = snapshot::remote_named(at);
+            let from = weave.tip_as(&RefAt::RemoteCopy(at.clone()))?;
+            if from.is_none() && !matches!(to, Sent::OnTop(_)) {
+                return Ok(Err(format!(
+                    "{at} can't be rewritten or deleted at the remote, for no copy here says \
+                     where it stands (git keeps one of the branches that the remote's fetch \
+                     refspec covers)"
+                )));
+            }
+            Does::Remote(AtRemote { at, from, to })
+        }
+    };
+    let mut grounds = Vec::new();
+    for ground in only_if {
+        grounds.push(match ground {
+            Ground::Written(thing) => {
+                let thing = match thing {
+                    Thing::Ref(at) => Thing::Ref(snapshot::named(&at)),
+                    Thing::Record(RecordAt::Note(at)) => {
+                        Thing::Record(RecordAt::Note(snapshot::place_of(&at)))
+                    }
+                    Thing::Path(at) => snapshot::file_named(&FileAt::InCheckout(at)).thing(),
+                    Thing::Entry(at) => snapshot::file_named(&FileAt::AtRoot(at)).thing(),
+                    other => other,
+                };
+                if !led.contains(&thing) {
+                    return Ok(Err(format!(
+                        "what comes afterwards depends on {thing}, which the plan doesn't write"
+                    )));
+                }
+                Ground::Written(thing)
+            }
+            has @ Ground::Has { .. } => has,
+        });
+    }
+    let act = Act { does, by_hand };
+    Ok(Ok(Afterwards {
+        act,
+        only_if: grounds,
     }))
 }
 
@@ -532,8 +623,13 @@ impl<C: LeadsTo> Plan<C> {
         &self.left
     }
 
-    pub fn afterwards(&self) -> &[Afterwards] {
+    pub fn afterwards(&self) -> &[Afterwards<C>] {
         &self.afterwards
+    }
+
+    /// Whether nothing is written for it and nothing comes afterwards.
+    pub fn does_nothing(&self) -> bool {
+        self.changes.is_empty() && self.afterwards.is_empty()
     }
 
     /// Every commit to be made, those of the plans before it first.
@@ -570,6 +666,7 @@ impl<C: LeadsTo> Plan<C> {
         self.to_make = next.to_make;
         self.left.extend(next.left);
         self.afterwards.extend(next.afterwards);
+        afterwards::in_order(&mut self.afterwards);
         Ok(match clash(weave, &self.changes)? {
             Some(why) => Planned::Refused(why),
             None => Planned::Plan(self),
@@ -608,12 +705,15 @@ impl Plan<Commit> {
             Change::File(it) => Change::File(it),
         });
         let relies_on = self.relies_on.into_iter();
+        let afterwards = self.afterwards.into_iter();
         Some(Plan {
             to_make: (),
             changes: changes.collect(),
             relies_on: relies_on.map(|relied| relied.once_made(made)).collect(),
             left: self.left,
-            afterwards: self.afterwards,
+            afterwards: afterwards
+                .map(|it| it.map(&|commit: Commit| commit.once_made(made)))
+                .collect(),
         })
     }
 }
@@ -712,16 +812,6 @@ impl<C: LeadsTo> fmt::Display for Change<C> {
 impl fmt::Display for Left {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: {}", self.thing, self.why)
-    }
-}
-
-impl fmt::Display for Afterwards {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.does)?;
-        match &self.only_if {
-            Some(condition) => write!(f, ", only if {condition}"),
-            None => Ok(()),
-        }
     }
 }
 
@@ -872,10 +962,13 @@ mod tests {
                     thing: Thing::Ref(weave.branch("a", "goes")),
                     why: "it was asked for".to_owned(),
                 });
-                draft.afterwards.push(Afterwards {
-                    does: "run a tool".to_owned(),
-                    only_if: Some("it's there".to_owned()),
-                });
+                let tool = Tool {
+                    program: "a-tool".to_owned(),
+                    args: vec!["--now".to_owned()],
+                    dir: weave.dir.clone(),
+                };
+                let goes = Ground::Written(weave.file("goes").thing());
+                draft.runs(tool, "by hand", vec![goes]);
             })
         };
         assert_eq!(plan(), plan());
@@ -885,11 +978,13 @@ mod tests {
         let expected = format!(
             "{moves}: from {} to {}\n{goes}: from \"was here\" to nothing\n\
              relies on: {moves}: at {}\nrelies on: {goes}: \"was here\"\n\
-             left: {}: it was asked for\nafterwards: run a tool, only if it's there\n",
+             left: {}: it was asked for\n\
+             afterwards: run `a-tool --now` in {}, only if {goes} is written\n",
             one.short(),
             two.short(),
             one.short(),
             weave.branch("a", "goes"),
+            weave.dir.display(),
         );
         assert_eq!(plan().to_string(), expected);
     }

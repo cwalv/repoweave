@@ -4,6 +4,7 @@
 
 use super::disk::FileSeen;
 use super::{Became, Way};
+use crate::plan::afterwards::{Act, AtRemote, Does, Sent, Tool};
 use crate::plan::{Between, Change, Content, FileAt, OfFile};
 use crate::state_file::OwnFile;
 use crate::vcs::{BackupName, CommitId, Process, RawRefName, RemoteHandle, RestorePointMark};
@@ -37,12 +38,15 @@ pub struct Entry {
     /// For a person reading it, as the plan printed them.
     pub(crate) relies_on: Vec<String>,
     pub(crate) left: Vec<String>,
-    pub(crate) afterwards: Vec<String>,
+    /// In the file of one that has ended, those of them that aren't done.
+    #[serde(with = "spelled_acts")]
+    pub(crate) afterwards: Vec<Act>,
     pub(super) git: Vec<HeldByGit>,
     /// The person stopped it, so whoever finds it goes back first.
     pub(super) called_off: bool,
-    /// Only in the text its store keeps: a run whose entry is kept has ended,
-    /// whatever became of the file.
+    /// In the text its store keeps, and in the file of one that has something to
+    /// do afterwards: a run whose entry is kept has ended, whatever became of
+    /// the file.
     pub(super) ended: Option<How>,
 }
 
@@ -332,6 +336,104 @@ impl From<Spelled> for Change {
     }
 }
 
+/// An act as the file spells it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, tag = "kind", rename_all = "kebab-case")]
+enum SpelledAct {
+    Tool {
+        program: String,
+        args: Vec<String>,
+        dir: PathBuf,
+        by_hand: String,
+    },
+    RemoteBranch {
+        store: PathBuf,
+        remote: String,
+        branch: RawRefName,
+        from: Option<CommitId>,
+        to: Option<CommitId>,
+        rewritten: bool,
+        by_hand: String,
+    },
+}
+
+impl From<Act> for SpelledAct {
+    fn from(Act { does, by_hand }: Act) -> Self {
+        match does {
+            Does::Tool(Tool { program, args, dir }) => Self::Tool {
+                program,
+                args,
+                dir,
+                by_hand,
+            },
+            Does::Remote(AtRemote { at, from, to }) => Self::RemoteBranch {
+                store: at.store.0,
+                remote: at.remote.name().to_owned(),
+                branch: at.branch,
+                from,
+                to: to.commit().cloned(),
+                rewritten: matches!(to, Sent::Over(_)),
+                by_hand,
+            },
+        }
+    }
+}
+
+impl From<SpelledAct> for Act {
+    fn from(spelled: SpelledAct) -> Self {
+        match spelled {
+            SpelledAct::Tool {
+                program,
+                args,
+                dir,
+                by_hand,
+            } => Self {
+                does: Does::Tool(Tool { program, args, dir }),
+                by_hand,
+            },
+            SpelledAct::RemoteBranch {
+                store,
+                remote,
+                branch,
+                from,
+                to,
+                rewritten,
+                by_hand,
+            } => {
+                let at = RemoteBranchAt {
+                    store: StoreAt(store),
+                    remote: RemoteHandle::new(remote),
+                    branch,
+                };
+                let to = match (to, rewritten) {
+                    (Some(to), true) => Sent::Over(to),
+                    (Some(to), false) => Sent::OnTop(to),
+                    (None, _) => Sent::Gone,
+                };
+                Self {
+                    does: Does::Remote(AtRemote { at, from, to }),
+                    by_hand,
+                }
+            }
+        }
+    }
+}
+
+mod spelled_acts {
+    use super::{Act, SpelledAct};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(acts: &[Act], to: S) -> Result<S::Ok, S::Error> {
+        let spelled: Vec<SpelledAct> = acts.iter().cloned().map(SpelledAct::from).collect();
+        spelled.serialize(to)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Act>, D::Error> {
+        let spelled = Vec::<SpelledAct>::deserialize(from)?;
+        Ok(spelled.into_iter().map(Act::from).collect())
+    }
+}
+
 mod spelled {
     use super::{Change, Spelled};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -400,6 +502,11 @@ impl Entry {
             },
             kept_in: spelled(self.kept_in),
             changes: self.changes.into_iter().map(change).collect(),
+            afterwards: self
+                .afterwards
+                .into_iter()
+                .map(|act| act.with_paths(spelled))
+                .collect(),
             git: self.git.into_iter().map(held).collect(),
             ..self
         }
@@ -705,11 +812,40 @@ mod tests {
             changes,
             relies_on: vec!["something".to_owned()],
             left: Vec::new(),
-            afterwards: Vec::new(),
+            afterwards: acts(),
             git: Vec::new(),
             called_off: false,
             ended: None,
         }
+    }
+
+    fn acts() -> Vec<Act> {
+        let (a, b) = (|| id('a').unwrap(), || id('b').unwrap());
+        let sent = [
+            (None, Sent::OnTop(a())),
+            (Some(a()), Sent::OnTop(b())),
+            (Some(a()), Sent::Over(b())),
+            (Some(a()), Sent::Gone),
+        ];
+        let at = || RemoteBranchAt {
+            store: StoreAt(PathBuf::from("/weave/a/.git")),
+            remote: RemoteHandle::new("origin"),
+            branch: RawRefName::new("topic/x"),
+        };
+        let sent = sent.map(|(from, to)| Does::Remote(AtRemote { at: at(), from, to }));
+        let tool = Does::Tool(Tool {
+            program: "a-tool".to_owned(),
+            args: vec!["--now".to_owned()],
+            dir: PathBuf::from("/weave/web"),
+        });
+        let by_hand = || "rwv push".to_owned();
+        std::iter::once(tool)
+            .chain(sent)
+            .map(|does| Act {
+                does,
+                by_hand: by_hand(),
+            })
+            .collect()
     }
 
     #[test]
@@ -744,10 +880,17 @@ mod tests {
             Change::Ref(it) => it.at.store().0 == there,
             Change::File(it) => it.sides.at.path().parent() == Some(moved),
         }));
+        assert!(read.afterwards.iter().all(|act| match &act.does {
+            Does::Tool(tool) => tool.dir == moved.join("web"),
+            Does::Remote(it) => it.at.store.0 == there,
+        }));
         assert!(read.head.is_elsewhere(&outside, moved));
         assert!(!read.head.is_elsewhere(&there, moved));
         let again = parse(&read.text(moved).unwrap(), Path::new("/weave")).unwrap();
-        assert_eq!(again.changes, one.changes);
+        assert_eq!(
+            (&again.changes, &again.afterwards),
+            (&one.changes, &one.afterwards)
+        );
         let at_home = parse(&text, Path::new("/weave")).unwrap();
         assert!(at_home.head.needs.stores.contains(&outside));
     }

@@ -25,6 +25,7 @@ mod integrate;
 mod nested;
 mod reach;
 mod ref_writes;
+mod remote_writes;
 mod restore;
 mod store_view;
 #[cfg(test)]
@@ -65,6 +66,7 @@ pub use reach::{
     unpushed_on, unpushed_on_each, RemotesHold,
 };
 pub use ref_writes::{ListedRefs, Logged, PreparedRefs, Process, RefMove, RefWrites, StandingRefs};
+pub use remote_writes::{Answered, RemoteWrites};
 pub(crate) use restore::RestoreStep;
 pub use restore::{
     Attached, LineOutcome, LostWithIt, RepositoryInTheWay, RestoreConsent, RestoreLine,

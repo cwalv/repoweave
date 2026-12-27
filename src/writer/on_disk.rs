@@ -3,19 +3,16 @@
 
 #[cfg(test)]
 pub(crate) mod sample {
-    use crate::git::{git_command_in_test, git_vcs, ref_writes};
+    use crate::git::{git_command_in_test, git_vcs, ref_writes, remote_writes};
     use crate::naming::{ProjectName, WorkweaveName};
     #[cfg(unix)]
     use crate::path_spelling::CanonicalPath;
+    use crate::plan::afterwards::{Act, Does, Ground, Sent, Tool};
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{planned, Bytes, Change, Content, Draft, FileAt, LeadsTo, Plan, Planned};
     use crate::state_file::StateFile;
-    #[cfg(unix)]
-    use crate::vcs::RemoteHandle;
-    use crate::vcs::{CommitId, RawRefName, Vcs};
-    #[cfg(unix)]
-    use crate::whose::change::RemoteBranchAt;
-    use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, StoreAt};
+    use crate::vcs::{CommitId, RawRefName, RemoteHandle, Vcs};
+    use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, RemoteBranchAt, StoreAt};
     use crate::workspace::{WorkspaceContext, WorkweaveMarker};
     use crate::writer::effects::{Unwatched, Watch};
     use crate::writer::entry;
@@ -24,24 +21,26 @@ pub(crate) mod sample {
     use crate::writer::{Typed, Went, Writer, CLAIM};
     use std::path::{Path, PathBuf};
 
-    /// Each kind of change is a line here: every test that goes through the kinds
-    /// takes it in by that. [`Kind::of`] doesn't compile for one that has none.
+    /// Each kind of change is named here, and each of what comes afterwards:
+    /// every test that goes through the kinds takes it in by that. `of` doesn't
+    /// compile for one that has none.
     macro_rules! kinds {
-        ($($kind:ident),*) => {
+        ($kinds:ident of $thing:ident: $($kind:ident),*) => {
             #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-            pub(crate) enum Kind { $($kind),* }
+            pub(crate) enum $kinds { $($kind),* }
 
-            impl Kind {
-                pub(crate) const ALL: &'static [Kind] = &[$(Kind::$kind),*];
+            impl $kinds {
+                pub(crate) const ALL: &'static [$kinds] = &[$($kinds::$kind),*];
 
                 #[cfg(unix)]
-                pub(crate) fn of<C>(change: &Change<C>) -> Kind {
-                    match change { $(Change::$kind(_) => Kind::$kind),* }
+                pub(crate) fn of<C>(it: &$thing<C>) -> $kinds {
+                    match it { $($thing::$kind(_) => $kinds::$kind),* }
                 }
             }
         };
     }
-    kinds!(Ref, File);
+    kinds!(Kind of Change: Ref, File);
+    kinds!(ActKind of Does: Tool, Remote);
 
     pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
         let out = git_command_in_test()
@@ -169,13 +168,115 @@ pub(crate) mod sample {
             })
         }
 
-        #[cfg(unix)]
-        pub(crate) fn of_origin(&self, clone: &str, name: &str) -> RefAt {
-            RefAt::RemoteCopy(RemoteBranchAt {
+        pub(crate) fn at_origin(&self, clone: &str, name: &str) -> RemoteBranchAt {
+            RemoteBranchAt {
                 store: self.store(clone),
                 remote: RemoteHandle::new("origin"),
                 branch: RawRefName::new(name),
-            })
+            }
+        }
+
+        #[cfg(unix)]
+        pub(crate) fn of_origin(&self, clone: &str, name: &str) -> RefAt {
+            RefAt::RemoteCopy(self.at_origin(clone, name))
+        }
+
+        pub(crate) fn origin(&self, clone: &str) -> PathBuf {
+            self.dir.join("remotes").join(clone)
+        }
+
+        /// A bare repository of its own for each of the first two clones, which
+        /// finds it from wherever the weave is copied to.
+        pub(crate) fn with_remotes(self) -> Weave {
+            for clone in ["a", "b"] {
+                let (at, origin) = (self.dir.join(clone), self.origin(clone));
+                std::fs::create_dir_all(&origin).unwrap();
+                git(&origin, &["init", "-q", "--bare", "--template="]);
+                let url = format!("../remotes/{clone}");
+                git(&at, &["remote", "add", "origin", &url]);
+                let branches = [("on", "one"), ("over", "three"), ("gone", "two")];
+                let branches = branches.map(|(name, at)| format!("refs/x/{at}:refs/heads/{name}"));
+                let branches = branches.iter().map(String::as_str);
+                let push: Vec<_> = ["push", "-q", "origin"]
+                    .into_iter()
+                    .chain(branches)
+                    .collect();
+                git(&at, &push);
+            }
+            self
+        }
+
+        /// Where the remote of `clone` itself has its branch `name`.
+        pub(crate) fn origin_has(&self, clone: &str, name: &str) -> Option<String> {
+            let name = format!("refs/heads/{name}");
+            let args = ["for-each-ref", "--format=%(objectname)", &name];
+            Some(git(&self.origin(clone), &args)).filter(|id| !id.is_empty())
+        }
+
+        /// A tool that notes each of its runs under `name`.
+        pub(crate) fn tool(&self, name: &str) -> Tool {
+            let args = ["config", "--file", "ran", "--add", "ran.tool", name];
+            Tool {
+                program: "git".to_owned(),
+                args: args.map(str::to_owned).to_vec(),
+                dir: self.dir.join("notes"),
+            }
+        }
+
+        /// Every run of a tool, in their order.
+        pub(crate) fn ran(&self) -> Vec<String> {
+            let noted = std::fs::read_to_string(self.note("ran")).unwrap_or_default();
+            let runs = noted
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix("tool = "));
+            runs.map(str::to_owned).collect()
+        }
+
+        /// What comes last is told first, for the plan to put right.
+        pub(crate) fn sample_acts(&self, kinds: &[ActKind], draft: &mut Draft<CommitId>) {
+            for kind in kinds.iter().rev() {
+                match kind {
+                    ActKind::Tool => {
+                        draft.runs(self.tool("first"), "type first", Vec::new());
+                        draft.runs(self.tool("second"), "type second", Vec::new());
+                    }
+                    ActKind::Remote => {
+                        let of_a = |text| self.commit("a", text);
+                        let mut sends = |clone, name, to, only_if| {
+                            let by_hand = format!("type {clone} {name}");
+                            draft.sends(self.at_origin(clone, name), to, &by_hand, only_if);
+                        };
+                        sends("a", "on", Sent::OnTop(of_a("two")), Vec::new());
+                        sends("a", "over", Sent::Over(of_a("apart")), Vec::new());
+                        sends("a", "made", Sent::OnTop(of_a("three")), Vec::new());
+                        sends("a", "gone", Sent::Gone, Vec::new());
+                        let has = Ground::Has {
+                            store: self.store("a"),
+                            remote: RemoteHandle::new("origin"),
+                            commit: of_a("apart"),
+                        };
+                        let to = Sent::OnTop(self.commit("b", "two"));
+                        sends("b", "on", to, vec![has]);
+                    }
+                }
+            }
+        }
+
+        /// Whether a tool ran for `act` or the remote itself has what it leads to.
+        pub(crate) fn is_done(&self, act: &Act) -> bool {
+            match &act.does {
+                Does::Tool(tool) => {
+                    let of_it = tool.args.last().unwrap();
+                    let times = self.ran().iter().filter(|ran| *ran == of_it).count();
+                    assert!(times < 2, "{act}: {times} times");
+                    times == 1
+                }
+                Does::Remote(it) => {
+                    let clone = it.at.store.0.parent().unwrap().file_name().unwrap();
+                    let has = self.origin_has(clone.to_str().unwrap(), it.at.branch.as_str());
+                    has == it.to.commit().map(ToString::to_string)
+                }
+            }
         }
 
         /// As they were listed when the clone was made: asking git in each of the
@@ -300,6 +401,7 @@ pub(crate) mod sample {
                     .weave_root(),
                 untouched: VCS.get_or_init(git_vcs).untouched(),
                 refs: ref_writes(),
+                remotes: remote_writes(),
                 watch,
                 stopped: &|| false,
             }
@@ -444,7 +546,7 @@ pub(crate) mod sample {
             let mut files = below(&self.dir);
             files.retain(|file| {
                 let name = file.file_name().unwrap().to_string_lossy();
-                name == CLAIM || name.contains(".tmp.")
+                name == CLAIM || name.contains(".tmp.") || name.ends_with(".running")
             });
             files.extend(self.entry_files());
             files.extend(self.asides());

@@ -1,10 +1,12 @@
-//! What the writer does to files, each deed numbered.
+//! What the writer does to files and has a tool do, each deed numbered.
 
 use super::effects::Numbered;
 use super::CLAIM;
 use crate::durable_file::{self, ClaimError, ClaimFile, CreateNewError};
-use crate::plan::Content;
+use crate::liveness::Running;
+use crate::plan::{afterwards::Tool, Content};
 use crate::symlink::{self, LinkTarget};
+use crate::tool_program::ToolProgram;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::io::{ErrorKind, Write};
@@ -300,6 +302,31 @@ pub(super) fn publish(_: &Numbered, file: &Path, text: &[u8]) -> Result<(), Crea
 
 pub(super) fn publish_again(_: &Numbered, file: &Path, text: &[u8]) -> anyhow::Result<()> {
     durable_file::replace(file, text)
+}
+
+pub(super) fn hold_beside(_: &Numbered, file: &Path) -> std::io::Result<Option<Running>> {
+    Running::hold_beside(file)
+}
+
+/// Standard output is the command's own, which may owe it to a machine.
+pub(super) fn run(_: &Numbered, tool: &Tool) -> Result<(), String> {
+    let name = &tool.program;
+    let found = ToolProgram::find(name).ok_or_else(|| format!("{name} isn't on PATH"))?;
+    let mut runs = found.command();
+    #[cfg(test)]
+    crate::test_env::clear(&mut runs)
+        .envs(std::env::var_os("RWV_WRITING").map(|told| ("RWV_WRITING", told)));
+    let ended = runs
+        .args(&tool.args)
+        .current_dir(&tool.dir)
+        .env_remove("RWV_WRITING")
+        .stdout(std::io::stderr())
+        .status()
+        .map_err(|e| format!("{name} can't be run: {e:#}"))?;
+    match ended.success() {
+        true => Ok(()),
+        false => Err(format!("{name} ended with {ended}")),
+    }
 }
 
 pub(super) fn claim(_: &Numbered, file: &Path) -> Result<ClaimFile, ClaimError> {

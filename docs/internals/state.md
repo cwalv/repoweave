@@ -74,6 +74,15 @@ even its head could be read. No release reads it or takes it for open, since an
 open entry is a `.json`. rwv never removes one; the person may, once nothing in
 it is wanted any more.
 
+An entry whose plan has something to do afterwards, a tool to run or a branch to
+move at a remote, stays in that folder once it has ended, says so, and lists what
+isn't done yet. It keeps nobody from writing. The run holds none of its claims by
+then, but a lock on `<id>.json.running` beside it (`Running::hold_beside`), for
+as long as it works, and a command that meets the entry meanwhile passes it by.
+Where that lock is free, the command names what the entry lists with what a
+person types to have it done, and does none of it. `Writer::told` removes the
+entry once the person has been told.
+
 ## Refs
 
 Every ref rwv writes is below `refs/rwv/` and in a namespace of `RwvRef`
@@ -88,7 +97,7 @@ reaches it, then removes it.
 | `refs/rwv/pre-op/<key>/…` | `src/git.rs` | one operation | savepoints: the checkout (`checkout/<branch>` or `detached`) and each moved branch (`ref/<branch>`) at the start of an operation; `<key>` is the op id, with `-target` or `-in-place` for another workspace's. Abort consumes them; `rwv doctor --fix` drops or converts an orphaned one |
 | `refs/rwv/backup/<branch>/<id>` | `src/git/backup.rs` | until dropped | backups, marked `rebased` or `superseded` by the id's prefix; abort's slots `<branch>/aborted` and `<branch>/aborted-working-copy` by the whole id, overwritten by the next abort. `rwv restore-point list`, `drop` and `prune` are the only readers and writers of the ones an operator sees; a `superseded` one is the old tip of a remote-tracking branch a fetch found rewritten, and the unpushed-commit counts read it as published |
 | `refs/rwv/records/<op>/<n>` | `src/git/bring.rs` | one operation | the outcome of step `n` of operation `<op>`, written by the backend inside the step's bracket: a commit whose tree holds it and whose parent keeps the commit it names reachable. The operation's verb reads and releases it |
-| `refs/rwv/entries/log` | `src/git/ref_writes.rs` | as long as its log | what the last entry of `src/writer.rs` in this store needs to be finished or taken back: a commit whose parents are the commits it moved refs from and to, and whose message is the entry once it has ended, on or back. Those before it are held by the ref's log alone, and go when git lets that expire |
+| `refs/rwv/entries/log` | `src/git/ref_writes.rs` | as long as its log | what the last entry of `src/writer.rs` in this store needs to be finished or taken back: a commit whose parents are the commits it moved refs from and to, here or afterwards at a remote, and whose message is the entry once it has ended, on or back. Those before it are held by the ref's log alone, and go when git lets that expire |
 
 A branch `rwv-records` (local and remote-tracking), one TOML per branch, holds
 the branch records (`src/records.rs`, `src/git/records.rs`); it is advanced by

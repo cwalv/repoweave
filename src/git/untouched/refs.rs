@@ -127,6 +127,23 @@ fn every_table_opens(store: &Path) -> Result<(), VcsError> {
     Ok(())
 }
 
+/// The refs below `namespace` that stand on `commit` or have it before them, by
+/// their names in it.
+pub(in crate::git) fn names_with(
+    store: &Path,
+    namespace: &str,
+    commit: &CommitId,
+) -> Result<Vec<String>, VcsError> {
+    let which = format!("--contains={commit}");
+    let args = ["for-each-ref", "--format=%(refname)", &which, namespace];
+    let listed = every_ref(&args, store)?;
+    let listed = String::from_utf8_lossy(&listed);
+    let names = listed
+        .lines()
+        .filter_map(|line| line.strip_prefix(namespace));
+    Ok(names.map(str::to_owned).collect())
+}
+
 /// The lines of the logs of `names`, which stand, of each the newest first, as
 /// `format` has them. Git leaves out those whose object is lost or no commit.
 fn walked(store: &Path, names: &[&str], format: &str) -> Result<Vec<String>, VcsError> {

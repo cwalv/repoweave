@@ -1,0 +1,386 @@
+//! What a run has to do once its entry has ended, with a kill before each of
+//! it, and beside others that write meanwhile.
+
+use super::*;
+use crate::plan::afterwards::{Act, Does, Sent, Tool};
+use crate::writer::afterwards::{After, Did};
+use std::time::{Duration, Instant};
+
+fn acts(case: &Case) -> Vec<Act> {
+    let plan = plan_named(&case.weave, &case.plan);
+    plan.afterwards().iter().map(|it| it.act.clone()).collect()
+}
+
+fn owed(before: &[Ended]) -> Vec<After> {
+    before.iter().flat_map(Ended::owed).cloned().collect()
+}
+
+fn done(weave: &Weave, acts: &[Act]) -> Vec<bool> {
+    acts.iter().map(|act| weave.is_done(act)).collect()
+}
+
+fn with_remotes(storage: &[&str]) -> (tempfile::TempDir, Weave) {
+    let dir = crate::tempdir().unwrap();
+    let weave = Weave::make(&dir.path().join("template"), storage).with_remotes();
+    (dir, weave)
+}
+
+/// Every kind by itself, with nothing else in the plan, and all of them in one
+/// that changes everything.
+fn plans_with_acts() -> Vec<String> {
+    let each = ActKind::ALL.iter().map(|kind| name_of(&[*kind]));
+    each.chain([all_and_acts()]).collect()
+}
+
+fn all_and_acts() -> String {
+    format!("{},{}", name_of(Kind::ALL), name_of(ActKind::ALL))
+}
+
+/// The next command names what isn't done and does none of it, and so does the
+/// one after it, until the person has been told.
+fn names_what_is_not_done(case: &Case, acts: &[Act], at: &str) {
+    let stood = !case.weave.entry_files().is_empty();
+    let were = done(&case.weave, acts);
+    let writer = case.weave.writer();
+    let went = case.weave.next(&writer);
+    went.this.unwrap();
+    assert_eq!(
+        done(&case.weave, acts),
+        were,
+        "{at}: the next command did it"
+    );
+    let named = owed(&went.before);
+    if !stood {
+        assert_eq!(named, [], "{at}");
+        let all_or_none = were.iter().all(|done| *done == were[0]);
+        assert!(all_or_none, "{at}: {were:?} with no entry that says so");
+        return;
+    }
+    case.all_are(&Side::To, at);
+    let named_acts: Vec<&Act> = named.iter().map(|after| &after.act).collect();
+    let undone = acts.iter().zip(&were).filter(|(_, done)| !**done);
+    for (act, _) in undone {
+        assert!(named_acts.contains(&act), "{at}: nobody names {act}");
+    }
+    let mut done_all_the_same = 0;
+    for after in &named {
+        assert!(acts.contains(&after.act), "{at}: {after}");
+        if case.weave.is_done(&after.act) {
+            done_all_the_same += 1;
+            assert!(matches!(after.did, Did::Unknown(_)), "{at}: {after}");
+        }
+    }
+    assert!(done_all_the_same < 2, "{at}: {named:?}");
+    let again = case.weave.next(&writer);
+    again.this.unwrap();
+    assert_eq!(named.len(), owed(&again.before).len(), "{at}");
+    for ended in &again.before {
+        writer.told(ended).unwrap();
+    }
+    let last = case.weave.next(&writer);
+    last.this.unwrap();
+    assert!(last.before.is_empty(), "{at}: {:?}", last.before);
+    assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
+}
+
+#[test]
+fn what_a_kill_leaves_undone_is_named_whatever_it_is_and_whenever() {
+    for storage in crate::git::ref_storages() {
+        let (_dir, template) = with_remotes(storage);
+        for plan in plans_with_acts() {
+            let mid_way = AtomicUsize::new(0);
+            until_through(|n| {
+                let dir = crate::tempdir().unwrap();
+                let case = Case::of(&template, dir.path(), &plan, Dies::Rwv);
+                let acts = acts(&case);
+                let at = format!("{plan}, effect {n}");
+                if !case.killed(Deed::Write, n) {
+                    assert!(done(&case.weave, &acts).iter().all(|done| *done), "{at}");
+                    assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
+                    return false;
+                }
+                case.wait_for_git();
+                let were = done(&case.weave, &acts);
+                let some = were.contains(&true) && were.contains(&false);
+                mid_way.fetch_add(usize::from(some), Ordering::SeqCst);
+                names_what_is_not_done(&case, &acts, &at);
+                true
+            });
+            assert!(mid_way.into_inner() > 1, "{plan}: no kill among its acts");
+        }
+    }
+}
+
+fn some_are_done(case: &Case) -> bool {
+    let kept = kept_and_not_removed(case, Way::On);
+    let ran = case.weave.ran();
+    kept && ran.len() == 1
+}
+
+fn kept_and_its_file_does_not_say_so(case: &Case) -> bool {
+    let open = case.weave.writer().open().unwrap().entries;
+    kept_and_not_removed(case, Way::On) && open.iter().all(|entry| entry.ended.is_none())
+}
+
+#[test]
+fn a_command_killed_as_it_finds_them_leaves_them_to_the_next() {
+    let (_dir, template) = with_remotes(&[]);
+    let plan = format!("{:?},{:?}", Kind::File, ActKind::Tool);
+    let states: [fn(&Case) -> bool; 3] = [
+        entered_and_nothing_moved,
+        kept_and_its_file_does_not_say_so,
+        some_are_done,
+    ];
+    for (which, state) in states.into_iter().enumerate() {
+        let first = (1..).find(|first| {
+            let dir = crate::tempdir().unwrap();
+            let case = Case::of(&template, dir.path(), &plan, Dies::Rwv);
+            assert!(case.killed(Deed::Write, *first), "no kill left it so");
+            case.wait_for_git();
+            state(&case)
+        });
+        let first = first.unwrap();
+        let second = until_through(|second| {
+            let dir = crate::tempdir().unwrap();
+            let case = Case::of(&template, dir.path(), &plan, Dies::Rwv);
+            let acts = acts(&case);
+            assert!(case.killed(Deed::Write, first));
+            case.wait_for_git();
+            let killed = case.killed(Deed::Next, second);
+            case.wait_for_git();
+            let at = format!("state {which}, effects {first} and {second}");
+            assert!(!case.weave.entry_files().is_empty(), "{at}");
+            names_what_is_not_done(&case, &acts, &at);
+            killed
+        });
+        assert!(second > 5, "{second}");
+    }
+}
+
+#[test]
+fn a_run_that_is_taken_back_owes_nothing() {
+    let (_dir, template) = with_remotes(&[]);
+    let plan = all_and_acts();
+    let (_dir, case) = killed_where(&template, &plan, Dies::Rwv, entered_and_nothing_moved);
+    let acts = acts(&case);
+    let b = case.weave.dir.join("b");
+    git(&b, &["update-ref", "refs/heads/back", "refs/x/apart"]);
+    let went = case.weave.next(&case.weave.writer());
+    went.this.unwrap();
+    assert_eq!(went.before[0].way, Way::Back);
+    assert_eq!(went.before[0].afterwards, []);
+    assert!(!done(&case.weave, &acts).contains(&true));
+    assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new());
+}
+
+/// What a shell does that says it began and then waits to be let go.
+fn waits(dir: &Path) -> String {
+    let (began, go) = (dir.join("began"), dir.join("go"));
+    format!(
+        "touch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.01; done\n",
+        began.display(),
+        go.display()
+    )
+}
+
+fn until(what: &str, is_so: impl Fn() -> bool) {
+    let until = Instant::now() + Duration::from_secs(60);
+    while !is_so() {
+        assert!(Instant::now() < until, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Whatever comes in between, the one that waits is let go.
+struct LetsGo<'a>(&'a Path);
+
+impl Drop for LetsGo<'_> {
+    fn drop(&mut self) {
+        std::fs::write(self.0.join("go"), "").unwrap();
+    }
+}
+
+fn in_a_shell(weave: &Weave, script: &str) -> Tool {
+    Tool {
+        program: "sh".to_owned(),
+        args: vec!["-c".to_owned(), script.to_owned()],
+        dir: weave.dir.clone(),
+    }
+}
+
+/// A tool, a hook of the person's own before a push, which their settings name
+/// from where they stand, and a remote.
+#[test]
+fn another_command_passes_by_what_is_still_at_work_without_a_word() {
+    for slow in ["tool", "hook", "remote"] {
+        let dir = crate::tempdir().unwrap();
+        let weave = Weave::make(&dir.path().join("weave"), &[]).with_remotes();
+        let a = weave.dir.join("a");
+        let script = waits(dir.path());
+        match slow {
+            "tool" => {}
+            "hook" => {
+                std::fs::create_dir(a.join("my-hooks")).unwrap();
+                let hook = a.join("my-hooks/pre-push");
+                crate::write_executable(&hook, format!("#!/bin/sh\n{script}"));
+                git(&a, &["config", "core.hooksPath", "my-hooks"]);
+            }
+            _ => {
+                let hooks = weave.origin("a").join("hooks");
+                std::fs::create_dir_all(&hooks).unwrap();
+                let hook = hooks.join("pre-receive");
+                crate::write_executable(&hook, format!("#!/bin/sh\n{script}"));
+            }
+        }
+        let two = weave.commit("a", "two");
+        let plan = weave.plan(|draft| match slow {
+            "tool" => draft.runs(in_a_shell(&weave, &script), "type it", Vec::new()),
+            _ => {
+                let at = weave.at_origin("a", "on");
+                draft.sends(at, Sent::OnTop(two.clone()), "type it", Vec::new());
+            }
+        });
+        std::thread::scope(|scope| {
+            let run = scope.spawn(|| weave.writer().write(&plan, &weave.typed("write")).this);
+            let lets_go = LetsGo(dir.path());
+            until(slow, || dir.path().join("began").exists());
+            let writer = weave.writer();
+            for _ in 0..2 {
+                let went = weave.next(&writer);
+                assert!(went.this.unwrap().is_some(), "{slow}");
+                assert!(went.before.is_empty(), "{slow}: {:?}", went.before);
+            }
+            assert!(writer.open().unwrap().entries.is_empty(), "{slow}");
+            assert_eq!(weave.entry_files().len(), 1, "{slow}");
+            drop(lets_go);
+            let ended = run.join().unwrap().unwrap().unwrap();
+            assert_eq!(ended.afterwards[0].did, Did::Done, "{slow}");
+        });
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{slow}");
+    }
+}
+
+#[test]
+fn a_tool_that_starts_a_writing_rwv_has_it_write_and_name_nothing() {
+    let (_dir, template) = with_remotes(&[]);
+    let dir = crate::tempdir().unwrap();
+    let case = Case::of(&template, dir.path(), "", Dies::Rwv);
+    let line = typed_in_a_shell(&case.child(Deed::Next, 0));
+    let told = dir.path().join("told");
+    let script = format!(
+        "echo \"${{RWV_WRITING-nothing}}\" > '{}'\n{line} >/dev/null",
+        told.display()
+    );
+    let plan = case.weave.plan(|draft| {
+        let tool = in_a_shell(&case.weave, &script);
+        draft.runs(tool, "type it", Vec::new());
+        draft.runs(case.weave.tool("after it"), "type it", Vec::new());
+    });
+    let went = case.weave.writer().write(&plan, &case.weave.typed("write"));
+    assert_eq!(went.this.unwrap().unwrap().owed().count(), 0);
+    let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+    assert_eq!(
+        (read(OUTCOME).as_str(), read(NAMED).as_str()),
+        ("written", "")
+    );
+    assert_eq!(read("told").trim(), "nothing");
+    assert_eq!(case.weave.ran(), ["after it"]);
+    assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new());
+}
+
+/// Of a hook that ended long ago, whose rwv this one was told of.
+#[test]
+fn a_tool_is_not_told_that_anybody_writes() {
+    let (_dir, template) = with_remotes(&[]);
+    let dir = crate::tempdir().unwrap();
+    let case = Case::of(&template, dir.path(), TOLD, Dies::Rwv);
+    let mut child = case.child(Deed::Write, usize::MAX);
+    assert!(child
+        .env("RWV_WRITING", "no number")
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let told = std::fs::read_to_string(case.weave.note("told")).unwrap();
+    assert_eq!(told.trim(), "nothing");
+}
+
+fn hook(at: &Path, script: &str) {
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    crate::write_executable(at, format!("#!/bin/sh\n{script}\n"));
+}
+
+#[test]
+fn a_remote_says_yes_or_no_or_nothing_and_the_copy_moves_with_a_yes_alone() {
+    let cuts = "[ \"$1\" = committed ] && kill -9 $PPID; exit 0";
+    for (at, script, takes) in [
+        ("remotes/a/hooks/pre-receive", "exit 1", false),
+        ("a/.git/hooks/pre-push", "exit 1", false),
+        ("remotes/a/hooks/reference-transaction", cuts, true),
+    ] {
+        let dir = crate::tempdir().unwrap();
+        let weave = Weave::make(&dir.path().join("weave"), &[]).with_remotes();
+        hook(&weave.dir.join(at), script);
+        let plan = weave.plan(|draft| weave.sample_acts(&[ActKind::Remote], draft));
+        let ended = weave.writer().write(&plan, &weave.typed("write"));
+        let ended = ended.this.unwrap().unwrap();
+        let (of_a, of_b) = ended.afterwards.split_at(4);
+        for after in of_a {
+            assert_eq!(weave.is_done(&after.act), takes, "{at}: {after}");
+            match (&after.did, takes) {
+                (Did::Unknown(why), true) => assert!(why.contains("hung up"), "{why}"),
+                (Did::Not(_), false) => {}
+                _ => panic!("{at}: {after}"),
+            }
+        }
+        let why = of_b[0].to_string();
+        assert!(why.contains("isn't known here to have"), "{at}: {why}");
+        assert!(!weave.is_done(&of_b[0].act), "{at}");
+
+        let copy = || weave.stands("a", "refs/remotes/origin/over");
+        assert_eq!(copy(), Some(weave.commit("a", "three").to_string()), "{at}");
+        git(&weave.dir.join("a"), &["fetch", "-q", "origin"]);
+        let apart = Some(weave.commit("a", "apart").to_string());
+        assert_eq!(copy() == apart, takes, "{at}: the next look at the remote");
+        weave.writer().told(&ended).unwrap();
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+}
+
+/// The git it started goes on by itself, and nobody waits for its answer.
+#[test]
+fn a_push_whose_rwv_is_killed_while_the_remote_is_slow_is_named() {
+    let (_dir, template) = with_remotes(&[]);
+    let dir = crate::tempdir().unwrap();
+    let case = Case::of(&template, dir.path(), "Remote", Dies::Rwv);
+    let receives = case.weave.origin("a").join("hooks/pre-receive");
+    hook(&receives, &waits(dir.path()));
+    let acts = acts(&case);
+    let mut child = case.child(Deed::Write, usize::MAX);
+    let mut child = child.stdout(std::process::Stdio::null()).spawn().unwrap();
+    let lets_go = LetsGo(dir.path());
+    until("the remote began", || dir.path().join("began").exists());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let went = case.weave.next(&case.weave.writer());
+    went.this.unwrap();
+    let named = owed(&went.before);
+    assert_eq!(named.len(), acts.len());
+    assert!(named
+        .iter()
+        .all(|after| matches!(after.did, Did::Unknown(_))));
+    drop(lets_go);
+    until("the remote took it", || case.weave.is_done(&acts[0]));
+    assert_eq!(done(&case.weave, &acts[1..]), vec![false; acts.len() - 1]);
+}
+
+#[test]
+fn every_kind_of_act_has_a_sample() {
+    let (_dir, weave) = with_remotes(&[]);
+    for kind in ActKind::ALL {
+        let plan = weave.plan(|draft| weave.sample_acts(&[*kind], draft));
+        assert!(plan.afterwards().len() > 1);
+        let of_it = |does: &Does| ActKind::of(does) == *kind;
+        assert!(plan.afterwards().iter().all(|it| of_it(&it.act.does)));
+    }
+}

@@ -1,0 +1,723 @@
+//! What comes once an entry is closed, each act by itself and with nothing of
+//! the writer's held. What isn't done yet stands in the entry's own file, which
+//! says that the run has ended, so that whoever finds it after a kill can name
+//! it with what does it. Nobody but the run itself ever does it.
+
+use super::entry::{Entry, Needs};
+use super::{disk, Became, Ended, Outcome, Run, Told, Way, Writer};
+use crate::liveness::{Running, Runs};
+use crate::plan::afterwards::{Act, Afterwards, AtRemote, Does, Ground};
+use crate::vcs::{Answered, CommitId};
+use crate::whose::change::StoreAt;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+const CUT_SHORT: &str = "rwv was cut short before this was known to be done";
+
+/// One act and what came of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct After {
+    pub act: Act,
+    pub did: Did,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Did {
+    Done,
+    /// It isn't, and nobody will.
+    Not(String),
+    /// Nothing here says whether it is.
+    Unknown(String),
+}
+
+/// What this run has to do once it has let go of its claims.
+pub(super) struct ToDo {
+    entry: Entry,
+    afterwards: Vec<Afterwards>,
+    running: Option<Running>,
+}
+
+impl Ended {
+    /// What a person is to be told of, with what does it.
+    pub fn owed(&self) -> impl Iterator<Item = &After> {
+        let owed = |after: &&After| after.did != Did::Done;
+        self.afterwards.iter().filter(owed)
+    }
+}
+
+impl Act {
+    /// The commits a remote may be the last to have, or is to be given.
+    pub(super) fn commits_in(&self, of: &Path) -> Vec<CommitId> {
+        match &self.does {
+            Does::Remote(it) if it.at.store.0 == of => {
+                let both = [it.from.as_ref(), it.to.commit()];
+                both.into_iter().flatten().cloned().collect()
+            }
+            Does::Remote(_) | Does::Tool(_) => Vec::new(),
+        }
+    }
+
+    pub(super) fn with_paths(self, spelled: &dyn Fn(PathBuf) -> PathBuf) -> Self {
+        let does = match self.does {
+            Does::Tool(mut tool) => {
+                tool.dir = spelled(tool.dir);
+                Does::Tool(tool)
+            }
+            Does::Remote(AtRemote { mut at, from, to }) => {
+                at.store = StoreAt(spelled(at.store.0));
+                Does::Remote(AtRemote { at, from, to })
+            }
+        };
+        Self { does, ..self }
+    }
+}
+
+impl Entry {
+    /// Whether anything was to come after it.
+    fn owes(&self) -> bool {
+        let went_on = |how: &super::entry::How| how.way == Way::On;
+        self.ended.as_ref().is_some_and(went_on) && !self.afterwards.is_empty()
+    }
+}
+
+/// The stores of the remotes `afterwards` asks: what one of them loses is held
+/// in its store.
+pub(super) fn places(afterwards: &[Afterwards], needs: &mut Needs) {
+    for it in afterwards {
+        if let Does::Remote(it) = &it.act.does {
+            needs.needs(Some(&it.at.store));
+        }
+    }
+}
+
+impl Writer<'_> {
+    /// Forget what `ended` owes, once the person has been told. Until then every
+    /// command that comes upon it names it again.
+    pub fn told(&self, ended: &Ended) -> Result<(), String> {
+        match ended.owed().next() {
+            Some(_) => self.run().remove_files(&ended.id),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the run of an entry that has ended still works on what comes
+    /// after it.
+    pub(super) fn is_at_work(&self, id: &str) -> bool {
+        let file = self.entries().file_of(id);
+        matches!(Running::asks_beside(&file), Runs::Yes(_))
+    }
+}
+
+impl Run<'_, '_> {
+    /// The entry, which has ended, stays for what comes after it. This run does
+    /// that where it's given `to_do`, and only once a kill can leave none of it
+    /// unnamed.
+    pub(super) fn stays(
+        &self,
+        entry: Entry,
+        kept: Result<StoreAt, String>,
+        to_do: &[Afterwards],
+    ) -> Outcome<Ended> {
+        let file = self.entries.file_of(entry.id());
+        let running = match to_do.is_empty() {
+            true => Ok(None),
+            false => self
+                .effects
+                .make("say that it goes on", |by| disk::hold_beside(by, &file)),
+        };
+        let noted = self.note_owed(&entry);
+        let why = match (&running, &noted) {
+            (Err(e), _) => Some(format!("that it goes on can't be noted: {e:#}")),
+            (Ok(_), Err(e)) if kept.is_err() => {
+                Some(format!("what is still to do can't be noted: {e}"))
+            }
+            _ => None,
+        };
+        let why_not = why.clone().unwrap_or_else(|| CUT_SHORT.to_owned());
+        let nothing_done = |act: &Act| After {
+            act: act.clone(),
+            did: Did::Not(why_not.clone()),
+        };
+        let afterwards = entry.afterwards.iter().map(nothing_done).collect();
+        if kept.is_err() && noted.is_err() {
+            drop(running);
+            let _ = self.remove_beside(entry.id());
+            let ended = self.remove_entry(entry, kept)?;
+            return Ok(Ended {
+                afterwards,
+                ..ended
+            });
+        }
+        let ended = super::ended(&entry, kept, None, afterwards);
+        if let (Ok(running), None, false) = (running, why, to_do.is_empty()) {
+            self.to_do.replace(Some(ToDo {
+                entry,
+                afterwards: to_do.to_vec(),
+                running,
+            }));
+        }
+        Ok(ended)
+    }
+
+    fn note_owed(&self, entry: &Entry) -> Result<(), String> {
+        let file = self.entries.file_of(entry.id());
+        let text = entry.text(&self.entries.root);
+        let text = text.map_err(|e| format!("{e:#}"))?;
+        self.effects
+            .make("note what is still to do", |by| {
+                disk::publish_again(by, &file, &text)
+            })
+            .map_err(|e| format!("{}: {e:#}", file.display()))
+    }
+
+    /// Do what `ended` owes, one after the other. An act whose end can't be
+    /// noted is named after a kill though it was done.
+    pub(super) fn do_afterwards(&self, ended: &mut Ended) {
+        let Some(to_do) = self.to_do.take() else {
+            return;
+        };
+        let mut owed = to_do.entry;
+        for (n, it) in to_do.afterwards.iter().enumerate() {
+            ended.afterwards[n].did = self.does(it, &ended.told);
+            if ended.afterwards[n].did == Did::Done {
+                owed.afterwards = ended.owed().map(|after| after.act.clone()).collect();
+                let _ = self.note_owed(&owed);
+            }
+        }
+        drop(to_do.running);
+        ended.file_stays = match owed.owes() {
+            true => self.remove_beside(ended.id.as_str()).err(),
+            false => self.remove_files(&ended.id).err(),
+        };
+    }
+
+    fn does(&self, it: &Afterwards, told: &[Told]) -> Did {
+        let stopped = || (self.writer.stopped)();
+        if stopped() {
+            return Did::Not("it was stopped".to_owned());
+        }
+        for ground in &it.only_if {
+            if let Err(why) = self.stands_on(ground, told) {
+                return Did::Not(why);
+            }
+        }
+        match &it.act.does {
+            Does::Tool(tool) => match self.effects.make("run a tool", |by| disk::run(by, tool)) {
+                Ok(()) => Did::Done,
+                Err(_) if stopped() => Did::Not("it was stopped".to_owned()),
+                Err(why) => Did::Not(why),
+            },
+            Does::Remote(send) => {
+                let remotes = self.writer.remotes;
+                let (to, only_from) = (send.to.commit(), send.only_from());
+                let answered = self.effects.make("ask a remote to move a branch", |by| {
+                    remotes.send(by, &send.at, to, only_from)
+                });
+                match answered {
+                    Ok(Answered::Yes) => Did::Done,
+                    Ok(Answered::No(why)) => Did::Not(why),
+                    Ok(Answered::Nothing(why)) => {
+                        let remote = &send.at.remote;
+                        Did::Unknown(format!("git ended without an answer of {remote}: {why}"))
+                    }
+                    Err(e) => Did::Not(format!("{e:#}")),
+                }
+            }
+        }
+    }
+
+    fn stands_on(&self, ground: &Ground, told: &[Told]) -> Result<(), String> {
+        match ground {
+            Ground::Written(thing) => {
+                let of_it = told.iter().filter(|told| told.thing == *thing);
+                let mut left = of_it.filter_map(|told| match &told.became {
+                    Became::Left(why) => Some(why),
+                    Became::Written | Became::AlreadySo => None,
+                });
+                left.next()
+                    .map_or(Ok(()), |why| Err(format!("{thing} was left: {why}")))
+            }
+            Ground::Has {
+                store,
+                remote,
+                commit,
+            } => match self.writer.remotes.has(store, remote, commit) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(format!(
+                    "{remote} isn't known here to have {}",
+                    commit.short()
+                )),
+                Err(e) => Err(format!(
+                    "whether {remote} has {} can't be read: {e:#}",
+                    commit.short()
+                )),
+            },
+        }
+    }
+
+    /// What a run that has ended and whose file still stands owes, told in
+    /// `before` once. `false` where the entry hasn't ended.
+    pub(super) fn has_ended(&self, entry: &Entry, before: &mut Vec<Ended>) -> Outcome<bool> {
+        if before.iter().any(|ended| ended.id == entry.id()) {
+            return Ok(true);
+        }
+        let its_file_says = entry.ended.is_some();
+        let kept = match self.kept(entry) {
+            Err(why) if !its_file_says => return Err(why),
+            kept => kept.ok().flatten(),
+        };
+        let through = match its_file_says {
+            true => Some(entry),
+            false => kept.as_ref(),
+        };
+        let Some(through) = through else {
+            return Ok(false);
+        };
+        let store = StoreAt(entry.kept_in.clone());
+        let is_kept = match kept {
+            Some(_) => Ok(store),
+            None => Err(format!("{store} doesn't show it")),
+        };
+        before.extend(self.passed(through, is_kept, !its_file_says));
+        Ok(true)
+    }
+
+    fn passed(
+        &self,
+        entry: &Entry,
+        kept: Result<StoreAt, String>,
+        never_began: bool,
+    ) -> Option<Ended> {
+        if self.writer.is_at_work(entry.id()) {
+            return None;
+        }
+        if !entry.owes() {
+            let stays = self.remove_files(entry.id()).err();
+            return Some(super::ended(entry, kept, stays, Vec::new()));
+        }
+        let cut_short = |act: &Act| After {
+            act: act.clone(),
+            did: match never_began {
+                true => Did::Not(CUT_SHORT.to_owned()),
+                false => Did::Unknown(CUT_SHORT.to_owned()),
+            },
+        };
+        let afterwards = entry.afterwards.iter().map(cut_short).collect();
+        Some(super::ended(entry, kept, None, afterwards))
+    }
+
+    fn remove_beside(&self, id: &str) -> Result<(), String> {
+        let beside = crate::liveness::beside(&self.entries.file_of(id));
+        match beside.symlink_metadata() {
+            Ok(_) => self.clears(&beside, "say that it's through"),
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// The entry last: while it stands, somebody comes to clear both.
+    fn remove_files(&self, id: &str) -> Result<(), String> {
+        self.remove_beside(id)?;
+        self.clears(&self.entries.file_of(id), "remove the entry")
+    }
+
+    fn clears(&self, file: &Path, what: &str) -> Result<(), String> {
+        self.effects
+            .make(what, |by| disk::clear(by, file))
+            .map_err(|e| format!("{}: {e:#}", file.display()))
+    }
+}
+
+impl fmt::Display for After {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (did, why) = match &self.did {
+            Did::Done => return write!(f, "{}: done", self.act),
+            Did::Not(why) => ("not done", why),
+            Did::Unknown(why) => ("maybe not done", why),
+        };
+        let by_hand = &self.act.by_hand;
+        write!(
+            f,
+            "{}: {did}: {why}. `{by_hand}` does it, which wasn't tried here",
+            self.act
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::afterwards::Sent;
+    use crate::plan::{planned, Draft, Plan, Planned};
+    use crate::vcs::CommitId;
+    use crate::whose::change::Thing;
+    use crate::writer::effects::Watch;
+    use crate::writer::on_disk::sample::{git, ActKind, Weave};
+    use crate::writer::NotWritten;
+    use std::cell::Cell;
+
+    fn made(storage: &[&str]) -> (tempfile::TempDir, Weave) {
+        let dir = crate::tempdir().unwrap();
+        let weave = Weave::make(&dir.path().join("weave"), storage).with_remotes();
+        (dir, weave)
+    }
+
+    struct Before<F: Fn(&str)>(F);
+
+    impl<F: Fn(&str)> Watch for Before<F> {
+        fn before(&self, _: usize, what: &str, _: &[u32]) {
+            (self.0)(what);
+        }
+
+        fn after(&self, _: usize) {}
+    }
+
+    fn acts_of(weave: &Weave, kinds: &[ActKind]) -> Plan {
+        weave.plan(|draft| weave.sample_acts(kinds, draft))
+    }
+
+    fn write(writer: &Writer<'_>, weave: &Weave, plan: &Plan) -> Ended {
+        let went = writer.write(plan, &weave.typed("write")).this;
+        went.unwrap().unwrap()
+    }
+
+    fn sends(weave: &Weave, name: &str, to: Sent) -> Plan {
+        weave.plan(|draft| {
+            let at = weave.at_origin("a", name);
+            draft.sends(at, to.clone(), "type it", Vec::new());
+        })
+    }
+
+    fn why(ended: &Ended) -> Vec<String> {
+        let owed = ended.owed().map(|after| match &after.did {
+            Did::Not(why) => why.clone(),
+            other => panic!("{other:?}"),
+        });
+        owed.collect()
+    }
+
+    #[test]
+    fn what_comes_afterwards_is_done_tools_first_and_leaves_nothing() {
+        for storage in crate::git::ref_storages() {
+            let (_dir, weave) = made(storage);
+            let plan = acts_of(&weave, ActKind::ALL);
+            assert!(plan.changes().is_empty());
+            let order = std::cell::RefCell::new(Vec::new());
+            let watch = Before(|what: &str| order.borrow_mut().push(what.to_owned()));
+            let ended = write(&weave.watched(&watch), &weave, &plan);
+            assert_eq!(ended.owed().count(), 0, "{:?}", ended.afterwards);
+            assert!(plan.afterwards().iter().all(|it| weave.is_done(&it.act)));
+            assert_eq!(weave.ran(), ["first", "second"]);
+            let order = order.into_inner();
+            let at = |what: &str| order.iter().position(|one| one == what).unwrap();
+            let last = |what: &str| order.iter().rposition(|one| one == what).unwrap();
+            assert!(last("run a tool") < at("ask a remote to move a branch"));
+            assert!(last("release") < at("run a tool"));
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+            let undoable = weave.writer().finished(&weave.store("a")).unwrap();
+            assert!(undoable.is_empty(), "nothing in it can be taken back");
+        }
+    }
+
+    /// Somebody pushed between the plan's look and ours, to every branch.
+    #[test]
+    fn a_remote_loses_no_commit_the_plan_did_not_see() {
+        let (_dir, weave) = made(&[]);
+        let origin = weave.origin("a");
+        let tree = git(&origin, &["rev-parse", "refs/heads/on^{tree}"]);
+        let theirs = git(&origin, &["commit-tree", "-m", "theirs", &tree]);
+        let watch = Before(|what: &str| {
+            if what == "ask a remote to move a branch" {
+                for name in ["on", "over", "made", "gone"] {
+                    git(
+                        &origin,
+                        &["update-ref", &format!("refs/heads/{name}"), &theirs],
+                    );
+                }
+            }
+        });
+        let plan = acts_of(&weave, &[ActKind::Remote]);
+        let ended = write(&weave.watched(&watch), &weave, &plan);
+        let told = why(&ended);
+        assert_eq!(told.len(), 5, "{told:?}");
+        assert!(
+            told[..4].iter().all(|why| why.contains("[rejected]")),
+            "{told:?}"
+        );
+        assert!(told[1].contains("stale info") && told[3].contains("stale info"));
+        for name in ["on", "over", "made", "gone"] {
+            assert_eq!(
+                weave.origin_has("a", name).as_ref(),
+                Some(&theirs),
+                "{name}"
+            );
+        }
+        assert!(
+            told[4].contains("origin isn't known here to have"),
+            "{told:?}"
+        );
+    }
+
+    #[test]
+    fn a_branch_said_to_go_on_is_never_rewritten() {
+        let (_dir, weave) = made(&[]);
+        let plan = sends(&weave, "over", Sent::OnTop(weave.commit("a", "apart")));
+        let told = why(&write(&weave.writer(), &weave, &plan));
+        assert!(told[0].contains("non-fast-forward"), "{told:?}");
+        let three = weave.commit("a", "three").to_string();
+        assert_eq!(weave.origin_has("a", "over"), Some(three));
+    }
+
+    #[test]
+    fn a_copy_that_moved_since_the_plan_has_nothing_sent() {
+        let (_dir, weave) = made(&[]);
+        let plan = acts_of(&weave, &[ActKind::Remote]);
+        let a = weave.dir.join("a");
+        git(
+            &a,
+            &["update-ref", "refs/remotes/origin/over", "refs/x/two"],
+        );
+        let went = weave.writer().write(&plan, &weave.typed("write")).this;
+        assert!(matches!(went, Err(NotWritten::Moved(_))), "{went:?}");
+        assert!(!plan.afterwards().iter().any(|it| weave.is_done(&it.act)));
+    }
+
+    /// Git moves the copy of no branch the refspec leaves out, so what is planned
+    /// next starts from an old one, or from none.
+    #[test]
+    fn a_branch_whose_copy_git_does_not_move_is_not_rewritten_a_second_time() {
+        let (_dir, weave) = made(&[]);
+        let a = weave.dir.join("a");
+        let covered = "+refs/heads/on:refs/remotes/origin/on";
+        git(&a, &["config", "remote.origin.fetch", covered]);
+        let apart = weave.commit("a", "apart");
+        let writer = weave.writer();
+        let ended = write(
+            &writer,
+            &weave,
+            &sends(&weave, "over", Sent::Over(apart.clone())),
+        );
+        assert_eq!(ended.owed().count(), 0);
+        let copy = weave.stands("a", "refs/remotes/origin/over");
+        assert_eq!(copy, Some(weave.commit("a", "three").to_string()));
+
+        let again = sends(&weave, "over", Sent::Over(weave.commit("a", "two")));
+        let told = why(&write(&writer, &weave, &again));
+        assert!(told[0].contains("stale info"), "{told:?}");
+        assert_eq!(weave.origin_has("a", "over"), Some(apart.to_string()));
+
+        let made = sends(&weave, "made", Sent::OnTop(apart));
+        assert_eq!(write(&writer, &weave, &made).owed().count(), 0);
+        for to in [Sent::Over(weave.commit("a", "two")), Sent::Gone] {
+            let now = writer.snapshot();
+            let refused = planned::<CommitId>(&now, &|_, mut draft: Draft<_>| {
+                let at = weave.at_origin("a", "made");
+                draft.sends(at, to.clone(), "type it", Vec::new());
+                Ok(Planned::Plan(draft))
+            });
+            match refused.unwrap() {
+                Planned::Refused(why) => assert!(why.contains("fetch refspec"), "{why}"),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// The copy tells of the repository it was fetched from, and the lease holds
+    /// the other one to it.
+    #[test]
+    fn a_remote_that_is_pushed_to_elsewhere_loses_nothing_there() {
+        let (_dir, weave) = made(&[]);
+        let (a, other) = (weave.dir.join("a"), weave.origin("other"));
+        std::fs::create_dir(&other).unwrap();
+        git(&other, &["init", "-q", "--bare", "--template="]);
+        git(
+            &a,
+            &[
+                "push",
+                "-q",
+                "../remotes/other",
+                "refs/x/two:refs/heads/over",
+            ],
+        );
+        git(&a, &["config", "remote.origin.pushurl", "../remotes/other"]);
+        let writer = weave.writer();
+        let apart = weave.commit("a", "apart");
+        let told = why(&write(
+            &writer,
+            &weave,
+            &sends(&weave, "over", Sent::Over(apart)),
+        ));
+        assert!(told[0].contains("stale info"), "{told:?}");
+        let two = weave.commit("a", "two").to_string();
+        assert_eq!(weave.origin_has("other", "over"), Some(two));
+
+        let three = weave.commit("a", "three");
+        let made = sends(&weave, "made", Sent::OnTop(three.clone()));
+        assert_eq!(write(&writer, &weave, &made).owed().count(), 0);
+        let copy = weave.stands("a", "refs/remotes/origin/made");
+        assert_eq!(copy, Some(three.to_string()));
+        assert_eq!(weave.origin_has("a", "made"), None);
+    }
+
+    /// Git moves the copy with the first answer, whatever the second one is.
+    #[test]
+    fn a_no_of_one_of_two_places_a_remote_is_pushed_to_is_told() {
+        let (_dir, weave) = made(&[]);
+        let (a, other) = (weave.dir.join("a"), weave.origin("other"));
+        std::fs::create_dir(&other).unwrap();
+        git(&other, &["init", "-q", "--bare", "--template="]);
+        git(
+            &a,
+            &[
+                "push",
+                "-q",
+                "../remotes/other",
+                "refs/x/apart:refs/heads/on",
+            ],
+        );
+        for url in ["../remotes/a", "../remotes/other"] {
+            git(&a, &["remote", "set-url", "--add", "--push", "origin", url]);
+        }
+        let two = weave.commit("a", "two");
+        let plan = sends(&weave, "on", Sent::OnTop(two.clone()));
+        let told = why(&write(&weave.writer(), &weave, &plan));
+        assert!(told[0].contains("[rejected]"), "{told:?}");
+        let copy = weave.stands("a", "refs/remotes/origin/on");
+        assert_eq!(copy, Some(two.to_string()));
+    }
+
+    #[test]
+    fn a_commit_at_a_remote_is_no_other_remotes() {
+        let (_dir, weave) = made(&[]);
+        let a = weave.dir.join("a");
+        git(&a, &["remote", "add", "origin/other", "../remotes/a"]);
+        let copy = "refs/remotes/origin/other/on";
+        git(&a, &["update-ref", copy, "refs/x/apart"]);
+        let remotes = weave.writer().remotes;
+        let has = |remote: &str, commit: &str| {
+            let remote = crate::vcs::RemoteHandle::new(remote);
+            let commit = weave.commit("a", commit);
+            remotes.has(&weave.store("a"), &remote, &commit).unwrap()
+        };
+        assert!(has("origin/other", "apart") && !has("origin", "apart"));
+        assert!(has("origin", "one") && has("origin", "three"));
+        assert!(!has("origin/other", "one"));
+    }
+
+    #[test]
+    fn a_tool_that_is_missing_or_fails_is_named_and_what_comes_after_it_goes_on() {
+        let (_dir, weave) = made(&[]);
+        let plan = weave.plan(|draft| {
+            let mut missing = weave.tool("missing");
+            missing.program = "no-such-tool".to_owned();
+            let mut fails = weave.tool("fails");
+            fails.args = vec!["no-such-command".to_owned()];
+            for tool in [missing, fails, weave.tool("last")] {
+                draft.runs(tool, "type it", Vec::new());
+            }
+        });
+        let ended = write(&weave.writer(), &weave, &plan);
+        let told = why(&ended);
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert_eq!(told[0], "no-such-tool isn't on PATH");
+        assert!(told[1].starts_with("git ended with"), "{told:?}");
+        assert_eq!(weave.ran(), ["last"]);
+        let said = ended.owed().next().unwrap().to_string();
+        assert!(
+            said.contains("not done") && said.contains("`type it`"),
+            "{said}"
+        );
+
+        assert_eq!(weave.entry_files().len(), 1);
+        weave.writer().told(&ended).unwrap();
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn what_depends_on_a_change_that_was_left_is_not_done() {
+        let (_dir, weave) = made(&[]);
+        let writer = weave.writer();
+        let run = writer.run();
+        let of = Thing::Ref(weave.branch("a", "moves"));
+        let told = |became| {
+            let thing = of.clone();
+            [Told { thing, became }]
+        };
+        let asks = |of: &Thing, told: &[Told]| run.stands_on(&Ground::Written(of.clone()), told);
+        assert_eq!(asks(&of, &told(Became::Written)), Ok(()));
+        assert_eq!(asks(&of, &told(Became::AlreadySo)), Ok(()));
+        let left = told(Became::Left("somebody was there".to_owned()));
+        assert!(asks(&of, &left).unwrap_err().contains("somebody was there"));
+        assert_eq!(asks(&Thing::Ref(weave.branch("a", "goes")), &left), Ok(()));
+    }
+
+    /// The word comes while the first tool runs, which ends by it.
+    #[test]
+    fn what_a_person_stops_is_named_at_once_with_all_that_comes_after_it() {
+        let (_dir, weave) = made(&[]);
+        let runs = Cell::new(false);
+        let watch = Before(|what: &str| runs.set(runs.get() || what == "run a tool"));
+        let writer = Writer {
+            stopped: &|| runs.get(),
+            ..weave.watched(&watch)
+        };
+        let plan = weave.plan(|draft| {
+            let mut stopped = weave.tool("stopped");
+            stopped.args = vec!["no-such-command".to_owned()];
+            draft.runs(stopped, "type it", Vec::new());
+            weave.sample_acts(ActKind::ALL, draft);
+        });
+        let ended = write(&writer, &weave, &plan);
+        assert_eq!(why(&ended), vec!["it was stopped"; plan.afterwards().len()]);
+        assert!(!plan.afterwards().iter().any(|it| {
+            let Does::Tool(tool) = &it.act.does else {
+                return weave.is_done(&it.act);
+            };
+            weave.ran().contains(tool.args.last().unwrap())
+        }));
+    }
+
+    /// Else a kill among them would leave some that nobody ever names.
+    #[test]
+    fn nothing_is_done_afterwards_that_cannot_be_noted_first() {
+        let (_dir, weave) = made(&[]);
+        let beside = || crate::liveness::beside(&weave.entry_files()[0]);
+        let watch = Before(|what: &str| {
+            if what == "say that it goes on" {
+                std::fs::create_dir(beside()).unwrap();
+            }
+        });
+        let plan = acts_of(&weave, ActKind::ALL);
+        let ended = write(&weave.watched(&watch), &weave, &plan);
+        let told = why(&ended);
+        assert_eq!(told.len(), plan.afterwards().len());
+        assert!(
+            told.iter().all(|why| why.contains("can't be noted")),
+            "{told:?}"
+        );
+        assert!(!plan.afterwards().iter().any(|it| weave.is_done(&it.act)));
+        std::fs::remove_dir(beside()).unwrap();
+        let named = weave.next(&weave.writer()).before;
+        assert_eq!(named[0].owed().count(), plan.afterwards().len());
+    }
+
+    /// The branch goes with the log of its copy, and nothing else had the commit.
+    #[test]
+    fn a_commit_a_remote_lost_can_still_be_had_here() {
+        for storage in crate::git::ref_storages() {
+            let (_dir, weave) = made(storage);
+            let a = weave.dir.join("a");
+            let tree = git(&a, &["rev-parse", "refs/x/one^{tree}"]);
+            let only = git(&a, &["commit-tree", "-m", "only there", &tree]);
+            git(
+                &a,
+                &["push", "-q", "origin", &format!("{only}:refs/heads/lone")],
+            );
+            let ended = write(&weave.writer(), &weave, &sends(&weave, "lone", Sent::Gone));
+            assert_eq!(ended.owed().count(), 0);
+            assert_eq!(weave.origin_has("a", "lone"), None);
+            assert_eq!(weave.stands("a", "refs/remotes/origin/lone"), None);
+            git(&a, &["gc", "-q", "--prune=now"]);
+            git(&a, &["cat-file", "-e", &only]);
+        }
+    }
+}
