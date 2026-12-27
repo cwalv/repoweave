@@ -3,7 +3,7 @@
 //! can move them.
 
 use super::{CommitId, VcsError};
-use crate::whose::change::{RefAt, StoreAt};
+use crate::whose::change::{CheckoutAt, RefAt, StoreAt};
 use crate::writer::effects::Numbered;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -85,11 +85,13 @@ pub trait RefWrites: StandingRefs {
 
     /// Have the VCS lock every ref in `moves`, find each where its move says it
     /// is, and ask whoever may refuse. `why` goes into the log of each ref,
-    /// where [`StandingRefs::logged`] finds the run it names.
+    /// where [`StandingRefs::logged`] finds the run it names. It is run in the
+    /// checkout `within`, where one of the refs is checked out.
     fn prepare(
         &self,
         by: &Numbered,
         store: &StoreAt,
+        within: Option<&CheckoutAt>,
         moves: &[RefMove],
         why: &str,
     ) -> Result<Box<dyn PreparedRefs>, VcsError>;

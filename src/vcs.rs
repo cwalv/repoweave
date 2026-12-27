@@ -19,6 +19,7 @@ mod advice;
 mod backup_read;
 mod bring;
 mod capability;
+mod checkouts;
 mod handle;
 mod history;
 mod integrate;
@@ -48,6 +49,7 @@ pub use capability::{
     MergeDriver, NestedCheckouts, NestedFrom, NestedGoes, NestedStore, Placed, Placer, Placing,
     ProjectStore, RegistrationRepair, Removed, Repaired,
 };
+pub use checkouts::{Paths, ReadsCheckouts, Stand, Tracked, WritesCheckouts};
 pub use handle::{Checkout, CheckoutOps, Identity, Staging, Store, StoreId, StoreOps};
 pub use history::{
     Annotation, CommitInfo, ContentAt, History, Range, Relation, Spelled, SpelledBy,

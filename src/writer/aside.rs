@@ -32,6 +32,23 @@ impl Aside {
         }
     }
 
+    /// That of all the files of the checkout at `root`.
+    pub(super) fn within(root: &Path, id: &str) -> Self {
+        Self::beside(&root.join(PREFIX), id)
+    }
+
+    /// The place of what was taken to `text`.
+    pub(super) fn stood_at(text: &Path) -> Option<PathBuf> {
+        let is_aside = |at: &&Path| {
+            let name = at.file_name().and_then(|name| name.to_str());
+            name.and_then(|name| name.strip_prefix(PREFIX))
+                .is_some_and(is_id)
+        };
+        let aside = text.ancestors().find(is_aside)?;
+        let name = text.strip_prefix(aside.join("old")).ok()?;
+        Some(aside.parent()?.join(name))
+    }
+
     pub(super) fn new_texts(&self) -> PathBuf {
         self.dir.join("new")
     }
@@ -87,10 +104,12 @@ impl Side for Content {
 }
 
 /// Who may write under a name while a run is at it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Writes {
     OnlyRwv,
     APerson,
+    /// A person and their VCS, among the files of the checkout at this root.
+    InCheckout(PathBuf),
 }
 
 /// One name on its way from a side to the other.
@@ -240,8 +259,9 @@ impl<'s, S: Side> Swap<'s, S> {
     fn take(&self, effects: &Effects<'_>, side: &S, aside: &Path) -> Result<(), String> {
         self.is_still(side)?;
         effects
-            .make("take what stands aside", |by| {
-                disk::take(by, &self.at, aside)
+            .make("take what stands aside", |by| match &self.writes {
+                Writes::InCheckout(root) => disk::take_from(by, &self.at, aside, root),
+                _ => disk::take(by, &self.at, aside),
             })
             .map_err(|e| format!("{e:#}"))
     }
@@ -259,8 +279,9 @@ impl<'s, S: Side> Swap<'s, S> {
     }
 
     fn put(&self, effects: &Effects<'_>, aside: &Path, went: Option<&Path>) -> Result<(), String> {
-        effects.make("put it in its place", |by| {
-            disk::put(by, aside, &self.at, went)
+        effects.make("put it in its place", |by| match &self.writes {
+            Writes::InCheckout(_) => disk::put_into(by, aside, &self.at),
+            _ => disk::put(by, aside, &self.at, went),
         })
     }
 }

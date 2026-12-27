@@ -3,13 +3,15 @@
 
 #[cfg(test)]
 pub(crate) mod sample {
-    use crate::git::{git_command_in_test, git_vcs, ref_writes, remote_writes};
+    use crate::git::{checkouts, git_command_in_test, git_vcs, ref_writes, remote_writes};
     use crate::naming::{ProjectName, WorkweaveName};
     #[cfg(unix)]
     use crate::path_spelling::CanonicalPath;
     use crate::plan::afterwards::{Act, Does, Ground, Sent, Tool};
     use crate::plan::snapshot::Snapshot;
-    use crate::plan::{planned, Bytes, Change, Content, Draft, FileAt, LeadsTo, Plan, Planned};
+    use crate::plan::{
+        planned, Bytes, Change, Content, Draft, FileAt, LeadsTo, OfCheckout, Plan, Planned,
+    };
     use crate::state_file::StateFile;
     use crate::vcs::{CommitId, RawRefName, RemoteHandle, Vcs};
     use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, RemoteBranchAt, StoreAt};
@@ -39,7 +41,7 @@ pub(crate) mod sample {
             }
         };
     }
-    kinds!(Kind of Change: Ref, File);
+    kinds!(Kind of Change: Ref, File, Checkout);
     kinds!(ActKind of Does: Tool, Remote);
 
     pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
@@ -60,6 +62,21 @@ pub(crate) mod sample {
     pub(crate) struct Weave {
         pub(crate) dir: PathBuf,
     }
+
+    /// The files of the workweave's checkout before and after its sample, as
+    /// paths with their texts.
+    pub(crate) const FILES: [&[(&str, &str)]; 2] = [
+        &[
+            ("changes", "old\n"),
+            ("goes/deep/it", "was here\n"),
+            ("stays", "stays\n"),
+        ],
+        &[
+            ("changes", "new\n"),
+            ("made/deep/it", "made\n"),
+            ("stays", "stays\n"),
+        ],
+    ];
 
     pub(crate) const CLONES: [&str; 3] = ["a", "b", "c"];
 
@@ -91,6 +108,9 @@ pub(crate) mod sample {
                     git(&at, &["branch", branch, &format!("refs/x/{stands}")]);
                 }
                 git(&at, &["tag", "-a", "-m", "tag", "tag", "refs/x/one"]);
+                if clone == "a" {
+                    weave.make_member();
+                }
                 git(&at, &["pack-refs", "--all"]);
                 let listed = [
                     "for-each-ref",
@@ -109,6 +129,91 @@ pub(crate) mod sample {
             std::os::unix::fs::symlink("changes", weave.note("link")).unwrap();
             weave.mark();
             weave
+        }
+
+        /// A checkout of the first clone in the workweave, on a branch with one
+        /// commit for the next command after each side of the sample.
+        fn make_member(&self) {
+            let member = self.member().0;
+            let at = member.to_str().unwrap();
+            let add = ["worktree", "add", "-q", "-b", "member", at, "refs/x/apart"];
+            git(&self.dir.join("a"), &add);
+            for (files, name) in FILES.iter().zip(["before", "after"]) {
+                git(&member, &["rm", "-r", "-q", "."]);
+                for (path, text) in *files {
+                    let path = member.join(path);
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(path, text).unwrap();
+                }
+                git(&member, &["add", "."]);
+                git(&member, &["commit", "-q", "-m", name]);
+                git(&member, &["update-ref", &format!("refs/x/{name}"), "HEAD"]);
+                std::fs::write(member.join("next"), "next\n").unwrap();
+                git(&member, &["add", "next"]);
+                git(&member, &["commit", "-q", "-m", "next"]);
+                let next = format!("refs/x/next-{name}");
+                git(&member, &["update-ref", &next, "HEAD"]);
+                git(
+                    &member,
+                    &["reset", "-q", "--hard", &format!("refs/x/{name}")],
+                );
+            }
+            git(&member, &["reset", "-q", "--hard", "refs/x/before"]);
+        }
+
+        pub(crate) fn member(&self) -> CheckoutAt {
+            CheckoutAt(self.seat().join("member"))
+        }
+
+        pub(crate) fn members_branch(&self) -> BranchAt {
+            BranchAt {
+                store: self.store("a"),
+                branch: RawRefName::new("member"),
+            }
+        }
+
+        /// Whether the text at `path` in the member is that of the side `n`.
+        pub(crate) fn file_is(&self, path: &str, n: usize) -> bool {
+            let is = |(at, _): &&(&str, &str)| *at == path;
+            let expected = FILES[n].iter().find(is).map(|(_, text)| (*text).to_owned());
+            std::fs::read_to_string(self.member().0.join(path)).ok() == expected
+        }
+
+        fn member_stands(&self, it: &OfCheckout) -> Side {
+            let index = git(&self.member().0, &["ls-files", "-s"]);
+            let index: Vec<_> = index
+                .lines()
+                .filter(|line| !line.ends_with("\tnext"))
+                .collect();
+            let tip = self.stands("a", "refs/heads/member").unwrap();
+            let is_at = |n: usize| {
+                let listed: Vec<_> = it
+                    .side(n)
+                    .into_iter()
+                    .filter_map(|(path, side)| {
+                        side.map(|side| format!("{} {} 0\t{path}", side.mode, side.id))
+                    })
+                    .collect();
+                let others =
+                    |line: &&&str| !it.paths.contains_key(line.split_once('\t').unwrap().1);
+                let ends = [&it.branch.from, &it.branch.to];
+                let name = ["before", "after"]
+                    .into_iter()
+                    .find(|name| self.commit("a", name) == *ends[n]);
+                let next = name.map(|name| self.commit("a", &format!("next-{name}")));
+                let on = |commit: &CommitId| tip == commit.as_str();
+                // One that is taken back leads the other way.
+                let side = usize::from(name == Some("after"));
+                (on(ends[n]) || next.as_ref().is_some_and(on))
+                    && it.paths.keys().all(|path| self.file_is(path, side))
+                    && listed.iter().all(|line| index.contains(&line.as_str()))
+                    && index.len() == listed.len() + index.iter().filter(others).count()
+            };
+            match (is_at(0), is_at(1)) {
+                (true, _) => Side::From,
+                (_, true) => Side::To,
+                _ => Side::Neither(Some(format!("{tip} {index:?}"))),
+            }
         }
 
         /// The workweave of the weave. Were its marker gone, the walk from it
@@ -136,6 +241,14 @@ pub(crate) mod sample {
             FileAt::Own(marker.only_rwv_writes().unwrap())
         }
 
+        /// What `git worktree repair` does once a weave was moved or copied.
+        pub(crate) fn link_member(&self) {
+            let member = self.member().0.join(".git");
+            let record = self.store("a").0.join("worktrees/member");
+            std::fs::write(&member, format!("gitdir: {}\n", record.display())).unwrap();
+            std::fs::write(record.join("gitdir"), format!("{}\n", member.display())).unwrap();
+        }
+
         /// The same at `dir`, where no file yet says where it stands.
         pub(crate) fn copied(&self, dir: &Path) -> Weave {
             copy(&self.dir, dir);
@@ -143,6 +256,7 @@ pub(crate) mod sample {
                 dir: dir.to_path_buf(),
             };
             copied.mark();
+            copied.link_member();
             copied
         }
 
@@ -316,6 +430,10 @@ pub(crate) mod sample {
                         #[cfg(unix)]
                         draft.writes(self.file("link"), Some(Content::Link("goes".into())));
                     }
+                    Kind::Checkout => {
+                        let after = self.commit("a", "after");
+                        draft.brings(self.member(), self.members_branch(), after);
+                    }
                 }
             }
         }
@@ -342,6 +460,10 @@ pub(crate) mod sample {
                         std::fs::remove_file(at).unwrap();
                     }
                     std::fs::write(at, "a person's").unwrap();
+                    true
+                }
+                Change::Checkout(it) => {
+                    std::fs::write(it.at.0.join("changes"), "a person's").unwrap();
                     true
                 }
             }
@@ -379,6 +501,7 @@ pub(crate) mod sample {
                         };
                         (said(&now), said(&it.sides.from), said(&it.sides.to))
                     }
+                    Change::Checkout(it) => return self.member_stands(it),
                 };
                 match now {
                     now if now == from => Side::From,
@@ -402,6 +525,7 @@ pub(crate) mod sample {
                 untouched: VCS.get_or_init(git_vcs).untouched(),
                 refs: ref_writes(),
                 remotes: remote_writes(),
+                files: checkouts(),
                 watch,
                 stopped: &|| false,
             }
@@ -455,6 +579,17 @@ pub(crate) mod sample {
                     let stands = std::fs::read(at.path()).unwrap_or_default();
                     let next = Bytes([&stands[..], b"+"].concat());
                     draft.writes(at, Some(Content::Text(next)));
+                }
+                let member = self.stands("a", "refs/heads/member").unwrap();
+                for of in ["before", "after"] {
+                    let ends = [of.to_owned(), format!("next-{of}")];
+                    let [stands, next] = ends.map(|name| self.commit("a", &name));
+                    let to = match member {
+                        _ if member == stands.as_str() => next,
+                        _ if member == next.as_str() => stands,
+                        _ => continue,
+                    };
+                    draft.brings(self.member(), self.members_branch(), to);
                 }
                 Ok(Planned::Plan(draft))
             };
@@ -512,7 +647,8 @@ pub(crate) mod sample {
 
         /// The folders aside, wherever a sample has a file.
         pub(crate) fn asides(&self) -> Vec<PathBuf> {
-            let folders = [self.dir.join("notes"), self.seat()];
+            let record = self.store("a").0.join("worktrees/member");
+            let folders = [self.dir.join("notes"), self.seat(), self.member().0, record];
             let all = folders.iter().flat_map(std::fs::read_dir).flatten();
             let mut all: Vec<_> = all.map(|entry| entry.unwrap().path()).collect();
             all.retain(|at| {
@@ -533,7 +669,7 @@ pub(crate) mod sample {
         pub(crate) fn left_by_git(&self) -> Vec<PathBuf> {
             let mut files = below(&self.dir);
             files.retain(|file| {
-                file.extension().is_some_and(|e| e == "lock")
+                file.extension().is_some_and(|e| e == "lock") && !is_ours(file)
                     || file
                         .file_name()
                         .is_some_and(|name| name == "packed-refs.new")
@@ -546,12 +682,20 @@ pub(crate) mod sample {
             let mut files = below(&self.dir);
             files.retain(|file| {
                 let name = file.file_name().unwrap().to_string_lossy();
-                name == CLAIM || name.contains(".tmp.") || name.ends_with(".running")
+                name == CLAIM
+                    || name.contains(".tmp.")
+                    || name.ends_with(".running")
+                    || is_ours(file)
             });
             files.extend(self.entry_files());
             files.extend(self.asides());
             files
         }
+    }
+
+    fn is_ours(lock: &Path) -> bool {
+        lock.extension().is_some_and(|e| e == "lock")
+            && std::fs::read(lock).is_ok_and(|text| text.starts_with(b"rwv "))
     }
 
     fn name_of(at: &RefAt) -> String {

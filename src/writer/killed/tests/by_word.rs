@@ -4,7 +4,7 @@
 mod tests {
     use super::super::*;
     use crate::writer::entry::{DIR as ENTRIES, VERSION};
-    use crate::writer::{ByWord, Kept, Stays};
+    use crate::writer::{ByWord, Kept, Part, Stays};
 
     type Entry = serde_json::Value;
 
@@ -62,6 +62,10 @@ mod tests {
             let text = std::fs::read_to_string(weave.note(note)).ok();
             stands.push(format!("{note} {text:?}"));
         }
+        for path in ["changes", "made/deep/it", "goes/deep/it"] {
+            let text = std::fs::read_to_string(weave.member().0.join(path)).ok();
+            stands.push(format!("the member's {path} {text:?}"));
+        }
         stands
     }
 
@@ -84,11 +88,14 @@ mod tests {
             let weave = &case.weave;
             let (id, stands) = (id_of(weave), all_that_stands(weave));
             let stuck = weave.next(&weave.writer()).this.unwrap_err().to_string();
+            let parts = weave.writer().open().unwrap().entries[0].parts();
             let ended = stays(weave.writer().end_by_word(&id).unwrap());
             assert_eq!(all_that_stands(weave), stands);
 
             let told = &ended.was.as_ref().unwrap().told;
-            assert_eq!(told.len(), case.changes.len());
+            let things: Vec<Thing> = parts.iter().map(Part::thing).collect();
+            assert!(things.len() > case.changes.len());
+            assert!(told.iter().map(|told| &told.thing).eq(&things));
             let left = |change: &Change| {
                 let told = told.iter().find(|told| told.thing == change.thing());
                 matches!(told.unwrap().became, Became::Left(_))
@@ -101,12 +108,16 @@ mod tests {
                     "{change}: {side:?}"
                 );
             }
+            let is_left = |part: &&Part| {
+                let told = told.iter().find(|told| told.thing == part.thing());
+                matches!(told.unwrap().became, Became::Left(_))
+            };
             for said in [stuck, ended.to_string()] {
                 assert!(said.contains(&id), "{said}");
-                for change in case.changes.iter().filter(|change| left(change)) {
-                    let (from, to) = change.sides();
+                for part in parts.iter().filter(is_left) {
+                    let (from, to) = part.sides();
                     let was_to = format!("it was to go from {from} to {to}");
-                    assert!(said.contains(&change.thing().to_string()), "{said}");
+                    assert!(said.contains(&part.thing().to_string()), "{said}");
                     assert!(said.contains(&was_to), "{said}");
                 }
                 assert!(

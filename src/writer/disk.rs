@@ -8,6 +8,7 @@ use crate::plan::{afterwards::Tool, Content};
 use crate::symlink::{self, LinkTarget};
 use crate::tool_program::ToolProgram;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -145,10 +146,22 @@ pub(super) fn finish_aside(_: &Numbered, old: &Path) -> std::io::Result<()> {
 
 /// What is still in it stays, and the folder with that.
 pub(super) fn remove_aside(_: &Numbered, dir: &Path, folders: [&Path; 2]) {
-    let emptied = folders.map(|folder| std::fs::remove_dir(folder).is_ok() || !folder.is_dir());
+    let emptied = folders.map(|folder| {
+        remove_empty_below(folder);
+        std::fs::remove_dir(folder).is_ok() || !folder.is_dir()
+    });
     if emptied == [true, true] {
         let _ = std::fs::remove_file(dir.join(IGNORES));
         let _ = std::fs::remove_dir(dir);
+    }
+}
+
+fn remove_empty_below(folder: &Path) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            remove_empty_below(&entry.path());
+            let _ = std::fs::remove_dir(entry.path());
+        }
     }
 }
 
@@ -210,6 +223,80 @@ pub(super) fn take(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()>
     std::fs::rename(at, aside)?;
     sync_folder_of(aside)?;
     sync_folder_of(at)
+}
+
+/// [`take`] of a file in the checkout at `root`, where a folder goes with its
+/// last file as it does in git. Many are taken, so whoever needs them on the
+/// disk asks for that once.
+pub(super) fn take_from(_: &Numbered, at: &Path, aside: &Path, root: &Path) -> std::io::Result<()> {
+    if exists(aside)? {
+        durable_file::remove_named(aside)?;
+    }
+    if let Some(folder) = aside.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::rename(at, aside)?;
+    let folders = at.ancestors().skip(1).take_while(|folder| *folder != root);
+    for folder in folders {
+        if std::fs::remove_dir(folder).is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// [`put`] of a file with the mode it has, in the folders it needs.
+pub(super) fn put_into(_: &Numbered, aside: &Path, at: &Path) -> Result<(), String> {
+    let folder = at.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(folder).map_err(|e| format!("{e:#}"))?;
+    durable_file::move_where_nothing_stands(aside, at).map_err(|e| said(&e))
+}
+
+/// Have everything written so far on the disk, where the platform has one call
+/// for it.
+pub(super) fn flush(_: &Numbered) {
+    #[cfg(unix)]
+    if !crate::test_pause::fsync_skipped() {
+        nix::unistd::sync();
+    }
+}
+
+/// The bytes of a file or a link by their digest, `None` where nothing stands.
+pub(super) fn digest_at(at: &Path) -> Result<Option<String>, String> {
+    let said = |e: std::io::Error| format!("{e:#}");
+    let meta = match at.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&e.kind()) => {
+            return Ok(None)
+        }
+        Err(e) => return Err(said(e)),
+    };
+    let mut hash = Sha256::new();
+    let kind = if meta.is_symlink() {
+        let to = std::fs::read_link(at).map_err(said)?;
+        hash.update(to.as_os_str().as_encoded_bytes());
+        "link"
+    } else if meta.is_file() {
+        let mut file = std::fs::File::open(at).map_err(said)?;
+        std::io::copy(&mut file, &mut hash).map_err(said)?;
+        match is_program(&meta) {
+            true => "program",
+            false => "file",
+        }
+    } else {
+        return Err("what stands there is neither a file nor a link".to_owned());
+    };
+    Ok(Some(format!("{kind} {:x}", hash.finalize())))
+}
+
+#[cfg(unix)]
+fn is_program(meta: &std::fs::Metadata) -> bool {
+    std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o100 != 0
+}
+
+#[cfg(not(unix))]
+fn is_program(_: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// Lay a copy of what stands at `at` aside.

@@ -4,13 +4,14 @@
 use super::bracket::process_birth;
 use super::records::FALLBACK_IDENTITY;
 use super::untouched::refs;
-use super::{git_command, remote_tracking, GitVcs, RwvRef, LOCAL_BRANCH_NAMESPACE};
+use super::{git_command, remote_tracking, topology, GitVcs, RwvRef, LOCAL_BRANCH_NAMESPACE};
 use crate::liveness;
+use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     CommitId, ListedRefs, Logged, PreparedRefs, Process, RawRefName, RefMove, RefWrites,
     StandingRefs, VcsError,
 };
-use crate::whose::change::{BranchAt, RefAt, StoreAt};
+use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt};
 use crate::writer::effects::Numbered;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -174,13 +175,14 @@ impl RefWrites for GitVcs {
     ) -> Result<Box<dyn PreparedRefs>, VcsError> {
         let log = log_of_entries();
         let update = format!("update {log}\0{id}\0\0");
-        prepared(store, &[log], update, "rwv", &FALLBACK_IDENTITY)
+        prepared(store, None, &[log], update, "rwv", &FALLBACK_IDENTITY)
     }
 
     fn prepare(
         &self,
         _: &Numbered,
         store: &StoreAt,
+        within: Option<&CheckoutAt>,
         moves: &[RefMove],
         why: &str,
     ) -> Result<Box<dyn PreparedRefs>, VcsError> {
@@ -202,7 +204,7 @@ impl RefWrites for GitVcs {
             };
             names.push(name);
         }
-        prepared(store, &names, updates, why, &[])
+        prepared(store, within, &names, updates, why, &[])
     }
 
     fn ended(&self, process: &Process) -> bool {
@@ -227,14 +229,26 @@ impl RefWrites for GitVcs {
 /// `updates` prepared by a git that has locked the refs `names`.
 fn prepared(
     store: &StoreAt,
+    within: Option<&CheckoutAt>,
     names: &[String],
     updates: String,
     why: &str,
     identity: &[(&str, &str)],
 ) -> Result<Box<dyn PreparedRefs>, VcsError> {
     let removes = updates.split('\0').any(|word| word.starts_with("delete "));
-    let locks = locks_of(&store.0, names, removes);
-    let mut transaction = Transaction::start(store.0.clone(), why, locks, identity)?;
+    let stands = |at: &&CheckoutAt| at.0.is_dir();
+    let run_in = match within.filter(stands) {
+        Some(at) => at.0.clone(),
+        None => refs::where_a_person_types(&store.0)?,
+    };
+    let of = topology::of(&run_in)?;
+    if CanonicalPath::of(&of.common_dir) != CanonicalPath::of(&store.0) {
+        // The checkout of a weave that was copied still leads to the first.
+        let why = format!("it's no checkout of {store}, by its own .git");
+        return Err(VcsError::unreadable(&run_in, why));
+    }
+    let locks = locks_of(&store.0, &of.git_dir, names, removes);
+    let mut transaction = Transaction::start(store.0.clone(), &run_in, why, locks, identity)?;
     transaction.say(format!("start\0{updates}prepare\0").as_bytes())?;
     transaction.hears("start: ok")?;
     transaction.hears("prepare: ok")?;
@@ -256,17 +270,20 @@ fn beside_what_stands(complaints: &str, locks: &[PathBuf]) -> String {
 }
 
 /// The files git makes to lock the refs `names`. It makes each so that it fails
-/// where one stands, so those that stand while it holds them are its own.
-fn locks_of(store: &Path, names: &[String], removes: bool) -> Vec<PathBuf> {
+/// where one stands, so those that stand while it holds them are its own. The
+/// HEAD of the checkout it runs in, whose own folder is `git_dir`, is among them
+/// where that leads to one of them; that of another checkout never is.
+fn locks_of(store: &Path, git_dir: &Path, names: &[String], removes: bool) -> Vec<PathBuf> {
+    let of_tables = |of: &Path| of.join("reftable").join("tables.list.lock");
     if store.join("reftable").is_dir() {
-        return vec![store.join("reftable").join("tables.list.lock")];
+        return vec![of_tables(store), of_tables(git_dir)];
     }
     let of_a_ref = |name: &String| store.join(format!("{name}.lock"));
     let mut locks: Vec<PathBuf> = names.iter().map(of_a_ref).collect();
-    let head = std::fs::read_to_string(store.join("HEAD")).ok();
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok();
     let head = head.as_deref().and_then(|head| head.strip_prefix("ref:"));
     if head.is_some_and(|head| names.iter().any(|name| name == head.trim())) {
-        locks.push(store.join("HEAD.lock"));
+        locks.push(git_dir.join("HEAD.lock"));
     }
     if removes {
         locks.push(store.join("packed-refs.lock"));
@@ -307,6 +324,7 @@ const ARGS: [&str; 7] = [
 impl Transaction {
     fn start(
         store: PathBuf,
+        run_in: &Path,
         why: &str,
         locks: Vec<PathBuf>,
         identity: &[(&str, &str)],
@@ -324,7 +342,7 @@ impl Transaction {
         let mut git = git
             .args(args)
             .env("RWV_WRITING", &us)
-            .current_dir(refs::where_a_person_types(&store)?)
+            .current_dir(run_in)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(complaints.try_clone().map_err(failed)?.into())

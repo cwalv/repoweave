@@ -2,17 +2,20 @@
 //! before the first change, gone once the run has ended. Then the store the
 //! run belongs to keeps its text, for as long as the VCS keeps the log it's in.
 
+use super::checkouts::OnDisk;
 use super::disk::FileSeen;
 use super::{Became, Way};
 use crate::plan::afterwards::{Act, AtRemote, Does, Sent, Tool};
-use crate::plan::{Between, Change, Content, FileAt, OfFile};
+use crate::plan::{Between, Change, Content, FileAt, OfCheckout, OfFile};
 use crate::state_file::OwnFile;
-use crate::vcs::{BackupName, CommitId, Process, RawRefName, RemoteHandle, RestorePointMark};
+use crate::vcs::{
+    BackupName, CommitId, Process, RawRefName, RemoteHandle, RestorePointMark, Tracked,
+};
 use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt};
 use crate::whose::change::{RemoteBranchAt, RootAt, StoreAt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -35,6 +38,8 @@ pub struct Entry {
     pub(crate) kept_in: PathBuf,
     #[serde(with = "spelled")]
     pub(crate) changes: Vec<Change>,
+    /// Of each checkout among them, in their order.
+    pub(super) on_disk: Vec<OnDisk>,
     /// For a person reading it, as the plan printed them.
     pub(crate) relies_on: Vec<String>,
     pub(crate) left: Vec<String>,
@@ -57,7 +62,7 @@ pub(super) struct How {
     pub(super) way: Way,
     /// What closed the way on, where it went back.
     pub(super) why: Vec<String>,
-    /// Of each change, in their order.
+    /// Of each part of the changes, in their order.
     pub(super) became: Vec<Became>,
     /// Branches of others that stand on a commit this took a ref back from.
     pub(super) others_on_it: Vec<String>,
@@ -182,6 +187,14 @@ enum Spelled {
         to: Option<Content>,
         mode: Option<u32>,
     },
+    Checkout {
+        checkout: PathBuf,
+        store: PathBuf,
+        branch: RawRefName,
+        from: CommitId,
+        to: CommitId,
+        paths: BTreeMap<String, [Option<Tracked>; 2]>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,6 +245,16 @@ impl From<Change> for Spelled {
                     mode,
                 }
             }
+            Change::Checkout(OfCheckout { at, branch, paths }) => {
+                return Self::Checkout {
+                    checkout: at.0,
+                    store: branch.at.store.0,
+                    branch: branch.at.branch,
+                    from: branch.from,
+                    to: branch.to,
+                    paths,
+                }
+            }
             Change::Ref(it) => it,
         };
         let (from, to) = (it.from, it.to);
@@ -279,6 +302,22 @@ impl From<Spelled> for Change {
                 let at = at.into();
                 let sides = Between { at, from, to };
                 return Self::File(OfFile { sides, mode });
+            }
+            Spelled::Checkout {
+                checkout,
+                store,
+                branch,
+                from,
+                to,
+                paths,
+            } => {
+                let store = StoreAt(store);
+                let at = BranchAt { store, branch };
+                return Self::Checkout(OfCheckout {
+                    at: CheckoutAt(checkout),
+                    branch: Between { at, from, to },
+                    paths,
+                });
             }
             Spelled::Branch {
                 store,
@@ -480,6 +519,11 @@ impl Entry {
                 }
                 Change::File(it)
             }
+            Change::Checkout(mut it) => {
+                it.at.0 = spelled(it.at.0);
+                it.branch.at.store.0 = spelled(it.branch.at.store.0);
+                Change::Checkout(it)
+            }
             Change::Ref(it) => {
                 let store = StoreAt(spelled(it.at.store().0.clone()));
                 Change::Ref(Between {
@@ -494,8 +538,13 @@ impl Entry {
             }
             held
         };
+        let on_disk = |mut on_disk: OnDisk| {
+            on_disk.index = spelled(on_disk.index);
+            on_disk
+        };
         Self {
             head: self.head.with_paths(spelled),
+            on_disk: self.on_disk.into_iter().map(on_disk).collect(),
             who: Who {
                 workspace: spelled(self.who.workspace),
                 ..self.who
@@ -809,6 +858,7 @@ mod tests {
                 pid: 1,
             },
             kept_in: store().0,
+            on_disk: Vec::new(),
             changes,
             relies_on: vec!["something".to_owned()],
             left: Vec::new(),
@@ -879,6 +929,7 @@ mod tests {
         assert!(read.changes.iter().all(|change| match change {
             Change::Ref(it) => it.at.store().0 == there,
             Change::File(it) => it.sides.at.path().parent() == Some(moved),
+            Change::Checkout(it) => it.branch.at.store.0 == there,
         }));
         assert!(read.afterwards.iter().all(|act| match &act.does {
             Does::Tool(tool) => tool.dir == moved.join("web"),
@@ -932,9 +983,9 @@ mod tests {
         assert_eq!(newer.head.as_ref().unwrap().needs, entry().head.needs);
         assert!(newer.to_string().contains("in version 2"), "{newer}");
 
-        let kind = with(|entry| entry["changes"][0]["kind"] = "checkout".into());
+        let kind = with(|entry| entry["changes"][0]["kind"] = "hologram".into());
         assert!(kind.head.is_some());
-        assert!(kind.to_string().contains("checkout"), "{kind}");
+        assert!(kind.to_string().contains("hologram"), "{kind}");
 
         let field = with(|entry| entry["more"] = 1.into());
         assert!(field.head.is_some());

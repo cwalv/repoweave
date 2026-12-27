@@ -1,0 +1,275 @@
+//! A checkout's files and index, read and made with git's own tools. Paths go
+//! to git by its input and one after the other, never as patterns.
+
+use super::argv::GitArg;
+use super::nested::is_repository_folder;
+use super::untouched::{changed_between, Entry};
+use super::{topology, GitVcs, GITLINK};
+use crate::path_spelling::native_relative;
+use crate::vcs::{CommitId, Paths, ReadsCheckouts, Stand, Tracked, VcsError, WritesCheckouts};
+use crate::whose::change::{CheckoutAt, StoreAt};
+use crate::writer::effects::Numbered;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub fn checkouts() -> &'static dyn WritesCheckouts {
+    &GitVcs
+}
+
+impl ReadsCheckouts for GitVcs {
+    fn brings(
+        &self,
+        store: &StoreAt,
+        from: &CommitId,
+        to: &CommitId,
+    ) -> Result<BTreeMap<String, [Option<Tracked>; 2]>, VcsError> {
+        let refused = |path: &str, why| VcsError::unreadable(&store.0, format!("{path}: {why}"));
+        let tracked = |entry: Entry| Tracked {
+            mode: entry.mode,
+            id: entry.id,
+        };
+        let mut brings = BTreeMap::new();
+        for (path, sides) in changed_between(&store.0, from.as_str(), to.as_str())? {
+            if path.contains(char::REPLACEMENT_CHARACTER) {
+                return Err(refused(&path, "rwv can't write a name that isn't UTF-8"));
+            }
+            if sides.iter().flatten().any(|side| side.mode == GITLINK) {
+                return Err(refused(&path, "rwv can't move a submodule along yet"));
+            }
+            brings.insert(path, sides.map(|side| side.map(tracked)));
+        }
+        Ok(brings)
+    }
+
+    fn stand(&self, at: &CheckoutAt, paths: &Paths) -> Result<Stand, VcsError> {
+        let mut stand = Stand {
+            closed: closed(&at.0)?,
+            differ: BTreeMap::new(),
+        };
+        let mut noted = entries_in(&at.0, None)?;
+        let mut files = Paths::new();
+        for (path, side) in paths {
+            let on_disk = at.0.join(native_relative(path)).symlink_metadata();
+            let is_noted = match (noted.remove(path), side) {
+                (None, None) => true,
+                (Some(noted), Some(side)) => noted.entry.as_ref() == Some(side),
+                _ => false,
+            };
+            let why = if let Some(why) = self.in_the_way(at, path) {
+                why
+            } else if !is_noted {
+                "what is staged isn't what the commit has".to_owned()
+            } else if side.is_none() && on_disk.is_ok() {
+                "a file that git doesn't track stands there".to_owned()
+            } else {
+                files.extend(side.is_some().then(|| (path.clone(), side.clone())));
+                continue;
+            };
+            stand.differ.insert(path.clone(), why);
+        }
+        let changed = changed_since(&at.0, &files)?.into_iter();
+        stand
+            .differ
+            .extend(changed.map(|path| (path, "it was changed or removed".to_owned())));
+        Ok(stand)
+    }
+
+    fn in_the_way(&self, at: &CheckoutAt, path: &str) -> Option<String> {
+        let mut above = at.0.clone();
+        let path = native_relative(path);
+        let last = path.components().count();
+        for (n, name) in path.components().enumerate() {
+            above.push(name);
+            let there = above.symlink_metadata().ok()?;
+            let named = above.display();
+            if is_repository_folder(&above) {
+                return Some(format!("{named} is a repository"));
+            }
+            match (there.is_dir(), n + 1 == last) {
+                (true, true) => return Some(format!("{named} is a folder")),
+                (false, false) => return Some(format!("{named} is no folder")),
+                _ => {}
+            }
+        }
+        None
+    }
+}
+
+impl WritesCheckouts for GitVcs {
+    fn index_of(&self, at: &CheckoutAt) -> Result<PathBuf, VcsError> {
+        Ok(topology::of(&at.0)?.git_dir.join("index"))
+    }
+
+    fn lay(
+        &self,
+        _: &Numbered,
+        at: &CheckoutAt,
+        to: &CommitId,
+        paths: &Paths,
+        folder: &Path,
+    ) -> Result<(), VcsError> {
+        let index = OfItsOwn::with(&at.0, paths)?;
+        let inside = folder.strip_prefix(&at.0).unwrap_or(folder);
+        let inside = GitArg::from_path(inside, "folder")?;
+        let inside = inside.as_str().replace(std::path::MAIN_SEPARATOR, "/");
+        // Else git goes by the attributes of the commit the files stand at.
+        let attributes = format!("--attr-source={to}");
+        let prefix = format!("--prefix={inside}/");
+        let args = [&attributes, "checkout-index", "-z", "--stdin", &prefix];
+        let files = paths.iter().filter(|(_, side)| side.is_some());
+        let names: String = files.map(|(path, _)| format!("{path}\0")).collect();
+        index.git(&args, &at.0, names.as_bytes()).map(|_| ())
+    }
+
+    fn note_in(
+        &self,
+        _: &Numbered,
+        at: &CheckoutAt,
+        paths: &Paths,
+        index: &Path,
+    ) -> Result<(), VcsError> {
+        let marked = entries_in(&at.0, Some(index))?;
+        let marked = marked
+            .iter()
+            .filter(|(path, noted)| noted.assumed && paths.get(*path).is_some_and(Option::is_some));
+        let marked: String = marked.map(|(path, _)| format!("{path}\0")).collect();
+        note(&at.0, paths, index)?;
+        if !marked.is_empty() {
+            let args = ["update-index", "--assume-unchanged", "-z", "--stdin"];
+            in_index(&args, &at.0, marked.as_bytes(), index)?;
+        }
+        Ok(())
+    }
+
+    fn refresh(&self, _: &Numbered, at: &CheckoutAt, index: &Path) -> Result<(), VcsError> {
+        refresh(&at.0, index)
+    }
+}
+
+/// What git makes of a checkout that rwv doesn't write in yet, or that is in
+/// the middle of something of a person's.
+fn closed(dir: &Path) -> Result<Option<String>, VcsError> {
+    if GitVcs.mid_op(dir).is_some() {
+        return Ok(Some("a git operation is stopped there".to_owned()));
+    }
+    let settings = GitVcs::run_bytes_in(&["config", "--list", "-z"], dir, &[], &[])?;
+    let settings = String::from_utf8_lossy(&settings).into_owned();
+    for setting in settings.split('\0') {
+        let (key, value) = setting.split_once('\n').unwrap_or((setting, "true"));
+        let is_off = ["false", "no", "off", "0", ""].contains(&value.to_lowercase().as_str());
+        let promised = key.starts_with("remote.") && key.ends_with(".promisor");
+        if key == "core.sparsecheckout" && !is_off {
+            return Ok(Some(
+                "it's sparse, and rwv can't write in one yet".to_owned(),
+            ));
+        }
+        if key == "extensions.partialclone" || promised && !is_off {
+            let why = "its clone is a partial one, and rwv can't write in one yet";
+            return Ok(Some(why.to_owned()));
+        }
+    }
+    Ok(None)
+}
+
+/// An entry of an index. `entry` is `None` where it has more than one version,
+/// or a sparse checkout leaves it out.
+struct Noted {
+    entry: Option<Tracked>,
+    assumed: bool,
+}
+
+fn entries_in(dir: &Path, index: Option<&Path>) -> Result<BTreeMap<String, Noted>, VcsError> {
+    let args = ["ls-files", "-s", "-v", "-z"];
+    let printed = match index {
+        Some(index) => in_index(&args, dir, &[], index)?,
+        None => GitVcs::run_bytes_in(&args, dir, &[], &[])?,
+    };
+    let mut entries = BTreeMap::new();
+    for line in printed.split(|b| *b == 0).filter(|line| !line.is_empty()) {
+        let line = String::from_utf8_lossy(line);
+        let unread = || VcsError::unreadable(dir, format!("git lists {line:?} in its index"));
+        let (told, path) = line.split_once('\t').ok_or_else(unread)?;
+        let told: Vec<&str> = told.split(' ').collect();
+        let [tag, mode, id, stage] = told[..] else {
+            return Err(unread());
+        };
+        let is_whole = stage == "0" && !tag.eq_ignore_ascii_case("s");
+        let noted = Noted {
+            entry: is_whole.then(|| Tracked {
+                mode: mode.to_owned(),
+                id: id.to_owned(),
+            }),
+            assumed: tag.chars().all(char::is_lowercase),
+        };
+        entries.insert(path.to_owned(), noted);
+    }
+    Ok(entries)
+}
+
+/// Those of `files` whose file isn't what is recorded for it. An index that has
+/// nothing but them knows no stat and no mark, so git reads each.
+fn changed_since(dir: &Path, files: &Paths) -> Result<Vec<String>, VcsError> {
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let index = OfItsOwn::with(dir, files)?;
+    refresh(dir, &index.at)?;
+    let args = ["diff-files", "--name-only", "-z"];
+    let changed = index.git(&args, dir, &[])?;
+    let changed = changed.split(|b| *b == 0).filter(|path| !path.is_empty());
+    Ok(changed
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .collect())
+}
+
+/// Git fails here where a file isn't as recorded, and then says so again when
+/// it's asked which.
+fn refresh(dir: &Path, index: &Path) -> Result<(), VcsError> {
+    match in_index(&["update-index", "-q", "--refresh"], dir, &[], index) {
+        Err(VcsError::Failed { .. }) | Ok(_) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+fn note(dir: &Path, paths: &Paths, index: &Path) -> Result<(), VcsError> {
+    let ids = paths.values().flatten();
+    let nothing = "0".repeat(ids.map(|side| side.id.len()).next().unwrap_or(40));
+    let goes = paths.iter().filter(|(_, side)| side.is_none());
+    // A name that goes makes room for one below it.
+    let goes = goes.map(|(path, _)| format!("0 {nothing}\t{path}\0"));
+    let comes = paths.iter().filter_map(|(path, side)| {
+        let Tracked { mode, id } = side.as_ref()?;
+        Some(format!("{mode} {id}\t{path}\0"))
+    });
+    let lines: String = goes.chain(comes).collect();
+    let args = ["update-index", "-z", "--index-info"];
+    in_index(&args, dir, lines.as_bytes(), index).map(|_| ())
+}
+
+fn in_index(args: &[&str], dir: &Path, input: &[u8], index: &Path) -> Result<Vec<u8>, VcsError> {
+    let index = GitArg::from_path(index, "index")?;
+    GitVcs::run_bytes_in(args, dir, input, &[("GIT_INDEX_FILE", index.as_str())])
+}
+
+/// An index of some paths alone, outside every repository.
+struct OfItsOwn {
+    at: PathBuf,
+    _folder: tempfile::TempDir,
+}
+
+impl OfItsOwn {
+    fn with(dir: &Path, paths: &Paths) -> Result<Self, VcsError> {
+        let folder = tempfile::tempdir()
+            .map_err(|e| VcsError::io("failed to make a temporary folder".to_owned(), e))?;
+        let index = Self {
+            at: folder.path().join("index"),
+            _folder: folder,
+        };
+        note(dir, paths, &index.at)?;
+        Ok(index)
+    }
+
+    fn git(&self, args: &[&str], dir: &Path, input: &[u8]) -> Result<Vec<u8>, VcsError> {
+        in_index(args, dir, input, &self.at)
+    }
+}

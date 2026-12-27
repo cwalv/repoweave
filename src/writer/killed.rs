@@ -331,6 +331,15 @@ mod tests {
 
         fn all_stand_at_a_side(&self, at: &str) {
             for (change, side) in self.changes.iter().zip(self.sides()) {
+                if let Change::Checkout(it) = change {
+                    let old = it.at.0.join(format!(".rwv-{}/old", self.entry_of_it()));
+                    for path in it.paths.keys() {
+                        let is_at = |n| self.weave.file_is(path, n);
+                        let is_gap = !it.at.0.join(path).exists() && old.join(path).exists();
+                        assert!(is_at(0) || is_at(1) || is_gap, "{at}: {path}");
+                    }
+                    continue;
+                }
                 let is_between = match (change, &side) {
                     (Change::File(it), Side::Neither(None)) if is_a_persons(change) => {
                         let at = it.sides.at.path();
@@ -350,10 +359,17 @@ mod tests {
             }
         }
 
+        /// The id of the open entry, or nothing's.
+        fn entry_of_it(&self) -> String {
+            let files = self.weave.entry_files();
+            let id = files.first().and_then(|file| file.file_stem());
+            id.unwrap_or_default().to_string_lossy().into_owned()
+        }
+
         /// The one folder that lies beside the notes.
         fn aside(&self) -> PathBuf {
             let mut asides = self.weave.asides();
-            asides.retain(|at| at.parent() != Some(&self.weave.seat()));
+            asides.retain(|at| at.parent() == Some(&self.weave.dir.join("notes")));
             assert_eq!(asides.len(), 1, "{asides:?}");
             asides.remove(0)
         }
@@ -688,11 +704,21 @@ mod tests {
         let moved = refs.any(|(_, side)| *side == Side::To);
         case.wait_for_git();
         let through = kept_and_not_removed(case, Way::On);
+        let was_put = |at: &Path| {
+            let aside = at.join(format!(".rwv-{}", case.entry_of_it()));
+            let [new, old] = ["new", "old"].map(|of| aside.join(of).join("changes").exists());
+            old && !new
+        };
+        let was_put = match &case.changes[theirs] {
+            Change::Checkout(it) => was_put(&it.at.0),
+            _ => false,
+        };
         assert!(case.weave.disturb(&case.changes[theirs]), "{at}");
         match &case.changes[theirs] {
             _ if through => true,
             Change::Ref(it) => sides[theirs] == Side::To && it.to.is_some(),
-            _ => moved || sides[theirs] == Side::To,
+            Change::Checkout(_) => moved || was_put,
+            Change::File(_) => moved || sides[theirs] == Side::To,
         }
     }
 
@@ -1823,6 +1849,7 @@ mod tests {
                     dir: dir.path().join("moved"),
                 };
                 std::fs::rename(&case.weave.dir, &moved.dir).unwrap();
+                moved.link_member();
                 let went = moved.next(&moved.writer());
                 went.this.unwrap();
                 assert_eq!((went.before.len(), went.before[0].way), (1, Way::On));
@@ -1900,6 +1927,11 @@ mod tests {
             let kept = writer.finished(&copy.store("a")).unwrap();
             let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
             assert_eq!(undo.left().len(), if outside { 2 } else { 0 });
+            // Git in the copy's checkout is that of the first until it's mended.
+            let why = writer.write(&undo, &copy.typed("undo")).this.unwrap_err();
+            assert!(matches!(why, NotWritten::Refused(_)), "{why}");
+            copy.link_member();
+            let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
             writer.write(&undo, &copy.typed("undo")).this.unwrap();
             let sides = weave.sides_of(plan.changes());
             assert!(sides.iter().all(|side| *side == Side::To), "{sides:?}");
@@ -2027,7 +2059,7 @@ mod tests {
         storages(|weave| {
             for kind in Kind::ALL {
                 let plan = weave.plan_of_all(&[*kind]);
-                assert!(plan.changes().len() > 1);
+                assert!(plan.changes().len() > usize::from(*kind != Kind::Checkout));
                 assert!(plan
                     .changes()
                     .iter()

@@ -3,10 +3,10 @@
 //! entry held stays held.
 
 use super::afterwards::After;
+use super::aside::Aside;
 use super::entry::{Entry, HeldByGit, How, Needs, Unreadable};
 use super::{disk, listed_paths, refused, stuck, Became, Ended, NotWritten, Outcome, Run};
-use super::{Stands, Told, Way, Writer};
-use crate::plan::Change;
+use super::{Part, Stands, Told, Way, Writer};
 use crate::whose::change::StoreAt;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -278,18 +278,19 @@ impl Run<'_, '_> {
     /// Where everything of `entry` stands, for a person who is to know what was
     /// done and what wasn't.
     pub(super) fn told_where_it_stands(&self, entry: &Entry) -> Vec<Told> {
-        let standing = entry.changes.iter().zip(self.standing(entry));
-        let told = standing.map(|(change, stands)| Told {
-            thing: change.thing(),
+        let parts = entry.parts();
+        let standing = parts.iter().zip(self.standing(entry));
+        let told = standing.map(|(part, stands)| Told {
+            thing: part.thing(),
             became: match stands {
                 Ok(Stands::To { .. } | Stands::Beyond) => Became::AlreadySo,
-                Ok(Stands::From) => Became::Left(was_to_go(change, "it wasn't moved")),
+                Ok(Stands::From) => Became::Left(was_to_go(part, "it wasn't moved")),
                 Ok(Stands::Between) => {
                     let why = "it was taken away and nothing was put there";
-                    Became::Left(was_to_go(change, why))
+                    Became::Left(was_to_go(part, why))
                 }
                 Ok(Stands::Theirs(why) | Stands::OutOfReach(why)) | Err(why) => {
-                    Became::Left(was_to_go(change, &why))
+                    Became::Left(was_to_go(part, &why))
                 }
             },
         });
@@ -297,8 +298,8 @@ impl Run<'_, '_> {
     }
 }
 
-fn was_to_go(change: &Change, why: &str) -> String {
-    let (from, to) = change.sides();
+fn was_to_go(part: &Part, why: &str) -> String {
+    let (from, to) = part.sides();
     format!("{why}, and it was to go from {from} to {to}")
 }
 
@@ -364,9 +365,7 @@ impl fmt::Display for Stays {
             )?,
         }
         for text in &self.still_aside {
-            // `<folder>/.rwv-<entry>/old/<name>`
-            let folder = text.ancestors().nth(3).unwrap_or(text);
-            let was = folder.join(text.file_name().unwrap_or_default());
+            let was = Aside::stood_at(text).unwrap_or_else(|| text.clone());
             let (text, was) = (text.display(), was.display());
             write!(f, "; {text} is what stood at {was}")?;
         }

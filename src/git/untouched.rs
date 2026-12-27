@@ -681,9 +681,9 @@ fn branches_a_rebase_takes_along(private_dir: &Path) -> Result<Vec<RawRefName>, 
 
 /// A version git records: its mode and object, as git spells them.
 #[derive(Clone, PartialEq, Eq)]
-struct Entry {
-    mode: String,
-    id: String,
+pub(super) struct Entry {
+    pub(super) mode: String,
+    pub(super) id: String,
 }
 
 impl Entry {
@@ -868,7 +868,7 @@ fn every_difference(
 }
 
 /// Each path two commits have otherwise, as the first and as the second has it.
-fn changed_between(
+pub(super) fn changed_between(
     dir: &Path,
     from: &str,
     to: &str,

@@ -3,8 +3,11 @@
 
 use super::{Bytes, Change, Commit, Content, FileAt, LeadsTo, NewCommit, Plan};
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::{CommitId, ListedRefs, RawRefName, StandingRefs, Untouched};
-use crate::whose::change::{CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
+use crate::vcs::{
+    CommitId, ListedRefs, Paths, RawRefName, ReadsCheckouts, Stand, StandingRefs, Tracked,
+    Untouched,
+};
+use crate::whose::change::{BranchAt, CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,6 +42,23 @@ impl Fact for Found {
     type Of = FileAt;
 }
 
+/// How the paths a plan moves stand in a checkout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Stood(Stand);
+
+impl Fact for Stood {
+    const ASKS: Question = Question::StateOfTheCheckout;
+    type Of = CheckoutAt;
+}
+
+/// What the move of a branch writes.
+struct Brings;
+
+impl Fact for Brings {
+    const ASKS: Question = Question::WhatTheMoveWrites;
+    type Of = StoreAt;
+}
+
 /// An answer, or why there is none. Two that couldn't be read are the same
 /// answer, whatever the reason.
 #[derive(Debug, Clone)]
@@ -69,12 +89,15 @@ pub enum Relied {
     Tip(RefAt, Answer<Option<Commit>>),
     InUse(RefAt, Answer<Vec<CheckoutAt>>),
     File(FileAt, Answer<Option<Content>>),
+    /// That paths of a checkout of the store stand so.
+    Paths(CheckoutAt, StoreAt, Paths, Answer<Stand>),
 }
 
 #[derive(Clone)]
 struct Sources<'w> {
     untouched: &'w dyn Untouched,
     refs: &'w dyn StandingRefs,
+    files: &'w dyn ReadsCheckouts,
 }
 
 type OnBranches = Result<Vec<(CheckoutAt, Result<Vec<RawRefName>, String>)>, String>;
@@ -86,6 +109,8 @@ struct Read {
     files: Answers<Found>,
     checkouts: BTreeMap<StoreAt, OnBranches>,
     refs: BTreeMap<StoreAt, Option<Rc<ListedRefs>>>,
+    /// What the plans before bring paths to.
+    brought: BTreeMap<CheckoutAt, Paths>,
 }
 
 pub struct Snapshot<'w> {
@@ -130,6 +155,20 @@ pub(super) fn folder_named(at: &Path) -> PathBuf {
     CanonicalPath::of(at).into_path_buf()
 }
 
+pub(super) fn checkout_named(at: &CheckoutAt) -> CheckoutAt {
+    CheckoutAt(CanonicalPath::of(&at.0).into_path_buf())
+}
+
+/// Why a branch that the checkouts `on_it` are on isn't that of `at` alone.
+pub(crate) fn isnt_there_alone(on_it: &[CheckoutAt], at: &CheckoutAt) -> Option<String> {
+    let is_it = |other: &&CheckoutAt| checkout_named(other) == checkout_named(at);
+    match on_it.iter().find(|other| !is_it(other)) {
+        Some(other) => Some(format!("is in use in {other}")),
+        None if on_it.is_empty() => Some(format!("isn't checked out in {at}")),
+        None => None,
+    }
+}
+
 /// The one spelling of `at`. The file itself may be a link, which is then what
 /// stands there.
 pub(super) fn place_of(at: &Path) -> PathBuf {
@@ -143,9 +182,17 @@ pub(super) fn place_of(at: &Path) -> PathBuf {
 pub struct After<'w>(pub(super) Snapshot<'w>);
 
 impl<'w> Snapshot<'w> {
-    pub(crate) fn of(untouched: &'w dyn Untouched, refs: &'w dyn StandingRefs) -> Self {
+    pub(crate) fn of(
+        untouched: &'w dyn Untouched,
+        refs: &'w dyn StandingRefs,
+        files: &'w dyn ReadsCheckouts,
+    ) -> Self {
         Self {
-            sources: Sources { untouched, refs },
+            sources: Sources {
+                untouched,
+                refs,
+                files,
+            },
             read: RefCell::default(),
             asked: RefCell::default(),
             by_plan: BTreeSet::new(),
@@ -212,6 +259,43 @@ impl<'w> Snapshot<'w> {
         answer
     }
 
+    /// How `paths` stand in the checkout at `at`, asked anew each time: of so
+    /// many none is kept.
+    pub fn stand(&self, at: &CheckoutAt, store: &StoreAt, paths: &Paths) -> Result<Stand, Unread> {
+        let at = &checkout_named(at);
+        let read = self.read.borrow();
+        let brought = read.brought.get(at);
+        let (mut by_plan, mut asked) = (BTreeMap::new(), Paths::new());
+        for (path, side) in paths {
+            match brought.and_then(|brought| brought.get(path)) {
+                Some(is) if is == side => {}
+                Some(_) => {
+                    let why = "the plan before brings something else there".to_owned();
+                    by_plan.insert(path.clone(), why);
+                }
+                None => drop(asked.insert(path.clone(), side.clone())),
+            }
+        }
+        let stand = self.sources.files.stand(at, &asked);
+        let stand = stand.map_err(|e| format!("{e:#}"));
+        let asked = Relied::Paths(at.clone(), store.clone(), asked, Answer(stand.clone()));
+        self.note(asked);
+        let mut stand = stand.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(e)))?;
+        stand.differ.extend(by_plan);
+        Ok(stand)
+    }
+
+    /// Each path that two commits have otherwise, which no one can change.
+    pub(super) fn brings(
+        &self,
+        store: &StoreAt,
+        from: &CommitId,
+        to: &CommitId,
+    ) -> Result<BTreeMap<String, [Option<Tracked>; 2]>, Unread> {
+        let brings = self.sources.files.brings(store, from, to);
+        brings.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))
+    }
+
     /// The mode of what [`content_of`](Self::content_of) found at `at`.
     pub(super) fn mode_of(&self, at: &FileAt) -> Option<u32> {
         let read = self.read.borrow();
@@ -249,6 +333,14 @@ impl<'w> Snapshot<'w> {
                     let found = it.sides.to.clone().map(|content| (content, it.mode));
                     read.files.read(it.sides.at.clone(), Found(found));
                 }
+                Change::Checkout(it) => {
+                    let branch = RefAt::Branch(it.branch.at.clone());
+                    let tip = Tip(Some(it.branch.to.clone().into()));
+                    read.tips.read(branch.clone(), tip);
+                    after.by_plan.insert(Thing::Ref(branch));
+                    let brought = read.brought.entry(it.at.clone()).or_default();
+                    brought.extend(it.side(1));
+                }
             }
             after.by_plan.insert(change.thing());
         }
@@ -277,7 +369,7 @@ impl<'w> Snapshot<'w> {
         let of_the_weave = |relied: &Relied| match relied {
             Relied::Tip(at, _) => !self.by_plan.contains(&Thing::Ref(at.clone())),
             Relied::File(at, _) => !self.by_plan.contains(&at.thing()),
-            Relied::InUse(..) => true,
+            Relied::InUse(..) | Relied::Paths(..) => true,
         };
         self.asked.borrow().iter().cloned().partition(of_the_weave)
     }
@@ -288,6 +380,10 @@ impl<'w> Snapshot<'w> {
             Relied::Tip(at, _) => Relied::Tip(at.clone(), noted(&self.tip(at))),
             Relied::InUse(at, _) => Relied::InUse(at.clone(), noted(&self.in_use(at))),
             Relied::File(at, _) => Relied::File(at.clone(), noted(&self.content_of(at))),
+            Relied::Paths(at, store, paths, _) => {
+                let stand = noted(&self.stand(at, store, paths));
+                Relied::Paths(at.clone(), store.clone(), paths.clone(), stand)
+            }
         }
     }
 
@@ -373,15 +469,24 @@ fn mode_at(at: &Path) -> Option<u32> {
 
 impl Relied {
     /// That a thing stands where `change` leads.
-    pub(super) fn where_it_leads(change: &Change) -> Self {
+    pub(super) fn where_it_leads(change: &Change) -> Vec<Self> {
         match change {
             Change::Ref(it) => {
                 let tip = it.to.clone().map(Commit::There);
-                Self::Tip(it.at.clone(), Answer(Ok(tip)))
+                vec![Self::Tip(it.at.clone(), Answer(Ok(tip)))]
             }
             Change::File(it) => {
                 let to = it.sides.to.clone();
-                Self::File(it.sides.at.clone(), Answer(Ok(to)))
+                vec![Self::File(it.sides.at.clone(), Answer(Ok(to)))]
+            }
+            Change::Checkout(it) => {
+                let BranchAt { store, .. } = &it.branch.at;
+                let tip = Some(Commit::There(it.branch.to.clone()));
+                let as_it_is = Answer(Ok(Stand::default()));
+                vec![
+                    Self::Tip(RefAt::Branch(it.branch.at.clone()), Answer(Ok(tip))),
+                    Self::Paths(it.at.clone(), store.clone(), it.side(1), as_it_is),
+                ]
             }
         }
     }
@@ -390,6 +495,7 @@ impl Relied {
     pub(crate) fn store(&self) -> Option<&StoreAt> {
         match self {
             Self::Tip(at, _) | Self::InUse(at, _) => Some(at.store()),
+            Self::Paths(_, store, ..) => Some(store),
             Self::File(..) => None,
         }
     }
@@ -400,7 +506,7 @@ impl Relied {
                 let is = |commit: Commit| Commit::There(commit.once_made(made));
                 Self::Tip(at, Answer(tip.map(|tip| tip.map(is))))
             }
-            Self::InUse(..) | Self::File(..) => self,
+            Self::InUse(..) | Self::File(..) | Self::Paths(..) => self,
         }
     }
 }
@@ -431,6 +537,19 @@ impl fmt::Display for Relied {
                 }
             }),
             Self::File(at, content) => say(f, at, content, |it| super::side(it.as_ref())),
+            Self::Paths(at, _, paths, stand) => {
+                say(f, &Thing::Checkout(at.clone()), stand, |stand| {
+                    let differ = stand
+                        .differ
+                        .iter()
+                        .map(|(path, why)| format!("{path}: {why}"));
+                    let differ: Vec<_> = stand.closed.clone().into_iter().chain(differ).collect();
+                    match differ.is_empty() {
+                        true => format!("{} paths as the plan has them", paths.len()),
+                        false => differ.join(", "),
+                    }
+                })
+            }
         }
     }
 }

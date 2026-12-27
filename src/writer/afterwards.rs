@@ -8,7 +8,7 @@ use super::{disk, Became, Ended, Outcome, Run, Told, Way, Writer};
 use crate::liveness::{Running, Runs};
 use crate::plan::afterwards::{Act, Afterwards, AtRemote, Does, Ground};
 use crate::vcs::{Answered, CommitId};
-use crate::whose::change::StoreAt;
+use crate::whose::change::{StoreAt, Thing};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -267,7 +267,11 @@ impl Run<'_, '_> {
     fn stands_on(&self, ground: &Ground, told: &[Told]) -> Result<(), String> {
         match ground {
             Ground::Written(thing) => {
-                let of_it = told.iter().filter(|told| told.thing == *thing);
+                let is_in_it = |part: &Thing| match (part, thing) {
+                    (Thing::Path(at), Thing::Checkout(all)) => at.checkout == *all,
+                    _ => part == thing,
+                };
+                let of_it = told.iter().filter(|told| is_in_it(&told.thing));
                 let mut left = of_it.filter_map(|told| match &told.became {
                     Became::Left(why) => Some(why),
                     Became::Written | Became::AlreadySo => None,
@@ -390,7 +394,7 @@ mod tests {
     use crate::plan::afterwards::Sent;
     use crate::plan::{planned, Draft, Plan, Planned};
     use crate::vcs::CommitId;
-    use crate::whose::change::Thing;
+    use crate::whose::change::{CheckoutAt, PathAt, Thing};
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{git, ActKind, Weave};
     use crate::writer::NotWritten;
@@ -691,6 +695,15 @@ mod tests {
         let left = told(Became::Left("somebody was there".to_owned()));
         assert!(asks(&of, &left).unwrap_err().contains("somebody was there"));
         assert_eq!(asks(&Thing::Ref(weave.branch("a", "goes")), &left), Ok(()));
+
+        let checkout = CheckoutAt(weave.dir.join("a"));
+        let path = PathAt {
+            checkout: checkout.clone(),
+            path: "f".to_owned(),
+        };
+        let [mut left] = left;
+        left.thing = Thing::Path(path);
+        assert!(asks(&Thing::Checkout(checkout), &[left]).is_err());
     }
 
     /// The word comes while the first tool runs, which ends by it.

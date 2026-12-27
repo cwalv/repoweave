@@ -7,9 +7,10 @@ pub mod snapshot;
 
 use crate::path_spelling::native_relative;
 use crate::state_file::OwnFile;
-use crate::vcs::CommitId;
+use crate::vcs::{CommitId, Paths, Tracked};
 use crate::whose::change::{
-    EntryAt, PathAt, RecordAt, RefAt, RegionAt, RemoteBranchAt, StoreAt, Thing,
+    BranchAt, CheckoutAt, EntryAt, PathAt, RecordAt, RefAt, RegionAt, RemoteBranchAt, StoreAt,
+    Thing,
 };
 use crate::whose::facts::Unread;
 use afterwards::{Act, Afterwards, AtRemote, Does, Ground, Sent, Tool};
@@ -130,6 +131,33 @@ pub enum Change<C = CommitId> {
     /// A ref that no checkout is on and no stopped operation will move.
     Ref(Between<RefAt, Option<C>>),
     File(OfFile),
+    Checkout(OfCheckout<C>),
+}
+
+/// A checkout that stays on its branch, which moves with its files and index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfCheckout<C = CommitId> {
+    pub(crate) at: CheckoutAt,
+    pub(crate) branch: Between<BranchAt, C>,
+    /// Every path the two commits have otherwise, and no other.
+    pub(crate) paths: BTreeMap<String, [Option<Tracked>; 2]>,
+}
+
+impl<C> OfCheckout<C> {
+    fn reversed(self) -> Self {
+        let turned = |(path, [from, to]): (String, [Option<Tracked>; 2])| (path, [to, from]);
+        Self {
+            at: self.at,
+            branch: self.branch.reversed(),
+            paths: self.paths.into_iter().map(turned).collect(),
+        }
+    }
+
+    /// Its paths as they were, or as they are to be.
+    pub(crate) fn side(&self, n: usize) -> Paths {
+        let of = |(path, sides): (&String, &[Option<Tracked>; 2])| (path.clone(), sides[n].clone());
+        self.paths.iter().map(of).collect()
+    }
 }
 
 /// Where a file or a link stands that no commit has, by who writes it.
@@ -196,6 +224,7 @@ impl<C> Change<C> {
         match self {
             Self::Ref(it) => Thing::Ref(it.at.clone()),
             Self::File(it) => it.sides.at.thing(),
+            Self::Checkout(it) => Thing::Checkout(it.at.clone()),
         }
     }
 }
@@ -213,6 +242,17 @@ impl<C: LeadsTo> Change<C> {
                 let sides = joined(sides, next.sides.to);
                 sides.map(|sides| Self::File(OfFile { sides, mode }))
             }
+            (Self::Checkout(one), Self::Checkout(next)) => {
+                let branch = joined(one.branch, next.branch.to)?;
+                let mut paths = one.paths;
+                for (path, [from, to]) in next.paths {
+                    let [_, now] = paths.entry(path).or_insert([from, None]);
+                    *now = to;
+                }
+                paths.retain(|_, [from, to]| from != to);
+                let at = one.at;
+                Some(Self::Checkout(OfCheckout { at, branch, paths }))
+            }
             (_, next) => Some(next),
         }
     }
@@ -223,6 +263,7 @@ impl Change {
         match self {
             Self::Ref(it) => Self::Ref(it.reversed()),
             Self::File(it) => Self::File(it.reversed()),
+            Self::Checkout(it) => Self::Checkout(it.reversed()),
         }
     }
 }
@@ -310,6 +351,7 @@ pub struct Draft<C: LeadsTo> {
 enum Leads<C> {
     Ref(RefAt, Option<C>),
     File(FileAt, Option<Content>),
+    Checkout(CheckoutAt, BranchAt, C),
 }
 
 /// An act without where the branch it is of stands.
@@ -346,6 +388,11 @@ impl<C: LeadsTo> Draft<C> {
     ) {
         let asked = Asked::Remote(at, to);
         self.acts.push((asked, by_hand.to_owned(), only_if));
+    }
+
+    /// Bring the checkout at `at`, which is on `branch`, to `to` with it.
+    pub fn brings(&mut self, at: CheckoutAt, branch: BranchAt, to: C) {
+        self.leads.push(Leads::Checkout(at, branch, to));
     }
 }
 
@@ -447,14 +494,26 @@ fn following<C: LeadsTo>(
                 let sides = Between { at, from, to };
                 (Change::File(OfFile { sides, mode }), stays)
             }
+            Leads::Checkout(at, branch, to) => {
+                let it = match brought(asking, at, branch, to)? {
+                    Ok(it) => it,
+                    Err(why) => return Ok(Planned::Refused(why)),
+                };
+                let stays = it.branch.from == it.branch.to;
+                (Change::Checkout(it), stays)
+            }
         };
         let is_the_first = match &change {
             Change::Ref(it) => refs.insert(it.at.clone()),
             Change::File(it) => files.insert(snapshot::place_of(&it.sides.at.path())),
+            Change::Checkout(it) => refs.insert(RefAt::Branch(it.branch.at.clone())),
         };
         let thing = change.thing();
         if !is_the_first {
             return Ok(Planned::Refused(format!("{thing} was given two ends")));
+        }
+        if let Change::Checkout(it) = &change {
+            led.insert(Thing::Ref(RefAt::Branch(it.branch.at.clone())));
         }
         led.insert(thing);
         changes.extend((!stays).then_some(change));
@@ -522,6 +581,7 @@ fn act<C: LeadsTo>(
                     }
                     Thing::Path(at) => snapshot::file_named(&FileAt::InCheckout(at)).thing(),
                     Thing::Entry(at) => snapshot::file_named(&FileAt::AtRoot(at)).thing(),
+                    Thing::Checkout(at) => Thing::Checkout(snapshot::checkout_named(&at)),
                     other => other,
                 };
                 if !led.contains(&thing) {
@@ -541,6 +601,50 @@ fn act<C: LeadsTo>(
     }))
 }
 
+/// What brings a checkout to `to`, or why nothing can. The checkout is on the
+/// branch, alone, and every path to be written stands as the commit has it.
+fn brought<C: LeadsTo>(
+    asking: &Snapshot<'_>,
+    at: CheckoutAt,
+    branch: BranchAt,
+    to: C,
+) -> Result<Result<OfCheckout<C>, String>, Unread> {
+    let at = snapshot::checkout_named(&at);
+    let RefAt::Branch(branch) = snapshot::named(&RefAt::Branch(branch)) else {
+        unreachable!("naming a branch leaves it one");
+    };
+    let of = RefAt::Branch(branch.clone());
+    let Some(from) = asking.tip_as::<C>(&of)? else {
+        return Ok(Err(format!("{of} isn't there")));
+    };
+    let on_it = asking.in_use(&of)?;
+    if let Some(why) = snapshot::isnt_there_alone(&on_it, &at) {
+        return Ok(Err(format!("{of} {why}")));
+    }
+    let ends = [from.clone().into(), to.clone().into()];
+    let [Commit::There(first), Commit::There(last)] = ends else {
+        return Ok(Err(format!(
+            "{at} can't go to a commit that isn't made yet"
+        )));
+    };
+    let branch = Between {
+        at: branch,
+        from,
+        to,
+    };
+    let paths = asking.brings(&branch.at.store, &first, &last)?;
+    let it = OfCheckout { at, branch, paths };
+    let stand = asking.stand(&it.at, &it.branch.at.store, &it.side(0))?;
+    let in_the_way = stand.closed.or_else(|| {
+        let (path, why) = stand.differ.into_iter().next()?;
+        Some(format!("{path}: {why}"))
+    });
+    Ok(match in_the_way {
+        Some(why) => Err(format!("{}: {why}", it.at)),
+        None => Ok(it),
+    })
+}
+
 /// Why `changes` can't be made together. A store moves its refs all or none, so
 /// one that goes doesn't make room for one that's made: not for a name below or
 /// above its own, nor for one that a disk may take for the same.
@@ -549,9 +653,21 @@ fn clash<C: LeadsTo>(
     changes: &[Change<C>],
 ) -> Result<Option<String>, Unread> {
     let mut refs = BTreeMap::new();
+    let mut brought: BTreeMap<&StoreAt, &CheckoutAt> = BTreeMap::new();
     for change in changes {
-        if let Change::Ref(it) = change {
-            refs.insert((it.at.store(), weave.full_name(&it.at)?), it);
+        match change {
+            Change::Ref(it) => {
+                refs.insert((it.at.store(), weave.full_name(&it.at)?), it);
+            }
+            Change::Checkout(it) => {
+                if let Some(other) = brought.insert(&it.branch.at.store, &it.at) {
+                    return Ok(Some(format!(
+                        "{} and {other} have one store, and rwv can't move both in one go yet",
+                        it.at
+                    )));
+                }
+            }
+            Change::File(_) => {}
         }
     }
     let goes = refs.iter().filter(|(_, it)| it.to.is_none());
@@ -585,11 +701,13 @@ pub fn taking_back(
 ) -> Result<Plan, Unread> {
     let asking = weave.asked_anew();
     for change in &changes {
-        if let Change::Ref(it) = change {
-            asking.in_use(&it.at)?;
+        match change {
+            Change::Ref(it) => drop(asking.in_use(&it.at)?),
+            Change::Checkout(it) => drop(asking.in_use(&RefAt::Branch(it.branch.at.clone()))?),
+            Change::File(_) => {}
         }
     }
-    let as_it_led = changes.iter().map(Relied::where_it_leads);
+    let as_it_led = changes.iter().flat_map(Relied::where_it_leads);
     Ok(Plan {
         to_make: (),
         relies_on: as_it_led.chain(asking.relied_on().0).collect(),
@@ -703,6 +821,15 @@ impl Plan<Commit> {
                 to: is(it.to),
             }),
             Change::File(it) => Change::File(it),
+            Change::Checkout(OfCheckout { at, branch, paths }) => Change::Checkout(OfCheckout {
+                at,
+                branch: Between {
+                    at: branch.at,
+                    from: branch.from.once_made(made),
+                    to: branch.to.once_made(made),
+                },
+                paths,
+            }),
         });
         let relies_on = self.relies_on.into_iter();
         let afterwards = self.afterwards.into_iter();
@@ -797,6 +924,13 @@ impl<C: LeadsTo> Change<C> {
             Self::File(it) => {
                 let (from, to) = (it.sides.from.as_ref(), it.sides.to.as_ref());
                 (side(from), side(to))
+            }
+            Self::Checkout(it) => {
+                let tip = |of: &C| Into::<Commit>::into(of.clone()).to_string();
+                let at = &it.branch.at.branch;
+                let paths = it.paths.len();
+                let to = format!("{}, on {at}, with {paths} paths", tip(&it.branch.to));
+                (tip(&it.branch.from), to)
             }
         }
     }
