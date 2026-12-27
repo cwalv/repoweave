@@ -1685,7 +1685,16 @@ impl Moved {
     }
 
     fn stands(&self, said: &str) {
-        assert!(contents(&self.to) == self.before, "{said}");
+        let now = contents(&self.to);
+        let only_in = |these: &[(PathBuf, Vec<u8>)], those: &[(PathBuf, Vec<u8>)]| {
+            let differ = these.iter().filter(|file| !those.contains(file));
+            differ.map(|(path, _)| path.clone()).collect::<Vec<_>>()
+        };
+        let [gone, new] = [only_in(&self.before, &now), only_in(&now, &self.before)];
+        assert!(
+            gone.is_empty() && new.is_empty(),
+            "not as before: {gone:?}, now: {new:?}\n{said}"
+        );
     }
 }
 

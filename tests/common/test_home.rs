@@ -35,7 +35,9 @@ pub(crate) struct TestHome(PathBuf);
 
 impl TestHome {
     /// A new directory under `homes_dir` whose global git config holds
-    /// `identity` and `core.fsync = none`, nothing else.
+    /// `identity`, `core.fsync = none` and `maintenance.autoDetach = false`,
+    /// nothing else. A cleanup git detaches writes in a repository after the
+    /// command that began it has ended.
     pub(crate) fn create(homes_dir: &Path, identity: (&str, &str)) -> Self {
         static AT_EXIT: Once = Once::new();
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -57,7 +59,8 @@ impl TestHome {
         std::fs::write(
             home.join(".gitconfig"),
             format!(
-                "[user]\n\tname = {}\n\temail = {}\n[core]\n\tfsync = none\n",
+                "[user]\n\tname = {}\n\temail = {}\n[core]\n\tfsync = none\n\
+                 [maintenance]\n\tautoDetach = false\n",
                 identity.0, identity.1
             ),
         )

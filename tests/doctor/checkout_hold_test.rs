@@ -572,7 +572,9 @@ fn a_job_a_hook_leaves_running_holds_nothing_once_git_exits() {
         ),
     );
     common::git_in(w.project(), &["config", "gc.auto", "1"]);
-    common::git_in(w.project(), &["config", "gc.autoDetach", "true"]);
+    for key in ["gc.autoDetach", "maintenance.autoDetach"] {
+        common::git_in(w.project(), &["config", key, "true"]);
+    }
 
     let out = w.run(&["lock", "--commit"]);
 
