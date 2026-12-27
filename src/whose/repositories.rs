@@ -806,7 +806,7 @@ fn everything(_: Option<&Region>) -> bool {
 mod tests {
     use super::super::change::{Change, RecordDeed, RefDeed, Words};
     use super::super::facts::{
-        Facts, GoneRecord, ListedBy, MovedBy, OnRef, OnStore, OnlyHere, Question, Texts,
+        Facts, GoneRecord, ListedBy, MovedBy, OnRef, OnStore, OnlyHere, Question, Silent, Texts,
     };
     use super::super::fixture::*;
     use super::super::{Doubt, Kept, Seen, Verdict};
@@ -1210,7 +1210,7 @@ mod tests {
             ..GoneRecord::default()
         };
         let own_refs = GoneRecord {
-            own_refs: vec!["refs/worktree/mine".to_owned()],
+            own_refs: vec![("refs/worktree/mine".to_owned(), commit(COMMIT))],
             ..GoneRecord::default()
         };
         for holds in [something_staged(), commits, own_refs] {
@@ -1640,14 +1640,18 @@ mod tests {
             one(&facts, deleted(), &no_word()),
             named([Noted::CloneGoes(inside())])
         );
-        let silent = AtRemote::NoAnswer(vec![origin.clone()]);
-        at_the_remote(&mut facts, &clones_store(), &id, silent);
+        let silent = vec![Silent {
+            remote: origin,
+            why: "no network".to_owned(),
+        }];
+        let no_answer = AtRemote::NoAnswer(silent.clone());
+        at_the_remote(&mut facts, &clones_store(), &id, no_answer);
         assert_eq!(
             one(&facts, deleted(), &no_word()),
             held_inside([Hold::Unconfirmed {
                 held: mine.clone(),
                 commit: id.clone(),
-                no_answer: vec![origin]
+                no_answer: silent
             }])
         );
     }

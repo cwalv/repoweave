@@ -3,7 +3,7 @@
 use super::argv::{Argv, GitArg};
 use super::view::Layout;
 use super::{
-    as_stdin_path_line, commondir_target, git_command, printed_path, same_location,
+    as_stdin_path_line, commondir_target, git_command, nested, printed_path, same_location,
     store_above_worktree_dir, store_path_in, view, GitVcs, LOCAL_BRANCH_NAMESPACE,
 };
 use crate::op_state::OpId;
@@ -289,6 +289,60 @@ fn is_a_store(at: &Path) -> bool {
     at.join("HEAD").is_file() && at.join("objects").is_dir() && at.join("refs").is_dir()
 }
 
+/// Whether jj made the clone at `at`, where git's own folder isn't beside its
+/// files.
+fn is_jjs(at: &Path) -> Result<bool, VcsError> {
+    Ok(metadata_of(&at.join(nested::JJ))?.is_some())
+}
+
+/// The outermost clone jj made that `path` below `dir` is in, which git tells
+/// file by file.
+fn jj_clone_above(dir: &Path, path: &str, known: &mut BTreeMap<PathBuf, bool>) -> Option<String> {
+    let above = Path::new(path).ancestors().skip(1);
+    let above = above.filter(|at| !at.as_os_str().is_empty());
+    let by_jj = above.filter(|at| {
+        *known
+            .entry(at.to_path_buf())
+            .or_insert_with(|| is_jjs(&dir.join(at)).unwrap_or(false))
+    });
+    by_jj.last().map(|at| at.to_string_lossy().into_owned())
+}
+
+fn jj_store(at: &Path) -> Result<PathBuf, VcsError> {
+    nested::jj_store_of(at).map_err(|why| VcsError::unreadable(at, why))
+}
+
+/// jj tells no staged text, so each is told as a file no commit has.
+fn edits_jj_has_not_looked_at(at: &Path) -> Result<BTreeMap<String, PathTexts>, VcsError> {
+    let mut found = BTreeMap::new();
+    for path in nested::edits_no_commit_has(&jj_store(at)?, at)? {
+        let file = at.join(&path);
+        let Some(meta) = metadata_of(&file)? else {
+            continue;
+        };
+        let (kind, read) = match meta.is_symlink() {
+            true => {
+                let to = std::fs::read_link(&file);
+                let bytes = to.map(|to| to.into_os_string().into_encoded_bytes());
+                (TextKind::Link, bytes)
+            }
+            false => (TextKind::File, std::fs::read(&file)),
+        };
+        let digest = Digest::of(&read.map_err(read_failed(&file))?);
+        let versions = Versions {
+            committed: None,
+            staged: Staged::Nothing,
+            file: Some(Text { kind, digest }),
+        };
+        let told = PathTexts::Compared {
+            hidden: false,
+            versions: Parts::Whole(versions),
+        };
+        found.insert(path, told);
+    }
+    Ok(found)
+}
+
 fn is_reftable(common_dir: &Path) -> bool {
     common_dir.join("reftable").is_dir()
 }
@@ -316,8 +370,13 @@ fn checkout_state(at: &Path, store: Option<&Path>) -> Result<Told, VcsError> {
     }
     let entry = store_path_in(at);
     let private_dir = match metadata_of(&entry)? {
-        None if metadata_of(&at.join(".jj"))?.is_some() => {
-            let why = "a jj repository without git's own folder stands there";
+        None if is_jjs(at)? => {
+            let store = resolved(&jj_store(at)?);
+            if CanonicalPath::of(at).contains(&CanonicalPath::of(&store)) {
+                let store = StoreAt(store);
+                return Ok(of_nothing(Stands::HomeOf { store }));
+            }
+            let why = format!("jj keeps its commits elsewhere, at {}", store.display());
             return Err(VcsError::unreadable(at, why));
         }
         None if is_a_store(at) => at.to_path_buf(),
@@ -424,13 +483,17 @@ fn from_its_record(at: &Path, store: Option<&Path>, stands: Stands) -> Result<To
 }
 
 /// The record `store` keeps of the checkout at `at`. A record that doesn't
-/// say whose it is may be this one's.
+/// say whose it is may be this one's; one of a place that a link takes, which
+/// leads here, is not.
 fn record_of(at: &Path, store: &Path) -> Result<Option<PathBuf>, VcsError> {
+    let is_its = |dir: &Path| {
+        dir == at || same_location(dir, at) && crate::vcs::link_on_the_way(dir).is_none()
+    };
     let mut unread = Ok(None);
     for entry in entries_of(&store.join("worktrees"))? {
         let private_dir = entry.path();
         match recorded_dir(&private_dir) {
-            Ok(dir) if same_location(&dir, at) => return Ok(Some(private_dir)),
+            Ok(dir) if is_its(&dir) => return Ok(Some(private_dir)),
             Ok(_) => {}
             Err(e) => unread = Err(e),
         }
@@ -638,8 +701,13 @@ fn every_difference(
     files_at: Option<&CommitId>,
 ) -> Result<BTreeMap<String, PathTexts>, VcsError> {
     let mut found = BTreeMap::new();
-    if metadata_of(&store_path_in(dir))?.is_none() && is_a_store(dir) {
-        return Ok(found);
+    if metadata_of(&store_path_in(dir))?.is_none() {
+        if is_a_store(dir) {
+            return Ok(found);
+        }
+        if is_jjs(dir)? {
+            return edits_jj_has_not_looked_at(dir);
+        }
     }
     let mut compared = status(dir, &mut found)?;
     let listing = answered(&["ls-files", "-v", "-s", "-z"], dir)?;
@@ -690,7 +758,14 @@ fn every_difference(
             }
         }
     }
+    let mut made_by_jj = BTreeMap::new();
     compared.retain(|path, at| {
+        let is_untracked = at.committed.is_none() && matches!(at.next, Next::Nothing);
+        if let Some(clone) = jj_clone_above(dir, path, &mut made_by_jj).filter(|_| is_untracked) {
+            let in_a_files_place = false;
+            found.insert(clone, PathTexts::Repository { in_a_files_place });
+            return false;
+        }
         let is_repository = !at.is_a_submodule() && is_a_repository(&dir.join(path));
         if is_repository {
             let in_a_files_place = true;
@@ -698,6 +773,16 @@ fn every_difference(
         }
         !is_repository
     });
+    let is_ignored = |texts: &PathTexts| matches!(texts, PathTexts::Ignored { .. });
+    let ignored = found.iter().filter(|(_, texts)| is_ignored(texts));
+    let ignored: Vec<String> = ignored.map(|(path, _)| path.clone()).collect();
+    for path in ignored {
+        if let Some(clone) = jj_clone_above(dir, &path, &mut made_by_jj) {
+            let in_a_files_place = false;
+            found.remove(&path);
+            found.insert(clone, PathTexts::Repository { in_a_files_place });
+        }
+    }
     found.extend(texts_of(dir, compared)?);
     Ok(found)
 }
@@ -1285,10 +1370,12 @@ fn store_holds(store: &Path) -> Result<StoreHolds, VcsError> {
         let private_dir = entry.path();
         let recorded = recorded_dir(&private_dir);
         let tips = recorded.as_ref().map_err(|e| format!("{e:#}"));
-        let mut listed = view.checkouts.iter();
+        let linked = || view.checkouts.iter().filter(|checkout| !checkout.home);
         let listed = tips.and_then(|dir| {
-            listed
-                .find(|checkout| !checkout.home && same_location(&checkout.dir, dir))
+            // A link in one's place may lead to another.
+            linked()
+                .find(|checkout| checkout.dir == *dir)
+                .or_else(|| linked().find(|checkout| same_location(&checkout.dir, dir)))
                 .ok_or("git doesn't list it".to_owned())
         });
         let tips = listed.clone().and_then(|checkout| {

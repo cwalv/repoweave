@@ -887,6 +887,20 @@ impl VcsError {
 }
 
 impl VcsError {
+    /// Why it failed, on one line: what the command said, without naming it.
+    pub fn cause(&self) -> String {
+        match self {
+            Self::Failed { detail, .. } => {
+                let lines = detail
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty());
+                lines.collect::<Vec<_>>().join("; ")
+            }
+            other => format!("{other:#}"),
+        }
+    }
+
     pub fn kind(&self) -> VcsErrorKind {
         match self {
             Self::Open {

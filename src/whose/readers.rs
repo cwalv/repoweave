@@ -118,12 +118,27 @@ pub struct Holders {
 
 pub(super) type Tips = Vec<(HeldAlone, CommitId)>;
 
+/// The store at `at`, through its own files at `home` where they stand and are
+/// its: a remote's relative url is read from there.
+pub(crate) fn opened(vcs: &dyn Vcs, at: &StoreAt, home: Option<&Path>) -> Result<Store, VcsError> {
+    let through = home.and_then(|home| vcs.open_store(home).ok());
+    match through.filter(|store| is_same_place(store.shared_dir(), &at.0)) {
+        Some(store) => Ok(store),
+        None => vcs.open_store(&at.0),
+    }
+}
+
 impl Holders {
     pub fn read(vcs: &dyn Vcs, at: &StoreAt) -> Result<Self, VcsError> {
+        let holds = vcs.untouched().store_holds(at)?;
         Ok(Self {
             at: at.clone(),
-            store: vcs.open_store(&at.0)?,
-            holds: vcs.untouched().store_holds(at)?,
+            store: opened(
+                vcs,
+                at,
+                holds.checkouts.first().map(|own| own.dir.as_path()),
+            )?,
+            holds,
             by_a_parent: BTreeSet::new(),
         })
     }
@@ -670,6 +685,38 @@ mod tests {
         assert_eq!(weave.differing(), BTreeMap::from(expected.clone()));
         git(&feat, &["update-index", "--assume-unchanged", "a"]);
         assert_eq!(weave.differing(), BTreeMap::from(expected));
+    }
+
+    #[test]
+    fn a_clone_jj_made_is_told_as_one_and_its_edits_by_itself() {
+        let weave = Weave::new();
+        let feat = weave.feat();
+        commit(&feat, ".gitignore", "*.env\n");
+        let nest = feat.join("deep/nest");
+        write(&nest, ".jj/repo/store/git_target", "git");
+        let store = nest.join(".jj/repo/store/git");
+        let clone = ["clone", "-q", "--bare", ".", store.to_str().unwrap()];
+        git(&feat, &clone);
+        git(&store, &["update-ref", "refs/jj/keep/one", "HEAD"]);
+        for file in ["a", ".gitignore"] {
+            std::fs::copy(feat.join(file), nest.join(file)).unwrap();
+        }
+        write(&nest, "b", "typed\n");
+        write(&nest, "own.env", "secret\n");
+        let in_a_files_place = false;
+        let told = PathTexts::Repository { in_a_files_place };
+        let told = BTreeMap::from([("deep/nest".to_owned(), told)]);
+        assert_eq!(weave.differing(), told);
+
+        let (vcs, at) = (git_vcs(), CheckoutAt(nest.clone()));
+        let state = checkout_state(vcs.as_ref(), &at, &weave.at_root(), &Belongs::Clone);
+        let Stands::HomeOf { store: found } = state.unwrap().stands else {
+            panic!("no clone stands there");
+        };
+        assert!(is_same_place(&found.0, &store), "{found}");
+        let typed = compared(None, None, Some("typed\n"), false);
+        let edits = texts_in(&nest).unwrap().all().unwrap().clone();
+        assert_eq!(edits, BTreeMap::from([("b".to_owned(), typed)]));
     }
 
     #[test]
@@ -1344,6 +1391,21 @@ mod tests {
         let store = [Thing::Store(weave.store())];
         let only = weave.only_here_beside(&this, &store).unwrap();
         assert_eq!(commits(only), [lost]);
+    }
+
+    #[test]
+    fn a_checkout_whose_place_a_link_takes_is_on_its_own_branch_and_not_on_that_of_the_other() {
+        let weave = Weave::new();
+        let other = weave.root.path().join("other");
+        let add = ["worktree", "add", "-q", "-b", "other", "../other"];
+        git(&weave.clone_dir(), &add);
+        std::fs::rename(weave.feat(), weave.root.path().join("moved")).unwrap();
+        crate::symlink::create(&other, &weave.feat(), crate::symlink::LinkTarget::Directory)
+            .unwrap();
+        let holders = Holders::read(git_vcs().as_ref(), &weave.store()).unwrap();
+        let on = |branch: &str| holders.checkouts_on(&RawRefName::new(branch)).unwrap();
+        assert_eq!(on("feat"), [CheckoutAt(weave.feat())]);
+        assert_eq!(on("other"), [CheckoutAt(other)]);
     }
 
     #[test]

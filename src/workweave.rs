@@ -5420,6 +5420,7 @@ pub(crate) mod compared {
                         (branch, landed_into.cloned().unwrap_or(recorded))
                     }),
                     remote_deletes,
+                    goes_as_fetched: said.repositories_inside,
                 },
                 said,
             })
@@ -5453,6 +5454,7 @@ pub(crate) mod compared {
                     workweave: None,
                     feature: Some((branch.clone(), target.clone())),
                     remote_deletes: &remote_deletes,
+                    goes_as_fetched: false,
                 },
                 said: Said::default(),
             })

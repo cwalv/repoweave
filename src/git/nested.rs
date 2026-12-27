@@ -6,7 +6,7 @@ use crate::vcs::{NestedGoes, NestedStore, VcsError};
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
-const JJ: &str = ".jj";
+pub(super) const JJ: &str = ".jj";
 
 /// A store in a checkout, before it is asked whether it holds only what it
 /// fetched, with its git directory where git reads one.
@@ -198,7 +198,7 @@ pub(super) fn jj_store_of(files: &Path) -> Result<PathBuf, String> {
 /// The files at `files` that no commit `store` keeps for jj holds as they
 /// stand: edits jj has not looked at. No object, index or ref of the store is
 /// written.
-fn edits_no_commit_has(store: &Path, files: &Path) -> Result<Vec<String>, VcsError> {
+pub(super) fn edits_no_commit_has(store: &Path, files: &Path) -> Result<Vec<String>, VcsError> {
     let scratch = super::Scratch::take(store)?;
     let (index, objects) = (scratch.path("index"), scratch.path("objects"));
     std::fs::create_dir_all(&objects)

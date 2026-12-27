@@ -3324,13 +3324,7 @@ fn ask_remotes(
     for remote in remotes {
         match store.ask_remote(remote, by) {
             Ok(refs) => answers.push((remote.clone(), refs)),
-            Err(VcsError::Failed { detail, .. }) => {
-                let cause: Vec<&str> = detail.lines().map(str::trim).collect();
-                let cause = cause.into_iter().filter(|l| !l.is_empty());
-                let cause = cause.collect::<Vec<_>>().join("; ");
-                unanswered.push(format!("{remote}: {cause}"));
-            }
-            Err(e) => unanswered.push(format!("{remote}: {e:#}")),
+            Err(e) => unanswered.push(format!("{remote}: {}", e.cause())),
         }
     }
     match unanswered.is_empty() {

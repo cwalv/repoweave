@@ -5,7 +5,7 @@ use super::{
     answered, checkout_state, entries_of, failed, is_a_store, is_reftable, metadata_of, objects,
     output, read_failed, record_of, resolved, text_of,
 };
-use crate::git::nested::{jj_store_of, repositories_in, Place};
+use crate::git::nested::{repositories_in, Place};
 use crate::git::{
     fetched_from, lenders_named_in, store_path_in, view, GitVcs, GITLINK, GIT_FIRST_REMOTE_NAME,
     PROJECT_URL_REMOTE_KEY, RWV_MERGE_DRIVER_PREFIX,
@@ -58,19 +58,11 @@ pub(super) fn repositories_inside(
         }
     }
     for place in places {
-        let (at, reads, store) = match place {
-            Place::Git(dir) => {
-                let at = below(folder, &dir);
-                let store = store_read_at(&at);
-                let named = store.clone().unwrap_or_else(|| store_path_in(&at));
-                (at, store.is_some(), named)
-            }
-            Place::Jj(dir) => {
-                let at = below(folder, &dir);
-                let store = jj_store_of(&at).unwrap_or_else(|_| at.join(".jj"));
-                (at, false, store)
-            }
-        };
+        let (Place::Git(dir) | Place::Jj(dir)) = place;
+        let at = below(folder, &dir);
+        let store = store_read_at(&at);
+        let reads = store.is_some();
+        let store = store.unwrap_or_else(|| store_path_in(&at));
         let store_is_inside = {
             let store = CanonicalPath::of(&store);
             going.iter().any(|going| going.contains(&store))
@@ -349,7 +341,7 @@ pub(super) fn borrows_from(borrower: &Path, lender: &Path) -> Result<bool, VcsEr
 }
 
 pub(super) fn branch_moved(at: &Path) -> Result<BranchMoved, VcsError> {
-    if metadata_of(&store_path_in(at))?.is_none() && super::is_a_store(at) {
+    if metadata_of(&store_path_in(at))?.is_none() && (super::is_a_store(at) || super::is_jjs(at)?) {
         return Ok(BranchMoved::No);
     }
     let stands = checkout_state(at, None)?.0.stands;

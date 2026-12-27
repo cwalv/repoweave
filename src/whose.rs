@@ -22,13 +22,13 @@ mod repositories;
 pub mod stores;
 pub mod weave;
 
-use crate::vcs::{CommitId, HeldAlone, RawRefName, RemoteHandle, RestorePointMark, StoppedKind};
+use crate::vcs::{CommitId, HeldAlone, RawRefName, RestorePointMark, StoppedKind};
 use change::{
     BranchAt, Change, CheckoutAt, ConfigAt, EntryAt, PathAt, RefAt, RegionAt, StoreAt, Thing, Words,
 };
 use facts::{
     unread, Fact, Facts, GoneRecord, ListedBy, OnRef, OnlyHere, OwnInStore, PlaceOf, RootEntry,
-    Unread, WhyUnread, WrittenBy,
+    Silent, Unread, WhyUnread, WrittenBy,
 };
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -168,7 +168,7 @@ pub enum Hold {
     Unconfirmed {
         held: HeldAlone,
         commit: CommitId,
-        no_answer: Vec<RemoteHandle>,
+        no_answer: Vec<Silent>,
     },
     PlaceOf(PlaceOf),
     Locked {
@@ -679,6 +679,7 @@ mod tests {
     };
     use super::fixture::*;
     use super::*;
+    use crate::vcs::RemoteHandle;
     use std::collections::BTreeMap;
 
     #[test]

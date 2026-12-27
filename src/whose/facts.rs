@@ -83,7 +83,7 @@ impl<F: Fact> Answers<F> {
     }
 
     /// Every answer, without those that couldn't be read.
-    pub(super) fn all(&self) -> impl Iterator<Item = &F> {
+    pub(crate) fn all(&self) -> impl Iterator<Item = &F> {
         self.0.values().flatten()
     }
 
@@ -543,7 +543,7 @@ pub struct GoneRecord {
     pub beside: BTreeSet<Thing>,
     pub staged: Vec<String>,
     pub commits: Vec<CommitId>,
-    pub own_refs: Vec<String>,
+    pub own_refs: Vec<(String, CommitId)>,
     pub stopped: Option<StoppedKind>,
     pub submodule_stores: Vec<StoreAt>,
 }
@@ -671,7 +671,14 @@ pub enum AtRemote {
     Has(RemoteHandle),
     None,
     /// None that answered has it, and these didn't answer.
-    NoAnswer(Vec<RemoteHandle>),
+    NoAnswer(Vec<Silent>),
+}
+
+/// A remote that gave no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Silent {
+    pub remote: RemoteHandle,
+    pub why: String,
 }
 
 impl Fact for AtRemote {

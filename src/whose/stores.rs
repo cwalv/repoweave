@@ -3,12 +3,11 @@
 //! what a person set up in it.
 
 use super::change::{CheckoutAt, RecordAt, RefAt, StoreAt, Thing};
-use super::facts::{AtRemote, CheckoutState, CommitAt, GoneRecord, Landed, OwnInStore};
+use super::facts::{AtRemote, CheckoutState, CommitAt, GoneRecord, Landed, OwnInStore, Silent};
 use super::readers::{Holders, Tips};
 use crate::push_branch::upstream_copy_in;
 use crate::vcs::{
-    all_reached, CommitId, HeldKind, RawRefName, RemoteHandle, RemotesLeft, RunRemoves, Vcs,
-    VcsError,
+    all_reached, CommitId, HeldKind, RawRefName, RemotesLeft, RunRemoves, Vcs, VcsError,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -40,7 +39,7 @@ impl Holders {
             beside,
             staged: record.staged,
             commits: others.into_iter().map(|(_, commit)| commit).collect(),
-            own_refs: own.into_iter().map(|(held, _)| held.name).collect(),
+            own_refs: own.into_iter().map(|(held, at)| (held.name, at)).collect(),
             stopped: state.stopped.as_ref().map(|stopped| stopped.operation),
             submodule_stores: record.submodule_stores,
         })
@@ -71,25 +70,44 @@ impl Holders {
 
     /// Whether a remote that stays has each of `commits`, asked now, `run`
     /// being all that goes. One that hasn't answered `by` then gave no answer.
-    /// Nothing is fetched, so where a remote has commits this store hasn't, it
-    /// can't be told what those lead to. One with a cut history has a commit
-    /// where it has every one before it too.
+    /// Where that leaves some, this store is brought the commits its branches
+    /// have there and it hasn't, which tell what they lead to; no ref moves.
+    /// One with a cut history has a commit where it has every one before it too.
+    /// `as_fetched`, each that isn't on this machine is told by its branches as
+    /// last fetched instead.
     pub fn at_remote(
         &self,
         vcs: &dyn Vcs,
         commits: &BTreeSet<CommitId>,
         run: &RunRemoves,
-        by: Instant,
+        (by, as_fetched): (Instant, bool),
     ) -> Result<Vec<(CommitAt, AtRemote)>, VcsError> {
         let left = RemotesLeft::read(&self.store, Some(run))?;
-        let mut without: BTreeMap<CommitId, Vec<RemoteHandle>> =
+        let mut without: BTreeMap<CommitId, Vec<Silent>> =
             commits.iter().map(|id| (id.clone(), Vec::new())).collect();
         let mut found = BTreeMap::new();
         for remote in left.view.remotes.iter().filter(|r| !r.urls.is_empty()) {
+            let copies = remote.copies.values().cloned().collect();
             let remote = &remote.handle;
-            let Ok(refs) = self.store.ask_remote(remote, Some(by)) else {
-                without.values_mut().for_each(|by| by.push(remote.clone()));
+            if as_fetched && !left.here.contains(remote) {
+                if !left.unsettled.contains(remote) {
+                    let beyond = self.beyond(commits.clone(), copies)?;
+                    let theirs = commits.difference(&beyond);
+                    found.extend(theirs.map(|id| (id.clone(), remote.clone())));
+                }
                 continue;
+            }
+            let silent = |why: VcsError| Silent {
+                remote: remote.clone(),
+                why: why.cause(),
+            };
+            let refs = match self.store.ask_remote(remote, Some(by)) {
+                Ok(refs) => refs,
+                Err(why) => {
+                    let silent = silent(why);
+                    without.values_mut().for_each(|by| by.push(silent.clone()));
+                    continue;
+                }
             };
             let cut = left.cut.iter().find(|(cut, _)| cut == remote);
             let all_it_has = match cut {
@@ -98,11 +116,10 @@ impl Holders {
             };
             let named = |id: &CommitId| refs.ids.contains(id.as_str());
             let tips: Vec<CommitId> = refs.ids.iter().flat_map(|id| CommitId::parse(id)).collect();
-            let known = vcs.untouched().held(&self.at, &tips)?;
-            let says_all = known.len() == tips.len() || all_it_has.is_some();
-            for id in commits {
+            let known = || vcs.untouched().held(&self.at, &tips);
+            let has = |id: &CommitId, known: &[CommitId]| -> Result<bool, VcsError> {
                 let asked = BTreeSet::from([id.clone()]);
-                let has = match &all_it_has {
+                Ok(match &all_it_has {
                     Some(all) => {
                         let mut up_to_it = self.beyond(asked, BTreeSet::new())?.into_iter();
                         up_to_it.all(|commit| all.contains(commit.as_str()))
@@ -111,11 +128,32 @@ impl Holders {
                         let known = known.iter().cloned().collect();
                         named(id) || !self.beyond(asked, known)?.contains(id)
                     }
-                };
-                if has {
+                })
+            };
+            let mut held = known()?;
+            let mut left = BTreeSet::new();
+            for id in commits {
+                match has(id, &held)? {
+                    true => drop(found.insert(id.clone(), remote.clone())),
+                    false => drop(left.insert(id)),
+                }
+            }
+            let is_new = |id: &&CommitId| !held.contains(id);
+            let new: Vec<CommitId> = refs.branches.iter().filter(is_new).cloned().collect();
+            if left.is_empty() || new.is_empty() || all_it_has.is_some() {
+                continue;
+            }
+            if let Err(why) = self.store.bring_commits(remote, &new, Some(by)) {
+                let silent = silent(why);
+                for id in left {
+                    without.entry(id.clone()).or_default().push(silent.clone());
+                }
+                continue;
+            }
+            held = known()?;
+            for id in left {
+                if has(id, &held)? {
                     found.insert(id.clone(), remote.clone());
-                } else if !says_all {
-                    without.entry(id.clone()).or_default().push(remote.clone());
                 }
             }
         }
@@ -156,7 +194,7 @@ mod tests {
     use super::super::on_disk::*;
     use super::*;
     use crate::git::git_vcs;
-    use crate::vcs::StoppedKind;
+    use crate::vcs::{RemoteHandle, StoppedKind};
     use std::path::{Path, PathBuf};
 
     fn soon() -> Instant {
@@ -230,11 +268,7 @@ mod tests {
         let record = weave.gone().unwrap();
         assert_eq!(record.staged, ["a", "b", "new"]);
         assert_eq!(record.commits, []);
-        assert_eq!(
-            record.own_refs,
-            Vec::<String>::new(),
-            "main has that commit"
-        );
+        assert_eq!(record.own_refs, Vec::new(), "main has that commit");
         assert_eq!(record.stopped, None);
         let sub = StoreAt(real(weave.record().join("modules").join("sub")));
         assert_eq!(record.submodule_stores, [sub]);
@@ -253,8 +287,9 @@ mod tests {
         assert!(!try_git(&weave.feat(), &["merge", "main"]).status.success());
         weave.remove_the_folder();
         let record = weave.gone().unwrap();
-        assert_eq!(record.commits, [lost]);
-        assert_eq!(record.own_refs, ["refs/worktree/mine"]);
+        assert_eq!(record.commits, std::slice::from_ref(&lost));
+        let mine = "refs/worktree/mine".to_owned();
+        assert_eq!(record.own_refs, [(mine, lost)]);
         assert_eq!(record.stopped, Some(StoppedKind::Merge));
     }
 
@@ -577,19 +612,23 @@ mod tests {
             let commits = each.iter().map(|id| (*id).clone()).collect();
             let answers = weave
                 .holders()
-                .at_remote(git_vcs().as_ref(), &commits, run, soon())
+                .at_remote(git_vcs().as_ref(), &commits, run, (soon(), false))
                 .unwrap();
             let of = |id: &CommitId| answers.iter().find(|(at, _)| at.commit == *id);
             each.map(|id| of(id).unwrap().1.clone()).to_vec()
         };
         let stays = RunRemoves::default();
         let has = || AtRemote::Has(origin.clone());
-        let no_answer = || AtRemote::NoAnswer(vec![origin.clone()]);
         assert_eq!(asked(&stays), [has(), has(), AtRemote::None]);
         let (vcs, commits) = (git_vcs(), BTreeSet::from([tip.clone()]));
         let holders = weave.holders();
-        let too_late = holders.at_remote(vcs.as_ref(), &commits, &stays, Instant::now());
-        assert_eq!(too_late.unwrap()[0].1, no_answer());
+        let too_late = holders.at_remote(vcs.as_ref(), &commits, &stays, (Instant::now(), false));
+        let silent = match &too_late.unwrap()[0].1 {
+            AtRemote::NoAnswer(silent) => silent.clone(),
+            answered => panic!("{answered:?}"),
+        };
+        assert_eq!(silent[0].remote, origin);
+        assert!(!silent[0].why.is_empty());
 
         let mut goes = RunRemoves::default();
         goes.add(&remote);
@@ -600,8 +639,53 @@ mod tests {
 
         let other = cloned(root, "remote", "other");
         commit(&other, "d", "unknown here\n");
-        git(&other, &["push", "-q", "origin", "HEAD:main"]);
-        assert_eq!(asked(&stays), [no_answer(), no_answer(), no_answer()]);
+        git(&other, &["tag", "theirs"]);
+        git(&other, &["push", "-q", "origin", "HEAD:main", "theirs"]);
+        for set in [
+            ["fetch.prune", "true"],
+            ["fetch.pruneTags", "true"],
+            ["fetch.writeCommitGraph", "true"],
+            ["remote.origin.tagOpt", "--tags"],
+        ] {
+            git(&clone, &[&["config"], &set[..]].concat());
+        }
+        git(&clone, &["tag", "mine-alone"]);
+        git(&clone, &["update-ref", "refs/remotes/origin/gone", "HEAD"]);
+        write(&clone, ".git/FETCH_HEAD", "of my own fetch\n");
+        let named = || {
+            let last = std::fs::read(clone.join(".git/FETCH_HEAD")).unwrap();
+            (git(&clone, &["for-each-ref"]), last)
+        };
+        let before = named();
+        assert_eq!(asked(&stays), [has(), has(), AtRemote::None]);
+        assert_eq!(named(), before);
+        let theirs = CommitId::parse(&git(&other, &["rev-parse", "HEAD"])).unwrap();
+        let brought = git_vcs().untouched().held(&weave.store(), &[theirs]);
+        assert_eq!(brought.unwrap().len(), 1);
+
+        git(&clone, &["update-ref", "-d", "refs/remotes/origin/gone"]);
+        let far = "ssh://nowhere.invalid/remote";
+        git(&clone, &["config", "remote.origin.url", far]);
+        let each = BTreeSet::from([pushed.clone(), tip.clone(), mine.clone()]);
+        let as_fetched = || -> Vec<AtRemote> {
+            let holders = weave.holders();
+            let told = holders.at_remote(git_vcs().as_ref(), &each, &stays, (soon(), true));
+            let told = told.unwrap();
+            let of = |id: &CommitId| told.iter().find(|(at, _)| at.commit == *id);
+            [&pushed, &tip, &mine]
+                .map(|id| of(id).unwrap().1.clone())
+                .to_vec()
+        };
+        assert_eq!(as_fetched(), [has(), has(), AtRemote::None]);
+        git(
+            &clone,
+            &["config", "remote.origin.pushurl", "ssh://other.invalid/x"],
+        );
+        assert_eq!(
+            as_fetched(),
+            [AtRemote::None, AtRemote::None, AtRemote::None]
+        );
+        git(&clone, &["config", "--unset", "remote.origin.pushurl"]);
 
         let cut = ["clone", "-q", "--bare", "--depth=1"];
         let from = format!("file://{}", clone.display());
@@ -630,7 +714,8 @@ mod tests {
             &clone,
             &["config", "remote.origin.url", "ssh://127.0.0.1:1/x"],
         );
-        assert_eq!(asked(&stays), [no_answer(), no_answer(), no_answer()]);
+        let is_silent = |it: &AtRemote| matches!(it, AtRemote::NoAnswer(_));
+        assert!(asked(&stays).iter().all(is_silent));
     }
 
     fn moved(weave: &Weave) -> Result<BranchMoved, VcsError> {
@@ -846,13 +931,6 @@ mod tests {
         let holders = weave.holders();
         let main = RawRefName::new("main");
         holders.landed(&weave.branch("feat"), &main).unwrap();
-        let tip = CommitId::parse(&git(&weave.feat(), &["rev-parse", "HEAD"])).unwrap();
-        let run = RunRemoves::default();
-        let vcs = git_vcs();
-        let commits = BTreeSet::from([tip]);
-        holders
-            .at_remote(vcs.as_ref(), &commits, &run, soon())
-            .unwrap();
         assert_eq!(everything_below(weave.root.path()), before);
     }
 
@@ -880,13 +958,6 @@ mod tests {
         assert_eq!(texts(&first).unwrap(), [None]);
         let ids = [old.clone(), unknown.clone()];
         assert_eq!(read.held(&store, &ids).unwrap(), ids[..1]);
-        let holders = Holders::read(vcs.as_ref(), &store).unwrap();
-        let asked = BTreeSet::from([old]);
-        let run = RunRemoves::default();
-        let answers = holders
-            .at_remote(vcs.as_ref(), &asked, &run, soon())
-            .unwrap();
-        assert!(matches!(answers[..], [(_, AtRemote::NoAnswer(_))]));
         assert_eq!(everything_below(root), before);
     }
 }
