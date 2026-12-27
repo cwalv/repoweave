@@ -17169,6 +17169,10 @@ pub fn cherry_pick_abort_leaves_a_detached_checkout_and_restores_its_deleted_bra
             .claim(Claim::OutputContains(
                 "local/remotes/app: 'proj--p' restored to ",
             ))
+            .claim(Claim::OutputContains(
+                "every other repo the operation moved is back as it was; left where each \
+                 stands: local/remotes/app\n",
+            ))
             .claim(Claim::OutputLacks("abort stopped there")),
         Step::git(&ww("p"), Repo::App, &["symbolic-ref", "-q", "HEAD"]).expect(Exit::Code(1)),
         Step::git(&ww("p"), Repo::App, &["log", "-1", "--format=%s"])

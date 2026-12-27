@@ -11332,9 +11332,17 @@ struct AbortTally {
     blocked: Vec<(RepoOperand, String)>,
     /// What abort could not read to plan its restore.
     unread: Vec<String>,
+    /// The repos abort left where they stand, none of them refused.
+    left: Vec<String>,
 }
 
 impl AbortTally {
+    fn leave(&mut self, repo: String) {
+        if !self.left.contains(&repo) {
+            self.left.push(repo);
+        }
+    }
+
     fn clean(&self) -> bool {
         !self.any_foreign && !self.any_failure && !self.interrupted && !self.busy
     }
@@ -12046,6 +12054,7 @@ fn abort_op(
     let filed = plan.filed(views);
     let mut tally = AbortTally {
         op: Some(op_id.clone()),
+        left: plan.missing.clone(),
         ..AbortTally::default()
     };
     execute_abort_plan(views, plan, &mut tally);
@@ -12142,7 +12151,15 @@ fn abort_op(
     if tally.any_failure {
         return Err(crate::untokened!(Tally, "abort completed with failures"));
     }
-    outln!("rwv abort: done: every repo the operation moved is back as it was");
+    if tally.left.is_empty() {
+        outln!("rwv abort: done: every repo the operation moved is back as it was");
+    } else {
+        outln!(
+            "rwv abort: done: every other repo the operation moved is back as it was; left \
+             where each stands: {}",
+            tally.left.join(", ")
+        );
+    }
     Ok(aborted(AbortHow::Restored))
 }
 
@@ -12405,6 +12422,7 @@ impl AbortStep {
 #[derive(Default)]
 pub(crate) struct AbortPlan {
     pub(crate) steps: Vec<AbortStep>,
+    missing: Vec<String>,
 }
 
 impl AbortPlan {
@@ -12476,7 +12494,10 @@ impl AbortPlan {
             .into_iter()
             .partition(AbortStep::writes_target_project);
         first.extend(rest);
-        Self { steps: first }
+        Self {
+            steps: first,
+            ..self
+        }
     }
 
     /// Only the steps on the source's side, and of a store's restore only
@@ -12491,6 +12512,7 @@ impl AbortPlan {
                     step => (!step.on_target()).then_some(step),
                 })
                 .collect(),
+            ..Self::default()
         }
     }
 
@@ -12686,6 +12708,16 @@ fn plan_abort_workspace(
             ));
         }
         members.take_receiving(record);
+    }
+    for repo_path in members.0.keys().filter(|path| {
+        !workspace_dir.join(path.as_path()).exists()
+            && may_file_a_starting_state(record, side, path)
+            && (!matches!(side, AbortSide::LandTarget) || project.manifest.contains_repo(path))
+    }) {
+        plan.missing.push(format!(
+            "{label}{} (its checkout is missing)",
+            RepoOperand::of(&RepoKey::Member(repo_path.clone()), &project.name)
+        ));
     }
     let repos = members
         .0
@@ -13390,6 +13422,15 @@ fn line_blocks(line: &crate::vcs::RestoreLine) -> bool {
     match line {
         L::CannotSwitchBack { .. } | L::StoppedInTheWay { .. } => true,
         L::SwitchBack { then, .. } | L::Cancel { then, .. } => line_blocks(then),
+        _ => false,
+    }
+}
+
+fn line_leaves(line: &crate::vcs::RestoreLine) -> bool {
+    use crate::vcs::RestoreLine as L;
+    match line {
+        L::Foreign { .. } | L::LeaveStopped { .. } => true,
+        L::SwitchBack { then, .. } | L::Cancel { then, .. } => line_leaves(then),
         _ => false,
     }
 }
@@ -15292,6 +15333,9 @@ fn report_restore(
             return;
         }
     };
+    if line_leaves(line) {
+        tally.leave(label.clone());
+    }
     let what = match &line_at.branch {
         Some(branch) => report_branch_line(at, branch, line, line_at.saved.as_ref(), tally),
         None => attached_off_its_own_tip(views, line_at, line)
@@ -16131,7 +16175,7 @@ mod tests {
             kept: Vec::new(),
         }));
         let removals = |record: &crate::op_state::OwnerRecord| {
-            let mut plan = AbortPlan { steps: Vec::new() };
+            let mut plan = AbortPlan::default();
             plan_made(&crate::views::Views::new(), record, &target, "", &mut plan);
             plan.steps
                 .iter()
@@ -16570,11 +16614,13 @@ mod tests {
 
     fn blocked_when_it_would_refuse(blocking: AbortStep, passing: AbortStep) {
         assert!(AbortPlan {
-            steps: vec![blocking]
+            steps: vec![blocking],
+            ..AbortPlan::default()
         }
         .blocked());
         assert!(!AbortPlan {
-            steps: vec![passing]
+            steps: vec![passing],
+            ..AbortPlan::default()
         }
         .blocked());
     }

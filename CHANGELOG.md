@@ -26,6 +26,15 @@ to run the command.
 `rwv member remove <member> --delete` in the primary still deletes ignored files,
 hooks and hidden edits without asking, and now names them.
 
+### Fixed: `rwv abort`'s last line no longer says every repo is back where one is not
+
+Where you committed in a repo, detached it, or deleted its folder while an
+operation stood stopped, `rwv abort` left that repo where it stood but still
+ended with "every repo the operation moved is back as it was". It now ends with
+"every other repo the operation moved is back as it was; left where each
+stands:" and names each repo it left, with "(its checkout is missing)" where
+the folder is gone and the operation had saved its starting state. Where every repo is back, the line is as before.
+
 ### Fixed: clearing what a killed command left no longer drops another workweave's record
 
 Where `rwv doctor --fix --merge-edited-drift` (or a command like it) was killed and

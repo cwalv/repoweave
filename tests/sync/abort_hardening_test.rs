@@ -244,7 +244,10 @@ fn abort_untouched_is_a_noop_and_writes_no_ref() {
         .current_dir(&ws.root)
         .assert()
         .success()
-        .stdout(predicate::str::contains("needed nothing"));
+        .stdout(predicate::str::contains("needed nothing"))
+        .stdout(predicate::str::ends_with(
+            "rwv abort: done: every repo the operation moved is back as it was\n",
+        ));
 
     assert_eq!(
         common::git_in(&ws.server_dir, &["rev-parse", "HEAD"]),
@@ -754,6 +757,10 @@ fn abort_leaves_a_tip_the_op_did_not_write_where_it_stands() {
         .stdout(predicate::str::contains(format!(
             "{SERVER_PATH}: left at {}, which this operation did not write",
             &foreign_tip[..12]
+        )))
+        .stdout(predicate::str::ends_with(format!(
+            "rwv abort: done: every other repo the operation moved is back as it was; left \
+             where each stands: {SERVER_PATH}\n"
         )));
 
     assert_eq!(
@@ -762,6 +769,31 @@ fn abort_leaves_a_tip_the_op_did_not_write_where_it_stands() {
     );
     assert!(refs_under(&ws.server_dir, "refs/rwv/backup/").is_empty());
     assert!(!ws.root.join(".rwv-op").exists());
+}
+
+/// A member whose checkout is gone while the op's record stands is one abort
+/// cannot put back: the last line names it, and says why.
+#[test]
+fn abort_names_a_member_whose_checkout_is_missing_in_its_last_line() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_fixture(tmp.path(), "primary");
+    let op_id = "20991231T000005Z";
+    let server_pre = common::git_in(&ws.server_dir, &["rev-parse", "HEAD"]);
+    let project_pre = common::git_in(&ws.project_dir, &["rev-parse", "HEAD"]);
+    plant_savepoint(&ws.server_dir, op_id, &server_pre);
+    plant_savepoint(&ws.project_dir, op_id, &project_pre);
+    plant_owner_record(&ws.root, op_id, "replay", &[]);
+    std::fs::remove_dir_all(&ws.server_dir).unwrap();
+
+    rwv()
+        .arg("abort")
+        .current_dir(&ws.root)
+        .assert()
+        .success()
+        .stdout(predicate::str::ends_with(format!(
+            "rwv abort: done: every other repo the operation moved is back as it was; left \
+             where each stands: {SERVER_PATH} (its checkout is missing)\n"
+        )));
 }
 
 // ---------------------------------------------------------------------------
