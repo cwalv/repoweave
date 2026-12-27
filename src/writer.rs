@@ -1987,6 +1987,25 @@ mod tests {
     }
 
     #[test]
+    fn every_place_a_run_looked_at_is_claimed_until_its_end() {
+        let (_dir, weave) = made(&[]);
+        let plan = weave.plan_of_all(Kind::ALL);
+        let stores = ["a", "b"].map(|clone| weave.store(clone).0);
+        let places = [&stores[..], &[weave.dir.join(super::entry::DIR)]].concat();
+        let claimed = || places.iter().all(|place| place.join(super::CLAIM).exists());
+        let effects = Cell::new(0);
+        let watch = Before(|_, what: &str| {
+            if !["make the entries' folder", "claim", "release"].contains(&what) {
+                assert!(claimed(), "before {what}");
+                effects.set(effects.get() + 1);
+            }
+        });
+        let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+        went.this.unwrap();
+        assert!(effects.get() > 5);
+    }
+
+    #[test]
     fn every_commit_a_run_goes_from_or_to_is_held_before_its_entry_stands() {
         for storage in crate::git::ref_storages() {
             let (_dir, weave) = made(storage);
