@@ -6,7 +6,7 @@ claim that nothing changed in them.
 
 ## Unreleased
 
-### Upgrade: from 0.28.4 to 0.29.0
+### Upgrade: from 0.28.4 to this release
 
 What a script or a colleague notices, one line each. The entries below say more.
 
