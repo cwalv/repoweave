@@ -20,6 +20,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv member`, `rwv integration`, `rwv branch set-history`, `rwv workweave set-link`, `set-copy` and `set-disposable`, `rwv update --remote`, `rwv lock --commit` and `rwv materialize`: 3 where a generated file, or `rwv`'s part of a file, stays as it is because you changed it or nobody can say; the output names it with why. It was 0.
 - `rwv land --retire`: 3 where the landing is done and the workweave stays; it was 1, and the operation waited for `rwv land --continue`.
 - `rwv workweave delete`: 3 where a branch stays because others land into it or another checkout is on it, and the rest is gone; it was 1, and nothing was.
+- `rwv workweave delete`: 3 where a `git bisect` in another checkout goes back to the branch, or another checkout's `HEAD` can't be read, and the branch stays; it was 0, and the branch was deleted.
 - `rwv restore-point restore -- <path>`: 1 over a name that neither the restore point nor the repo has; it was 0, and nothing came back.
 - `rwv doctor --fix`: 1 while a clone stands in a checkout's place; it was 0 after renaming one that held nothing of its own.
 
@@ -36,6 +37,12 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv abort`, `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift`: over a repository of yours that stands where a file has to go.
 
 **In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`.
+
+### Fixed: `rwv workweave delete` leaves a branch that a bisect goes back to
+
+It deleted a branch that a `git bisect` in another checkout goes back to, and one that
+another checkout may be on whose `HEAD` can't be read. It leaves the branch now, and names
+the checkout with the line that ends the bisect there, or the file that can't be read.
 
 ### Fixed: rwv holds its git settings against `git -c` as well
 
