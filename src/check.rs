@@ -6140,7 +6140,8 @@ fn scan_clone_topology(
             }
 
             let vcs = backends.at(&ww_checkout);
-            let store = crate::workweave::anothers_store(&*vcs, views, &ww_checkout, &canonical_slot);
+            let store =
+                crate::workweave::anothers_store(&*vcs, views, &ww_checkout, &canonical_slot);
             let Ok(Some(store)) = store else {
                 continue;
             };
@@ -6247,9 +6248,7 @@ pub fn scan_alignment(
             );
         }
         for workspace in workspaces {
-            scan_workspace_alignment(
-                views, ws_root, &workspace, project, accounting, &mut out, unjudged,
-            );
+            scan_workspace_alignment(views, &workspace, project, accounting, &mut out, unjudged);
         }
     }
     out
@@ -6257,7 +6256,6 @@ pub fn scan_alignment(
 
 fn scan_workspace_alignment(
     views: &crate::views::Views,
-    ws_root: &Path,
     workspace: &Path,
     project: &Project,
     accounting: &crate::alignment::Accounting,

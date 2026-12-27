@@ -647,7 +647,13 @@ fn copy_over(
     if src.is_dir() {
         std::fs::create_dir_all(dst)?;
         for child in std::fs::read_dir(src)?.flatten() {
-            copy_over(root, entry, &child.path(), &dst.join(child.file_name()), tracked)?;
+            copy_over(
+                root,
+                entry,
+                &child.path(),
+                &dst.join(child.file_name()),
+                tracked,
+            )?;
         }
     } else if !tracked.holds(dst) {
         if let Some(parent) = dst.parent() {
@@ -1202,7 +1208,9 @@ impl<'v> CreateRollbackGuard<'v> {
     /// Whether what stands at `rel` under the root is as this create wrote it.
     fn made(&self, rel: &Path, generated: &[String]) -> bool {
         let name = rel.file_name().unwrap_or_default().to_string_lossy();
-        if crate::state_file::is_rwvs_own(&name) || generated.iter().any(|made| Path::new(made) == rel) {
+        if crate::state_file::is_rwvs_own(&name)
+            || generated.iter().any(|made| Path::new(made) == rel)
+        {
             return true;
         }
         let at = self.workweave_dir.join(rel);
@@ -2586,13 +2594,15 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     let places = manifest
         .iter_repo_paths()
         .map(|path| path.as_path().to_path_buf());
-    let replaced: Vec<(PathBuf, PathBuf)> = places
+    let recorded: Vec<(PathBuf, PathBuf)> = places
         .chain([project_rel_dir(project)])
-        .filter(|_| back.is_none())
         .map(|place| (source_root.join(&place), workweave_dir.join(place)))
         .filter(|(clone, _)| views.handle(project_vcs.as_ref(), clone).is_ok())
         .collect();
-    records.refuse_held(&replaced)?;
+    match back {
+        Some(_) => records.with_what_stopped().refuse_held(&recorded)?,
+        None => records.refuse_held(&recorded)?,
+    }
     if let Some(opening) = &intent.opening {
         crate::switch::localize_opened(project_vcs.as_ref(), views, &source_project, opening)?;
     }
@@ -2613,7 +2623,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         &manifest,
     );
 
-    for (clone, gone) in &replaced {
+    for (clone, gone) in recorded.iter().filter(|_| back.is_none()) {
         for line in records.let_go(clone, gone)? {
             eprintln!("rwv workweave create: {line}");
         }

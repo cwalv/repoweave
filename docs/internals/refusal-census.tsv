@@ -54,6 +54,7 @@ src/alignment.rs	pin none	tests/doctor/benign_staleness_test.rs	1
 src/alignment.rs	pin not on declared branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/alignment.rs	pin unreachable	tests/doctor/benign_staleness_test.rs	1
 src/alignment.rs	push-branch foreign upstream	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/alignment.rs	standalone-in-workweave	tests/weave/nested_clone_removal_test.rs	1
 src/alignment.rs	target record changed	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/backup.rs	(untokened:owed)	-	9
 src/backup.rs	checkout-busy	tests/doctor/checkout_hold_test.rs	1
@@ -432,6 +433,7 @@ src/workweave.rs	target-dir-occupied	tests/weave/workweave_idempotent_test.rs	2
 src/workweave.rs	unreadable-marker	tests/weave/weave_root_identity_test.rs	1
 src/workweave.rs	unregistered-workweave	-	1
 src/workweave.rs	unremovable-entries	tests/weave/refusal_repair_test.rs	1
+src/workweave.rs	workweave-drift	tests/doctor/stopped_op_savepoints_test.rs	1
 src/workweave/removal.rs	(untokened:tally)	-	1
 src/workweave/removal.rs	changed-since-judged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave/removal.rs	checkout-busy	tests/doctor/checkout_hold_test.rs	2

@@ -11,8 +11,8 @@ checked out detached at its pin. A `reference` repo's tracked files carry no wri
 bit, here and in the primary: every verb that writes or moves a member's files
 settles them for its role, and `rwv doctor` reports a member whose files
 disagree (`rwv explain member-permissions`). A symlink at a member's slot counts as
-no checkout (`rwv explain workweave-drift`): `rwv update` or `rwv doctor --fix`
-replaces it with a worktree and never touches what it pointed at. Each
+no checkout (`rwv explain workweave-drift`) and stays: once you have moved it away,
+`rwv update` or `rwv doctor --fix` makes the worktree. Each
 workweave is fully
 self-describing: it carries `.rwv-workweave`, recording the primary weave,
 project, and parent workspace. That marker is a workweave root's only
@@ -116,6 +116,13 @@ exists" path. Any difference (another branch spelling, uncommitted changes in
 the workweave, another parent or no marker) is refused as `name` `taken`,
 listing what differs, and changes nothing.
 
+**A workweave whose folder is gone.** Where the folder of a recorded workweave was
+deleted by hand, `rwv workweave create <name>`, with no option that says where it starts,
+brings it back where it stood: each checkout on the commit and branch it was on, with
+its staged files, from what the clones still have recorded of it. What was not staged
+went with the folder. If the folder was only moved, run `rwv doctor --fix` inside it
+instead.
+
 **What `create` writes:**
 1. One linked checkout (for git, `git worktree`) per member repo (plus the project repo), at
    `{workweave}/{repo-path}/`: the project repo on the workweave's branch (or detached), a member of a
@@ -132,7 +139,8 @@ listing what differs, and changes nothing.
    at the source measure the same tree.
 3. `workweave:` artifacts from `rwv.toml` — `copy:` entries are deep-copied over what the
    checkout or a hook put there, and never through a link (a link at the path
-   or above it stays, and the create names it and goes on);
+   or above it stays, and the create names it and goes on), nor over a file a
+   checkout tracks, which is as its commit has it;
    `link:` entries are absolute symlinks pointing at the source root.
 4. `.rwv-workweave` marker recording `{primary, project, parent}`. `parent`
    is the workspace the verb ran in: provenance, read by `rwv status --json

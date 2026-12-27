@@ -902,7 +902,7 @@ fn a_file_a_hook_wrote_where_a_copy_goes_is_written_over() {
 }
 
 #[test]
-fn a_tracked_file_edited_in_the_primary_is_written_over_by_the_copy() {
+fn a_tracked_file_edited_in_the_primary_is_not_copied_over_the_committed_one() {
     let weave = Weave::new("owned");
     let tracked = "projects/proj/conf/f";
     copies(
@@ -917,5 +917,5 @@ fn a_tracked_file_edited_in_the_primary_is_written_over_by_the_copy() {
     succeed(CREATE, &weave.of.workspace);
 
     let copied = std::fs::read_to_string(weave.at(tracked));
-    assert_eq!(copied.unwrap(), "edited in the primary\n");
+    assert_eq!(copied.unwrap(), "committed\n");
 }

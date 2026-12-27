@@ -462,7 +462,9 @@ fn create_copies_nothing_over_what_a_member_tracks() {
         .current_dir(&ws)
         .assert()
         .success();
-    let seat = tmp.path().join(".workweaves/web-app--settled/github/org/repo");
+    let seat = tmp
+        .path()
+        .join(".workweaves/web-app--settled/github/org/repo");
     let reads = |file: &str| common::read_normalized(seat.join(file));
     assert_eq!(
         ["settings", "local"].map(reads),

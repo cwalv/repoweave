@@ -162,7 +162,11 @@ fn fixture_over(committed: Option<&str>, source_lock: Option<&str>) -> Fixture {
         "[repositories.\"github/chatly/protocol\"]\ntype = \"git\"\nurl = \"https://github.com/chatly/protocol.git\"\nbranch = \"main\"\nrole = \"owned\"\n\n[repositories.\"github/chatly/server\"]\ntype = \"git\"\nurl = \"https://github.com/chatly/server.git\"\nbranch = \"main\"\nrole = \"owned\"\n",
     )
     .unwrap();
-    let ignored = if committed.is_none() { "/Cargo.lock\n" } else { "" };
+    let ignored = if committed.is_none() {
+        "/Cargo.lock\n"
+    } else {
+        ""
+    };
     std::fs::write(project_dir.join(".gitignore"), ignored).unwrap();
     git_init_with_commit(&project_dir);
     common::record_trunk(&project_dir);
@@ -192,7 +196,6 @@ fn fixture_over(committed: Option<&str>, source_lock: Option<&str>) -> Fixture {
 
     source_lock.into_iter().for_each(accept);
     if committed.is_none() && source_lock.is_some() {
-
         // The carry, not the worktree checkout, is the only route this lock
         // can reach a workweave by.
         let ignored = common::git()

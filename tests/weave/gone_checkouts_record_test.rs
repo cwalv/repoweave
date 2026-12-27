@@ -323,7 +323,8 @@ fn a_create_keeps_what_the_records_in_its_place_hold_or_refuses_before_it_writes
 
 #[test]
 fn a_create_under_its_old_name_brings_a_gone_workweave_back_with_what_it_held() {
-    for state in STATES.iter().filter(|s| s.goes || s.says.starts_with("it is locked")) {
+    let comes = |s: &&State| s.goes || s.name != "an index that does not read";
+    for state in STATES.iter().filter(comes) {
         let w = Weave::new();
         let places = [MEMBER, PROJECT].map(|place| common::under(&w.workweave, place));
         let held = places.each_ref().map(|at| (state.make)(at));
@@ -339,6 +340,16 @@ fn a_create_under_its_old_name_brings_a_gone_workweave_back_with_what_it_held() 
         let told = ends(0, &w.primary, &["doctor"]);
         let line = common::advised_command(&told, "rwv workweave create");
 
+        let clones = || [MEMBER, PROJECT].map(|place| stands(&w.clone_of(place)));
+        let recorded = clones();
+        if state.name == "a lock" {
+            let said = ends(1, &w.primary, &CREATE);
+            assert_eq!(clones(), recorded, "{said}");
+            assert!(!w.workweave.exists(), "{said}");
+            let lines = printed(&said);
+            assert_eq!(lines.len(), 2, "{said}");
+            lines.iter().for_each(|line| type_it(line, &w.primary));
+        }
         let ran = common::run_advised(&line, &w.primary);
 
         let said = text(&ran);
@@ -346,7 +357,10 @@ fn a_create_under_its_old_name_brings_a_gone_workweave_back_with_what_it_held() 
         assert_eq!(all(), before, "{}: {said}", state.name);
         for (place, held) in [MEMBER, PROJECT].iter().zip(&held) {
             let clone = w.clone_of(place);
-            let refs = common::git_in(&clone, &["rev-list", "--all", "--objects", "--indexed-objects"]);
+            let refs = common::git_in(
+                &clone,
+                &["rev-list", "--all", "--objects", "--indexed-objects"],
+            );
             let at = common::under(&w.workweave, place);
             for id in held {
                 let has = refs.contains(id.as_str())
@@ -356,8 +370,11 @@ fn a_create_under_its_old_name_brings_a_gone_workweave_back_with_what_it_held() 
             }
         }
         let healthy = ends(0, &w.workweave, &["doctor"]);
-        assert!(!healthy.contains("workweave-drift"), "{}: {healthy}", state.name);
-        ends(0, &w.primary, &CREATE);
+        assert!(
+            !healthy.contains("workweave-drift"),
+            "{}: {healthy}",
+            state.name
+        );
     }
 }
 

@@ -462,7 +462,7 @@ fn a_verb_leaves_what_stands_in_a_checkouts_place_and_the_line_brings_the_checko
     let verbs: [(&[&str], i32); 4] = [
         (&["update"], 3),
         (&["branch", "create", "next"], 3),
-        (&["switch", "--detach"], 3),
+        (&["switch", "--detach", "HEAD"], 3),
         (&["sync"], 1),
     ];
     for stands in [Stands::Clone, Stands::OfAnother, Stands::Link] {
@@ -502,7 +502,9 @@ fn a_verb_leaves_what_stands_in_a_checkouts_place_and_the_line_brings_the_checko
 
             let said = format!("{stands:?}: {}", common::cli::describe(&ran));
             assert_eq!(ran.status.code(), Some(code), "{said}");
-            let changed = differing(&before, &tree(&behind));
+            let mut changed = differing(&before, &tree(&behind));
+            // What an update notes in the primary's clone, wherever it runs.
+            changed.retain(|at| !at.ends_with(".git/rwv-settled"));
             assert!(changed.is_empty(), "{changed:#?}\n{said}");
             let place = weave.clone.display().to_string();
             assert!(said.contains(&place), "{said}");
@@ -522,6 +524,7 @@ fn a_verb_leaves_what_stands_in_a_checkouts_place_and_the_line_brings_the_checko
 #[test]
 fn member_add_lists_the_member_and_leaves_the_link_in_its_place() {
     let weave = Weave::with_a_clone("owned");
+    weave.moved_out();
     let added = "local/org/added";
     let source = weave.tmp.path().join("primary").join(added);
     std::fs::create_dir_all(&source).unwrap();
@@ -531,13 +534,16 @@ fn member_add_lists_the_member_and_leaves_the_link_in_its_place() {
     git_in(&source, &["commit", "-qm", "inner"]);
     let url = common::file_url(&source);
     git_in(&source, &["remote", "add", "origin", &url]);
+    git_in(&source, &["fetch", "-q", "origin"]);
+    git_in(&source, &["remote", "set-head", "origin", "main"]);
     let place = common::under(&weave.seat, added);
     let kind = repoweave::symlink::LinkTarget::Directory;
     repoweave::symlink::create(&source, &place, kind).unwrap();
     let before = tree(&source);
 
     let ran = common::rwv()
-        .args(["member", "add", &url, "--role", "reference", "--path", added])
+        .args(["member", "add", "--adopt", source.to_str().unwrap()])
+        .args(["--role", "reference"])
         .current_dir(&weave.seat)
         .output()
         .unwrap();
@@ -549,5 +555,10 @@ fn member_add_lists_the_member_and_leaves_the_link_in_its_place() {
     assert!(changed.is_empty(), "{changed:#?}\n{said}");
     let committed = git_in(weave.seat.join("projects/app"), &["show", "HEAD:rwv.toml"]);
     assert!(committed.contains(added), "{committed}\n{said}");
-    assert!(said.contains(&place.display().to_string()), "{said}");
+    let line = common::advised_command(&said, "rwv update");
+    std::fs::remove_file(&place).unwrap();
+    let ran = common::run_advised(&line, &weave.seat);
+    let said = common::cli::describe(&ran);
+    assert!(ran.status.success(), "{said}");
+    assert!(place.join(".git").is_file(), "{said}");
 }

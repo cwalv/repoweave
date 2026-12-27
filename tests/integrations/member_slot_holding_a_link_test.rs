@@ -251,11 +251,7 @@ fn a_link_at_a_member_path_stays_and_once_moved_away_update_makes_the_checkout()
         (DANGLING_PATH, &weave.moved_from),
     ];
     let run = |args: &[&str], code: i32| {
-        let out = rwv()
-            .args(args)
-            .current_dir(&weave.seat)
-            .output()
-            .unwrap();
+        let out = rwv().args(args).current_dir(&weave.seat).output().unwrap();
         let said = common::cli::describe(&out);
         assert_eq!(out.status.code(), Some(code), "{said}");
         said

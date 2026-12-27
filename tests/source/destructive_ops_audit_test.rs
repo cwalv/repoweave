@@ -345,17 +345,11 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "workweave.rs",
         pattern: "symlink::remove(",
-        count: 2,
+        count: 1,
         callers: &[],
         justification: "CreateRollbackGuard::take_back: unlinks a [workweave] \
             link a failed create began, where it still resolves to that \
-            link's source. \
-            materialize_member: unlinks a SYMLINK at a member \
-            slot — the shape older releases gave reference members — before \
-            creating the worktree there. symlink::remove unlinks the link \
-            itself by its Windows type, never following it, so the canonical \
-            clone or dangling path it pointed at is never touched. No waiver \
-            needed: a link holds no work.",
+            link's source.",
     },
     Allowed {
         file: "workweave/removal.rs",

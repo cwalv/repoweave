@@ -587,7 +587,6 @@ pub fn record(
 pub struct Accounting {
     declarations: crate::declarations::LiveDeclarations,
     recorded: BTreeSet<String>,
-    primary: Option<PathBuf>,
 }
 
 pub use crate::declarations::RecordedHistory;
@@ -639,7 +638,6 @@ impl Accounting {
                 views, primary, projects,
             )?,
             recorded,
-            primary: Some(primary.to_path_buf()),
         })
     }
 
@@ -1217,10 +1215,8 @@ impl Aligner {
 
     /// [`crate::workweave::stand_in`] for the member, `None` in the primary.
     pub(crate) fn stand_in(&self, views: &crate::views::Views, m: &Member<'_>) -> Option<String> {
-        use crate::path_spelling::CanonicalPath;
-        let primary = self.accounting.primary.as_deref();
-        let primary = primary.filter(|at| CanonicalPath::of(at) != CanonicalPath::of(&self.root));
-        let home = primary?.join(m.path.as_path());
+        let marker = crate::workspace::WorkweaveMarker::read(&self.root).ok()??;
+        let home = marker.primary().as_path().join(m.path.as_path());
         crate::workweave::stand_in(m.vcs, views, m.dir, &home)
     }
 
@@ -1231,7 +1227,10 @@ impl Aligner {
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<()> {
         if let Some(why) = self.stand_in(views, m) {
-            crate::refuse!(RefusalKind::StandaloneInWorkweave, "{repo}: {why}");
+            crate::refuse!(
+                crate::refusal::RefusalKind::StandaloneInWorkweave,
+                "{repo}: {why}"
+            );
         }
         Ok(())
     }
