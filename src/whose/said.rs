@@ -121,6 +121,7 @@ pub(crate) fn holds(base: &Path, by: &[Hold]) -> Vec<String> {
             Hold::Locked { reason } if reason.is_empty() => "it is locked".to_owned(),
             Hold::Locked { reason } => format!("it is locked: {reason}"),
             Hold::StandsOnIt(at) => format!("the checkout {at} stands on it"),
+            Hold::BisectGoesBackToIt(at) => format!("a bisect in {at} goes back to it"),
             Hold::BorrowsFromIt(at) => format!("the clone {} borrows from it", at.display()),
             Hold::ListedBy(ListedBy::Project(project)) => format!("project {project} lists it"),
             Hold::ListedBy(ListedBy::MayBe(project)) => {

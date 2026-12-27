@@ -19,6 +19,10 @@ pub enum Action {
     Remove(Args),
     ContinueStopped(StoppedKind),
     CancelStopped(StoppedKind),
+    /// End a [`Search`](StoppedKind::Search) and stay on the commit it stands
+    /// at, on no branch, where canceling it goes back to the branch it began
+    /// on.
+    LeaveSearch,
     ClearBusyMark,
     TurnOnRecording,
     /// Compare the files again that the VCS was told to treat as the mark
@@ -165,6 +169,7 @@ impl Action {
             Action::Remove(_) => "remove the paths",
             Action::ContinueStopped(_) => "continue the stopped operation",
             Action::CancelStopped(_) => "cancel the stopped operation",
+            Action::LeaveSearch => "end the search where it stands, on no branch",
             Action::ClearBusyMark => "clear the VCS's in-use mark",
             Action::TurnOnRecording => "turn on the checkout's record of its moves",
             Action::CompareAgain { .. } => "have the VCS compare the paths again",
@@ -269,6 +274,10 @@ mod tests {
         assert_eq!(
             spelled(git.as_ref(), Action::CancelStopped(StoppedKind::Search)),
             "git -C <checkout> bisect reset"
+        );
+        assert_eq!(
+            spelled(git.as_ref(), Action::LeaveSearch),
+            "git -C <checkout> bisect reset HEAD"
         );
         assert_eq!(
             spelled(git.as_ref(), Action::ContinueStopped(StoppedKind::Replay)),

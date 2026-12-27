@@ -655,6 +655,8 @@ pub struct OnRef {
     /// Those that have it checked out, or stopped in an operation that moves
     /// it in the end.
     pub checkouts: Vec<CheckoutAt>,
+    /// Those stopped in a bisect that goes back to it.
+    pub bisecting: Vec<CheckoutAt>,
     /// Those of its members that only a project's branch names.
     pub of_its_members: Vec<BranchAt>,
     /// The live locks that pin a commit only this holds.

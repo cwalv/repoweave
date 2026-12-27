@@ -171,6 +171,13 @@ impl Seat<'_> {
         self.of.told(self.of.command(&self.of.root, &args))
     }
 
+    /// A workweave of the same name on the branch the last one left.
+    fn opened_again(&self) -> &Self {
+        let create = ["workweave", "create", self.name, "--branch", &self.branch()];
+        self.of.rwv(&self.of.root, &create);
+        self
+    }
+
     fn retire(&self) -> Told {
         let args = ["land", "--retire"];
         self.of.told(self.of.command(&self.dir, &args))
@@ -1249,4 +1256,82 @@ fn a_retire_with_no_checkout_left_ends_and_leaves_what_came_since_to_a_delete() 
     let doctor = weave.told(weave.command(&weave.root, &["doctor", "--all"]));
     assert_eq!(doctor.exit, 0, "{}", doctor.said);
     assert!(!doctor.said.contains("orphaned"), "{}", doctor.said);
+}
+
+/// Git keeps a branch for a bisect that goes back to it.
+#[test]
+fn a_branch_a_bisect_elsewhere_goes_back_to_stays_until_the_line_told_is_run() {
+    let weave = Weave::new();
+    let seat = weave.seat("bisected");
+    let branch = seat.branch();
+    weave.git(&seat.at(APP), &["checkout", "-q", "--detach"]);
+    let elsewhere = weave.sb.root.join("elsewhere");
+    let add = [
+        "worktree",
+        "add",
+        "-q",
+        elsewhere.to_str().unwrap(),
+        &branch,
+    ];
+    weave.git(&weave.clone_of(APP), &add);
+    let good = weave.git(&elsewhere, &["rev-parse", "HEAD"]);
+    weave.commit_in(&elsewhere, "one", "one\n");
+    weave.commit_in(&elsewhere, "two", "two\n");
+    weave.git(&elsewhere, &["bisect", "start", "HEAD", &good]);
+
+    let told = seat.delete(&["--discard-unlanded"]);
+    let why = format!(
+        "a bisect stopped in {} goes back to it",
+        elsewhere.display()
+    );
+    told.is(3, &["remotes/app proj--bisected: checked-out", &why]);
+    assert!(weave.has_branch(APP, &seat));
+
+    let line = told.said.split('`').nth(1).unwrap();
+    let words: Vec<_> = line.split(' ').collect();
+    let ["git", "-C", at, words @ ..] = &words[..] else {
+        panic!("{line}");
+    };
+    weave.git(Path::new(at), words);
+    seat.opened_again()
+        .delete(&["--discard-unlanded"])
+        .is(0, &[]);
+    assert!(!weave.has_branch(APP, &seat));
+}
+
+#[test]
+fn a_branch_stays_while_a_checkout_has_a_head_that_cannot_be_read() {
+    let weave = Weave::new();
+    let clone = weave.clone_of(APP);
+    let seat = weave.seat("unread");
+    let elsewhere = weave.sb.root.join("elsewhere");
+    let add = [
+        "worktree",
+        "add",
+        "-q",
+        "--detach",
+        elsewhere.to_str().unwrap(),
+    ];
+    weave.git(&clone, &add);
+    let head = common::under(&clone, ".git/worktrees/elsewhere/HEAD");
+    let was = std::fs::read_to_string(&head).unwrap();
+    std::fs::write(&head, "nonsense\n").unwrap();
+
+    let told = seat.delete(&["--discard-unlanded"]);
+    let why = format!("{} names no branch and no commit", head.display());
+    told.is(
+        3,
+        &[
+            "remotes/app proj--unread: unread",
+            elsewhere.to_str().unwrap(),
+            &why,
+        ],
+    );
+    assert!(weave.has_branch(APP, &seat));
+
+    std::fs::write(&head, was).unwrap();
+    seat.opened_again()
+        .delete(&["--discard-unlanded"])
+        .is(0, &[]);
+    assert!(!weave.has_branch(APP, &seat));
 }

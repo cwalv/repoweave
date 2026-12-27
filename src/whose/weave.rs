@@ -193,6 +193,7 @@ pub fn on_ref(
     on_it.beside.remove(&this);
     if let RefAt::Branch(branch) = at {
         on_it.checkouts = of.checkouts_on(&branch.branch)?;
+        on_it.bisecting = of.bisecting(&branch.branch)?;
         if let Some(records) = records {
             on_it.landing_into_it = landing_into(of, records, branch.branch.as_str())?;
         }

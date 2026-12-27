@@ -749,6 +749,19 @@ impl<'a> Rule<'a> {
                     (Reason::Dependents, Some(line))
                 }
                 Hold::StandsOnIt(at) => (Reason::CheckedOut, Some(format!("{at} is on it"))),
+                Hold::BisectGoesBackToIt(at) => {
+                    let ends = crate::vcs::spelled_in(
+                        repo.vcs.as_ref(),
+                        crate::vcs::Action::LeaveSearch,
+                        &at.0,
+                    );
+                    let line = format!(
+                        "a bisect stopped in {at} goes back to it; `{ends}` ends the bisect and \
+                         leaves the checkout where it stands, while a plain reset goes back to \
+                         the branch"
+                    );
+                    (Reason::CheckedOut, Some(line))
+                }
                 _ => continue,
             };
             reasons.push(reason);

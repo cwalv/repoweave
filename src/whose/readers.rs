@@ -203,6 +203,20 @@ impl Holders {
         Ok(on_it)
     }
 
+    /// Those stopped in a bisect that goes back to `branch`.
+    pub(super) fn bisecting(&self, branch: &RawRefName) -> Result<Vec<CheckoutAt>, VcsError> {
+        let mut bisecting = Vec::new();
+        for checkout in &self.holds.checkouts {
+            let bisects = checkout.bisects.as_ref();
+            let bisects =
+                bisects.map_err(|why| VcsError::unreadable(&checkout.dir, why.clone()))?;
+            if bisects.as_ref() == Some(branch) {
+                bisecting.push(CheckoutAt(checkout.dir.clone()));
+            }
+        }
+        Ok(bisecting)
+    }
+
     /// Each branch, here and as last seen at a remote, as an operator reads it.
     pub(super) fn branches(&self) -> Vec<(RefAt, String, CommitId)> {
         let refs = self.refs().into_iter();

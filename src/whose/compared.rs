@@ -317,7 +317,7 @@ impl Read {
             Hold::StandsOnIt(_) | Hold::BorrowsFromIt(_) | Hold::ListedBy(_) if is_clone => {
                 "a clone in its place"
             }
-            Hold::StandsOnIt(_) => "a checkout is on it",
+            Hold::StandsOnIt(_) | Hold::BisectGoesBackToIt(_) => "a checkout is on it",
             Hold::LandsIntoIt(_) => "lands into it",
             Hold::NotLanded { .. } => "not landed",
             Hold::PinnedBy { .. } => "pinned",

@@ -213,6 +213,7 @@ pub enum Hold {
     /// that names it.
     StoreNotNamed(StoreAt),
     StandsOnIt(CheckoutAt),
+    BisectGoesBackToIt(CheckoutAt),
     BorrowsFromIt(PathBuf),
     ListedBy(ListedBy),
     /// Git itself says the files stand where the person put them.

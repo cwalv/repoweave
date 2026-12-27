@@ -24,7 +24,8 @@ impl List<'_> {
             }
             RefDeed::MovesForward | RefDeed::Rebased => Ok(()),
             RefDeed::Renamed => {
-                for checkout in &self.on_ref(at)?.checkouts {
+                let on_it = self.on_ref(at)?;
+                for checkout in on_it.checkouts.iter().chain(&on_it.bisecting) {
                     if let Some(stopped) = &self.facts.state.of(checkout)?.stopped {
                         found.held.push(Hold::Stopped(stopped.operation));
                     }
@@ -141,6 +142,12 @@ impl List<'_> {
         for checkout in &on_it.checkouts {
             if !self.going.contains(&Thing::Checkout(checkout.clone())) {
                 found.held.push(Hold::StandsOnIt(checkout.clone()));
+            }
+        }
+        for checkout in &on_it.bisecting {
+            if !self.going.contains(&Thing::Checkout(checkout.clone())) {
+                let bisects = Hold::BisectGoesBackToIt(checkout.clone());
+                found.held.push(bisects);
             }
         }
         match self.facts.landed.of(at)? {
@@ -415,6 +422,7 @@ mod tests {
             of_its_members: Vec::new(),
             landing_into_it: vec![name("child")],
             checkouts: vec![app()],
+            bisecting: vec![app()],
             pinned_by: vec![("web-app main".to_owned(), commit(COMMIT))],
         };
         facts.on_ref.read(feat.clone(), on_it);
@@ -431,6 +439,7 @@ mod tests {
                 },
                 Hold::LandsIntoIt(name("child")),
                 Hold::StandsOnIt(app()),
+                Hold::BisectGoesBackToIt(app()),
             ])
         );
         let on_it = OnRef {
@@ -682,21 +691,27 @@ mod tests {
     #[test]
     fn a_branch_an_operation_stopped_on_is_not_renamed() {
         let feat = branch("feat");
-        let mut facts = nothing_in_it();
         let on_it = OnRef {
             checkouts: vec![app()],
             ..OnRef::default()
         };
-        facts.on_ref.read(feat.clone(), on_it);
-        assert_eq!(
-            one(&facts, change(&feat, RefDeed::Renamed), &no_word()),
-            Verdict::Free
-        );
-        facts.state.read(app(), stopped(StartedBy::ThePerson));
-        assert_eq!(
-            one(&facts, change(&feat, RefDeed::Renamed), &no_word()),
-            held([Hold::Stopped(StoppedKind::Replay)])
-        );
+        let bisecting = OnRef {
+            bisecting: vec![app()],
+            ..OnRef::default()
+        };
+        for on_it in [on_it, bisecting] {
+            let mut facts = nothing_in_it();
+            facts.on_ref.read(feat.clone(), on_it);
+            assert_eq!(
+                one(&facts, change(&feat, RefDeed::Renamed), &no_word()),
+                Verdict::Free
+            );
+            facts.state.read(app(), stopped(StartedBy::ThePerson));
+            assert_eq!(
+                one(&facts, change(&feat, RefDeed::Renamed), &no_word()),
+                held([Hold::Stopped(StoppedKind::Replay)])
+            );
+        }
     }
 
     #[test]

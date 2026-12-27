@@ -2915,6 +2915,7 @@ impl Vcs for GitVcs {
                 "bisect" => "bisect reset".to_owned(),
                 op => format!("{op} --abort"),
             },
+            Action::LeaveSearch => "bisect reset HEAD".to_owned(),
             Action::TurnOnRecording => "config core.logAllRefUpdates true".to_owned(),
             Action::CompareAgain {
                 paths,
