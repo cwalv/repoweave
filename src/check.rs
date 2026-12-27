@@ -10048,7 +10048,7 @@ impl CheckViolation {
                              which is gone, so `{fix}` keeps the registration and what it holds \
                              of the checkout. If the workweave moved, run `{}` inside it, which \
                              records it where it stands; if it is gone, `{}` brings it back with \
-                             its commits and staged files, and `{}` removes what is left of it",
+                             its commits and what was marked for the next one, and `{}` removes what is left of it",
                             worktree_path.display(),
                             Remedy::in_unnamed_workspace("doctor --fix"),
                             rwv.line(&format!("workweave create {name} --project {project}")),

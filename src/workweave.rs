@@ -3104,8 +3104,8 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     match back {
         Some(gone) => eprintln!(
             "rwv workweave create: {name} is back at {}, whose folder was gone: its branches, \
-             commits and staged files are as the clones had them recorded. What was not staged \
-             went with the folder",
+             commits and what was marked for the next commit are as the clones had them \
+             recorded. What was not marked went with the folder",
             gone.dir.display()
         ),
         None => report_parent_leftovers(&leftovers, source_root, &workweave_dir),
