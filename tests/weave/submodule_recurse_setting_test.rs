@@ -53,7 +53,7 @@ fn rwv_given(given: Given, cwd: &Path, args: &[&str]) -> (bool, String) {
         }
         Given::ByDashC => {
             let rwv = env!("CARGO_BIN_EXE_rwv");
-            let alias = format!("!cd \"${{GIT_PREFIX:-.}}\" && '{rwv}' \"$@\"");
+            let alias = format!("!cd \"${{GIT_PREFIX:-.}}\" && '{rwv}'");
             git(cwd, &["config", "--global", "alias.rwv-here", &alias]);
             let out = common::git()
                 .envs(common::git_config_env(&[("protocol.file.allow", "always")]))
