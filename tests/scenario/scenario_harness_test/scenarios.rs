@@ -7753,7 +7753,7 @@ pub fn the_printed_removal_of_a_clone_a_seat_stands_on_names_the_removal_there()
             Step::rwv_printed_quoted(&ww("w"), "rwv -C ", " member remove ")
                 .expect(Exit::refuses(Repo::App, State::CheckoutInAnotherWorkspace))
                 .claim(Claim::OutputLacks("rwv switch")),
-            Step::rwv_printed_holding(&ww("w"), "rwv ", " member remove").expect(Exit::Succeeds),
+            Step::rwv_printed_holding(&ww("w"), "rwv -C", " member remove").expect(Exit::Succeeds),
             Step::rwv(&a(), &["member", "remove", APP, "--delete"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
