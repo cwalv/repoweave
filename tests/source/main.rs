@@ -67,6 +67,7 @@ mod operator_vocabulary_test;
 mod origin_dir_single_read_test;
 mod output_mode_compile_fail_test;
 mod output_mode_resolved_once_test;
+mod own_texts_reader_test;
 mod pause_waits_read_no_clock_test;
 mod pre_push_hook_test;
 mod printed_lines_run_in_every_shell_test;

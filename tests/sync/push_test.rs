@@ -1582,15 +1582,22 @@ fn the_printed_member_pin_choice_waives_a_raw_merge() {
     assert!(stderr.contains("by `rwv member pin`"), "{stderr}");
 }
 
-/// The same backward re-pin committed with git records nothing, so it
-/// waives nothing.
+/// The same backward re-pin committed with git records nothing, and one whose
+/// record says that nobody could say who set it names nobody: neither waives.
 #[test]
-fn a_backward_lock_committed_by_hand_does_not_waive() {
+fn a_backward_lock_nobody_is_named_for_does_not_waive() {
     let merge = raw_merge_settled_by("--ours");
     merge.commit_lock_by_hand(&merge.base, "lock: back to the base");
-
     let stderr = common::cli::refused(&merge.push_project(), State::PinUnmerged);
     assert!(!stderr.contains("pin waived"), "{stderr}");
+
+    let merge = raw_merge_settled_by("--ours");
+    let (from, to) = (&merge.ours, &merge.base);
+    let unknown = format!("lock\n\nRwv-Repin: \"local/org/a\" {from} {to} unknown");
+    merge.commit_lock_by_hand(to, &unknown);
+    let stderr = common::cli::refused(&merge.push_project(), State::PinUnmerged);
+    assert!(!stderr.contains("pin waived"), "{stderr}");
+    assert!(!stderr.contains("records re-pinning it"), "{stderr}");
 }
 
 /// A record whose old pin is not the one the commit's parent held waives

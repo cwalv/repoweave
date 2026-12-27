@@ -7,12 +7,22 @@ use super::facts::{Facts, Folder, WhyUnread, Written};
 use super::parts::ProjectFiles;
 use super::readers::{checkout_state, texts, Belongs};
 use super::removal::store_at;
-use super::{judge, weave, Doubt, Verdict};
+use super::{judge, weave, Doubt, Hold, Verdict};
 use crate::manifest::{LockFile, RepoPath};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{CommitId, Vcs};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+/// Whose a pin is that the lock on disk has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Whose {
+    Rwvs,
+    /// A person set it.
+    Persons,
+    /// With why.
+    NobodyCanSay(String),
+}
 
 pub(crate) struct Pins<'a> {
     files: ProjectFiles<'a>,
@@ -63,13 +73,34 @@ impl<'a> Pins<'a> {
         }
     }
 
-    /// Whose the pin is that another would take the place of.
-    pub(crate) fn written_over(&mut self, member: &RepoPath) -> Verdict {
+    /// Whose the pin of each of `members` is, which have one.
+    pub(crate) fn each<'m>(
+        &mut self,
+        members: impl IntoIterator<Item = &'m RepoPath>,
+    ) -> anyhow::Result<BTreeMap<RepoPath, Whose>> {
+        let members: BTreeSet<&RepoPath> = members.into_iter().collect();
+        let each = members.into_iter();
+        each.map(|member| Ok((member.clone(), self.whose(member)?)))
+            .collect()
+    }
+
+    fn whose(&mut self, member: &RepoPath) -> anyhow::Result<Whose> {
         let pin = self.pin_of(member);
         let of = Written::Region(pin.clone());
         let last = self.files.last_wrote(&of);
         self.facts.last_wrote.take(of, last);
-        self.one(Change::Region(pin, RegionDeed::WritesOver))
+        match self.one(Change::Region(pin, RegionDeed::WritesOver)) {
+            Verdict::Held { by, .. } if by.iter().any(|by| matches!(by, Hold::PlaceOf(_))) => {
+                Err(crate::untokened!(
+                    Owed,
+                    "{member}: the project's folder leads to one of another workspace, whose lock \
+                     is not this one's to write"
+                ))
+            }
+            Verdict::Held { .. } => Ok(Whose::Persons),
+            Verdict::Unknown(unknown) => Ok(Whose::NobodyCanSay(doubts(&unknown))),
+            _ => Ok(Whose::Rwvs),
+        }
     }
 
     /// Whether the commit that `dir` stands on may be the pin of `member`, whose

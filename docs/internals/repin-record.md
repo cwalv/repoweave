@@ -32,8 +32,9 @@ Rwv-Repin: "<member>" <old> <new> <verb>
 - `<new>` is the full commit id the commit's own lock pins.
 - `<verb>` is the rest of the line: the verb as the operator ran it
   (`member pin`, `member set-branch`, `branch create`, `workweave create`,
-  `lock --commit`, `update --remote`), or `rebase` for a record of a rebase
-  rwv made.
+  `lock --commit`, `update --remote`), `rebase` for a record of a rebase
+  rwv made, or `unknown` where nobody could say who set the pin
+  (`repin::NOBODY_CAN_SAY`).
 
 A commit carries several when its verb names several members. The record is
 written for a forward re-pin as for a backward one: D13's Terms define by
@@ -54,7 +55,7 @@ appended in a paragraph of its own, and reads them back with
 ## One writer
 
 Every commit of a lock change goes through `src/repin.rs`: `repin::commit`
-and `repin::commit_annotated` commit named paths; `src/views.rs`'s commit of a
+commits named paths; `src/views.rs`'s commit of a
 file core wrote takes its notes from `repin::lock_notes`; and the conclusion
 of a merge or copy core composed (`CommitWhat::Composed`, through
 `src/take_in.rs`) takes them from `repin::merge_notes`
@@ -63,14 +64,21 @@ being committed and a `Naming`:
 
 - `Naming::Unnamed` for every relock, rwv's own merges, first pins, and the
   setters that move no pin;
-- `Naming::ByName { verb, members }` for a verb that names members.
+- `Naming::Each`, a word per member: the verb that names it, or what
+  `Naming::of_those_left` says of a pin the commit takes in.
+
+A pin that was in the lock before the verb, and that the commit takes in, is
+recorded from what `judge` said of it before the verb's first write
+(`Pins::each`, `Naming::of_those_left`): `member pin` for a person's, `unknown`
+where nobody can say, nothing for one of rwv's. Nothing outside `src/whose`
+reads the notes in the ledger to decide it
+(`tests/source/own_texts_reader_test.rs`).
 
 The record is derived, never handed in: for each named member, the pin the
 first parent's lock holds against the pin the committed lock holds. A caller
 cannot write a record that disagrees with its own lock change.
 
-Callers reach it through `lock::commit_lock_file_annotated`,
-`lock::commit_project_lock` (a `PendingLockCommit` takes its naming with
+Callers reach it through `lock::commit_project_lock` (a `PendingLockCommit` takes its naming with
 `by_name`), and `manifest_commit::commit` (`MemberCommit.naming`). A verb
 whose by-name re-pin is a step inside its own merge passes its naming to
 `repin::merge_notes`.
@@ -104,7 +112,8 @@ backward by name names the member in its commit.
 waives the merge for a member when it records a re-pin of that member whose
 `<old>` and `<new>` are the pins one of its parents' locks and its own lock
 hold, `<old>` does not reach `<new>`, and `<new>` reaches no pin the merge
-left unmerged. The merge's own commit is read like any other. A record whose
+left unmerged. The merge's own commit is read like any other. A record
+whose verb is `unknown` names nobody and is passed over. A record whose
 pins disagree with the lock change waives nothing and is listed under
 `pin` `unmerged`; a value that does not parse is ignored.
 
@@ -151,4 +160,5 @@ single-repo git.
 
 `rwv push` reads the records of the pushed range once per push, and leaves out
 of `pin held by no branch` a pin no backup holds that is the old pin of a
-record of the range for the member, or that such an old pin contains.
+record of the range for the member that names somebody, or that such an old
+pin contains.

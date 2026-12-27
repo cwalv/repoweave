@@ -1381,7 +1381,7 @@ fn moved_off_by_name(
 ) -> Result<BTreeSet<crate::vcs::CommitId>, crate::vcs::VcsError> {
     let exits: Vec<ResolvedRevisionId> = records
         .iter()
-        .filter(|record| &record.member == member)
+        .filter(|record| &record.member == member && record.is_by_name())
         .filter_map(|record| pin_at(vcs, views, dir, record.from.as_ref()?.as_str()))
         .collect();
     let mut moved_off = BTreeSet::new();
@@ -3138,6 +3138,10 @@ mod tests {
         let records = vec![
             record(&m, &left),
             record(&RepoPath::new("n").unwrap(), &other),
+            crate::repin::Repin {
+                verb: crate::repin::NOBODY_CAN_SAY.to_owned(),
+                ..record(&m, &side)
+            },
         ];
         let vcs = crate::git::git_vcs();
         let pins: BTreeSet<CommitId> = [&early, &left, &side, &other]

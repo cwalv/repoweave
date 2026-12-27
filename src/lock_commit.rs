@@ -9,8 +9,9 @@ use crate::manifest::{History, LockEntry, LockFile, Manifest, RepoPath, Role};
 use crate::member_branch::{BranchEntry, Creation, EntryStep, Loaded};
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{project_vcs, vcs_for};
+use crate::whose::pins::Whose;
 use crate::workspace::WorkspaceContext;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const VERB: &str = "lock";
 
@@ -238,7 +239,7 @@ pub(crate) fn run(
         ));
     }
     let skipping: BTreeSet<RepoPath> = moving.iter().map(|m| m.member.clone()).collect();
-    if let Err(e) = crate::lock::relock(
+    let judged = crate::lock::relock(
         views,
         ctx,
         &relocking_for(
@@ -246,12 +247,18 @@ pub(crate) fn run(
             WholeFile {
                 skipping: Some(&skipping),
                 judge_only: true,
+                whose: None,
             },
         ),
         Some(CommitMessage::Generated),
-    ) {
-        crate::member_url::merge_refusal(&mut refusals, e)?;
-    }
+    );
+    let mut whose = match judged {
+        Ok(judged) => judged.whose,
+        Err(e) => {
+            crate::member_url::merge_refusal(&mut refusals, e)?;
+            BTreeMap::new()
+        }
+    };
     refusals.into_result()?;
     let project_repo_vcs = project_vcs();
     crate::commit_identity::require(
@@ -260,7 +267,11 @@ pub(crate) fn run(
     )?;
 
     let vcs_of = |t| vcs_for(t);
+    let is_persons = |whose: Option<&Whose>| whose.is_some_and(|whose| *whose != Whose::Rwvs);
     for path in &changes.added {
+        if is_persons(whose.get(path)) {
+            continue;
+        }
         let entry = working
             .get_entry(path)
             .expect("an added member is in the manifest");
@@ -275,8 +286,11 @@ pub(crate) fn run(
                     version: pin.id().clone(),
                 },
             );
+            whose.insert(path.clone(), Whose::Rwvs);
         }
     }
+    let of_the_steps = moving.iter().filter(|entry| entry.step.pin.is_some());
+    whose.extend(of_the_steps.map(|entry| (entry.member.clone(), Whose::Rwvs)));
     let mut scratch = working.clone();
     for entry in &moving {
         let located = loaded.checkout(ctx, &entry.member);
@@ -338,6 +352,7 @@ pub(crate) fn run(
             WholeFile {
                 skipping: None,
                 judge_only: false,
+                whose: Some(&whose),
             },
         ),
         commit,

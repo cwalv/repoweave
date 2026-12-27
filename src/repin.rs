@@ -4,7 +4,8 @@
 
 use crate::manifest::{LockFile, RepoPath};
 use crate::vcs::{Annotation, CommitId, Range, ResolvedRevisionId, Vcs, VcsError};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::whose::pins::Whose;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 pub(crate) const KEY: &str = "Rwv-Repin";
@@ -16,31 +17,55 @@ pub(crate) const MEMBER_PIN: &str = "member pin";
 /// Where it pinned what was checked out, and the pin goes on with the checkout.
 pub(crate) const MEMBER_PIN_HEAD: &str = "member pin HEAD";
 
+/// What stands in a verb's place where nobody could say who set the pin.
+pub(crate) const NOBODY_CAN_SAY: &str = "unknown";
+
 const NO_PIN: &str = "none";
 
-/// Whether a lock commit re-pins members by name.
+/// What the commit of a lock says of the members whose pins it moves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Naming {
-    /// No member is named: a relock, a merge, a first pin.
+    /// Nothing: a relock, a merge, a first pin.
     Unnamed,
-    /// `verb` names each of `members`.
-    ByName {
-        verb: &'static str,
-        members: BTreeSet<RepoPath>,
-    },
+    /// Of each of these the verb that named it, or a word in its place.
+    Each(BTreeMap<RepoPath, &'static str>),
 }
 
 impl Naming {
     pub(crate) fn by_name(verb: &'static str, members: impl IntoIterator<Item = RepoPath>) -> Self {
-        let members: BTreeSet<RepoPath> = members.into_iter().collect();
-        if members.is_empty() {
-            return Self::Unnamed;
+        Self::Unnamed.and_by_name(verb, members)
+    }
+
+    /// Whose the pins are that were there before the verb, where not rwv's.
+    pub(crate) fn of_those_left(whose: &BTreeMap<RepoPath, Whose>) -> Self {
+        let word = |whose: &Whose| match whose {
+            Whose::Rwvs => None,
+            Whose::Persons => Some(MEMBER_PIN),
+            Whose::NobodyCanSay(_) => Some(NOBODY_CAN_SAY),
+        };
+        let left = whose.iter();
+        let left = left.filter_map(|(member, whose)| Some((member.clone(), word(whose)?)));
+        Self::Each(left.collect())
+    }
+
+    /// `verb` names `members` too, but for those something is said of already.
+    pub(crate) fn and_by_name(
+        self,
+        verb: &'static str,
+        members: impl IntoIterator<Item = RepoPath>,
+    ) -> Self {
+        let mut each = match self {
+            Self::Unnamed => BTreeMap::new(),
+            Self::Each(each) => each,
+        };
+        for member in members {
+            each.entry(member).or_insert(verb);
         }
-        Self::ByName { verb, members }
+        Self::Each(each)
     }
 
     pub(crate) fn names(&self, member: &RepoPath) -> bool {
-        matches!(self, Self::ByName { members, .. } if members.contains(member))
+        matches!(self, Self::Each(each) if each.contains_key(member))
     }
 }
 
@@ -54,6 +79,11 @@ pub(crate) struct Repin {
 }
 
 impl Repin {
+    /// Whether it says that somebody named the member.
+    pub(crate) fn is_by_name(&self) -> bool {
+        self.verb != NOBODY_CAN_SAY
+    }
+
     /// `"<member>" <old> <new> <verb>`: the member a JSON string, so any
     /// path reads back whole; each pin a full commit id, the old one `none`
     /// where there was none; the verb the rest of the line.
@@ -129,7 +159,7 @@ fn repins(
     lock: &LockFile,
     naming: &Naming,
 ) -> Vec<Annotation> {
-    let Naming::ByName { verb, members } = naming else {
+    let Naming::Each(each) = naming else {
         return Vec::new();
     };
     let before = pins_of(
@@ -138,9 +168,8 @@ fn repins(
             .as_ref(),
     );
     let after = pins_of(Some(lock));
-    members
-        .iter()
-        .filter_map(|member| {
+    each.iter()
+        .filter_map(|(member, verb)| {
             let to = after.get(member)?;
             let from = before.get(member);
             (from != Some(to)).then(|| {
@@ -168,7 +197,28 @@ pub(crate) fn commit(
     lock: Option<&LockFile>,
     naming: &Naming,
 ) -> anyhow::Result<bool> {
-    commit_annotated(vcs, views, dir, paths, message, lock, naming, Vec::new())
+    crate::commit_guard::refuse_commit_mid_operation(vcs, views, dir.display(), dir, None)?;
+    let recorded = lock_notes(vcs, views, dir, lock, naming, Vec::new());
+    let key = views.step_key(dir);
+    views.finish_interrupted(vcs, dir, key.as_ref())?;
+    views.wrote_files(dir);
+    let changed = views
+        .checkout(vcs, dir)?
+        .edits
+        .iter()
+        .any(|edit| edit.next_commit && paths.contains(&edit.path.as_str()));
+    if !changed {
+        return Ok(false);
+    }
+    views.commit(
+        vcs,
+        dir,
+        crate::vcs::CommitWhat::Paths(paths.iter().map(|p| (*p).to_owned()).collect()),
+        message,
+        &recorded,
+        key.as_ref(),
+    )?;
+    Ok(true)
 }
 
 /// Commit `committed` as the content of `file` in the project repo at `dir`,
@@ -251,60 +301,6 @@ pub(crate) fn commit_after_writing(
         failure = failure.context(format!("{name} could not be put back as it was ({e:#})"));
     }
     Err(failure)
-}
-
-/// [`commit`], recording `annotations` too, after the re-pins.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn commit_annotated(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    paths: &[&str],
-    message: &str,
-    lock: Option<&LockFile>,
-    naming: &Naming,
-    annotations: Vec<Annotation>,
-) -> anyhow::Result<bool> {
-    crate::commit_guard::refuse_commit_mid_operation(vcs, views, dir.display(), dir, None)?;
-    commit_unguarded(vcs, views, dir, paths, message, lock, naming, annotations)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn commit_unguarded(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    paths: &[&str],
-    message: &str,
-    lock: Option<&LockFile>,
-    naming: &Naming,
-    annotations: Vec<Annotation>,
-) -> anyhow::Result<bool> {
-    let mut recorded = match lock {
-        Some(lock) => repins(vcs, views, dir, views.head(vcs, dir).ok(), lock, naming),
-        None => Vec::new(),
-    };
-    recorded.extend(annotations);
-    let key = views.step_key(dir);
-    views.finish_interrupted(vcs, dir, key.as_ref())?;
-    views.wrote_files(dir);
-    let changed = views
-        .checkout(vcs, dir)?
-        .edits
-        .iter()
-        .any(|edit| edit.next_commit && paths.contains(&edit.path.as_str()));
-    if !changed {
-        return Ok(false);
-    }
-    views.commit(
-        vcs,
-        dir,
-        crate::vcs::CommitWhat::Paths(paths.iter().map(|p| (*p).to_owned()).collect()),
-        message,
-        &recorded,
-        key.as_ref(),
-    )?;
-    Ok(true)
 }
 
 /// The re-pins `naming` names from the pins `dir`'s HEAD holds to `lock`'s,

@@ -216,7 +216,7 @@ fn lock_writes_down_the_pins_it_took_and_member_pin_takes_the_note_back() {
     lock(&["member", "pin", member, &first]);
     assert_eq!(
         last_wrote()["pins"][member],
-        serde_json::json!({"pin": first, "over": first, "by-word": true})
+        serde_json::json!({"pin": first, "over": first, "set-by": "person"})
     );
 }
 

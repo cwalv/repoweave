@@ -218,17 +218,91 @@ fn a_pin_no_commit_has_stays_and_the_commit_that_takes_it_in_says_whose_it_is() 
     }
 }
 
+/// What rwv wrote down of its own writes can no longer be read.
+fn break_the_notes(weave: &Weave) {
+    std::fs::write(weave.project().join(".rwv-owned-digests"), "{ not json").unwrap();
+}
+
+const UNKNOWN: &str = "nobody can say whether it was set by name";
+
+/// Every commit that takes such a pin in, also once the notes were made anew.
 #[test]
-fn a_pin_is_recorded_as_a_persons_where_what_rwv_wrote_down_does_not_read() {
+fn a_pin_nobody_can_say_who_set_is_recorded_as_that_and_stays_until_it_is_said() {
+    let lock: &[&str] = &["lock", "--commit"];
+    for (made_anew, manifest_too, taken_in_by, exit) in [
+        (false, false, lock, 3),
+        (false, false, &["lock", "--repo", APP, "--commit"], 3),
+        (false, false, &["member", "pin", APP, "HEAD", "--commit"], 0),
+        (true, false, lock, 3),
+        (true, true, lock, 3),
+    ] {
+        let weave = Weave::new();
+        let to = weave.head_of(LIB);
+        let was = commit_in(&weave.member(LIB), "one");
+        weave.done(&["lock", "--commit"]);
+        weave.done(&["member", "pin", LIB, &to]);
+        commit_in(&weave.member(APP), "app");
+        break_the_notes(&weave);
+        if made_anew {
+            weave.done(&["materialize"]);
+        }
+        if manifest_too {
+            let at = weave.project().join("rwv.toml");
+            let text = std::fs::read_to_string(&at).unwrap();
+            let more = "\n[workweave]\ncopy = [\".env\"]\n";
+            std::fs::write(&at, format!("{text}{more}")).unwrap();
+        }
+        weave.ends(taken_in_by, exit);
+        assert_eq!(weave.committed_pin(LIB), to, "{taken_in_by:?}");
+        let record = format!("\"{LIB}\" {was} {to} unknown");
+        assert_eq!(weave.recorded(LIB), [record], "{taken_in_by:?}");
+
+        std::fs::remove_file(weave.project().join(".rwv-owned-digests")).unwrap();
+        let said = weave.ends(&["lock", "--commit"], 3);
+        assert!(said.contains(UNKNOWN), "{taken_in_by:?}: {said}");
+        assert_eq!(weave.pin(LIB), to);
+        weave.done(&["member", "pin", LIB, "HEAD", "--commit"]);
+        let said = weave.done(&["lock", "--commit"]);
+        assert!(!said.contains(UNKNOWN), "{said}");
+        assert_eq!(weave.committed_pin(LIB), was);
+    }
+}
+
+#[test]
+fn a_pin_typed_in_with_a_member_added_by_hand_is_the_one_committed() {
+    let weave = Weave::new();
+    let project = weave.project();
+    let to = weave.head_of(LIB);
+    commit_in(&weave.member(LIB), "one");
+    let [manifest, lock] =
+        ["rwv.toml", "rwv.lock"].map(|file| std::fs::read_to_string(project.join(file)).unwrap());
+    weave.done(&["member", "remove", LIB]);
+    std::fs::write(project.join("rwv.toml"), manifest).unwrap();
+    // raw lock bytes: a pin typed in by hand is the subject.
+    std::fs::write(project.join("rwv.lock"), lock).unwrap();
+    let said = weave.ends(&["lock", "--commit"], 3);
+    assert!(said.contains(NAMED), "{said}");
+    assert_eq!(weave.committed_pin(LIB), to);
+    let record = format!("\"{LIB}\" none {to} member pin");
+    assert_eq!(weave.recorded(LIB), [record]);
+}
+
+#[test]
+fn a_first_pin_moved_by_name_before_any_commit_had_it_stays_where_it_was_named() {
     let weave = Weave::new();
     let to = weave.head_of(LIB);
-    let was = commit_in(&weave.member(LIB), "one");
-    weave.done(&["lock", "--commit"]);
-    weave.done(&["member", "pin", LIB, &to]);
-    std::fs::write(weave.project().join(".rwv-owned-digests"), "{ not json").unwrap();
-    weave.ends(&["lock", "--commit"], 3);
-    let record = format!("\"{LIB}\" {was} {to} member pin");
+    without_a_pin_of_lib(&weave);
+    let tip = commit_in(&weave.member(LIB), "one");
+    weave.done(&["update", "--remote"]);
+    assert_eq!(weave.pin(LIB), tip, "rwv's own first pin");
+    let said = weave.done(&["member", "pin", LIB, &to]);
+    assert!(said.contains("leaves it there"), "{said}");
+    weave.done(&["member", "pin", LIB, &to, "--commit"]);
+    let record = format!("\"{LIB}\" none {to} member pin");
     assert_eq!(weave.recorded(LIB), [record]);
+    let said = weave.ends(&["lock", "--commit"], 3);
+    assert!(said.contains(NAMED), "{said}");
+    assert_eq!(weave.committed_pin(LIB), to);
 }
 
 #[test]
@@ -271,10 +345,7 @@ fn a_pin_rwv_took_from_the_checkout_goes_on_with_it() {
     assert_eq!(weave.recorded(LIB), [record]);
 }
 
-#[test]
-fn a_first_pin_is_no_decision_and_leaves_no_record() {
-    let weave = Weave::new();
-    let to = weave.head_of(LIB);
+fn without_a_pin_of_lib(weave: &Weave) {
     let at = weave.project().join("rwv.lock");
     let mut lock: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&at).unwrap()).unwrap();
@@ -282,6 +353,13 @@ fn a_first_pin_is_no_decision_and_leaves_no_record() {
     // raw lock bytes: one member's entry taken out of the lock rwv wrote.
     std::fs::write(&at, format!("{lock:#}\n")).unwrap();
     git_in(weave.project(), &["commit", "-qam", "no pin of lib"]);
+}
+
+#[test]
+fn a_first_pin_is_no_decision_and_leaves_no_record() {
+    let weave = Weave::new();
+    let to = weave.head_of(LIB);
+    without_a_pin_of_lib(&weave);
     let tip = commit_in(&weave.member(LIB), "one");
     weave.done(&["member", "pin", LIB, &to]);
     weave.done(&["member", "pin", LIB, &to, "--commit"]);

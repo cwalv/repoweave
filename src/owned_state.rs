@@ -346,13 +346,26 @@ pub(crate) struct OwnTexts {
 pub(crate) struct PinWritten {
     pub(crate) pin: CommitId,
     pub(crate) over: Option<CommitId>,
-    /// Whether a person named it, and it wasn't where the member stood.
-    #[serde(
-        default,
-        rename = "by-word",
-        skip_serializing_if = "std::ops::Not::not"
-    )]
-    pub(crate) by_word: bool,
+    #[serde(default, rename = "set-by", skip_serializing_if = "PinSetBy::is_rwv")]
+    pub(crate) set_by: PinSetBy,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum PinSetBy {
+    /// From where the member stood.
+    #[default]
+    Rwv,
+    /// A person named it, and it wasn't where the member stood.
+    Person,
+    /// It was there when a ledger that didn't read was made anew.
+    Unknown,
+}
+
+impl PinSetBy {
+    fn is_rwv(&self) -> bool {
+        *self == Self::Rwv
+    }
 }
 
 impl Ledger {
@@ -644,8 +657,8 @@ pub(crate) fn wrote_lock(
             if over.as_ref() == Some(&pin) || pin_in(before, member).as_ref() == Some(&pin) {
                 continue;
             }
-            let by_word = false;
-            let noted = PinWritten { pin, over, by_word };
+            let set_by = PinSetBy::Rwv;
+            let noted = PinWritten { pin, over, set_by };
             own.pins.insert(member.clone(), noted);
         }
     })
@@ -1114,7 +1127,12 @@ pub fn forget_owned_digest(dir: &Path, file_name: &str) -> anyhow::Result<()> {
 /// fast path so a healthy ledger never touches the claim, and by the time the
 /// exclusion is held a peer's stamp may already have rewritten the file. A
 /// ledger a newer rwv wrote refuses instead.
-pub fn reset_unreadable_ledger(dir: &Path) -> anyhow::Result<Option<LedgerFault>> {
+///
+/// `own` is what the new one says of rwv's own writes.
+pub(crate) fn reset_unreadable_ledger(
+    dir: &Path,
+    own: impl FnOnce() -> OwnTexts,
+) -> anyhow::Result<Option<LedgerFault>> {
     match unreadable_ledger(dir) {
         None => return Ok(None),
         Some(fault) if fault.newer || fault.earlier.is_some() => {
@@ -1128,7 +1146,14 @@ pub fn reset_unreadable_ledger(dir: &Path) -> anyhow::Result<Option<LedgerFault>
             Some(fault) if fault.newer || fault.earlier.is_some() => {
                 return Err(unreadable_refusal(dir, fault))
             }
-            Some(_) => write_owned_digests(claim, &Ledger::default())?,
+            Some(_) => {
+                let last_wrote = own();
+                let ledger = Ledger {
+                    last_wrote,
+                    ..Ledger::default()
+                };
+                write_owned_digests(claim, &ledger)?
+            }
             None => {}
         }
         Ok(fault_under_claim)
@@ -1573,7 +1598,7 @@ mod tests {
         refused(stamp_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap_err());
         refused(surfaced_links(tmp.path()).unwrap_err());
         assert!(unreadable_ledger(tmp.path()).is_some_and(|fault| fault.newer));
-        refused(reset_unreadable_ledger(tmp.path()).unwrap_err());
+        refused(reset_unreadable_ledger(tmp.path(), OwnTexts::default).unwrap_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
     }
 
@@ -1585,7 +1610,7 @@ mod tests {
         std::fs::write(&path, flat).unwrap();
         assert!(unreadable_ledger(tmp.path())
             .is_some_and(|fault| !fault.newer && fault.earlier.is_some()));
-        let refused = reset_unreadable_ledger(tmp.path()).unwrap_err();
+        let refused = reset_unreadable_ledger(tmp.path(), OwnTexts::default).unwrap_err();
         assert_eq!(
             crate::refusal::kind_of(&refused),
             Some(RefusalKind::Unmigrated),
@@ -1614,7 +1639,9 @@ mod tests {
         refused(stamp_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap_err());
         refused(surfaced_links(tmp.path()).unwrap_err());
         assert!(unreadable_ledger(tmp.path()).is_some());
-        assert!(reset_unreadable_ledger(tmp.path()).unwrap().is_some());
+        assert!(reset_unreadable_ledger(tmp.path(), OwnTexts::default)
+            .unwrap()
+            .is_some());
         assert_eq!(unreadable_ledger(tmp.path()), None);
         stamp_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap();
         assert_eq!(

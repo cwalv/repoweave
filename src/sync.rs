@@ -8533,7 +8533,7 @@ fn read_member_tips(
 // record (consumed by abort hardening, sibling .4).
 //
 // **Re-entry rule:** regenerating a lock that is already current is a no-op
-// (write_lock + commit_lock_file_annotated both short-circuit when the
+// (write_lock + relock_keyed both short-circuit when the
 // content hasn't changed). The per-repo HEAD reads behind
 // `converged_tips` are pure reads.
 //

@@ -7,7 +7,7 @@ use super::parts::ProjectFiles;
 use super::readers::texts;
 use crate::integration::SurfacedSource;
 use crate::manifest::{LockFile, Manifest};
-use crate::owned_state::{edit_own_texts, owned_digest, OwnTexts, PinWritten};
+use crate::owned_state::{edit_own_texts, owned_digest, OwnTexts, PinSetBy, PinWritten};
 use crate::vcs::{Standing, Vcs};
 use crate::views::Views;
 use crate::workspace::{member_checkout_dir, WorkweaveMarker};
@@ -29,6 +29,26 @@ impl OwnTexts {
             }
             Written::Region(_) => {}
         }
+    }
+}
+
+/// What notes made in the place of ones that didn't read say: of each pin that
+/// no commit has, that nobody knows who set it.
+pub(crate) fn made_anew(dir: &Path) -> OwnTexts {
+    let views = crate::views::Views::new();
+    let vcs = crate::vcs::project_vcs();
+    let committed = crate::repin::pins_of(crate::lock::committed_lock(&*vcs, &views, dir).as_ref());
+    let stands = LockFile::from_state(&LockFile::path_in(dir)).ok();
+    let uncommitted = crate::repin::pins_of(stands.as_ref()).into_iter();
+    let pins = uncommitted
+        .map(|(member, pin)| {
+            let (over, set_by) = (committed.get(&member).cloned(), PinSetBy::Unknown);
+            (member, PinWritten { pin, over, set_by })
+        })
+        .filter(|(_, noted)| noted.over.as_ref() != Some(&noted.pin));
+    OwnTexts {
+        pins: pins.collect(),
+        ..OwnTexts::default()
     }
 }
 
@@ -230,8 +250,8 @@ fn tell_of_the_lock(
         });
         if stands_on_it {
             let pin = entry.version.clone();
-            let by_word = false;
-            let noted = PinWritten { pin, over, by_word };
+            let set_by = PinSetBy::Rwv;
+            let noted = PinWritten { pin, over, set_by };
             told.own.pins.insert(member.clone(), noted);
         } else {
             let pin = format!("the pin of {member} in {}", LockFile::FILE_NAME);

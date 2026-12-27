@@ -21,7 +21,9 @@ members are recorded as before. The run exits 3 where the checkout is at another
 than the pin it left. In a clone of the project made with `--depth`, where the commit
 that set a pin may be missing, that pin stays too, with the line that fetches the rest.
 A first pin, and one at the commit that is checked out, go on with the checkout. A pin
-you set without `--commit` keeps its record in whichever lock commit takes it in. In the
+you set without `--commit` keeps its record in whichever lock commit takes it in. Where
+rwv's notes of its own writes do not read, that record says that nobody can say who set
+the pin, and it stays with these words until you type that line. In the
 `--json` of `rwv update --remote`, `left_pins` lists the pins left.
 
 ### Changed: `rwv lock` refuses a lock that does not parse

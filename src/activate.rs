@@ -308,7 +308,8 @@ struct RebuiltLedger(Option<std::path::PathBuf>);
 /// anything reads it; every other verb refuses over it.
 fn rebuild_unreadable_ledger(root: &Path, project: &ProjectName) -> anyhow::Result<RebuiltLedger> {
     let dir = project_dir(root, project);
-    let Some(error) = reset_unreadable_ledger(&dir)? else {
+    let Some(error) = reset_unreadable_ledger(&dir, || crate::whose::notes::made_anew(&dir))?
+    else {
         return Ok(RebuiltLedger(None));
     };
     eprintln!(

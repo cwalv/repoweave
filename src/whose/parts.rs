@@ -10,7 +10,7 @@ use crate::integration::{
     SurfacedSource,
 };
 use crate::manifest::{IntegrationConfig, LockFile, Manifest, ProjectName, RepoPath};
-use crate::owned_state::own_texts;
+use crate::owned_state::{own_texts, PinSetBy};
 use crate::path_spelling::native_relative;
 use crate::repin::{self, Repin};
 use crate::vcs::{CommitId, Recorded, SetBy, Vcs, VcsError};
@@ -452,18 +452,21 @@ impl<'a> ProjectFiles<'a> {
             let committed = committed.map(|entry| entry.version);
             match stands {
                 Some(pin) if (&pin.version, &committed) == (&noted.pin, &noted.over) => {
-                    return Ok(match noted.by_word {
-                        true => LastWrote::ByWord,
-                        false => LastWrote::Content(Digest::of(&serde_json::to_vec(&pin)?)),
-                    })
+                    return match noted.set_by {
+                        PinSetBy::Person => Ok(LastWrote::ByWord),
+                        PinSetBy::Rwv => {
+                            Ok(LastWrote::Content(Digest::of(&serde_json::to_vec(&pin)?)))
+                        }
+                        PinSetBy::Unknown => Err(crate::untokened!(
+                            EnvironmentPassthrough,
+                            "what rwv noted of it could not be read, and was made anew since"
+                        )),
+                    }
                 }
                 _ => {}
             }
         }
-        Ok(match self.is_pinned_by_word(member)? {
-            true => LastWrote::ByWord,
-            false => LastWrote::NoRecord,
-        })
+        self.pin_as_recorded(member)
     }
 
     /// The lock as it's recorded, and every pin set by name that the commits
@@ -527,27 +530,26 @@ impl<'a> ProjectFiles<'a> {
         Ok(standing)
     }
 
-    /// Whether whoever last set the member's pin says that a person named it.
-    fn is_pinned_by_word(&self, member: &RepoPath) -> anyhow::Result<bool> {
+    /// Who the pin is from by the commits that set it.
+    fn pin_as_recorded(&self, member: &RepoPath) -> anyhow::Result<LastWrote> {
         let (recorded, set) = self.lock_in_history()?;
         let lock = self.on_disk(LockFile::FILE_NAME)?;
         let Some(lock) = lock.or_else(|| recorded.committed.clone()) else {
-            return Ok(false);
+            return Ok(LastWrote::NoRecord);
         };
         let lock = std::str::from_utf8(&lock).context("rwv.lock is no text")?;
         let lock = LockFile::from_json_str(lock).context("rwv.lock doesn't read")?;
         let (Some(entry), Some(commit)) = (lock.get_entry(member), &recorded.commit) else {
-            return Ok(false);
+            return Ok(LastWrote::NoRecord);
         };
         let pin = &entry.version;
-        let says_so = |set: &SetBy| {
+        let says = |set: &SetBy, word: &str| {
             let mut repins = set.values.iter().filter_map(|repin| Repin::parse(repin));
-            repins.any(|repin| {
-                repin.verb == repin::MEMBER_PIN && repin.member == *member && repin.to == *pin
-            })
+            repins.any(|repin| repin.verb == word && repin.member == *member && repin.to == *pin)
         };
-        if set.not_all_here.is_none() && !says_so(set) {
-            return Ok(false);
+        let words = [repin::MEMBER_PIN, repin::NOBODY_CAN_SAY];
+        if set.not_all_here.is_none() && !words.iter().any(|word| says(set, word)) {
+            return Ok(LastWrote::NoRecord);
         }
         let has_the_pin = |lock: &[u8]| {
             let lock = std::str::from_utf8(lock).ok();
@@ -561,10 +563,18 @@ impl<'a> ProjectFiles<'a> {
             repin::KEY,
             &has_the_pin,
         )?;
-        let by_word = says_so(&brought);
+        if says(&brought, repin::MEMBER_PIN) {
+            return Ok(LastWrote::ByWord);
+        }
+        if says(&brought, repin::NOBODY_CAN_SAY) {
+            return Err(crate::untokened!(
+                EnvironmentPassthrough,
+                "nobody could when it was committed"
+            ));
+        }
         match brought.not_all_here {
-            Some(why) if !by_word => Err(VcsError::unreadable(&self.at.0, why).into()),
-            _ => Ok(by_word),
+            Some(why) => Err(VcsError::unreadable(&self.at.0, why).into()),
+            None => Ok(LastWrote::NoRecord),
         }
     }
 }
@@ -1216,8 +1226,14 @@ mod tests {
             let mut args = vec!["commit", "-q", "--allow-empty", "-m", "lock"];
             args.extend(named.as_deref());
             git(&project.dir(), &args);
-            project.last_wrote(&pin).unwrap()
+            project.last_wrote(&pin)
         };
+        let nobody = "5".repeat(40);
+        assert_eq!(bring(&nobody, None).unwrap(), LastWrote::NoRecord);
+        bring(&"6".repeat(40), Some(repin::NOBODY_CAN_SAY)).unwrap_err();
+        commit(&project.dir(), "after", "after\n");
+        project.last_wrote(&pin).unwrap_err();
+        let bring = |commit: &str, verb: Option<&str>| bring(commit, verb).unwrap();
         assert_eq!(bring(&one, None), LastWrote::NoRecord);
         assert_eq!(bring(&two, Some("land")), LastWrote::NoRecord);
         assert_eq!(
@@ -1547,12 +1563,14 @@ mod tests {
         write_as_rwv(&two, &three);
         assert!(known(&project));
         let id = |commit: &str| CommitId::parse(commit).unwrap();
-        let noted = |by_word| PinWritten {
+        let noted = |set_by| PinWritten {
             pin: id(&two),
             over: Some(id(&three)),
-            by_word,
+            set_by,
         };
-        crate::owned_state::note_pin(&dir, &member, noted(true)).unwrap();
+        crate::owned_state::note_pin(&dir, &member, noted(PinSetBy::Unknown)).unwrap();
+        project.last_wrote(&pin).unwrap_err();
+        crate::owned_state::note_pin(&dir, &member, noted(PinSetBy::Person)).unwrap();
         assert_eq!(project.last_wrote(&pin).unwrap(), LastWrote::ByWord);
 
         let text = lock(&[pin_of(&two)]);
@@ -1560,7 +1578,7 @@ mod tests {
         crate::owned_state::wrote_lock(&dir, &text, &read, Some(&read), None).unwrap();
         let still = project.last_wrote(&pin).unwrap();
         assert_eq!(still, LastWrote::ByWord, "the pin is as it was before");
-        crate::owned_state::note_pin(&dir, &member, noted(false)).unwrap();
+        crate::owned_state::note_pin(&dir, &member, noted(PinSetBy::Rwv)).unwrap();
         assert!(known(&project));
     }
 
@@ -1638,7 +1656,7 @@ mod tests {
         let noted = PinWritten {
             pin: stands_on.clone(),
             over: Some(CommitId::parse(&one).unwrap()),
-            by_word: false,
+            set_by: PinSetBy::Rwv,
         };
         assert_eq!(told.own.pins, BTreeMap::from([(member.clone(), noted)]));
         assert!(told.maybe_theirs.is_empty() && told.own.files.contains_key("rwv.lock"));

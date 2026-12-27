@@ -74,7 +74,7 @@ compare-and-swap and published like any branch.
 | Trailer | Written by | Read by |
 |---|---|---|
 | `Rwv-Writer:` on records commits | `src/records.rs` | `writer_of`, the release that last wrote a branch's entry |
-| `Rwv-Repin:` on project commits | `src/repin.rs` | the unmerged-commit listing, log, cherry-pick |
+| `Rwv-Repin:` on project commits | `src/repin.rs` | whose a pin is, the unmerged-commit listing, log, cherry-pick |
 | `Rwv-Picked-From:` on a cherry-picked project commit | `src/cherry_pick.rs` | `cherry-pick --continue` |
 
 ## Files in a private dir or store

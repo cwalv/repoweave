@@ -245,7 +245,7 @@ fn waiver(
         let records: Vec<crate::repin::Repin> =
             crate::repin::recorded(reader.vcs, views, reader.dir, &candidate.id)?
                 .into_iter()
-                .filter(|repin| &repin.member == member.path)
+                .filter(|repin| &repin.member == member.path && repin.is_by_name())
                 .collect();
         if records.is_empty() {
             continue;

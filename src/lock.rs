@@ -5,12 +5,12 @@ use crate::diagnosis::{Judged, Report, State};
 use crate::manifest::{
     LockEntry, LockFile, Manifest, Project, RepoPath, ResolvedLockEntry, ResolvedLockFile,
 };
-use crate::repin::{Naming, Repin};
+use crate::repin::{pins_of, Naming};
 use crate::selector::RepoFilter;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{project_vcs, vcs_for, CommitId, On, Relation, ResolvedRevisionId, Spelled, Vcs};
 use crate::whose::parts::ProjectFiles;
-use crate::whose::pins::{doubts, Pins};
+use crate::whose::pins::{doubts, Pins, Whose};
 use crate::whose::{Hold, Verdict};
 use crate::workspace::{project_dir, Checkout, WorkspaceContext};
 use anyhow::Context;
@@ -261,14 +261,13 @@ fn stage_and_commit(
     paths: &[&str],
     message: &str,
     naming: &Naming,
-    extra: Vec<crate::vcs::Annotation>,
 ) -> anyhow::Result<bool> {
     views
         .stage(vcs, project_dir, crate::vcs::Staging::Add(paths))
         .context("failed to record the paths for the lock commit")?;
     let staged = LockFile::from_state(&LockFile::path_in(project_dir)).ok();
 
-    match crate::repin::commit_annotated(
+    match crate::repin::commit(
         vcs,
         views,
         project_dir,
@@ -276,7 +275,6 @@ fn stage_and_commit(
         message,
         staged.as_ref(),
         naming,
-        extra,
     ) {
         Ok(committed) => Ok(committed),
         Err(refused) => {
@@ -437,15 +435,7 @@ fn commit_lock_file(
         ),
         CommitMessage::Given(message) => message.clone(),
     };
-    if stage_and_commit(
-        vcs,
-        views,
-        project_dir,
-        &paths,
-        &message,
-        &pending.naming,
-        decisions(pending, committed.as_ref()),
-    )? {
+    if stage_and_commit(vcs, views, project_dir, &paths, &message, &pending.naming)? {
         eprintln!("Committed {}", paths.join(", "));
     } else {
         eprintln!("Lock unchanged, nothing to commit.");
@@ -493,35 +483,16 @@ fn keep_staged_alone(
     Ok(())
 }
 
-/// The record of each pin a person set that `pending` commits with others: what
-/// `rwv member pin` would have recorded of it. A pin counts as one where nothing
-/// says that rwv took it.
-fn decisions(
-    pending: &PendingLockCommit,
+/// The members whose pins in `lock` aren't those of the `committed` one.
+pub(crate) fn uncommitted_pins(
+    lock: Option<&LockFile>,
     committed: Option<&LockFile>,
-) -> Vec<crate::vcs::Annotation> {
-    let own = crate::owned_state::own_texts(&pending.project_dir).unwrap_or_default();
-    let moved = pending
-        .new_lock
-        .iter_entries()
-        .filter_map(|(member, entry)| {
-            let from = committed?.get_entry(member)?.version.clone();
-            let to = entry.version.clone();
-            let followed = own.pins.get(member).is_some_and(|noted| {
-                !noted.by_word && (&noted.pin, noted.over.as_ref()) == (&to, Some(&from))
-            });
-            if from == to || followed || pending.naming.names(member) {
-                return None;
-            }
-            let repin = Repin {
-                member: member.clone(),
-                from: Some(from),
-                to,
-                verb: crate::repin::MEMBER_PIN.to_owned(),
-            };
-            Some(repin.annotation())
-        });
-    moved.collect()
+) -> BTreeSet<RepoPath> {
+    let committed = pins_of(committed);
+    let pins = pins_of(lock).into_iter();
+    pins.filter(|(member, pin)| committed.get(member) != Some(pin))
+        .map(|(member, _)| member)
+        .collect()
 }
 
 /// Whether committing `new` as the lock of the project at `project_dir` makes
@@ -677,6 +648,8 @@ pub(crate) fn remainder(left: &[PinLeft]) -> anyhow::Result<()> {
 pub(crate) struct Relocked {
     pub(crate) pending: Option<PendingLockCommit>,
     pub(crate) left: Vec<PinLeft>,
+    /// Whose the pins are that were there before.
+    pub(crate) whose: BTreeMap<RepoPath, Whose>,
 }
 
 /// Whether a member with no pin is given one.
@@ -721,6 +694,8 @@ pub(crate) struct Relocking<'a> {
 pub(crate) struct WholeFile<'a> {
     /// Members a setter's step moves first: judged and recorded by it.
     pub(crate) skipping: Option<&'a BTreeSet<RepoPath>>,
+    /// Whose a pin is, where the verb asked before a write of its own.
+    pub(crate) whose: Option<&'a BTreeMap<RepoPath, Whose>>,
     /// Judge, write nothing.
     pub(crate) judge_only: bool,
 }
@@ -815,6 +790,7 @@ fn judge_member(
     relocking: &Relocking<'_>,
     aligner: &Aligner,
     pins: &mut Pins<'_>,
+    whose: Option<&Whose>,
     manifest: &Manifest,
     old: Option<&LockFile>,
     path: &RepoPath,
@@ -884,17 +860,10 @@ fn judge_member(
             .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{path}: {e:#}"))?,
     };
 
-    let unknown = match was.as_ref().map(|_| pins.written_over(path)) {
-        Some(Verdict::Held { by, .. }) if by.iter().any(|by| matches!(by, Hold::PlaceOf(_))) => {
-            return Err(crate::untokened!(
-                Owed,
-                "{path}: the project's folder leads to one of another workspace, whose lock \
-                 is not this one's to write"
-            ))
-        }
-        Some(Verdict::Held { .. }) => Some(None),
-        Some(Verdict::Unknown(unknown)) => Some(Some(doubts(&unknown))),
-        _ => None,
+    let unknown = match whose {
+        Some(Whose::Persons) => Some(None),
+        Some(Whose::NobodyCanSay(why)) => Some(Some(why.clone())),
+        Some(Whose::Rwvs) | None => None,
     };
     if let Some((unknown, pin)) = unknown.zip(was.clone()) {
         let (member, stands) = (path.clone(), head.id().clone());
@@ -1282,6 +1251,17 @@ pub(crate) fn relock(
         workweave_dir.is_some().then(|| ctx.primary_path()),
         relocking.by_name.into_iter().flatten(),
     );
+    let committed = committed_lock(projects.as_ref(), views, &project_dir);
+    let uncommitted = uncommitted_pins(old.as_ref(), committed.as_ref());
+    let acting = manifest.iter_entries().filter_map(|(path, entry)| {
+        let has_pin = old.as_ref()?.get_entry(path).is_some();
+        (has_pin && relocking.acting.matches(path, entry.role)).then_some(path)
+    });
+    let taken_in = uncommitted.iter().filter(|_| commit.is_some());
+    let whose = match relocking.whole.whose {
+        Some(asked) => asked.clone(),
+        None => pins.each(acting.chain(taken_in))?,
+    };
 
     let mut refusals = Report::default();
     let mut failures: Vec<String> = Vec::new();
@@ -1320,6 +1300,7 @@ pub(crate) fn relock(
             relocking,
             &aligner,
             &mut pins,
+            whose.get(path),
             &project.manifest,
             old.as_ref(),
             path,
@@ -1355,6 +1336,7 @@ pub(crate) fn relock(
         return Ok(Relocked {
             pending: None,
             left,
+            whose,
         });
     }
 
@@ -1399,9 +1381,13 @@ pub(crate) fn relock(
         before,
         new_lock: new,
         message,
-        naming: Naming::Unnamed,
+        naming: Naming::of_those_left(&whose),
     });
-    Ok(Relocked { pending, left })
+    Ok(Relocked {
+        pending,
+        left,
+        whose,
+    })
 }
 
 /// `old` restricted to the members of `manifest`, each of `pins` recorded at
@@ -1575,6 +1561,7 @@ impl PendingLockCommit {
         before: Option<String>,
         new_lock: LockFile,
         message: CommitMessage,
+        naming: Naming,
     ) -> Self {
         Self {
             project_name,
@@ -1582,7 +1569,7 @@ impl PendingLockCommit {
             before,
             new_lock,
             message,
-            naming: Naming::Unnamed,
+            naming,
         }
     }
 
@@ -1592,7 +1579,7 @@ impl PendingLockCommit {
         verb: &'static str,
         members: impl IntoIterator<Item = RepoPath>,
     ) -> Self {
-        self.naming = Naming::by_name(verb, members);
+        self.naming = self.naming.and_by_name(verb, members);
         self
     }
 }
