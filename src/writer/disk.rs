@@ -1,12 +1,16 @@
 //! What the writer does to files, each deed numbered.
 
 use super::effects::Numbered;
+use super::CLAIM;
 use crate::durable_file::{self, ClaimError, ClaimFile, CreateNewError};
-use crate::plan::{snapshot::note_at, Bytes};
+use crate::plan::Content;
+use crate::symlink::{self, LinkTarget};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+
+const IGNORES: &str = ".gitignore";
 
 /// A file told from any other that may come to stand under its name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,12 +56,6 @@ impl FileSeen {
     }
 }
 
-/// Where the new text of `at` waits for its place, by the entry it is of.
-pub(super) fn aside(at: &Path, id: &str) -> PathBuf {
-    let name = at.file_name().unwrap_or_default().to_string_lossy();
-    at.with_file_name(format!(".{name}.rwv-{id}"))
-}
-
 /// Whether the store that stood at `at` is gone, and not only out of reach: the
 /// folder that held it, or its clone, still stands and can be read. What
 /// stands there and leads nowhere is an error of whoever asks it something.
@@ -81,42 +79,159 @@ pub(super) fn store_is_gone(at: &Path) -> std::io::Result<bool> {
     Err(missing)
 }
 
-/// Where a file stands at `at`, whoever can't read that can't read this either.
-pub(super) fn lay_aside(
-    _: &Numbered,
-    aside: &Path,
-    at: &Path,
-    text: &Bytes,
-) -> std::io::Result<()> {
-    let stands = at.symlink_metadata().ok().filter(|meta| meta.is_file());
-    let mut open = std::fs::OpenOptions::new();
-    open.write(true).create_new(true);
-    #[cfg(unix)]
-    if stands.is_some() {
-        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+pub(super) fn exists(at: &Path) -> std::io::Result<bool> {
+    match at.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&e.kind()) => Ok(false),
+        Err(e) => Err(e),
     }
-    let mut file = open.open(aside)?;
-    if let Some(meta) = stands {
-        file.set_permissions(meta.permissions())?;
-    }
-    file.write_all(&text.0)?;
-    durable_file::sync_file(&file)
 }
 
-/// Put what waits at `aside` in the place of `from`, which must stand there.
-/// Where nothing did, its name aside may stay.
+/// Whether two names are of one file, which a move by a link leaves for a
+/// moment.
+pub(super) fn is_one_file(one: &Path, other: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = |at: &Path| at.symlink_metadata().ok().map(|it| (it.dev(), it.ino()));
+        id(one).is_some_and(|of_one| id(other) == Some(of_one))
+    }
+    #[cfg(not(unix))]
+    {
+        let id = |at: &Path| {
+            let is_file = at.symlink_metadata().is_ok_and(|meta| meta.is_file());
+            is_file.then(|| crate::liveness::identity_at(at).ok().flatten())
+        };
+        id(one)
+            .flatten()
+            .is_some_and(|of_one| id(other) == Some(Some(of_one)))
+    }
+}
+
+/// Make the folder `dir` and claim it. Whoever sweeps may take one that has no
+/// claim yet for a killed run's.
+pub(super) fn make_aside(_: &Numbered, dir: &Path) -> Result<ClaimFile, ClaimError> {
+    loop {
+        match std::fs::create_dir(dir) {
+            Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(ClaimError::Io(e)),
+            _ => {}
+        }
+        match durable_file::claim(&dir.join(CLAIM)) {
+            Err(ClaimError::Io(e)) if e.kind() == ErrorKind::NotFound => {}
+            claim => return claim,
+        }
+    }
+}
+
+/// No tool of a person's that heeds `.gitignore` sees what lies in it. The
+/// folder it's in isn't made again where somebody took that away.
+pub(super) fn fill_aside(_: &Numbered, dir: &Path, new: &Path) -> std::io::Result<()> {
+    for folder in [dir, new] {
+        match std::fs::create_dir(folder) {
+            Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+    }
+    std::fs::write(dir.join(IGNORES), "*\n")?;
+    sync_folder_of(dir)
+}
+
+pub(super) fn finish_aside(_: &Numbered, old: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(old)?;
+    sync_folder_of(old)
+}
+
+/// What is still in it stays, and the folder with that.
+pub(super) fn remove_aside(_: &Numbered, dir: &Path, folders: [&Path; 2]) {
+    let emptied = folders.map(|folder| std::fs::remove_dir(folder).is_ok() || !folder.is_dir());
+    if emptied == [true, true] {
+        let _ = std::fs::remove_file(dir.join(IGNORES));
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
+pub(super) fn sweep_aside(_: &Numbered, new: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(new) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Lay at `new` what is to stand at `at`, where whoever can't read what stands
+/// now can't read this either. Where nothing does, `mode` says it.
+pub(super) fn lay(
+    _: &Numbered,
+    new: &Path,
+    at: &Path,
+    content: &Content,
+    mode: Option<u32>,
+) -> Result<(), String> {
+    let text = match content {
+        Content::Text(text) => text,
+        Content::Link(to) => {
+            let leads = at.parent().unwrap_or(Path::new("")).join(to);
+            let kind = LinkTarget::on_disk(&leads);
+            symlink::create(to, new, kind).map_err(|e| format!("{e:#}"))?;
+            return sync_folder_of(new).map_err(|e| format!("{e:#}"));
+        }
+    };
+    let write = || {
+        let stands = at.symlink_metadata().ok().filter(|meta| meta.is_file());
+        let stands = stands.map(|meta| meta.permissions());
+        #[cfg(unix)]
+        let stands = stands.or_else(|| mode.map(std::os::unix::fs::PermissionsExt::from_mode));
+        #[cfg(not(unix))]
+        let _ = mode;
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).create_new(true);
+        #[cfg(unix)]
+        if stands.is_some() {
+            std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+        }
+        let mut file = open.open(new)?;
+        if let Some(stands) = stands {
+            file.set_permissions(stands)?;
+        }
+        file.write_all(&text.0)?;
+        durable_file::sync_file(&file)?;
+        sync_folder_of(new)
+    };
+    write().map_err(|e| format!("{e:#}"))
+}
+
+/// Move what stands at `at` to `aside`. What has that name already is this very
+/// file.
+pub(super) fn take(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()> {
+    if exists(aside)? {
+        durable_file::remove_named(aside)?;
+    }
+    std::fs::rename(at, aside)?;
+    sync_folder_of(aside)?;
+    sync_folder_of(at)
+}
+
+/// Move `aside` to `at`, where nothing may stand. It gets the mode of `went`,
+/// the one it takes the place of.
 pub(super) fn put(
     _: &Numbered,
     aside: &Path,
     at: &Path,
-    from: Option<&Bytes>,
+    went: Option<&Path>,
 ) -> Result<(), String> {
-    still(at, from)?;
-    if from.is_none() {
-        return durable_file::put_where_nothing_stands(aside, at).map_err(|e| said(&e));
-    }
-    std::fs::rename(aside, at)
-        .and_then(|()| sync_folder_of(at))
+    let modes = || {
+        let of = |at: &Path| at.symlink_metadata().map(|it| it.is_file().then_some(it));
+        let (Some(went), Some(comes)) = (went.map(of).transpose()?.flatten(), of(aside)?) else {
+            return Ok(());
+        };
+        match went.permissions() == comes.permissions() {
+            true => Ok(()),
+            false => std::fs::set_permissions(aside, went.permissions()),
+        }
+    };
+    modes().map_err(|e: std::io::Error| format!("{e:#}"))?;
+    durable_file::move_where_nothing_stands(aside, at).map_err(|e| said(&e))?;
+    sync_folder_of(at)
+        .and_then(|()| sync_folder_of(aside))
         .map_err(|e| format!("{e:#}"))
 }
 
@@ -125,20 +240,6 @@ pub(super) fn said(e: &CreateNewError) -> String {
         CreateNewError::AlreadyExists => "something came to stand there".to_owned(),
         CreateNewError::Io(e) => format!("{e:#}"),
         CreateNewError::NoExclusivePublish(e) => format!("{e:#}"),
-    }
-}
-
-pub(super) fn take_away(_: &Numbered, at: &Path, from: &Bytes) -> Result<(), String> {
-    still(at, Some(from))?;
-    std::fs::remove_file(at)
-        .and_then(|()| sync_folder_of(at))
-        .map_err(|e| format!("{e:#}"))
-}
-
-fn still(at: &Path, from: Option<&Bytes>) -> Result<(), String> {
-    match note_at(at)?.as_ref() == from {
-        true => Ok(()),
-        false => Err("it was changed in between".to_owned()),
     }
 }
 
@@ -153,9 +254,12 @@ fn sync_folder_of(_: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Remove a file of the writer's own.
+/// Remove a file or a link of the writer's own.
 pub(super) fn clear(_: &Numbered, file: &Path) -> std::io::Result<()> {
-    durable_file::remove_named(file)
+    match file.is_symlink() {
+        true => symlink::remove(file),
+        false => durable_file::remove_named(file),
+    }
 }
 
 pub(super) fn make_folder(_: &Numbered, folder: &Path) -> std::io::Result<()> {
@@ -178,6 +282,10 @@ pub(super) fn publish_again(_: &Numbered, file: &Path, text: &[u8]) -> anyhow::R
 
 pub(super) fn claim(_: &Numbered, file: &Path) -> Result<ClaimFile, ClaimError> {
     durable_file::claim(file)
+}
+
+pub(super) fn claim_unless_held(_: &Numbered, file: &Path) -> Result<ClaimFile, ClaimError> {
+    durable_file::claim_unless_held(file)
 }
 
 pub(super) fn release(_: &Numbered, claim: ClaimFile) -> std::io::Result<()> {

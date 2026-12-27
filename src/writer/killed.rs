@@ -162,7 +162,11 @@ mod tests {
                 };
                 let plan = plan_named(&weave, &var(PLAN));
                 let went = writer.write(&plan, &weave.typed("write"));
-                assert!(matches!(went.this, Err(NotWritten::WentBack(_)) | Ok(_)));
+                let stopped = matches!(
+                    went.this,
+                    Err(NotWritten::WentBack(_) | NotWritten::Refused(_)) | Ok(_)
+                );
+                assert!(stopped, "{:?}", went.this);
                 std::fs::write(dir.join(SO), format!("{}", went.this.is_ok())).unwrap();
                 Went {
                     before: Vec::new(),
@@ -289,11 +293,29 @@ mod tests {
 
         fn all_stand_at_a_side(&self, at: &str) {
             for (change, side) in self.changes.iter().zip(self.sides()) {
+                let is_between = match (change, &side) {
+                    (Change::File(it), Side::Neither(None)) => {
+                        let name = it.sides.at.file_name().unwrap();
+                        let lies = |of: &str| {
+                            let aside = self.aside().join(of).join(name);
+                            aside.symlink_metadata().is_ok()
+                        };
+                        lies("old") && lies("new")
+                    }
+                    _ => false,
+                };
                 assert!(
-                    !matches!(side, Side::Neither(_)),
+                    is_between || !matches!(side, Side::Neither(_)),
                     "{at}: {change}: {side:?}"
                 );
             }
+        }
+
+        /// The one folder that lies beside the notes.
+        fn aside(&self) -> PathBuf {
+            let mut asides = self.weave.asides();
+            assert_eq!(asides.len(), 1, "{asides:?}");
+            asides.remove(0)
         }
 
         /// The files that git left and a standing entry says were its own.
@@ -493,6 +515,7 @@ mod tests {
     #[test]
     fn what_a_person_stopped_goes_back_though_it_is_killed_on_the_way() {
         in_files(|template| {
+            let mut most = 0;
             for asked in 1.. {
                 let through = AtomicUsize::new(0);
                 let stopped = until_through(|n| {
@@ -516,8 +539,11 @@ mod tests {
                     assert!(asked > 4, "{asked}");
                     break;
                 }
-                assert!(stopped > 3, "{stopped}");
+                // Before there's an entry only what was laid has to go.
+                assert!(stopped > 1, "{stopped}");
+                most = most.max(stopped);
             }
+            assert!(most > 3, "{most}");
         });
     }
 
@@ -550,7 +576,7 @@ mod tests {
         in_files(|template| {
             let (_dir, case) = killed_where(template, &name_of(Kind::ALL), Dies::GitToo, |case| {
                 let sides = case.changes.iter().zip(case.sides());
-                let mut notes = sides.filter(|(change, _)| Kind::of(change) == Kind::Note);
+                let mut notes = sides.filter(|(change, _)| Kind::of(change) == Kind::File);
                 notes.all(|(_, side)| side == Side::To)
             });
             let a = case.weave.dir.join("a");
@@ -599,8 +625,8 @@ mod tests {
 
     /// A person at work once rwv and its git are gone. Answers whether the next
     /// command goes on all the same: in a run that was through, at a file once a
-    /// ref has moved, and at a ref the run had moved itself, unless that took its
-    /// log away.
+    /// ref has moved or once the run was done with it, and at a ref the run had
+    /// moved itself, unless that took its log away.
     fn disturb(case: &Case, theirs: usize, at: &str) -> bool {
         let sides = case.sides();
         let refs = case.changes.iter().zip(&sides);
@@ -612,7 +638,7 @@ mod tests {
         match &case.changes[theirs] {
             _ if through => true,
             Change::Ref(it) => sides[theirs] == Side::To && it.to.is_some(),
-            _ => moved,
+            _ => moved || sides[theirs] == Side::To,
         }
     }
 
@@ -1801,6 +1827,119 @@ mod tests {
             let sides = copy.sides_of(undo.changes());
             assert!(sides.iter().all(|side| *side == Side::To), "{sides:?}");
         }
+    }
+
+    /// Closes the way on for whatever has moved nothing yet.
+    fn at_the_other_store(case: &Case) {
+        let b = case.weave.dir.join("b");
+        git(&b, &["update-ref", "refs/heads/back", "refs/x/apart"]);
+    }
+
+    /// What a run leads to, typed by a person before the run came to it.
+    #[test]
+    fn a_text_is_not_ours_for_being_the_same_as_ours() {
+        in_files(|template| {
+            let (_dir, case) = killed_where(template, &all(), Dies::Rwv, entered_and_nothing_moved);
+            std::fs::write(case.weave.note("changes"), "new").unwrap();
+            std::fs::write(case.weave.note("made"), "made").unwrap();
+            std::fs::remove_file(case.weave.note("goes")).unwrap();
+            at_the_other_store(&case);
+            let ended = &case.weave.end_open().unwrap()[0];
+            assert_eq!(ended.way, Way::Back);
+            let left = left(ended);
+            for name in ["changes", "made", "goes"] {
+                let at = case.weave.note(name).display().to_string();
+                assert!(left.iter().any(|left| left.starts_with(&at)), "{left:?}");
+            }
+            let read = |name: &str| std::fs::read_to_string(case.weave.note(name)).ok();
+            assert_eq!(read("changes").as_deref(), Some("new"));
+            assert_eq!(read("made").as_deref(), Some("made"));
+            assert_eq!(read("goes"), None);
+            assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new());
+        });
+    }
+
+    /// Each time the run was killed with the file taken and nothing put, and a
+    /// person did what the case says to that.
+    #[test]
+    fn a_name_that_is_empty_for_a_moment_is_not_taken_for_a_persons_deletion() {
+        in_files(|template| {
+            let between = |case: &Case| {
+                let taken = || case.aside().join("old/changes").exists();
+                !case.weave.entry_files().is_empty()
+                    && taken()
+                    && !case.weave.note("changes").exists()
+            };
+            for (closed, stands, way) in [(false, "new", Way::On), (true, "old", Way::Back)] {
+                let (_dir, case) = killed_where(template, &all(), Dies::Rwv, between);
+                if closed {
+                    at_the_other_store(&case);
+                }
+                assert_eq!(case.weave.end_open().unwrap()[0].way, way);
+                let now = std::fs::read_to_string(case.weave.note("changes"));
+                assert_eq!(now.unwrap(), stands);
+            }
+        });
+    }
+
+    /// The run was killed right after it took a text that somebody had saved
+    /// since its look.
+    #[test]
+    fn a_persons_text_that_a_kill_left_aside_comes_back_to_its_place() {
+        in_files(|template| {
+            for name in ["changes", "goes"] {
+                let (_dir, case) =
+                    killed_where(template, &all(), Dies::Rwv, entered_and_nothing_moved);
+                let (at, old) = (case.weave.note(name), case.aside().join("old").join(name));
+                std::fs::write(&at, "a person's").unwrap();
+                std::fs::rename(&at, &old).unwrap();
+                let ended = &case.weave.end_open().unwrap()[0];
+                assert_eq!(ended.way, Way::Back);
+                assert!(!left(ended).is_empty());
+                assert_eq!(std::fs::read_to_string(&at).unwrap(), "a person's");
+                assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new());
+            }
+        });
+    }
+
+    /// By a person, wholly, or by the next kill while it was laid again.
+    #[test]
+    fn texts_that_were_cleaned_away_since_the_kill_are_laid_again() {
+        in_files(|template| {
+            for torn in [false, true] {
+                let (_dir, case) =
+                    killed_where(template, &all(), Dies::Rwv, entered_and_nothing_moved);
+                let aside = case.aside();
+                std::fs::remove_dir_all(&aside).unwrap();
+                if torn {
+                    std::fs::create_dir_all(aside.join("new")).unwrap();
+                    std::fs::write(aside.join("new/made"), "ma").unwrap();
+                }
+                assert_eq!(case.weave.end_open().unwrap()[0].way, Way::On);
+                case.all_are(&Side::To, "laid again");
+                assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new());
+            }
+        });
+    }
+
+    /// Where a file system moves by a link and a removal, a kill in between
+    /// leaves both names.
+    #[test]
+    fn a_second_name_that_a_move_left_is_no_text_aside() {
+        in_files(|template| {
+            for name in ["old", "new"] {
+                let when = match name {
+                    "old" => entered_and_nothing_moved as fn(&Case) -> bool,
+                    _ => halfway,
+                };
+                let (_dir, case) = killed_where(template, &all(), Dies::Rwv, when);
+                let aside = case.aside().join(name).join("changes");
+                std::fs::hard_link(case.weave.note("changes"), &aside).unwrap();
+                assert_eq!(case.weave.end_open().unwrap()[0].way, Way::On);
+                case.all_are(&Side::To, name);
+                assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new());
+            }
+        });
     }
 
     /// The sample is of every kind, and each kind's part of it changes that kind.

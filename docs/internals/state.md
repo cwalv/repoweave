@@ -57,6 +57,15 @@ write in ends it first. An entry spells the paths below the root from there, so
 it goes along when the weave is moved. While it writes, a run holds `rwv-writing`
 in that folder and in every store it looked at.
 
+`.rwv-<entry>/` beside a file a run changes (`src/writer/aside.rs`) is its folder
+aside: `new/` holds what is to stand there, `old/` what stood. `<entry>` is an
+entry's name, thirteen digits or more, a hyphen and eight hex digits, which no
+other name of rwv's has. A run makes it before it takes any claim, holds
+`rwv-writing` in it, and removes it before its entry. The next run that writes
+in the same folder sweeps one whose maker is dead and that no entry names, as
+long as `old/` is empty. What lies in `old/` without an entry is somebody's: it
+is named and never removed.
+
 ## Refs
 
 Every ref rwv writes is below `refs/rwv/` and in a namespace of `RwvRef`

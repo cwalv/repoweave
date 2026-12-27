@@ -5,7 +5,7 @@
 pub(crate) mod sample {
     use crate::git::{git_command_in_test, git_vcs, ref_writes};
     use crate::plan::snapshot::Snapshot;
-    use crate::plan::{planned, Bytes, Change, Draft, LeadsTo, Plan, Planned};
+    use crate::plan::{planned, Bytes, Change, Content, Draft, LeadsTo, Plan, Planned};
     #[cfg(unix)]
     use crate::vcs::RemoteHandle;
     use crate::vcs::{CommitId, RawRefName, Vcs};
@@ -37,7 +37,7 @@ pub(crate) mod sample {
             }
         };
     }
-    kinds!(Ref, Note);
+    kinds!(Ref, File);
 
     pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
         let out = git_command_in_test()
@@ -102,6 +102,8 @@ pub(crate) mod sample {
             }
             std::fs::write(weave.note("changes"), "old").unwrap();
             std::fs::write(weave.note("goes"), "was here").unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink("changes", weave.note("link")).unwrap();
             weave
         }
 
@@ -164,10 +166,12 @@ pub(crate) mod sample {
                         draft.moves(self.branch("b", "back"), to("b", "one"));
                         draft.moves(self.branch("b", "goes"), None);
                     }
-                    Kind::Note => {
+                    Kind::File => {
                         draft.writes(self.note("changes"), text("new"));
                         draft.writes(self.note("made"), text("made"));
                         draft.writes(self.note("goes"), None);
+                        #[cfg(unix)]
+                        draft.writes(self.note("link"), Some(Content::Link("goes".into())));
                     }
                 }
             }
@@ -185,8 +189,12 @@ pub(crate) mod sample {
                     let out = git.args(args).current_dir(clone).output().unwrap();
                     out.status.success()
                 }
-                Change::Note(it) => {
-                    std::fs::write(&it.at, "a person's").unwrap();
+                Change::File(it) => {
+                    let at = &it.sides.at;
+                    if at.is_symlink() {
+                        std::fs::remove_file(at).unwrap();
+                    }
+                    std::fs::write(at, "a person's").unwrap();
                     true
                 }
             }
@@ -213,11 +221,15 @@ pub(crate) mod sample {
                         let id = |of: &Option<CommitId>| of.as_ref().map(ToString::to_string);
                         (now.map(str::to_owned), id(&it.from), id(&it.to))
                     }
-                    Change::Note(it) => {
-                        let said =
-                            |of: &Option<Bytes>| of.as_ref().map(|Bytes(b)| format!("{b:?}"));
-                        let now = std::fs::read(&it.at).ok().map(Bytes);
-                        (said(&now), said(&it.from), said(&it.to))
+                    Change::File(it) => {
+                        let said = |of: &Option<Content>| of.as_ref().map(|it| format!("{it:?}"));
+                        let now = match std::fs::read_link(&it.sides.at) {
+                            Ok(to) => Some(Content::Link(to)),
+                            Err(_) => std::fs::read(&it.sides.at)
+                                .ok()
+                                .map(|text| Content::Text(Bytes(text))),
+                        };
+                        (said(&now), said(&it.sides.from), said(&it.sides.to))
                     }
                 };
                 match now {
@@ -277,7 +289,8 @@ pub(crate) mod sample {
                     draft.moves(self.branch(clone, "next"), Some(to));
                 }
                 let stands = std::fs::read(self.note("next")).unwrap_or_default();
-                draft.writes(self.note("next"), Some(Bytes([&stands[..], b"+"].concat())));
+                let next = Bytes([&stands[..], b"+"].concat());
+                draft.writes(self.note("next"), Some(Content::Text(next)));
                 Ok(Planned::Plan(draft))
             };
             let went = writer.write_planned(&planner, &self.typed("next"));
@@ -332,6 +345,17 @@ pub(crate) mod sample {
             finished.into_iter().map(verb).collect()
         }
 
+        /// The folders aside, which are all beside the notes.
+        pub(crate) fn asides(&self) -> Vec<PathBuf> {
+            let all = std::fs::read_dir(self.dir.join("notes")).into_iter();
+            let mut all: Vec<_> = all.flatten().map(|entry| entry.unwrap().path()).collect();
+            all.retain(|at| {
+                let name = at.file_name().unwrap().to_string_lossy();
+                name.starts_with(".rwv-")
+            });
+            all
+        }
+
         pub(crate) fn entry_files(&self) -> Vec<PathBuf> {
             let mut files = below(&self.dir.join(entry::DIR));
             files.retain(|file| file.extension().is_some_and(|e| e == "json"));
@@ -356,9 +380,10 @@ pub(crate) mod sample {
             let mut files = below(&self.dir);
             files.retain(|file| {
                 let name = file.file_name().unwrap().to_string_lossy();
-                name == CLAIM || name.contains(".rwv-") || name.contains(".tmp.")
+                name == CLAIM || name.contains(".tmp.")
             });
             files.extend(self.entry_files());
+            files.extend(self.asides());
             files
         }
     }
@@ -389,8 +414,8 @@ pub(crate) mod sample {
         Neither(Option<String>),
     }
 
-    pub(crate) fn text(text: &str) -> Option<Bytes> {
-        Some(Bytes(text.as_bytes().to_vec()))
+    pub(crate) fn text(text: &str) -> Option<Content> {
+        Some(Content::Text(Bytes(text.as_bytes().to_vec())))
     }
 
     /// Every file below `dir`.
@@ -420,6 +445,11 @@ pub(crate) mod sample {
             let to = to.join(entry.file_name());
             match entry.file_type().unwrap().is_dir() {
                 true => copy(&entry.path(), &to),
+                #[cfg(unix)]
+                false if entry.file_type().unwrap().is_symlink() => {
+                    std::os::unix::fs::symlink(std::fs::read_link(entry.path()).unwrap(), to)
+                        .unwrap();
+                }
                 false => drop(std::fs::copy(entry.path(), to).unwrap()),
             }
         }

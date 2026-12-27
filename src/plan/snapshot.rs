@@ -1,7 +1,7 @@
 //! The weave as a planner sees it: it asks, and what it asked is noted with the
 //! answer, so that a plan says what it rests on.
 
-use super::{Bytes, Change, Commit, LeadsTo, NewCommit, Plan};
+use super::{Bytes, Change, Commit, Content, LeadsTo, NewCommit, Plan};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{CommitId, RawRefName, StandingRefs, Untouched};
 use crate::whose::change::{CheckoutAt, RecordAt, RefAt, StoreAt, Thing};
@@ -31,9 +31,9 @@ impl Fact for InUse {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct NoteText(Option<Bytes>);
+struct Found(Option<(Content, Option<u32>)>);
 
-impl Fact for NoteText {
+impl Fact for Found {
     const ASKS: Question = Question::WhichTextsStand;
     type Of = Thing;
 }
@@ -67,7 +67,7 @@ impl<T> Answer<T> {
 pub enum Relied {
     Tip(RefAt, Answer<Option<Commit>>),
     InUse(RefAt, Answer<Vec<CheckoutAt>>),
-    Note(Thing, Answer<Option<Bytes>>),
+    File(Thing, Answer<Option<Content>>),
 }
 
 #[derive(Clone)]
@@ -82,7 +82,7 @@ type OnBranches = Result<Vec<(CheckoutAt, Result<Vec<RawRefName>, String>)>, Str
 struct Read {
     tips: Answers<Tip>,
     in_use: Answers<InUse>,
-    notes: Answers<NoteText>,
+    files: Answers<Found>,
     checkouts: BTreeMap<StoreAt, OnBranches>,
 }
 
@@ -104,7 +104,7 @@ pub(super) fn named(at: &RefAt) -> RefAt {
 }
 
 /// The file itself may be a link, which is then what stands there.
-pub(super) fn note_named(at: &Path) -> PathBuf {
+pub(super) fn file_named(at: &Path) -> PathBuf {
     match (at.parent(), at.file_name()) {
         (Some(folder), Some(name)) => CanonicalPath::of(folder).as_path().join(name),
         _ => at.to_path_buf(),
@@ -160,20 +160,29 @@ impl<'w> Snapshot<'w> {
         answer
     }
 
-    /// The text of a file of rwv's own, `None` where there is none.
-    pub fn text_of_note(&self, at: &Path) -> Result<Option<Bytes>, Unread> {
-        let at = &note_named(at);
+    /// What stands at `at`, which lies in no commit, `None` where nothing does.
+    pub fn content_of(&self, at: &Path) -> Result<Option<Content>, Unread> {
+        let at = &file_named(at);
         let of = Thing::Record(RecordAt::Note(at.clone()));
-        let known = self.read.borrow().notes.of(&of).cloned();
+        let known = self.read.borrow().files.of(&of).cloned();
         let answer = known.or_else(|unread| {
             not_asked(unread)?;
             let mut kept = self.read.borrow_mut();
-            kept.notes.take(of.clone(), note_at(at).map(NoteText));
-            kept.notes.of(&of).cloned()
+            let read = content_at(at).map(|found| Found(found.map(|it| (it, mode_at(at)))));
+            kept.files.take(of.clone(), read);
+            kept.files.of(&of).cloned()
         });
-        let answer = answer.map(|NoteText(text)| text);
-        self.note(Relied::Note(of, noted(&answer)));
+        let answer = answer.map(|Found(found)| found.map(|(content, _)| content));
+        self.note(Relied::File(of, noted(&answer)));
         answer
+    }
+
+    /// The mode of what [`content_of`](Self::content_of) found at `at`.
+    pub(super) fn mode_of(&self, at: &Path) -> Option<u32> {
+        let of = Thing::Record(RecordAt::Note(at.to_path_buf()));
+        let read = self.read.borrow();
+        let Found(found) = read.files.of(&of).ok()?;
+        found.as_ref()?.1
     }
 
     /// [`tip`](Self::tip), for a plan that has nothing to say of a commit that
@@ -202,7 +211,10 @@ impl<'w> Snapshot<'w> {
                     let tip = it.to.clone().map(Into::into);
                     read.tips.read(it.at.clone(), Tip(tip));
                 }
-                Change::Note(it) => read.notes.read(change.thing(), NoteText(it.to.clone())),
+                Change::File(it) => {
+                    let found = it.sides.to.clone().map(|content| (content, it.mode));
+                    read.files.read(change.thing(), Found(found));
+                }
             }
             after.by_plan.insert(change.thing());
         }
@@ -230,7 +242,7 @@ impl<'w> Snapshot<'w> {
     pub(super) fn relied_on(&self) -> (Vec<Relied>, Vec<Relied>) {
         let of_the_weave = |relied: &Relied| match relied {
             Relied::Tip(at, _) => !self.by_plan.contains(&Thing::Ref(at.clone())),
-            Relied::Note(of, _) => !self.by_plan.contains(of),
+            Relied::File(of, _) => !self.by_plan.contains(of),
             Relied::InUse(..) => true,
         };
         self.asked.borrow().iter().cloned().partition(of_the_weave)
@@ -241,12 +253,12 @@ impl<'w> Snapshot<'w> {
         match relied {
             Relied::Tip(at, _) => Relied::Tip(at.clone(), noted(&self.tip(at))),
             Relied::InUse(at, _) => Relied::InUse(at.clone(), noted(&self.in_use(at))),
-            Relied::Note(of, _) => {
-                let text = match of {
-                    Thing::Record(RecordAt::Note(at)) => noted(&self.text_of_note(at)),
-                    _ => Answer(Err("no file of rwv's".to_owned())),
+            Relied::File(of, _) => {
+                let content = match of {
+                    Thing::Record(RecordAt::Note(at)) => noted(&self.content_of(at)),
+                    _ => Answer(Err("no file outside the commits".to_owned())),
                 };
-                Relied::Note(of.clone(), text)
+                Relied::File(of.clone(), content)
             }
         }
     }
@@ -301,15 +313,33 @@ fn noted<T: Clone>(answer: &Result<T, Unread>) -> Answer<T> {
     }))
 }
 
-/// The text of the file at `at`. What stands there and is no file has no text
-/// of rwv's.
-pub(crate) fn note_at(at: &Path) -> Result<Option<Bytes>, String> {
+pub(crate) fn content_at(at: &Path) -> Result<Option<Content>, String> {
     let said = |e: std::io::Error| format!("{e:#}");
+    let text = |bytes| Some(Content::Text(Bytes(bytes)));
     match at.symlink_metadata() {
-        Ok(meta) if meta.is_file() => std::fs::read(at).map(Bytes).map(Some).map_err(said),
-        Ok(_) => Err("what stands there is no file".to_owned()),
+        Ok(meta) if meta.is_file() => std::fs::read(at).map(text).map_err(said),
+        Ok(meta) if meta.is_symlink() => {
+            let to = std::fs::read_link(at).map_err(said)?;
+            Ok(Some(Content::Link(to)))
+        }
+        Ok(_) => Err("what stands there is neither a file nor a link".to_owned()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(said(e)),
+    }
+}
+
+/// `None` for a link, and where the platform has no modes.
+fn mode_at(at: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = at.symlink_metadata().ok().filter(|meta| meta.is_file())?;
+        Some(meta.permissions().mode() & 0o7777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = at;
+        None
     }
 }
 
@@ -321,7 +351,7 @@ impl Relied {
                 let tip = it.to.clone().map(Commit::There);
                 Self::Tip(it.at.clone(), Answer(Ok(tip)))
             }
-            Change::Note(it) => Self::Note(change.thing(), Answer(Ok(it.to.clone()))),
+            Change::File(it) => Self::File(change.thing(), Answer(Ok(it.sides.to.clone()))),
         }
     }
 
@@ -329,7 +359,7 @@ impl Relied {
     pub(crate) fn store(&self) -> Option<&StoreAt> {
         match self {
             Self::Tip(at, _) | Self::InUse(at, _) => Some(at.store()),
-            Self::Note(..) => None,
+            Self::File(..) => None,
         }
     }
 
@@ -339,7 +369,7 @@ impl Relied {
                 let is = |commit: Commit| Commit::There(commit.once_made(made));
                 Self::Tip(at, Answer(tip.map(|tip| tip.map(is))))
             }
-            Self::InUse(..) | Self::Note(..) => self,
+            Self::InUse(..) | Self::File(..) => self,
         }
     }
 }
@@ -369,7 +399,7 @@ impl fmt::Display for Relied {
                     false => format!("in {}", named.join(", ")),
                 }
             }),
-            Self::Note(at, text) => say(f, at, text, |text| super::side(text.as_ref())),
+            Self::File(at, content) => say(f, at, content, |it| super::side(it.as_ref())),
         }
     }
 }

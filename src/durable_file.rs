@@ -144,6 +144,11 @@ pub(crate) fn claim(path: &Path) -> Result<ClaimFile, ClaimError> {
     claim_within(path, CLAIM_WAIT)
 }
 
+/// [`claim`], refused at once where a peer holds it.
+pub(crate) fn claim_unless_held(path: &Path) -> Result<ClaimFile, ClaimError> {
+    claim_within(path, std::time::Duration::ZERO)
+}
+
 fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, ClaimError> {
     let holder = crate::liveness::holder_body();
     let mut deadline = std::time::Instant::now() + wait;
@@ -493,16 +498,29 @@ pub(crate) fn create_new(path: &Path, bytes: &[u8]) -> Result<(), CreateNewError
     create_new_with(Publisher::native_at(path), path, bytes)
 }
 
-/// Give `staged`, which lies whole beside `path`, that name, where nothing has
-/// it. Its old name may stay, for the caller to remove.
-pub(crate) fn put_where_nothing_stands(staged: &Path, path: &Path) -> Result<(), CreateNewError> {
-    match Publisher::native_at(path).publish(staged, path) {
-        Ok(()) => sync_dir(parent_of(path)).map_err(CreateNewError::Io),
-        Err(Published::Occupied) => Err(CreateNewError::AlreadyExists),
-        Err(Published::Io(e)) => Err(CreateNewError::Io(e)),
-        Err(Published::Unsupported { link, rename }) => Err(CreateNewError::NoExclusivePublish(
-            no_exclusive_publish(path, &link, &rename),
+/// Give what stands at `from` the name `to`, where nothing has it. The caller
+/// syncs both folders. Where the filesystem refuses such a rename it takes a
+/// link and a removal, and a kill between the two leaves both names.
+pub(crate) fn move_where_nothing_stands(from: &Path, to: &Path) -> Result<(), CreateNewError> {
+    move_with(Publisher::native_at(to), from, to)
+}
+
+fn move_with(publisher: Publisher, from: &Path, to: &Path) -> Result<(), CreateNewError> {
+    let occupied = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => CreateNewError::AlreadyExists,
+        _ => CreateNewError::Io(e),
+    };
+    let rename = match (publisher.rename_no_replace)(from, to) {
+        Ok(()) => return Ok(()),
+        Err(e) if makes_no_rename_no_replace(&e) => e,
+        Err(e) => return Err(occupied(e)),
+    };
+    match (publisher.link)(from, to) {
+        Ok(()) => std::fs::remove_file(from).map_err(CreateNewError::Io),
+        Err(link) if makes_no_hard_links(&link) => Err(CreateNewError::NoExclusivePublish(
+            no_exclusive_publish(to, &link, &rename),
         )),
+        Err(e) => Err(occupied(e)),
     }
 }
 
@@ -1204,6 +1222,41 @@ fn sync_dir(_dir: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_move_leaves_what_stands_however_the_filesystem_makes_it() {
+        let no_rename = Publisher {
+            rename_no_replace: |_, _| Err(no_rename_no_replace_error()),
+            ..Publisher::native()
+        };
+        for publisher in [Publisher::native(), no_rename] {
+            let dir = crate::tempdir().unwrap();
+            let [from, to] = ["from", "to"].map(|name| dir.path().join(name));
+            std::fs::write(&from, "comes").unwrap();
+            std::fs::write(&to, "stands").unwrap();
+            let occupied = move_with(publisher, &from, &to);
+            assert!(matches!(occupied, Err(CreateNewError::AlreadyExists)));
+            assert_eq!(std::fs::read(&to).unwrap(), b"stands");
+            assert_eq!(std::fs::read(&from).unwrap(), b"comes");
+            std::fs::remove_file(&to).unwrap();
+            assert!(move_with(publisher, &from, &to).is_ok());
+            assert_eq!(std::fs::read(&to).unwrap(), b"comes");
+            assert!(!from.exists());
+        }
+        let neither = Publisher {
+            link: |_, _| Err(no_hard_links_error()),
+            ..no_rename
+        };
+        let dir = crate::tempdir().unwrap();
+        let [from, to] = ["from", "to"].map(|name| dir.path().join(name));
+        std::fs::write(&from, "comes").unwrap();
+        let refused = move_with(neither, &from, &to);
+        assert!(matches!(
+            refused,
+            Err(CreateNewError::NoExclusivePublish(_))
+        ));
+        assert!(from.exists() && !to.exists());
+    }
 
     fn syncs_during(publish: impl FnOnce()) -> u32 {
         let before = SYNCS.with(|n| n.get());

@@ -1,0 +1,394 @@
+//! A folder beside what a run changes, on the same disk: in `new/` waits what
+//! is to stand, and `old/` gets what stood. A name changes by two moves, each to
+//! where nothing stands, so nothing is ever written over, and the way back is
+//! the same moves. How far a run came is told by what lies there: a text that
+//! equals the one a run leads to may be a person's all the same.
+//!
+//! What lies in `old/` while no entry names the folder is somebody's.
+
+use super::disk;
+use super::effects::Effects;
+use super::entry::is_id;
+use super::Stands;
+use crate::plan::snapshot::content_at;
+use crate::plan::Content;
+use std::path::{Path, PathBuf};
+
+const PREFIX: &str = ".rwv-";
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Aside {
+    pub(super) dir: PathBuf,
+}
+
+impl Aside {
+    pub(super) fn beside(at: &Path, id: &str) -> Self {
+        Self {
+            dir: at.with_file_name(format!("{PREFIX}{id}")),
+        }
+    }
+
+    pub(super) fn new_texts(&self) -> PathBuf {
+        self.dir.join("new")
+    }
+
+    pub(super) fn old_texts(&self) -> PathBuf {
+        self.dir.join("old")
+    }
+
+    /// Whether every new text was laid: `old/` is made after the last of them.
+    pub(super) fn is_whole(&self) -> bool {
+        self.old_texts().is_dir()
+    }
+
+    /// Every file that was taken, which is none where the folder isn't whole.
+    pub(super) fn taken(&self) -> std::io::Result<Vec<PathBuf>> {
+        let mut taken = Vec::new();
+        let mut folders = Vec::from_iter(self.is_whole().then(|| self.old_texts()));
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder)? {
+                let entry = entry?;
+                match entry.file_type()?.is_dir() {
+                    true => folders.push(entry.path()),
+                    false => taken.push(entry.path()),
+                }
+            }
+        }
+        taken.sort();
+        Ok(taken)
+    }
+
+    /// Those in `folder`, each with the entry it's of.
+    pub(super) fn all_in(folder: &Path) -> Vec<(Self, String)> {
+        let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        let aside = |entry: std::fs::DirEntry| {
+            let name = entry.file_name().into_string().ok()?;
+            let id = name.strip_prefix(PREFIX).filter(|id| is_id(id))?;
+            Some((Self { dir: entry.path() }, id.to_owned()))
+        };
+        entries.filter_map(aside).collect()
+    }
+}
+
+/// What a name leads to on one side of a change.
+pub(super) trait Side {
+    /// An error where what stands at `at` can't be told.
+    fn stands_at(&self, at: &Path) -> Result<bool, String>;
+}
+
+impl Side for Content {
+    fn stands_at(&self, at: &Path) -> Result<bool, String> {
+        Ok(content_at(at)?.as_ref() == Some(self))
+    }
+}
+
+/// One name on its way from a side to the other.
+pub(super) struct Swap<'s, S> {
+    pub(super) at: &'s Path,
+    pub(super) from: Option<&'s S>,
+    pub(super) to: Option<&'s S>,
+    pub(super) new: PathBuf,
+    pub(super) old: PathBuf,
+    whole: bool,
+}
+
+impl<'s, S: Side> Swap<'s, S> {
+    /// `name` is what the folder calls it.
+    pub(super) fn of(
+        aside: &Aside,
+        name: &Path,
+        at: &'s Path,
+        from: Option<&'s S>,
+        to: Option<&'s S>,
+    ) -> Self {
+        Self {
+            at,
+            from,
+            to,
+            new: aside.new_texts().join(name),
+            old: aside.old_texts().join(name),
+            whole: aside.is_whole(),
+        }
+    }
+
+    /// A second name of what stands in its place is left from a move there.
+    fn lies(&self, aside: &Path) -> Result<bool, String> {
+        let exists = disk::exists(aside).map_err(|e| format!("{e:#}"))?;
+        Ok(self.whole && exists && !disk::is_one_file(aside, self.at))
+    }
+
+    pub(super) fn stands(&self) -> Result<Stands, String> {
+        let (went, waits) = (self.lies(&self.old)?, self.lies(&self.new)?);
+        let empty = !disk::exists(self.at).map_err(|e| format!("{e:#}"))?;
+        let is = |side: Option<&S>, at: &Path| side.map_or(Ok(false), |side| side.stands_at(at));
+        let half = match (went, waits) {
+            (true, true) => true,
+            (false, true) => self.from.is_none() && !is(self.to, &self.new)?,
+            (true, false) => self.to.is_none() && !is(self.from, &self.old)?,
+            (false, false) => false,
+        };
+        if half {
+            return Ok(match empty {
+                true => Stands::Between,
+                false => Stands::Theirs("something came to stand there".to_owned()),
+            });
+        }
+        let at_side = |side: Option<&S>| match side {
+            Some(side) => side.stands_at(self.at),
+            None => Ok(empty),
+        };
+        if went || (self.from.is_none() && self.whole && !waits) {
+            return Ok(match at_side(self.to) {
+                Ok(true) => Stands::To { ours: true },
+                _ => Stands::Beyond,
+            });
+        }
+        Ok(match (at_side(self.from)?, at_side(self.to)?) {
+            (true, _) => Stands::From,
+            (_, true) => Stands::To { ours: false },
+            _ => Stands::Theirs("it was changed".to_owned()),
+        })
+    }
+
+    pub(super) fn on(&self, effects: &Effects<'_>) -> Result<(), String> {
+        if let Some(from) = self.from {
+            if !self.lies(&self.old)? {
+                self.take(effects, from, &self.old)?;
+            }
+            self.is_as_taken(effects, from, &self.old)?;
+        }
+        if let Some(to) = self.to {
+            self.is_as_taken(effects, to, &self.new)?;
+            let went = self.from.map(|_| self.old.as_path());
+            self.put(effects, &self.new, went)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn back(&self, effects: &Effects<'_>) -> Result<(), String> {
+        if let Some(to) = self.to {
+            if !self.lies(&self.new)? {
+                self.take(effects, to, &self.new)?;
+            }
+            self.is_as_taken(effects, to, &self.new)?;
+        }
+        if let Some(from) = self.from {
+            self.is_as_taken(effects, from, &self.old)?;
+            self.put(effects, &self.old, None)?;
+        }
+        Ok(())
+    }
+
+    /// What can be told before is, so that no folder moves for a moment.
+    fn take(&self, effects: &Effects<'_>, side: &S, aside: &Path) -> Result<(), String> {
+        if !side.stands_at(self.at)? {
+            return Err("it was changed in between".to_owned());
+        }
+        effects
+            .make("take what stands aside", |by| {
+                disk::take(by, self.at, aside)
+            })
+            .map_err(|e| format!("{e:#}"))
+    }
+
+    /// Whoever wrote between the look and the move finds it in its place again.
+    fn is_as_taken(&self, effects: &Effects<'_>, side: &S, aside: &Path) -> Result<(), String> {
+        if side.stands_at(aside) == Ok(true) {
+            return Ok(());
+        }
+        let changed = "it was changed in between";
+        Err(match self.put(effects, aside, None) {
+            Ok(()) => changed.to_owned(),
+            Err(why) => format!("{changed} and lies at {}: {why}", aside.display()),
+        })
+    }
+
+    fn put(&self, effects: &Effects<'_>, aside: &Path, went: Option<&Path>) -> Result<(), String> {
+        effects.make("put it in its place", |by| {
+            disk::put(by, aside, self.at, went)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::snapshot::Snapshot;
+    use crate::plan::{Draft, Planned};
+    use crate::vcs::CommitId;
+    use crate::writer::effects::Watch;
+    use crate::writer::on_disk::sample::{git, text, Kind, Weave};
+    use crate::writer::{Ended, Way, Writer, CLAIM};
+    use std::cell::{Cell, RefCell};
+    use std::io::{Seek, Write};
+
+    const NO_ENTRYS: &str = "0000000000001-0badcafe";
+
+    fn made() -> (tempfile::TempDir, Weave) {
+        let dir = crate::tempdir().unwrap();
+        let weave = Weave::make(&dir.path().join("weave"), &[]);
+        (dir, weave)
+    }
+
+    struct After<F: Fn(&str)> {
+        does: F,
+        last: RefCell<String>,
+    }
+
+    impl<F: Fn(&str)> Watch for After<F> {
+        fn before(&self, _: usize, what: &str, _: &[u32]) {
+            *self.last.borrow_mut() = what.to_owned();
+        }
+
+        fn after(&self, _: usize) {
+            (self.does)(&self.last.borrow());
+        }
+    }
+
+    fn after<F: Fn(&str)>(does: F) -> After<F> {
+        After {
+            does,
+            last: RefCell::default(),
+        }
+    }
+
+    fn write_one(weave: &Weave, writer: &Writer<'_>, to: &str) -> Ended {
+        let plan = weave.plan(|draft| draft.writes(weave.note("changes"), text(to)));
+        let went = writer.write(&plan, &weave.typed("write")).this;
+        went.unwrap().unwrap()
+    }
+
+    /// Git loses what such an editor writes.
+    #[test]
+    fn what_an_editor_writes_into_the_file_it_holds_open_stays_aside_and_is_named() {
+        let (_dir, weave) = made();
+        let mut editor = std::fs::OpenOptions::new()
+            .write(true)
+            .open(weave.note("changes"))
+            .unwrap();
+        let editor = RefCell::new(&mut editor);
+        let watch = after(|what: &str| {
+            if what == "put it in its place" {
+                let mut editor = editor.borrow_mut();
+                editor.rewind().unwrap();
+                editor.write_all(b"a person's").unwrap();
+            }
+        });
+        let ended = write_one(&weave, &weave.watched(&watch), "new");
+        let [theirs] = &ended.still_aside[..] else {
+            panic!("{ended:?}");
+        };
+        assert!(theirs.ends_with("old/changes"), "{theirs:?}");
+        assert_eq!(std::fs::read(theirs).unwrap(), b"a person's");
+        assert_eq!(std::fs::read(weave.note("changes")).unwrap(), b"new");
+        assert!(weave.entry_files().is_empty());
+
+        let next = write_one(&weave, &weave.writer(), "next");
+        assert_eq!(next.still_aside, ended.still_aside);
+        assert_eq!(std::fs::read(theirs).unwrap(), b"a person's");
+    }
+
+    fn laid_for_no_entry(weave: &Weave, names: &[&str]) -> Aside {
+        let aside = Aside::beside(&weave.note("changes"), NO_ENTRYS);
+        for name in names {
+            let at = aside.dir.join(name);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, "old").unwrap();
+        }
+        aside
+    }
+
+    /// With both filled an open entry would call the name in between empty.
+    #[test]
+    fn what_was_taken_aside_and_no_entry_knows_of_is_named_and_never_removed() {
+        let (_dir, weave) = made();
+        let aside = laid_for_no_entry(&weave, &["new/changes", "old/changes", "old/in/it"]);
+        for to in ["one", "two"] {
+            let ended = write_one(&weave, &weave.writer(), to);
+            assert_eq!(ended.way, Way::On);
+            let old = aside.old_texts();
+            assert_eq!(ended.still_aside, [old.join("changes"), old.join("in/it")]);
+            for file in &ended.still_aside {
+                assert_eq!(std::fs::read(file).unwrap(), b"old");
+            }
+        }
+    }
+
+    #[test]
+    fn new_texts_of_a_run_that_never_came_to_its_entry_are_swept_by_the_next_one() {
+        let (_dir, weave) = made();
+        for names in [&["new/changes"][..], &[".gitignore"], &[CLAIM], &[]] {
+            let aside = laid_for_no_entry(&weave, names);
+            std::fs::create_dir_all(&aside.dir).unwrap();
+            let ended = write_one(&weave, &weave.writer(), &format!("{names:?}"));
+            assert_eq!(ended.still_aside, Vec::<PathBuf>::new());
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{names:?}");
+        }
+    }
+
+    #[test]
+    fn what_another_run_lays_right_now_is_not_swept() {
+        let (_dir, weave) = made();
+        let laying = Cell::new(false);
+        let watch = after(|what: &str| {
+            if what == "lay a text aside" && !laying.replace(true) {
+                write_one(&weave, &weave.writer(), "between");
+                assert_eq!(weave.asides().len(), 1);
+            }
+        });
+        let plan = weave.plan(|draft| draft.writes(weave.note("made"), text("made")));
+        let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+        went.this.unwrap();
+        assert!(laying.get());
+        assert_eq!(std::fs::read(weave.note("made")).unwrap(), b"made");
+    }
+
+    #[test]
+    fn a_command_that_plans_anew_lays_again_only_what_differs() {
+        for differs in [false, true] {
+            let (_dir, weave) = made();
+            let (plans, lays) = (Cell::new(0), Cell::new(0));
+            let watch = after(|what: &str| {
+                lays.set(lays.get() + usize::from(what == "lay a text aside"));
+            });
+            let planner = |now: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+                now.tip(&weave.branch("b", "goes"))?;
+                plans.set(plans.get() + 1);
+                if plans.get() == 1 {
+                    let b = weave.dir.join("b");
+                    git(&b, &["update-ref", "refs/heads/goes", "refs/x/one"]);
+                }
+                let to = if differs { plans.get() } else { 0 };
+                draft.writes(weave.note("changes"), text(&to.to_string()));
+                Ok(Planned::Plan(draft))
+            };
+            let writer = weave.watched(&watch);
+            let went = writer.write_planned(&planner, &weave.typed("write"));
+            assert!(matches!(went.this, Ok(Planned::Plan(Some(_)))), "{went:?}");
+            assert_eq!((plans.get(), lays.get()), (2, 1 + usize::from(differs)));
+            let expected = if differs { "2" } else { "0" };
+            let stands = std::fs::read_to_string(weave.note("changes")).unwrap();
+            assert_eq!(stands, expected);
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_was_taken_away_comes_back_with_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, weave) = made();
+        let at = weave.note("goes");
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let writer = weave.writer();
+        let plan = weave.plan_of_all(&[Kind::File]);
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+        assert!(!at.exists());
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        writer.write(&undo, &weave.typed("undo")).this.unwrap();
+        assert_eq!(at.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        let link = std::fs::read_link(weave.note("link")).unwrap();
+        assert_eq!(link, Path::new("changes"));
+    }
+}

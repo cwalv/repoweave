@@ -4,7 +4,7 @@
 
 use super::disk::FileSeen;
 use super::{Became, Way};
-use crate::plan::{Between, Bytes, Change};
+use crate::plan::{Between, Change, Content, OfFile};
 use crate::vcs::{BackupName, CommitId, Process, RawRefName, RemoteHandle, RestorePointMark};
 use crate::whose::change::{BranchAt, RefAt, RemoteBranchAt, StoreAt};
 use serde::{Deserialize, Serialize};
@@ -170,17 +170,25 @@ enum Spelled {
         from: Option<CommitId>,
         to: Option<CommitId>,
     },
-    Note {
+    File {
         path: PathBuf,
-        from: Option<Bytes>,
-        to: Option<Bytes>,
+        from: Option<Content>,
+        to: Option<Content>,
+        mode: Option<u32>,
     },
 }
 
 impl From<Change> for Spelled {
     fn from(change: Change) -> Self {
         let it = match change {
-            Change::Note(Between { at, from, to }) => return Self::Note { path: at, from, to },
+            Change::File(OfFile { sides, mode }) => {
+                return Self::File {
+                    path: sides.at,
+                    from: sides.from,
+                    to: sides.to,
+                    mode,
+                }
+            }
             Change::Ref(it) => it,
         };
         let (from, to) = (it.from, it.to);
@@ -224,7 +232,15 @@ impl From<Change> for Spelled {
 impl From<Spelled> for Change {
     fn from(spelled: Spelled) -> Self {
         let (at, from, to) = match spelled {
-            Spelled::Note { path, from, to } => return Self::Note(Between { at: path, from, to }),
+            Spelled::File {
+                path,
+                from,
+                to,
+                mode,
+            } => {
+                let sides = Between { at: path, from, to };
+                return Self::File(OfFile { sides, mode });
+            }
             Spelled::Branch {
                 store,
                 branch,
@@ -315,10 +331,10 @@ impl Entry {
 
     fn with_paths(self, spelled: &dyn Fn(PathBuf) -> PathBuf) -> Self {
         let change = |change: Change| match change {
-            Change::Note(it) => Change::Note(Between {
-                at: spelled(it.at),
-                ..it
-            }),
+            Change::File(mut it) => {
+                it.sides.at = spelled(it.sides.at);
+                Change::File(it)
+            }
             Change::Ref(it) => {
                 let store = StoreAt(spelled(it.at.store().0.clone()));
                 Change::Ref(Between {
@@ -507,6 +523,14 @@ pub(super) fn now_ms() -> u64 {
     since.map_or(0, |since| since.as_millis() as u64)
 }
 
+/// Whether `name` is one that [`new_id`] gives.
+pub(super) fn is_id(name: &str) -> bool {
+    let digits = |of: &str| of.len() >= 13 && of.bytes().all(|b| b.is_ascii_digit());
+    let hex = |of: &str| of.len() == 8 && of.bytes().all(|b| b.is_ascii_hexdigit());
+    name.split_once('-')
+        .is_some_and(|(at, suffix)| digits(at) && hex(suffix))
+}
+
 /// A name no other entry has, which sorts by when it was given.
 pub(super) fn new_id(now_ms: u64) -> String {
     static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -526,7 +550,7 @@ pub(super) fn new_id(now_ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::reversed;
+    use crate::plan::{reversed, Bytes};
 
     fn id(of: char) -> Option<CommitId> {
         Some(CommitId::parse(&of.to_string().repeat(40)).unwrap())
@@ -564,11 +588,16 @@ mod tests {
         let mut changes: Vec<Change> = refs
             .map(|(at, (from, to))| Change::Ref(Between { at, from, to }))
             .collect();
-        changes.push(Change::Note(Between {
-            at: PathBuf::from("/weave/note"),
-            from: Some(Bytes(b"text\n".to_vec())),
-            to: Some(Bytes(vec![0, 0xff, b'"'])),
-        }));
+        let text = |bytes: &[u8]| Some(Content::Text(Bytes(bytes.to_vec())));
+        let link = Some(Content::Link(PathBuf::from("/weave/leads/here")));
+        for (from, to, mode) in [
+            (text(b"text\n"), text(&[0, 0xff, b'"']), Some(0o600)),
+            (link, None, None),
+        ] {
+            let at = PathBuf::from("/weave/note");
+            let sides = Between { at, from, to };
+            changes.push(Change::File(OfFile { sides, mode }));
+        }
         Entry {
             head: Head {
                 version: VERSION,
@@ -630,7 +659,7 @@ mod tests {
         );
         assert!(read.changes.iter().all(|change| match change {
             Change::Ref(it) => it.at.store().0 == there,
-            Change::Note(it) => it.at == moved.join("note"),
+            Change::File(it) => it.sides.at == moved.join("note"),
         }));
         assert!(read.head.is_elsewhere(&outside, moved));
         assert!(!read.head.is_elsewhere(&there, moved));
@@ -722,6 +751,10 @@ mod tests {
     fn names_differ_and_sort_by_when_they_were_given() {
         let names: Vec<String> = (0..100).map(|at| new_id(at / 2)).collect();
         assert_eq!(names.iter().collect::<BTreeSet<_>>().len(), names.len());
+        assert!(names.iter().all(|name| is_id(name)));
+        for other in ["entries", "op", "workweave", "0000000000001-", "1-0badcafe"] {
+            assert!(!is_id(other), "{other}");
+        }
         assert!(names.windows(3).all(|three| three[0] < three[2]));
     }
 }

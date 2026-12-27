@@ -22,7 +22,7 @@ pub struct Between<T, S> {
 }
 
 impl<T, S> Between<T, S> {
-    fn reversed(self) -> Self {
+    pub(crate) fn reversed(self) -> Self {
         Self {
             at: self.at,
             from: self.to,
@@ -123,15 +123,41 @@ pub struct PlannedTree {
 pub enum Change<C = CommitId> {
     /// A ref that no checkout is on and no stopped operation will move.
     Ref(Between<RefAt, Option<C>>),
-    /// A file outside every commit that only rwv writes.
-    Note(Between<PathBuf, Option<Bytes>>),
+    File(OfFile),
+}
+
+/// A file or a link outside every commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfFile {
+    pub(crate) sides: Between<PathBuf, Option<Content>>,
+    /// The mode of the one that stands, for a side put where none does. One
+    /// that is replaced gives its own, as it is by then, to what comes.
+    pub(crate) mode: Option<u32>,
+}
+
+impl OfFile {
+    fn reversed(self) -> Self {
+        Self {
+            sides: self.sides.reversed(),
+            ..self
+        }
+    }
+}
+
+/// What stands under a name. How it may be read and written isn't part of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Content {
+    Text(Bytes),
+    /// A link, by where it says it leads.
+    Link(PathBuf),
 }
 
 impl<C> Change<C> {
     pub fn thing(&self) -> Thing {
         match self {
             Self::Ref(it) => Thing::Ref(it.at.clone()),
-            Self::Note(it) => Thing::Record(RecordAt::Note(it.at.clone())),
+            Self::File(it) => Thing::Record(RecordAt::Note(it.sides.at.clone())),
         }
     }
 }
@@ -145,7 +171,10 @@ impl<C: LeadsTo> Change<C> {
         }
         match (self, next) {
             (Self::Ref(one), Self::Ref(next)) => joined(one, next.to).map(Self::Ref),
-            (Self::Note(one), Self::Note(next)) => joined(one, next.to).map(Self::Note),
+            (Self::File(OfFile { sides, mode }), Self::File(next)) => {
+                let sides = joined(sides, next.sides.to);
+                sides.map(|sides| Self::File(OfFile { sides, mode }))
+            }
             (_, next) => Some(next),
         }
     }
@@ -155,7 +184,7 @@ impl Change {
     pub fn reversed(self) -> Self {
         match self {
             Self::Ref(it) => Self::Ref(it.reversed()),
-            Self::Note(it) => Self::Note(it.reversed()),
+            Self::File(it) => Self::File(it.reversed()),
         }
     }
 }
@@ -249,7 +278,7 @@ pub struct Draft<C: LeadsTo> {
 #[derive(Debug, Clone)]
 enum Leads<C> {
     Ref(RefAt, Option<C>),
-    Note(PathBuf, Option<Bytes>),
+    File(PathBuf, Option<Content>),
 }
 
 impl<C: LeadsTo> Draft<C> {
@@ -257,8 +286,8 @@ impl<C: LeadsTo> Draft<C> {
         self.leads.push(Leads::Ref(at, to));
     }
 
-    pub fn writes(&mut self, note: PathBuf, to: Option<Bytes>) {
-        self.leads.push(Leads::Note(note, to));
+    pub fn writes(&mut self, file: PathBuf, to: Option<Content>) {
+        self.leads.push(Leads::File(file, to));
     }
 }
 
@@ -351,11 +380,13 @@ fn following<C: LeadsTo>(
                 let stays = from == to;
                 (Change::Ref(Between { at, from, to }), stays)
             }
-            Leads::Note(at, to) => {
-                let at = snapshot::note_named(&at);
-                let from = asking.text_of_note(&at)?;
+            Leads::File(at, to) => {
+                let at = snapshot::file_named(&at);
+                let from = asking.content_of(&at)?;
                 let stays = from == to;
-                (Change::Note(Between { at, from, to }), stays)
+                let mode = asking.mode_of(&at);
+                let sides = Between { at, from, to };
+                (Change::File(OfFile { sides, mode }), stays)
             }
         };
         let thing = change.thing();
@@ -529,7 +560,7 @@ impl Plan<Commit> {
                 from: is(it.from),
                 to: is(it.to),
             }),
-            Change::Note(it) => Change::Note(it),
+            Change::File(it) => Change::File(it),
         });
         let relies_on = self.relies_on.into_iter();
         Some(Plan {
@@ -597,6 +628,15 @@ impl fmt::Display for Bytes {
     }
 }
 
+impl fmt::Display for Content {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text(text) => text.fmt(f),
+            Self::Link(to) => write!(f, "a link to {}", to.display()),
+        }
+    }
+}
+
 fn side(of: Option<&impl fmt::Display>) -> String {
     of.map_or_else(|| "nothing".to_owned(), ToString::to_string)
 }
@@ -608,7 +648,10 @@ impl<C: LeadsTo> fmt::Display for Change<C> {
                 let tip = |of: &Option<C>| side(of.clone().map(Into::<Commit>::into).as_ref());
                 (tip(&it.from), tip(&it.to))
             }
-            Self::Note(it) => (side(it.from.as_ref()), side(it.to.as_ref())),
+            Self::File(it) => {
+                let (from, to) = (it.sides.from.as_ref(), it.sides.to.as_ref());
+                (side(from), side(to))
+            }
         };
         write!(f, "{}: from {from} to {to}", self.thing())
     }
@@ -719,14 +762,14 @@ mod tests {
         let asks = |of: &str| {
             let of = weave.note(of);
             planned::<CommitId>(&now, &move |now, draft| {
-                now.text_of_note(&of)?;
+                now.content_of(&of)?;
                 Ok(Planned::Plan(draft))
             })
         };
         assert!(asks("folder").is_err());
         made(asks("changes"));
         let goes_on = planned::<CommitId>(&now, &|now, draft| {
-            assert!(now.text_of_note(&weave.note("folder")).is_err());
+            assert!(now.content_of(&weave.note("folder")).is_err());
             Ok(Planned::Plan(draft))
         });
         let relies_on = made(goes_on);
@@ -941,10 +984,13 @@ mod tests {
         let first = made(planned(&now, &leads(["new", "a"])));
         let second = made(planned_after(&now.after(&first), &leads(["old", "b"])));
         let both = first.and(second);
-        let expected = Change::Note(Between {
-            at: weave.note("made"),
-            from: None,
-            to: text("b"),
+        let expected = Change::File(OfFile {
+            sides: Between {
+                at: weave.note("made"),
+                from: None,
+                to: text("b"),
+            },
+            mode: None,
         });
         assert_eq!(both.changes(), [expected]);
         assert_eq!(both.relies_on().len(), 2, "{both}");
