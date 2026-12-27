@@ -299,7 +299,10 @@ mod tests {
     #[test]
     fn what_nobody_can_tell_the_end_of_is_named_by_every_command_and_stays() {
         let (_dir, template) = with_remotes(&[]);
-        let (_dir, case) = killed_where(&template, "Tool", Dies::Rwv, began_and_did_nothing);
+        let (_dir, case) = killed_where(&template, "Tool", Dies::Rwv, |case| {
+            let open = case.weave.writer().open().unwrap().entries;
+            began_and_did_nothing(case) && open[0].ended.is_some()
+        });
         let goes_on = crate::liveness::beside(&case.weave.entry_files()[0]);
         std::fs::remove_file(&goes_on).unwrap();
         std::os::unix::fs::symlink(&goes_on, &goes_on).unwrap();

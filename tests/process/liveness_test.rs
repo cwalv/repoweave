@@ -227,9 +227,9 @@ fn without_advisory_locks_a_holder_that_cannot_be_shown_gone_is_never_read_as_go
     let other_host = format!("pid {dead} host another-host.invalid\n");
     std::fs::write(beside(&state), other_host).unwrap();
     assert!(
-        ask_in_child(&state, true).starts_with("Yes"),
-        "a holder on another host reads as running"
+        ask_in_child(&state, true).starts_with("Unknown(Some("),
+        "a holder on another host is named, and nothing says that it runs"
     );
     std::fs::write(beside(&state), "not a holder's file\n").unwrap();
-    assert_eq!(ask_in_child(&state, true), "Unknown");
+    assert_eq!(ask_in_child(&state, true), "Unknown(None)");
 }
