@@ -7285,6 +7285,30 @@ mod tests {
     }
 
     #[test]
+    fn a_line_joined_for_several_repos_gives_each_flag_once() {
+        let vcs = git();
+        let mut report = Report::default();
+        for repo in ["github/o/app", "github/o/lib"] {
+            report.add(
+                State::PushBranchForeignTip
+                    .of(repo)
+                    .member()
+                    .bind("<repo>", repo)
+                    .bind("<sha>", "0123abc")
+                    .only(&[ChoiceId::OverwriteTip])
+                    .judge(vcs.as_ref()),
+            );
+        }
+        report.join_also("rwv push --branch x");
+        let project = crate::manifest::ProjectName::new("proj").unwrap();
+        assert_eq!(
+            report.for_project(&project).output()[0].choices[0].run,
+            ["rwv push --overwrite github/o/app=0123abc --project proj \
+                 --overwrite github/o/lib=0123abc --branch x"]
+        );
+    }
+
+    #[test]
     fn a_place_elsewhere_is_named_and_a_value_with_a_space_is_quoted() {
         let vcs = git();
         let judged = State::NameTaken
