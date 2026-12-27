@@ -193,8 +193,9 @@ impl StoreOps for GitStore {
         &self,
         _claim: &crate::fetch_claim::FetchClaim,
         only: Option<&[crate::vcs::RemoteHandle]>,
+        tags: crate::vcs::Tags,
     ) -> Result<(crate::vcs::PruningFetch, Effect), VcsError> {
-        GitVcs::fetch_pruning(&self.run_in(), only)
+        GitVcs::fetch_pruning(&self.run_in(), only, tags)
     }
 
     fn fetched_from(

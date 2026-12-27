@@ -58,12 +58,32 @@ repo's record, `taken` or `held`.
 
 `fetch` leaves a tag only this repo has where it is, unless the repo is configured
 to prune tags (git: `fetch.pruneTags` or `remote.<name>.pruneTags` set to true).
-Then it deletes every local tag the remote lacks, in the repo and in its
-submodules, without naming it, as the VCS's own pruning fetch does. Where such a
-tag was the last hold on a commit, nothing holds that commit any more. `fetch`
-always prunes, so the setting takes effect here where the VCS's plain fetch would
-delete no tag.
-`rwv pull`, `rwv update --remote` and `rwv push` run the same fetch.
+Then it deletes every local tag the remote lacks and names each: `tag <name> pruned
+(was <id>)`. A tag that was the last hold on a commit is kept first, as a restore
+point named `tags/<name>/<id>`, and the line names it. A tag on something other than
+a commit stays, for no restore point can hold what it names. `fetch` always prunes,
+so the setting takes effect here where the VCS's plain fetch would delete no tag.
+`--json` carries each as an entry of `moved_tags`, `pruned`, with `restore_point`
+where one was made.
+
+### Which verb brings tags
+
+`fetch` is the only verb that takes a repo's tags from its remote, moves one or
+deletes one. The others that fetch (`rwv pull`, `rwv push`, `rwv update --remote`,
+`rwv sync`, `rwv land` and `rwv restore-point prune`) leave a repo's tags as they
+are, whatever the repo is configured to do.
+
+In a submodule any of these verbs, `fetch` among them, may bring a tag the submodule
+lacks, since a submodule is moved only off a commit that has a name there, and a
+release can have no other than its tag. None moves or deletes a tag there.
+
+### A fetch line that writes every ref
+
+In a repo whose fetch line writes every ref (git: `+refs/*:refs/*`), the VCS deletes
+each local branch the remote lacks and moves each one the remote has. Each branch
+that went or that left its commits behind is named with the commit it was at.
+Restore points and rwv's other refs stay. While a checkout of the repo is on a branch
+the remote has, the VCS refuses that fetch, and the repo is `unconfirmed`.
 
 ### A pin no remote-tracking branch reaches
 

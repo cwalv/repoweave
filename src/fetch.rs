@@ -11,7 +11,7 @@ use crate::manifest::{Manifest, ProjectName};
 use crate::member_selection::MemberSelection;
 use crate::parallel::{run_in_parallel, OutputMode};
 use crate::refusal::RefusalKind;
-use crate::vcs::{project_vcs, vcs_for, AbsentRemote, PruningFetch, Vcs};
+use crate::vcs::{project_vcs, vcs_for, AbsentRemote, PruningFetch, Tags, Vcs};
 use crate::workspace::{project_dir, Checkout, Resolution, WorkspaceContext};
 use anyhow::Context;
 use schemars::JsonSchema;
@@ -183,20 +183,31 @@ impl FetchJsonOutput {
 }
 
 /// Fetch every remote of the repo at `dir` under the claim on its object
-/// store, recording each superseded tip, and report what moved. `add` is the
-/// url remote the repo lacks, added first under the same claim.
+/// store, recording each superseded tip, and report what moved. It leaves every
+/// tag as it is. `add` is the url remote the repo lacks, added first under the
+/// same claim.
 pub(crate) fn pruning_fetch(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     dir: &Path,
     add: Option<&AbsentRemote>,
 ) -> anyhow::Result<Fetched> {
+    fetch_adding(vcs, views, dir, add, Tags::Left)
+}
+
+fn fetch_adding(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    add: Option<&AbsentRemote>,
+    tags: Tags,
+) -> anyhow::Result<Fetched> {
     FetchClaim::hold(vcs, views, dir, |claim| {
         views.waited_over(&[dir.to_path_buf()]);
         if let Some(absent) = add {
             views.store_write(vcs, dir, |store, _| store.add_remote(absent))?;
         }
-        fetch_under(claim, vcs, views, dir, None)
+        fetch_under(claim, vcs, views, dir, None, tags)
     })
 }
 
@@ -250,7 +261,8 @@ fn settle_moved_tags(
         reports.push(TagMoveOutput {
             tag: tag.tag,
             from: tag.from,
-            to: tag.to,
+            to: Some(tag.to),
+            restore_point: None,
             outcome: if held_by.is_empty() {
                 TagMoveKind::Taken
             } else {
@@ -274,22 +286,44 @@ fn fetch_under(
     views: &crate::views::Views,
     dir: &Path,
     only: Option<&[crate::vcs::RemoteHandle]>,
+    tags: Tags,
 ) -> anyhow::Result<Fetched> {
     let before = views.store(vcs, dir)?;
     let (mut fetch, effect) = views.store_write(vcs, dir, |store, _| {
-        let (fetch, effect) = store.fetch(claim, only)?;
+        let (fetch, effect) = store.fetch(claim, only, tags)?;
         Ok(((fetch, effect.clone()), effect))
     })?;
-    let tags = settle_moved_tags(
+    for gone in &fetch.branches_gone {
+        eprintln!("rwv: {}: {}", dir.display(), branch_gone(gone));
+    }
+    let pruned = std::mem::take(&mut fetch.pruned_tags);
+    let mut tags = settle_moved_tags(
         claim,
         vcs,
         views,
         dir,
         std::mem::take(&mut fetch.moved_tags),
     )?;
+    tags.extend(pruned.into_iter().map(TagMoveOutput::pruned));
     let history = views.store_handle(vcs, dir)?;
     let moved = BranchMoveOutput::of(&before, &effect, history.history());
     Ok(Fetched { fetch, moved, tags })
+}
+
+fn branch_gone(gone: &crate::vcs::BranchGone) -> String {
+    let short = |id: &str| crate::vcs::short_revision(id).to_owned();
+    let was = short(&gone.was);
+    let became = match &gone.now {
+        None => format!("is gone (was {was}): the remote lacks it"),
+        Some(now) => format!(
+            "moved from {was} to {}: the remote has it there",
+            short(now)
+        ),
+    };
+    format!(
+        "branch {} {became}, and a fetch line in this repo's git settings writes every ref",
+        gone.branch
+    )
 }
 
 /// A pruning fetch, each remote copy it moved, and what became of each tag
@@ -300,7 +334,7 @@ pub(crate) struct Fetched {
     pub(crate) tags: Vec<TagMoveOutput>,
 }
 
-/// What a fetch did with a tag its remote moved.
+/// What a fetch did with a tag its remote moved or lacks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum TagMoveKind {
@@ -310,38 +344,69 @@ pub enum TagMoveKind {
     /// A live lock pins the commit the repo holds the tag at, so the tag
     /// stays; `rwv member pin` moves the pin.
     Held,
+    /// The remote lacks the tag and the repo is configured to prune tags, so
+    /// the tag is gone.
+    Pruned,
 }
 
-/// One tag its remote moved to another commit, in `rwv fetch --json`.
+/// One tag its remote moved to another commit or lacks, in `rwv fetch --json`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct TagMoveOutput {
     pub tag: String,
-    /// The commit the repo held the tag at.
+    /// The commit the repo held the tag at; for a `pruned` tag, what the tag
+    /// named: a commit, or the tag object itself.
     pub from: String,
-    /// The commit the remote has the tag at.
-    pub to: String,
+    /// The commit the remote has the tag at. Absent for a `pruned` tag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
     #[serde(rename = "move")]
     pub outcome: TagMoveKind,
     /// The live locks that pin `from`, for a `held` tag.
     pub held_by: Vec<String>,
+    /// The restore point that keeps the commit of a `pruned` tag that no other
+    /// ref held.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restore_point: Option<String>,
 }
 
 impl TagMoveOutput {
+    fn pruned(tag: crate::vcs::PrunedTag) -> Self {
+        Self {
+            tag: tag.tag,
+            from: tag.was,
+            to: None,
+            outcome: TagMoveKind::Pruned,
+            held_by: Vec::new(),
+            restore_point: tag.kept.map(|kept| kept.name.to_string()),
+        }
+    }
+
     pub(crate) fn line(&self, repo: &str) -> String {
         let short = |id: &str| crate::vcs::short_revision(id).to_owned();
+        let to = short(self.to.as_deref().unwrap_or_default());
         match self.outcome {
+            TagMoveKind::Pruned => {
+                let kept = self.restore_point.iter();
+                let kept = kept.map(|name| format!(", kept as restore point {name}"));
+                format!(
+                    "tag {} pruned (was {}{})",
+                    self.tag,
+                    short(&self.from),
+                    kept.collect::<String>()
+                )
+            }
             TagMoveKind::Taken => format!(
                 "tag {} moved upstream, taken {}..{}",
                 self.tag,
                 short(&self.from),
-                short(&self.to)
+                to
             ),
             TagMoveKind::Held => format!(
                 "tag {} moved upstream {}..{} and is not taken: {} pins {}; `rwv member pin \
                  {repo} <rev>` moves the pin",
                 self.tag,
                 short(&self.from),
-                short(&self.to),
+                to,
                 self.held_by.join(", "),
                 short(&self.from),
             ),
@@ -358,7 +423,7 @@ pub(crate) fn pruning_fetch_of(
 ) -> anyhow::Result<Fetched> {
     FetchClaim::hold(vcs, views, dir, |claim| {
         views.waited_over(&[dir.to_path_buf()]);
-        fetch_under(claim, vcs, views, dir, Some(remotes))
+        fetch_under(claim, vcs, views, dir, Some(remotes), Tags::Left)
     })
 }
 
@@ -466,7 +531,7 @@ pub fn run_fetch(
     output: OutputMode,
 ) -> anyhow::Result<()> {
     let views = &crate::views::Views::new();
-    let fetched = fetch_repos(views, ctx, selection, jobs, output)?;
+    let fetched = fetch_repos(views, ctx, selection, jobs, output, Tags::Taken)?;
     let total = fetched.records.len();
     let unconfirmed = fetched.unconfirmed;
     if output.is_json() {
@@ -511,6 +576,7 @@ pub(crate) fn fetch_repos(
     selection: &MemberSelection,
     jobs: usize,
     output: OutputMode,
+    tags: Tags,
 ) -> anyhow::Result<FetchedRepos> {
     let project = project_of(ctx)?;
     let targets = targets(ctx, &project, selection)?;
@@ -521,7 +587,8 @@ pub(crate) fn fetch_repos(
             if !target.dir.exists() {
                 return Ok(None);
             }
-            pruning_fetch(target.vcs.as_ref(), views, &target.dir, adds[idx].as_ref()).map(Some)
+            let add = adds[idx].as_ref();
+            fetch_adding(target.vcs.as_ref(), views, &target.dir, add, tags).map(Some)
         });
 
     let off_remote = OffRemote::open(views, ctx, &project);
@@ -595,6 +662,51 @@ pub(crate) fn fetch_repos(
         records,
         unconfirmed,
     })
+}
+
+/// Ask the url remote of each member of `missing` for exactly the commit its lock
+/// pins, moving no ref, and say what came.
+pub(crate) fn bring_pins(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    missing: &BTreeMap<crate::manifest::RepoPath, crate::vcs::CommitId>,
+    jobs: usize,
+    output: OutputMode,
+) -> anyhow::Result<()> {
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let only: Vec<crate::manifest::RepoPath> = missing.keys().cloned().collect();
+    let targets = targets(ctx, &project_of(ctx)?, &MemberSelection::only(&only))?;
+    let pin_of = |target: &Target| target.member.as_ref().and_then(|path| missing.get(path));
+    let brought = run_in_parallel(&targets, jobs, |_, target| {
+        let (Some(url), Some(pin)) = (&target.url, pin_of(target)) else {
+            return Ok(());
+        };
+        let (vcs, dir) = (target.vcs.as_ref(), &target.dir);
+        let remote = crate::url_remote::ensure(vcs, views, &target.path, "pull", dir, url)?;
+        let store = views.store_handle(vcs, dir)?;
+        let brought = store.bring_commits(&remote, std::slice::from_ref(pin), None);
+        brought.with_context(|| not_given(&remote, pin))
+    });
+    for (target, brought) in targets.iter().zip(brought) {
+        let path = &target.path;
+        match (brought, pin_of(target)) {
+            (Err(e), _) => eprintln!("rwv pull: {path}: {e:#}"),
+            (Ok(()), Some(pin)) if output == OutputMode::Text => {
+                outln!(
+                    "rwv pull: {path}: brought {}, which the lock pins",
+                    pin.short()
+                );
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn not_given(remote: &crate::vcs::RemoteHandle, pin: &crate::vcs::CommitId) -> String {
+    format!("{remote} did not give {}, which the lock pins", pin.short())
 }
 
 /// What `pin off remote` is judged against: the pins every live lock holds,

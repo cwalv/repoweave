@@ -280,7 +280,7 @@ src/project_merge.rs	pin unmerged	tests/scenario/pin_decided_by_both_sides_test.
 src/project_merge.rs	unparseable-project mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/project_merge.rs	untracked-collision	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/pull.rs	(untokened:owed)	-	1
-src/pull.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	2
+src/pull.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	1
 src/pull.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/push.rs	(untokened:environment-passthrough)	-	2
 src/push.rs	(untokened:tally)	-	1
@@ -392,6 +392,7 @@ src/uncommitted.rs	edits submodule behind	tests/scenario/scenario_harness_test/s
 src/uncommitted.rs	edits unresolved	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/update.rs	(untokened:environment-passthrough)	-	1
 src/update.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	3
+src/update.rs	pin unreachable	tests/doctor/benign_staleness_test.rs	1
 src/update_remote.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	3
 src/update_remote.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	2
 src/update_remote.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	3

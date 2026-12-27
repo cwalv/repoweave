@@ -2244,8 +2244,18 @@ pub enum CloneCheckout {
     Unborn,
 }
 
+/// What a pruning fetch does with tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tags {
+    /// Bring the remote's, and delete those it lacks where the repo's settings
+    /// say so.
+    Taken,
+    /// Bring, move and delete none, whatever the repo's settings say.
+    Left,
+}
+
 /// What a pruning fetch did, and what the VCS said while it did it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PruningFetch {
     /// The remotes the fetch completed.
     pub fetched: Vec<RemoteHandle>,
@@ -2257,6 +2267,29 @@ pub struct PruningFetch {
     /// The tags a remote moved to a different commit than the repo holds,
     /// which the fetch left where they were.
     pub moved_tags: Vec<MovedTag>,
+    /// The tags the fetch deleted because the remote lacks them.
+    pub pruned_tags: Vec<PrunedTag>,
+    /// The repo's own branches that a fetch line of its settings deleted, or took
+    /// off the commit they were at.
+    pub branches_gone: Vec<BranchGone>,
+}
+
+/// A branch of the repo's own that a fetch took off `was`, to `now` or away.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchGone {
+    pub branch: String,
+    pub was: String,
+    pub now: Option<String>,
+}
+
+/// A tag deleted because `remote` lacks it: what it named, and the restore point
+/// that keeps the commit where no other ref holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrunedTag {
+    pub remote: RemoteHandle,
+    pub tag: String,
+    pub was: String,
+    pub kept: Option<Backup>,
 }
 
 /// A tag a remote moved, as the repo still holds it and as the remote now

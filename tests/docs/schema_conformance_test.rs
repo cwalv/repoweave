@@ -1096,19 +1096,23 @@ fn fetched_repos() -> Vec<FetchedRepoOutput> {
             status,
             moved,
             moved_tags: match status {
-                FetchStatus::Fetched => [TagMoveKind::Taken, TagMoveKind::Held]
-                    .into_iter()
-                    .map(|outcome| TagMoveOutput {
-                        tag: "v1".to_owned(),
-                        from: sha('a'),
-                        to: sha('b'),
-                        outcome,
-                        held_by: match outcome {
-                            TagMoveKind::Taken => Vec::new(),
-                            TagMoveKind::Held => vec!["project main".to_owned()],
-                        },
-                    })
-                    .collect(),
+                FetchStatus::Fetched => {
+                    [TagMoveKind::Taken, TagMoveKind::Held, TagMoveKind::Pruned]
+                        .into_iter()
+                        .map(|outcome| TagMoveOutput {
+                            tag: "v1".to_owned(),
+                            from: sha('a'),
+                            to: (outcome != TagMoveKind::Pruned).then(|| sha('b')),
+                            restore_point: (outcome == TagMoveKind::Pruned)
+                                .then(|| "tags/v1/0123456789ab".to_owned()),
+                            outcome,
+                            held_by: match outcome {
+                                TagMoveKind::Taken | TagMoveKind::Pruned => Vec::new(),
+                                TagMoveKind::Held => vec!["project main".to_owned()],
+                            },
+                        })
+                        .collect()
+                }
                 FetchStatus::Unconfirmed | FetchStatus::Skipped => Vec::new(),
             },
             message,

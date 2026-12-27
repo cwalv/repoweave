@@ -1533,14 +1533,14 @@ impl State {
                          naming `rwv fetch`",
                     ),
                     Meets(
-                        &["clone"],
+                        &["clone", "update", "pull"],
                         "does not refuse: it completes, lists the member and exits with status 3",
                     ),
                     When("cherry-pick", "for a pin the ported commit or its parent holds"),
                     Meets(&["status"], "reports it"),
                 ],
-                offers: &[Form::AddRemote, Form::C25, Form::C19],
-                verb_offers: &[("sync", Form::C33), ("land", Form::C33)],
+                offers: &[Form::C33, Form::AddRemote, Form::C25, Form::C19],
+                verb_offers: &[],
             },
             Self::NameTaken => &StateRow {
                 axis: Axis::Name,

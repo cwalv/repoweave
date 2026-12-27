@@ -35,8 +35,8 @@ the checkout has edits.
 1. **Fetch.** The same pruning fetch as `rwv fetch`, of the project repo and
    every member. A repo the fetch could not complete refuses the pull before
    anything is taken in; `rwv update` aligns the members to the lock as it
-   stands without the network. In a repo configured to prune tags (git:
-   `fetch.pruneTags`) the fetch deletes the local tags the remote lacks.
+   stands without the network. Unlike `rwv fetch`, it leaves each repo's tags as
+   they are.
 2. **The project branch.** Before it moves, the project repo is judged for
    a VCS operation in progress, an uncommitted `rwv.toml` or `rwv.lock`, and
    uncommitted changes to files the fast-forward would overwrite (`edits`),
@@ -116,7 +116,9 @@ Under `--json`, `pull` emits a single envelope when every step is done:
 }
 ```
 
-`fetched` holds the records of `rwv fetch --json`'s `repos`, and `outcomes`,
+`fetched` holds the records of `rwv fetch --json`'s `repos`. A commit then asked for
+by its id, because the lock pins it, is in none of them: no branch and no tag moved.
+`outcomes`,
 `placements` and `skipped` the update's, as `rwv update --json` has them.
 `project` carries `path`, `branch` (absent when the project repo is detached),
 `result` (`advanced`, `even`, `ahead`, `no-upstream`, `detached`, `merged` or
@@ -137,6 +139,8 @@ https://raw.githubusercontent.com/cwalv/repoweave/v0.28.4/docs/reference/schemas
 ## Exit codes
 
 - `0` — every step completed.
+- `3` — every step completed, and a member was left at a pin that did not come: the
+  other members are aligned, and it is listed (`judged`) with `rwv fetch`.
 - `1` — a refusal stopped the pull: a repo the fetch could not complete, a
   project branch that has diverged, an upstream whose `rwv.toml` does not
   parse, uncommitted changes the fast-forward would disturb, or any refusal of

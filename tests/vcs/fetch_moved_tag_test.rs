@@ -7,29 +7,29 @@ use std::path::{Path, PathBuf};
 
 use crate::common;
 
-const MEMBER: &str = "local/org/a";
-const OTHER: &str = "local/org/b";
+pub(super) const MEMBER: &str = "local/org/a";
+pub(super) const OTHER: &str = "local/org/b";
 
-struct Weave {
-    ws: common::PushWorkspace,
+pub(super) struct Weave {
+    pub(super) ws: common::PushWorkspace,
 }
 
 impl Weave {
-    fn new() -> Weave {
+    pub(super) fn new() -> Weave {
         Weave {
             ws: common::build_workspace("alpha", &[(MEMBER, "owned"), (OTHER, "owned")]),
         }
     }
 
-    fn root(&self) -> &Path {
+    pub(super) fn root(&self) -> &Path {
         &self.ws.workspace
     }
 
-    fn member(&self) -> PathBuf {
+    pub(super) fn member(&self) -> PathBuf {
         self.ws.workspace.join(MEMBER)
     }
 
-    fn bare(&self) -> &Path {
+    pub(super) fn bare(&self) -> &Path {
         &self.ws.manifest_bares[0].1
     }
 
@@ -37,7 +37,7 @@ impl Weave {
         &self.ws.manifest_bares[1].1
     }
 
-    fn rwv(&self, args: &[&str]) -> std::process::Output {
+    pub(super) fn rwv(&self, args: &[&str]) -> std::process::Output {
         let mut command: Command = common::rwv();
         command
             .args(args)
@@ -47,11 +47,11 @@ impl Weave {
     }
 }
 
-fn text(bytes: &[u8]) -> String {
+pub(super) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn advance(bare: &Path, file: &str) -> String {
+pub(super) fn advance(bare: &Path, file: &str) -> String {
     let scratch = common::tempdir().unwrap();
     let work = scratch.path().join("work");
     common::git_in(

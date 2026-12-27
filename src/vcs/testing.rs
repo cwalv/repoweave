@@ -399,6 +399,7 @@ impl crate::vcs::StoreOps for FakeStore {
         &self,
         _claim: &crate::fetch_claim::FetchClaim,
         _only: Option<&[RemoteHandle]>,
+        _tags: crate::vcs::Tags,
     ) -> Result<(crate::vcs::PruningFetch, crate::vcs::Effect), VcsError> {
         unsupported("fetch")
     }

@@ -150,7 +150,7 @@ history is fetched over the network for a clone that is already present (its
 submodules are another matter; see below). A locked revision no ref in that
 clone reaches leaves the member where it is, reported as `pin` `unreachable`;
 run `rwv fetch` and rerun, or pin a reachable revision with `rwv member pin`
-(see the reconcile-repos how-to).
+(see the reconcile-repos how-to). The run aligns the other members and exits 3.
 
 ### Submodules
 
@@ -171,9 +171,8 @@ names for `uninitialized-submodule` / `unfetched`, run in that workweave.
 ## `rwv update --remote`
 
 For each repo in the active project's manifest it runs the pruning fetch of the
-repo's object store (the one `rwv fetch` runs, under the store's fetch claim; in a
-repo configured to prune tags, git: `fetch.pruneTags`, it deletes the local tags
-the remote lacks), resolves the manifest's `branch` on the remote, advances the
+repo's object store (the one `rwv fetch` runs, under the store's fetch claim, but
+leaving the repo's tags as they are), resolves the manifest's `branch` on the remote, advances the
 checkout onto it, moves the member's submodules to the commits it records, and then
 records the new tips in `rwv.lock`. A submodule with an ignored file in the way is left
 where it stands, with a warning, and the lock is not written over it. A member whose
@@ -459,7 +458,9 @@ Schema:
 
 - `0` — every repo was aligned (or, with `--remote`, advanced and the lock
   written), or no changes were needed.
-- `3` — with `--remote`, the lock is written, and a pin a person set was left at
+- `3` — a member was left at a pin its clone lacks and its remote did not give; the
+  other members are aligned, and it is listed (`judged`). With `--remote`: the lock
+  is written, and a pin a person set was left at
   another commit than its checkout's.
 - non-zero — workspace could not be resolved, manifest parse failure, or one or
   more repos failed (with `--remote` the lock is then not written). Under

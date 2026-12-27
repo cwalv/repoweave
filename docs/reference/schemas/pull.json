@@ -16,7 +16,7 @@
       "type": "string"
     },
     "fetched": {
-      "description": "The pruning fetch of each repo, as `rwv fetch --json` reports it.",
+      "description": "The pruning fetch of each repo, as `rwv fetch --json` reports it. A pin that a member's remote was then asked for by its id is in none of them, for no branch and no tag moved; a member it did not come for is in `judged`.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/FetchedRepoOutput"
@@ -1022,7 +1022,7 @@
       }
     },
     "TagMoveKind": {
-      "description": "What a fetch did with a tag its remote moved.",
+      "description": "What a fetch did with a tag its remote moved or lacks.",
       "oneOf": [
         {
           "description": "No live lock pins the commit the repo held the tag at, so the tag now reads what the remote has.",
@@ -1037,22 +1037,28 @@
           "enum": [
             "held"
           ]
+        },
+        {
+          "description": "The remote lacks the tag and the repo is configured to prune tags, so the tag is gone.",
+          "type": "string",
+          "enum": [
+            "pruned"
+          ]
         }
       ]
     },
     "TagMoveOutput": {
-      "description": "One tag its remote moved to another commit, in `rwv fetch --json`.",
+      "description": "One tag its remote moved to another commit or lacks, in `rwv fetch --json`.",
       "type": "object",
       "required": [
         "from",
         "held_by",
         "move",
-        "tag",
-        "to"
+        "tag"
       ],
       "properties": {
         "from": {
-          "description": "The commit the repo held the tag at.",
+          "description": "The commit the repo held the tag at; for a `pruned` tag, what the tag named: a commit, or the tag object itself.",
           "type": "string"
         },
         "held_by": {
@@ -1065,12 +1071,22 @@
         "move": {
           "$ref": "#/definitions/TagMoveKind"
         },
+        "restore_point": {
+          "description": "The restore point that keeps the commit of a `pruned` tag that no other ref held.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "tag": {
           "type": "string"
         },
         "to": {
-          "description": "The commit the remote has the tag at.",
-          "type": "string"
+          "description": "The commit the remote has the tag at. Absent for a `pruned` tag.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },

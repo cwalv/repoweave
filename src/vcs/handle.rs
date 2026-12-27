@@ -178,8 +178,8 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     ) -> Result<(), VcsError>;
 
     /// Fetch `only`'s remotes (every remote, when `only` is `None`), pruning
-    /// what each no longer has and updating only remote-tracking branches:
-    /// no local branch and no checkout moves. A copy whose new tip does not
+    /// what each no longer has and updating remote-tracking branches, and tags
+    /// as `tags` says: no local branch and no checkout moves. A copy whose new tip does not
     /// descend from its old one keeps the old tip as a restore point marked
     /// superseded. `claim` is the proof that no other rwv fetches into this
     /// store meanwhile.
@@ -187,6 +187,7 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
         &self,
         claim: &crate::fetch_claim::FetchClaim,
         only: Option<&[RemoteHandle]>,
+        tags: crate::vcs::Tags,
     ) -> Result<(PruningFetch, Effect), VcsError>;
 
     /// Move each of `tags` to the commit its remote has, which a fetch left

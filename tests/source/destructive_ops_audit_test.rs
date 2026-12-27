@@ -205,6 +205,16 @@ const ALLOWLIST: &[Allowed] = &[
             the way; no --reset.",
     },
     Allowed {
+        file: "git/fetch_tags.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "prune: deletes a tag the remote lacks, by the repo's \
+            own setting to prune tags, by compare-and-swap from where the \
+            fetch listed it, after the commit it named was kept as a backup \
+            where no other ref holds it.",
+    },
+    Allowed {
         file: "git/restore.rs",
         pattern: "\"update-ref\"",
         count: 2,

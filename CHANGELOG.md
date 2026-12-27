@@ -24,12 +24,16 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv workweave delete`: 3 where a `git bisect` in another checkout goes back to the branch, or another checkout's `HEAD` can't be read, and the branch stays; it was 0, and the branch was deleted.
 - `rwv restore-point restore -- <path>`: 1 over a name that neither the restore point nor the repo has; it was 0, and nothing came back.
 - `rwv doctor --fix`: 1 while a clone stands in a checkout's place; it was 0 after renaming one that held nothing of its own.
+- `rwv pull` and `rwv update`: 3 where a commit the lock pins doesn't come for a member; it was 0 in the primary, and 1 in a workweave.
 
 **A flag is gone:**
 
 - `rwv land --continue` takes no `--discard-unlanded`, `--discard-unpublished` or `--discard-unrecognized`. Run the `rwv workweave delete` line that the landing prints, which takes them.
-
 - `rwv materialize` takes no `--adopt-drifted` or `--regenerate-drifted`. Plain `rwv materialize` goes on from a changed `Cargo.lock`; `rwv materialize --regenerate` makes every lock file from nothing.
+
+**A command does less, at the same exit status:**
+
+- No command but `rwv fetch` brings a tag into a member or the project repo. A script that relied on `rwv pull` for the tags runs `rwv fetch`.
 
 **A command refuses, exit 1, where it went on:**
 
@@ -39,7 +43,51 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv workweave delete`, and `rwv land --retire` before or after it lands: over an edit hidden from git, a checkout locked with `git worktree lock`, a member's folder without its `.git`, something that can't be read, and a clone or submodule whose commits may be the last copy.
 - `rwv abort`, `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift`: over a repository of yours that stands where a file has to go.
 
-**In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`.
+**In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and has `restore_point` where its commit was kept. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart.
+
+### Changed: only `rwv fetch` takes a repo's tags, and what it deletes is kept
+
+`rwv pull`, `rwv push`, `rwv update --remote` and the other commands that fetch brought
+every tag of the server into your clone. In a clone set to prune tags (git:
+`fetch.pruneTags` or `remote.<name>.pruneTags`), they also deleted each tag only you
+had, without a word, and a commit that only such a tag held was then held by nothing.
+Now `rwv fetch` alone brings a repo's tags, moves them or deletes them. It names each tag
+it deletes and first keeps a commit that nothing else holds in a restore point, which
+`rwv restore-point list` shows. A tag on something other than a commit stays. In the
+`--json` of `rwv fetch`, `moved_tags` lists the deleted ones as `pruned`. A script that
+reads a new release's tag after `rwv pull` needs `rwv fetch` now.
+
+In a submodule, new tags still come with any command that fetches: a release may have
+no other name, and a submodule moves on only from a commit that has one. No command
+moves or deletes a tag there any more.
+
+### Changed: `rwv pull` and `rwv update` exit 3 where a pinned commit doesn't come
+
+A lock can pin a commit that no branch of the member's server has, only a tag, or none
+at all. `rwv pull`, and `rwv update` in a workweave, now ask the server once for exactly
+that commit. It comes without the tag. Where the server doesn't give it, the other
+members are aligned, that member stays where it is, and the output names it with git's
+words and `rwv fetch`, which also brings tags. The run then exits 3. **For a script:** in
+the primary both commands exited 0 there, and in a workweave they exited 1, before they
+had aligned the other members.
+
+In the `--json` of `rwv pull`, `fetched` has one record for each repo of its first fetch
+and no more. The entry of 0.28.4 on a member that is listed again says that the second
+fetch "stands among the others in `fetched`". That second fetch is now this question for
+one commit, which moves no branch and no tag, so it has no record. A member that it
+brought nothing for is in `judged`, and `rwv pull` exits 3 there where it exited 1.
+
+### Fixed: a clone that mirrors its server keeps rwv's restore points
+
+In a clone whose fetch line writes every ref (`remote.<name>.fetch` is `+refs/*:refs/*`),
+a command that fetches could delete all of rwv's restore points in that clone, with the
+work they alone held, and said nothing. That happened while no checkout of the clone was
+on a branch the server has: with each one detached, for example, or on a branch of your
+own. Restore points now stay. By that same line git also deletes your own branches that
+the server lacks and sets the others to the server's commits. It still does, and each
+branch that goes, or leaves commits behind, is now named with the commit it was at. While
+a checkout is on a branch the server has, git refuses the fetch and nothing goes. The
+command says so.
 
 ### Fixed: `rwv workweave delete` leaves a branch that a bisect goes back to
 

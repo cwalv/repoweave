@@ -31,6 +31,7 @@ mod carry_edits;
 mod carry_plan;
 mod checkout_record;
 mod conflict_markers;
+mod fetch_tags;
 mod fetched_from;
 mod handle;
 mod history;
@@ -2020,13 +2021,15 @@ impl GitVcs {
     }
 
     /// The refs a pruning fetch writes, at their tips: every remote-tracking
-    /// branch, remote-qualified, and every tag, by its full name. A remote's
+    /// branch, remote-qualified, and every tag, by its full name; and the repo's
+    /// own branches, which only a fetch line of its own may write. A remote's
     /// `HEAD` is a symbolic ref that follows a branch, not a branch.
     fn fetched_refs(repo: &Path) -> Result<FetchedRefs, VcsError> {
         let listing = Self::run(
             [
                 "for-each-ref",
                 "--format=%(objectname) %(refname) %(symref)",
+                LOCAL_BRANCH_NAMESPACE,
                 "refs/remotes/",
                 "refs/tags/",
             ],
@@ -2041,6 +2044,8 @@ impl GitVcs {
             };
             if let Some(copy) = refname.strip_prefix("refs/remotes/") {
                 fetched.copies.insert(copy.to_owned(), tip.to_owned());
+            } else if let Some(own) = refname.strip_prefix(LOCAL_BRANCH_NAMESPACE) {
+                fetched.branches.insert(own.to_owned(), tip.to_owned());
             } else {
                 fetched.tags.insert(refname.to_owned(), tip.to_owned());
             }
@@ -2171,14 +2176,13 @@ impl GitVcs {
     pub(super) fn fetch_pruning(
         repo: &Path,
         only: Option<&[RemoteHandle]>,
+        tags: crate::vcs::Tags,
     ) -> Result<(PruningFetch, crate::vcs::Effect), VcsError> {
         let repo = Self::work_dir_for_store(repo);
         let repo = repo.as_path();
         let before = Self::fetched_refs(repo)?;
-        let mut log = String::new();
-        let mut unconfirmed = Vec::new();
-        let mut fetched = Vec::new();
-        let mut moved_tags = Vec::new();
+        let settings = fetch_tags::Settings::read(repo)?;
+        let mut done = PruningFetch::default();
         let remotes = Self::run_trimmed(["remote"], repo)?;
         let wanted = |remote: &str| only.is_none_or(|only| only.iter().any(|r| r.name() == remote));
         for remote in remotes
@@ -2186,30 +2190,38 @@ impl GitVcs {
             .map(str::trim)
             .filter(|r| !r.is_empty() && wanted(r))
         {
-            match Self::run_logged(["fetch", "--tags", "--prune", remote], repo) {
-                Ok(report) => {
-                    log.push_str(&report);
-                    fetched.push(RemoteHandle::new(remote));
+            let answer = match tags {
+                crate::vcs::Tags::Taken => {
+                    fetch_tags::with_tags(repo, remote, &settings, &mut done)?
                 }
-                Err(VcsError::Failed {
-                    detail: stderr,
-                    ran: true,
-                    ..
-                }) => match Self::refused_tags(repo, remote)? {
-                    Some(tags) => {
-                        log.push_str(&stderr);
-                        moved_tags.extend(tags);
-                        fetched.push(RemoteHandle::new(remote));
-                    }
-                    None => unconfirmed.push(UnconfirmedRemote {
-                        remote: remote.to_owned(),
-                        cause: Self::rejection_lines(&stderr),
-                    }),
-                },
-                Err(e) => return Err(e),
+                crate::vcs::Tags::Left => fetch_tags::branches_alone(repo, remote, &settings)?,
+            };
+            match answer {
+                Ok(report) => {
+                    done.log.push_str(&report);
+                    done.fetched.push(RemoteHandle::new(remote));
+                }
+                Err(said) => done.unconfirmed.push(UnconfirmedRemote {
+                    remote: remote.to_owned(),
+                    cause: Self::rejection_lines(&said),
+                }),
             }
         }
         let after = Self::fetched_refs(repo)?;
+        let writes = |remote: &RemoteHandle| settings.writes_branches(remote.name());
+        let are_written = done.fetched.iter().any(writes);
+        for (branch, was) in before.branches.iter().filter(|_| are_written) {
+            let now = after.branches.get(branch);
+            let stands =
+                |now: &String| was == now || Self::descends(repo, was, now).unwrap_or(false);
+            if !now.is_some_and(stands) {
+                done.branches_gone.push(crate::vcs::BranchGone {
+                    branch: branch.clone(),
+                    was: was.clone(),
+                    now: now.cloned(),
+                });
+            }
+        }
         let mut moved: Vec<(&String, Option<&String>)> = Vec::new();
         let mut rewound: Vec<(&String, &String, &String)> = Vec::new();
         for (branch, to) in &after.copies {
@@ -2250,6 +2262,8 @@ impl GitVcs {
                 copies,
             })
             .collect();
+        let of_tags = done.pruned_tags.iter().filter_map(|tag| tag.kept.clone());
+        kept.extend(of_tags.map(|entry| crate::vcs::Effect::Backup { entry, kept: true }));
         match Self::moved_tags(repo, &before, &after) {
             Ok(tags) if tags.is_empty() => {}
             Ok(tags) => kept.push(crate::vcs::Effect::Others(tags)),
@@ -2278,15 +2292,7 @@ impl GitVcs {
                 }
             }
         }
-        Ok((
-            PruningFetch {
-                fetched,
-                log,
-                unconfirmed,
-                moved_tags,
-            },
-            crate::vcs::Effect::Many(kept),
-        ))
+        Ok((done, crate::vcs::Effect::Many(kept)))
     }
 
     /// What a failed fetch reported, on one line.
@@ -2297,57 +2303,6 @@ impl GitVcs {
             .filter(|line| line.chars().next().is_some())
             .collect::<Vec<_>>()
             .join("; ")
-    }
-
-    /// The tags a repeat of the failed fetch of `remote` leaves refused, when
-    /// that is everything it leaves: each is held at one commit and has the
-    /// remote at another. `None` when the fetch is refused any other ref, or
-    /// fails without a refusal.
-    fn refused_tags(
-        repo: &Path,
-        remote: &str,
-    ) -> Result<Option<Vec<crate::vcs::MovedTag>>, VcsError> {
-        let output = git_command()
-            .args(Argv::from(["fetch", "--porcelain", "--tags", "--prune"]).text(remote))
-            .current_dir(repo)
-            .output()
-            .map_err(|e| VcsError::io("failed to spawn git fetch".to_owned(), e))?;
-        if output.status.success() {
-            return Ok(None);
-        }
-        let refused = String::from_utf8_lossy(&output.stdout);
-        let mut tags = Vec::new();
-        for line in refused.lines() {
-            let mut fields = line.split(' ');
-            let (Some("!"), Some(held), Some(has), Some(refname), None) = (
-                fields.next(),
-                fields.next(),
-                fields.next(),
-                fields.next(),
-                fields.next(),
-            ) else {
-                return Ok(None);
-            };
-            let Some(tag) = refname.strip_prefix("refs/tags/") else {
-                return Ok(None);
-            };
-            if held.bytes().all(|b| b == b'0') {
-                return Ok(None);
-            }
-            let peeled = |id: &str| {
-                Self::run_trimmed(
-                    Argv::from(["rev-parse", "--verify"]).text(format!("{id}^{{}}")),
-                    repo,
-                )
-            };
-            tags.push(crate::vcs::MovedTag {
-                remote: RemoteHandle::new(remote),
-                tag: tag.to_owned(),
-                from: peeled(held)?,
-                to: peeled(has)?,
-            });
-        }
-        Ok((!tags.is_empty()).then_some(tags))
     }
 
     pub(super) fn take_tags(
@@ -2722,6 +2677,7 @@ impl Absent {
 /// The refs a pruning fetch writes, read before or after it.
 #[derive(Default)]
 struct FetchedRefs {
+    branches: BTreeMap<String, String>,
     copies: BTreeMap<String, String>,
     tags: BTreeMap<String, String>,
 }
@@ -4880,7 +4836,10 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
 
     fn fetch(&self, module_data: &Path, submodule: &RecordedSubmodule) -> Result<(), VcsError> {
         let source = module_repository(module_data, submodule);
-        GitVcs::run(["fetch", "--quiet"], &source)?;
+        GitVcs::run(
+            fetch_tags::following(&GitVcs::remote_names(&source)?),
+            &source,
+        )?;
         if module_data_holds(module_data, submodule) {
             return Ok(());
         }

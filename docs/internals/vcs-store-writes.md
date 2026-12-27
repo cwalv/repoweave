@@ -43,9 +43,15 @@ the caller read, and says what happened.
   branch became. A leased replacement or a deletion is compared at the lease's or
   the proof's tip.
 - **`fetch`** takes a `FetchClaim`, the proof that no other rwv fetches into the
-  store meanwhile. It updates remote-tracking branches and the store's tags, and
-  prunes what a remote no longer has (a tag only where the store's own settings
-  say to; git: `fetch.pruneTags`); no local branch and no checkout moves. Its
+  store meanwhile. It updates remote-tracking branches and prunes those a remote
+  no longer has; no local branch and no checkout moves, but by a fetch line that
+  writes local branches, and each that then lost its commits is returned with the
+  commit it was at. rwv's own refs are kept out of every fetch line. Tags are
+  the caller's to ask for: with `Tags::Taken` it brings the remote's and, where the
+  store's own settings say to (git: `fetch.pruneTags`), deletes those the remote
+  lacks, one that alone holds a commit kept as a backup first; with `Tags::Left` it
+  brings, moves and deletes none. In a submodule it brings new tags with either and
+  moves and deletes none. Its
   effect names each remote copy and each tag it wrote or pruned. A copy whose new
   tip does not descend from its old one keeps the old tip as a backup marked
   `Superseded`. A tag a remote moved to another commit is left where it is and

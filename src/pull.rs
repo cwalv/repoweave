@@ -8,7 +8,7 @@
 
 use crate::activate::ActivateOptions;
 use crate::diagnosis::{Report, State};
-use crate::fetch::{fetch_repos, FetchStatus, FetchedRepoOutput, FetchedRepos};
+use crate::fetch::{bring_pins, fetch_repos, FetchedRepoOutput};
 use crate::left_clone::LeftClone;
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoKey, RepoOperand, RepoPath};
 use crate::member_selection::MemberSelection;
@@ -22,12 +22,14 @@ use crate::selector::RepoFilter;
 use crate::skipped::SkippedEffect;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::update::{update_members, MemberOutcomeOutput};
-use crate::vcs::{project_vcs, vcs_for, Range, RawRefName, ResolvedRevisionId, Spelled, Vcs};
+use crate::vcs::{
+    project_vcs, vcs_for, CommitId, Range, RawRefName, ResolvedRevisionId, Spelled, Tags, Vcs,
+};
 use crate::workspace::{project_dir, project_rel_path, Checkout, Resolution, WorkspaceContext};
 use anyhow::Context;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Schema URL embedded in `rwv pull --json` output. Pins to the committed
@@ -117,7 +119,10 @@ pub struct ProjectTakeInOutput {
 pub struct PullJsonOutput {
     #[serde(rename = "$schema")]
     pub schema: String,
-    /// The pruning fetch of each repo, as `rwv fetch --json` reports it.
+    /// The pruning fetch of each repo, as `rwv fetch --json` reports it. A pin
+    /// that a member's remote was then asked for by its id is in none of them,
+    /// for no branch and no tag moved; a member it did not come for is in
+    /// `judged`.
     pub fetched: Vec<FetchedRepoOutput>,
     /// What taking in the project branch did.
     pub project: ProjectTakeInOutput,
@@ -195,7 +200,7 @@ pub fn run_pull(
         Some(_) => None,
         None => {
             let everything = MemberSelection::new(RepoFilter::parse(&[], &[])?);
-            let fetched = fetch_repos(views, ctx, &everything, jobs, output)?;
+            let fetched = fetch_repos(views, ctx, &everything, jobs, output, Tags::Left)?;
             if fetched.unconfirmed > 0 {
                 crate::refuse!(
                     RefusalKind::PartialRunAborted,
@@ -269,33 +274,17 @@ pub fn run_pull(
         }
         (Take::Continue, None) => unreachable!("a continue resumes an op"),
     };
-    let (project, listed_again) = take_in_project(views, ctx, &project_name, jobs, output, &how)?;
-    if listed_again.unconfirmed > 0 {
-        crate::refuse!(
-            RefusalKind::PartialRunAborted,
-            "pull took in the project branch, but could not fetch {}, whose clone here lacks the \
-             commit the lock pins; `rwv fetch` once reachable, then `rwv update`",
-            listed_again
-                .records
-                .iter()
-                .filter(|record| record.status == FetchStatus::Unconfirmed)
-                .map(|record| record.path.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-    }
+    let project = take_in_project(views, ctx, &project_name, output, &how)?;
+    let missing = pins_the_clone_lacks(views, ctx, &project_name);
+    bring_pins(views, ctx, &missing, jobs, output)?;
 
     crate::test_pause::point("aligning-source");
-    let run = update_members(views, ctx, selection, jobs, output, activation)?;
+    let asked = missing.into_keys().collect();
+    let run = update_members(views, ctx, selection, jobs, output, activation, &asked)?;
     if output.is_json() {
         PullJsonOutput {
             schema: PULL_SCHEMA_URL.to_owned(),
-            fetched: fetched
-                .map(|fetched| fetched.records)
-                .unwrap_or_default()
-                .into_iter()
-                .chain(listed_again.records)
-                .collect(),
+            fetched: fetched.map(|fetched| fetched.records).unwrap_or_default(),
             project,
             outcomes: run.envelope.outcomes,
             judged: run.envelope.judged,
@@ -346,10 +335,9 @@ fn take_in_project(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &ProjectName,
-    jobs: usize,
     output: OutputMode,
     how: &How,
-) -> anyhow::Result<(ProjectTakeInOutput, FetchedRepos)> {
+) -> anyhow::Result<ProjectTakeInOutput> {
     let at = project_dir(ctx.active_path(), project).join(Manifest::FILE_NAME);
     let before = Manifest::from_path(&at);
     let mut taken = take_in_project_branch(views, ctx, project, output, how)?;
@@ -369,32 +357,21 @@ fn take_in_project(
             op.finish(views, &savepoint_repos(ctx, project));
         }
     }
-    let unfetched_pins = match taken.result {
-        TakeIn::Advanced | TakeIn::Reset | TakeIn::Merged => {
-            members_whose_pin_the_clone_lacks(views, ctx, project)
-        }
-        _ => Vec::new(),
-    };
-    let fetched = if unfetched_pins.is_empty() {
-        FetchedRepos::default()
-    } else {
-        let only = MemberSelection::only(&unfetched_pins);
-        fetch_repos(views, ctx, &only, jobs, output)?
-    };
-    Ok((taken, fetched))
+    Ok(taken)
 }
 
-fn members_whose_pin_the_clone_lacks(
+/// The members whose clone here lacks the commit the lock pins, each with it.
+fn pins_the_clone_lacks(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &ProjectName,
-) -> Vec<RepoPath> {
+) -> BTreeMap<RepoPath, CommitId> {
     let Ok(Recorded {
         manifest,
         lock: Some(lock),
     }) = Recorded::read(&project_dir(ctx.active_path(), project))
     else {
-        return Vec::new();
+        return BTreeMap::new();
     };
     manifest
         .iter_entries()
@@ -406,7 +383,7 @@ fn members_whose_pin_the_clone_lacks(
                 .handle(&*vcs, &dir)
                 .ok()?
                 .resolve_spelled(&Spelled::in_lock(pin.version.as_str()));
-            (dir.exists() && matches!(held, Ok(None))).then(|| path.clone())
+            (dir.exists() && matches!(held, Ok(None))).then(|| (path.clone(), pin.version.clone()))
         })
         .collect()
 }

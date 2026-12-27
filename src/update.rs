@@ -21,6 +21,7 @@ use crate::workspace::{
 use anyhow::Context;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -182,7 +183,15 @@ pub fn run_update(
     activation: ActivateOptions,
 ) -> anyhow::Result<()> {
     let views = &crate::views::Views::new();
-    let run = update_members(views, ctx, selection, jobs, output, activation)?;
+    let run = update_members(
+        views,
+        ctx,
+        selection,
+        jobs,
+        output,
+        activation,
+        &BTreeSet::new(),
+    )?;
     if output.is_json() {
         run.envelope.print()?;
     }
@@ -225,7 +234,19 @@ enum SharedMembers {
     Align,
 }
 
-/// [`run_update`] without the printing of its envelope.
+/// What a run does about a member at a pin that its clone lacks and its remote
+/// does not give.
+#[derive(Clone, Copy)]
+pub(crate) enum MissingPin<'a> {
+    /// The run fails before it aligns any member.
+    Fails,
+    /// The run leaves and names the member, aligns the others, and ends with part
+    /// of the work left. The remotes of `asked` have been asked already.
+    Left { asked: &'a BTreeSet<RepoPath> },
+}
+
+/// [`run_update`] without the printing of its envelope; `asked` as in
+/// [`MissingPin::Left`].
 pub(crate) fn update_members(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
@@ -233,6 +254,7 @@ pub(crate) fn update_members(
     jobs: usize,
     output: OutputMode,
     activation: ActivateOptions,
+    asked: &BTreeSet<RepoPath>,
 ) -> anyhow::Result<UpdateRun> {
     update_members_for(
         views,
@@ -242,6 +264,7 @@ pub(crate) fn update_members(
         output,
         activation,
         SharedMembers::Refuse,
+        MissingPin::Left { asked },
         Flavor::UPDATE,
     )
 }
@@ -262,6 +285,7 @@ pub(crate) fn align_after_switch(
         OutputMode::Text,
         ActivateOptions::default(),
         SharedMembers::Refuse,
+        MissingPin::Fails,
         Flavor {
             verb,
             carry_edits: true,
@@ -293,6 +317,7 @@ pub(crate) fn align_after_landing(
         output,
         ActivateOptions::default(),
         SharedMembers::Refuse,
+        MissingPin::Fails,
         Flavor {
             verb: "land",
             carry_edits: false,
@@ -407,6 +432,7 @@ pub(crate) fn align_after(
         output,
         ActivateOptions::default(),
         SharedMembers::Refuse,
+        MissingPin::Fails,
         Flavor {
             verb,
             carry_edits: false,
@@ -431,6 +457,7 @@ pub(crate) fn align_for_activation(
         OutputMode::Text,
         activation,
         SharedMembers::Align,
+        MissingPin::Fails,
         Flavor::UPDATE,
     )?
     .tail
@@ -461,6 +488,7 @@ fn update_members_for(
     output: OutputMode,
     activation: ActivateOptions,
     shared: SharedMembers,
+    missing: MissingPin<'_>,
     flavor: Flavor,
 ) -> anyhow::Result<UpdateRun> {
     let invocation = ctx;
@@ -537,6 +565,7 @@ fn update_members_for(
     let duty = match &ctx.checkout {
         Checkout::Workweave { .. } => CloneDuty::SharedStore {
             primary_lock: primary_lock.as_ref(),
+            missing,
         },
         Checkout::Primary { .. } => CloneDuty::Checkouts,
     };
@@ -682,6 +711,11 @@ fn update_members_for(
         skip.report();
         report.skipped.push(skip);
     }
+    let is_left = |judged: &JudgedOutput| {
+        let state = crate::diagnosis::State::PinUnreachable;
+        judged.axis == state.axis() && judged.state == state.name()
+    };
+    let leaves = matches!(missing, MissingPin::Left { .. });
     let tail = match created {
         Err(error) => Err(error),
         Ok(_) if !aligned.failures.is_empty() => Err(crate::refusal::refusal(
@@ -692,6 +726,9 @@ fn update_members_for(
                 aligned.failures.join("\n  ")
             ),
         )),
+        Ok(_) if leaves && aligned.judged.iter().any(is_left) => {
+            Err(crate::exit_status::CompletedWithRemainder.into())
+        }
         Ok(_) => Ok(()),
     };
     Ok(UpdateRun {
@@ -1316,7 +1353,10 @@ pub(crate) enum CloneDuty<'a> {
     /// share. The workweave's pins are fetched into them and nothing they have
     /// checked out moves; the primary's lock, not the workweave's, says where a
     /// clone not on disk is born.
-    SharedStore { primary_lock: Option<&'a LockFile> },
+    SharedStore {
+        primary_lock: Option<&'a LockFile>,
+        missing: MissingPin<'a>,
+    },
 }
 
 /// Per-repo worker of [`bring_members`]: one iteration of its loop body.
@@ -1352,7 +1392,11 @@ fn bring_one(
 
     let lock_entry = existing_lock.and_then(|l| l.get_entry(repo_path).cloned());
 
-    if let CloneDuty::SharedStore { primary_lock } = duty {
+    if let CloneDuty::SharedStore {
+        primary_lock,
+        missing,
+    } = duty
+    {
         if !dest.exists() {
             let birth = primary_lock
                 .and_then(|l| l.get_entry(repo_path))
@@ -1372,6 +1416,7 @@ fn bring_one(
                 entry,
                 &dest,
                 &pin.version,
+                missing,
                 &emit,
             ),
             None => MemberStep::Ok {
@@ -1560,13 +1605,20 @@ fn make_pin_local(
     entry: &RepoEntry,
     store: &Path,
     pin: &CommitId,
+    missing: MissingPin<'_>,
     emit: &dyn Fn(&str),
 ) -> MemberStep {
     let reached = MemberStep::Ok {
         pin: PinOutcome::Reached,
     };
+    let left = MemberStep::Ok {
+        pin: PinOutcome::Unreachable,
+    };
     if matches!(resolve_pin(vcs, views, store, pin), Ok(Some(_))) {
         return reached;
+    }
+    if matches!(missing, MissingPin::Left { asked } if asked.contains(repo_path)) {
+        return left;
     }
     emit(&format!(
         "rwv {verb}: fetching {pin} into the canonical clone of {}",
@@ -1601,9 +1653,21 @@ fn make_pin_local(
             }
         }
     }
+    let mut why = None;
+    if matches!(resolve_pin(vcs, views, store, pin), Ok(None)) {
+        let asked = views.store_handle(vcs, store);
+        let asked =
+            asked.and_then(|s| s.bring_commits(&url_remote, std::slice::from_ref(pin), None));
+        why = asked.err();
+    }
     let found = resolve_pin(vcs, views, store, pin)
         .map_err(anyhow::Error::from)
         .and_then(|found| found.ok_or_else(|| crate::refusal::revision_not_found(store, pin)));
+    if let (Err(_), Some(why), MissingPin::Left { .. }) = (&found, &why, missing) {
+        let not_given = crate::fetch::not_given(&url_remote, pin);
+        eprintln!("rwv {verb}: {repo_path}: {not_given}: {}", why.cause());
+        return left;
+    }
     match found {
         Ok(_) => reached,
         Err(e) => {

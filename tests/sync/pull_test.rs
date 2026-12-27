@@ -680,7 +680,7 @@ fn pull_fetches_a_member_it_lists_again_whose_clone_a_drop_left() {
         .iter()
         .map(|record| record["path"].as_str().unwrap())
         .collect();
-    assert_eq!(fetched, [format!("projects/{PROJECT}").as_str(), MEMBER]);
+    assert_eq!(fetched, [format!("projects/{PROJECT}")]);
 }
 
 #[test]
@@ -709,13 +709,11 @@ fn pull_names_a_member_it_lists_again_that_it_could_not_fetch_after_the_branch_m
 
     let out = weave.rwv(&["pull"]);
 
-    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
-    assert!(
-        stderr(&out).contains(&format!("could not fetch {MEMBER}")),
-        "{}",
-        stderr(&out)
-    );
-    assert!(stderr(&out).contains("`rwv fetch`"), "{}", stderr(&out));
+    let said = format!("{}{}", stdout(&out), stderr(&out));
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    let named = format!("rwv pull: {MEMBER}: origin did not give");
+    assert!(said.contains(&named), "{said}");
+    assert!(said.contains("rwv fetch\n"), "{said}");
     assert_eq!(weave.git_project(&["rev-parse", "HEAD"]), upstream_tip);
 }
 
