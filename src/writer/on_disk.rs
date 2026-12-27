@@ -13,7 +13,7 @@ pub(crate) mod sample {
         planned, Bytes, Change, Content, Draft, FileAt, LeadsTo, OfCheckout, Plan, Planned,
     };
     use crate::state_file::StateFile;
-    use crate::vcs::{CommitId, RawRefName, RemoteHandle, Vcs};
+    use crate::vcs::{CommitId, Place, RawRefName, RemoteHandle, Tracked, Vcs};
     use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, RemoteBranchAt, StoreAt};
     use crate::workspace::{WorkspaceContext, WorkweaveMarker};
     use crate::writer::effects::{Unwatched, Watch};
@@ -179,9 +179,9 @@ pub(crate) mod sample {
             match it.at == self.member() {
                 true => self.members_file_is(path, n),
                 false => {
-                    let commit = [&it.branch.from, &it.branch.to][n];
-                    let shown = git(&it.at.0, &["show", &format!("{commit}:{path}")]);
-                    std::fs::read_to_string(it.at.0.join(path)).ok() == Some(shown)
+                    let file = it.paths[path][n].file();
+                    let shown = file.map(|file| git(&it.at.0, &["cat-file", "blob", &file.id]));
+                    std::fs::read_to_string(it.at.0.join(path)).ok() == shown
                 }
             }
         }
@@ -197,11 +197,25 @@ pub(crate) mod sample {
                 return self.member_stands(it);
             }
             let tip = git(&it.at.0, &["rev-parse", "HEAD"]);
-            let status = git(&it.at.0, &["status", "--porcelain"]);
-            match status.is_empty() {
-                true if tip == it.branch.from.as_str() => Side::From,
-                true if tip == it.branch.to.as_str() => Side::To,
-                _ => Side::Neither(Some(format!("{tip} {status}"))),
+            let index = git(&it.at.0, &["ls-files", "-s"]);
+            let is_at = |n: usize| {
+                let noted = |(path, place): (String, Place)| {
+                    let entries = [place.index().cloned()].into_iter();
+                    let entries = entries.chain(place.stages().into_iter().flatten().cloned());
+                    let line = |(stage, of): (usize, Option<Tracked>)| {
+                        of.map(|of| format!("{} {} {stage}\t{path}", of.mode, of.id))
+                    };
+                    Vec::from_iter(entries.enumerate().filter_map(line))
+                };
+                let noted: Vec<_> = it.side(n).into_iter().flat_map(noted).collect();
+                tip == [&it.branch.from, &it.branch.to][n].as_str()
+                    && index.lines().eq(noted.iter().map(String::as_str))
+                    && it.paths.keys().all(|path| self.file_is(it, path, n))
+            };
+            match (is_at(0), is_at(1)) {
+                (true, _) => Side::From,
+                (_, true) => Side::To,
+                _ => Side::Neither(Some(format!("{tip} {index}"))),
             }
         }
 
@@ -466,13 +480,18 @@ pub(crate) mod sample {
         }
 
         #[cfg(unix)]
-        fn brings_the_other(&self, draft: &mut Draft<CommitId>, to: &str) {
+        fn brings_the_other(
+            &self,
+            draft: &mut Draft<CommitId>,
+            to: &str,
+            otherwise: crate::plan::Otherwise,
+        ) {
             let main = BranchAt {
                 store: self.store("b"),
                 branch: RawRefName::new("main"),
             };
             let at = CheckoutAt(self.dir.join("b"));
-            draft.brings(at, main, self.commit("b", to));
+            draft.brings_otherwise(at, main, self.commit("b", to), otherwise);
         }
 
         /// Commands that write where [`next`](Self::next) doesn't, and by that
@@ -480,18 +499,51 @@ pub(crate) mod sample {
         #[cfg(unix)]
         pub(crate) fn goes_and_comes_in_the_other_store(&self) -> Outcome<()> {
             for to in ["one", "three"] {
-                let plan = self.plan(|draft| self.brings_the_other(draft, to));
+                let plan = self.plan(|draft| {
+                    self.brings_the_other(draft, to, crate::plan::Otherwise::default())
+                });
                 self.writer().write(&plan, &self.typed("other")).this?;
             }
             Ok(())
         }
 
-        /// A checkout in each of two stores, and refs beside a branch that one is
-        /// on.
+        /// What [`sample_of_stores`](Self::sample_of_stores) finds beside commits.
+        #[cfg(unix)]
+        pub(crate) fn make_ready_for_stores(&self) {
+            let conflict = ["update-ref", "refs/jj/conflicts/goes", "refs/x/one"];
+            git(&self.dir.join("a"), &conflict);
+            let b = self.dir.join("b");
+            for text in ["mended", "own"] {
+                std::fs::write(b.join("own"), text).unwrap();
+                let id = git(&b, &["hash-object", "-w", "own"]);
+                git(&b, &["update-ref", &format!("refs/x/{text}"), &id]);
+            }
+        }
+
+        /// A checkout in each of two stores, one of which comes to stand in
+        /// conflict and with a text of its own staged, and refs beside a branch that
+        /// the other is on.
         #[cfg(unix)]
         pub(crate) fn sample_of_stores(&self, draft: &mut Draft<CommitId>) {
             self.sample(&[Kind::Checkout], draft);
-            self.brings_the_other(draft, "two");
+            let text = |of: &str| {
+                Some(Tracked {
+                    mode: "100644".to_owned(),
+                    id: git(&self.dir.join("b"), &["rev-parse", of]),
+                })
+            };
+            let stages = ["one", "three", "two"].map(|of| text(&format!("refs/x/{of}:f")));
+            let (index, own) = (None, "own".to_owned());
+            let stands = crate::vcs::Stands {
+                index,
+                file: text("refs/x/own"),
+            };
+            let otherwise = crate::plan::Otherwise {
+                conflicts: [("f".to_owned(), stages)].into(),
+                taken_up: [(own.clone(), stands)].into(),
+                stays_staged: [(own, text("refs/x/mended"))].into(),
+            };
+            self.brings_the_other(draft, "two", otherwise);
             for (name, to) in [("made", Some("three")), ("goes", None)] {
                 let at = RefAt::Other {
                     store: self.store("a"),

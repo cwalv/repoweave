@@ -350,7 +350,7 @@ impl Run<'_, '_> {
 mod tests {
     use crate::plan::afterwards::Ground;
     use crate::plan::snapshot::Snapshot;
-    use crate::plan::{Change, OfCheckout, Otherwise, Plan, Planned};
+    use crate::plan::{planned_after, Change, OfCheckout, Otherwise, Plan, Planned};
     use crate::vcs::{CommitId, RawRefName, Stands, Tracked};
     use crate::whose::change::{BranchAt, CheckoutAt, RefAt, Thing};
     use crate::writer::effects::Watch;
@@ -775,6 +775,96 @@ mod tests {
         writer.write(&back, &weave.typed("undo")).this.unwrap();
         assert_eq!(state(&at), first);
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_run_that_goes_back_leaves_every_sort_as_it_was_and_the_index_to_the_byte() {
+        let (_dir, weave) = made();
+        let Sorts {
+            at, to, otherwise, ..
+        } = sorts(&weave);
+        let again = weave.dir.join("again");
+        let add = ["worktree", "add", "-q", "--detach", again.to_str().unwrap()];
+        git(&at.0, &add);
+        let before = everything(&at.0);
+        let Planned::Plan(plan) = plan_otherwise(&weave, &at, &to, &otherwise) else {
+            panic!("no plan");
+        };
+        let watch = Before(|_, what: &str| {
+            if what == "put the index in its place" {
+                git(&again, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+            }
+        });
+        let writer = weave.watched(&watch);
+        let went = writer.write(&plan, &weave.typed("write")).this;
+        assert!(matches!(went, Err(NotWritten::WentBack(_))), "{went:?}");
+        assert_eq!(everything(&at.0), before);
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_conflict_that_was_resolved_since_is_neither_gone_on_from_nor_brought_back() {
+        let (_dir, weave) = made();
+        let Sorts {
+            at,
+            to,
+            then,
+            otherwise,
+        } = sorts(&weave);
+        let Planned::Plan(plan) = plan_otherwise(&weave, &at, &to, &otherwise) else {
+            panic!("no plan");
+        };
+        let writer = weave.writer();
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+        let Planned::Plan(plan) = plan_to(&weave, &at, &then) else {
+            panic!("no plan");
+        };
+        git(&at.0, &["add", "conflict"]);
+        let before = everything(&at.0);
+        let went = writer.write(&plan, &weave.typed("write")).this;
+        assert!(matches!(went, Err(NotWritten::Moved(_))), "{went:?}");
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let went = writer.write(&undo, &weave.typed("undo")).this;
+        assert!(matches!(went, Err(NotWritten::Moved(_))), "{went:?}");
+        assert_eq!(everything(&at.0), before);
+        brought(&weave, &at, &then);
+        assert_eq!(status(&at.0), "D  goes\nM  staged");
+    }
+
+    #[test]
+    fn a_plan_on_top_of_one_that_leaves_conflicts_goes_on_from_them() {
+        let (_dir, weave) = made();
+        let Sorts {
+            at,
+            to,
+            then,
+            otherwise,
+        } = sorts(&weave);
+        let first_of_all = state(&at);
+        let writer = weave.writer();
+        let now = writer.snapshot();
+        let Planned::Plan(first) = plan_otherwise(&weave, &at, &to, &otherwise) else {
+            panic!("no plan");
+        };
+        let next = planned_after(&now.after(&first), &|_, mut draft| {
+            draft.brings(at.clone(), main_of_b(&weave), then.clone());
+            Ok(Planned::Plan(draft))
+        });
+        let Ok(Planned::Plan(next)) = next else {
+            panic!("{next:?}");
+        };
+        let said = next.plan().to_string();
+        assert!(said.contains("conflict in conflict"), "{said}");
+        let both = first.and(&now, next);
+        let Ok(Planned::Plan(both)) = both else {
+            panic!("{both:?}");
+        };
+        writer.write(&both, &weave.typed("write")).this.unwrap();
+        assert_eq!(status(&at.0), "D  goes\nM  staged");
+        assert_eq!(git(&at.0, &["rev-parse", "HEAD"]), then.as_str());
+        undo(&weave);
+        assert_eq!(state(&at), first_of_all);
     }
 
     #[test]

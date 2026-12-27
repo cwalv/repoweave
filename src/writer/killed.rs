@@ -590,8 +590,7 @@ mod tests {
     #[test]
     fn checkouts_of_two_stores_killed_anywhere_all_end_on_one_side() {
         storages(|template| {
-            let conflict = ["update-ref", "refs/jj/conflicts/goes", "refs/x/one"];
-            git(&template.dir.join("a"), &conflict);
+            template.make_ready_for_stores();
             for dies in [Dies::Rwv, Dies::GitToo] {
                 let stopped = killed_everywhere(template, STORES, dies);
                 assert!(stopped > 20, "{stopped} effects");

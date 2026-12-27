@@ -104,6 +104,9 @@ struct Sources<'w> {
 type Moves = (CommitId, CommitId, Otherwise);
 type Moved = Result<BTreeMap<String, [Place; 2]>, String>;
 
+/// The places a checkout was asked about, and what was answered.
+type StoodAs = (Places, Result<Stand, String>);
+
 type OnBranches = Result<Vec<(CheckoutAt, Result<Vec<RawRefName>, String>)>, String>;
 
 #[derive(Clone, Default)]
@@ -115,7 +118,7 @@ struct Read {
     refs: BTreeMap<StoreAt, Option<Rc<ListedRefs>>>,
     /// Of the last checkout of a store that was asked about.
     moves: BTreeMap<StoreAt, (Moves, Rc<Moved>)>,
-    stood: BTreeMap<CheckoutAt, Rc<(Places, Result<Stand, String>)>>,
+    stood: BTreeMap<CheckoutAt, Rc<StoodAs>>,
     /// What the plans before bring paths to.
     brought: BTreeMap<CheckoutAt, Places>,
 }
