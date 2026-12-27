@@ -42,8 +42,8 @@ commit that the commit its member records contains is now moved along, as the
 refusals already said it could be. One standing on a commit of its own that the
 recorded one does not contain, on a branch, with edits, in an operation in
 progress, or whose recorded commit is held nowhere here, is left where it stands,
-as before. A seat that an earlier release left in that state is moved along by
-the next sync that moves its member.
+as before. A workweave an earlier release left in that state still refuses,
+and the line it prints is needed once; after that the submodule goes along.
 
 ## 0.28.3
 
