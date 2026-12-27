@@ -44,7 +44,12 @@ interrupted write there refuses, naming the verb that finishes it.
   is the way to look at it
 - an operation in progress in a repo it would move is refused (`edits`
   `mid-operation`)
-- edits the move would overwrite are refused (`edits` `dirty`)
+- edits the move would overwrite are refused (`edits` `dirty`), and so is a new
+  or ignored file that stands where the move brings one, unless it has the very
+  bytes the move brings
+- a lock file a tool writes, such as `Cargo.lock`, that was changed since is
+  kept in a restore point and then written: the output names it, with the line
+  that brings it back. One that was removed is refused as an edit
 - an uncommitted `rwv.toml` or `rwv.lock` is refused (`edits` `rwv.toml or
   rwv.lock uncommitted`), naming `rwv lock --commit`; in a detached project repo
   it names `rwv branch create`, which carries both files
@@ -132,6 +137,8 @@ rwv switch --detach v1.2.0
 - *checkout* — the branch is checked out in another workspace (named).
 - *edits* — a repo it would move holds an operation in progress, edits the move
   would overwrite, or an uncommitted `rwv.toml` or `rwv.lock`.
+- *has untracked file(s) that would be overwritten* — an ignored file stands
+  where the move brings one. Move or remove it, then rerun.
 - *name no-such-branch* — the project repo has no such branch, locally or on a
   remote as last fetched.
 - *unmigrated member-keys* — the branch's `rwv.toml` uses keys an earlier

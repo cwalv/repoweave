@@ -770,3 +770,29 @@ fn a_new_member_pinned_where_it_stood_lands_where_it_stands() {
     let landed = git_in(landed, &["show", "HEAD:rwv.lock"]);
     assert_eq!(pin_in(&landed, other), next);
 }
+
+#[test]
+fn a_pin_a_person_set_is_theirs_in_a_picked_commit_too() {
+    let mut weave = Weave::new();
+    weave.done(&["branch", "create", "side", "--declared"]);
+    let lib = weave.member(LIB);
+    commit_in(&lib, "one");
+    let to = weave.head_of(LIB);
+    commit_in(&lib, "two");
+    weave.done(&["member", "pin", LIB, &to, "--commit"]);
+    assert!(weave.recorded(LIB)[0].ends_with(" member pin"));
+    weave.done(&["switch", "main"]);
+    weave.done(&["workweave", "create", "--project", PROJECT, "w"]);
+    let beside = weave.w.workspace.parent().unwrap().join(".workweaves");
+    weave.at = beside.join(format!("{PROJECT}--w"));
+
+    let said = weave.done(&["cherry-pick", "side"]);
+
+    let recorded = weave.recorded(LIB);
+    assert!(recorded[0].ends_with(" member pin"), "{recorded:?}: {said}");
+    let picked = weave.committed_pin(LIB);
+    commit_in(&weave.member(LIB), "three");
+    let said = weave.ends(&["lock", "--commit"], 3);
+    assert!(said.contains(NAMED), "{said}");
+    assert_eq!(weave.committed_pin(LIB), picked);
+}

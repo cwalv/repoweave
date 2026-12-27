@@ -2407,7 +2407,7 @@ fn commit_project(
             id: commit.to_string(),
         })?;
     let message = copied.message;
-    let naming = crate::repin::Naming::by_name(
+    let naming = crate::repin::Naming::of_a_copy(&copied.annotations).and_by_name(
         VERB,
         record.carried.keys().filter_map(|key| match key {
             RepoKey::Member(path) => Some(path.clone()),

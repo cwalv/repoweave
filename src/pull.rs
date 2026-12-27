@@ -530,16 +530,8 @@ fn take_in_project_branch(
     }
 
     let mut report = Report::default();
-    let way = crate::switch::ProjectMove {
-        project,
-        root: ctx.active_path(),
-        dir: &dir,
-        detached: false,
-        verb: "pull",
-        refused_files: &[Manifest::FILE_NAME, LockFile::FILE_NAME],
-        destination: Some(&upstream),
-    }
-    .judge(vcs.as_ref(), views, &mut report)?;
+    let way =
+        project_move(ctx, project, &dir, &upstream).judge(vcs.as_ref(), views, &mut report)?;
     report.into_result()?;
     crate::lock::lock_held(
         crate::vcs::text_at(vcs.as_ref(), &dir, upstream.id(), LockFile::FILE_NAME).as_deref(),
@@ -691,6 +683,23 @@ pub(crate) fn differing_fields(was: &RepoEntry, now: &RepoEntry) -> Vec<String> 
     fields
 }
 
+fn project_move<'a>(
+    ctx: &'a WorkspaceContext,
+    project: &'a ProjectName,
+    dir: &'a Path,
+    upstream: &'a ResolvedRevisionId,
+) -> crate::switch::ProjectMove<'a> {
+    crate::switch::ProjectMove {
+        project,
+        root: ctx.active_path(),
+        dir,
+        detached: false,
+        verb: "pull",
+        refused_files: &[Manifest::FILE_NAME, LockFile::FILE_NAME],
+        destination: Some(upstream),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn reset_project(
     views: &crate::views::Views,
@@ -707,8 +716,6 @@ fn reset_project(
     let vcs = project_vcs();
     let path = project_rel_path(project);
     let branch = attached.clone();
-    let edits =
-        JudgedCheckout::here(&path, dir).held_by_edits(vcs.as_ref(), views, Counting::Tracked)?;
     let mut report = Report::default();
     crate::merge_upstream::judge_dependents(
         vcs.as_ref(),
@@ -718,12 +725,7 @@ fn reset_project(
         attached.as_str(),
         &mut report,
     )?;
-    crate::merge_upstream::judge_reset(
-        &path,
-        Some(upstream),
-        edits.map(|edits| edits.judge(vcs.as_ref())),
-        &mut report,
-    );
+    let way = project_move(ctx, project, dir, upstream).judge(vcs.as_ref(), views, &mut report)?;
     report.into_result()?;
     let repos = savepoint_repos(ctx, project);
     let op = match &how.resumed {
@@ -742,6 +744,8 @@ fn reset_project(
         )?,
     };
     op.record_upstream(RepoKey::Project, upstream.id())?;
+    way.take_out_generated(vcs.as_ref(), views, project)?;
+    way.clear(views)?;
     let backup = crate::merge_upstream::reset_to_upstream(
         ctx.active_path(),
         RepoKey::Project,

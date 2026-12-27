@@ -29,8 +29,9 @@ parse stops as `unparseable-project` `mid-operation` with that file marked
 resolved;
 `rwv pull --continue` resumes and `rwv abort` restores everything the operation
 moved. `--reset-to-upstream` keeps the tip it leaves in a restore point (`rwv restore-point
-list`) and refuses where the upstream is gone, a record lands into the branch, or
-the checkout has edits.
+list`) and refuses where the upstream is gone, a record lands into the branch,
+`rwv.toml` or `rwv.lock` is uncommitted, or the checkout has edits the move would
+overwrite.
 
 1. **Fetch.** The same pruning fetch as `rwv fetch`, of the project repo and
    every member. A repo the fetch could not complete refuses the pull before
@@ -42,8 +43,10 @@ the checkout has edits.
    uncommitted changes to files the fast-forward would overwrite (`edits`),
    and the upstream tip's `rwv.toml` is read: one that does not parse
    (`unparseable-project at`) refuses before the branch moves, as `rwv sync`
-   refuses the same commit; each refuses. Other uncommitted changes stay as they are, named in one
-   line. A branch behind its upstream then fast-forwards,
+   refuses the same commit; each refuses. A tool's lock file that was changed,
+   such as `Cargo.lock`, is kept in a restore point the output names, and then
+   written. Other uncommitted changes stay as they are, named in one line. A
+   branch behind its upstream then fast-forwards,
    and `pull` reports what the commits it took in changed:
    - `re-pinned <member>: <was> -> <now>` for each member whose pin the pulled
      lock moves to a commit that does not descend from the old one;

@@ -746,3 +746,39 @@ fn pull_does_not_contact_a_member_it_lists_again_whose_clone_holds_the_pin() {
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["fetched"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn pull_reset_to_upstream_takes_along_an_edit_off_its_way_and_refuses_over_one_on_it() {
+    let weave = weave();
+    std::fs::write(weave.project_forge.join("other.txt"), "theirs\n").unwrap();
+    weave.forge_project_commit(None, None);
+    assert!(weave.rwv(&["pull"]).status.success());
+    weave.forge_project_commit(None, None);
+    std::fs::write(weave.project().join("local.txt"), "mine\n").unwrap();
+    weave.git_project(&["add", "local.txt"]);
+    weave.git_project(&["commit", "-qm", "mine"]);
+    let stood = weave.git_project(&["rev-parse", "HEAD"]);
+    std::fs::write(weave.project().join("other.txt"), "an edit\n").unwrap();
+    let notes = weave.project().join("notes.txt");
+    let as_committed = std::fs::read_to_string(&notes).unwrap();
+    std::fs::write(&notes, "an edit\n").unwrap();
+
+    let refused = weave.rwv(&["pull", "--reset-to-upstream"]);
+
+    assert!(!refused.status.success(), "{}", stderr(&refused));
+    assert!(
+        stderr(&refused).contains("notes.txt"),
+        "{}",
+        stderr(&refused)
+    );
+    assert_eq!(weave.git_project(&["rev-parse", "HEAD"]), stood);
+
+    std::fs::write(&notes, as_committed).unwrap();
+    let out = weave.rwv(&["pull", "--reset-to-upstream"]);
+
+    assert!(out.status.success(), "{}", stderr(&out));
+    let upstream = common::git_in(&weave.project_forge, &["rev-parse", "HEAD"]);
+    assert_eq!(weave.git_project(&["rev-parse", "HEAD"]), upstream);
+    let other = std::fs::read_to_string(weave.project().join("other.txt")).unwrap();
+    assert_eq!(other, "an edit\n");
+}

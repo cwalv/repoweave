@@ -266,6 +266,27 @@ fn a_switch_keeps_a_changed_generated_file_and_names_the_restore_point() {
 }
 
 #[test]
+fn a_pull_keeps_a_changed_generated_file_and_names_the_restore_point() {
+    let weave = with_generated_locks();
+    let project = weave.project();
+    let as_committed = read(&project, "Cargo.lock");
+    write(&project, "Cargo.lock", &(as_committed + "# next\n"));
+    git_in(&project, &["commit", "-qam", "next"]);
+    let next = git_in(&project, &["rev-parse", "HEAD"]);
+    git_in(weave.lib(), &["push", "-q", "origin", "main"]);
+    git_in(&project, &["push", "-q", "origin", "main"]);
+    git_in(&project, &["reset", "-q", "--hard", "HEAD~1"]);
+    let changed = read(&project, "Cargo.lock") + "# mine\n";
+    write(&project, "Cargo.lock", &changed);
+
+    let said = weave.done(&["pull"]);
+
+    assert_eq!(git_in(&project, &["rev-parse", "HEAD"]), next, "{said}");
+    assert!(!read(&project, "Cargo.lock").contains("# mine"), "{said}");
+    assert!(said.contains("rwv restore-point restore"), "{said}");
+}
+
+#[test]
 fn a_switch_writes_over_a_lock_file_as_rwv_left_it_and_keeps_nothing() {
     let weave = with_generated_locks();
     let project = weave.project();

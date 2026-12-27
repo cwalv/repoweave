@@ -722,7 +722,14 @@ fn a_seats_submodule_has_the_copies_its_remote_has_and_no_branch_of_the_primarys
 
 #[test]
 fn an_update_takes_the_member_along_and_leaves_a_submodule_with_work_of_a_persons() {
-    for new_file in [false, true] {
+    let update: &[&str] = &["update"];
+    let cases = [
+        (update, false),
+        (update, true),
+        (&["update", "--remote"], false),
+        (&["update", "--remote"], true),
+    ];
+    for (verb, new_file) in cases {
         let seat = seat();
         let canonical = seat.weave.canonical(&seat.member);
         let one = canonical.join(ONE);
@@ -738,7 +745,7 @@ fn an_update_takes_the_member_along_and_leaves_a_submodule_with_work_of_a_person
         let file = if new_file { "mine.txt" } else { "lib.txt" };
         std::fs::write(one.join(file), "mine\n").unwrap();
 
-        let (_, said) = rwv_output(&seat.weave.primary, &["update"]);
+        let (_, said) = rwv_output(&seat.weave.primary, verb);
 
         assert_eq!(git(&canonical, &["rev-parse", "HEAD"]), recorded, "{said}");
         assert_eq!(git(&one, &["rev-parse", "HEAD"]), stood, "{said}");

@@ -48,6 +48,18 @@ impl Naming {
         Self::Each(left.collect())
     }
 
+    /// What a copied commit says of the pins a person set, or of which nobody
+    /// can say who did: they are no more rwv's in the copy.
+    pub(crate) fn of_a_copy(annotations: &[Annotation]) -> Self {
+        let repins = annotations.iter().filter(|a| a.key == KEY);
+        let repins = repins.filter_map(|a| Repin::parse(&a.value));
+        let each = repins.filter_map(|repin| {
+            let mut words = [MEMBER_PIN, NOBODY_CAN_SAY].into_iter();
+            Some((repin.member, words.find(|word| *word == repin.verb)?))
+        });
+        Self::Each(each.collect())
+    }
+
     /// `verb` names `members` too, but for those something is said of already.
     pub(crate) fn and_by_name(
         self,

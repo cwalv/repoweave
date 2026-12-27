@@ -1817,7 +1817,10 @@ fn settle_diverged(
             };
             let member = JudgedCheckout::here(&item.repo_path, dir);
             let held = match d.site {
-                Site::Checkout(_) => member.held_by_edits(vcs, views, Counting::Tracked)?,
+                Site::Checkout(_) => {
+                    let (held, _) = member.held_on_the_way(vcs, views, tip.id(), None, &[])?;
+                    held
+                }
                 Site::Refs(_) => member.held_by_operation(vcs, views)?,
             };
             crate::merge_upstream::judge_dependents(

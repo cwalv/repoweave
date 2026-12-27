@@ -37,6 +37,8 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv doctor --fix`: 1 while a link stands in the place of a member's checkout; it was 0 after taking the link away.
 - `rwv workweave create`, with the name of a workweave whose folder was deleted by hand: 0, with the workweave back; it was 1.
 
+- `rwv switch` and `rwv pull`: 0 over a changed `Cargo.lock` or another tool's lock file; it was 1, and the output now names the restore point that holds what stood there.
+
 **A flag is gone:**
 
 - `rwv land --continue` takes no `--discard-unlanded`, `--discard-unpublished` or `--discard-unrecognized`. Run the `rwv workweave delete` line that the landing prints, which takes them.
@@ -58,6 +60,14 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv workweave create` on another branch than before: where the clone's record of a deleted checkout in its place holds a stopped operation or does not read.
 - `rwv doctor --fix --forget-gone-workspace`: over a record locked with `git worktree lock`, one that does not read, and one with commits only a submodule of it has.
 - `rwv abort`, `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift`: over a repository of yours that stands where a file has to go.
+
+- `rwv switch` and `rwv branch create`: before anything moves, where a new or ignored file is in a member's way. They stopped half-way, exit 1 too, with the project on the new branch and that member on the old one.
+
+**A command goes on where it stopped:**
+
+- `rwv update`, with `--remote` too: a member moves along though a submodule in it has an edit, a new file or a commit of its own. The submodule stays where it is, and the output names it.
+- `rwv switch`, `rwv update` and `rwv pull`: over a new file with the very bytes the move brings.
+- `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream`: over an edit in a file the move doesn't write. The edit stays.
 
 **In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by` and `remove` in place of `refusal`, `refused` and `message`. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`.
 
@@ -109,6 +119,42 @@ you locked with `git worktree lock`; `rwv doctor` names a locked record as
 `record-held`, and the `git worktree unlock` line it prints works for a checkout
 reached through a link too. One `rwv doctor --fix` now brings back the project's
 checkout and the members' together, where it took two.
+
+### Changed: `rwv switch` asks about every file in its way before anything moves
+
+A new or ignored file that stood where a member's branch brings one stopped `rwv switch`
+only once the project was on the new branch: the project was on one branch and that
+member on another. `rwv switch` and `rwv branch create` now look at every member first,
+and refuse whole. A new file with the very bytes the branch brings is no longer in the
+way, for `rwv update` and `rwv pull` neither.
+
+A changed `Cargo.lock`, or another tool's lock file, no longer stops a switch or a pull. What stood
+there is kept in a restore point, the output names it with the line that brings it back,
+and the lock file of the commit it moves to comes. One that `rwv` wrote itself is written over as it
+is.
+
+Where git fails at a move that nothing was in the way of, because a hook of yours refused
+it or a file's contents can't be fetched into a partial clone, `rwv` now says what git
+said. It said that the checkout "moved since it was read".
+
+### Changed: `rwv update` takes a member along whose submodule has work of yours in it
+
+An edit, a new file or a commit of your own in a submodule kept its whole member where it
+was, though the move changes only the commit the member records for it. Now the member
+moves and the submodule stays where it is. The output names it, and warns that until it
+is moved `git commit --all` in the member records the commit the submodule stands on.
+
+### Changed: a reset to the upstream leaves edits that aren't in its way
+
+`rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream` refused over
+any edit in the checkout. They refuse now only where the edit is in a file the move
+writes, and the others stay as they are.
+
+### Fixed: `rwv cherry-pick` leaves a pin you set by name yours
+
+After you picked a project commit in which you had set a pin with `rwv member pin`, the new
+commit no longer said that the pin was yours, and the next `rwv lock` moved it on. The new
+commit now says so, and it says as well where nobody can tell who set a pin.
 
 ### Changed: only `rwv fetch` takes a repo's tags, and what it deletes is kept
 
