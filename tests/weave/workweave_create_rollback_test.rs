@@ -437,6 +437,7 @@ fn what_a_person_saved_at_the_root_stays_when_the_create_fails_late() {
         ("conf/mine", "conf"),
         ("etc/mine", "etc/mine"),
         ("notes.txt", "notes.txt"),
+        (".rwv-notes", ".rwv-notes"),
         ("projects/notes.txt", "projects/notes.txt"),
         ("scratch/notes.txt", "scratch"),
     ];

@@ -1251,7 +1251,9 @@ pub fn check_owned_digest(
 /// only way a second checkout can hold the same content.
 ///
 /// A destination file already holding the same content, as a checkout that
-/// converts line endings holds a tracked one, is left as it stands.
+/// converts line endings holds a tracked one, is left as it stands. So is one the
+/// checkout `tracks` with other content: that is its commit's, and what the
+/// destination records of it stays.
 ///
 /// Recorded digests are carried verbatim rather than recomputed: a source
 /// sitting on drift it never accepted then reports that same drift on the
@@ -1259,6 +1261,7 @@ pub fn check_owned_digest(
 pub fn carry_attested_owned_files(
     source_dir: &Path,
     dest_dir: &Path,
+    tracks: &dyn Fn(&Path) -> bool,
 ) -> anyhow::Result<Vec<String>> {
     let mut carried = BTreeMap::new();
     for (name, entry) in read_owned_digests(source_dir)? {
@@ -1273,6 +1276,9 @@ pub fn carry_attested_owned_files(
                 crate::integrations::merge::holds_text(&on_disk, &text.replace("\r\n", "\n"))
             }) || on_disk == bytes
         });
+        if !held && tracks(&dest) {
+            continue;
+        }
         if !held {
             std::fs::write(&dest, &bytes)
                 .with_context(|| format!("copying attested owned file to {}", dest.display()))?;
@@ -1284,7 +1290,7 @@ pub fn carry_attested_owned_files(
     }
     let names: Vec<String> = carried.keys().cloned().collect();
     edit_owned_digests(dest_dir, move |entries| {
-        *entries = carried;
+        entries.extend(carried);
         Ok(LedgerEdit::Changed)
     })?;
     Ok(names)
@@ -1694,7 +1700,7 @@ mod tests {
         stamp_owned_digest(&source, "Cargo.lock", b"version = 3\n").unwrap();
 
         assert_eq!(
-            carry_attested_owned_files(&source, &dest).unwrap(),
+            carry_attested_owned_files(&source, &dest, &|_| false).unwrap(),
             vec!["Cargo.lock"]
         );
         assert_eq!(
@@ -1897,7 +1903,7 @@ mod tests {
         stamp_owned_digest(&source, "drifted.lock", b"stamped bytes").unwrap();
         std::fs::write(&drifted, b"bytes written behind rwv's back").unwrap();
 
-        let carried = carry_attested_owned_files(&source, &dest).unwrap();
+        let carried = carry_attested_owned_files(&source, &dest, &|_| false).unwrap();
         assert_eq!(carried, vec!["accepted.lock", "drifted.lock"]);
 
         assert_eq!(
@@ -1932,7 +1938,7 @@ mod tests {
         stamp_owned_digest(&source, "Cargo.lock", b"version = 4\n").unwrap();
         stamp_owned_digest(&source, "deleted.lock", b"gone").unwrap();
 
-        let carried = carry_attested_owned_files(&source, &dest).unwrap();
+        let carried = carry_attested_owned_files(&source, &dest, &|_| false).unwrap();
         assert_eq!(carried, vec!["Cargo.lock"]);
         assert!(
             !dest.join("deleted.lock").exists(),
@@ -1954,7 +1960,7 @@ mod tests {
         std::fs::create_dir_all(&dest).unwrap();
         std::fs::write(source.join("Cargo.lock"), b"unstamped").unwrap();
 
-        assert!(carry_attested_owned_files(&source, &dest)
+        assert!(carry_attested_owned_files(&source, &dest, &|_| false)
             .unwrap()
             .is_empty());
         assert!(

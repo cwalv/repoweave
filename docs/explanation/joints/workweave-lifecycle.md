@@ -59,7 +59,8 @@ rwv workweave create <name> --detach <rev>       # a detached workspace
    copy rather than being written afresh.
 2. `[workweave]` artifacts from `rwv.toml` (`copy = [...]` entries deep-copied,
    over what the checkout or a hook put there and never through a link: a link
-   at the path or above it stays, and the create names it and goes on;
+   at the path or above it stays, and the create names it and goes on; a file
+   a checkout tracks is as its commit has it and is not copied over;
    `link = [...]` entries are absolute symlinks into the parent's root).
 3. A `.rwv-workweave` marker recording `{primary, project, parent}`.
    `parent` is the workspace the command ran in, recorded as provenance only:

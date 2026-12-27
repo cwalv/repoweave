@@ -113,10 +113,14 @@ fn missing_lock_path(haystack: &str) -> Option<String> {
         .find(|path| path.ends_with("Cargo.lock"))
 }
 
-/// Build a primary weave of two path-dependency crates plus a project repo
-/// that gitignores its generated lock, optionally leave an rwv-accepted lock
-/// in the project dir, then create a workweave off it.
 fn fixture(source_lock: Option<&str>) -> Fixture {
+    fixture_over(None, source_lock)
+}
+
+/// Build a primary weave of two path-dependency crates plus a project repo
+/// that has `committed` as its generated lock or else gitignores it, optionally leave an rwv-accepted lock
+/// in the project dir, then create a workweave off it.
+fn fixture_over(committed: Option<&str>, source_lock: Option<&str>) -> Fixture {
     let tmp = common::tempdir().unwrap();
     let root = tmp.path().to_path_buf();
     let ws = root.join("ws");
@@ -158,7 +162,8 @@ fn fixture(source_lock: Option<&str>) -> Fixture {
         "[repositories.\"github/chatly/protocol\"]\ntype = \"git\"\nurl = \"https://github.com/chatly/protocol.git\"\nbranch = \"main\"\nrole = \"owned\"\n\n[repositories.\"github/chatly/server\"]\ntype = \"git\"\nurl = \"https://github.com/chatly/server.git\"\nbranch = \"main\"\nrole = \"owned\"\n",
     )
     .unwrap();
-    std::fs::write(project_dir.join(".gitignore"), "/Cargo.lock\n").unwrap();
+    let ignored = if committed.is_none() { "/Cargo.lock\n" } else { "" };
+    std::fs::write(project_dir.join(".gitignore"), ignored).unwrap();
     git_init_with_commit(&project_dir);
     common::record_trunk(&project_dir);
 
@@ -176,13 +181,17 @@ fn fixture(source_lock: Option<&str>) -> Fixture {
         },
     )
     .expect("primary intent activation should succeed");
-    common::git_in(&project_dir, &["add", "-A"]);
-    common::git_in(&project_dir, &["commit", "-m", "activate"]);
-
-    if let Some(content) = source_lock {
+    let accept = |content: &str| {
         std::fs::write(project_dir.join("Cargo.lock"), content).unwrap();
         repoweave::owned_state::stamp_owned_digest(&project_dir, "Cargo.lock", content.as_bytes())
             .expect("stamping the source lock should succeed");
+    };
+    committed.into_iter().for_each(accept);
+    common::git_in(&project_dir, &["add", "-A"]);
+    common::git_in(&project_dir, &["commit", "-m", "activate"]);
+
+    source_lock.into_iter().for_each(accept);
+    if committed.is_none() && source_lock.is_some() {
 
         // The carry, not the worktree checkout, is the only route this lock
         // can reach a workweave by.
@@ -290,6 +299,22 @@ fn a_workweave_carries_the_attested_lock_of_the_workspace_it_forked_from() {
         "the carried lock should be surfaced at the workweave root like any other \
          generated file, not left visible only in the project dir"
     );
+}
+
+#[test]
+fn a_workweave_starts_with_the_lock_as_committed_where_the_source_has_changed_it() {
+    let committed = SOURCE_LOCK.replace("pinned-only-at-the-source", "pinned-as-committed");
+    let f = fixture_over(Some(&committed), Some(SOURCE_LOCK));
+
+    let said = &f.create_output;
+    let stands = common::read_normalized(f.ww_canonical_lock());
+    assert_eq!(stands, committed, "{said}");
+    let project = f.ww_dir.join("projects/web-app");
+    let edits = common::git_in(&project, &["status", "--porcelain"]);
+    assert_eq!(edits, "", "{said}");
+    let of_the_source = std::fs::read_to_string(f.source_lock()).unwrap();
+    assert_eq!(of_the_source, SOURCE_LOCK, "{said}");
+    assert!(said.contains("projects/web-app/Cargo.lock"), "{said}");
 }
 
 /// Arm 2 — with nothing to carry, the missing-file finding still fires. The

@@ -132,7 +132,8 @@ listing what differs, and changes nothing.
    at the source measure the same tree.
 3. `workweave:` artifacts from `rwv.toml` — `copy:` entries are deep-copied over what the
    checkout or a hook put there, and never through a link (a link at the path
-   or above it stays, and the create names it and goes on);
+   or above it stays, and the create names it and goes on), nor over a file a
+   checkout tracks, which is as its commit has it;
    `link:` entries are absolute symlinks pointing at the source root.
 4. `.rwv-workweave` marker recording `{primary, project, parent}`. `parent`
    is the workspace the verb ran in: provenance, read by `rwv status --json

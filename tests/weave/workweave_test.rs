@@ -439,6 +439,37 @@ copy = [".env"]
     );
 }
 
+#[test]
+fn create_copies_nothing_over_what_a_member_tracks() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    let repo = ws.join("github/org/repo");
+    std::fs::write(repo.join("settings"), "committed\n").unwrap();
+    common::git_in(&repo, &["add", "settings"]);
+    common::git_in(&repo, &["commit", "-q", "-m", "settings"]);
+    for file in ["settings", "local"] {
+        std::fs::write(repo.join(file), "changed\n").unwrap();
+    }
+    let project_dir = ws.join("projects/web-app");
+    let manifest = std::fs::read_to_string(project_dir.join("rwv.toml")).unwrap();
+    let copies = r#"copy = ["github/org/repo/settings", "github/org/repo/local"]"#;
+    let copying = format!("{manifest}\n[workweave]\n{copies}\n");
+    std::fs::write(project_dir.join("rwv.toml"), copying).unwrap();
+    common::make_project_repo(&project_dir);
+
+    rwv()
+        .args(["workweave", "create", "--project", "web-app", "settled"])
+        .current_dir(&ws)
+        .assert()
+        .success();
+    let seat = tmp.path().join(".workweaves/web-app--settled/github/org/repo");
+    let reads = |file: &str| common::read_normalized(seat.join(file));
+    assert_eq!(
+        ["settings", "local"].map(reads),
+        ["committed\n", "changed\n"]
+    );
+}
+
 /// Copying a pipe would wait for whoever writes to it.
 #[cfg(unix)]
 #[test]

@@ -582,10 +582,50 @@ fn is_this_workweaves_namespace(observed: &RawRefName, flat: &EphemeralRefName) 
             .starts_with(&format!("{}/", flat.as_str()))
 }
 
-/// Copy `src` over `dst`, a file or a directory, below `root`. Nothing is
+/// What the checkouts just made in a new workweave track, each read once. That
+/// is as the commit has it, whatever the workspace the workweave is made from
+/// holds.
+struct TrackedHere<'a> {
+    views: &'a crate::views::Views,
+    checkouts: Vec<(PathBuf, Box<dyn Vcs>)>,
+    read: std::cell::RefCell<BTreeMap<PathBuf, Option<crate::views::Tracked>>>,
+}
+
+impl<'a> TrackedHere<'a> {
+    fn of(views: &'a crate::views::Views, checkouts: Vec<(PathBuf, Box<dyn Vcs>)>) -> Self {
+        Self {
+            views,
+            checkouts,
+            read: Default::default(),
+        }
+    }
+
+    /// Whether the checkout that `file` is in tracks it, or doesn't say.
+    fn holds(&self, file: &Path) -> bool {
+        let mut inside = self.checkouts.iter().filter_map(|(checkout, vcs)| {
+            let path = file.strip_prefix(checkout).ok()?;
+            Some((checkout, vcs, crate::path_spelling::weave_relative(path)))
+        });
+        inside.any(|(checkout, vcs, path)| {
+            let mut read = self.read.borrow_mut();
+            let read = read.entry(checkout.clone());
+            let read = read.or_insert_with(|| self.views.tracked(vcs.as_ref(), checkout).ok());
+            read.as_ref().is_none_or(|tracked| tracked.holds(&path))
+        })
+    }
+}
+
+/// Copy `src` over `dst`, a file or a directory, below `root`. A file that a
+/// checkout tracks is left as its commit has it. Nothing is
 /// written at a link or through one: it stays, and one line names it. A link
 /// the source holds too, leading to the same words, is what a copy would make.
-fn copy_over(root: &Path, entry: &str, src: &Path, dst: &Path) -> anyhow::Result<()> {
+fn copy_over(
+    root: &Path,
+    entry: &str,
+    src: &Path,
+    dst: &Path,
+    tracked: &TrackedHere,
+) -> anyhow::Result<()> {
     if let Some(link) = crate::workspace::link_below(root, dst) {
         let same = link == dst && std::fs::read_link(src).ok() == std::fs::read_link(dst).ok();
         if !same {
@@ -607,9 +647,9 @@ fn copy_over(root: &Path, entry: &str, src: &Path, dst: &Path) -> anyhow::Result
     if src.is_dir() {
         std::fs::create_dir_all(dst)?;
         for child in std::fs::read_dir(src)?.flatten() {
-            copy_over(root, entry, &child.path(), &dst.join(child.file_name()))?;
+            copy_over(root, entry, &child.path(), &dst.join(child.file_name()), tracked)?;
         }
-    } else {
+    } else if !tracked.holds(dst) {
         if let Some(parent) = dst.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -1162,7 +1202,7 @@ impl<'v> CreateRollbackGuard<'v> {
     /// Whether what stands at `rel` under the root is as this create wrote it.
     fn made(&self, rel: &Path, generated: &[String]) -> bool {
         let name = rel.file_name().unwrap_or_default().to_string_lossy();
-        if name.starts_with(".rwv") || generated.iter().any(|made| Path::new(made) == rel) {
+        if crate::state_file::is_rwvs_own(&name) || generated.iter().any(|made| Path::new(made) == rel) {
             return true;
         }
         let at = self.workweave_dir.join(rel);
@@ -2055,7 +2095,7 @@ fn pinned_start(
 /// nothing here is `Integration::activate()`, and nothing here runs for a
 /// path the source itself never materialized.
 fn carry_untracked_managed_files(
-    vcs: &dyn Vcs,
+    dest_tracked: &TrackedHere,
     source_root: &Path,
     project: &ProjectName,
     manifest: &Manifest,
@@ -2063,9 +2103,6 @@ fn carry_untracked_managed_files(
     dest_project_dir: &Path,
 ) -> anyhow::Result<Vec<String>> {
     let mut carried = Vec::new();
-    let dest_tracked = crate::views::Views::new()
-        .tracked(vcs, dest_project_dir)
-        .ok();
     for name in crate::activate::own_copy_owned_paths(source_root, project, manifest) {
         let dest_file = dest_project_dir.join(crate::path_spelling::native_relative(&name));
         refuse_symlinked_component(dest_project_dir, Path::new(&name))?;
@@ -2079,10 +2116,7 @@ fn carry_untracked_managed_files(
         if !source_meta.file_type().is_file() {
             continue;
         }
-        if dest_tracked
-            .as_ref()
-            .is_none_or(|tracked| tracked.holds(&name))
-        {
+        if dest_tracked.holds(&dest_file) {
             continue;
         }
         if let Some(parent) = dest_file.parent() {
@@ -2767,10 +2801,16 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     // checkout above nor the attested-ledger carry below, which only knows
     // about files the ledger has an entry for. Carry those bytes here, before
     // the activation pass that follows verifies against them.
+    let members = manifest.iter_entries().map(|(path, entry)| {
+        let checkout = workweave_dir.join(path.as_path());
+        (checkout, vcs_for(entry.vcs_type))
+    });
+    let own = (project_wt_dest.clone(), crate::vcs::project_vcs());
+    let tracked = TrackedHere::of(views, members.chain([own]).collect());
     let mut carried = Vec::new();
     if project_dir.exists() && project_wt_dest.exists() {
         match carry_untracked_managed_files(
-            project_vcs.as_ref(),
+            &tracked,
             source_root,
             project,
             &manifest,
@@ -2792,7 +2832,11 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     // the source resolved, giving the fork a different dependency set than the
     // workspace it forked from; copying is what makes the two agree.
     if project_dir.exists() && project_wt_dest.exists() && intent.start == intent.head {
-        match crate::owned_state::carry_attested_owned_files(&project_dir, &project_wt_dest) {
+        match crate::owned_state::carry_attested_owned_files(
+            &project_dir,
+            &project_wt_dest,
+            &|file| tracked.holds(file),
+        ) {
             Ok(names) => carried.extend(names),
             Err(e) => eprintln!(
                 "rwv workweave create: warning: could not carry rwv-owned generated files \
@@ -2828,7 +2872,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
             let dest = workweave_dir.join(entry);
             if source.exists() {
                 rollback.copied.push((entry.into(), source.clone()));
-                copy_over(&workweave_dir, entry, &source, &dest)?;
+                copy_over(&workweave_dir, entry, &source, &dest, &tracked)?;
                 let is_copied = dest.symlink_metadata().is_ok();
                 if is_copied && crate::workspace::link_below(&workweave_dir, &dest).is_none() {
                     copied.insert(entry.clone(), digest_of_copy(&dest)?.0);

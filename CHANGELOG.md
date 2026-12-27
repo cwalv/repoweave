@@ -52,6 +52,16 @@ What a script or a colleague notices, one line each. The entries below say more.
 
 **In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by` and `remove` in place of `refusal`, `refused` and `message`. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`.
 
+### Fixed: a new workweave starts with what git tracks as it was committed
+
+`rwv workweave create` copied a `Cargo.lock` you had changed and not committed over the
+committed one in the new workweave, so that began with an edit nobody made in it, while
+the output said that your changes stay where they are. A file of a member named in
+`[workweave]` `copy` went the same way where git tracks it. Now a tracked file is as its
+commit has it, your change stays in the workspace you made the workweave from and is
+named there, and a file no commit has comes along as before. And where a create fails
+and takes itself back, it leaves a file of yours whose name begins with `.rwv`.
+
 ### Fixed: what only git's record of a deleted checkout has is kept before the record goes
 
 Delete a checkout's folder by hand, and the clone still has what you staged there, the
