@@ -1193,6 +1193,11 @@ fn hold_what_status_hides(weave: &Weave) {
     std::fs::write(clone.join("README.md"), "my work\n").unwrap();
 }
 
+/// `path` as rwv prints it on every platform.
+fn printed(path: &Path) -> String {
+    path.to_str().unwrap().replace('\\', "/")
+}
+
 /// The clone stands whole, `said` names it and what it alone holds, and the
 /// command `said` gives, run in `reader`, deletes it.
 fn assert_left_whole_then_deleted_as_told(weave: &Weave, said: &str, reader: &Path) {
@@ -1201,7 +1206,7 @@ fn assert_left_whole_then_deleted_as_told(weave: &Weave, said: &str, reader: &Pa
     assert_eq!(read(".env"), "secret\n");
     assert_eq!(read("README.md"), "my work\n");
     assert_eq!(read(".git/hooks/pre-commit"), "#!/bin/sh\n");
-    let at = clone.to_str().unwrap();
+    let at = printed(&clone);
     assert!(
         said.contains(&format!("{EXTRA}: its clone is left at {at}\n    {HELD}\n")),
         "{said}"
@@ -1486,7 +1491,7 @@ fn a_clone_another_project_lists_is_left_without_the_line_that_deletes_it() {
     let at = common::under(&weave.root, EXTRA);
     let line = format!(
         "{EXTRA}: its clone is left at {}, which other lists\n",
-        at.display()
+        printed(&at)
     );
     assert!(said.contains(&line), "{said}");
     assert!(!said.contains("--delete"), "{said}");
