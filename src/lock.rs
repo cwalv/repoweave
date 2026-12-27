@@ -19,14 +19,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Build a commit message summarizing which repos' lock entries changed or were dropped,
-/// and naming `rwv.toml` when `records_manifest` says it is in the commit.
+/// and naming the other files it `records`.
 ///
 /// When `old_lock` is `None` (fresh lock), all repos appear in the list.
 /// Otherwise, only repos whose version changed are listed.
 pub(crate) fn build_commit_message(
     new_lock: &LockFile,
     old_lock: Option<&LockFile>,
-    records_manifest: bool,
+    records: &[&str],
 ) -> String {
     let changed: Vec<_> = new_lock
         .iter_entries()
@@ -58,8 +58,8 @@ pub(crate) fn build_commit_message(
         [only] => summary.push(format!("drop {only}")),
         many => summary.push(format!("drop {} repos", many.len())),
     }
-    if records_manifest {
-        summary.push(format!("record {}", Manifest::FILE_NAME));
+    if !records.is_empty() {
+        summary.push(format!("record {}", records.join(", ")));
     }
     if summary.is_empty() {
         return "lock: no changes".to_string();
@@ -340,17 +340,20 @@ fn commit_lock_file(
         false => taken.extend(Taken::hidden(vcs, views, files.at(), Manifest::FILE_NAME)?),
     }
     keep_marked_alone(vcs, views, pending, &taken)?;
-    let records_manifest = taken.len() > 1;
+    let mut records = taken.len();
     if regenerated {
         taken.extend(own_parts(vcs, views, dir, &files)?);
         taken.extend(as_they_stand(vcs, views, dir, &files, &[])?);
     } else {
         taken.extend(parts_brought_along(vcs, views, root, &files, &on_disk)?);
+        records = taken.len();
     }
     let committed = committed_lock(vcs, views, dir);
     let message = match &pending.message {
         CommitMessage::Generated => {
-            build_commit_message(&pending.new_lock, committed.as_ref(), records_manifest)
+            let records = taken[1..records].iter().map(|taken| taken.path.as_str());
+            let records: Vec<&str> = records.collect();
+            build_commit_message(&pending.new_lock, committed.as_ref(), &records)
         }
         CommitMessage::Given(message) => message.clone(),
     };

@@ -184,6 +184,12 @@ impl Weave {
     }
 }
 
+fn without_lib(manifest: &str) -> String {
+    let at = manifest.find(&format!("[repositories.\"{LIB}\"]")).unwrap();
+    let end = at + manifest[at..].find("\n[integrations").unwrap();
+    format!("{}{}", &manifest[..at], &manifest[end..])
+}
+
 const REMOVE: &[&str] = &["member", "remove", LIB, "--no-materialize"];
 
 #[test]
@@ -239,9 +245,7 @@ fn a_setter_beside_another_edit_of_the_manifest_commits_the_part_the_committed_o
 fn each_version_of_a_shared_file_goes_by_the_manifest_beside_it() {
     let weave = Weave::new();
     let (before, manifest) = (weave.committed("Cargo.toml"), weave.on_disk("rwv.toml"));
-    let at = manifest.find(&format!("[repositories.\"{LIB}\"]")).unwrap();
-    let end = at + manifest[at..].find("\n[integrations").unwrap();
-    let without = format!("{}{}", &manifest[..at], &manifest[end..]);
+    let without = without_lib(&manifest);
     std::fs::write(weave.project().join("rwv.toml"), &without).unwrap();
     let said = weave.done(&["member", "set-role", APP, "fork", "--no-materialize"]);
     assert!(!weave.on_disk("Cargo.toml").contains("acme/lib"));
@@ -509,9 +513,7 @@ fn doctor_repairs_the_other_files_beside_a_change_inside_rwvs_part() {
 fn made_for_another_manifest() -> (Weave, String) {
     let weave = Weave::new();
     let (before, manifest) = (weave.committed("Cargo.toml"), weave.on_disk("rwv.toml"));
-    let at = manifest.find(&format!("[repositories.\"{LIB}\"]")).unwrap();
-    let end = at + manifest[at..].find("\n[integrations").unwrap();
-    let without = format!("{}{}", &manifest[..at], &manifest[end..]);
+    let without = without_lib(&manifest);
     std::fs::write(weave.project().join("rwv.toml"), &without).unwrap();
     weave.done(&["member", "set-role", APP, "fork", "--no-materialize"]);
     assert!(!weave.on_disk("Cargo.toml").contains("acme/lib"));
@@ -534,6 +536,35 @@ fn lock_commit_brings_rwvs_part_along_once_the_manifest_is_the_committed_one_aga
 }
 
 #[test]
+fn lock_commit_takes_in_a_part_the_committed_manifest_was_ahead_of() {
+    let (weave, _) = made_for_another_manifest();
+    let made = weave.on_disk("Cargo.toml");
+    let manifest = weave.on_disk("rwv.toml");
+    let without = without_lib(&manifest);
+    std::fs::write(weave.project().join("rwv.toml"), without).unwrap();
+    git_in(weave.project(), &["add", "rwv.toml"]);
+    common::commit_staged(weave.project(), "lib is out");
+    weave.done(&["lock", "--commit"]);
+    assert_eq!(weave.committed("Cargo.toml"), made.trim());
+    let subject = git_in(weave.project(), &["log", "-1", "--format=%s"]);
+    assert_eq!(
+        subject,
+        format!("lock: drop {LIB}, record Cargo.toml, package.json")
+    );
+    assert_eq!(git_in(weave.project(), &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn lock_commit_makes_no_part_from_the_members_that_happen_to_be_there() {
+    let (weave, before) = made_for_another_manifest();
+    let stands = weave.on_disk("Cargo.toml");
+    std::fs::rename(weave.root().join(LIB), weave.root().join("elsewhere")).unwrap();
+    let said = weave.done(&["lock", "--commit", "--repo", APP]);
+    assert_eq!(weave.committed("Cargo.toml"), before, "{said}");
+    assert_eq!(weave.on_disk("Cargo.toml"), stands);
+}
+
+#[test]
 fn lock_commit_leaves_a_change_inside_a_part_it_would_bring_along() {
     let (weave, before) = made_for_another_manifest();
     let (file, from, to) = INSIDE[0];
@@ -546,6 +577,21 @@ fn lock_commit_leaves_a_change_inside_a_part_it_would_bring_along() {
         said.contains(&format!("`{LIB}` isn't in rwv's part")),
         "{said}"
     );
+}
+
+/// A file nobody committed yet, and one the person took rwv's part out of.
+#[test]
+fn lock_commit_commits_no_part_that_is_not_in_the_commit_and_the_file() {
+    let weave = Weave::new();
+    let shared = "p.code-workspace";
+    git_in(weave.project(), &["rm", "-q", "--cached", shared]);
+    common::commit_staged(weave.project(), "a file of this checkout alone");
+    let mine = "[profile.release]\nlto = true\n";
+    std::fs::write(weave.project().join("Cargo.toml"), mine).unwrap();
+    weave.done(&["lock", "--commit"]);
+    assert_eq!(git_in(weave.project(), &["ls-files", shared]), "");
+    assert_eq!(weave.on_disk("Cargo.toml"), mine);
+    assert!(weave.committed("Cargo.toml").contains("acme/lib"));
 }
 
 #[test]

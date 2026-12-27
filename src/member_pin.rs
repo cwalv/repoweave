@@ -243,7 +243,7 @@ pub fn run_pin(
         edit_lock(&mut its_own);
         let message = match message {
             CommitMessage::Generated => {
-                lock::build_commit_message(&its_own, committed_lock.as_ref(), false)
+                lock::build_commit_message(&its_own, committed_lock.as_ref(), &[])
             }
             CommitMessage::Given(message) => message,
         };

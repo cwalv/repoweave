@@ -5,7 +5,6 @@ use super::change::{CheckoutAt, PathAt, Region, RegionAt};
 use super::facts::{
     Digest, Integration, LastWrote, Parts, Staged, Text, TextKind, Versions, WouldWrite, Written,
 };
-use super::regions::PartLeft;
 use crate::integration::{
     self, is_enabled, IntegrationContext, IntegrationContextBase, Issue, OwnedPath, SurfacedAuthor,
     SurfacedFile, SurfacedSource,
@@ -291,11 +290,11 @@ impl<'a> ProjectFiles<'a> {
         files.map(SurfacedFile::into_parts).collect()
     }
 
-    /// Write what `act` has the integration write, but for the files of `left`,
+    /// Write what `act` has the integration write, but for the files `left`,
     /// which stay as they stand.
     pub(crate) fn write_beside(
         &self,
-        left: &[&PartLeft],
+        left: &BTreeSet<&str>,
         integration: &dyn integration::Integration,
         act: &dyn Fn(&IntegrationContext) -> anyhow::Result<Vec<Issue>>,
     ) -> anyhow::Result<Vec<Issue>> {
@@ -316,7 +315,7 @@ impl<'a> ProjectFiles<'a> {
         }
         let then = self.authored_by(n, self.will_be, Some(folder.path()));
         let mut paths: BTreeSet<String> = then.into_keys().chain(stands.keys().cloned()).collect();
-        paths.retain(|path| left.iter().all(|left| left.path() != path));
+        paths.retain(|path| !left.contains(path.as_str()));
         for path in paths {
             let (was, now) = (
                 stands.remove(&path).flatten(),
@@ -381,15 +380,22 @@ impl<'a> ProjectFiles<'a> {
         Ok(pieces.is_none_or(|pieces| !pieces.rwvs.is_empty()))
     }
 
-    /// The files rwv has a part of that isn't the committed one as it stands,
+    /// The files where rwv's part, on disk and in the commit, isn't the same,
     /// each with the integration.
     pub(crate) fn parts_not_as_committed(&self) -> anyhow::Result<BTreeMap<String, &str>> {
         let mut differing = BTreeMap::new();
         for (path, &n) in self.shared_files() {
             let committed = self.vcs.untouched().recorded(&self.at, path, None)?;
-            let (committed, stands) = (committed.committed, self.on_disk(path)?);
-            if !self.is_same_part(path, committed.as_deref(), stands.as_deref())? {
-                differing.insert(path.clone(), self.integrations[n].name());
+            let stands = self.on_disk(path)?;
+            let parts = (
+                self.pieces(path, committed.committed.as_deref())?,
+                self.pieces(path, stands.as_deref())?,
+            );
+            if let (Some(committed), Some(stands)) = parts {
+                let has_both = !committed.rwvs.is_empty() && !stands.rwvs.is_empty();
+                if has_both && committed.rwvs != stands.rwvs {
+                    differing.insert(path.clone(), self.integrations[n].name());
+                }
             }
         }
         Ok(differing)

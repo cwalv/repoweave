@@ -277,7 +277,11 @@ fn write_what_is_authored(
         integrations,
         manifest,
         ctx_base,
-        &beside(files, &left, &act),
+        &beside(
+            files,
+            left.iter().map(|left| left.at.clone()).collect(),
+            &act,
+        ),
     );
     report_and_check_activation_issues(&issues)?;
     for left in &left {
@@ -289,14 +293,13 @@ fn write_what_is_authored(
 /// How an integration writes that has a part among `left`: without that one.
 fn beside<'a>(
     files: &'a ProjectFiles,
-    left: &'a [PartLeft],
+    left: Vec<RegionAt>,
     act: &'a dyn Fn(&dyn Integration, &IntegrationContext) -> Acted,
 ) -> impl Fn(&dyn Integration) -> Option<Acted> + 'a {
     move |integration| {
-        let own = left
-            .iter()
-            .filter(|left| left.integration() == integration.name());
-        let own: Vec<&PartLeft> = own.collect();
+        let of_it = Region::Managed(integration.name().to_owned());
+        let own = left.iter().filter(|left| left.region == of_it);
+        let own: BTreeSet<&str> = own.map(|left| left.file.path.as_str()).collect();
         (!own.is_empty())
             .then(|| files.write_beside(&own, integration, &|ctx| act(integration, ctx)))
     }
@@ -1402,10 +1405,12 @@ fn fit_to_host(
     let (session, project) = (ctx_base.session(), ctx_base.project());
     let files = || ProjectFiles::new(vcs.as_ref(), session, project, manifest, manifest);
     let root = ctx_base.workspace_root();
-    let left = regions::changed(vcs.as_ref(), &files(), root)?.left;
+    let changed = regions::changed(vcs.as_ref(), &files(), root)?;
+    let left = changed.left.into_iter().map(|left| left.at);
+    let left = left.chain(changed.handed_over).collect();
     let window = notes::Window::open(files())?;
     let files = files();
-    let beside = beside(&files, &left, &|integration, ctx| {
+    let beside = beside(&files, left, &|integration, ctx| {
         integration.fit_to_host(ctx).map(|()| Vec::new())
     });
     let issues = run_host_fits(integrations, manifest, ctx_base, &beside);

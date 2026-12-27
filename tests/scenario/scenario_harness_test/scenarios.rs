@@ -25537,9 +25537,11 @@ pub fn cherry_pick_runs_the_printed_pin_of_a_dependency_moved_backward() -> Scen
         Step::commit(&a(), Repo::Docs, "docs-1"),
         Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
         Step::commit(&a(), Repo::App, "app-fix"),
-        Step::rwv(&a(), &["lock"]).expect(Exit::Succeeds),
-        Step::rwv(&a(), &["member", "pin", DOCS, "HEAD~1", "--commit"])
+        Step::rwv(&a(), &["member", "pin", DOCS, "HEAD~1"])
             .expect(Exit::Succeeds)
+            .may_rewind(&[Repo::Docs]),
+        Step::rwv(&a(), &["lock", "--commit"])
+            .expect(Exit::Code(3))
             .may_rewind(&[Repo::Docs]),
     ]);
     steps.extend(feature_onto_stable());

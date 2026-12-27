@@ -436,6 +436,8 @@ fn the_line_printed_for_a_workweaves_integration_finding_repairs_it_from_the_pri
     let edited = text.replacen("\"name\": \"", "\"name\": \"tampered ", 1);
     assert_ne!(edited, text, "{text}");
     std::fs::write(&file, edited).unwrap();
+    common::git_in(&project, &["add", "proj.code-workspace"]);
+    common::commit_staged(&project, "another name");
     repair_as_printed(&addressed("doctor --fix"));
 
     repoweave::owned_state::stamp_owned_digest(
