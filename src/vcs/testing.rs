@@ -274,10 +274,6 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("own_hooks")
     }
 
-    fn times_set_aside(&self) -> Result<usize, VcsError> {
-        unsupported("times_set_aside")
-    }
-
     fn move_branch(&self, m: crate::vcs::BranchMove) -> Result<crate::vcs::Effect, VcsError> {
         let crate::vcs::BranchMove::Gone(proof) = m else {
             unsupported("move_branch to a tip")

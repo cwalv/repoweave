@@ -333,8 +333,8 @@ fn take_in_project(
     let at = project_dir(ctx.active_path(), project).join(Manifest::FILE_NAME);
     let before = Manifest::from_path(&at);
     let mut taken = take_in_project_branch(views, ctx, project, output, how)?;
-    if let (TakeIn::Advanced | TakeIn::Reset, Ok(before)) = (taken.result, before) {
-        let now = Manifest::from_path(&at)?;
+    let manifests = (before, Manifest::from_path(&at));
+    if let (TakeIn::Advanced | TakeIn::Reset, (Ok(before), Ok(now))) = (taken.result, manifests) {
         for (path, entry) in before.iter_entries().filter(|(p, _)| !now.contains_repo(p)) {
             let vcs = vcs_for(entry.vcs_type);
             let left = LeftClone::of(vcs.as_ref(), views, ctx, project, path);

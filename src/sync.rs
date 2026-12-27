@@ -17529,14 +17529,34 @@ mod tests {
     }
 
     #[test]
+    fn a_left_store_names_no_file_as_hidden_that_holds_what_is_recorded() {
+        let tmp = crate::tempdir().unwrap();
+        let (ctx, store, project) = primary_with_cloned_store(tmp.path());
+        for name in ["same", "skipped", "assumed", "absent"] {
+            commit(&store, name);
+        }
+        git(&store, &["push", "-q", "origin", "main:kept"]);
+        let hide = |flag: &str, name: &str| git(&store, &["update-index", flag, name]);
+        hide("--skip-worktree", "same");
+        hide("--skip-worktree", "skipped");
+        hide("--assume-unchanged", "assumed");
+        hide("--skip-worktree", "absent");
+        std::fs::write(store.join("skipped"), "mine").unwrap();
+        std::fs::write(store.join("assumed"), "mine").unwrap();
+        std::fs::remove_file(store.join("absent")).unwrap();
+
+        let views = crate::views::Views::new();
+        let left = LeftClone::of(git_vcs().as_ref(), &views, &ctx, &project, &dropped()).unwrap();
+
+        assert_eq!(left.holds, ["2 hidden edits (assumed, skipped)"]);
+    }
+
+    #[test]
     fn prune_dropped_repo_leaves_a_store_and_counts_what_it_alone_holds() {
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, project) = primary_with_cloned_store(tmp.path());
-        let edit = |text: &str| std::fs::write(store.join("f"), text).unwrap();
-        for text in ["once", "twice"] {
-            edit(text);
-            git(&store, &["stash", "push", "-q"]);
-        }
+        std::fs::write(store.join("f"), "aside").unwrap();
+        git(&store, &["stash", "push", "-q"]);
         git(&store, &["switch", "-qc", "wip"]);
         commit(&store, "one");
         commit(&store, "two");
@@ -17560,7 +17580,6 @@ mod tests {
             [
                 "4 commits (branch wip, edits set aside)",
                 "2 untracked files (nest/, notes)",
-                "edits set aside 2 times",
                 "clone nest: 1 commit (branch main)",
             ]
         );

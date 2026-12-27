@@ -217,9 +217,6 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// `.sample` ones a clone comes with.
     fn own_hooks(&self) -> Result<Vec<String>, VcsError>;
 
-    /// How many times edits were set aside in this store and are there still.
-    fn times_set_aside(&self) -> Result<usize, VcsError>;
-
     /// The remote that has `url`, as `seen` holds the store's remotes.
     /// Nothing is written: an absent remote comes back as the one
     /// [`StoreOps::add_remote`] would add, so a verb judges every repo before

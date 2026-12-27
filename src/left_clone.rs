@@ -169,10 +169,6 @@ fn holds_a_deletion_asks_about(
     let mut holds = own.kinds();
 
     let store = views.store_handle(vcs, clone)?;
-    match store.times_set_aside()? {
-        0 | 1 => {}
-        times => holds.push(format!("edits set aside {times} times")),
-    }
     if let Some(nested) = store.nested() {
         let inside = nested.removed_with(clone)?;
         let inside = inside.iter().map(read).filter(|held| !held.is_empty());

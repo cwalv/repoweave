@@ -50,11 +50,6 @@ impl StoreOps for GitStore {
         Ok(names)
     }
 
-    fn times_set_aside(&self) -> Result<usize, VcsError> {
-        let listed = GitVcs::run(["stash", "list", "--format=%gd"], &self.run_in())?;
-        Ok(listed.lines().count())
-    }
-
     fn view(&self) -> Result<StoreView, VcsError> {
         let mut view = GitVcs::store_view(&self.run_in())?;
         view.linked_writes = super::linked::writes(&self.common_dir)?;

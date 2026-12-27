@@ -16,13 +16,15 @@ ignored files (`.env`), your own hooks and edits hidden with `git update-index
 
 The clone now stays where it is, whatever it holds. The output says where, counts
 what in it is nowhere else and names the first few, and prints the command that
-deletes it: `rwv member remove <member> --delete`. A clone another project lists stays too, and that
-project is named in place of the command. `rwv pull` says all this now as well. The exit status is 0 also
-where the clone holds edits, over which `rwv sync` exited 1. In `--json`, `left` is a new `kind` in `members`, and a new list in
-`project` of `rwv pull`. Scripts that relied on the clone being gone have to run the command.
+deletes it: `rwv member remove <member> --delete`. A clone another project lists
+stays too, and that project is named in place of the command. `rwv pull` says all
+this now as well. The exit status is 0 also where the clone holds edits, over which
+`rwv sync` exited 1. In `--json`, `left` is a new `kind` in `members`, and a new
+list in `project` of `rwv pull`. Scripts that relied on the clone being gone have
+to run the command.
 
-`rwv member remove <member> --delete` in the primary still deletes ignored files, hooks and
-hidden edits without asking, and now names them.
+`rwv member remove <member> --delete` in the primary still deletes ignored files,
+hooks and hidden edits without asking, and now names them.
 
 ### Fixed: clearing what a killed command left no longer drops another workweave's record
 
