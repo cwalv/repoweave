@@ -92,7 +92,10 @@ next commit, and `--carried` the version a carry planned for the path.
 
 `restore <repo> <name>` puts those versions back, first keeping what stands as
 a new restore point. A path changed since the restore point was taken is left
-and named, never overwritten. `-- <paths>` narrows it to those paths,
+and named, never overwritten. `-- <paths>` narrows it to those paths, read from
+the repo's top wherever you stand: a file, or a folder for all in it. A name that
+neither the restore point nor the repo has refuses, exit 1, before anything is
+kept or written; one where nothing differs is said to have nothing to restore.
 `--next-commit` puts back the versions recorded for the next commit and leaves
 the files as they stand, `--merge` merges each version onto what stands with the
 restore point's own base, leaving a conflict as a conflict, and `--resolve`

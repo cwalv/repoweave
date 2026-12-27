@@ -19,6 +19,14 @@ pub(super) struct Told {
     pub(super) said: String,
 }
 
+impl Told {
+    /// Whether `words` were said, a folder in them with either slash.
+    fn says(&self, words: &str) -> bool {
+        let slashed = |text: &str| text.replace('\\', "/");
+        slashed(&self.said).contains(&slashed(words))
+    }
+}
+
 impl Weave {
     fn new() -> Self {
         let sb = Sandbox::new(Seed::default().history("linear"));
@@ -171,7 +179,7 @@ impl Weave {
             nest.display()
         );
         assert_eq!(told.exit, 1, "{}", told.said);
-        assert!(told.said.contains(&words), "{words}\n{}", told.said);
+        assert!(told.says(&words), "{words}\n{}", told.said);
         assert_eq!(read(nest, "z"), "mine\n", "{}", told.said);
     }
 
@@ -756,7 +764,7 @@ fn abort_puts_the_file_back_where_the_operation_brought_a_submodule() {
 
         assert_eq!(told.exit, 1, "{}", told.said);
         let words = format!("the submodule at {} has edits or new files", sub.display());
-        assert!(told.said.contains(&words), "{}", told.said);
+        assert!(told.says(&words), "{}", told.said);
         assert_eq!(read(&sub, "z"), "edited\n");
         write(&sub, ".gitignore", ".env\n");
         write(&sub, ".env", "mine\n");
