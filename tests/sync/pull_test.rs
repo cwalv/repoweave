@@ -5,13 +5,13 @@ use std::path::PathBuf;
 
 use crate::common;
 
-const MEMBER: &str = "github/example/server";
-const PROJECT: &str = "web-app";
+pub(super) const MEMBER: &str = "github/example/server";
+pub(super) const PROJECT: &str = "web-app";
 
-struct Weave {
+pub(super) struct Weave {
     _root: tempfile::TempDir,
-    parent: PathBuf,
-    primary: PathBuf,
+    pub(super) parent: PathBuf,
+    pub(super) primary: PathBuf,
     member_origin: PathBuf,
     forge: PathBuf,
     project_origin: PathBuf,
@@ -31,11 +31,11 @@ impl Weave {
         common::file_url(&self.member_origin)
     }
 
-    fn git_member(&self, args: &[&str]) -> String {
+    pub(super) fn git_member(&self, args: &[&str]) -> String {
         common::git_in(self.member(), args)
     }
 
-    fn git_project(&self, args: &[&str]) -> String {
+    pub(super) fn git_project(&self, args: &[&str]) -> String {
         common::git_in(self.project(), args)
     }
 
@@ -52,7 +52,11 @@ impl Weave {
     /// A colleague commits to the project origin's `main`: `rwv.toml`
     /// rewritten by `manifest` when given, `rwv.lock` pinning the member at
     /// `pin` when given.
-    fn forge_project_commit(&self, manifest: Option<String>, pin: Option<&str>) -> String {
+    pub(super) fn forge_project_commit(
+        &self,
+        manifest: Option<String>,
+        pin: Option<&str>,
+    ) -> String {
         let forge = &self.project_forge;
         common::git_in(forge, &["pull", "--quiet", "origin", "main"]);
         if let Some(manifest) = manifest {
@@ -77,7 +81,7 @@ impl Weave {
         )
     }
 
-    fn rwv(&self, args: &[&str]) -> std::process::Output {
+    pub(super) fn rwv(&self, args: &[&str]) -> std::process::Output {
         common::rwv()
             .args(args)
             .current_dir(&self.primary)
@@ -86,7 +90,7 @@ impl Weave {
     }
 }
 
-fn weave() -> Weave {
+pub(super) fn weave() -> Weave {
     let root = common::tempdir().expect("temp root");
     let parent = root.path().to_path_buf();
     let primary = parent.join("primary");
@@ -179,7 +183,7 @@ fn stdout(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-fn stderr(out: &std::process::Output) -> String {
+pub(super) fn stderr(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 

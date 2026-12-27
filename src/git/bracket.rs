@@ -784,9 +784,12 @@ impl Bracket {
     /// included), as [`Bracket::git`] runs one.
     pub(super) fn run(
         &mut self,
-        command: GitCommand,
+        mut command: GitCommand,
         input: Option<&[u8]>,
     ) -> Result<Output, VcsError> {
+        let on = self.marker.as_ref().and_then(|m| m.start.on.as_ref());
+        let on = on.map_or("HEAD", |branch| branch.as_str());
+        command.set_aside(format!("branch.{on}.mergeOptions"), "");
         let words = command.words();
         let dir = self.dir.clone();
         let ends = super::integrate::test_kill_marker(&dir).map(ending::At::Marked);

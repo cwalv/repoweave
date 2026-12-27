@@ -43,6 +43,7 @@ mod lock_test;
 mod lock_writers_test;
 mod log_test;
 mod member_in_an_operation_test;
+mod merge_options_test;
 mod newer_lock_history_test;
 mod newer_lock_test;
 mod phase_reentry_test;

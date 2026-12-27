@@ -260,6 +260,7 @@ fn names_a_gone_work_tree(dir: &Path) -> bool {
 
 pub(super) struct GitCommand {
     on_start: fn(&Command),
+    set_aside: Vec<(String, &'static str)>,
     stdin_set: bool,
     stdout_set: bool,
     stderr_set: bool,
@@ -292,6 +293,7 @@ impl GitCommand {
         GitCommand {
             command,
             on_start: |_| {},
+            set_aside: Vec::new(),
             stdin_set: false,
             stdout_set: false,
             stderr_set: false,
@@ -314,6 +316,12 @@ impl GitCommand {
     pub(super) fn env(&mut self, key: &str, value: &str) -> &mut GitCommand {
         self.command.env(key, value);
         self
+    }
+
+    /// Hold the setting `key` at `value` for this git and those it starts,
+    /// whatever the operator's config says.
+    pub(super) fn set_aside(&mut self, key: String, value: &'static str) {
+        self.set_aside.push((key, value));
     }
 
     pub(super) fn current_dir(&mut self, dir: impl AsRef<Path>) -> &mut GitCommand {
@@ -369,7 +377,7 @@ impl GitCommand {
 
     /// What every start goes through, once its arguments are all given.
     ///
-    /// The setting goes in the environment, so the gits git starts have it
+    /// The settings go in the environment, so the gits git starts have them
     /// too, after what the operator gives there, of which the last counts.
     fn starting(&mut self) {
         let mut words = self.command.get_args().filter_map(OsStr::to_str);
@@ -378,14 +386,18 @@ impl GitCommand {
             verb = words.nth(usize::from(verb == Some("-c")));
         }
         if !verb.is_some_and(|verb| BRINGS_OR_PUBLISHES.contains(&verb)) {
-            // A command a unit test starts inherits nothing.
-            let given = std::env::var("GIT_CONFIG_COUNT")
-                .ok()
-                .filter(|_| !cfg!(test));
-            let given: usize = given.and_then(|n| n.parse().ok()).unwrap_or(0);
-            self.env("GIT_CONFIG_COUNT", &(given + 1).to_string())
-                .env(&format!("GIT_CONFIG_KEY_{given}"), "submodule.recurse")
-                .env(&format!("GIT_CONFIG_VALUE_{given}"), "false");
+            self.set_aside("submodule.recurse".to_owned(), "false");
+        }
+        // A command a unit test starts inherits nothing.
+        let given = std::env::var("GIT_CONFIG_COUNT")
+            .ok()
+            .filter(|_| !cfg!(test));
+        let mut count: usize = given.and_then(|n| n.parse().ok()).unwrap_or(0);
+        for (key, value) in std::mem::take(&mut self.set_aside) {
+            self.env(&format!("GIT_CONFIG_KEY_{count}"), &key)
+                .env(&format!("GIT_CONFIG_VALUE_{count}"), value);
+            count += 1;
+            self.env("GIT_CONFIG_COUNT", &count.to_string());
         }
         (self.on_start)(&self.command);
     }

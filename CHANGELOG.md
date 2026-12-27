@@ -134,6 +134,15 @@ is there. The refusal `edits` `submodule behind` names the file too, and prints 
 line that would overwrite it. An ignored file the new commit has nothing in place of
 is no obstacle.
 
+### Fixed: a branch's `mergeOptions` in your git config no longer reaches rwv's merges
+
+Where your git config sets `branch.<name>.mergeOptions`, rwv's own merges took it. With
+`--squash`, `rwv pull` said it took the branch and moved nothing, the new files only
+staged, exit 0; `rwv sync`, `rwv land` and `rwv update --remote` failed where they merge.
+With `--no-commit` they stopped on a merge conflict that was none, and with `-s ours` a
+landing left the feature's files out of the target. 0.28.3 did all this too. rwv's
+merges now set it aside. The merges you type yourself still take it.
+
 ### Fixed: with git's `submodule.recurse` on, a command no longer takes your work out of a submodule
 
 Where your git config sets `submodule.recurse=true`, the git that rwv starts moved
