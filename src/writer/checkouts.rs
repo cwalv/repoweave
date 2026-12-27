@@ -534,6 +534,27 @@ mod tests {
         assert!(!member.join("made").exists());
     }
 
+    #[test]
+    fn a_module_goes_into_a_folder_of_its_name_and_back() {
+        let (_dir, weave) = made();
+        let from: [(&str, &[u8]); 1] = [("src/foo.rs", b"mod foo\n")];
+        let (at, to) = between(&weave, &from, |b| {
+            std::fs::create_dir(b.join("src/foo")).unwrap();
+            std::fs::rename(b.join("src/foo.rs"), b.join("src/foo/mod.rs")).unwrap();
+        });
+        let before = everything(&at.0);
+        brought(&weave, &at, &to);
+        assert_eq!(
+            std::fs::read(at.0.join("src/foo/mod.rs")).unwrap(),
+            b"mod foo\n"
+        );
+        assert!(!at.0.join("src/foo.rs").exists());
+        assert_eq!(status(&at.0), "");
+        undo(&weave);
+        assert_eq!(everything(&at.0), before);
+        assert!(!at.0.join("src/foo").exists());
+    }
+
     /// Git knows such an edit only by the index being no newer than the file.
     #[test]
     fn an_edit_as_long_and_as_old_as_the_text_before_is_still_seen_afterwards() {
