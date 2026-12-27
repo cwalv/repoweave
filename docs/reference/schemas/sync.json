@@ -25,11 +25,11 @@
       }
     },
     "complete": {
-      "description": "True iff the op ran its last phase and cleared its op-state, so nothing remains to `--continue` or `rwv abort`; false when a phase stopped it with its op-state held. A complete op exits 1 when `members` carries a `prune-refused` entry.",
+      "description": "True iff the op ran its last phase and cleared its op-state, so nothing remains to `--continue` or `rwv abort`; false when a phase stopped it with its op-state held. A complete op exits 3 when `members` carries a `prune-refused` entry.",
       "type": "boolean"
     },
     "members": {
-      "description": "What replay did with each member checkout its per-repo outcomes do not cover: kept, pruned, a prune that was refused, or the primary's clone of a dropped member, left where it is. Empty, not absent, when there are none. A `prune-refused` entry is a checkout left on disk that no manifest names; branch on it. The op still completes, and then exits 1.",
+      "description": "What replay did with each member checkout its per-repo outcomes do not cover: kept, pruned, a prune that was refused, or the primary's clone of a dropped member, left where it is. Empty, not absent, when there are none. A `prune-refused` entry is a checkout left on disk that no manifest names; branch on it. The op still completes, and then exits 3.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/MemberOutput"
@@ -1159,7 +1159,8 @@
           "required": [
             "absolute_path",
             "kind",
-            "path"
+            "path",
+            "went"
           ],
           "properties": {
             "absolute_path": {
@@ -1173,22 +1174,43 @@
             },
             "path": {
               "type": "string"
+            },
+            "went": {
+              "description": "What went with it and is kept nowhere, each as display text. Empty, not absent, when nothing did.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         },
         {
-          "description": "The replayed manifest no longer names this member, but removing its checkout was refused. The checkout is still on disk, and once the op relocks no manifest or lock names it. The op runs to completion and then exits 1.",
+          "description": "The replayed manifest no longer names this member, and its checkout in the workweave stays where it is, over what `holds` lists. The op runs to completion and then exits 3, or 1 where removing it `failed`.",
           "type": "object",
           "required": [
             "absolute_path",
+            "holds",
             "kind",
-            "message",
-            "path",
-            "refused"
+            "listed_by",
+            "path"
           ],
           "properties": {
             "absolute_path": {
               "$ref": "#/definitions/WirePath"
+            },
+            "failed": {
+              "description": "Why removing it failed, where nothing held it. Absent where none began.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "holds": {
+              "description": "What keeps it: what is only in it, for a clone with its remotes as last fetched, and what needs it. A remote as last fetched says nothing of its tags, so none of the clone's is listed: the deleting command asks. Each is display text, not a typed discriminant. Empty, not absent, when nothing does; not read where another project lists the member.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             },
             "kind": {
               "type": "string",
@@ -1196,26 +1218,22 @@
                 "prune-refused"
               ]
             },
-            "message": {
-              "description": "Free-form display message, the full cause chain. Not a typed discriminant.",
-              "type": "string"
+            "listed_by": {
+              "description": "The other projects here that list the member. Empty, not absent, when none does.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             },
             "path": {
               "type": "string"
             },
-            "refusal": {
-              "description": "The refusal token, resolvable with `rwv explain <token>`, when the removal was refused on a condition. Absent when it was refused on the checkout's state, which `refused` then carries, or failed without a classified refusal.",
+            "remove": {
+              "description": "The command that deletes it once nothing holds it. Absent where another project lists the member.",
               "type": [
                 "string",
                 "null"
               ]
-            },
-            "refused": {
-              "description": "Each state the checkout was judged in that refused the removal, with that state's choices; `rwv explain <axis>` serves each axis. Empty, not absent, when none was.",
-              "type": "array",
-              "items": {
-                "$ref": "#/definitions/JudgedOutput"
-              }
             }
           }
         },
@@ -1233,8 +1251,15 @@
             "absolute_path": {
               "$ref": "#/definitions/WirePath"
             },
+            "failed": {
+              "description": "Why removing it failed, where nothing held it. Absent where none began.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "holds": {
-              "description": "What the clone holds that is nowhere else, its remotes as last fetched: one entry for each kind of thing, counted, the first few named. Each is display text, not a typed discriminant. Empty, not absent, when it holds nothing alone; not read where another project lists the member.",
+              "description": "What keeps it: what is only in it, for a clone with its remotes as last fetched, and what needs it. A remote as last fetched says nothing of its tags, so none of the clone's is listed: the deleting command asks. Each is display text, not a typed discriminant. Empty, not absent, when nothing does; not read where another project lists the member.",
               "type": "array",
               "items": {
                 "type": "string"
@@ -1257,7 +1282,7 @@
               "type": "string"
             },
             "remove": {
-              "description": "The command that deletes the clone. Absent where another project lists the member.",
+              "description": "The command that deletes it once nothing holds it. Absent where another project lists the member.",
               "type": [
                 "string",
                 "null"
