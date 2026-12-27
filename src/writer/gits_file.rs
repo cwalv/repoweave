@@ -73,14 +73,14 @@ impl GitsFile {
         made_from: &[u8],
         [new, was, old]: [&Path; 3],
     ) -> Result<bool, String> {
-        if text_at(&self.at)?.as_deref() != Some(made_from) {
-            return Ok(false);
-        }
         effects
             .make("keep a copy aside", |by| {
                 disk::keep_over(by, &self.at, was, old)
             })
             .map_err(|e| format!("{e:#}"))?;
+        if text_at(&self.at)?.as_deref() != Some(made_from) {
+            return Ok(false);
+        }
         effects
             .make("put it over what stood", |by| {
                 disk::put_over(by, new, &self.at)

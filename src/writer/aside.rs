@@ -202,12 +202,12 @@ impl<'s, S: Side> Swap<'s, S> {
 
     pub(super) fn on(&self, effects: &Effects<'_>) -> Result<(), String> {
         if let Some((from, to)) = self.over() {
-            self.is_still(from)?;
             effects
                 .make("keep what stands aside", |by| {
                     disk::keep(by, &self.at, &self.old)
                 })
                 .map_err(|e| format!("{e:#}"))?;
+            self.is_still(from)?;
             return self.put_over(effects, to, &self.new);
         }
         if let Some(from) = self.from {
@@ -481,6 +481,37 @@ mod tests {
         assert_ne!(texts[0], texts[1]);
         assert_eq!(texts[0], texts[2]);
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn what_another_rwv_writes_there_while_this_one_runs_stays() {
+        struct Writes<F: Fn(usize, &str)>(F);
+        impl<F: Fn(usize, &str)> Watch for Writes<F> {
+            fn before(&self, n: usize, what: &str, _: &[u32]) {
+                (self.0)(n, what);
+            }
+            fn after(&self, _: usize) {}
+        }
+        for at in 1.. {
+            let (_dir, weave) = made();
+            let plan = weave.plan_of_all(&[Kind::File]);
+            let (wrote, is_put) = (Cell::new(false), Cell::new(false));
+            let watch = Writes(|n, what| {
+                is_put.set(is_put.get() || what == "put it over what stood");
+                if n == at && !is_put.get() {
+                    let other = weave.marker(Path::new("/another"));
+                    other.write(&weave.seat()).unwrap();
+                    wrote.set(true);
+                }
+            });
+            let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+            if !wrote.get() {
+                assert!(at > 10, "{at}");
+                break;
+            }
+            let stands = std::fs::read_to_string(weave.marker_file().path()).unwrap();
+            assert!(stands.contains("/another"), "effect {at}: {:?}", went.this);
+        }
     }
 
     #[cfg(unix)]

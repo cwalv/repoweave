@@ -1,10 +1,11 @@
 //! A part of a file that a person writes in too: what a change of it leads
 //! from and to is the part, and never the file around it.
 
+use super::region::EitherOf;
 use super::{Between, Bytes};
-use crate::path_spelling::CanonicalPath;
+use crate::path_spelling::{native_relative, CanonicalPath};
 use crate::vcs::ConfigFile;
-use crate::whose::change::{ConfigAt, LineAt, StoreAt, Thing};
+use crate::whose::change::{CheckoutAt, ConfigAt, LineAt, StoreAt, Thing};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -13,12 +14,13 @@ pub enum PartAt {
     Config(ConfigAt),
     /// A line of what a store has git ignore in all its checkouts.
     Excluded(LineAt),
+    Region(EitherOf),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OfPart {
-    /// Every value of a key in the order they stand, and a line where there is
-    /// one.
+    /// Every value of a key in the order they stand, a line where there is one,
+    /// and each stretch of a region.
     pub(crate) sides: Between<PartAt, Vec<Bytes>>,
     pub(crate) file: FileThen,
 }
@@ -42,29 +44,37 @@ impl PartAt {
         match self {
             Self::Config(at) => Thing::Config(at.clone()),
             Self::Excluded(at) => Thing::Line(at.clone()),
+            Self::Region(it) => Thing::Region(it.at.clone()),
         }
     }
 
-    pub(crate) fn store(&self) -> &StoreAt {
+    /// The store whose own file it is in.
+    pub(crate) fn store(&self) -> Option<&StoreAt> {
         match self {
-            Self::Config(at) => &at.store,
-            Self::Excluded(at) => &at.store,
+            Self::Config(at) => Some(&at.store),
+            Self::Excluded(at) => Some(&at.store),
+            Self::Region(_) => None,
         }
     }
 
-    pub(crate) fn in_store(mut self, store: StoreAt) -> Self {
-        match &mut self {
-            Self::Config(at) => at.store = store,
-            Self::Excluded(at) => at.store = store,
-        }
+    pub(crate) fn in_folder(mut self, spelled: &dyn Fn(PathBuf) -> PathBuf) -> Self {
+        let folder = match &mut self {
+            Self::Config(ConfigAt { store, .. }) | Self::Excluded(LineAt { store, .. }) => {
+                &mut store.0
+            }
+            Self::Region(it) => {
+                let CheckoutAt(checkout) = &mut it.at.file.checkout;
+                checkout
+            }
+        };
+        *folder = spelled(std::mem::take(folder));
         self
     }
 
     /// The one spelling of it. Git reads a key's first and last word in
     /// whatever case they are written.
     pub(super) fn named(self) -> Self {
-        let store = CanonicalPath::of(&self.store().0).into_path_buf();
-        match self.in_store(StoreAt(store)) {
+        match self.in_folder(&|at| CanonicalPath::of(&at).into_path_buf()) {
             Self::Config(mut at) => {
                 if let Some((section, rest)) = at.key.split_once('.') {
                     let (named, last) = rest.rsplit_once('.').map_or(("", rest), |(named, _)| {
@@ -80,21 +90,25 @@ impl PartAt {
     }
 
     pub(crate) fn file(&self) -> PathBuf {
-        let store = &self.store().0;
         match self {
-            Self::Config(_) => store.join("config"),
-            Self::Excluded(_) => store.join("info").join("exclude"),
+            Self::Config(at) => at.store.0.join("config"),
+            Self::Excluded(at) => at.store.0.join("info").join("exclude"),
+            Self::Region(it) => {
+                let file = &it.at.file;
+                file.checkout.0.join(native_relative(&file.path))
+            }
         }
     }
 }
 
-/// What `at` is in `file`, a copy of its own file or that itself. A link would
-/// be a file once a new text stands there.
+/// What `at` is in `file`, a copy of its own file or that itself, and `None`
+/// where somebody changed a region of rwv's. A link would be a file once a new
+/// text stands there.
 pub(crate) fn part_in(
     config: &dyn ConfigFile,
     file: &Path,
     at: &PartAt,
-) -> Result<Vec<Bytes>, String> {
+) -> Result<Option<Vec<Bytes>>, String> {
     if file.is_symlink() {
         return Err(format!(
             "{} is a link, which rwv doesn't write through",
@@ -104,7 +118,7 @@ pub(crate) fn part_in(
     match at {
         PartAt::Config(at) => {
             let values = config.values(file, &at.key);
-            values.map_err(|e| format!("{e:#}"))
+            values.map(Some).map_err(|e| format!("{e:#}"))
         }
         PartAt::Excluded(at) if at.line.is_empty() || at.line.contains(['\n', '\r']) => {
             Err(format!("{:?} is no line", at.line))
@@ -114,8 +128,9 @@ pub(crate) fn part_in(
             let stands = text
                 .split(|byte| *byte == b'\n')
                 .any(|one| says(one, &at.line));
-            Ok(line_where(stands, &at.line))
+            Ok(Some(line_where(stands, &at.line)))
         }
+        PartAt::Region(it) => it.which_in(file),
     }
 }
 

@@ -3,6 +3,7 @@
 
 use crate::manifest::RepoPath;
 use crate::vcs::{BackupName, CommitId, RawRefName, RemoteHandle, RestorePointMark};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
@@ -29,7 +30,8 @@ pub struct PathAt {
 }
 
 /// A part of a file that rwv writes while a person edits the rest.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Region {
     Managed(String),
     /// One member's entry in the lock.

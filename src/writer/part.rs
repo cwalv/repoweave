@@ -14,6 +14,7 @@ use super::aside::Aside;
 use super::gits_file::GitsFile;
 use super::{disk, Became, Run, Stands, Way};
 use crate::plan::part::{part_in, text_at, with_line, FileThen, OfPart, PartAt};
+use crate::plan::region::with_region;
 use crate::plan::Bytes;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -94,7 +95,7 @@ fn stands(at: &Path) -> Result<bool, String> {
 }
 
 impl Run<'_, '_> {
-    fn part_in(&self, file: &Path, at: &PartAt) -> Result<Vec<Bytes>, String> {
+    fn part_in(&self, file: &Path, at: &PartAt) -> Result<Option<Vec<Bytes>>, String> {
         part_in(self.writer.config, file, at)
     }
 
@@ -105,11 +106,12 @@ impl Run<'_, '_> {
             return Ok(Stands::Between);
         }
         let now = self.part_in(&whole.at, &sides.at)?;
-        let ours = stands(&whole.old)? && self.part_in(&whole.old, &sides.at)? == sides.from;
+        let ours = stands(&whole.old)?
+            && self.part_in(&whole.old, &sides.at)?.as_ref() == Some(&sides.from);
         let is_put = ours && !stands(&whole.new)?;
         Ok(match now {
-            now if now == sides.to => Stands::To { ours },
-            now if now == sides.from && !is_put => Stands::From,
+            Some(now) if now == sides.to => Stands::To { ours },
+            Some(now) if now == sides.from && !is_put => Stands::From,
             _ if ours => Stands::Beyond,
             _ => Stands::Theirs("it was changed".to_owned()),
         })
@@ -134,7 +136,7 @@ impl Run<'_, '_> {
         let mut parts = Vec::new();
         for one in &whole.parts {
             let sides = &one.1.sides;
-            if self.part_in(&whole.at, &sides.at)? == sides.from {
+            if self.part_in(&whole.at, &sides.at)?.as_ref() == Some(&sides.from) {
                 parts.push(*one);
             }
         }
@@ -165,8 +167,8 @@ impl Run<'_, '_> {
                 let (goes, comes) = sides(it, way);
                 let now = self.part_in(&whole.at, &it.sides.at)?;
                 match now {
-                    now if now == *comes => told.push((*n, Became::AlreadySo)),
-                    now if now == *goes => to_do.push((*n, *it)),
+                    Some(now) if now == *comes => told.push((*n, Became::AlreadySo)),
+                    Some(now) if now == *goes => to_do.push((*n, *it)),
                     _ if leaves_some => {
                         let why = format!("{} was changed in between", it.sides.at.thing());
                         told.push((*n, Became::Left(why)));
@@ -210,7 +212,7 @@ impl Run<'_, '_> {
             })
             .map_err(|e| format!("{e:#}"))?;
         for (_, it) in parts {
-            let (_, comes) = sides(it, way);
+            let (goes, comes) = sides(it, way);
             match &it.sides.at {
                 PartAt::Config(at) => self.effects.make("change a value in the copy", |by| {
                     let config = self.writer.config;
@@ -218,13 +220,12 @@ impl Run<'_, '_> {
                     set.map_err(|e| format!("{e:#}"))
                 })?,
                 PartAt::Excluded(at) => {
-                    let text = text_at(&whole.new)?.unwrap_or_default();
-                    let text = with_line(&text, &at.line, !comes.is_empty());
-                    self.effects
-                        .make("change a line in the copy", |by| {
-                            disk::write_copy(by, &whole.new, &text)
-                        })
-                        .map_err(|e| format!("{e:#}"))?;
+                    self.edit_copy(whole, |text| {
+                        Ok(with_line(text, &at.line, !comes.is_empty()))
+                    })?;
+                }
+                PartAt::Region(_) => {
+                    self.edit_copy(whole, |text| with_region(text, goes, comes))?;
                 }
             }
         }
@@ -235,6 +236,18 @@ impl Run<'_, '_> {
             .map_err(|e| format!("{e:#}"))?;
         let text = std::fs::read(&whole.new).map_err(|e| format!("{e:#}"))?;
         Ok(Laid { made_from, text })
+    }
+
+    fn edit_copy(
+        &self,
+        whole: &Whole<'_>,
+        edited: impl FnOnce(&[u8]) -> Result<Vec<u8>, String>,
+    ) -> Result<(), String> {
+        let text = edited(&text_at(&whole.new)?.unwrap_or_default())?;
+        let made = self.effects.make("change lines in the copy", |by| {
+            disk::write_copy(by, &whole.new, &text)
+        });
+        made.map_err(|e| format!("{e:#}"))
     }
 
     /// Whether the new text stands. Where what was taken isn't what that was
@@ -292,14 +305,16 @@ impl Run<'_, '_> {
         if let Some(file) = &whole.of_git {
             file.unlock(&self.effects);
         }
+        let is_put = matches!(disk::exists(&whole.new), Ok(false));
+        // Git's file was never taken from its place.
+        let is_a_copy = whole.of_git.is_some() && !is_put;
         let went_on = || {
-            let is_put = matches!(disk::exists(&whole.new), Ok(false));
             is_put
                 && matches!((text_at(&whole.old), text_at(&whole.was)),
                 (Ok(Some(old)), Ok(Some(was))) if old == was)
         };
         let lies = !matches!(disk::exists(&whole.old), Ok(false));
-        let stays = lies && (keeps_old || !went_on());
+        let stays = lies && !is_a_copy && (keeps_old || !went_on());
         if lies && !stays {
             let _ = self.clear_if_there(&whole.old);
         }
@@ -320,6 +335,7 @@ fn sides(it: &OfPart, way: Way) -> (&Vec<Bytes>, &Vec<Bytes>) {
 #[cfg(test)]
 mod tests {
     use crate::plan::Bytes;
+    use crate::whose::change::Thing;
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{git, plan_of, Kind, Side, Weave};
     use crate::writer::NotWritten;
@@ -344,7 +360,7 @@ mod tests {
         (dir, weave)
     }
 
-    const PARTS: [Kind; 3] = [Kind::Ref, Kind::Config, Kind::Excluded];
+    const PARTS: [Kind; 4] = [Kind::Ref, Kind::Config, Kind::Excluded, Kind::Region];
 
     #[test]
     fn a_store_never_misses_its_config_for_a_moment() {
@@ -379,22 +395,35 @@ mod tests {
 
     #[test]
     fn what_a_person_writes_beside_it_while_it_runs_stays() {
-        for at in 1.. {
+        for (at, heeds_the_lock) in (1..).flat_map(|at| [(at, true), (at, false)]) {
             let (_dir, weave) = made(&[]);
             let plan = weave.plan_of_all(&PARTS);
+            let config = weave.store("a").0.join("config");
             let (n, set, added) = (Cell::new(0), Cell::new(false), Cell::new(false));
+            let noted = Cell::new(false);
             let watch = Around(|what| {
                 n.set(n.get() + usize::from(!what.is_empty()));
                 if what.is_empty() || n.get() != at {
                     return;
                 }
-                let args = ["config", "person.k", "theirs"];
-                let mut git = crate::git::git_command_in_test();
-                let out = git.args(args).current_dir(weave.dir.join("a")).output();
-                set.set(out.unwrap().status.success());
+                if heeds_the_lock {
+                    let args = ["config", "person.k", "theirs"];
+                    let mut git = crate::git::git_command_in_test();
+                    let out = git.args(args).current_dir(weave.dir.join("a")).output();
+                    set.set(out.unwrap().status.success());
+                } else if what != "put it over what stood" {
+                    let text = std::fs::read_to_string(&config).unwrap();
+                    std::fs::write(&config, text + "[person]\n\tk = theirs\n").unwrap();
+                    set.set(true);
+                }
                 if let Ok(text) = std::fs::read_to_string(weave.excluded("b")) {
                     std::fs::write(weave.excluded("b"), format!("# theirs\n{text}")).unwrap();
                     added.set(true);
+                }
+                if let Ok(text) = std::fs::read_to_string(weave.manifest()) {
+                    let text = text.replace("\"mine\"", "\"theirs\"");
+                    std::fs::write(weave.manifest(), text).unwrap();
+                    noted.set(true);
                 }
             });
             let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
@@ -414,6 +443,8 @@ mod tests {
                 added.get(),
                 "{went}: {text}"
             );
+            let text = std::fs::read_to_string(weave.manifest()).unwrap();
+            assert_eq!(text.contains("\"theirs\""), noted.get(), "{went}: {text}");
             let sides = weave.sides_of(plan.changes());
             assert!(
                 sides.iter().all(|side| *side == Side::To),
@@ -438,6 +469,65 @@ mod tests {
         let sides = weave.sides_of(plan.changes());
         assert!(sides.iter().all(|side| *side == Side::From), "{sides:?}");
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    /// Else a run that writes in that store alone wouldn't end this one first.
+    #[test]
+    fn an_entry_says_that_it_needs_the_store_a_part_is_in() {
+        let (_dir, weave) = made(&[]);
+        for at in ["config", "line"] {
+            let plan = plan_of(&weave, |draft| match at {
+                "config" => draft.sets(weave.key("b", "made"), vec![Bytes(b"v".to_vec())]),
+                _ => draft.excludes(weave.line("b", "made/"), true),
+            });
+            let (writes, _) = weave.writer().places(&plan, &weave.typed("write")).unwrap();
+            assert!(writes.stores.contains(&weave.store("b").0), "{at}");
+            assert!(!writes.weave, "{at}");
+        }
+    }
+
+    /// Its place says which of the two it was at when somebody came.
+    #[test]
+    fn a_region_that_somebody_changed_is_left_and_named_and_never_overwritten() {
+        for (kinds, at) in [
+            (&PARTS[..], "lock what holds them"),
+            (&PARTS[3..], "lay a copy aside"),
+        ] {
+            let (_dir, weave) = made(&[]);
+            let plan = weave.plan_of_all(kinds);
+            let region = plan
+                .changes()
+                .iter()
+                .find(|it| it.thing() == Thing::Region(weave.region_at("cargo")));
+            let region = region.unwrap();
+            let done = Cell::new(false);
+            let watch = Around(|what| {
+                if what == at && !done.replace(true) {
+                    assert!(weave.disturb(region));
+                }
+            });
+            let went = weave
+                .watched(&watch)
+                .write(&plan, &weave.typed("write"))
+                .this;
+            assert!(done.get(), "{at}");
+            let said = format!("{went:?}");
+            assert!(
+                said.contains("somebody") || said.contains("changed"),
+                "{said}"
+            );
+            let text = std::fs::read_to_string(weave.manifest()).unwrap();
+            assert!(text.contains("a person's\","), "{at}: {text}");
+            let is_theirs = crate::plan::planned::<crate::vcs::CommitId>(
+                &weave.writer().snapshot(),
+                &|_, mut draft| {
+                    weave.sample(&[Kind::Region], &mut draft);
+                    Ok(crate::plan::Planned::Plan(draft))
+                },
+            );
+            let why = format!("{:?}", is_theirs.unwrap_err());
+            assert!(why.contains("somebody changed it"), "{why}");
+        }
     }
 
     #[cfg(unix)]

@@ -4,6 +4,7 @@
 
 pub mod afterwards;
 pub mod part;
+pub mod region;
 pub mod snapshot;
 
 use crate::path_spelling::native_relative;
@@ -16,6 +17,7 @@ use crate::whose::change::{
 use crate::whose::facts::Unread;
 use afterwards::{Act, Afterwards, AtRemote, Does, Ground, Sent, Tool};
 use part::{OfPart, PartAt};
+use region::EitherOf;
 use serde::{Deserialize, Serialize};
 use snapshot::{After, Relied, Snapshot};
 use std::collections::{BTreeMap, BTreeSet};
@@ -574,6 +576,15 @@ impl<C: LeadsTo> Draft<C> {
         self.leads.push(Leads::Part(PartAt::Config(at), to));
     }
 
+    /// Have each stretch say its second text where it says its first, whole
+    /// lines both. What comes or goes takes a line beside it along that stays,
+    /// by which its place is found again; alone it comes to the file's end.
+    pub fn region(&mut self, at: RegionAt, stretches: Vec<(Bytes, Bytes)>) {
+        let (from, to): (Vec<_>, Vec<_>) = stretches.into_iter().unzip();
+        let at = PartAt::Region(EitherOf::new(at, from, to.clone()));
+        self.leads.push(Leads::Part(at, to));
+    }
+
     pub fn excludes(&mut self, at: LineAt, stands: bool) {
         let to = part::line_where(stands, &at.line);
         self.leads.push(Leads::Part(PartAt::Excluded(at), to));
@@ -703,8 +714,8 @@ fn following<C: LeadsTo>(
             Change::File(it) => files.insert(snapshot::place_of(&it.sides.at.path())),
             Change::Checkout(it) => refs.insert(RefAt::Branch(it.branch.at.clone())),
             Change::Part(it) => {
-                with_parts.insert(it.sides.at.file());
-                parts.insert(it.sides.at.clone())
+                with_parts.insert(snapshot::place_of(&it.sides.at.file()));
+                parts.insert(it.sides.at.thing())
             }
         };
         let thing = change.thing();

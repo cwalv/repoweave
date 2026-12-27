@@ -10,15 +10,20 @@ pub(crate) mod sample {
     #[cfg(unix)]
     use crate::path_spelling::CanonicalPath;
     use crate::plan::afterwards::{Act, Does, Ground, Sent, Tool};
-    use crate::plan::part::{OfPart, PartAt};
+    #[cfg(unix)]
+    use crate::plan::part::OfPart;
+    use crate::plan::part::PartAt;
     use crate::plan::snapshot::Snapshot;
+    #[cfg(unix)]
+    use crate::plan::Between;
     use crate::plan::{
-        planned, Between, Bytes, Change, Content, Draft, FileAt, LeadsTo, OfCheckout, Plan, Planned,
+        planned, Bytes, Change, Content, Draft, FileAt, LeadsTo, OfCheckout, Plan, Planned,
     };
     use crate::state_file::StateFile;
     use crate::vcs::{CommitId, Place, RawRefName, RemoteHandle, Tracked, Vcs};
     use crate::whose::change::{
-        BranchAt, CheckoutAt, ConfigAt, LineAt, PathAt, RefAt, RemoteBranchAt, StoreAt,
+        BranchAt, CheckoutAt, ConfigAt, LineAt, PathAt, RefAt, Region, RegionAt, RemoteBranchAt,
+        StoreAt,
     };
     use crate::workspace::{WorkspaceContext, WorkweaveMarker};
     use crate::writer::effects::{Unwatched, Watch};
@@ -53,6 +58,7 @@ pub(crate) mod sample {
         Checkout: Change::Checkout(_),
         Config: Change::Part(OfPart { sides: Between { at: PartAt::Config(_), .. }, .. }),
         Excluded: Change::Part(OfPart { sides: Between { at: PartAt::Excluded(_), .. }, .. }),
+        Region: Change::Part(OfPart { sides: Between { at: PartAt::Region(_), .. }, .. }),
     );
     kinds!(ActKind of Does: Tool: Does::Tool(_), Remote: Does::Remote(_));
 
@@ -94,6 +100,33 @@ pub(crate) mod sample {
             ("made/deep/it", "made\n"),
             ("stays", "stays\n"),
         ],
+    ];
+
+    const MANIFEST: &str = "\
+[workspace]
+# rwv's
+members = [
+  \"a\",
+]
+exclude = [
+  \"mine\",
+]
+# rwv's
+goes = 1
+# a person's
+[next]
+next = 0
+[last]
+";
+
+    /// One changes, one goes and one comes.
+    const STRETCHES: [(&str, &str); 3] = [
+        (
+            "# rwv's\nmembers = [\n  \"a\",\n]\n",
+            "# rwv's\nmembers = [\n  \"a\",\n  \"b\",\n]\n",
+        ),
+        ("# rwv's\ngoes = 1\n# a person's\n", "# a person's\n"),
+        ("[last]\n", "[last]\n# rwv's\ncomes = 1\n"),
     ];
 
     pub(crate) const CLONES: [&str; 3] = ["a", "b", "c"];
@@ -154,6 +187,7 @@ pub(crate) mod sample {
             }
             std::fs::create_dir(weave.store("b").0.join("info")).unwrap();
             std::fs::write(weave.excluded("b"), "goes/\nstays/").unwrap();
+            std::fs::write(weave.manifest(), MANIFEST).unwrap();
             weave.mark();
             weave
         }
@@ -342,6 +376,21 @@ pub(crate) mod sample {
             StoreAt(self.dir.join(clone).join(".git"))
         }
 
+        /// A file of a person's that rwv writes parts of.
+        pub(crate) fn manifest(&self) -> PathBuf {
+            self.note("manifest")
+        }
+
+        pub(crate) fn region_at(&self, name: &str) -> RegionAt {
+            RegionAt {
+                file: PathAt {
+                    checkout: CheckoutAt(self.dir.join("notes")),
+                    path: "manifest".to_owned(),
+                },
+                region: Region::Managed(name.to_owned()),
+            }
+        }
+
         /// `a` was cloned from a template that has no such file.
         pub(crate) fn excluded(&self, clone: &str) -> PathBuf {
             self.store(clone).0.join("info/exclude")
@@ -361,13 +410,8 @@ pub(crate) mod sample {
             }
         }
 
-        /// Every value git itself finds.
         pub(crate) fn values(&self, clone: &str, key: &str) -> Vec<String> {
-            let args = ["config", "--local", "--get-all", key];
-            let mut git = git_command_in_test();
-            let out = git.args(args).current_dir(self.dir.join(clone)).output();
-            let said = String::from_utf8(out.unwrap().stdout).unwrap();
-            said.lines().map(str::to_owned).collect()
+            values_in(&self.store(clone).0, key)
         }
 
         pub(crate) fn branch(&self, clone: &str, name: &str) -> RefAt {
@@ -541,6 +585,11 @@ pub(crate) mod sample {
                         draft.excludes(self.line("b", "made/"), true);
                         draft.excludes(self.line("b", "goes/"), false);
                     }
+                    Kind::Region => {
+                        let bytes = |text: &str| Bytes(text.as_bytes().to_vec());
+                        let stretches = STRETCHES.map(|(from, to)| (bytes(from), bytes(to)));
+                        draft.region(self.region_at("cargo"), stretches.to_vec());
+                    }
                 }
             }
         }
@@ -659,6 +708,14 @@ pub(crate) mod sample {
                         out.unwrap().status.success()
                     }
                     PartAt::Excluded(_) => false,
+                    PartAt::Region(_) => {
+                        // An editor saves what it holds though the file is away.
+                        let text = std::fs::read_to_string(self.manifest());
+                        let text = text.unwrap_or_else(|_| MANIFEST.to_owned());
+                        let theirs = text.replace("  \"a\",\n", "  \"a person's\",\n");
+                        std::fs::write(self.manifest(), theirs).unwrap();
+                        true
+                    }
                 },
             }
         }
@@ -697,12 +754,25 @@ pub(crate) mod sample {
                     }
                     Change::Checkout(it) => return self.checkout_stands(it),
                     Change::Part(it) => {
-                        let clone = it.sides.at.store().0.parent().unwrap();
-                        let clone = clone.file_name().unwrap().to_str().unwrap();
                         let now = match &it.sides.at {
-                            PartAt::Config(at) => self.values(clone, &at.key),
+                            PartAt::Region(_) => {
+                                let text = std::fs::read_to_string(self.manifest());
+                                let text = text.unwrap_or_default();
+                                let is_at = |side: [&str; 3]| {
+                                    side.iter().all(|stretch| text.contains(stretch))
+                                };
+                                let [from, to] =
+                                    [STRETCHES.map(|it| it.0), STRETCHES.map(|it| it.1)];
+                                let side = match (is_at(from), is_at(to)) {
+                                    (true, false) => from,
+                                    (false, true) => to,
+                                    _ => return Side::Neither(Some(text)),
+                                };
+                                side.map(str::to_owned).to_vec()
+                            }
+                            PartAt::Config(at) => values_in(&at.store.0, &at.key),
                             PartAt::Excluded(at) => {
-                                let text = std::fs::read_to_string(self.excluded(clone));
+                                let text = std::fs::read_to_string(it.sides.at.file());
                                 let text = text.unwrap_or_default();
                                 let lines = text.lines().filter(|line| *line == at.line);
                                 lines.map(str::to_owned).collect()
@@ -791,6 +861,14 @@ pub(crate) mod sample {
                     let excluded = std::fs::read_to_string(self.excluded(clone));
                     let stands = excluded.is_ok_and(|text| text.contains("next/"));
                     draft.excludes(self.line(clone, "next/"), !stands);
+                }
+                let turns = [Bytes(b"next = 0\n".to_vec()), Bytes(b"next = 1\n".to_vec())];
+                let [zero, one] = turns;
+                let text = std::fs::read_to_string(self.manifest()).unwrap_or_default();
+                match (text.contains("next = 0\n"), text.contains("next = 1\n")) {
+                    (true, _) => draft.region(self.region_at("next"), vec![(zero, one)]),
+                    (_, true) => draft.region(self.region_at("next"), vec![(one, zero)]),
+                    _ => {}
                 }
                 let own = StateFile::OwnedDigests.in_dir(&self.seat());
                 let own = FileAt::Own(own.only_rwv_writes().unwrap());
@@ -921,6 +999,15 @@ pub(crate) mod sample {
     fn is_ours(lock: &Path) -> bool {
         lock.extension().is_some_and(|e| e == "lock")
             && std::fs::read(lock).is_ok_and(|text| text.starts_with(b"rwv "))
+    }
+
+    /// Every value git itself finds.
+    fn values_in(store: &Path, key: &str) -> Vec<String> {
+        let args = ["config", "--local", "--get-all", key];
+        let mut git = git_command_in_test();
+        let out = git.args(args).current_dir(store).output().unwrap();
+        let said = String::from_utf8(out.stdout).unwrap();
+        said.lines().map(str::to_owned).collect()
     }
 
     fn is_a_lock_of_ours(file: &Path) -> bool {

@@ -446,14 +446,25 @@ mod tests {
             }
             let writer = self.the_next_commands(at);
             let next = || {
-                self.weave.next(&writer).this?;
-                match self.plan == STORES && !self.weave.left_by_rwv().is_empty() {
-                    true => self.weave.goes_and_comes_in_the_clones(),
-                    false => Ok(()),
+                let mut went = self.weave.next(&writer);
+                let is_left = || self.plan == STORES && !self.weave.left_by_rwv().is_empty();
+                if went.this.is_ok() && is_left() {
+                    if let Err(why) = self.weave.goes_and_comes_in_the_clones() {
+                        went.this = Err(why);
+                    }
                 }
+                went
             };
             let mut tries = 0;
-            while let Err(why) = next() {
+            let mut aside = Vec::new();
+            loop {
+                let went = next();
+                let ended = went
+                    .before
+                    .into_iter()
+                    .chain(went.this.as_ref().ok().cloned().flatten());
+                aside.extend(ended.flat_map(|ended| ended.still_aside));
+                let Err(why) = went.this else { break };
                 let why = why.to_string();
                 tries += 1;
                 assert!(self.dies == Dies::GitToo && tries < 9, "{at}: {why}");
@@ -468,7 +479,11 @@ mod tests {
             let left = self.weave.left_by_git();
             let nobodys = |file: &PathBuf| self.dies == Dies::GitToo && !noted.contains(file);
             assert!(left.iter().all(nobodys), "{at}: {left:?}");
-            assert_eq!(self.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
+            let mut left = self.weave.left_by_rwv();
+            // The rest of a person's file is nowhere else once they saved
+            // another text in its place.
+            left.retain(|left| !aside.contains(&left.join("old/manifest")));
+            assert_eq!(left, Vec::<PathBuf>::new(), "{at}");
         }
 
         /// It may start in the weave or in the workweave, and is through with
@@ -867,7 +882,7 @@ mod tests {
     /// In each file of which the run writes a part.
     #[test]
     fn what_a_person_wrote_beside_it_since_the_kill_stays() {
-        let kinds = [Kind::Ref, Kind::Config, Kind::Excluded];
+        let kinds = [Kind::Ref, Kind::Config, Kind::Excluded, Kind::Region];
         storages(|template| {
             let stopped = until_through(|n| {
                 let dir = crate::tempdir().unwrap();
@@ -887,9 +902,20 @@ mod tests {
                     text.insert_str(0, "# theirs\n");
                     std::fs::write(&excluded, text).unwrap();
                 }
+                let manifest = case.weave.manifest();
+                let of_theirs = std::fs::read_to_string(&manifest);
+                let is_manifest = of_theirs.is_ok();
+                if let Ok(text) = of_theirs {
+                    let text = text.replace("\"mine\"", "\"theirs\"") + "[person]\n";
+                    std::fs::write(&manifest, format!("# theirs\n{text}")).unwrap();
+                }
                 let to_end_at = case.is_to_end_at(Side::To);
                 case.the_next_command_ends_it(&at);
                 case.ended_at(to_end_at, &at);
+                let text = std::fs::read_to_string(&manifest).unwrap();
+                for theirs in ["# theirs\n[workspace]", "\"theirs\"", "[person]\n"] {
+                    assert_eq!(text.contains(theirs), is_manifest, "{at}: {text}");
+                }
                 let text = std::fs::read_to_string(&config).unwrap();
                 assert!(text.contains("\tk = v ; theirs\n"), "{at}: {text}");
                 let text = std::fs::read_to_string(&excluded).unwrap();
@@ -993,7 +1019,7 @@ mod tests {
 
         each_by_itself!(
             Ref in refs_alone, File in files, Checkout in checkouts,
-            Config in configs, Excluded in excluded_lines
+            Config in configs, Excluded in excluded_lines, Region in regions
         );
 
         #[test]
@@ -1501,8 +1527,22 @@ mod tests {
     #[test]
     fn what_another_rwv_wrote_in_a_file_of_rwvs_own_since_the_kill_stays() {
         in_files(|template| {
-            for left in [halfway as fn(&Case) -> bool, entered_and_nothing_moved] {
+            let own_is_written = |case: &Case| {
+                let own = case.weave.marker_file();
+                let mut sides = case.changes.iter().zip(case.sides());
+                sides.any(|(change, side)| {
+                    side == Side::To && matches!(change, Change::File(it) if it.sides.at == own)
+                })
+            };
+            let lefts: [&dyn Fn(&Case) -> bool; 3] =
+                [&halfway, &entered_and_nothing_moved, &own_is_written];
+            for (n, left) in lefts.into_iter().enumerate() {
                 let (_dir, case) = killed_where(template, &all(), Dies::Rwv, left);
+                if n == 2 {
+                    let refs = |change: &&Change| Kind::of(change) == Kind::Ref;
+                    let moved = case.changes.iter().find(refs).unwrap();
+                    assert!(case.weave.disturb(moved));
+                }
                 let other = case.weave.marker(Path::new("/another"));
                 other.write(&case.weave.seat()).unwrap();
                 let ended = &case.weave.end_open().unwrap()[0];
@@ -1894,6 +1934,9 @@ mod tests {
         assert!(copied.unwrap().success());
     }
 
+    /// How many of the samples' changes are in the store `b`.
+    const IN_B: usize = 5;
+
     fn left(ended: &Ended) -> Vec<String> {
         let told = ended.told.iter().filter_map(|told| match &told.became {
             Became::Left(why) => Some(format!("{}: {why}", told.thing)),
@@ -1945,13 +1988,16 @@ mod tests {
                 let ended = &case.weave.end_open().unwrap()[0];
                 assert_eq!(ended.way, Way::On);
                 let left = left(ended);
-                assert_eq!(left.len(), 2, "{left:?}");
+                assert_eq!(left.len(), IN_B, "{left:?}");
                 assert!(left.iter().all(|left| left.contains("its store is gone")));
                 for file in locked {
                     assert!(left[0].contains(file.to_str().unwrap()), "{left:?}");
                 }
-                let in_b =
-                    |change: &Change| matches!(change, Change::Ref(it) if it.at.store().0 == b);
+                let in_b = |change: &Change| match change {
+                    Change::Ref(it) => it.at.store().0 == b,
+                    Change::Part(it) => it.sides.at.store().is_some_and(|store| store.0 == b),
+                    Change::File(_) => false,
+                };
                 let rest: Vec<Change> = case
                     .changes
                     .iter()
@@ -2085,7 +2131,7 @@ mod tests {
             assert_eq!(weave.sides_of(plan.changes()), before);
             assert_eq!(weave.entry_files().len(), 1);
             let left = left(ended);
-            assert_eq!(left.len(), if outside { 2 } else { 0 }, "{left:?}");
+            assert_eq!(left.len(), if outside { IN_B } else { 0 }, "{left:?}");
             assert!(left
                 .iter()
                 .all(|left| left.contains("lies outside this weave")));
@@ -2119,7 +2165,7 @@ mod tests {
             let writer = copy.writer();
             let kept = writer.finished(&copy.store("a")).unwrap();
             let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
-            assert_eq!(undo.left().len(), if outside { 2 } else { 0 });
+            assert_eq!(undo.left().len(), if outside { IN_B } else { 0 });
             // Git in the copy's checkout is that of the first until it's mended.
             let why = writer.write(&undo, &copy.typed("undo")).this.unwrap_err();
             assert!(matches!(why, NotWritten::Refused(_)), "{why}");

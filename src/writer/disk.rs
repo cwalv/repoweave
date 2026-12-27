@@ -255,12 +255,12 @@ pub(super) fn with_end(file: &Path, end: &str) -> PathBuf {
 /// Lay `text` at `was`, and once more at `new` to be changed there. Nobody else
 /// reads either, and a new file nobody has written in is as open as any.
 pub(super) fn lay_copy(
-    by: &Numbered,
+    _: &Numbered,
     was: &Path,
     new: &Path,
     text: Option<&[u8]>,
 ) -> std::io::Result<()> {
-    clear_copies(by, was, new)?;
+    clear_all_of(was, new)?;
     let folder = was.parent().unwrap_or(Path::new(""));
     match std::fs::create_dir(folder) {
         Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
@@ -273,8 +273,12 @@ pub(super) fn lay_copy(
     }
 }
 
-/// With what a git that was killed left at `new`, and a run at `was`.
 pub(super) fn clear_copies(_: &Numbered, was: &Path, new: &Path) -> std::io::Result<()> {
+    clear_all_of(was, new)
+}
+
+/// With what a git that was killed left at `new`, and a run at `was`.
+fn clear_all_of(was: &Path, new: &Path) -> std::io::Result<()> {
     for file in [was, new] {
         for file in [file, &with_end(file, ".lock"), &with_end(file, ".old")] {
             if exists(file)? {

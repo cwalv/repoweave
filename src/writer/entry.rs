@@ -7,13 +7,14 @@ use super::disk::FileSeen;
 use super::{Became, Way};
 use crate::plan::afterwards::{Act, AtRemote, Does, Sent, Tool};
 use crate::plan::part::{FileThen, OfPart, PartAt};
+use crate::plan::region::EitherOf;
 use crate::plan::{Between, Bytes, Change, Content, FileAt, OfCheckout, OfFile};
 use crate::state_file::OwnFile;
 use crate::vcs::{
     BackupName, CommitId, Place, Process, RawRefName, RemoteHandle, RestorePointMark,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt};
-use crate::whose::change::{ConfigAt, LineAt, RemoteBranchAt, RootAt, StoreAt};
+use crate::whose::change::{ConfigAt, LineAt, Region, RegionAt, RemoteBranchAt, RootAt, StoreAt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -210,6 +211,14 @@ enum Spelled {
         to: Vec<Bytes>,
         file: FileThen,
     },
+    Region {
+        checkout: PathBuf,
+        path: String,
+        region: Region,
+        from: Vec<Bytes>,
+        to: Vec<Bytes>,
+        file: FileThen,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -283,6 +292,14 @@ impl From<Change> for Spelled {
                     PartAt::Excluded(LineAt { store, line }) => Self::Excluded {
                         store: store.0,
                         line,
+                        from,
+                        to,
+                        file,
+                    },
+                    PartAt::Region(it) => Self::Region {
+                        checkout: it.at.file.checkout.0,
+                        path: it.at.file.path,
+                        region: it.at.region,
                         from,
                         to,
                         file,
@@ -374,6 +391,21 @@ impl From<Spelled> for Change {
             } => {
                 let store = StoreAt(store);
                 let at = PartAt::Excluded(LineAt { store, line });
+                let sides = Between { at, from, to };
+                return Self::Part(OfPart { sides, file });
+            }
+            Spelled::Region {
+                checkout,
+                path,
+                region,
+                from,
+                to,
+                file,
+            } => {
+                let checkout = CheckoutAt(checkout);
+                let of = PathAt { checkout, path };
+                let at = RegionAt { file: of, region };
+                let at = PartAt::Region(EitherOf::new(at, from.clone(), to.clone()));
                 let sides = Between { at, from, to };
                 return Self::Part(OfPart { sides, file });
             }
@@ -583,8 +615,7 @@ impl Entry {
                 Change::Checkout(it)
             }
             Change::Part(mut it) => {
-                let store = StoreAt(spelled(it.sides.at.store().0.clone()));
-                it.sides.at = it.sides.at.in_store(store);
+                it.sides.at = it.sides.at.in_folder(spelled);
                 Change::Part(it)
             }
             Change::Ref(it) => {
@@ -910,6 +941,17 @@ mod tests {
                 store: store(),
                 line: "b".to_owned(),
             }),
+            PartAt::Region(EitherOf::new(
+                RegionAt {
+                    file: PathAt {
+                        checkout: CheckoutAt(PathBuf::from("/weave/a")),
+                        path: "in/f".to_owned(),
+                    },
+                    region: Region::Pin(crate::manifest::RepoPath::new("github/x/a").unwrap()),
+                },
+                Vec::new(),
+                vec![Bytes(b"b".to_vec()), Bytes(vec![0xff])],
+            )),
         ] {
             let (from, to) = (Vec::new(), vec![Bytes(b"b".to_vec()), Bytes(vec![0xff])]);
             let sides = Between { at, from, to };
@@ -1009,7 +1051,7 @@ mod tests {
             Change::Ref(it) => it.at.store().0 == there,
             Change::File(it) => it.sides.at.path().parent() == Some(moved),
             Change::Checkout(it) => it.branch.at.store.0 == there,
-            Change::Part(it) => it.sides.at.store().0 == there,
+            Change::Part(it) => it.sides.at.file().strip_prefix(moved).is_ok(),
         }));
         assert!(read.afterwards.iter().all(|act| match &act.does {
             Does::Tool(tool) => tool.dir == moved.join("web"),

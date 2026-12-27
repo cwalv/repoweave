@@ -371,7 +371,10 @@ impl<'a> Writer<'a> {
                 Change::File(it) => Ok(self.of_another_weave(entry, &it.sides.at.path())),
                 Change::Ref(it) => self.store_out_of_reach(entry, &it.at.store().0),
                 Change::Checkout(it) => self.store_out_of_reach(entry, &it.branch.at.store.0),
-                Change::Part(it) => self.store_out_of_reach(entry, &it.sides.at.store().0),
+                Change::Part(it) => match it.sides.at.store() {
+                    Some(store) => self.store_out_of_reach(entry, &store.0),
+                    None => Ok(self.of_another_weave(entry, &it.sides.at.file())),
+                },
             };
             match why {
                 Ok(Some(why)) => left.push(Left {
@@ -399,7 +402,10 @@ impl<'a> Writer<'a> {
                 None if is_gone(it.checkout()) => Ok(Some("its folder is gone".to_owned())),
                 why => Ok(why),
             },
-            Piece::Part(it) => self.store_out_of_reach(entry, &it.sides.at.store().0),
+            Piece::Part(it) => match it.sides.at.store() {
+                Some(store) => self.store_out_of_reach(entry, &store.0),
+                None => Ok(self.of_another_weave(entry, &it.sides.at.file())),
+            },
         }
     }
 
@@ -613,7 +619,7 @@ fn store_of(change: &Change) -> Option<&StoreAt> {
     match change {
         Change::Ref(it) => Some(it.at.store()),
         Change::Checkout(it) => Some(&it.branch.at.store),
-        Change::Part(it) => Some(it.sides.at.store()),
+        Change::Part(it) => it.sides.at.store(),
         Change::File(_) => None,
     }
 }
@@ -866,7 +872,7 @@ impl Run<'_, '_> {
             Piece::Part(it) => Some((n, it)),
             _ => None,
         });
-        let parts = parts.filter(|(_, it)| !entry.head.is_elsewhere(&it.sides.at.store().0, root));
+        let parts = parts.filter(|(_, it)| !entry.head.is_elsewhere(&it.sides.at.file(), root));
         for whole in Whole::all(&Vec::from_iter(parts), entry.id()) {
             let is_left = |n: usize| matches!(became[n], Became::Left(_));
             let keeps_old = by_word || !keeps && whole.changes().any(is_left);
@@ -2143,6 +2149,10 @@ mod tests {
             include_str!("writer/checkouts.rs"),
             include_str!("writer/entry.rs"),
             include_str!("writer/effects.rs"),
+            include_str!("writer/part.rs"),
+            include_str!("writer/gits_file.rs"),
+            include_str!("plan/part.rs"),
+            include_str!("plan/region.rs"),
             include_str!("plan.rs"),
             include_str!("plan/snapshot.rs"),
         ];
@@ -2197,8 +2207,11 @@ mod tests {
                 let when = format!("{change}, before effect {at}: {went:?}");
                 assert_eq!(matches!(stands, Side::Neither(_)), did.get(), "{when}");
                 assert!(sides.iter().all(|s| *s == sides[0]), "{when}: {sides:?}");
-                let nothing = Vec::<PathBuf>::new();
-                assert_eq!(weave.left_by_rwv(), nothing, "{when}");
+                let mut left = weave.left_by_rwv();
+                if matches!(change, Change::Part(_)) {
+                    left.retain(|left| !when.contains(left.to_str().unwrap()));
+                }
+                assert_eq!(left, Vec::<PathBuf>::new(), "{when}");
             }
             assert!(at > 10);
         };
@@ -2207,6 +2220,46 @@ mod tests {
                 scope.spawn(move || disturbed(theirs));
             }
         });
+    }
+
+    /// Its commit is made on nothing's behalf before the plan leads there.
+    #[test]
+    fn a_branch_record_is_written_by_moving_the_branch_all_records_are_on() {
+        let (_dir, weave) = made(&[]);
+        let vcs = crate::git::git_vcs();
+        let project = vcs.project_store().unwrap();
+        let store = vcs.open_store(&weave.dir.join("a")).unwrap();
+        let recorded = |parents: &[CommitId], text: &str| {
+            let change = crate::vcs::FileChange {
+                path: "work.toml".to_owned(),
+                content: Some(text.into()),
+            };
+            project
+                .write_records(&store, parents, &[change], text)
+                .unwrap()
+        };
+        let at = weave.branch("a", project.records_branch());
+        let reads = || {
+            let args = ["show", "refs/heads/rwv-records:work.toml"];
+            git(&weave.dir.join("a"), &args)
+        };
+        let first = recorded(&[], "first");
+        let writes = |to: &CommitId| {
+            let plan = weave.plan(|draft| draft.moves(at.clone(), Some(to.clone())));
+            weave.writer().write(&plan, &weave.typed("write")).this
+        };
+        writes(&first).unwrap();
+        assert_eq!(reads(), "first");
+        let [second, others] =
+            ["second", "another's"].map(|text| recorded(std::slice::from_ref(&first), text));
+        let plan = weave.plan(|draft| draft.moves(at.clone(), Some(second.clone())));
+        let args = ["update-ref", "refs/heads/rwv-records", others.as_str()];
+        git(&weave.dir.join("a"), &args);
+        let went = weave.writer().write(&plan, &weave.typed("write")).this;
+        assert!(matches!(went, Err(NotWritten::Moved(_))), "{went:?}");
+        assert_eq!(reads(), "another's");
+        writes(&recorded(&[others], "second")).unwrap();
+        assert_eq!(reads(), "second");
     }
 
     #[test]
@@ -2756,13 +2809,23 @@ mod tests {
     }
 
     /// What may take minutes, while every other command goes on.
-    const LAYS: [&str; 6] = [
+    const LAYS: [&str; 7] = [
         "make a folder aside",
         "fill it",
         "lay a text aside",
         "lay the texts of a checkout aside",
         "have them on the disk",
         "have it whole",
+        "make the folder it is in",
+    ];
+
+    /// Once to see that it can be done, and again from what stands under the
+    /// claims.
+    const COPIES: [&str; 4] = [
+        "lay a copy aside",
+        "change a value in the copy",
+        "change lines in the copy",
+        "have the copy on the disk",
     ];
 
     #[test]
@@ -2774,7 +2837,8 @@ mod tests {
         let claims = || places.iter().map(|place| place.join(super::CLAIM).exists());
         let effects = Cell::new(0);
         let watch = Before(|_, what: &str| {
-            if LAYS.contains(&what) {
+            if COPIES.contains(&what) {
+            } else if LAYS.contains(&what) {
                 assert!(!claims().any(|claimed| claimed), "before {what}");
             } else if !["make the entries' folder", "claim", "release"].contains(&what) {
                 assert!(claims().all(|claimed| claimed), "before {what}");

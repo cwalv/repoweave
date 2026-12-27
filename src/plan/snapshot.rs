@@ -380,8 +380,9 @@ impl<'w> Snapshot<'w> {
         found.as_ref()?.1
     }
 
-    /// What stands of `at` in its own file: every value of a key, and a line
-    /// where there is one.
+    /// What stands of `at` in its own file: every value of a key, a line where
+    /// there is one, and the side a region is at. One that somebody changed is
+    /// theirs, and is an error here.
     pub fn part_of(&self, at: &PartAt) -> Result<Vec<Bytes>, Unread> {
         let of = at.clone().named();
         let known = self.read.borrow().parts.of(&of).cloned();
@@ -394,6 +395,7 @@ impl<'w> Snapshot<'w> {
                 false => FileThen::WasNone,
             };
             let read = part_in(self.sources.config, &file, &of);
+            let read = read.and_then(|it| it.ok_or_else(|| "somebody changed it".to_owned()));
             kept.parts
                 .take(of.clone(), read.map(|texts| Part(texts, then)));
             kept.parts.of(&of).cloned()
@@ -622,7 +624,7 @@ impl Relied {
             Self::Tip(at, _) | Self::InUse(at, _) => Some(at.store()),
             Self::Paths(_, store, ..) => Some(store),
             Self::File(..) => None,
-            Self::Part(at, _) => Some(at.store()),
+            Self::Part(at, _) => at.store(),
         }
     }
 
