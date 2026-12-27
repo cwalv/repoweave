@@ -2013,8 +2013,8 @@ fn two_rewritten() -> common::PushWorkspace {
 }
 
 /// Both members' push branches merged in, which the second stops on a
-/// conflict, and the operation aborted.
-fn merge_in_and_abort(ws: &common::PushWorkspace) {
+/// conflict, `at_the_stop` run in the first, and the operation aborted.
+fn merge_in_and_abort(ws: &common::PushWorkspace, at_the_stop: &[&[&str]]) {
     let run = |args: &[&str]| {
         let out = rwv()
             .args(args)
@@ -2028,6 +2028,9 @@ fn merge_in_and_abort(ws: &common::PushWorkspace) {
         !merged && said.contains("merge conflict in local/org/b"),
         "{said}"
     );
+    for args in at_the_stop {
+        common::git_in(ws.workspace.join("local/org/a"), args);
+    }
     let (aborted, said) = run(&["abort"]);
     assert!(aborted, "{said}");
     let log = ["log", "-g", "-2", "--format=%gs", "x"];
@@ -2038,43 +2041,52 @@ fn merge_in_and_abort(ws: &common::PushWorkspace) {
     );
 }
 
+/// Each way abort puts a branch back: through the checkout still on it, and as
+/// a ref where the checkout was left on no branch or on another.
 #[test]
 fn a_colleagues_commit_an_abort_took_back_is_still_asked_about() {
-    let ws = two_rewritten();
-    let theirs = [0, 1].map(|member| colleague_pushes_to(&ws, member, "theirs.txt"));
-    let before = push(&ws, &BOTH);
-    let before = common::cli::refused(&before, State::PushBranchForeignTip);
-    merge_in_and_abort(&ws);
+    let of_my_own: &[&str] = &["commit", "-q", "--allow-empty", "-m", "of my own"];
+    let ways: [&[&[&str]]; 5] = [
+        &[],
+        &[&["switch", "-q", "--detach"]],
+        &[&["switch", "-q", "--detach"], of_my_own],
+        &[&["switch", "-q", "-c", "side"]],
+        &[&["switch", "-q", "-c", "side"], of_my_own],
+    ];
+    for way in ways {
+        let ws = two_rewritten();
+        let theirs = [0, 1].map(|member| colleague_pushes_to(&ws, member, "theirs.txt"));
+        let before = push(&ws, &BOTH);
+        let before = common::cli::refused(&before, State::PushBranchForeignTip);
+        for (theirs, (member, _)) in theirs.iter().zip(&ws.manifest_bares) {
+            let short = &theirs[..12];
+            assert!(
+                before.contains(&format!("{short} theirs.txt (Colleague)"))
+                    && before.contains(&format!("--overwrite {member}={short}")),
+                "{before}"
+            );
+        }
 
-    let after = push(&ws, &BOTH);
+        merge_in_and_abort(&ws, way);
+        common::git_in(ws.workspace.join("local/org/a"), &["switch", "-q", "x"]);
+        let after = push(&ws, &BOTH);
 
-    let after = common::cli::refused(&after, State::PushBranchForeignTip);
-    assert_eq!(
-        after, before,
-        "the abort changes nothing about what is asked"
-    );
-    for (theirs, (member, bare)) in theirs.iter().zip(&ws.manifest_bares) {
-        let short = &theirs[..12];
-        assert!(
-            after.contains(&format!("{short} theirs.txt (Colleague)")),
-            "{after}"
-        );
-        assert!(
-            after.contains(&format!("--overwrite {member}={short}")),
-            "{after}"
-        );
-        assert_eq!(
-            &common::git_in(bare, &["rev-parse", "refs/heads/x"]),
-            theirs,
-            "nothing was overwritten"
-        );
+        let after = common::cli::refused(&after, State::PushBranchForeignTip);
+        assert_eq!(after, before, "{way:?}: the abort changes nothing about it");
+        for (theirs, (_, bare)) in theirs.iter().zip(&ws.manifest_bares) {
+            assert_eq!(
+                &common::git_in(bare, &["rev-parse", "refs/heads/x"]),
+                theirs,
+                "{way:?}: nothing was overwritten"
+            );
+        }
     }
 }
 
 #[test]
 fn an_abort_with_nothing_pushed_meanwhile_asks_about_nothing_new() {
     let ws = two_rewritten();
-    merge_in_and_abort(&ws);
+    merge_in_and_abort(&ws, &[]);
 
     let out = push(&ws, &BOTH);
 

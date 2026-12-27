@@ -12958,6 +12958,7 @@ fn plan_checkout(
             })
             .filter(|(on, _)| seen.on.branch() != Some(on))
             .map(|(name, saved)| LeftBranch {
+                key: key.clone(),
                 name,
                 saved,
                 wrote: wrote.clone(),
@@ -13227,28 +13228,30 @@ fn restore_left_branch(views: &crate::views::Views, line_at: &LineAt, tally: &mu
                     .join(", ")
             )));
         }
-        let kept = views.store_write(vcs, &at.dir, |store, _| {
-            store.keep(
-                &crate::vcs::BackupSource::Branch(branch.clone()),
-                &now,
-                None,
-            )
-        })?;
-        views.store_write(vcs, &at.dir, |store, _| {
-            Ok((
-                (),
-                store.move_branch(crate::vcs::BranchMove::Tip {
-                    branch: branch.clone(),
-                    expect: crate::vcs::Expect::Tip(now),
-                    to: left.saved.clone(),
-                    warrant: crate::vcs::MoveWarrant::Kept(kept.clone()),
-                })?,
+        let store = views.store_handle(vcs, &at.dir)?;
+        let plan = store.plan_restore(vec![crate::vcs::RestoreTarget {
+            key: left.key.clone(),
+            what: crate::vcs::RestoreWhat::Branch(branch.clone()),
+            wrote: left.wrote.clone(),
+            own_stop: None,
+        }])?;
+        let restored = views.restore(vcs, &at.dir, plan, &Default::default())?;
+        let moved_back = matches!(
+            restored.lines.first(),
+            Some((
+                _,
+                crate::vcs::LineOutcome::Done(crate::vcs::RestoreLine::MoveBack { .. })
             ))
-        })?;
-        Ok(Some(format!(
-            "'{branch}' restored to {}",
-            left.saved.short()
-        )))
+        );
+        if !moved_back {
+            return Ok(Some(format!(
+                "'{branch}' left where it is: it moved while abort ran"
+            )));
+        }
+        let said = format!("'{branch}' restored to {}", left.saved.short());
+        let kept = restored.kept.iter().map(|kept| &kept.backup().name);
+        eprintln!("{}", kept_line(at, &said, &kept.collect::<Vec<_>>()));
+        Ok(None)
     })();
     match restored {
         Ok(Some(said)) => eprintln!("  {label}: {said}"),
@@ -13330,9 +13333,10 @@ pub(crate) struct LineAt {
     left_branch: Option<LeftBranch>,
 }
 
-/// A branch a checkout's starting state stood on at `saved`, and every tip the op
-/// wrote in its repo.
+/// A branch a checkout's starting state, filed under `key`, stood on at `saved`,
+/// and every tip the op wrote in its repo.
 pub(crate) struct LeftBranch {
+    key: SavepointKey,
     name: crate::vcs::RawRefName,
     saved: CommitId,
     wrote: Vec<CommitId>,

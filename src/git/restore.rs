@@ -214,50 +214,44 @@ pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<Restore
                     (line, step)
                 }
             }
-            RestoreWhat::Branch(branch) => {
-                match view
-                    .ref_savepoints(key)
-                    .iter()
-                    .find(|s| &s.branch == branch)
-                {
-                    None => (RestoreLine::NoSavepoint, RestoreStep::Nothing),
-                    Some(saved) => {
-                        let p = GitVcs.plan_ref_restore(run_in, saved, &freed)?;
-                        let line = match &p {
-                            RefRestorePlan::Untouched => RestoreLine::Untouched,
-                            RefRestorePlan::Restore { from } if target.wrote.contains(from) => {
-                                RestoreLine::MoveBack {
-                                    from: from.clone(),
-                                    to: saved.at.clone(),
-                                }
+            RestoreWhat::Branch(branch) => match &view.saved_ref(key, branch) {
+                None => (RestoreLine::NoSavepoint, RestoreStep::Nothing),
+                Some(saved) => {
+                    let p = GitVcs.plan_ref_restore(run_in, saved, &freed)?;
+                    let line = match &p {
+                        RefRestorePlan::Untouched => RestoreLine::Untouched,
+                        RefRestorePlan::Restore { from } if target.wrote.contains(from) => {
+                            RestoreLine::MoveBack {
+                                from: from.clone(),
+                                to: saved.at.clone(),
                             }
-                            RefRestorePlan::Restore { from } => RestoreLine::Foreign {
-                                at: Some(from.clone()),
-                            },
-                            RefRestorePlan::Blocked { observed, held_at }
-                                if observed.as_ref().is_none_or(|o| target.wrote.contains(o)) =>
-                            {
-                                match held_by_busy(&busy, held_at) {
-                                    Some(by) => RestoreLine::Busy(by),
-                                    None => RestoreLine::CannotSwitchBack {
-                                        branch: branch.clone(),
-                                        held_at: held_at.clone(),
-                                    },
-                                }
+                        }
+                        RefRestorePlan::Restore { from } => RestoreLine::Foreign {
+                            at: Some(from.clone()),
+                        },
+                        RefRestorePlan::Blocked { observed, held_at }
+                            if observed.as_ref().is_none_or(|o| target.wrote.contains(o)) =>
+                        {
+                            match held_by_busy(&busy, held_at) {
+                                Some(by) => RestoreLine::Busy(by),
+                                None => RestoreLine::CannotSwitchBack {
+                                    branch: branch.clone(),
+                                    held_at: held_at.clone(),
+                                },
                             }
-                            RefRestorePlan::Blocked { observed, .. } => RestoreLine::Foreign {
-                                at: observed.clone(),
-                            },
-                        };
-                        let step = if leaves(&line) {
-                            RestoreStep::Nothing
-                        } else {
-                            RestoreStep::Branch(key.clone(), saved.clone(), p)
-                        };
-                        (line, step)
-                    }
+                        }
+                        RefRestorePlan::Blocked { observed, .. } => RestoreLine::Foreign {
+                            at: observed.clone(),
+                        },
+                    };
+                    let step = if leaves(&line) {
+                        RestoreStep::Nothing
+                    } else {
+                        RestoreStep::Branch(key.clone(), saved.clone(), p)
+                    };
+                    (line, step)
                 }
-            }
+            },
         };
         lines.push((target.what, line));
         steps.push(step);

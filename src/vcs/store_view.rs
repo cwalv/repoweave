@@ -778,6 +778,20 @@ impl StoreView {
         self.saved_checkout(key)?.0.cloned()
     }
 
+    /// Where `branch` stood when starting states were filed under `key`: as
+    /// filed for the branch itself, else for a checkout that was on it.
+    pub fn saved_ref(&self, key: &SavepointKey, branch: &RawRefName) -> Option<RefSavepoint> {
+        let filed = self.ref_savepoints(key);
+        let own = filed.into_iter().find(|saved| saved.branch == *branch);
+        own.or_else(|| match self.saved_checkout(key)? {
+            (Some(on), tip) if on == branch => Some(RefSavepoint {
+                branch: on.clone(),
+                at: tip.clone(),
+            }),
+            _ => None,
+        })
+    }
+
     /// The branches whose tips were filed under `key`.
     pub fn ref_savepoints(&self, key: &SavepointKey) -> Vec<RefSavepoint> {
         self.kept
