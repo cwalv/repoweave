@@ -1109,6 +1109,84 @@ mod tests {
         });
     }
 
+    /// The outer run waits for its hook, and the hook for what it started: were
+    /// that to wait for the outer run's claims, none would end.
+    #[test]
+    fn a_hook_that_starts_a_writing_rwv_has_it_refuse_and_the_first_goes_on() {
+        in_files(|template| {
+            let dir = crate::tempdir().unwrap();
+            let case = Case::new(template, dir.path(), Kind::ALL, Dies::Rwv);
+            let hooks = case.weave.dir.join("a/.git/hooks");
+            std::fs::create_dir_all(&hooks).unwrap();
+            let inner = case.child(Deed::Next, 0);
+            let told = inner
+                .get_envs()
+                .filter(|(name, _)| name.to_str().unwrap().starts_with("RWV_TEST_WRITER"));
+            let mut line = String::new();
+            for (name, value) in told {
+                let (name, value) = (name.to_str().unwrap(), value.unwrap());
+                line += &format!("{name}='{}' ", value.to_str().unwrap());
+            }
+            let words = std::iter::once(inner.get_program()).chain(inner.get_args());
+            for word in words {
+                line += &format!("'{}' ", word.to_str().unwrap());
+            }
+            let (said, outcome) = (dir.path().join("said"), dir.path().join(OUTCOME));
+            let script = format!(
+                "#!/bin/sh\n[ \"$1\" = prepared ] && grep -q refs/heads/moves || exit 0\n\
+                 {line} >/dev/null 2>&1\nmv '{}' '{}'\n",
+                outcome.display(),
+                said.display()
+            );
+            crate::write_executable(&hooks.join("reference-transaction"), &script);
+            let mut outer = case.child(Deed::Write, 0);
+            let mut outer = outer.stdout(std::process::Stdio::null()).spawn().unwrap();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(90);
+            while outer.try_wait().unwrap().is_none() {
+                if std::time::Instant::now() > until {
+                    outer.kill().unwrap();
+                    outer.wait().unwrap();
+                    panic!("the two wait for each other");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let said = std::fs::read_to_string(said).unwrap();
+            assert!(said.contains("a git hook started this"), "{said}");
+            assert_eq!(std::fs::read_to_string(outcome).unwrap(), "written");
+            case.all_are(&Side::To, "a hook ran rwv");
+        });
+    }
+
+    /// Left in the environment of something a hook started and nobody ended.
+    #[test]
+    fn what_a_hook_once_started_writes_when_the_rwv_it_was_told_of_has_ended() {
+        in_files(|template| {
+            let us = std::process::id();
+            for (told, refuses) in [
+                (format!("{us}"), true),
+                (format!("{us} when another began"), false),
+                ("no number".to_owned(), false),
+            ] {
+                let dir = crate::tempdir().unwrap();
+                let case = Case::new(template, dir.path(), Kind::ALL, Dies::Rwv);
+                let mut child = case.child(Deed::Next, 0);
+                assert!(child
+                    .env("RWV_WRITING", &told)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success());
+                let said = std::fs::read_to_string(dir.path().join(OUTCOME)).unwrap();
+                assert_eq!(
+                    said.contains("hook started this"),
+                    refuses,
+                    "{told}: {said}"
+                );
+                assert_eq!(said == "written", !refuses, "{told}: {said}");
+            }
+        });
+    }
+
     /// A person's command that only looks at where `back` in `b` stands, and
     /// writes in `c`.
     fn relying(weave: &Weave) -> Plan {

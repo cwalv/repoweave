@@ -1,10 +1,13 @@
 //! Where single refs stand, and what rwv's log of finished changes has.
 
 use super::{
-    answered, every_ref, failed, is_absent, is_reftable, metadata_of, output, read_failed, VcsError,
+    answered, entries_of, every_ref, failed, is_absent, is_reftable, metadata_of, output,
+    printed_path, read_failed, recorded_dir, text_of, work_tree_set, VcsError,
 };
+use crate::path_spelling::CanonicalPath;
 use crate::vcs::CommitId;
-use std::path::Path;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 /// What the ref `name` names itself, `None` where there is no such ref.
 pub(in crate::git) fn stands(store: &Path, name: &str) -> Result<Option<CommitId>, VcsError> {
@@ -46,6 +49,42 @@ pub(in crate::git) fn stands(store: &Path, name: &str) -> Result<Option<CommitId
         }
         _ => Ok(None),
     }
+}
+
+/// The folder a person's own git moves the refs of `store` from. A hook that a
+/// relative `core.hooksPath` leads to is looked for from there, and git run
+/// inside the store would ask none: the store's own checkout where it has one,
+/// though its files be gone, else the first linked to it, else the store.
+pub(in crate::git) fn where_a_person_types(store: &Path) -> Result<PathBuf, VcsError> {
+    let own = match store.file_name() == Some(OsStr::new(".git")) {
+        true => store.parent().map(Path::to_path_buf),
+        false => work_tree_set(store)?.filter(|dir| leads_to(dir, store)),
+    };
+    let mut linked = entries_of(&store.join("worktrees"))?
+        .into_iter()
+        .map(|entry| entry.path())
+        .filter_map(|record| Some((recorded_dir(&record).ok()?, record)))
+        .filter(|(dir, record)| leads_to(dir, record));
+    // Git writes an index with the first files it puts there.
+    let own_is_used = metadata_of(&store.join("index"))?.is_some();
+    Ok(match (own, linked.next()) {
+        (Some(own), None) => own,
+        (Some(own), Some(_)) if own_is_used => own,
+        (_, Some((linked, _))) => linked,
+        (None, None) => store.to_path_buf(),
+    })
+}
+
+/// Whether git run in `dir` works on `git_dir`, and on no other.
+fn leads_to(dir: &Path, git_dir: &Path) -> bool {
+    let link = text_of(&dir.join(".git")).ok().flatten();
+    let named = link
+        .as_deref()
+        .and_then(|link| link.strip_prefix("gitdir:"));
+    named.is_some_and(|named| {
+        let named = dir.join(printed_path(named.trim()));
+        CanonicalPath::of(&named) == CanonicalPath::of(git_dir)
+    })
 }
 
 /// Git answers as if there were no refs and no logs where it can't open the

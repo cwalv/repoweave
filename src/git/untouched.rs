@@ -1382,19 +1382,11 @@ fn store_holds(store: &Path) -> Result<StoreHolds, VcsError> {
     let mut view = handle.view()?;
     view.others.retain(|name, _| !is_of_one_checkout(name));
     let home = view.checkouts.iter().find(|checkout| checkout.home);
-    let args = [
-        "config",
-        "--type=path",
-        "--default=",
-        "--get",
-        "core.worktree",
-    ];
-    let set = answered(&args, &common_dir)?;
     let mut checkouts = vec![CheckoutHolds {
-        dir: match (set.trim_ascii(), home) {
-            (b"", Some(home)) => home.dir.clone(),
-            (b"", None) => common_dir.clone(),
-            (set, _) => resolved(&common_dir.join(printed_path(String::from_utf8_lossy(set)))),
+        dir: match (work_tree_set(&common_dir)?, home) {
+            (Some(set), _) => set,
+            (None, Some(home)) => home.dir.clone(),
+            (None, None) => common_dir.clone(),
         },
         tips: tips_of(home, &common_dir, &common_dir).map_err(|e| format!("{e:#}")),
         branches: branches_of(home, &common_dir),
@@ -1426,6 +1418,20 @@ fn store_holds(store: &Path) -> Result<StoreHolds, VcsError> {
         set_aside: set_aside(&common_dir, view.others.contains_key(STASH))?,
         view,
     })
+}
+
+/// The folder of the store's own files where its settings name one.
+fn work_tree_set(common_dir: &Path) -> Result<Option<PathBuf>, VcsError> {
+    let args = [
+        "config",
+        "--type=path",
+        "--default=",
+        "--get",
+        "core.worktree",
+    ];
+    let set = answered(&args, common_dir)?;
+    let set = String::from_utf8_lossy(set.trim_ascii());
+    Ok((!set.is_empty()).then(|| resolved(&common_dir.join(printed_path(set)))))
 }
 
 /// The branch a checkout is on, and those what is stopped in it moves.

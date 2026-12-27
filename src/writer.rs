@@ -24,7 +24,7 @@ use crate::whose::change::{RefAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use crate::workspace::WeaveRoot;
 use disk::FileSeen;
-use effects::{Effects, Watch};
+use effects::{Effects, Numbered, Watch};
 use entry::{Entries, Entry, Head, HeldByGit, How, Needs, Open, Unreadable, Who, Why};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -416,6 +416,13 @@ impl Run<'_, '_> {
         before: &mut Vec<Ended>,
         work: impl FnOnce(bool) -> Outcome<T>,
     ) -> Outcome<T> {
+        if let Some(rwv) = self.writer.refs.waits_for_us() {
+            return Err(refused(format!(
+                "a git hook started this, and the rwv that runs the hook (process {}) is \
+                 writing and waits for it to end",
+                rwv.pid
+            )));
+        }
         let (claims, open) = self.claim_all(writes, looks)?;
         let any = !open.is_empty();
         let done = self.end_all(open, before).and_then(|()| work(any));
@@ -514,7 +521,7 @@ impl Run<'_, '_> {
         for entry in open {
             if let Some(kept) = self.kept(&entry)? {
                 let kept_in = StoreAt(entry.kept_in);
-                ended.push(self.remove_file(kept, Ok(kept_in))?);
+                ended.push(self.remove_entry(kept, Ok(kept_in))?);
                 continue;
             }
             let mut doing = Doing {
@@ -601,9 +608,35 @@ impl Run<'_, '_> {
             .flatten()
             .collect();
         let store = StoreAt(store.to_path_buf());
-        self.effects.make("hold the commits", |by| {
-            self.writer.refs.hold(by, &store, &commits, text)
-        })
+        let refs = self.writer.refs;
+        let made = self.effects.make("make what holds the commits", |by| {
+            refs.make_hold(by, &store, &commits, text)
+        })?;
+        for id in made {
+            let ready = self.prepared("lock what holds them", |by| {
+                refs.prepare_to_hold(by, &store, &id)
+            })?;
+            self.commit("hold them", ready)?;
+        }
+        Ok(())
+    }
+
+    /// Git runs from here until it's told to commit, or let go.
+    fn prepared(
+        &self,
+        what: &str,
+        prepare: impl FnOnce(&Numbered) -> Result<Box<dyn PreparedRefs>, VcsError>,
+    ) -> Result<Box<dyn PreparedRefs>, VcsError> {
+        let ready = self.effects.make(what, prepare)?;
+        self.effects.git_runs(ready.process().pid);
+        Ok(ready)
+    }
+
+    fn commit(&self, what: &str, refs: Box<dyn PreparedRefs>) -> Result<(), VcsError> {
+        let process = refs.process().pid;
+        let done = self.effects.make(what, |by| refs.commit(by));
+        self.effects.git_ended(process);
+        done
     }
 
     /// Try `ways` in turn until one ends the entry. Where something can't be
@@ -788,13 +821,10 @@ impl Run<'_, '_> {
             let (at, moves): (Vec<usize>, Vec<RefMove>) = moves.into_iter().unzip();
             let store = StoreAt(store);
             let refs = self.writer.refs;
-            let ready = self
-                .effects
-                .make("prepare the refs", |by| {
-                    refs.prepare(by, &store, &moves, &why)
-                })
-                .map_err(|e| format!("{e:#}"))?;
-            self.effects.git_runs(ready.process().pid);
+            let ready = self.prepared("prepare the refs", |by| {
+                refs.prepare(by, &store, &moves, &why)
+            });
+            let ready = ready.map_err(|e| format!("{e:#}"))?;
             prepared.push(ready);
             of_store.push(at);
         }
@@ -969,10 +999,7 @@ impl Run<'_, '_> {
         told: &mut [Became],
     ) -> Result<(), String> {
         for at in of_store {
-            let refs = prepared.remove(0);
-            let process = refs.process().pid;
-            let moved = self.effects.make("move the refs", |by| refs.commit(by));
-            self.effects.git_ended(process);
+            let moved = self.commit("move the refs", prepared.remove(0));
             moved.map_err(|e| format!("{e:#}"))?;
             for n in at {
                 told[n] = Became::Written;
@@ -1019,7 +1046,7 @@ impl Run<'_, '_> {
             let _ = self.clear_aside(&aside);
         }
         let kept = self.keep(&entry).map(|()| StoreAt(entry.kept_in.clone()));
-        self.remove_file(entry, kept)
+        self.remove_entry(entry, kept)
     }
 
     fn others_on(&self, changes: &[Change], became: &[Became]) -> Vec<String> {
@@ -1045,7 +1072,7 @@ impl Run<'_, '_> {
         told
     }
 
-    fn remove_file(&self, entry: Entry, kept: Result<StoreAt, String>) -> Outcome<Ended> {
+    fn remove_entry(&self, entry: Entry, kept: Result<StoreAt, String>) -> Outcome<Ended> {
         let file = self.entries.file_of(entry.id());
         let removed = self
             .effects
@@ -1082,7 +1109,7 @@ impl Run<'_, '_> {
         let unread = |e| {
             stuck(
                 entry,
-                vec![format!("whether it has ended can't be read: {e}")],
+                vec![format!("whether it has ended can't be read: {e:#}")],
             )
         };
         let gone = self.writer.store_out_of_reach(entry, &entry.kept_in);
@@ -1175,6 +1202,7 @@ mod tests {
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{Change, Draft, Planned};
     use crate::vcs::CommitId;
+    use crate::whose::change::StoreAt;
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
@@ -1421,6 +1449,104 @@ mod tests {
         }
     }
 
+    /// The hook lies at a relative path, which is another folder in each: `asks`
+    /// is the one a person finds it from, and nobody asks one that isn't there.
+    #[cfg(unix)]
+    #[test]
+    fn the_hook_that_a_persons_git_asks_is_asked_for_rwv() {
+        let places = [
+            "a clone",
+            "a clone whose files are gone",
+            "a clone whose hooks are gone",
+            "a clone with another checkout linked to it",
+            "a bare one",
+            "a bare one with a checkout linked to it",
+            "one never checked out, with a checkout linked to it",
+        ];
+        for storage in crate::git::ref_storages() {
+            for place in places {
+                let (dir, weave) = made(storage);
+                let asked = dir.path().join("asked");
+                let hook = |folder: &Path, name: &str| {
+                    let hooks = folder.join(".githooks");
+                    std::fs::create_dir(&hooks).unwrap();
+                    let asked = asked.display();
+                    let script = format!(
+                        "#!/bin/sh\n[ \"$1\" = prepared ] || exit 0\n\
+                         while read -r _ _ ref; do echo \"{name} $ref\" >> '{asked}'; done\n"
+                    );
+                    crate::write_executable(&hooks.join("reference-transaction"), &script);
+                };
+                let b = weave.dir.join("b");
+                let another = dir.path().join("another");
+                let linked = dir.path().join("linked");
+                let cloned = |how: &str| {
+                    let to = [b.to_str().unwrap(), another.to_str().unwrap()];
+                    let clone = [&["clone", "-q", how], storage, &to[..]].concat();
+                    git(dir.path(), &clone);
+                    another.clone()
+                };
+                let link = |to: &Path| {
+                    let at = linked.to_str().unwrap();
+                    git(to, &["worktree", "add", "-q", "--detach", at, "main"]);
+                    hook(&linked, "linked");
+                };
+                let (store, asks) = match place {
+                    "a bare one" => {
+                        let bare = cloned("--bare");
+                        hook(&bare, "own");
+                        (bare.clone(), bare)
+                    }
+                    "a bare one with a checkout linked to it" => {
+                        let bare = cloned("--bare");
+                        link(&bare);
+                        (bare, linked.clone())
+                    }
+                    "one never checked out, with a checkout linked to it" => {
+                        let clone = cloned("--no-checkout");
+                        link(&clone);
+                        (clone.join(".git"), linked.clone())
+                    }
+                    _ => {
+                        hook(&b, "own");
+                        (b.join(".git"), b.clone())
+                    }
+                };
+                match place {
+                    "a clone whose files are gone" => std::fs::remove_file(b.join("f")).unwrap(),
+                    "a clone whose hooks are gone" => {
+                        std::fs::remove_dir_all(b.join(".githooks")).unwrap();
+                    }
+                    "a clone with another checkout linked to it" => link(&b),
+                    _ => {}
+                }
+                git(&store, &["config", "core.hooksPath", ".githooks"]);
+                let one = weave.commit("b", "one");
+                git(&asks, &["update-ref", "refs/heads/by-hand", one.as_str()]);
+                let store = StoreAt(store);
+                let by_rwv = weave.branch("b", "by-rwv").in_store(store.clone());
+                let plan = weave.plan(|draft| draft.moves(by_rwv.clone(), Some(one.clone())));
+                let mut typed = weave.typed("write");
+                typed.kept_in = store;
+                weave.writer().write(&plan, &typed).this.unwrap();
+                let asked = std::fs::read_to_string(&asked).unwrap_or_default();
+                let of = |name: &str| {
+                    let lines = asked.lines().filter_map(|line| line.split_once(' '));
+                    let of_it = lines.filter(|(_, of)| *of == name);
+                    of_it.map(|(hook, _)| hook).next()
+                };
+                let expected = match place {
+                    "a clone whose hooks are gone" => None,
+                    _ if asks == linked => Some("linked"),
+                    _ => Some("own"),
+                };
+                assert_eq!(of("refs/heads/by-hand"), expected, "{place}: {asked}");
+                assert_eq!(of("refs/heads/by-rwv"), expected, "{place}: {asked}");
+                assert_eq!(of("refs/rwv/entries/log"), expected, "{place}: {asked}");
+            }
+        }
+    }
+
     /// Whenever a person stops it, all of it is so or none.
     #[test]
     fn a_stop_leads_back_until_the_first_ref_moves_and_not_after() {
@@ -1584,7 +1710,7 @@ mod tests {
         for storage in crate::git::ref_storages() {
             let (_dir, weave) = made(storage);
             let two = weave.commit("a", "two");
-            let store = crate::whose::change::StoreAt(weave.dir.join("b/../a/.git"));
+            let store = StoreAt(weave.dir.join("b/../a/.git"));
             let again = weave.branch("a", "made").in_store(store);
             let plan = weave.plan(|draft| {
                 draft.moves(weave.branch("a", "moves"), Some(two.clone()));

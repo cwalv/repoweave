@@ -21,7 +21,7 @@ pub trait StandingRefs {
     /// The branches of `store` that stand on `commit`.
     fn branches_on(&self, store: &StoreAt, commit: &CommitId) -> Result<Vec<RefAt>, VcsError>;
 
-    /// The texts [`RefWrites::hold`] kept in `store`, the newest first, as far
+    /// The texts [`RefWrites::make_hold`] had held in `store`, the newest first, as far
     /// back as the VCS still has them by its own settings.
     fn held_texts(&self, store: &StoreAt) -> Result<Vec<String>, VcsError>;
 }
@@ -38,15 +38,24 @@ pub enum Logged {
 }
 
 pub trait RefWrites: StandingRefs {
-    /// Have `store` hold `commits`, and `text` beside them. The newest is held
-    /// by a ref, those before it by that ref's log.
-    fn hold(
+    /// Make what holds `commits` in `store`, with `text` beside them, once each
+    /// that this answers is held by [`prepare_to_hold`](Self::prepare_to_hold).
+    fn make_hold(
         &self,
         by: &Numbered,
         store: &StoreAt,
         commits: &BTreeSet<CommitId>,
         text: &str,
-    ) -> Result<(), VcsError>;
+    ) -> Result<Vec<CommitId>, VcsError>;
+
+    /// Have the VCS lock the one ref of rwv's own that is to stand on `id`. The
+    /// one held last is held by that ref, those before it by its log.
+    fn prepare_to_hold(
+        &self,
+        by: &Numbered,
+        store: &StoreAt,
+        id: &CommitId,
+    ) -> Result<Box<dyn PreparedRefs>, VcsError>;
 
     /// Have the VCS lock every ref in `moves`, find each where its move says it
     /// is, and ask whoever may refuse. `why` goes into the log of each ref,
@@ -61,6 +70,10 @@ pub trait RefWrites: StandingRefs {
 
     /// Whether `process`, which ran on this machine, runs no more.
     fn ended(&self, process: &Process) -> bool;
+
+    /// The rwv that moves refs right now and waits for this process, which a
+    /// hook of the VCS's started.
+    fn waits_for_us(&self) -> Option<Process>;
 }
 
 /// A process of the VCS, told from any later one that gets its number where the

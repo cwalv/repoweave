@@ -82,14 +82,15 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git/ref_writes.rs",
         pattern: "\"update-ref\"",
-        count: 2,
+        count: 1,
         callers: &[],
-        justification: "(1) log_as_held: moves rwv's own refs/rwv/entries/log, \
-            whose log holds every commit an entry goes from or to, before any \
-            of them is left. (2) the transaction that moves an entry's refs, \
-            each by compare-and-swap from the tip the entry names, so a ref \
-            moved since refuses before anything is written; the tip it leaves \
-            is held by (1), and the entry's plan reversed takes it back.",
+        justification: "the one transaction refs are moved by. It moves rwv's \
+            own refs/rwv/entries/log, whose log holds every commit an entry \
+            goes from or to, before any of them is left. And it moves an \
+            entry's refs, each by compare-and-swap from the tip the entry \
+            names, so a ref moved since refuses before anything is written; \
+            the tip it leaves is held by that log, and the entry's plan \
+            reversed takes it back.",
     },
     Allowed {
         file: "writer/disk.rs",

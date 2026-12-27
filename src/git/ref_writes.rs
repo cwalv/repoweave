@@ -79,19 +79,20 @@ impl RefWrites for GitVcs {
     /// A commit with every one of `commits` as a parent holds them all by one
     /// ref. A tag has no place among a commit's parents, so the log alone holds
     /// it, with the commit it names held as any.
-    fn hold(
+    fn make_hold(
         &self,
         _: &Numbered,
         store: &StoreAt,
         commits: &BTreeSet<CommitId>,
         text: &str,
-    ) -> Result<(), VcsError> {
+    ) -> Result<Vec<CommitId>, VcsError> {
         let store = &store.0;
         let mut parents = Vec::new();
+        let mut held = Vec::new();
         for (id, kind) in refs::kinds(store, &commits.iter().collect::<Vec<_>>())? {
             match kind.as_deref() {
                 Some("commit") => parents.push(id),
-                Some(_) => log_as_held(store, &id)?,
+                Some(_) => held.push(id),
                 None => {
                     return Err(VcsError::NotInStore {
                         repo: store.clone(),
@@ -114,7 +115,19 @@ impl RefWrites for GitVcs {
         commit.push_str(&format!("\n{text}\n"));
         let args = ["hash-object", "-t", "commit", "-w", "--stdin"];
         let made = GitVcs::run_with_stdin(args, store, commit.as_bytes())?;
-        log_as_held(store, &super::records::commit_id(&made, &args, store)?)
+        held.push(super::records::commit_id(&made, &args, store)?);
+        Ok(held)
+    }
+
+    fn prepare_to_hold(
+        &self,
+        _: &Numbered,
+        store: &StoreAt,
+        id: &CommitId,
+    ) -> Result<Box<dyn PreparedRefs>, VcsError> {
+        let log = log_of_entries();
+        let update = format!("update {log}\0{id}\0\0");
+        prepared(store, &[log], update, "rwv", &FALLBACK_IDENTITY)
     }
 
     fn prepare(
@@ -124,31 +137,24 @@ impl RefWrites for GitVcs {
         moves: &[RefMove],
         why: &str,
     ) -> Result<Box<dyn PreparedRefs>, VcsError> {
-        let store = store.0.clone();
-        let mut input = b"start\0".to_vec();
+        let mut updates = String::new();
         for one in moves {
             let name = spelled(&one.at);
             if name.contains('\0') {
-                return Err(VcsError::unreadable(&store, format!("{name:?} is no ref")));
+                return Err(VcsError::unreadable(
+                    &store.0,
+                    format!("{name:?} is no ref"),
+                ));
             }
-            let line = match (&one.from, &one.to) {
+            updates += &match (&one.from, &one.to) {
                 (Some(from), Some(to)) => format!("update {name}\0{to}\0{from}\0"),
                 (None, Some(to)) => format!("create {name}\0{to}\0"),
                 (Some(from), None) => format!("delete {name}\0{from}\0"),
                 (None, None) => format!("verify {name}\0\0"),
             };
-            input.extend_from_slice(line.as_bytes());
         }
-        input.extend_from_slice(b"prepare\0");
         let names: Vec<_> = moves.iter().map(|one| spelled(&one.at)).collect();
-        let removes = moves.iter().any(|one| one.to.is_none());
-        let locks = locks_of(&store, &names, removes);
-        let mut transaction = Transaction::start(store, why, locks)?;
-        transaction.say(&input)?;
-        transaction.hears("start: ok")?;
-        transaction.hears("prepare: ok")?;
-        transaction.files = standing(&transaction.locks);
-        Ok(Box::new(transaction))
+        prepared(store, &names, updates, why, &[])
     }
 
     fn ended(&self, process: &Process) -> bool {
@@ -156,38 +162,36 @@ impl RefWrites for GitVcs {
         let another = |born: &String| process_birth(process.pid).as_ref() != Some(born);
         liveness::holder_is_gone(&numbered) || process.born.as_ref().is_some_and(another)
     }
+
+    /// Whatever a hook left running in the background has it in its environment
+    /// for good, so one that has ended waits for nobody.
+    fn waits_for_us(&self) -> Option<Process> {
+        let told = std::env::var("RWV_WRITING").ok()?;
+        let (pid, born) = told.split_once(' ').unwrap_or((&told, ""));
+        let process = Process {
+            pid: pid.parse().ok()?,
+            born: Some(born.to_owned()).filter(|born| !born.is_empty()),
+        };
+        (!self.ended(&process)).then_some(process)
+    }
 }
 
-fn log_as_held(store: &Path, id: &CommitId) -> Result<(), VcsError> {
-    let log = log_of_entries();
-    let args = [
-        "update-ref",
-        "--create-reflog",
-        "-m",
-        "rwv",
-        &log,
-        id.as_str(),
-    ];
-    let mut git = git_command();
-    for (key, value) in FALLBACK_IDENTITY {
-        git.env(key, value);
-    }
-    let out = git
-        .args(args)
-        .current_dir(store)
-        .output()
-        .map_err(|e| VcsError::io(format!("failed to run git {args:?}"), e))?;
-    match out.status.success() {
-        true => Ok(()),
-        false => Err(super::records::failed(
-            &args,
-            store,
-            beside_what_stands(
-                &String::from_utf8_lossy(&out.stderr),
-                &locks_of(store, std::slice::from_ref(&log), false),
-            ),
-        )),
-    }
+/// `updates` prepared by a git that has locked the refs `names`.
+fn prepared(
+    store: &StoreAt,
+    names: &[String],
+    updates: String,
+    why: &str,
+    identity: &[(&str, &str)],
+) -> Result<Box<dyn PreparedRefs>, VcsError> {
+    let removes = updates.split('\0').any(|word| word.starts_with("delete "));
+    let locks = locks_of(&store.0, names, removes);
+    let mut transaction = Transaction::start(store.0.clone(), why, locks, identity)?;
+    transaction.say(format!("start\0{updates}prepare\0").as_bytes())?;
+    transaction.hears("start: ok")?;
+    transaction.hears("prepare: ok")?;
+    transaction.files = standing(&transaction.locks);
+    Ok(Box::new(transaction))
 }
 
 /// What git said, with those of `locks` that stand where it would make its own:
@@ -250,14 +254,26 @@ const ARGS: [&str; 7] = [
 ];
 
 impl Transaction {
-    fn start(store: PathBuf, why: &str, locks: Vec<PathBuf>) -> Result<Self, VcsError> {
+    fn start(
+        store: PathBuf,
+        why: &str,
+        locks: Vec<PathBuf>,
+        identity: &[(&str, &str)],
+    ) -> Result<Self, VcsError> {
         let failed = |e| VcsError::io(format!("failed to run git {ARGS:?}"), e);
         let complaints = tempfile::tempfile().map_err(failed)?;
         let mut args = ARGS;
         args[6] = why;
-        let mut git = git_command()
+        let us = std::process::id();
+        let us = format!("{us} {}", process_birth(us).unwrap_or_default());
+        let mut git = git_command();
+        for (key, value) in identity {
+            git.env(key, value);
+        }
+        let mut git = git
             .args(args)
-            .current_dir(&store)
+            .env("RWV_WRITING", &us)
+            .current_dir(refs::where_a_person_types(&store)?)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(complaints.try_clone().map_err(failed)?.into())
