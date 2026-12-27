@@ -115,35 +115,35 @@ The others follow.
 | `drift left in place` | land again once nothing else is changing the checkout: the landing reads it afresh and refreshes what still holds the old tip | VCS action (git: `git -C <checkout> status`); `rwv land` | here | a refresh writes only paths that still hold the old tip's content |
 | `drift left in place` | refresh again once nothing else is changing the checkout: doctor reads it afresh and refreshes what still holds the old tip | `rwv doctor --fix` | the checkout's workspace | a refresh writes only paths that still hold the old tip's content |
 | `drift left in place` | set aside every difference from what the checkout stands on, the edits with the move's reverse, so its files match it; take back only your own files from what was set aside afterwards | VCS action (git: `git -C <checkout> stash push`) | the checkout | what is set aside keeps every difference, edits included |
-| `drift left in place` | unmark the listed paths marked to be added with no content recorded, which leaves each an untracked file, then set aside every difference from what the checkout stands on, the edits with the move's reverse, so its files match it; take back only your own files from what was set aside afterwards | VCS action (git: `git -C <checkout> restore --staged -- "<paths>"`, `git -C <checkout> stash push`) | the checkout | unmarking leaves each file on disk; what is set aside keeps every other difference, edits included |
+| `drift left in place` | unmark the listed paths marked to be added with no content recorded, which leaves each an untracked file, then set aside every difference from what the checkout stands on, the edits with the move's reverse, so its files match it; take back only your own files from what was set aside afterwards | VCS action (git: `git -C <checkout> restore --staged -- <paths>`, `git -C <checkout> stash push`) | the checkout | unmarking leaves each file on disk; what is set aside keeps every other difference, edits included |
 | `drift left in place` | record that the checkout's files stand on its branch's tip, so every difference reads as an edit, where none of them is the branch's move reversed | `rwv doctor --fix --take-files-as-edits <checkout>` | the checkout's workspace | nothing is written to the files; a difference that is the move reversed is then judged an edit like the rest |
 | `drift left in place` | abandon the operation that stopped | `rwv abort`, against the stopped operation's workspace | here | `rwv abort` moves only what the operation moved, back to where it found it |
 | `moved and edited` | merge each listed file's edit onto the moved tip, refreshing the move's other files | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before anything is written; the VCS merges the edits as it merges local changes on a checkout, leaving a file it does not resolve conflicted |
 | `moved and edited` | set the listed files' edits aside with the VCS, each taking the moved tip's content, refreshing the move's other files | `rwv doctor --fix --set-aside-edited-drift <checkout>` | the checkout's workspace | the VCS keeps the edits, each version it records included, against the tip the files held; the report prints the command that merges them back onto the moved tip |
 | `moved and edited` | move out of the way what stands where the moved tip puts each listed path: a link or file where its directory goes, a directory or an untracked file, ignored or not, where its file goes; then merge each edit onto the moved tip | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before the merge writes anything |
-| `moved and edited` | clear the mark that tells the VCS to treat each file listed in the command as unchanged, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-assume-unchanged -- "<assumed>"`) | the checkout | nothing is written but the VCS's mark on each file |
-| `moved and edited` | clear the mark that tells the VCS to treat each file listed in the command as outside the working copy, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-skip-worktree -- "<skipped>"`) | the checkout | nothing is written but the VCS's mark on each file |
+| `moved and edited` | clear the mark that tells the VCS to treat each file listed in the command as unchanged, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-assume-unchanged -- <assumed>`) | the checkout | nothing is written but the VCS's mark on each file |
+| `moved and edited` | clear the mark that tells the VCS to treat each file listed in the command as outside the working copy, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-skip-worktree -- <skipped>`) | the checkout | nothing is written but the VCS's mark on each file |
 | `moved and edited` | clear what the VCS says stopped it, quoted in the subject, then merge again | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before the merge writes anything |
-| `unresolved` | resolve each conflicted file, then mark it resolved | VCS action (git: `git -C <checkout> add -- "<paths>"`) | the checkout | nothing is written but what you write |
+| `unresolved` | resolve each conflicted file, then mark it resolved | VCS action (git: `git -C <checkout> add -- <paths>`) | the checkout | nothing is written but what you write |
 | `set back` | merge each listed file's edit onto the moved tip, refreshing the move's other files | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before anything is written; the VCS merges the edits as it merges local changes on a checkout, leaving a file it does not resolve conflicted |
 | `set back` | set the listed files' edits aside with the VCS, each taking the moved tip's content, refreshing the move's other files | `rwv doctor --fix --set-aside-edited-drift <checkout>` | the checkout's workspace | the VCS keeps the edits, each version it records included, against the tip the files held; the report prints the command that merges them back onto the moved tip |
-| `set back` | drop what the VCS records for each listed path, each staying in the working copy, then merge again | VCS action (git: `git -C <checkout> restore --staged -- "<paths>"`); `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the restore point taken before the merge holds each recorded version; dropping the record writes nothing to the working copy |
+| `set back` | drop what the VCS records for each listed path, each staying in the working copy, then merge again | VCS action (git: `git -C <checkout> restore --staged -- <paths>`); `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the restore point taken before the merge holds each recorded version; dropping the record writes nothing to the working copy |
 | `set back` | move out of the way what stands where the moved tip puts each listed path: a link or file where its directory goes, a directory or an untracked file, ignored or not, where its file goes; then merge each edit onto the moved tip | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before the merge writes anything |
 | `set back` | once no VCS process is running in the checkout, remove the lock on the VCS's record of the checkout a killed one left, named in the subject, then merge again | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the lock holds no work; the restore point taken before the merge holds every edit |
 | `set back` | check the branch it left, named in the subject, out of the other checkout the subject names, then merge again | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | nothing here is written until the merge, which keeps a restore point first |
 | `set back` | create the branch it left, named in the subject, again at the tip it should hold, then merge again | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | nothing here is written until the merge, which keeps a restore point first |
 | `set back` | clear what the VCS says stopped it, quoted in the subject, then merge again | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before the merge writes anything |
-| `set back` | clear the mark that tells the VCS to treat each file listed in the command as unchanged, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-assume-unchanged -- "<assumed>"`) | the checkout | nothing is written but the VCS's mark on each file |
-| `set back` | clear the mark that tells the VCS to treat each file listed in the command as outside the working copy, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-skip-worktree -- "<skipped>"`) | the checkout | nothing is written but the VCS's mark on each file |
+| `set back` | clear the mark that tells the VCS to treat each file listed in the command as unchanged, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-assume-unchanged -- <assumed>`) | the checkout | nothing is written but the VCS's mark on each file |
+| `set back` | clear the mark that tells the VCS to treat each file listed in the command as outside the working copy, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-skip-worktree -- <skipped>`) | the checkout | nothing is written but the VCS's mark on each file |
 | `set back` | merge back the edits the newest set-aside kept, named last in the subject, once the checkout stands on its branch; any earlier one named there is taken back the same way, with its own id, once what the one taken back before it brought back is recorded | `rwv restore-point restore <m> <set-aside> --merge` | the checkout | the set-aside record stays until you drop it |
 | `carry interrupted` | merge each listed file's edit onto the moved tip, refreshing the move's other files | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before anything is written; the VCS merges the edits as it merges local changes on a checkout, leaving a file it does not resolve conflicted |
 | `carry interrupted` | put the checkout back as the carry's restore point, named in the subject, holds it: set back, off its branch, with the edits it held before the carry | `rwv restore-point restore <m> <restore-point> --whole` | the checkout's workspace | what stands is kept as a new restore point before anything is put back |
-| `submodule behind` | move each submodule named to the commit its member records | VCS action (git: `git -C <checkout> submodule update --checkout -- "<paths>"`) | the checkout | the recorded commit, or a branch, a tag or a remote's copy in its store or the canonical clone's copy of it, holds the commit it stood at |
+| `submodule behind` | move each submodule named to the commit its member records | VCS action (git: `git -C <checkout> submodule update --checkout -- <paths>`) | the checkout | the recorded commit, or a branch, a tag or a remote's copy in its store or the canonical clone's copy of it, holds the commit it stood at |
 | `submodule behind`, for `rwv workweave delete` | C13: commit your edits, or set them aside | `rwv workweave delete <ww> --project <project> --discard-uncommitted` | the primary | both keep edits |
 | `submodule at another commit` | finish or abandon the operation in progress in the submodule first | VCS action (git: `git -C <submodule> status`) | the checkout | nothing moves the submodule until it ends |
-| `submodule at another commit` | put the submodule's commits that no branch or tag holds on a branch, and publish it | VCS action (git: `git -C <submodule> branch "<branch>" "<sha>"`, `git -C <submodule> push -u "<remote>" "<branch>"`) | the checkout | the branch holds them |
-| `submodule at another commit` | move each submodule named to the commit its member records | VCS action (git: `git -C <checkout> submodule update --checkout -- "<paths>"`) | the checkout | the recorded commit, or a branch, a tag or a remote's copy in its store or the canonical clone's copy of it, holds the commit it stood at |
-| `submodule at another commit` | record in the member, in place of the commit it records now, the one each submodule named stands at, and publish that one from the submodule: no other clone can check it out before | VCS action (git: `git -C <checkout> commit -m <message> -- "<ahead>"`) | the checkout | the submodule stays on its commit, and the member's commit names it; until it is published, only this checkout has it |
+| `submodule at another commit` | put the submodule's commits that no branch or tag holds on a branch, and publish it | VCS action (git: `git -C <submodule> branch <branch> <sha>`, `git -C <submodule> push -u <remote> <branch>`) | the checkout | the branch holds them |
+| `submodule at another commit` | move each submodule named to the commit its member records | VCS action (git: `git -C <checkout> submodule update --checkout -- <paths>`) | the checkout | the recorded commit, or a branch, a tag or a remote's copy in its store or the canonical clone's copy of it, holds the commit it stood at |
+| `submodule at another commit` | record in the member, in place of the commit it records now, the one each submodule named stands at, and publish that one from the submodule: no other clone can check it out before | VCS action (git: `git -C <checkout> commit -m <message> -- <ahead>`) | the checkout | the submodule stays on its commit, and the member's commit names it; until it is published, only this checkout has it |
 | `submodule at another commit`, for `rwv workweave delete` | C13: commit your edits, or set them aside | `rwv workweave delete <ww> --project <project> --discard-uncommitted` | the primary | both keep edits |
 | `mid-operation` | C32: finish or abandon the operation in progress first | VCS action (git: `git -C <checkout> status`) | the checkout | rwv moves nothing until it ends |
 | `mid-operation`, for `rwv workweave delete` | abandon the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> rebase --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
@@ -157,18 +157,18 @@ The others follow.
 | `rwv.toml or rwv.lock uncommitted` | C5: record it: the lock, and `rwv.toml` as it stands | `rwv lock --commit` | a workspace with the branch checked out | records only |
 | `rwv.toml or rwv.lock uncommitted`, for `rwv switch` | C30: return the project repo to a branch, or start one carrying the edits | `rwv branch create <W> --target <T>`; `rwv branch create <W> --declared` | here | moves only what alignment moves |
 | `rwv.toml or rwv.lock uncommitted`, for `rwv branch create` | C30: return the project repo to a branch, or start one carrying the edits | `rwv branch create <W> --target <T>`; `rwv branch create <W> --declared` | here | moves only what alignment moves |
-| `lock unresolved` | mark each conflicted path resolved once it holds what you mean | VCS action (git: `git -C <checkout> add -- "<paths>"`) | the checkout | marks the working files resolved as they stand; the operation is still in progress |
+| `lock unresolved` | mark each conflicted path resolved once it holds what you mean | VCS action (git: `git -C <checkout> add -- <paths>`) | the checkout | marks the working files resolved as they stand; the operation is still in progress |
 | `lock unresolved` | let the operation that stopped go on, committing what you marked resolved | the stopped operation's `--continue` | here | it stops again while any path is conflicted |
 | `lock unresolved` | abandon the operation that stopped | `rwv abort`, against the stopped operation's workspace | here | `rwv abort` moves only what the operation moved, back to where it found it |
 | `lock unresolved` | C32: finish or abandon the operation in progress first | VCS action (git: `git -C <checkout> status`) | the checkout | rwv moves nothing until it ends |
-| `commit mid-operation` | mark each conflicted path resolved once it holds what you mean | VCS action (git: `git -C <checkout> add -- "<paths>"`) | the checkout | marks the working files resolved as they stand; the operation is still in progress |
+| `commit mid-operation` | mark each conflicted path resolved once it holds what you mean | VCS action (git: `git -C <checkout> add -- <paths>`) | the checkout | marks the working files resolved as they stand; the operation is still in progress |
 | `commit mid-operation` | take one side for every `rwv.toml` entry both sides changed differently, and write the merge of both sides, marked resolved | the stopped operation's `--continue --keep yours` | here | it writes only over `rwv.toml` as the stop left it; one edited since, or reading as another manifest, is refused, not replaced |
 | `commit mid-operation` | take one side for every `rwv.toml` entry both sides changed differently, and write the merge of both sides, marked resolved | the stopped operation's `--continue --keep incoming` | here | it writes only over `rwv.toml` as the stop left it; one edited since, or reading as another manifest, is refused, not replaced |
 | `commit mid-operation` | let the operation that stopped go on, committing what you marked resolved | the stopped operation's `--continue` | here | it stops again while any path is conflicted |
 | `commit mid-operation` | abandon the operation that stopped | `rwv abort`, against the stopped operation's workspace | here | `rwv abort` moves only what the operation moved, back to where it found it |
 | `commit mid-operation` | C32: finish or abandon the operation in progress first | VCS action (git: `git -C <checkout> status`) | the checkout | rwv moves nothing until it ends |
 | `replay differs` | keep the text merge as the VCS made it | the stopped operation's `--continue --keep text-merge` | here | writes nothing; the text merge is not judged again in this operation |
-| `replay differs` | edit rwv.toml into what you mean and mark it resolved, then continue | VCS action (git: `git -C <checkout> add -- "<paths>"`); the stopped operation's `--continue` | the checkout | the resolved file is taken whole and not judged again |
+| `replay differs` | edit rwv.toml into what you mean and mark it resolved, then continue | VCS action (git: `git -C <checkout> add -- <paths>`); the stopped operation's `--continue` | the checkout | the resolved file is taken whole and not judged again |
 | `replay differs` | abandon the operation that stopped | `rwv abort`, against the stopped operation's workspace | here | `rwv abort` moves only what the operation moved, back to where it found it |
 
 **Where this sits.** [Destructive operations](../explanation/destructive-operations.md); [Sync semantics](../explanation/joints/sync-semantics.md).
@@ -194,7 +194,7 @@ The others follow.
 | `in another workspace` | C16: free the other checkout | `rwv workweave delete <ww> --project <project>` | the primary | removal refuses over edits |
 | `in another workspace`, for `rwv switch` | C16: free the other checkout | `rwv workweave create <new> --detach <W>` | here | removal refuses over edits |
 | `in another workspace`, for `rwv workweave create` | C16: free the other checkout | `rwv workweave create <new> --detach <W>` | here | removal refuses over edits |
-| `in a raw linked checkout` | C16: free the other checkout | VCS action (git: `git -C <checkout> worktree remove "<worktree>"`) | the checkout | removal refuses over edits |
+| `in a raw linked checkout` | C16: free the other checkout | VCS action (git: `git -C <checkout> worktree remove <worktree>`) | the checkout | removal refuses over edits |
 
 **Where this sits.** [Clone topology](../explanation/joints/clone-topology.md).
 
@@ -230,8 +230,8 @@ The others follow.
 | `diverged`, for `rwv push` | republish rwv's own rebase over the push branch it rewrote | `rwv push --overwrite <repo>` | here | leased to the push branch's tip, which the `rebased` restore point holds; the restore point goes once the push lands |
 | `diverged`, for `rwv sync` | republish rwv's own rebase over the push branch it rewrote | `rwv push --overwrite <repo>` | here | leased to the push branch's tip, which the `rebased` restore point holds; the restore point goes once the push lands |
 | `diverged`, for `rwv update --remote` | C3: take the incoming; yours is kept in a restore point | then `rwv update --remote --reset-to-upstream <repo> --commit` | any workspace | restore point first |
-| `diverged`, for `rwv update --remote` | C15: copy these commits onto `<b>` | VCS action (git: `git -C "<b-checkout>" cherry-pick -x "<ids>"`); then `rwv lock --commit`; then `rwv update --remote --reset-to-upstream <repo> --commit` | where `<b>` is checked out | a copy adds only |
-| `diverged`, for `rwv update --remote` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push "<r>" <sha>:refs/heads/<name>`); then `rwv update --remote --reset-to-upstream <repo> --commit` | any workspace | creates or fast-forwards |
+| `diverged`, for `rwv update --remote` | C15: copy these commits onto `<b>` | VCS action (git: `git -C <b-checkout> cherry-pick -x <ids>`); then `rwv lock --commit`; then `rwv update --remote --reset-to-upstream <repo> --commit` | where `<b>` is checked out | a copy adds only |
+| `diverged`, for `rwv update --remote` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`); then `rwv update --remote --reset-to-upstream <repo> --commit` | any workspace | creates or fast-forwards |
 | `behind` | C1: take in the incoming commits | `rwv pull` | any workspace | fast-forward only |
 | `behind` | C1: take in the incoming commits | `rwv update --remote --repo <m>` | any workspace | fast-forward only |
 | `ahead` | C7: publish it | `rwv push` | here | adds only |
@@ -242,7 +242,7 @@ The others follow.
 | `gone` | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
 | `gone` | C9: delete what is landed | `rwv branch delete <W> --discard-unlanded` | a workspace where `<W>` is not checked out | deletes only what is landed elsewhere; local only |
 | `gone` | C7: publish it | `rwv push --repo <m>` | here | adds only |
-| `foreign upstream` | stop `<b>` taking in from the branch of another name | VCS action (git: `git -C <checkout> branch --unset-upstream "<b>"`) | any workspace | config only |
+| `foreign upstream` | stop `<b>` taking in from the branch of another name | VCS action (git: `git -C <checkout> branch --unset-upstream <b>`) | any workspace | config only |
 | `foreign tip` | C2: merge yours and the incoming, the incoming first (commits it dropped come back, unless only its rewrite held them) | `rwv pull --merge-upstream` | a workspace with the branch checked out | a merge discards nothing; never across lineages; `rwv abort` undoes it |
 | `foreign tip` | C2: merge yours and the incoming, the incoming first (commits it dropped come back, unless only its rewrite held them) | `rwv update --remote --merge-upstream --repo <m> --commit` | a workspace with the branch checked out | a merge discards nothing; never across lineages; `rwv abort` undoes it |
 | `foreign tip` | replace the push branch, the listed commits with it | `rwv push --overwrite <repo>=<sha>` | here | runs only while the push branch is at the commit named, which a restore point keeps here |
@@ -277,13 +277,13 @@ The others follow.
 | `taken`, for `rwv workweave create` | use another name | — | here | nothing changes |
 | `taken`, for `rwv workweave create` | name another directory with `--dir` | — | here | nothing changes |
 | `taken`, for `rwv workweave create` | C9: delete what is landed | `rwv workweave delete <ww> --project <project>` | the primary | deletes only what is landed elsewhere; local only |
-| `taken`, for `rwv member set-url` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
-| `taken`, for `rwv fetch` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
-| `taken`, for `rwv pull` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
-| `taken`, for `rwv restore-point prune` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
-| `taken`, for `rwv member add` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
-| `taken`, for `rwv update` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
-| `taken`, for `rwv init` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
+| `taken`, for `rwv member set-url` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| `taken`, for `rwv fetch` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| `taken`, for `rwv pull` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| `taken`, for `rwv restore-point prune` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| `taken`, for `rwv member add` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| `taken`, for `rwv update` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| `taken`, for `rwv init` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | `exists`, for `rwv workweave create` | use another name | — | here | nothing changes |
 | `exists`, for `rwv branch create` | use another name | — | here | nothing changes |
 | `exists`, for `rwv branch create` | open it | `rwv switch <W>` | here | moves only what alignment moves |
@@ -294,9 +294,9 @@ The others follow.
 | `a revision` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 | `no-such-branch` | C33: look for what may be published but not yet fetched | `rwv fetch` | any workspace | downloads only |
 | `no-such-branch` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b> --new` | a workspace with the branch checked out | re-pins by name, restore point kept |
-| `no-such-branch` | C18: start `<m>`'s `<b>` at a commit you choose | VCS action (git: `git -C <checkout> branch "<name>" "<sha>"`); then `rwv update` | any workspace | creates only |
-| `no-such-branch`, for `rwv switch` | C24: look at it without a weave branch | VCS action (git: `git -C <checkout> switch --detach "<r>/<b>"`) | any workspace | the commit left holds nothing unpreserved |
-| `no-such-branch`, for `rwv switch` | C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch "<name>" "<sha>"`); then `rwv update` | any workspace | the branch holds the work before anything moves |
+| `no-such-branch` | C18: start `<m>`'s `<b>` at a commit you choose | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | creates only |
+| `no-such-branch`, for `rwv switch` | C24: look at it without a weave branch | VCS action (git: `git -C <checkout> switch --detach <r>/<b>`) | any workspace | the commit left holds nothing unpreserved |
+| `no-such-branch`, for `rwv switch` | C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | the branch holds the work before anything moves |
 | `reserved` | C10: name it, or adopt the remote branch you name | `rwv branch rename <new>` | here | renames or links only |
 | `reserved`, for `rwv member set-branch` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 | `reserved`, for `rwv branch create` | use another name | — | here | nothing changes |
@@ -334,8 +334,8 @@ The others follow.
 | `withheld` | C7: publish it | `rwv push` | here | adds only |
 | `withheld` | C7: publish it | `rwv push --repo <m>` | here | adds only |
 | `withheld` | C7: publish it | `rwv push --branch <target>` | any workspace | adds only |
-| `withheld` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push "<r>" <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
-| `withheld` | set the remote this repo publishes to | VCS action (git: `git -C <checkout> config remote.pushDefault "<r>"`) | any workspace | config only |
+| `withheld` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
+| `withheld` | set the remote this repo publishes to | VCS action (git: `git -C <checkout> config remote.pushDefault <r>`) | any workspace | config only |
 | `no pin` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | `target unpublished` | C7: publish it | `rwv push --branch <target>` | any workspace | adds only |
 | `target unpublished` | C10: name it, or adopt the remote branch you name | `rwv branch rename <new>` | here | renames or links only |
@@ -511,9 +511,9 @@ The others follow.
 |---|---|---|---|---|
 | `mainline` | C38: pick it against the parent you name, or with no `-m` where it is no merge | `rwv cherry-pick <rev> -m <n>` | here | ports only |
 | `mainline` | C38: pick it against the parent you name, or with no `-m` where it is no merge | `rwv cherry-pick <rev>` | here | ports only |
-| `merge in range` | C15: copy these commits onto `<b>` | VCS action (git: `git -C <checkout> cherry-pick -m 1 "<ids>"`); then rerun with `--except <m>` | where `<b>` is checked out | a copy adds only |
-| `merge in range` | C26: merge `<pin>` in as a merge commit | VCS action (git: `git -C <checkout> merge --no-ff "<pin>"`); then rerun with `--except <m>` | the checkout | a merge adds only |
-| `backward` | C39: undo these commits on `<b>` by new commits | VCS action (git: `git -C <checkout> revert "<ids>"`); then rerun with `--except <m>` | where `<b>` is checked out | a revert adds only |
+| `merge in range` | C15: copy these commits onto `<b>` | VCS action (git: `git -C <checkout> cherry-pick -m 1 <ids>`); then rerun with `--except <m>` | where `<b>` is checked out | a copy adds only |
+| `merge in range` | C26: merge `<pin>` in as a merge commit | VCS action (git: `git -C <checkout> merge --no-ff <pin>`); then rerun with `--except <m>` | the checkout | a merge adds only |
+| `backward` | C39: undo these commits on `<b>` by new commits | VCS action (git: `git -C <checkout> revert <ids>`); then rerun with `--except <m>` | where `<b>` is checked out | a revert adds only |
 | `backward` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit`; then rerun with `--except <m>` | here | re-pins by name; restore point for a checkout on no branch |
 | `not listed` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member add <url> --role <role>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 | `not listed` | C40: leave `<m>` out of the pick, recording it as it stands | rerun with `--except <m>` | here | records its tip forward only |
@@ -560,7 +560,7 @@ there.
 | land again once nothing else is changing the checkout: the landing reads it afresh and refreshes what still holds the old tip | VCS action (git: `git -C <checkout> status`); `rwv land` | here | a refresh writes only paths that still hold the old tip's content |
 | refresh again once nothing else is changing the checkout: doctor reads it afresh and refreshes what still holds the old tip | `rwv doctor --fix` | the checkout's workspace | a refresh writes only paths that still hold the old tip's content |
 | set aside every difference from what the checkout stands on, the edits with the move's reverse, so its files match it; take back only your own files from what was set aside afterwards | VCS action (git: `git -C <checkout> stash push`) | the checkout | what is set aside keeps every difference, edits included |
-| unmark the listed paths marked to be added with no content recorded, which leaves each an untracked file, then set aside every difference from what the checkout stands on, the edits with the move's reverse, so its files match it; take back only your own files from what was set aside afterwards | VCS action (git: `git -C <checkout> restore --staged -- "<paths>"`, `git -C <checkout> stash push`) | the checkout | unmarking leaves each file on disk; what is set aside keeps every other difference, edits included |
+| unmark the listed paths marked to be added with no content recorded, which leaves each an untracked file, then set aside every difference from what the checkout stands on, the edits with the move's reverse, so its files match it; take back only your own files from what was set aside afterwards | VCS action (git: `git -C <checkout> restore --staged -- <paths>`, `git -C <checkout> stash push`) | the checkout | unmarking leaves each file on disk; what is set aside keeps every other difference, edits included |
 | record that the checkout's files stand on its branch's tip, so every difference reads as an edit, where none of them is the branch's move reversed | `rwv doctor --fix --take-files-as-edits <checkout>` | the checkout's workspace | nothing is written to the files; a difference that is the move reversed is then judged an edit like the rest |
 | abandon the operation that stopped | `rwv abort`, against the stopped operation's workspace | here | `rwv abort` moves only what the operation moved, back to where it found it |
 
@@ -577,8 +577,8 @@ there.
 | merge each listed file's edit onto the moved tip, refreshing the move's other files | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before anything is written; the VCS merges the edits as it merges local changes on a checkout, leaving a file it does not resolve conflicted |
 | set the listed files' edits aside with the VCS, each taking the moved tip's content, refreshing the move's other files | `rwv doctor --fix --set-aside-edited-drift <checkout>` | the checkout's workspace | the VCS keeps the edits, each version it records included, against the tip the files held; the report prints the command that merges them back onto the moved tip |
 | move out of the way what stands where the moved tip puts each listed path: a link or file where its directory goes, a directory or an untracked file, ignored or not, where its file goes; then merge each edit onto the moved tip | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before the merge writes anything |
-| clear the mark that tells the VCS to treat each file listed in the command as unchanged, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-assume-unchanged -- "<assumed>"`) | the checkout | nothing is written but the VCS's mark on each file |
-| clear the mark that tells the VCS to treat each file listed in the command as outside the working copy, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-skip-worktree -- "<skipped>"`) | the checkout | nothing is written but the VCS's mark on each file |
+| clear the mark that tells the VCS to treat each file listed in the command as unchanged, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-assume-unchanged -- <assumed>`) | the checkout | nothing is written but the VCS's mark on each file |
+| clear the mark that tells the VCS to treat each file listed in the command as outside the working copy, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-skip-worktree -- <skipped>`) | the checkout | nothing is written but the VCS's mark on each file |
 | clear what the VCS says stopped it, quoted in the subject, then merge again | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before the merge writes anything |
 
 ### `edits/unresolved`
@@ -591,7 +591,7 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| resolve each conflicted file, then mark it resolved | VCS action (git: `git -C <checkout> add -- "<paths>"`) | the checkout | nothing is written but what you write |
+| resolve each conflicted file, then mark it resolved | VCS action (git: `git -C <checkout> add -- <paths>`) | the checkout | nothing is written but what you write |
 
 ### `edits/set back`
 
@@ -605,14 +605,14 @@ there.
 |---|---|---|---|
 | merge each listed file's edit onto the moved tip, refreshing the move's other files | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before anything is written; the VCS merges the edits as it merges local changes on a checkout, leaving a file it does not resolve conflicted |
 | set the listed files' edits aside with the VCS, each taking the moved tip's content, refreshing the move's other files | `rwv doctor --fix --set-aside-edited-drift <checkout>` | the checkout's workspace | the VCS keeps the edits, each version it records included, against the tip the files held; the report prints the command that merges them back onto the moved tip |
-| drop what the VCS records for each listed path, each staying in the working copy, then merge again | VCS action (git: `git -C <checkout> restore --staged -- "<paths>"`); `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the restore point taken before the merge holds each recorded version; dropping the record writes nothing to the working copy |
+| drop what the VCS records for each listed path, each staying in the working copy, then merge again | VCS action (git: `git -C <checkout> restore --staged -- <paths>`); `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the restore point taken before the merge holds each recorded version; dropping the record writes nothing to the working copy |
 | move out of the way what stands where the moved tip puts each listed path: a link or file where its directory goes, a directory or an untracked file, ignored or not, where its file goes; then merge each edit onto the moved tip | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before the merge writes anything |
 | once no VCS process is running in the checkout, remove the lock on the VCS's record of the checkout a killed one left, named in the subject, then merge again | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the lock holds no work; the restore point taken before the merge holds every edit |
 | check the branch it left, named in the subject, out of the other checkout the subject names, then merge again | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | nothing here is written until the merge, which keeps a restore point first |
 | create the branch it left, named in the subject, again at the tip it should hold, then merge again | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | nothing here is written until the merge, which keeps a restore point first |
 | clear what the VCS says stopped it, quoted in the subject, then merge again | `rwv doctor --fix --merge-edited-drift <checkout>` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before the merge writes anything |
-| clear the mark that tells the VCS to treat each file listed in the command as unchanged, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-assume-unchanged -- "<assumed>"`) | the checkout | nothing is written but the VCS's mark on each file |
-| clear the mark that tells the VCS to treat each file listed in the command as outside the working copy, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-skip-worktree -- "<skipped>"`) | the checkout | nothing is written but the VCS's mark on each file |
+| clear the mark that tells the VCS to treat each file listed in the command as unchanged, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-assume-unchanged -- <assumed>`) | the checkout | nothing is written but the VCS's mark on each file |
+| clear the mark that tells the VCS to treat each file listed in the command as outside the working copy, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-skip-worktree -- <skipped>`) | the checkout | nothing is written but the VCS's mark on each file |
 | merge back the edits the newest set-aside kept, named last in the subject, once the checkout stands on its branch; any earlier one named there is taken back the same way, with its own id, once what the one taken back before it brought back is recorded | `rwv restore-point restore <m> <set-aside> --merge` | the checkout | the set-aside record stays until you drop it |
 
 ### `edits/carry interrupted`
@@ -638,7 +638,7 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| move each submodule named to the commit its member records | VCS action (git: `git -C <checkout> submodule update --checkout -- "<paths>"`) | the checkout | the recorded commit, or a branch, a tag or a remote's copy in its store or the canonical clone's copy of it, holds the commit it stood at |
+| move each submodule named to the commit its member records | VCS action (git: `git -C <checkout> submodule update --checkout -- <paths>`) | the checkout | the recorded commit, or a branch, a tag or a remote's copy in its store or the canonical clone's copy of it, holds the commit it stood at |
 | C13: commit your edits, or set them aside (for `rwv workweave delete`) | `rwv workweave delete <ww> --project <project> --discard-uncommitted` | the primary | both keep edits |
 
 ### `edits/submodule at another commit`
@@ -652,9 +652,9 @@ there.
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
 | finish or abandon the operation in progress in the submodule first | VCS action (git: `git -C <submodule> status`) | the checkout | nothing moves the submodule until it ends |
-| put the submodule's commits that no branch or tag holds on a branch, and publish it | VCS action (git: `git -C <submodule> branch "<branch>" "<sha>"`, `git -C <submodule> push -u "<remote>" "<branch>"`) | the checkout | the branch holds them |
-| move each submodule named to the commit its member records | VCS action (git: `git -C <checkout> submodule update --checkout -- "<paths>"`) | the checkout | the recorded commit, or a branch, a tag or a remote's copy in its store or the canonical clone's copy of it, holds the commit it stood at |
-| record in the member, in place of the commit it records now, the one each submodule named stands at, and publish that one from the submodule: no other clone can check it out before | VCS action (git: `git -C <checkout> commit -m <message> -- "<ahead>"`) | the checkout | the submodule stays on its commit, and the member's commit names it; until it is published, only this checkout has it |
+| put the submodule's commits that no branch or tag holds on a branch, and publish it | VCS action (git: `git -C <submodule> branch <branch> <sha>`, `git -C <submodule> push -u <remote> <branch>`) | the checkout | the branch holds them |
+| move each submodule named to the commit its member records | VCS action (git: `git -C <checkout> submodule update --checkout -- <paths>`) | the checkout | the recorded commit, or a branch, a tag or a remote's copy in its store or the canonical clone's copy of it, holds the commit it stood at |
+| record in the member, in place of the commit it records now, the one each submodule named stands at, and publish that one from the submodule: no other clone can check it out before | VCS action (git: `git -C <checkout> commit -m <message> -- <ahead>`) | the checkout | the submodule stays on its commit, and the member's commit names it; until it is published, only this checkout has it |
 | C13: commit your edits, or set them aside (for `rwv workweave delete`) | `rwv workweave delete <ww> --project <project> --discard-uncommitted` | the primary | both keep edits |
 
 ### `edits/mid-operation`
@@ -701,7 +701,7 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| mark each conflicted path resolved once it holds what you mean | VCS action (git: `git -C <checkout> add -- "<paths>"`) | the checkout | marks the working files resolved as they stand; the operation is still in progress |
+| mark each conflicted path resolved once it holds what you mean | VCS action (git: `git -C <checkout> add -- <paths>`) | the checkout | marks the working files resolved as they stand; the operation is still in progress |
 | let the operation that stopped go on, committing what you marked resolved | the stopped operation's `--continue` | here | it stops again while any path is conflicted |
 | abandon the operation that stopped | `rwv abort`, against the stopped operation's workspace | here | `rwv abort` moves only what the operation moved, back to where it found it |
 | C32: finish or abandon the operation in progress first | VCS action (git: `git -C <checkout> status`) | the checkout | rwv moves nothing until it ends |
@@ -716,7 +716,7 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| mark each conflicted path resolved once it holds what you mean | VCS action (git: `git -C <checkout> add -- "<paths>"`) | the checkout | marks the working files resolved as they stand; the operation is still in progress |
+| mark each conflicted path resolved once it holds what you mean | VCS action (git: `git -C <checkout> add -- <paths>`) | the checkout | marks the working files resolved as they stand; the operation is still in progress |
 | take one side for every `rwv.toml` entry both sides changed differently, and write the merge of both sides, marked resolved | the stopped operation's `--continue --keep yours` | here | it writes only over `rwv.toml` as the stop left it; one edited since, or reading as another manifest, is refused, not replaced |
 | take one side for every `rwv.toml` entry both sides changed differently, and write the merge of both sides, marked resolved | the stopped operation's `--continue --keep incoming` | here | it writes only over `rwv.toml` as the stop left it; one edited since, or reading as another manifest, is refused, not replaced |
 | let the operation that stopped go on, committing what you marked resolved | the stopped operation's `--continue` | here | it stops again while any path is conflicted |
@@ -734,7 +734,7 @@ there.
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
 | keep the text merge as the VCS made it | the stopped operation's `--continue --keep text-merge` | here | writes nothing; the text merge is not judged again in this operation |
-| edit rwv.toml into what you mean and mark it resolved, then continue | VCS action (git: `git -C <checkout> add -- "<paths>"`); the stopped operation's `--continue` | the checkout | the resolved file is taken whole and not judged again |
+| edit rwv.toml into what you mean and mark it resolved, then continue | VCS action (git: `git -C <checkout> add -- <paths>`); the stopped operation's `--continue` | the checkout | the resolved file is taken whole and not judged again |
 | abandon the operation that stopped | `rwv abort`, against the stopped operation's workspace | here | `rwv abort` moves only what the operation moved, back to where it found it |
 
 ### `checkout/in another workspace`
@@ -762,7 +762,7 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| C16: free the other checkout | VCS action (git: `git -C <checkout> worktree remove "<worktree>"`) | the checkout | removal refuses over edits |
+| C16: free the other checkout | VCS action (git: `git -C <checkout> worktree remove <worktree>`) | the checkout | removal refuses over edits |
 
 ### `push-branch/diverged`
 
@@ -783,8 +783,8 @@ there.
 | republish rwv's own rebase over the push branch it rewrote (for `rwv push`) | `rwv push --overwrite <repo>` | here | leased to the push branch's tip, which the `rebased` restore point holds; the restore point goes once the push lands |
 | republish rwv's own rebase over the push branch it rewrote (for `rwv sync`) | `rwv push --overwrite <repo>` | here | leased to the push branch's tip, which the `rebased` restore point holds; the restore point goes once the push lands |
 | C3: take the incoming; yours is kept in a restore point (for `rwv update --remote`) | then `rwv update --remote --reset-to-upstream <repo> --commit` | any workspace | restore point first |
-| C15: copy these commits onto `<b>` (for `rwv update --remote`) | VCS action (git: `git -C "<b-checkout>" cherry-pick -x "<ids>"`); then `rwv lock --commit`; then `rwv update --remote --reset-to-upstream <repo> --commit` | where `<b>` is checked out | a copy adds only |
-| C27: publish this commit under a branch name you choose (for `rwv update --remote`) | VCS action (git: `git -C <checkout> push "<r>" <sha>:refs/heads/<name>`); then `rwv update --remote --reset-to-upstream <repo> --commit` | any workspace | creates or fast-forwards |
+| C15: copy these commits onto `<b>` (for `rwv update --remote`) | VCS action (git: `git -C <b-checkout> cherry-pick -x <ids>`); then `rwv lock --commit`; then `rwv update --remote --reset-to-upstream <repo> --commit` | where `<b>` is checked out | a copy adds only |
+| C27: publish this commit under a branch name you choose (for `rwv update --remote`) | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`); then `rwv update --remote --reset-to-upstream <repo> --commit` | any workspace | creates or fast-forwards |
 
 ### `push-branch/behind`
 
@@ -839,7 +839,7 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| stop `<b>` taking in from the branch of another name | VCS action (git: `git -C <checkout> branch --unset-upstream "<b>"`) | any workspace | config only |
+| stop `<b>` taking in from the branch of another name | VCS action (git: `git -C <checkout> branch --unset-upstream <b>`) | any workspace | config only |
 
 ### `push-branch/foreign tip`
 
@@ -893,9 +893,9 @@ there.
 | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 | C36: take the target's new work in first (for `rwv land`) | `rwv sync` | the workspace with that feature | by the target's setting; `rwv abort` undoes it |
 | C3: take the incoming; yours is kept in a restore point (for `rwv update`) | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
-| C27: publish this commit under a branch name you choose (for `rwv update`) | VCS action (git: `git -C <checkout> push "<r>" <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
+| C27: publish this commit under a branch name you choose (for `rwv update`) | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 | C3: take the incoming; yours is kept in a restore point (for `rwv pull`) | `rwv pull --reset-to-upstream` | a workspace with the branch checked out | restore point first |
-| C27: publish this commit under a branch name you choose (for `rwv pull`) | VCS action (git: `git -C <checkout> push "<r>" <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
+| C27: publish this commit under a branch name you choose (for `rwv pull`) | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 
 ### `pin/taken for one run`
 
@@ -926,7 +926,7 @@ there.
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
 | C19: wait until the PR lands or its branch is deleted, then rerun | — | nowhere | nothing changes |
-| C15: copy these commits onto `<b>` | VCS action (git: `git -C <checkout> cherry-pick -x "<ids>"`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
+| C15: copy these commits onto `<b>` | VCS action (git: `git -C <checkout> cherry-pick -x <ids>`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
 | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <branch>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 | C25: pin it at a commit you choose on its declared branch (for `rwv cherry-pick`) | `rwv member pin <m> <rev> --commit`; then rerun with `--except <m>` | here | re-pins by name; restore point for a checkout on no branch |
@@ -943,7 +943,7 @@ there.
 |---|---|---|---|
 | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
 | C7: publish it | `rwv push --repo <m>` | here | adds only |
-| C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push "<r>" <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
+| C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | C19: wait until the PR lands or its branch is deleted, then rerun | — | nowhere | nothing changes |
 
@@ -970,7 +970,7 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| C26: merge `<pin>` in as a merge commit | VCS action (git: `git -C <checkout> merge --no-ff "<pin>"`) | the checkout | a merge adds only |
+| C26: merge `<pin>` in as a merge commit | VCS action (git: `git -C <checkout> merge --no-ff <pin>`) | the checkout | a merge adds only |
 | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | keep this side's: take the other side in at its pin, then pin yours again (for `rwv land`) | `rwv member pin <m> <rev> --commit`; `rwv sync`; `rwv member pin <m> <pin> --commit` | a workspace with the branch checked out | re-pins by name; the pin is then this side's change alone |
 | C11: declare a branch for it, or keep, restore or port the entry's value (for `rwv land`) | `rwv member remove <m>` | a workspace with the branch checked out | re-pins by name, restore point kept |
@@ -998,7 +998,7 @@ there.
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
 | C7: publish it | `rwv push` | here | adds only |
-| C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push "<r>" <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
+| C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 
 ### `pin/held by no branch`
 
@@ -1010,7 +1010,7 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push "<r>" <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
+| C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 
 ### `protected/declared`
 
@@ -1053,13 +1053,13 @@ there.
 | use another name (for `rwv workweave create`) | — | here | nothing changes |
 | name another directory with `--dir` (for `rwv workweave create`) | — | here | nothing changes |
 | C9: delete what is landed (for `rwv workweave create`) | `rwv workweave delete <ww> --project <project>` | the primary | deletes only what is landed elsewhere; local only |
-| add a remote for `<url>`, under a name no remote has (for `rwv member set-url`) | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
-| add a remote for `<url>`, under a name no remote has (for `rwv fetch`) | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
-| add a remote for `<url>`, under a name no remote has (for `rwv pull`) | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
-| add a remote for `<url>`, under a name no remote has (for `rwv restore-point prune`) | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
-| add a remote for `<url>`, under a name no remote has (for `rwv member add`) | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
-| add a remote for `<url>`, under a name no remote has (for `rwv update`) | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
-| add a remote for `<url>`, under a name no remote has (for `rwv init`) | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
+| add a remote for `<url>`, under a name no remote has (for `rwv member set-url`) | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| add a remote for `<url>`, under a name no remote has (for `rwv fetch`) | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| add a remote for `<url>`, under a name no remote has (for `rwv pull`) | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| add a remote for `<url>`, under a name no remote has (for `rwv restore-point prune`) | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| add a remote for `<url>`, under a name no remote has (for `rwv member add`) | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| add a remote for `<url>`, under a name no remote has (for `rwv update`) | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| add a remote for `<url>`, under a name no remote has (for `rwv init`) | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 
 ### `name/exists`
 
@@ -1103,9 +1103,9 @@ there.
 |---|---|---|---|
 | C33: look for what may be published but not yet fetched | `rwv fetch` | any workspace | downloads only |
 | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b> --new` | a workspace with the branch checked out | re-pins by name, restore point kept |
-| C18: start `<m>`'s `<b>` at a commit you choose | VCS action (git: `git -C <checkout> branch "<name>" "<sha>"`); then `rwv update` | any workspace | creates only |
-| C24: look at it without a weave branch (for `rwv switch`) | VCS action (git: `git -C <checkout> switch --detach "<r>/<b>"`) | any workspace | the commit left holds nothing unpreserved |
-| C14: keep this work on a branch, then return to the expected branch (for `rwv switch`) | VCS action (git: `git -C <checkout> branch "<name>" "<sha>"`); then `rwv update` | any workspace | the branch holds the work before anything moves |
+| C18: start `<m>`'s `<b>` at a commit you choose | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | creates only |
+| C24: look at it without a weave branch (for `rwv switch`) | VCS action (git: `git -C <checkout> switch --detach <r>/<b>`) | any workspace | the commit left holds nothing unpreserved |
+| C14: keep this work on a branch, then return to the expected branch (for `rwv switch`) | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | the branch holds the work before anything moves |
 
 ### `name/reserved`
 
@@ -1176,8 +1176,8 @@ there.
 | C7: publish it | `rwv push` | here | adds only |
 | C7: publish it | `rwv push --repo <m>` | here | adds only |
 | C7: publish it | `rwv push --branch <target>` | any workspace | adds only |
-| C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push "<r>" <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
-| set the remote this repo publishes to | VCS action (git: `git -C <checkout> config remote.pushDefault "<r>"`) | any workspace | config only |
+| C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
+| set the remote this repo publishes to | VCS action (git: `git -C <checkout> config remote.pushDefault <r>`) | any workspace | config only |
 
 ### `publish/records rejected`
 
@@ -1229,7 +1229,7 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| edit rwv.toml until it parses, then mark it resolved | VCS action (git: `git -C <checkout> add -- "<paths>"`) | the checkout | marks the working file resolved as it stands; the operation is still in progress |
+| edit rwv.toml until it parses, then mark it resolved | VCS action (git: `git -C <checkout> add -- <paths>`) | the checkout | marks the working file resolved as it stands; the operation is still in progress |
 | let the operation go on with the resolved rwv.toml | the stopped operation's `--continue` | here | a merge commits it in the merge; a replay makes it part of the replayed tip; it stops again while the resolved file does not parse |
 | abandon the operation that stopped | `rwv abort`, against the stopped operation's workspace | here | `rwv abort` moves only what the operation moved, back to where it found it |
 
@@ -1591,8 +1591,8 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| C15: copy these commits onto `<b>` | VCS action (git: `git -C "<b-checkout>" cherry-pick -x "<ids>"`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
-| C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch "<name>" "<sha>"`); then `rwv update` | any workspace | the branch holds the work before anything moves |
+| C15: copy these commits onto `<b>` | VCS action (git: `git -C <b-checkout> cherry-pick -x <ids>`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
+| C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | the branch holds the work before anything moves |
 
 ### `alignment/detached with unpushed commits`
 
@@ -1604,8 +1604,8 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch "<name>" "<sha>"`); then `rwv update` | any workspace | the branch holds the work before anything moves |
-| C15: copy these commits onto `<b>` | VCS action (git: `git -C "<b-checkout>" cherry-pick -x "<ids>"`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
+| C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | the branch holds the work before anything moves |
+| C15: copy these commits onto `<b>` | VCS action (git: `git -C <b-checkout> cherry-pick -x <ids>`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
 
 ### `alignment/project moved`
 
@@ -1642,7 +1642,7 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch "<name>" "<sha>"`); then `rwv switch <b>` | here | the branch holds the work before anything moves |
+| C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv switch <b>` | here | the branch holds the work before anything moves |
 | C30: return the project repo to a branch, or start one carrying the edits | `rwv switch <b>` | here | moves only what alignment moves |
 | C30: return the project repo to a branch, or start one carrying the edits | `rwv branch create <W> --target <T>`; `rwv branch create <W> --declared` | here | moves only what alignment moves |
 
@@ -1669,8 +1669,8 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| C15: copy these commits onto `<b>` | VCS action (git: `git -C <checkout> cherry-pick -m 1 "<ids>"`); then rerun with `--except <m>` | where `<b>` is checked out | a copy adds only |
-| C26: merge `<pin>` in as a merge commit | VCS action (git: `git -C <checkout> merge --no-ff "<pin>"`); then rerun with `--except <m>` | the checkout | a merge adds only |
+| C15: copy these commits onto `<b>` | VCS action (git: `git -C <checkout> cherry-pick -m 1 <ids>`); then rerun with `--except <m>` | where `<b>` is checked out | a copy adds only |
+| C26: merge `<pin>` in as a merge commit | VCS action (git: `git -C <checkout> merge --no-ff <pin>`); then rerun with `--except <m>` | the checkout | a merge adds only |
 
 ### `port/backward`
 
@@ -1682,7 +1682,7 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| C39: undo these commits on `<b>` by new commits | VCS action (git: `git -C <checkout> revert "<ids>"`); then rerun with `--except <m>` | where `<b>` is checked out | a revert adds only |
+| C39: undo these commits on `<b>` by new commits | VCS action (git: `git -C <checkout> revert <ids>`); then rerun with `--except <m>` | where `<b>` is checked out | a revert adds only |
 | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit`; then rerun with `--except <m>` | here | re-pins by name; restore point for a checkout on no branch |
 
 ### `port/not listed`

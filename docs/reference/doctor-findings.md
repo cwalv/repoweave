@@ -305,7 +305,7 @@ A project directory exists but does not load: its `rwv.toml` or its `rwv.lock` f
 | State | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|---|
 | `unknown key` | remove the keys it does not take, committing only that | `rwv doctor --fix --drop-unknown-keys` | here | keeps the checkout as a restore point first; other edits stay uncommitted |
-| `mid-operation` | edit rwv.toml until it parses, then mark it resolved | VCS action (git: `git -C <checkout> add -- "<paths>"`) | the checkout | marks the working file resolved as it stands; the operation is still in progress |
+| `mid-operation` | edit rwv.toml until it parses, then mark it resolved | VCS action (git: `git -C <checkout> add -- <paths>`) | the checkout | marks the working file resolved as it stands; the operation is still in progress |
 | `mid-operation` | let the operation go on with the resolved rwv.toml | the stopped operation's `--continue` | here | a merge commits it in the merge; a replay makes it part of the replayed tip; it stops again while the resolved file does not parse |
 | `mid-operation` | abandon the operation that stopped | `rwv abort`, against the stopped operation's workspace | here | `rwv abort` moves only what the operation moved, back to where it found it |
 
@@ -377,9 +377,9 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | `off lineage` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 | `off lineage`, for `rwv land` | C36: take the target's new work in first | `rwv sync` | the workspace with that feature | by the target's setting; `rwv abort` undoes it |
 | `off lineage`, for `rwv update` | C3: take the incoming; yours is kept in a restore point | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
-| `off lineage`, for `rwv update` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push "<r>" <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
+| `off lineage`, for `rwv update` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 | `off lineage`, for `rwv pull` | C3: take the incoming; yours is kept in a restore point | `rwv pull --reset-to-upstream` | a workspace with the branch checked out | restore point first |
-| `off lineage`, for `rwv pull` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push "<r>" <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
+| `off lineage`, for `rwv pull` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 | `taken for one run` | land `<b>` into `<T>` first, then rerun: what this branch took in of it is then on `<T>`, and only its own commits are carried | — | nowhere | nothing changes |
 | `taken for one run` | `<b>` has landed in `<T>` by a way rwv did not see (squashed or rebase-merged on a host, or landed from another machine): carry only this branch's own commits onto `<T>` | `rwv sync --taken-landed <b>` | here | what this branch held of `<b>` is kept in a restore point, which the output names; `rwv abort` undoes it |
 | `taken for one run` | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
@@ -388,23 +388,23 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | `taken for one run`, for `rwv sync` | keep building on `<b>` until it lands: take its new work in again for one run | `rwv sync --target <b>` | here | by the target's setting; `rwv abort` undoes it |
 | `taken for one run`, for `rwv sync` | merge `<T>` in for this run instead: a merge commit rewrites nothing, so every dependent stays as it stands | `rwv sync --from <T>` | here | merges only; `rwv abort` undoes it |
 | `not on declared branch` | C19: wait until the PR lands or its branch is deleted, then rerun | — | nowhere | nothing changes |
-| `not on declared branch` | C15: copy these commits onto `<b>` | VCS action (git: `git -C <checkout> cherry-pick -x "<ids>"`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
+| `not on declared branch` | C15: copy these commits onto `<b>` | VCS action (git: `git -C <checkout> cherry-pick -x <ids>`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
 | `not on declared branch` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | `not on declared branch` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <branch>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 | `not on declared branch`, for `rwv cherry-pick` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit`; then rerun with `--except <m>` | here | re-pins by name; restore point for a checkout on no branch |
-| `unreachable` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
+| `unreachable` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | `unreachable` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | `unreachable` | C19: wait until the PR lands or its branch is deleted, then rerun | — | nowhere | nothing changes |
 | `unreachable`, for `rwv sync` | C33: look for what may be published but not yet fetched | `rwv fetch` | any workspace | downloads only |
 | `unreachable`, for `rwv land` | C33: look for what may be published but not yet fetched | `rwv fetch` | any workspace | downloads only |
 | `off remote` | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
 | `off remote` | C7: publish it | `rwv push --repo <m>` | here | adds only |
-| `off remote` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push "<r>" <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
+| `off remote` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 | `off remote` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | `off remote` | C19: wait until the PR lands or its branch is deleted, then rerun | — | nowhere | nothing changes |
 | `backwards` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | `backwards`, for `rwv update` | C3: take the incoming; yours is kept in a restore point | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
-| `unmerged` | C26: merge `<pin>` in as a merge commit | VCS action (git: `git -C <checkout> merge --no-ff "<pin>"`) | the checkout | a merge adds only |
+| `unmerged` | C26: merge `<pin>` in as a merge commit | VCS action (git: `git -C <checkout> merge --no-ff <pin>`) | the checkout | a merge adds only |
 | `unmerged` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | `unmerged`, for `rwv land` | keep this side's: take the other side in at its pin, then pin yours again | `rwv member pin <m> <rev> --commit`; `rwv sync`; `rwv member pin <m> <pin> --commit` | a workspace with the branch checked out | re-pins by name; the pin is then this side's change alone |
 | `unmerged`, for `rwv land` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member remove <m>` | a workspace with the branch checked out | re-pins by name, restore point kept |
@@ -413,8 +413,8 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | `unmerged`, for `rwv pull` | keep this side's: take the other side in at its pin, then pin yours again | `rwv member pin <m> <rev> --commit`; `rwv pull --merge-upstream`; `rwv member pin <m> <pin> --commit` | a workspace with the branch checked out | re-pins by name; the pin is then this side's change alone |
 | `unmerged`, for `rwv pull` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member remove <m>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 | `would be unreachable` | C7: publish it | `rwv push` | here | adds only |
-| `would be unreachable` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push "<r>" <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
-| `held by no branch` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push "<r>" <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
+| `would be unreachable` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
+| `held by no branch` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 
 **Where this sits.** [Lock as derived](../explanation/joints/lock-as-derived.md); [Reconcile repos](../how-to/reconcile-repos.md); [Destructive operations](../explanation/destructive-operations.md).
 
@@ -445,7 +445,7 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add "<r>" "<url>"`) | any workspace | config only |
+| add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | C19: wait until the PR lands or its branch is deleted, then rerun | — | nowhere | nothing changes |
 | C33: look for what may be published but not yet fetched (for `rwv sync`) | `rwv fetch` | any workspace | downloads only |
@@ -1728,18 +1728,18 @@ A member's checkout, or the project repo's, is not where the checked-out project
 |---|---|---|---|---|
 | `on branch` | C6: align members for the checked-out branch | `rwv update` | here | moves only what alignment moves |
 | `on branch`, for `rwv activate` | C6: align members for the checked-out branch | `rwv activate <project> --update` | here | moves only what alignment moves |
-| `on branch with stray commits` | C15: copy these commits onto `<b>` | VCS action (git: `git -C "<b-checkout>" cherry-pick -x "<ids>"`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
-| `on branch with stray commits` | C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch "<name>" "<sha>"`); then `rwv update` | any workspace | the branch holds the work before anything moves |
+| `on branch with stray commits` | C15: copy these commits onto `<b>` | VCS action (git: `git -C <b-checkout> cherry-pick -x <ids>`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
+| `on branch with stray commits` | C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | the branch holds the work before anything moves |
 | `detached` | C6: align members for the checked-out branch | `rwv update` | here | moves only what alignment moves |
 | `detached`, for `rwv activate` | C6: align members for the checked-out branch | `rwv activate <project> --update` | here | moves only what alignment moves |
-| `detached with unpushed commits` | C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch "<name>" "<sha>"`); then `rwv update` | any workspace | the branch holds the work before anything moves |
-| `detached with unpushed commits` | C15: copy these commits onto `<b>` | VCS action (git: `git -C "<b-checkout>" cherry-pick -x "<ids>"`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
+| `detached with unpushed commits` | C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | the branch holds the work before anything moves |
+| `detached with unpushed commits` | C15: copy these commits onto `<b>` | VCS action (git: `git -C <b-checkout> cherry-pick -x <ids>`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
 | `unaligned` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
-| `unaligned` | C18: start `<m>`'s `<b>` at a commit you choose | VCS action (git: `git -C <checkout> branch "<name>" "<sha>"`); then `rwv update` | any workspace | creates only |
+| `unaligned` | C18: start `<m>`'s `<b>` at a commit you choose | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | creates only |
 | `project moved` | C30: return the project repo to a branch, or start one carrying the edits | `rwv switch <b>` | here | moves only what alignment moves |
 | `project moved` | C6: align members for the checked-out branch | `rwv update` | here | moves only what alignment moves |
 | `project unaligned` | C6: align members for the checked-out branch | `rwv update` | here | moves only what alignment moves |
-| `project detached` | C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch "<name>" "<sha>"`); then `rwv switch <b>` | here | the branch holds the work before anything moves |
+| `project detached` | C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv switch <b>` | here | the branch holds the work before anything moves |
 | `project detached` | C30: return the project repo to a branch, or start one carrying the edits | `rwv switch <b>` | here | moves only what alignment moves |
 | `project detached` | C30: return the project repo to a branch, or start one carrying the edits | `rwv branch create <W> --target <T>`; `rwv branch create <W> --declared` | here | moves only what alignment moves |
 
@@ -1785,7 +1785,7 @@ A member's checkout, or the project repo's, is not where the checked-out project
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
 | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
-| C18: start `<m>`'s `<b>` at a commit you choose | VCS action (git: `git -C <checkout> branch "<name>" "<sha>"`); then `rwv update` | any workspace | creates only |
+| C18: start `<m>`'s `<b>` at a commit you choose | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | creates only |
 
 #### `project-detached`
 
