@@ -119,8 +119,8 @@ listing what differs, and changes nothing.
 **A workweave whose folder is gone.** Where the folder of a recorded workweave was
 deleted by hand, `rwv workweave create <name>`, with no option that says where it starts,
 brings it back where it stood: each checkout on the commit and branch it was on, with
-its staged files, from what the clones still have recorded of it. What was not staged
-went with the folder. If the folder was only moved, run `rwv doctor --fix` inside it
+what was marked for its next commit, from what the clones still have recorded of it. What
+was not marked went with the folder. If the folder was only moved, run `rwv doctor --fix` inside it
 instead.
 
 **What `create` writes:**

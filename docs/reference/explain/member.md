@@ -329,6 +329,10 @@ command that performs it; nothing is said when it skipped none:
 
 - `0` — repo added (or already present), manifest updated, activation
   succeeded.
+- `3` — the same, in a workweave, but for the member's checkout: a link, a full clone
+  or a checkout of another clone stands in its place, or the clone's
+  record of a deleted one in its place is locked, holds a stopped operation or
+  does not read. The output says what ends that.
 - non-zero — URL could not be resolved, clone failed, manifest could not be
   written, or activation returned an error.
 
