@@ -1109,6 +1109,36 @@ mod tests {
         });
     }
 
+    /// Whether a git still runs on another machine can't be told from here. That
+    /// a machine was given another name since looks the same.
+    #[test]
+    fn locks_that_another_host_took_stay_and_are_named_with_it() {
+        storages(|template| {
+            let noted = |case: &Case| !case.noted().is_empty();
+            let (_dir, case) = killed_where(template, &all(), Dies::GitToo, noted);
+            let locks = case.noted();
+            let file = &case.weave.entry_files()[0];
+            let mut entry: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+            entry["who"]["host"] = "another-host".into();
+            std::fs::write(file, entry.to_string()).unwrap();
+            let why = case.weave.end_open().unwrap_err();
+            assert!(matches!(why, NotWritten::Stuck { .. }), "{why}");
+            let said = why.to_string();
+            let of_one_store = |lock: &&PathBuf| said.contains(lock.to_str().unwrap());
+            assert!(locks.iter().any(|lock| of_one_store(&lock)), "{said}");
+            for part in ["another-host", "removed once no git runs there"] {
+                assert!(said.contains(part), "{said}");
+            }
+            assert_eq!(case.noted(), locks);
+            for lock in locks {
+                std::fs::remove_file(lock).unwrap();
+            }
+            assert_eq!(case.weave.end_open().unwrap()[0].way, Way::On);
+            case.all_are(&Side::To, "the locks were removed");
+        });
+    }
+
     /// The outer run waits for its hook, and the hook for what it started: were
     /// that to wait for the outer run's claims, none would end.
     #[test]

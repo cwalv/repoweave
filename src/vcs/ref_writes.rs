@@ -14,6 +14,11 @@ pub trait StandingRefs {
     /// such ref.
     fn stands(&self, at: &RefAt) -> Result<Option<CommitId>, VcsError>;
 
+    /// The name the store has for `at`, by which one of its refs is told from
+    /// every other. An error where `at` is spelled as a ref of no kind of its
+    /// own and names one that has its own.
+    fn full_name(&self, at: &RefAt) -> Result<String, VcsError>;
+
     /// What the log of `at`, which stands, says of the run that led it to `to`
     /// and gave `run` in its reason.
     fn logged(&self, at: &RefAt, to: &CommitId, run: &str) -> Result<Logged, VcsError>;

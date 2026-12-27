@@ -25,19 +25,32 @@ fn log_of_entries() -> String {
     format!("{}/log", RwvRef::Entries.namespace())
 }
 
-fn spelled(at: &RefAt) -> String {
-    match at {
-        RefAt::Branch(at) => format!("{LOCAL_BRANCH_NAMESPACE}{}", at.branch),
-        RefAt::Tag { tag, .. } => format!("refs/tags/{tag}"),
-        RefAt::RemoteCopy(at) => remote_tracking(&at.remote, at.branch.as_str()),
-        RefAt::RestorePoint { name, .. } => format!("{}/{name}", RwvRef::Backup.namespace()),
-        RefAt::Other { spelled, .. } => spelled.clone(),
-    }
-}
-
 impl StandingRefs for GitVcs {
     fn stands(&self, at: &RefAt) -> Result<Option<CommitId>, VcsError> {
-        refs::stands(&at.store().0, &spelled(at))
+        refs::stands(&at.store().0, &self.full_name(at)?)
+    }
+
+    /// What lies outside `refs/` is a checkout's. By its case alone a name is
+    /// told from another only on some disks.
+    fn full_name(&self, at: &RefAt) -> Result<String, VcsError> {
+        let (tags, remotes) = ("refs/tags/", "refs/remotes/");
+        let restore_points = format!("{}/", RwvRef::Backup.namespace());
+        let (store, spelled) = match at {
+            RefAt::Branch(at) => return Ok(format!("{LOCAL_BRANCH_NAMESPACE}{}", at.branch)),
+            RefAt::Tag { tag, .. } => return Ok(format!("{tags}{tag}")),
+            RefAt::RemoteCopy(at) => return Ok(remote_tracking(&at.remote, at.branch.as_str())),
+            RefAt::RestorePoint { name, .. } => return Ok(format!("{restore_points}{name}")),
+            RefAt::Other { store, spelled } => (store, spelled),
+        };
+        let folded = spelled.to_lowercase();
+        let kinds = [LOCAL_BRANCH_NAMESPACE, tags, remotes, &restore_points];
+        match folded.starts_with("refs/") && !kinds.iter().any(|kind| folded.starts_with(kind)) {
+            true => Ok(spelled.clone()),
+            false => Err(VcsError::unreadable(
+                &store.0,
+                format!("{spelled} is of a kind that has to be named as what it is"),
+            )),
+        }
     }
 
     /// Git shows no line of a log that leads to a tag's own object, so there
@@ -51,12 +64,14 @@ impl StandingRefs for GitVcs {
                 return Ok(Logged::Last);
             }
         }
-        Ok(match refs::newest_line_of(store, &spelled(at), run)? {
-            Some((led_to, _)) if led_to != *to => Logged::No,
-            Some((_, 0)) => Logged::Last,
-            Some(_) => Logged::ThenOthers,
-            None => Logged::No,
-        })
+        Ok(
+            match refs::newest_line_of(store, &self.full_name(at)?, run)? {
+                Some((led_to, _)) if led_to != *to => Logged::No,
+                Some((_, 0)) => Logged::Last,
+                Some(_) => Logged::ThenOthers,
+                None => Logged::No,
+            },
+        )
     }
 
     fn branches_on(&self, store: &StoreAt, commit: &CommitId) -> Result<Vec<RefAt>, VcsError> {
@@ -138,8 +153,9 @@ impl RefWrites for GitVcs {
         why: &str,
     ) -> Result<Box<dyn PreparedRefs>, VcsError> {
         let mut updates = String::new();
+        let mut names = Vec::new();
         for one in moves {
-            let name = spelled(&one.at);
+            let name = self.full_name(&one.at)?;
             if name.contains('\0') {
                 return Err(VcsError::unreadable(
                     &store.0,
@@ -152,8 +168,8 @@ impl RefWrites for GitVcs {
                 (Some(from), None) => format!("delete {name}\0{from}\0"),
                 (None, None) => format!("verify {name}\0\0"),
             };
+            names.push(name);
         }
-        let names: Vec<_> = moves.iter().map(|one| spelled(&one.at)).collect();
         prepared(store, &names, updates, why, &[])
     }
 
@@ -199,7 +215,10 @@ fn prepared(
 fn beside_what_stands(complaints: &str, locks: &[PathBuf]) -> String {
     let mut told = complaints.trim_end().to_owned();
     for lock in standing(locks) {
-        told.push_str(&format!("\nin its way: {}", lock.display()));
+        told.push_str(&format!(
+            "\nin its way: {}, which can be removed once no git runs there",
+            lock.display()
+        ));
     }
     told
 }

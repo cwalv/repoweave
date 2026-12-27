@@ -81,8 +81,24 @@ pub(super) fn store_is_gone(at: &Path) -> std::io::Result<bool> {
     Err(missing)
 }
 
-pub(super) fn lay_aside(_: &Numbered, aside: &Path, text: &Bytes) -> std::io::Result<()> {
-    let mut file = std::fs::File::create(aside)?;
+/// Where a file stands at `at`, whoever can't read that can't read this either.
+pub(super) fn lay_aside(
+    _: &Numbered,
+    aside: &Path,
+    at: &Path,
+    text: &Bytes,
+) -> std::io::Result<()> {
+    let stands = at.symlink_metadata().ok().filter(|meta| meta.is_file());
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    if stands.is_some() {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    }
+    let mut file = open.open(aside)?;
+    if let Some(meta) = stands {
+        file.set_permissions(meta.permissions())?;
+    }
     file.write_all(&text.0)?;
     durable_file::sync_file(&file)
 }

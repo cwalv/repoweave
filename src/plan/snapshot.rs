@@ -188,6 +188,11 @@ impl<'w> Snapshot<'w> {
             .ok_or_else(|| unread::<Tip>(at, WhyUnread::CouldNotRead(open)))
     }
 
+    pub(super) fn full_name(&self, at: &RefAt) -> Result<String, Unread> {
+        let name = self.sources.refs.full_name(at);
+        name.map_err(|e| unread::<Tip>(at, WhyUnread::CouldNotRead(format!("{e:#}"))))
+    }
+
     pub fn after<C: LeadsTo>(&self, plan: &Plan<C>) -> After<'w> {
         let mut after = self.asked_anew();
         let read = after.read.get_mut();

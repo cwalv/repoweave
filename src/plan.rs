@@ -9,6 +9,7 @@ use crate::whose::change::{RecordAt, RefAt, RegionAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use serde::{Deserialize, Serialize};
 use snapshot::{After, Relied, Snapshot};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
 
@@ -231,6 +232,8 @@ pub enum Planned<P> {
     Plan(P),
     Questions(Vec<ForThePerson>),
     Lacks(Vec<Lack>),
+    /// What was put together can't be made so in one go.
+    Refused(String),
 }
 
 /// What a planner puts together, given to it empty. Where a thing stands now
@@ -336,25 +339,34 @@ fn following<C: LeadsTo>(
         Planned::Plan(draft) => draft,
         Planned::Questions(questions) => return Ok(Planned::Questions(questions)),
         Planned::Lacks(lacks) => return Ok(Planned::Lacks(lacks)),
+        Planned::Refused(why) => return Ok(Planned::Refused(why)),
     };
     let mut changes = Vec::new();
+    let mut led = BTreeSet::new();
     for leads in draft.leads {
-        match leads {
+        let (change, stays) = match leads {
             Leads::Ref(at, to) => {
                 let at = snapshot::named(&at);
                 let from = asking.tip_as(&at)?;
-                if from != to {
-                    changes.push(Change::Ref(Between { at, from, to }));
-                }
+                let stays = from == to;
+                (Change::Ref(Between { at, from, to }), stays)
             }
             Leads::Note(at, to) => {
                 let at = snapshot::note_named(&at);
                 let from = asking.text_of_note(&at)?;
-                if from != to {
-                    changes.push(Change::Note(Between { at, from, to }));
-                }
+                let stays = from == to;
+                (Change::Note(Between { at, from, to }), stays)
             }
+        };
+        let thing = change.thing();
+        if led.contains(&thing) {
+            return Ok(Planned::Refused(format!("{thing} was given two ends")));
         }
+        led.insert(thing);
+        changes.extend((!stays).then_some(change));
+    }
+    if let Some(why) = clash(asking, &changes)? {
+        return Ok(Planned::Refused(why));
     }
     let (relies_on, by_the_one_before) = asking.relied_on();
     let plan = Plan {
@@ -368,6 +380,41 @@ fn following<C: LeadsTo>(
         plan,
         by_the_one_before,
     }))
+}
+
+/// Why `changes` can't be made together. A store moves its refs all or none, so
+/// one that goes doesn't make room for one that's made: not for a name below or
+/// above its own, nor for one that a disk may take for the same.
+fn clash<C: LeadsTo>(
+    weave: &Snapshot<'_>,
+    changes: &[Change<C>],
+) -> Result<Option<String>, Unread> {
+    let mut refs = BTreeMap::new();
+    for change in changes {
+        if let Change::Ref(it) = change {
+            refs.insert((it.at.store(), weave.full_name(&it.at)?), it);
+        }
+    }
+    let goes = refs.iter().filter(|(_, it)| it.to.is_none());
+    let folded = |name: &str| name.to_lowercase();
+    let goes: BTreeMap<_, _> = goes
+        .map(|((store, name), it)| ((*store, folded(name)), *it))
+        .collect();
+    for ((store, name), it) in &refs {
+        let made = it.from.is_none();
+        let above = name.match_indices('/').map(|(n, _)| name[..n].to_owned());
+        let above = above.filter_map(|above| refs.get(&(*store, above)).copied());
+        let mut above = above.filter(|above| made || above.from.is_none());
+        let by_case = || goes.get(&(*store, folded(name))).copied();
+        let by_case = made.then(by_case).flatten();
+        if let Some(other) = above.next().or(by_case) {
+            let (one, other) = (&it.at, &other.at);
+            return Ok(Some(format!(
+                "{one} and {other} can't be changed in one go, for only one of them can stand"
+            )));
+        }
+    }
+    Ok(None)
 }
 
 /// The plan that takes `changes` back and does without `left`. What they relied
@@ -394,11 +441,12 @@ pub fn taking_back(
 }
 
 impl<P> Planned<P> {
-    fn map<Q>(self, plan: impl FnOnce(P) -> Q) -> Planned<Q> {
+    pub(crate) fn map<Q>(self, plan: impl FnOnce(P) -> Q) -> Planned<Q> {
         match self {
             Self::Plan(it) => Planned::Plan(plan(it)),
             Self::Questions(questions) => Planned::Questions(questions),
             Self::Lacks(lacks) => Planned::Lacks(lacks),
+            Self::Refused(why) => Planned::Refused(why),
         }
     }
 }
