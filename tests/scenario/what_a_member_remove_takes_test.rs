@@ -441,12 +441,40 @@ fn what_came_into_the_clone_since_it_was_judged_keeps_it() {
     let run = weave.command(&weave.root, &REMOVE);
     let held = Paused::spawn(run, "commit-made", &weave.sb.root.join("pause")).unwrap();
     write(&clone, "since", "mine\n");
-    let out = held.release();
-    assert!(!out.status.success());
+    let told = Told::of(&held.release());
+    told.is(3, &["It stays at", "changed after it was judged"]);
+    is_off_the_list(&weave, &weave.root);
     assert_eq!(
         std::fs::read_to_string(clone.join("since")).unwrap(),
         "mine\n"
     );
+}
+
+/// Nothing in a folder nobody may write to can be taken out of it.
+#[cfg(unix)]
+#[test]
+fn a_removal_that_began_and_failed_is_a_failure_in_each_verb() {
+    use std::os::unix::fs::PermissionsExt;
+    let fails = |weave: &Weave, root: &Path, args: &[&str]| {
+        let around = common::under(root, APP).parent().unwrap().to_path_buf();
+        let let_write = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&around, mode).unwrap();
+        };
+        let_write(0o555);
+        let told = weave.told(weave.command(root, args));
+        let_write(0o755);
+        told.is(1, &[&format!("removing {}", around.display()), "failed"]);
+        told.says_none_of(&["pruned", "Deleted"]);
+        is_off_the_list(weave, root);
+    };
+    let weave = Weave::new();
+    fails(&weave, &weave.root, &REMOVE);
+    let weave = Weave::new();
+    let [named, dropped] = ["named", "dropped"].map(|name| weave.seat(name));
+    fails(&weave, &named.dir, &REMOVE);
+    weave.rwv(&weave.root, &["member", "remove", APP]);
+    fails(&weave, &dropped.dir, &["sync"]);
 }
 
 #[test]

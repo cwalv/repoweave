@@ -4,8 +4,8 @@
 
 use crate::manifest::{ProjectName, RepoKey, RepoPath, WorkweaveId};
 use crate::op_state::{journal_linked, LinkedKind, LinkedWrite};
-use crate::sync::{refuse_changed_since_judged, JudgedTree};
-use crate::vcs::{NestedHolds, RunRemoves, Vcs, VcsError};
+use crate::sync::{JudgedTree, CHANGED_AFTER_JUDGED};
+use crate::vcs::{NestedHolds, RunRemoves, Vcs, VcsError, Why};
 use crate::views::Views;
 use crate::whose::change::{Leaving, RootAt};
 use crate::whose::facts::{Facts, Stands};
@@ -29,6 +29,14 @@ pub(crate) struct Judged {
     is_a_clone: bool,
     /// As it stood.
     tree: Result<JudgedTree, VcsError>,
+}
+
+/// What became of it once its removal was asked for.
+pub(crate) enum Taken {
+    /// Gone, with these, which are kept nowhere.
+    Went(Vec<String>),
+    /// It is as it was, for this reason.
+    Stays(String),
 }
 
 /// `None` where nothing stands there. A remote is told what it has as last
@@ -127,7 +135,7 @@ impl Judged {
     }
 
     /// Take away what nothing holds, as a step of the operation whose record is
-    /// in `journal_in`. Gives what went with it, and is kept nowhere.
+    /// in `journal_in`.
     pub(crate) fn take(
         self,
         vcs: &dyn Vcs,
@@ -135,7 +143,7 @@ impl Judged {
         ctx: &WorkspaceContext,
         member: &RepoPath,
         journal_in: Option<&Path>,
-    ) -> anyhow::Result<Vec<String>> {
+    ) -> anyhow::Result<Taken> {
         let at = self.goes.at.0.clone();
         let mut went = said::goes(member.as_str(), &at, self.verdict.named());
         match self.stands {
@@ -151,22 +159,39 @@ impl Judged {
                 ));
             }
             _ => {
-                let again = "running the removal again";
-                refuse_changed_since_judged(vcs, &at, &self.tree?, again)?;
-                if !self.is_a_clone {
-                    release(vcs, views, ctx, member, &at, self.nested, journal_in)?;
-                    return Ok(went);
+                let changed = || format!("it {CHANGED_AFTER_JUDGED}");
+                match (self.tree, JudgedTree::read(vcs, &at)) {
+                    (Ok(then), Ok(now)) if then == now => {}
+                    (Ok(_), Ok(_)) => return Ok(Taken::Stays(changed())),
+                    (Err(e), _) | (_, Err(e)) => {
+                        return Ok(Taken::Stays(format!("what could not be read ({e:#})")))
+                    }
                 }
-                let stores = crate::workweave::stores_in(vcs, &at, false)?;
-                crate::vcs::refuse_over_nested(vcs, &at, &stores, &self.nested)?;
-                let removed = crate::trash::move_out_and_delete(&at)
-                    .with_context(|| format!("failed to remove {}", at.display()));
-                views.deleted(&at);
-                removed?;
+                let taken = match self.is_a_clone {
+                    true => delete(vcs, views, &at, &self.nested),
+                    false => release(vcs, views, ctx, member, &at, self.nested, journal_in),
+                };
+                if let Err(e) = taken {
+                    return match e.downcast_ref::<VcsError>().and_then(VcsError::why) {
+                        Some(Why::Moved) => Ok(Taken::Stays(changed())),
+                        None | Some(Why::Unfinished(_)) => {
+                            Err(e.context(format!("removing {} failed", at.display())))
+                        }
+                        Some(_) => Ok(Taken::Stays(format!("{e:#}"))),
+                    };
+                }
             }
         }
-        Ok(went)
+        Ok(Taken::Went(went))
     }
+}
+
+fn delete(vcs: &dyn Vcs, views: &Views, at: &Path, nested: &[NestedHolds]) -> anyhow::Result<()> {
+    let stores = crate::workweave::stores_in(vcs, at, false)?;
+    crate::vcs::refuse_over_nested(vcs, at, &stores, nested)?;
+    let removed = crate::trash::move_out_and_delete(at);
+    views.deleted(at);
+    Ok(removed?)
 }
 
 /// Take the checkout at `at` out of the clone it is linked to, and its
@@ -185,8 +210,8 @@ fn release(
         name, dir, project, ..
     } = &ctx.checkout
     else {
-        let removed = crate::workweave::remove_linked(vcs, views, &store, at, None);
-        return removed.map(drop).map_err(|e| not_removed(at, e));
+        crate::workweave::remove_linked(vcs, views, &store, at, None)?;
+        return Ok(());
     };
     let write = || LinkedWrite {
         repo: RepoKey::Member(member.clone()),
@@ -219,25 +244,9 @@ fn release(
         None => Releaser::Remove,
     };
     let label = member.as_str();
-    let kept = release_checkout(vcs, views, &checkout, label, releaser, step.as_ref())
-        .map_err(|e| not_removed(at, e))?;
+    let kept = release_checkout(vcs, views, &checkout, label, releaser, step.as_ref())?;
     if let (Some(workspace), Some(step)) = (journal_in, &step) {
         crate::op_state::linked_done(workspace, step, kept.as_slice())?;
     }
     Ok(())
-}
-
-fn not_removed(at: &Path, why: VcsError) -> anyhow::Error {
-    match why.why() {
-        Some(crate::vcs::Why::Moved) => crate::refusal::refusal(
-            crate::refusal::RefusalKind::ChangedSinceJudged,
-            format!(
-                "{} {}, so nothing of it was removed; running the removal again judges it as it \
-                 stands",
-                at.display(),
-                crate::sync::CHANGED_AFTER_JUDGED
-            ),
-        ),
-        _ => anyhow::Error::new(why).context(format!("removing {} failed", at.display())),
-    }
 }

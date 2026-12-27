@@ -13,6 +13,7 @@ use crate::registry::{
     ParamKind, ParamMap, RecordedRemote, RegistryName, Upstream,
 };
 
+use crate::member_removal::Taken;
 use crate::vcs::{vcs_for, On, RemoteHandle, TrackingRef, UrlRemote, Vcs};
 use crate::whose::change::Leaving;
 use crate::workspace::{project_dir, Checkout, WorkspaceContext};
@@ -1604,16 +1605,22 @@ pub fn run_remove(
             .with_context(|| format!("failed to empty {}", trash.display()))?;
     }
     let Some(judged) = judged else { return Ok(()) };
-    let holds = &judged.holds;
-    if !holds.is_empty() {
-        eprintln!("It stays at {}:\n  {}", at.display(), holds.join("\n  "));
-        if let Some(line) = judged.unlocks(vcs.as_ref(), ctx, &repo_path) {
-            eprintln!("`{line}` unlocks it");
-        }
-        return Err(crate::exit_status::CompletedWithRemainder.into());
-    }
+    let unlocks = judged.unlocks(vcs.as_ref(), ctx, &repo_path);
     let is_there = at.symlink_metadata().is_ok();
-    let went = judged.take(vcs.as_ref(), views, ctx, &repo_path, None)?;
+    let taken = match judged.holds.is_empty() {
+        true => judged.take(vcs.as_ref(), views, ctx, &repo_path, None)?,
+        false => Taken::Stays(judged.holds.join("\n  ")),
+    };
+    let went = match taken {
+        Taken::Went(went) => went,
+        Taken::Stays(why) => {
+            eprintln!("It stays at {}:\n  {why}", at.display());
+            if let Some(line) = unlocks {
+                eprintln!("`{line}` unlocks it");
+            }
+            return Err(crate::exit_status::CompletedWithRemainder.into());
+        }
+    };
     if is_there {
         eprintln!("Deleted '{}'", at.display());
     }

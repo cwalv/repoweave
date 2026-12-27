@@ -341,7 +341,7 @@ pub fn run_sync(ctx: &WorkspaceContext, run: Run, output: OutputMode) -> anyhow:
         );
     }
     result?;
-    crate::sync::end_over_checkouts_left(&members)
+    crate::left_clone::end_over(members.iter().filter_map(crate::sync::MemberOutput::left))
 }
 
 fn take(

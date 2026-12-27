@@ -1159,6 +1159,7 @@ fn left_clones() -> Vec<LeftClone> {
         listed_by: Vec::new(),
         holds: vec!["1 ignored file (.env)".to_owned()],
         remove: Some(format!("rwv member remove {REPO} --delete")),
+        failed: Some("removing it failed".into()),
         is_linked: false,
     };
     let shared = LeftClone {

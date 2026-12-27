@@ -363,6 +363,8 @@ integration is enabled.
   command pruned them and could then refuse.
 - A checkout on no branch goes where another branch of the clone has its commit; it used
   to be asked about.
+- What changed after it was judged and before it was removed stays, named with that, and the
+  exit status is 3. A removal that began and failed ends with 1.
 - In the place of a workweave's checkout, a link goes and what it leads to stays; a
   checkout of another clone stays, named, where all its files were deleted and the command
   then failed.

@@ -34984,12 +34984,9 @@ pub fn a_change_made_after_a_delete_judged_keeps_it(what: MadeMeanwhile) -> Scen
     if in_a_workweave {
         steps.push(create("w"));
     }
-    let (refuses, says) = match what {
-        M::AnEditThatNoLongerReads => (RefusalKind::UnreadableStatus, "could not be read again"),
-        _ => (
-            RefusalKind::ChangedSinceJudged,
-            "changed after it was judged",
-        ),
+    let says = match what {
+        M::AnEditThatNoLongerReads => "what could not be read",
+        _ => "changed after it was judged",
     };
     steps.push(Step::rwv_paused(
         &at,
@@ -35013,7 +35010,7 @@ pub fn a_change_made_after_a_delete_judged_keeps_it(what: MadeMeanwhile) -> Scen
             M::ACommitInAWorkweave => Step::commit(&at, Repo::Docs, "made-meanwhile"),
         },
         Step::release("held")
-            .expect(Exit::refuses_kind(refuses))
+            .expect(Exit::Code(3))
             .claim(Claim::OutputContains(says)),
         match what {
             M::AnEdit | M::AnEditInAWorkweave | M::AnEditThatNoLongerReads => {
@@ -35061,7 +35058,7 @@ pub fn a_commit_made_after_a_delete_judged_the_clone_keeps_it() -> Scenario {
             ),
             Step::commit(&a(), Repo::Docs, "made-meanwhile"),
             Step::release("held")
-                .expect(Exit::refuses_kind(RefusalKind::ChangedSinceJudged))
+                .expect(Exit::Code(3))
                 .claim(Claim::OutputContains("changed after it was judged")),
             Step::git(&a(), Repo::Docs, &["log", "--format=%s", "-1"])
                 .expect(Exit::Succeeds)

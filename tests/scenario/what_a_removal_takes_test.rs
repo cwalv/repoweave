@@ -149,11 +149,7 @@ impl Weave {
     }
 
     pub(super) fn told(&self, mut run: Command) -> Told {
-        let out = run.output().unwrap();
-        Told {
-            exit: out.status.code().unwrap(),
-            said: said(&out),
-        }
+        Told::of(&run.output().unwrap())
     }
 }
 
@@ -200,6 +196,13 @@ impl Seat<'_> {
 }
 
 impl Told {
+    pub(super) fn of(out: &Output) -> Self {
+        Self {
+            exit: out.status.code().unwrap(),
+            said: said(out),
+        }
+    }
+
     /// How the run ended, and that it printed each of `says`.
     #[track_caller]
     pub(super) fn is(&self, exit: i32, says: &[&str]) -> &Self {

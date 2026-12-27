@@ -7,10 +7,11 @@
 
 use crate::check::UnparseableProjectKind;
 use crate::diagnosis::{Report, State};
-use crate::left_clone::LeftClone;
+use crate::left_clone::{end_over, LeftClone};
 use crate::manifest::{
     LockFile, Manifest, Project, ProjectName, RepoKey, RepoOperand, RepoPath, WorkweaveName,
 };
+use crate::member_removal::Taken;
 use crate::op_state::{self, OpId, OpVerb, OwnerHeader, OwnerRecord, SavepointKey};
 use crate::parallel::{run_in_parallel, OutputMode};
 use crate::path_spelling::CanonicalPath;
@@ -1273,7 +1274,7 @@ pub enum MemberOutput {
     },
     /// The replayed manifest no longer names this member, and its checkout in
     /// the workweave stays where it is, over what `holds` lists. The op runs to
-    /// completion and then exits 3.
+    /// completion and then exits 3, or 1 where removing it `failed`.
     PruneRefused(LeftClone),
     /// The replayed manifest no longer names this member, and the primary's
     /// clone of it stays where it is. The exit status does not speak of it.
@@ -1310,7 +1311,7 @@ impl MemberOutput {
     }
 
     /// What was left, where this says that something was.
-    pub(crate) fn into_left(self) -> Option<LeftClone> {
+    pub(crate) fn left(&self) -> Option<&LeftClone> {
         match self {
             Self::PruneRefused(clone) | Self::Left(clone) => Some(clone),
             Self::Pruned { .. } | Self::Kept { .. } => None,
@@ -2120,22 +2121,25 @@ pub(crate) fn prune_dropped_repo(
     let checkout = ctx.active_path().join(repo_path.as_path());
     let leaving = crate::whose::change::Leaving::MemberDropped;
     let judged = crate::member_removal::judged(vcs, views, ctx, project, repo_path, leaving, false);
-    let stays = |holds| {
-        let left = LeftClone::holding(ctx, repo_path, &checkout, holds);
-        Some(MemberOutput::PruneRefused(left))
-    };
-    let taken = match judged {
+    let left = |holds| LeftClone::holding(ctx, repo_path, &checkout, holds);
+    let judged = match judged {
         Ok(None) => return None,
-        Ok(Some(judged)) => match judged.holds.clone() {
-            holds if !holds.is_empty() => return stays(holds),
-            _ => judged.take(vcs, views, ctx, repo_path, Some(ctx.active_path())),
-        },
-        Err(e) => Err(e),
+        Ok(Some(judged)) if judged.holds.is_empty() => judged,
+        Ok(Some(judged)) => return Some(MemberOutput::PruneRefused(left(judged.holds))),
+        Err(e) => {
+            let unread = vec![format!("what could not be read ({e:#})")];
+            return Some(MemberOutput::PruneRefused(left(unread)));
+        }
     };
-    match taken {
-        Ok(went) => Some(MemberOutput::pruned(repo_path, &checkout, went)),
-        Err(e) => stays(vec![format!("{e:#}")]),
-    }
+    let taken = judged.take(vcs, views, ctx, repo_path, Some(ctx.active_path()));
+    Some(match taken {
+        Ok(Taken::Went(went)) => MemberOutput::pruned(repo_path, &checkout, went),
+        Ok(Taken::Stays(why)) => MemberOutput::PruneRefused(left(vec![why])),
+        Err(e) => MemberOutput::PruneRefused(LeftClone {
+            failed: Some(format!("{e:#}")),
+            ..left(Vec::new())
+        }),
+    })
 }
 
 /// Of `flags`, those given.
@@ -2186,32 +2190,6 @@ impl JudgedTree {
 pub(crate) const CHANGED_AFTER_JUDGED: &str =
     "changed after it was judged and before it was removed (a commit, a \
      branch or an edit made meanwhile)";
-
-/// Refuse when `dir` no longer stands as `judged` read it.
-pub(crate) fn refuse_changed_since_judged(
-    vcs: &dyn Vcs,
-    dir: &Path,
-    judged: &JudgedTree,
-    rerun: &str,
-) -> anyhow::Result<()> {
-    let now = JudgedTree::read(vcs, dir)
-        .with_context(|| {
-            format!(
-                "{} could not be read again just before it was removed, so nothing of it was \
-                 removed; {rerun} judges it as it stands",
-                dir.display()
-            )
-        })
-        .map_err(|e| crate::refusal::refusing(RefusalKind::UnreadableStatus, e))?;
-    if now == *judged {
-        return Ok(());
-    }
-    crate::refuse!(
-        RefusalKind::ChangedSinceJudged,
-        "{} {CHANGED_AFTER_JUDGED}, so nothing of it was removed; {rerun} judges it as it stands",
-        dir.display()
-    );
-}
 
 /// How long the clones in a checkout, asked side by side, have for an answer.
 pub(crate) const CLONES_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
@@ -2544,6 +2522,8 @@ struct OpContext<'a> {
     /// Set when the workweave, a branch of it or a dropped member's checkout in
     /// the target's workspace stays.
     leaves_something: std::sync::atomic::AtomicBool,
+    /// A dropped member's checkout whose removal began and failed.
+    failed_removal: std::sync::Mutex<Option<anyhow::Error>>,
     jobs: usize,
     handler: &'a dyn OutputHandler,
     /// The landing's claim on its target, held until the target's workspace
@@ -2695,6 +2675,17 @@ fn target_name(ctx: &OpContext<'_>) -> String {
 }
 
 impl OpContext<'_> {
+    /// Have what `member` left, if anything, count in how the run ends.
+    fn leaves(&self, member: &MemberOutput) {
+        match end_over(member.left()) {
+            Ok(()) => {}
+            Err(e) if crate::exit_status::is_remainder(&e) => self
+                .leaves_something
+                .store(true, std::sync::atomic::Ordering::Relaxed),
+            Err(e) => drop(self.failed_removal.lock().unwrap().get_or_insert(e)),
+        }
+    }
+
     /// How the landing composes `repo` now: as recorded where it planned a
     /// merge; else judged from the repository as it stands, so a resume
     /// re-judges what a stop let the operator change. A source holding the
@@ -3038,6 +3029,8 @@ fn drive(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                 }
                 ctx.handler.record_complete();
                 announce_completion(ctx);
+                let failed = ctx.failed_removal.lock().unwrap().take();
+                failed.map_or(Ok(()), Err)?;
                 let left = ctx
                     .leaves_something
                     .load(std::sync::atomic::Ordering::Relaxed);
@@ -3171,10 +3164,7 @@ fn settle_dropped(ctx: &OpContext<'_>, now: &Manifest) -> anyhow::Result<()> {
             prune_dropped_repo(vcs.as_ref(), &ctx.views, &ctx.cwd_ctx, project, repo_path);
         let Some(member) = settled else { continue };
         let stays = matches!(member, MemberOutput::PruneRefused(_));
-        if stays {
-            ctx.leaves_something
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-        }
+        ctx.leaves(&member);
         match member.prune_line().filter(|_| ctx.handler.emit_text()) {
             Some(line) if stays => eprintln!("  {line}"),
             Some(line) => outln!("  {line}"),
@@ -3198,16 +3188,6 @@ fn settle_left_by_an_earlier_run(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     let now = Manifest::from_path(&ctx.cwd_project_dir.join(Manifest::FILE_NAME))
         .context("failed to reload CWD's manifest to look for unpruned checkouts")?;
     settle_dropped(ctx, &now)
-}
-
-/// End with the exit status of a run that left something, where one of
-/// `members` was dropped and its checkout stays.
-pub(crate) fn end_over_checkouts_left(members: &[MemberOutput]) -> anyhow::Result<()> {
-    let stays = |member: &MemberOutput| matches!(member, MemberOutput::PruneRefused(_));
-    match members.iter().any(stays) {
-        true => Err(crate::exit_status::CompletedWithRemainder.into()),
-        false => Ok(()),
-    }
 }
 
 /// The op-scope completion claim, made where the machine is terminal for this
@@ -4668,6 +4648,7 @@ fn guard_and_mark<'a>(
         retire,
         started_as,
         leaves_something: std::sync::atomic::AtomicBool::new(false),
+        failed_removal: std::sync::Mutex::default(),
         jobs,
         handler,
         project_vcs,
@@ -5014,6 +4995,7 @@ fn load_continuing_context<'a>(
         retire: record.retire,
         started_as,
         leaves_something: std::sync::atomic::AtomicBool::new(false),
+        failed_removal: std::sync::Mutex::default(),
         jobs: 1,
         handler,
         project_vcs,
@@ -8584,10 +8566,7 @@ fn prune_dropped_in_target(op: &OpContext<'_>, target: &WorkspaceContext, landed
             MemberOutput::Left(clone) => outln!("  {clone}"),
             MemberOutput::Kept { .. } => {}
         }
-        if matches!(member, MemberOutput::PruneRefused(_)) {
-            op.leaves_something
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-        }
+        op.leaves(&member);
         op.handler.record_member(member);
     }
 }

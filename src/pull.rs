@@ -279,8 +279,7 @@ pub fn run_pull(
     let missing = pins_the_clone_lacks(views, ctx, &project_name);
     bring_pins(views, ctx, &missing, jobs, output)?;
 
-    let a_checkout_stays =
-        matches!(ctx.checkout, Checkout::Workweave { .. }) && !project.left.is_empty();
+    let end = crate::left_clone::end_over(&project.left);
     crate::test_pause::point("aligning-source");
     let asked = missing.into_keys().collect();
     let run = update_members(views, ctx, selection, jobs, output, activation, &asked)?;
@@ -298,10 +297,7 @@ pub fn run_pull(
         .print()?;
     }
     run.tail?;
-    match a_checkout_stays {
-        true => Err(crate::exit_status::CompletedWithRemainder.into()),
-        false => Ok(()),
-    }
+    end
 }
 
 /// What `pull` was asked to do for a diverged branch.
@@ -357,7 +353,9 @@ fn take_in_project(
             if let (Some(line), OutputMode::Text) = (line, output) {
                 outln!("rwv pull: {line}");
             }
-            taken.left.extend(settled.and_then(MemberOutput::into_left));
+            taken
+                .left
+                .extend(settled.as_ref().and_then(MemberOutput::left).cloned());
         }
     }
     if let Some((op, _)) = &how.resumed {
@@ -868,7 +866,7 @@ fn merge_project(
         for line in pruning.iter().filter_map(MemberOutput::prune_line) {
             say(line);
         }
-        let left = pruning.into_iter().filter_map(MemberOutput::into_left);
+        let left = pruning.iter().filter_map(MemberOutput::left).cloned();
         taken.left.extend(left);
         commit
     };

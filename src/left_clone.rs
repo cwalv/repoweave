@@ -30,8 +30,24 @@ pub struct LeftClone {
     /// project lists the member.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remove: Option<String>,
+    /// Why removing it failed, where nothing held it. Absent where none began.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
     #[serde(skip)]
     pub is_linked: bool,
+}
+
+/// End a run that settled dropped members' checkouts: a removal that failed is
+/// a failure, and a workweave's checkout that stays is part of the work left.
+pub(crate) fn end_over<'a>(left: impl IntoIterator<Item = &'a LeftClone>) -> anyhow::Result<()> {
+    let left: Vec<&LeftClone> = left.into_iter().collect();
+    if let Some(failed) = left.iter().find_map(|clone| clone.failed.as_ref()) {
+        return Err(crate::untokened!(EnvironmentPassthrough, "{failed}"));
+    }
+    match left.iter().any(|clone| clone.is_linked) {
+        true => Err(crate::exit_status::CompletedWithRemainder.into()),
+        false => Ok(()),
+    }
 }
 
 impl LeftClone {
@@ -79,6 +95,7 @@ impl LeftClone {
             listed_by: Vec::new(),
             holds,
             remove: Some(crate::workspace::addressed(ctx.active_path(), &line)),
+            failed: None,
             is_linked: matches!(ctx.checkout, Checkout::Workweave { .. }),
         }
     }
@@ -100,6 +117,9 @@ impl std::fmt::Display for LeftClone {
         if !self.holds.is_empty() {
             let holds = self.holds.join("; ");
             write!(f, "\n    what keeps it{as_known}: {holds}")?;
+        }
+        if let Some(why) = &self.failed {
+            write!(f, "\n    {why}")?;
         }
         match &self.remove {
             Some(line) if self.holds.is_empty() => write!(f, "\n    to delete it: `{line}`"),
