@@ -23,7 +23,7 @@ pub(crate) mod sample {
     use crate::vcs::{CommitId, Place, RawRefName, RemoteHandle, Tracked, Vcs};
     use crate::whose::change::{
         BranchAt, CheckoutAt, ConfigAt, LineAt, PathAt, RefAt, Region, RegionAt, RemoteBranchAt,
-        StoreAt,
+        StoreAt, Thing,
     };
     use crate::workspace::{WorkspaceContext, WorkweaveMarker};
     use crate::writer::effects::{Unwatched, Watch};
@@ -116,6 +116,7 @@ goes = 1
 # a person's
 [next]
 next = 0
+[tool]
 [last]
 ";
 
@@ -589,6 +590,8 @@ next = 0
                         let bytes = |text: &str| Bytes(text.as_bytes().to_vec());
                         let stretches = STRETCHES.map(|(from, to)| (bytes(from), bytes(to)));
                         draft.region(self.region_at("cargo"), stretches.to_vec());
+                        let tool = vec![(bytes("[tool]\n"), bytes("[tool]\n# uv's\nuv = 1\n"))];
+                        draft.region(self.region_at("uv"), tool);
                     }
                 }
             }
@@ -712,7 +715,11 @@ next = 0
                         // An editor saves what it holds though the file is away.
                         let text = std::fs::read_to_string(self.manifest());
                         let text = text.unwrap_or_else(|_| MANIFEST.to_owned());
-                        let theirs = text.replace("  \"a\",\n", "  \"a person's\",\n");
+                        let is_uv = change.thing() == Thing::Region(self.region_at("uv"));
+                        let theirs = match is_uv {
+                            true => text.replace("[tool]\n", "[tool] # a person's\n"),
+                            false => text.replace("  \"a\",\n", "  \"a person's\",\n"),
+                        };
                         std::fs::write(self.manifest(), theirs).unwrap();
                         true
                     }
@@ -756,19 +763,25 @@ next = 0
                     Change::Part(it) => {
                         let now = match &it.sides.at {
                             PartAt::Region(_) => {
-                                let text = std::fs::read_to_string(self.manifest());
-                                let text = text.unwrap_or_default();
-                                let is_at = |side: [&str; 3]| {
+                                let Ok(text) = std::fs::read_to_string(self.manifest()) else {
+                                    return Side::Neither(None);
+                                };
+                                let said = |one: &Bytes| String::from_utf8(one.0.clone()).unwrap();
+                                let of = |side: &[Bytes]| side.iter().map(said).collect::<Vec<_>>();
+                                let (from, to) = (of(&it.sides.from), of(&it.sides.to));
+                                let is_at = |side: &[String]| {
                                     side.iter().all(|stretch| text.contains(stretch))
                                 };
-                                let [from, to] =
-                                    [STRETCHES.map(|it| it.0), STRETCHES.map(|it| it.1)];
-                                let side = match (is_at(from), is_at(to)) {
-                                    (true, false) => from,
-                                    (false, true) => to,
-                                    _ => return Side::Neither(Some(text)),
+                                // A side that is part of the other stands with it.
+                                let longer = |a: &[String], b: &[String]| {
+                                    a.concat().len() > b.concat().len()
                                 };
-                                side.map(str::to_owned).to_vec()
+                                match (is_at(&from), is_at(&to)) {
+                                    (true, true) if longer(&from, &to) => from,
+                                    (_, true) => to,
+                                    (true, false) => from,
+                                    _ => return Side::Neither(Some(text)),
+                                }
                             }
                             PartAt::Config(at) => values_in(&at.store.0, &at.key),
                             PartAt::Excluded(at) => {

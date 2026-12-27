@@ -357,18 +357,24 @@ mod tests {
                     }
                     continue;
                 }
-                let is_between = match (change, &side) {
-                    (Change::File(it), Side::Neither(None)) if has_a_third_side(change) => {
-                        let at = it.sides.at.path();
-                        let name = at.file_name().unwrap();
-                        let lies = |of: &str| {
-                            let aside = self.aside().join(of).join(name);
-                            aside.symlink_metadata().is_ok()
-                        };
-                        lies("old") && lies("new")
-                    }
-                    _ => false,
+                let file = match change {
+                    Change::File(it) => Some(it.sides.at.path()),
+                    Change::Part(it) => Some(it.sides.at.file()),
+                    Change::Ref(_) | Change::Checkout(_) => None,
                 };
+                let lies = |of: &str| {
+                    let at = file.as_ref().unwrap();
+                    let mut asides = self.weave.asides();
+                    asides.retain(|aside| aside.parent() == at.parent());
+                    let name = at.file_name().unwrap();
+                    asides
+                        .iter()
+                        .any(|aside| aside.join(of).join(name).symlink_metadata().is_ok())
+                };
+                let is_between = side == Side::Neither(None)
+                    && has_a_third_side(change)
+                    && lies("old")
+                    && lies("new");
                 assert!(
                     is_between || !matches!(side, Side::Neither(_)),
                     "{at}: {change}: {side:?}"

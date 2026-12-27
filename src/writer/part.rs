@@ -6,9 +6,10 @@
 //!
 //! A file of git's own goes git's way, and is never taken from its place.
 //!
-//! While the new text still lies aside and nothing stands, `old/` has what was
-//! taken a moment ago, and that goes back before anything else is done. Else it
-//! has the text from before the run's own writing.
+//! While the new text still lies aside and nothing stands, what was taken a
+//! moment ago goes back before anything else is done. Else `old/` has the text
+//! from before the run's own writing, by which that is told from anybody
+//! else's, so what the way back takes lies apart from it.
 
 use super::aside::Aside;
 use super::gits_file::GitsFile;
@@ -29,6 +30,8 @@ pub(super) struct Whole<'c> {
     old: PathBuf,
     /// The text the new one was made from.
     was: PathBuf,
+    /// What the way back took.
+    back: PathBuf,
     of_git: Option<GitsFile>,
     parts: Vec<(usize, &'c OfPart)>,
 }
@@ -42,10 +45,12 @@ impl<'c> Whole<'c> {
     fn of(first: &(usize, &'c OfPart), at: PathBuf, id: &str) -> Self {
         let aside = Aside::beside(&at, id);
         let name = at.file_name().unwrap_or_default();
+        let was = aside.texts_before().join(name);
         Self {
+            back: disk::with_end(&was, ".back"),
             new: aside.new_texts().join(name),
             old: aside.old_texts().join(name),
-            was: aside.texts_before().join(name),
+            was,
             of_git: GitsFile::of(&first.1.sides.at, id),
             at,
             parts: Vec::new(),
@@ -78,9 +83,18 @@ impl<'c> Whole<'c> {
         format!("{}: {why}", self.at.display())
     }
 
-    /// A deletion of a person's after the new text came to stand is none.
-    fn was_taken(&self) -> Result<bool, String> {
-        Ok(stands(&self.old)? && stands(&self.new)? && !stands(&self.at)?)
+    /// Where what was taken lies that nothing has come to stand for yet. A
+    /// deletion of a person's after the new text came to stand leaves none.
+    fn taken(&self) -> Result<Option<&Path>, String> {
+        if stands(&self.at)? || !stands(&self.new)? {
+            return Ok(None);
+        }
+        for aside in [&self.back, &self.old] {
+            if stands(aside)? {
+                return Ok(Some(aside));
+            }
+        }
+        Ok(None)
     }
 
     fn no_file_stood(&self) -> bool {
@@ -102,13 +116,13 @@ impl Run<'_, '_> {
     pub(super) fn part_stands(&self, it: &OfPart, id: &str) -> Result<Stands, String> {
         let sides = &it.sides;
         let whole = Whole::of(&(0, it), sides.at.file(), id);
-        if whole.was_taken()? {
+        if whole.taken()?.is_some() {
             return Ok(Stands::Between);
         }
         let now = self.part_in(&whole.at, &sides.at)?;
         let ours = stands(&whole.old)?
             && self.part_in(&whole.old, &sides.at)?.as_ref() == Some(&sides.from);
-        let is_put = ours && !stands(&whole.new)?;
+        let is_put = ours && !stands(&whole.new)? && !stands(&whole.back)?;
         Ok(match now {
             Some(now) if now == sides.to => Stands::To { ours },
             Some(now) if now == sides.from && !is_put => Stands::From,
@@ -185,7 +199,7 @@ impl Run<'_, '_> {
             if let Some(file) = &whole.of_git {
                 file.lock(&self.effects).map_err(|why| whole.named(why))?;
             }
-            let put = self.put_changed(whole, &laid);
+            let put = self.put_changed(whole, &laid, way);
             if let Some(file) = &whole.of_git {
                 file.unlock(&self.effects);
             }
@@ -253,22 +267,26 @@ impl Run<'_, '_> {
     /// Whether the new text stands. Where what was taken isn't what that was
     /// made from it's in its place again, and the new one is out of date. So it
     /// is where a git that outlived its rwv wrote it once more.
-    fn put_changed(&self, whole: &Whole<'_>, laid: &Laid) -> Result<bool, String> {
+    fn put_changed(&self, whole: &Whole<'_>, laid: &Laid, way: Way) -> Result<bool, String> {
+        let aside = match way {
+            Way::On => &whole.old,
+            Way::Back | Way::Neither => &whole.back,
+        };
         let said = |e: std::io::Error| format!("{e:#}");
         let new = std::fs::read(&whole.new).map_err(said)?;
         if new != laid.text {
             return Ok(false);
         }
         if let (Some(file), Some(made_from)) = (&whole.of_git, &laid.made_from) {
-            let aside = [&whole.new, &whole.was, &whole.old].map(PathBuf::as_path);
+            let aside = [&whole.new, &whole.was, aside].map(PathBuf::as_path);
             return file.put_over(&self.effects, made_from, aside);
         }
         self.effects
             .make("take the text aside", |by| {
-                disk::take_over(by, &whole.at, &whole.old)
+                disk::take_over(by, &whole.at, aside)
             })
             .map_err(said)?;
-        let taken = std::fs::read(&whole.old).map_err(said)?;
+        let taken = std::fs::read(aside).map_err(said)?;
         if taken != laid.made_from.as_deref().unwrap_or_default() {
             self.put_back_what_was_taken(whole)?;
             return Ok(false);
@@ -277,7 +295,7 @@ impl Run<'_, '_> {
             self.clear_if_there(&whole.new).map_err(said)?;
             return Ok(true);
         }
-        let went = laid.made_from.is_some().then_some(whole.old.as_path());
+        let went = laid.made_from.is_some().then_some(aside.as_path());
         self.effects.make("put the text in its place", |by| {
             disk::put(by, &whole.new, &whole.at, went)
         })?;
@@ -285,43 +303,54 @@ impl Run<'_, '_> {
     }
 
     fn put_back_what_was_taken(&self, whole: &Whole<'_>) -> Result<(), String> {
-        if !whole.was_taken()? {
+        let Some(taken) = whole.taken()? else {
             return Ok(());
-        }
+        };
         // Nothing stood where nothing was taken.
-        if whole.no_file_stood() && text_at(&whole.old)?.is_none_or(|text| text.is_empty()) {
-            let cleared = self.clear_if_there(&whole.old);
+        if whole.no_file_stood() && text_at(taken)?.is_none_or(|text| text.is_empty()) {
+            let cleared = self.clear_if_there(taken);
             return cleared.map_err(|e| whole.named(format!("{e:#}")));
         }
         let back = self.effects.make("put back what was taken", |by| {
-            disk::put(by, &whole.old, &whole.at, None)
+            disk::put(by, taken, &whole.at, None)
         });
         back.map_err(|why| whole.named(why))
     }
 
-    /// Remove what lies aside for `whole`, and answer the text in `old/` where
-    /// it isn't the one that went on into the file, or `keeps_old`.
-    pub(super) fn empty_parts_aside(&self, whole: &Whole<'_>, keeps_old: bool) -> Option<PathBuf> {
+    /// Remove what lies aside for `whole`, and answer each text that was
+    /// taken and didn't go on into the file, and `old/`'s where it `keeps_old`.
+    pub(super) fn empty_parts_aside(&self, whole: &Whole<'_>, keeps_old: bool) -> Vec<PathBuf> {
         if let Some(file) = &whole.of_git {
             file.unlock(&self.effects);
         }
         let is_put = matches!(disk::exists(&whole.new), Ok(false));
         // Git's file was never taken from its place.
         let is_a_copy = whole.of_git.is_some() && !is_put;
-        let went_on = || {
+        let lies = |at: &Path| !matches!(disk::exists(at), Ok(false));
+        let went_on = |aside: &Path| {
             is_put
-                && matches!((text_at(&whole.old), text_at(&whole.was)),
-                (Ok(Some(old)), Ok(Some(was))) if old == was)
+                && matches!((text_at(aside), text_at(&whole.was)),
+                    (Ok(Some(aside)), Ok(Some(was))) if aside == was)
         };
-        let lies = !matches!(disk::exists(&whole.old), Ok(false));
-        let stays = lies && !is_a_copy && (keeps_old || !went_on());
-        if lies && !stays {
+        let went_back = lies(&whole.back);
+        // The way back begins only once the run's own text has come to stand.
+        let old_went_on = went_back || went_on(&whole.old);
+        if lies(&whole.old) && (is_a_copy || (!keeps_old && old_went_on)) {
             let _ = self.clear_if_there(&whole.old);
         }
+        if went_back && (is_a_copy || went_on(&whole.back)) {
+            let _ = self.clear_if_there(&whole.back);
+        } else if went_back && !lies(&whole.old) {
+            // Whoever sweeps leaves only what is there.
+            let _ = self.effects.make("keep a text of somebody's", |by| {
+                disk::put(by, &whole.back, &whole.old, None)
+            });
+        }
+        let stays = [&whole.back, &whole.old].map(|at| lies(at).then(|| at.clone()));
         let _ = self.effects.make("clear the copies aside", |by| {
             disk::clear_copies(by, &whole.was, &whole.new)
         });
-        stays.then(|| whole.old.clone())
+        stays.into_iter().flatten().collect()
     }
 }
 
