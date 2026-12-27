@@ -1407,8 +1407,8 @@ pub fn fully_owned_digest_mismatch_issue(name: &str, path: &Path) -> Issue {
             "{name} generated file has drift: {}; content differs from the last \
              rwv-accepted generation. Run `rwv materialize --adopt-drifted` to \
              record the current content as the accepted generation, \
-             `rwv materialize --regenerate-drifted` to discard it and regenerate \
-             from the current inputs, or restore the file to the recorded content",
+             `rwv materialize --regenerate-drifted` to discard it for good, for \
+             rwv keeps no copy of it, and regenerate from the current inputs, or restore the file to the recorded content",
             path.display()
         )
         .into(),

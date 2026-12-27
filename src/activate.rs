@@ -992,7 +992,8 @@ fn settle_arrived_drift(output_dir: &Path, consent: Option<DriftConsent>) -> any
                  {} generated file(s) it attests:{listed}\n\
                  Re-run with `--adopt-drifted` to record the current content as \
                  the accepted generation, or `--regenerate-drifted` to discard it \
-                 and regenerate from the current inputs.",
+                 for good, for rwv keeps no copy of it, and regenerate from the \
+                 current inputs.",
                 drifted.len()
             );
         }
@@ -1643,8 +1644,8 @@ fn withhold_hooks_over_unsettled_drift(output_dir: &Path) -> anyhow::Result<bool
          above have NOT been re-derived from it.\n\
          Choose it: `rwv materialize --adopt-drifted` records the current \
          content as the accepted generation, `rwv materialize \
-         --regenerate-drifted` discards it and regenerates from the current \
-         inputs. Then re-run this command.",
+         --regenerate-drifted` discards it for good, for rwv keeps no copy of \
+         it, and regenerates from the current inputs. Then re-run this command.",
         drifted.len()
     );
     Ok(true)

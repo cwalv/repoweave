@@ -2363,7 +2363,7 @@ move it out of that part, then run `rwv doctor --fix`. For a drifted generated
 file the message
 names the three exits and they are all `rwv materialize`'s:
 `--adopt-drifted` records the current content as the accepted generation,
-`--regenerate-drifted` discards it and regenerates from present inputs, or
+`--regenerate-drifted` discards it, keeping no copy, and regenerates from present inputs, or
 restore the file to the recorded content yourself.
 
 ### `managed-file-user-held`

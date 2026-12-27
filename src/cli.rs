@@ -915,7 +915,7 @@ pub enum Commands {
     /// integration install hooks for the project this checkout already presents, without
     /// selecting anything. Hooks materialize; they never move a pin.
     Materialize {
-        /// Consent to discarding the current content of drifted rwv-attested generated files and regenerating them from the current inputs
+        /// Consent to discarding the current content of drifted rwv-attested generated files, of which rwv keeps no copy, and regenerating them from the current inputs
         #[arg(long, conflicts_with = "adopt_drifted")]
         regenerate_drifted: bool,
         /// Consent to recording drifted rwv-attested generated files' current content as the accepted generation

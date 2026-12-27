@@ -1121,7 +1121,7 @@ Every step reads what the project's integrations declare, so an integration that
 
 | Flag | Effect |
 |---|---|
-| `--regenerate-drifted` | Discard the drifted content and regenerate it from the current inputs |
+| `--regenerate-drifted` | Discard the drifted content, of which `rwv` keeps no copy, and regenerate it from the current inputs |
 | `--adopt-drifted` | Record the drifted content as the accepted generation |
 | `--remove-undeclared-links` | Unlink weave-root symlinks at names the active project no longer declares (the files they point at are untouched) |
 

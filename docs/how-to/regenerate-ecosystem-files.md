@@ -51,7 +51,7 @@ Install hooks materialize current membership without advancing versions already 
 When an attested generated file (`Cargo.lock`) holds edits that `rwv` never wrote or accepted, `rwv materialize` stops and lists the drifted paths, and a `rwv doctor --fix` that would regenerate withholds the regeneration and names the same choice. Choose whether to overwrite the file from current inputs or accept the on-disk content:
 
 ```bash
-rwv materialize --regenerate-drifted   # discard unaccepted edits and re-derive from inputs
+rwv materialize --regenerate-drifted   # discard unaccepted edits for good and re-derive from inputs
 rwv materialize --adopt-drifted        # record current on-disk content as accepted
 ```
 

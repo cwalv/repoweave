@@ -13067,8 +13067,8 @@ fn collect_doctor_issues(
                          settles the drift reported above without the consent that says \
                          which way. Choose it: `rwv materialize --adopt-drifted` records \
                          the current content as accepted, `rwv materialize \
-                         --regenerate-drifted` discards it and regenerates from the \
-                         current inputs. Then re-run `rwv doctor --fix`",
+                         --regenerate-drifted` discards it for good, for rwv keeps no \
+                         copy of it, and regenerates from the current inputs. Then re-run `rwv doctor --fix`",
                             project.name
                         )
                         .into(),

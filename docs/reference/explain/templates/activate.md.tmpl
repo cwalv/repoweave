@@ -100,7 +100,8 @@ flow:
    file rwv attests holds content it never accepted — a hook re-runs its
    generator and records what it produces as accepted, which would answer that
    fork on the operator's behalf. Settle it with `rwv materialize
-   --adopt-drifted` or `rwv materialize --regenerate-drifted`, then rerun.
+   --adopt-drifted` or `rwv materialize --regenerate-drifted`, which keeps no
+   copy of what it discards, then rerun.
 4. **Verification pass:** the integrations' checks and `verify()` run against
    what the steps above left — after the hooks, which are what write a
    generated lock file — to detect drift between on-disk generated content and
