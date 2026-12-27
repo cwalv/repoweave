@@ -201,6 +201,8 @@ mod tests {
             let mut child = crate::test_env::command(std::env::current_exe().unwrap());
             child
                 .args(["--exact", name, "--test-threads=1", "--nocapture"])
+                // The homes a killed process leaves go with the case.
+                .env("TMPDIR", &self.dir)
                 .env(DEED, format!("{deed:?}").to_lowercase())
                 .env(DIR, &self.dir)
                 .env(KINDS, kinds.join(","))
