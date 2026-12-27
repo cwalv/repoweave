@@ -2238,7 +2238,7 @@ fn left_clone_cleared(shape: &Shape) -> Vec<Step> {
     match shape.id {
         "sync_linear_dropping" => vec![
             Step::rwv(&a(), &["doctor", "--all"])
-                .expect(Exit::Findings)
+                .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("orphaned-clone"))
                 .claim(Claim::OutputContains(
                     "member remove local/remotes/docs --delete",

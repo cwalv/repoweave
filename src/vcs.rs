@@ -57,13 +57,12 @@ pub use integrate::{
 };
 pub use nested::{
     counted, first_few, nested_lines, nested_name, read_each, refuse_over_nested,
-    refuse_over_nested_since, several, LostRemote, NestedEdit, NestedHolds, RemotesLeft,
-    RunRemoves,
+    refuse_over_nested_since, several, NestedEdit, NestedHolds, RemotesLeft, RunRemoves,
 };
 pub use reach::{
     all_reached, held_beyond, held_by_no_ref, held_by_no_remote, listed_backups,
     reached_by_no_branch, reached_by_remote, refs_unreachable_from, stray_commits, summaries,
-    unpushed_on, unpushed_on_each, Pool, RemotesHold,
+    unpushed_on, unpushed_on_each, RemotesHold,
 };
 pub use ref_writes::{ListedRefs, Logged, PreparedRefs, Process, RefMove, RefWrites, StandingRefs};
 pub(crate) use restore::RestoreStep;
@@ -862,11 +861,7 @@ pub(crate) fn way_past_a_link(link: &Path, home: &Path) -> String {
 /// Refuse to write or remove at the checkout `dir` of the store at
 /// `common_dir` through a link.
 pub(crate) fn refuse_through_a_link(dir: &Path, common_dir: &Path) -> Result<(), VcsError> {
-    refuse_behind_a_link(dir, common_dir.parent().unwrap_or(common_dir))
-}
-
-/// [`refuse_through_a_link`] for the checkout `dir` of the store in `home`.
-pub(crate) fn refuse_behind_a_link(dir: &Path, home: &Path) -> Result<(), VcsError> {
+    let home = common_dir.parent().unwrap_or(common_dir);
     let Some(link) = link_on_the_way(dir) else {
         return Ok(());
     };

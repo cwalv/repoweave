@@ -5,7 +5,7 @@
 //! What must hold, each pinned below by the test that names it:
 //!
 //! - a restore point is made before any discard, and holds what was discarded;
-//! - `member remove --delete` refuses while the clone alone holds commits;
+//! - `member remove --delete` leaves a clone that alone holds commits;
 //! - the pin rule counts every project's live locks, remote-tracking branches
 //!   included;
 //! - `prune` drops only what a branch already reaches, and trusts no remote it
@@ -139,8 +139,6 @@ impl Weave {
         );
         let dir = self.workweave_dir(name);
         let alpha = common::under(&dir, ALPHA);
-        common::git_in(&alpha, &["config", "user.email", "test@test.com"]);
-        common::git_in(&alpha, &["config", "user.name", "Test"]);
         std::fs::write(alpha.join("work.txt"), "work\n").unwrap();
         common::git_in(&alpha, &["add", "work.txt"]);
         common::git_in(&alpha, &["commit", "-qm", "unmerged work"]);
@@ -381,53 +379,29 @@ fn a_detached_head_with_commits_no_branch_reaches_is_kept_as_a_backup() {
     );
 }
 
-/// dc10-store-destroy: a clone whose only unreached commits are a restore point's is
-/// not destroyed by `member remove --delete`. The refusal names `rwv restore-point
-/// list`, the restore point survives it, and dropping the restore point is what lets the
-/// delete through.
-///
-/// Removing the restore point scan from `plan_checkout_removal` lets the delete
-/// destroy the store and the restore point with it, and reddens the refusal.
+/// A clone whose only unreached commits are a restore point's stays, with the
+/// restore point named, and goes once that is dropped.
 #[test]
-fn member_remove_delete_refuses_while_a_backup_holds_commits_only_the_clone_has() {
+fn member_remove_delete_leaves_a_clone_while_a_restore_point_holds_commits_only_it_has() {
     let weave = Weave::new();
     let (_, commit) = weave.workweave_with_a_commit("anon");
     weave.give_up("anon");
-    assert_eq!(weave.backups_of(ALPHA).len(), 1);
+    let kept = weave.backups_of(ALPHA);
+    assert_eq!(kept.len(), 1);
 
-    let stderr = refused(&["member", "remove", ALPHA, "--delete"], &weave.ws);
-    assert!(stderr.contains("rwv restore-point list"), "{stderr}");
-    assert!(stderr.contains(&weave.backups_of(ALPHA)[0].0), "{stderr}");
-    assert_routes_to(&stderr, "dropped-repo-has-unique-commits");
+    let remove = ["member", "remove", ALPHA, "--delete"];
+    let out = common::cli::run(&remove, &weave.ws);
+    let said = common::cli::describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(said.contains(&kept[0].0), "{said}");
     assert!(weave.alpha().exists(), "the clone is still there");
-    assert_eq!(
-        weave
-            .backups_of(ALPHA)
-            .into_iter()
-            .map(|(_, tip)| tip)
-            .collect::<Vec<_>>(),
-        vec![commit],
-        "the restore point survived the refusal"
-    );
+    let store = weave.alpha();
+    let named = format!("refs/rwv/backup/{}", kept[0].0);
+    assert_eq!(common::git_in(&store, &["rev-parse", &named]), commit);
 
-    let printed = stderr
-        .split("`rwv ")
-        .map(|span| span.split('`').next().unwrap_or(""))
-        .find(|command| command.starts_with("restore-point drop "))
-        .unwrap_or_else(|| panic!("no printed restore-point drop:\n{stderr}"));
-    let argv: Vec<&str> = printed.split(' ').collect();
-    succeed(&argv, &weave.ws);
-    let rerun = stderr
-        .split("re-run `rwv ")
-        .nth(1)
-        .and_then(|span| span.split('`').next())
-        .unwrap_or_else(|| panic!("no printed re-run:\n{stderr}"));
-    let argv: Vec<&str> = rerun.split(' ').collect();
-    succeed(&argv, &weave.ws);
-    assert!(
-        !weave.alpha().exists(),
-        "with the restore point dropped, it goes"
-    );
+    common::git_in(&store, &["update-ref", "-d", &named]);
+    succeed(&remove, &weave.ws);
+    assert!(!weave.alpha().exists());
 }
 
 /// A second project sharing `alpha` whose branch `main` locks `alpha` at

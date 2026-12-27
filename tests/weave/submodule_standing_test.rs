@@ -248,22 +248,6 @@ fn no_verb_names_a_command_that_leaves_a_submodules_commit_without_a_name() {
 }
 
 #[test]
-fn a_reference_members_submodule_is_not_offered_to_be_recorded() {
-    let seat = seat();
-    let role = ["member", "set-role", seat.member.as_str(), "reference"];
-    rwv(&seat.weave.primary, &role);
-    let one = seat.weave.canonical(&seat.member).join(ONE);
-    commits_in(&one, 1);
-
-    let remove = ["member", "remove", seat.member.as_str(), "--delete"];
-    let (done, said) = rwv_output(&seat.weave.primary, &remove);
-
-    assert!(!done, "{said}");
-    assert!(said.contains("edits submodule at another commit"), "{said}");
-    assert!(!said.contains("commit -m"), "{said}");
-}
-
-#[test]
 fn a_submodule_on_a_commit_only_the_recorded_one_holds_is_moved_and_not_moved_back_off_the_recorded_one(
 ) {
     let seat = seat();

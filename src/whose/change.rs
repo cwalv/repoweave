@@ -154,9 +154,10 @@ pub enum Over {
 }
 
 /// Why a checkout or a store goes: it decides what in it has to be asked about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Leaving {
     /// The person had the whole workweave deleted.
+    #[default]
     WithItsWorkweave,
     /// The person named this member to be deleted.
     MemberDeleted,

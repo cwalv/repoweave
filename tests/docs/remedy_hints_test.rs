@@ -62,8 +62,6 @@ impl Weave {
             let url = common::file_url(&bare);
             let clone = ws.join("github/acme").join(name);
             common::git_in(tmp.path(), &["clone", &url, &clone.to_string_lossy()]);
-            common::git_in(&clone, &["config", "user.email", "test@test.com"]);
-            common::git_in(&clone, &["config", "user.name", "Test"]);
             manifest.push_str(&format!(
                 "[repositories.\"github/acme/{name}\"]\ntype = \"git\"\nurl = \"{url}\"\n\
                  branch = \"main\"\nrole = \"owned\"\n\n"
@@ -139,8 +137,6 @@ impl Weave {
         let url = common::file_url(&bare);
         let clone = self.ws.join("github/acme").join(name);
         common::git_in(self.tmp.path(), &["clone", &url, &clone.to_string_lossy()]);
-        common::git_in(&clone, &["config", "user.email", "test@test.com"]);
-        common::git_in(&clone, &["config", "user.name", "Test"]);
 
         let manifest_path = self.project().join("rwv.toml");
         let manifest = std::fs::read_to_string(&manifest_path).unwrap();

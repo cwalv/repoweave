@@ -411,7 +411,9 @@ fn sweep_member_remove(thing: Thing) {
         let left = weave.leave(thing, &seat.join(place));
         let out = cli::run(&["member", "remove", "--delete", EXTRA], &seat);
         let gone = left.symlink_metadata().is_err();
-        let may = is_in(place, EXTRA) && may_go(Kind::InTheMember, thing).is_some();
+        let goes_with_a_member =
+            thing != Thing::IgnoredFile && may_go(Kind::InTheMember, thing).is_some();
+        let may = is_in(place, EXTRA) && goes_with_a_member;
         let refused = !out.status.success();
         if gone != may || refused != (is_in(place, EXTRA) && !may) {
             wrong.push(format!(
@@ -526,50 +528,39 @@ fn an_edit_git_was_told_not_to_look_at_holds_its_workweave() {
             assert!(!seat.exists(), "{}", cli::describe(&out));
         }
         let seat = marked(told, &format!("Remove-{mark}"));
-        succeed(&seat, &["member", "remove", "--delete", LIB]);
-        assert!(!common::under(&seat, LIB).exists());
+        let out = cli::run(&["member", "remove", "--delete", LIB], &seat);
+        let said = cli::describe(&out);
+        assert_eq!(out.status.code(), Some(3), "{said}");
+        assert!(said.contains("src/lib.rs"), "{said}");
     }
 }
 
-/// `member remove --delete` of the clone a workweave alone holds, killed once
-/// the clone was moved into the trash beside it.
-#[cfg(feature = "test-pause")]
+/// A workweave whose checkout of `member` a killed removal had moved into the
+/// trash beside it.
 fn killed_with_its_tree_in_the_trash(member: &str) -> (common::PushWorkspace, PathBuf, PathBuf) {
     let of = common::build_workspace("proj", &[(member, "owned"), ("github/acme/lib", "owned")]);
-    let outside = of.workspace.parent().unwrap().to_path_buf();
     let create = ["workweave", "create", "--project", "proj", "seat"];
     cli::succeed(&create, &of.workspace);
-    let seat = outside.join(".workweaves/proj--seat");
+    let seat = of.workspace.with_file_name(".workweaves/proj--seat");
     let at = common::under(&seat, member);
     let primary = common::under(&of.workspace, member);
-    let url = common::git_in(&primary, &["remote", "get-url", "origin"]);
-    let linked = at.to_str().unwrap();
-    common::git_in(&primary, &["worktree", "remove", linked]);
-    let set_aside = outside.join("set-aside");
-    std::fs::rename(&primary, &set_aside).unwrap();
-    common::git_in(&outside, &["clone", "-q", url.trim(), at.to_str().unwrap()]);
-    let mut rwv = common::rwv_std();
-    rwv.args(["member", "remove", "--delete", member])
-        .current_dir(&seat);
-    let hold = outside.join("hold");
-    common::pause::Paused::spawn(rwv, "tree-trashed", &hold)
-        .unwrap_or_else(|e| panic!("{e}"))
-        .kill();
+    common::git_in(&primary, &["worktree", "remove", at.to_str().unwrap()]);
     let trash = at.with_file_name(".rwv-trash");
-    assert!(trash.exists() && !at.exists());
-    std::fs::rename(&set_aside, &primary).unwrap();
+    let slot = trash.join("gone-1-2");
+    std::fs::create_dir_all(slot.join("tree")).unwrap();
+    std::fs::write(slot.join("tree/README"), "judged\n").unwrap();
+    std::fs::write(slot.join("from"), at.to_string_lossy().as_bytes()).unwrap();
     (of, seat, trash)
 }
 
 /// What is in the trash was judged before it was moved there.
-#[cfg(feature = "test-pause")]
 #[test]
 fn what_a_killed_removal_left_in_its_trash_goes_and_what_a_person_put_there_does_not() {
     let mut wrong = Vec::new();
     for (member, named) in [("extra", ".rwv-trash"), ("local/owner/extra", "local")] {
         let again = ["member", "remove", "--delete", member];
         let delete = ["workweave", "delete", "seat"];
-        let retire = ["land", "--retire", "--allow-member-change", member];
+        let retire = ["land", "--retire"];
         for verb in [&again[..], &delete, &retire] {
             let (of, seat, trash) = killed_with_its_tree_in_the_trash(member);
             let at = if verb == delete { &of.workspace } else { &seat };

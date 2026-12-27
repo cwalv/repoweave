@@ -328,6 +328,9 @@ impl List<'_> {
                 return self.anothers_checkout_goes(found, at, store, state);
             }
             Stands::Link { to } if leaving != Leaving::MemberDropped => {
+                if let Some(folder) = at.0.parent() {
+                    self.place(found, &CheckoutAt(folder.to_path_buf()), false)?;
+                }
                 found.named.push(Noted::LinkGoes {
                     at: at.0.clone(),
                     to: to.clone(),
@@ -551,14 +554,16 @@ impl List<'_> {
         for (at, inside) in &self.facts.inside.of(folder)?.0 {
             let word = word || self.words.repositories_inside.contains(at);
             let mut its = Found::default();
-            if inside.work.is_none() {
-                let edits = self.edits_hold(&mut its, at, word);
-                its.note(edits);
-            } else if leaving == Leaving::WithItsWorkweave {
-                self.repository_goes_with_its_workweave(&mut its, folder, at, inside, word);
-            } else {
+            let with_all = leaving == Leaving::WithItsWorkweave;
+            if !with_all && !inside.submodule {
                 found.held.push(Hold::Clone(at.clone()));
                 continue;
+            }
+            if with_all && inside.work.is_none() {
+                let edits = self.edits_hold(&mut its, at, word);
+                its.note(edits);
+            } else {
+                self.repository_goes_along(&mut its, folder, at, inside, (leaving, word));
             }
             its.named.push(Noted::CloneGoes(at.clone()));
             found.note_inside(at, its);
@@ -566,19 +571,20 @@ impl List<'_> {
         Ok(())
     }
 
-    fn repository_goes_with_its_workweave(
+    fn repository_goes_along(
         &self,
         found: &mut Found,
         folder: &Folder,
         at: &CheckoutAt,
         inside: &Inside,
-        word: bool,
+        (leaving, word): (Leaving, bool),
     ) {
-        let leaving = Leaving::WithItsWorkweave;
         if inside.store_is_inside {
             self.clone_goes_alone(found, folder, at, &inside.store, leaving, word);
-            let commits = self.stores_commits_go(found, &inside.store, word);
-            found.note(commits);
+            if !inside.work.is_none() {
+                let commits = self.stores_commits_go(found, &inside.store, word);
+                found.note(commits);
+            }
         } else {
             self.working_tree_goes(found, folder, at, leaving, word);
             let commits = self.commits_only_here(found, &Thing::Checkout(at.clone()), word);
@@ -1097,6 +1103,8 @@ mod tests {
         let to = PathBuf::from("/home/app");
         let mut facts = standing(Stands::Link { to: to.clone() });
         writes_in(&mut facts, &app(), [], []);
+        let around = || Folder(app().0.parent().unwrap().to_path_buf());
+        facts.leads.read(around(), Leads::WhereItStands);
         let link = || Noted::LinkGoes {
             at: app().0,
             to: to.clone(),
@@ -1138,6 +1146,17 @@ mod tests {
             one(&facts, checkout(CheckoutDeed::Repaired), &word),
             link_goes
         );
+        let whose = || PlaceOf::OtherWeave(PathBuf::from("/x"));
+        let anothers = Leads::ThroughLink {
+            to: PathBuf::from("/x/local"),
+            whose: whose(),
+        };
+        facts.leads.read(around(), anothers);
+        for leaving in [Leaving::MemberDeleted, Leaving::WithItsWorkweave] {
+            let verdict = one(&facts, goes(leaving), &no_word());
+            let (by, _) = verdict.held().unwrap();
+            assert!(by.contains(&Hold::PlaceOf(whose())), "{by:?}");
+        }
     }
 
     #[test]
@@ -1487,7 +1506,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clone_somebody_only_fetched_is_not_asked_about_unless_its_remote_is_a_folder_here() {
+    fn a_clone_somebody_only_fetched_goes_with_its_workweave_unless_its_remote_is_a_folder_here() {
         let from = |from_a_folder_here| {
             with_a_clone_inside(WorkInside::OnlyFetched { from_a_folder_here }, false)
         };
@@ -1499,7 +1518,10 @@ mod tests {
                 .read(Thing::Checkout(app()), OnlyHere::default());
             assert_eq!(
                 one(&facts, goes(leaving), &no_word()),
-                named([Noted::CloneGoes(inside())])
+                match leaving {
+                    Leaving::WithItsWorkweave => named([Noted::CloneGoes(inside())]),
+                    _ => held([Hold::Clone(inside())]),
+                }
             );
         }
         assert_eq!(

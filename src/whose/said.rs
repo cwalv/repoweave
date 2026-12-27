@@ -1,10 +1,13 @@
 //! What a verb says of what [`judge`](super::judge) held, kept and named, in
 //! the words a person reads.
 
-use super::change::{CheckoutAt, PathAt};
-use super::facts::{GoneRecord, ListedBy, OwnInStore, WhyUnread};
+use super::change::{CheckoutAt, PathAt, StoreAt};
+use super::facts::{Facts, GoneRecord, ListedBy, OwnInStore, WhyUnread};
 use super::{Doubt, Hold, Kept, Noted, Persons, Seen};
-use crate::vcs::{counted, first_few, CommitId, HeldAlone, HeldKind, StoppedKind};
+use crate::vcs::{
+    counted, first_few, project_vcs, CommitId, HeldAlone, HeldKind, RemotesLeft, RunRemoves,
+    StoppedKind,
+};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -116,6 +119,11 @@ pub(crate) fn holds(base: &Path, by: &[Hold]) -> Vec<String> {
                 continue;
             }
             Hold::Inside(at, by) => inside(base, at, by),
+            Hold::Ignored(at) => {
+                edits.add("ignored file", path(base, at));
+                continue;
+            }
+            Hold::OwnInStore(own) => format!("set up with {}", set_up(own).join(", ")),
             Hold::Stopped(kind) => format!("{} stopped in it", stopped(*kind)),
             Hold::UsedByAnotherProcess => "another process is writing in it".to_owned(),
             Hold::Locked { reason } if reason.is_empty() => "it is locked".to_owned(),
@@ -124,6 +132,9 @@ pub(crate) fn holds(base: &Path, by: &[Hold]) -> Vec<String> {
             Hold::BisectGoesBackToIt(at) => format!("a bisect in {at} goes back to it"),
             Hold::BorrowsFromIt(at) => format!("the clone {} borrows from it", at.display()),
             Hold::ListedBy(ListedBy::Project(project)) => format!("project {project} lists it"),
+            Hold::ListedBy(ListedBy::AsAnother(member)) => {
+                format!("it is the clone at {member} too")
+            }
             Hold::ListedBy(ListedBy::MayBe(project)) => {
                 format!("project {project} may list it, for its list does not read")
             }
@@ -139,6 +150,29 @@ pub(crate) fn holds(base: &Path, by: &[Hold]) -> Vec<String> {
         }),
     );
     all
+}
+
+/// Why the clone or the checkout at `base` stays, a line for each reason.
+pub(crate) fn stays(base: &Path, by: &[Hold], unknown: &[Doubt]) -> Vec<String> {
+    let of_its_place = |hold: &Hold| {
+        Some(match hold {
+            Hold::Clone(at) if at.0 == base => "a clone of its own stands there".to_owned(),
+            Hold::Clone(at) => format!("the repository {} is in it", below(base, &at.0)),
+            Hold::LinkedElsewhere { store, .. } => {
+                format!("it is a checkout of another clone, {store}")
+            }
+            Hold::Link { to, .. } => format!("a link to {} stands there", to.display()),
+            Hold::NoRepository(_) => "it has no link to its clone any more".to_owned(),
+            Hold::StoreGone(store) => format!("the clone it is a checkout of is gone, {store}"),
+            Hold::PlaceOf(_) => crate::vcs::a_link_stands(&crate::vcs::link_on_the_way(base)?),
+            _ => return None,
+        })
+    };
+    let mut said: Vec<String> = by.iter().filter_map(of_its_place).collect();
+    let rest = by.iter().filter(|hold| of_its_place(hold).is_none());
+    said.extend(holds(base, &rest.cloned().collect::<Vec<_>>()));
+    said.extend(doubts(unknown));
+    said
 }
 
 pub(crate) fn staged(record: &GoneRecord) -> String {
@@ -159,8 +193,39 @@ pub(crate) fn recorded(record: &GoneRecord) -> Vec<String> {
     commits.chain(own).chain(staged).collect()
 }
 
+/// Why each remote of `store`, whose files stand at `home`, that is on this
+/// machine counts for nothing once `run` is done; none where no commit of `by`
+/// is only there.
+pub(crate) fn lost(store: &StoreAt, home: &Path, run: &RunRemoves, by: &[Hold]) -> Vec<String> {
+    if !by.iter().any(|hold| matches!(hold, Hold::Commit(..))) {
+        return Vec::new();
+    }
+    let store = super::readers::opened(project_vcs().as_ref(), store, Some(home));
+    let left = store.and_then(|store| RemotesLeft::read(&store, run));
+    left.map(|left| left.lost).unwrap_or_default()
+}
+
+/// What only each repository of `by` holds, as a removal of `goes` leaves them,
+/// and why a remote of its doesn't count.
+pub(crate) fn insides(facts: &Facts, goes: &Path, base: &Path, by: &[Hold]) -> Vec<String> {
+    let all = facts.inside.all().flat_map(|inside| &inside.0);
+    let stores: BTreeMap<_, _> = all.map(|(at, it)| (at, &it.store)).collect();
+    let mut run = RunRemoves::default();
+    run.add(goes);
+    stores.values().for_each(|store| run.add(&store.0));
+    let said = |hold: &Hold| {
+        let Hold::Inside(at, held) = hold else {
+            return None;
+        };
+        let lost = stores.get(at).map(|store| lost(store, &at.0, &run, held));
+        let lost = lost.into_iter().flatten().map(|lost| format!("; {lost}"));
+        Some(inside(base, at, held) + &lost.collect::<String>())
+    };
+    by.iter().filter_map(said).collect()
+}
+
 /// What only the repository `at` holds.
-pub(crate) fn inside(base: &Path, at: &CheckoutAt, by: &[Hold]) -> String {
+fn inside(base: &Path, at: &CheckoutAt, by: &[Hold]) -> String {
     format!("{}: {}", below(base, &at.0), holds(&at.0, by).join(", "))
 }
 

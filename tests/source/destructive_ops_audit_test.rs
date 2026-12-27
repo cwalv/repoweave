@@ -291,58 +291,15 @@ const ALLOWLIST: &[Allowed] = &[
             caller judged that tree, or empty() of a slot a killed removal \
             left; a directory there goes through \
             remove_tree_outlasting_child_handles. The caller that judges a \
-            member clone is CheckoutRemoval::perform, for the two variants \
-            that delete a directory, which also reads the tree again just \
-            before the move and refuses changed-since-judged on any \
-            difference. A CheckoutRemoval is a sealed type: its \
-            variants are private to sync.rs and plan_checkout_removal is \
-            its only constructor, so every caller of perform (sync's \
-            prune_dropped_repo, which in the primary leaves the clone and \
-            plans no removal, and rwv member remove --delete, which in the \
-            primary also runs the shared-clone check before it) holds a \
-            removal that passed these guards. plan_checkout_removal: both \
-            arms behind the uncommitted-changes judgment at the top of the \
-            function, which refuses with every checkout derived from a \
-            primary store judged beside it (fails safe: a status git \
-            cannot read refuses). \
-            Each arm additionally establishes WHAT it is about to delete \
-            before deleting it, because the two removals are different \
-            operations and the preconditions that gate them do not \
-            transfer. \
-            (1) PRIMARY arm, which only rwv member remove --delete \
-            reaches — a DESTROY-STORE: \
-            `dest` there IS the canonical store, so the delete would take \
-            the object database and the worktree administration of every \
-            live workweave checkout of that repo with it. Behind the \
-            scan of what the store holds that no remote has \
-            (vcs::held_by_no_remote: every ref outside the remote-tracking \
-            ones, and a detached HEAD, whose commits no remote-tracking \
-            branch reaches) AND, in FRONT of the delete, R4 via \
-            judge_store_checkouts — no worktree still registered against \
-            the store. A workweave's branch holding unpublished commits \
-            stays inside that scan's predicate. The scan is fail-CLOSED: a \
-            walk git could not take refuses with its own message \
-            (mutation-verified by \
-            removing_by_name_refuses_when_what_no_remote_has_cannot_be_read). \
-            (2) WORKWEAVE arm — a checkout removal, and it is one because \
-            the arm proves it rather than inferring it. The divergence \
-            refusal covers only the `canonical.exists()` branch, which ends \
-            at workweave::release_checkout; the remove_dir_all is in the `else`, where \
-            there is no canonical to compare against and that check is not \
-            available. So before deleting, the else branch resolves the \
-            checkout's actual store (workweave::resolved_worktree_parent, \
-            the same helper delete_workweave's is_lone_canonical uses) and \
-            compares it against the checkout: a linked workspace has its \
-            refdb and objects in a store this delete never touches, and is \
-            removable as a working tree. A checkout that IS its own store — \
-            inverted topology, joints/clone-topology.md I1, which the \
-            absence of a primary-side clone does NOT rule out — is refused \
-            with a message naming the path and pointing at `rwv doctor`. \
-            An unresolvable store falls back to the checkout path and so \
-            refuses too. Mutation-verified by \
-            prune_dropped_repo_refuses_a_workweave_checkout_that_is_itself_the_store, \
-            with prune_dropped_repo_removes_a_workweave_checkout_linked_into_a_store_elsewhere \
-            as the control that the arm still removes what it should.",
+            member clone is member_removal::Judged::take, for `rwv member \
+            remove --delete` in the primary: member_removal::judged is the only \
+            constructor of a Judged, the caller takes it away only where \
+            Judged::holds is empty, which means that whose::judge found \
+            nothing that is only in the clone and nothing that needs it (a \
+            checkout linked to it, another project's list, a borrower), an \
+            unread answer counting as a hold. take reads the clone and the \
+            repositories inside it again just before the move, and refuses \
+            changed-since-judged on any difference.",
     },
     Allowed {
         file: "workweave.rs",
@@ -410,6 +367,16 @@ const ALLOWLIST: &[Allowed] = &[
             is Named and the settling before the first write read it again. \
             symlink::remove unlinks the link itself, never following it, so what \
             it leads to stays; the report names where it led.",
+    },
+    Allowed {
+        file: "member_removal.rs",
+        pattern: "symlink::remove(",
+        count: 1,
+        callers: &[],
+        justification: "Judged::take: unlinks a link standing in the member's \
+            place, where nothing holds it. symlink::remove unlinks the link \
+            itself, never following it, so what it leads to stays; the output \
+            names where it led.",
     },
     Allowed {
         file: "switch.rs",
@@ -515,7 +482,7 @@ const ALLOWLIST: &[Allowed] = &[
         pattern: "\"worktree\", \"remove\"",
         count: 4,
         callers: &[
-            ("remove_linked", 3),
+            ("remove_linked", 4),
             ("remove_linked_letting_go", 2),
             ("drop_gone", 3),
         ],
@@ -540,8 +507,8 @@ const ALLOWLIST: &[Allowed] = &[
             delete_workweave's member loop behind the dirty refusal unless \
             --discard-uncommitted and the detached-commits refusal unless \
             DiscardUnlandedConsent, after the tier-0 topology precondition, \
-            and from CheckoutRemoval::perform's RegisteredWorktree arm, built \
-            only behind the uncommitted-changes and divergence refusals; \
+            and from member_removal::Judged::take, where whose::judge found that \
+            nothing holds the checkout; \
             (2) delete_workweave's project repo, behind the same refusals; \
             (3) create rollback, CreateRollbackGuard::take_out, over the \
             checkouts this create began to make, each viewed again right \
@@ -553,7 +520,9 @@ const ALLOWLIST: &[Allowed] = &[
             abort's removal of a checkout the landing made \
             (sync::run_step, AbortStep::RemoveMade), only one the record \
             journals as made by this landing, holding no operation in \
-            progress, ignored file or uncommitted change. \
+            progress, ignored file or uncommitted change; (6) \
+            member_removal::release, for a linked checkout that stands at a \
+            member's place in the primary, judged as in (1). \
             The fourth site is RegistrationRepair::DropGone, WITHOUT \
             `--force`, only after it read the registration as unlocked and \
             found nothing at its path, so git drops the administrative entry \

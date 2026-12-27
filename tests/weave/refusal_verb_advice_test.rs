@@ -164,49 +164,6 @@ fn an_untracked_file_in_a_reference_members_checkout_is_set_aside_and_the_delete
     assert!(!workweave.exists());
 }
 
-/// Removing a `reference` member's only store over a file the VCS does not
-/// track: the printed set-aside takes the file, and the removal then names
-/// what that left in the store and the line that removes it with them.
-#[test]
-fn an_untracked_file_in_a_reference_members_only_store_is_set_aside_and_removed_as_printed() {
-    let ws = common::build_workspace("alpha", &[("local/org/a", "reference")]);
-    let member = ws.workspace.join("local").join("org").join("a");
-    std::fs::write(member.join("notes.txt"), "mine").unwrap();
-    let remove = |extra: &[&str]| {
-        common::rwv()
-            .args(["member", "remove", "local/org/a", "--delete"])
-            .args(extra)
-            .current_dir(&ws.workspace)
-            .output()
-            .unwrap()
-    };
-
-    let stderr = refused(&remove(&[]), State::EditsDirty);
-    let aside = choice_command(&stderr, "set your edits aside");
-    let set = run_advised(&aside, &ws.workspace);
-    assert!(set.status.success(), "{}", text(&set.stderr));
-    assert!(!member.join("notes.txt").exists(), "{aside}");
-
-    let held = remove(&[]);
-    assert!(!held.status.success());
-    let said = text(&held.stderr);
-    assert_eq!(
-        RefusalKind::DroppedRepoHasUniqueCommits.token(),
-        said.lines()
-            .last()
-            .unwrap()
-            .trim_start_matches("rwv explain "),
-        "{said}"
-    );
-    let discard = said
-        .split('`')
-        .find(|span| span.ends_with("--discard-unpublished"))
-        .unwrap_or_else(|| panic!("no discarding removal in:\n{said}"));
-    let removed = run_advised(discard, &ws.workspace);
-    assert!(removed.status.success(), "{}", text(&removed.stderr));
-    assert!(!member.exists());
-}
-
 /// `rwv activate <unknown>` failed with a raw "failed to read rwv.toml" and no
 /// route; it refuses `project-dir-missing`, listing each existing project as
 /// the command that activates it, and the printed command runs.

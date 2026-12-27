@@ -14,6 +14,7 @@ use crate::registry::{
 };
 
 use crate::vcs::{vcs_for, On, RemoteHandle, TrackingRef, UrlRemote, Vcs};
+use crate::whose::change::Leaving;
 use crate::workspace::{project_dir, Checkout, WorkspaceContext};
 use anyhow::Context;
 use std::collections::BTreeSet;
@@ -1493,65 +1494,26 @@ fn run_add_from_local_path(
     Ok(Some((manifest, recorded)))
 }
 
-/// What `rwv member remove` does beyond dropping the manifest entry.
-///
-/// `--delete-shared-clone` waives a guard on deleting the canonical clone, so
-/// it means nothing without `--delete`; the type has no value for that pair.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Removal {
-    /// Drop the entry and leave the checkout on disk.
-    Unregister,
-    /// Also delete this workspace's checkout.
-    DeleteCheckout,
-    /// Also delete this workspace's checkout, even when another project lists
-    /// the canonical clone.
-    DeleteCheckoutAndSharedClone,
-}
-
-impl Removal {
-    /// The removal the `--delete` and `--delete-shared-clone` flags ask for.
-    pub fn from_flags(delete: bool, delete_shared_clone: bool) -> anyhow::Result<Self> {
-        match (delete, delete_shared_clone) {
-            (false, false) => Ok(Self::Unregister),
-            (true, false) => Ok(Self::DeleteCheckout),
-            (true, true) => Ok(Self::DeleteCheckoutAndSharedClone),
-            (false, true) => Err(crate::untokened!(
-                InternalInvariant,
-                "`--delete-shared-clone` requires `--delete`"
-            )),
-        }
-    }
-
-    fn deletes_checkout(self) -> bool {
-        !matches!(self, Self::Unregister)
-    }
-
-    fn waives_shared_clone_guard(self) -> bool {
-        matches!(self, Self::DeleteCheckoutAndSharedClone)
-    }
-}
-
-/// Execute `rwv member remove PATH [--delete] [--delete-shared-clone]`.
+/// Execute `rwv member remove PATH [--delete]`.
 ///
 /// An entry already gone from the manifest is finished the same way, as long
 /// as its checkout is still on disk in this workspace and is this project's:
 /// the lock still names it, or no other project lists it.
 ///
-/// `--delete` removes the checkout in the workspace `ctx` resolves to: the
-/// canonical clone at primary, this workweave's worktree in a workweave. Every
-/// guard runs before the manifest is written, so a refused delete leaves it as
-/// it was.
+/// `delete` removes the checkout in the workspace `ctx` resolves to: the
+/// canonical clone at primary, this workweave's worktree in a workweave. What
+/// becomes of it is judged before the manifest is written; where it stays, the
+/// member is off the list all the same.
 ///
 /// `ctx` is the already-resolved invocation context. Handlers must not
 /// re-resolve.
 pub fn run_remove(
     path: &str,
-    removal: Removal,
-    discard: Option<crate::cli::consent::DiscardUnpublishedConsent>,
+    delete: bool,
     ctx: &WorkspaceContext,
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
-    if removal.deletes_checkout() {
+    if delete {
         crate::workweave::refuse_in_a_linked_workweave(ctx)?;
     }
     let views = &crate::views::Views::new();
@@ -1578,33 +1540,17 @@ pub fn run_remove(
     };
     let vcs = vcs_for(vcs_type);
 
-    let plan = if removal.deletes_checkout() {
-        refuse_a_clone_a_link_shares(ctx, &repo_path, removed.is_some())?;
-        if let Checkout::Primary { .. } = ctx.checkout {
-            refuse_shared_clone_delete(
-                ctx,
-                &project,
-                &repo_path,
-                removal.waives_shared_clone_guard(),
-            )?;
-        }
-        let given = crate::sync::given_flags(&[
-            ("--delete-shared-clone", removal.waives_shared_clone_guard()),
-            ("--discard-unpublished", discard.is_some()),
-        ]);
-        Some(crate::sync::plan_checkout_removal(
+    let judged = match delete {
+        true => crate::member_removal::judged(
             vcs.as_ref(),
             views,
             ctx,
+            &project,
             &repo_path,
-            crate::sync::RemovalCause::RemoveDelete {
-                listed: removed.is_some(),
-                given: &given,
-            },
-            discard,
-        )?)
-    } else {
-        None
+            Leaving::MemberDeleted,
+            false,
+        )?,
+        false => None,
     };
 
     crate::manifest_commit::judge(views, &project_dir)?;
@@ -1637,7 +1583,7 @@ pub fn run_remove(
         );
     }
 
-    if plan.is_none() {
+    if !delete {
         let checkout = ctx.active_path().join(repo_path.as_path());
         if checkout.exists() {
             eprintln!(
@@ -1649,22 +1595,29 @@ pub fn run_remove(
         }
     }
 
-    if let Some(plan) = plan {
-        let checkout = ctx.active_path().join(repo_path.as_path());
-        let deleted = plan.removes_anything();
-        let goes = match plan.removes_a_store() {
-            true => crate::left_clone::goes_unasked(vcs.as_ref(), views, ctx, &project, &repo_path),
-            false => Vec::new(),
-        };
-        plan.perform(vcs.as_ref(), views, &repo_path, None)?;
-        if deleted {
-            eprintln!("Deleted '{}'", checkout.display());
-        }
-        if !goes.is_empty() {
-            eprintln!("With it went {}", goes.join("; "));
-        }
+    if !delete {
+        return Ok(());
     }
-
+    let at = ctx.active_path().join(repo_path.as_path());
+    if let Some(trash) = crate::trash::beside(&at) {
+        crate::trash::empty(&trash)
+            .with_context(|| format!("failed to empty {}", trash.display()))?;
+    }
+    let Some(judged) = judged else { return Ok(()) };
+    let holds = &judged.holds;
+    if !holds.is_empty() {
+        eprintln!("It stays at {}:\n  {}", at.display(), holds.join("\n  "));
+        if let Some(line) = judged.unlocks(vcs.as_ref(), ctx, &repo_path) {
+            eprintln!("`{line}` unlocks it");
+        }
+        return Err(crate::exit_status::CompletedWithRemainder.into());
+    }
+    let is_there = at.symlink_metadata().is_ok();
+    let went = judged.take(vcs.as_ref(), views, ctx, &repo_path, None)?;
+    if is_there {
+        eprintln!("Deleted '{}'", at.display());
+    }
+    went.iter().for_each(|line| eprintln!("{line}"));
     Ok(())
 }
 
@@ -1759,95 +1712,6 @@ fn leftover_checkout_vcs(
         return Err(not_in_manifest());
     }
     Ok(vcs_type)
-}
-
-/// Refuse to delete the checkout at `repo_path` where a link makes it another's
-/// too: a clone in another weave, or at another path a project here lists, and
-/// in a workweave any checkout behind a link, whose removal git would act on
-/// where the link leads. In the primary a link at the path itself is all that
-/// goes, so only a link above it counts there.
-fn refuse_a_clone_a_link_shares(
-    ctx: &WorkspaceContext,
-    repo_path: &RepoPath,
-    listed: bool,
-) -> anyhow::Result<()> {
-    let root = ctx.active_path();
-    let at = root.join(repo_path.as_path());
-    let why = match &ctx.checkout {
-        Checkout::Workweave { .. } => {
-            crate::workspace::link_below(root, &at).map(|link| crate::vcs::a_link_stands(&link))
-        }
-        Checkout::Primary { .. } if at.is_symlink() => {
-            crate::workspace::link_into_another(root, at.parent().unwrap_or(&at))
-        }
-        Checkout::Primary { .. } if !at.exists() => None,
-        Checkout::Primary { .. } => crate::workspace::link_into_another(root, &at)
-            .or_else(|| at_another_listed_path(root, &at, repo_path)),
-    };
-    let Some(why) = why else { return Ok(()) };
-    let way_on = match listed {
-        true => format!(
-            "`{}` takes the member out of rwv.toml and leaves what is there",
-            crate::workspace::rwv_line(root, &format!("member remove {repo_path}"))
-        ),
-        false => "It is out of rwv.toml already".to_owned(),
-    };
-    crate::refuse!(
-        RefusalKind::SharedCloneReferenced,
-        "refusing to delete {}: {why}. Nothing was changed. {way_on}.",
-        at.display()
-    );
-}
-
-/// The other path in the weave at `root` that stands at the clone `at` too and
-/// that a project lists, or the project that cannot be asked.
-fn at_another_listed_path(root: &Path, at: &Path, repo_path: &RepoPath) -> Option<String> {
-    let clone = CanonicalPath::of(at);
-    let manifests = match crate::workspace::every_manifest(root) {
-        Ok(manifests) => manifests,
-        Err(why) => {
-            return Some(format!(
-                "whether another project lists it too is not known: {why}"
-            ))
-        }
-    };
-    for (project, manifest) in manifests {
-        let mut paths = manifest.iter_repo_paths();
-        if let Some(path) = paths
-            .find(|path| *path != repo_path && clone.same_directory(&root.join(path.as_path())))
-        {
-            return Some(format!(
-                "it is the clone at {path} too, which {project} lists"
-            ));
-        }
-    }
-    None
-}
-
-/// Refuse to delete the canonical clone of `repo_path` while another project
-/// lists it, unless `delete_shared_clone` waives that.
-fn refuse_shared_clone_delete(
-    ctx: &WorkspaceContext,
-    project: &ProjectName,
-    repo_path: &RepoPath,
-    delete_shared_clone: bool,
-) -> anyhow::Result<()> {
-    if !ctx.primary_path().join(repo_path.as_path()).exists() {
-        return Ok(());
-    }
-    let referencing_projects =
-        find_other_projects_referencing(ctx.primary_path(), project, repo_path);
-    for proj in &referencing_projects {
-        eprintln!("warning: repo also referenced by project '{proj}'");
-    }
-    if !referencing_projects.is_empty() && !delete_shared_clone {
-        crate::refuse!(
-            RefusalKind::SharedCloneReferenced,
-            "refusing to delete '{}': referenced by other projects. Remove the entry from those projects first, or use `--delete-shared-clone` if you intend to delete the shared clone anyway.",
-            repo_path.as_str()
-        );
-    }
-    Ok(())
 }
 
 /// Parse an `rwv member add --new` creation address into the registry it names and
@@ -2625,39 +2489,5 @@ mod tests {
             ),
             Some(RefusalKind::UnusableCreationParam)
         );
-    }
-
-    #[test]
-    fn every_removal_comes_from_the_flags_that_ask_for_it_and_no_other_pair_parses() {
-        let all = [
-            Removal::Unregister,
-            Removal::DeleteCheckout,
-            Removal::DeleteCheckoutAndSharedClone,
-        ];
-        for removal in all {
-            let flags = (
-                removal.deletes_checkout(),
-                removal.waives_shared_clone_guard(),
-            );
-            assert_eq!(
-                Removal::from_flags(flags.0, flags.1).unwrap(),
-                removal,
-                "{removal:?} read back from its own flags"
-            );
-        }
-
-        let parsed = [(false, false), (false, true), (true, false), (true, true)]
-            .into_iter()
-            .filter(|&(delete, shared)| Removal::from_flags(delete, shared).is_ok())
-            .count();
-        assert_eq!(
-            parsed,
-            all.len(),
-            "a flag pair parses with no Removal of its own"
-        );
-        assert!(Removal::from_flags(false, true)
-            .unwrap_err()
-            .to_string()
-            .contains("`--delete-shared-clone` requires `--delete`"));
     }
 }

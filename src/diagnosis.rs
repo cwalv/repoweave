@@ -2962,7 +2962,6 @@ impl State {
             late: Vec::new(),
             untracked: false,
             reference: false,
-            removes_store: false,
             without_at: Vec::new(),
             verb: None,
             only: None,
@@ -3075,7 +3074,6 @@ pub enum ChoiceId {
     BranchSubmodule,
     RecordSubmodule,
     EndSubmoduleOperation,
-    CommitEdits,
     NameLandedOn,
     MergeBranchIn,
     WorkInFeature,
@@ -3173,11 +3171,6 @@ impl ChoiceId {
                 id: Some("C13"),
                 phrase: "commit your edits, or set them aside",
                 keeps_work: "both keep edits",
-            },
-            Self::CommitEdits => &ChoiceRow {
-                id: None,
-                phrase: "commit your edits: removing the clone removes anything set aside in it",
-                keeps_work: "the commit keeps them; the removal refuses a commit no remote has",
             },
             Self::C14 => &ChoiceRow {
                 id: Some("C14"),
@@ -3803,8 +3796,6 @@ pub enum Form {
     C12RestoreTarget,
     C13,
     C13Untracked,
-    C13Commit,
-    C13CommitUntracked,
     C13WorkweaveDelete,
     C14Keep,
     C14Return,
@@ -3943,7 +3934,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 152] = [
+    pub const ALL: [Form; 150] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3985,8 +3976,6 @@ impl Form {
         Self::C12RestoreTarget,
         Self::C13,
         Self::C13Untracked,
-        Self::C13Commit,
-        Self::C13CommitUntracked,
         Self::C13WorkweaveDelete,
         Self::C14Keep,
         Self::C14Return,
@@ -4376,18 +4365,6 @@ impl Form {
                     Do(Action::CommitEdits),
                     Do(Action::SetAsideEdits(Including::Untracked)),
                 ],
-                at: W::Checkout,
-                shipped: true,
-            },
-            Self::C13Commit => &FormRow {
-                choice: C::CommitEdits,
-                steps: &[Do(Action::CommitEdits)],
-                at: W::Checkout,
-                shipped: true,
-            },
-            Self::C13CommitUntracked => &FormRow {
-                choice: C::CommitEdits,
-                steps: &[Do(Action::TrackUntracked), Do(Action::CommitEdits)],
                 at: W::Checkout,
                 shipped: true,
             },
@@ -5215,21 +5192,7 @@ impl Form {
 
     /// Whether it commits or sets aside all that differs from the commit.
     fn takes_all_edits(self) -> bool {
-        matches!(
-            self,
-            Self::C13 | Self::C13Untracked | Self::C13Commit | Self::C13CommitUntracked
-        )
-    }
-
-    /// The form a refusal of a removal that takes the repo's only store
-    /// prints where the table lists this one: what is set aside there goes
-    /// with the store.
-    fn for_store_removal(self) -> Self {
-        match self {
-            Self::C13 => Self::C13Commit,
-            Self::C13Untracked => Self::C13CommitUntracked,
-            _ => self,
-        }
+        matches!(self, Self::C13 | Self::C13Untracked)
     }
 
     /// The forms a refusal of a `reference` member's edits prints where the
@@ -5349,7 +5312,6 @@ pub struct Judging {
     late: Vec<Form>,
     untracked: bool,
     reference: bool,
-    removes_store: bool,
     without_at: Vec<Where>,
     verb: Option<&'static str>,
     only: Option<Vec<ChoiceId>>,
@@ -5433,13 +5395,6 @@ impl Judging {
         self.listing([format!(
             "a commit on {branch} that makes its rwv.toml parse fixes it"
         )])
-    }
-
-    /// The refusal stands in front of removing the repo's only store, so no
-    /// choice keeps work by setting it aside there.
-    pub fn removing_store(mut self) -> Self {
-        self.removes_store = true;
-        self
     }
 
     /// Leave out the forms of these choices, where the judging knows they
@@ -5741,10 +5696,6 @@ impl Judging {
                 }
                 continue;
             }
-            let form = match self.removes_store {
-                true => form.for_store_removal(),
-                false => form,
-            };
             if !forms.contains(&form) {
                 forms.push(form);
             }
@@ -6782,10 +6733,6 @@ fn kind_sections(axis: Axis, vcs: &dyn Vcs, vcs_name: &str) -> String {
             };
             let state_cell = match verb {
                 None => format!("`{}`", state.name()),
-                Some(STORE_REMOVAL) => format!(
-                    "`{}`, for a removal of a clone that is the repo's only store",
-                    state.name()
-                ),
                 Some(REFERENCE_MEMBER) => {
                     format!("`{}`, for a member whose role is `reference`", state.name())
                 }
@@ -6816,11 +6763,6 @@ fn state_choices(state: State) -> Vec<(Option<&'static str>, Form)> {
         .verb_offers
         .iter()
         .map(|(verb, form)| (Some(*verb), *form));
-    let by_store_removal = state_row
-        .offers
-        .iter()
-        .filter(|form| form.for_store_removal() != **form)
-        .map(|form| (Some(STORE_REMOVAL), form.for_store_removal()));
     let by_reference = state_row
         .offers
         .iter()
@@ -6830,7 +6772,6 @@ fn state_choices(state: State) -> Vec<(Option<&'static str>, Form)> {
     every
         .map(|(verb, form)| (verb, *form))
         .chain(by_verb)
-        .chain(by_store_removal)
         .chain(by_reference)
         .filter(|(_, f)| f.printable())
         .collect()
@@ -6862,9 +6803,6 @@ fn state_body(state: State, vcs: &dyn Vcs, vcs_name: &str) -> String {
         };
         let label = match verb {
             None => label,
-            Some(STORE_REMOVAL) => {
-                format!("{label} (for a removal of a clone that is the repo's only store)")
-            }
             Some(REFERENCE_MEMBER) => format!("{label} (for a member whose role is `reference`)"),
             Some(verb) => format!("{label} (for `rwv {verb}`)"),
         };
@@ -6908,7 +6846,6 @@ fn carried_as_sub_kind(state: State) -> bool {
     })
 }
 
-const STORE_REMOVAL: &str = "";
 const REFERENCE_MEMBER: &str = "reference member";
 
 fn spelled(form: Form, vcs: &dyn Vcs, vcs_name: &str) -> String {

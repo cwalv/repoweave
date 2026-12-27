@@ -4,8 +4,6 @@ use std::path::{Path, PathBuf};
 
 use crate::common;
 
-use repoweave::refusal::RefusalKind;
-
 const PROJECT: &str = "app";
 const LIB: &str = "local/owner/lib";
 const EXTRA: &str = "local/owner/extra";
@@ -74,11 +72,8 @@ fn weave_with_extra() -> (tempfile::TempDir, PathBuf) {
 }
 
 /// `rwv member remove --delete` in a seat whose checkout of the member has an
-/// index git cannot read fails closed with `unreadable-status` rather than
-/// deleting over state it could not see, and leaves the manifest as it was.
-/// Repairing the index as the page directs (`git status` names the fault) has
-/// to let the same command delete the checkout; a command that stayed refused
-/// would leave the member unremovable for good.
+/// index git cannot read leaves the checkout rather than deleting over state it
+/// could not see. Once the index is repaired, the same command deletes it.
 #[test]
 fn a_checkouts_unreadable_status_is_cleared_by_repairing_it_and_running_the_verb_again() {
     let (_tmp, root) = weave_with_extra();
@@ -103,10 +98,11 @@ fn a_checkouts_unreadable_status_is_cleared_by_repairing_it_and_running_the_verb
 
     let remove = ["member", "remove", EXTRA, "--delete"];
     let out = common::cli::run(&remove, &s1);
-    let text = common::cli::refused(&out, RefusalKind::UnreadableStatus);
+    let text = common::cli::describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{text}");
     assert!(text.contains(EXTRA), "{text}");
-    assert!(checkout.is_dir(), "a refused delete leaves the checkout");
-    assert!(std::fs::read_to_string(&manifest).unwrap().contains(EXTRA));
+    assert!(checkout.is_dir(), "{text}");
+    assert!(!std::fs::read_to_string(&manifest).unwrap().contains(EXTRA));
 
     std::fs::remove_file(&index).unwrap();
     common::git_in(&checkout, &["reset", "-q"]);
@@ -114,5 +110,4 @@ fn a_checkouts_unreadable_status_is_cleared_by_repairing_it_and_running_the_verb
 
     common::cli::succeed(&remove, &s1);
     assert!(!checkout.exists());
-    assert!(!std::fs::read_to_string(&manifest).unwrap().contains(EXTRA));
 }

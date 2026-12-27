@@ -948,11 +948,32 @@ Remove the repository from `rwv.toml`, regenerate integration-managed workspace 
 
 | Flag | Effect |
 |---|---|
-| `--delete` | Also delete this workspace's checkout of the repo: the canonical clone at primary, the workweave's worktree inside a workweave, along with the branch the workweave holds in the canonical clone. Refuses over uncommitted changes or commits nothing else reaches, a [restore point](#rwv-restore-point) holding such commits included (`dropped-repo-has-unique-commits`), judged by what the clone's remotes answer now; a remote that does not answer refuses (`remotes-unconfirmed`). Every nested repository the deletion removes is asked the same, and its edits count too, a submodule's, checked out or not, and one somebody made inside the checkout: at primary each one inside the clone, inside a workweave each one the worktree keeps; a store with no checkout is named by its path under the clone's VCS directory. Inside a workweave a full clone that stands in the worktree's place is not deleted: the verb refuses before it writes anything (`standalone-in-workweave`), and runs once the clone is moved out. After a clone is deleted, the ignored files, hooks and hidden edits that went with it are counted, the first few named |
-| `--discard-unpublished` | Requires `--delete`. Delete the checkout even where a store it removes, its own or a nested one, holds what no remote is confirmed to have, or a remote does not answer, which then counts as holding what it last gave; what goes is listed before the checkout goes. The edits in a repository nested in the checkout go too, for good; the checkout's own edits still refuse. No restore point is kept: it would go with the store. Every other refusal stands |
-| `--delete-shared-clone` | Requires `--delete`. At primary, removes the clone even if other projects still reference it. Without it, a clone another project lists refuses (`shared-clone-referenced`); the check runs only at primary, since a workweave's worktree is that workweave's own. It does not accept a clone that a link makes another weave's, or another listed path's, too: that refuses either way |
+| `--delete` | Once the member is off the list, also delete this workspace's checkout of the repo: the canonical clone at primary, the workweave's worktree inside a workweave, along with the branch the workweave holds in the canonical clone where that has landed. It goes only where nothing is only in it and nothing needs it. Else it stays, the output names what holds it, and the exit status is `3`: see [What holds a checkout](#what-holds-a-checkout) |
 | `--no-materialize` | Skip the install hooks; regeneration still runs, and `rwv materialize` runs the hooks later |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
+
+#### What holds a checkout
+
+No flag lets a checkout go over these; once none is left, the same line deletes it, although the member is off the list.
+
+- **in the primary**, for the clone: an edit or an untracked file, one hidden from the
+  VCS too (git: skip-worktree, assume-unchanged); an ignored file, but for what an
+  enabled integration declares as its tool's output (`target`, `node_modules`,
+  `.venv`); an operation stopped in it; a commit no remote has, whatever names it (a
+  branch, a tag, a restore point, edits set aside, a ref of a tool's); a hook, a config value or
+  an exclude line that neither the VCS nor rwv wrote; a checkout that stands on it, in
+  a workweave or made by hand, one whose folder is missing too; and another project
+  that lists it, or whose `rwv.toml` does not read;
+- **in a workweave**, for the checkout: an edit, an untracked or an ignored file and a
+  stopped operation, as above; a commit on no branch that nothing else has; and a lock
+  (git: `git worktree lock`), with the line that unlocks it. Commits on a branch, hooks,
+  config and edits set aside are in the clone and stay there;
+- **in both**, a repository inside it that is no submodule. A submodule is judged by
+  what is in it, as the clone is, and an untouched one goes.
+
+Remotes are asked what they have now. One that does not answer counts as having nothing, and is named.
+
+A full clone or a checkout of another clone in the place of a workweave's worktree stays, named. Of a link there only the link goes. A missing folder is named with what the clone's record of it holds; the record stays.
 
 ### `rwv member move <repo> [...] --to <project>`
 
@@ -1395,7 +1416,7 @@ A refusal that judged repo states carries them as records, one per repo and axis
 ```
 
 - `axis` is the kind `rwv explain <axis>` serves; `state` is named as that page names it, and `choices` are the ones it lists for the state, in its order, with the commands spelled out under `run`. `where` is the directory a choice runs in when that is not where the verb ran, else `null`. `path` is the repo's manifest path, `projects/<name>` for the project repo; `workspace`, present only when the repo was judged in another workspace than the verb's (a landing's target), is that workspace; `subject`, absent when the state names nothing, is what it names (the operation in progress, the name taken).
-- `rwv push --json` and `rwv sync`'s and `rwv land`'s envelopes carry them in `refused`, empty when nothing was refused on a repo's state; a `prune-refused` member record carries the checkout's in its own `refused`.
+- `rwv push --json` and `rwv sync`'s and `rwv land`'s envelopes carry them in `refused`, empty when nothing was refused on a repo's state; a `prune-refused` member record lists what keeps the checkout in `holds`.
 - A verb that refused on repo states before printing anything prints the refusal envelope instead, `{ "$schema": "<url>", "refused": [...] }`, schema at `docs/reference/schemas/refusal.json`.
 
 Schemas live at `docs/reference/schemas/<verb>.json` and are named by URL in the corresponding `rwv explain <verb>` bundle, and printed in full by `rwv explain --schema <verb>`.

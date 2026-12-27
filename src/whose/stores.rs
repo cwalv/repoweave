@@ -159,7 +159,7 @@ impl Holders {
         run: &RunRemoves,
         (by, as_fetched): (Instant, bool),
     ) -> Result<Vec<(CommitAt, AtRemote)>, VcsError> {
-        let left = RemotesLeft::read(&self.store, Some(run))?;
+        let left = RemotesLeft::read(&self.store, run)?;
         let mut without: BTreeMap<CommitId, Vec<Silent>> =
             commits.iter().map(|id| (id.clone(), Vec::new())).collect();
         let mut found = BTreeMap::new();

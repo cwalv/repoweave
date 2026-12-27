@@ -904,6 +904,12 @@ fn is_a_repository(at: &Path) -> bool {
     is_dir && !matches!(metadata_of(&store_path_in(at)), Ok(None))
 }
 
+fn is_empty(folder: &Path) -> bool {
+    folder
+        .read_dir()
+        .is_ok_and(|mut in_it| in_it.next().is_none())
+}
+
 fn status(
     dir: &Path,
     found: &mut BTreeMap<String, PathTexts>,
@@ -976,6 +982,7 @@ fn status(
                 let path = path_at(&record[2..]);
                 compared.entry(path).or_insert_with(Compared::untracked);
             }
+            b'!' if record.ends_with(b"/") && is_empty(&dir.join(path_at(&record[2..]))) => {}
             b'!' => {
                 let ignored = PathTexts::Ignored { tool_output: false };
                 found.insert(path_at(&record[2..]), ignored);

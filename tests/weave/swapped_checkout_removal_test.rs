@@ -70,29 +70,20 @@ fn held_files(dir: &Path) -> Vec<String> {
     names
 }
 
-/// Require that `said` names the checkout, the link at `link` and `to` where it
-/// leads, that the project still lists the member, and that the command printed
-/// takes it out and leaves the link.
-fn names_the_link_and_leads_out(said: &str, weave: &Weave, link: &Path, to: &Path) {
-    let checkout = weave.seat.join(LIB);
-    let stands = format!(
-        "a link stands at {}, leading to {}",
-        link.display(),
-        to.display()
-    );
-    for named in [checkout.display().to_string(), stands] {
-        assert!(said.contains(&named), "{named}: {said}");
-    }
-    let lists = || {
-        let manifest = weave.seat.join("projects/proj/rwv.toml");
-        std::fs::read_to_string(manifest).unwrap().contains(LIB)
-    };
-    assert!(lists(), "{said}");
-    let command = common::advised_command(said, "rwv ");
-    let out = common::run_advised(&command, &weave.seat);
-    assert!(out.status.success(), "{command}: {}", describe(&out));
-    assert!(!lists(), "{said}");
-    assert!(link.is_symlink(), "{said}");
+/// The link in the seat's checkout's place went, and `to`, where it led, stands
+/// as it was.
+fn only_the_link_went(out: &std::process::Output, weave: &Weave, to: &Path) {
+    let said = describe(out);
+    assert!(out.status.success(), "{said}");
+    let named = format!("a link to {} stood there", to.display());
+    assert!(said.contains(&named), "{named}: {said}");
+    assert!(weave.seat.join(LIB).symlink_metadata().is_err(), "{said}");
+    assert!(!lists(weave), "{said}");
+}
+
+fn lists(weave: &Weave) -> bool {
+    let manifest = weave.seat.join("projects/proj/rwv.toml");
+    std::fs::read_to_string(manifest).unwrap().contains(LIB)
 }
 
 fn nothing_behind_the_link_goes(to: impl Fn(&Weave) -> PathBuf) {
@@ -103,11 +94,8 @@ fn nothing_behind_the_link_goes(to: impl Fn(&Weave) -> PathBuf) {
 
     let out = run(REMOVE, &weave.seat);
 
-    let said = describe(&out);
-    assert_eq!(held(&to), before, "{said}");
-    assert!(!out.status.success(), "{said}");
-    names_the_link_and_leads_out(&said, &weave, &weave.seat.join(LIB), &to);
-    assert_eq!(held(&to), before, "{said}");
+    only_the_link_went(&out, &weave, &to);
+    assert_eq!(held(&to), before, "{}", describe(&out));
 }
 
 #[test]
@@ -140,10 +128,10 @@ fn a_member_remove_leaves_the_seats_own_checkout_a_link_leads_to() {
     let moved = weave.of.workspace.with_file_name("moved");
     weave.swap_for_a_link(&moved);
 
-    let said = describe(&run(REMOVE, &weave.seat));
+    let out = run(REMOVE, &weave.seat);
 
-    assert_eq!(held(&moved), before, "{said}");
-    names_the_link_and_leads_out(&said, &weave, &weave.seat.join(LIB), &moved);
+    only_the_link_went(&out, &weave, &moved);
+    assert_eq!(held(&moved), before, "{}", describe(&out));
 }
 
 #[test]
@@ -153,10 +141,14 @@ fn a_member_remove_leaves_what_a_linked_directory_of_checkouts_leads_to() {
     let to = weave.others().parent().unwrap().to_owned();
     let checkouts = link_above(&weave, &to);
 
-    let said = describe(&run(REMOVE, &weave.seat));
+    let out = run(REMOVE, &weave.seat);
 
-    assert_eq!(held(&weave.others()), before, "{said}");
-    names_the_link_and_leads_out(&said, &weave, &checkouts, &to);
+    let said = describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    let (at, to) = (checkouts.display(), to.display());
+    let stands = format!("a link stands at {at}, leading to {to}");
+    assert!(said.contains(&stands), "{stands}: {said}");
+    assert!(!lists(&weave) && checkouts.is_symlink(), "{said}");
     assert_eq!(held(&weave.others()), before, "{said}");
 }
 
@@ -317,6 +309,9 @@ fn a_workweave_moved_with_a_link_left_behind_is_removed_once_it_is_back() {
         assert_eq!(held(&to.join(LIB)), before, "{how:?}: {said}");
         assert!(!out.status.success(), "{how:?}: {said}");
         follow_the_way_on(&said, &weave.seat, &to);
+        if how == REMOVE {
+            std::fs::remove_file(weave.seat.join(LIB).join("ignored")).unwrap();
+        }
         succeed(how, from);
         assert!(!weave.seat.join(LIB).exists(), "{how:?}: {said}");
     }
@@ -708,8 +703,8 @@ fn a_locked_checkout_is_left_whole() {
 fn a_checkout_locked_since_its_removal_was_killed_is_left_whole() {
     let weave = Weave::new();
     let at = weave.seat.join(LIB);
-    let before = with_an_ignored_file(&at);
     killed_after_its_mark(&weave);
+    let before = with_an_ignored_file(&at);
     common::git_in(&at, &["worktree", "lock", "."]);
 
     let said = describe(&run(&["doctor", "--fix"], &weave.of.workspace));
@@ -761,7 +756,8 @@ fn a_killed_removal_is_not_finished_through_a_link() {
         let said = said + &describe(&run(&["doctor", "--fix"], &weave.of.workspace));
 
         assert_eq!(held(&weave.others()), before, "{next:?}: {said}");
-        assert!(weave.seat.join(LIB).is_symlink(), "{next:?}: {said}");
+        let stands = weave.seat.join(LIB).is_symlink();
+        assert_eq!(stands, next != REMOVE, "{next:?}: {said}");
         let at = weave.seat.join(LIB).display().to_string();
         let by_git = !weave.of.workspace.join(LIB).join(".jj").exists();
         let recorded = next == REMOVE || by_git;

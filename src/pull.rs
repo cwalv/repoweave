@@ -20,6 +20,7 @@ use crate::project_merge::{ProjectMerge, Sides};
 use crate::refusal::RefusalKind;
 use crate::selector::RepoFilter;
 use crate::skipped::SkippedEffect;
+use crate::sync::MemberOutput;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::update::{update_members, MemberOutcomeOutput};
 use crate::vcs::{project_vcs, vcs_for, Range, RawRefName, ResolvedRevisionId, Spelled, Tags, Vcs};
@@ -104,8 +105,10 @@ pub struct ProjectTakeInOutput {
     pub re_pinned: Vec<RePinnedOutput>,
     /// Member entries the pulled `rwv.toml` added, removed or changed.
     pub member_changes: Vec<MemberChangeOutput>,
-    /// The primary's clone of each member the pull dropped from `rwv.toml`,
-    /// which stays where it is. Empty, not absent, when it dropped none.
+    /// The clone in the primary of each member the pull dropped from
+    /// `rwv.toml`, and in a workweave each checkout of one that holds something,
+    /// which stay where they are. The latter end the run with exit 3. Empty, not
+    /// absent, when none stays.
     pub left: Vec<LeftClone>,
 }
 
@@ -276,6 +279,8 @@ pub fn run_pull(
     let missing = pins_the_clone_lacks(views, ctx, &project_name);
     bring_pins(views, ctx, &missing, jobs, output)?;
 
+    let a_checkout_stays =
+        matches!(ctx.checkout, Checkout::Workweave { .. }) && !project.left.is_empty();
     crate::test_pause::point("aligning-source");
     let asked = missing.into_keys().collect();
     let run = update_members(views, ctx, selection, jobs, output, activation, &asked)?;
@@ -292,7 +297,11 @@ pub fn run_pull(
         }
         .print()?;
     }
-    run.tail
+    run.tail?;
+    match a_checkout_stays {
+        true => Err(crate::exit_status::CompletedWithRemainder.into()),
+        false => Ok(()),
+    }
 }
 
 /// What `pull` was asked to do for a diverged branch.
@@ -343,11 +352,12 @@ fn take_in_project(
     if let (TakeIn::Advanced | TakeIn::Reset, (Ok(before), Ok(now))) = (taken.result, manifests) {
         for (path, entry) in before.iter_entries().filter(|(p, _)| !now.contains_repo(p)) {
             let vcs = vcs_for(entry.vcs_type);
-            let left = LeftClone::of(vcs.as_ref(), views, ctx, project, path);
-            if let (Some(clone), OutputMode::Text) = (&left, output) {
-                outln!("rwv pull: {clone}");
+            let settled = crate::sync::prune_dropped_repo(vcs.as_ref(), views, ctx, project, path);
+            let line = settled.as_ref().and_then(MemberOutput::prune_line);
+            if let (Some(line), OutputMode::Text) = (line, output) {
+                outln!("rwv pull: {line}");
             }
-            taken.left.extend(left);
+            taken.left.extend(settled.and_then(MemberOutput::into_left));
         }
     }
     if let Some((op, _)) = &how.resumed {
@@ -842,7 +852,7 @@ fn merge_project(
     {
         head.id().clone()
     } else {
-        ProjectMerge {
+        let merge = ProjectMerge {
             ctx,
             project,
             verb: "pull",
@@ -853,23 +863,14 @@ fn merge_project(
             incoming: "the upstream".to_owned(),
             members: crate::project_merge::MemberMerging::BothChanged(lineage.map(Box::new)),
             rebases: Vec::new(),
+        };
+        let (commit, pruning) = merge.run(views, &sides)?;
+        for line in pruning.iter().filter_map(MemberOutput::prune_line) {
+            say(line);
         }
-        .run(views, &sides)
-        .and_then(|(commit, pruning)| {
-            for line in pruning
-                .iter()
-                .filter_map(crate::sync::MemberOutput::prune_line)
-            {
-                say(line);
-            }
-            crate::sync::fail_on_refused_prunes(&pruning)?;
-            let left = |member| match member {
-                crate::sync::MemberOutput::Left(clone) => Some(clone),
-                _ => None,
-            };
-            taken.left.extend(pruning.into_iter().filter_map(left));
-            Ok(commit)
-        })?
+        let left = pruning.into_iter().filter_map(MemberOutput::into_left);
+        taken.left.extend(left);
+        commit
     };
     op.finish(views, &repos);
     taken.result = TakeIn::Merged;

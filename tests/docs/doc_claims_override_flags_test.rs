@@ -16,8 +16,6 @@
 //!   - `--replace-existing` (workweave create): refuses on a dirty/unmerged
 //!     existing workweave even when passed —
 //!     `workweave_idempotent_test.rs::workweave_recreate_with_replace_existing_destroys_and_recreates`.
-//!   - `--delete-shared-clone` (remove --delete): both directions —
-//!     `doc_claims_fetch_test.rs::remove_delete_does_not_check_other_projects`.
 //!   - the op-in-progress guard on `workweave delete`, which no flag here
 //!     waives — `workweave_topology_parent_test.rs::delete_waivers_do_not_bypass_op_mutex`.
 //!

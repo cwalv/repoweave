@@ -146,8 +146,7 @@ fn a_persons_file_in_a_trash_stays_whoever_empties_it() {
         (RETIRE, true, IN_SEAT, false, false),
         (DELETE, false, ".workweaves", true, true),
         (RETIRE, true, ".workweaves", true, true),
-        // The VCS removes a linked checkout where it stands.
-        (REMOVE, true, IN_SEAT, false, true),
+        (REMOVE, true, IN_SEAT, true, true),
         (REMOVE, false, "ws/github/acme", true, true),
         (FIX, false, "ws/github/acme", true, true),
     ];

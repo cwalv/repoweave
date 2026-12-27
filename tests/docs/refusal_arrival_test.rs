@@ -773,26 +773,6 @@ fn a_dirty_repo_outranks_an_unreadable_one_in_the_same_refusal() {
     );
 }
 
-/// `rwv member remove --delete` of a clone a workweave's worktree derives from: the
-/// clone is judged on the `checkout` kind, the workweave named and its delete
-/// offered, and nothing else is refused first.
-#[test]
-fn a_clone_a_workweave_derives_from_routes_to_checkout() {
-    let tmp = common::tempdir().unwrap();
-    let (primary, _workweave) = primary_and_workweave(tmp.path());
-
-    let stderr = refusal_stderr(&["member", "remove", SERVER_PATH, "--delete"], &primary);
-    assert!(
-        stderr.contains(&format!(
-            "rwv member remove: {SERVER_PATH}: checkout in another workspace (web-app--ww)\n"
-        )) && stderr.contains("  free the other checkout\n    rwv -C ")
-            && stderr.contains("    rwv workweave delete ww --project web-app\n"),
-        "precondition: the store's checkouts were judged:\n{stderr}"
-    );
-    assert_routes_to(&stderr, "checkout");
-    assert!(primary.join(SERVER_PATH).join(".git").exists());
-}
-
 /// A workweave name the index already records at another path is the `name`
 /// kind's `taken`, refused before anything is created.
 #[test]

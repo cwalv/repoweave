@@ -445,28 +445,20 @@ fn remove_delete_in_a_workweave_removes_its_worktree_and_never_the_canonical_clo
     assert!(!generated_members(&workweave).contains(&alpha));
 }
 
-/// `rwv member remove <alpha> --delete` in `workspace` refuses with `token`,
-/// leaving `rwv.toml` and the checkout as they were, and speaking of remove
-/// rather than of the sync that shares its guards.
-fn assert_delete_refused(workspace: &Path, token: &str) -> String {
+/// `rwv member remove <alpha> --delete` in `workspace` takes it off the list
+/// and leaves the checkout, saying `why`.
+fn assert_delete_leaves_it(workspace: &Path, why: &str) {
     let alpha = placed("alpha");
-    let manifest_before = std::fs::read(manifest(workspace)).unwrap();
-
     let out = run(&["member", "remove", &alpha, "--delete"], workspace);
-    let stderr = stderr_of(&out);
-
-    assert!(!out.status.success(), "the delete must refuse; {stderr}");
+    let said = describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
     assert!(
-        stderr.trim_end().ends_with(&format!("rwv explain {token}")),
-        "{stderr}"
+        said.contains("It stays at ") && said.contains(why),
+        "{said}"
     );
-    assert_eq!(std::fs::read(manifest(workspace)).unwrap(), manifest_before);
+    let listed = std::fs::read_to_string(manifest(workspace)).unwrap();
+    assert!(!listed.contains(&format!("\"{alpha}\"")), "{listed}");
     assert!(workspace.join(&alpha).exists());
-    assert!(
-        !stderr.contains("dropped from lock") && !stderr.contains("re-run sync"),
-        "{stderr}"
-    );
-    stderr
 }
 
 fn commit_in(checkout: &Path) {
@@ -478,87 +470,37 @@ fn commit_in(checkout: &Path) {
 }
 
 #[test]
-fn remove_delete_refuses_a_dirty_clone_in_the_primary() {
-    let weave = Weave::new();
-    std::fs::write(weave.ws.join(placed("alpha")).join("src/lib.rs"), "dirty\n").unwrap();
-    let stderr = assert_delete_refused(&weave.ws, "edits");
-    assert!(
-        stderr.contains(&format!(
-            "re-run `rwv member remove {} --delete`",
-            placed("alpha")
-        )),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains(&format!(
-            "rwv member remove: {}: edits dirty\n    src/lib.rs\n",
-            placed("alpha")
-        )),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn remove_delete_refuses_a_dirty_worktree_in_a_workweave() {
+fn remove_delete_leaves_a_clone_or_a_checkout_with_an_edit() {
     let weave = Weave::new();
     let workweave = weave.workweave("feat");
-    std::fs::write(
-        workweave.join(placed("alpha")).join("src/lib.rs"),
-        "dirty\n",
-    )
-    .unwrap();
-    let stderr = assert_delete_refused(&workweave, "edits");
-    assert!(
-        stderr.contains(&format!(
-            "re-run `rwv member remove {} --delete`",
-            placed("alpha")
-        )),
-        "{stderr}"
-    );
+    for workspace in [&workweave, &weave.ws] {
+        let edited = workspace.join(placed("alpha")).join("src/lib.rs");
+        std::fs::write(edited, "dirty\n").unwrap();
+        assert_delete_leaves_it(workspace, "1 edited file (src/lib.rs)");
+    }
 }
 
 #[test]
-fn remove_delete_refuses_a_clone_with_unpushed_commits_in_the_primary() {
+fn remove_delete_leaves_a_clone_or_a_checkout_with_a_commit_nothing_else_has() {
     let weave = Weave::new();
+    let workweave = weave.workweave("feat");
+    let checkout = workweave.join(placed("alpha"));
+    common::git_in(&checkout, &["checkout", "-q", "--detach"]);
+    commit_in(&checkout);
+    assert_delete_leaves_it(&workweave, "commit ");
     commit_in(&weave.ws.join(placed("alpha")));
-    let stderr = assert_delete_refused(&weave.ws, "dropped-repo-has-unique-commits");
-    assert!(
-        stderr.contains(&format!(
-            "re-run `rwv member remove {} --delete`",
-            placed("alpha")
-        )),
-        "{stderr}"
-    );
+    assert_delete_leaves_it(&weave.ws, "branch main (");
 }
 
 #[test]
-fn remove_delete_refuses_a_worktree_with_unique_commits_in_a_workweave() {
-    let weave = Weave::new();
-    let workweave = weave.workweave("feat");
-    common::git_in(
-        workweave.join(placed("alpha")),
-        &["checkout", "-q", "--detach"],
-    );
-    commit_in(&workweave.join(placed("alpha")));
-    let stderr = assert_delete_refused(&workweave, "dropped-repo-has-unique-commits");
-    assert!(
-        stderr.contains(&format!(
-            "re-run `rwv member remove {} --delete`",
-            placed("alpha")
-        )),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn remove_delete_over_a_hand_removed_entry_refuses_a_clone_another_project_lists() {
+fn remove_delete_over_a_hand_removed_entry_leaves_a_clone_another_project_lists() {
     let weave = Weave::new();
     let alpha = placed("alpha");
     let other = weave.ws.join("projects/other");
     std::fs::create_dir_all(&other).unwrap();
     std::fs::copy(manifest(&weave.ws), other.join("rwv.toml")).unwrap();
     hand_remove(&weave.ws, &alpha);
-    assert_delete_refused(&weave.ws, "shared-clone-referenced");
+    assert_delete_leaves_it(&weave.ws, "other");
 }
 
 #[test]
@@ -781,8 +723,7 @@ fn remove_delete_in_a_workweave_keeps_its_branch_when_it_holds_commits() {
     assert_eq!(common::git_in(&clone, &["rev-parse", "demo--feat"]), kept);
     let out = run(&["member", "remove", &beta, "--delete"], &weave.ws);
     assert!(
-        !out.status.success()
-            && stderr_of(&out).contains("holds what no remote has: branch demo--feat"),
+        out.status.code() == Some(3) && stderr_of(&out).contains("branch demo--feat ("),
         "the branch still holds commits only the clone has; {}",
         describe(&out)
     );

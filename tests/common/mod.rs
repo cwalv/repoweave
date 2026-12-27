@@ -1147,8 +1147,6 @@ pub fn build_workspace_with(
                 canonical.to_str().unwrap(),
             ],
         );
-        git_in(&canonical, &["config", "user.email", "test@test.com"]);
-        git_in(&canonical, &["config", "user.name", "Test"]);
         let head = git_in(&canonical, &["rev-parse", "HEAD"]);
         manifest_shas.push(((*repo_path).to_string(), head));
         manifest_bares.push(((*repo_path).to_string(), bare.clone()));

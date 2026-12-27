@@ -369,28 +369,18 @@ so the previous state is intact.
 
 ### `dropped-repo-has-unique-commits`
 
-**Condition.** A checkout being dropped from the lock, or deleted by `rwv
-member remove --delete`, carries work no other clone reaches. In the primary
-weave, where the clone is the repo's only store, that is anything the store
-holds whose commits no remote-tracking branch of a remote it has reaches,
-each named: a branch, a tag, a [restore point](../explanation/destructive-operations.md),
-an operation's starting state, edits the VCS set aside, or a checked-out commit on
-no branch. Every nested store the removal removes is asked the same,
-a submodule's, checked out or not, and that of a repository somebody cloned or
-made inside the checkout, in an ignored directory too: each inside the clone,
-and each in a workweave's checkout or in an entry at its root that `rwv workweave
-delete` and `rwv land --retire` remove. Edits and untracked files in one count as its commits do.
-Each is one line: the path of the nested repository, or, for a store with no checkout,
-the store's path; then what only it holds, the first few files by name. Remotes are asked
-where a store holds anything of its own, so the comparison
-is with what they hold now, and what a ref of a remote names, a tag's commit included, is
-that remote's; a remote that does not answer is
-[`remotes-unconfirmed`](#remotes-unconfirmed). In a workweave, it is also a
-worktree tip the canonical clone does not contain.
+**Condition.** `rwv workweave delete` or `rwv land --retire` would take away a repository
+in a workweave that holds work nothing else has: a submodule's, checked out or not, or one
+somebody cloned or made in a checkout or beside it, in an ignored directory too. Work is a
+commit no remote has, whatever names it (a branch, a tag, a
+[restore point](../explanation/destructive-operations.md), a stash), and an edit or an
+untracked file. Each repository is one line: its path, or, for a store with no checkout,
+the store's path; then what only it holds, the first few files by name. A remote is asked
+where a repository holds anything of its own, so the comparison is with what it has now.
+One that does not answer is [`remotes-unconfirmed`](#remotes-unconfirmed).
 
-**Why.** Dropping a repo removes its checkout. If it holds the only copy of
-some work, removal destroys it, and no `rwv abort` recovers work that was
-never anywhere else. A restore point and a set-aside edit are the only copy by
+**Why.** The repository goes with the workweave. If it holds the only copy of some
+work, nothing brings that back. A restore point and a set-aside edit are the only copy by
 construction, so they count.
 
 **Exits.** Where the refusal says that no repository stands now where a remote of
@@ -398,32 +388,17 @@ this machine is, mount its disk or bring the folder back, and run the same line
 again; only where the folder is gone for good, let go of what is listed with
 `--discard-unpublished`. Move a clone somebody made inside the checkout out of it:
 nothing of it goes then. Push the commits to their remote, or merge them somewhere that
-survives; take back edits set aside and commit them; then re-run `rwv member
-remove --delete`. Where the project lists the repo, `rwv push` publishes its
-branches; where it no longer does (a member dropped from the lock, or a clone
-`rwv member remove --delete` names that the project does not list), `rwv push`
-does not reach it, and the refusal prints the VCS's own line publishing each
-branch it names. `rwv restore-point list` shows the
-restore points and what each holds; `rwv restore-point drop <repo> <name>` drops the ones that are
-not wanted; the refusal prints that line with the restore points it names. `rwv
-doctor --fix` keeps a starting state no operation holds as a restore point. Other
-work that is genuinely unwanted is deleted with the VCS (the branch or tag
-deleted, the set-aside edits dropped), so the loss is a deliberate act, or
-let go whole with `--discard-unpublished` (`rwv member remove <repo> --delete
---discard-unpublished`, `rwv workweave delete <name> --discard-unpublished`), which lists what went and keeps no
-restore point of it, the edits in a nested repository included; the
-refusal prints the line for the verb that met it, with the flags that run was given.
-Where the repositories inside a checkout could not be listed, the refusal names what did
-not read. A clone `rwv member remove --delete` removes goes with the same flag even so; in a
-workweave nothing that does not read goes: mend it or move it out. A directory that is only closed to its
-owner is opened and listed; another user's refuses as
-[`unremovable-entries`](#unremovable-entries). A `rwv land --retire` this stands in the
-way of lands, leaves the workweave in place and prints the `rwv workweave delete` line
-that goes on. A
-landing or sync whose prune this refuses still completes and prints the
-checkout it kept, why, and the removal that takes it later, `rwv -C <ws>
-member remove <repo> --delete`; a sync then exits 1. Re-running it will not
-prune the checkout.
+survives; take back edits set aside and commit them; then run the line again. Work that is
+genuinely unwanted is deleted with the VCS, or let go whole with `--discard-unpublished`,
+which lists what went and keeps no restore point of it. A repository that does not read goes
+by no flag: mend it or move it out. A directory that is only closed to its owner is opened and
+listed; another user's refuses as [`unremovable-entries`](#unremovable-entries). A `rwv
+land --retire` this stands in the way of lands, leaves the workweave in place and prints
+the `rwv workweave delete` line that goes on.
+
+`rwv member remove --delete`, and a sync, landing or pull that drops a member, never
+refuse over this: the checkout stays, named with
+[what holds it](./cli.md#what-holds-a-checkout), and the exit status is `3`.
 
 **Where this sits.** [Destructive operations](../explanation/destructive-operations.md).
 
@@ -444,25 +419,22 @@ there is no incumbent whose files would give way.
 
 ### `remotes-unconfirmed`
 
-**Condition.** Removing a checkout would destroy a store — the clone in the
-primary weave, or a store nested in it or in a workweave's checkout — and one of that store's remotes did not answer: it is
-offline, gone, or refused. A clone in a workweave that only ever fetched, from a server, is
-not asked about; all that goes with a workweave has 20
-seconds for its remotes together, and nobody is prompted for a password.
+**Condition.** `rwv workweave delete` or `rwv land --retire` would take away a repository
+in a workweave, and one of its remotes did not answer: it is offline, gone, or refused. A
+clone in a workweave that only ever fetched, from a server, is not asked about; all that
+goes with a workweave has 20 seconds for its remotes together, and nobody is prompted for
+a password.
 
-**Why.** Whether the store holds what no remote has is read against what the
+**Why.** Whether the repository holds what no remote has is read against what the
 remotes hold now. A remote that does not answer leaves that unknowable, and
 what it held as last fetched may no longer be there. The refusal does not say that
 anything would be lost: rwv could not ask.
 
-**Exits.** Run the removal again once the remote answers. To remove the
-member and keep its clone on disk, run `rwv member remove <repo>` without
-`--delete`. For a remote gone for good, `--discard-unpublished` removes the
-store judged against the remote as last fetched; the refusal lists what the
-store holds against it before any consent, and prints the line for the verb
-that met it. A submodule that holds only what it fetched, nothing made
-or set aside in it, is not asked and never meets this. A landing or sync that meets this skips the prune, keeps the
-checkout, and prints both removals.
+**Exits.** Run the removal again once the remote answers. For a remote gone for good,
+`--discard-unpublished` removes the repository judged against the remote as last fetched;
+the refusal lists what it holds against that before any consent, and prints the line. A
+submodule that holds only what it fetched, nothing made or set aside in it, is not asked
+and never meets this.
 
 **Where this sits.** [Destructive operations](../explanation/destructive-operations.md).
 
@@ -1250,25 +1222,14 @@ nothing and say it was done.
 
 ### `shared-clone-referenced`
 
-**Condition.** `--delete`'s clone is referenced by other projects, and
-`--delete-shared-clone` was not given. Or a link makes the clone another's too:
-it stands in another weave, or it is also the clone at another path that a
-project of this weave lists. Or the `rwv.toml` of a project of this weave does
-not read, or a link under `projects/` leads nowhere, as on a disk that is not
-mounted, so that nothing says whether the project lists the clone. In a
-workweave, a link stands anywhere on the way to the checkout. Nothing is changed.
+**Condition.** `rwv member place` was asked to move a clone that another project of this
+weave lists. Nothing is changed.
 
-**Why.** One clone can serve several projects. Deleting it because one project
-dropped the repo would break the others without their asking. What stands behind
-a link into another weave is that weave's.
+**Why.** One clone can serve several projects, and each names it by its path. Moving it for
+one of them would leave the others naming a path that nothing holds.
 
-**Exits.** Drop the repo from the manifest without `--delete` to leave the
-clone in place. Where other projects reference it, `--delete-shared-clone`
-accepts removing it for every one of them; it accepts nothing where a link
-stands, or where a project does not read: mend its `rwv.toml`, mount its disk, or
-take away a link that leads nowhere for good. A clone on another disk that only
-this weave uses goes as asked, and where the member's own path is a link at the
-primary, only that link goes, unless another above it leads into another weave.
+**Exits.** Move the member in the other project first, or remove it from there with
+`rwv member remove <repo>`, which leaves the clone in place.
 
 ### `shared-name-contested`
 

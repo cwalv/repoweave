@@ -522,18 +522,15 @@ the pin the source's lock committed; a `re-pinned` member; a checkout
 `commits`, each pin it changed in `pins` with `backward`, and each entry in
 `member_changes`); a resumed landing reports them again.
 
-`members` lists the member checkouts a dropped entry pruned (`pruned`), could
-not prune (`prune-refused`) or left (`left`). `left` is the primary's clone of a member the entries drop, which stays where it
+`members` lists the member checkouts a dropped entry pruned (`pruned`) or left
+(`prune-refused`, `left`). `left` is the primary's clone of a member the entries drop, which stays where it
 is: `holds` lists what it holds that is nowhere else, `listed_by` the other
 projects that list the member, and `remove` the command that deletes the clone,
 absent where another project lists it. It leaves the exit status as it is.
-A `prune-refused` record carries `refused`, each
-state the checkout was judged in that refused the removal, with that state's
-choices, or the `refusal` token when the removal was refused on a condition, and
-the full `message`. Its checkout is left on disk with no manifest naming it: the
-landing still completes and clears its op record, then exits 1, so `rwv abort`
-does not apply; `rwv member remove <path> --delete` removes it once nothing the
-refusal named stands.
+`prune-refused` is a workweave's checkout of one that something holds, with the same
+fields: the landing still completes and clears its op record, then exits 3, so `rwv abort`
+does not apply, and `rwv member remove <path> --delete` removes it once nothing in
+`holds` stands.
 
 Schema:
 
@@ -542,10 +539,9 @@ https://raw.githubusercontent.com/cwalv/repoweave/v0.28.4/docs/reference/schemas
 ## Exit codes
 
 - `0` — the landing completed; the target is at this workspace's tip.
-- `3` — the landing completed, and the workweave was left, or the deletion
-  rule kept at least one of its branches. `survivors` lists each with its
-  `repo`, `branch`, `reason` and `detail`.
-- `1` — the landing completed with a member checkout it could not prune
+- `3` — the landing completed, and something was left: the workweave, a branch
+  of it the deletion rule kept (`survivors` lists each with its `repo`, `branch`,
+  `reason` and `detail`), or the checkout of a member the landing dropped
   (`prune-refused` under `members`).
 - non-zero — a refusal, or a phase stopped with its op record kept.
 

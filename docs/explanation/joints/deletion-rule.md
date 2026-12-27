@@ -119,9 +119,10 @@ checkout. Removing the checkout in the primary weave destroys the store, since t
 is the repo's only copy. In a workweave, the worktree goes and the shared store stays,
 but a submodule store a workweave's checkout keeps goes with it, and so does a repository
 somebody cloned or made inside the checkout. In both cases nothing
-else holds what the store holds that no remote has.
+else holds what the store holds that no remote has. Removing one member asks for more, and
+is said at the end.
 
-So before it removes a store, rwv asks **every store it removes**, what it holds that no remote-tracking branch of a remote the
+So before a workweave goes, rwv asks **every store that goes with it** what it holds that no remote-tracking branch of a remote the
 store has reaches: a branch, a tag, a restore point, an operation's starting state, edits the VCS set
 aside, a checked-out commit on no branch. What one of the remotes names itself, by a tag
 no branch reaches or a branch of its own, is no store's alone. It asks the remotes first,
@@ -154,8 +155,7 @@ The removal refuses before it changes anything in two cases:
   `rwv restore-point drop`.
 - **`remotes-unconfirmed`**: a remote did not answer, or not in time, so the comparison
   cannot be made. It says nothing about whether work would be lost.
-  Run the removal again when it answers, or remove the member and keep its clone with
-  `rwv member remove <repo>` without `--delete`.
+  Run the removal again when it answers.
 
 `--discard-unpublished` lets the removal go on with the work no remote holds, judged
 against the remotes as last fetched, and lists what went. In a nested repository it lets
@@ -165,14 +165,14 @@ because the restore point would be inside the store being removed. A removal tha
 store asks no remote at all.
 
 No sync, landing or pull removes a clone in the primary: one whose member the new
-entries drop stays, and the output names what it alone holds and the removal that takes
+entries drop stays, and the output names what keeps it and the removal that takes
 it, `rwv member remove <repo> --delete`.
 
-A sync or landing that would prune a workweave's checkout of a member the new entries
-drop, and meets either refusal, still completes. A sync or pull that adds a member makes its checkout only after
-the operation ends. It keeps the checkout, says why, and names the removal that
-takes it later, `rwv member remove <repo> --delete`; a sync then exits 1, since a
-checkout it was asked to prune is still on disk.
+`rwv member remove <repo> --delete`, and a sync, landing or pull that drops a member of
+a workweave, ask nothing and refuse over none of this. The member goes off the list, and
+its checkout goes only where [nothing holds it](../../reference/cli.md#what-holds-a-checkout).
+Else it stays, the output names what holds it, and the exit status is `3`. A sync or pull
+that adds a member makes its checkout only after the operation ends.
 
 ## Related
 

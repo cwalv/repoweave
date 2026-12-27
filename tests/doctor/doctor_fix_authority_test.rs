@@ -719,18 +719,18 @@ fn the_summary_index_check_reports_a_drifted_cell() {
     let register = register();
     let page = PAGE.replace("\r\n", "\n");
     let severities = severity_register();
-    const ROW: &str = "| [`orphaned-clone`](#orphaned-clone) | Error | Report-only |";
+    const ROW: &str = "| [`orphaned-clone`](#orphaned-clone) | Warning | Report-only |";
 
     let wrong_severity = page.replacen(
         ROW,
-        "| [`orphaned-clone`](#orphaned-clone) | Warning | Report-only |",
+        "| [`orphaned-clone`](#orphaned-clone) | Error | Report-only |",
         1,
     );
     assert_ne!(wrong_severity, page, "the seeded edit matched nothing");
     let gaps = summary_violation_gaps(&wrong_severity, &register, &severities);
     assert!(
         gaps.iter()
-            .any(|g| g.contains("`orphaned-clone` severity says Warning, the code says Error")),
+            .any(|g| g.contains("`orphaned-clone` severity says Error, the code says Warning")),
         "a flipped severity cell must be reported; got:\n  {}",
         gaps.join("\n  ")
     );

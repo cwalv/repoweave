@@ -1159,6 +1159,7 @@ fn left_clones() -> Vec<LeftClone> {
         listed_by: Vec::new(),
         holds: vec!["1 ignored file (.env)".to_owned()],
         remove: Some(format!("rwv member remove {REPO} --delete")),
+        is_linked: false,
     };
     let shared = LeftClone {
         listed_by: vec!["other".to_owned()],
@@ -2090,8 +2091,9 @@ fn refusal_corpus() -> Vec<(&'static str, Value)> {
 }
 
 fn members() -> Vec<MemberOutput> {
-    let mut members: Vec<MemberOutput> =
-        left_clones().into_iter().map(MemberOutput::Left).collect();
+    let left = left_clones().into_iter().map(MemberOutput::Left);
+    let refused = left_clones().into_iter().map(MemberOutput::PruneRefused);
+    let mut members: Vec<MemberOutput> = left.chain(refused).collect();
     members.extend([
         MemberOutput::Kept {
             path: REPO.to_owned(),
@@ -2100,27 +2102,7 @@ fn members() -> Vec<MemberOutput> {
         MemberOutput::Pruned {
             path: REPO.to_owned(),
             absolute_path: wire(ABS),
-        },
-        MemberOutput::PruneRefused {
-            path: REPO.to_owned(),
-            absolute_path: wire(ABS),
-            refusal: None,
-            refused: vec![judged(Axis::Edits, "dirty", "git -C /ws/x commit")],
-            message: "worktree has uncommitted changes".to_owned(),
-        },
-        MemberOutput::PruneRefused {
-            path: REPO.to_owned(),
-            absolute_path: wire(ABS),
-            refusal: Some("unreadable-op-record".to_owned()),
-            refused: Vec::new(),
-            message: "cannot enumerate the worktrees".to_owned(),
-        },
-        MemberOutput::PruneRefused {
-            path: REPO.to_owned(),
-            absolute_path: wire(ABS),
-            refusal: None,
-            refused: Vec::new(),
-            message: "worktree remove failed".to_owned(),
+            went: vec!["what went".to_owned()],
         },
     ]);
     members

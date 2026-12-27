@@ -13,7 +13,7 @@ use crate::shared_members::projects_sharing;
 use crate::vcs::{project_vcs, CommitId, Vcs};
 use crate::workspace::{self, WorkweaveMarker};
 use anyhow::Context;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// `root` is the workspace that `at` lies in.
@@ -99,11 +99,17 @@ pub fn on_store(
             continue;
         };
         let members = manifest.iter_repo_paths();
-        let places: BTreeSet<PathBuf> = members.map(|m| primary.0.join(m.as_path())).collect();
-        if is_other && places.iter().any(|place| is_same_place(place, &home.0)) {
-            on_it.projects.push(ListedBy::Project(project));
+        let places: BTreeMap<PathBuf, &RepoPath> = members
+            .map(|member| (primary.0.join(member.as_path()), member))
+            .collect();
+        let mut others = places.iter().filter(|(at, _)| is_other || **at != home.0);
+        if let Some((_, member)) = others.find(|(at, _)| is_same_place(at, &home.0)) {
+            on_it.projects.push(match is_other {
+                true => ListedBy::Project(project),
+                false => ListedBy::AsAnother((*member).clone()),
+            });
         }
-        clones.extend(places);
+        clones.extend(places.into_keys());
     }
     for clone in clones {
         let at = CheckoutAt(clone);

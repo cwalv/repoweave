@@ -251,16 +251,12 @@ fn clone_name_collision_names_the_in_place_update_and_an_empty_directory() {
 }
 
 // ============================================================================
-// Test 2 — `rwv member remove --delete` against a clone another project shares
-//
-// `rwv member remove --delete` checks whether other projects reference the same repo
-// before deleting.  If a reference is found:
-//   - A warning is printed: "warning: repo also referenced by project 'X'"
-//   - The deletion is refused unless `--delete-shared-clone` is also passed.
+// Test 2 — `rwv member remove --delete` against a clone another project shares:
+// the member goes off the list, and the clone stays with that project named.
 // ============================================================================
 
 #[test]
-fn remove_delete_refuses_a_shared_clone_unless_the_shared_clone_flag_names_it() {
+fn remove_delete_leaves_a_clone_another_project_lists() {
     let tmp = common::tempdir().unwrap();
 
     // Create a bare repo that both projects will reference.
@@ -296,7 +292,6 @@ fn remove_delete_refuses_a_shared_clone_unless_the_shared_clone_flag_names_it() 
         .expect("git clone failed");
     assert!(clone_status.success());
 
-    // --- Without --delete-shared-clone: should fail and print a warning ---
     let output = rwv()
         .args(["member", "remove", repo_path, "--delete"])
         .current_dir(workspace.join("projects").join("project-a"))
@@ -304,38 +299,9 @@ fn remove_delete_refuses_a_shared_clone_unless_the_shared_clone_flag_names_it() 
         .expect("rwv member remove should run");
 
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        !output.status.success(),
-        "rwv member remove --delete should fail when another project references the repo; stderr:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("warning: repo also referenced by project"),
-        "expected cross-project warning in stderr, got:\n{stderr}"
-    );
-    // The directory must still exist — deletion was refused.
-    assert!(
-        repo_dir.exists(),
-        "directory should NOT be deleted when another project references the repo"
-    );
-
-    // --- With --delete-shared-clone: should succeed and delete ---
-    rwv()
-        .args([
-            "member",
-            "remove",
-            repo_path,
-            "--delete",
-            "--delete-shared-clone",
-        ])
-        .current_dir(workspace.join("projects").join("project-a"))
-        .assert()
-        .success();
-
-    assert!(
-        !repo_dir.exists(),
-        "rwv member remove --delete --delete-shared-clone should delete the directory even \
-         when shared"
-    );
+    assert_eq!(output.status.code(), Some(3), "{stderr}");
+    assert!(stderr.contains("project-b"), "{stderr}");
+    assert!(repo_dir.exists(), "{stderr}");
 }
 
 // ============================================================================

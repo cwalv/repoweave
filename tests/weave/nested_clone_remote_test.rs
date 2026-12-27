@@ -401,23 +401,31 @@ fn submodules_of_two_members_that_have_only_each_other_both_stay() {
     weave.stays(&out, &subs[1], &[]);
 }
 
-#[test]
-fn a_member_and_a_clone_in_it_that_have_only_each_other_both_stay() {
+/// The app's clone in a weave with no workweave, with no line of a person's in
+/// what git is told to ignore.
+fn members_clone() -> (Weave, PathBuf) {
     let weave = Weave::with_a_seat();
     weave.goes(&weave.delete(&[]));
     let app = common::under(weave.primary(), APP);
-    let nest = common::under(&app, IGNORED);
+    std::fs::remove_file(app.join(".git/info/exclude")).unwrap();
+    (weave, app)
+}
+
+#[test]
+fn a_member_and_a_clone_in_it_that_have_only_each_other_both_stay() {
+    let (weave, app) = members_clone();
+    let nest = common::under(&app, "nest");
     commit(&app, "work.txt", TYPED);
     std::fs::create_dir_all(nest.parent().unwrap()).unwrap();
     let (from, into) = (app.to_str().unwrap(), nest.to_str().unwrap());
     common::git_in(weave.outside(), &["clone", "-q", from, into]);
-    set_origin(&nest, "../../.git");
-    set_origin(&app, "scratch/nest/.git");
+    set_origin(&nest, "../.git");
+    set_origin(&app, "nest/.git");
     for repo in [&app, &nest] {
         common::git_in(repo, &["fetch", "-q", "origin"]);
     }
     let out = run(&["member", "remove", "--delete", APP], weave.primary());
-    weave.stays(&out, &nest, &["clone scratch/nest: 2 commits (branch main"]);
+    weave.stays(&out, &nest, &["the repository nest is in it", "main ("]);
     assert!(app.join("work.txt").exists());
 }
 
@@ -468,11 +476,6 @@ fn a_clone_of_a_mirror_beside_it_goes_with_it_unasked() {
         let (_, nest) = mirrored(&weave, &weave.app(), flags);
         common::git_in(&nest, &["checkout", "-q", "rel"]);
         let out = weave.delete(&[]);
-        assert!(out.status.success(), "{flags:?}: {}", describe(&out));
-
-        let app = common::under(weave.primary(), APP);
-        mirrored(&weave, &app, flags);
-        let out = run(&["member", "remove", "--delete", APP], weave.primary());
         assert!(out.status.success(), "{flags:?}: {}", describe(&out));
 
         let weave = Weave::with_a_seat();
@@ -598,45 +601,35 @@ fn what_one_submodule_last_fetched_does_not_overrule_what_the_server_answers_ano
     weave.stays(&out, &subs[0], &["sub: branch feat ("]);
 }
 
-/// A fetch that prunes leaves alone what its settings don't have it look for.
+/// A fetch leaves alone what its settings don't have it look for.
 #[test]
 fn a_branch_the_members_fetch_does_not_look_for_is_asked_for() {
-    for in_a_clone in [false, true] {
-        for drops in [false, true] {
-            let weave = Weave::with_a_seat();
-            weave.goes(&weave.delete(&[]));
-            let app = common::under(weave.primary(), APP);
-            let hub = weave.outside().join("app-hub.git");
-            bare_origin(&weave, &app, &hub);
-            let nest = common::under(&app, IGNORED);
-            std::fs::create_dir_all(nest.parent().unwrap()).unwrap();
-            common::git_in(&app, &["clone", "-q", ".", IGNORED]);
-            let of = if in_a_clone { &nest } else { &app };
-            common::git_in(of, &["checkout", "-q", "-b", "feat"]);
-            commit(of, "work.txt", TYPED);
-            common::git_in(of, &["push", "-q", hub.to_str().unwrap(), "feat"]);
-            common::git_in(of, &["checkout", "-q", "main"]);
-            common::git_in(&app, &["remote", "set-branches", "origin", "main"]);
-            let by_hand = "feat:refs/remotes/origin/feat";
-            common::git_in(&app, &["fetch", "-q", "origin", by_hand]);
-            if drops {
-                common::git_in(&hub, &["update-ref", "-d", "refs/heads/feat"]);
-            }
-            let out = run(&["member", "remove", "--delete", APP], weave.primary());
-            let said = describe(&out);
-            assert_eq!(out.status.success(), !drops, "{in_a_clone}: {said}");
-            assert_eq!(app.exists(), drops, "{in_a_clone}: {said}");
-            assert!(!drops || said.contains("branch feat"), "{said}");
+    for drops in [false, true] {
+        let (weave, app) = members_clone();
+        let hub = weave.outside().join("app-hub.git");
+        bare_origin(&weave, &app, &hub);
+        common::git_in(&app, &["checkout", "-q", "-b", "feat"]);
+        commit(&app, "work.txt", TYPED);
+        common::git_in(&app, &["push", "-q", hub.to_str().unwrap(), "feat"]);
+        common::git_in(&app, &["checkout", "-q", "main"]);
+        common::git_in(&app, &["remote", "set-branches", "origin", "main"]);
+        let by_hand = "feat:refs/remotes/origin/feat";
+        common::git_in(&app, &["fetch", "-q", "origin", by_hand]);
+        if drops {
+            common::git_in(&hub, &["update-ref", "-d", "refs/heads/feat"]);
         }
+        let out = run(&["member", "remove", "--delete", APP], weave.primary());
+        let said = describe(&out);
+        assert_eq!(out.status.success(), !drops, "{said}");
+        assert_eq!(app.exists(), drops, "{said}");
+        assert!(!drops || said.contains("feat ("), "{said}");
     }
 }
 
 /// The branch the member's fetch does not look for has a later commit too.
 #[test]
 fn a_commit_below_a_branch_no_fetch_brought_is_held() {
-    let weave = Weave::with_a_seat();
-    weave.goes(&weave.delete(&[]));
-    let app = common::under(weave.primary(), APP);
+    let (weave, app) = members_clone();
     let hub = weave.outside().join("app-hub.git");
     bare_origin(&weave, &app, &hub);
     common::git_in(&app, &["remote", "set-branches", "origin", "main"]);
@@ -681,57 +674,6 @@ fn an_untouched_clone_of_an_untouched_clone_goes_where_the_server_of_the_first_a
     }
 }
 
-/// The member's own store is fetched by the removal itself.
-#[test]
-fn what_the_members_own_fetch_brings_counts_for_a_clone_in_it() {
-    let primary = |drops: bool| {
-        let weave = Weave::with_a_seat();
-        weave.goes(&weave.delete(&[]));
-        let app = common::under(weave.primary(), APP);
-        let hub = weave.outside().join("app-hub.git");
-        bare_origin(&weave, &app, &hub);
-        let nest = common::under(&app, IGNORED);
-        std::fs::create_dir_all(nest.parent().unwrap()).unwrap();
-        common::git_in(&app, &["clone", "-q", ".", IGNORED]);
-        match drops {
-            false => {
-                commit(&nest, "work.txt", TYPED);
-                common::git_in(&app, &["pull", "-q", nest.to_str().unwrap(), "main"]);
-                common::git_in(&app, &["push", "-q", "origin", "main"]);
-            }
-            true => {
-                commit(&app, "work.txt", TYPED);
-                common::git_in(&app, &["push", "-q", "origin", "main"]);
-                served(&weave, &nest, &hub);
-                common::git_in(&nest, &["fetch", "-q", "origin"]);
-                common::git_in(&hub, &["update-ref", "refs/heads/main", "main~1"]);
-            }
-        }
-        let out = run(&["member", "remove", "--delete", APP], weave.primary());
-        (weave, app, out)
-    };
-    let (_weave, app, out) = primary(false);
-    assert!(out.status.success(), "{}", describe(&out));
-    assert!(!app.exists());
-    let (weave, app, out) = primary(true);
-    weave.stays(&out, &app, &["branch main", "holds what no remote has"]);
-}
-
-#[test]
-fn an_untouched_clone_of_the_member_in_the_member_goes_unasked() {
-    let weave = Weave::with_a_seat();
-    weave.goes(&weave.delete(&[]));
-    let app = common::under(weave.primary(), APP);
-    let nest = common::under(&app, IGNORED);
-    std::fs::create_dir_all(nest.parent().unwrap()).unwrap();
-    common::git_in(&app, &["clone", "-q", ".", IGNORED]);
-    common::git_in(&app, &["remote", "add", "nest", IGNORED]);
-    common::git_in(&app, &["fetch", "-q", "nest"]);
-    let out = run(&["member", "remove", "--delete", APP], weave.primary());
-    assert!(out.status.success(), "{}", describe(&out));
-    assert!(!nest.exists());
-}
-
 /// A clone of a member's checkout has the primary's store behind it.
 #[test]
 fn a_clone_of_a_checkout_whose_store_stays_goes_unasked() {
@@ -771,19 +713,6 @@ fn a_clone_of_a_submodule_that_goes_stays() {
     weave.stays(&out, &nest, &["scratch/nest: ", "goes too"]);
 }
 
-/// Nothing lists what stands in a git directory.
-#[test]
-fn a_remote_nothing_lists_holds_nothing_once_it_goes() {
-    let weave = Weave::with_a_seat();
-    weave.goes(&weave.delete(&[]));
-    let app = common::under(weave.primary(), APP);
-    let nest = weave.clone_into(&common::under(&app, IGNORED));
-    commit(&nest, "work.txt", TYPED);
-    bare_origin(&weave, &nest, &app.join(".git/hub.git"));
-    let out = run(&["member", "remove", "--delete", APP], weave.primary());
-    weave.stays(&out, &nest, &["hub.git", "goes too"]);
-}
-
 #[test]
 fn a_remote_that_reads_its_commits_out_of_what_goes_holds_nothing() {
     let weave = Weave::with_a_seat();
@@ -811,7 +740,7 @@ fn again(said: &str) -> String {
 }
 
 #[test]
-fn every_removal_refuses_over_a_clone_no_remote_that_stays_has_and_its_lines_lead_out() {
+fn a_workweave_stays_over_a_clone_no_remote_that_stays_has_and_its_lines_lead_out() {
     type Leaves = fn(&Weave, &Path);
     let made: [(&str, Leaves); 4] = [
         ("where no repository stands now", |weave, nest| {
@@ -840,11 +769,9 @@ fn every_removal_refuses_over_a_clone_no_remote_that_stays_has_and_its_lines_lea
             common::git_in(nest, &["fetch", "-q", "origin"]);
         }),
     ];
-    let remove = format!("rwv member remove {APP} --delete");
     let removals = [
         ("rwv workweave delete seat", false),
         ("rwv land --retire", true),
-        (&remove, true),
     ];
     for (why, leave) in made {
         for (first, from_the_seat) in removals {

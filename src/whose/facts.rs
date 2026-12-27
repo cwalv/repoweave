@@ -7,6 +7,7 @@
 use super::change::{
     BranchAt, CheckoutAt, PathAt, RefAt, RegionAt, RemoteTipAt, RootAt, StoreAt, Thing,
 };
+use crate::manifest::RepoPath;
 use crate::naming::ProjectName;
 use crate::vcs::{CommitId, HeldAlone, RawRefName, RemoteHandle, StoppedKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -638,6 +639,8 @@ pub struct OnStore {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListedBy {
     Project(ProjectName),
+    /// The project it goes for, as another member: one place, two paths.
+    AsAnother(RepoPath),
     /// Its list can't be read, so it may.
     MayBe(ProjectName),
 }

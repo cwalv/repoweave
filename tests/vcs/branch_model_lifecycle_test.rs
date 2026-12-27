@@ -278,23 +278,21 @@ fn create_refuses_a_name_the_index_already_records() {
 }
 
 // ---------------------------------------------------------------------------
-// R4 — a DESTROY-STORE requires the store to be unclaimed
+// A clone goes only once nothing stands on it
 // ---------------------------------------------------------------------------
 
-/// `rwv member remove --delete` used to `remove_dir_all` the canonical store while a
-/// workweave's live worktree was still linked into it: the workweave's `.git`
-/// files point *inside* the directory being removed, so the whole workweave
-/// is gutted. R4 refuses while any worktree is registered, and the same command
-/// succeeds once the workweave is deleted (which removes the worktree and the
-/// branch it was on) — the delete-then-prune ordering §5's `prune_dropped_repo`
-/// row describes.
+/// A workweave's checkout has its `.git` in the clone, so the clone stays while
+/// one is registered, and goes once the workweave is deleted.
 #[test]
-fn remove_delete_refuses_a_claimed_store_and_succeeds_after_the_claim_is_gone() {
+fn remove_delete_leaves_a_claimed_store_and_deletes_it_after_the_claim_is_gone() {
     let tmp = common::tempdir().unwrap();
     let ws = make_workspace_with_project_repo(tmp.path());
     let weaveroot = tmp.path().join(".workweaves");
     std::fs::create_dir_all(&weaveroot).unwrap();
     let repo = ws.join("github/org/repo");
+    for key in ["user.email", "user.name"] {
+        common::git_in(&repo, &["config", "--unset", key]);
+    }
 
     rwv()
         .args(["workweave", "create", "--project", "web-app", "live"])
@@ -315,26 +313,14 @@ fn remove_delete_refuses_a_claimed_store_and_succeeds_after_the_claim_is_gone() 
         ])
         .current_dir(&ws)
         .assert()
-        .failure();
+        .code(3);
     let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
     assert!(
-        stderr.contains(
-            "rwv member remove: github/org/repo: checkout in another workspace (web-app--live)\n"
-        ),
-        "R4 refusal expected, naming the live workweave whose checkout claims the store; \
-         got:\n{stderr}"
+        stderr.contains("web-app--live"),
+        "the workweave whose checkout stands on the clone is named:\n{stderr}"
     );
-    assert!(
-        stderr.contains("  free the other checkout\n    rwv -C ")
-            && stderr.contains("    rwv workweave delete live --project web-app\n"),
-        "the refusal must offer the delete that retracts the workweave's claims; got:\n{stderr}"
-    );
-    assert!(
-        repo.exists() && ww_checkout.exists(),
-        "nothing may be destroyed by a refused DESTROY-STORE"
-    );
+    assert!(repo.exists() && ww_checkout.exists(), "{stderr}");
 
-    // Retire the claims in the order R4 requires, then the store may go.
     rwv()
         .args([
             "workweave",
@@ -347,8 +333,7 @@ fn remove_delete_refuses_a_claimed_store_and_succeeds_after_the_claim_is_gone() 
         .current_dir(&ws)
         .assert()
         .success();
-    // Publish the clone's one branch, so the unpushed-work refusal that sits
-    // beside R4 has nothing to say and the delete turns on R4 alone.
+    // Publish the clone's one branch, so that nothing else holds it.
     let origin = tmp.path().join("origin.git");
     common::git_in(
         tmp.path(),

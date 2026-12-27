@@ -83,7 +83,6 @@ fn force_on_a_verb_without_it_gets_the_generic_refusal() {
             "{args:?} must get the generic refusal; got: {stderr}"
         );
         for replacement in [
-            "--delete-shared-clone",
             "--replace-existing",
             "--discard-uncommitted",
             "--discard-unmerged-commits",
@@ -108,11 +107,7 @@ fn a_retired_top_level_remove_gets_no_force_mapping() {
         stderr.contains("unknown verb `remove`"),
         "expected the unknown-verb refusal; got: {stderr}"
     );
-    for mapping in [
-        "--delete-shared-clone",
-        "has been renamed",
-        NO_BLANKET_FORCE,
-    ] {
+    for mapping in ["has been renamed", NO_BLANKET_FORCE] {
         assert!(
             !stderr.contains(mapping),
             "`rwv remove --force` must not carry `{mapping}`; got: {stderr}"

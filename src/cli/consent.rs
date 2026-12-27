@@ -171,13 +171,6 @@ impl DiscardUncommittedConsent {
 pub struct DiscardUnpublishedConsent(());
 
 impl DiscardUnpublishedConsent {
-    /// Mint unconditionally. `#[cfg(test)]`: see
-    /// [`DiscardUnlandedConsent::granted`]'s doc comment.
-    #[cfg(test)]
-    pub(crate) fn granted() -> Self {
-        Self(())
-    }
-
     /// Mint from the parsed `--discard-unpublished` value: `Some` iff the
     /// operator passed it. `pub(in crate::cli)`: see
     /// [`DiscardUnlandedConsent::from_flag`]'s doc comment.

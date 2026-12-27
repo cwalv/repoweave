@@ -195,7 +195,7 @@ fn manifest(workspace: &Path) -> String {
 }
 
 #[test]
-fn the_remove_printed_for_an_orphaned_clone_in_a_seat_removes_it_as_printed() {
+fn the_remove_printed_for_an_orphaned_clone_in_a_seat_is_about_the_one_there() {
     let (w, seat) = weave();
     let primary = &w.workspace;
     let orphan = orphan_in(&w, &seat);
@@ -205,59 +205,15 @@ fn the_remove_printed_for_an_orphaned_clone_in_a_seat_removes_it_as_printed() {
     let remove = printed_command(&report, "orphaned-clone]", ORPHAN, " --delete");
     let out = run_from(primary, &remove);
 
-    assert!(
-        out.status.success(),
-        "{remove:?}: {}",
-        common::cli::describe(&out)
-    );
-    assert!(
-        !orphan.exists(),
-        "the printed line left {}",
-        orphan.display()
-    );
+    let said = common::cli::describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{remove:?}: {said}");
+    assert!(common::names_path(&said, &orphan), "{said}");
+    assert!(said.contains("a clone of its own stands there"), "{said}");
+    assert!(orphan.join(".git").is_dir(), "{said}");
     assert_eq!(
         (manifest(primary), lock(primary)),
         (primary_manifest, primary_lock),
         "the line printed for the seat's orphan changed the primary's project"
-    );
-}
-
-#[test]
-fn an_orphaned_clone_holding_what_no_remote_has_is_kept_until_the_printed_discard() {
-    let (w, seat) = weave();
-    let primary = &w.workspace;
-    let orphan = orphan_in(&w, &seat);
-    common::git_in(&orphan, &["commit", "--allow-empty", "-m", "only here"]);
-
-    let report = doctor_all(primary);
-    let remove = printed_command(&report, "orphaned-clone]", ORPHAN, " --delete");
-    let refused = run_from(primary, &remove);
-    assert!(
-        !refused.status.success(),
-        "{}",
-        common::cli::describe(&refused)
-    );
-    assert!(
-        orphan.exists(),
-        "a commit no remote holds went with the clone"
-    );
-
-    let discard = printed_command(
-        &report,
-        "orphaned-clone]",
-        ORPHAN,
-        " --delete --discard-unpublished",
-    );
-    let out = run_from(primary, &discard);
-    assert!(
-        out.status.success(),
-        "{discard:?}: {}",
-        common::cli::describe(&out)
-    );
-    assert!(
-        !orphan.exists(),
-        "the printed discard left {}",
-        orphan.display()
     );
 }
 

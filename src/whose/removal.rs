@@ -5,7 +5,7 @@
 use super::change::{
     BranchAt, Change, CheckoutAt, CheckoutDeed, EntryAt, EntryDeed, Leaving, PathAt, RecordAt,
     RecordDeed, RecordText, RefAt, RefDeed, Region, RegionAt, RemoteBranchAt, RemoteDeed,
-    RemoteTipAt, RootAt, StoreAt, Thing, Words,
+    RemoteTipAt, RootAt, StoreAt, StoreDeed, Thing, Words,
 };
 use super::facts::{
     AtRemote, BranchMoved, CommitAt, Facts, Folder, Landed, LastWrote, OnlyHere, Parts, PathTexts,
@@ -51,7 +51,10 @@ pub struct Asked<'a> {
 #[derive(Debug, Clone, Default)]
 pub struct Removal {
     pub root: Option<RootAt>,
+    pub leaving: Leaving,
     pub checkouts: Vec<CheckoutGoes>,
+    /// The clones of the weave's own that go whole.
+    pub clones: Vec<CheckoutGoes>,
     /// The names of what stands at the root.
     pub entries: Vec<String>,
     /// The clones the feature may have a branch in.
@@ -116,8 +119,12 @@ impl Removal {
     /// A line for every thing that goes or is written, each of its own.
     pub fn changes(&self) -> Vec<Change> {
         let checkouts = self.checkouts.iter().map(|checkout| {
-            let deed = CheckoutDeed::Goes(Leaving::WithItsWorkweave);
+            let deed = CheckoutDeed::Goes(self.leaving);
             Change::Checkout(checkout.at.clone(), deed)
+        });
+        let clones = self.clones.iter().map(|clone| {
+            let (home, leaving) = (clone.at.clone(), self.leaving);
+            Change::Store(clone.of.clone(), StoreDeed::Goes { home, leaving })
         });
         let entries = self
             .entries()
@@ -139,6 +146,7 @@ impl Removal {
             Change::Record(RecordAt::Note(note.clone()), deed)
         });
         checkouts
+            .chain(clones)
             .chain(entries)
             .chain(branches)
             .chain(rebased)
@@ -208,6 +216,43 @@ impl Removal {
         Ok(plan)
     }
 
+    /// The clone of the one member at `at` in the primary, its checkout in a
+    /// workweave, or nothing where neither stands.
+    pub(crate) fn of_member(
+        asked: &Asked,
+        member: &RepoPath,
+        leaving: Leaving,
+    ) -> anyhow::Result<Self> {
+        let clone = asked.primary.0.join(member.as_path());
+        let root = asked.workweave.unwrap_or(asked.primary);
+        let at = CheckoutAt(root.0.join(member.as_path()));
+        let mut plan = Self {
+            leaving,
+            ..Self::default()
+        };
+        let state = asked.vcs.untouched().checkout_state(&at, None)?.0;
+        let of = match (&state.stands, asked.workweave) {
+            (Stands::HomeOf { store }, None) => {
+                let of = store.clone();
+                plan.clones.push(CheckoutGoes { at, of });
+                return Ok(plan);
+            }
+            (Stands::Linked { store }, None) => Some(store.clone()),
+            _ => store_at(asked.vcs, &clone)?,
+        };
+        let is_recorded = |of: &StoreAt| asked.vcs.untouched().record_holds(&at, of);
+        let goes = exists(&at.0)?
+            || match &of {
+                Some(of) => is_recorded(of)?.is_some(),
+                None => false,
+            };
+        if goes {
+            let of = of.unwrap_or(StoreAt(clone));
+            plan.checkouts.push(CheckoutGoes { at, of });
+        }
+        Ok(plan)
+    }
+
     /// Read anew what goes of the feature's branches, the remotes having been
     /// asked since, and judge it. What else goes stays as it was read.
     pub(crate) fn branches_again(
@@ -225,7 +270,7 @@ impl Removal {
         self.rebased.clear();
         self.records.clear();
         self.add_branches(views, asked, branch, target)?;
-        let mut reader = Reader::new(asked, self.beside());
+        let mut reader = Reader::new(asked, self);
         reader.facts = std::mem::take(facts);
         reader.branches_go(self, records_of(views, asked));
         *facts = reader.facts;
@@ -481,6 +526,7 @@ fn commits_in(only: &OnlyHere) -> BTreeSet<CommitId> {
 /// The facts the lines of one [`Removal`] are judged by, as they are read.
 struct Reader<'a> {
     asked: &'a Asked<'a>,
+    leaving: Leaving,
     beside: BTreeSet<Thing>,
     going: RunRemoves,
     session: WorkspaceSession,
@@ -501,9 +547,12 @@ impl Removal {
     /// can't be read is told so for the one thing it is asked of, and so is a
     /// folder closed to its owner: whoever goes by these facts opens it first.
     pub fn facts(&self, views: &Views, asked: &Asked) -> Facts {
-        let mut reader = Reader::new(asked, self.beside());
+        let mut reader = Reader::new(asked, self);
         for checkout in &self.checkouts {
-            reader.checkout_goes(checkout);
+            reader.checkout_goes(checkout, &Belongs::LinkedTo(checkout.of.clone()));
+        }
+        for clone in &self.clones {
+            reader.checkout_goes(clone, &Belongs::Clone);
         }
         if let Some(root) = self.root.as_ref().filter(|_| !self.entries.is_empty()) {
             let found = weave::root_entries(root, asked.project, asked.primary);
@@ -524,7 +573,7 @@ impl Removal {
 }
 
 impl<'a> Reader<'a> {
-    fn new(asked: &'a Asked<'a>, beside: BTreeSet<Thing>) -> Self {
+    fn new(asked: &'a Asked<'a>, plan: &Removal) -> Self {
         let root = asked.workweave.unwrap_or(asked.primary);
         let manifest = |root: &RootAt| {
             let dir = project_dir(&root.0, asked.project);
@@ -546,10 +595,14 @@ impl<'a> Reader<'a> {
             per_weave.extend(per_weave_files(&integrations, manifest, &base));
         }
         let mut going = RunRemoves::default();
-        asked.workweave.iter().for_each(|root| going.add(&root.0));
+        plan.root.iter().for_each(|root| going.add(&root.0));
+        if plan.leaving != Leaving::WithItsWorkweave {
+            plan.checkouts.iter().for_each(|goes| going.add(&goes.at.0));
+        }
         Self {
             asked,
-            beside,
+            leaving: plan.leaving,
+            beside: plan.beside(),
             going,
             session,
             own,
@@ -576,17 +629,21 @@ impl<'a> Reader<'a> {
         ask(holders).map_err(|e| format!("{e:#}"))
     }
 
-    fn checkout_goes(&mut self, goes: &CheckoutGoes) {
+    fn checkout_goes(&mut self, goes: &CheckoutGoes, belongs: &Belongs) {
         let (vcs, at) = (self.asked.vcs, &goes.at);
         let folder = Folder(at.0.clone());
         let root = RootAt(self.session.root().to_path_buf());
         let leads = weave::leads(&folder, &root);
         self.facts.leads.take(folder.clone(), leads);
-        let belongs = Belongs::LinkedTo(goes.of.clone());
-        let state = checkout_state(vcs, at, &root, &belongs);
+        let state = checkout_state(vcs, at, &root, belongs);
         let stands = state.as_ref().ok().cloned();
         self.facts.state.take(at.clone(), state);
         let Some(state) = stands else { return };
+        if let (Stands::Link { .. }, Some(around)) = (&state.stands, at.0.parent()) {
+            let around = Folder(around.to_path_buf());
+            let leads = weave::leads(&around, &root);
+            self.facts.leads.take(around, leads);
+        }
         match &state.stands {
             Stands::Linked { store } | Stands::LinkedElsewhere { store } => {
                 self.texts_of(at);
@@ -611,7 +668,12 @@ impl<'a> Reader<'a> {
                     self.commits_of(store);
                 }
             }
-            Stands::HomeOf { .. } | Stands::StoreGone { .. } | Stands::NoRepository => {}
+            Stands::HomeOf { store } => {
+                self.texts_of(at);
+                self.clone_goes(store, at, WorkInside::Possible);
+                self.repositories_in(&folder, false);
+            }
+            Stands::StoreGone { .. } | Stands::NoRepository => {}
         }
     }
 
@@ -825,7 +887,7 @@ impl<'a> Reader<'a> {
                 self.facts.state.take(at.clone(), state);
             }
             self.texts_of(&at);
-            if inside.work.is_none() {
+            if inside.work.is_none() && self.leaving == Leaving::WithItsWorkweave {
                 if inside.store_is_inside {
                     self.clones.insert(inside.store);
                 }
@@ -977,6 +1039,8 @@ mod tests {
                 of: store.clone(),
             }],
             entries: vec!["scratch".to_owned()],
+            leaving: Leaving::default(),
+            clones: Vec::new(),
             homes: Vec::new(),
             declared: BTreeMap::new(),
             branches: vec![BranchGoes {

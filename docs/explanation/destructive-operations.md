@@ -53,16 +53,15 @@ Examples in the current tree:
   the branch it lands into and no live lock pins a commit only it reaches;
   `--discard-unlanded` lifts the first of those after a restore point, and nothing
   lifts the second.
-- `rwv member remove --delete` refuses to delete a checkout with uncommitted
-  changes or commits no other clone reaches, a restore point holding such commits
-  included, or a repository nested in it, a submodule's or a clone somebody put
-  there, holding commits or edits no remote has, and
-  refuses to delete the canonical store while another project's manifest
-  still references the repo. `rwv workweave delete` and `rwv land --retire`
-  ask the repositories nested in the checkouts they remove the same.
-  `--discard-unpublished` lets that go, listing it, and keeps no restore point: it
-  would go with the store. It is the one flag of these verbs by which edits go for
-  good, and only those in a nested repository; `--discard-uncommitted` never
+- `rwv member remove --delete` takes the member off the list and deletes its
+  checkout only where nothing is only in it and nothing needs it. Else the checkout
+  stays, with [what holds it](../reference/cli.md#what-holds-a-checkout) named; no
+  flag lets it go.
+- `rwv workweave delete` and `rwv land --retire` refuse over a repository nested in a
+  checkout, a submodule's or a clone somebody put there, that holds commits or edits no
+  remote has. `--discard-unpublished` lets that go, listing it, and keeps no restore
+  point: it would go with the store. It is the one flag of these verbs by which edits go
+  for good, and only those in a nested repository; `--discard-uncommitted` never
   reaches into one.
 - `rwv sync --reset-to-target <repo>` moves only the repo it names, refuses
   one with uncommitted changes, a declared branch, or a branch another weave

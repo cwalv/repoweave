@@ -50,7 +50,7 @@ const SCOPES: &[Scope] = &[
         file: "check.rs",
         item: Item::Method("pub fn into_text_issue("),
         builders: &[".line(", ".doctor("],
-        floor: 53,
+        floor: 52,
     },
     Scope {
         file: "check.rs",

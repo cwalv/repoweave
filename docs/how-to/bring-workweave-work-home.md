@@ -202,19 +202,19 @@ rwv land --retire
 
 ## If the landing drops a member
 
-A feature that removes a member (`rwv member remove <path>`) lands the removal. The primary's clone of the member stays where it is, whatever it holds, and `rwv land` exits `0`. The output names what the clone holds that is nowhere else, judged against its remotes as last fetched, and the command that deletes it:
+A feature that removes a member (`rwv member remove <path>`) lands the removal. The primary's clone of the member stays where it is, whatever it holds, and `rwv land` exits `0`. The output names what keeps the clone, judged against its remotes as last fetched, and the command that deletes it:
 
 ```text
   github/example/some-lib: its clone is left at /work/weave/github/example/some-lib
-    held nowhere else, as last fetched: 1 ignored file (.env); 1 hook (pre-commit); 1 edited file (README)
-    to delete it: `rwv -C /work/weave member remove github/example/some-lib --delete`
+    what keeps it, as last fetched: 1 edited or untracked file (README); 1 ignored file (.env); set up with 1 hook (pre-commit)
+    once nothing does, `rwv -C /work/weave member remove github/example/some-lib --delete` deletes it
 ```
 
 `rwv sync` and `rwv pull` in the primary say the same of a member they drop. Where another project lists the member, the line names that project and gives no command.
 
-Move out what you want to keep, then run the command. It deletes ignored files, hooks and edits hidden from the VCS without asking, and names them once they are gone. It refuses over the rest, as `rwv member remove --delete` always does (see [Add a repo](./add-a-repo.md#remove-a-repo)): commit or discard the edits, publish the commits, or, for a remote that is gone for good, add `--discard-unpublished`, which lists what no remote holds. A checkout another workweave still has of the member refuses too, with the workweave to delete first. To list the member again over the clone as it stands, run `rwv member add <url>`.
+Move out, publish or drop what it names, then run the command: `rwv member remove --delete` deletes a clone only where nothing is only in it and nothing needs it (see [Add a repo](./add-a-repo.md#remove-a-repo)). To list the member again over the clone as it stands, run `rwv member add <url>`.
 
-In a workweave, `rwv sync` removes the workweave's own checkout of a member the target dropped, and keeps one that holds uncommitted edits or commits nothing else has. It then exits `1`, and says why and which command removes the checkout later.
+In a workweave, `rwv sync` removes the workweave's own checkout of a member the target dropped, and leaves one that something holds: an edit, an ignored file, a commit on no branch that nothing else has, a lock. It then exits `3`, and says why and which command removes the checkout later.
 
 ## If a delete or a retire was cut short
 

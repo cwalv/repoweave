@@ -994,8 +994,7 @@ impl CheckViolation {
     pub fn severity(&self) -> crate::integration::Severity {
         use crate::integration::Severity::{Error, Warning};
         match self {
-            CheckViolation::OrphanedClone { .. }
-            | CheckViolation::UnknownSegmentClone { .. }
+            CheckViolation::UnknownSegmentClone { .. }
             | CheckViolation::DanglingReference { .. }
             | CheckViolation::HeadUnreadable { .. }
             | CheckViolation::MarkedBare { .. }
@@ -1009,7 +1008,8 @@ impl CheckViolation {
             | CheckViolation::CloneTopology { .. }
             | CheckViolation::CheckoutInterrupted { .. } => Error,
 
-            CheckViolation::MemberPermissions { .. }
+            CheckViolation::OrphanedClone { .. }
+            | CheckViolation::MemberPermissions { .. }
             | CheckViolation::RoleDisagreement { .. }
             | CheckViolation::HistoryDisagreement { .. }
             | CheckViolation::RecordDrift { .. }
@@ -9079,19 +9079,19 @@ impl CheckViolation {
                 "orphaned clone: {path} — not listed in {}; to \
                      register it, move it to the path its remote's URL places it at under \
                      the primary weave root, unless it already sits there, and run \
-                     `{adopt}` with that path; or remove it with `{remove}`, which refuses \
-                     while it holds what no remote has or a remote does not answer; \
-                     `{discard}` removes it with what no remote is confirmed to hold",
-                match workweave {
+                     `{adopt}` with that path; or remove it with `{remove}`, which leaves \
+                     it, and says why, while something is only in it or needs it{full}",
+                match &workweave {
                     None => "any project's rwv.toml".to_owned(),
                     Some(id) =>
                         format!("the rwv.toml of project {}, in workweave {id}", id.project),
                 },
+                full = match workweave {
+                    None => "",
+                    Some(_) => ", or where it is a clone of its own and no checkout",
+                },
                 adopt = rwv.line("member add --adopt"),
                 remove = rwv.line(&format!("member remove {path} --delete")),
-                discard = rwv.line(&format!(
-                    "member remove {path} --delete --discard-unpublished"
-                )),
             ),
             CheckViolation::UnknownSegmentClone { path } => format!(
                 "unknown-segment clone: {path} — sits under a top-level directory no \
@@ -9099,7 +9099,7 @@ impl CheckViolation {
                      it against anything; to register it, move it to the path its remote's \
                      URL places it at under the primary weave root, unless it already sits \
                      there, and run `{adopt}` with that path; or remove it with `{remove}`, \
-                     which refuses while it holds what no remote has",
+                     which leaves it, and says why, while something is only in it or needs it",
                 adopt = rwv.line("member add --adopt"),
                 remove = rwv.line(&format!("member remove {path} --delete")),
             ),
@@ -14594,6 +14594,16 @@ fn collect_doctor_violations(
         }
     }
 
+    let of_no_project = violations.iter().filter_map(|finding| match finding {
+        CheckViolation::OrphanedClone { path, workweave } if workweave.is_none() => {
+            Some(StateHygieneScanTarget {
+                workweave: None,
+                abs: ctx.primary_path().join(path.as_path()),
+                repo: path.clone(),
+            })
+        }
+        _ => None,
+    });
     let hygiene_targets: Vec<StateHygieneScanTarget> = index_scan
         .iter()
         .map(|(ww, abs, repo)| StateHygieneScanTarget {
@@ -14601,6 +14611,7 @@ fn collect_doctor_violations(
             abs: abs.clone(),
             repo: repo.clone(),
         })
+        .chain(of_no_project)
         .collect();
 
     let mut hygiene_op_state_targets: Vec<StateHygieneOpStateTarget> =

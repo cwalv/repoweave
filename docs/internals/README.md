@@ -84,8 +84,8 @@ backstop unnecessary.
   landing plans, how it is composed before any ref moves, the landing claim,
   and stacks.
 - [store-removal](./store-removal.md) — the judgment in front of every removal
-  of a checkout that removes an object store: fetch first, refuse what no remote
-  has, `--discard-unpublished`.
+  of a checkout or a clone: one judge, what it reads, and what each verb does with
+  the verdicts.
 - [destructive-operations](./destructive-operations.md) — how the destructive-call audit enforces the policy, and the checklist for adding a call site.
 - [vcs-as-seam](./vcs-as-seam.md) — the principle that VCS-specific knowledge lives behind the `Vcs` trait, with four worked
   examples and the residue the gates do not catch.

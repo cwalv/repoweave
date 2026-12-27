@@ -22,6 +22,9 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv land --retire`: 3 where the landing is done and the workweave stays; it was 1, and the operation waited for `rwv land --continue`.
 - `rwv workweave delete`: 3 where a branch stays because others land into it or another checkout is on it, and the rest is gone; it was 1, and nothing was.
 - `rwv workweave delete`: 3 where a `git bisect` in another checkout goes back to the branch, or another checkout's `HEAD` can't be read, and the branch stays; it was 0, and the branch was deleted.
+- `rwv member remove --delete`: 3 where the member is off the list and its clone stays; it was 1, and the list was untouched.
+- `rwv sync`, `rwv land` and `rwv pull`: 3 where a dropped member's checkout stays; it was 1.
+- `rwv doctor --all`: 0 over a clone that no project lists; it was 1.
 - `rwv restore-point restore -- <path>`: 1 over a name that neither the restore point nor the repo has; it was 0, and nothing came back.
 - `rwv doctor --fix`: 1 while a clone stands in a checkout's place; it was 0 after renaming one that held nothing of its own.
 - `rwv pull` and `rwv update`: 3 where a commit the lock pins doesn't come for a member; it was 0 in the primary, and 1 in a workweave.
@@ -29,6 +32,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 **A flag is gone:**
 
 - `rwv land --continue` takes no `--discard-unlanded`, `--discard-unpublished` or `--discard-unrecognized`. Run the `rwv workweave delete` line that the landing prints, which takes them.
+- `rwv member remove` takes no `--delete-shared-clone` or `--discard-unpublished`. A clone that something holds stays, and the output names what.
 - `rwv materialize` takes no `--adopt-drifted` or `--regenerate-drifted`. Plain `rwv materialize` goes on from a changed `Cargo.lock`; `rwv materialize --regenerate` makes every lock file from nothing.
 
 **A command does less, at the same exit status:**
@@ -43,7 +47,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv workweave delete`, and `rwv land --retire` before or after it lands: over an edit hidden from git, a checkout locked with `git worktree lock`, a member's folder without its `.git`, something that can't be read, and a clone or submodule whose commits may be the last copy.
 - `rwv abort`, `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift`: over a repository of yours that stands where a file has to go.
 
-**In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart.
+**In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync`, `rwv land` and `rwv pull`, `prune-refused` has `holds`, `listed_by` and `remove` in place of `refusal`, `refused` and `message`.
 
 ### Changed: only `rwv fetch` takes a repo's tags, and what it deletes is kept
 
@@ -335,6 +339,40 @@ of its own workweave's branch alone. `rwv branch delete` still clears such recor
 
 Where a single member's folder is missing, a second line is printed that says it is meant
 to be gone.
+
+### Changed: `rwv member remove --delete` always takes the member off the list, and leaves a clone that holds something
+
+It refused over an edit, a commit no remote has or a workweave that uses the clone, and
+changed nothing; and it deleted ignored files (`.env`), your own hooks and git settings
+and edits hidden from git with the only clone there was. Now the member goes off the
+list, and that is committed. The clone, or in a workweave the checkout, goes only where
+nothing is only in it and nothing needs it. Else it stays, the output says where and names
+each thing that holds it, and the exit status is 3. Once nothing does, the same line
+deletes it. [What holds a checkout](docs/reference/cli.md#what-holds-a-checkout) lists
+it all; what `target`, `node_modules` and the like hold doesn't count where the
+integration is enabled.
+
+- `--delete-shared-clone` and `--discard-unpublished` are gone from this command. A clone
+  you want gone with what only it holds is yours to delete by hand; that breaks each
+  checkout that stands on it.
+- No fetch goes before it: your remote-tracking branches stay as they were, where the old
+  command pruned them and could then refuse.
+- A checkout on no branch goes where another branch of the clone has its commit; it used
+  to be asked about.
+- In the place of a workweave's checkout, a link goes and what it leads to stays; a
+  checkout of another clone stays, named, where all its files were deleted and the command
+  then failed.
+- A checkout whose folder is missing is named, with what git's record of it holds.
+- `rwv doctor --all` reports a clone that no project lists as a warning, and exits 0 over it.
+  With `--fix` it clears what operations left in such a clone, as it does in a member's.
+
+The same answer now meets the workweave's checkout of a member that `rwv sync`, `rwv land`
+or `rwv pull` drops: an ignored file (`.env`) or a hidden edit, which went with it without a
+word, keeps it, and the command exits 3 over a checkout that stays, where it exited 1. The
+price is that a file such as `.idea/` or `dist/` that git ignores and no enabled integration
+writes keeps it too. In `--json`, a `prune-refused` member has the fields of a `left` one
+(`holds`, `listed_by`, `remove`) in place of `refusal`, `refused` and `message`. `rwv land
+--retire` says nothing of such a checkout by itself: it goes with the workweave.
 
 ### Changed: a `rwv land --retire` that can't remove the workweave is done, and says "left"
 

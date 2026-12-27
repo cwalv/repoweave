@@ -144,7 +144,7 @@ fn seat_with_a_stranded_dirty_checkout(weave: &Weave) -> PathBuf {
     let pulled = run(&s1, &["land"]);
     assert_eq!(
         pulled.status.code(),
-        Some(1),
+        Some(3),
         "the pull must leave the checkout stranded:\n{}",
         String::from_utf8_lossy(&pulled.stderr)
     );

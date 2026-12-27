@@ -1433,8 +1433,6 @@ pub fn run() -> anyhow::Result<()> {
             MemberAction::Remove {
                 path,
                 delete,
-                delete_shared_clone,
-                discard_unpublished,
                 project,
                 no_materialize,
             } => {
@@ -1443,8 +1441,7 @@ pub fn run() -> anyhow::Result<()> {
                 let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
                 add_remove::run_remove(
                     &path,
-                    add_remove::Removal::from_flags(delete, delete_shared_clone)?,
-                    consent::DiscardUnpublishedConsent::from_flag(discard_unpublished),
+                    delete,
                     &ctx,
                     activate::ActivateOptions {
                         no_materialize,

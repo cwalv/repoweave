@@ -458,7 +458,7 @@ pub fn workweave_without_b_given_up_before_publishing() -> Scenario {
 }
 
 /// dc10-store-destroy: a member's clone holding a restore point is not destroyed by
-/// `member remove --delete`, which names `rwv restore-point list` and refuses; the
+/// `member remove --delete`, which leaves it and names the restore point; the
 /// operator's `restore-point drop` is what releases the commits.
 pub fn dc10_store_destroy() -> Scenario {
     let app = Repo::App.rel_path();
@@ -488,8 +488,8 @@ pub fn dc10_store_destroy() -> Scenario {
                 &a(),
                 &["member", "remove", &app, "--delete", "--project", "proj"],
             )
-            .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-            .claim(Claim::OutputContains("rwv restore-point list"))
+            .expect(Exit::Code(3))
+            .claim(Claim::OutputContains("restore point "))
             .claim(Claim::BackedUp {
                 repo: Repo::App,
                 mark: "anon-app",
@@ -523,104 +523,6 @@ pub fn the_printed_commit_clears_an_unstaged_edit() -> Scenario {
             Step::rwv_printed_filling(&a(), "git -C", " commit", &[("<message>", "work")])
                 .expect(Exit::Succeeds),
             Step::rwv(&a(), &["lock"]).expect(Exit::Succeeds),
-        ],
-    )
-}
-
-/// A member's clone in the primary is its repo's only store: removing it
-/// removes edits the VCS set aside there. The dirty refusal of `member remove
-/// --delete` does not offer to set the edits aside, and once they are set
-/// aside anyway the removal refuses, naming them.
-pub fn store_removal_refuses_edits_set_aside() -> Scenario {
-    scenario(
-        "a store removal refuses edits set aside",
-        vec![
-            Step::hand_edit(&a(), Repo::App, "README", "app", "hours of work"),
-            Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-                .expect(Exit::refuses(Repo::App, State::EditsDirty))
-                .claim(Claim::OutputLacks("stash"))
-                .claim(Claim::OutputContains(" commit")),
-            Step::git(&a(), Repo::App, &["stash", "push"]),
-            Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-                .claim(Claim::OutputContains("edits set aside"))
-                .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
-            Step::git(&a(), Repo::App, &["stash", "pop"]).may_strand(&[Repo::App]),
-            Step::git(&a(), Repo::App, &["commit", "-qam", "kept"]),
-            Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-                .claim(Claim::OutputContains("branch main"))
-                .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
-        ],
-    )
-}
-
-/// A removal of a member's only store with only an untracked file in it
-/// prints the commit that keeps the file; run as printed, it clears the
-/// dirty refusal. The removal then refuses the commit no remote has, naming
-/// `rwv push`; that push refuses the commit its lock does not record, naming
-/// the lock's commit; with both run, the removal goes through.
-pub fn store_removal_runs_its_printed_untracked_commit() -> Scenario {
-    scenario(
-        "a store removal runs its printed untracked commit",
-        vec![
-            Step::write_untracked(&a(), Repo::App, "notes.txt", "hours of work\n"),
-            Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-                .expect(Exit::refuses(Repo::App, State::EditsDirty))
-                .claim(Claim::OutputContains(" add --all")),
-            Step::rwv_printed_holding(&a(), "git -C", " add --all").expect(Exit::Succeeds),
-            Step::rwv_printed_filling(&a(), "git -C", " commit --all -m", &[("<message>", "kept")])
-                .expect(Exit::Succeeds),
-            Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-                .claim(Claim::OutputContains("branch main"))
-                .claim(Claim::OutputContains("(`rwv push` for branches)")),
-            Step::rwv_printed_quoted(&a(), "rwv push", "")
-                .expect(Exit::refuses(Repo::App, State::PinUnpinned)),
-            Step::rwv_printed(&a(), "rwv lock --commit").expect(Exit::Succeeds),
-            publishes_records(Step::rwv(&a(), &["push"]))
-                .pushes(Remote::origin(Repo::App), "main")
-                .pushes(Remote::origin(Repo::Proj), "main")
-                .expect(Exit::Succeeds),
-            Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-                .expect(Exit::Succeeds)
-                .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
-        ],
-    )
-}
-
-/// A landing into the primary that drops a member leaves the primary's clone,
-/// its repo's only store, naming the untracked file there and the removal.
-/// Run as printed, the removal refuses over the file, printing the commit that
-/// keeps it, then over the commit no remote has: the project lists the repo no
-/// longer, so the publish it names is the VCS's own, and run as printed, the
-/// removal goes through.
-pub fn landing_leaves_a_clone_whose_printed_removal_then_runs() -> Scenario {
-    scenario(
-        "a landing leaves a clone whose printed removal then runs",
-        vec![
-            create("w"),
-            Step::write_untracked(&a(), Repo::App, "notes.txt", "hours of work\n"),
-            Step::rwv(&ww("w"), &["member", "remove", APP, "--delete"]).expect(Exit::Succeeds),
-            Step::rwv(&ww("w"), &["land", "--allow-member-change", APP])
-                .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains("1 untracked file (notes.txt)")),
-            Step::rwv_printed_quoted(&ww("w"), "rwv -C ", " member remove ")
-                .expect(Exit::refuses(Repo::App, State::EditsDirty))
-                .claim(Claim::OutputContains(" add --all")),
-            Step::rwv_printed_holding(&a(), "git -C", " add --all").expect(Exit::Succeeds),
-            Step::rwv_printed_filling(&a(), "git -C", " commit --all -m", &[("<message>", "kept")])
-                .expect(Exit::Succeeds),
-            Step::rwv_printed_quoted(&ww("w"), "rwv -C ", " member remove ")
-                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-                .claim(Claim::OutputContains("branch main"))
-                .claim(Claim::OutputLacks("`rwv push` for branches")),
-            Step::rwv_printed_quoted(&a(), "git -C", " push -u ")
-                .pushes(Remote::origin(Repo::App), "main")
-                .expect(Exit::Succeeds),
-            Step::rwv_printed_quoted(&ww("w"), "rwv -C ", "--delete")
-                .expect(Exit::Succeeds)
-                .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
         ],
     )
 }
@@ -661,10 +563,9 @@ pub fn landing_leaves_a_store_holding(held: StoreHolds) -> Scenario {
     )
 }
 
-/// A clone holding the only copy of a commit in a starting state no operation
-/// holds refuses its removal naming `rwv doctor --fix`, which keeps it as a
-/// restore point; the restore point's drop it then prints runs as printed, and the removal
-/// goes through.
+/// A clone holding the only copy of a commit in a ref in rwv's namespace stays;
+/// `rwv doctor --fix` keeps the commit as a restore point, and once that is
+/// dropped, the removal goes through.
 pub fn store_removal_offers_an_exit_for_a_savepoint_it_holds() -> Scenario {
     scenario(
         "a store removal offers an exit for a starting state it holds",
@@ -682,16 +583,13 @@ pub fn store_removal_offers_an_exit_for_a_savepoint_it_holds() -> Scenario {
             Step::git(&a(), Repo::App, &["reset", "-q", "--hard", "HEAD~1"])
                 .may_rewrite(&[Repo::App]),
             Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-                .claim(Claim::OutputContains("(`rwv doctor --fix`)"))
+                .expect(Exit::Code(3))
                 .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
-            Step::rwv_printed_quoted(&a(), "rwv doctor --fix", "").expect(Exit::Succeeds),
+            Step::rwv(&a(), &["doctor", "--all", "--fix"]).expect(Exit::Succeeds),
             Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-                .claim(Claim::OutputContains(
-                    "rwv restore-point drop local/remotes/app ",
-                )),
-            Step::rwv_printed_quoted(&a(), "rwv restore-point drop ", "")
+                .expect(Exit::Code(3))
+                .claim(Claim::OutputContains("restore point ")),
+            Step::rwv(&a(), &["restore-point", "drop", APP, "--all"])
                 .expect(Exit::Succeeds)
                 .may_strand(&[Repo::App]),
             Step::rwv(&a(), &["member", "remove", APP, "--delete"])
@@ -701,10 +599,9 @@ pub fn store_removal_offers_an_exit_for_a_savepoint_it_holds() -> Scenario {
     )
 }
 
-/// A clone holding the only copy of a commit in a ref in rwv's namespace
-/// that rwv did not file refuses its removal naming `rwv doctor --fix`, which keeps it as a
-/// restore point; the restore point's drop it then prints runs as printed, and the removal
-/// goes through.
+/// A clone holding the only copy of a commit in a ref in rwv's namespace stays;
+/// `rwv doctor --fix` keeps the commit as a restore point, and once that is
+/// dropped, the removal goes through.
 pub fn store_removal_offers_an_exit_for_an_unclaimed_ref_it_holds() -> Scenario {
     scenario(
         "a store removal offers an exit for an unclaimed ref it holds",
@@ -722,19 +619,17 @@ pub fn store_removal_offers_an_exit_for_an_unclaimed_ref_it_holds() -> Scenario 
             Step::git(&a(), Repo::App, &["reset", "-q", "--hard", "HEAD~1"])
                 .may_rewrite(&[Repo::App]),
             Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-                .claim(Claim::OutputContains(
-                    "(`rwv doctor --fix --drop-unrecognized-refs`)",
-                ))
+                .expect(Exit::Code(3))
                 .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
-            Step::rwv_printed_quoted(&a(), "rwv doctor --fix --drop-unrecognized-refs", "")
-                .expect(Exit::Succeeds),
+            Step::rwv(
+                &a(),
+                &["doctor", "--all", "--fix", "--drop-unrecognized-refs"],
+            )
+            .expect(Exit::Succeeds),
             Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-                .claim(Claim::OutputContains(
-                    "rwv restore-point drop local/remotes/app ",
-                )),
-            Step::rwv_printed_quoted(&a(), "rwv restore-point drop ", "")
+                .expect(Exit::Code(3))
+                .claim(Claim::OutputContains("restore point ")),
+            Step::rwv(&a(), &["restore-point", "drop", APP, "--all"])
                 .expect(Exit::Succeeds)
                 .may_strand(&[Repo::App]),
             Step::rwv(&a(), &["member", "remove", APP, "--delete"])
@@ -786,19 +681,15 @@ pub fn landing_names_what_a_submodule_store_in_the_clone_it_leaves_holds() -> Sc
                 .claim(Claim::OutputContains(
                     "local/remotes/app: its clone is left at",
                 ))
-                .claim(Claim::OutputContains(
-                    "submodule sub: 1 commit (branch side)",
-                ))
+                .claim(Claim::OutputContains("sub: branch side ("))
                 .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
             Step::rwv_printed_quoted(
                 &ww("w"),
                 "rwv -C ",
                 "member remove local/remotes/app --delete",
             )
-            .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-            .claim(Claim::OutputContains(
-                "submodule sub: 1 commit (branch side)",
-            ))
+            .expect(Exit::Code(3))
+            .claim(Claim::OutputContains("sub: branch side ("))
             .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
             Step::git(
                 &a(),
@@ -859,8 +750,9 @@ pub fn store_removal_keeps_nothing_of_a_submodule_remote_rewrite() -> Scenario {
     );
     steps.push(
         Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-            .expect(Exit::Succeeds)
-            .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
+            .expect(Exit::Code(3))
+            .claim(Claim::OutputContains("origin/topic"))
+            .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
     );
     scenario(
         "a store removal keeps nothing of a submodule remote's rewrite",
@@ -884,14 +776,10 @@ pub fn store_removal_after_a_rewrite_ends_once_its_backup_is_dropped() -> Scenar
     steps.extend(Step::forge_force_push(Repo::App, "topic", "replaced"));
     steps.extend([
         Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-            .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-            .claim(Claim::OutputContains(
-                "rwv restore-point drop local/remotes/app ",
-            ))
+            .expect(Exit::Code(3))
+            .claim(Claim::OutputContains("origin/topic"))
             .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
-        Step::rwv_printed_quoted(&a(), "rwv restore-point drop ", "")
-            .expect(Exit::Succeeds)
-            .may_strand(&[Repo::App]),
+        Step::git(&a(), Repo::App, &["branch", "-rd", "origin/topic"]).may_strand(&[Repo::App]),
         Step::rwv(&a(), &["member", "remove", APP, "--delete"])
             .expect(Exit::Succeeds)
             .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
@@ -954,8 +842,7 @@ fn app_gains_a_submodule() -> Vec<Step> {
 }
 
 /// A submodule store no checkout uses still goes with the clone it sits in,
-/// so `member remove --delete` asks it what it holds that no remote has, and
-/// the removal it offers that lets that go runs as printed.
+/// so `member remove --delete` leaves the clone over what only it holds.
 pub fn store_removal_asks_a_submodule_store_with_no_checkout(left: SubmoduleLeft) -> Scenario {
     let mut steps = app_gains_a_submodule();
     steps.extend(submodule_side_branch(&a()));
@@ -972,23 +859,10 @@ pub fn store_removal_asks_a_submodule_store_with_no_checkout(left: SubmoduleLeft
                 .pushes(Remote::origin(Repo::App), "main"),
         ]),
     }
-    steps.extend([
-        Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-            .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-            .claim(Claim::OutputContains(
-                "submodule .git/modules/sub: 1 commit (branch side)",
-            ))
-            .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
-        Step::rwv_printed_quoted(&a(), "rwv member remove ", "--discard-unpublished")
-            .expect(Exit::Succeeds)
-            .claim(Claim::OutputContains(
-                "with what no remote is confirmed to hold, for good, with no restore point:",
-            ))
-            .claim(Claim::OutputContains(
-                "submodule .git/modules/sub: 1 commit (branch side)",
-            ))
-            .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
-    ]);
+    steps.extend([Step::rwv(&a(), &["member", "remove", APP, "--delete"])
+        .expect(Exit::Code(3))
+        .claim(Claim::OutputContains("sub: branch side ("))
+        .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app"))]);
     scenario(
         "a store removal asks a submodule store with no checkout",
         steps,
@@ -996,8 +870,7 @@ pub fn store_removal_asks_a_submodule_store_with_no_checkout(left: SubmoduleLeft
 }
 
 /// A clone whose remote never answers again, holding a commit no remote has:
-/// the removal its refusal offers that lets it go runs as printed, naming
-/// what went.
+/// it stays, with the commit named.
 pub fn store_removal_of_a_clone_whose_remote_is_gone() -> Scenario {
     scenario(
         "a store removal of a clone whose remote is gone",
@@ -1005,20 +878,9 @@ pub fn store_removal_of_a_clone_whose_remote_is_gone() -> Scenario {
             Step::commit(&a(), Repo::App, "only-here"),
             Step::unreachable(Remote::origin(Repo::App)),
             Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-                .expect(Exit::refuses_kind(RefusalKind::RemotesUnconfirmed))
-                .claim(Claim::OutputContains(
-                    "against its remotes as last fetched, it holds branch main",
-                ))
+                .expect(Exit::Code(3))
+                .claim(Claim::OutputContains("branch main ("))
                 .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
-            Step::rwv_printed_quoted(&a(), "rwv member remove ", "--discard-unpublished")
-                .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains(
-                    "with what no remote is confirmed to hold (its remotes as last fetched; \
-                     unconfirmed: origin",
-                ))
-                .claim(Claim::OutputContains("branch main"))
-                .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app"))
-                .may_strand(&[Repo::App]),
         ],
     )
 }
@@ -1304,9 +1166,9 @@ pub fn a_moved_submodule_is_followed_by_the_alignment(by: FollowedBy) -> Scenari
 }
 
 /// A member that does not recurse into its submodules leaves a moved one
-/// where it stands, as plain git does; a removal of its clone then judges it
-/// a submodule behind its member, whose one choice moves it and runs as
-/// printed, and the removal goes through.
+/// where it stands, as plain git does; a lock then judges it a submodule behind
+/// its member, whose one choice moves it and runs as printed, and the lock goes
+/// through.
 pub fn a_non_recursing_members_moved_submodule_is_offered_its_update() -> Scenario {
     let mut steps = app_gains_a_submodule();
     steps.push(
@@ -1322,13 +1184,10 @@ pub fn a_non_recursing_members_moved_submodule_is_offered_its_update() -> Scenar
         Step::rwv(&a(), &["update"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputLacks("submodule moved")),
-        Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-            .expect(Exit::refuses(Repo::App, State::EditsSubmoduleBehind)),
+        Step::rwv(&a(), &["lock"]).expect(Exit::refuses(Repo::App, State::EditsSubmoduleBehind)),
         Step::rwv_printed_holding(&a(), "git -C ", "submodule update --checkout -- sub")
             .expect(Exit::Succeeds),
-        Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-            .expect(Exit::Succeeds)
-            .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
+        Step::rwv(&a(), &["lock"]).expect(Exit::Succeeds),
     ]);
     scenario(
         "a non-recursing member's moved submodule is offered its update",
@@ -1633,18 +1492,20 @@ pub fn removal_counts_a_commit_only_a_detached_worktree_of_a_submodule_holds(
     of: DetachedWorktreeOf,
 ) -> Scenario {
     let mut steps = app_gains_a_submodule();
-    let (at, removal, stands) = match of {
+    let (at, removal, exit, stands) = match of {
         DetachedWorktreeOf::Workweave => {
             steps.push(create("w"));
             (
                 ww("w"),
                 Step::rwv(&a(), &["workweave", "delete", "w"]),
+                Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits),
                 ".workweaves/proj--w/local/remotes/app",
             )
         }
         DetachedWorktreeOf::Primary => (
             a(),
             Step::rwv(&a(), &["member", "remove", APP, "--delete"]),
+            Exit::Code(3),
             "weave/local/remotes/app",
         ),
     };
@@ -1672,7 +1533,7 @@ pub fn removal_counts_a_commit_only_a_detached_worktree_of_a_submodule_holds(
             ],
         ),
         removal
-            .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
+            .expect(exit)
             .claim(Claim::OutputContains("the checked-out commit"))
             .claim(Claim::OutputContains("sub: "))
             .claim(Claim::DirStands(Machine::A, stands)),
@@ -1727,20 +1588,15 @@ pub fn removal_over_a_gitlink_no_gitmodules_describes(by: GitlinkRemovedBy) -> S
     ];
     match by {
         GitlinkRemovedBy::MemberRemoveDelete
-        | GitlinkRemovedBy::MemberRemoveDeleteNamedWithANewline => steps.extend([
-            Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
+        | GitlinkRemovedBy::MemberRemoveDeleteNamedWithANewline => {
+            steps.extend([Step::rwv(&a(), &["member", "remove", APP, "--delete"])
+                .expect(Exit::Code(3))
                 .claim(Claim::OutputContains(match by {
-                    GitlinkRemovedBy::MemberRemoveDeleteNamedWithANewline => {
-                        "submodule \"in\\ner\": "
-                    }
-                    _ => "submodule inner: ",
+                    GitlinkRemovedBy::MemberRemoveDeleteNamedWithANewline => "in\\ner",
+                    _ => "inner",
                 }))
-                .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
-            Step::rwv_printed_quoted(&a(), "rwv member remove ", "--discard-unpublished")
-                .expect(Exit::Succeeds)
-                .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
-        ]),
+                .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app"))])
+        }
         GitlinkRemovedBy::WorkweaveDelete => steps.extend([
             create("w"),
             Step::rwv(&a(), &["workweave", "delete", "w"])
@@ -1761,7 +1617,6 @@ pub fn removal_over_a_gitlink_no_gitmodules_describes(by: GitlinkRemovedBy) -> S
 /// The removals of a workweave's checkout of a member.
 #[derive(Debug, Clone, Copy)]
 pub enum CheckoutRemovedBy {
-    MemberRemoveDelete,
     WorkweaveDelete,
     Retire,
 }
@@ -1781,12 +1636,6 @@ pub fn checkout_removal_asks_the_submodule_stores_of_a_workweave(
     let held = "branch side (";
     let gone = ".workweaves/proj--w/local/remotes/app";
     let (refused, exit, held, discard) = match by {
-        CheckoutRemovedBy::MemberRemoveDelete => (
-            Step::rwv(&ww("w"), &["member", "remove", APP, "--delete"]),
-            refuses,
-            "submodule sub: 1 commit (branch side)",
-            Step::rwv_printed_quoted(&ww("w"), "rwv member remove ", "--discard-unpublished"),
-        ),
         CheckoutRemovedBy::WorkweaveDelete => (
             Step::rwv(&a(), &["workweave", "delete", "w"]),
             refuses,
@@ -2006,9 +1855,9 @@ pub fn workweave_removal_with_no_submodule_store_asks_no_remote(retire: bool) ->
 }
 
 /// The removal a landing prints for the clone it left judges it against its
-/// remotes as they are: a branch whose remote copy was deleted after it was
-/// pushed holds its commits alone, which the landing, asking no remote, could
-/// not say.
+/// remotes as they are, and so does the landing where they are on this machine:
+/// a branch whose remote copy was deleted after it was pushed holds its commits
+/// alone.
 pub fn the_removal_a_landing_prints_judges_against_the_remote_as_it_is() -> Scenario {
     scenario(
         "the removal a landing prints asks the remote as it is",
@@ -2026,10 +1875,10 @@ pub fn the_removal_a_landing_prints_judges_against_the_remote_as_it_is() -> Scen
                 .claim(Claim::OutputContains(
                     "local/remotes/app: its clone is left at",
                 ))
-                .claim(Claim::OutputLacks("branch topic")),
+                .claim(Claim::OutputContains("branch topic")),
             Step::rwv_printed_quoted(&ww("w"), "rwv -C ", " member remove ")
-                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-                .claim(Claim::OutputContains("branch topic"))
+                .expect(Exit::Code(3))
+                .claim(Claim::OutputContains("topic"))
                 .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
         ],
     )
@@ -2059,24 +1908,6 @@ pub fn landing_leaves_a_clone_whose_remote_does_not_answer() -> Scenario {
             )
             .expect(Exit::Succeeds)
             .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
-        ],
-    )
-}
-
-/// `member remove --delete` of a clone whose remote does not answer refuses,
-/// and the removal it offers that keeps the clone runs as printed.
-pub fn store_removal_refuses_while_its_remote_does_not_answer() -> Scenario {
-    scenario(
-        "a store removal refuses while its remote does not answer",
-        vec![
-            Step::unreachable(Remote::origin(Repo::App)),
-            Step::rwv(&a(), &["member", "remove", APP, "--delete"])
-                .expect(Exit::refuses_kind(RefusalKind::RemotesUnconfirmed))
-                .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
-            Step::rwv_printed_quoted(&a(), "rwv member remove local/remotes/app", "")
-                .expect(Exit::Succeeds)
-                .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
-            Step::reachable(Remote::origin(Repo::App)),
         ],
     )
 }
@@ -7756,9 +7587,8 @@ pub fn a_landings_unpinned_target_member_offers_only_what_runs() -> Scenario {
 }
 
 /// A seat removes `app` without deleting its checkout and lands the removal,
-/// which leaves the primary's clone. The removal it prints refuses while the
-/// seat's own worktree derives from the clone; the choice it prints removes
-/// that checkout, as printed, and the removal then deletes the clone.
+/// which leaves the primary's clone. The removal it prints leaves the clone while
+/// the seat's own checkout stands on it, and deletes it once that is removed.
 pub fn the_printed_removal_of_a_clone_a_seat_stands_on_names_the_removal_there() -> Scenario {
     scenario(
         "the printed removal of a clone a seat stands on names the removal there",
@@ -7772,9 +7602,9 @@ pub fn the_printed_removal_of_a_clone_a_seat_stands_on_names_the_removal_there()
             .expect(Exit::Succeeds)
             .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
             Step::rwv_printed_quoted(&ww("w"), "rwv -C ", " member remove ")
-                .expect(Exit::refuses(Repo::App, State::CheckoutInAnotherWorkspace))
-                .claim(Claim::OutputLacks("rwv switch")),
-            Step::rwv_printed_holding(&ww("w"), "rwv -C", " member remove").expect(Exit::Succeeds),
+                .expect(Exit::Code(3))
+                .claim(Claim::OutputContains("proj--w")),
+            Step::rwv(&ww("w"), &["member", "remove", APP, "--delete"]).expect(Exit::Succeeds),
             Step::rwv(&a(), &["member", "remove", APP, "--delete"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
@@ -33180,8 +33010,8 @@ pub fn dc23_local_verbs_offline() -> Scenario {
                 mark: "seat-app",
             }),
         Step::rwv(&a(), &["member", "remove", DOCS, "--delete"])
-            .expect(Exit::refuses_kind(RefusalKind::RemotesUnconfirmed))
-            .claim(Claim::DirStands(Machine::A, "weave/local/remotes/docs")),
+            .expect(Exit::Succeeds)
+            .claim(Claim::DirGone(Machine::A, "weave/local/remotes/docs")),
     ]);
     scenario("dc23: local verbs run with every remote unreachable", steps)
 }
@@ -34253,7 +34083,7 @@ pub fn j12_a_hand_edited_manifest_converges() -> Journey {
         Step::drop_manifest_entry(&a(), Repo::Proj, Repo::Docs),
         Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
         Step::rwv(&a(), &["doctor", "--all"])
-            .expect(Exit::Findings)
+            .expect(Exit::Succeeds)
             .claim(Claim::FindingsOnly("orphaned-clone")),
         Step::rwv_printed_quoted(&a(), "rwv member remove", "--delete").expect(Exit::Succeeds),
     ];
@@ -34272,6 +34102,7 @@ pub fn j12_a_hand_edited_manifest_converges() -> Journey {
         fault,
         end: vec![
             clean_end(a())
+                .claim(Claim::OutputLacks("orphaned-clone"))
                 .claim(Claim::OnBranch {
                     at: a(),
                     repo: Repo::App,

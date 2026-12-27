@@ -1313,19 +1313,10 @@ pub enum MemberAction {
         /// The repo to remove, by the path `rwv.toml` lists it at
         #[arg(value_name = "REPO")]
         path: String,
-        /// Delete the clone directory
+        /// Delete the clone too, or in a workweave the member's checkout, where nothing is only
+        /// there. Else it stays, with exit 3, and what holds it is named
         #[arg(long)]
         delete: bool,
-        /// With `--delete`, remove the clone even if other projects still reference it
-        #[arg(long, requires = "delete")]
-        delete_shared_clone: bool,
-        /// With `--delete`, remove the clone with what its stores, nested ones included, hold
-        /// that no remote is confirmed to have, a remote that does not answer counting as
-        /// having nothing more than it last gave; each such thing is listed before the clone
-        /// goes. The edits in a nested repository go too, for good. No restore point is kept:
-        /// it would go with the store
-        #[arg(long, requires = "delete")]
-        discard_unpublished: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,

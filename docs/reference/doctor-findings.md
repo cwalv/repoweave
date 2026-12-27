@@ -67,7 +67,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | `kind` (and `sub_kind` where applicable) | Severity | `--fix` disposition |
 |---|---|---|
 | [`confusable-siblings`](#confusable-siblings) | Warning | Report-only |
-| [`orphaned-clone`](#orphaned-clone) | Error | Report-only |
+| [`orphaned-clone`](#orphaned-clone) | Warning | Report-only |
 | [`unknown-segment-clone`](#unknown-segment-clone) | Error | Report-only |
 | [`dangling-reference`](#dangling-reference) | Error | Report-only |
 | [`unparseable-project`](#unparseable-project) / `unknown-key` | Error | Report-only by default (`--drop-unknown-keys`) |
@@ -224,7 +224,7 @@ down, and only a filesystem that actually folds them will report them.
 
 ### `orphaned-clone`
 
-**Error. Report-only.** A directory under a registry path that no project's
+**Warning. Report-only.** A directory under a registry path that no project's
 `rwv.toml` lists. rwv will not remove a directory it was never told about. In a
 workweave it is a clone that workweave's own project does not list, and the
 finding carries the workweave.
@@ -237,9 +237,9 @@ is registered there, and an `owned` or `dependency` entry then reports
 [`placement-disagreement`](#placement-disagreement). `rwv member add <url>` registers
 it only once it sits at that path; anywhere else it makes a second clone and
 leaves this one standing. Or remove it with `rwv member remove <path> --delete`,
-which refuses while it holds what no remote has or its remote does not answer;
-`rwv member remove <path> --delete --discard-unpublished` removes it with what no
-remote is confirmed to hold, listing it first. Note that without
+which leaves it, naming [what holds it](./cli.md#what-holds-a-checkout), while
+something is only in it or needs it; in a workweave it leaves every clone of its
+own, and removes a checkout. Note that without
 `--all`, orphan detection is skipped entirely — a repo missing from the active
 project may belong to another one, and reporting it would be a false positive.
 

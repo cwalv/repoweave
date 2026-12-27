@@ -570,25 +570,19 @@ fn seat_with_an_unprunable_drop(weave: &Weave) -> PathBuf {
     s1
 }
 
-const COMPLETED: &str =
-    "completed: replay and relock finished and the op record is cleared, so `rwv abort` does not apply";
-
-/// The op ran to completion and only the prune was refused: exit 1, a message
-/// that says abort does not apply and names the checkout, the checkout and
-/// its work still on disk, and no op-state left for abort to find.
-fn assert_completed_with_the_checkout_left(out: &Output, verb: &str, s1: &Path) {
+/// The op ran to completion and the checkout stayed: exit 3, the checkout
+/// named with what keeps it and the line that deletes it, and no op-state left
+/// for abort to find.
+fn assert_completed_with_the_checkout_left(out: &Output, s1: &Path) {
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
     for expected in [
-        format!("{verb} {COMPLETED}"),
-        format!(":\n  {EXTRA}\n"),
-        format!("Re-running {verb} will not prune it."),
-        format!("\n  rwv member remove {EXTRA} --delete"),
+        format!("{EXTRA}: its checkout is left at "),
+        "what keeps it: 1 untracked file (scratch.txt)\n".to_owned(),
+        format!("member remove {EXTRA} --delete` deletes it"),
     ] {
-        assert!(
-            stderr.contains(&expected),
-            "expected {expected:?}:\n{stderr}"
-        );
+        let times = stderr.matches(&expected).count();
+        assert_eq!(times, 1, "expected {expected:?} once:\n{stderr}");
     }
     assert!(common::under(s1, EXTRA).join("scratch.txt").is_file());
     assert!(!s1.join(".rwv-op").exists(), "{stderr}");
@@ -600,24 +594,14 @@ fn assert_completed_with_the_checkout_left(out: &Output, verb: &str, s1: &Path) 
 }
 
 #[test]
-fn a_refused_prune_fails_land_once_it_completes() {
+fn a_landing_leaves_a_dropped_checkout_with_an_edit_once_it_completes() {
     let weave = weave();
     let s1 = seat_with_an_unprunable_drop(&weave);
 
     let out = run(&s1, &["land"]);
-    assert_completed_with_the_checkout_left(&out, "land", &s1);
+    assert_completed_with_the_checkout_left(&out, &s1);
     assert!(!weave.root.join(".rwv-op-lease").exists());
     assert!(!names_extra(&s1) && !names_extra(&weave.root));
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains(&format!(
-            "{EXTRA}: prune skipped: {EXTRA}: edits dirty\n    scratch.txt\n{EXTRA}: dropped \
-             from lock; once nothing above refuses it, remove the checkout with `rwv member \
-             remove {EXTRA} --delete`\n"
-        )) && !stderr.contains("re-run sync"),
-        "a re-run cannot prune what the relock no longer names, so the remedy must not \
-         offer one:\n{stderr}"
-    );
 }
 
 /// A sync that takes in a drop it cannot prune says which checkout it kept
@@ -631,11 +615,10 @@ fn a_sync_that_cannot_prune_a_dropped_checkout_says_so_and_why() {
 
         let out = run(&s1, &["sync", "--history", history]);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(1), "{history}:\n{stderr}");
+        assert_eq!(out.status.code(), Some(3), "{history}:\n{stderr}");
         assert!(
-            stderr.contains(&format!(
-                "rwv sync: {EXTRA}: prune skipped: {EXTRA}: edits dirty\n    scratch.txt\n"
-            )),
+            stderr.contains(&format!("{EXTRA}: its checkout is left at "))
+                && stderr.contains("(scratch.txt)"),
             "{history}:\n{stderr}"
         );
         assert!(common::under(&s1, EXTRA).join("scratch.txt").is_file());
@@ -681,15 +664,15 @@ fn assert_parked_after_the_refused_prune(parked: &Output, s1: &Path) {
         "the refused relock commit must park the op:\n{stderr}"
     );
     assert!(
-        stderr.contains(&format!("{EXTRA}: prune skipped")),
-        "replay must have refused the prune before the park:\n{stderr}"
+        stderr.contains(&format!("{EXTRA}: its checkout is left at ")),
+        "replay must have left the checkout before the park:\n{stderr}"
     );
 }
 
-/// The resume re-enters at relock, past replay, and still finds the checkout
+/// The resume re-enters at relock, past replay, and still names the checkout
 /// replay left.
 #[test]
-fn a_resume_past_replay_still_fails_on_the_checkout_replay_left() {
+fn a_resume_past_replay_still_names_the_checkout_replay_left() {
     let weave = weave();
     let (s1, hook, parked) = park_in_relock_after_a_refused_prune(
         &weave,
@@ -700,11 +683,7 @@ fn a_resume_past_replay_still_fails_on_the_checkout_replay_left() {
 
     std::fs::remove_file(&hook).unwrap();
     let out = run(&s1, &["land", "--continue"]);
-    assert!(
-        !String::from_utf8_lossy(&out.stderr).contains("prune skipped"),
-        "the resume must not have re-run replay"
-    );
-    assert_completed_with_the_checkout_left(&out, "land", &s1);
+    assert_completed_with_the_checkout_left(&out, &s1);
 }
 
 /// A resumed `land` that re-entered past replay has no outcomes to report,
@@ -722,8 +701,7 @@ fn json_a_complete_land_resumed_past_replay_prints_its_envelope() {
     std::fs::remove_file(&hook).unwrap();
     let out = run(&s1, &["land", "--continue", "--json"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains(&format!("land {COMPLETED}")), "{stderr}");
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
     let stdout = String::from_utf8_lossy(&out.stdout);
     let envelope: serde_json::Value = serde_json::from_str(&stdout)
         .unwrap_or_else(|e| panic!("a complete op prints its envelope ({e}):\n{stdout}"));
@@ -784,14 +762,14 @@ fn a_refused_retire_lands_and_retires_once_the_edits_are_gone() {
 }
 
 #[test]
-fn json_records_a_refused_prune_with_its_judged_state() {
+fn json_records_a_dropped_checkout_that_stays_with_what_keeps_it() {
     let weave = weave();
     let s1 = seat_with_an_unprunable_drop(&weave);
 
     let out = run(&s1, &["land", "--json"]);
     assert_eq!(
         out.status.code(),
-        Some(1),
+        Some(3),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -802,51 +780,17 @@ fn json_records_a_refused_prune_with_its_judged_state() {
     let members = envelope["members"].as_array().unwrap().clone();
     assert_one_member(&members, "prune-refused", &s1);
     assert_eq!(
-        members[0]["refusal"],
-        serde_json::Value::Null,
+        members[0]["holds"],
+        serde_json::json!(["1 untracked file (scratch.txt)"]),
         "{members:#?}"
     );
-    assert_eq!(members[0]["refused"][0]["axis"], "edits", "{members:#?}");
-    assert_eq!(members[0]["refused"][0]["state"], "dirty", "{members:#?}");
-    assert_eq!(
-        members[0]["refused"][0]["listed"][0], "scratch.txt",
-        "{members:#?}"
-    );
+    let line = members[0]["remove"].as_str().unwrap();
     assert!(
-        members[0]["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("edits dirty")
-                && m.contains(&format!("rwv member remove {EXTRA} --delete"))),
-        "{members:#?}"
-    );
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains(&format!("land {COMPLETED}")),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+        line.ends_with(&format!("member remove {EXTRA} --delete")),
+        "{line}"
     );
     assert!(common::under(&s1, EXTRA).is_dir());
     assert!(!s1.join(".rwv-op").exists());
-}
-
-#[test]
-fn json_a_land_whose_prune_was_refused_is_complete_and_exits_1() {
-    let weave = weave();
-    let s1 = seat_with_an_unprunable_drop(&weave);
-
-    let out = run(&s1, &["land", "--json"]);
-    assert_eq!(
-        out.status.code(),
-        Some(1),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let envelope: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(envelope["complete"], true, "{envelope:#}");
-    assert_one_member(
-        envelope["members"].as_array().unwrap(),
-        "prune-refused",
-        &s1,
-    );
 }
 
 /// A parked op prints its envelope too, and says it is not complete.
@@ -881,14 +825,14 @@ fn json_a_clean_sync_is_complete() {
 }
 
 #[test]
-fn json_under_two_workers_a_refused_prune_is_a_member_and_exits_1() {
+fn json_under_two_workers_a_refused_prune_is_a_member_and_exits_3() {
     let weave = weave();
     let s1 = seat_with_an_unprunable_drop(&weave);
 
     let out = run(&s1, &["land", "--json", "-j", "2"]);
     assert_eq!(
         out.status.code(),
-        Some(1),
+        Some(3),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -983,8 +927,8 @@ fn a_landing_that_cannot_file_a_savepoint_does_not_start() {
 
 /// A seat's checkout of a dropped member keeps its submodule's store beside
 /// its registration in the primary's clone, the only place a branch made
-/// there is: the sync's prune keeps the checkout, naming it, and the removal
-/// it offers that lets it go runs as printed.
+/// there is: the sync leaves the checkout, naming it, and the line it prints
+/// deletes it once that branch is gone.
 #[test]
 fn a_sync_keeps_a_dropped_checkout_whose_submodule_store_holds_what_no_remote_has() {
     let weave = weave();
@@ -1014,20 +958,14 @@ fn a_sync_keeps_a_dropped_checkout_whose_submodule_store_holds_what_no_remote_ha
 
     let out = run(&s1, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{stderr}");
-    assert!(
-        stderr.contains(&format!("{EXTRA}: prune skipped"))
-            && stderr.contains("submodule sub: 1 commit (branch side)"),
-        "{stderr}"
-    );
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
+    assert!(stderr.contains("sub: branch side ("), "{stderr}");
     assert!(seat_sub.is_dir());
 
-    let removal = stderr
-        .split('`')
-        .find(|quoted| quoted.starts_with("rwv ") && quoted.ends_with("--discard-unpublished"))
-        .unwrap_or_else(|| panic!("the prune names the removal that lets it go: {stderr}"));
-    let args: Vec<&str> = removal.split_whitespace().skip(1).collect();
-    succeed(&s1, &args);
+    common::git_in(&seat_sub, &["branch", "-qD", "side"]);
+    let removal = common::advised_command(&stderr, "rwv ");
+    let ran = common::run_advised(&removal, &s1);
+    assert!(ran.status.success(), "{}", common::cli::describe(&ran));
     assert!(!common::under(&s1, EXTRA).exists());
 }
 
@@ -1049,15 +987,14 @@ fn a_sync_keeps_a_dropped_checkout_that_holds_a_clone_no_remote_has_the_work_of(
 
     let out = run(&s1, &["sync"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
     assert!(
-        stderr.contains(&format!("{EXTRA}: prune skipped"))
-            && stderr.contains("clone scratch/nest: 1 commit (branch main)"),
+        stderr.contains("the repository scratch/nest is in it"),
         "{stderr}"
     );
     assert!(nest.is_dir());
 
-    common::git_in(&nest, &["push", "-q", "origin", "HEAD:refs/heads/work"]);
+    std::fs::rename(&nest, weave.root.parent().unwrap().join("nest")).unwrap();
     succeed(&s1, &["member", "remove", EXTRA, "--delete"]);
     assert!(!common::under(&s1, EXTRA).exists());
 }
@@ -1069,7 +1006,7 @@ fn a_refused_prune_names_the_remove_that_takes_the_checkout_once_what_refused_it
 
     let out = run(&s1, &["land"]);
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
     let advised = common::advised_command(&stderr, "rwv member remove");
     std::fs::remove_file(common::under(&s1, EXTRA).join("scratch.txt")).unwrap();
     let ran = common::run_advised(&advised, &s1);
@@ -1080,64 +1017,6 @@ fn a_refused_prune_names_the_remove_that_takes_the_checkout_once_what_refused_it
         common::cli::describe(&ran)
     );
     assert!(!common::under(&s1, EXTRA).exists());
-}
-
-#[test]
-fn a_remove_delete_refused_for_unpublished_work_is_done_by_the_discard_it_names() {
-    let weave = weave();
-    add_and_commit(&weave.root, &weave.extra_url, "owned");
-    commit_note(&common::under(&weave.root, EXTRA), "never published\n");
-
-    let refused = run(&weave.root, &["member", "remove", EXTRA, "--delete"]);
-    let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
-    assert!(!refused.status.success(), "{stderr}");
-    assert!(common::under(&weave.root, EXTRA).exists());
-    let advised = stderr
-        .split('`')
-        .find(|span| {
-            span.starts_with("rwv member remove") && span.ends_with("--discard-unpublished")
-        })
-        .unwrap_or_else(|| panic!("the refusal names the discard: {stderr}"))
-        .to_owned();
-    let ran = common::run_advised(&advised, &weave.root);
-
-    assert!(
-        ran.status.success(),
-        "`{advised}`: {}",
-        common::cli::describe(&ran)
-    );
-    assert!(!common::under(&weave.root, EXTRA).exists());
-}
-
-#[test]
-fn a_remove_delete_refused_for_a_raw_linked_checkout_is_done_after_the_removal_it_names() {
-    let weave = weave();
-    add_and_commit(&weave.root, &weave.extra_url, "owned");
-    let raw = weave.root.parent().unwrap().join("extra-raw");
-    common::git_in(
-        common::under(&weave.root, EXTRA),
-        &["worktree", "add", "-q", "--detach", &raw.to_string_lossy()],
-    );
-
-    let refused = run(&weave.root, &["member", "remove", EXTRA, "--delete"]);
-    let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
-    assert!(!refused.status.success(), "{stderr}");
-    assert!(common::under(&weave.root, EXTRA).exists(), "{stderr}");
-    let advised = stderr
-        .lines()
-        .find_map(|line| line.strip_prefix("    git -C "))
-        .map(|rest| format!("git -C {rest}"))
-        .unwrap_or_else(|| panic!("the refusal prints the removal as a choice: {stderr}"));
-    let removed = common::run_advised(&advised, &weave.root);
-    assert!(
-        removed.status.success(),
-        "`{advised}`: {}",
-        common::cli::describe(&removed)
-    );
-    assert!(!raw.exists());
-
-    succeed(&weave.root, &["member", "remove", EXTRA, "--delete"]);
-    assert!(!common::under(&weave.root, EXTRA).exists());
 }
 
 #[test]
@@ -1173,9 +1052,9 @@ fn told(dir: &Path, args: &[&str]) -> String {
     said
 }
 
-const HELD: &str =
-    "held nowhere else, as last fetched: 1 ignored file (.env); 1 ignored folder (dist/); \
-                    1 hook (pre-commit); 1 hidden edit (README.md)";
+const HELD: &str = "what keeps it, as last fetched: 1 edited file git is told not to look at \
+                    (README.md); 2 ignored files (.env, dist); \
+                    set up with 1 hook (pre-commit), 3 exclude lines (.env, dist/, target/)";
 
 /// Put in the primary's clone of [`EXTRA`] what git status does not show, and
 /// what the project's tools write again beside it.
@@ -1198,8 +1077,8 @@ fn printed(path: &Path) -> String {
     path.to_str().unwrap().replace('\\', "/")
 }
 
-/// The clone stands whole, `said` names it and what it alone holds, and the
-/// command `said` gives, run in `reader`, deletes it.
+/// The clone stands whole, `said` names it and what keeps it, and the command
+/// `said` gives, run in `reader`, deletes it once nothing does.
 fn assert_left_whole_then_deleted_as_told(weave: &Weave, said: &str, reader: &Path) {
     let clone = common::under(&weave.root, EXTRA);
     let read = |file: &str| std::fs::read_to_string(clone.join(file)).unwrap();
@@ -1214,11 +1093,25 @@ fn assert_left_whole_then_deleted_as_told(weave: &Weave, said: &str, reader: &Pa
 
     let line = common::advised_command(said, "rwv ");
     let ran = common::run_advised(&line, reader);
-    let ending = String::from_utf8_lossy(&ran.stderr);
-    assert!(ran.status.success(), "`{line}`: {ending}");
+    assert_eq!(
+        ran.status.code(),
+        Some(3),
+        "{}",
+        common::cli::describe(&ran)
+    );
+    common::git_in(&clone, &["update-index", "--no-skip-worktree", "README.md"]);
+    common::git_in(&clone, &["checkout", "-q", "README.md"]);
+    common::git_in(&clone, &["clean", "-qxdf"]);
+    for file in ["hooks/pre-commit", "info/exclude"] {
+        std::fs::remove_file(clone.join(".git").join(file)).unwrap();
+    }
+    let ran = common::run_advised(&line, reader);
+    assert!(
+        ran.status.success(),
+        "`{line}`: {}",
+        common::cli::describe(&ran)
+    );
     assert!(!clone.exists());
-    let went = HELD.trim_start_matches("held nowhere else, as last fetched: ");
-    assert!(ending.contains(&format!("With it went {went}")), "{ending}");
 }
 
 /// Hides in the checkout at `dir`, whose store is `store`, an ignored file, a hook
@@ -1271,39 +1164,23 @@ fn what_status_hides_in_the_submodules_and_clones_of_a_left_clone_is_named() {
 
     let said = told(&s1, &["land", "--allow-member-change", EXTRA]);
 
-    let three = "1 ignored file (.env), 1 hook (pre-commit), 1 hidden edit (README.md)";
-    let went = format!(
-        "1 ignored folder (vendored/); submodule sub: {three}; submodule sub/inner: {three}; \
-         clone vendored: {three}; submodule .git/modules/gone: 1 hook (pre-push)"
-    );
-    assert!(
-        said.contains(&format!("held nowhere else, as last fetched: {went}\n")),
-        "no `{went}`: {said}"
-    );
+    let kept = [
+        "the repository target/fetched is in it",
+        "the repository vendored is in it",
+        "sub: ",
+        "sub/inner: ",
+        "README.md",
+        ".env",
+        "pre-commit",
+        "pre-push",
+    ];
+    for kept in kept {
+        assert!(said.contains(kept), "no `{kept}`: {said}");
+    }
     let ran = common::run_advised(&common::advised_command(&said, "rwv "), &s1);
-    let ending = String::from_utf8_lossy(&ran.stderr);
-    assert!(ran.status.success(), "{ending}");
-    assert!(
-        ending.contains(&format!("With it went {went}\n")),
-        "{ending}"
-    );
-}
-
-#[test]
-fn what_goes_with_a_member_named_as_a_tools_output_is_named() {
-    let weave = weave();
-    let upstream = upstream_repo(&weave._tmp.path().join("upstream"), "target");
-    add_and_commit(&weave.root, &common::file_url(&upstream), "owned");
-    let clone = common::under(&weave.root, "local/owner/target");
-    hide_three(&clone, &clone.join(".git"));
-
-    let said = told(
-        &weave.root,
-        &["member", "remove", "local/owner/target", "--delete"],
-    );
-
-    let went = "With it went 1 ignored file (.env); 1 hook (pre-commit); 1 hidden edit (README.md)";
-    assert!(said.contains(went), "{said}");
+    let ending = common::cli::describe(&ran);
+    assert_eq!(ran.status.code(), Some(3), "{ending}");
+    assert!(clone.join("sub/inner/.env").exists(), "{ending}");
 }
 
 /// A seat forked from the primary that has taken [`EXTRA`] off the list, its own
@@ -1335,7 +1212,7 @@ fn json_records_the_clone_a_landing_left() {
     let members = members_of(&s1, &["land", "--allow-member-change", EXTRA, "--json"]);
 
     assert_one_member(&members, "left", &weave.root);
-    let held = HELD.trim_start_matches("held nowhere else, as last fetched: ");
+    let held = HELD.trim_start_matches("what keeps it, as last fetched: ");
     let held: Vec<&str> = held.split("; ").collect();
     assert_eq!(members[0]["holds"], serde_json::json!(held));
     assert_eq!(members[0]["listed_by"], serde_json::json!([]));
@@ -1471,7 +1348,10 @@ fn json_records_the_clone_a_pull_left() {
 
     let left = &envelope["project"]["left"];
     assert_eq!(left[0]["path"], EXTRA, "{envelope:#}");
-    assert_eq!(left[0]["holds"][0], "1 ignored file (.env)", "{envelope:#}");
+    assert_eq!(
+        left[0]["holds"][1], "2 ignored files (.env, dist)",
+        "{envelope:#}"
+    );
 }
 
 #[test]

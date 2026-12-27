@@ -7,7 +7,6 @@ use crate::records::BranchName;
 use crate::vcs::{CommitId, NestedHolds, RestorePointMark};
 use crate::whose::change::{CheckoutAt, RecordAt, RootAt, Thing, Words};
 use crate::whose::facts::{Facts, Stands};
-use crate::whose::readers::opened;
 use crate::whose::removal::{Asked, CheckoutGoes, Removal, Said};
 use crate::whose::{judge, said, Hold, Kept, Noted, Persons, Verdict};
 use std::collections::{BTreeMap, BTreeSet};
@@ -648,32 +647,6 @@ impl Removing<'_> {
         }
     }
 
-    /// What only each repository of `by` holds, and why a remote of its that is
-    /// on this machine doesn't count.
-    fn said_inside(&self, judged: &Judged, base: &Path, by: &[Hold]) -> Vec<String> {
-        let vcs = project_vcs();
-        let mut run = crate::vcs::RunRemoves::default();
-        run.add(self.dir);
-        let inside = judged.facts.inside.all().flat_map(|inside| &inside.0);
-        let stores: BTreeMap<_, _> = inside.map(|(at, it)| (at, &it.store)).collect();
-        stores.values().for_each(|store| run.add(&store.0));
-        let said = |hold: &Hold| {
-            let Hold::Inside(at, held) = hold else {
-                return String::new();
-            };
-            let is_a_commit = |hold: &Hold| matches!(hold, Hold::Commit(..));
-            let store = stores.get(at).filter(|_| held.iter().any(is_a_commit));
-            let left = store.and_then(|store| {
-                let store = opened(vcs.as_ref(), store, Some(&at.0)).ok()?;
-                crate::vcs::RemotesLeft::read(&store, Some(&run)).ok()
-            });
-            let lost = left.into_iter().flat_map(|left| left.lost);
-            let lost = lost.map(|lost| format!("; {}", lost.said));
-            said::inside(base, at, held) + &lost.collect::<String>()
-        };
-        by.iter().map(said).collect()
-    }
-
     /// The repositories inside `base` that hold what is nowhere else.
     fn say_repositories(
         &self,
@@ -691,7 +664,7 @@ impl Removing<'_> {
             true => RefusalKind::RemotesUnconfirmed,
             false => RefusalKind::DroppedRepoHasUniqueCommits,
         };
-        let holds = self.said_inside(judged, base, by).join("\n  ");
+        let holds = said::insides(&judged.facts, self.dir, base, by).join("\n  ");
         refused.say(
             kind,
             format!(
@@ -737,7 +710,7 @@ impl Removing<'_> {
             found.retain(|hold| matches!(hold, Hold::Inside(..)));
             if found.len() < by.len() {
                 undeclared.push(name.to_owned());
-                inside.extend(self.said_inside(judged, self.dir, &found));
+                inside.extend(said::insides(&judged.facts, self.dir, self.dir, &found));
             } else {
                 self.say_repositories(refused, judged, name, self.dir, &found);
             }

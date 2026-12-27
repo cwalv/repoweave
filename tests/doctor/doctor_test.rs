@@ -162,7 +162,6 @@ fn check_orphaned_clone_reported() {
         .arg("doctor")
         .current_dir(&root)
         .assert()
-        .failure()
         .stdout(predicate::str::contains("orphan").or(predicate::str::contains("stray-clone")));
 }
 
@@ -732,7 +731,7 @@ mod doctor_json {
 
         let (parsed, output) = run_doctor_json(&root);
         assert_schema_url(&parsed);
-        assert!(!output.status.success(), "violations should exit non-zero");
+        assert!(output.status.success(), "it is a warning");
         let orphan_entry = entries(&parsed)
             .iter()
             .find(|v| v.get("kind").and_then(|k| k.as_str()) == Some("orphaned-clone"))
@@ -1948,7 +1947,6 @@ fn all_flag_reports_orphan_even_with_active_project() {
         .args(["doctor", "--all"])
         .current_dir(&root)
         .assert()
-        .failure() // orphan is an error
         .get_output()
         .stdout
         .clone();

@@ -227,11 +227,6 @@ fn check_workweave_drift_extra_repo() {
         .output()
         .unwrap();
 
-    assert!(
-        !output.status.success(),
-        "an unreferenced clone is a violation, so doctor exits non-zero"
-    );
-
     let stdout = String::from_utf8_lossy(&output.stdout);
     let report: serde_json::Value = serde_json::from_str(&stdout)
         .unwrap_or_else(|e| panic!("doctor --json must parse ({e}):\n{stdout}"));

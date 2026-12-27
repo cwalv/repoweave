@@ -22,7 +22,7 @@ so the resulting files can be committed alongside the `rwv.toml` change.
 rwv member add <url> [--role <role>] [--no-recurse-submodules] [--project <name>] [--no-materialize]
 rwv member add <path> --adopt [--role <role>] [--no-recurse-submodules] [--project <name>] [--no-materialize]
 rwv member add <creation-address> --new [--param <name>=<value>]... [--params-json <json>] [--role <role>] [--no-recurse-submodules] [--project <name>] [--no-materialize]
-rwv member remove <path> [--delete [--delete-shared-clone] [--discard-unpublished]] [--project <name>] [--no-materialize]
+rwv member remove <path> [--delete] [--project <name>] [--no-materialize]
 rwv member set-role <repo> <role> [--project <name>] [--no-materialize]
 rwv member set-recurse-submodules <repo> <true|false> [--project <name>] [--no-materialize]
 rwv member pin <repo> <rev> [--commit] [--project <name>]
@@ -471,56 +471,38 @@ listed one. A path with no such checkout refuses (`repo-not-in-manifest`).
   workweave, nor when the change lands: only `rwv member remove <path>
   --delete` in the primary weave deletes it.
 
-Every guard runs before the manifest is written, so a refused delete leaves
-`rwv.toml` and the checkout as they were:
+The member goes off the list first, and that is committed. The checkout goes only
+where nothing is only in it and nothing needs it; there is no flag that lets it go
+otherwise. Else it stays as it is, the output names its place and each thing that
+holds it, and the exit status is `3`. What holds it:
 
-- in the primary, a clone **another project's `rwv.toml` lists** refuses
-  (`shared-clone-referenced`) unless `--delete-shared-clone` is given;
-- the checkout's *uncommitted changes*, and in the primary every **live
-  checkout derived from the clone** — a workweave's, or a worktree added by
-  hand — are judged together and refuse as one: one line per state, on the
-  `edits` and `checkout` kinds, with the choices each state prints;
-- *work no other clone reaches* refuses
-  (`dropped-repo-has-unique-commits`): in the primary, where the clone is the
-  repo's only store, anything it holds whose commits no remote-tracking branch
-  of a remote it has reaches, each named: a branch, a tag, a restore point (`rwv
-  restore-point list` shows them; `rwv restore-point drop <repo> <name>` drops the ones that
-  are not wanted), an operation's starting state (`rwv doctor --fix` keeps one no
-  operation holds as a restore point), edits the VCS set aside, or a checked-out
-  commit on no branch; each repository nested in the clone, a submodule's or
-  one somebody made inside it, is asked the same, its edits and untracked files
-  count too, and one line names it with what it holds. In a workweave,
-  a worktree tip the canonical clone does not contain. Because edits set aside
-  in the primary's clone go with it, the uncommitted-changes refusal there
-  offers only to commit them;
-- before that question, the member's own remotes are asked what they have now,
-  and each nested repository's about what it did not last fetch from them or push
-  to them. A branch a server has dropped since is therefore noticed for the
-  member, and not for a clone somebody made inside it: where that may be, fetch
-  in that clone first, pruning (git: `git fetch --prune`). A remote that is a directory of this
-  machine counts only while a repository stands there that the removal does not
-  take too. A remote that does not
-  answer refuses (`remotes-unconfirmed`), and `rwv member remove <path>`
-  without `--delete` removes the member and keeps the clone. For a remote gone
-  for good, `--discard-unpublished` removes the clone judged against the remote
-  as last fetched.
+- **in the primary**, for the clone: an edit or an untracked file, one hidden from the
+  VCS too (git: skip-worktree, assume-unchanged); an ignored file, but for what an
+  enabled integration declares as its tool's output (`target`, `node_modules`,
+  `.venv`); an operation stopped in it; a commit no remote has, whatever names it (a
+  branch, a tag, a restore point, edits set aside, a ref of a tool's); a hook, a config value or
+  an exclude line that neither the VCS nor rwv wrote; a checkout that stands on it, in
+  a workweave or made by hand, one whose folder is missing too; and another project
+  that lists it, or whose `rwv.toml` does not read;
+- **in a workweave**, for the checkout: an edit, an untracked or an ignored file and a
+  stopped operation, as above; a commit on no branch that nothing else has; and a lock
+  (git: `git worktree lock`), with the line that unlocks it. Commits on a branch, hooks,
+  config and edits set aside are in the clone and stay there;
+- **in both**, a repository inside it that is no submodule. A submodule is judged by
+  what is in it, as the clone is, and an untouched one goes.
 
-`--discard-unpublished` removes the clone with what its stores, nested ones
-included, hold that no remote is confirmed to have, a remote that does not
-answer counting as having nothing more than it last gave. Each such thing is
-listed before the clone goes. The edits in a nested repository go too, for good;
-those of the clone itself still refuse. No restore point is kept, because it
-would go with the store.
+Once nothing holds it, the same line deletes it, although the member is off the list.
+Deleting the folder by hand breaks the checkouts that stand on a clone.
 
-A local branch whose commits a remote reaches holds nothing alone, so it does
-not refuse the delete: its name and the upstream configured for it go with
-the clone.
+Remotes are asked what they have now; one that does not answer counts as having
+nothing, and is named. No remote-tracking branch is moved or pruned by it. A remote
+that is a directory of this machine counts only while a repository stands there.
 
-Ignored files go with the checkout, as they do when the VCS removes a working
-tree, and so does an edit the VCS was told not to look for (git: in a file marked
-skip-worktree or assume-unchanged). With a clone go its own hooks too. What of
-these a deleted clone held is counted and the first few named, but for what the
-project's enabled integrations and its `disposable` list declare.
+A full clone, or a checkout of another clone, that stands in the place of a workweave's
+checkout stays, named. Of a link there only the link goes, and what it leads to stays.
+Where the checkout's folder is missing, the output says what the clone's record of it
+holds, and the record stays. A clone reached through a link further up goes only where
+no other weave or workweave has it as its own.
 
 What the remotes are asked about is commits. The files Git LFS keeps beside them
 (`.git/lfs`) go with the clone and are not looked at: where a push went past
@@ -534,12 +516,6 @@ LFS's own hook, publish them first (git: `git lfs push --all <remote>` in the cl
   `rwv.toml`, e.g. `github/myorg/myrepo`).
 - `--delete` — also remove this workspace's checkout from disk (see "What
   `--delete` deletes" above).
-- `--delete-shared-clone` — delete the clone even when another project still
-  references it. Requires `--delete`.
-- `--discard-unpublished` — with `--delete`, remove the clone even when it
-  holds work no remote is confirmed to have (see "What `--delete` deletes").
-  The two refusals above, `dropped-repo-has-unique-commits` and
-  `remotes-unconfirmed`, print the line that spells it.
 
 ### Output
 
@@ -548,8 +524,8 @@ Progress messages to stderr:
 - `Removed '<path>' from manifest`, or `'<path>' was already out of the
   manifest; regenerated without it` for an entry removed by hand.
 - Integration activation output (symlinks created/removed).
-- `Deleted '<checkout>'` when `--delete` removed one, and after a clone, `With it
-  went` the ignored files, hooks and hidden edits it held.
+- `Deleted '<checkout>'` when `--delete` removed one, or `It stays at <checkout>:` and
+  a line for each thing that holds it.
 - Without `--delete`, a line saying the clone stays on disk, where `rwv doctor
   --all` reports it as `orphaned-clone`, and naming `rwv member remove <path>
   --delete`, which removes it.
@@ -572,9 +548,10 @@ command that performs it; nothing is said when it skipped none:
 ### Exit codes
 
 - `0` — repo removed from manifest (or already out of it), activation
-  succeeded.
-- non-zero — no entry and no leftover checkout at the path, a `--delete`
-  guard refused, directory removal failed, or activation returned an error.
+  succeeded, and with `--delete` the checkout is gone.
+- `3` — the same, and with `--delete` the checkout stays: something holds it.
+- other non-zero — no entry and no leftover checkout at the path, directory
+  removal failed, or activation returned an error.
 
 The manifest edit and the regeneration it drives land together or not at all.
 When activation refuses before the install hooks run, `rwv.toml` and every
@@ -596,24 +573,13 @@ Remove from manifest and delete this workspace's checkout:
 rwv member remove github/myorg/old-repo --delete
 ```
 
-Remove and delete the clone even if another project references it:
-
-```
-rwv member remove github/myorg/old-repo --delete --delete-shared-clone
-```
-
 ### Common errors
 
 - *path not in manifest* — the given path does not appear in `rwv.toml` and no
   leftover checkout of this project's is there. Check the exact manifest path
   with `rwv status`.
-- *uncommitted changes* or *unique commits* — `--delete` would lose work,
-  a restore point's included. Commit and push it, or discard it (`rwv restore-point drop`
-  for a restore point), then re-run; or remove the clone with it by adding
-  `--discard-unpublished`.
-- *another project references this path; refusing --delete without
-  --delete-shared-clone* — the clone is shared. Verify the other project and
-  use `--delete-shared-clone` only when safe.
+- *It stays at …* — the member is off the list, and its checkout holds what the lines
+  below name. Publish, move out or drop that, then run the same line again.
 - *project cannot be loaded* (`unparseable-project`) — as for `member add`:
   `rwv doctor --fix --drop-unknown-keys` removes keys `rwv.toml` does not take.
 

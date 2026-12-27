@@ -2,7 +2,7 @@
 
 use super::{
     held_beyond, held_by_no_ref, FetchedFrom, HeldAlone, Named, NestedGoes, NestedStore,
-    RemoteHandle, RemoteRefs, RemotesHold, Store, StoreView, Vcs, VcsError, Why,
+    RemoteHandle, RemotesHold, Store, StoreView, Vcs, VcsError, Why,
 };
 use crate::path_spelling::CanonicalPath;
 use std::path::{Path, PathBuf};
@@ -24,17 +24,7 @@ pub struct NestedHolds {
     /// Why it could not be read.
     pub unread: Option<String>,
     /// Each remote that counts for nothing, and why.
-    pub lost: Vec<LostRemote>,
-}
-
-/// A remote on this machine that counts for nothing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LostRemote {
-    /// The remote, and why.
-    pub said: String,
-    /// Whether no repository stands where it is now, as on a disk that is not
-    /// mounted.
-    pub may_come_back: bool,
+    pub lost: Vec<String>,
 }
 
 /// Everything one run removes, listed before any of it is judged.
@@ -93,13 +83,12 @@ pub struct RemotesLeft {
     /// anything was pushed.
     pub unsettled: Vec<RemoteHandle>,
     /// Each other one on this machine.
-    pub lost: Vec<LostRemote>,
+    pub lost: Vec<String>,
 }
 
 impl RemotesLeft {
-    /// Of `store`, one of those `run` removes. Without a run, which alone knows
-    /// all that goes, none on this machine counts.
-    pub fn read(store: &Store, run: Option<&RunRemoves>) -> Result<Self, VcsError> {
+    /// Of `store`, one of those `run` removes.
+    pub fn read(store: &Store, run: &RunRemoves) -> Result<Self, VcsError> {
         let mut left = Self {
             view: store.view()?,
             here: Vec::new(),
@@ -118,7 +107,6 @@ impl RemotesLeft {
                 }) => Some(at.clone()),
                 _ => None,
             };
-            let may_come_back = matches!(from, Ok(FetchedFrom::NoneThere(_)));
             let lost = match from {
                 Ok(FetchedFrom::Elsewhere { is_pushed_to }) => {
                     if !is_pushed_to {
@@ -126,10 +114,7 @@ impl RemotesLeft {
                     }
                     continue;
                 }
-                Ok(from) => match run {
-                    Some(run) => run.why_lost(from),
-                    None => Some("is on this machine, and was not asked".to_owned()),
-                },
+                Ok(from) => run.why_lost(from),
                 Err(e) => Some(format!("cannot be read: {e:#}")),
             };
             match lost {
@@ -138,35 +123,12 @@ impl RemotesLeft {
                     left.cut.extend(cut.map(|at| (name.clone(), at)));
                 }
                 Some(why) => {
-                    left.lost.push(LostRemote {
-                        said: format!("its remote {name} {why}"),
-                        may_come_back,
-                    });
+                    left.lost.push(format!("its remote {name} {why}"));
                     remote.urls.clear();
                 }
             }
         }
         Ok(left)
-    }
-
-    /// Have `remotes` count what each of `asked`, which are of these, answered.
-    pub fn count(
-        &self,
-        vcs: &dyn Vcs,
-        asked: Vec<(RemoteHandle, RemoteRefs)>,
-        remotes: &mut RemotesHold,
-    ) -> Result<(), VcsError> {
-        for (remote, refs) in asked {
-            match self.cut.iter().find(|(cut, _)| *cut == remote) {
-                Some((_, at)) => {
-                    let all = super::all_reached(&vcs.open_store(at)?, &refs.ids)?;
-                    remotes.without_history.extend(all);
-                }
-                None => remotes.answered.extend(refs.ids),
-            }
-            remotes.asked.insert(remote);
-        }
-        Ok(())
     }
 
     /// Whether what `nested`, whose remotes these are, holds is asked about.
@@ -190,15 +152,9 @@ pub struct NestedEdit {
 }
 
 impl NestedHolds {
-    /// Read what `store`, listed in `checkout`, holds that `remotes` have not,
-    /// once `run` is done; without one, as [`RemotesLeft::read`] says.
-    pub fn read(
-        vcs: &dyn Vcs,
-        checkout: &Path,
-        run: Option<&RunRemoves>,
-        store: &NestedStore,
-        remotes: &RemotesHold,
-    ) -> Self {
+    /// Read what `store`, listed in `checkout`, holds that no remote had as last
+    /// fetched, once `run` is done.
+    pub fn read(vcs: &dyn Vcs, checkout: &Path, run: &RunRemoves, store: &NestedStore) -> Self {
         let mut holds = Self {
             dir: store.dir.clone(),
             is_submodule: store.is_submodule,
@@ -207,7 +163,7 @@ impl NestedHolds {
         let read = match &store.goes {
             NestedGoes::Unreadable(why) => Err(why.clone()),
             _ => holds
-                .read_from(vcs, checkout, run, store, remotes)
+                .read_from(vcs, checkout, run, store)
                 .map_err(|e| format!("{e:#}")),
         };
         holds.unread = read.err();
@@ -218,9 +174,8 @@ impl NestedHolds {
         &mut self,
         vcs: &dyn Vcs,
         checkout: &Path,
-        run: Option<&RunRemoves>,
+        run: &RunRemoves,
         nested: &NestedStore,
-        remotes: &RemotesHold,
     ) -> Result<(), VcsError> {
         let files = checkout.join(&nested.dir);
         let at = checkout.join(&nested.store);
@@ -272,7 +227,7 @@ impl NestedHolds {
                     Named::Commit(id) => id.as_str().to_owned(),
                     Named::Object { id, .. } => id.clone(),
                 }));
-            let held = held_beyond(&store, &view, remotes)?;
+            let held = held_beyond(&store, &view, RemotesHold::AsLastFetched)?;
             self.refs = held.refs;
             self.commits = held.commits;
         }
@@ -388,8 +343,7 @@ impl std::fmt::Display for NestedHolds {
         match self.refs.is_empty() || self.lost.is_empty() {
             true => Ok(()),
             false => {
-                let lost: Vec<&str> = self.lost.iter().map(|lost| lost.said.as_str()).collect();
-                write!(f, "; {}", lost.join("; "))
+                write!(f, "; {}", self.lost.join("; "))
             }
         }
     }
@@ -479,10 +433,9 @@ pub fn read_each(vcs: &dyn Vcs, checkout: &Path, stores: &[NestedStore]) -> Vec<
             .into_iter()
             .for_each(|dir| run.add(dir));
     }
-    let remotes = RemotesHold::as_fetched();
     stores
         .iter()
-        .map(|store| NestedHolds::read(vcs, checkout, Some(&run), store, &remotes))
+        .map(|store| NestedHolds::read(vcs, checkout, &run, store))
         .collect()
 }
 

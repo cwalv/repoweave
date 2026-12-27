@@ -660,7 +660,7 @@ fn a_findings_only_claim_is_unmet_by_a_finding_of_another_kind() {
             Step::drop_manifest_entry(&a(), Repo::Proj, Repo::Docs),
             Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
             Step::rwv(&a(), &["doctor", "--all"])
-                .expect(Exit::Findings)
+                .expect(Exit::Succeeds)
                 .claim(Claim::FindingsOnly("orphaned-clone"))
                 .claim(Claim::FindingsOnly("orphaned-starting-state")),
         ],
@@ -797,23 +797,6 @@ fn a_clone_holding_a_backup_is_not_destroyed_by_member_remove() {
 }
 
 #[test]
-fn a_store_removal_runs_its_printed_untracked_commit_and_then_goes_through() {
-    runner::run(scenarios::store_removal_runs_its_printed_untracked_commit())
-        .assert_fully_decided_green();
-}
-
-#[test]
-fn a_landing_leaves_a_clone_whose_printed_removal_then_runs() {
-    runner::run(scenarios::landing_leaves_a_clone_whose_printed_removal_then_runs())
-        .assert_fully_decided_green();
-}
-
-#[test]
-fn a_store_removal_refuses_edits_set_aside_and_never_offers_to_set_them_aside() {
-    runner::run(scenarios::store_removal_refuses_edits_set_aside()).assert_fully_decided_green();
-}
-
-#[test]
 fn the_printed_commit_line_clears_an_unstaged_edit_and_the_verb_runs() {
     runner::run(scenarios::the_printed_commit_clears_an_unstaged_edit())
         .assert_fully_decided_green();
@@ -895,16 +878,6 @@ fn a_store_removal_asks_a_submodule_store_a_commit_removed() {
 fn a_clone_whose_remote_is_gone_is_removed_as_its_refusal_offers() {
     runner::run(scenarios::store_removal_of_a_clone_whose_remote_is_gone())
         .assert_fully_decided_green();
-}
-
-#[test]
-fn member_remove_delete_asks_a_workweave_checkouts_submodule_store() {
-    runner::run(
-        scenarios::checkout_removal_asks_the_submodule_stores_of_a_workweave(
-            scenarios::CheckoutRemovedBy::MemberRemoveDelete,
-        ),
-    )
-    .assert_fully_decided_green();
 }
 
 #[test]
@@ -1234,12 +1207,6 @@ fn the_removal_a_landing_prints_judges_against_the_remote_as_it_is() {
 #[test]
 fn a_landing_leaves_a_clone_whose_remote_does_not_answer() {
     runner::run(scenarios::landing_leaves_a_clone_whose_remote_does_not_answer())
-        .assert_fully_decided_green();
-}
-
-#[test]
-fn a_store_removal_refuses_while_its_remote_does_not_answer() {
-    runner::run(scenarios::store_removal_refuses_while_its_remote_does_not_answer())
         .assert_fully_decided_green();
 }
 
@@ -2273,9 +2240,6 @@ every_scenario!(
     workweave_without_b_then_pr,
     workweave_without_b_given_up_before_publishing,
     dc10_store_destroy,
-    store_removal_refuses_edits_set_aside,
-    store_removal_runs_its_printed_untracked_commit,
-    landing_leaves_a_clone_whose_printed_removal_then_runs,
     the_printed_commit_clears_an_unstaged_edit,
     a_sync_prune_leaves_no_savepoint_in_the_store,
     landing_leaves_a_store_holding(scenarios::StoreHolds::SetAsideEdits),
@@ -2353,9 +2317,6 @@ every_scenario!(
     ),
     store_removal_of_a_clone_whose_remote_is_gone,
     checkout_removal_asks_the_submodule_stores_of_a_workweave(
-        scenarios::CheckoutRemovedBy::MemberRemoveDelete
-    ),
-    checkout_removal_asks_the_submodule_stores_of_a_workweave(
         scenarios::CheckoutRemovedBy::WorkweaveDelete
     ),
     checkout_removal_asks_the_submodule_stores_of_a_workweave(scenarios::CheckoutRemovedBy::Retire),
@@ -2373,7 +2334,6 @@ every_scenario!(
     a_detached_project_repo_offers_the_branch_it_left,
     the_removal_a_landing_prints_judges_against_the_remote_as_it_is,
     landing_leaves_a_clone_whose_remote_does_not_answer,
-    store_removal_refuses_while_its_remote_does_not_answer,
     tombstone_to_backup,
     workweave_without_b_given_up_after_publishing,
     feature_off_stable,
@@ -6302,16 +6262,10 @@ fn explained_choice_ids_in_row(sandbox: &Sandbox, kind: &str, cell: &str) -> Vec
     rows
 }
 
-/// dc27-envelope: one refusal judging a repo on two kinds prints a line per
-/// state, then the choices, then exactly one route line per kind and nothing
-/// after; it changes nothing on disk or in any ref; and `--json` carries the
-/// same axes and states with the choices `rwv explain` lists for each.
-///
-/// `rwv member remove --delete` judges the clone's edits and every checkout derived
-/// from it before refusing. It has no `--json`, so the JSON half drives the
-/// judgment of edits where a verb that has one reaches it: a sync that takes in
-/// the member's removal prunes the workweave's checkout through that same guard,
-/// and records the refused prune in its envelope.
+/// dc27-envelope: a refusal prints a line for the repo's state, then its
+/// choices, then exactly one route line and nothing after; it changes nothing on
+/// disk or in any ref; and `--json` carries the same axis and state with the
+/// choices `rwv explain` lists for it.
 #[test]
 fn dc27_envelope_routes_once_per_kind_last_and_changes_nothing() {
     let sandbox = Sandbox::new(Seed::default());
@@ -6327,81 +6281,25 @@ fn dc27_envelope_routes_once_per_kind_last_and_changes_nothing() {
         },
     )
     .assert_green();
-    let primary = sandbox.place_root(&a());
-    let lib = sandbox.canonical(Machine::A, Repo::Lib);
-    std::fs::write(lib.join("scratch.txt"), "untracked\n").unwrap();
-    let raw = sandbox.root.join("raw-lib");
-    sandbox.git_ok(
-        &lib,
-        &["worktree", "add", "--detach", raw.to_str().unwrap()],
-    );
     let lib_path = Repo::Lib.rel_path();
-    let manifest = primary.join("projects/proj/rwv.toml");
-    let manifest_before = std::fs::read_to_string(&manifest).unwrap();
+    let seat = sandbox.place_root(&ww("other"));
+    let edited = seat.join(&lib_path).join("README");
+    std::fs::write(&edited, "edited\n").unwrap();
     let before = refs_and_locks(&sandbox);
 
-    let out = sandbox.rwv(&primary, &["member", "remove", &lib_path, "--delete"]);
+    let out = sandbox.rwv(&seat, &["land"]);
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert_eq!(out.status.code(), Some(1), "{stderr}");
-    for line in [
-        format!("rwv member remove: {lib_path}: edits dirty\n    scratch.txt\n"),
-        format!("rwv member remove: {lib_path}: checkout in another workspace (proj--other)\n"),
-        format!(
-            "rwv member remove: {lib_path}: checkout in a raw linked checkout\n    {}\n",
-            raw.display()
-        ),
-        "choices:\n".to_owned(),
-        "  free the other checkout\n".to_owned(),
-        "    rwv workweave delete other --project proj\n".to_owned(),
-        format!(
-            "    git -C {} worktree remove {}\n",
-            repoweave::path_spelling::command_word(&lib),
-            repoweave::path_spelling::command_word(&raw)
-        ),
-    ] {
-        assert!(stderr.contains(&line), "expected {line:?}:\n{stderr}");
-    }
-    let routes: Vec<&str> = stderr
-        .lines()
-        .filter_map(|l| l.strip_prefix("rwv explain "))
-        .collect();
-    assert_eq!(routes, ["edits", "checkout"], "{stderr}");
-    assert!(
-        stderr.ends_with("\n\nrwv explain edits\nrwv explain checkout\n"),
-        "the route lines are last, after a blank one:\n{stderr}"
-    );
+    let line = format!("{lib_path}: edits dirty\n    README\n");
+    assert!(stderr.contains(&line), "{stderr}");
+    assert!(stderr.contains("choices:\n"), "{stderr}");
+    assert_eq!(stderr.matches("rwv explain ").count(), 1, "{stderr}");
+    assert!(stderr.ends_with("\n\nrwv explain edits\n"), "{stderr}");
     assert_eq!(refs_and_locks(&sandbox), before, "a refusal moves no ref");
-    assert_eq!(
-        std::fs::read_to_string(&manifest).unwrap(),
-        manifest_before,
-        "a refusal writes no rwv.toml"
-    );
-    assert!(lib.join("scratch.txt").is_file() && raw.is_dir());
+    assert_eq!(std::fs::read_to_string(&edited).unwrap(), "edited\n");
 
-    let seat = sandbox.place_root(&ww("other"));
-    std::fs::write(seat.join(&lib_path).join("scratch.txt"), "untracked\n").unwrap();
-    let dropped = sandbox.rwv(&primary, &["member", "remove", &lib_path]);
-    assert!(
-        dropped.status.success(),
-        "{}",
-        String::from_utf8_lossy(&dropped.stderr)
-    );
-    let out = sandbox.rwv(&seat, &["sync", "--json"]);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_else(|e| {
-        panic!(
-            "one JSON document ({e}):\n{stdout}\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        )
-    });
-    let pruned: Vec<&serde_json::Value> = envelope["members"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|m| m["kind"] == "prune-refused" && m["path"] == lib_path.as_str())
-        .collect();
-    assert_eq!(pruned.len(), 1, "{envelope:#}");
-    let refused = pruned[0]["refused"].as_array().unwrap();
+    let envelope = json_of(&sandbox.rwv(&seat, &["land", "--json"]));
+    let refused = envelope["refused"].as_array().unwrap();
     let judged: Vec<(&str, &str)> = refused
         .iter()
         .map(|r| (r["axis"].as_str().unwrap(), r["state"].as_str().unwrap()))

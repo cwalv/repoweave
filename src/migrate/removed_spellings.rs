@@ -48,6 +48,16 @@ const fn let_go_by_land(flag: &'static str) -> Removal {
     }
 }
 
+const fn let_go_by_member_remove(flag: &'static str) -> Removal {
+    Removal {
+        under: &["member", "remove"],
+        form: Form::Flag(flag),
+        removed_in: V0_28_4,
+        successor: "`rwv member remove <member> --delete` leaves a clone that something holds, \
+                    names what, and deletes it when run again once nothing does",
+    }
+}
+
 pub const REMOVALS: &[Removal] = &[
     verb(&["add"], V0_26_0, "`rwv member add` adds a member"),
     verb(&["remove"], V0_26_0, "`rwv member remove` removes a member"),
@@ -123,6 +133,8 @@ pub const REMOVALS: &[Removal] = &[
     let_go_by_land("--discard-unlanded"),
     let_go_by_land("--discard-unpublished"),
     let_go_by_land("--discard-unrecognized"),
+    let_go_by_member_remove("--delete-shared-clone"),
+    let_go_by_member_remove("--discard-unpublished"),
 ];
 
 fn spelled(removal: &Removal) -> String {

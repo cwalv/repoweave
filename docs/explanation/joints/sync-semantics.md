@@ -88,8 +88,8 @@ bounded worker pool. The default is `-j 1`. `--json` prints the same envelope wh
 the op is done: `{"$schema": "<url>", "outcomes": [...]}`, with `outcomes`
 sorted by repo path however the workers finished, beside `placements`, replay
 `members`, and `complete`. The exit status is non-zero when some per-repo
-outcome is `failed`, and when a prune was refused: the op completes,
-reports a `prune-refused` member record, and exits 1. The envelope's
+outcome is `failed`, and `3` when the checkout of a dropped member stays: the op
+completes and reports a `prune-refused` member record. The envelope's
 `complete` field is true when the op ran its last phase and cleared its
 op record, false when a phase parked it.
 

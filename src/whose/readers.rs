@@ -492,17 +492,13 @@ impl Holders {
     /// have: that is asked of the remotes.
     fn everything(&self) -> Result<Tips, VcsError> {
         let view = &self.holds.view;
-        let nothing_from_remotes = RemotesHold {
-            asked: view.remotes.iter().map(|r| r.handle.clone()).collect(),
-            ..RemotesHold::default()
-        };
         let nothing_held = self.holding_nothing();
         let holds_nothing = |held: &HeldAlone| {
             held.kind == HeldKind::Backup
                 && nothing_held.iter().any(|name| name.as_str() == held.name)
         };
         let mut tips = Tips::new();
-        for (held, named) in held_beyond(&self.store, view, &nothing_from_remotes)?.refs {
+        for (held, named) in held_beyond(&self.store, view, RemotesHold::Nothing)?.refs {
             if holds_nothing(&held) {
                 continue;
             }

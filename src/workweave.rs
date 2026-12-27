@@ -3978,14 +3978,6 @@ pub(crate) struct WorkweaveCheckout {
 }
 
 impl WorkweaveCheckout {
-    pub(crate) fn store(&self) -> &Path {
-        &self.store
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
-    }
-
     /// `baselines` are the workspaces whose checkout of `rel` counts as
     /// landed work ([`merge_baselines`]); only those sharing `store` vouch.
     fn new(
@@ -4452,7 +4444,7 @@ fn refuse_not_ours_since(
 
 /// The stores nested in the checkout at `dir`, and first the checkout itself
 /// where it goes `with_itself`.
-fn stores_in(
+pub(crate) fn stores_in(
     vcs: &dyn Vcs,
     dir: &Path,
     with_itself: bool,
@@ -4811,62 +4803,6 @@ fn judge_detached(
             .checkout(worktree)
             .judge(vcs),
     ))
-}
-
-/// Refuse to remove `checkout`, one the store in `home` registered, where a
-/// link stands on the way to it. The way on ends with that registration gone,
-/// and with it what alone keeps the commits of a detached HEAD, so those are
-/// named beside it.
-pub(crate) fn refuse_linked_checkout(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    label: String,
-    checkout: &Path,
-    home: &Path,
-    then: &str,
-) -> anyhow::Result<()> {
-    let Err(link) = crate::vcs::refuse_behind_a_link(checkout, home) else {
-        return Ok(());
-    };
-    let Some(detached) = judge_detached(vcs, views, label.clone(), checkout)? else {
-        return Err(anyhow::Error::new(link).context(format!(
-            "{label}: nothing was removed; once the link is gone, {then}"
-        )));
-    };
-    let mut report = crate::diagnosis::Report::default();
-    report.add(detached);
-    report.note(format!(
-        "{link}, and these commits with it unless a branch keeps them; once the link is gone, \
-         {then}"
-    ));
-    report.into_result()
-}
-
-/// Refuse to remove `checkout`, one the store in `home` registered, while a
-/// person's lock holds it.
-pub(crate) fn refuse_locked_checkout(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    member: &RepoPath,
-    checkout: &Path,
-    home: &Path,
-    then: &str,
-) -> anyhow::Result<()> {
-    let store = views.store(vcs, home)?;
-    if !store.registration(checkout).is_some_and(is_locked) {
-        return Ok(());
-    }
-    let unlock =
-        crate::vcs::spelled_in(vcs, crate::vcs::Action::UnlockCheckout("<worktree>"), home)
-            .replace("<worktree>", &crate::workspace::quoted(checkout));
-    Err(anyhow::Error::new(VcsError::Failed {
-        what: format!("remove the checkout at {}", checkout.display()),
-        detail: format!("it is locked in its store. `{unlock}` unlocks it"),
-        ran: false,
-    })
-    .context(format!(
-        "{member}: nothing was removed; once the checkout is unlocked, {then}"
-    )))
 }
 
 /// The feature branch a workweave's deletion judges, and the branch it lands

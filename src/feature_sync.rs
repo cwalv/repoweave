@@ -341,7 +341,7 @@ pub fn run_sync(ctx: &WorkspaceContext, run: Run, output: OutputMode) -> anyhow:
         );
     }
     result?;
-    crate::sync::fail_on_refused_prunes(&members)
+    crate::sync::end_over_checkouts_left(&members)
 }
 
 fn take(

@@ -531,7 +531,7 @@ fn a_pull_that_merges_a_drop_says_which_clone_it_left_and_what_is_in_it() {
     let clone = weave.member().to_str().unwrap().replace('\\', "/");
     assert!(
         text.contains(&format!(
-            "{MEMBER}: its clone is left at {clone}\n    held nowhere else, as last fetched: 1 untracked file (scratch.txt)\n"
+            "{MEMBER}: its clone is left at {clone}\n    what keeps it, as last fetched: 1 untracked file (scratch.txt)\n"
         )),
         "{text}"
     );

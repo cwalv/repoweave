@@ -9,36 +9,36 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const APP: &str = "local/remotes/app";
-const LIB: &str = "local/remotes/lib";
-const PROJECT: &str = "projects/proj";
+pub(super) const APP: &str = "local/remotes/app";
+pub(super) const LIB: &str = "local/remotes/lib";
+pub(super) const PROJECT: &str = "projects/proj";
 
-struct Weave {
-    sb: Sandbox,
-    root: PathBuf,
+pub(super) struct Weave {
+    pub(super) sb: Sandbox,
+    pub(super) root: PathBuf,
     /// The folders tools are looked for in, where not those of the machine.
-    path: Option<OsString>,
+    pub(super) path: Option<OsString>,
 }
 
 /// A workweave of its own for one state.
-struct Seat<'a> {
-    of: &'a Weave,
-    name: &'static str,
-    dir: PathBuf,
+pub(super) struct Seat<'a> {
+    pub(super) of: &'a Weave,
+    pub(super) name: &'static str,
+    pub(super) dir: PathBuf,
 }
 
 /// One removal: how it ended, and what it said.
-struct Told {
-    exit: i32,
-    said: String,
+pub(super) struct Told {
+    pub(super) exit: i32,
+    pub(super) said: String,
 }
 
 impl Weave {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::seeded(Seed::default())
     }
 
-    fn seeded(seed: Seed) -> Self {
+    pub(super) fn seeded(seed: Seed) -> Self {
         let sb = Sandbox::new(seed.history("linear"));
         let root = sb.prepare_machine(Machine::A);
         let clone = sb.clone_command(Repo::Proj);
@@ -52,46 +52,46 @@ impl Weave {
         weave
     }
 
-    fn command(&self, at: &Path, args: &[&str]) -> Command {
+    pub(super) fn command(&self, at: &Path, args: &[&str]) -> Command {
         let mut command = self.sb.rwv_command(at, args);
         command.envs(self.path.iter().map(|path| ("PATH", path)));
         command
     }
 
-    fn rwv(&self, at: &Path, args: &[&str]) -> String {
+    pub(super) fn rwv(&self, at: &Path, args: &[&str]) -> String {
         let out = self.command(at, args).output().unwrap();
         let said = said(&out);
         assert!(out.status.success(), "rwv {args:?}:\n{said}");
         said
     }
 
-    fn git(&self, at: &Path, args: &[&str]) -> String {
+    pub(super) fn git(&self, at: &Path, args: &[&str]) -> String {
         self.sb.git_ok(at, args)
     }
 
     /// The weave's own clone of `repo`.
-    fn clone_of(&self, repo: &str) -> PathBuf {
+    pub(super) fn clone_of(&self, repo: &str) -> PathBuf {
         common::under(&self.root, repo)
     }
 
-    fn remote_of(&self, repo: Repo) -> PathBuf {
+    pub(super) fn remote_of(&self, repo: Repo) -> PathBuf {
         self.sb.remote_store(Remote::origin(repo))
     }
 
-    fn has_branch(&self, repo: &str, seat: &Seat) -> bool {
+    pub(super) fn has_branch(&self, repo: &str, seat: &Seat) -> bool {
         let named = format!("refs/heads/{}", seat.branch());
         let get = ["show-ref", "--verify", "-q", &named];
         self.sb.git(&self.clone_of(repo), &get).status.success()
     }
 
-    fn commit_in(&self, at: &Path, file: &str, text: &str) -> String {
+    pub(super) fn commit_in(&self, at: &Path, file: &str, text: &str) -> String {
         write(at, file, text);
         self.git(at, &["add", file]);
         self.git(at, &["commit", "-qm", file]);
         self.git(at, &["rev-parse", "HEAD"])
     }
 
-    fn cloned_elsewhere(&self, repo: Repo) -> PathBuf {
+    pub(super) fn cloned_elsewhere(&self, repo: Repo) -> PathBuf {
         let (from, at) = (self.remote_of(repo), self.sb.root.join("elsewhere"));
         let clone = ["clone", "-q", from.to_str().unwrap(), at.to_str().unwrap()];
         self.git(&self.sb.root, &clone);
@@ -99,7 +99,7 @@ impl Weave {
     }
 
     /// Somebody else's `branch` at the remote of `repo`.
-    fn pushed_elsewhere(&self, repo: Repo, branch: &str) {
+    pub(super) fn pushed_elsewhere(&self, repo: Repo, branch: &str) {
         let elsewhere = self.cloned_elsewhere(repo);
         self.git(&elsewhere, &["checkout", "-qb", branch]);
         self.commit_in(&elsewhere, "theirs", "theirs\n");
@@ -107,14 +107,14 @@ impl Weave {
     }
 
     /// A commit made in `clone` that its remote has.
-    fn publish_from(&self, clone: &Path) {
+    pub(super) fn publish_from(&self, clone: &Path) {
         self.commit_in(clone, "published", "published\n");
         let push = ["push", "-q", "origin", "HEAD:refs/heads/published"];
         self.git(clone, &push);
     }
 
     /// An ignored file, a hook and a config value in `clone`.
-    fn set_up(&self, clone: &Path) {
+    pub(super) fn set_up(&self, clone: &Path) {
         append(clone, ".git/info/exclude", ".env\n");
         write(clone, ".env", "secret\n");
         let hook = common::under(clone, ".git/hooks/pre-commit");
@@ -122,7 +122,7 @@ impl Weave {
         self.git(clone, &["config", "my.key", "value"]);
     }
 
-    fn seat(&self, name: &'static str) -> Seat<'_> {
+    pub(super) fn seat(&self, name: &'static str) -> Seat<'_> {
         self.rwv(&self.root, &["workweave", "create", name]);
         let dir = self.sb.workweave_container(Machine::A);
         let dir = dir.join(format!("proj--{name}"));
@@ -134,7 +134,7 @@ impl Weave {
     }
 
     /// `file` as a restore point `told` names has it.
-    fn kept_text(&self, told: &Told, file: &str) -> String {
+    pub(super) fn kept_text(&self, told: &Told, file: &str) -> String {
         let named = told.said.split("restore point ").skip(1);
         let mut named = named.filter_map(|after| after.split_whitespace().next());
         let read = |name: &str| {
@@ -148,7 +148,7 @@ impl Weave {
         found.unwrap_or_else(|| panic!("no {file} is kept:\n{}", told.said))
     }
 
-    fn told(&self, mut run: Command) -> Told {
+    pub(super) fn told(&self, mut run: Command) -> Told {
         let out = run.output().unwrap();
         Told {
             exit: out.status.code().unwrap(),
@@ -158,15 +158,15 @@ impl Weave {
 }
 
 impl Seat<'_> {
-    fn at(&self, repo: &str) -> PathBuf {
+    pub(super) fn at(&self, repo: &str) -> PathBuf {
         common::under(&self.dir, repo)
     }
 
-    fn branch(&self) -> String {
+    pub(super) fn branch(&self) -> String {
         format!("proj--{}", self.name)
     }
 
-    fn delete(&self, words: &[&str]) -> Told {
+    pub(super) fn delete(&self, words: &[&str]) -> Told {
         let args = [&["workweave", "delete", self.name][..], words].concat();
         self.of.told(self.of.command(&self.of.root, &args))
     }
@@ -178,19 +178,19 @@ impl Seat<'_> {
         self
     }
 
-    fn retire(&self) -> Told {
+    pub(super) fn retire(&self) -> Told {
         let args = ["land", "--retire"];
         self.of.told(self.of.command(&self.dir, &args))
     }
 
     /// A clone of `from` where the checkout of `repo` stood.
-    fn clone_instead(&self, repo: &str, from: &Path) -> PathBuf {
+    pub(super) fn clone_instead(&self, repo: &str, from: &Path) -> PathBuf {
         let at = self.at(repo);
         std::fs::remove_dir_all(&at).unwrap();
         self.clone_to(from, repo)
     }
 
-    fn clone_to(&self, from: &Path, to: &str) -> PathBuf {
+    pub(super) fn clone_to(&self, from: &Path, to: &str) -> PathBuf {
         let at = self.at(to);
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
         let (from, to) = (from.to_str().unwrap(), at.to_str().unwrap());
@@ -202,7 +202,7 @@ impl Seat<'_> {
 impl Told {
     /// How the run ended, and that it printed each of `says`.
     #[track_caller]
-    fn is(&self, exit: i32, says: &[&str]) -> &Self {
+    pub(super) fn is(&self, exit: i32, says: &[&str]) -> &Self {
         assert_eq!(self.exit, exit, "{}", self.said);
         for says in says {
             assert!(self.said.contains(says), "{says:?} in:\n{}", self.said);
@@ -211,7 +211,7 @@ impl Told {
     }
 
     /// The lines printed that bring back what was kept.
-    fn ways_back(&self) -> Vec<&str> {
+    pub(super) fn ways_back(&self) -> Vec<&str> {
         let lines = self.said.lines();
         lines
             .filter_map(|line| line.split("this brings it back: ").nth(1))
@@ -220,7 +220,7 @@ impl Told {
 
     /// It printed none of `what`.
     #[track_caller]
-    fn says_none_of(&self, what: &[&str]) -> &Self {
+    pub(super) fn says_none_of(&self, what: &[&str]) -> &Self {
         for what in what {
             assert!(!self.said.contains(what), "{what:?} in:\n{}", self.said);
         }
@@ -228,25 +228,25 @@ impl Told {
     }
 }
 
-fn said(out: &Output) -> String {
+pub(super) fn said(out: &Output) -> String {
     [&out.stdout, &out.stderr]
         .map(|text| String::from_utf8_lossy(text).into_owned())
         .concat()
 }
 
-fn write(at: &Path, file: &str, text: &str) {
+pub(super) fn write(at: &Path, file: &str, text: &str) {
     let file = common::under(at, file);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(file, text).unwrap();
 }
 
-fn append(at: &Path, file: &str, text: &str) {
+pub(super) fn append(at: &Path, file: &str, text: &str) {
     let file = common::under(at, file);
     let had = std::fs::read_to_string(&file).unwrap();
     std::fs::write(file, had + text).unwrap();
 }
 
-fn link(to: &Path, at: &Path, kind: LinkTarget) {
+pub(super) fn link(to: &Path, at: &Path, kind: LinkTarget) {
     repoweave::symlink::create(to, at, kind).unwrap();
 }
 

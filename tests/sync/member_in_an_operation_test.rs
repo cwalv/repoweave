@@ -1,4 +1,4 @@
-//! The verbs that only record, protect or remove a member's checkout are held
+//! The verbs that only record or protect a member's checkout are held
 //! by the edits it holds, never by a VCS operation in progress there: one that
 //! left no edits does not stop them, and one that did is judged as edits, with
 //! the choices edits have.
@@ -13,11 +13,7 @@ use repoweave::diagnosis::State;
 
 const LIB: &str = "github/acme/lib";
 
-const VERBS: [&[&str]; 3] = [
-    &["lock"],
-    &["member", "set-role", LIB, "reference"],
-    &["member", "remove", LIB, "--delete"],
-];
+const VERBS: [&[&str]; 2] = [&["lock"], &["member", "set-role", LIB, "reference"]];
 
 fn weave() -> PushWorkspace {
     common::build_workspace("p", &[(LIB, "owned")])

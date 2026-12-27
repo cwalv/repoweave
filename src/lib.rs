@@ -173,6 +173,7 @@ pub mod landing_claim;
 pub mod left_clone;
 pub(crate) mod lineage;
 pub(crate) mod liveness;
+pub(crate) mod member_removal;
 #[cfg(test)]
 pub(crate) mod test_env;
 #[cfg(test)]
