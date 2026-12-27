@@ -6,10 +6,34 @@ claim that nothing changed in them.
 
 ## Unreleased
 
-### Upgrade: from 0.28.4 to this release
+### Upgrade: from 0.28.4 to 0.29.0
 
-1. **Scripts that run `rwv lock` or `rwv update --remote`.** A pin set with `rwv member pin` to another commit than the one checked out now stays, and each run names it and exits 3 while the checkout is elsewhere. Earlier releases recorded every such pin alike, so one that only recorded what was checked out counts too, once: type `rwv member pin <member> HEAD --commit` for each member whose pin should follow its checkout again. `rwv lock` also refuses an `rwv.lock` that does not parse, where it wrote a new one without pins, and, in a workweave, a pin from a full clone, a link or another clone's checkout in a member's place.
-2. **All who push a project should upgrade together.** A lock commit can now record that nobody can say who set a pin, and `rwv push` of an earlier release takes that record for a pin set by name.
+What a script or a colleague notices, one line each. The entries below say more.
+
+**All who push a project upgrade together.** A lock commit can now record that nobody can say who set a pin, and `rwv push` of an earlier release takes that record for a pin set by name.
+
+**Once after the upgrade:** type `rwv member pin <member> HEAD --commit` for each member you ever pinned with `rwv member pin` whose pin should follow its checkout again. Earlier releases recorded every such pin alike, so all of them count as set by name now.
+
+**The exit status is another:**
+
+- `rwv lock` and `rwv update --remote`: 3 where a pin you set by name stays and its checkout is at another commit; it was 0, and the pin moved.
+- `rwv land --retire`: 3 where the landing is done and the workweave stays; it was 1, and the operation waited for `rwv land --continue`.
+- `rwv workweave delete`: 3 where a branch stays because others land into it or another checkout is on it, and the rest is gone; it was 1, and nothing was.
+- `rwv restore-point restore -- <path>`: 1 over a name that neither the restore point nor the repo has; it was 0, and nothing came back.
+
+**A flag is gone:**
+
+- `rwv land --continue` takes no `--discard-unlanded`, `--discard-unpublished` or `--discard-unrecognized`. Run the `rwv workweave delete` line that the landing prints, which takes them.
+
+**A command refuses, exit 1, where it went on:**
+
+- `rwv lock`: over an `rwv.lock` that does not parse.
+- `rwv lock` and `rwv update --remote`, where the pin would move: over a full clone, a link or another clone's checkout in a member's place, and over a checkout with a stopped operation.
+- `rwv lock --commit`: during a `git bisect` in the project repo.
+- `rwv workweave delete`, and `rwv land --retire` before or after it lands: over an edit hidden from git, a checkout locked with `git worktree lock`, a member's folder without its `.git`, something that can't be read, and a clone or submodule whose commits may be the last copy.
+- `rwv abort`, `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift`: over a repository of yours that stands where a file has to go.
+
+**In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`.
 
 ### Fixed: rwv holds its git settings against `git -c` as well
 
