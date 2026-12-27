@@ -172,6 +172,8 @@ pub(crate) fn set_up(
             }
             (Some(declared), None) => {
                 let mut working = None;
+                let path = crate::path_spelling::weave_relative(&declared.file);
+                crate::lock::keep_marked_where_alone(vcs, views, dir, &path)?;
                 migrated.committed = crate::repin::commit_after_writing(
                     vcs,
                     views,

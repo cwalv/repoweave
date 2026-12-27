@@ -91,19 +91,6 @@ fn root_links(ws: &Path) -> BTreeMap<String, PathBuf> {
         .collect()
 }
 
-/// The refusal's route line is the one line naming a token, and it is last.
-fn assert_routes_to(stderr: &str, token: &str) {
-    let routes: Vec<&str> = stderr
-        .lines()
-        .filter_map(|l| l.strip_prefix("rwv explain "))
-        .collect();
-    assert_eq!(routes, vec![token], "stderr was:\n{stderr}");
-    assert!(
-        stderr.ends_with(&format!("\n\nrwv explain {token}\n")),
-        "the route line must be the last line, after a blank one, stderr was:\n{stderr}"
-    );
-}
-
 fn add(ws: &Path, url: &str) -> std::process::Output {
     common::rwv()
         .args(["member", "add", url])
@@ -154,55 +141,6 @@ fn an_add_refused_by_activation_leaves_the_project_as_it_was() {
 }
 
 #[test]
-fn an_add_stopped_by_a_surfacing_occupant_moves_no_link_and_lands_nothing() {
-    // A directory where the new member's lock link belongs: something no
-    // verb may take over, unlike a lock file a tool left there.
-    let (tmp, ws) = weave();
-    let plain = origin_with(&tmp.path().join("origin/acme/plain.git"), &[]);
-    let added = add(&ws, &plain);
-    assert!(
-        added.status.success(),
-        "fixture add: {}",
-        String::from_utf8_lossy(&added.stderr)
-    );
-    let crate_url = origin_with(
-        &tmp.path().join("origin/acme/server.git"),
-        &[
-            (
-                "Cargo.toml",
-                "[package]\nname = \"server\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-            ),
-            ("src/lib.rs", ""),
-        ],
-    );
-    std::fs::create_dir(ws.join("Cargo.lock")).unwrap();
-    std::fs::write(ws.join("Cargo.lock/mine"), "# not rwv's\n").unwrap();
-    let project = ws.join("projects/demo");
-    let project_before = tree(&project);
-    let links_before = root_links(&ws);
-    assert!(
-        !links_before.is_empty(),
-        "fixture: the first add must have surfaced something for this to guard"
-    );
-
-    let out = add(&ws, &crate_url);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-
-    assert!(!out.status.success(), "the add must refuse: {stderr}");
-    assert!(
-        stderr.contains("Cargo.lock") && stderr.contains("rwv.toml is unchanged"),
-        "the refusal must name the occupant and say nothing landed: {stderr}"
-    );
-    assert_routes_to(&stderr, "surfacing-path-occupied");
-    assert_eq!(tree(&project), project_before);
-    assert_eq!(root_links(&ws), links_before);
-    assert_eq!(
-        std::fs::read_to_string(ws.join("Cargo.lock/mine")).unwrap(),
-        "# not rwv's\n"
-    );
-}
-
-#[test]
 fn re_running_add_for_a_registered_repo_repairs_its_surfacing() {
     let (tmp, ws) = weave();
     let url = origin_with(&tmp.path().join("origin/acme/plain.git"), &[]);
@@ -248,15 +186,8 @@ fn a_remove_refused_by_activation_leaves_the_project_and_the_clone() {
         "fixture add: {}",
         String::from_utf8_lossy(&added.stderr)
     );
-    let surfaced = root_links(&ws);
-    let occupied = surfaced
-        .keys()
-        .next()
-        .expect("fixture: the add must have surfaced a link to occupy")
-        .clone();
-    std::fs::remove_file(ws.join(&occupied)).unwrap();
-    std::fs::write(ws.join(&occupied), "mine\n").unwrap();
     let project = ws.join("projects/demo");
+    std::fs::write(project.join("demo.code-workspace"), "{\n").unwrap();
     let project_before = tree(&project);
     let clone = ws.join("local/acme/plain");
     assert!(clone.is_dir(), "fixture: the add must have cloned");
@@ -275,54 +206,36 @@ fn a_remove_refused_by_activation_leaves_the_project_and_the_clone() {
 }
 
 #[test]
-fn an_add_stopped_by_a_foreign_symlink_goes_through_once_the_path_the_refusal_names_is_removed() {
+fn an_add_goes_through_beside_a_persons_link_and_makes_its_own_once_that_is_gone() {
     let (tmp, ws) = weave();
-    let plain = origin_with(&tmp.path().join("origin/acme/plain.git"), &[]);
-    assert!(add(&ws, &plain).status.success(), "fixture add");
-    let crate_url = origin_with(
-        &tmp.path().join("origin/acme/server.git"),
-        &[
-            (
-                "Cargo.toml",
-                "[package]\nname = \"server\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-            ),
-            ("src/lib.rs", ""),
-        ],
-    );
-    let elsewhere = tmp.path().join("elsewhere.lock");
-    std::fs::write(&elsewhere, "# not rwv's\n").unwrap();
-    repoweave::symlink::create(
-        &elsewhere,
-        &ws.join("Cargo.lock"),
-        repoweave::symlink::LinkTarget::File,
-    )
-    .unwrap();
+    let url = origin_with(&tmp.path().join("origin/acme/plain.git"), &[]);
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::write(&elsewhere, "mine\n").unwrap();
+    let link = ws.join("demo.code-workspace");
+    let of_rwvs = std::fs::read_link(&link).unwrap();
+    std::fs::remove_file(&link).unwrap();
+    let file = repoweave::symlink::LinkTarget::File;
+    repoweave::symlink::create(&elsewhere, &link, file).unwrap();
 
-    let refused = add(&ws, &crate_url);
-    let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
-    assert!(!refused.status.success(), "{stderr}");
-    assert_routes_to(&stderr, "surfacing-path-occupied");
-    let named = stderr
-        .split("already at ")
-        .nth(1)
-        .and_then(|rest| rest.split(" (a symlink to ").next())
-        .unwrap_or_else(|| panic!("the refusal names the occupied path:\n{stderr}"));
-    assert_eq!(Path::new(named), ws.join("Cargo.lock"), "{stderr}");
-    std::fs::remove_file(named).unwrap();
+    let added = add(&ws, &url);
 
-    let again = add(&ws, &crate_url);
-
+    let said = String::from_utf8_lossy(&added.stderr).into_owned();
+    assert_eq!(added.status.code(), Some(3), "{said}");
     assert!(
-        again.status.success(),
+        said.contains("`demo.code-workspace` is not linked: "),
+        "{said}"
+    );
+    assert_eq!(std::fs::read_link(&link).unwrap(), elsewhere);
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "mine\n");
+
+    std::fs::remove_file(&link).unwrap();
+    let mut said = said.split('`');
+    let advised = said.find(|said| said.starts_with("rwv ")).unwrap();
+    let made = common::run_advised(advised, &ws);
+    assert!(
+        made.status.success(),
         "{}",
-        String::from_utf8_lossy(&again.stderr)
+        String::from_utf8_lossy(&made.stderr)
     );
-    assert_eq!(
-        std::fs::read_link(ws.join("Cargo.lock")).unwrap(),
-        PathBuf::from("projects/demo/Cargo.lock")
-    );
-    assert_eq!(
-        std::fs::read_to_string(&elsewhere).unwrap(),
-        "# not rwv's\n"
-    );
+    assert_eq!(std::fs::read_link(&link).unwrap(), of_rwvs);
 }

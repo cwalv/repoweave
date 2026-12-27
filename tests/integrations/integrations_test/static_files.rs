@@ -482,6 +482,8 @@ fn s6_static_files_2_deactivate_owner_scoped_symlink_removal() {
     )
     .unwrap();
 
+    std::fs::write(root.join(".rwv-active"), "test-project\n").unwrap();
+
     // A workweave.link: an absolute link at a name the removal set also
     // names. Only the target shape distinguishes it.
     let foreign_target = source_weave.path().join("turbo.json");

@@ -551,22 +551,17 @@ fn remove_refuses_a_path_that_holds_nothing() {
     );
 }
 
-/// Put a directory where `workspace`'s surfaced `Cargo.lock` link belongs,
-/// which no regeneration may take over, so the next add refuses before its
-/// install hooks.
-fn occupy_cargo_lock(workspace: &Path) {
-    let link = workspace.join("Cargo.lock");
-    assert!(
-        link.symlink_metadata().unwrap().is_symlink(),
-        "fixture: the weave surfaces a Cargo.lock link"
-    );
-    std::fs::remove_file(&link).unwrap();
-    std::fs::create_dir(&link).unwrap();
-    std::fs::write(link.join("mine"), "# not rwv's\n").unwrap();
+/// A `Cargo.toml` no regeneration can write its part of, so the next add
+/// refuses before its install hooks.
+fn break_cargo_toml(workspace: &Path) {
+    let file = workspace.join("projects/demo/Cargo.toml");
+    std::fs::rename(&file, file.with_extension("whole")).unwrap();
+    std::fs::write(&file, "[workspace\n").unwrap();
 }
 
-fn vacate_cargo_lock(workspace: &Path) {
-    std::fs::remove_dir_all(workspace.join("Cargo.lock")).unwrap();
+fn mend_cargo_toml(workspace: &Path) {
+    let file = workspace.join("projects/demo/Cargo.toml");
+    std::fs::rename(file.with_extension("whole"), &file).unwrap();
 }
 
 fn refused(args: &[&str], workspace: &Path) -> String {
@@ -577,12 +572,6 @@ fn refused(args: &[&str], workspace: &Path) -> String {
         "`rwv {}` must refuse; {stderr}",
         args.join(" ")
     );
-    assert!(
-        stderr
-            .trim_end()
-            .ends_with("rwv explain surfacing-path-occupied"),
-        "{stderr}"
-    );
     stderr
 }
 
@@ -591,7 +580,7 @@ fn a_refused_url_add_names_the_clone_it_keeps_and_the_command_that_removes_it() 
     let weave = Weave::new();
     let beta_url = weave.origin("beta");
     let beta = placed("beta");
-    occupy_cargo_lock(&weave.ws);
+    break_cargo_toml(&weave.ws);
 
     let stderr = refused(&["member", "add", &beta_url], &weave.ws);
 
@@ -609,7 +598,7 @@ fn a_refused_url_add_names_the_clone_it_keeps_and_the_command_that_removes_it() 
         "{stderr}"
     );
 
-    vacate_cargo_lock(&weave.ws);
+    mend_cargo_toml(&weave.ws);
     succeed(&["member", "remove", &beta, "--delete"], &weave.ws);
     assert!(!clone.exists(), "the named command removes what was named");
 }
@@ -662,7 +651,7 @@ fn a_refused_url_add_in_a_workweave_names_its_worktree_and_its_clone() {
     let workweave = weave.workweave("feat");
     let beta_url = weave.origin("beta");
     let beta = placed("beta");
-    occupy_cargo_lock(&workweave);
+    break_cargo_toml(&workweave);
 
     let stderr = refused(&["member", "add", &beta_url], &workweave);
 
@@ -683,7 +672,7 @@ fn a_refused_url_add_in_a_workweave_names_its_worktree_and_its_clone() {
         "{stderr}"
     );
 
-    vacate_cargo_lock(&workweave);
+    mend_cargo_toml(&workweave);
     succeed(&["member", "remove", &beta, "--delete"], &workweave);
     assert!(!worktree.exists());
     succeed(&["member", "remove", &beta, "--delete"], &weave.ws);
@@ -742,7 +731,7 @@ fn a_refused_adopt_in_a_workweave_names_only_the_worktree_it_made() {
         &weave.ws,
         &["clone", "-q", &beta_url, clone.to_str().unwrap()],
     );
-    occupy_cargo_lock(&workweave);
+    break_cargo_toml(&workweave);
 
     let stderr = refused(&["member", "add", "--adopt", &beta], &workweave);
 
@@ -770,7 +759,7 @@ fn a_refused_url_add_over_an_existing_clone_names_nothing() {
         &weave.ws,
         &["clone", "-q", &beta_url, clone.to_str().unwrap()],
     );
-    occupy_cargo_lock(&weave.ws);
+    break_cargo_toml(&weave.ws);
 
     let stderr = refused(&["member", "add", &beta_url], &weave.ws);
 
@@ -784,7 +773,7 @@ fn a_refused_add_new_takes_back_its_upstream_and_its_member() {
     let root = weave.tmp.path().join("upstreams");
     std::fs::create_dir_all(&root).unwrap();
     let root_param = format!("root={}", root.display());
-    occupy_cargo_lock(&weave.ws);
+    break_cargo_toml(&weave.ws);
 
     let stderr = refused(
         &[
@@ -966,13 +955,13 @@ fn a_url_add_refused_before_its_hooks_converges_on_a_rerun_reusing_its_checkouts
     let workweave = weave.workweave("feat");
     let beta_url = weave.origin("beta");
     let beta = placed("beta");
-    occupy_cargo_lock(&workweave);
+    break_cargo_toml(&workweave);
     refused(&["member", "add", &beta_url], &workweave);
     let clone = weave.ws.join(&beta);
     let worktree = workweave.join(&beta);
     std::fs::write(clone.join("kept-clone"), "").unwrap();
     std::fs::write(worktree.join("kept-worktree"), "").unwrap();
-    vacate_cargo_lock(&workweave);
+    mend_cargo_toml(&workweave);
 
     let out = succeed(&["member", "add", &beta_url], &workweave);
 

@@ -169,14 +169,23 @@ fn doctor_json_carries_where_the_files_stand_and_how_far_the_branch_moved() {
 }
 
 #[test]
-fn status_counts_no_edit_where_the_branch_moved_without_its_files() {
+fn status_names_a_branch_moved_without_its_files_and_brings_none_along() {
     let tmp = common::tempdir().unwrap();
     let weave = moved_in_place(tmp.path());
-    rwv(&weave.root)
-        .arg("status")
-        .assert()
-        .stdout(predicate::str::contains("marked for commit").not());
-    caught_up(&weave);
+    let stood = || {
+        let index = std::fs::read(weave.server.join(".git/index")).unwrap();
+        let log = std::fs::read(weave.server.join(".git/logs/HEAD")).unwrap();
+        let file = std::fs::read_to_string(weave.server.join("a.txt")).unwrap();
+        (index, log, file, weave.server.join("b.txt").exists())
+    };
+    let before = stood();
+    let out = rwv(&weave.root).arg("status").assert().success();
+    let said = common::cli::describe(out.get_output());
+    for named in ["drift left in place", "a.txt", "b.txt", "rwv doctor --fix"] {
+        assert!(said.contains(named), "{named}: {said}");
+    }
+    assert!(!said.contains("marked for commit"), "{said}");
+    assert!(stood() == before, "{said}");
 }
 
 #[test]

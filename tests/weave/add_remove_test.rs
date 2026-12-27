@@ -470,6 +470,7 @@ fn assert_relative_root_lands_in_lab(
     root: &str,
     lab: &Path,
     manifest_dir: &Path,
+    exits: i32,
 ) {
     rwv()
         .args(global_args)
@@ -487,7 +488,7 @@ fn assert_relative_root_lands_in_lab(
         ])
         .current_dir(cwd)
         .assert()
-        .success();
+        .code(exits);
     let upstream = lab.join("acme").join("fresh");
     assert_eq!(
         common::git_in(&upstream, &["config", "--get", "core.bare"]),
@@ -520,6 +521,7 @@ fn add_new_relative_root_resolves_against_the_invocation_directory() {
         "../../../lab",
         &lab,
         &project_dir,
+        0,
     );
 }
 
@@ -540,11 +542,14 @@ fn add_new_relative_root_resolves_against_the_cwd_override() {
         "../../../lab",
         &lab,
         &project_dir,
+        0,
     );
 }
 
 /// `-w` addresses the workweave as `-C` would its directory, so a relative
 /// root resolves against the workweave, not the process cwd or the primary.
+/// It exits 3: a repo without a commit gets no checkout there yet, and the
+/// managed files wait for it.
 #[test]
 fn add_new_relative_root_resolves_against_the_addressed_workweave() {
     let tmp = common::tempdir().unwrap();
@@ -573,6 +578,7 @@ fn add_new_relative_root_resolves_against_the_addressed_workweave() {
         "../../lab",
         &lab,
         &seat.join("projects").join("test-project"),
+        3,
     );
 }
 

@@ -1553,60 +1553,6 @@ impl GoWorkDoc {
             vec![header.strip_prefix("use ").unwrap_or("").trim().to_string()]
         }
     }
-
-    /// Insert the marker line above an existing `use (…)` block, if one
-    /// exists and is not already marked. No-op otherwise.
-    ///
-    /// For the PRIMARY (go-tool) activation path: `go work use` writes the
-    /// `use` block itself, so the marker has to be injected into
-    /// already-on-disk text after the fact rather than riding
-    /// `set_owned`/`serialize`'s `pending_use` injection (the FALLBACK
-    /// path's route, which never runs here).
-    ///
-    /// `go work use` treats a comment immediately above a single-entry
-    /// `use <path>` line as that entry's own doc comment: folding a second
-    /// path into a factored `use (…)` block carries the comment inside the
-    /// parens, attached to the first entry, rather than leaving it above the
-    /// block. Measured directly against the go1.25 toolchain. Dropping any
-    /// copy that ends up strictly inside the block before checking for one
-    /// above it is what keeps this idempotent on a file the bug already
-    /// doubled.
-    pub(crate) fn strip_interior_marker(&mut self) {
-        let Some((start, end, _)) = Self::locate_use_block(&self.text) else {
-            return;
-        };
-        let trailing_newline = self.text.ends_with('\n');
-        let lines: Vec<&str> = self.text.lines().collect();
-        let kept: Vec<&str> = lines
-            .iter()
-            .enumerate()
-            .filter(|(i, line)| !(*i > start && *i < end && line.trim() == GO_MARKER_LINE))
-            .map(|(_, line)| *line)
-            .collect();
-        let mut out = kept.join("\n");
-        if trailing_newline && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        self.text = out;
-    }
-
-    pub(crate) fn ensure_marker(&mut self) {
-        self.strip_interior_marker();
-        let Some((start, _, marker_idx)) = Self::locate_use_block(&self.text) else {
-            return;
-        };
-        if marker_idx.is_some() {
-            return;
-        }
-        let mut lines: Vec<&str> = self.text.lines().collect();
-        lines.insert(start, GO_MARKER_LINE);
-        let trailing_newline = self.text.ends_with('\n');
-        let mut out = lines.join("\n");
-        if trailing_newline || !out.ends_with('\n') {
-            out.push('\n');
-        }
-        self.text = out;
-    }
 }
 
 impl ManagedDoc for GoWorkDoc {
@@ -3119,39 +3065,6 @@ replace example.com/legacy => ./vendor/legacy
         fn current_uses_empty_without_a_use_block() {
             let doc = GoWorkDoc::parse("go 1.26\n").unwrap();
             assert!(doc.current_uses().is_empty());
-        }
-
-        #[test]
-        fn ensure_marker_inserts_above_an_unmarked_use_block() {
-            let mut doc = GoWorkDoc::parse("go 1.26\n\nuse (\n\t./a\n)\n").unwrap();
-            doc.ensure_marker();
-            let text = doc.serialize().unwrap();
-            assert!(text.contains(GO_MARKER_LINE), "marker inserted: {text}");
-            assert!(text.contains("./a"), "use block preserved: {text}");
-        }
-
-        #[test]
-        fn ensure_marker_is_a_noop_when_already_marked() {
-            let seed = format!("go 1.26\n\n{GO_MARKER_LINE}\nuse (\n\t./a\n)\n");
-            let mut doc = GoWorkDoc::parse(&seed).unwrap();
-            doc.ensure_marker();
-            assert_eq!(
-                doc.serialize().unwrap(),
-                seed,
-                "must not double-insert the marker"
-            );
-        }
-
-        #[test]
-        fn ensure_marker_is_a_noop_without_a_use_block() {
-            let seed = "go 1.26\n\nreplace example.com/legacy => ./vendor/legacy\n";
-            let mut doc = GoWorkDoc::parse(seed).unwrap();
-            doc.ensure_marker();
-            assert_eq!(
-                doc.serialize().unwrap(),
-                seed,
-                "nothing to attach the marker above"
-            );
         }
     }
 

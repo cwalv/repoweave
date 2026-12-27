@@ -1048,7 +1048,7 @@ impl State {
                 name: "drift left in place",
                 means: "the checkout's branch moved without its files, by a move made in another checkout or by a bare ref update in this one, and the \
                         refresh that brings it to its commit wrote none of these paths, listed, \
-                        for the reason named: a path changed after it was read or something \
+                        for `rwv status` writes nothing, or for the reason named: a path changed after it was read or something \
                         on disk was in the way, the branch moved again, the checkout holds \
                         unresolved conflicts, or the write failed. They still hold the old \
                         tip's content, so committing them would record the move's reverse. \

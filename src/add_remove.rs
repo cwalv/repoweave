@@ -253,13 +253,10 @@ pub(crate) fn settle_manifest_and_lock(
     let missing = missing_active_members(root, manifest.iter_entries());
     if stripped.is_ok() && !missing.is_empty() {
         eprintln!(
-            "warning: {} member repo(s) not on disk; managed files left unchanged:",
-            missing.len()
+            "[warning] core: each managed file is {}",
+            crate::integration_runner::left_without(root, &missing)
         );
-        for path in &missing {
-            eprintln!("  - {path}");
-        }
-        eprintln!("run `rwv update` to materialize them, then `rwv doctor --fix` to regenerate.");
+        crate::exit_status::something_stays();
         return Ok(made);
     }
 

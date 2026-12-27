@@ -824,8 +824,7 @@ fn write_shim(bin_dir: &Path, name: &str, log: &Path, body: &str) {
 /// This is the per-ecosystem audit as an assertion rather than a reading: every
 /// invocation is matched against the list, so an integration that starts
 /// shelling out to something new fails here until someone decides whether the
-/// new command can move a pin. `go work use` is on the list because it edits
-/// membership without resolving anything; `go get`, `go mod tidy`,
+/// new command can move a pin. `go get`, `go mod tidy`,
 /// `npm update`, `pnpm update`, `uv lock --upgrade` and a `cargo
 /// generate-lockfile` over an existing lock are the shapes it exists to keep
 /// out.
@@ -901,17 +900,7 @@ fn audit_hooked_activation(node: &str, node_integrations: &str) {
     write_shim(&bin, "pnpm", &log, "[ \"$1\" = --version ] && echo 99.0.0");
     write_shim(&bin, "uv", &log, "");
     write_shim(&bin, "gita", &log, "");
-    // `go work` authors the file the go integration owns, so its shim has to
-    // leave one behind or activation fails for a reason unrelated to argv.
-    write_shim(
-        &bin,
-        "go",
-        &log,
-        "case \"$*\" in \
-         'work init') printf 'go 1.21\\n' > go.work ;; \
-         'work use '*) printf 'use %s\\n' \"${3}\" >> go.work ;; \
-         esac",
-    );
+    write_shim(&bin, "go", &log, "");
 
     let path = format!(
         "{}:{}",
@@ -965,7 +954,6 @@ fn audit_hooked_activation(node: &str, node_integrations: &str) {
             || call == "pnpm install"
             || call == "pnpm --version"
             || call == "uv sync"
-            || call.starts_with("go work ")
             || call == "gita"
     };
     let unexpected: Vec<&String> = invocations.iter().filter(|c| !allowed(c)).collect();
@@ -981,55 +969,6 @@ fn audit_hooked_activation(node: &str, node_integrations: &str) {
             "{tool} should have been reached by this activation:\n{invocations:#?}\n{report}"
         );
     }
-}
-
-/// go materializes membership and nothing else: `go work use` records which
-/// modules are in the workspace and resolves no version, so a go activation
-/// leaves no `go.work.sum` behind to have pinned anything in.
-#[test]
-fn go_activation_records_membership_without_resolving() {
-    if common::skip_without_tool("go") {
-        return;
-    }
-
-    let tmp = common::tempdir().unwrap();
-    let root = tmp.path().to_path_buf();
-    let project_dir = root.join("projects/test-project");
-    std::fs::create_dir_all(root.join("projects/test-project")).unwrap();
-    write_file(
-        &root,
-        "github/acme/server/go.mod",
-        "module example.com/server\n\ngo 1.21\n",
-    );
-
-    let manifest = make_manifest(&[("github/acme/server", Role::Owned)]);
-    let project = ProjectName::new("test-project").unwrap();
-    let config = IntegrationConfig::default();
-    let cache = HashMap::new();
-    let session = WorkspaceSession::new(&root);
-    let base = IntegrationContextBase::new(&session, &project, &cache, None);
-    let ctx = base.build_context(&config, &manifest);
-
-    let integration = repoweave::integrations::GoWork;
-    integration
-        .activate(&ctx)
-        .expect("go activation should succeed");
-    integration
-        .activate_hook(&ctx)
-        .expect("go hook should succeed");
-
-    assert!(
-        project_dir.join("go.work").exists(),
-        "go activation should record membership in go.work"
-    );
-    assert!(
-        !project_dir.join("go.work.sum").exists(),
-        "go activation must not resolve module versions"
-    );
-    assert!(
-        !root.join("github/acme/server/go.sum").exists(),
-        "go activation must not resolve the member's module versions either"
-    );
 }
 
 /// gita's activation writes its own CSV inventory and runs no ecosystem tool,

@@ -82,8 +82,9 @@ fetched:
   `rwv update` accepts it; `rwv branch set-mode` restores the old value. Like
   the `aligned for` line, it prints only without `--role` or `--repo`.
 - One `edits` line for each member that is mid-operation, set back, or holds
-  drift its checkout carries, with that state's choices. Such a member gets no
-  `alignment` or `pin` line.
+  drift its checkout carries, with that state's choices. `status` writes
+  nothing, so files a moved branch left behind stay as they are. Such a member
+  gets no `alignment` or `pin` line.
 - One `pin` line for each other member whose HEAD is not at the commit the lock
   pins for it, with that state's choices: `none` (the lock has no entry for it),
   `unreachable`, `not on declared branch`, `behind`, `diverged` (which may offer

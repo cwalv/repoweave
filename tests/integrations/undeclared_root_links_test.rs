@@ -412,11 +412,9 @@ fn a_link_into_the_project_at_a_mismatched_tail_is_never_touched() {
 
 /// Conjunct 3 — it resolves into the project the root presents.
 ///
-/// A link into ANOTHER project is the existing foreign-shared-name sweeper's
-/// remit. The two must partition rather than overlap, so this one asserts the
-/// new predicate does not claim it.
+/// A link into another project that rwv has no record of is a person's.
 #[test]
-fn a_link_into_another_project_is_left_to_the_existing_sweeper() {
+fn a_link_of_a_persons_into_another_project_stays_and_is_named() {
     let (_tmp, ws) = weave_with_dropped_links();
     let other = ws.join("projects/beta");
     std::fs::create_dir_all(&other).unwrap();
@@ -432,11 +430,9 @@ fn a_link_into_another_project_is_left_to_the_existing_sweeper() {
     let out = rwv_output(&ws, &["materialize", "--remove-undeclared-links"]);
 
     assert_the_sweep_actually_ran(&ws, &out);
-    assert!(
-        !out.contains("BETA.md"),
-        "a link into another project is not this predicate's business; the \
-         foreign-shared-name rule owns it:\n{out}"
-    );
+    assert!(link_exists(&ws, "BETA.md"), "{out}");
+    let named = "`BETA.md` leads into project `beta`";
+    assert!(out.contains(named), "{out}");
 }
 
 /// Conjunct 4 — the name is not declared.

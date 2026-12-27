@@ -198,11 +198,6 @@ fn a_lock_written_where_its_link_was_missing_is_adopted_by_the_next_intent_verb(
     let add = weave.rwv(&["member", "add", &plain]);
 
     assert!(add.status.success(), "{}", stderr_of(&add));
-    assert!(
-        !stderr_of(&add).contains("surfacing-path-occupied"),
-        "{}",
-        stderr_of(&add)
-    );
     assert_eq!(
         weave.project_file("Cargo.lock").as_deref(),
         Some("version = 4\n# regenerated\n")

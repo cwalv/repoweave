@@ -170,25 +170,6 @@ fn deactivation_noop_when_no_marker() {
     assert!(root.join("go.work").exists());
 }
 
-#[cfg(unix)]
-#[test]
-fn check_warns_when_go_not_on_path() {
-    let absent = doctor_json_on_tool_only_path(
-        "go-work",
-        "github/acme/server/go.mod",
-        "module github.com/acme/server\n\ngo 1.20\n",
-        &[],
-    );
-    let present = doctor_json_on_tool_only_path(
-        "go-work",
-        "github/acme/server/go.mod",
-        "module github.com/acme/server\n\ngo 1.20\n",
-        &["go"],
-    );
-
-    tool_missing_fires_then_clears(&absent, &present, "go-work", "go");
-}
-
 // -----------------------------------------------------------------------
 // go-work — RED scenarios (turned green by C11)
 // -----------------------------------------------------------------------

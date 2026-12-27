@@ -1316,15 +1316,43 @@ impl JudgedCheckout {
             Some(held) if held.judged_state() != State::EditsMidOperation => Some(held),
             _ => self.held_after_refresh(vcs, views, &view, Counting::Tracked)?,
         };
-        Ok(held.filter(|held| {
-            matches!(
-                held.judged_state(),
-                State::EditsMovedAndEdited
-                    | State::EditsDriftLeftInPlace
-                    | State::EditsSetBack
-                    | State::EditsUnresolved
-            )
-        }))
+        Ok(held.filter(Self::is_no_edit))
+    }
+
+    fn is_no_edit(held: &Judging) -> bool {
+        matches!(
+            held.judged_state(),
+            State::EditsMovedAndEdited
+                | State::EditsDriftLeftInPlace
+                | State::EditsSetBack
+                | State::EditsUnresolved
+        )
+    }
+
+    /// [`JudgedCheckout::held_by_drift`] for a verb that writes nothing: drift
+    /// it could refresh is told, and stands.
+    pub fn standing_drift(
+        &self,
+        vcs: &dyn Vcs,
+        views: &Views,
+    ) -> Result<Option<Judging>, VcsError> {
+        if views.checkout(vcs, &self.dir)?.on.commit().is_none() {
+            return Ok(None);
+        }
+        let now = self.read(vcs, views, Counting::Tracked)?;
+        let held = match now.refreshable() {
+            Some(drift) => Some(
+                self.placed(
+                    State::EditsDriftLeftInPlace
+                        .of(&self.repo)
+                        .subject(drift.moved())
+                        .listing(drift.stale())
+                        .only_forms(&[Form::DriftRefreshAgain]),
+                ),
+            ),
+            None => now.held(vcs, views)?,
+        };
+        Ok(held.filter(Self::is_no_edit))
     }
 
     /// What it holds, for a verb that judges many checkouts before it writes

@@ -354,7 +354,8 @@ pub(crate) fn commit(
         taken.push(whole(LockFile::FILE_NAME, was, text, marked));
         lock = Some(now);
     }
-    crate::lock::keep_marked(vcs, views, change.project, dir, &unread)?;
+    let label = crate::workspace::project_rel_path(change.project);
+    crate::lock::keep_marked(vcs, views, label, dir, &unread)?;
 
     if change.edit_manifest.is_some() {
         let session = WorkspaceSession::new(change.root);

@@ -182,9 +182,9 @@ is *when* it authors them. In brief:
 | `rwv doctor` / `rwv doctor --fix` | Report Axis-2 content drift **and** Axis-1 surfacing gaps; `--fix` regenerates content, commits what it rewrote (one commit per project repo naming the findings; a file also holding the operator's edits is left uncommitted and named), and re-surfaces symlinks |
 
 rwv writes the regenerated files into the project directory, and an authoring verb commits them with the manifest change it made, leaving every other uncommitted edit where it is. An ecosystem lockfile goes into that commit where the verb ran the tool in the same run, the file stood before as committed or as `rwv` last wrote it, and the region the tool read is the committed one; otherwise it stays uncommitted and is named. `rwv integration set` and `set-enabled` and the member setters (`set-role`, `set-recurse-submodules`) do the same. `rwv integration set-enabled <name> false` strips what the integration authored in the commit that sets the key, and `rwv materialize` commits the strip it makes after a hand edit of `rwv.toml`, leaving a file that also held other uncommitted edits for the operator's commit. `rwv doctor --fix` commits what its regeneration rewrote, one commit per project repo naming the findings it repaired; a rewritten file that also held edits of the operator's keeps the rewrite uncommitted, and `doctor --fix` says so. [The CLI reference](../../reference/cli.md#verbs-that-commit-the-project-repo) lists every verb that commits the project repo. A file whose content depends on the host or on where the weave sits — gita's `repos.csv`, cargo-workspace's wrapper config — is generated per weave and never committed. An authoring verb
-also **withholds** regeneration when a repo the manifest declares active has no directory on disk —
+and `rwv doctor --fix` also **withhold** regeneration when a repo the manifest declares active has no directory on disk —
 authoring from a partial member set would drop the absent repos from every managed file. The
-manifest change still lands; `rwv update` then `rwv doctor --fix` regenerates once the member set is
+manifest change still lands, and the verb exits 3; `rwv update` then `rwv doctor --fix` regenerates once the member set is
 whole.
 
 `activate` creates the symlink unconditionally (Axis-1 surfacing). It never authors the committed

@@ -342,7 +342,7 @@ impl EditCounts {
             return Self::default();
         };
         let mut counts = Self::default();
-        for edit in view.reported() {
+        for edit in crate::uncommitted::edits_beside_drift(vcs, repo_abs, &view) {
             match edit.kind {
                 crate::vcs::EditKind::Untracked => counts.untracked += 1,
                 crate::vcs::EditKind::Unresolved(_) => counts.unresolved += 1,
@@ -756,7 +756,7 @@ pub fn run_status(
                         .held_by_operation(&*vcs, views)
                         .and_then(|stopped| match stopped {
                             Some(stopped) => Ok(Some(stopped)),
-                            None => at.held_by_drift(&*vcs, views),
+                            None => at.standing_drift(&*vcs, views),
                         }) {
                         Ok(held) => Some(held),
                         Err(e) => {

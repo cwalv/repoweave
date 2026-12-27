@@ -237,7 +237,7 @@ None.
 
 ## Deactivation
 
-`static-files` authors no content, so there is nothing to strip. A link counts as surfacing only when it reads the declared path in a project directory: `projects/<project>/<path>` relative to the weave root, or, for a primary-sourced entry in a workweave, the same path under the primary. Any other link at a declared name is left alone. The original files in the project directory, including the primary's copy behind a primary-sourced link, are untouched.
+`static-files` authors no content, so there is nothing to strip. A link is `rwv`'s when it reads the declared path in this project's directory (`projects/<project>/<path>` relative to the weave root, or, for a primary-sourced entry in a workweave, the same path under the primary), or when the ledger of the project it leads into records it. Any other link at a declared name is yours, stays, and is named. The original files in the project directory, including the primary's copy behind a primary-sourced link, are untouched.
 
 - **Disabled** (`enabled = false`): `rwv materialize` removes the weave-root links the integration surfaced.
 - **Name dropped from `files`**: the link `rwv` surfaced for it is removed by the next verb that surfaces the project, like any other link `rwv` recorded at a withdrawn name.
@@ -256,9 +256,8 @@ Reported by `rwv doctor`.
 For a primary-sourced entry in a workweave, the expected link is the absolute
 path into the primary's project directory. `rwv doctor` reports a missing link,
 or a link that reads the workweave's own copy, as safe to fix, and
-`rwv doctor --fix` replaces it in the existing workweave. A link that resolves
-somewhere `rwv`'s surfacing never points (for example, into a different tree's
-`projects/`) is reported as not auto-fixed and left in place; remove it, and
+`rwv doctor --fix` replaces it in the existing workweave. A link you made
+that leads elsewhere, into another project's folder included, is reported as not auto-fixed and left in place; remove it, and
 `rwv doctor --fix` creates the expected one.
 
 ## Related

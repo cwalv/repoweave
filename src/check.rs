@@ -4210,6 +4210,10 @@ pub(crate) fn fix_manifest(
         true => views
             .keep_edits(vcs, project_dir)?
             .map(|witness| witness.backup().name.to_string()),
+        false if committed_rewritten.is_some() => {
+            crate::lock::keep_marked_where_alone(vcs, views, project_dir, Manifest::FILE_NAME)?;
+            None
+        }
         false => None,
     };
     let mut write_working = || match &working_rewritten {
@@ -12982,6 +12986,26 @@ fn collect_doctor_issues(
                 .into_iter()
                 .partition(Issue::fix_permitted);
             issues.extend(changed_by_a_person);
+            let missing = crate::integration_runner::missing_active_members(
+                workspace_dir,
+                project.manifest.iter_entries(),
+            );
+            let (fixable_issues, left) = match missing.is_empty() {
+                true => (fixable_issues, Vec::new()),
+                false => (Vec::new(), fixable_issues),
+            };
+            issues.extend(left.into_iter().map(|issue| {
+                Issue {
+                    message: format!(
+                        "{}; {}",
+                        issue.message,
+                        crate::integration_runner::left_without(workspace_dir, &missing)
+                    )
+                    .into(),
+                    safe_to_fix: false,
+                    ..issue
+                }
+            }));
             // A regeneration reads the settings of every integration.
             let settings_read = !user_held_issues
                 .iter()

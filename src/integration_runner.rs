@@ -89,6 +89,17 @@ pub fn missing_active_members<'a>(
     missing
 }
 
+/// What follows for the managed files while `missing` are, and the way on.
+pub(crate) fn left_without(root: &Path, missing: &[String]) -> String {
+    format!(
+        "left as it stands, for it would be made without {}, whose folder is missing; `{}` \
+         brings back what is pinned, and with the folder there `{}` writes it",
+        missing.join(", "),
+        crate::workspace::rwv_line(root, "update"),
+        crate::workspace::rwv_line(root, "doctor --fix")
+    )
+}
+
 /// The integrations `manifest` enables, each paired with the config it runs
 /// under: the `integrations:` entry keyed by its own `name()`, or
 /// `default_config` when the manifest has no entry.

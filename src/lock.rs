@@ -452,10 +452,26 @@ fn keep_marked_alone(
     keep_marked(
         vcs,
         views,
-        &pending.project_name,
+        crate::workspace::project_rel_path(&pending.project_name),
         &pending.project_dir,
         &alone,
     )
+}
+
+/// [`keep_marked`] of `path`, where neither the commit nor the file has what is
+/// marked.
+pub(crate) fn keep_marked_where_alone(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    path: &str,
+) -> anyhow::Result<()> {
+    let seen = views.checkout(vcs, dir)?;
+    let mut edits = seen.edits.iter();
+    match edits.any(|edit| edit.path == path && edit.next_commit && edit.file) {
+        true => keep_marked(vcs, views, dir.display(), dir, &[path]),
+        false => Ok(()),
+    }
 }
 
 /// Keep what is marked for the next commit of `alone`, before another text
@@ -463,7 +479,7 @@ fn keep_marked_alone(
 pub(crate) fn keep_marked(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
-    project: &crate::manifest::ProjectName,
+    project: impl std::fmt::Display,
     dir: &Path,
     alone: &[&str],
 ) -> anyhow::Result<()> {
@@ -472,9 +488,8 @@ pub(crate) fn keep_marked(
     }
     if let Some(kept) = views.keep_edits(vcs, dir)? {
         eprintln!(
-            "{}: what was marked for commit of {} is kept as restore point {} \
+            "{project}: what was marked for commit of {} is kept as restore point {} \
              (`rwv restore-point list`)",
-            crate::workspace::project_rel_path(project),
             alone.join(", "),
             kept.backup().name
         );

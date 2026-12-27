@@ -290,8 +290,6 @@ pub enum RefusalKind {
     /// A revision as spelled names no commit, or a commit holds no file rwv
     /// reads from it.
     RevisionNotFound,
-    /// Something rwv did not create sits where a link belongs.
-    SurfacingPathOccupied,
     /// A switch away from a project whose tool write at the weave root
     /// conflicts with that project's own copy.
     ConflictingRootWrite,

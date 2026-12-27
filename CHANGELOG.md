@@ -12,12 +12,15 @@ What a script or a colleague notices, one line each. The entries below say more.
 
 **All who push a project upgrade together.** A lock commit can now record that nobody can say who set a pin, and `rwv push` of an earlier release takes that record for a pin set by name.
 
+**Run `rwv doctor --migrate` once in each weave, from anywhere in it.** It adds what `rwv` last wrote to `.rwv-owned-digests`, in each project folder of the weave and of its workweaves. Until then every command that writes a project refuses there and names that command; nothing is lost by waiting. An earlier release refuses in a weave this one has migrated: to go back to it, delete that file in each of those folders. It is only `rwv`'s own record.
+
 **Once after the upgrade:** type `rwv member pin <member> HEAD --commit` for each member you ever pinned with `rwv member pin` whose pin should follow its checkout again. Earlier releases recorded every such pin alike, so all of them count as set by name now.
 
 **The exit status is another:**
 
 - `rwv lock` and `rwv update --remote`: 3 where a pin you set by name stays and its checkout is at another commit; it was 0, and the pin moved.
-- `rwv member`, `rwv integration`, `rwv branch set-history`, `rwv workweave set-link`, `set-copy` and `set-disposable`, `rwv update --remote`, `rwv lock --commit` and `rwv materialize`: 3 where a generated file, or `rwv`'s part of a file, stays as it is because you changed it or nobody can say; the output names it with why. It was 0.
+- `rwv member`, `rwv integration`, `rwv branch set-history`, `rwv workweave set-link`, `set-copy` and `set-disposable`, `rwv update --remote`, `rwv lock --commit` and `rwv materialize`: 3 where a generated file, or `rwv`'s part of a file, stays as it is because you changed it or nobody can say; the output names it with why. It was 0. So it is where a member's folder is missing.
+- The same verbs: 3 where a file, folder or link of yours stands at the weave's root in a link's place; it stays and is named, and the rest is done. They were refused with `surfacing-path-occupied`, which is gone, exit 1, and `rwv activate` with them, which now exits 0.
 - `rwv materialize`: 0 over a `Cargo.lock` that you or cargo changed; it was 1, and asked for a flag.
 - `rwv land --retire`: 3 where the landing is done and the workweave stays; it was 1, and the operation waited for `rwv land --continue`.
 - `rwv workweave delete`: 3 where a branch stays because others land into it or another checkout is on it, and the rest is gone; it was 1, and nothing was.
@@ -42,6 +45,8 @@ What a script or a colleague notices, one line each. The entries below say more.
 **A command does less, at the same exit status:**
 
 - No command but `rwv fetch` brings a tag into a member or the project repo. A script that relied on `rwv pull` for the tags runs `rwv fetch`.
+
+**`rwv doctor`** no longer asks for `go`: `rwv` edits `go.work` itself.
 
 **A command refuses, exit 1, where it went on:**
 
@@ -155,6 +160,34 @@ the server lacks and sets the others to the server's commits. It still does, and
 branch that goes, or leaves commits behind, is now named with the commit it was at. While
 a checkout is on a branch the server has, git refuses the fetch and nothing goes. The
 command says so.
+
+### Changed: what you put at the weave's root stays, and stops nothing
+
+A file, folder or link of yours at a name `rwv` links made `rwv activate` and every
+setter refuse, unless it was a link into some folder of `projects/`: that was taken for
+one of `rwv`'s, and was replaced or taken away without a word. What you put there stays
+now and is named, and all else is done. `rwv` takes away the links it has a record of,
+and those that lead where it would link. A `go.work` of your own at the root was read
+into the project's, and removed; it stays, for `rwv` no longer edits `go.work` through
+the `go` tool.
+
+### Fixed: a member's missing folder no longer drops it from the generated files
+
+With a member's folder gone, `rwv doctor --fix` wrote the member list of `Cargo.toml`,
+`package.json` and the like without it and committed that, and so did the commit of a
+setter. These files stay as they are now, and the output names the folder and the
+command that brings it back.
+
+### Fixed: what you had marked for commit in `rwv.toml` or `.gitattributes` is kept
+
+`rwv doctor --fix` and `--migrate`, which rewrite those files in a commit of their own,
+replaced a version you had staged and then changed again on disk. They keep it as a
+restore point first and name it.
+
+### Changed: `rwv status` writes nothing
+
+Where a branch had moved without a checkout's files, `rwv status` brought the files along.
+It names them and leaves them; `rwv doctor --fix` brings them along.
 
 ### Fixed: `rwv workweave delete` leaves a branch that a bisect goes back to
 

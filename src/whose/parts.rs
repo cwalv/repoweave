@@ -9,6 +9,7 @@ use crate::integration::{
     self, is_enabled, IntegrationContext, IntegrationContextBase, Issue, OwnedPath, SurfacedAuthor,
     SurfacedFile, SurfacedSource,
 };
+use crate::integration_runner::missing_active_members;
 use crate::manifest::{IntegrationConfig, LockFile, Manifest, ProjectName, RepoPath};
 use crate::owned_state::{own_texts, PinSetBy};
 use crate::path_spelling::native_relative;
@@ -230,13 +231,16 @@ impl<'a> ProjectFiles<'a> {
     }
 
     /// `texts`, the project's files as some version has them, with what the
-    /// integrations write into them for the manifest the run comes to.
+    /// integrations write into them for the manifest the run comes to: nothing,
+    /// while a member's folder is missing and would be left out.
     pub(crate) fn written_into(
         &self,
         texts: &BTreeMap<String, Option<Vec<u8>>>,
     ) -> anyhow::Result<BTreeMap<String, Option<Vec<u8>>>> {
         let standing = texts.iter().map(|(path, text)| (path, text.as_deref()));
         let folder = folder_of(standing)?;
+        let members = self.will_be.iter_entries();
+        let is_whole = missing_active_members(self.session.root(), members).is_empty();
         for (n, integration) in self.integrations.iter().enumerate() {
             let issues = match self.integration_state(n) {
                 None => continue,
@@ -244,6 +248,7 @@ impl<'a> ProjectFiles<'a> {
                     integration.deactivate(folder.path())?;
                     continue;
                 }
+                Some(_) if !is_whole => continue,
                 Some(_) => self.in_context(n, self.will_be, Some(folder.path()), |ctx| {
                     integration.activate(ctx)
                 })?,

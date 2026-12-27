@@ -151,6 +151,9 @@ fn doctor_flags_and_reclaims_a_shared_name_surfaced_out_of_another_project() {
     )
     .unwrap();
 
+    let noted = [String::from("Cargo.toml")].into();
+    repoweave::owned_state::record_surfaced_links(&root.join("projects/beta"), noted).unwrap();
+
     let report = doctor(&root, &[]);
     assert!(
         report.contains("Cargo.toml") && report.contains("beta"),

@@ -1280,24 +1280,6 @@ read at all as [`claim-unopenable`](doctor-findings.md#claim-unopenable). A
 claim whose `format` marker names a format this rwv does not write is one it
 does not read, refused as `claim-unreadable`.
 
-### `surfacing-path-occupied`
-
-**Condition.** Something rwv did not create sits where a surfacing link
-belongs. A real file at a lock file's path (`Cargo.lock`, `package-lock.json`,
-`pnpm-lock.yaml`, `uv.lock`, `go.work.sum`) is not one: it is the tool's own
-write that missed its link, and is taken into the project rather than refused.
-
-**Why.** rwv replaces links it authored, never files it did not. An occupant
-with no provenance may be an operator's real file, and overwriting it would be
-silent data loss. Every wanted path is read before any link moves, so the
-refusal names every occupant at once and leaves the root presenting what it
-presented before.
-
-**Exits.** Move or delete the occupant yourself, then re-run the verb that
-surfaces it.
-
-**Where this sits.** [Symlinks as structure](../explanation/joints/symlinks-as-structure.md).
-
 ### `target-dir-occupied`
 
 **Condition.** The directory slot is taken by an occupant rwv cannot address.

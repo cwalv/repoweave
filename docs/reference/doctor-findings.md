@@ -2422,18 +2422,16 @@ corrects.
 
 A lock file a tool wrote at its weave-root path instead of through the link is
 the exception to report-only real content: `--fix` takes it into the project
-and restores the link, unless the project's copy differs and is neither
-committed as it stands nor the generation rwv recorded, in which case both
-copies are named and neither is touched.
+and restores the link. A project's copy that was changed is kept as a restore
+point first; where it can't be, both copies are named and neither is touched.
 
 A link at a name the active project no longer declares is fixable when the
 project's ledger records that `rwv` surfaced it: `--fix`, and the next verb
-that surfaces the project, removes it and names it. Real content occupying a
-link's path stays report-only, and so do a link at a declared name that
-resolves somewhere surfacing never points and an undeclared link the ledger
-does not record — for the same reason in each case: on disk, either is
-indistinguishable from something you made yourself at that path, so `--fix`
-will not guess and overwrite it.
+that surfaces the project, removes it and names it. A file or folder of yours at a
+link's path stays and is report-only. So is a link that leads anywhere but
+where `rwv` would link and that no project's ledger records, whether its name is
+declared or not: it is one you made. The verbs that surface the project name
+what stands in a link's place and make every other link.
 
 **What to do:** `rwv doctor --fix` resolves anything it reports as fixable.
 For an unrecorded link at a name the project no longer declares, run `rwv

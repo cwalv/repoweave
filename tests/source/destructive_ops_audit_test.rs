@@ -1243,28 +1243,11 @@ const ALLOWLIST: &[Allowed] = &[
             keep the file non-empty. The parent .cargo/ dir is pruned via \
             remove_dir (not remove_file) and only when empty.",
     },
-    Allowed {
-        file: "integrations/go_work.rs",
-        pattern: "remove_file",
-        count: 2,
-        callers: &[],
-        justification: "both sites unlink `<workspace_root>/go.work`, never \
-            the canonical `<output_dir>/go.work`: the post-copy unlink sits \
-            inside `if !same_file`, whose canonicalized comparison exists \
-            precisely to keep a symlink-to-self out of the delete. In the \
-            production layout output_dir != workspace_root, and the \
-            workspace-root path is the framework's activation symlink rather \
-            than a copy — so the error-path unlink (which is NOT behind the \
-            same_file guard) removes a link, not content: unlinking a \
-            symlink does not follow it, and the `go work` commands have \
-            already written through it into the canonical file.",
-    },
 ];
 
 // Not built on tests/common/src_scan.rs: that scanner skips every
 // #[cfg(test)]-gated item alike, but scan() below must keep reading inside
-// one that is not a module (a real hook, like go_work.rs's test-only PATH
-// override) and stop only at a #[cfg(test)] mod (a fixture) — a distinction
+// one that is not a module (a real hook) and stop only at a #[cfg(test)] mod (a fixture) — a distinction
 // the shared scanner does not draw.
 fn src_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
@@ -1322,7 +1305,7 @@ fn next_item_opens_a_module_body(rest: &[&str]) -> bool {
 /// The exclusion relies on the convention this crate follows everywhere: a
 /// `#[cfg(test)] mod` body is the last item in its file, so scanning stops
 /// at the first one. `#[cfg(test)]` on anything that opens no body — a
-/// test-only hook like `integrations/go_work.rs`'s PATH override, or the
+/// test-only hook, or the
 /// `mod <name>;` declaration `vcs.rs` gates its stub impl with — does not
 /// stop the scan. Product code placed *after* a test module would go
 /// unscanned — don't do that.

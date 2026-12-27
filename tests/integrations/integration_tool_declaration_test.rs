@@ -18,7 +18,7 @@ use repoweave::integrations::builtin_integrations;
 const DRIVES: &[(&str, Option<&str>)] = &[
     ("npm-workspaces", Some("npm")),
     ("pnpm-workspaces", Some("pnpm")),
-    ("go-work", Some("go")),
+    ("go-work", None),
     ("uv-workspace", Some("uv")),
     ("cargo-workspace", Some("cargo")),
     ("gita", Some("gita")),

@@ -1743,13 +1743,8 @@ fn converge_over_failed_hooks(issues: &[crate::integration::Issue]) -> Vec<Skipp
 /// activated). A root symlink is unlinked iff:
 ///
 /// 1. Its root-relative path is in `owned_files`, AND
-/// 2. Its `read_link` target resolves to `projects/<some-project>/<that-file>`
-///    (any project; the `projects/` ancestor + matching tail is the owner
-///    proof).
+/// 2. [`RootLinks::is_rwvs`] says it is rwv's.
 ///
-/// This replaces the previous blanket "target has a `projects` component"
-/// check, which swept up unrelated symlinks (e.g. workweave links whose
-/// resolved source-root path happens to live under a `projects/` ancestor).
 /// A directory a removal empties is pruned; one that was already empty is not
 /// the sweep's to judge, since git tracks no empty directory and an operator's
 /// scratch directory looks exactly like one.
@@ -1757,13 +1752,52 @@ fn converge_over_failed_hooks(issues: &[crate::integration::Issue]) -> Vec<Skipp
 /// Each removal is appended to `removed` as it happens, so a caller holds the
 /// record of a sweep that failed partway.
 fn remove_activation_symlinks(
-    root: &Path,
-    sites: &SurfacingSites,
+    links: &RootLinks,
     owned_files: &BTreeSet<String>,
     removed: &mut Vec<RemovedLink>,
 ) -> anyhow::Result<()> {
-    let skip = sweep_descent_skip(root);
-    remove_activation_symlinks_in(root, root, sites, owned_files, &skip, removed)
+    let skip = sweep_descent_skip(links.root);
+    remove_activation_symlinks_in(links.root, links, owned_files, &skip, removed)
+}
+
+/// Whose the links at the weave root are, while it surfaces `project`.
+struct RootLinks<'a> {
+    root: &'a Path,
+    sites: SurfacingSites,
+    project: Option<&'a str>,
+}
+
+impl<'a> RootLinks<'a> {
+    fn of(root: &'a Path, project: Option<&'a ProjectName>) -> Self {
+        Self {
+            root,
+            sites: SurfacingSites::of(root),
+            project: project.map(ProjectName::as_str),
+        }
+    }
+
+    /// Whether the link `name`, reading `target`, is rwv's to replace or take
+    /// away: it leads where rwv would link, or rwv's record of the project it
+    /// leads into has it, or that project is gone and it leads nowhere. Any
+    /// other is a person's, whatever it looks like.
+    fn is_rwvs(&self, name: &str, target: &Path) -> bool {
+        let rel = crate::path_spelling::native_relative(name);
+        let Some(owner) = surfacing_owner_dir(&self.sites, &rel, target) else {
+            return false;
+        };
+        let dir = self.root.join(PROJECTS_DIR).join(&owner);
+        self.project == Some(owner.as_str())
+            || !dir.exists()
+            || crate::owned_state::surfaced_links(&dir).is_ok_and(|links| links.contains(name))
+    }
+}
+
+/// [`RootLinks`] at `root` for the project it presents, given to `f`.
+fn with_presented_links<T>(root: &Path, f: impl FnOnce(&RootLinks) -> T) -> T {
+    let observed = observe_root(root);
+    let presented = observed.as_ref();
+    let presented = presented.and_then(RootObservation::presented_project);
+    f(&RootLinks::of(root, presented))
 }
 
 /// A weave-root link a sweep unlinked, and the target it read.
@@ -1813,15 +1847,13 @@ fn sweep_skips(dir: &Path, skip: &BTreeSet<std::path::PathBuf>) -> bool {
 /// that is a real file, a dangling name, or a link pointing somewhere else is
 /// not counted as surfacing.
 pub fn surfaced_names(root: &Path, names: &[String]) -> Vec<String> {
-    let sites = SurfacingSites::of(root);
-    names
-        .iter()
-        .filter(|name| {
-            std::fs::read_link(surfaced_link(root, name))
-                .is_ok_and(|target| target_resolves_to_projects(&sites, Path::new(name), &target))
-        })
-        .cloned()
-        .collect()
+    with_presented_links(root, |links| {
+        let is_rwvs = |name: &&String| {
+            let target = std::fs::read_link(surfaced_link(root, name));
+            target.is_ok_and(|target| links.is_rwvs(name, &target))
+        };
+        names.iter().filter(is_rwvs).cloned().collect()
+    })
 }
 
 /// Unlink the weave-root symlinks surfacing `names`, and prune directories the
@@ -1831,12 +1863,10 @@ pub fn surfaced_names(root: &Path, names: &[String]) -> Vec<String> {
 /// rather than at a whole activation's, and it removes nothing
 /// [`surfaced_names`] would not have counted.
 pub fn unsurface_names(root: &Path, names: &[String]) -> anyhow::Result<()> {
-    remove_activation_symlinks(
-        root,
-        &SurfacingSites::of(root),
-        &names.iter().cloned().collect(),
-        &mut Vec::new(),
-    )
+    let names = names.iter().cloned().collect();
+    with_presented_links(root, |links| {
+        remove_activation_symlinks(links, &names, &mut Vec::new())
+    })
 }
 
 /// Unlink every weave-root symlink surfacing a file out of `project`'s
@@ -1846,17 +1876,12 @@ pub fn unsurface_project(
     project: &ProjectName,
     manifest: &Manifest,
 ) -> anyhow::Result<()> {
-    let sites = SurfacingSites::of(root);
+    let links = RootLinks::of(root, Some(project));
     let owned: BTreeSet<String> = compute_owned_set(root, project, manifest)
         .into_keys()
-        .filter(|name| {
-            std::fs::read_link(surfaced_link(root, name)).is_ok_and(|target| {
-                surfacing_owner_dir(&sites, Path::new(name), &target).as_deref()
-                    == Some(project.as_str())
-            })
-        })
+        .filter(|name| surfaces_into(root, &links.sites, project, name))
         .collect();
-    remove_activation_symlinks(root, &sites, &owned, &mut Vec::new())
+    remove_activation_symlinks(&links, &owned, &mut Vec::new())
 }
 
 /// True if `target` (the `read_link` output of a symlink at `link_path`,
@@ -1884,28 +1909,9 @@ pub fn unsurface_project(
 /// At a workweave root the absolute target a primary-sourced link reads,
 /// `<primary>/projects/<project>/<rel>`, is the same shape rooted at the
 /// root's own primary — see [`SurfacingSites`] for what keeps it narrow.
-fn target_resolves_to_projects(
-    sites: &SurfacingSites,
-    rel_from_root: &Path,
-    target: &Path,
-) -> bool {
-    surfacing_owner_dir(sites, rel_from_root, target).is_some()
-}
-
-/// The project directory `target` surfaces `rel_from_root` out of, when it has
-/// the shape [`target_resolves_to_projects`] accepts — the same walk, returning
-/// which project it landed in rather than only that it landed.
 ///
-/// The two questions share one implementation deliberately. The owner-scoped
-/// removal path already trusts this shape to authorize an unlink, so a second
-/// reader asking "and whose is it" must not be able to accept a shape the first
-/// one rejects, or the sweep that reads it would reach links the audited
-/// predicate says are none of rwv's business.
-///
-/// Returned as the directory segment rather than a `ProjectName`, because the
-/// caller compares it against a project it already holds. Parsing here would
-/// let a name this repo's validator happens to reject narrow a predicate whose
-/// acceptance set is load-bearing elsewhere.
+/// Returned as that project's directory under `projects/`, as it is spelled
+/// there: a name rwv's validator would reject still says whose the link is.
 fn surfacing_owner_dir(
     sites: &SurfacingSites,
     rel_from_root: &Path,
@@ -1946,8 +1952,7 @@ fn owner_dir_under_projects(rel_from_root: &Path, under_projects: &Path) -> Opti
 
 fn remove_activation_symlinks_in(
     dir: &Path,
-    root: &Path,
-    sites: &SurfacingSites,
+    links: &RootLinks,
     owned_files: &BTreeSet<String>,
     skip: &BTreeSet<std::path::PathBuf>,
     removed: &mut Vec<RemovedLink>,
@@ -1967,31 +1972,22 @@ fn remove_activation_symlinks_in(
 
         if meta.file_type().is_symlink() {
             if let Ok(target) = std::fs::read_link(&path) {
-                // Owner-scoped predicate: unlink only when both (a) the
-                // symlink's name is in the active integrations' union, AND
-                // (b) its target resolves to
-                // `projects/<some-project>/<that-file>`. A symlink whose
-                // name we don't claim, or whose target points elsewhere
-                // (e.g. workweave.link → source-root path), is preserved.
-                let rel_from_root = match path.strip_prefix(root) {
+                let rel_from_root = match path.strip_prefix(links.root) {
                     Ok(r) => r,
                     Err(_) => continue,
                 };
-                let rel_str = crate::path_spelling::weave_relative(rel_from_root);
-                let in_owned_set = owned_files.contains(rel_str.as_str());
-                let resolves_to_projects =
-                    target_resolves_to_projects(sites, rel_from_root, &target);
-                if in_owned_set && resolves_to_projects {
+                let name = crate::path_spelling::weave_relative(rel_from_root);
+                if owned_files.contains(name.as_str()) && links.is_rwvs(&name, &target) {
                     crate::symlink::remove(&path)?;
                     removed.push(RemovedLink { link: path, target });
                 }
             }
         } else if meta.file_type().is_dir() && !sweep_skips(&path, skip) {
-            remove_activation_symlinks_in(&path, root, sites, owned_files, skip, removed)?;
+            remove_activation_symlinks_in(&path, links, owned_files, skip, removed)?;
         }
     }
 
-    if dir != root && removed.len() > removed_before {
+    if dir != links.root && removed.len() > removed_before {
         let _ = std::fs::remove_dir(dir);
     }
 
@@ -2579,7 +2575,8 @@ fn surface_with_notices(
     manifest: &Manifest,
     mode: SurfacingMode,
 ) -> anyhow::Result<Vec<String>> {
-    let sites = SurfacingSites::of(root);
+    let links = RootLinks::of(root, Some(project));
+    let sites = &links.sites;
     let observed = observe_root(root);
     let presented = observed
         .as_ref()
@@ -2632,10 +2629,11 @@ fn surface_with_notices(
     };
 
     let mut already_linked: BTreeSet<String> = BTreeSet::new();
-    let mut occupants = Vec::new();
+    let mut left_unlinked: BTreeSet<String> = BTreeSet::new();
+    let mut notices = Vec::new();
     let mut root_writes = Vec::new();
     for wanted in &wanted {
-        match link_slot(root, &sites, wanted) {
+        match link_slot(&links, wanted) {
             LinkSlot::AlreadyLinked => {
                 already_linked.insert(wanted.file.clone());
             }
@@ -2647,7 +2645,11 @@ fn surface_with_notices(
                 };
                 root_writes.extend(crate::root_write::read(root, owner, &wanted.file)?);
             }
-            LinkSlot::Occupied(occupant) => occupants.push(occupant),
+            LinkSlot::Occupied(occupant) => {
+                left_unlinked.insert(wanted.file.clone());
+                notices.push(no_link_over(root, &wanted.file, &occupant));
+                crate::exit_status::something_stays();
+            }
         }
     }
     if let Some((previous, names)) = &outgoing {
@@ -2657,28 +2659,9 @@ fn surface_with_notices(
             }
         }
     }
-    if !occupants.is_empty() {
-        crate::refuse!(
-            RefusalKind::SurfacingPathOccupied,
-            "surfacing project `{project}` stopped before changing any weave-root link: {}",
-            occupants
-                .iter()
-                .map(|occupant| crate::symlink::occupied_path_remedy(occupant))
-                .collect::<Vec<_>>()
-                .join("; ")
-        );
-    }
-
-    // 2. Remove old symlinks from a previous activation using the
-    //    owner-scoped predicate: a root symlink is unlinked only if its
-    //    name is in the **removal candidate set** AND `read_link` resolves
-    //    to `projects/<some-project>/<that-file>`.
-    //
-    //    The candidate set is the UNION of:
-    //      - `new_owned` — the new project's integration outputs, and
-    //      - the previously-active project's owned set (read .rwv-active,
-    //        load its manifest, recompute) — without this, switching A→B
-    //        leaves orphaned symlinks for integrations B doesn't enable.
+    // 2. Remove old links of rwv's, of the names `project` declares and those
+    //    the previously active project does: without the latter, switching A→B
+    //    leaves the links of integrations B doesn't enable.
     //
     //    The union is what makes the candidate set reach names `project` does
     //    not itself declare, so it is available only to the project the root
@@ -2703,8 +2686,6 @@ fn surface_with_notices(
     // write refuses the switch instead: left at the root, nothing would record
     // whose it is, and the next project to surface its name would take it in.
     let mut adoption = Vec::new();
-    let mut left_unlinked: BTreeSet<String> = BTreeSet::new();
-    let mut notices = Vec::new();
     let mut outgoing_conflicts = Vec::new();
     let mut taken_in: BTreeMap<ProjectName, TakenIn> = BTreeMap::new();
     for write in &root_writes {
@@ -2750,7 +2731,12 @@ fn surface_with_notices(
     //     project switch, or taken by a repair that predates the rule. The
     //     presented project's declarations never reach them, so the removal
     //     cannot.
-    let reclaim_from = presents_project.then_some(&new_owned);
+    let foreign = match presents_project {
+        true => foreign_shared_name_links(&links, project, &removal_candidates),
+        false => Vec::new(),
+    };
+    let (reclaimed, theirs): (Vec<_>, Vec<_>) = foreign.into_iter().partition(|link| link.is_rwvs);
+    notices.extend(theirs.iter().map(ForeignLink::stays));
     let to_create: Vec<&WantedLink> = wanted
         .iter()
         .filter(|wanted| {
@@ -2774,12 +2760,10 @@ fn surface_with_notices(
 
     let mut journal = SurfacingJournal::default();
     if let Err(failure) = journal.apply(
-        root,
-        &sites,
-        project,
+        &links,
         &adoption,
         &removal_candidates,
-        reclaim_from,
+        &reclaimed,
         &to_create,
     ) {
         return Err(journal.roll_back(failure));
@@ -2792,7 +2776,7 @@ fn surface_with_notices(
         .iter()
         .map(|wanted| wanted.file.clone())
         .chain(already_linked);
-    settle_surfaced_record(root, &sites, project, manifest, presents_project, linked)?;
+    settle_surfaced_record(root, sites, project, manifest, presents_project, linked)?;
     Ok(notices)
 }
 
@@ -2915,7 +2899,7 @@ struct WantedLink {
 enum LinkSlot {
     /// The wanted link itself.
     AlreadyLinked,
-    /// Nothing, or a link of rwv's surfacing shape, which the sweep removes.
+    /// Nothing, or a link of rwv's, which the sweep removes.
     Clear,
     /// A real file where a tool writes through the link: the tool's output,
     /// judged in `crate::root_write` rather than refused.
@@ -2925,20 +2909,29 @@ enum LinkSlot {
     Occupied(std::path::PathBuf),
 }
 
-fn link_slot(root: &Path, sites: &SurfacingSites, wanted: &WantedLink) -> LinkSlot {
+fn link_slot(links: &RootLinks, wanted: &WantedLink) -> LinkSlot {
+    let root = links.root;
     let link = surfaced_link(root, &wanted.file);
     match link.symlink_metadata() {
         Err(e) => unreadable_slot(root, &link, e.kind()),
         Ok(meta) if meta.file_type().is_symlink() => match std::fs::read_link(&link) {
             Ok(target) if target == wanted.target => LinkSlot::AlreadyLinked,
-            Ok(target) if target_resolves_to_projects(sites, Path::new(&wanted.file), &target) => {
-                LinkSlot::Clear
-            }
+            Ok(target) if links.is_rwvs(&wanted.file, &target) => LinkSlot::Clear,
             _ => LinkSlot::Occupied(link),
         },
         Ok(meta) if wanted.written_through && meta.is_file() => LinkSlot::RootWrite,
         Ok(_) => LinkSlot::Occupied(link),
     }
+}
+
+/// What is said where `name` gets no link, for a person's `occupant` stays.
+fn no_link_over(root: &Path, name: &str, occupant: &Path) -> String {
+    format!(
+        "`{name}` is not linked: {} stands where its link belongs, and rwv didn't put it there; \
+         it stays. Once it is gone or moved, `{}` makes the link",
+        crate::symlink::described(occupant),
+        crate::workspace::rwv_line(root, "materialize")
+    )
 }
 
 /// The slot at `link`, whose metadata could not be read for an error of
@@ -2966,27 +2959,23 @@ struct SurfacingJournal {
 }
 
 impl SurfacingJournal {
-    #[allow(clippy::too_many_arguments)]
     fn apply(
         &mut self,
-        root: &Path,
-        sites: &SurfacingSites,
-        project: &ProjectName,
+        links: &RootLinks,
         adoption: &[crate::root_write::Op],
         removal_candidates: &BTreeSet<String>,
-        reclaim_from: Option<&BTreeSet<String>>,
+        reclaimed: &[ForeignLink],
         to_create: &[&WantedLink],
     ) -> anyhow::Result<()> {
         self.files.apply(adoption)?;
-        remove_activation_symlinks(root, sites, removal_candidates, &mut self.removed)?;
+        remove_activation_symlinks(links, removal_candidates, &mut self.removed)?;
 
-        if let Some(declared) = reclaim_from {
-            for (file, _owner) in foreign_shared_name_links(root, project, declared) {
-                let link = surfaced_link(root, &file);
-                let target = std::fs::read_link(&link)?;
-                crate::symlink::remove(&link)?;
-                self.removed.push(RemovedLink { link, target });
-            }
+        let root = links.root;
+        for reclaimed in reclaimed {
+            let link = surfaced_link(root, &reclaimed.name);
+            let target = std::fs::read_link(&link)?;
+            crate::symlink::remove(&link)?;
+            self.removed.push(RemovedLink { link, target });
         }
 
         for wanted in to_create {
@@ -3482,16 +3471,16 @@ pub fn unsurface_undeclared(links: &[UndeclaredLink]) -> anyhow::Result<()> {
 /// repair scoped to the presented project would otherwise not see, because
 /// nothing that project declares claims those names.
 ///
-/// Returns `(root name, the project it resolves into)`, sorted by name.
+/// Sorted by name.
 /// Excluded: per-project-named links, which coexist by construction, and the
 /// names in `declared`, which the owner-scoped surfacing set already reaches.
 fn foreign_shared_name_links(
-    root: &Path,
+    links: &RootLinks,
     presented: &ProjectName,
     declared: &BTreeSet<String>,
-) -> Vec<(String, ProjectName)> {
-    let mut found: Vec<(String, ProjectName)> = Vec::new();
-    let entries = match std::fs::read_dir(root) {
+) -> Vec<ForeignLink> {
+    let mut found: Vec<ForeignLink> = Vec::new();
+    let entries = match std::fs::read_dir(links.root) {
         Ok(entries) => entries,
         Err(_) => return found,
     };
@@ -3515,10 +3504,30 @@ fn foreign_shared_name_links(
         if &owner == presented || is_project_named(name, &owner) || declared.contains(name) {
             continue;
         }
-        found.push((name.to_string(), owner));
+        found.push(ForeignLink {
+            is_rwvs: links.is_rwvs(name, &target),
+            name: name.to_string(),
+            owner,
+        });
     }
-    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found.sort_by(|a, b| a.name.cmp(&b.name));
     found
+}
+
+/// A weave-root link into another project than the root presents.
+struct ForeignLink {
+    name: String,
+    owner: ProjectName,
+    is_rwvs: bool,
+}
+
+impl ForeignLink {
+    fn stays(&self) -> String {
+        let Self { name, owner, .. } = self;
+        format!(
+            "`{name}` leads into project `{owner}`, and rwv has no record of making it; it stays"
+        )
+    }
 }
 
 /// Collect the member-incompatibility findings for `project`'s managed files
@@ -3592,7 +3601,7 @@ pub fn verify_surfacing(
     use crate::integration::{Issue, IssueKind, IssueSource, Severity};
 
     let session = WorkspaceSession::new(root);
-    let sites = SurfacingSites::of(root);
+    let links = RootLinks::of(root, Some(project));
     let presents_project = observe_root(root)
         .as_ref()
         .and_then(RootObservation::presented_project)
@@ -3647,17 +3656,22 @@ pub fn verify_surfacing(
                 safe_to_fix: false,
             });
         }
-        for (file, owner) in foreign_shared_name_links(root, project, &declared) {
+        for link in foreign_shared_name_links(&links, project, &declared) {
+            let ForeignLink { name, owner, .. } = &link;
             issues.push(Issue {
                 source: IssueSource::Core,
                 severity: Severity::Warning,
-                message: format!(
-                    "surfacing: `{file}` resolves into project `{owner}` while the weave root \
-                     presents `{project}` (shared names follow the root's project; safe to --fix)"
-                )
+                message: match link.is_rwvs {
+                    true => format!(
+                        "surfacing: `{name}` resolves into project `{owner}` while the weave root \
+                         presents `{project}` (shared names follow the root's project; safe to \
+                         --fix)"
+                    ),
+                    false => format!("surfacing: {}", link.stays()),
+                }
                 .into(),
                 kind: IssueKind::Surfacing,
-                safe_to_fix: true,
+                safe_to_fix: link.is_rwvs,
             });
         }
     }
@@ -3666,7 +3680,7 @@ pub fn verify_surfacing(
         if !presents_project && !is_project_named(file, project) {
             continue;
         }
-        let Some(planned) = sites.link(root, project, file, entry.copy) else {
+        let Some(planned) = links.sites.link(root, project, file, entry.copy) else {
             continue;
         };
         let source = &planned.source;
@@ -3777,7 +3791,7 @@ pub fn verify_surfacing(
                 }
             }
             Ok(actual) => {
-                let replaceable = target_resolves_to_projects(&sites, Path::new(file), &actual);
+                let replaceable = links.is_rwvs(file, &actual);
                 issues.push(Issue {
                     source: IssueSource::integration(integration),
                     severity: Severity::Warning,
@@ -4115,36 +4129,6 @@ mod tests {
         Manifest::from_path(&path).unwrap()
     }
 
-    #[test]
-    fn a_link_that_cannot_be_created_refuses_instead_of_warning() {
-        // A real file at the surfacing path survives the owner-scoped removal,
-        // which unlinks symlinks only, so link creation hits EEXIST. An Ok
-        // return with `.claude` unsurfaced reads to every consumer as a
-        // project that never declared the file.
-        let (tmp, project) = make_surfacing_workspace(&[".claude"]);
-        let root = tmp.path();
-        let manifest = load_manifest(root, &project);
-        std::fs::write(root.join(".claude"), "user content").unwrap();
-
-        let err = surface_symlinks(
-            project_vcs().as_ref(),
-            root,
-            &project,
-            &manifest,
-            SurfacingMode::Repair,
-        )
-        .unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains(".claude"),
-            "the refusal must name the link it could not create: {msg}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(root.join(".claude")).unwrap(),
-            "user content"
-        );
-    }
-
     /// Link `files` at the root as surfacing would, out of `project`.
     fn link_as_surfaced(root: &Path, project: &str, files: &[&str]) {
         for file in files {
@@ -4166,97 +4150,82 @@ mod tests {
             .collect()
     }
 
+    fn surfaced(root: &Path, project: &ProjectName) -> Vec<String> {
+        let (vcs, manifest) = (project_vcs(), load_manifest(root, project));
+        let mode = SurfacingMode::Repair;
+        surface_with_notices(vcs.as_ref(), root, project, &manifest, mode).unwrap()
+    }
+
     #[test]
-    fn an_occupied_path_leaves_every_surfaced_link_in_place() {
-        // A real file occupying one surfaced path must not cost the links
-        // that sort after it.
-        let surfaced = [
-            ".claude",
-            "AGENTS.md",
-            "package.json",
-            "web-app.code-workspace",
-        ];
-        let mut declared = surfaced.to_vec();
-        declared.push("package-lock.json");
+    fn what_a_person_put_where_links_belong_stays_and_every_other_link_is_made() {
+        let theirs = ["CLAUDE.md", "notes", "shared.md", "theirs.md"];
+        let declared = [&theirs[..], &[".claude", "AGENTS.md", "gone.md"]].concat();
         let (tmp, project) = make_surfacing_workspace(&declared);
         let root = tmp.path();
-        link_as_surfaced(root, project.as_str(), &surfaced);
-        std::fs::write(root.join("package-lock.json"), "{}\n").unwrap();
-        let before = read_links(root, &surfaced);
+        write_surfacing_project(root, "other", &["shared.md"], &["shared.md", "theirs.md"]);
+        link_as_surfaced(root, "gone", &["gone.md"]);
+        link_as_surfaced(root, "other", &["shared.md", "theirs.md"]);
+        std::fs::write(root.join("CLAUDE.md"), "mine\n").unwrap();
+        std::fs::create_dir(root.join("notes")).unwrap();
+        let before = read_links(root, &theirs);
 
-        let err = surface_symlinks(
-            project_vcs().as_ref(),
-            root,
-            &project,
-            &load_manifest(root, &project),
-            SurfacingMode::Repair,
-        )
-        .unwrap_err();
+        let said = surfaced(root, &project).join("\n");
 
+        for name in theirs {
+            assert!(said.contains(&format!("`{name}` is not linked")), "{said}");
+        }
+        assert_eq!(read_links(root, &theirs), before);
         assert_eq!(
-            crate::refusal::kind_of(&err),
-            Some(RefusalKind::SurfacingPathOccupied),
-            "{err:#}"
+            std::fs::read_to_string(root.join("CLAUDE.md")).unwrap(),
+            "mine\n"
         );
-        assert_eq!(read_links(root, &surfaced), before);
-        assert_eq!(
-            std::fs::read_to_string(root.join("package-lock.json")).unwrap(),
-            "{}\n"
-        );
+        for name in [".claude", "AGENTS.md", "gone.md"] {
+            let link = std::fs::read_link(root.join(name)).unwrap();
+            assert_eq!(link, Path::new("projects/web-app").join(name));
+        }
     }
 
     #[test]
-    fn an_occupied_path_refusal_names_every_occupant() {
-        // Read before anything moves, so the operator clears them all in one
-        // pass instead of meeting them one re-run at a time.
-        let (tmp, project) =
-            make_surfacing_workspace(&[".claude", "AGENTS.md", "package-lock.json"]);
+    fn a_link_rwv_noted_in_another_project_is_replaced_and_one_it_did_not_stays_named() {
+        let (tmp, project) = make_surfacing_workspace(&["shared.md"]);
         let root = tmp.path();
-        link_as_surfaced(root, "old-app", &[".claude"]);
-        std::fs::write(root.join("AGENTS.md"), "mine\n").unwrap();
-        std::fs::write(root.join("package-lock.json"), "{}\n").unwrap();
+        let files = ["mine.md", "shared.md", "was.md"];
+        write_surfacing_project(root, "other", &files, &files);
+        link_as_surfaced(root, "other", &files);
+        let noted = ["shared.md", "was.md"].map(str::to_owned).into();
+        crate::owned_state::record_surfaced_links(&root.join("projects/other"), noted).unwrap();
 
-        let msg = surface_symlinks(
-            project_vcs().as_ref(),
-            root,
-            &project,
-            &load_manifest(root, &project),
-            SurfacingMode::Repair,
-        )
-        .unwrap_err()
-        .to_string();
+        let said = surfaced(root, &project);
 
+        assert_eq!(said.len(), 1, "{said:?}");
         assert!(
-            msg.contains("AGENTS.md") && msg.contains("package-lock.json"),
-            "every occupant must be named: {msg}"
+            said[0].contains("`mine.md` leads into project `other`"),
+            "{said:?}"
         );
+        let links =
+            ["mine.md", "shared.md", "was.md"].map(|name| read_links(root, &[name]).remove(0));
+        let into = |at: &str| Some(std::path::PathBuf::from(at));
         assert_eq!(
-            std::fs::read_link(root.join(".claude")).unwrap(),
-            Path::new("projects/old-app/.claude"),
-            "nothing may move before the occupants are cleared"
+            links,
+            [
+                into("projects/other/mine.md"),
+                into("projects/web-app/shared.md"),
+                None
+            ]
         );
     }
 
     #[test]
-    fn an_ancestor_that_is_not_a_directory_is_the_occupant_named() {
+    fn a_file_where_a_directory_of_links_belongs_is_named_and_stays() {
         let (tmp, project) = make_surfacing_workspace(&["gita/repos.csv"]);
         let root = tmp.path();
         std::fs::write(root.join("gita"), "a file\n").unwrap();
 
-        let msg = surface_symlinks(
-            project_vcs().as_ref(),
-            root,
-            &project,
-            &load_manifest(root, &project),
-            SurfacingMode::Repair,
-        )
-        .unwrap_err()
-        .to_string();
+        let said = surfaced(root, &project).join("\n");
 
-        assert!(
-            msg.contains(&format!("{} (a regular file)", root.join("gita").display())),
-            "the refusal must name the file standing where a directory belongs: {msg}"
-        );
+        let at = format!("{} (a file)", root.join("gita").display());
+        assert!(said.contains(&at), "{said}");
+        assert!(root.join("gita").is_file());
     }
 
     #[test]
@@ -5109,21 +5078,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_directory_where_a_lock_link_belongs_still_refuses() {
-        let (tmp, project) = make_cargo_surfacing_workspace();
-        let root = tmp.path();
-        std::fs::create_dir(root.join("Cargo.lock")).unwrap();
-
-        let err = surface(root, &project, SurfacingMode::Repair).unwrap_err();
-
-        assert_eq!(
-            crate::refusal::kind_of(&err),
-            Some(RefusalKind::SurfacingPathOccupied),
-            "{err:#}"
-        );
-    }
-
     /// A second project with a cargo member, its lock written, for switching to.
     fn add_cargo_project(root: &Path, name: &str, lock: &str) -> ProjectName {
         let dir = root.join("projects").join(name);
@@ -5535,6 +5489,9 @@ mod tests {
         )
         .unwrap();
 
+        let noted = [String::from("Cargo.toml")].into();
+        crate::owned_state::record_surfaced_links(&root.join("projects/other-app"), noted).unwrap();
+
         let issues = verify_surfacing(
             project_vcs().as_ref(),
             root,
@@ -5593,6 +5550,9 @@ mod tests {
             LinkTarget::File,
         )
         .unwrap();
+
+        let noted = [String::from("Cargo.toml")].into();
+        crate::owned_state::record_surfaced_links(&root.join("projects/other-app"), noted).unwrap();
 
         surface_symlinks(
             project_vcs().as_ref(),

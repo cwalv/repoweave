@@ -70,15 +70,13 @@ the host-dependent settings are brought to this host's answer first, so the
 verification pass does not report as drift what this run settles. Then the
 flow:
 
-1. **Symlink removal:** any root-level symlinks from the previous activation
-   that are owned by the integrations are removed (owner-scoped predicate:
-   unlinked only if the symlink target resolves to
-   `projects/<some-project>/<that-file>`). Before anything is removed, every
-   path a link is wanted at is read: a real file, a directory, or a link of
-   any other shape standing there refuses with every such path named and no
-   link changed (`surfacing-path-occupied`). A link that already points where
-   it should is left in place. A real file at a lock file's path is not
-   refused: it is the tool's write that missed its link. `activate` names it
+1. **Symlink removal:** the root-level symlinks of the previous activation are
+   removed. A link is `rwv`'s when it leads where `rwv` would link, or when the
+   ledger of the project it leads into records it; any other is yours and stays.
+   Your file, folder or link at a path a link is wanted at stays too and is
+   named, and that one link is not made. A link that already points where it
+   should is left in place. A real file at a lock file's path is the tool's
+   write that missed its link. `activate` names it
    ("not yet taken into …; run `rwv doctor --fix`") and leaves it, with its
    link left out — except the outgoing project's on a switch, which is taken
    into that project first. That project's own copy, where it was changed, is

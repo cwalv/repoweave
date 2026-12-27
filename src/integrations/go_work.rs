@@ -1,120 +1,27 @@
-//! go.work integration — hybrid merge port.
-//!
-//! # Strategy
-//!
-//! **PRIMARY** (when `go` is on PATH and `FORCE_GOWORK_FALLBACK` thread-local
-//! is not set in tests): `go work use ./<dir>` and `go work edit
-//! -dropuse=./<old>` always run; `go work edit -go=<v>` runs only when the
-//! pre-edit file has no go-line yet (DefaultOnly, mirroring FALLBACK below).
-//! The `go` tool round-trips `replace`/`toolchain`/`godebug` and all comments
-//! via x/mod/modfile.
-//!
-//! Guarding rwv's own `-go=` call is not sufficient to honor DefaultOnly on
-//! this path: `go work use` raises the go directive to the strongest `go`
-//! requirement across the modules it adds, whatever the file said, and `go work
-//! init` stamps a fresh file with the version of whichever `go` ran it. So the
-//! directive is snapshotted before the `use` loop and restored after it by
-//! `restore_go_directive` — otherwise the same `rwv member add` would rewrite an
-//! operator's pin on a machine with `go` installed and preserve it on one
-//! without.
-//!
-//! **FALLBACK** (no `go` on PATH, or forced in tests): use
-//! [`merge_activate`] / [`strip_deactivate`].  Edits the `use (…)`
-//! region (Author) and the leading `go <version>` line (DefaultOnly — sets the
-//! default from config or `max_go_version` but never overwrites an existing
-//! go-line).  All other directives survive byte-for-byte.
-//!
-//! The fallback is mandatory because:
-//! 1. `go` is not on PATH in CI / typical test environments.
-//! 2. Tests exercise it deterministically via the thread-local override.
-//!
-//! # max_go_version
-//!
-//! Used on both paths as the DefaultOnly go-version default when config does
-//! not supply one. The `["go"]` entry is `Ownership::DefaultOnly` on PRIMARY
-//! and FALLBACK alike: if a go-line is already present in the file it is
-//! preserved unconditionally — `max_go_version` only takes effect on a fresh
-//! (greenfield) or go-line-absent file.
-//!
-//! When neither config nor `max_go_version` supplies a value — no member go.mod
-//! carries a parseable `go` directive — neither path writes a go-line at all.
-//! The only version available to write would be the one `go work init` stamped
-//! from the toolchain on this machine, and go.work is committed.
-//!
-//! # Deactivate
-//!
-//! Uses [`strip_deactivate`] with `owned_keys = [["use"]]` only — never
-//! includes `["go"]` per the C2 author's note.  Delete-if-empty is delegated
-//! to [`GoWorkDoc::is_empty`] which returns true only when no `use` entries
-//! AND no `replace`/`godebug`/non-comment lines beyond `go`/`toolchain`/
-//! whitespace remain.
-//!
-//! # Test-only fallback override
-//!
-//! In `#[cfg(test)]` builds a thread-local `FORCE_GOWORK_FALLBACK` is
-//! declared.  Tests set it to `true` to guarantee the hand-parse path is
-//! taken regardless of whether `go` happens to be on PATH in the test runner.
+//! rwv's part of `go.work`: the `use (...)` block is
+//! [`Ownership::Author`]'s, the `go <version>` line [`Ownership::DefaultOnly`]'s,
+//! and every other directive survives byte for byte. It is edited as text and
+//! never through the `go` tool, whose edits raise the go line to what the
+//! members ask for or stamp it with the version installed here.
 
 use crate::integration::{
-    DrivesTool, Integration, IntegrationContext, Issue, MemberIncompatibility, Observed, OwnedPath,
-    SurfacedFile, Tool,
+    Integration, IntegrationContext, Issue, MemberIncompatibility, Observed, OwnedPath,
+    SurfacedFile,
 };
 use crate::integrations::merge::{
     drift_issues, holds_owned_region, keypath, merge_activate, missing_issue,
-    orphaned_region_issues, strip_deactivate, write_parseable, GoWorkDoc, KeyPath, ManagedDoc,
-    OwnedValue, Ownership, Remedy,
+    orphaned_region_issues, strip_deactivate, GoWorkDoc, KeyPath, ManagedDoc, OwnedValue,
+    Ownership, Remedy,
 };
 use crate::manifest::GoWorkConfig;
-use crate::path_spelling::CanonicalPath;
-use crate::tool_program::ToolProgram;
 use anyhow::Context;
 use std::path::Path;
 
 pub struct GoWork;
 
-// ---------------------------------------------------------------------------
-// Test-only PATH override
-// ---------------------------------------------------------------------------
-
-#[cfg(test)]
-std::thread_local! {
-    /// Set to `true` inside a test to force the hand-parse fallback even when
-    /// `go` is on PATH.  Reset to `false` after each test (each test is a
-    /// separate thread invocation).
-    static FORCE_GOWORK_FALLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-fn go_program() -> Option<ToolProgram> {
-    #[cfg(test)]
-    {
-        let forced = FORCE_GOWORK_FALLBACK.with(|f| f.get());
-        if forced {
-            return None;
-        }
-    }
-    ToolProgram::of(GoWork::TOOL)
-}
-
-#[cfg(test)]
-fn go_on_path() -> bool {
-    go_program().is_some()
-}
-
-// ---------------------------------------------------------------------------
-// Integration impl
-// ---------------------------------------------------------------------------
-
-impl DrivesTool for GoWork {
-    const TOOL: Tool = Tool::new("go");
-}
-
 impl Integration for GoWork {
     fn name(&self) -> &str {
         "go-work"
-    }
-
-    fn tool(&self) -> Option<Tool> {
-        Some(Self::TOOL)
     }
 
     fn settings_schema(&self) -> crate::integration::SettingsSchema {
@@ -147,18 +54,6 @@ impl Integration for GoWork {
 
         let go_work_path = ctx.output_dir().join("go.work");
 
-        // ── USER-HELD OWNERSHIP GUARD ──────────────────────────────────────
-        // Parity with cargo-workspace: if go.work already exists with a `use`
-        // block but NO `// managed by repoweave` marker, the user holds the
-        // pen. Leave the file byte-for-byte unchanged and return without
-        // dispatching to either the go-tool or hand-edit path.
-        //
-        // This guard must live here (before the path split) so it covers both:
-        //   - `activate_via_go_tool`: would unconditionally run `go work use`
-        //     and inject the marker via `ensure_marker_present`.
-        //   - `activate_via_hand_edit`: `merge_activate` defers the `use` key
-        //     but still serializes + writes the file (could mutate bytes when
-        //     a go-version default is injected).
         if go_work_path.exists() {
             let text = std::fs::read_to_string(&go_work_path).with_context(|| {
                 format!("reading {} for ownership check", go_work_path.display())
@@ -168,37 +63,16 @@ impl Integration for GoWork {
             })?;
             let owned_keys = Self::owned_keys();
             if !doc.has_marker(&owned_keys) && doc.key_present(&keypath(["use"])) {
-                // User-held: use block present but no rwv marker.
-                // Do NOT clobber the file. The ownership condition is surfaced
-                // structurally by verify() via drift_issues() (Severity::Warning,
-                // safe_to_fix=false), consistent with all other hybrid integrations.
-                // No ad-hoc eprintln here — callers see the Issue through the
-                // standard Issue stream.
                 return Ok(Vec::new());
             }
         }
 
-        // Determine the go-version default, if any: explicit config wins,
-        // else the max across member go.mod files. Both paths apply this as
-        // Ownership::DefaultOnly — only when the target file's go-line is
-        // currently absent; an existing go-line is never overwritten.
         let go_version_override: Option<String> = cfg
             .go_version
             .clone()
             .or_else(|| max_go_version(&paths, ctx.workspace_root()));
 
-        if let Some(go) = go_program().filter(|_| !ctx.is_rehearsal()) {
-            activate_via_go_tool(
-                &go,
-                &go_work_path,
-                &paths,
-                go_version_override.as_deref(),
-                ctx.workspace_root(),
-            )?;
-        } else {
-            activate_via_hand_edit(&go_work_path, &paths, go_version_override.as_deref())?;
-        }
-
+        author_uses(&go_work_path, &paths, go_version_override.as_deref())?;
         Ok(Vec::new())
     }
 
@@ -211,21 +85,7 @@ impl Integration for GoWork {
             return Ok(vec![issue]);
         }
 
-        let paths = ctx.detect_repos_with_manifest("go.mod");
-        if paths.is_empty() {
-            return Ok(vec![]);
-        }
-
-        let mut issues = Vec::new();
-        issues.extend(super::tool_missing_issue(
-            ctx,
-            self,
-            &format!(
-                "; using hand-edit fallback for go.work{}",
-                super::unwritten_file("go.work.sum")
-            ),
-        ));
-        Ok(issues)
+        Ok(Vec::new())
     }
 
     /// Content-correct check (Axis-2) for `go.work`.
@@ -238,9 +98,6 @@ impl Integration for GoWork {
     /// - **DRIFT** (`safe_to_fix=true`): marker present but `use` entries diverge
     ///   from what the current config would generate.
     /// - **CLEAN**: marker present and content matches.
-    ///
-    /// Note: always uses the fallback path for comparison (GoWorkDoc) so verify()
-    /// is deterministic regardless of whether `go` is on PATH.
     fn verify(&self, ctx: &IntegrationContext) -> anyhow::Result<Vec<Issue>> {
         use crate::integrations::merge::ManagedDoc;
 
@@ -422,177 +279,6 @@ impl GoWork {
     }
 }
 
-// ---------------------------------------------------------------------------
-// PRIMARY: activate via `go work edit`
-// ---------------------------------------------------------------------------
-
-fn activate_via_go_tool(
-    go: &ToolProgram,
-    go_work_path: &Path,
-    new_paths: &[impl AsRef<str>],
-    go_version: Option<&str>,
-    workspace_root: &Path,
-) -> anyhow::Result<()> {
-    // Strategy: run all `go work` commands from workspace_root without setting
-    // GOWORK.  This makes `go` operate on a go.work at workspace_root (which
-    // it finds by walking up, or creates fresh).  Paths stored in go.work are
-    // then `./github/chatly/protocol` — relative to workspace_root.
-    //
-    // After the tool operations, we copy the workspace_root/go.work into
-    // go_work_path (output_dir/go.work, the committed location) and remove
-    // the workspace_root copy so the only canonical file is in output_dir.
-    //
-    // The symlink created by the framework (root/go.work →
-    // projects/<project>/go.work) points to the output_dir copy.  When `go`
-    // walks up from a repo dir and finds the symlink, it resolves paths from
-    // the symlink's directory (workspace_root/), so `./github/...` paths work
-    // correctly.
-    let work_tmp = workspace_root.join("go.work");
-
-    // Seed work_tmp from the existing output_dir copy (preserves user content).
-    if !work_tmp.exists() && go_work_path.exists() {
-        std::fs::copy(go_work_path, &work_tmp)?;
-    }
-    // If neither exists, `go work init` (below) will create work_tmp.
-    if work_tmp.exists() {
-        read_current_uses_from_file(&work_tmp)?;
-    }
-
-    // Which releases of the `go` tool stamp the toolchain they ran under into
-    // a go.work they rewrite is not stable: 1.24 and earlier write the line,
-    // 1.25 does not. Snapshot the operator's state before any `go work` runs,
-    // so the restore below can tell a line they wrote from a witness of
-    // whichever Go happens to be installed here.
-    let seeded_toolchain = read_toolchain_directive_from_file(&work_tmp);
-
-    // Ownership::DefaultOnly for the go-line: `go_version` is written only
-    // when absent here, checked before `go work init` seeds its own
-    // (toolchain-version) go-line into a fresh file.
-    let go_line_absent = !std::fs::read_to_string(&work_tmp)
-        .ok()
-        .and_then(|text| GoWorkDoc::parse(&text).ok())
-        .is_some_and(|doc| doc.key_present(&keypath(["go"])));
-
-    // Initialize go.work at workspace_root if needed.
-    if !work_tmp.exists() {
-        let status = go
-            .command()
-            .args(["work", "init"])
-            .current_dir(workspace_root)
-            .status()?;
-        if !status.success() {
-            return Err(crate::untokened!(IntegrationChannel, "go work init failed"));
-        }
-    }
-
-    if let (Some(ver), true) = (go_version, go_line_absent) {
-        let status = go
-            .command()
-            .args(["work", "edit", &format!("-go={ver}")])
-            .current_dir(workspace_root)
-            .status()?;
-        if !status.success() {
-            return Err(crate::untokened!(
-                IntegrationChannel,
-                "go work edit -go={ver} failed"
-            ));
-        }
-    }
-
-    // Ownership::DefaultOnly for the go-line, part 2. `go work use` raises the
-    // go directive to the strongest requirement across the modules it adds, and
-    // `go work init` stamps a fresh file with the version of whichever `go` ran
-    // it — both write the slot the guard above was careful not to touch.
-    // Snapshot what rwv is accountable for here, after the guarded `-go=` write
-    // and before the first `use`, so one restore covers all three cases: the
-    // operator's pre-existing value, a default just written into an absent slot,
-    // and no line at all when rwv had no value for one. That last case is why
-    // the snapshot is not simply whatever the file now says — init's version is
-    // a property of this machine, and go.work is committed.
-    let no_go_line_to_publish = go_line_absent && go_version.is_none();
-    let settled_go = if no_go_line_to_publish {
-        None
-    } else {
-        read_go_directive_from_file(&work_tmp)
-    };
-
-    // Read the current `use` entries so we can dropuse stale ones.
-    let current_uses = read_current_uses_from_file(&work_tmp)?;
-
-    // Add all new paths (relative to workspace_root).
-    for p in new_paths {
-        let use_path = format!("./{}", p.as_ref());
-        let status = go
-            .command()
-            .args(["work", "use", &use_path])
-            .current_dir(workspace_root)
-            .status()?;
-        if !status.success() {
-            // Clean up on failure.
-            let _ = std::fs::remove_file(&work_tmp);
-            return Err(crate::untokened!(
-                IntegrationChannel,
-                "go work use {use_path} failed"
-            ));
-        }
-    }
-
-    // Drop entries no longer in new_paths.
-    let new_set: std::collections::BTreeSet<String> = new_paths
-        .iter()
-        .map(|p| format!("./{}", p.as_ref()))
-        .collect();
-    for old in current_uses {
-        if !new_set.contains(&old) {
-            let status = go
-                .command()
-                .args(["work", "edit", &format!("-dropuse={old}")])
-                .current_dir(workspace_root)
-                .status()?;
-            if !status.success() {
-                // Non-fatal: entry may already be gone.
-                eprintln!("warning: go work edit -dropuse={old} failed (non-fatal)");
-            }
-        }
-    }
-
-    restore_go_directive(&work_tmp, settled_go.as_deref())?;
-
-    restore_toolchain_directive(&work_tmp, seeded_toolchain.as_deref())?;
-
-    // Inject the ownership marker above the use block in work_tmp.
-    ensure_marker_present(&work_tmp)?;
-
-    // Copy work_tmp → go_work_path only if they refer to different files on
-    // disk. A path-string inequality is not sufficient: in the production
-    // weave layout work_tmp (workspace_root/go.work) is a symlink to
-    // go_work_path (projects/<project>/go.work), so the path strings differ
-    // but both resolve to the same inode. fs::copy on a symlink-to-self
-    // truncates the file. Canonicalize both sides and skip the
-    // copy when they resolve to the same path.
-    let same_file = match (
-        CanonicalPath::existing(&work_tmp),
-        CanonicalPath::existing(go_work_path),
-    ) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    };
-    if !same_file {
-        if let Some(parent) = go_work_path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::copy(&work_tmp, go_work_path)?;
-        // Remove the workspace_root copy (it will be created as a symlink by
-        // the framework once activate() returns).
-        let _ = std::fs::remove_file(&work_tmp);
-    }
-    // When they resolve to the same file (production layout with a symlink,
-    // or unit tests where output_dir == workspace_root), the file is already
-    // in the right place — no copy or remove needed.
-
-    Ok(())
-}
-
 /// Read the current `use` paths from go.work using [`GoWorkDoc::current_uses`].
 fn read_current_uses_from_file(path: &Path) -> anyhow::Result<Vec<String>> {
     let text = std::fs::read_to_string(path)
@@ -602,130 +288,7 @@ fn read_current_uses_from_file(path: &Path) -> anyhow::Result<Vec<String>> {
     Ok(doc.current_uses())
 }
 
-/// Put the go directive rwv is accountable for back into `path`, undoing what
-/// `go work init` and `go work use` write into that slot as side effects of
-/// creating the file and adding a module. `None` means the file carried no
-/// go-line before any `go work` ran and rwv had no value to supply, so it
-/// carries none afterwards either — the FALLBACK path's output for those inputs.
-///
-/// No-op when the on-disk state already matches, which is the common case —
-/// the tool only ever raises, and only when a member declares more than the
-/// file does.
-///
-/// A value is written through [`GoWorkDoc`] rather than a third `go work edit
-/// -go=<v>` call for two reasons: the tool would re-render the whole file, and
-/// on a pin above the installed toolchain any `go work` invocation tries to
-/// download that toolchain. This shares the writer the FALLBACK path uses, so a
-/// given go-line lands identically whichever path produced it. Removal is
-/// line-level instead, because [`GoWorkDoc`] models `go` and `use` and
-/// round-trips the rest as opaque text — it cannot see the blank line the tool
-/// pads the directive with.
-fn restore_go_directive(path: &Path, want: Option<&str>) -> anyhow::Result<()> {
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("reading {} to restore its go directive", path.display()))?;
-    if go_directive_in(&text).as_deref() == want {
-        return Ok(());
-    }
-
-    let out = match want {
-        Some(v) => {
-            let mut doc = GoWorkDoc::parse(&text).with_context(|| {
-                format!("parsing {} to restore its go directive", path.display())
-            })?;
-            doc.set_owned(&keypath(["go"]), &OwnedValue::String(v.to_string()));
-            doc.serialize()?
-        }
-        None => {
-            let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-            let Some(at) = lines.iter().position(|l| go_directive_in(l).is_some()) else {
-                return Ok(());
-            };
-            remove_directive_line(&mut lines, at);
-            let mut joined = lines.join("\n");
-            if text.ends_with('\n') && !joined.is_empty() {
-                joined.push('\n');
-            }
-            joined
-        }
-    };
-
-    write_parseable::<GoWorkDoc>(path, &out)
-        .with_context(|| format!("writing {} to restore its go directive", path.display()))?;
-    Ok(())
-}
-
-/// Remove the line at `at`, along with a blank line immediately after it — the
-/// padding `go work` writes between directives, which would otherwise outlive
-/// the directive it was separating.
-fn remove_directive_line(lines: &mut Vec<String>, at: usize) {
-    if lines.get(at + 1).is_some_and(|l| l.trim().is_empty()) {
-        lines.remove(at + 1);
-    }
-    lines.remove(at);
-}
-
-/// Force the `toolchain` directive of `path` back to `want`, where `None` means
-/// the file carried no toolchain line before any `go work` command ran.
-///
-/// A `go` tool old enough to stamp the toolchain it executed under leaves that
-/// line behind in the committed file, which makes activate's output a function
-/// of the Go installed on this machine — the fallback path never writes one,
-/// and neither does a newer tool. Only a line the operator wrote survives.
-///
-/// Line-level rather than through [`GoWorkDoc`], which models `go` and `use`
-/// and round-trips everything else as opaque text.
-fn restore_toolchain_directive(path: &Path, want: Option<&str>) -> anyhow::Result<()> {
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("reading {} to restore its toolchain", path.display()))?;
-    if toolchain_directive_in(&text).as_deref() == want {
-        return Ok(());
-    }
-
-    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let at = lines
-        .iter()
-        .position(|l| l.trim().starts_with("toolchain "));
-    match (at, want) {
-        // Rewrite in place, so a line the operator put somewhere deliberate
-        // keeps its position among the other directives.
-        (Some(i), Some(v)) => lines[i] = format!("toolchain {v}"),
-        (Some(i), None) => remove_directive_line(&mut lines, i),
-        (None, Some(v)) => {
-            let after_go = lines
-                .iter()
-                .position(|l| l.trim().starts_with("go "))
-                .map_or(0, |i| i + 1);
-            lines.insert(after_go, String::new());
-            lines.insert(after_go + 1, format!("toolchain {v}"));
-        }
-        // Equal states returned above.
-        (None, None) => return Ok(()),
-    }
-
-    let mut out = lines.join("\n");
-    if text.ends_with('\n') {
-        out.push('\n');
-    }
-    write_parseable::<GoWorkDoc>(path, &out)
-        .with_context(|| format!("writing {} to restore its toolchain", path.display()))?;
-    Ok(())
-}
-
-/// Ensure the ownership marker is present immediately above the `use (…)`
-/// block in go.work (post-tool injection).
-fn ensure_marker_present(path: &Path) -> anyhow::Result<()> {
-    let text = std::fs::read_to_string(path)?;
-    let mut doc = GoWorkDoc::parse(&text)?;
-    doc.ensure_marker();
-    write_parseable::<GoWorkDoc>(path, &doc.serialize()?)?;
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// FALLBACK: activate via GoWorkDoc hand-edit
-// ---------------------------------------------------------------------------
-
-fn activate_via_hand_edit(
+fn author_uses(
     go_work_path: &Path,
     new_paths: &[impl AsRef<str>],
     go_version_default: Option<&str>,
@@ -830,22 +393,6 @@ fn read_go_directive_from_file(path: &Path) -> Option<String> {
     go_directive_in(&text)
 }
 
-/// The `toolchain` directive's value (`go1.24.13`), if `text` carries one.
-fn toolchain_directive_in(text: &str) -> Option<String> {
-    text.lines().find_map(|line| {
-        line.trim()
-            .strip_prefix("toolchain ")
-            .map(|v| v.trim().to_string())
-    })
-}
-
-/// Read the toolchain-directive value from `path`. `None` when the file is
-/// absent, unreadable, or carries no toolchain line.
-fn read_toolchain_directive_from_file(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    toolchain_directive_in(&text)
-}
-
 /// The strongest go version the members require: `(parsed, raw value, member
 /// repo path)`. Ties keep the first member in `paths` order (the detection list
 /// is sorted, so the result is deterministic).
@@ -896,13 +443,6 @@ mod tests {
     use crate::workspace::WorkspaceSession;
     use std::collections::HashMap;
 
-    // Force the hand-parse fallback for all tests in this module.
-    // This is idempotent and deterministic: each test body calls this before
-    // exercising the integration.  go_on_path() reads the thread-local.
-    fn force_fallback() {
-        FORCE_GOWORK_FALLBACK.with(|f| f.set(true));
-    }
-
     fn make_manifest_local(repos: Vec<(&str, Role)>) -> Manifest {
         let mut manifest_toml = String::from("[repositories]\n");
         for (path, role) in &repos {
@@ -936,8 +476,6 @@ mod tests {
 
     #[test]
     fn scenario1_adding_repo_preserves_replace_and_go_version() {
-        force_fallback();
-
         let tmp = crate::tempdir().unwrap();
         let root = tmp.path();
         let project_dir = root.join("projects/test-project");
@@ -977,7 +515,7 @@ mod tests {
             "use entry missing: {text}"
         );
 
-        // go 1.26 UNCHANGED (config None → no go-line write in fallback).
+        // go 1.26 UNCHANGED (config None → no go-line write).
         assert!(
             text.contains("go 1.26"),
             "go 1.26 must be preserved: {text}"
@@ -1011,8 +549,6 @@ mod tests {
 
     #[test]
     fn scenario2_removing_repo_keeps_toolchain_and_godebug() {
-        force_fallback();
-
         let tmp = crate::tempdir().unwrap();
         let root = tmp.path();
         let project_dir = root.join("projects/test-project");
@@ -1086,8 +622,6 @@ mod tests {
 
     #[test]
     fn scenario3_deactivate_strips_use_keeps_replace() {
-        force_fallback();
-
         let tmp = crate::tempdir().unwrap();
         let root = tmp.path();
 
@@ -1143,8 +677,6 @@ mod tests {
 
     #[test]
     fn scenario4_deactivate_deletes_when_only_rwv_content() {
-        force_fallback();
-
         let tmp = crate::tempdir().unwrap();
         let root = tmp.path();
 
@@ -1176,8 +708,6 @@ mod tests {
 
     #[test]
     fn deactivate_no_marker_is_noop() {
-        force_fallback();
-
         let tmp = crate::tempdir().unwrap();
         let root = tmp.path();
 
@@ -1207,8 +737,6 @@ mod tests {
 
     #[test]
     fn user_held_activate_noop_and_verify_returns_issue() {
-        force_fallback();
-
         let tmp = crate::tempdir().unwrap();
         let root = tmp.path();
         let project_dir = root.join("projects/test-project");
@@ -1260,13 +788,11 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Guard: go_version in config writes the go line in fallback.
+    // Guard: go_version in config writes the go line.
     // -----------------------------------------------------------------------
 
     #[test]
-    fn go_version_config_writes_go_line_in_fallback() {
-        force_fallback();
-
+    fn go_version_config_writes_go_line() {
         let tmp = crate::tempdir().unwrap();
         let root = tmp.path();
         let project_dir = root.join("projects/test-project");
@@ -1302,8 +828,6 @@ mod tests {
     fn go_version_that_is_not_a_string(
         hook: impl FnOnce(&IntegrationContext) -> anyhow::Result<Vec<Issue>>,
     ) -> (Vec<Issue>, bool) {
-        force_fallback();
-
         let tmp = crate::tempdir().unwrap();
         let root = tmp.path();
         let project_dir = root.join("projects/test-project");
@@ -1364,8 +888,6 @@ mod tests {
 
     #[test]
     fn regression_no_downgrade_defaultonly_preserves_existing_go_line() {
-        force_fallback();
-
         let tmp = crate::tempdir().unwrap();
         let root = tmp.path();
         let project_dir = root.join("projects/test-project");
@@ -1416,66 +938,6 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------------
-    // PRIMARY-path tests.
-    //
-    // The tests above force the FALLBACK. These deliberately do not, so they
-    // run `go work` for real — the only way to reach the code under test.
-    // -----------------------------------------------------------------------
-
-    /// Whether the real `go` binary is available, printing a skip reason when
-    /// it is not.
-    ///
-    /// The PRIMARY path *is* `go work`; there is nothing to exercise without
-    /// the tool, and a stub `go` on PATH would pin the stub's behavior rather
-    /// than the side effect these tests exist to catch. A machine without `go`
-    /// takes the FALLBACK path, which the tests above pin in full — what goes
-    /// unproven there is not rwv's logic but the premise that the tool clobbers
-    /// the go-line, which is exactly the part that cannot be observed without
-    /// it.
-    fn require_go() -> bool {
-        // Reads the same `go_on_path()` the integration dispatches on, so a
-        // test that skips here is exactly a test whose activate would have
-        // taken the fallback anyway.
-        if go_on_path() {
-            return true;
-        }
-        crate::report_skip("`go` is not on PATH, so the PRIMARY path is unreachable");
-        false
-    }
-
-    /// A go.work pin and a member requirement above it, chosen so that no
-    /// invocation in these tests can reach the network.
-    ///
-    /// `go work` consults GOTOOLCHAIN and downloads a toolchain whenever a
-    /// version above the installed one is demanded. Both constants sit at or
-    /// below every `go` that could do that: 1.21 is the oldest release with the
-    /// toolchain machinery at all, so `installed >= 1.21 >= MEMBER_GO` holds
-    /// for anything able to switch, and anything older has no switch to make.
-    /// Deliberately not derived from `go env GOVERSION` — the pair must not
-    /// move from machine to machine, or a failure reads differently everywhere.
-    const PINNED_GO: &str = "1.20";
-    const MEMBER_GO: &str = "1.21";
-
-    /// Fixture shared by the primary-path tests: an existing managed go.work
-    /// pinned at `PINNED_GO`, one member declaring the higher `MEMBER_GO`.
-    /// `go work use` raises the pin to the member's requirement unless rwv puts
-    /// it back.
-    fn seed_pin_below_member(root: &Path) {
-        write_file(
-            root,
-            "projects/test-project/go.work",
-            &format!(
-                "go {PINNED_GO}\n\n// managed by repoweave\nuse (\n\t./github/test/repoweave\n)\n"
-            ),
-        );
-        write_file(
-            root,
-            "github/test/repoweave/go.mod",
-            &format!("module example.com/repoweave\n\ngo {MEMBER_GO}\n"),
-        );
-    }
-
     fn activate_in(root: &Path) {
         let manifest = make_manifest_local(vec![("github/test/repoweave", Role::Owned)]);
         let project = ProjectName::new("test-project").unwrap();
@@ -1486,42 +948,6 @@ mod tests {
         let base = IntegrationContextBase::new(&session, &project, &cache, None);
         let ctx = base.build_context(&config, &manifest);
         GoWork.activate(&ctx).unwrap();
-    }
-
-    // -----------------------------------------------------------------------
-    // Twin of regression_no_downgrade_defaultonly_preserves_existing_go_line,
-    // on the tool path: `go work use` raises the go directive to the member's
-    // requirement as a side effect of adding the module. DefaultOnly says an
-    // existing go-line is preserved unconditionally — on BOTH paths.
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn regression_go_tool_path_refuses_a_workspace_root_go_work_that_cannot_be_read() {
-        if !require_go() {
-            return;
-        }
-        let tmp = crate::tempdir().unwrap();
-        let root = tmp.path();
-        write_file(
-            root,
-            "github/test/repoweave/go.mod",
-            "module example.com/repoweave\n\ngo 1.21\n",
-        );
-        std::fs::write(root.join("go.work"), b"use ./github/test/stale\n\xff\xfe\n").unwrap();
-        let manifest = make_manifest_local(vec![("github/test/repoweave", Role::Owned)]);
-        let project = ProjectName::new("test-project").unwrap();
-        let config = IntegrationConfig::default();
-        let cache = HashMap::new();
-        std::fs::create_dir_all(root.join("projects/test-project")).unwrap();
-        let session = WorkspaceSession::new(root);
-        let base = IntegrationContextBase::new(&session, &project, &cache, None);
-        let ctx = base.build_context(&config, &manifest);
-
-        let err = GoWork.activate(&ctx).unwrap_err();
-        assert!(
-            format!("{err:#}").contains("reading"),
-            "the unreadable go.work must be named, got: {err:#}"
-        );
     }
 
     #[test]
@@ -1535,53 +961,7 @@ mod tests {
     }
 
     #[test]
-    fn regression_go_tool_path_preserves_existing_go_line() {
-        if !require_go() {
-            return;
-        }
-
-        let tmp = crate::tempdir().unwrap();
-        let root = tmp.path();
-        seed_pin_below_member(root);
-
-        activate_in(root);
-
-        let text = std::fs::read_to_string(root.join("projects/test-project/go.work")).unwrap();
-        assert!(
-            text.contains(&format!("go {PINNED_GO}")),
-            "go {PINNED_GO} must survive `go work use` (DefaultOnly): {text}"
-        );
-        assert!(
-            !text.contains(&format!("go {MEMBER_GO}")),
-            "the member's requirement must not be promoted into the go-line: {text}"
-        );
-        // The member is still in the workspace — the restore must not have
-        // undone the `use` edit the tool was called for.
-        assert!(
-            text.contains("./github/test/repoweave"),
-            "use entry must be present: {text}"
-        );
-        assert!(
-            text.contains("// managed by repoweave"),
-            "marker must be present: {text}"
-        );
-    }
-
-    // -----------------------------------------------------------------------
-    // Regression: `go work use` attaches a comment directly above a
-    // single-entry `use <path>` line to that entry as a doc comment, and
-    // folding a second path into the resulting factored `use (…)` block
-    // carries the marker inside the parens rather than leaving it above the
-    // block — which made `ensure_marker_present` see no marker above and add
-    // a second one.
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn regression_go_tool_path_does_not_duplicate_marker_when_folding_to_block() {
-        if !require_go() {
-            return;
-        }
-
+    fn a_marked_single_use_folded_to_a_block_keeps_one_marker() {
         let tmp = crate::tempdir().unwrap();
         let root = tmp.path();
         let project_dir = root.join("projects/test-project");
@@ -1637,55 +1017,6 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------------
-    // The property the twin above is an instance of: which path ran is not
-    // observable in the output. Least-surprise is a global property, so the
-    // same inputs must produce the same file whether or not `go` is installed.
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn primary_and_fallback_agree_byte_for_byte() {
-        if !require_go() {
-            return;
-        }
-
-        // Order is load-bearing: `force_fallback()` latches a thread-local for
-        // the rest of the test, so every tool run has to come first.
-        let tool_pinned = activate_fresh(seed_pin_below_member);
-        let tool_unseeded = activate_fresh(seed_member_without_go_directive);
-
-        force_fallback();
-
-        let hand_pinned = activate_fresh(seed_pin_below_member);
-        let hand_unseeded = activate_fresh(seed_member_without_go_directive);
-
-        assert_eq!(
-            tool_pinned, hand_pinned,
-            "activate must not depend on whether `go` is installed\n\
-             --- primary (go work) ---\n{tool_pinned}\n\
-             --- fallback (hand-edit) ---\n{hand_pinned}"
-        );
-        assert_eq!(
-            tool_unseeded, hand_unseeded,
-            "with no go-version to supply, activate must not depend on whether \
-             `go` is installed\n\
-             --- primary (go work) ---\n{tool_unseeded}\n\
-             --- fallback (hand-edit) ---\n{hand_unseeded}"
-        );
-    }
-
-    /// Seed a fresh temp root, activate in it, and return the resulting go.work.
-    fn activate_fresh(seed: impl Fn(&Path)) -> String {
-        let tmp = crate::tempdir().unwrap();
-        seed(tmp.path());
-        activate_in(tmp.path());
-        std::fs::read_to_string(tmp.path().join("projects/test-project/go.work")).unwrap()
-    }
-
-    /// Greenfield, and a member whose go.mod carries no `go` directive — legal
-    /// Go, which the toolchain reads as `go 1.16`. `max_go_version` has nothing
-    /// to return, so rwv has no go-version to supply, and `go work init` seeds
-    /// the fresh file with the version of whichever `go` ran it.
     fn seed_member_without_go_directive(root: &Path) {
         write_file(
             root,
@@ -1694,50 +1025,8 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------------
-    // The absence below is the behavior, not an oversight. `go work init`
-    // stamps the running toolchain's version into a fresh go.work, which is a
-    // property of the machine rather than of the workspace, and go.work is
-    // committed — publishing it would hand whoever activated first a pin that
-    // DefaultOnly then preserves forever. With no value of its own to write,
-    // rwv leaves the slot empty; a go.work with no go directive is one the go
-    // tool accepts and builds.
-    // -----------------------------------------------------------------------
-
     #[test]
     fn greenfield_without_go_version_writes_no_go_line() {
-        if !require_go() {
-            return;
-        }
-
-        let tmp = crate::tempdir().unwrap();
-        let root = tmp.path();
-        seed_member_without_go_directive(root);
-
-        activate_in(root);
-
-        let text = std::fs::read_to_string(root.join("projects/test-project/go.work")).unwrap();
-        assert!(
-            go_directive_in(&text).is_none(),
-            "`go work init` seeds the running toolchain's version; rwv must not \
-             publish it as a go-line it has no value for: {text}"
-        );
-        assert!(
-            text.contains("./github/test/repoweave"),
-            "use entry must be present: {text}"
-        );
-        assert!(
-            text.contains("// managed by repoweave"),
-            "marker must be present: {text}"
-        );
-    }
-
-    /// The same absence on the path that has always produced it, so the
-    /// property is pinned on a machine with no `go` to run the test above.
-    #[test]
-    fn greenfield_without_go_version_writes_no_go_line_in_fallback() {
-        force_fallback();
-
         let tmp = crate::tempdir().unwrap();
         let root = tmp.path();
         seed_member_without_go_directive(root);
@@ -1756,50 +1045,12 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // The other half of the same property: a toolchain line the operator wrote
-    // is theirs. A `go` tool old enough to stamp its own overwrites it with the
-    // installed version, so this discriminates only on such a tool — a newer
-    // one leaves the line alone and the assertion holds without the restore
-    // having done anything. `go{MEMBER_GO}.0` inherits the no-download argument
-    // the constants above carry.
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn regression_go_tool_path_preserves_existing_toolchain_line() {
-        if !require_go() {
-            return;
-        }
-
-        let tmp = crate::tempdir().unwrap();
-        let root = tmp.path();
-        seed_pin_below_member(root);
-        write_file(
-            root,
-            "projects/test-project/go.work",
-            &format!(
-                "go {PINNED_GO}\n\ntoolchain go{MEMBER_GO}.0\n\n\
-                 // managed by repoweave\nuse (\n\t./github/test/repoweave\n)\n"
-            ),
-        );
-
-        activate_in(root);
-
-        let text = std::fs::read_to_string(root.join("projects/test-project/go.work")).unwrap();
-        assert!(
-            text.contains(&format!("toolchain go{MEMBER_GO}.0")),
-            "the operator's toolchain line must survive activate: {text}"
-        );
-    }
-
-    // -----------------------------------------------------------------------
     // Greenfield: no existing go.work, max_go_version detects 1.22 from
     //   member go.mod. The go-line should be written at greenfield.
     // -----------------------------------------------------------------------
 
     #[test]
     fn greenfield_go_line_written_from_max_go_version() {
-        force_fallback();
-
         let tmp = crate::tempdir().unwrap();
         let root = tmp.path();
         let project_dir = root.join("projects/test-project");
@@ -1839,8 +1090,6 @@ mod tests {
 
     #[test]
     fn existing_without_go_line_defaultonly_writes_default() {
-        force_fallback();
-
         let tmp = crate::tempdir().unwrap();
         let root = tmp.path();
         let project_dir = root.join("projects/test-project");

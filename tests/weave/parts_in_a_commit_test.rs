@@ -165,6 +165,26 @@ impl Weave {
         }
     }
 
+    /// Whether the restore point `said` names has `text` in a version of `file`,
+    /// on disk or staged.
+    #[track_caller]
+    fn keeps(&self, said: &str, file: &str, text: &str) -> bool {
+        let kept = said.split("is kept as restore point ").nth(1);
+        let kept = kept.and_then(|said| said.split_whitespace().next());
+        let kept = kept.unwrap_or_else(|| panic!("{said}"));
+        let of_kept = format!("refs/rwv/backup/{kept}");
+        let parents = ["rev-list", "--parents", "-n1", &of_kept];
+        let has_it = |commit: &str| {
+            let shown = common::git()
+                .args(["show", &format!("{commit}:{file}")])
+                .current_dir(self.project())
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&shown.stdout).contains(text)
+        };
+        git_in(self.project(), &parents).split(' ').any(has_it)
+    }
+
     fn edit_all(&self) {
         for (file, from, to) in SHARED {
             self.edit(file, from, to);
@@ -350,23 +370,7 @@ fn a_staged_manifest_that_does_not_parse_is_kept_before_the_change_takes_its_pla
     weave.stage("rwv.toml");
     std::fs::write(weave.project().join("rwv.toml"), manifest).unwrap();
     let said = weave.done(REMOVE);
-    let kept = said.split("is kept as restore point ").nth(1);
-    let kept = kept.and_then(|said| said.split_whitespace().next());
-    let kept = kept.unwrap_or_else(|| panic!("{said}"));
-    let of_kept = format!("refs/rwv/backup/{kept}");
-    let parents = ["rev-list", "--parents", "-n1", &of_kept];
-    let has_it = |commit: &str| {
-        let shown = common::git()
-            .args(["show", &format!("{commit}:rwv.toml")])
-            .current_dir(weave.project())
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&shown.stdout).contains("<<<<<<< staged")
-    };
-    assert!(
-        git_in(weave.project(), &parents).split(' ').any(has_it),
-        "{said}"
-    );
+    assert!(weave.keeps(&said, "rwv.toml", "<<<<<<< staged"), "{said}");
     assert_eq!(weave.staged("rwv.toml"), weave.committed("rwv.toml"));
 }
 
@@ -1356,4 +1360,62 @@ fn doctor_says_nothing_of_a_lock_somebody_changed_and_its_repair_goes_on_from_it
     let said = weave.done(&["doctor", "--fix"]);
     assert!(weave.on_disk("Cargo.toml").contains(APP), "{said}");
     assert!(weave.on_disk(LOCK).contains(FORMAT.1), "{said}");
+}
+
+#[test]
+fn no_part_is_made_without_a_member_whose_folder_is_missing() {
+    let weave = Weave::new();
+    let lists = ["Cargo.toml", "package.json"];
+    let stood = || lists.map(|file| (weave.on_disk(file), weave.committed(file)));
+    let before = stood();
+    let (clone, elsewhere) = (weave.root().join(LIB), weave.root().join("elsewhere"));
+    std::fs::rename(&clone, &elsewhere).unwrap();
+
+    let fixed = common::cli::describe(&weave.run(&["doctor", "--fix"]));
+    let turned = ["integration", "set-enabled", "vscode-workspace", "false"];
+    let set = weave.leaves_some(&turned);
+
+    assert_eq!(stood(), before, "{fixed}{set}");
+    for said in [&fixed, &set] {
+        let named = format!("made without {LIB}, whose folder is missing; `rwv ");
+        assert!(said.contains(&named), "{said}");
+    }
+    std::fs::rename(&elsewhere, &clone).unwrap();
+    weave.done(&["doctor", "--fix"]);
+    weave.done(REMOVE);
+    assert!(!weave.committed("Cargo.toml").contains("acme/lib"));
+}
+
+/// Of a file rwv rewrites in a commit of its own: `old` committed, one text of a
+/// person's staged on it and another on disk.
+fn staged_and_changed_again(weave: &Weave, file: &str, old: &str) {
+    std::fs::write(weave.project().join(file), old).unwrap();
+    weave.stage(file);
+    common::commit_staged(weave.project(), "as an earlier rwv had it");
+    weave.edit(file, "", "# staged\n");
+    weave.stage(file);
+    weave.edit(file, "# staged", "# saved");
+}
+
+#[test]
+fn what_is_staged_in_a_file_doctor_rewrites_is_kept_before_its_text_goes_in() {
+    for (file, args) in [
+        (".gitattributes", ["doctor", "--fix"]),
+        ("rwv.toml", ["doctor", "--migrate"]),
+    ] {
+        let weave = Weave::new();
+        let old = match file {
+            "rwv.toml" => weave.on_disk(file).replacen("branch = ", "version = ", 1),
+            _ => "*.png binary\n".to_owned(),
+        };
+        staged_and_changed_again(&weave, file, &old);
+        let out = common::cli::describe(&weave.run(&args));
+
+        assert_ne!(weave.committed(file), old, "{out}");
+        assert!(!weave.committed(file).contains("# s"), "{out}");
+        assert!(weave.on_disk(file).contains("# saved"), "{out}");
+        let named = format!("what was marked for commit of {file} is kept");
+        assert!(out.contains(&named), "{out}");
+        assert!(weave.keeps(&out, file, "# staged"), "{out}");
+    }
 }

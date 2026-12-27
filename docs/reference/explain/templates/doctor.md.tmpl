@@ -448,11 +448,10 @@ rwv doctor --fix
 - *surfacing: `<file>` is not surfaced* (or *symlink resolves to …*) — the
   framework Axis-1 surfacing check found a missing or mis-resolved symlink
   in the active project's surfacing set. Run `rwv doctor --fix` to
-  re-surface the symlink. If a real file occupies the surfacing path, the
-  warning is marked not-safe-to-fix; resolve manually (move or remove the
-  occupying file, then rerun `--fix`). Until then `--fix` re-surfaces
-  nothing for that project: surfacing changes no link while any path it
-  needs is occupied.
+  re-surface the symlink. If a file, a folder or a link
+  of yours stands there, the warning is marked not-safe-to-fix: `--fix` makes
+  the other links and leaves it. To have the link, move or remove what stands
+  there, then rerun `--fix`.
 - *surfacing: `<lock>` at the weave root is a real file a tool wrote where its
   link belongs* — a lock file's write that missed its link (a tool renaming
   over a link that dangled, or writing where the link was missing). Safe to

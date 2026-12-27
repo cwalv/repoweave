@@ -25,8 +25,8 @@ go-version = "1.26"
 
 | Directive | Ownership | Behavior |
 |---|---|---|
-| `use (...)` | `Author` | Preceded by `// managed by repoweave`. Updated on authoring verbs (`rwv member add`, `rwv member remove`, `rwv update --remote`, `rwv member set-role`, `rwv doctor --fix`) via `go work` when `go` is on `PATH`, or via the built-in line-region editor when `go` is absent. |
-| `go <version>` | `DefaultOnly` | Seeded only when `go.work` has no `go` directive yet, from `[integrations.go-work] go-version` or from the highest `go` directive across member `go.mod` files. Once present, `rwv` never overwrites or strips it (even when `go work use` would otherwise raise it). |
+| `use (...)` | `Author` | Preceded by `// managed by repoweave`. Updated on authoring verbs (`rwv member add`, `rwv member remove`, `rwv update --remote`, `rwv member set-role`, `rwv doctor --fix`). `rwv` edits the file itself and never runs `go`. |
+| `go <version>` | `DefaultOnly` | Seeded only when `go.work` has no `go` directive yet, from `[integrations.go-work] go-version` or from the highest `go` directive across member `go.mod` files. Once present, `rwv` never overwrites or strips it. |
 
 All other directives (`replace`, `toolchain`, `godebug`) and comments are user-owned and preserved byte-for-byte.
 
@@ -42,7 +42,7 @@ use (
 
 The `go` directive is seeded from `[integrations.go-work] go-version` when configured, or from the maximum Go version declared across the active member repos' `go.mod` files.
 
-The seed applies only when `go.work` has no `go` line yet. An existing `go` directive in the file is preserved unmodified whether or not `go` is on `PATH`. If your pin sits below what a member repo's `go.mod` requires (`>= 1.21`), `rwv doctor` reports the incompatibility instead of rewriting the pin.
+The seed applies only when `go.work` has no `go` line yet. An existing `go` directive in the file is preserved unmodified. If your pin sits below what a member repo's `go.mod` requires (`>= 1.21`), `rwv doctor` reports the incompatibility instead of rewriting the pin.
 
 If no member declares a `go` directive and `go-version` is not set in `rwv.toml`, the generated `go.work` omits the `go` line rather than stamping the host machine's installed Go version into a committed file. Set `go-version` if you want an explicit pin.
 
@@ -65,7 +65,6 @@ Reported by `rwv doctor`. Verify rows also print as warnings on `rwv activate`, 
 
 | Kind | Severity | Condition | Repair |
 |---|---|---|---|
-| [`tool-missing`](../doctor-findings.md#tool-missing) | warning | Member repos with `go.mod` are present, but `go` is not on `PATH`. `rwv` edits `go.work` with its built-in fallback editor. | Install `go`, or accept the fallback. |
 | [`member-incompatibility`](../doctor-findings.md#member-incompatibility) | warning | The `go` directive in `go.work` is lower than the highest `go` requirement across member `go.mod` files, and that requirement is `1.21` or later (where the Go toolchain enforces it). | Raise the `go` directive in `projects/<project>/go.work`, or lower the member's `go.mod` requirement. |
 | [`managed-file-missing`](../doctor-findings.md#managed-file-missing) | warning | `go.work` is absent while Go member repos are present. | `rwv doctor --fix` |
 | [`managed-file-drift`](../doctor-findings.md#managed-file-drift) | warning | `// managed by repoweave` is present, but the `use` entries differ from what `rwv.toml` declares, or no Go member repos remain and the marked `use` block is still there. | `rwv doctor --fix` |

@@ -275,7 +275,7 @@ fn add_does_not_author_from_a_partial_member_set() {
         .args(["member", "add", &new_url])
         .current_dir(&ws)
         .assert()
-        .success();
+        .code(3);
 
     let manifest = std::fs::read_to_string(project_dir.join("rwv.toml")).unwrap();
     assert!(
@@ -341,7 +341,7 @@ fn remove_does_not_overwrite_managed_content_from_a_partial_member_set() {
         .args(["member", "remove", "local/org/drop"])
         .current_dir(&ws)
         .assert()
-        .success();
+        .code(3);
 
     let manifest = std::fs::read_to_string(project_dir.join("rwv.toml")).unwrap();
     assert!(

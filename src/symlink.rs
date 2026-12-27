@@ -13,7 +13,6 @@
 //! workspace that misreports what it contains.
 //! The argument is in `docs/explanation/joints/symlinks-as-structure.md`.
 
-use crate::refusal::RefusalKind;
 use std::path::Path;
 
 /// Which of Windows' two symlink constructors a link needs.
@@ -75,30 +74,18 @@ pub const WINDOWS_PERMISSION_REMEDY: &str =
 /// Create a symbolic link at `link` pointing at `target`.
 pub fn create(target: &Path, link: &Path, kind: LinkTarget) -> anyhow::Result<()> {
     platform_symlink(target, link, kind).map_err(|e| {
-        let (kind, message) = refusal(&e, target, link, cfg!(windows));
-        match kind {
-            Some(kind) => crate::refusal::refusal(kind, message),
-            None => crate::untokened!(EnvironmentPassthrough, "{message}"),
-        }
+        let message = not_made(&e, target, link, cfg!(windows));
+        crate::untokened!(EnvironmentPassthrough, "{message}")
     })
 }
 
-/// The sentence an operator reads when a link could not be created, and the
-/// condition it names where rwv declined rather than the platform.
-///
-/// One classification decides both: an occupied path is what rwv refuses to
-/// overwrite, and everything else here is the platform saying no.
+/// The sentence an operator reads when a link could not be created.
 ///
 /// `on_windows` names the platform the refusal is *for*, not the one this is
 /// compiled on. A permission failure only happens where these tests never run,
 /// so taking the platform as an argument is what lets a Linux run read the
 /// text a Windows operator would get.
-fn refusal(
-    error: &std::io::Error,
-    target: &Path,
-    link: &Path,
-    on_windows: bool,
-) -> (Option<RefusalKind>, String) {
+fn not_made(error: &std::io::Error, target: &Path, link: &Path, on_windows: bool) -> String {
     let mut message = format!(
         "failed to create symlink {} -> {}: {error:#}",
         link.display(),
@@ -107,13 +94,13 @@ fn refusal(
     if error.kind() == std::io::ErrorKind::AlreadyExists {
         message.push_str("; ");
         message.push_str(&occupied_path_remedy(link));
-        return (Some(RefusalKind::SurfacingPathOccupied), message);
+        return message;
     }
     if on_windows {
         message.push_str("; ");
         message.push_str(WINDOWS_PERMISSION_REMEDY);
     }
-    (None, message)
+    message
 }
 
 /// What an operator does when something already sits where a link belongs.
@@ -124,19 +111,24 @@ fn refusal(
 /// a foreign link, so the occupant is classified here by looking again —
 /// which of those it is decides what the operator just protected.
 pub fn occupied_path_remedy(link: &Path) -> String {
-    let occupant = match std::fs::symlink_metadata(link) {
-        Ok(meta) if meta.file_type().is_symlink() => match std::fs::read_link(link) {
-            Ok(target) => format!("a symlink to {}", target.display()),
-            Err(_) => "a symlink whose target could not be read".to_string(),
-        },
-        Ok(meta) if meta.file_type().is_dir() => "a directory".to_string(),
-        Ok(_) => "a regular file".to_string(),
-        Err(_) => "no longer observable".to_string(),
-    };
     format!(
-        "rwv does not overwrite what is already at {} ({occupant}) — remove it and re-run",
-        link.display()
+        "rwv does not overwrite {}; remove it and re-run",
+        described(link)
     )
+}
+
+/// What stands at `path`, with the path.
+pub(crate) fn described(path: &Path) -> String {
+    let what = match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => match std::fs::read_link(path) {
+            Ok(target) => format!("a link to {}", target.display()),
+            Err(_) => "a link that can't be read".to_string(),
+        },
+        Ok(meta) if meta.file_type().is_dir() => "a folder".to_string(),
+        Ok(_) => "a file".to_string(),
+        Err(_) => "something that is gone again".to_string(),
+    };
+    format!("{} ({what})", path.display())
 }
 
 /// Rust's `symlink_file` and `symlink_dir` both pass
@@ -237,11 +229,7 @@ mod tests {
 
     #[test]
     fn a_windows_permission_failure_carries_the_remedy() {
-        let (kind, message) = refusal(&denied(), Path::new("t"), Path::new("l"), true);
-        assert_eq!(
-            kind, None,
-            "a platform refusal is not rwv declining: {message}"
-        );
+        let message = not_made(&denied(), Path::new("t"), Path::new("l"), true);
         assert!(
             message.contains(WINDOWS_PERMISSION_REMEDY),
             "a Windows operator must be told what to do: {message}"
@@ -250,11 +238,7 @@ mod tests {
 
     #[test]
     fn a_unix_permission_failure_carries_no_windows_remedy() {
-        let (kind, message) = refusal(&denied(), Path::new("t"), Path::new("l"), false);
-        assert_eq!(
-            kind, None,
-            "a platform refusal is not rwv declining: {message}"
-        );
+        let message = not_made(&denied(), Path::new("t"), Path::new("l"), false);
         assert!(
             !message.contains("Developer Mode"),
             "without this the test above passes on a remedy pasted onto every \
@@ -265,8 +249,7 @@ mod tests {
     #[test]
     fn an_occupied_path_reads_the_same_on_either_platform() {
         for on_windows in [true, false] {
-            let (kind, message) = refusal(&exists(), Path::new("t"), Path::new("l"), on_windows);
-            assert_eq!(kind, Some(RefusalKind::SurfacingPathOccupied));
+            let message = not_made(&exists(), Path::new("t"), Path::new("l"), on_windows);
             assert!(
                 message.contains(&occupied_path_remedy(Path::new("l"))),
                 "on_windows={on_windows}: {message}"
@@ -293,10 +276,8 @@ mod tests {
         let raw = platform_symlink(target, &link, LinkTarget::File).unwrap_err();
         let err = create(target, &link, LinkTarget::File).unwrap_err();
 
-        assert_eq!(
-            err.to_string(),
-            refusal(&raw, target, &link, cfg!(windows)).1
-        );
+        let said = not_made(&raw, target, &link, cfg!(windows));
+        assert_eq!(err.to_string(), said);
     }
 
     #[test]

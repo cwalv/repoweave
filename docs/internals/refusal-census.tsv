@@ -7,7 +7,6 @@ src/activate.rs	conflicting-root-write	tests/integrations/tool_written_lock_adop
 src/activate.rs	no-active-project	tests/weave/project_and_source_spelling_test.rs	1
 src/activate.rs	rival-integrations-enabled	tests/integrations/integration_verbs_test.rs	1
 src/activate.rs	shared-name-contested	tests/weave/refusal_repair_test.rs	1
-src/activate.rs	surfacing-path-occupied	tests/integrations/intent_verb_atomicity_test.rs	1
 src/activate.rs	wrong-checkout-kind	tests/doctor/provenance_test.rs	1
 src/add_remove.rs	(untokened:internal-invariant)	-	2
 src/add_remove.rs	(untokened:owed)	-	1
@@ -171,7 +170,6 @@ src/integration_settings.rs	integration-swap-unavailable	tests/integrations/inte
 src/integration_settings.rs	rival-integrations-enabled	tests/integrations/integration_verbs_test.rs	1
 src/integration_settings.rs	unknown-integration-setting	tests/integrations/integration_verbs_test.rs	3
 src/integrations/cargo_workspace.rs	(untokened:integration-channel)	-	6
-src/integrations/go_work.rs	(untokened:integration-channel)	-	3
 src/integrations/merge.rs	(untokened:integration-channel)	-	2
 src/integrations/mod.rs	(untokened:integration-channel)	-	4
 src/integrations/pnpm_workspaces.rs	(untokened:integration-channel)	-	2
@@ -380,7 +378,7 @@ src/sync.rs	untracked-collision	tests/scenario/scenario_harness_test/scenarios.r
 src/sync_recurse.rs	head-not-on-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/uncommitted.rs	edits carry interrupted	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/uncommitted.rs	edits dirty	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/uncommitted.rs	edits drift left in place	tests/scenario/scenario_harness_test/scenarios.rs	4
+src/uncommitted.rs	edits drift left in place	tests/scenario/scenario_harness_test/scenarios.rs	5
 src/uncommitted.rs	edits mid-operation	tests/doctor/unreadable_op_record_test.rs	2
 src/uncommitted.rs	edits moved and edited	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/uncommitted.rs	edits set back	tests/sync/land_drift_test.rs	2
