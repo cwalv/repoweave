@@ -542,7 +542,8 @@ impl Unreported {
 
 /// The checkout's whole state kept as one restore point: in the slot that the next
 /// abort writes over, or, where that holds what this abort kept `first`, beside
-/// it. `None` where the slot has it already.
+/// it. Where the slot has it already, as after a kill before the marker, no other is
+/// written; `None` where `first` is that one.
 fn keep_whole(
     dir: &Path,
     unreported: Unreported,
@@ -552,18 +553,19 @@ fn keep_whole(
     let hidden: Vec<String> = unreported.hidden.iter().map(|h| h.path.clone()).collect();
     let now = whole_state::snapshot_with(dir, &unreported.in_the_way, &hidden)?;
     let slot = RestorePointMark::AbortedWorkingCopy;
-    let mark = match (first, &head) {
-        (None, _) => Some(slot),
-        (Some(_), Some(head))
-            if whole_state::already_kept(dir, &source, slot, head, &now)?.is_some() =>
-        {
-            return Ok(None);
-        }
-        (Some(_), _) => None,
+    let there = match &head {
+        Some(head) => whole_state::already_kept(dir, &source, slot, head, &now)?,
+        None => None,
     };
-    let nothing = whole_state::Beside::Nothing;
-    let (backup, _) =
-        whole_state::keep_whole_state(dir, &source, mark, head.as_ref(), &now, nothing)?;
+    let backup = match (there, first) {
+        (Some(_), Some(_)) => return Ok(None),
+        (Some((backup, _)), None) => backup,
+        (None, _) => {
+            let mark = first.is_none().then_some(slot);
+            let nothing = whole_state::Beside::Nothing;
+            whole_state::keep_whole_state(dir, &source, mark, head.as_ref(), &now, nothing)?.0
+        }
+    };
     Ok(Some(KeptFirst {
         backup: super::backup::BackupRef::of(&backup),
         unhidden: unreported.hidden,

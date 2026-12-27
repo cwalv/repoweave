@@ -17,6 +17,14 @@ fn holds(weave: &Weave, repo: &str, point: &str, path: &str, text: &str) -> bool
     shown.status.success() && shown.stdout == text.as_bytes()
 }
 
+/// The commit the restore point of `repo`'s last abort is, or nothing.
+#[cfg(feature = "test-pause")]
+fn slot(weave: &Weave, repo: &str) -> String {
+    let refname = format!("refs/rwv/backup/{KEPT}");
+    let shown = ["for-each-ref", "--format=%(objectname)", &refname];
+    weave.sb.git_ok(&weave.at(repo), &shown)
+}
+
 fn mark(weave: &Weave, repo: &str, path: &str) -> String {
     let listed = weave
         .sb
@@ -195,9 +203,14 @@ fn an_abort_killed_at_or_after_its_keep_and_taken_up_again_keeps_the_hidden_edit
     for point in ["restore-backup", "restore-marked", "restore-files"] {
         let weave = both_hidden();
         weave.killed_at(point, &weave.seat, &["abort"]);
+        let kept = [APP, LIB].map(|repo| slot(&weave, repo));
 
         let said = weave.ends(&weave.seat, &["abort"]);
 
+        for (repo, kept) in [APP, LIB].into_iter().zip(kept) {
+            let stands = slot(&weave, repo);
+            assert!(kept.is_empty() || kept == stands, "{point} {repo}: {said}");
+        }
         for (repo, path, began) in [(APP, "both", "first\n"), (LIB, "README", "lib\n")] {
             assert_eq!(read(&weave.at(repo), path), began, "{point}: {said}");
             assert!(
