@@ -49,9 +49,10 @@ impl MemberSelection {
         self.filter.is_empty()
     }
 
-    /// Whether no `--role` or `--repo` narrows the verb.
+    /// Whether nothing narrows the verb: no `--role` or `--repo`, and no
+    /// operation's own list of members.
     pub fn names_every_member(&self) -> bool {
-        self.filter.is_empty()
+        self.filter.is_empty() && self.only.is_none()
     }
 }
 
