@@ -279,9 +279,14 @@ impl Holders {
         };
         let mut seen = HashSet::new();
         tips.retain(|tip| seen.insert(tip.clone()));
+        let objects = match this {
+            Thing::Store(_) => self.objects(),
+            _ => Tips::new(),
+        };
         Ok(OnlyHere {
             beside,
             tips,
+            objects,
             ..OnlyHere::default()
         })
     }
@@ -375,33 +380,36 @@ impl Holders {
             }
         }
         for (spelled, other) in &view.others {
-            let (at, kind) = match other.kind {
-                OtherKind::Tag => {
-                    let tag = RawRefName::new(&other.name);
-                    let at = RefAt::Tag {
-                        store: store(),
-                        tag,
-                    };
-                    (Some(at), HeldKind::Tag)
-                }
-                OtherKind::SetAsideEdits => (None, HeldKind::SetAsideEdits),
-                OtherKind::Listed => (None, HeldKind::Listed),
-                OtherKind::Other => (None, HeldKind::Other),
+            let at = match other.kind {
+                OtherKind::Tag => RefAt::Tag {
+                    store: store(),
+                    tag: RawRefName::new(&other.name),
+                },
+                _ => RefAt::Other {
+                    store: store(),
+                    spelled: spelled.clone(),
+                },
             };
-            let at = at.unwrap_or_else(|| RefAt::Other {
-                store: store(),
-                spelled: spelled.clone(),
-            });
             let commits = match (&other.names, other.kind) {
                 (Named::Commit(_), OtherKind::SetAsideEdits) => self.holds.set_aside.clone(),
                 (Named::Commit(commit), _) => vec![commit.clone()],
                 (Named::Object { .. }, _) => Vec::new(),
             };
-            let what = held(kind, &other.name);
+            let what = held(other.kind.held(), &other.name);
             let each = commits.into_iter();
             refs.extend(each.map(|commit| (at.clone(), what.clone(), commit)));
         }
         refs
+    }
+
+    /// What its refs name that is no commit.
+    pub(super) fn objects(&self) -> Tips {
+        let others = self.holds.view.others.values();
+        let named = others.filter_map(|other| {
+            let (kind, name) = (other.kind.held(), other.name.clone());
+            Some((HeldAlone { kind, name }, other.object.clone()?))
+        });
+        named.collect()
     }
 
     fn beyond_what_stays(
@@ -488,7 +496,7 @@ impl Holders {
         Ok(commits.into_iter().map(|commit| commit.id).collect())
     }
 
-    /// Every tip of the store, none held by what a remote was last seen to
+    /// Every commit a ref or a checkout of the store names, none held by what a remote was last seen to
     /// have: that is asked of the remotes.
     fn everything(&self) -> Result<Tips, VcsError> {
         let view = &self.holds.view;
@@ -499,15 +507,9 @@ impl Holders {
         };
         let mut tips = Tips::new();
         for (held, named) in held_beyond(&self.store, view, RemotesHold::Nothing)?.refs {
-            if holds_nothing(&held) {
-                continue;
+            if let (Named::Commit(commit), false) = (named, holds_nothing(&held)) {
+                tips.push((held, commit));
             }
-            let commit = match named {
-                Named::Commit(commit) => commit,
-                Named::Object { id, .. } => CommitId::parse(&id)
-                    .map_err(|e| VcsError::unreadable(&self.at.0, format!("{e:#}")))?,
-            };
-            tips.push((held, commit));
         }
         let edits = HeldAlone {
             kind: HeldKind::SetAsideEdits,

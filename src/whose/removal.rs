@@ -13,6 +13,7 @@ use super::facts::{
 };
 use super::parts::ProjectFiles;
 use super::readers::{checkout_state, texts, Belongs, Holders};
+use super::stores::{OfAStore, RemotesTell};
 use super::weave::{self, LiveLock};
 use crate::declarations::LiveDeclarations;
 use crate::deletion::{branch_tip, manifest_at, LandsInto, RemoteDeletes};
@@ -23,8 +24,8 @@ use crate::records::{self, BranchName, Lookup, Mode, View};
 use crate::state_file::{StateFile, StatePath};
 use crate::sync::CLONES_ANSWER_WITHIN;
 use crate::vcs::{
-    BackupSource, CommitId, FetchedFrom, HeldKind, MadeFrom, RawRefName, RemoteHandle,
-    RestorePointMark, RunRemoves, Vcs, VcsError,
+    BackupSource, CommitId, FetchedFrom, MadeFrom, RawRefName, RemoteHandle, RestorePointMark,
+    RunRemoves, Vcs, VcsError,
 };
 use crate::views::Views;
 use crate::workspace::{project_dir, project_rel_dir, WorkspaceSession};
@@ -538,7 +539,7 @@ struct Reader<'a> {
     clones: BTreeSet<StoreAt>,
     made_from: BTreeMap<StoreAt, MadeFrom>,
     /// What only these hold, of which their remotes are asked.
-    unasked: BTreeMap<StoreAt, BTreeSet<CommitId>>,
+    unasked: BTreeMap<StoreAt, OfAStore>,
     facts: Facts,
 }
 
@@ -744,11 +745,12 @@ impl<'a> Reader<'a> {
             let mut only = of.only_here(&this, &beside)?;
             only.logged = of.logged_beyond(vcs, &only.tips)?;
             only.tips.extend(of.copies_beyond(&only.tips, &made_from)?);
+            only.own_tags = of.tags();
             Ok::<_, VcsError>(only)
         });
         self.facts.only_here.take(this, read);
         self.made_from.insert(store.clone(), made_from);
-        self.unasked.insert(store.clone(), BTreeSet::new());
+        self.unasked.insert(store.clone(), OfAStore::default());
     }
 
     /// Of each clone that goes, leave out what the store it was made from keeps,
@@ -778,18 +780,20 @@ impl<'a> Reader<'a> {
                 };
                 let kept = source.keeps(vcs, &commits_in(&only), of, is_cut);
                 let kept = kept.unwrap_or_default();
+                only.tips.retain(|(_, commit)| !kept.contains(commit));
+                let theirs = source.objects();
+                let is_theirs = |id: &CommitId| theirs.iter().any(|(_, their)| their == id);
+                only.objects.retain(|(_, object)| !is_theirs(object));
                 let theirs = source.tags();
-                only.tips.retain(|(held, commit)| {
-                    let goes = kept.contains(commit);
-                    if goes && held.kind == HeldKind::Tag && !theirs.contains(&held.name) {
-                        only.own_tags.push(held.name.clone());
-                    }
-                    !goes
-                });
+                only.own_tags.retain(|tag| !theirs.contains(tag));
             }
-            match only.tips.is_empty() {
+            let unasked = OfAStore {
+                commits: commits_in(&only),
+                objects: only.objects.iter().map(|(_, id)| id.clone()).collect(),
+            };
+            match unasked.is_empty() {
                 true => drop(self.unasked.remove(&store)),
-                false => drop(self.unasked.insert(store, commits_in(&only))),
+                false => drop(self.unasked.insert(store, unasked)),
             }
             self.facts.only_here.read(this, only);
         }
@@ -802,18 +806,23 @@ impl<'a> Reader<'a> {
         let by = Instant::now() + crate::test_pause::asking_limit(CLONES_ANSWER_WITHIN);
         let unasked: Vec<_> = std::mem::take(&mut self.unasked).into_iter().collect();
         let mut left: BTreeSet<CommitAt> = BTreeSet::new();
-        for (answers, (store, commits)) in self.answers(&unasked, by).into_iter().zip(&unasked) {
-            match answers {
-                Ok(answers) => {
-                    for (at, answer) in answers {
+        for (told, (store, asked)) in self.answers(&unasked, by).into_iter().zip(&unasked) {
+            match told {
+                Ok(told) => {
+                    for (at, answer) in told.answers {
                         if !matches!(answer, AtRemote::Has(_)) {
                             left.insert(at.clone());
                         }
                         self.facts.at_remote.read(at, answer);
                     }
+                    let this = Thing::Store(store.clone());
+                    if let Ok(mut only) = self.facts.only_here.of(&this).cloned() {
+                        only.own_tags.retain(|tag| !told.tags.contains(tag));
+                        self.facts.only_here.read(this, only);
+                    }
                 }
                 Err(why) => {
-                    for commit in commits {
+                    for commit in asked.all() {
                         let (store, commit) = (store.clone(), commit.clone());
                         let at = CommitAt { store, commit };
                         self.facts.at_remote.could_not_read(at, why.clone());
@@ -822,15 +831,20 @@ impl<'a> Reader<'a> {
             }
         }
         let vcs = self.asked.vcs;
+        let objects = unasked.iter().flat_map(|(_, asked)| &asked.objects);
+        let objects: BTreeSet<CommitId> = objects.cloned().collect();
         let mut others = Vec::new();
         for store in self.clones.clone() {
             let lacks = left.iter().filter(|at| at.store != store);
             let lacks: Vec<CommitId> = lacks.map(|at| at.commit.clone()).collect();
             let has = self.in_store(&store, |of| vcs.untouched().held(of.store(), &lacks));
-            let has: BTreeSet<CommitId> = has.into_iter().flatten().collect();
+            let has = has.into_iter().flatten();
+            let (objects, commits) = has.partition(|id| objects.contains(id));
+            let has = OfAStore { commits, objects };
             others.extend((!has.is_empty()).then_some((store, has)));
         }
-        let answers = self.answers(&others, by).into_iter().flatten().flatten();
+        let told = self.answers(&others, by).into_iter().flatten();
+        let answers = told.flat_map(|told| told.answers);
         for (other, answer) in answers.filter(|(_, answer)| matches!(answer, AtRemote::Has(_))) {
             for at in left.iter().filter(|at| at.commit == other.commit) {
                 self.facts.at_remote.read(at.clone(), answer.clone());
@@ -838,13 +852,13 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// What the remotes of each store have of the commits beside it, all asked
+    /// What the remotes of each store have of what is beside it, all asked
     /// side by side.
     fn answers(
         &mut self,
-        of: &[(StoreAt, BTreeSet<CommitId>)],
+        of: &[(StoreAt, OfAStore)],
         by: Instant,
-    ) -> Vec<Result<Vec<(CommitAt, AtRemote)>, String>> {
+    ) -> Vec<Result<RemotesTell, String>> {
         for (store, _) in of {
             // What fails here is told below.
             let _ = self.in_store(store, |_| Ok::<_, VcsError>(()));
@@ -852,9 +866,9 @@ impl<'a> Reader<'a> {
         let (vcs, as_fetched) = (self.asked.vcs, self.asked.goes_as_fetched);
         let (stores, going) = (&self.stores, &self.going);
         let jobs = crate::parallel::resolve_jobs(None);
-        crate::parallel::run_in_parallel(of, jobs, |_, (store, commits)| {
+        crate::parallel::run_in_parallel(of, jobs, |_, (store, asked)| {
             let holders = stores[store].as_ref().map_err(String::clone)?;
-            let answers = holders.at_remote(vcs, commits, going, (by, as_fetched));
+            let answers = holders.at_remote(vcs, asked, going, (by, as_fetched));
             answers.map_err(|e| format!("{e:#}"))
         })
     }

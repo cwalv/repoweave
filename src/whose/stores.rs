@@ -7,7 +7,8 @@ use super::facts::{AtRemote, CheckoutState, CommitAt, GoneRecord, Landed, OwnInS
 use super::readers::{Holders, Tips};
 use crate::push_branch::upstream_copy_in;
 use crate::vcs::{
-    all_reached, CommitId, HeldKind, MadeFrom, RawRefName, RemotesLeft, RunRemoves, Vcs, VcsError,
+    all_reached, CommitId, HeldAlone, HeldKind, MadeFrom, RawRefName, RemotesLeft, RunRemoves, Vcs,
+    VcsError,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -88,10 +89,17 @@ impl Holders {
             .collect())
     }
 
-    pub fn tags(&self) -> BTreeSet<String> {
+    /// Its tags, each with the id of what it names itself.
+    pub fn tags(&self) -> BTreeSet<(String, CommitId)> {
         let refs = self.refs().into_iter();
-        let tags = refs.filter(|(_, held, _)| held.kind == HeldKind::Tag);
-        tags.map(|(_, held, _)| held.name).collect()
+        let refs = refs.map(|(_, held, commit)| (held, commit));
+        let objects = self.objects();
+        let is_object = |held: &HeldAlone| objects.iter().any(|(object, _)| object == held);
+        let on_commits = refs.filter(|(held, _)| !is_object(held));
+        let all = on_commits.chain(objects.iter().cloned());
+        all.filter(|(held, _)| held.kind == HeldKind::Tag)
+            .map(|(held, names)| (held.name, names))
+            .collect()
     }
 
     /// The commits the logs of its checkouts name that neither a ref nor `tips`
@@ -145,24 +153,26 @@ impl Holders {
         Ok(kept)
     }
 
-    /// Whether a remote that stays has each of `commits`, asked now, `run`
-    /// being all that goes. One that hasn't answered `by` then gave no answer.
+    /// Whether a remote that stays has each of `asked`, asked now, `run` being
+    /// all that goes. One that hasn't answered `by` then gave no answer.
     /// Where that leaves some, this store is brought the commits its branches
     /// have there and it hasn't, which tell what they lead to; no ref moves.
     /// One with a cut history has a commit where it has every one before it too.
     /// `as_fetched`, each that isn't on this machine is told by its branches as
-    /// last fetched instead.
+    /// last fetched instead, which say nothing of what is no commit.
     pub fn at_remote(
         &self,
         vcs: &dyn Vcs,
-        commits: &BTreeSet<CommitId>,
+        asked: &OfAStore,
         run: &RunRemoves,
         (by, as_fetched): (Instant, bool),
-    ) -> Result<Vec<(CommitAt, AtRemote)>, VcsError> {
+    ) -> Result<RemotesTell, VcsError> {
+        let OfAStore { commits, objects } = asked;
         let left = RemotesLeft::read(&self.store, run)?;
         let mut without: BTreeMap<CommitId, Vec<Silent>> =
-            commits.iter().map(|id| (id.clone(), Vec::new())).collect();
+            asked.all().map(|id| (id.clone(), Vec::new())).collect();
         let mut found = BTreeMap::new();
+        let mut tags = BTreeSet::new();
         for remote in left.view.remotes.iter().filter(|r| !r.urls.is_empty()) {
             let copies = remote.copies.values().cloned().collect();
             let remote = &remote.handle;
@@ -192,6 +202,8 @@ impl Holders {
                 None => None,
             };
             let named = |id: &CommitId| refs.ids.contains(id.as_str());
+            let theirs = objects.iter().filter(|id| named(id));
+            found.extend(theirs.map(|id| (id.clone(), remote.clone())));
             let tips: Vec<CommitId> = refs.ids.iter().flat_map(|id| CommitId::parse(id)).collect();
             let known = || vcs.untouched().held(&self.at, &tips);
             let has = |id: &CommitId, known: &[CommitId]| -> Result<bool, VcsError> {
@@ -215,6 +227,7 @@ impl Holders {
                     false => drop(left.insert(id)),
                 }
             }
+            tags.extend(refs.tags);
             let is_new = |id: &&CommitId| !held.contains(id);
             let new: Vec<CommitId> = refs.branches.iter().filter(is_new).cloned().collect();
             if left.is_empty() || new.is_empty() || all_it_has.is_some() {
@@ -243,8 +256,35 @@ impl Holders {
             let store = self.at.clone();
             (CommitAt { store, commit }, answer)
         });
-        Ok(answers.collect())
+        Ok(RemotesTell {
+            answers: answers.collect(),
+            tags,
+        })
     }
+}
+
+/// What of a store its remotes are asked for.
+#[derive(Debug, Clone, Default)]
+pub struct OfAStore {
+    pub commits: BTreeSet<CommitId>,
+    /// What is no commit.
+    pub objects: BTreeSet<CommitId>,
+}
+
+impl OfAStore {
+    pub fn all(&self) -> impl Iterator<Item = &CommitId> {
+        self.commits.iter().chain(&self.objects)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.commits.is_empty() && self.objects.is_empty()
+    }
+}
+
+pub struct RemotesTell {
+    pub answers: Vec<(CommitAt, AtRemote)>,
+    /// The tags of those that answered.
+    pub tags: BTreeSet<(String, CommitId)>,
 }
 
 /// What the person set up in `store`. `per_weave` are the names the enabled
@@ -300,6 +340,13 @@ mod tests {
         let folder = Folder(folder.to_path_buf());
         let inside = git_vcs().untouched().repositories_inside(&folder, false)?;
         Ok(inside.0)
+    }
+
+    fn of_commits<const N: usize>(commits: [CommitId; N]) -> OfAStore {
+        OfAStore {
+            commits: BTreeSet::from(commits),
+            ..OfAStore::default()
+        }
     }
 
     fn real(path: PathBuf) -> PathBuf {
@@ -686,21 +733,22 @@ mod tests {
         let origin = RemoteHandle::new("origin");
         let asked = |run: &RunRemoves| -> Vec<AtRemote> {
             let each = [&pushed, &tip, &mine];
-            let commits = each.iter().map(|id| (*id).clone()).collect();
-            let answers = weave
-                .holders()
-                .at_remote(git_vcs().as_ref(), &commits, run, (soon(), false))
-                .unwrap();
+            let commits = of_commits(each.map(Clone::clone));
+            let told =
+                weave
+                    .holders()
+                    .at_remote(git_vcs().as_ref(), &commits, run, (soon(), false));
+            let answers = told.unwrap().answers;
             let of = |id: &CommitId| answers.iter().find(|(at, _)| at.commit == *id);
             each.map(|id| of(id).unwrap().1.clone()).to_vec()
         };
         let stays = RunRemoves::default();
         let has = || AtRemote::Has(origin.clone());
         assert_eq!(asked(&stays), [has(), has(), AtRemote::None]);
-        let (vcs, commits) = (git_vcs(), BTreeSet::from([tip.clone()]));
+        let (vcs, commits) = (git_vcs(), of_commits([tip.clone()]));
         let holders = weave.holders();
         let too_late = holders.at_remote(vcs.as_ref(), &commits, &stays, (Instant::now(), false));
-        let silent = match &too_late.unwrap()[0].1 {
+        let silent = match &too_late.unwrap().answers[0].1 {
             AtRemote::NoAnswer(silent) => silent.clone(),
             answered => panic!("{answered:?}"),
         };
@@ -743,11 +791,11 @@ mod tests {
         git(&clone, &["update-ref", "-d", "refs/remotes/origin/gone"]);
         let far = "ssh://nowhere.invalid/remote";
         git(&clone, &["config", "remote.origin.url", far]);
-        let each = BTreeSet::from([pushed.clone(), tip.clone(), mine.clone()]);
+        let each = of_commits([pushed.clone(), tip.clone(), mine.clone()]);
         let as_fetched = || -> Vec<AtRemote> {
             let holders = weave.holders();
             let told = holders.at_remote(git_vcs().as_ref(), &each, &stays, (soon(), true));
-            let told = told.unwrap();
+            let told = told.unwrap().answers;
             let of = |id: &CommitId| told.iter().find(|(at, _)| at.commit == *id);
             [&pushed, &tip, &mine]
                 .map(|id| of(id).unwrap().1.clone())

@@ -678,10 +678,10 @@ impl List<'_> {
         if !only.logged.is_empty() {
             found.named.push(Noted::LoggedGo(only.logged.clone()));
         }
-        if !only.own_tags.is_empty() {
-            found.named.push(Noted::TagsGo(only.own_tags.clone()));
-        }
-        for (held, commit) in &only.tips {
+        let mut told: Vec<&HeldAlone> = Vec::new();
+        let tips = only.tips.iter().map(|tip| (tip, false));
+        let objects = only.objects.iter().map(|object| (object, true));
+        for ((held, commit), is_object) in tips.chain(objects) {
             let gone = Persons::Commit(held.clone(), commit.clone());
             let here = Hold::Commit(held.clone(), commit.clone());
             if matches!(held.kind, HeldKind::Backup | HeldKind::SetAsideEdits) {
@@ -692,19 +692,31 @@ impl List<'_> {
                 store: store.clone(),
                 commit: commit.clone(),
             };
-            match self.facts.at_remote.of(&at) {
-                Ok(AtRemote::Has(_)) => {}
-                Ok(AtRemote::None) => found.persons_for_good(word, gone, here),
-                Ok(AtRemote::NoAnswer(remotes)) => {
-                    let hold = Hold::Unconfirmed {
-                        held: held.clone(),
-                        commit: commit.clone(),
-                        no_answer: remotes.clone(),
-                    };
-                    found.persons_for_good(word, gone, hold);
+            let hold = match self.facts.at_remote.of(&at) {
+                Ok(AtRemote::Has(_)) => continue,
+                _ if is_object && told.contains(&held) => continue,
+                Ok(AtRemote::None) => here,
+                Ok(AtRemote::NoAnswer(remotes)) => Hold::Unconfirmed {
+                    held: held.clone(),
+                    commit: commit.clone(),
+                    no_answer: remotes.clone(),
+                },
+                Err(unread) => {
+                    found.unknown.push(unread.into());
+                    continue;
                 }
-                Err(unread) => found.unknown.push(unread.into()),
-            }
+            };
+            told.push(held);
+            found.persons_for_good(word, gone, hold);
+        }
+        let is_told = |name: &String| {
+            let mut told = told.iter();
+            told.any(|held| held.kind == HeldKind::Tag && held.name == *name)
+        };
+        let own_tags = only.own_tags.iter().map(|(name, _)| name);
+        let own_tags: Vec<String> = own_tags.filter(|tag| !is_told(tag)).cloned().collect();
+        if !own_tags.is_empty() {
+            found.named.push(Noted::TagsGo(own_tags));
         }
         Ok(())
     }

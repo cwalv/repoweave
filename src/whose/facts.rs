@@ -618,9 +618,12 @@ pub struct OnlyHere {
     /// Commits of a store that goes which nothing in it names but the log of
     /// where its checkouts stood.
     pub logged: Vec<CommitId>,
-    /// Tags of a store that goes, on commits the store it was made from keeps,
-    /// which has no tag of that name.
-    pub own_tags: Vec<String>,
+    /// What refs of a store that goes name that is no commit: a tag with a text
+    /// of its own, a file.
+    pub objects: Vec<(HeldAlone, CommitId)>,
+    /// Tags of a store that goes, each with what it names, that neither a store
+    /// it was made from nor a remote that was asked has.
+    pub own_tags: BTreeSet<(String, CommitId)>,
 }
 
 impl Fact for OnlyHere {

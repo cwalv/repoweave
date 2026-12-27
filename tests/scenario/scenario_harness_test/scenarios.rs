@@ -894,6 +894,8 @@ pub enum InTheSubmodule {
     CommittedAndPublished,
     SetEditsAside,
     Tagged,
+    TaggedWhatThePrimarysTagOfThatNameIsNotOn,
+    TaggedWithAMessage,
     ExpiredItsHeadLog,
 }
 
@@ -901,8 +903,8 @@ pub enum InTheSubmodule {
 /// remote unreachable. What the primary's copy of the submodule keeps too is
 /// judged without the remote, and the workweave is deleted, or retired, with
 /// the network down, naming a commit only the submodule's log still had. A
-/// commit the primary's copy lacks takes the fetch, and edits set aside are on
-/// no remote.
+/// commit the primary's copy lacks takes the fetch, and so does a tag with a
+/// message of its own, and edits set aside are on no remote.
 pub fn a_workweave_removal_judges_an_untouched_submodule_store_offline(
     done: InTheSubmodule,
     retire: bool,
@@ -957,6 +959,15 @@ pub fn a_workweave_removal_judges_an_untouched_submodule_store_offline(
         InTheSubmodule::Tagged => {
             steps.push(Step::git(&at, Repo::App, &["-C", "sub", "tag", "mine"]))
         }
+        InTheSubmodule::TaggedWhatThePrimarysTagOfThatNameIsNotOn => steps.extend([
+            Step::git(&at, Repo::App, &["-C", "sub", "tag", "mine"]),
+            Step::git(&a(), Repo::App, &["-C", "sub", "tag", "mine", "HEAD~1"]),
+        ]),
+        InTheSubmodule::TaggedWithAMessage => steps.push(Step::git(
+            &at,
+            Repo::App,
+            &["-C", "sub", "tag", "-a", "mine", "-m", "a page of notes"],
+        )),
         InTheSubmodule::ExpiredItsHeadLog => steps.push(Step::git(
             &at,
             Repo::App,
@@ -972,7 +983,9 @@ pub fn a_workweave_removal_judges_an_untouched_submodule_store_offline(
         false => Step::rwv(&a(), &["workweave", "delete", "w"]),
     };
     let refused = match done {
-        InTheSubmodule::CommittedAndPublished => Some(RefusalKind::RemotesUnconfirmed),
+        InTheSubmodule::CommittedAndPublished | InTheSubmodule::TaggedWithAMessage => {
+            Some(RefusalKind::RemotesUnconfirmed)
+        }
         InTheSubmodule::SetEditsAside => Some(RefusalKind::DroppedRepoHasUniqueCommits),
         _ => None,
     };
@@ -988,7 +1001,10 @@ pub fn a_workweave_removal_judges_an_untouched_submodule_store_offline(
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains(only_logged))
             .claim(Claim::WorkweaveGone(ww("w"))),
-        (None, InTheSubmodule::Tagged) => verb
+        (
+            None,
+            InTheSubmodule::Tagged | InTheSubmodule::TaggedWhatThePrimarysTagOfThatNameIsNotOn,
+        ) => verb
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains("had 1 tag of its own: mine"))
             .claim(Claim::WorkweaveGone(ww("w"))),

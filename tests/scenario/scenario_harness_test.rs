@@ -1042,6 +1042,28 @@ fn a_tag_in_the_submodule_on_what_the_primary_keeps_lets_the_delete_offline() {
 }
 
 #[test]
+fn a_tag_in_the_submodule_is_named_where_the_primarys_of_that_name_is_on_another_commit() {
+    runner::run(
+        scenarios::a_workweave_removal_judges_an_untouched_submodule_store_offline(
+            scenarios::InTheSubmodule::TaggedWhatThePrimarysTagOfThatNameIsNotOn,
+            false,
+        ),
+    )
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_tag_in_the_submodule_with_a_message_of_its_own_holds_the_delete() {
+    runner::run(
+        scenarios::a_workweave_removal_judges_an_untouched_submodule_store_offline(
+            scenarios::InTheSubmodule::TaggedWithAMessage,
+            false,
+        ),
+    )
+    .assert_fully_decided_green();
+}
+
+#[test]
 fn an_expired_submodule_head_log_lets_the_delete_offline() {
     runner::run(
         scenarios::a_workweave_removal_judges_an_untouched_submodule_store_offline(
@@ -2298,6 +2320,14 @@ every_scenario!(
     ),
     a_workweave_removal_judges_an_untouched_submodule_store_offline(
         scenarios::InTheSubmodule::Tagged,
+        false
+    ),
+    a_workweave_removal_judges_an_untouched_submodule_store_offline(
+        scenarios::InTheSubmodule::TaggedWhatThePrimarysTagOfThatNameIsNotOn,
+        false
+    ),
+    a_workweave_removal_judges_an_untouched_submodule_store_offline(
+        scenarios::InTheSubmodule::TaggedWithAMessage,
         false
     ),
     a_workweave_removal_judges_an_untouched_submodule_store_offline(

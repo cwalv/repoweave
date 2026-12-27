@@ -312,6 +312,10 @@ say what they found and the line that leads on. A refused delete leaves no trace
   server, as after 90 days: its remotes are asked, and where one doesn't answer, it stays.
 - Over the remote-tracking branches of a remote that is a folder on this machine, in a
   clone inside that came from a server, too.
+- Over a tag with a message of its own (`git tag -a`) in a repository inside, where neither
+  the store it was made from nor a remote has that tag. The commit under it stayed; the
+  message went. A tag that is only a name goes, named, also where another tag of that name
+  is on another commit there.
 - Over a commit that only `origin/<branch>` still names in a repository inside, where your
   push put it there. If the server has dropped that branch since, it was the last copy.
 

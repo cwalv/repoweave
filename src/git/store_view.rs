@@ -230,9 +230,11 @@ impl GitVcs {
         refs.into_iter()
             .map(|(refname, oid)| {
                 let names = named.get(&oid).cloned().unwrap_or(Named::Object {
-                    id: oid,
+                    id: oid.clone(),
                     kind: "missing object".to_owned(),
                 });
+                let itself = CommitId::parse(&oid).map_err(|_| unreadable(run_in, &oid))?;
+                let object = (names.commit() != Some(&itself)).then_some(itself);
                 let (kind, name) = if let Some(name) = refname.strip_prefix("refs/tags/") {
                     (OtherKind::Tag, name.to_owned())
                 } else if refname == "refs/stash" {
@@ -244,7 +246,15 @@ impl GitVcs {
                 } else {
                     (OtherKind::Other, refname.clone())
                 };
-                Ok((refname, OtherRef { kind, name, names }))
+                Ok((
+                    refname,
+                    OtherRef {
+                        kind,
+                        name,
+                        names,
+                        object,
+                    },
+                ))
             })
             .collect()
     }

@@ -246,6 +246,7 @@ A workweave whose recorded directory is gone is deleted the same way: the deleti
 **Repositories inside.** A repository nested in a checkout goes with the checkout, whether a submodule's or one somebody cloned or made there, in an ignored directory too, and nothing else holds what is committed, set aside or edited there. So does one in an entry at the workweave's root, one declared disposable included. It does not look at files kept beside the commits, such as the ones Git LFS keeps in `.git/lfs`: publish those first (git: `git lfs push --all <remote>`). The refusal has a line for each: the branches, tags, edits set aside and commits no remote has, and how many edited and untracked files, the first few by name.
 
 - A commit counts where no branch of its remotes reaches it and no ref of theirs, a tag included, names it, as they answer now. Asking moves no ref of the repository. The remotes of all that goes with the workweave have 20 seconds together, and nobody is prompted for a password. One that has not answered by then refuses (`remotes-unconfirmed`).
+- A tag with a message of its own (git: an annotated tag) counts like a commit: its message is a text somebody wrote. It counts where neither a remote nor the store the repository was made from has that very tag, even where the commit it is on is kept. A tag that is only a name goes with its repository, and the delete names it where neither has a tag of that name on the same commit.
 - A repository that only ever fetched is not asked about: no ref but branches and remote-tracking branches, each reached by its remote-tracking branches as last fetched, none of these written by a push, and a record of where its checkout stood that starts with a clone from a server and names only clones, checkouts and resets to fetched commits. Such a clone or submodule goes with the network down.
 - What the store a repository was made from keeps by a branch, a tag or a remote-tracking branch as last fetched is not asked about, where that store stays: for a submodule of a member, the member's clone's own copy of it; for another repository, the directory of this machine its record names as what it was cloned from. An untouched submodule of a workweave goes with the network down too.
 - Where a repository's record does not say that it was cloned from a server, its remote-tracking branches count like its own: they may be the branches of a store on this machine, which no server ever had. A record can be missing, or empty once git has expired it, as it does after 90 days. A submodule rwv made for a workweave counts as cloned from a server, but for a remote whose URL was changed since.
@@ -960,7 +961,8 @@ No flag lets a checkout go over these; once none is left, the same line deletes 
   VCS too (git: skip-worktree, assume-unchanged); an ignored file, but for what an
   enabled integration declares as its tool's output (`target`, `node_modules`,
   `.venv`); an operation stopped in it; a commit no remote has, whatever names it (a
-  branch, a tag, a restore point, edits set aside, a ref of a tool's); a hook, a config value or
+  branch, a tag, a restore point, edits set aside, a ref of a tool's); a tag with a message of
+  its own that no remote has; a hook, a config value or
   an exclude line that neither the VCS nor rwv wrote; a checkout that stands on it, in
   a workweave or made by hand, one whose folder is missing too; and another project
   that lists it, or whose `rwv.toml` does not read;

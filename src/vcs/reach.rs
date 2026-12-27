@@ -8,6 +8,17 @@ use super::{
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+impl OtherKind {
+    pub fn held(self) -> HeldKind {
+        match self {
+            Self::Tag => HeldKind::Tag,
+            Self::SetAsideEdits => HeldKind::SetAsideEdits,
+            Self::Listed => HeldKind::Listed,
+            Self::Other => HeldKind::Other,
+        }
+    }
+}
+
 impl StoreView {
     /// The tip of every remote's copy of every branch, as last fetched.
     pub fn remote_tips(&self) -> Vec<CommitId> {
@@ -162,12 +173,7 @@ impl StoreView {
             }
         }
         for other in self.others.values() {
-            let kind = match other.kind {
-                OtherKind::Tag => HeldKind::Tag,
-                OtherKind::SetAsideEdits => HeldKind::SetAsideEdits,
-                OtherKind::Listed => HeldKind::Listed,
-                OtherKind::Other => HeldKind::Other,
-            };
+            let kind = other.kind.held();
             let name = match &other.names {
                 Named::Commit(_) => other.name.clone(),
                 Named::Object { id, kind } => {

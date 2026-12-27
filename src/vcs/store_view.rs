@@ -56,6 +56,9 @@ pub struct OtherRef {
     /// Its name as the backend shows it to an operator.
     pub name: String,
     pub names: Named,
+    /// The id of what it names itself, where that is no commit: a tag with a
+    /// text of its own, a file.
+    pub object: Option<CommitId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +93,8 @@ pub struct RemoteRefs {
     /// The id of everything a ref of it that keeps it names, and of what a tag
     /// object tags.
     pub ids: std::collections::HashSet<String>,
+    /// Each of its tags, with the id of what it names itself.
+    pub tags: std::collections::BTreeSet<(String, CommitId)>,
 }
 
 impl Named {

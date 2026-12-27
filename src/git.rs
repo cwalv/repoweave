@@ -2139,6 +2139,11 @@ impl GitVcs {
                     refs.branches.extend(CommitId::parse(id));
                 }
             }
+            let tag = name.strip_prefix("refs/tags/");
+            if let Some(tag) = tag.filter(|tag| !tag.ends_with("^{}")) {
+                refs.tags
+                    .extend(CommitId::parse(id).map(|id| (tag.to_owned(), id)));
+            }
             refs.ids.insert(id.to_owned());
         }
         Ok(refs)

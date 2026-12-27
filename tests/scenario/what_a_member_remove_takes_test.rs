@@ -208,6 +208,61 @@ fn a_commit_on_a_tag_of_a_branchs_name_is_still_the_branchs() {
     assert_eq!(weave.git(&clone, &["rev-parse", "refs/heads/main"]), made);
 }
 
+/// Its message is a text somebody wrote.
+#[test]
+fn a_tag_with_a_message_holds_a_clone_until_a_remote_has_that_very_tag() {
+    let weave = Weave::new();
+    let clone = removed(&weave);
+    let git = |args: &[&str]| weave.git(&clone, args);
+    git(&["tag", "-a", "mine", "-m", "a page of notes"]);
+    stays(&weave, &weave.root, &["tag mine ("]);
+    git(&["push", "-q", "origin", "mine"]);
+    git(&["tag", "-d", "mine"]);
+    git(&["tag", "-a", "mine", "-m", "written anew"]);
+    stays(&weave, &weave.root, &["tag mine ("]);
+    git(&["push", "-q", "origin", ":refs/tags/mine"]);
+    git(&["push", "-q", "origin", "mine"]);
+    let remote = weave.remote_of(Repo::App);
+    let away = remote.with_extension("away");
+    std::fs::rename(&remote, &away).unwrap();
+    stays(&weave, &weave.root, &["tag mine"]);
+    std::fs::rename(&away, &remote).unwrap();
+    let told = goes(&weave, &weave.root);
+    assert!(!told.said.contains("mine"), "{}", told.said);
+}
+
+#[test]
+fn a_tag_that_is_only_a_name_goes_with_its_clone_and_is_named() {
+    let weave = Weave::new();
+    let clone = weave.clone_of(APP);
+    weave.commit_in(&clone, "file", "published\n");
+    weave.git(&clone, &["push", "-q", "origin", "HEAD:main"]);
+    weave.rwv(&weave.root, &["lock", "--commit"]);
+    removed(&weave);
+    weave.git(&clone, &["tag", "v1"]);
+    weave.git(&clone, &["push", "-q", "origin", "v1"]);
+    weave.git(&clone, &["tag", "-d", "v1"]);
+    weave.git(&clone, &["tag", "v1", "HEAD~1"]);
+    let told = goes(&weave, &weave.root);
+    let named = "had 1 tag of its own: v1";
+    assert!(told.said.contains(named), "{}", told.said);
+}
+
+#[test]
+fn a_ref_on_what_is_no_commit_holds_a_clone() {
+    let weave = Weave::new();
+    let clone = removed(&weave);
+    let git = |args: &[&str]| weave.git(&clone, args);
+    let blob = git(&["hash-object", "-w", ".git/config"]);
+    git(&["tag", "a-file", &blob]);
+    stays(&weave, &weave.root, &["tag a-file ("]);
+    git(&["tag", "-d", "a-file"]);
+    git(&["update-ref", "refs/tools/a-file", &blob]);
+    stays(&weave, &weave.root, &["refs/tools/a-file"]);
+    git(&["update-ref", "-d", "refs/tools/a-file"]);
+    goes(&weave, &weave.root);
+}
+
 #[test]
 fn a_stopped_operation_holds_a_clone() {
     let weave = Weave::new();
