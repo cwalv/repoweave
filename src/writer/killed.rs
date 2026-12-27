@@ -12,6 +12,8 @@
 
 #[cfg(test)]
 mod tests {
+    mod by_word;
+
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{planned, Change, Draft, FileAt, ForThePerson, Lack, Plan, Planned};
     use crate::vcs::CommitId;
@@ -19,7 +21,7 @@ mod tests {
     use crate::whose::facts::Unread;
     use crate::writer::effects::Watch;
     use crate::writer::entry::Entry;
-    use crate::writer::on_disk::sample::{git, Kind, Side, Weave};
+    use crate::writer::on_disk::sample::{below, git, Kind, Side, Weave};
     use crate::writer::{Became, Ended, NotWritten, Told, Typed, Way, Went, Writer};
     use std::cell::{Cell, RefCell};
     use std::path::{Path, PathBuf};
@@ -55,6 +57,7 @@ mod tests {
         WithAChild,
         Stopped,
         Other,
+        ByWord,
     }
 
     /// Does `deed` before each effect, by its name.
@@ -141,6 +144,14 @@ mod tests {
                 writer.write(&plan, &typed)
             }
             "next" => weave.next(&writer),
+            "byword" => {
+                let file = weave.entry_files().remove(0);
+                let id = file.file_stem().unwrap().to_str().unwrap();
+                Went {
+                    before: Vec::new(),
+                    this: writer.end_by_word(id).map(|_| None),
+                }
+            }
             "nextatlast" => loop {
                 let went = weave.next(&writer);
                 if !matches!(went.this, Err(NotWritten::Moved(_))) {

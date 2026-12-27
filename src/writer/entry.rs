@@ -433,6 +433,13 @@ pub struct Unreadable {
 }
 
 impl Unreadable {
+    /// By which a person names it.
+    pub(crate) fn id(&self) -> &str {
+        let of_its_file = || self.file.file_stem().and_then(OsStr::to_str);
+        let head = self.why.head.as_ref();
+        head.map_or_else(|| of_its_file().unwrap_or_default(), |head| &head.id)
+    }
+
     /// Whether it keeps others from writing in `needs`: everywhere, where not
     /// even its head can be read.
     pub(crate) fn stands_in(&self, needs: &Needs) -> bool {
@@ -463,7 +470,21 @@ impl std::fmt::Display for Why {
 
 impl std::fmt::Display for Unreadable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.file.display(), self.why)
+        let kept_from = match &self.why.head {
+            Some(head) => {
+                let stores: Vec<_> = head.needs.stores.iter().map(PathBuf::from).collect();
+                super::listed_paths(&stores)
+            }
+            None => "this weave".to_owned(),
+        };
+        write!(
+            f,
+            "{}: {}; until entry {} has ended rwv writes nothing in {kept_from}{}",
+            self.file.display(),
+            self.why,
+            self.id(),
+            super::by_word::line_that_ends(self.id())
+        )
     }
 }
 
@@ -539,7 +560,15 @@ impl Entries {
             let bytes = match std::fs::read(&file) {
                 Ok(bytes) => bytes,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e),
+                Err(e) => {
+                    let why = Why {
+                        head: None,
+                        release: None,
+                        detail: format!("{e:#}"),
+                    };
+                    open.unreadable.push(Unreadable { file, why });
+                    continue;
+                }
             };
             match parse(&bytes, &self.root).and_then(|entry| of_its_name(entry, &file)) {
                 Ok(entry) => open.entries.push(entry),

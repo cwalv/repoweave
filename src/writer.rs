@@ -8,6 +8,7 @@
 //! How far a run came is read from what stands there, and noted nowhere.
 
 mod aside;
+mod by_word;
 #[cfg(test)]
 mod counted;
 mod disk;
@@ -27,6 +28,7 @@ use crate::whose::change::{RefAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use crate::workspace::WeaveRoot;
 use aside::{Aside, Swap, Writes};
+pub use by_word::{ByWord, Kept, Stays, Was};
 use disk::FileSeen;
 use effects::{Effects, Numbered, Watch};
 use entry::{Entries, Entry, Head, HeldByGit, How, Needs, Open, Unreadable, Who, Why};
@@ -66,6 +68,8 @@ pub struct Typed {
 pub enum Way {
     On,
     Back,
+    /// A person ended it where it stood.
+    Neither,
 }
 
 /// What became of one thing. A change may answer more than once, for each part
@@ -129,6 +133,7 @@ pub enum NotWritten {
         id: String,
         verb: String,
         why: Vec<String>,
+        told: Vec<Told>,
     },
     Unreadable(Box<Unreadable>),
 }
@@ -282,7 +287,9 @@ impl<'a> Writer<'a> {
     pub fn write(&self, plan: &Plan, typed: &Typed) -> Went {
         let run = self.run();
         let (mut before, mut laid) = (Vec::new(), None);
-        let places = run.in_no_hook().and_then(|()| self.places(plan, typed));
+        let places = run
+            .no_hook_of_ours()
+            .and_then(|()| self.places(plan, typed));
         let this = places.and_then(|(writes, looks)| {
             let laid = run.lay_all(plan, &mut laid)?;
             run.holding(&writes, looks, &mut before, || {
@@ -304,7 +311,7 @@ impl<'a> Writer<'a> {
     ) -> Went<Planned<Option<Ended>>> {
         let run = self.run();
         let (mut before, mut laid) = (Vec::new(), None);
-        if let Err(why) = run.in_no_hook() {
+        if let Err(why) = run.no_hook_of_ours() {
             return Went {
                 before,
                 this: Err(why),
@@ -347,7 +354,7 @@ impl<'a> Writer<'a> {
         let mut before = Vec::new();
         let nothing = Needs::default();
         let run = self.run();
-        run.in_no_hook()?;
+        run.no_hook_of_ours()?;
         run.holding(&nothing, needs.clone(), &mut before, || Ok(()))?;
         Ok(before)
     }
@@ -462,17 +469,6 @@ fn swap<'s>(it: &'s OfFile, id: &str) -> Swap<'s, Content> {
 }
 
 impl Run<'_, '_> {
-    fn in_no_hook(&self) -> Outcome<()> {
-        match self.writer.refs.waits_for_us() {
-            None => Ok(()),
-            Some(rwv) => Err(refused(format!(
-                "a git hook started this, and the rwv that runs the hook (process {}) is \
-                 writing and waits for it to end",
-                rwv.pid
-            ))),
-        }
-    }
-
     /// Lay every new text of `plan` beside its place, which may take long and
     /// keeps nobody from anything. What was laid for the plan before stays
     /// where this one leads to the same.
@@ -623,17 +619,18 @@ impl Run<'_, '_> {
     }
 
     /// Remove what lies aside for `entry`, and answer what stays in `old/`: the
-    /// texts of somebody's, and where no store `keeps` the entry, what stood
-    /// where a file is left.
+    /// texts of somebody's, and what stood where a file is left, if no store
+    /// `keeps` the entry or a person ended it.
     fn empty_asides(&self, entry: &Entry, became: &[Became], keeps: bool) -> Vec<PathBuf> {
         let root = &self.entries.root;
         let (mut asides, mut stay) = (BTreeSet::new(), Vec::new());
+        let by_word = matches!(&entry.ended, Some(how) if how.way == Way::Neither);
         for (change, became) in entry.changes.iter().zip(became) {
             let Some(it) = file_of(change) else { continue };
             if entry.head.is_elsewhere(&it.sides.at.path(), root) {
                 continue;
             }
-            let keeps_old = !keeps && matches!(became, Became::Left(_));
+            let keeps_old = by_word || !keeps && matches!(became, Became::Left(_));
             let swap = swap(it, entry.id());
             let is = |side: Option<&Content>, at: &Path| {
                 side.is_some_and(|side| aside::Side::stands_at(side, at) == Ok(true))
@@ -683,6 +680,17 @@ impl Run<'_, '_> {
         done
     }
 
+    fn no_hook_of_ours(&self) -> Outcome<()> {
+        match self.writer.refs.waits_for_us() {
+            None => Ok(()),
+            Some(rwv) => Err(refused(format!(
+                "a git hook started this, and the rwv that runs the hook (process {}) is \
+                 writing and waits for it to end",
+                rwv.pid
+            ))),
+        }
+    }
+
     /// Claims are taken in one order by every run, so an entry that needs more
     /// than `looks` has them all let go and taken again.
     fn claim_all(&self, writes: &Needs, looks: Needs) -> Outcome<(Claims, Vec<Entry>)> {
@@ -696,11 +704,17 @@ impl Run<'_, '_> {
                     return Err(refused(e));
                 }
             };
-            let stands_in = |unreadable: &Unreadable| unreadable.stands_in(&looks);
-            if let Some(n) = open.unreadable.iter().position(stands_in) {
+            open.unreadable.retain(|it| it.stands_in(&looks));
+            for ended in open.unreadable.extract_if(.., |it| self.ended_unread(it)) {
+                // It's found so by the next command too.
+                let _ = self
+                    .effects
+                    .make("remove the entry", |by| disk::clear(by, &ended.file));
+            }
+            if !open.unreadable.is_empty() {
                 self.release(claims);
                 return Err(NotWritten::Unreadable(Box::new(
-                    open.unreadable.swap_remove(n),
+                    open.unreadable.swap_remove(0),
                 )));
             }
             open.entries.retain(|entry| entry.head.needs.meet(&looks));
@@ -851,7 +865,7 @@ impl Run<'_, '_> {
         let ended = self.end(&mut doing, ways, vec![why])?;
         match ended.way {
             Way::On => Ok(Some(ended)),
-            Way::Back => Err(NotWritten::WentBack(Box::new(ended))),
+            Way::Back | Way::Neither => Err(NotWritten::WentBack(Box::new(ended))),
         }
     }
 
@@ -872,10 +886,19 @@ impl Run<'_, '_> {
             .flat_map(|it| [it.from.clone(), it.to.clone()])
             .flatten()
             .collect();
+        self.hold_these(store, &commits, text)
+    }
+
+    fn hold_these(
+        &self,
+        store: &Path,
+        commits: &BTreeSet<CommitId>,
+        text: &str,
+    ) -> Result<(), VcsError> {
         let store = StoreAt(store.to_path_buf());
         let refs = self.writer.refs;
         let made = self.effects.make("make what holds the commits", |by| {
-            refs.make_hold(by, &store, &commits, text)
+            refs.make_hold(by, &store, commits, text)
         })?;
         for id in made {
             let ready = self.prepared("lock what holds them", |by| {
@@ -919,7 +942,7 @@ impl Run<'_, '_> {
             }
         }
         why.dedup();
-        Err(stuck(&doing.entry, why))
+        Err(self.stuck(&doing.entry, why))
     }
 
     /// Wait until no git that this entry started runs, and remove what one
@@ -1073,6 +1096,7 @@ impl Run<'_, '_> {
         for (n, (change, stands)) in changes.iter().zip(standing).enumerate() {
             let is_ref = ref_of(change).is_some();
             match (way, stands) {
+                (Way::Neither, _) => continue,
                 (Way::On, Stands::From)
                 | (Way::Back, Stands::To { ours: true })
                 | (_, Stands::Between) => {}
@@ -1101,7 +1125,7 @@ impl Run<'_, '_> {
                 Change::Ref(it) => {
                     let it = match way {
                         Way::On => it,
-                        Way::Back => it.reversed(),
+                        Way::Back | Way::Neither => it.reversed(),
                     };
                     let one = RefMove {
                         at: it.at,
@@ -1140,7 +1164,9 @@ impl Run<'_, '_> {
     ) -> Result<(), String> {
         let why = match way {
             Way::On => format!("rwv {}, {}", doing.entry.verb, doing.entry.id()),
-            Way::Back => format!("rwv {}, taken back, {}", doing.entry.verb, doing.entry.id()),
+            Way::Back | Way::Neither => {
+                format!("rwv {}, taken back, {}", doing.entry.verb, doing.entry.id())
+            }
         };
         let moving = steps.moving();
         let mut of_store = Vec::new();
@@ -1162,6 +1188,7 @@ impl Run<'_, '_> {
                 self.in_no_checkout(&moving)?;
                 self.move_refs(prepared, of_store, told)
             }
+            Way::Neither => Ok(()),
             Way::Back => {
                 self.in_no_checkout(&moving)?;
                 self.move_refs(prepared, of_store, told)?;
@@ -1333,7 +1360,7 @@ impl Run<'_, '_> {
         became: Vec<Became>,
     ) -> Outcome<Ended> {
         let others_on_it = match way {
-            Way::On => Vec::new(),
+            Way::On | Way::Neither => Vec::new(),
             Way::Back => self.others_on(&doing.entry.changes, &became),
         };
         let entry = Entry {
@@ -1393,10 +1420,11 @@ impl Run<'_, '_> {
             let all = match how.way {
                 Way::On => "all of it is written",
                 Way::Back => "all of it was taken back",
+                Way::Neither => "it was ended where everything stood",
             };
             let why =
                 format!("{all}, and the entry can be neither kept ({kept}) nor removed ({stays})");
-            return Err(stuck(&entry, vec![why]));
+            return Err(self.stuck(&entry, vec![why]));
         }
         let told = entry.changes.iter().map(Change::thing).zip(how.became);
         Ok(Ended {
@@ -1405,7 +1433,7 @@ impl Run<'_, '_> {
             way: how.way,
             why: match how.way {
                 Way::On => Vec::new(),
-                Way::Back => how.why,
+                Way::Back | Way::Neither => how.why,
             },
             told: told.map(|(thing, became)| Told { thing, became }).collect(),
             others_on_it: how.others_on_it,
@@ -1418,10 +1446,8 @@ impl Run<'_, '_> {
     /// The text its store keeps of `entry`, which has ended where there is one.
     fn kept(&self, entry: &Entry) -> Outcome<Option<Entry>> {
         let unread = |e| {
-            stuck(
-                entry,
-                vec![format!("whether it has ended can't be read: {e:#}")],
-            )
+            let why = format!("whether it has ended can't be read: {e:#}");
+            self.stuck(entry, vec![why])
         };
         let gone = self.writer.store_out_of_reach(entry, &entry.kept_in);
         if gone.map_err(unread)?.is_some() {
@@ -1433,6 +1459,10 @@ impl Run<'_, '_> {
             .into_iter()
             .flatten()
             .find(|kept| kept.id() == entry.id()))
+    }
+
+    fn stuck(&self, entry: &Entry, why: Vec<String>) -> NotWritten {
+        stuck(entry, why, self.told_where_it_stands(entry))
     }
 
     fn keep(&self, entry: &Entry) -> Result<(), String> {
@@ -1454,12 +1484,21 @@ fn claim_failed(e: ClaimError) -> String {
     }
 }
 
-fn stuck(entry: &Entry, why: Vec<String>) -> NotWritten {
+fn stuck(entry: &Entry, why: Vec<String>, told: Vec<Told>) -> NotWritten {
     NotWritten::Stuck {
         id: entry.id().to_owned(),
         verb: entry.verb.clone(),
         why,
+        told,
     }
+}
+
+fn listed_paths(paths: &[PathBuf]) -> String {
+    let paths: Vec<_> = paths
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    paths.join(", ")
 }
 
 fn why_unread(unread: &Unread) -> String {
@@ -1503,10 +1542,17 @@ impl fmt::Display for NotWritten {
                     None => Ok(()),
                 }
             }
-            Self::Stuck { id, verb, why } => write!(
+            Self::Stuck {
+                id,
+                verb,
+                why,
+                told,
+            } => write!(
                 f,
-                "`rwv {verb}` was cut short (entry {id}) and can go neither on nor back: {}",
-                why.join("; ")
+                "`rwv {verb}` was cut short (entry {id}) and can go neither on nor back: {}; {}{}",
+                why.join("; "),
+                by_word::done_and_not(told),
+                by_word::line_that_ends(id)
             ),
             Self::Unreadable(unreadable) => unreadable.fmt(f),
         }

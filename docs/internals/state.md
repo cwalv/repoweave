@@ -68,6 +68,12 @@ is named and never removed. A file that only rwv writes (`OwnFile` in
 `src/state_file.rs`) is replaced by one move over it, so it never goes for a
 moment; any other changes by two moves, and between them its name is empty.
 
+A `<id>.ended` in that folder is an entry that a person ended with everything
+where it stood and whose text no store could keep: its store is gone, or not
+even its head could be read. No release reads it or takes it for open, since an
+open entry is a `.json`. rwv never removes one; the person may, once nothing in
+it is wanted any more.
+
 ## Refs
 
 Every ref rwv writes is below `refs/rwv/` and in a namespace of `RwvRef`

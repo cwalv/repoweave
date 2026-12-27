@@ -280,6 +280,10 @@ pub(super) fn clear(_: &Numbered, file: &Path) -> std::io::Result<()> {
     }
 }
 
+pub(super) fn rename(_: &Numbered, file: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::rename(file, to).and_then(|()| sync_folder_of(to))
+}
+
 pub(super) fn make_folder(_: &Numbered, folder: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)
 }
