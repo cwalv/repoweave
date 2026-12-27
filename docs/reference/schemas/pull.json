@@ -378,6 +378,13 @@
           ]
         },
         {
+          "description": "The pin was set by name, or nobody can say who set it: the lock isn't moved on from where the checkout stands.",
+          "type": "string",
+          "enum": [
+            "pin-set-by"
+          ]
+        },
+        {
           "description": "How many commits the branch holds that its push branch lacks.",
           "type": "string",
           "enum": [

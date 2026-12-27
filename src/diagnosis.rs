@@ -2330,7 +2330,7 @@ impl State {
                     Meets(&["push"], "reports it and goes on"),
                     When("cherry-pick", "for a member it would copy onto"),
                 ],
-                offers: &[Form::C5Lock, Form::C7PushRepo],
+                offers: &[Form::C5Lock, Form::C25, Form::C7PushRepo],
                 verb_offers: &[],
             },
             Self::PinUnpinned => &StateRow {
@@ -5294,6 +5294,9 @@ pub enum FactKind {
     /// The unlanded commits carry changes equivalent to commits where they
     /// land.
     PatchEquivalent,
+    /// The pin was set by name, or nobody can say who set it: the lock isn't
+    /// moved on from where the checkout stands.
+    PinSetBy,
     /// How many commits the branch holds that its push branch lacks.
     Ahead,
     /// How many commits the push branch holds that the branch lacks.

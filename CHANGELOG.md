@@ -25,7 +25,8 @@ A first pin, and one at the commit that is checked out, go on with the checkout.
 you set without `--commit` keeps its record in whichever lock commit takes it in. Where
 rwv's notes of its own writes do not read, that record says that nobody can say who set
 the pin, and it stays with these words until you type that line. In the
-`--json` of `rwv update --remote`, `left_pins` lists the pins left.
+`--json` of `rwv update --remote`, `left_pins` lists the pins left. `rwv status` says of such
+a pin whose it is, and offers the line that moves it where it offered `rwv lock --commit`.
 
 ### Changed: a commit of rwv's holds its own part of a file, and never yours
 

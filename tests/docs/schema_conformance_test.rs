@@ -2041,6 +2041,7 @@ fn judged_on_every_axis() -> Vec<JudgedOutput> {
         FactKind::PinLanded,
         FactKind::Checkout,
         FactKind::PatchEquivalent,
+        FactKind::PinSetBy,
         FactKind::Ahead,
         FactKind::Behind,
     ];

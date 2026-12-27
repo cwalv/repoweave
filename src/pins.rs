@@ -17,6 +17,7 @@ use crate::manifest::{LockFile, ProjectName, RepoPath};
 use crate::vcs::{
     project_vcs, CommitId, CommitSummary, Relation, ResolvedRevisionId, Spelled, Vcs,
 };
+use crate::whose::pins::Whose;
 use crate::workspace::{discover_projects, project_dir};
 
 const LISTED_COMMITS_CAP: usize = 20;
@@ -270,8 +271,30 @@ pub(crate) fn judge(
     (head, pin): (&ResolvedRevisionId, &ResolvedRevisionId),
     reset: Option<&crate::feature_sync::ResetOffer>,
 ) -> Option<Judged> {
-    judging(repo, dir, vcs, views, standing, head, pin, reset, false)
-        .map(|judging| judging.judge(vcs))
+    judging(
+        repo, dir, vcs, views, standing, head, pin, reset, false, None,
+    )
+    .map(|judging| judging.judge(vcs))
+}
+
+/// [`judge`], splittable or not, for a pin that `rwv lock` leaves, for a person
+/// set it or nobody can say that none did.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn judge_left(
+    repo: &RepoPath,
+    dir: &Path,
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    standing: &Standing,
+    (head, pin): (&ResolvedRevisionId, &ResolvedRevisionId),
+    splittable: bool,
+    whose: &Whose,
+) -> Option<Judged> {
+    let whose = Some(whose).filter(|whose| **whose != Whose::Rwvs);
+    judging(
+        repo, dir, vcs, views, standing, head, pin, None, splittable, whose,
+    )
+    .map(|judging| judging.judge(vcs))
 }
 
 /// [`judge`] for a member `rwv member split-branch` would give a branch of its own.
@@ -283,7 +306,7 @@ pub(crate) fn judge_splittable(
     standing: &Standing,
     (head, pin): (&ResolvedRevisionId, &ResolvedRevisionId),
 ) -> Option<Judged> {
-    judging(repo, dir, vcs, views, standing, head, pin, None, true)
+    judging(repo, dir, vcs, views, standing, head, pin, None, true, None)
         .map(|judging| judging.judge(vcs))
 }
 
@@ -300,7 +323,10 @@ pub(crate) fn judge_elsewhere(
     pin: &ResolvedRevisionId,
     workspace: &Path,
 ) -> Option<Judged> {
-    judging(repo, dir, vcs, views, standing, head, pin, None, false).map(|judging| {
+    judging(
+        repo, dir, vcs, views, standing, head, pin, None, false, None,
+    )
+    .map(|judging| {
         judging
             .elsewhere(workspace)
             .only_forms(&[Form::C5Lock])
@@ -355,6 +381,7 @@ fn judging(
     pin: &ResolvedRevisionId,
     reset: Option<&crate::feature_sync::ResetOffer>,
     splittable: bool,
+    left: Option<&Whose>,
 ) -> Option<crate::diagnosis::Judging> {
     let judging = |state: State| {
         state
@@ -421,10 +448,10 @@ fn judging(
             for fact in facts(beyond) {
                 judging = judging.fact(fact);
             }
-            if beyond.any_unpushed {
-                judging
-            } else {
-                judging.only(&[ChoiceId::C5])
+            let judging = judging.without(&[left.map_or(ChoiceId::C25, |_| ChoiceId::C5)]);
+            match beyond.any_unpushed {
+                true => judging,
+                false => judging.without(&[ChoiceId::C7]),
             }
         }
         Standing::Unpinned(beyond) => {
@@ -440,7 +467,10 @@ fn judging(
                 judging = judging.fact(fact);
             }
             judging = judging.bind("<rev>", head.id().as_str());
-            let mut only = vec![ChoiceId::C5, ChoiceId::C25];
+            let mut only = vec![ChoiceId::C25];
+            if left.is_none() {
+                only.push(ChoiceId::C5);
+            }
             if splittable {
                 only.push(ChoiceId::SplitMemberBranch);
             }
@@ -450,7 +480,16 @@ fn judging(
             judging.only(&only)
         }
     };
-    Some(judged)
+    Some(match left {
+        None => judged,
+        Some(whose) => judged.bind("<rev>", "HEAD").fact(Fact {
+            kind: FactKind::PinSetBy,
+            about: Some(match whose {
+                Whose::NobodyCanSay(why) => format!("nobody can say: {why}"),
+                Whose::Persons | Whose::Rwvs => "name".to_owned(),
+            }),
+        }),
+    })
 }
 
 /// How the checked-out branch's lock holds a pin that sits off the remote.

@@ -53,6 +53,13 @@ impl Weave {
         self.ends(args, 0)
     }
 
+    #[track_caller]
+    fn status(&self) -> String {
+        let out = self.run(&["status"]);
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    }
+
     fn member(&self, repo: &str) -> PathBuf {
         self.at.join(repo)
     }
@@ -269,6 +276,36 @@ fn a_pin_nobody_can_say_who_set_is_recorded_as_that_and_stays_until_it_is_said()
         let said = weave.done(&["lock", "--commit"]);
         assert!(!said.contains(UNKNOWN), "{said}");
         assert_eq!(weave.committed_pin(LIB), was);
+    }
+}
+
+/// `rwv lock --commit` moves no such pin on, so it isn't what helps.
+#[test]
+fn status_offers_the_line_that_moves_a_pin_the_lock_leaves() {
+    for is_known in [true, false] {
+        let weave = Weave::new();
+        let to = weave.head_of(LIB);
+        let tip = commit_in(&weave.member(LIB), "one");
+        let said = weave.status();
+        assert!(said.contains("rwv lock --commit"), "{said}");
+        weave.done(&["lock", "--commit"]);
+        weave.done(&["member", "pin", LIB, &to]);
+        if !is_known {
+            break_the_notes(&weave);
+            weave.done(&["materialize"]);
+        }
+        let said = weave.status();
+        let line = format!("rwv member pin {LIB} HEAD --commit");
+        assert!(said.contains(&line), "{said}");
+        assert!(!said.contains("rwv lock --commit"), "{said}");
+        let whose = match is_known {
+            true => "pin-set-by: name",
+            false => "pin-set-by: nobody can say",
+        };
+        assert!(said.contains(whose), "{said}");
+        weave.done(&["member", "pin", LIB, "HEAD", "--commit"]);
+        assert_eq!(weave.committed_pin(LIB), tip);
+        assert!(!weave.status().contains("pin-set-by"));
     }
 }
 

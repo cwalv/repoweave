@@ -89,6 +89,7 @@ A **fact** is a statement of what the refs show, listed beside a state in `rwv s
 | `pin-landed` | The pin is on the branch it lands into, which it names. |
 | `checkout` | The member was left detached because its branch is checked out in another workspace, named. |
 | `patch-equivalent` | The unlanded commits carry changes equivalent to commits on the branch they land into, commit by commit or as one squashed change; it names them. It is evidence for a confirmation such as `--discard-unlanded` or `--reset-to-target` and never replaces it. |
+| `pin-set-by` | `rwv lock` leaves the pin where it is and does not take it on to the checkout's commit: `name` where someone set it by name or typed it in, or that nobody can say who set it, with why. |
 | `ahead`, `behind` | How many commits the branch holds that its push branch lacks, and the reverse. |
 
 ## Related

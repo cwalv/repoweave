@@ -8,6 +8,8 @@ use crate::path_spelling::WirePath;
 use crate::selector::RepoFilter;
 use crate::uncommitted::JudgedCheckout;
 use crate::vcs::{vcs_for, CommitId, MidOperation, ResolvedRevisionId, Vcs};
+use crate::whose::parts::ProjectFiles;
+use crate::whose::pins::{Pins, Whose};
 use crate::workspace::{project_dir, Checkout, Resolution, WorkspaceContext};
 use anyhow::Context;
 use schemars::JsonSchema;
@@ -615,6 +617,22 @@ pub fn run_status(
             None => (None, Vec::new()),
         };
 
+        let session = crate::workspace::WorkspaceSession::new(&workspace_dir);
+        let projects = crate::vcs::project_vcs();
+        let mut pins: Option<Pins> = None;
+        let mut whose_pin = |member: &crate::manifest::RepoPath| {
+            let pins = pins.get_or_insert_with(|| {
+                let manifest = &project.manifest;
+                let files =
+                    ProjectFiles::new(projects.as_ref(), &session, &pname, manifest, manifest);
+                let in_workweave = matches!(ctx.checkout, Checkout::Workweave { .. });
+                let primary = in_workweave.then(|| ctx.primary_path());
+                Pins::of(projects.as_ref(), files, &workspace_dir, primary, [])
+            });
+            let each = pins.each([member])?;
+            Ok::<_, anyhow::Error>(each.into_values().next().unwrap_or(Whose::Rwvs))
+        };
+
         for (repo_path, entry) in &project.manifest.repositories {
             member_stores.push(ctx.primary_path().join(repo_path.as_path()));
             if !filter.matches(repo_path, entry.role) {
@@ -864,7 +882,35 @@ pub fn run_status(
                                         Ok(crate::member_split_branch::Splitting::Splittable(_))
                                     )
                                         });
-                                if splittable {
+                                let is_beyond = matches!(
+                                    standing,
+                                    crate::pins::Standing::Ahead(_)
+                                        | crate::pins::Standing::Unpinned(_)
+                                );
+                                let whose = match is_beyond.then(|| whose_pin(repo_path)) {
+                                    Some(Ok(whose)) => whose,
+                                    Some(Err(e)) => {
+                                        unread.push(UnreadReading::new(
+                                            repo_path,
+                                            Reading::MemberPin,
+                                            &e,
+                                        ));
+                                        Whose::NobodyCanSay(format!("{e:#}"))
+                                    }
+                                    None => Whose::Rwvs,
+                                };
+                                if whose != Whose::Rwvs {
+                                    crate::pins::judge_left(
+                                        repo_path,
+                                        &repo_abs,
+                                        vcs.as_ref(),
+                                        views,
+                                        &standing,
+                                        (head, pin),
+                                        splittable,
+                                        &whose,
+                                    )
+                                } else if splittable {
                                     crate::pins::judge_splittable(
                                         repo_path,
                                         &repo_abs,
