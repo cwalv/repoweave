@@ -1778,6 +1778,7 @@ mod tests {
             git(at, &["init", "-q", "-b", "main"]);
             git(at, &["config", "user.email", "t@t"]);
             git(at, &["config", "user.name", "t"]);
+            git(at, &["config", "core.autocrlf", "false"]);
         }
         std::fs::write(nest.join("z"), "mine\n").unwrap();
         git(&nest, &["add", "z"]);
