@@ -64,6 +64,7 @@ pub(super) fn lay_aside(_: &Numbered, aside: &Path, text: &Bytes) -> std::io::Re
 }
 
 /// Put what waits at `aside` in the place of `from`, which must stand there.
+/// Where nothing did, its name aside may stay.
 pub(super) fn put(
     _: &Numbered,
     aside: &Path,
@@ -72,8 +73,7 @@ pub(super) fn put(
 ) -> Result<(), String> {
     still(at, from)?;
     if from.is_none() {
-        durable_file::put_where_nothing_stands(aside, at).map_err(|e| said(&e))?;
-        return durable_file::remove_named(aside).map_err(|e| format!("{e:#}"));
+        return durable_file::put_where_nothing_stands(aside, at).map_err(|e| said(&e));
     }
     std::fs::rename(aside, at)
         .and_then(|()| sync_folder_of(at))
@@ -120,6 +120,12 @@ pub(super) fn clear(_: &Numbered, file: &Path) -> std::io::Result<()> {
 
 pub(super) fn make_folder(_: &Numbered, folder: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)
+}
+
+/// Remove what killed runs staged in `folder` for their entries, whose names
+/// don't come again.
+pub(super) fn sweep(_: &Numbered, folder: &Path) {
+    durable_file::sweep_temps_of(folder, "");
 }
 
 pub(super) fn publish(_: &Numbered, file: &Path, text: &[u8]) -> Result<(), CreateNewError> {

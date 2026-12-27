@@ -279,6 +279,7 @@ impl<'a> Writer<'a> {
             left: plan.left().iter().map(ToString::to_string).collect(),
             afterwards: plan.afterwards().iter().map(ToString::to_string).collect(),
             git: Vec::new(),
+            called_off: false,
         })
     }
 }
@@ -386,7 +387,11 @@ impl Run<'_, '_> {
                 entry,
                 published: true,
             };
-            ended.push(self.end(&mut doing, &[Way::On, Way::Back], Vec::new())?);
+            let ways = match doing.entry.called_off {
+                true => [Way::Back, Way::On],
+                false => [Way::On, Way::Back],
+            };
+            ended.push(self.end(&mut doing, &ways, Vec::new())?);
         }
         Ok(())
     }
@@ -499,13 +504,14 @@ impl Run<'_, '_> {
     /// left that was killed. A lock the entry doesn't know is somebody's.
     fn clear_after_git(&self, entry: &Entry) -> Result<(), String> {
         for held in &entry.git {
-            let holder = liveness::body_of(held.pid, &entry.who.host);
+            let gone =
+                || entry.who.host == liveness::host() && self.writer.refs.ended(&held.process);
             let until = Instant::now() + crate::durable_file::CLAIM_WAIT;
-            while held.files.iter().any(FileSeen::stands) && !liveness::holder_is_gone(&holder) {
+            while held.files.iter().any(FileSeen::stands) && !gone() {
                 if Instant::now() >= until {
                     return Err(format!(
                         "the process {} on {} still holds refs that `rwv {}` had it lock",
-                        held.pid, entry.who.host, entry.verb
+                        held.process.pid, entry.who.host, entry.verb
                     ));
                 }
                 std::thread::sleep(crate::durable_file::CLAIM_POLL);
@@ -646,7 +652,7 @@ impl Run<'_, '_> {
                     refs.prepare(by, &store, &moves, &why)
                 })
                 .map_err(|e| format!("{e:#}"))?;
-            self.effects.git_runs(ready.process());
+            self.effects.git_runs(ready.process().pid);
             prepared.push(ready);
             of_store.push(at);
         }
@@ -680,7 +686,7 @@ impl Run<'_, '_> {
                 files.extend(seen);
             }
             git.push(HeldByGit {
-                pid: refs.process(),
+                process: refs.process().clone(),
                 files,
             });
         }
@@ -691,19 +697,18 @@ impl Run<'_, '_> {
         let mut entry = doing.entry.clone();
         entry.git = git;
         entry.who.host = host;
+        if doing.published {
+            return self.write_again(doing, entry);
+        }
         let text = entry.text().map_err(|e| format!("{e:#}"))?;
         let file = self.entries.file_of(entry.id());
-        if doing.published {
-            self.effects
-                .make("write the entry again", |by| {
-                    disk::publish_again(by, &file, &text)
-                })
-                .map_err(|e| format!("{e:#}"))?;
-        } else {
+        {
             let dir = &self.entries.dir;
             self.effects
                 .make("make the entries' folder", |by| disk::make_folder(by, dir))
                 .map_err(|e| format!("{}: {e:#}", dir.display()))?;
+            self.effects
+                .make("sweep what killed runs staged", |by| disk::sweep(by, dir));
             self.effects
                 .make("write the entry", |by| disk::publish(by, &file, &text))
                 .map_err(|e| format!("{}: {}", file.display(), disk::said(&e)))?;
@@ -713,19 +718,39 @@ impl Run<'_, '_> {
         Ok(())
     }
 
+    fn write_again(&self, doing: &mut Doing, entry: Entry) -> Result<(), String> {
+        let text = entry.text().map_err(|e| format!("{e:#}"))?;
+        let file = self.entries.file_of(entry.id());
+        self.effects
+            .make("write the entry again", |by| {
+                disk::publish_again(by, &file, &text)
+            })
+            .map_err(|e| format!("{e:#}"))?;
+        doing.entry = entry;
+        Ok(())
+    }
+
+    /// Where the person stopped it, the entry says so before anything goes
+    /// back. One that can't be written goes back all the same.
+    fn unless_stopped(&self, doing: &mut Doing, moved: bool) -> Result<(), String> {
+        if moved || !(self.writer.stopped)() {
+            return Ok(());
+        }
+        let mut entry = doing.entry.clone();
+        entry.called_off = true;
+        let _ = self.write_again(doing, entry);
+        Err("it was stopped".to_owned())
+    }
+
     /// Before the first ref has moved a note that fails leads back. After it
     /// that one note is left.
     fn write_notes(
         &self,
-        doing: &Doing,
+        doing: &mut Doing,
         notes: &[NoteStep],
         moved: bool,
         told: &mut [Became],
     ) -> Result<(), String> {
-        let stop = || match !moved && (self.writer.stopped)() {
-            true => Err("it was stopped".to_owned()),
-            false => Ok(()),
-        };
         let mut fails = |n: usize, why: String| match moved {
             true => {
                 told[n] = Became::Left(why);
@@ -735,7 +760,7 @@ impl Run<'_, '_> {
         };
         let mut laid = Vec::new();
         for step in notes {
-            stop()?;
+            self.unless_stopped(doing, moved)?;
             match self.lay_aside(doing, step) {
                 Ok(()) => laid.push(step),
                 Err(why) => fails(step.n, why)?,
@@ -743,13 +768,13 @@ impl Run<'_, '_> {
         }
         let mut put = Vec::new();
         for step in laid {
-            stop()?;
+            self.unless_stopped(doing, moved)?;
             match self.put(doing, step) {
                 Ok(()) => put.push(step.n),
                 Err(why) => fails(step.n, why)?,
             }
         }
-        stop()?;
+        self.unless_stopped(doing, moved)?;
         for n in put {
             told[n] = Became::Written;
         }
@@ -761,9 +786,20 @@ impl Run<'_, '_> {
             return Ok(());
         };
         let aside = disk::aside(&step.note.at, doing.entry.id());
+        self.clear_aside(&aside)
+            .map_err(|e| format!("{}: {e:#}", aside.display()))?;
         self.effects
             .make("lay a text aside", |by| disk::lay_aside(by, &aside, text))
             .map_err(|e| format!("{}: {e:#}", step.note.at.display()))
+    }
+
+    fn clear_aside(&self, aside: &Path) -> std::io::Result<()> {
+        match aside.symlink_metadata() {
+            Ok(_) => self
+                .effects
+                .make("clear a text aside", |by| disk::clear(by, aside)),
+            Err(_) => Ok(()),
+        }
     }
 
     fn put(&self, doing: &Doing, step: &NoteStep) -> Result<(), String> {
@@ -774,9 +810,12 @@ impl Run<'_, '_> {
                 .make("take a file away", |by| disk::take_away(by, at, from)),
             _ => {
                 let aside = disk::aside(at, doing.entry.id());
-                self.effects.make("put a text in its place", |by| {
+                let put = self.effects.make("put a text in its place", |by| {
                     disk::put(by, &aside, at, from.as_ref())
-                })
+                });
+                // The entry's end tries it again.
+                let _ = put.is_ok().then(|| self.clear_aside(&aside));
+                put
             }
         };
         done.map_err(|why| format!("{}: {why}", at.display()))
@@ -790,7 +829,7 @@ impl Run<'_, '_> {
     ) -> Result<(), String> {
         for at in of_store {
             let refs = prepared.remove(0);
-            let process = refs.process();
+            let process = refs.process().pid;
             let moved = self.effects.make("move the refs", |by| refs.commit(by));
             self.effects.git_ended(process);
             moved.map_err(|e| format!("{e:#}"))?;
@@ -802,7 +841,7 @@ impl Run<'_, '_> {
     }
 
     fn let_go(&self, refs: Box<dyn PreparedRefs>) {
-        let process = refs.process();
+        let process = refs.process().pid;
         self.effects.make("let the refs go", |by| refs.give_up(by));
         self.effects.git_ended(process);
     }
@@ -816,11 +855,7 @@ impl Run<'_, '_> {
                 continue;
             };
             let aside = disk::aside(&note.at, entry.id());
-            if aside.symlink_metadata().is_ok() {
-                let _ = self
-                    .effects
-                    .make("clear a text aside", |by| disk::clear(by, &aside));
-            }
+            let _ = self.clear_aside(&aside);
         }
         let not_kept = match way {
             Way::On => self.keep(entry).err(),

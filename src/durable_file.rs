@@ -1117,11 +1117,17 @@ fn sweep_abandoned_temps(path: &Path) {
     let Some(published) = path.file_name().map(|s| s.to_string_lossy().into_owned()) else {
         return;
     };
-    let Ok(entries) = std::fs::read_dir(parent_of(path)) else {
+    sweep_temps_of(parent_of(path), &published);
+}
+
+/// Remove what killed publishes staged in `dir` for any file whose name begins
+/// with `published`.
+pub(crate) fn sweep_temps_of(dir: &Path, published: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
-        if is_temp_of(&entry.file_name().to_string_lossy(), &published) {
+        if is_temp_of(&entry.file_name().to_string_lossy(), published) {
             remove_if_abandoned(&entry.path());
         }
     }

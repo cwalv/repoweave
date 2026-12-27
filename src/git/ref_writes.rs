@@ -1,10 +1,12 @@
 //! Refs of one store moved together by one `git update-ref --stdin`, which
 //! holds its locks between its `prepare` and its `commit`.
 
+use super::bracket::process_birth;
 use super::records::FALLBACK_IDENTITY;
 use super::untouched::refs;
 use super::{git_command, remote_tracking, GitVcs, RwvRef, LOCAL_BRANCH_NAMESPACE};
-use crate::vcs::{CommitId, PreparedRefs, RefMove, RefWrites, StandingRefs, VcsError};
+use crate::liveness;
+use crate::vcs::{CommitId, PreparedRefs, Process, RefMove, RefWrites, StandingRefs, VcsError};
 use crate::whose::change::{RefAt, StoreAt};
 use crate::writer::effects::Numbered;
 use std::collections::BTreeSet;
@@ -127,6 +129,12 @@ impl RefWrites for GitVcs {
         transaction.files = files;
         Ok(Box::new(transaction))
     }
+
+    fn ended(&self, process: &Process) -> bool {
+        let numbered = liveness::body_of(process.pid, &liveness::host());
+        let another = |born: &String| process_birth(process.pid).as_ref() != Some(born);
+        liveness::holder_is_gone(&numbered) || process.born.as_ref().is_some_and(another)
+    }
 }
 
 fn log_as_held(store: &Path, id: &CommitId) -> Result<(), VcsError> {
@@ -202,6 +210,7 @@ fn files_held(store: &Path, names: &[String], removes: bool) -> Vec<PathBuf> {
 struct Transaction {
     store: PathBuf,
     git: Child,
+    process: Process,
     input: Option<ChildStdin>,
     answers: BufReader<ChildStdout>,
     /// A file, since a hook may say more than a pipe holds.
@@ -233,11 +242,16 @@ impl Transaction {
             .stderr(said.try_clone().map_err(failed)?.into())
             .spawn()
             .map_err(failed)?;
+        let process = Process {
+            pid: git.id(),
+            born: process_birth(git.id()),
+        };
         let input = git.stdin.take();
         let answers = BufReader::new(git.stdout.take().expect("stdout was piped"));
         Ok(Self {
             store,
             git,
+            process,
             input,
             answers,
             said,
@@ -287,8 +301,8 @@ impl PreparedRefs for Transaction {
         &self.store
     }
 
-    fn process(&self) -> u32 {
-        self.git.id()
+    fn process(&self) -> &Process {
+        &self.process
     }
 
     fn files(&self) -> &[PathBuf] {
@@ -304,5 +318,39 @@ impl PreparedRefs for Transaction {
 
     fn give_up(mut self: Box<Self>, _: &Numbered) {
         self.end();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// This test's own process and one it started stand for whatever has the
+    /// number of a git that ended long ago.
+    #[test]
+    fn a_later_process_with_the_number_of_an_ended_one_is_not_taken_for_it() {
+        let pid = std::process::id();
+        let born = process_birth(pid);
+        let runs = |born: Option<&str>| {
+            let born = born.map(str::to_owned);
+            !ref_writes().ended(&Process { pid, born })
+        };
+        assert!(runs(born.as_deref()));
+        assert!(runs(None), "one whose beginning nobody noted");
+        if born.is_none() {
+            return crate::report_skip("this platform doesn't say when a process began");
+        }
+        assert!(!runs(Some("when the one before began")));
+        let mut child = crate::test_env::command("git")
+            .arg("--version")
+            .spawn()
+            .unwrap();
+        let began = process_birth(child.id());
+        let ended = Process {
+            pid: child.id(),
+            born: began,
+        };
+        child.wait().unwrap();
+        assert!(ref_writes().ended(&ended));
     }
 }

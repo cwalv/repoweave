@@ -571,8 +571,9 @@ pub(super) fn group_leader_runs(pgid: u32, born: Option<&str>) -> bool {
 
 /// What identifies the process `pid` among every process that will hold that
 /// number: on Linux its start time since boot beside the boot's id, on macOS
-/// the second and microsecond it started. Other Unixes read none, so a marker
-/// there names its group by number alone.
+/// the second and microsecond it started, on Windows the time it was created.
+/// Other Unixes read none, so whatever names a process there names it by
+/// number alone.
 #[cfg(target_os = "linux")]
 pub(super) fn process_birth(pid: u32) -> Option<String> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
@@ -608,7 +609,28 @@ pub(super) fn process_birth(pid: u32) -> Option<String> {
     ))
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+pub(super) fn process_birth(pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let mut times = [FILETIME::default(); 4];
+    let [created, exited, kernel, user] = &mut times;
+    // SAFETY: OpenProcess takes no pointers; the handle it returns is closed below.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    // SAFETY: `process` is open and the four times outlive the call.
+    let read = unsafe { GetProcessTimes(process, created, exited, kernel, user) };
+    // SAFETY: `process` was opened above and is closed once.
+    let _ = unsafe { CloseHandle(process) };
+    read.ok()?;
+    Some(format!(
+        "{}.{}",
+        times[0].dwHighDateTime, times[0].dwLowDateTime
+    ))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(super) fn process_birth(_pid: u32) -> Option<String> {
     None
 }

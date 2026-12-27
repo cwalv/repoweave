@@ -5,6 +5,7 @@
 use super::{CommitId, VcsError};
 use crate::whose::change::{RefAt, StoreAt};
 use crate::writer::effects::Numbered;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -46,6 +47,19 @@ pub trait RefWrites: StandingRefs {
         moves: &[RefMove],
         why: &str,
     ) -> Result<Box<dyn PreparedRefs>, VcsError>;
+
+    /// Whether `process`, which ran on this machine, runs no more.
+    fn ended(&self, process: &Process) -> bool;
+}
+
+/// A process of the VCS, told from any later one that gets its number where the
+/// platform says when a process began. `born` is `None` where it doesn't, and
+/// then a later one counts as this for as long as it runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Process {
+    pub pid: u32,
+    pub born: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +75,7 @@ pub trait PreparedRefs {
     fn store(&self) -> &Path;
 
     /// The process of the VCS that holds the locks.
-    fn process(&self) -> u32;
+    fn process(&self) -> &Process;
 
     /// The files that process made and still needs, which stay if it's killed
     /// and then stand in everybody's way.

@@ -4,7 +4,7 @@
 
 use super::disk::FileSeen;
 use crate::plan::{Between, Bytes, Change};
-use crate::vcs::{BackupName, CommitId, RawRefName, RemoteHandle, RestorePointMark};
+use crate::vcs::{BackupName, CommitId, Process, RawRefName, RemoteHandle, RestorePointMark};
 use crate::whose::change::{BranchAt, RefAt, RemoteBranchAt, StoreAt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -34,6 +34,8 @@ pub struct Entry {
     pub(crate) left: Vec<String>,
     pub(crate) afterwards: Vec<String>,
     pub(super) git: Vec<HeldByGit>,
+    /// The person stopped it, so whoever finds it goes back first.
+    pub(super) called_off: bool,
 }
 
 /// What an entry's file begins with. Its shape is the one thing no version may
@@ -84,7 +86,7 @@ pub struct Who {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct HeldByGit {
-    pub(super) pid: u32,
+    pub(super) process: Process,
     pub(super) files: Vec<FileSeen>,
 }
 
@@ -495,6 +497,7 @@ mod tests {
             left: Vec::new(),
             afterwards: Vec::new(),
             git: Vec::new(),
+            called_off: false,
         }
     }
 

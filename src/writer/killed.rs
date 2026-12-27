@@ -15,7 +15,8 @@ mod tests {
     use crate::plan::Change;
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{git, Kind, Side, Weave};
-    use crate::writer::{NotWritten, Way};
+    use crate::writer::{NotWritten, Way, Went, Writer};
+    use std::cell::Cell;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -26,7 +27,9 @@ mod tests {
     const DIES: &str = "RWV_TEST_WRITER_DIES";
     const OUTCOME: &str = "outcome";
     const GIT: &str = "git-that-ran";
+    const SO: &str = "went-on";
     const CHILD: &str = "child";
+    const ASKED: &str = "RWV_TEST_WRITER_ASKED";
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Dies {
@@ -43,18 +46,23 @@ mod tests {
         Next,
         NextAtLast,
         WithAChild,
+        Stopped,
     }
 
     struct Kill {
         at: usize,
+        /// How many effects came before the first that counts.
+        since: Cell<Option<usize>>,
         dies: Dies,
         /// Beside the weave, where no test looks for what is left.
         noted_in: PathBuf,
+        made: Cell<usize>,
     }
 
     impl Watch for Kill {
         fn before(&self, n: usize, _: &str, git: &[u32]) {
-            if n != self.at {
+            if self.since.get().is_none_or(|since| n != since + self.at) {
+                self.made.set(n);
                 return;
             }
             let ran: Vec<String> = git.iter().map(ToString::to_string).collect();
@@ -93,6 +101,8 @@ mod tests {
         };
         let watch = Kill {
             at: var(STOP).parse().unwrap(),
+            since: Cell::new((deed != "stopped").then_some(0)),
+            made: Cell::new(0),
             dies: match var(DIES).as_str() {
                 "rwv" => Dies::Rwv,
                 _ => Dies::GitToo,
@@ -121,6 +131,28 @@ mod tests {
                     break went;
                 }
             },
+            "stopped" => {
+                let asked = Cell::new(var(ASKED).parse::<usize>().unwrap());
+                let stopped = || {
+                    asked.set(asked.get().saturating_sub(1));
+                    if asked.get() == 0 && watch.since.get().is_none() {
+                        watch.since.set(Some(watch.made.get()));
+                    }
+                    asked.get() == 0
+                };
+                let writer = Writer {
+                    stopped: &stopped,
+                    ..writer
+                };
+                let plan = weave.plan_of_all(&kinds_named(&var(KINDS)));
+                let went = writer.write(&plan, &weave.typed("write"));
+                assert!(matches!(went.this, Err(NotWritten::WentBack(_)) | Ok(_)));
+                std::fs::write(dir.join(SO), format!("{}", went.this.is_ok())).unwrap();
+                Went {
+                    before: Vec::new(),
+                    this: Ok(None),
+                }
+            }
             "withachild" => {
                 let watch = WithAChild(&dir);
                 let plan = weave.plan_of_all(&kinds_named(&var(KINDS)));
@@ -144,6 +176,9 @@ mod tests {
         kinds: Vec<Kind>,
         changes: Vec<Change>,
         dies: Dies,
+        /// Whether to stop is answered with yes from the time it is asked for
+        /// the `asked`th time.
+        asked: usize,
     }
 
     impl Case {
@@ -155,6 +190,7 @@ mod tests {
                 kinds: kinds.to_vec(),
                 weave,
                 dies,
+                asked: 0,
             }
         }
 
@@ -169,7 +205,8 @@ mod tests {
                 .env(DIR, &self.dir)
                 .env(KINDS, kinds.join(","))
                 .env(STOP, stop.to_string())
-                .env(DIES, format!("{:?}", self.dies).to_lowercase());
+                .env(DIES, format!("{:?}", self.dies).to_lowercase())
+                .env(ASKED, self.asked.to_string());
             child
         }
 
@@ -188,6 +225,13 @@ mod tests {
                     assert_eq!(out.status.signal(), Some(9), "{deed:?} at {stop}: {said}");
                     true
                 }
+            }
+        }
+
+        /// Take what the changes led to for where they come from.
+        fn turn_round(&mut self) {
+            for change in &mut self.changes {
+                *change = change.clone().reversed();
             }
         }
 
@@ -334,6 +378,115 @@ mod tests {
         forward(Dies::GitToo);
     }
 
+    /// The first effect after the stop is the one that has the entry say so.
+    #[test]
+    fn what_a_person_stopped_goes_back_though_it_is_killed_on_the_way() {
+        in_files(|template| {
+            for asked in 1.. {
+                let through = AtomicUsize::new(0);
+                let stopped = until_through(|n| {
+                    let dir = crate::tempdir().unwrap();
+                    let mut case = Case::new(template, dir.path(), Kind::ALL, Dies::Rwv);
+                    case.asked = asked;
+                    let at = format!("stopped at question {asked}, effect {n} since");
+                    if !case.killed(Deed::Stopped, n) {
+                        let went_on = std::fs::read_to_string(dir.path().join(SO)).unwrap();
+                        through.fetch_add(usize::from(went_on == "true"), Ordering::SeqCst);
+                        return false;
+                    }
+                    case.the_next_command_ends_it(&at);
+                    match n {
+                        1 => case.all_are(&case.sides()[0], &at),
+                        _ => case.all_are(&Side::From, &at),
+                    }
+                    true
+                });
+                if through.into_inner() > 0 {
+                    assert!(asked > 4, "{asked}");
+                    break;
+                }
+                assert!(stopped > 3, "{stopped}");
+            }
+        });
+    }
+
+    /// This test's process, which runs all the while, stands for whatever got the
+    /// number of the git that was killed.
+    #[test]
+    fn a_process_that_got_the_number_of_a_killed_git_does_not_hold_up_the_entry() {
+        in_files(|template| {
+            let mut stop = 0;
+            let (_dir, case) = loop {
+                stop += 1;
+                let dir = crate::tempdir().unwrap();
+                let case = Case::new(template, dir.path(), Kind::ALL, Dies::GitToo);
+                assert!(
+                    case.killed(Deed::Write, stop),
+                    "no kill left a lock an entry notes"
+                );
+                if !case.weave.entry_files().is_empty() && !case.noted().is_empty() {
+                    break (dir, case);
+                }
+            };
+            let file = &case.weave.entry_files()[0];
+            let text = std::fs::read(file).unwrap();
+            let mut entry: serde_json::Value = serde_json::from_slice(&text).unwrap();
+            for held in entry["git"].as_array_mut().unwrap() {
+                if held["process"]["born"].is_null() {
+                    return crate::report_skip("this platform doesn't say when a process began");
+                }
+                held["process"]["pid"] = std::process::id().into();
+            }
+            std::fs::write(file, entry.to_string()).unwrap();
+            case.the_next_command_ends_it("its git's number taken again");
+            case.all_are(&Side::To, "its git's number taken again");
+        });
+    }
+
+    /// Of a store whose git was killed among its refs.
+    #[test]
+    fn refs_of_which_git_moved_only_some_are_all_moved_by_the_next_command() {
+        in_files(|template| {
+            let mut stop = 0;
+            let (_dir, case) = loop {
+                stop += 1;
+                let dir = crate::tempdir().unwrap();
+                let case = Case::new(template, dir.path(), Kind::ALL, Dies::GitToo);
+                assert!(
+                    case.killed(Deed::Write, stop),
+                    "no kill was after the files"
+                );
+                let sides = case.changes.iter().zip(case.sides());
+                let mut notes = sides.filter(|(change, _)| Kind::of(change) == Kind::Note);
+                if notes.all(|(_, side)| side == Side::To) {
+                    break (dir, case);
+                }
+            };
+            let a = case.weave.dir.join("a");
+            std::fs::remove_file(a.join(".git/refs/heads/moves.lock")).unwrap();
+            git(&a, &["update-ref", "refs/heads/moves", "refs/x/two"]);
+            case.the_next_command_ends_it("one of a store's refs moved");
+            case.all_are(&Side::To, "one of a store's refs moved");
+        });
+    }
+
+    /// Each is what a kill within one effect can leave: a file on its way to
+    /// its name, and a claim whose process wrote nothing in it.
+    #[test]
+    fn what_a_kill_within_an_effect_leaves_is_gone_after_the_next_command() {
+        in_files(|template| {
+            let entries = template.dir.join(crate::writer::ENTRIES_DIR);
+            std::fs::create_dir_all(&entries).unwrap();
+            let temp = format!("0000000000001-00000000.json.tmp.1.{:016x}.0", 7);
+            std::fs::write(entries.join(temp), "{\"head").unwrap();
+            for at in [entries, template.store("a").0] {
+                std::fs::write(at.join(crate::writer::CLAIM), "").unwrap();
+            }
+            template.next(&template.writer()).this.unwrap();
+            assert_eq!(template.left_by_rwv(), Vec::<PathBuf>::new());
+        });
+    }
+
     /// The place in the sample of one change of each kind.
     fn one_of_each_kind(changes: &[Change]) -> Vec<usize> {
         let first = |kind| changes.iter().position(|change| Kind::of(change) == kind);
@@ -341,21 +494,28 @@ mod tests {
     }
 
     /// What a person put at the change `theirs` stands, and all the rest is on one
-    /// side.
-    fn theirs_stands(case: &Case, theirs: usize, at: &str) {
+    /// side: the one it came from, but for a file changed once a ref had moved.
+    fn theirs_stands(case: &Case, theirs: usize, on: bool, at: &str) {
         let mut sides = case.sides();
         let stands = sides.remove(theirs);
         assert!(matches!(stands, Side::Neither(_)), "{at}: {stands:?}");
+        let expected = if on { Side::To } else { Side::From };
         assert!(
-            sides.iter().all(|side| *side == sides[0]),
+            sides.iter().all(|side| *side == expected),
             "{at}: {sides:?}"
         );
     }
 
-    /// A person at work once rwv and its git are gone.
-    fn disturb(case: &Case, theirs: usize, at: &str) {
+    /// A person at work once rwv and its git are gone. Answers whether the next
+    /// command goes on all the same.
+    fn disturb(case: &Case, theirs: usize, at: &str) -> bool {
+        let sides = case.changes.iter().zip(case.sides());
+        let mut refs = sides.filter(|(change, _)| Kind::of(change) == Kind::Ref);
+        let moved = refs.any(|(_, side)| side == Side::To);
+        let at_a_file = Kind::of(&case.changes[theirs]) != Kind::Ref;
         case.wait_for_git();
         assert!(case.weave.disturb(&case.changes[theirs]), "{at}");
+        moved && at_a_file
     }
 
     #[test]
@@ -368,18 +528,19 @@ mod tests {
                 for theirs in of {
                     until_through(|n| {
                         let dir = crate::tempdir().unwrap();
-                        let case = Case::new(template, dir.path(), Kind::ALL, Dies::Rwv);
+                        let mut case = Case::new(template, dir.path(), Kind::ALL, Dies::Rwv);
                         if deed == Deed::Undo {
                             assert!(!case.killed(Deed::Write, usize::MAX));
+                            case.turn_round();
                         }
                         if !case.killed(deed, n) {
                             return false;
                         }
                         if !case.weave.entry_files().is_empty() {
                             let at = format!("{deed:?}, effect {n}, {}", case.changes[theirs]);
-                            disturb(&case, theirs, &at);
+                            let on = disturb(&case, theirs, &at);
                             case.the_next_command_ends_it(&at);
-                            theirs_stands(&case, theirs, &at);
+                            theirs_stands(&case, theirs, on, &at);
                         }
                         true
                     });
@@ -410,16 +571,14 @@ mod tests {
                 let case = Case::new(template, dir.path(), kinds, dies);
                 let at = format!("{dies:?} dies, effects {first} and {second}, {theirs:?}");
                 assert!(case.killed(Deed::Write, first), "{at}");
-                if let Some(theirs) = theirs {
-                    disturb(&case, theirs, &at);
-                }
+                let on = theirs.map(|theirs| disturb(&case, theirs, &at));
                 let killed = case.killed(Deed::Next, second);
                 went.fetch_add(1, Ordering::SeqCst);
                 if killed {
                     case.the_next_command_ends_it(&at);
                 }
                 match theirs {
-                    Some(theirs) => theirs_stands(&case, theirs, &at),
+                    Some(theirs) => theirs_stands(&case, theirs, on == Some(true), &at),
                     None if dies == Dies::Rwv => case.all_are(&Side::To, &at),
                     None => case.all_are(&case.sides()[0], &at),
                 }
