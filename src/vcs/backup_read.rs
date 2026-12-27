@@ -2,7 +2,7 @@
 //! one.
 
 use super::{BackupName, BackupWitness, CheckoutView, Effect, Hold, Operation, Version};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 /// What [`super::CheckoutOps::read_backup`] reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,13 +67,74 @@ pub enum Differs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackupRestore {
     /// `paths` `None`: every path the restore point holds that differs.
+    /// `typed_in`: the folder of the checkout they were typed in.
     Paths {
-        paths: Option<Vec<String>>,
+        paths: Option<Vec<NamedPath>>,
+        typed_in: Option<String>,
         version: Version,
         merge: bool,
         resolve: bool,
     },
     Whole,
+}
+
+/// A file, or a folder with all that is in it, named from the checkout's top.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedPath {
+    at: String,
+    is_folder: bool,
+}
+
+impl std::str::FromStr for NamedPath {
+    type Err = &'static str;
+
+    fn from_str(typed: &str) -> Result<Self, Self::Err> {
+        let mut at = Vec::new();
+        for part in Path::new(typed).components() {
+            match part {
+                Component::CurDir => {}
+                Component::Normal(name) => at.push(name.to_string_lossy()),
+                _ => return Err("a path is read from the repo's top and stays in the repo"),
+            }
+        }
+        if typed.is_empty() {
+            return Err("the path is empty; `.` names the whole repo");
+        }
+        Ok(Self {
+            at: at.join("/"),
+            is_folder: typed.ends_with(std::path::is_separator),
+        })
+    }
+}
+
+impl NamedPath {
+    pub fn is_top(&self) -> bool {
+        self.at.is_empty()
+    }
+
+    /// The path, where it can be a file's.
+    pub(crate) fn as_file(&self) -> Option<&String> {
+        (!self.is_folder && !self.is_top()).then_some(&self.at)
+    }
+
+    /// Whether `path` is the file named, or in the folder named.
+    pub fn covers(&self, path: &str) -> bool {
+        let below = path.strip_prefix(self.at.as_str());
+        self.is_top()
+            || below.is_some_and(|rest| rest.starts_with('/') || rest.is_empty() && !self.is_folder)
+    }
+
+    /// The same name read from `folder`.
+    pub(crate) fn within(&self, folder: &str) -> Self {
+        let at = format!("{folder}/{}", self.at);
+        Self { at, ..*self }
+    }
+}
+
+impl std::fmt::Display for NamedPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}{}", self.at, if self.is_folder { "/" } else { "" })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

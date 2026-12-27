@@ -17,8 +17,9 @@ use super::{GitVcs, Scratch, GITLINK};
 use crate::vcs::{
     BackupGuard, BackupHeld, BackupHistoryEntry, BackupName, BackupPath, BackupRead, BackupReading,
     BackupRestore, BackupSource, BackupVersion, BackupWitness, CheckoutView, CommitId, Conflict,
-    ConflictKind, DestroyProof, Differs, Effect, Held, HeldState, HeldWhy, LeftWhy, Operation,
-    Recovered, Refusal, RestorePointMark, RestoredBackup, StoreId, VcsError, Version, Why,
+    ConflictKind, DestroyProof, Differs, Effect, Held, HeldState, HeldWhy, LeftWhy, NamedPath,
+    Operation, Recovered, Refusal, RestorePointMark, RestoredBackup, StoreId, VcsError, Version,
+    Why,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -416,16 +417,13 @@ pub(super) fn read_backup(
 /// version the restore point holds and that differs from what stands, and every
 /// path the restore point's base held that the restore point removed.
 fn chosen_paths(
-    named: Option<Vec<String>>,
+    named: Option<&[NamedPath]>,
     version: Version,
     b: &State,
     base: &BTreeMap<String, Blob>,
     now: &State,
 ) -> BTreeSet<String> {
-    if let Some(named) = named {
-        return named.into_iter().collect();
-    }
-    match version {
+    let mut every: BTreeSet<String> = match version {
         Version::Working => b
             .files
             .iter()
@@ -448,6 +446,36 @@ fn chosen_paths(
                     .cloned(),
             )
             .collect(),
+    };
+    if let Some(named) = named {
+        every.retain(|path| named.iter().any(|name| name.covers(path)));
+        every.extend(named.iter().filter_map(NamedPath::as_file).cloned());
+    }
+    every
+}
+
+/// Refuse each of `named` that covers none of the `known` paths.
+fn refuse_unknown(
+    backup: &BackupName,
+    (named, typed_in): (&[NamedPath], Option<&str>),
+    known: &BTreeSet<String>,
+) -> Result<(), VcsError> {
+    let is_known = |name: &NamedPath| known.iter().any(|path| name.covers(path));
+    let unknown = named.iter().filter(|name| !is_known(name)).map(|name| {
+        let meant = typed_in.map(|folder| name.within(folder)).filter(is_known);
+        let meant = meant.map(|meant| format!("; did you mean {meant}?"));
+        format!(
+            "no file or folder {name} is in it or in the repo; paths are from the repo's top{}",
+            meant.unwrap_or_default()
+        )
+    });
+    match unknown.collect::<Vec<_>>() {
+        unknown if unknown.is_empty() => Ok(()),
+        unknown => Err(VcsError::Failed {
+            what: format!("restore from {backup}"),
+            detail: unknown.join("\n  "),
+            ran: false,
+        }),
     }
 }
 
@@ -566,7 +594,7 @@ fn target(
             ..
         } => (paths, *version, *merge),
     };
-    let chosen = chosen_paths(paths.clone(), version, b, base, now);
+    let chosen = chosen_paths(paths.as_deref(), version, b, base, now);
     if !merge {
         for p in &chosen {
             match version {
@@ -763,9 +791,15 @@ fn ran(out: &std::process::Output) -> Result<(), String> {
 /// Refuse a restore that takes the files `from` to `to`, those of `named` that
 /// `to` has among them, over a repository; where `to` has a submodule, only its
 /// folder is made.
-fn out_of_its_way(dir: &Path, from: &State, to: &State, named: &[String]) -> Result<(), VcsError> {
+fn out_of_its_way(
+    dir: &Path,
+    from: &State,
+    to: &State,
+    named: &[NamedPath],
+) -> Result<(), VcsError> {
     let mut written = differing(&from.files, &to.files);
-    written.extend(named.iter().filter(|p| to.files.contains_key(*p)).cloned());
+    let named = named.iter().filter_map(NamedPath::as_file);
+    written.extend(named.filter(|p| to.files.contains_key(*p)).cloned());
     written.retain(|path| to.files.get(path).is_none_or(|(mode, _)| mode != GITLINK));
     match repository_in_the_way(dir, &written)? {
         Some(repository) => Err(repository.into()),
@@ -1240,6 +1274,18 @@ pub(super) fn restore_backup(
     let now = state_of_snapshot(dir, &snap)?;
     let b = state_of_held(dir, &held)?;
     let base = base_files(dir, &held)?;
+    let mut named = &[][..];
+    if let BackupRestore::Paths {
+        paths: Some(paths),
+        typed_in,
+        ..
+    } = &what
+    {
+        let stands = now.files.keys().chain(now.recs.keys()).cloned();
+        let known = known_paths(&b, &base).into_iter().chain(stands).collect();
+        refuse_unknown(name, (paths, typed_in.as_deref()), &known)?;
+        named = paths;
+    }
     let t = target(dir, &what, &held, &b, &base, &now)?;
     let taken_back = takes_back_every_edit(dir, name, &what, &b, &base, &t)?;
     let unresolved = conflicted_refused(&what, &now, &t);
@@ -1258,18 +1304,14 @@ pub(super) fn restore_backup(
         whole_state::Beside::Nothing,
     )?
     .commit;
-    let (named, brings_every_file) = match &what {
-        BackupRestore::Paths { version, paths, .. } if *version == Version::Working => {
-            (paths.as_deref().unwrap_or_default(), paths.is_none())
-        }
-        BackupRestore::Paths { .. } => (&[][..], false),
-        BackupRestore::Whole => (&[][..], true),
-    };
-    out_of_its_way(dir, &now, &t, named)?;
-    let covered = match brings_every_file {
+    let writes_files =
+        !matches!(&what, BackupRestore::Paths { version, .. } if *version != Version::Working);
+    out_of_its_way(dir, &now, &t, if writes_files { named } else { &[] })?;
+    let mut covered = match writes_files {
         true => covered_by_repositories(dir, &now, &t),
         false => Vec::new(),
     };
+    covered.retain(|path| named.is_empty() || named.iter().any(|name| name.covers(path)));
     let source = match now_view.on.branch() {
         Some(b) => BackupSource::Branch(b.clone()),
         None => BackupSource::DetachedHead,

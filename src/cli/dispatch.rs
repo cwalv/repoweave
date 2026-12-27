@@ -2215,7 +2215,8 @@ pub fn run() -> anyhow::Result<()> {
                     crate::vcs::BackupRestore::Whole
                 } else {
                     crate::vcs::BackupRestore::Paths {
-                        paths: (!paths.is_empty()).then_some(paths),
+                        paths: (!paths.iter().all(crate::vcs::NamedPath::is_top)).then_some(paths),
+                        typed_in: None,
                         version: if next_commit {
                             crate::vcs::Version::NextCommit
                         } else {
@@ -2225,7 +2226,14 @@ pub fn run() -> anyhow::Result<()> {
                         resolve,
                     }
                 };
-                crate::backup::run_restore(&ctx, &repo, &name, what, OutputMode::from_flag(json))?;
+                crate::backup::run_restore(
+                    &ctx,
+                    origin_dir,
+                    &repo,
+                    &name,
+                    what,
+                    OutputMode::from_flag(json),
+                )?;
             }
             BackupAction::Prune { project } => {
                 let project_override =

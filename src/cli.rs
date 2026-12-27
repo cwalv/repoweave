@@ -1052,9 +1052,9 @@ pub enum BackupAction {
         /// Put back every file and next-commit version, remove every entry the restore point lacks, and stand detached where the restore point was taken
         #[arg(long, conflicts_with = "paths")]
         whole: bool,
-        /// Paths, relative to the repo's top; without them, every path the restore point holds that differs
+        /// Paths, relative to the repo's top wherever this is typed, a folder for all in it; without them, every path the restore point holds that differs
         #[arg(last = true)]
-        paths: Vec<String>,
+        paths: Vec<crate::vcs::NamedPath>,
         /// Emit one JSON envelope of the restore point that keeps what stood, the paths written and the paths left. See `rwv explain restore-point`.
         #[arg(long)]
         json: bool,

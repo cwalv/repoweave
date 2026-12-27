@@ -338,6 +338,91 @@ fn a_restore_puts_back_the_files_and_keeps_first_what_stood() {
     assert_eq!(back, "a\n", "the keep-first restore point holds what stood");
 }
 
+/// A weave whose repo has `dir/c.txt` too, `edit` its text when a restore point
+/// of edits is made, with that restore point's name.
+fn with_a_folder(edit: &str) -> (Weave, String) {
+    let weave = Weave::new();
+    std::fs::create_dir(weave.alpha().join("dir")).unwrap();
+    weave.write("dir/c.txt", "c\n");
+    weave.git(&["add", "dir"]);
+    weave.git(&["commit", "-qm", "a folder"]);
+    weave.write("dir/c.txt", edit);
+    let kept = weave.backup_of_edits();
+    assert_eq!(weave.read("dir/c.txt"), "c\n");
+    (weave, kept)
+}
+
+#[test]
+fn a_restore_reads_a_folder_a_dot_and_the_top_as_git_does() {
+    let all = ["a.txt", "b.txt", "dir/c.txt"];
+    for (name, back) in [
+        ("./a.txt", &all[..1]),
+        ("dir", &all[2..]),
+        ("./dir/", &all[2..]),
+        (".", &all),
+    ] {
+        let (weave, kept) = with_a_folder("edited\n");
+        let said = weave.restore(&[&kept, "--", name]);
+        let restored = said.lines().filter_map(|l| l.strip_prefix("restored "));
+        assert_eq!(restored.collect::<Vec<_>>(), back, "{name}: {said}");
+        let edited = weave.read("dir/c.txt") == "edited\n";
+        assert_eq!(edited, back.contains(&"dir/c.txt"), "{name}");
+    }
+}
+
+#[test]
+fn a_restore_of_a_name_nothing_has_restores_and_keeps_nothing() {
+    let (weave, kept) = with_a_folder("edited\n");
+    let names = weave.backup_names();
+    let within = weave.alpha().join("dir");
+    let whole = within.join("c.txt").display().to_string();
+    for (from, name, words) in [
+        (&weave.ws, "ohter", "no file or folder ohter is in it"),
+        (&weave.ws, "a.txt/", "no file or folder a.txt/ is in it"),
+        (&weave.ws, "../dir", "from the repo's top"),
+        (&weave.ws, whole.as_str(), "from the repo's top"),
+        (&within, "c.txt", "did you mean dir/c.txt?"),
+    ] {
+        let restore = [
+            "restore-point",
+            "restore",
+            ALPHA,
+            &kept,
+            "--",
+            "b.txt",
+            name,
+        ];
+        let said = refused(&restore, from);
+        assert!(said.contains(words), "{name}: {said}");
+        assert_eq!(weave.read("b.txt"), "one\ntwo\nthree\nfour\nfive\n");
+        assert_eq!(weave.backup_names(), names);
+    }
+}
+
+#[test]
+fn a_restore_says_of_each_name_where_nothing_differs() {
+    let (weave, kept) = with_a_folder("c\n");
+    let said = weave.restore(&[&kept, "--", "a.txt", "dir"]);
+    assert!(said.contains("restored a.txt"), "{said}");
+    assert!(said.contains("nothing to restore at dir:"), "{said}");
+    assert!(!said.contains("nothing to restore at a.txt"), "{said}");
+}
+
+#[test]
+fn a_restore_of_a_folder_names_the_file_a_clone_stands_in_place_of() {
+    let (weave, kept) = with_a_folder("c\n");
+    let nest = weave.alpha().join("dir/c.txt");
+    std::fs::remove_file(&nest).unwrap();
+    std::fs::create_dir(&nest).unwrap();
+    common::git_in(&nest, &["init", "-q"]);
+    let said = weave.restore(&[&kept, "--", "dir"]);
+    assert!(said.contains("left dir/c.txt: a repository"), "{said}");
+    refused(
+        &["restore-point", "restore", ALPHA, &kept, "--", "dir/c.txt"],
+        &weave.ws,
+    );
+}
+
 #[test]
 fn a_next_commit_restore_writes_the_record_and_not_the_file() {
     let weave = Weave::new();

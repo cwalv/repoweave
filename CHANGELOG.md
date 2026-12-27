@@ -271,6 +271,15 @@ everything once, before it writes in that repo.
 A file in a folder outside a sparse checkout no longer stops abort and the other commands
 that keep your edits.
 
+### Fixed: `rwv restore-point restore -- <path>` no longer passes over a name in silence
+
+A path that was not a file's exact name, such as `./notes.md`, `src/` or a misspelled one,
+brought nothing back, exit 0, and all you read was that what stood is kept. A folder now
+brings back what the restore point holds in it, and `.` everything. A name that neither the
+restore point nor the repo has is refused before anything is written, exit 1. Paths are
+still read from the repo's top; where you stand in a folder of the repo and the name would
+fit there, the refusal says which path that is. Where nothing differs, it says so.
+
 ## 0.28.4
 
 ### Fixed: the commands rwv prints run in Command Prompt too

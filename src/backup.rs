@@ -758,9 +758,10 @@ fn show_version(
 /// `rwv restore-point restore <repo> <name> ...`.
 pub fn run_restore(
     ctx: &WorkspaceContext,
+    origin_dir: &std::path::Path,
     operand: &RepoOperand,
     name: &str,
-    what: crate::vcs::BackupRestore,
+    mut what: crate::vcs::BackupRestore,
     output: OutputMode,
 ) -> anyhow::Result<()> {
     let (checkout, seen) = checkout_here(&crate::views::Views::new(), ctx, operand)?;
@@ -771,6 +772,17 @@ pub fn run_restore(
     };
     let backup = crate::vcs::BackupName::new(name);
     let whole = matches!(what, crate::vcs::BackupRestore::Whole);
+    let mut named = Vec::new();
+    if let crate::vcs::BackupRestore::Paths {
+        paths, typed_in, ..
+    } = &mut what
+    {
+        named = paths.clone().unwrap_or_default();
+        let [top, here] = [checkout.dir(), origin_dir].map(crate::path_spelling::CanonicalPath::of);
+        let below = here.as_path().strip_prefix(top.as_path());
+        let below = below.map(crate::path_spelling::weave_relative);
+        *typed_in = below.ok().filter(|below| !below.is_empty());
+    }
     let restored = match checkout.restore_backup(&seen, &backup, what) {
         Ok(restored) => restored,
         Err(VcsError::Refused { refusal, .. }) => {
@@ -830,6 +842,13 @@ pub fn run_restore(
                 "left {path}: a repository of its own stands there; move it out of the way to \
                  have the file back"
             ),
+        }
+    }
+    let left = restored.left.iter().map(|(path, _)| path);
+    let told: Vec<&String> = restored.wrote.iter().chain(left).collect();
+    for name in named {
+        if !told.iter().any(|path| name.covers(path)) {
+            outln!("nothing to restore at {name}: it stands as this restore would leave it");
         }
     }
     if let Some(renamed) = &restored.taken_back {
