@@ -420,10 +420,11 @@ fn uncommitted_in(files: &Path) -> Result<Option<LostWithIt>, VcsError> {
             _ => edits.push(entry.path),
         }
     }
-    if !edits.is_empty() {
-        return Ok(Some(LostWithIt::Edits(edits)));
-    }
     ignored.sort_by_key(|path| (path.ends_with('/'), path.clone()));
+    if !edits.is_empty() {
+        let paths = edits;
+        return Ok(Some(LostWithIt::Edits { paths, ignored }));
+    }
     let deletes = Action::RemoveIgnored;
     Ok((!ignored.is_empty()).then(|| LostWithIt::Ignored {
         paths: ignored,

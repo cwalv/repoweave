@@ -89,8 +89,12 @@ pub enum LostWithIt {
     Commits,
     /// No commit is in it yet.
     Files,
-    /// The edits and new files in a submodule whose commits stay.
-    Edits(Vec<String>),
+    /// The edits and new files in a submodule whose commits stay, and the
+    /// ignored files beside them.
+    Edits {
+        paths: Vec<String>,
+        ignored: Vec<String>,
+    },
     /// The ignored files in a submodule whose commits stay, which has no edits;
     /// the command `deleted_by` deletes them.
     Ignored {
@@ -110,9 +114,18 @@ impl RepositoryInTheWay {
         let at = self.at.display();
         match &self.lost {
             LostWithIt::Commits | LostWithIt::Files => format!("move {at} out of the way"),
-            LostWithIt::Edits(paths) => {
-                let few = first_few(paths);
-                format!("commit what no commit in {at} holds ({few}), or move it away")
+            LostWithIt::Edits { paths, ignored } => {
+                let beside = match &ignored[..] {
+                    [] => String::new(),
+                    some => format!(
+                        "; move away what you need of its ignored files ({})",
+                        first_few(some)
+                    ),
+                };
+                format!(
+                    "commit the edits and new files in {at} ({}), or move them away{beside}",
+                    first_few(paths)
+                )
             }
             LostWithIt::Ignored { deleted_by, .. } => format!(
                 "move away what you need of the ignored files in {at}; this deletes the rest: \
@@ -131,13 +144,21 @@ impl std::fmt::Display for RepositoryInTheWay {
         let lost = match &self.lost {
             LostWithIt::Commits => "commits",
             LostWithIt::Files => "files",
-            LostWithIt::Edits(paths) => {
-                return write!(
+            LostWithIt::Edits { paths, ignored } => {
+                write!(
                     f,
                     "the submodule at {at} has edits or new files that no commit holds ({}), and \
                      they would be lost; commit them there or move them away first",
                     first_few(paths)
-                )
+                )?;
+                return match &ignored[..] {
+                    [] => Ok(()),
+                    some => write!(
+                        f,
+                        "; its ignored files ({}) would be lost too: move away what you need",
+                        first_few(some)
+                    ),
+                };
             }
             LostWithIt::Ignored { paths, deleted_by } => {
                 return write!(

@@ -759,8 +759,16 @@ fn abort_puts_the_file_back_where_the_operation_brought_a_submodule() {
         assert!(told.said.contains(&words), "{}", told.said);
         assert_eq!(read(&sub, "z"), "edited\n");
         write(&sub, ".gitignore", ".env\n");
-        weave.commit(&sub, "the person's");
         write(&sub, ".env", "mine\n");
+        let told = weave.told(&weave.seat, &["abort"]);
+        for words in [
+            "(z, .gitignore), and they would be lost; commit them there",
+            "its ignored files (.env) would be lost too: move away what you need",
+            "(z, .gitignore), or move them away; move away what you need of its ignored files (.env)",
+        ] {
+            assert!(told.said.contains(words), "{}", told.said);
+        }
+        weave.commit(&sub, "the person's");
 
         let told = weave.told(&weave.seat, &["abort"]);
 

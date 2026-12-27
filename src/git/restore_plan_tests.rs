@@ -1152,6 +1152,13 @@ fn lost_at_sub(p: &Path) -> Option<(std::path::PathBuf, LostWithIt)> {
     found.map(|repository| (repository.at, repository.lost))
 }
 
+fn edits_of(path: &str) -> LostWithIt {
+    LostWithIt::Edits {
+        paths: vec![path.to_owned()],
+        ignored: Vec::new(),
+    }
+}
+
 /// `tmp`'s checkout, and one linked to it.
 fn main_and_linked(tmp: &Path) -> [std::path::PathBuf; 2] {
     let main = tmp.join("main");
@@ -1172,7 +1179,7 @@ fn a_submodule_whose_store_its_checkout_keeps_is_in_the_way_only_with_edits() {
         assert_eq!(lost_at_sub(&p), None, "a commit stays in the store");
         for (edited, named) in [("sub/z", "z"), ("sub/new", "new"), ("sub/in/new", "in")] {
             put(&p, edited, "a person's");
-            let edits = LostWithIt::Edits(vec![named.to_owned()]);
+            let edits = edits_of(named);
             assert_eq!(lost_at_sub(&p), Some((p.join("sub"), edits)), "{edited}");
             for around in ["sub/in", "sub"] {
                 git(&p.join(around), &["add", "-A"]);
@@ -1185,7 +1192,7 @@ fn a_submodule_whose_store_its_checkout_keeps_is_in_the_way_only_with_edits() {
         }
         put(&p, "sub/z", "hidden");
         git(&p.join("sub"), &["update-index", "--assume-unchanged", "z"]);
-        let edits = LostWithIt::Edits(vec!["z".to_owned()]);
+        let edits = edits_of("z");
         assert_eq!(lost_at_sub(&p), Some((p.join("sub"), edits)));
         std::fs::rename(p.join("sub/z"), p.with_extension("moved")).unwrap();
         assert_eq!(lost_at_sub(&p), None, "the hidden edit moved away");
