@@ -395,3 +395,42 @@ fn a_cherry_pick_aligning_a_keyless_interrupted_switch_never_finishes_it() {
     assert_eq!(branch(&ww_lib).as_deref(), Some("ww/project"), "{said}");
     assert_eq!(head(&ww_lib), tip, "{said}");
 }
+
+/// `rwv lock` takes no pin from a member a fast-forward was killed in, whether
+/// or not its branch has moved, and takes it once the next update has ended it.
+#[test]
+fn no_pin_is_taken_from_a_member_a_killed_advance_left_marked() {
+    for point in ["advance-marked", "advance-moved"] {
+        let f = fixture();
+        let three = head(&f.lib);
+        let url = common::file_url(&f.lib);
+        common::git_in(&f.lib, &["remote", "add", "origin", &url]);
+        common::git_in(&f.lib, &["branch", "-q", "published"]);
+        common::git_in(&f.lib, &["update-ref", "refs/remotes/origin/main", &three]);
+        common::git_in(&f.lib, &["branch", "-q", "-u", "origin/main"]);
+        let lock = f.project.join("rwv.lock");
+        common::fixture_lock(&f.project, &[(LIB, &url, &three)]);
+        common::git_in(&f.lib, &["reset", "-q", "--hard", "HEAD~2"]);
+        let one = head(&f.lib);
+        f.killed_at(&["update"], point);
+        common::fixture_lock(&f.project, &[(LIB, &url, &one)]);
+        common::git_in(&f.project, &["commit", "-qam", "the pin before"]);
+        let before = std::fs::read(&lock).unwrap();
+        if point == "advance-moved" {
+            assert_eq!(head(&f.lib), three);
+        } else {
+            commit_file(&f.lib, "more.txt", "more", "more");
+        }
+
+        let out = f.run(&["lock"]);
+        let said = common::cli::describe(&out);
+        assert!(!out.status.success(), "{point}: {said}");
+        assert!(
+            said.contains("an operation is stopped in it"),
+            "{point}: {said}"
+        );
+        assert_eq!(std::fs::read(&lock).unwrap(), before, "{point}");
+        let doctor = common::cli::describe(&f.run(&["doctor"]));
+        assert!(doctor.contains("checkout-interrupted"), "{doctor}");
+    }
+}

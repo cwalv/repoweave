@@ -13,7 +13,7 @@ use crate::manifest::{IntegrationConfig, LockFile, Manifest, ProjectName, RepoPa
 use crate::owned_state::own_texts;
 use crate::path_spelling::native_relative;
 use crate::repin::{self, Repin};
-use crate::vcs::{CommitId, Recorded, Vcs, VcsError};
+use crate::vcs::{CommitId, Recorded, SetBy, Vcs, VcsError};
 use crate::workspace::{project_dir, WorkspaceSession};
 use anyhow::Context;
 use serde_json::Value;
@@ -36,6 +36,7 @@ pub struct ProjectFiles<'a> {
     integrations: Vec<Box<dyn integration::Integration>>,
     shared: OnceCell<BTreeMap<String, usize>>,
     seeds: RefCell<HashMap<(usize, String), Option<Content>>>,
+    lock_in_history: OnceCell<Result<(Recorded, SetBy), String>>,
 }
 
 /// A text with rwv's parts taken out of it.
@@ -71,6 +72,7 @@ impl<'a> ProjectFiles<'a> {
             integrations: crate::integrations::builtin_integrations(),
             shared: OnceCell::new(),
             seeds: RefCell::default(),
+            lock_in_history: OnceCell::new(),
         }
     }
 
@@ -422,9 +424,6 @@ impl<'a> ProjectFiles<'a> {
                 own_texts(&self.at.0)?.files.remove(&at.path)
             }
             Written::Region(at) if at.file.checkout == self.at => match &at.region {
-                Region::Pin(member) if self.is_pinned_by_word(member)? => {
-                    return Ok(LastWrote::ByWord)
-                }
                 Region::Pin(member) => return self.pin_last_written(member),
                 Region::Managed(integration) => own_texts(&self.at.0)?
                     .regions
@@ -438,30 +437,50 @@ impl<'a> ProjectFiles<'a> {
         }))
     }
 
-    /// What stands of the pin in the file, where rwv recorded it from the
-    /// member and no other one was committed since.
+    /// Who the pin in the file is from: as rwv noted when it was last set here,
+    /// where no other one was committed since, or as the commit says that set it.
     fn pin_last_written(&self, member: &RepoPath) -> anyhow::Result<LastWrote> {
-        let Some(written) = own_texts(&self.at.0)?.pins.remove(member) else {
-            return Ok(LastWrote::NoRecord);
+        let noted = own_texts(&self.at.0)?.pins.remove(member);
+        let entry = |lock: Option<&[u8]>| {
+            let text = std::str::from_utf8(lock?).ok()?;
+            let lock = LockFile::from_json_str(text).ok()?;
+            lock.get_entry(member).cloned()
         };
-        let vcs = self.vcs.untouched();
-        let recorded = vcs.recorded(&self.at, LockFile::FILE_NAME, None)?;
-        let committed = recorded.committed;
-        let file = self.on_disk(LockFile::FILE_NAME)?;
-        let entry = |lock: Option<Vec<u8>>| {
-            let text = String::from_utf8(lock?).ok()?;
-            LockFile::from_json_str(&text)
-                .ok()?
-                .get_entry(member)
-                .cloned()
-        };
-        let committed = entry(committed).map(|entry| entry.version);
-        Ok(match entry(file) {
-            Some(pin) if (&pin.version, &committed) == (&written.pin, &written.over) => {
-                LastWrote::Content(Digest::of(&serde_json::to_vec(&pin)?))
+        if let Some(noted) = noted {
+            let committed = entry(self.lock_in_history()?.0.committed.as_deref());
+            let stands = entry(self.on_disk(LockFile::FILE_NAME)?.as_deref());
+            let committed = committed.map(|entry| entry.version);
+            match stands {
+                Some(pin) if (&pin.version, &committed) == (&noted.pin, &noted.over) => {
+                    return Ok(match noted.by_word {
+                        true => LastWrote::ByWord,
+                        false => LastWrote::Content(Digest::of(&serde_json::to_vec(&pin)?)),
+                    })
+                }
+                _ => {}
             }
-            _ => LastWrote::NoRecord,
+        }
+        Ok(match self.is_pinned_by_word(member)? {
+            true => LastWrote::ByWord,
+            false => LastWrote::NoRecord,
         })
+    }
+
+    /// The lock as it's recorded, and every pin set by name that the commits
+    /// up to there record.
+    fn lock_in_history(&self) -> Result<&(Recorded, SetBy), VcsError> {
+        let read = || {
+            let vcs = self.vcs.untouched();
+            let recorded = vcs.recorded(&self.at, LockFile::FILE_NAME, None)?;
+            let set = match &recorded.commit {
+                Some(commit) => vcs.recorded_under(&self.at, commit, repin::KEY)?,
+                None => SetBy::default(),
+            };
+            Ok((recorded, set))
+        };
+        let read = || read().map_err(|e: VcsError| format!("{e:#}"));
+        let read = self.lock_in_history.get_or_init(read).as_ref();
+        read.map_err(|why| VcsError::unreadable(&self.at.0, why.clone()))
     }
 
     pub(super) fn at(&self) -> &CheckoutAt {
@@ -510,18 +529,26 @@ impl<'a> ProjectFiles<'a> {
 
     /// Whether whoever last set the member's pin says that a person named it.
     fn is_pinned_by_word(&self, member: &RepoPath) -> anyhow::Result<bool> {
-        let recorded = self
-            .vcs
-            .untouched()
-            .recorded(&self.at, LockFile::FILE_NAME, None)?;
-        let lock = self.on_disk(LockFile::FILE_NAME)?.or(recorded.committed);
-        let Some(lock) = lock else { return Ok(false) };
+        let (recorded, set) = self.lock_in_history()?;
+        let lock = self.on_disk(LockFile::FILE_NAME)?;
+        let Some(lock) = lock.or_else(|| recorded.committed.clone()) else {
+            return Ok(false);
+        };
         let lock = std::str::from_utf8(&lock).context("rwv.lock is no text")?;
         let lock = LockFile::from_json_str(lock).context("rwv.lock doesn't read")?;
-        let (Some(entry), Some(commit)) = (lock.get_entry(member), recorded.commit) else {
+        let (Some(entry), Some(commit)) = (lock.get_entry(member), &recorded.commit) else {
             return Ok(false);
         };
         let pin = &entry.version;
+        let says_so = |set: &SetBy| {
+            let mut repins = set.values.iter().filter_map(|repin| Repin::parse(repin));
+            repins.any(|repin| {
+                repin.verb == repin::MEMBER_PIN && repin.member == *member && repin.to == *pin
+            })
+        };
+        if set.not_all_here.is_none() && !says_so(set) {
+            return Ok(false);
+        }
         let has_the_pin = |lock: &[u8]| {
             let lock = std::str::from_utf8(lock).ok();
             let lock = lock.and_then(|lock| LockFile::from_json_str(lock).ok());
@@ -529,18 +556,12 @@ impl<'a> ProjectFiles<'a> {
         };
         let brought = self.vcs.untouched().who_set(
             &self.at,
-            &commit,
+            commit,
             LockFile::FILE_NAME,
             repin::KEY,
             &has_the_pin,
         )?;
-        let mut repins = brought
-            .values
-            .iter()
-            .filter_map(|repin| Repin::parse(repin));
-        let by_word = repins.any(|repin| {
-            repin.verb == repin::MEMBER_PIN && repin.member == *member && repin.to == *pin
-        });
+        let by_word = says_so(&brought);
         match brought.not_all_here {
             Some(why) if !by_word => Err(VcsError::unreadable(&self.at.0, why).into()),
             _ => Ok(by_word),
@@ -1136,7 +1157,7 @@ mod tests {
             ("--no-tags", true, true),
             ("--depth=2", true, false),
             ("--depth=1", false, false),
-            ("--filter=tree:0", false, false),
+            ("--filter=tree:0", true, true),
         ] {
             let dir = project.dir();
             let clone = ["clone", "-q", how, &url, dir.to_str().unwrap()];
@@ -1484,15 +1505,6 @@ mod tests {
         assert_eq!(of("Cargo.toml", "cargo-workspace"), LastWrote::NoRecord);
     }
 
-    fn pinned(commit: &str, over: Option<&str>) -> BTreeMap<RepoPath, PinWritten> {
-        let id = |commit: &str| CommitId::parse(commit).unwrap();
-        let written = PinWritten {
-            pin: id(commit),
-            over: over.map(id),
-        };
-        BTreeMap::from([(RepoPath::new(LIB).unwrap(), written)])
-    }
-
     #[test]
     fn a_pin_rwv_took_from_a_member_is_known_until_another_one_is_committed_or_named() {
         let project = Project::new();
@@ -1504,7 +1516,8 @@ mod tests {
             let text = lock(&[pin_of(commit)]);
             write(&dir, "rwv.lock", &text);
             let read = LockFile::from_json_str(&text).unwrap();
-            crate::owned_state::wrote_lock(&dir, &text, &read, pinned(commit, Some(over))).unwrap();
+            let over = LockFile::from_json_str(&lock(&[pin_of(over)])).unwrap();
+            crate::owned_state::wrote_lock(&dir, &text, &read, None, Some(&over)).unwrap();
         };
         let known = |project: &Project| {
             let (rwvs, _) = project.split("rwv.lock");
@@ -1533,8 +1546,22 @@ mod tests {
 
         write_as_rwv(&two, &three);
         assert!(known(&project));
-        crate::owned_state::pin_set_by_word(&dir, &member).unwrap();
-        assert!(!known(&project), "named by `rwv member pin`");
+        let id = |commit: &str| CommitId::parse(commit).unwrap();
+        let noted = |by_word| PinWritten {
+            pin: id(&two),
+            over: Some(id(&three)),
+            by_word,
+        };
+        crate::owned_state::note_pin(&dir, &member, noted(true)).unwrap();
+        assert_eq!(project.last_wrote(&pin).unwrap(), LastWrote::ByWord);
+
+        let text = lock(&[pin_of(&two)]);
+        let read = LockFile::from_json_str(&text).unwrap();
+        crate::owned_state::wrote_lock(&dir, &text, &read, Some(&read), None).unwrap();
+        let still = project.last_wrote(&pin).unwrap();
+        assert_eq!(still, LastWrote::ByWord, "the pin is as it was before");
+        crate::owned_state::note_pin(&dir, &member, noted(false)).unwrap();
+        assert!(known(&project));
     }
 
     impl Project {
@@ -1608,7 +1635,12 @@ mod tests {
             &lock(&[pin_of(stands_on.as_str())]),
         );
         let told = project.told(&[]);
-        assert_eq!(told.own.pins, pinned(stands_on.as_str(), Some(&one)));
+        let noted = PinWritten {
+            pin: stands_on.clone(),
+            over: Some(CommitId::parse(&one).unwrap()),
+            by_word: false,
+        };
+        assert_eq!(told.own.pins, BTreeMap::from([(member.clone(), noted)]));
         assert!(told.maybe_theirs.is_empty() && told.own.files.contains_key("rwv.lock"));
         write(&project.dir(), "rwv.lock", &lock(&[pin_of(&two)]));
         let told = project.told(&[]);

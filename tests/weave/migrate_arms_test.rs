@@ -199,7 +199,7 @@ fn a_changed_generated_file_no_record_names_is_kept_alone_and_the_second_run_doe
 }
 
 #[test]
-fn a_checkout_whose_change_cannot_be_kept_is_withheld_alone_and_the_lines_printed_free_it() {
+fn a_checkout_whose_change_cannot_be_kept_is_withheld_alone_until_a_commit_has_it() {
     let w = weave();
     let project = project_of(&w.root);
     changed_package_lock(&w);
@@ -224,19 +224,13 @@ fn a_checkout_whose_change_cannot_be_kept_is_withheld_alone_and_the_lines_printe
         "the workweave is migrated all the same: {text}"
     );
 
-    let lines: Vec<&str> = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with("git -C "))
-        .collect();
-    let [add, commit] = lines.as_slice() else {
-        panic!("{text}")
-    };
-    for line in [add, commit] {
-        let words = line.replace("<message>", "changed");
-        let words: Vec<&str> = words.split_whitespace().skip(1).collect();
-        common::git_in(&project, &words);
-    }
+    let withheld = text.split("[withheld]").nth(1).unwrap();
+    assert!(
+        withheld.contains("\n  rwv doctor --migrate\n") && !withheld.contains("commit -m"),
+        "{text}"
+    );
+    common::git_in(&project, &["add", "package-lock.json"]);
+    common::git_in(&project, &["commit", "-qm", "changed"]);
     succeeded(migrate(&w.root));
     let held: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&ledger).unwrap()).unwrap();

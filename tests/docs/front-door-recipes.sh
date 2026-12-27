@@ -444,7 +444,7 @@ recipe_lineage() {
   rwv workweave create f >/dev/null 2>&1 || fail "create f"
   commit_in "$ww/web-app--f/github/chatly/server" f.txt "server: f"
   rwv member pin github/chatly/server "$p1" --commit >/dev/null 2>&1 && git -C github/chatly/server reset -q --hard "$p1" || fail "the line leaves the pin"
-  commit_in github/chatly/server q.txt "server: q" && rwv lock --commit >/dev/null 2>&1 || fail "the line moves on"
+  commit_in github/chatly/server q.txt "server: q" && rwv member pin github/chatly/server HEAD --commit >/dev/null 2>&1 || fail "the line moves on"
   cd "$ww/web-app--f" || exit 2
   stops "work built on a line the target left" rwv land
   grep -qF 'pin off lineage' <<<"$OUT" || fail "claim not met: the landing refuses as pin off lineage (got: $OUT)"

@@ -3,12 +3,12 @@
 //! what that commit carries.
 
 use crate::diagnosis::{ChoiceId, State};
-use crate::vcs::Vcs;
+use crate::vcs::{MidOperation, Vcs};
 use std::fmt;
 use std::path::Path;
 
 /// Refuse while the project repo at `dir` is in the middle of a merge,
-/// rebase, cherry-pick or revert, or holds a conflicted path. `workspace` is
+/// rebase, cherry-pick, revert or bisect, or holds a conflicted path. `workspace` is
 /// where an rwv operation that stopped there is recorded, for the refusal to
 /// name its continue and abort.
 pub(crate) fn refuse_commit_mid_operation(
@@ -32,6 +32,15 @@ fn judge(
         return Ok(());
     }
     let seen = views.checkout(vcs, dir)?;
+    if let Some(bisect @ MidOperation::Bisect) = seen.mid_operation() {
+        let judging = State::EditsMidOperation
+            .of(repo)
+            .project_repo()
+            .stopped_in(bisect.stopped())
+            .subject(bisect.operation())
+            .checkout(dir);
+        return Err(judging.judge(vcs).refused());
+    }
     let op = seen.stopped_in_conflict();
     let unmerged = seen.unresolved_paths();
     if op.is_none() && unmerged.is_empty() {

@@ -67,6 +67,11 @@ struct Fixture {
 impl Fixture {
     /// Advance `main` on the bare remote and return its new tip.
     fn advance_remote(&self) -> String {
+        self.advance_remotes("main")
+    }
+
+    /// [`Self::advance_remote`] for `branch`, which starts at `main`.
+    fn advance_remotes(&self, branch: &str) -> String {
         let parent = self.bare.parent().unwrap();
         let work = parent.join("__adv");
         common::git_in(
@@ -78,7 +83,8 @@ impl Fixture {
         std::fs::write(work.join("advance.txt"), "advance").unwrap();
         common::git_in(&work, &["add", "."]);
         common::git_in(&work, &["commit", "-m", "advance"]);
-        common::git_in(&work, &["push", "origin", "main"]);
+        let to = format!("HEAD:refs/heads/{branch}");
+        common::git_in(&work, &["push", "origin", &to]);
         common::git_in(&work, &["rev-parse", "HEAD"])
     }
 
@@ -126,6 +132,7 @@ fn build_workspace() -> Fixture {
     .unwrap();
     common::fixture_lock(&project_dir, &[(&repo_path, &bare_url, &head)]);
     std::fs::write(workspace.join(".rwv-active"), "my-app\n").unwrap();
+    common::make_project_repo(&project_dir);
 
     Fixture {
         _tmp: tmp,
@@ -321,19 +328,17 @@ fn update_counts_sha_deltas_not_repos_visited() {
 // `rwv sync` when it cannot.
 // ============================================================================
 
-/// Create a workweave's marker and manifest without materializing a
-/// worktree for the manifest repo — the layout `member_checkout_dir` falls
-/// back to the canonical clone for.
+/// A workweave with no worktree for the manifest repo.
 fn add_workweave_without_slot(fx: &Fixture, name: &str) -> PathBuf {
     let dir = fx.workspace.join(".workweaves").join(name);
-    std::fs::create_dir_all(dir.join("projects/my-app")).unwrap();
-    for f in ["rwv.toml", "rwv.lock"] {
-        std::fs::copy(
-            fx.workspace.join("projects/my-app").join(f),
-            dir.join("projects/my-app").join(f),
-        )
-        .unwrap();
-    }
+    let (project, checkout) = (
+        fx.workspace.join("projects/my-app"),
+        dir.join("projects/my-app"),
+    );
+    std::fs::create_dir_all(checkout.parent().unwrap()).unwrap();
+    let checkout = checkout.to_str().unwrap();
+    common::git_in(&project, &["worktree", "add", "-q", "-b", name, checkout]);
+    common::record_feature(&project, name, "main");
     std::fs::write(
         dir.join(".rwv-workweave"),
         common::workweave_marker(
@@ -372,7 +377,7 @@ fn update_inside_a_workweave_advances_the_ephemeral_ref_without_detaching() {
     let fx = build_workspace();
     let ww = add_workweave(&fx, "my-app--dev");
     let slot = ww.join(&fx.repo_path);
-    let tip = fx.advance_remote();
+    let tip = fx.advance_remotes("my-app--dev");
 
     rwv()
         .args(["update", "--remote", "--repo", &fx.repo_path])
@@ -401,7 +406,7 @@ fn update_inside_a_workweave_refuses_a_diverged_branch_naming_the_merge() {
     common::git_in(&slot, &["add", "."]);
     common::git_in(&slot, &["commit", "-m", "workweave work"]);
     let diverged = common::git_in(&slot, &["rev-parse", "HEAD"]);
-    fx.advance_remote();
+    fx.advance_remotes("my-app--dev");
 
     rwv()
         .args(["update", "--remote", "--repo", &fx.repo_path])
@@ -418,14 +423,15 @@ fn update_inside_a_workweave_refuses_a_diverged_branch_naming_the_merge() {
 
 // ============================================================================
 // A workweave that has not materialized a given member: the run is inside a
-// workweave, but this member's checkout is the canonical clone, not a slot.
+// workweave, and the canonical clone is another workspace's checkout.
 // ============================================================================
 
 #[test]
-fn update_inside_a_workweave_falls_through_to_the_canonical_clone_when_the_member_has_no_slot() {
+fn update_inside_a_workweave_leaves_the_canonical_clone_when_the_member_has_no_slot() {
     let fx = build_workspace();
     let ww = add_workweave_without_slot(&fx, "my-app--dev");
-    let tip = fx.advance_remote();
+    let before = fx.head();
+    fx.advance_remote();
 
     rwv()
         .args(["update", "--remote"])
@@ -435,15 +441,10 @@ fn update_inside_a_workweave_falls_through_to_the_canonical_clone_when_the_membe
 
     assert_eq!(
         fx.head(),
-        tip,
-        "no slot exists for this member, so the canonical clone is what advanced"
+        before,
+        "the primary's own checkout is not this workweave's to advance"
     );
-    assert_eq!(
-        current_branch(&fx.canonical).as_deref(),
-        Some("main"),
-        "the counterpart branch moved — the canonical arm ran, not the \
-         workweave arm, which would have moved an ephemeral ref instead"
-    );
+    assert_eq!(current_branch(&fx.canonical).as_deref(), Some("main"));
     assert!(
         !ww.join(&fx.repo_path).exists(),
         "the run must not have materialized a slot as a side effect"

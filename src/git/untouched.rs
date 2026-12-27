@@ -120,6 +120,15 @@ impl Untouched for GitVcs {
         stores::who_set(&at.0, commit, path, key, is_it)
     }
 
+    fn recorded_under(
+        &self,
+        at: &CheckoutAt,
+        commit: &CommitId,
+        key: &str,
+    ) -> Result<SetBy, VcsError> {
+        stores::recorded_under(&at.0, commit, key)
+    }
+
     fn held(&self, store: &StoreAt, ids: &[CommitId]) -> Result<Vec<CommitId>, VcsError> {
         stores::held(&store.0, ids)
     }

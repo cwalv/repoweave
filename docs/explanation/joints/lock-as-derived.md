@@ -38,14 +38,21 @@ disk. It is not a coordinator, not a config, not a constraint.
 - Mutate any member repo's working tree.
 - Give a member a pin it does not have.
 
-It does read the previous lock, for one purpose: a pin moves forward
-only. A member whose checkout is ahead of its pin takes the checkout's
+It does read the previous lock, because a pin moves forward only. A member whose checkout is ahead of its pin takes the checkout's
 commit. A member with no pin keeps none, because the commit a first pin
 names is a choice a verb makes by name (`rwv member add`, `rwv member
 pin`, `rwv update --remote`). A member whose checkout is behind its pin
 or has diverged from it, or whose pin no ref here reaches, is refused,
 `--repo` included, which only narrows: moving a pin backward is something
 you say, with `rwv member pin`, a setter, or a hand edit of the entry.
+
+A pin you set at another commit than the one checked out is the one value
+in the lock no checkout holds: it is your decision. So `rwv lock` and `rwv
+update --remote` leave it where it is and name it, whatever is checked out,
+until `rwv member pin <m> HEAD --commit` says to follow the checkout again. The
+decision is kept in the commit that recorded it, so every machine reads the
+same one. It is also why a lock that does not parse is put back from version
+control, and never computed anew.
 
 Integration install hooks belong to `rwv activate` and `rwv materialize`,
 which prepare the workspace on disk. `rwv lock` records commits and

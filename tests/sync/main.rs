@@ -47,6 +47,7 @@ mod merge_options_test;
 mod newer_lock_history_test;
 mod newer_lock_test;
 mod phase_reentry_test;
+mod pin_set_by_name_test;
 mod pin_test;
 mod plain_path_member_url_test;
 mod protection_test;

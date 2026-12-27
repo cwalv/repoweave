@@ -420,8 +420,9 @@ fn what_member_pin_prints_next_leaves_the_pin_where_it_was_put() {
         let held: serde_json::Value = serde_json::from_str(&held).unwrap();
         held["repositories"][APP]["version"].clone()
     };
+    let follow = ["member", "pin", APP, "HEAD", "--commit"];
     for rev in [first.as_str(), "HEAD~1"] {
-        succeeded(&run(&w, &["lock", "--commit"]));
+        succeeded(&run(&w, &follow));
         let text = succeeded(&run(&w, &["member", "pin", APP, rev]));
         assert!(text.contains("beyond the pin"), "{text}");
         assert_ne!(committed(), first.as_str());
@@ -431,13 +432,10 @@ fn what_member_pin_prints_next_leaves_the_pin_where_it_was_put() {
         succeeded(&run(&w, &line.split(' ').collect::<Vec<_>>()));
         assert_eq!(committed(), first.as_str(), "{line}");
 
-        succeeded(&run(&w, &["lock", "--commit"]));
+        succeeded(&run(&w, &follow));
         let text = succeeded(&run(&w, &["member", "pin", APP, rev, "--commit"]));
         assert!(text.contains("beyond the pin"), "{text}");
-        assert!(
-            !text.contains("next: ") && !text.contains("rwv lock"),
-            "{text}"
-        );
+        assert!(!text.contains("next: "), "{text}");
         assert_eq!(committed(), first.as_str());
         assert_eq!(pin_of(&project(&w), APP).as_deref(), Some(first.as_str()));
     }

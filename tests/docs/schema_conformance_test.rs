@@ -123,7 +123,7 @@ use repoweave::update::{
     MemberOutcomeOutput, MemberOutcomeStatus, UpdateJsonOutput, UPDATE_SCHEMA_URL,
 };
 use repoweave::update_remote::{
-    RepoUpdateRecord, UpdateKind, UpdateRemoteJsonOutput, UPDATE_REMOTE_SCHEMA_URL,
+    LeftPinOutput, RepoUpdateRecord, UpdateKind, UpdateRemoteJsonOutput, UPDATE_REMOTE_SCHEMA_URL,
 };
 use repoweave::vcs::RestorePointMark;
 use repoweave::vcs::{ConflictOp, MidOperation, VcsErrorOutput};
@@ -2899,6 +2899,18 @@ fn update_records() -> Vec<RepoUpdateRecord> {
     .collect()
 }
 
+fn left_pins() -> Vec<LeftPinOutput> {
+    let of = |path: &str, unknown: Option<&str>| LeftPinOutput {
+        path: path.to_owned(),
+        pin: "a".repeat(40),
+        unknown: unknown.map(str::to_owned),
+    };
+    vec![
+        of("github/acme/lib", None),
+        of("github/acme/app", Some("the history before it isn't here")),
+    ]
+}
+
 fn update_remote_corpus() -> Vec<(&'static str, Value)> {
     vec![
         (
@@ -2909,6 +2921,7 @@ fn update_remote_corpus() -> Vec<(&'static str, Value)> {
                 placements: placements(),
                 resolution: Some(primary_resolution()),
                 skipped: every_skip(),
+                left_pins: left_pins(),
             }),
         ),
         (
@@ -2919,6 +2932,7 @@ fn update_remote_corpus() -> Vec<(&'static str, Value)> {
                 placements: Vec::new(),
                 resolution: None,
                 skipped: Vec::new(),
+                left_pins: Vec::new(),
             }),
         ),
     ]

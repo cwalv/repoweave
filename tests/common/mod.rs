@@ -701,6 +701,7 @@ impl LineEndings {
 /// Give every member of the project active at the weave root `root` its first
 /// pin at the commit its clone is at, through `rwv member pin`, the verb that
 /// gives a pin by name. `rwv lock` records a pin forward only and gives none.
+/// A project that is no repository yet is made one first.
 pub fn pin_every_member(root: &std::path::Path) {
     let active = std::fs::read_to_string(root.join(".rwv-active"))
         .expect("a fixture weave has an active project")
@@ -710,6 +711,10 @@ pub fn pin_every_member(root: &std::path::Path) {
         &root.join("projects").join(&active).join("rwv.toml"),
     )
     .expect("a fixture project's manifest parses");
+    let project = root.join("projects").join(&active);
+    if !project.join(".git").exists() {
+        make_project_repo(&project);
+    }
     for (path, _) in manifest.iter_entries() {
         let out = rwv()
             .args(["member", "pin", path.as_str(), "HEAD"])

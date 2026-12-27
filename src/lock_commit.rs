@@ -119,8 +119,8 @@ pub(crate) fn run(
     relocking: &Relocking<'_>,
     changes: WholeChanges,
     commit: Option<CommitMessage>,
-) -> anyhow::Result<()> {
-    let loaded = Loaded::open_recomputing(views, ctx, VERB)?;
+) -> anyhow::Result<Vec<crate::lock::PinLeft>> {
+    let loaded = Loaded::open_over_the_committed(views, ctx)?;
     let working = loaded.manifest.clone();
     let committed = crate::manifest_commit::committed_manifest(
         project_vcs().as_ref(),
@@ -330,7 +330,7 @@ pub(crate) fn run(
         },
     )?;
 
-    let pending = crate::lock::relock(
+    let relocked = crate::lock::relock(
         views,
         ctx,
         &relocking_for(
@@ -343,7 +343,7 @@ pub(crate) fn run(
         commit,
     )?;
     report(views, ctx, &loaded, &changes, &moving)?;
-    if let Some(pending) = pending {
+    if let Some(pending) = relocked.pending {
         let named = moving
             .iter()
             .filter(|entry| entry.step.pin.is_some())
@@ -354,7 +354,7 @@ pub(crate) fn run(
             &authored,
         )?;
     }
-    Ok(())
+    Ok(relocked.left)
 }
 
 fn report(

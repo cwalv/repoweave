@@ -754,6 +754,15 @@ impl crate::vcs::Untouched for FakeVcs {
         unsupported("who_set")
     }
 
+    fn recorded_under(
+        &self,
+        _at: &crate::whose::change::CheckoutAt,
+        _commit: &CommitId,
+        _key: &str,
+    ) -> Result<crate::vcs::SetBy, VcsError> {
+        unsupported("recorded_under")
+    }
+
     fn held(
         &self,
         _store: &crate::whose::change::StoreAt,

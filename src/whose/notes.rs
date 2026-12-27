@@ -230,9 +230,9 @@ fn tell_of_the_lock(
         });
         if stands_on_it {
             let pin = entry.version.clone();
-            told.own
-                .pins
-                .insert(member.clone(), PinWritten { pin, over });
+            let by_word = false;
+            let noted = PinWritten { pin, over, by_word };
+            told.own.pins.insert(member.clone(), noted);
         } else {
             let pin = format!("the pin of {member} in {}", LockFile::FILE_NAME);
             told.maybe_theirs.push(pin);

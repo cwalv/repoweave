@@ -5228,7 +5228,7 @@ pub fn set_branch_new() -> Scenario {
 /// beyond the held pin is then pinned elsewhere, `pin` ahead, not unpinned.
 pub fn member_pin_behind() -> Scenario {
     scenario(
-        "member pin behind: reported until the next lock records the tip forward",
+        "member pin behind: reported, and left by every lock until the pin is to follow again",
         vec![
             Step::commit(&a(), Repo::Lib, "lib-two"),
             Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
@@ -5285,12 +5285,21 @@ pub fn member_pin_behind() -> Scenario {
                     mark: "lib-three",
                 }),
             Step::rwv(&a(), &["lock", "--commit"])
-                .expect(Exit::Succeeds)
-                .claim(Claim::PinContains {
-                    site: LockSite::Checkout(a(), Repo::Proj, "main".to_owned()),
-                    member: Repo::Lib,
-                    mark: "lib-three",
-                }),
+                .expect(Exit::Code(3))
+                .claim(Claim::OutputContains("stays pinned at"))
+                .claim(Claim::OutputLine(
+                    "    rwv member pin local/remotes/lib HEAD --commit",
+                )),
+            Step::rwv(
+                &a(),
+                &["member", "pin", "local/remotes/lib", "HEAD", "--commit"],
+            )
+            .expect(Exit::Succeeds)
+            .claim(Claim::PinContains {
+                site: LockSite::Checkout(a(), Repo::Proj, "main".to_owned()),
+                member: Repo::Lib,
+                mark: "lib-three",
+            }),
         ],
     )
 }

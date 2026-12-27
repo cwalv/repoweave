@@ -339,13 +339,20 @@ pub(crate) struct OwnTexts {
     pub(crate) copies: BTreeMap<String, String>,
 }
 
-/// A pin rwv recorded from a checkout, and the committed one it stood beside.
-/// Once another one is committed, the same pin is a person's going back to it.
+/// A pin as a verb last set it here, and the committed one it stood beside.
+/// Once another one is committed, the same pin is somebody's going back to it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PinWritten {
     pub(crate) pin: CommitId,
     pub(crate) over: Option<CommitId>,
+    /// Whether a person named it, and it wasn't where the member stood.
+    #[serde(
+        default,
+        rename = "by-word",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub(crate) by_word: bool,
 }
 
 impl Ledger {
@@ -614,28 +621,40 @@ fn edit_own_texts_where_it_reads(
     }
 }
 
-/// Record that rwv wrote `text` as `dir`'s lock, `pins` taken from where the
-/// members stand.
+/// Record that rwv wrote `text`, which is `lock`, over `before` as `dir`'s lock:
+/// the pins that differ are its own, unless a verb says more of one.
 pub(crate) fn wrote_lock(
     dir: &Path,
     text: &str,
     lock: &LockFile,
-    pins: BTreeMap<RepoPath, PinWritten>,
+    before: Option<&LockFile>,
+    committed: Option<&LockFile>,
 ) -> anyhow::Result<()> {
+    let pin_in = |lock: Option<&LockFile>, member: &RepoPath| {
+        lock.and_then(|lock| lock.get_entry(member))
+            .map(|entry| entry.version.clone())
+    };
     edit_own_texts_where_it_reads(dir, |own| {
         let digest = owned_digest(text.as_bytes());
         own.files.insert(LockFile::FILE_NAME.to_owned(), digest);
-        own.pins.extend(pins);
         own.pins
-            .retain(|member, _| lock.get_entry(member).is_some());
+            .retain(|member, noted| pin_in(Some(lock), member).as_ref() == Some(&noted.pin));
+        for (member, entry) in lock.iter_entries() {
+            let (pin, over) = (entry.version.clone(), pin_in(committed, member));
+            if over.as_ref() == Some(&pin) || pin_in(before, member).as_ref() == Some(&pin) {
+                continue;
+            }
+            let by_word = false;
+            let noted = PinWritten { pin, over, by_word };
+            own.pins.insert(member.clone(), noted);
+        }
     })
 }
 
-/// Record that a person set the pin of `member`: whether rwv once wrote the
-/// same one says nothing any more.
-pub(crate) fn pin_set_by_word(dir: &Path, member: &RepoPath) -> anyhow::Result<()> {
+/// Record how the pin of `member` in `dir`'s lock was set.
+pub(crate) fn note_pin(dir: &Path, member: &RepoPath, noted: PinWritten) -> anyhow::Result<()> {
     edit_own_texts_where_it_reads(dir, |own| {
-        own.pins.remove(member);
+        own.pins.insert(member.clone(), noted);
     })
 }
 

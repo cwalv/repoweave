@@ -3769,10 +3769,7 @@ fn relock(
     )?;
     let jumps = jumps
         .into_iter()
-        .filter(|jump| match &named {
-            crate::repin::Naming::ByName { members, .. } => !members.contains(&jump.member),
-            crate::repin::Naming::Unnamed => true,
-        })
+        .filter(|jump| !named.names(&jump.member))
         .map(|jump| jump.annotation())
         .collect();
     let key = crate::sync::journal_relock(

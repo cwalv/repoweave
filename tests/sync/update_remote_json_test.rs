@@ -204,6 +204,7 @@ fn update_json_envelope_round_trips() {
             &repoweave::integrations::NpmWorkspaces,
             repoweave::integration::MissingTool::of::<repoweave::integrations::NpmWorkspaces>(),
         )],
+        left_pins: Vec::new(),
     };
 
     let json = serde_json::to_string(&envelope).expect("serializes");

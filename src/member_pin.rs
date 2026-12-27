@@ -5,6 +5,7 @@ use crate::alignment::{Accounting, Aligner, Applied, DetachedBecause, Member, Pi
 use crate::diagnosis::{Judged, Report, State};
 use crate::lock::{self, CommitMessage};
 use crate::manifest::{LockFile, Project, RepoPath};
+use crate::owned_state::PinWritten;
 use crate::refusal::RefusalKind;
 use crate::vcs::{vcs_for, On};
 use crate::workspace::{project_dir, WorkspaceContext};
@@ -85,6 +86,7 @@ pub fn run_pin(
     };
 
     let lock_path = LockFile::path_in(&dir_of_project);
+    let before = lock_path.read_to_string().ok();
     let old = lock::read_old_lock(&dir_of_project)?;
     let aligner = Aligner::open(
         views,
@@ -145,14 +147,32 @@ pub fn run_pin(
         .and_then(|lock| lock.get_entry(&path))
         .map(|e| e.version.clone());
     let new = lock::with_pins(&project.manifest, old.as_ref(), [(&path, &to)]);
+    let committed =
+        lock::committed_lock(crate::vcs::project_vcs().as_ref(), views, &dir_of_project);
+    let committed = committed.and_then(|lock| Some(lock.get_entry(&path)?.version.clone()));
+    let is_first = committed.is_none() && was.as_ref().is_none_or(|was| was == to.id());
+    let stands = views.head(vcs.as_ref(), dir).ok();
+    let is_checked_out = stands.is_some_and(|stands| stands.id() == to.id());
+    let by_word = !is_checked_out && !(is_first && !was_set_by_word(&dir_of_project, &path));
     lock::write_lock_in(views, &new, &dir_of_project)?;
-    crate::owned_state::pin_set_by_word(&dir_of_project, &path)?;
+    let noted = PinWritten {
+        pin: to.id().clone(),
+        over: committed.clone(),
+        by_word,
+    };
+    crate::owned_state::note_pin(&dir_of_project, &path, noted)?;
     eprintln!("Wrote {lock_path}");
     eprintln!(
         "rwv member pin: {path}: pinned at {} (was {})",
         to.id().short(),
         was.as_ref().map_or("none", |was| was.short())
     );
+    if by_word {
+        eprintln!(
+            "rwv member pin: {path}: `rwv lock` leaves it there, whatever is checked out, until\n    {}",
+            lock::follow_the_checkout(&path)
+        );
+    }
     let old_pin = match crate::alignment::pin_of(vcs.as_ref(), views, dir, old.as_ref(), &path) {
         Err(e) if matches!(e.why(), Some(crate::vcs::Why::Ambiguous { .. })) => Pin::Unreachable,
         other => other?,
@@ -189,11 +209,22 @@ pub fn run_pin(
     }
 
     if let Some(message) = commit {
-        let pending = lock::PendingLockCommit::new(project_name, dir_of_project, new, message)
-            .by_name(crate::repin::MEMBER_PIN, [path]);
+        let verb = match by_word {
+            true => crate::repin::MEMBER_PIN,
+            false => crate::repin::MEMBER_PIN_HEAD,
+        };
+        let pending =
+            lock::PendingLockCommit::new(project_name, dir_of_project, before, new, message)
+                .by_name(verb, committed.map(|_| path));
         lock::commit_project_lock(views, &pending, &BTreeSet::new())?;
     }
     Ok(())
+}
+
+/// Whether the pin of `member` was noted here as one a person decided on.
+fn was_set_by_word(dir: &std::path::Path, member: &RepoPath) -> bool {
+    let own = crate::owned_state::own_texts(dir);
+    own.is_ok_and(|own| own.pins.get(member).is_some_and(|noted| noted.by_word))
 }
 
 /// The revision `rev` names here: a revision the repo resolves, else the

@@ -63,6 +63,12 @@ fn said(dir: &Path, args: &[&str]) -> String {
     )
 }
 
+fn put_back_the_lock_before(weave: &Weave) {
+    let from = ["restore", "--source=HEAD~1", "--", "rwv.lock"];
+    common::git_in(weave.project(), &from);
+    succeed(&weave.root, &["lock", "--commit"]);
+}
+
 fn violations(dir: &Path) -> Vec<serde_json::Value> {
     let out = rwv(dir, &["doctor", "--all", "--json"]);
     let json: serde_json::Value = serde_json::from_slice(&out.stdout)
@@ -545,11 +551,10 @@ fn git_stopped(dir: &Path, args: &[&str]) {
     );
 }
 
-/// A lock that does not parse is reported as such, `rwv lock` writes
-/// a file that parses and pins no member, and `rwv member pin <repo> HEAD`
-/// gives the member its pin back.
+/// A lock that does not parse is reported as such, `rwv lock` leaves it, and
+/// the lock of an earlier commit gives the member its pin back.
 #[test]
-fn lock_rwv_lock_alone_pins_nothing_and_member_pin_restores_it() {
+fn lock_refuses_one_that_does_not_parse_and_an_earlier_commit_has_its_pins() {
     let weave = current_weave(&[]);
     let primary = weave.root.as_path();
     let lock = weave.project().join("rwv.lock");
@@ -582,19 +587,11 @@ fn lock_rwv_lock_alone_pins_nothing_and_member_pin_restores_it() {
         "{findings:?}"
     );
 
-    succeed(primary, &["lock"]);
-    assert_eq!(
-        pinned(&weave.project()),
-        0,
-        "rwv lock writes a fresh file that pins no member"
-    );
-    let bare = common::doctor_findings(primary);
-    assert!(
-        !bare.is_empty(),
-        "a workspace with no pins is not clean: {bare:?}"
-    );
+    let broken = std::fs::read(&lock).unwrap();
+    assert!(said(primary, &["lock"]).contains("does not parse"));
+    assert_eq!(std::fs::read(&lock).unwrap(), broken);
 
-    succeed(primary, &["member", "pin", MEMBER, "HEAD"]);
+    put_back_the_lock_before(&weave);
     assert_eq!(pinned(&weave.project()), 1);
     let left = violations(primary);
     assert!(left.is_empty(), "{left:#?}");
@@ -701,14 +698,11 @@ fn a_checkout_v0_26_left_set_back_reads_as_on_no_branch_with_plain_edits() {
     }
 }
 
-/// The lock repair run in order over a committed lock in an earlier format: a landing
-/// before the step refuses naming the lock that does not parse, and once
-/// `rwv lock` and `rwv member pin <repo> HEAD --commit` have run, the lock the
-/// landing reads parses and the landing refuses nothing over it.
+/// A landing refuses a committed lock that does not parse, naming it, and lands
+/// once an earlier commit's lock is put back and `rwv lock --commit` has run.
 #[test]
 fn lock_run_in_order_leaves_a_committed_lock_a_landing_reads() {
     let weave = current_weave(&[]);
-    let primary = weave.root.as_path();
     // raw lock bytes: a lock in a format the builder no longer writes.
     std::fs::write(
         weave.project().join("rwv.lock"),
@@ -732,8 +726,7 @@ fn lock_run_in_order_leaves_a_committed_lock_a_landing_reads() {
     assert!(stderr.contains("rwv.lock at commit"), "{stderr}");
     assert!(stderr.contains("does not parse"), "{stderr}");
 
-    succeed(primary, &["lock"]);
-    succeed(primary, &["member", "pin", MEMBER, "HEAD", "--commit"]);
+    put_back_the_lock_before(&weave);
     assert_eq!(
         common::git_in(weave.project(), &["status", "--porcelain"]),
         ""

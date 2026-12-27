@@ -100,23 +100,17 @@ impl Loaded {
         views: &crate::views::Views,
         ctx: &WorkspaceContext,
     ) -> anyhow::Result<Self> {
-        Self::open_reading(views, ctx, None)
+        let (project, _) = crate::lock::scope(ctx)?;
+        let project_dir = project_dir(ctx.active_path(), &project);
+        crate::lock::refuse_unreadable_committed_lock(views, &project_dir)?;
+        Self::open_over_the_committed(views, ctx)
     }
 
-    /// [`Self::open`] for a verb that recomputes every pin from the checkouts,
-    /// which reads a lock that does not parse as pinning nothing.
-    pub(crate) fn open_recomputing(
+    /// [`Self::open`] for a verb that commits the whole working lock, which
+    /// puts right a committed one that does not parse.
+    pub(crate) fn open_over_the_committed(
         views: &crate::views::Views,
         ctx: &WorkspaceContext,
-        verb: &str,
-    ) -> anyhow::Result<Self> {
-        Self::open_reading(views, ctx, Some(verb))
-    }
-
-    fn open_reading(
-        views: &crate::views::Views,
-        ctx: &WorkspaceContext,
-        recomputing: Option<&str>,
     ) -> anyhow::Result<Self> {
         crate::branch::require_recorded(views, ctx)?;
         let (project, workweave_dir) = crate::lock::scope(ctx)?;
@@ -125,14 +119,7 @@ impl Loaded {
         let Project { manifest, .. } =
             Project::from_dir_skip_lock(&project_dir, project.clone())
                 .with_context(|| format!("failed to load project '{project}'"))?;
-        let lock_path = LockFile::path_in(&project_dir);
-        let old = match recomputing {
-            Some(verb) => crate::lock::read_lock_to_recompute(&lock_path, &project, Some(verb))?,
-            None => {
-                crate::lock::refuse_unreadable_committed_lock(views, &project_dir)?;
-                crate::lock::read_old_lock(&project_dir)?
-            }
-        };
+        let old = crate::lock::read_old_lock(&project_dir)?;
         let aligner = Aligner::open(
             views,
             ctx.active_path(),

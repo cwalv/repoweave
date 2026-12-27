@@ -171,17 +171,48 @@ fn a_member_add_refuses_a_newer_rwvs_lock_before_it_registers_anything() {
 }
 
 #[test]
-fn a_lock_corrupt_otherwise_is_still_written_afresh_saying_so_once() {
+fn a_lock_corrupt_otherwise_is_refused_and_left_as_it_is() {
     let f = fixture();
     // raw lock bytes: a lock that is not JSON is the subject.
-    std::fs::write(f.project.join("rwv.lock"), "{ not json").unwrap();
+    let lock = f.project.join("rwv.lock");
+    std::fs::write(&lock, "{ not json").unwrap();
     common::git_in(&f.project, &["commit", "-qam", "corrupt lock"]);
-    let out = run(&f, &["lock"]);
-    let said = common::cli::describe(&out);
-    assert!(out.status.success(), "{said}");
-    assert_eq!(said.matches("written afresh").count(), 1, "{said}");
-    repoweave::manifest::LockFile::from_json_str(
-        &std::fs::read_to_string(f.project.join("rwv.lock")).unwrap(),
-    )
-    .unwrap_or_else(|e| panic!("the lock written afresh parses: {e:#}"));
+    for args in [&["lock"][..], &["lock", "--commit"]] {
+        let out = run(&f, args);
+        let said = common::cli::describe(&out);
+        assert!(!out.status.success(), "{said}");
+        assert!(said.contains("does not parse"), "{said}");
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), "{ not json");
+        assert!(
+            said.contains("move rwv.lock out of the folder")
+                && said.contains("member pin <member> HEAD --commit"),
+            "{said}"
+        );
+    }
+}
+
+/// Where no commit has a lock that reads: the way the refusal names, walked.
+#[test]
+fn with_the_unreadable_lock_moved_away_each_member_is_pinned_again() {
+    let members = ["github/acme/app", "github/acme/lib"];
+    let w = common::build_workspace("app", &members.map(|member| (member, "owned")));
+    let project = w.workspace.join("projects/app");
+    let lock = project.join("rwv.lock");
+    // raw lock bytes: a lock that is not JSON is the subject.
+    std::fs::write(&lock, "{ not json").unwrap();
+    common::git_in(&project, &["commit", "-qam", "corrupt lock"]);
+    std::fs::rename(&lock, w._tmp.path().join("moved-away")).unwrap();
+    let mut tips = Vec::new();
+    for member in members {
+        common::cli::succeed(&["member", "pin", member, "HEAD", "--commit"], &w.workspace);
+        let tip = common::git_in(w.workspace.join(member), &["rev-parse", "HEAD"]);
+        let committed = common::git_in(&project, &["show", "HEAD:rwv.lock"]);
+        assert!(committed.contains(&tip), "{member}: {committed}");
+        tips.push(tip);
+    }
+    common::cli::succeed(&["lock", "--commit"], &w.workspace);
+    let committed = common::git_in(&project, &["show", "HEAD:rwv.lock"]);
+    let read = repoweave::manifest::LockFile::from_json_str(&committed).unwrap();
+    assert_eq!(read.len(), tips.len());
+    assert_eq!(common::git_in(&project, &["status", "--porcelain"]), "");
 }

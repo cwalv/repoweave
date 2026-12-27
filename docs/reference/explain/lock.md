@@ -28,9 +28,15 @@ keeps every pin.
 selects) at the commit its checkout is at, judged against the pin the lock
 holds for it. Every other pin stays as it was.
 
-- **Forward** (the checkout is ahead of its pin): recorded. So is a checkout
-  that stayed on its branch when `rwv member pin` moved its pin back: the pin
-  moves on again.
+- **Forward** (the checkout is ahead of its pin): recorded.
+- **Set by a person**: left where it is and named, whatever is checked out,
+  and the other members are recorded. A person set a pin with `rwv member
+  pin`, to another commit than the one checked out at that moment, or typed
+  it into the lock. The run names `rwv member pin <m> HEAD --commit`, which
+  pins what is checked out; from there the pin goes on with the checkout.
+  Where the project's history is cut off (a shallow clone) and nobody can
+  say who set a pin, it is left the same way, with the line that fetches the
+  rest.
 - **No pin** (the lock has no entry for the member, or no lock file; or the
   member has no commit yet): the member keeps none, and the run reports `pin`
   `none`. A first pin comes from a
@@ -42,10 +48,13 @@ holds for it. Every other pin stays as it was.
   `rwv member pin <m> <rev> [--commit]` (printed with `HEAD` where it would
   succeed), a setter, or a hand edit of the entry that `lock --commit`
   commits, which is reported `re-pinned`.
-- **A lock that does not parse** holds no pins: `lock` says so on stderr and
-  writes the lock afresh, so every pin the unreadable file held is gone and
-  each member reports `pin` `none` until `rwv member pin` pins it again. A lock a newer rwv wrote refuses instead,
-  naming the upgrade.
+- **A lock that does not parse**: refused, naming what puts its pins back. A
+  lock a newer rwv wrote is refused naming the upgrade.
+- **Not the member's checkout**: in a workweave, a full clone, a checkout of
+  another clone or a link may stand in the place of a member's checkout. Where
+  its pin would move, that is refused, naming what stands there and whether
+  the weave's own clone lacks its commit. A checkout with a stopped rebase,
+  merge or bisect in it is refused as `edits` `mid-operation`.
 - **Not aligned** (the member is not where the checked-out branch's record
   puts it): refused on the `alignment` axis, with `rwv update` as the choice.
 - **Detached workspace or project repo**: refused (`alignment` `project
@@ -79,8 +88,8 @@ records such commits:
 read from disk by the verbs that write it. This has two practical
 consequences:
 
-1. A hand edit of a pin is read as the previous pin: the next `lock` moves it
-   forward to where the checkout is, or refuses to move it backward.
+1. A hand edit of a pin is a person's: `lock` leaves it, and `lock --commit`
+   commits it with the record `rwv member pin` writes.
 2. A merge of two locks takes each pin three ways against the merge base's
    lock, through the lock merge driver that `rwv init` and `rwv clone` install
    (`rwv doctor` reports its absence as `missing-lock-merge-driver`). A pin
@@ -157,9 +166,11 @@ rwv lock --merge-driver <BASE> <OURS> <THEIRS>
   same commit: the lock is derived from the manifest, so a membership edit and
   the relock it calls for are one change. The message then also names
   `rwv.toml` (`lock: refresh 2 repos, record rwv.toml`, `lock: drop <repo>` for a removal, or `lock: record
-  rwv.toml` when no pin moved). Uncommitted changes to other tracked files
-  of the project repo, recorded for the next commit or not, stay out of the commit and as they are,
-  named in one line. A lock commit an earlier `rwv lock --commit` left cut
+  rwv.toml` when no pin moved). Uncommitted changes to other files
+  of the project repo, untracked ones included, stay out of the commit and as they are,
+  named in one line. What is marked for commit of `rwv.toml` or `rwv.lock`,
+  and is neither in the last commit nor in the file, is kept as a restore point
+  first. A lock commit an earlier `rwv lock --commit` left cut
   short by a kill is finished first; any other interrupted write in the
   project repo refuses before `rwv.lock` is written, naming the verb that
   finishes it.
@@ -183,9 +194,12 @@ commit.` if nothing changed).
 ## Exit codes
 
 - `0` — lock written successfully.
-- non-zero — workspace could not be resolved, manifest parse failure, a repo
-  has uncommitted changes (without `--dirty`), a pin would move backward, a
-  member is not aligned, or a git operation failed. Nothing is written.
+- `3` — the lock is written, and committed where asked, and a pin a person set
+  was left at another commit than its checkout's.
+- any other — workspace could not be resolved, a manifest or lock that does not
+  parse, a repo has uncommitted changes (without `--dirty`), a pin would move
+  backward or be taken from what is not the member's checkout, a member is not
+  aligned, or a git operation failed. Nothing is written.
 
 ## Examples
 

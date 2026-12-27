@@ -66,7 +66,7 @@ choices:
 rwv explain pin
 ```
 
-- **To publish the new local commits:** Record the updated lock and commit it, then push. `rwv lock --commit` records every member's tip; `rwv member pin <member> <rev> --commit` pins one member at the commit you name (its `HEAD` for the commits listed):
+- **To publish the new local commits:** Record the updated lock and commit it, then push. `rwv lock --commit` records every member's tip but one whose pin you set by name, which it names; `rwv member pin <member> <rev> --commit` pins one member at the commit you name (its `HEAD` for the commits listed):
   ```bash
   rwv lock --commit
   rwv push

@@ -16,6 +16,7 @@ pub(crate) mod notes;
 #[cfg(test)]
 mod on_disk;
 pub mod parts;
+pub(crate) mod pins;
 pub mod readers;
 pub mod removal;
 mod repositories;

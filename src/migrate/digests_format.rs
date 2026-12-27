@@ -92,8 +92,8 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
         let kept = match keep_changed(vcs.as_ref(), views, &checkout.dir, &told) {
             Ok(kept) => kept,
             Err(e) => {
-                let (why, line) = not_kept(&checkout.dir, &told, &e);
-                withheld(&why, &line);
+                let why = not_kept(&told, &e);
+                withheld(&why, "rwv doctor --migrate");
                 continue;
             }
         };
@@ -122,26 +122,13 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
     Ok(wrote)
 }
 
-/// Why a checkout whose changed files could not be kept is left as it is, and
-/// the lines that let the next run go through: what is committed needs no
-/// restore point.
-fn not_kept(dir: &Path, told: &Told, failure: &anyhow::Error) -> (String, String) {
+/// Why a checkout whose changed files could not be kept is left as it is.
+fn not_kept(told: &Told, failure: &anyhow::Error) -> String {
     let changed: Vec<&str> = told.changed().collect();
-    let words: Vec<String> = changed
-        .iter()
-        .map(|name| crate::path_spelling::command_word(Path::new(name)))
-        .collect();
-    let (dir, words) = (crate::path_spelling::command_word(dir), words.join(" "));
-    (
-        format!(
-            "changed since rwv wrote it, and no restore point could be made: {}: {failure:#}. \
-             Commit it, then run it again",
-            changed.join(", ")
-        ),
-        format!(
-            "git -C {dir} add -- {words}\n  git -C {dir} commit -m <message> -- {words}\n  \
-             rwv doctor --migrate"
-        ),
+    format!(
+        "{}: changed since rwv wrote it and in no commit, and no restore point could be made of \
+         it: {failure:#}. What a commit has needs none",
+        changed.join(", ")
     )
 }
 

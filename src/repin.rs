@@ -9,8 +9,12 @@ use std::path::Path;
 
 pub(crate) const KEY: &str = "Rwv-Repin";
 
-/// The verb a record of `rwv member pin` names.
+/// The verb a record of `rwv member pin` names where a person decided: the pin
+/// is to stay there whatever is checked out.
 pub(crate) const MEMBER_PIN: &str = "member pin";
+
+/// Where it pinned what was checked out, and the pin goes on with the checkout.
+pub(crate) const MEMBER_PIN_HEAD: &str = "member pin HEAD";
 
 const NO_PIN: &str = "none";
 
@@ -33,6 +37,10 @@ impl Naming {
             return Self::Unnamed;
         }
         Self::ByName { verb, members }
+    }
+
+    pub(crate) fn names(&self, member: &RepoPath) -> bool {
+        matches!(self, Self::ByName { members, .. } if members.contains(member))
     }
 }
 

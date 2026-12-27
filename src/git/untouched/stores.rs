@@ -435,13 +435,8 @@ pub(super) fn who_set(
     key: &str,
     is_it: &dyn Fn(&[u8]) -> bool,
 ) -> Result<SetBy, VcsError> {
-    let store = store_read_at(at).ok_or_else(|| VcsError::unreadable(at, "it has no store"))?;
+    let (store, cut) = store_and_its_cut(at)?;
     let store = store.as_path();
-    let cut = store.join("shallow");
-    let cut = match metadata_of(&cut)? {
-        Some(_) => std::fs::read_to_string(&cut).map_err(read_failed(&cut))?,
-        None => String::new(),
-    };
     let printed = answered(&["rev-list", "--parents", commit.as_str()], store)?;
     let printed = String::from_utf8_lossy(&printed).into_owned();
     let history: Vec<Vec<&str>> = printed.lines().map(|l| l.split(' ').collect()).collect();
@@ -496,7 +491,7 @@ pub(super) fn who_set(
             continue;
         };
         if cut.lines().any(|cut| cut == *id) {
-            found.not_all_here = Some(format!("the history before {id} isn't here"));
+            found.not_all_here = Some(cut_off(at, id));
             set_it.push(*id);
             continue;
         }
@@ -516,21 +511,49 @@ pub(super) fn who_set(
         pending.extend(with_it);
     }
     if !set_it.is_empty() {
-        let format = format!("--format=%(trailers:key={key},valueonly,unfold)");
-        let args = [
-            "-c",
-            "log.showSignature=false",
-            "log",
-            "--no-color",
-            "--no-walk",
-            &format,
-        ];
-        let values = answered(&[&args[..], &set_it].concat(), store)?;
-        let values = String::from_utf8_lossy(&values).into_owned();
-        let values = values.lines().filter(|value| !value.is_empty());
-        found.values = values.map(str::to_owned).collect();
+        set_it.push("--no-walk");
+        found.values = values_under(store, key, &set_it)?;
     }
     Ok(found)
+}
+
+pub(super) fn recorded_under(at: &Path, commit: &CommitId, key: &str) -> Result<SetBy, VcsError> {
+    let (store, cut) = store_and_its_cut(at)?;
+    Ok(SetBy {
+        values: values_under(&store, key, &[commit.as_str()])?,
+        not_all_here: cut.lines().next().map(|id| cut_off(at, id)),
+    })
+}
+
+fn values_under(store: &Path, key: &str, of: &[&str]) -> Result<Vec<String>, VcsError> {
+    let format = format!("--format=%(trailers:key={key},valueonly,unfold)");
+    let args = [
+        "-c",
+        "log.showSignature=false",
+        "log",
+        "--no-color",
+        &format,
+    ];
+    let values = answered(&[&args[..], of].concat(), store)?;
+    let values = String::from_utf8_lossy(&values).into_owned();
+    let values = values.lines().filter(|value| !value.is_empty());
+    Ok(values.map(str::to_owned).collect())
+}
+
+/// The store read at `at`, and the commits its history is cut off behind.
+fn store_and_its_cut(at: &Path) -> Result<(PathBuf, String), VcsError> {
+    let store = store_read_at(at).ok_or_else(|| VcsError::unreadable(at, "it has no store"))?;
+    let cut = store.join("shallow");
+    let cut = match metadata_of(&cut)? {
+        Some(_) => std::fs::read_to_string(&cut).map_err(read_failed(&cut))?,
+        None => String::new(),
+    };
+    Ok((store, cut))
+}
+
+fn cut_off(at: &Path, id: &str) -> String {
+    let fetch = format!("git -C {} fetch --unshallow", crate::workspace::quoted(at));
+    format!("the history before {id} isn't here; `{fetch}` brings it")
 }
 
 /// Whether a commit's text is the one looked for.

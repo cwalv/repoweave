@@ -12,6 +12,14 @@
     "$schema": {
       "type": "string"
     },
+    "left_pins": {
+      "description": "The pins left as they were, for a person set them or nobody can say. Empty, not absent, when every member was recorded.",
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/LeftPinOutput"
+      }
+    },
     "placements": {
       "description": "How the files of each checkout the advance moved were placed. Empty, not absent, when it moved none.",
       "type": "array",
@@ -105,6 +113,30 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0.0
+        }
+      }
+    },
+    "LeftPinOutput": {
+      "description": "One pin an update left as it was.",
+      "type": "object",
+      "required": [
+        "path",
+        "pin"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "pin": {
+          "description": "The commit it stays at.",
+          "type": "string"
+        },
+        "unknown": {
+          "description": "Why nobody can say whether a person set it. Absent where one did.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },

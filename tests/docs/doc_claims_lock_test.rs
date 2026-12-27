@@ -10,7 +10,7 @@
 //!   - `rwv lock` reads the previous `rwv.lock` as the pins it moves: it
 //!     records the current HEAD of each member it acts on when that is at or
 //!     beyond the pin, and refuses a pin it cannot show the new commit
-//!     descends from unless `--repo` names the member.
+//!     descends from.
 //!   - `rwv lock` does not fetch from the network.  Running it when a remote
 //!     has advanced beyond the local clone leaves the lock at the local HEAD,
 //!     not at the remote tip.
@@ -55,6 +55,7 @@ fn make_workspace_with_repo(tmp: &Path) -> (std::path::PathBuf, std::path::PathB
     )
     .unwrap();
     std::fs::write(root.join(".rwv-active"), "my-app\n").unwrap();
+    common::make_project_repo(&project_dir);
 
     (root, project_dir, sha)
 }
@@ -140,6 +141,7 @@ fn lock_refuses_a_pin_it_cannot_move_forward_from_and_member_pin_names_it() {
             fake_sha,
         )],
     );
+    common::make_project_repo(&project_dir);
     let before = std::fs::read_to_string(project_dir.join("rwv.lock")).unwrap();
 
     for args in [&["lock"][..], &["lock", "--repo", "github/acme/server"]] {

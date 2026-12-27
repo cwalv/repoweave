@@ -2855,13 +2855,12 @@ impl LockFile {
 
     /// The remedy for any `rwv.lock` parse failure.
     ///
-    /// The lock is fully derived state — see [`crate::lock::generate_lock`] —
-    /// so truncation and hand damage have the same
-    /// fix: regenerate it, rather than diagnose the specific cause.
+    /// Whatever the cause, the pins it held are in version control, and no verb
+    /// can compute from the checkouts the ones a person set.
     pub fn unparseable_hint() -> String {
-        "rwv.lock could not be parsed; restore it from version control, or run `rwv lock` to write \
-         it afresh — a lock that does not parse pins nothing, so each member then needs its pin \
-         back from `rwv member pin` or `rwv update --remote`"
+        "rwv.lock could not be parsed; restore it from version control; where no commit has one \
+         that reads, move rwv.lock out of the folder, and `rwv member pin <member> HEAD --commit` \
+         pins each member again"
             .to_string()
     }
 
@@ -2871,9 +2870,7 @@ impl LockFile {
     /// [`crate::vcs::History::file_in_each`] rather than from the
     /// working tree. A parse failure carries [`Self::unparseable_hint`] as its
     /// context, with the serde error kept as the source: the remedy is the
-    /// same for every cause, but a lock rwv itself just wrote failing to parse
-    /// means regenerating it will not help, and then the cause is the only
-    /// thing that tells you so.
+    /// same for every cause.
     pub fn from_json_str(content: &str) -> anyhow::Result<Self> {
         serde_json::from_str(content).map_err(|e| {
             let unknown = Self::unknown_fields(content);
@@ -3624,11 +3621,10 @@ role = "owned"
         assert!(result.is_err());
     }
 
-    /// The lock is fully derived state, so every parse failure — a
-    /// pre-migration YAML lock, truncation, hand damage — has the same
-    /// fix. The error must name it rather than surface a raw serde error.
+    /// Every parse failure has the same fix, which the error must name rather
+    /// than surface a raw serde error.
     #[test]
-    fn lock_from_path_parse_failure_names_regeneration_remedy() {
+    fn lock_from_path_parse_failure_names_where_its_pins_are() {
         let dir = crate::tempdir().unwrap();
         let path = dir.path().join("rwv.lock");
         std::fs::write(
@@ -3639,14 +3635,12 @@ role = "owned"
 
         let err = LockFile::from_path(&path).unwrap_err();
         assert!(
-            format!("{err:#}").contains("rwv lock"),
-            "expected the regeneration remedy in the error chain, got: {err:#}"
+            format!("{err:#}").contains("restore it from version control"),
+            "{err:#}"
         );
         assert!(
             err.chain().count() > 2,
-            "the parse cause must survive under the remedy: a lock rwv itself \
-             just wrote failing to parse means regenerating will not help, and \
-             the cause is the only thing that says so. chain: {err:#}"
+            "the parse cause must survive under the remedy: {err:#}"
         );
     }
 

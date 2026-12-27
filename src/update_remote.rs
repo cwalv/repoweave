@@ -93,6 +93,31 @@ pub struct UpdateRemoteJsonOutput {
     /// command that performs it. Empty, not absent, when it skipped none.
     #[serde(default)]
     pub skipped: Vec<crate::skipped::SkippedEffect>,
+    /// The pins left as they were, for a person set them or nobody can say.
+    /// Empty, not absent, when every member was recorded.
+    #[serde(default)]
+    pub left_pins: Vec<LeftPinOutput>,
+}
+
+/// One pin an update left as it was.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct LeftPinOutput {
+    pub path: String,
+    /// The commit it stays at.
+    pub pin: String,
+    /// Why nobody can say whether a person set it. Absent where one did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unknown: Option<String>,
+}
+
+impl LeftPinOutput {
+    fn of(left: &lock::PinLeft) -> Self {
+        Self {
+            path: left.member.to_string(),
+            pin: left.pin.to_string(),
+            unknown: left.unknown.clone(),
+        }
+    }
 }
 
 /// Run `rwv update --remote` for the current workspace context.
@@ -651,6 +676,7 @@ fn update_for_project(
             placements,
             resolution: Some(ctx.resolution()),
             skipped: Vec::new(),
+            left_pins: Vec::new(),
         };
         let out =
             serde_json::to_string_pretty(&envelope).context("failed to serialize update output")?;
@@ -678,7 +704,7 @@ fn update_for_project(
     if let Some(op) = &settled.op {
         crate::op_state::set_phase(&op.workspace, crate::op_state::OpPhase::Relock)?;
     }
-    let pending_commit = lock::relock(
+    let relocked = lock::relock(
         views,
         ctx,
         &lock::Relocking {
@@ -698,8 +724,11 @@ fn update_for_project(
         },
         commit,
     )
-    .context("failed to write lock after update")?
-    .map(|pending| pending.by_name("update --remote", settled.named.iter().cloned()));
+    .context("failed to write lock after update")?;
+    let by_name = |pending: lock::PendingLockCommit| {
+        pending.by_name("update --remote", settled.named.iter().cloned())
+    };
+    let pending_commit = relocked.pending.map(by_name);
 
     // Regeneration reads EVERY manifest member (member presence is gated on
     // `.exists()`, and content-derived fields read member working trees), so it
@@ -765,13 +794,14 @@ fn update_for_project(
             placements,
             resolution: Some(ctx.resolution()),
             skipped,
+            left_pins: relocked.left.iter().map(LeftPinOutput::of).collect(),
         };
         let out =
             serde_json::to_string_pretty(&envelope).context("failed to serialize update output")?;
         outln!("{out}");
     }
 
-    Ok(())
+    lock::remainder(&relocked.left)
 }
 
 /// Find each member's url remote before anything is fetched or added: a name

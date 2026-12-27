@@ -115,6 +115,14 @@ pub trait Untouched {
         is_it: &dyn Fn(&[u8]) -> bool,
     ) -> Result<SetBy, VcsError>;
 
+    /// What `commit` and every commit before it record under `key`.
+    fn recorded_under(
+        &self,
+        at: &CheckoutAt,
+        commit: &CommitId,
+        key: &str,
+    ) -> Result<SetBy, VcsError>;
+
     /// Those of `ids` that `store` has now.
     fn held(&self, store: &StoreAt, ids: &[CommitId]) -> Result<Vec<CommitId>, VcsError>;
 }

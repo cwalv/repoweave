@@ -53,8 +53,9 @@ its branch's tip; where `<rev>` is behind the target's pin, that is a backward
 pin the landing names.
 
 A member the feature adds has no pin in the target to compare with, so the
-feature's own commits say which commits were put back. `rwv member pin` records
-the pin it moves the member off; where that pin holds everything the checkout
+feature's own commits say which commits were put back. `rwv member pin`, to
+another commit than the one checked out, records the pin it moves the member
+off; where that pin holds everything the checkout
 does, the operator had locked those commits and took them out by name, and the
 new pin lands. The checkout is then not composed: the receiving branch
 fast-forwards to the pin, or, where it has diverged from it, the landing refuses

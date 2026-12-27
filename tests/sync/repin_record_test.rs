@@ -96,7 +96,11 @@ fn member_pin_records_a_backward_and_a_forward_re_pin() {
     assert_eq!(records(&w), [record(LIB, &ahead, &first, "member pin")]);
 
     succeed(&w, &["member", "pin", LIB, &ahead, "--commit"]);
-    assert_eq!(records(&w), [record(LIB, &first, &ahead, "member pin")]);
+    assert_eq!(
+        records(&w),
+        [record(LIB, &first, &ahead, "member pin HEAD")],
+        "it is what is checked out"
+    );
 }
 
 #[test]

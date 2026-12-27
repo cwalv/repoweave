@@ -214,7 +214,10 @@ fn lock_writes_down_the_pins_it_took_and_member_pin_takes_the_note_back() {
     );
 
     lock(&["member", "pin", member, &first]);
-    assert_eq!(last_wrote()["pins"], serde_json::json!({}));
+    assert_eq!(
+        last_wrote()["pins"][member],
+        serde_json::json!({"pin": first, "over": first, "by-word": true})
+    );
 }
 
 /// Neither verb writes `rwv.lock` where it could not write down that it did.
@@ -331,83 +334,23 @@ fn lock_gives_a_member_with_no_pin_none_and_says_so() {
 
 #[test]
 fn lock_in_workweave_writes_to_workweave_project_dir_not_primary() {
-    // Regression: `rwv lock` from a workweave must write to the workweave's
-    // own project worktree, not primary's. Each worktree has its own working
-    // -tree copy of `rwv.lock` on a separate branch; writing to primary from
-    // a workweave clobbers primary's committed lock state with workweave-tip
-    // values.
-    let tmp = common::tempdir().unwrap();
-    let root = make_workspace(tmp.path(), "ws");
-
-    let repo_path = "github/acme/server";
-    let primary_sha = init_git_repo(&root.join(repo_path));
-
-    // Primary's project dir with rwv.toml.
-    let primary_project_dir = root.join("projects").join("ws");
-    write_manifest(
-        &primary_project_dir,
-        &[(repo_path, "https://github.com/acme/server.git")],
+    let member = "github/acme/server";
+    let w = common::build_workspace("ws", &[(member, "owned")]);
+    let run = |args: &[&str], at: &Path| {
+        rwv_cmd().args(args).current_dir(at).assert().success();
+    };
+    run(
+        &["workweave", "create", "--project", "ws", "hotfix"],
+        &w.workspace,
     );
-
-    // Workweave dir using the `{project}--{name}` naming convention with a marker.
-    // Mirror the layout produced by `rwv workweave create`: the workweave has
-    // its own project dir with the same manifest committed.
-    let workweave_dir = tmp.path().join("ws--hotfix");
-    std::fs::create_dir_all(workweave_dir.join("github")).unwrap();
-    let workweave_project_dir = workweave_dir.join("projects").join("ws");
-    write_workweave_manifest(
-        &workweave_project_dir,
-        &[(repo_path, "https://github.com/acme/server.git")],
-    );
-
-    // Write the .rwv-workweave marker so resolve() recognizes this as a
-    // workweave. The marker alone does it, and is the workweave root's only
-    // identity file — a `.rwv-active` beside it is the state doctor reports
-    // as `weave-root-identity-conflict`.
-    let primary_canon = repoweave::path_spelling::resolve(&root).unwrap();
-    let marker = common::workweave_marker(&primary_canon, "ws", "hotfix", &primary_canon);
-    std::fs::write(workweave_dir.join(".rwv-workweave"), marker).unwrap();
-
-    // Repo also exists in the workweave on a different commit so we can
-    // observe whose tip ends up in which lock.
-    let workweave_repo = workweave_dir.join(repo_path);
-    init_git_repo(&workweave_repo);
-    rwv_cmd()
-        .args(["member", "pin", repo_path, "HEAD"])
-        .current_dir(&workweave_dir)
-        .assert()
-        .success();
-    let workweave_sha = advance(&workweave_repo, "ww.txt");
-
-    rwv_cmd()
-        .arg("lock")
-        .current_dir(&workweave_dir)
-        .assert()
-        .success();
-
-    // The workweave's own lock must be created, pinned to the workweave's tip.
-    let workweave_lock_path = workweave_project_dir.join("rwv.lock");
-    assert!(
-        workweave_lock_path.exists(),
-        "workweave's rwv.lock should be created"
-    );
-    let workweave_lock = repoweave::manifest::LockFile::from_path(&workweave_lock_path).unwrap();
-    let entry = workweave_lock
-        .get_entry(&repoweave::manifest::RepoPath::new(repo_path).expect("known-safe literal"))
-        .expect("workweave lock should contain repo");
-    assert_eq!(
-        entry.version.as_str(),
-        &workweave_sha,
-        "workweave lock SHA must come from the workweave's repo, not primary's"
-    );
-
-    // Primary's lock must NOT have been touched by the workweave's `rwv lock`.
-    let primary_lock_path = primary_project_dir.join("rwv.lock");
-    assert!(
-        !primary_lock_path.exists(),
-        "primary's rwv.lock must not be created by `rwv lock` running in a workweave"
-    );
-    let _ = primary_sha;
+    let parent = w.workspace.parent().unwrap();
+    let workweave = parent.join(".workweaves/ws--hotfix");
+    let lock_at = |root: &Path| std::fs::read_to_string(root.join("projects/ws/rwv.lock")).unwrap();
+    let primarys = lock_at(&w.workspace);
+    let tip = advance(&workweave.join(member), "ww.txt");
+    run(&["lock"], &workweave);
+    assert!(lock_at(&workweave).contains(&tip));
+    assert_eq!(lock_at(&w.workspace), primarys);
 }
 
 // ---------------------------------------------------------------------------
@@ -1456,34 +1399,24 @@ fn resolve_versions_surfaces_unknown_ref_in_failures() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Regression: `rwv lock` succeeds over a conflict-markered rwv.lock
-// ---------------------------------------------------------------------------
-//
-// Before the fix, `rwv lock` loaded the project via `Project::from_dir`,
-// which hard-parses `rwv.lock` and errors on git conflict markers
-// (`<<<<<<<`, `=======`, `>>>>>>>`). That turned the naive recovery
-// sequence for a lock-only rebase conflict — `rwv lock; git add
-// rwv.lock; git rebase --continue` — into a footgun: `rwv lock` failed,
-// the operator kept the markered file, `git add + git rebase --continue`
-// then silently committed the markers into the lock.
-//
-// Fix: `rwv lock` uses `Project::from_dir_skip_lock`, the parse-free
-// loader — `rwv.lock` is derived state and must be regenerable OVER an
-// arbitrarily corrupt existing file.
+/// Nobody can compute from the checkouts the pins a person set, so a lock that
+/// was cut short or left with conflict markers is put back, not made anew.
 #[test]
-fn lock_succeeds_over_conflict_markered_rwv_lock() {
+fn lock_refuses_a_conflict_markered_rwv_lock_and_leaves_it() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
 
     let repo_path = "github/acme/server";
-    let sha = init_git_repo(&root.join(repo_path));
+    init_git_repo(&root.join(repo_path));
 
     let project_dir = root.join("projects").join("my-app");
     write_manifest(
         &project_dir,
         &[(repo_path, "https://github.com/acme/server.git")],
     );
+    first_pins(&root);
+    common::git_in(&project_dir, &["add", "rwv.lock"]);
+    common::git_in(&project_dir, &["commit", "-qm", "pins"]);
 
     // raw lock bytes: a conflict-markered rwv.lock — the state a `git rebase`
     // that stopped on it leaves behind. Strict JSON parsing dies on the marker
@@ -1510,40 +1443,14 @@ fn lock_succeeds_over_conflict_markered_rwv_lock() {
         "test precondition: markered rwv.lock must fail strict parse"
     );
 
-    // The actual regression: `rwv lock` must succeed and rewrite the file. A
-    // lock that does not parse pins nothing, so the member has no pin to move.
     rwv_cmd()
         .arg("lock")
         .current_dir(&project_dir)
         .assert()
-        .success()
+        .failure()
         .stderr(predicate::str::contains("does not parse"))
-        .stderr(predicate::str::contains(format!("{repo_path}: pin none")));
-
-    // Post-condition: no conflict markers remain, and the strict loader now
-    // parses the file.
-    let regen = std::fs::read_to_string(&lock_path).unwrap();
-    assert!(
-        !regen.contains("<<<<<<<") && !regen.contains(">>>>>>>") && !regen.contains("======="),
-        "regenerated rwv.lock must not contain conflict markers, got:\n{regen}"
-    );
-    let reparsed = repoweave::manifest::LockFile::from_path(&lock_path)
-        .expect("strict parse must succeed post-regeneration");
-    assert!(
-        reparsed.is_empty(),
-        "neither side's pin survives a file that pinned nothing: {reparsed:?}"
-    );
-
-    // Giving the member a pin by name is what makes the lock pin it again.
-    rwv_cmd()
-        .args(["member", "pin", repo_path, "HEAD"])
-        .current_dir(&project_dir)
-        .assert()
-        .success();
-    let repinned = repoweave::manifest::LockFile::from_path(&lock_path).unwrap();
-    let entry = &repinned.repo_map()
-        [&repoweave::manifest::RepoPath::new(repo_path).expect("known-safe literal")];
-    assert_eq!(entry.version.as_str(), &sha);
+        .stderr(predicate::str::contains("restore"));
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), markered);
 }
 
 // ---------------------------------------------------------------------------
