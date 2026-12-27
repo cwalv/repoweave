@@ -102,7 +102,9 @@ that an override bypasses is enumerated at the call site.
 `push --overwrite <repo>` follows the rule: it names the repo whose push
 branch it replaces, not a mode. It replaces only a diverged push branch of
 a branch nothing declares, keeps the remote tip as a restore point first, and is
-leased to that tip, so a remote that moved since the fetch refuses it.
+leased to that tip, so a remote that moved since the fetch refuses it. Where
+the local branch never held that tip, it lists the commits and their authors
+and asks for the tip by name, `--overwrite <repo>=<id>`.
 rwv has no blanket force: `--force` on any verb is refused, and each
 refusal names the flag for the one loss it would cause.
 

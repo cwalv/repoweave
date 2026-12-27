@@ -14,6 +14,23 @@ by hand went with the leftovers, along with the files staged in them and commits
 on no branch, and nothing said so. Clearing the leftovers now removes the
 leftover folders only.
 
+### Fixed: `rwv push --overwrite` no longer takes a colleague's commit off the server unasked
+
+Where a colleague had pushed onto your branch since your last push, `--overwrite`
+replaced their commit along with your old one, exited 0 and named neither the
+commit nor the restore point that held it. It now refuses before anything is
+pushed when the push branch is at a commit your branch never held (`push-branch`
+`foreign tip`), and lists each such commit with its author. The refusal prints
+the line that merges them in and the one that replaces them, `rwv push
+--overwrite <repo>=<id>`, which runs only while the push branch is at that
+commit. What counts as held is your branch's log in this clone and its `rebased`
+and `aborted` restore points, so where the clone keeps no log of the branch, or
+the log expired, it asks too.
+
+Pushing over your own old commits needs nothing new. The output now names the
+commit that was replaced and the restore point that holds it, on a line of its
+own and as `replaced` in `--json`.
+
 ## 0.28.3
 
 ### Upgrade: from 0.28.2 to this release

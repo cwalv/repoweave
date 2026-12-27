@@ -85,6 +85,10 @@ const SEAM: &[Trait] = &[
                 "fetched_from",
                 Extra("where a remote would be fetched from, looked at before a store goes"),
             ),
+            (
+                "stood_at",
+                Extra("the commits a branch's own log says it stood at, which no view holds"),
+            ),
             ("ask_remote", Extra("what a remote's refs name now, asked before a store goes")),
             (
                 "bring_commits",

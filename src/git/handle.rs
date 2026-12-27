@@ -67,6 +67,13 @@ impl StoreOps for GitStore {
             .collect()
     }
 
+    fn stood_at(&self, branch: &RawRefName) -> Result<Vec<CommitId>, VcsError> {
+        let refname = format!("refs/heads/{branch}");
+        let args = ["rev-list", "--walk-reflogs", refname.as_str(), "--"];
+        let log = GitVcs::run(args, &self.run_in())?;
+        Ok(log.lines().flat_map(CommitId::parse).collect())
+    }
+
     fn move_branch(&self, m: BranchMove) -> Result<Effect, VcsError> {
         GitVcs::move_branch(&self.id, &self.run_in(), m)
     }

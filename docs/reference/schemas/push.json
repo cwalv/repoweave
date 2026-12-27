@@ -193,6 +193,11 @@
         }
       }
     },
+    "CommitId": {
+      "description": "A full commit id: 40 lowercase hex digits, or 64 in a SHA-256 repository.",
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
     "FactKind": {
       "description": "A fact about a judged repo. Facts are reported; they never select a choice.",
       "oneOf": [
@@ -369,6 +374,17 @@
             },
             "path": {
               "type": "string"
+            },
+            "replaced": {
+              "description": "What an `--overwrite` replaced; absent where nothing was.",
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ReplacedOutput"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         },
@@ -515,6 +531,17 @@
             "project": {
               "description": "The project name (e.g. `\"my-app\"`). Distinguishes the project repo's path convention (`projects/<name>/`) from member-repo paths.",
               "type": "string"
+            },
+            "replaced": {
+              "description": "What an `--overwrite` replaced; absent where nothing was.",
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ReplacedOutput"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         },
@@ -551,6 +578,25 @@
           }
         }
       ]
+    },
+    "ReplacedOutput": {
+      "description": "The commit a push branch was at before an `--overwrite` replaced it.",
+      "type": "object",
+      "required": [
+        "commit"
+      ],
+      "properties": {
+        "commit": {
+          "$ref": "#/definitions/CommitId"
+        },
+        "restore_point": {
+          "description": "The restore point that holds it, as `rwv restore-point drop` names it; absent where the push published rwv's own rebase of it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "Resolution": {
       "description": "Resolved workspace coordinates for `--json` output and the plugin env-var envelope.\n\nCarries `workspace` (primary root abs path), `workweave` (the `<project>--<name>` identity the registry records), `project` (resolved project name), and `workweave_unregistered`. No `kind` or `location` field: the checkout is one of three states, and two of them are already carried by `workweave`'s presence.\n\nThe third state needs a field of its own. A workweave whose directory no registry entry names has no identity, so `workweave` is absent for it — and absent is what the primary looks like. Without `workweave_unregistered` the two serialize identically, and a consumer reading the documented meaning of that absence is told, positively, that it is at the primary checkout.\n\nResults only — provenance (which chain step resolved the project, which flag addressed the workspace) is deliberately excluded: anything in default `--json` output becomes depended on, and the assertion use case needs the result, not the mechanism. Provenance appears only in the human-facing \"target:\" line printed to stderr.\n\nIsomorphic to the plugin env-var envelope (`RWV_WORKSPACE`/`RWV_WORKWEAVE`/`RWV_WORKWEAVE_UNREGISTERED`/`RWV_PROJECT`): both surfaces are pure projections of the one resolution of the workspace, never independently computed.",

@@ -80,6 +80,8 @@ Designed: `identity`, `open`, `open_store`, `project_store`, `advice`.
 Designed: `id`, `view`, `history`, `display_names`, `move_branch`, `set_takes_in_from`, `rename_branch`, `file_savepoints`, `plan_restore`, `restore`, `drop_savepoints`, `keep`, `drop_backup`, `guard_backups`, `record`, `release`, `fetch`, `take_from`, `push`, `add_remote`, `drop_unclaimed`, `linked`.
 
 - `fetched_from`: where a remote would be fetched from by the url the VCS makes of the one recorded, and what stands there, which only the VCS's own settings say.
+- `stood_at`: the commits a branch's own log says it stood at, which no view
+  holds; a backend that keeps no such log answers none.
 - `ask_remote`: what a remote's refs name now, asked before a store goes.
 - `bring_commits`: a remote's commits brought to a store whose refs are to stay.
 - `take_tags`: the tag half of a fetch: moves the tags core judged no live lock pins.

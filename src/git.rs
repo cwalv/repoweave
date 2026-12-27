@@ -6545,6 +6545,7 @@ mod branch_model_tests {
                 .lease(
                     &repo,
                     ResolvedRevisionId::from(CommitId::parse(tip).unwrap()),
+                    true,
                 )
                 .unwrap()
         };

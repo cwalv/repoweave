@@ -695,9 +695,9 @@ pub enum Commands {
         /// Push this weave branch instead of the checked-out one, judging each member by the branch's record and lock as the refs hold them
         #[arg(long, value_name = "BRANCH")]
         branch: Option<String>,
-        /// Replace this repo's diverged push branch, keeping the remote tip as a restore point and leasing the replacement to it. The repo is its workspace-relative path, or `projects/<name>` for the project repo; repeat the flag per repo. Never rewrites a branch some weave branch declares
-        #[arg(long, value_name = "REPO")]
-        overwrite: Vec<crate::manifest::RepoOperand>,
+        /// Replace this repo's diverged push branch, keeping the remote tip as a restore point and leasing the replacement to it. Refused where the local branch never held that tip, listing the commits; `<repo>=<id>` then replaces it while the push branch is at that commit. The repo is its workspace-relative path, or `projects/<name>` for the project repo; repeat the flag per repo. Never rewrites a branch some weave branch declares
+        #[arg(long, value_name = "REPO[=ID]")]
+        overwrite: Vec<crate::manifest::OverwriteOperand>,
         /// Limit the push to repos with this role. Repeat to union multiple roles. Combined as a union with --repo. Naming a `dependency` or `reference` role pushes those members. With a selector the project branch and its record are pushed only when `projects/<name>` is named by --repo.
         #[arg(long = "role")]
         roles: Vec<String>,

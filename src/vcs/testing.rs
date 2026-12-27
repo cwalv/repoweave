@@ -322,6 +322,10 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("rename_branch")
     }
 
+    fn stood_at(&self, _branch: &RawRefName) -> Result<Vec<CommitId>, VcsError> {
+        unsupported("stood_at")
+    }
+
     fn keep(
         &self,
         _source: &BackupSource,

@@ -44,6 +44,7 @@ fn samples() -> BTreeMap<&'static str, &'static str> {
         ("<name>", "kept"),
         ("<message>", "work"),
         ("<sha>", "0123abc"),
+        ("<repo>=<sha>", "github/o/lib=0123abc"),
         ("<ids>", "0123abc"),
         ("<E>", "main"),
         ("<R>", "main"),

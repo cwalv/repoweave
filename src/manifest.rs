@@ -339,8 +339,9 @@ impl fmt::Display for RepoOperandError {
         write!(
             f,
             "a repo is named by its workspace-relative path, or `{PROJECTS_DIR}/<name>` for a \
-             project repo, and one branch of a member as `<member>:<branch>` where a verb takes \
-             it; got `{}`",
+             project repo, one branch of a member as `<member>:<branch>`, and a repo whose push \
+             branch is at a commit as `<repo>=<id>`, 7 digits of the id or more, where a verb \
+             takes it; got `{}`",
             self.text
         )
     }
@@ -416,6 +417,47 @@ impl FromStr for ResetOperand {
         Ok(Self {
             repo,
             branch: Some(branch.to_owned()),
+        })
+    }
+}
+
+/// A repo `--overwrite` names: bare, or `<repo>=<id>`, only while its push
+/// branch is at the commit of that id.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct OverwriteOperand {
+    pub repo: RepoOperand,
+    /// The leading digits of the id, never a name that could come to mean
+    /// another commit.
+    pub tip: Option<String>,
+}
+
+impl fmt::Display for OverwriteOperand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.tip {
+            Some(tip) => write!(f, "{}={tip}", self.repo),
+            None => write!(f, "{}", self.repo),
+        }
+    }
+}
+
+impl FromStr for OverwriteOperand {
+    type Err = RepoOperandError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let refused = || RepoOperandError { text: s.to_owned() };
+        let (repo, tip) = match s.split_once('=') {
+            Some((repo, tip)) => (repo, Some(tip.to_ascii_lowercase())),
+            None => (s, None),
+        };
+        if tip
+            .as_ref()
+            .is_some_and(|tip| tip.len() < 7 || !tip.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(refused());
+        }
+        Ok(Self {
+            repo: repo.parse().map_err(|_| refused())?,
+            tip,
         })
     }
 }
@@ -3218,6 +3260,22 @@ mod tests {
             "github/o/r:a b",
         ] {
             assert!(refused.parse::<ResetOperand>().is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn an_overwrite_operand_names_a_commit_by_its_id_alone() {
+        let bare: OverwriteOperand = "github/o/r".parse().unwrap();
+        assert_eq!(bare.tip, None);
+        let named: OverwriteOperand = "projects/web=0123ABC".parse().unwrap();
+        assert_eq!(named.to_string(), "projects/web=0123abc");
+        for refused in [
+            "github/o/r=",
+            "github/o/r=0123ab",
+            "r=origin/main",
+            "=0123abc",
+        ] {
+            assert!(refused.parse::<OverwriteOperand>().is_err(), "{refused}");
         }
     }
 

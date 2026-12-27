@@ -40,7 +40,7 @@
 //! House rule: escape hatches are named for the precondition they waive,
 //! never a bare `--force`.
 
-use crate::manifest::{ProjectName, RepoOperand};
+use crate::manifest::{OverwriteOperand, ProjectName, RepoOperand};
 use crate::vcs::ResolvedRevisionId;
 
 /// Proof that the operator consented to deleting a branch whose commits have
@@ -74,25 +74,30 @@ impl DiscardUnlandedConsent {
 /// per repo: a flag that named no repo, or all of them, would answer for
 /// repos the operator never looked at.
 #[derive(Debug, Clone, Default)]
-pub struct OverwriteConsent(std::collections::BTreeSet<RepoOperand>);
+pub struct OverwriteConsent(std::collections::BTreeSet<OverwriteOperand>);
 
 impl OverwriteConsent {
     /// Mint unconditionally. `#[cfg(test)]`: see
     /// [`DiscardUnlandedConsent::granted`]'s doc comment.
     #[cfg(test)]
     pub(crate) fn granted(repo: RepoOperand) -> Self {
-        Self(std::iter::once(repo).collect())
+        Self(std::iter::once(OverwriteOperand { repo, tip: None }).collect())
     }
 
     /// Mint from the parsed `--overwrite` values, one per occurrence of the
     /// flag. `pub(in crate::cli)`: see [`DiscardUnlandedConsent::from_flag`]'s
     /// doc comment.
-    pub(in crate::cli) fn from_flag(overwrite: &[RepoOperand]) -> Self {
+    pub(in crate::cli) fn from_flag(overwrite: &[OverwriteOperand]) -> Self {
         Self(overwrite.iter().cloned().collect())
     }
 
     /// The repos the operator named.
     pub fn named(&self) -> impl Iterator<Item = &RepoOperand> {
+        self.0.iter().map(|word| &word.repo)
+    }
+
+    /// Each value of the flag, as given.
+    pub fn words(&self) -> impl Iterator<Item = &OverwriteOperand> {
         self.0.iter()
     }
 
@@ -101,9 +106,21 @@ impl OverwriteConsent {
     }
 
     /// The lease that lets a push replace `repo`'s push branch while it
-    /// still holds `expected`, when the operator named `repo`.
-    pub fn lease(&self, repo: &RepoOperand, expected: ResolvedRevisionId) -> Option<Lease> {
-        self.0.contains(repo).then_some(Lease { expected })
+    /// still holds `expected`: where the operator named `repo` at that commit,
+    /// or named it bare and `once_held`, the local branch having held it.
+    pub fn lease(
+        &self,
+        repo: &RepoOperand,
+        expected: ResolvedRevisionId,
+        once_held: bool,
+    ) -> Option<Lease> {
+        self.words()
+            .filter(|word| word.repo == *repo)
+            .any(|word| match &word.tip {
+                Some(tip) => expected.id().as_str().starts_with(tip.as_str()),
+                None => once_held,
+            })
+            .then_some(Lease { expected })
     }
 }
 

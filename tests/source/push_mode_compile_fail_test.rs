@@ -90,8 +90,8 @@ fn an_overwrite_consent_is_not_minted_outside_the_cli_module() {
         "consent is minted from a named flag, at dispatch, and nowhere else",
         r#"
         use repoweave::cli::consent::OverwriteConsent;
-        use repoweave::manifest::RepoOperand;
-        pub fn mint(repos: &[RepoOperand]) -> OverwriteConsent {
+        use repoweave::manifest::OverwriteOperand;
+        pub fn mint(repos: &[OverwriteOperand]) -> OverwriteConsent {
             OverwriteConsent::from_flag(repos)
         }
         "#,

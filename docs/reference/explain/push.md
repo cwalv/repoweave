@@ -133,8 +133,17 @@ replacement is leased to that tip, so a remote that moved since the fetch
 refuses it, and it is refused (`pin` `would be unreachable`) while a live
 lock pins a commit that, once replaced, no remote-tracking branch reaches (a
 published project branch's lock) or nothing reaches (a local one). The lock of
-the project branch this push republishes fast-forward is exempt. `push` offers
-it nowhere.
+the project branch this push republishes fast-forward is exempt. What was
+replaced is named, with the restore point that holds it.
+
+A bare `--overwrite <repo>` replaces only a commit the local branch once held:
+one it stood at or above, by its log in this clone or by a `rebased` or
+`aborted` restore point of it. Any other, such as a colleague's push on top of
+yours, refuses before anything is pushed (`push-branch` `foreign tip`), listing
+each commit the branch never held with its author. So does every commit where
+the clone keeps no log of the branch. `--overwrite <repo>=<id>`, which the
+refusal prints, replaces the push branch only while it is at that commit; one
+that moved refuses again, listing what is new.
 
 Agents call `rwv push --json` to get machine-readable per-repo outcomes so
 they can react to partial failures without parsing human-readable text.
@@ -142,7 +151,7 @@ they can react to partial failures without parsing human-readable text.
 ## Invocation
 
 ```
-rwv push [--json] [-j <N>] [--dry-run] [--branch <W>] [--overwrite <repo>]... [--role <role>] [--repo <selector>] [--project <name>]
+rwv push [--json] [-j <N>] [--dry-run] [--branch <W>] [--overwrite <repo>[=<id>]]... [--role <role>] [--repo <selector>] [--project <name>]
 ```
 
 - `--json` emits machine-readable output (see Output below).
@@ -156,7 +165,8 @@ rwv push [--json] [-j <N>] [--dry-run] [--branch <W>] [--overwrite <repo>]... [-
 - `--branch <W>` pushes weave branch `W` instead of the checked-out one.
 - `--overwrite <repo>` replaces that repo's diverged push branch, leased and
   backed up, as above; repeat it per repo. The project repo is
-  `projects/<name>`.
+  `projects/<name>`. `--overwrite <repo>=<id>` names the commit to replace, by 7
+  or more digits of its id.
 - `--role` / `--repo` narrow what the push acts on (union semantics). A
   `dependency` or `reference` member is pushed only when one names it.
 - `--project <name>` operates on the named project without changing
@@ -184,7 +194,10 @@ by selector), `failed`. The branch's record follows as `records-published`
 the remote's answer; the project branch is published all the same). The project-repo record is always the last entry in `outcomes` and
 uses kind `project-repo-pushed` or `project-repo-failed` — its kind tag is the
 only way to distinguish it from member-repo records in the flat array. Failed
-records carry a `message` field with the free-form error from the git push.
+records carry a `message` field with the free-form error from the git push. A
+`pushed` or `project-repo-pushed` record whose push branch an `--overwrite`
+replaced carries `replaced`: the `commit` it was at, and the `restore_point`
+that holds it, absent where the push published rwv's own rebase of it.
 
 `refused` lists each repo push judged when it refused, with that state's
 choices as `rwv explain <axis>` lists them: the project repo's `edits` when it

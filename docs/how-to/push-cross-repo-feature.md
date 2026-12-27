@@ -46,7 +46,7 @@ A branch that was amended or rebased after it was published has diverged from it
 rwv push --overwrite github/chatly/server
 ```
 
-The remote tip is kept as a restore point first, and the replacement lands only if the push branch still holds the tip the push read, so a colleague's push in between refuses it. It is refused for a branch some weave branch declares and for a declared-mode project branch (`protected`), and while another live lock pins a commit only the replaced tip reaches. `rwv.lock` is not written; pin the amended member first with `rwv member pin <member> HEAD --commit`.
+The remote tip is kept as a restore point first, which the output names. A commit on the push branch that your branch never held, such as a colleague's push on top of yours, refuses (`push-branch` `foreign tip`) and is listed with its author: merge it in with the line the refusal prints, or replace it with the other, which names the commit it replaces (`--overwrite github/chatly/server=<id>`). A push that arrives in between refuses too. It is refused for a branch some weave branch declares and for a declared-mode project branch (`protected`), and while another live lock pins a commit only the replaced tip reaches. `rwv.lock` is not written; pin the amended member first with `rwv member pin <member> HEAD --commit`.
 
 ## Recover from an unpinned commit
 

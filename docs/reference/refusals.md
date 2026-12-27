@@ -213,6 +213,7 @@ The others follow.
 | `ahead` | its push branch is an ancestor of the branch, as last fetched: the branch holds commits the remote lacks | nothing refuses; `rwv status` reports it; `rwv land` reports it for the branch it landed into; `rwv push` publishes it |
 | `gone` | the branch takes in from a branch its remote no longer has, as last fetched, and holds commits no remote-tracking branch reaches, listed | `rwv push`, where `--repo` names it; it skips it otherwise; `rwv status` reports it |
 | `foreign upstream` | the branch takes in from a branch of another name, which the subject names; a branch publishes to the branch of its own name | `rwv push`; `rwv update`, for a member it would align; `rwv status` reports it |
+| `foreign tip` | the branch has diverged from its push branch, and the push branch is at a commit the branch never stood at or above, by its log here and its restore points, or not at the commit `--overwrite` named; the commits only the push branch has had are listed, each with its author. A branch whose log is off or expired has no such record | `rwv push --overwrite` |
 | `no push target` | no remote is configured for the branch to push to, and the repo has no url remote to fall back on | `rwv push`; `rwv status` reports it |
 | `unconfirmed` | the last pruning fetch of the remote the branch publishes to could not complete, the cause listed; the verb needs the remote's answer and judges nothing from refs as last fetched | `rwv push` |
 
@@ -242,6 +243,9 @@ The others follow.
 | `gone` | C9: delete what is landed | `rwv branch delete <W> --discard-unlanded` | a workspace where `<W>` is not checked out | deletes only what is landed elsewhere; local only |
 | `gone` | C7: publish it | `rwv push --repo <m>` | here | adds only |
 | `foreign upstream` | stop `<b>` taking in from the branch of another name | VCS action (git: `git -C <checkout> branch --unset-upstream <b>`) | any workspace | config only |
+| `foreign tip` | C2: merge yours and the incoming, the incoming first (commits it dropped come back, unless only its rewrite held them) | `rwv pull --merge-upstream` | a workspace with the branch checked out | a merge discards nothing; never across lineages; `rwv abort` undoes it |
+| `foreign tip` | C2: merge yours and the incoming, the incoming first (commits it dropped come back, unless only its rewrite held them) | `rwv update --remote --merge-upstream --repo <m> --commit` | a workspace with the branch checked out | a merge discards nothing; never across lineages; `rwv abort` undoes it |
+| `foreign tip` | replace the push branch, the listed commits with it | `rwv push --overwrite <repo>=<sha>` | here | runs only while the push branch is at the commit named, which a restore point keeps here |
 | `no push target` | record the url this repo publishes to, adding its remote | `rwv member set-url <repo> <url>` | any workspace | config only |
 | `unconfirmed` | C33: look for what may be published but not yet fetched | `rwv fetch` | any workspace | downloads only |
 
@@ -836,6 +840,20 @@ there.
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
 | stop `<b>` taking in from the branch of another name | VCS action (git: `git -C <checkout> branch --unset-upstream <b>`) | any workspace | config only |
+
+### `push-branch/foreign tip`
+
+**Means.** the branch has diverged from its push branch, and the push branch is at a commit the branch never stood at or above, by its log here and its restore points, or not at the commit `--overwrite` named; the commits only the push branch has had are listed, each with its author. A branch whose log is off or expired has no such record
+
+**Refused by.** `rwv push --overwrite`
+
+**Choices.**
+
+| Choice | Spelled | Where | Keeps work because |
+|---|---|---|---|
+| C2: merge yours and the incoming, the incoming first (commits it dropped come back, unless only its rewrite held them) | `rwv pull --merge-upstream` | a workspace with the branch checked out | a merge discards nothing; never across lineages; `rwv abort` undoes it |
+| C2: merge yours and the incoming, the incoming first (commits it dropped come back, unless only its rewrite held them) | `rwv update --remote --merge-upstream --repo <m> --commit` | a workspace with the branch checked out | a merge discards nothing; never across lineages; `rwv abort` undoes it |
+| replace the push branch, the listed commits with it | `rwv push --overwrite <repo>=<sha>` | here | runs only while the push branch is at the commit named, which a restore point keeps here |
 
 ### `push-branch/no push target`
 

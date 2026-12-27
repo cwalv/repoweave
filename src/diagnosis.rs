@@ -551,6 +551,7 @@ pub enum State {
     PushBranchAhead,
     PushBranchGone,
     PushBranchForeignUpstream,
+    PushBranchForeignTip,
     PushBranchNoPushTarget,
     PushBranchUnconfirmed,
     PinNone,
@@ -898,7 +899,7 @@ pub fn refusals_table(verb: &str) -> Option<String> {
 }
 
 impl State {
-    pub const ALL: [State; 92] = [
+    pub const ALL: [State; 93] = [
         Self::EditsDirty,
         Self::EditsDriftLeftInPlace,
         Self::EditsMovedAndEdited,
@@ -919,6 +920,7 @@ impl State {
         Self::PushBranchAhead,
         Self::PushBranchGone,
         Self::PushBranchForeignUpstream,
+        Self::PushBranchForeignTip,
         Self::PushBranchNoPushTarget,
         Self::PushBranchUnconfirmed,
         Self::PinBehind,
@@ -1467,6 +1469,18 @@ impl State {
                     Meets(&["status"], "reports it"),
                 ],
                 offers: &[Form::StopTakingIn],
+                verb_offers: &[],
+            },
+            Self::PushBranchForeignTip => &StateRow {
+                axis: Axis::PushBranch,
+                name: "foreign tip",
+                means: "the branch has diverged from its push branch, and the push branch is at a \
+                        commit the branch never stood at or above, by its log here and its \
+                        restore points, or not at the commit `--overwrite` named; the commits \
+                        only the push branch has had are listed, each with its author. A branch \
+                        whose log is off or expired has no such record",
+                refused_by: &[By("push --overwrite")],
+                offers: &[Form::C2Pull, Form::C2UpdateRemote, Form::OverwriteTip],
                 verb_offers: &[],
             },
             Self::PushBranchNoPushTarget => &StateRow {
@@ -3038,6 +3052,7 @@ pub enum ChoiceId {
     LeaveTarget,
     CarryAgain,
     Republish,
+    OverwriteTip,
     LandAgain,
     MarkResolved,
     KeepSide,
@@ -3095,7 +3110,7 @@ impl ChoiceId {
     /// each repo's flag added to the same verb, which refuses the repos
     /// whose flags it lacks.
     fn joins_repos(self) -> bool {
-        matches!(self, Self::Republish)
+        matches!(self, Self::Republish | Self::OverwriteTip)
     }
 
     pub fn row(self) -> &'static ChoiceRow {
@@ -3662,6 +3677,12 @@ impl ChoiceId {
                 keeps_work: "leased to the push branch's tip, which the `rebased` restore point holds; \
                              the restore point goes once the push lands",
             },
+            Self::OverwriteTip => &ChoiceRow {
+                id: None,
+                phrase: "replace the push branch, the listed commits with it",
+                keeps_work: "runs only while the push branch is at the commit named, which a \
+                             restore point keeps here",
+            },
             Self::MigrateLockDriver => &ChoiceRow {
                 id: None,
                 phrase: "set up the lock merge driver: rewrite the attribute line, committing \
@@ -3871,6 +3892,7 @@ pub enum Form {
     CarryAgain,
     CarryAgainLand,
     Republish,
+    OverwriteTip,
     DriftLandAgain,
     DriftResolveThenLand,
     MarkResolved,
@@ -3948,7 +3970,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 159] = [
+    pub const ALL: [Form; 160] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -4058,6 +4080,7 @@ impl Form {
         Self::CarryAgain,
         Self::CarryAgainLand,
         Self::Republish,
+        Self::OverwriteTip,
         Self::DriftLandAgain,
         Self::DriftResolveThenLand,
         Self::MarkResolved,
@@ -5204,6 +5227,12 @@ impl Form {
             Self::Republish => &FormRow {
                 choice: C::Republish,
                 steps: &[Rwv("rwv push --overwrite <repo>")],
+                at: W::Here,
+                shipped: true,
+            },
+            Self::OverwriteTip => &FormRow {
+                choice: C::OverwriteTip,
+                steps: &[Rwv("rwv push --overwrite <repo>=<sha>")],
                 at: W::Here,
                 shipped: true,
             },

@@ -11,11 +11,12 @@
 use crate::alignment::Departure;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    Annotation, BackupWitness, BringPlan, BringTo, Brought, Checkout, CheckoutView, CommitId,
-    CommitSummary, CommitWhat, Committed, Effect, FoundBranch, HeldAlone, Integrated, Integration,
-    ListedBackup, Now, On, OpRecord, Operation, RawRefName, RecordKey, RecoverHow, Recovered,
-    RemoteTracking, ResolvedRevisionId, RestoreConsent, RestorePlan, RestoreWhat, Restored,
-    Resumed, Store, StoreId, StoreView, Vcs, VcsError,
+    Annotation, BackupSource, BackupWitness, BringPlan, BringTo, Brought, Checkout, CheckoutView,
+    CommitId, CommitInfo, CommitSummary, CommitWhat, Committed, Effect, FoundBranch, HeldAlone,
+    Integrated, Integration, ListedBackup, Now, On, OpRecord, Operation, Range, RawRefName,
+    RecordKey, RecoverHow, Recovered, RemoteTracking, ResolvedRevisionId, RestoreConsent,
+    RestorePlan, RestorePointMark, RestoreWhat, Restored, Resumed, Store, StoreId, StoreView, Vcs,
+    VcsError,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -276,6 +277,39 @@ impl Views {
     ) -> Result<Vec<CommitSummary>, VcsError> {
         let (store, view) = self.store_and_view(vcs, dir)?;
         crate::vcs::unpushed_on(&store, &view, branch)
+    }
+
+    /// The commits `tip` reaches that `branch` never held, newest first: none
+    /// where `branch` ever stood at `tip` or above it, by its log here and its
+    /// restore points. An unmarked restore point is no witness, since it may
+    /// hold what a remote's branch stood at and this one never did.
+    pub fn never_held_by(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        branch: &RawRefName,
+        tip: &CommitId,
+    ) -> Result<Vec<CommitInfo>, VcsError> {
+        let (store, view) = self.store_and_view(vcs, dir)?;
+        let of_branch = BackupSource::Branch(branch.clone());
+        let mut held = store.stood_at(branch)?;
+        held.extend(view.branches.get(branch).map(|facts| facts.tip.clone()));
+        held.extend(
+            view.kept
+                .backups
+                .iter()
+                .filter(|kept| kept.source == of_branch)
+                .filter(|kept| {
+                    use RestorePointMark::{Aborted, Rebased};
+                    matches!(kept.mark, Some(Rebased | Aborted))
+                })
+                .map(|kept| kept.tip.id().clone()),
+        );
+        store.history().commits(&Range {
+            to: vec![tip.clone()],
+            excluding: held,
+            ..Range::default()
+        })
     }
 
     /// [`crate::vcs::unpushed_on_each`] in the store `dir` belongs to.

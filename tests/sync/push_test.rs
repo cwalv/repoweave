@@ -1379,8 +1379,8 @@ fn a_branch_that_moves_while_the_push_runs_publishes_the_commit_it_judged() {
     );
 }
 
-/// `--overwrite projects/<p>` keeps the remote tip it replaces as a restore point,
-/// as a member's overwrite does.
+/// `--overwrite projects/<p>` asks about a remote tip the branch never held,
+/// and by name keeps it as a restore point, as a member's overwrite does.
 #[test]
 fn a_project_overwrite_keeps_the_replaced_remote_tip_as_a_backup() {
     let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
@@ -1416,15 +1416,33 @@ fn a_project_overwrite_keeps_the_replaced_remote_tip_as_a_backup() {
     common::git_in(&other, &["push", "-q", "origin", "feat/o"]);
     advance(&project_dir, "ours.txt");
 
-    let out = rwv()
-        .args(["push", "--overwrite", "projects/alpha"])
-        .current_dir(&ws.workspace)
-        .output()
-        .unwrap();
+    let refused = push(&ws, &["--overwrite", "projects/alpha"]);
+    let stderr = common::cli::refused(&refused, State::PushBranchForeignTip);
     assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+        stderr.contains("rwv pull --merge-upstream"),
+        "taking the commits in is the other way on:\n{stderr}"
+    );
+    assert_eq!(
+        common::git_in(&ws.project_bare, &["rev-parse", "refs/heads/feat/o"]),
+        replaced,
+        "nothing was overwritten"
+    );
+
+    let out = push(
+        &ws,
+        &[
+            "--overwrite",
+            &format!("projects/alpha={}", &replaced[..12]),
+        ],
+    );
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains(&format!(
+            "projects/alpha: replaced {short} on origin, kept here as restore point feat/o/{short}",
+            short = &replaced[..12]
+        )),
+        "{stdout}"
     );
     assert_eq!(
         common::git_in(&ws.project_bare, &["rev-parse", "refs/heads/feat/o"]),
@@ -1852,23 +1870,155 @@ fn a_published_lock_needs_a_remote_tracking_branch_not_a_local_one() {
 #[test]
 fn a_member_overwrite_whose_own_project_branch_is_republished_runs() {
     let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
-    rewritten_feature(&ws);
+    let m1 = rewritten_feature(&ws);
     relock_by_name(&ws);
 
-    let out = rwv()
-        .args(["push", "--overwrite", "local/org/a"])
-        .current_dir(&ws.workspace)
-        .output()
-        .unwrap();
+    let out = push(&ws, &["--overwrite", "local/org/a"]);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+        stdout.contains(&format!(
+            "rwv push: local/org/a: replaced {short} on origin, \
+             kept here as restore point x/{short}\n",
+            short = &m1[..12]
+        )),
+        "{stdout}"
     );
     assert_eq!(
         member_tip_on_remote(&ws),
         common::git_in(ws.workspace.join("local/org/a"), &["rev-parse", "HEAD"])
     );
+}
+
+fn push(ws: &common::PushWorkspace, args: &[&str]) -> std::process::Output {
+    rwv()
+        .arg("push")
+        .args(args)
+        .current_dir(&ws.workspace)
+        .output()
+        .unwrap()
+}
+
+/// A colleague's commit `file` on top of the member's published branch `x`.
+fn colleague_pushes(ws: &common::PushWorkspace, file: &str) -> String {
+    let other = ws._tmp.path().join(format!("colleague-{file}"));
+    let (bare, clone) = (&ws.manifest_bares[0].1, other.to_str().unwrap());
+    common::git_in(
+        ws._tmp.path(),
+        &["clone", "-q", "-b", "x", bare.to_str().unwrap(), clone],
+    );
+    common::git_in(&other, &["config", "user.email", "c@c"]);
+    common::git_in(&other, &["config", "user.name", "C"]);
+    advance(&other, file);
+    let by = ["--author", "Colleague <c@c>"];
+    common::git_in(
+        &other,
+        &["commit", "-q", "--amend", "--no-edit", by[0], by[1]],
+    );
+    common::git_in(&other, &["push", "-q", "origin", "x"]);
+    common::git_in(&other, &["rev-parse", "HEAD"])
+}
+
+#[test]
+fn an_overwrite_of_a_commit_the_branch_never_held_asks_and_runs_by_name() {
+    let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+    let m1 = rewritten_feature(&ws);
+    relock_by_name(&ws);
+    let theirs = colleague_pushes(&ws, "theirs.txt");
+
+    for _again in 0..2 {
+        let out = push(&ws, &["--overwrite", "local/org/a"]);
+        let stderr = common::cli::refused(&out, State::PushBranchForeignTip);
+        assert!(
+            stderr.contains(&format!("{} theirs.txt (Colleague)", &theirs[..12])),
+            "{stderr}"
+        );
+        assert!(
+            !stderr.contains(&m1[..12]),
+            "a commit the branch held is not asked about:\n{stderr}"
+        );
+        assert!(
+            stderr.contains(&format!(
+                "    rwv push --overwrite local/org/a={}\n",
+                &theirs[..12]
+            )),
+            "{stderr}"
+        );
+        assert_eq!(member_tip_on_remote(&ws), theirs, "nothing was overwritten");
+    }
+
+    let newer = colleague_pushes(&ws, "newer.txt");
+    let by_name = format!("local/org/a={}", &theirs[..12]);
+    let out = push(&ws, &["--overwrite", &by_name]);
+    let stderr = common::cli::refused(&out, State::PushBranchForeignTip);
+    assert!(
+        stderr.contains(&format!("{} newer.txt (Colleague)", &newer[..12])),
+        "{stderr}"
+    );
+    assert_eq!(member_tip_on_remote(&ws), newer, "nothing was overwritten");
+
+    let by_name = format!("local/org/a={}", &newer[..12]);
+    let out = push(&ws, &["--json", "--overwrite", &by_name]);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let envelope: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        envelope["outcomes"][0]["replaced"],
+        serde_json::json!({
+            "commit": newer,
+            "restore_point": format!("x/{}", &newer[..12]),
+        }),
+        "{envelope:#}"
+    );
+    assert_eq!(
+        member_tip_on_remote(&ws),
+        common::git_in(ws.workspace.join("local/org/a"), &["rev-parse", "HEAD"])
+    );
+}
+
+/// The restore point a push made before the remote rejected it holds the
+/// remote's tip, and does not make that tip one the branch held.
+#[test]
+fn a_rejected_overwrite_by_name_does_not_let_the_next_one_through() {
+    let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+    rewritten_feature(&ws);
+    relock_by_name(&ws);
+    let theirs = colleague_pushes(&ws, "theirs.txt");
+    let bare = &ws.manifest_bares[0].1;
+    common::git_in(bare, &["config", "receive.denyNonFastForwards", "true"]);
+    let out = push(&ws, &["--overwrite", &format!("local/org/a={theirs}")]);
+    common::cli::refused(&out, State::PublishWithheld);
+    common::git_in(
+        ws.workspace.join("local/org/a"),
+        &[
+            "rev-parse",
+            "--verify",
+            &format!("refs/rwv/backup/x/{}", &theirs[..12]),
+        ],
+    );
+    common::git_in(bare, &["config", "receive.denyNonFastForwards", "false"]);
+
+    let out = push(&ws, &["--overwrite", "local/org/a"]);
+
+    common::cli::refused(&out, State::PushBranchForeignTip);
+    assert_eq!(member_tip_on_remote(&ws), theirs, "nothing was overwritten");
+}
+
+#[test]
+fn an_overwrite_where_the_branch_has_no_log_asks_and_runs_by_name() {
+    let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+    let m1 = rewritten_feature(&ws);
+    relock_by_name(&ws);
+    common::git_in(
+        ws.workspace.join("local/org/a"),
+        &["reflog", "expire", "--expire=now", "--all"],
+    );
+
+    let out = push(&ws, &["--overwrite", "local/org/a"]);
+    common::cli::refused(&out, State::PushBranchForeignTip);
+    assert_eq!(member_tip_on_remote(&ws), m1, "nothing was overwritten");
+
+    let out = push(&ws, &["--overwrite", &format!("local/org/a={m1}")]);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
 }
 
 /// A workweave whose feature `x` is published, then rebased by `rwv sync` onto

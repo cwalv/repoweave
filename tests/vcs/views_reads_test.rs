@@ -120,3 +120,60 @@ fn a_checkout_stopped_in_an_operation_does_not_stand_at_head() {
         .mid_operation()
         .is_some());
 }
+
+/// The subjects of the commits `tip` reaches that `main` never held.
+fn never_held(dir: &Path, tip: &str) -> Vec<String> {
+    let vcs = repoweave::git::git_vcs();
+    let tip = repoweave::vcs::CommitId::parse(tip).unwrap();
+    repoweave::views::Views::new()
+        .never_held_by(vcs.as_ref(), dir, &RawRefName::new("main"), &tip)
+        .unwrap()
+        .into_iter()
+        .map(|commit| commit.summary)
+        .collect()
+}
+
+/// `main` left at a commit beside the two of `above`, which are on no branch.
+fn left_two_commits(dir: &Path) -> (String, String) {
+    let rev = |of: &str| common::git_in(dir, &["rev-parse", of]);
+    common::git_in(dir, &["switch", "-q", "--detach"]);
+    common::git_in(dir, &["commit", "-qm", "below", "--allow-empty"]);
+    common::git_in(dir, &["commit", "-qm", "above", "--allow-empty"]);
+    let (below, above) = (rev("HEAD~1"), rev("HEAD"));
+    common::git_in(dir, &["switch", "-q", "main"]);
+    (below, above)
+}
+
+#[test]
+fn a_branch_held_what_its_log_stood_at_or_above_and_not_what_a_fetch_brought() {
+    let tmp = common::tempdir().unwrap();
+    let dir = repo(tmp.path(), "a");
+    let (below, above) = left_two_commits(&dir);
+    common::git_in(&dir, &["update-ref", "refs/remotes/origin/main", &above]);
+    assert_eq!(never_held(&dir, &above), ["above", "below"]);
+
+    common::git_in(&dir, &["reset", "-q", "--hard", &above]);
+    common::git_in(&dir, &["reset", "-q", "--hard", "HEAD~2"]);
+    assert_eq!(never_held(&dir, &above), [""; 0], "it stood at it");
+    assert_eq!(never_held(&dir, &below), [""; 0], "it stood above it");
+
+    common::git_in(&dir, &["reflog", "expire", "--expire=now", "--all"]);
+    assert_eq!(never_held(&dir, &above), ["above", "below"]);
+}
+
+#[test]
+fn a_restore_point_of_the_branch_is_a_witness_where_its_mark_says_the_branch_stood_there() {
+    let tmp = common::tempdir().unwrap();
+    let dir = repo(tmp.path(), "a");
+    let (_, above) = left_two_commits(&dir);
+    let short = &above[..12];
+    for (kept, never) in [
+        (format!("main/{short}"), 2),
+        (format!("other/rebased-{short}"), 2),
+        (format!("main/rebased-{short}"), 0),
+    ] {
+        let name = format!("refs/rwv/backup/{kept}");
+        common::git_in(&dir, &["update-ref", &name, &above]);
+        assert_eq!(never_held(&dir, &above).len(), never, "{kept}");
+    }
+}

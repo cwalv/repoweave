@@ -1228,6 +1228,7 @@ fn push_outcomes() -> Vec<PushOutcomeOutput> {
         PushOutcomeOutput::Pushed {
             path: REPO.to_owned(),
             absolute_path: wire(ABS),
+            replaced: None,
         },
         PushOutcomeOutput::Skipped {
             path: REPO.to_owned(),
@@ -1260,6 +1261,7 @@ fn push_outcomes() -> Vec<PushOutcomeOutput> {
                 "/ws/projects/proj",
             )),
             project: repoweave::manifest::ProjectName::new("proj").unwrap(),
+            replaced: None,
         },
         PushOutcomeOutput::ProjectRepoFailed {
             path: "projects/proj".to_owned(),

@@ -30,6 +30,7 @@ fn pushed_outcome_serializes_with_kind_pushed() {
     let v = to_value(&PushOutcomeOutput::Pushed {
         path: "github/cwalv/foo".into(),
         absolute_path: repoweave::path_spelling::WirePath::of(std::path::Path::new("/abs/foo")),
+        replaced: None,
     });
     assert_eq!(v["kind"], "pushed");
     assert_eq!(v["path"], "github/cwalv/foo");
@@ -65,6 +66,7 @@ fn project_repo_pushed_serializes_with_project_repo_pushed_kind() {
             "/abs/projects/my-app",
         )),
         project: repoweave::manifest::ProjectName::new("my-app").unwrap(),
+        replaced: None,
     });
     assert_eq!(v["kind"], "project-repo-pushed");
     assert_eq!(v["path"], "projects/my-app");
@@ -130,6 +132,7 @@ fn push_json_envelope_round_trips() {
                 absolute_path: repoweave::path_spelling::WirePath::of(std::path::Path::new(
                     "/abs/github/org/repo",
                 )),
+                replaced: None,
             },
             PushOutcomeOutput::Skipped {
                 path: "github/org/fork".into(),
@@ -143,6 +146,7 @@ fn push_json_envelope_round_trips() {
                     "/abs/projects/my-app",
                 )),
                 project: repoweave::manifest::ProjectName::new("my-app").unwrap(),
+                replaced: None,
             },
         ],
         refused: Vec::new(),
@@ -172,7 +176,8 @@ fn push_json_envelope_round_trips() {
 fn push_outcome_is_failure_only_for_failed_variants() {
     assert!(!PushOutcomeOutput::Pushed {
         path: "p".into(),
-        absolute_path: repoweave::path_spelling::WirePath::of(std::path::Path::new("/a"))
+        absolute_path: repoweave::path_spelling::WirePath::of(std::path::Path::new("/a")),
+        replaced: None,
     }
     .is_failure());
     assert!(!PushOutcomeOutput::Skipped {
@@ -189,7 +194,8 @@ fn push_outcome_is_failure_only_for_failed_variants() {
     assert!(!PushOutcomeOutput::ProjectRepoPushed {
         path: "p".into(),
         absolute_path: repoweave::path_spelling::WirePath::of(std::path::Path::new("/a")),
-        project: repoweave::manifest::ProjectName::new("proj").unwrap()
+        project: repoweave::manifest::ProjectName::new("proj").unwrap(),
+        replaced: None,
     }
     .is_failure());
     assert!(PushOutcomeOutput::ProjectRepoFailed {

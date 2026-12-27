@@ -22029,11 +22029,14 @@ pub fn history_overwrite_to_a_newer_tip_drops_the_old_rebased_backup() -> Scenar
                 "projects/proj",
             ],
         )
-        .overwrites(Remote::origin(Repo::App), "feat-p")
-        .overwrites(Remote::origin(Repo::Proj), "feat-p")
-        .expect(Exit::Succeeds)
-        .may_strand(&[Repo::App, Repo::Proj])
-        .may_rewind(&[Repo::App]),
+        .expect(Exit::refuses(Repo::App, State::PushBranchForeignTip))
+        .claim(Claim::Judged(Repo::Proj, State::PushBranchForeignTip)),
+        Step::rwv_printed(&ww("p"), "rwv push --overwrite")
+            .overwrites(Remote::origin(Repo::App), "feat-p")
+            .overwrites(Remote::origin(Repo::Proj), "feat-p")
+            .expect(Exit::Succeeds)
+            .may_strand(&[Repo::App, Repo::Proj])
+            .may_rewind(&[Repo::App]),
         Step::rwv(&a(), &["restore-point", "list"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputLacks("rebased")),
