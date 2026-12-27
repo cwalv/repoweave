@@ -79,6 +79,7 @@ Designed: `identity`, `open`, `open_store`, `project_store`, `untouched`, `advic
 
 Designed: `checkout_state`, `every_difference`, `recorded`, `store_holds`, `repositories_inside`, `logged`, `made_from`, `record_holds`, `own_in_store`, `borrows_from`, `branch_moved`, `move_writes`, `submodule_recorded`, `texts_at`, `who_set`, `recorded_under`, `held`.
 
+- `branches_held`: which branches a store's checkouts have, asked before every ref that moves, where everything the store holds would be read for it.
 - `work_in`: whether anybody worked in one clone, asked of a clone that stands in a checkout's place, which no walk of a folder comes by.
 
 Each leaves the repository byte for byte as it was: no refreshed index, no lock, no fetch, no program that stays. What does not read whole is an error, never an answer with a part left out.

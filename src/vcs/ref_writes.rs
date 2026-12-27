@@ -6,7 +6,7 @@ use super::{CommitId, VcsError};
 use crate::whose::change::{RefAt, StoreAt};
 use crate::writer::effects::Numbered;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub trait StandingRefs {
@@ -14,22 +14,43 @@ pub trait StandingRefs {
     /// such ref.
     fn stands(&self, at: &RefAt) -> Result<Option<CommitId>, VcsError>;
 
+    /// Every ref of `store`, read at once.
+    fn listed(&self, store: &StoreAt) -> Result<ListedRefs, VcsError>;
+
+    /// [`stands`](Self::stands), by what `listed` has of the store of `at`.
+    fn stands_among(&self, listed: &ListedRefs, at: &RefAt) -> Result<Option<CommitId>, VcsError>;
+
     /// The name the store has for `at`, by which one of its refs is told from
     /// every other. An error where `at` is spelled as a ref of no kind of its
     /// own and names one that has its own.
     fn full_name(&self, at: &RefAt) -> Result<String, VcsError>;
 
-    /// What the log of `at`, which stands, says of the run that led it to `to`
-    /// and gave `run` in its reason.
-    fn logged(&self, at: &RefAt, to: &CommitId, run: &str) -> Result<Logged, VcsError>;
+    /// What the log of each ref in `led`, which are of `store` and stand, says
+    /// of the run that led it to the commit beside it and gave `run` in its
+    /// reason.
+    fn logged(
+        &self,
+        store: &StoreAt,
+        led: &[(&RefAt, &CommitId)],
+        run: &str,
+    ) -> Result<Vec<Result<Logged, VcsError>>, VcsError>;
 
-    /// The branches of `store` that stand on `commit`.
-    fn branches_on(&self, store: &StoreAt, commit: &CommitId) -> Result<Vec<RefAt>, VcsError>;
+    /// The branches of `store` that stand on one of `commits`, with that one.
+    fn branches_on(
+        &self,
+        store: &StoreAt,
+        commits: &BTreeSet<CommitId>,
+    ) -> Result<Vec<(RefAt, CommitId)>, VcsError>;
 
     /// The texts [`RefWrites::make_hold`] had held in `store`, the newest first, as far
     /// back as the VCS still has them by its own settings.
     fn held_texts(&self, store: &StoreAt) -> Result<Vec<String>, VcsError>;
 }
+
+/// By the name the store has for each: what it names itself, or why that is
+/// nothing a plan can go from.
+#[derive(Debug)]
+pub struct ListedRefs(pub(crate) BTreeMap<String, Result<CommitId, String>>);
 
 /// How the newest line of a run stands in a ref's log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

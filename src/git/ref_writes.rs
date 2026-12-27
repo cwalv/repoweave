@@ -7,7 +7,8 @@ use super::untouched::refs;
 use super::{git_command, remote_tracking, GitVcs, RwvRef, LOCAL_BRANCH_NAMESPACE};
 use crate::liveness;
 use crate::vcs::{
-    CommitId, Logged, PreparedRefs, Process, RawRefName, RefMove, RefWrites, StandingRefs, VcsError,
+    CommitId, ListedRefs, Logged, PreparedRefs, Process, RawRefName, RefMove, RefWrites,
+    StandingRefs, VcsError,
 };
 use crate::whose::change::{BranchAt, RefAt, StoreAt};
 use crate::writer::effects::Numbered;
@@ -28,6 +29,14 @@ fn log_of_entries() -> String {
 impl StandingRefs for GitVcs {
     fn stands(&self, at: &RefAt) -> Result<Option<CommitId>, VcsError> {
         refs::stands(&at.store().0, &self.full_name(at)?)
+    }
+
+    fn listed(&self, store: &StoreAt) -> Result<ListedRefs, VcsError> {
+        refs::listed(&store.0, "refs/")
+    }
+
+    fn stands_among(&self, listed: &ListedRefs, at: &RefAt) -> Result<Option<CommitId>, VcsError> {
+        refs::stands_among(listed, &at.store().0, &self.full_name(at)?)
     }
 
     /// What lies outside `refs/` is a checkout's. By its case alone a name is
@@ -56,33 +65,56 @@ impl StandingRefs for GitVcs {
     /// Git shows no line of a log that leads to a tag's own object, so there
     /// where the tag stands speaks alone, and one that somebody else brought
     /// there counts as the run's.
-    fn logged(&self, at: &RefAt, to: &CommitId, run: &str) -> Result<Logged, VcsError> {
-        let store = &at.store().0;
-        if matches!(at, RefAt::Tag { .. }) {
-            let of_a_commit = |(_, kind): &(_, Option<String>)| kind.as_deref() == Some("commit");
-            if !refs::kinds(store, &[to])?.iter().all(of_a_commit) {
-                return Ok(Logged::Last);
+    fn logged(
+        &self,
+        store: &StoreAt,
+        led: &[(&RefAt, &CommitId)],
+        run: &str,
+    ) -> Result<Vec<Result<Logged, VcsError>>, VcsError> {
+        let store = &store.0;
+        let of_tags = led.iter().filter(|(at, _)| matches!(at, RefAt::Tag { .. }));
+        let mut speaks_alone: BTreeSet<CommitId> = of_tags.map(|(_, to)| (*to).clone()).collect();
+        if !speaks_alone.is_empty() {
+            let kinds = refs::kinds(store, &speaks_alone.iter().collect::<Vec<_>>())?;
+            let commits = kinds.into_iter();
+            for (id, _) in commits.filter(|(_, kind)| kind.as_deref() == Some("commit")) {
+                speaks_alone.remove(&id);
             }
         }
-        Ok(
-            match refs::newest_line_of(store, &self.full_name(at)?, run)? {
-                Some((led_to, _)) if led_to != *to => Logged::No,
+        let names = led.iter().map(|(at, _)| self.full_name(at));
+        let names: Vec<String> = names.collect::<Result<_, _>>()?;
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let newest = refs::newest_lines_of(store, &names, run).into_iter();
+        let logged = led.iter().zip(newest).map(|((at, to), newest)| {
+            if matches!(at, RefAt::Tag { .. }) && speaks_alone.contains(to) {
+                return Ok(Logged::Last);
+            }
+            Ok(match newest? {
+                Some((led_to, _)) if led_to != **to => Logged::No,
                 Some((_, 0)) => Logged::Last,
                 Some(_) => Logged::ThenOthers,
                 None => Logged::No,
-            },
-        )
+            })
+        });
+        Ok(logged.collect())
     }
 
-    fn branches_on(&self, store: &StoreAt, commit: &CommitId) -> Result<Vec<RefAt>, VcsError> {
-        let names = refs::names_on(&store.0, LOCAL_BRANCH_NAMESPACE, commit)?.into_iter();
-        let branch = |name: String| {
-            RefAt::Branch(BranchAt {
-                store: store.clone(),
-                branch: RawRefName::new(name),
-            })
-        };
-        Ok(names.map(branch).collect())
+    fn branches_on(
+        &self,
+        store: &StoreAt,
+        commits: &BTreeSet<CommitId>,
+    ) -> Result<Vec<(RefAt, CommitId)>, VcsError> {
+        let listed = refs::listed(&store.0, LOCAL_BRANCH_NAMESPACE)?
+            .0
+            .into_iter();
+        let on = listed.filter_map(|(name, tip)| {
+            let name = name.strip_prefix(LOCAL_BRANCH_NAMESPACE)?.to_owned();
+            let tip = tip.ok().filter(|tip| commits.contains(tip))?;
+            let store = store.clone();
+            let branch = RawRefName::new(name);
+            Some((RefAt::Branch(BranchAt { store, branch }), tip))
+        });
+        Ok(on.collect())
     }
 
     fn held_texts(&self, store: &StoreAt) -> Result<Vec<String>, VcsError> {
@@ -398,7 +430,10 @@ mod tests {
                 let name = [&format!("refs/tags/{name}"), to.as_str()].map(str::to_owned);
                 git(&a, &[&update[..], &[&name[0], &name[1]]].concat());
                 let name = name[0].trim_start_matches("refs/tags/");
-                ["of this run", "of another"].map(|run| ref_writes().logged(&tag(name), to, run))
+                ["of this run", "of another"].map(|run| {
+                    let logged = ref_writes().logged(&weave.store("a"), &[(&tag(name), to)], run);
+                    logged.unwrap().swap_remove(0)
+                })
             };
             let [ours, theirs] = logged("light", &two).map(Result::unwrap);
             assert_eq!((ours, theirs), (Logged::Last, Logged::No));

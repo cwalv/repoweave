@@ -688,6 +688,13 @@ impl crate::vcs::Untouched for FakeVcs {
         unsupported("store_holds")
     }
 
+    fn branches_held(
+        &self,
+        _store: &crate::whose::change::StoreAt,
+    ) -> Result<crate::vcs::BranchesHeld, VcsError> {
+        unsupported("branches_held")
+    }
+
     fn repositories_inside(
         &self,
         _folder: &crate::whose::facts::Folder,

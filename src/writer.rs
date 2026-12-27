@@ -8,6 +8,8 @@
 //! How far a run came is read from what stands there, and noted nowhere.
 
 mod aside;
+#[cfg(test)]
+mod counted;
 mod disk;
 pub mod effects;
 pub mod entry;
@@ -152,6 +154,11 @@ impl Stands {
     fn moved_by_us(&self) -> bool {
         matches!(self, Self::To { ours: true } | Self::Beyond)
     }
+}
+
+struct RefsRead<'e> {
+    now: Snapshot<'e>,
+    logged: BTreeMap<&'e RefAt, Result<Logged, String>>,
 }
 
 /// An entry with whether its file stands.
@@ -828,10 +835,15 @@ impl Run<'_, '_> {
         if !doing.published {
             return Err(NotWritten::Refused(why));
         }
-        let moved = doing.entry.changes.iter().any(|change| {
-            let stands = || self.stands(change, &doing.entry);
-            ref_of(change).is_some() && stands().is_ok_and(|stands| stands.moved_by_us())
-        });
+        let standing = self.standing(&doing.entry).into_iter();
+        let moved = doing
+            .entry
+            .changes
+            .iter()
+            .zip(standing)
+            .any(|(change, stands)| {
+                ref_of(change).is_some() && stands.is_ok_and(|stands| stands.moved_by_us())
+            });
         let ways: &[Way] = match moved {
             true => &[Way::On, Way::Back],
             false => &[Way::Back],
@@ -897,8 +909,7 @@ impl Run<'_, '_> {
     fn end(&self, doing: &mut Doing, ways: &[Way], mut why: Vec<String>) -> Outcome<Ended> {
         for way in ways {
             let went = self.clear_after_git(&doing.entry).and_then(|()| {
-                let standing = doing.entry.changes.iter();
-                let standing = standing.map(|change| self.stands(change, &doing.entry));
+                let standing = self.standing(&doing.entry).into_iter();
                 let standing = standing.collect::<Result<_, _>>()?;
                 self.go(doing, *way, standing)
             });
@@ -949,11 +960,50 @@ impl Run<'_, '_> {
         Ok(())
     }
 
+    fn standing(&self, entry: &Entry) -> Vec<Result<Stands, String>> {
+        let read = self.refs_read(entry);
+        let changes = entry.changes.iter();
+        changes
+            .map(|change| self.stands(change, entry, &read))
+            .collect()
+    }
+
+    /// The refs of `entry` that stand and were to, with their logs.
+    fn refs_read<'e>(&'e self, entry: &'e Entry) -> RefsRead<'e> {
+        let now = self.writer.snapshot();
+        let mut led: BTreeMap<&StoreAt, Vec<(&RefAt, &CommitId)>> = BTreeMap::new();
+        for change in &entry.changes {
+            let in_reach = || matches!(self.writer.out_of_reach(entry, change), Ok(None));
+            let Some((it, to)) = ref_of(change).and_then(|it| Some((it, it.to.as_ref()?))) else {
+                continue;
+            };
+            if in_reach() && matches!(now.tip(&it.at), Ok(Some(_))) {
+                led.entry(it.at.store()).or_default().push((&it.at, to));
+            }
+        }
+        let mut logged = BTreeMap::new();
+        for (store, led) in led {
+            let read = self.writer.refs.logged(store, &led, entry.id());
+            let said = |e: VcsError| format!("{e:#}");
+            let read: Vec<Result<Logged, String>> = match read.map_err(said) {
+                Ok(read) => read.into_iter().map(|one| one.map_err(said)).collect(),
+                Err(why) => vec![Err(why); led.len()],
+            };
+            logged.extend(led.into_iter().map(|(at, _)| at).zip(read));
+        }
+        RefsRead { now, logged }
+    }
+
     /// Where `change` is on its way, as a ref's own log tells what the run of
     /// `entry` did to it. A log that has expired since names nobody, and then
     /// what the run moved counts as somebody else's; a branch it made and
     /// somebody deleted since stands where it did before, and is made again.
-    fn stands(&self, change: &Change, entry: &Entry) -> Result<Stands, String> {
+    fn stands(
+        &self,
+        change: &Change,
+        entry: &Entry,
+        read: &RefsRead<'_>,
+    ) -> Result<Stands, String> {
         if let Some(why) = self.writer.out_of_reach(entry, change)? {
             return Ok(Stands::OutOfReach(why));
         }
@@ -968,13 +1018,12 @@ impl Run<'_, '_> {
             }
             Change::Ref(it) => it,
         };
-        let unread = |e: VcsError| format!("{} can't be read: {e:#}", change.thing());
-        let refs = self.writer.refs;
-        let tip = refs.stands(&it.at).map_err(unread)?;
-        let logged = match (&it.to, &tip) {
-            (Some(to), Some(_)) => refs.logged(&it.at, to, entry.id()).map_err(unread)?,
+        let tip = read.now.tip_as(&it.at).map_err(|e| why_unread(&e))?;
+        let logged = match read.logged.get(&it.at) {
+            Some(Ok(logged)) => *logged,
+            Some(Err(why)) => return Err(format!("{} can't be read: {why}", change.thing())),
             // A ref that goes takes its log with it.
-            _ => Logged::Last,
+            None => Logged::Last,
         };
         Ok(match tip {
             _ if logged == Logged::ThenOthers => Stands::Beyond,
@@ -1302,23 +1351,30 @@ impl Run<'_, '_> {
     }
 
     fn others_on(&self, changes: &[Change], became: &[Became]) -> Vec<String> {
-        let mut told = Vec::new();
+        let mut taken: BTreeMap<&StoreAt, Vec<(&RefAt, &CommitId)>> = BTreeMap::new();
         for (change, became) in changes.iter().zip(became) {
             let (Change::Ref(it), Became::Written) = (change, became) else {
                 continue;
             };
-            let Some(taken_from) = &it.to else {
-                continue;
+            let of_store = taken.entry(it.at.store()).or_default();
+            of_store.extend(it.to.as_ref().map(|from| (&it.at, from)));
+        }
+        let mut told = Vec::new();
+        for (store, taken) in taken {
+            let commits = taken.iter().map(|(_, from)| (*from).clone()).collect();
+            let on = match self.writer.refs.branches_on(store, &commits) {
+                Ok(on) => on,
+                Err(e) => {
+                    told.push(format!("who else stands on it can't be read: {e:#}"));
+                    continue;
+                }
             };
-            match self.writer.refs.branches_on(it.at.store(), taken_from) {
-                Ok(on) => told.extend(on.iter().filter(|on| **on != it.at).map(|on| {
-                    let commit = taken_from.short();
-                    format!(
-                        "{on} stands on {commit}, which {} was taken back from",
-                        it.at
-                    )
-                })),
-                Err(e) => told.push(format!("who else stands on it can't be read: {e:#}")),
+            for (at, from) in taken {
+                let others = on.iter().filter(|(on, tip)| on != at && tip == from);
+                told.extend(others.map(|(on, _)| {
+                    let commit = from.short();
+                    format!("{on} stands on {commit}, which {at} was taken back from")
+                }));
             }
         }
         told

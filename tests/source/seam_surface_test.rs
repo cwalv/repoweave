@@ -69,6 +69,13 @@ const SEAM: &[Trait] = &[
             ("every_difference", Designed),
             ("recorded", Designed),
             ("store_holds", Designed),
+            (
+                "branches_held",
+                Extra(
+                    "which branches a store's checkouts have, asked before every ref that moves, \
+                     where everything the store holds would be read for it",
+                ),
+            ),
             ("repositories_inside", Designed),
             (
                 "work_in",

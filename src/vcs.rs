@@ -65,7 +65,7 @@ pub use reach::{
     reached_by_no_branch, reached_by_remote, refs_unreachable_from, stray_commits, summaries,
     unpushed_on, unpushed_on_each, Pool, RemotesHold,
 };
-pub use ref_writes::{Logged, PreparedRefs, Process, RefMove, RefWrites, StandingRefs};
+pub use ref_writes::{ListedRefs, Logged, PreparedRefs, Process, RefMove, RefWrites, StandingRefs};
 pub(crate) use restore::RestoreStep;
 pub use restore::{
     Attached, LineOutcome, LostWithIt, RepositoryInTheWay, RestoreConsent, RestoreLine,
@@ -76,7 +76,9 @@ pub use store_view::{
     MoveWarrant, Named, OtherKind, OtherRef, Publish, RecordRelease, Registered, RemoteFacts,
     RemoteRefs, RemoteRoles, SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
 };
-pub use untouched::{CheckoutHolds, RecordHolds, Recorded, SetBy, StoreHolds, Untouched};
+pub use untouched::{
+    BranchesHeld, CheckoutHolds, RecordHolds, Recorded, SetBy, StoreHolds, Untouched,
+};
 pub use view::{
     Busy, BusyBy, CheckoutView, ConflictKind, Edit, EditKind, Hold, Holder, Interrupted,
     NotCompared, On, Operation, Progress, Standing, StepFailed, Stopped, StoppedKind, Unknown,

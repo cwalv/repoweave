@@ -58,6 +58,10 @@ pub trait Untouched {
     /// Everything in `store` that names a commit.
     fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError>;
 
+    /// The checkouts of `store`, each with every branch
+    /// [`store_holds`](Self::store_holds) has it hold, and nothing else read.
+    fn branches_held(&self, store: &StoreAt) -> Result<BranchesHeld, VcsError>;
+
     /// Every repository in the files of `folder`, ignored parts too, and every
     /// submodule's store that goes with it and has no checkout there, with
     /// `itself_too` the one whose files they are. A link is not followed.
@@ -168,7 +172,13 @@ pub struct CheckoutHolds {
     /// The branch it's on, and those that what is stopped in it moves in the
     /// end.
     pub branches: Result<Vec<RawRefName>, String>,
+    /// The branch a bisect in it goes back to, and git keeps for it.
+    pub bisects: Result<Option<RawRefName>, String>,
 }
+
+/// Each checkout's folder with its [`branches`](CheckoutHolds::branches) and
+/// the one it [`bisects`](CheckoutHolds::bisects).
+pub type BranchesHeld = Vec<(PathBuf, Result<Vec<RawRefName>, String>)>;
 
 /// See [`Untouched::who_set`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

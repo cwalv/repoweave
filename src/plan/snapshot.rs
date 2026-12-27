@@ -3,13 +3,14 @@
 
 use super::{Bytes, Change, Commit, Content, FileAt, LeadsTo, NewCommit, Plan};
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::{CommitId, RawRefName, StandingRefs, Untouched};
+use crate::vcs::{CommitId, ListedRefs, RawRefName, StandingRefs, Untouched};
 use crate::whose::change::{CheckoutAt, RefAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// Where a ref stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +85,7 @@ struct Read {
     in_use: Answers<InUse>,
     files: Answers<Found>,
     checkouts: BTreeMap<StoreAt, OnBranches>,
+    refs: BTreeMap<StoreAt, Option<Rc<ListedRefs>>>,
 }
 
 pub struct Snapshot<'w> {
@@ -144,8 +146,15 @@ impl<'w> Snapshot<'w> {
         let known = self.read.borrow().tips.of(at).cloned();
         let answer = known.or_else(|unread| {
             not_asked(unread)?;
-            let read = self.sources.refs.stands(at);
             let mut kept = self.read.borrow_mut();
+            let refs = self.sources.refs;
+            let listed = kept.refs.entry(at.store().clone());
+            // One ref that can't be read keeps nobody from the others.
+            let listed = listed.or_insert_with(|| refs.listed(at.store()).ok().map(Rc::new));
+            let read = match listed {
+                Some(listed) => refs.stands_among(listed, at),
+                None => refs.stands(at),
+            };
             kept.tips
                 .take(at.clone(), read.map(|tip| Tip(tip.map(Commit::There))));
             kept.tips.of(at).cloned()
@@ -198,7 +207,7 @@ impl<'w> Snapshot<'w> {
 
     /// [`tip`](Self::tip), for a plan that has nothing to say of a commit that
     /// isn't made yet.
-    pub(super) fn tip_as<C: LeadsTo>(&self, at: &RefAt) -> Result<Option<C>, Unread> {
+    pub(crate) fn tip_as<C: LeadsTo>(&self, at: &RefAt) -> Result<Option<C>, Unread> {
         let Some(tip) = self.tip(at)? else {
             return Ok(None);
         };
@@ -296,10 +305,10 @@ impl<'w> Snapshot<'w> {
     }
 
     fn on_branches(&self, store: &StoreAt) -> OnBranches {
-        let holds = self.sources.untouched.store_holds(store);
-        let checkouts = holds.map_err(|e| format!("{e:#}"))?.checkouts.into_iter();
-        Ok(checkouts
-            .map(|checkout| (CheckoutAt(checkout.dir), checkout.branches))
+        let held = self.sources.untouched.branches_held(store);
+        let held = held.map_err(|e| format!("{e:#}"))?.into_iter();
+        Ok(held
+            .map(|(dir, branches)| (CheckoutAt(dir), branches))
             .collect())
     }
 }

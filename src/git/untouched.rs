@@ -9,8 +9,9 @@ use super::{
 use crate::op_state::OpId;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    CheckoutHolds, CommitId, HeldAlone, HeldKind, MadeFrom, On, RawRefName, RecordHolds, RecordKey,
-    Recorded, Registered, SetBy, StoppedKind, StoreHolds, Untouched, VcsError,
+    BranchesHeld, CheckoutHolds, CommitId, HeldAlone, HeldKind, MadeFrom, On, RawRefName,
+    RecordHolds, RecordKey, Recorded, Registered, SetBy, StoppedKind, StoreHolds, Untouched,
+    VcsError,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
@@ -23,6 +24,7 @@ use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 
+mod branches;
 pub(super) mod refs;
 mod stores;
 
@@ -63,6 +65,10 @@ impl Untouched for GitVcs {
 
     fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError> {
         store_holds(&store.0)
+    }
+
+    fn branches_held(&self, store: &StoreAt) -> Result<BranchesHeld, VcsError> {
+        branches::held(&store.0)
     }
 
     fn repositories_inside(
@@ -1381,38 +1387,17 @@ fn store_holds(store: &Path) -> Result<StoreHolds, VcsError> {
     every_ref(&["for-each-ref", "--format=%(refname)"], &common_dir)?;
     let mut view = handle.view()?;
     view.others.retain(|name, _| !is_of_one_checkout(name));
-    let home = view.checkouts.iter().find(|checkout| checkout.home);
-    let mut checkouts = vec![CheckoutHolds {
-        dir: match (work_tree_set(&common_dir)?, home) {
-            (Some(set), _) => set,
-            (None, Some(home)) => home.dir.clone(),
-            (None, None) => common_dir.clone(),
-        },
-        tips: tips_of(home, &common_dir, &common_dir).map_err(|e| format!("{e:#}")),
-        branches: branches_of(home, &common_dir),
-    }];
-    for entry in entries_of(&common_dir.join("worktrees"))? {
-        let private_dir = entry.path();
-        let recorded = recorded_dir(&private_dir);
-        let tips = recorded.as_ref().map_err(|e| format!("{e:#}"));
-        let linked = || view.checkouts.iter().filter(|checkout| !checkout.home);
-        let listed = tips.and_then(|dir| {
-            // A link in one's place may lead to another.
-            linked()
-                .find(|checkout| checkout.dir == *dir)
-                .or_else(|| linked().find(|checkout| same_location(&checkout.dir, dir)))
-                .ok_or("git doesn't list it".to_owned())
-        });
-        let tips = listed.clone().and_then(|checkout| {
-            tips_of(Some(checkout), &private_dir, &common_dir).map_err(|e| format!("{e:#}"))
-        });
-        let branches = listed.and_then(|checkout| branches_of(Some(checkout), &private_dir));
-        checkouts.push(CheckoutHolds {
-            dir: recorded.unwrap_or(private_dir),
-            tips,
-            branches,
-        });
-    }
+    let checkouts = branches::standing_in(&common_dir, &view.checkouts)?.into_iter();
+    let checkouts = checkouts
+        .map(|one| CheckoutHolds {
+            tips: one.listed.clone().and_then(|listed| {
+                tips_of(listed, &one.private_dir, &common_dir).map_err(|e| format!("{e:#}"))
+            }),
+            branches: one.branches(),
+            bisects: one.bisects(),
+            dir: one.dir,
+        })
+        .collect();
     Ok(StoreHolds {
         checkouts,
         set_aside: set_aside(&common_dir, view.others.contains_key(STASH))?,
@@ -1432,16 +1417,6 @@ fn work_tree_set(common_dir: &Path) -> Result<Option<PathBuf>, VcsError> {
     let set = answered(&args, common_dir)?;
     let set = String::from_utf8_lossy(set.trim_ascii());
     Ok((!set.is_empty()).then(|| resolved(&common_dir.join(printed_path(set)))))
-}
-
-/// The branch a checkout is on, and those what is stopped in it moves.
-fn branches_of(
-    checkout: Option<&Registered>,
-    private_dir: &Path,
-) -> Result<Vec<RawRefName>, String> {
-    let on = checkout.and_then(|checkout| checkout.holds.clone());
-    let along = branches_a_rebase_takes_along(private_dir).map_err(|e| format!("{e:#}"))?;
-    Ok(on.into_iter().chain(along).collect())
 }
 
 const STASH: &str = "refs/stash";
