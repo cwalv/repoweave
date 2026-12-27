@@ -871,3 +871,303 @@ fn an_untracked_file_in_a_cancels_way_is_kept_before_it_is_cleared() {
     assert_eq!(git(p.path(), &["show", &format!("{tip}:g")]), "mine");
     assert_eq!(git(p.path(), &["show", &format!("{tip}:f")]), "resolving");
 }
+
+fn files(at: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut folders = vec![at.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.ends_with(".git") {
+                continue;
+            }
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let named = crate::path_spelling::weave_relative(path.strip_prefix(at).unwrap());
+            files.insert(named, std::fs::read(&path).unwrap());
+        }
+    }
+    files
+}
+
+fn put(p: &Path, name: &str, text: &str) {
+    let path = p.join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// A starting state, and an operation's commit over it that changes, adds and takes
+/// away files.
+fn moved(p: &Path) {
+    for name in ["changed", "edited", "gone", "folder/gone", "same"] {
+        put(p, name, "before");
+    }
+    git(p, &["add", "."]);
+    git(p, &["commit", "-qm", "before"]);
+    GitVcs::file_checkout_savepoint(p, &key()).unwrap();
+    git(p, &["rm", "-q", "gone", "folder/gone"]);
+    put(p, "changed", "after");
+    commit(p, "added");
+    put(p, "untouched", "a person's");
+}
+
+/// Two sides that conflict, and a file git is told not to look at.
+fn hidden(p: &Path) {
+    put(p, "hidden", "before");
+    commit(p, "hidden");
+    stopped_merging(p);
+    git(p, &["update-index", "--assume-unchanged", "hidden"]);
+}
+
+fn rebase_conflicting(p: &Path) {
+    let mut rebase = git_command();
+    let rebase = rebase.args(["rebase", "side"]).current_dir(p).output();
+    assert!(!rebase.unwrap().status.success());
+}
+
+type State = (
+    &'static str,
+    fn(&Path),
+    &'static str,
+    &'static [&'static str],
+);
+
+/// Each state with how abort ends there, and what its list names that the abort
+/// leaves as it is.
+const STATES: [State; 10] = [
+    ("moved", moved, "Restored", &[]),
+    (
+        "moved, with edits and files in the way",
+        |p| {
+            moved(p);
+            put(p, "edited", "a person's");
+            put(p, "gone", "a person's");
+            put(p, "folder/gone/theirs", "a person's");
+            put(p, "folder/beside", "a person's");
+            std::fs::rename(p.join("changed"), p.join(".git/changed")).unwrap();
+            git(p, &["rm", "-q", "--cached", "same"]);
+        },
+        "Restored",
+        &["same"],
+    ),
+    (
+        "stopped in a merge",
+        |p| {
+            let side = stopped_merging(p);
+            GitVcs::file_checkout_savepoint(p, &key()).unwrap();
+            put(p, "untouched", "a person's");
+            assert_ne!(side, head(p));
+            merge_conflicting(p);
+        },
+        "Canceled(Untouched)",
+        &[],
+    ),
+    (
+        "stopped in a merge that the way back goes through",
+        |p| {
+            moved(p);
+            stopped_merging(p);
+            merge_conflicting(p);
+        },
+        "Canceled(Restored)",
+        &[],
+    ),
+    (
+        "stopped in a rebase",
+        |p| {
+            stopped_merging(p);
+            put(p, "later", "later");
+            commit(p, "later");
+            GitVcs::file_checkout_savepoint(p, &key()).unwrap();
+            rebase_conflicting(p);
+            assert!(!p.join("later").exists());
+        },
+        "Canceled(Untouched)",
+        &[],
+    ),
+    (
+        "switched to another branch",
+        |p| {
+            put(p, "main", "main");
+            commit(p, "main");
+            GitVcs::file_checkout_savepoint(p, &key()).unwrap();
+            git(p, &["switch", "-q", "-c", "other", "HEAD~1"]);
+            put(p, "f", "other");
+            commit(p, "other");
+        },
+        "SwitchedBack(Untouched)",
+        &[],
+    ),
+    (
+        "stopped in a merge, with a file hidden from git",
+        |p| {
+            hidden(p);
+            GitVcs::file_checkout_savepoint(p, &key()).unwrap();
+            merge_conflicting(p);
+            put(p, "hidden", "a person's");
+        },
+        "Canceled(Untouched)",
+        &["hidden"],
+    ),
+    (
+        "stopped in a rebase, with a file hidden from git",
+        |p| {
+            hidden(p);
+            GitVcs::file_checkout_savepoint(p, &key()).unwrap();
+            rebase_conflicting(p);
+            put(p, "hidden", "a person's");
+        },
+        "Canceled(Untouched)",
+        &[],
+    ),
+    (
+        "moved, with a clone staged",
+        |p| {
+            moved(p);
+            put(p, "nest/z", "a person's");
+            git(&p.join("nest"), &["init", "-q"]);
+            commit(&p.join("nest"), "mine");
+            git(p, &["add", "-A"]);
+        },
+        "Restored",
+        &[],
+    ),
+    (
+        "killed once some files were back",
+        |p| {
+            moved(p);
+            git(p, &["checkout", "-q", "HEAD~1", "--", "changed", "gone"]);
+        },
+        "Restored",
+        &["changed", "gone"],
+    ),
+];
+
+#[test]
+fn every_file_an_abort_changes_is_on_the_list_it_looks_for_repositories_by() {
+    for (state, make, ends, beyond) in STATES {
+        let tmp = repo();
+        let p = tmp.path();
+        make(p);
+        let integrates = Attribution {
+            integrates: Integrates::Yes,
+            own_steps: &[],
+        };
+        let plan = GitVcs
+            .plan_checkout_restore(p, &key(), &integrates)
+            .unwrap();
+        let goes = super::restore::goes_through(&plan);
+        let listed = super::restore::written_by_abort(p, &goes).unwrap();
+        let before = files(p);
+
+        planned_then_run(p, &integrates, ends);
+
+        let after = files(p);
+        let paths: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+        let changed = paths
+            .into_iter()
+            .filter(|p| before.get(*p) != after.get(*p));
+        let changed: Vec<&String> = changed.collect();
+        assert!(!changed.is_empty(), "{state}");
+        let holds = |listed: &str, path: &str| {
+            let below = path.strip_prefix(listed);
+            below.is_some_and(|below| below.is_empty() || below.starts_with('/'))
+        };
+        for path in &changed {
+            let is_listed = listed.iter().any(|listed| holds(listed, path));
+            assert!(is_listed, "{state}: {path} is not in {listed:?}");
+        }
+        let untouched = listed
+            .iter()
+            .filter(|listed| !changed.iter().any(|path| holds(listed, path)));
+        assert_eq!(
+            untouched.collect::<Vec<_>>(),
+            beyond,
+            "{state}: {changed:?}"
+        );
+    }
+}
+
+#[test]
+fn only_a_submodule_that_a_commit_on_the_way_records_at_that_path_is_in_nobodys_way() {
+    let sub = repo();
+    let tmp = repo();
+    let p = tmp.path();
+    let sub = sub.path().to_str().unwrap();
+    let add = [
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        sub,
+        "sub",
+    ];
+    git(p, &add);
+    git(p, &["commit", "-qm", "a submodule"]);
+    let with_it = head(p);
+    let in_the_way = |commits: &[&CommitId]| {
+        let written = BTreeSet::from(["sub".to_owned()]);
+        let found = super::nested::repository_in_the_way(p, &written, commits).unwrap();
+        found.map(|repository| repository.at)
+    };
+    assert_eq!(in_the_way(&[&with_it]), None);
+    assert_eq!(in_the_way(&[]), Some(p.join("sub")));
+
+    git(p, &["rm", "-q", "--cached", "sub"]);
+    git(p, &["commit", "-qm", "drops it, and its folder stands"]);
+    assert_eq!(in_the_way(&[&head(p)]), Some(p.join("sub")));
+}
+
+/// A stop of `verb` on the commit `side`, which has a submodule where `main` has
+/// the file `both`.
+fn stopped_over_a_submodule(p: &Path, sub: &Path, verb: &str) {
+    commit(p, "both");
+    git(p, &["switch", "-q", "-c", "side"]);
+    git(p, &["rm", "-q", "both"]);
+    let file = "protocol.file.allow=always";
+    let add = [
+        "-c",
+        file,
+        "submodule",
+        "add",
+        "-q",
+        sub.to_str().unwrap(),
+        "both",
+    ];
+    git(p, &add);
+    put(p, "f", "side");
+    git(p, &["commit", "-qam", "side"]);
+    std::fs::remove_dir_all(p.join("both")).unwrap();
+    git(p, &["switch", "-q", "main"]);
+    put(p, "f", "main");
+    git(p, &["commit", "-qam", "main"]);
+    GitVcs::file_checkout_savepoint(p, &key()).unwrap();
+    let stopped = git_command().args([verb, "side"]).current_dir(p).output();
+    assert!(!stopped.unwrap().status.success());
+    git(p, &["-c", file, "submodule", "update", "--init", "-q"]);
+    assert!(p.join("both/.git").exists());
+}
+
+#[test]
+fn a_submodule_that_the_side_taken_in_records_is_in_nobodys_way() {
+    for verb in ["merge", "cherry-pick"] {
+        let (sub, tmp) = (repo(), repo());
+        let p = tmp.path();
+        stopped_over_a_submodule(p, sub.path(), verb);
+        let integrates = Attribution {
+            integrates: Integrates::Yes,
+            own_steps: &[],
+        };
+        let plan = GitVcs
+            .plan_checkout_restore(p, &key(), &integrates)
+            .unwrap();
+        let goes = super::restore::goes_through(&plan);
+        let in_the_way = super::restore::in_aborts_way(p, &goes).unwrap();
+        assert_eq!(in_the_way.map(|found| found.at), None, "{verb}");
+        planned_then_run(p, &integrates, "Canceled(Untouched)");
+        assert_eq!(std::fs::read_to_string(p.join("both")).unwrap(), "both");
+    }
+}

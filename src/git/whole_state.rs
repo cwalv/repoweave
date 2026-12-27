@@ -20,8 +20,9 @@
     )
 )]
 
+use super::nested::is_repository_folder;
 use super::records::FALLBACK_IDENTITY;
-use super::{scratch::copy_index, GitVcs, Scratch};
+use super::{scratch::copy_index, GitVcs, Scratch, GITLINK};
 use crate::vcs::{Backup, BackupSource, CommitId, ResolvedRevisionId, RestorePointMark, VcsError};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -140,8 +141,9 @@ pub(super) struct Snapshot {
     pub(super) intent_to_add: Option<String>,
 }
 
-/// The untracked repositories in `checkout`, the ignored ones apart.
-pub(super) fn repositories_inside(checkout: &Path) -> Result<Vec<Vec<u8>>, VcsError> {
+/// Pathspecs, each ended by NUL, that leave out the repositories in `checkout`
+/// that the index doesn't record, one in the place of an `indexed` file too.
+fn but_repositories(checkout: &Path, indexed: &[Entry]) -> Result<Vec<u8>, VcsError> {
     let list = [
         "ls-files",
         "--others",
@@ -152,45 +154,14 @@ pub(super) fn repositories_inside(checkout: &Path) -> Result<Vec<Vec<u8>>, VcsEr
     ];
     let untracked = GitVcs::run_bytes_in(&list, checkout, &[], &[])?;
     let paths = untracked.split(|b| *b == 0);
+    let in_place = indexed.iter().filter(|entry| {
+        let at = checkout.join(&*String::from_utf8_lossy(&entry.path));
+        entry.mode != GITLINK && is_repository_folder(&at)
+    });
+    let in_place = in_place.map(|entry| entry.path.as_slice());
     let repositories = paths.filter_map(|path| path.strip_suffix(b"/"));
-    Ok(repositories.map(<[u8]>::to_vec).collect())
-}
-
-/// Whether one of two paths is the other or stands below it.
-pub(super) fn share_a_place(one: &[u8], other: &[u8]) -> bool {
-    let is_or_below = |path: &[u8], above: &[u8]| {
-        let rest = path.strip_prefix(above);
-        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(b"/"))
-    };
-    is_or_below(one, other) || is_or_below(other, one)
-}
-
-/// The repositories inside `checkout` as pathspecs that leave them out, each
-/// ended by NUL. One in the place of a path the commit or the index has is not
-/// among them: whoever keeps such a state writes that path next.
-fn repositories_apart(checkout: &Path, indexed: &[Entry]) -> Result<Vec<u8>, VcsError> {
-    let inside = repositories_inside(checkout)?;
-    if inside.is_empty() {
-        return Ok(Vec::new());
-    }
-    let committed = match GitVcs::ref_tip(checkout, "HEAD")? {
-        Some(_) => GitVcs::run_bytes_in(
-            &["ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"],
-            checkout,
-            &[],
-            &[],
-        )?,
-        None => Vec::new(),
-    };
-    let committed = committed.split(|b| *b == 0).filter(|path| !path.is_empty());
-    let indexed = indexed.iter().map(|entry| entry.path.as_slice());
-    let tracked: Vec<&[u8]> = committed.chain(indexed).collect();
-    let is_apart = |repository: &Vec<u8>| {
-        let mut tracked = tracked.iter();
-        !tracked.any(|path| share_a_place(path, repository))
-    };
-    let apart = inside.into_iter().filter(is_apart);
-    let left_out = apart.map(|path| [b":(top,exclude,literal)", path.as_slice(), b"\0"].concat());
+    let repositories = repositories.chain(in_place);
+    let left_out = repositories.map(|path| [b":(top,exclude,literal)", path, b"\0"].concat());
     Ok(left_out.flatten().collect())
 }
 
@@ -226,7 +197,7 @@ pub(super) fn snapshot_with(
             GitVcs::run_bytes_in(&args, checkout, &paths, &in_work)?;
         }
     }
-    let mut but_repositories = repositories_apart(checkout, &listed)?;
+    let mut but_repositories = but_repositories(checkout, &listed)?;
     let mut all = vec!["add", "-A"];
     if !but_repositories.is_empty() {
         all.extend(["--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"]);
@@ -860,7 +831,7 @@ mod tests {
     }
 
     #[test]
-    fn a_repository_without_a_commit_in_the_place_of_a_tracked_path_is_not_left_out() {
+    fn a_repository_in_the_place_of_a_tracked_file_leaves_what_the_index_has_of_it() {
         let places = [("a", "a", false), ("a", "a", true), ("a", "a/nest", false)];
         for (tracked, at, is_out_of_the_index) in places {
             let d = repo();
@@ -869,7 +840,11 @@ mod tests {
             }
             std::fs::remove_file(d.path().join(tracked)).unwrap();
             repository_inside(&d.path().join(at), false);
-            assert!(snapshot(d.path(), &[]).is_err(), "{at}");
+            let held = snapshot(d.path(), &[]).unwrap();
+            let held = git(d.path(), &["ls-tree", "-r", "--name-only", &held.working]);
+            let is_held = at == tracked && !is_out_of_the_index;
+            assert_eq!(held.lines().any(|path| path == tracked), is_held, "{at}");
+            assert!(!held.contains("nest"), "{held}");
         }
     }
 

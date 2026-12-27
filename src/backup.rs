@@ -117,6 +117,8 @@ pub enum LeftWhyOutput {
     /// The VCS does not compare the file with its entry, so its contents are
     /// not known to be kept.
     NotCompared,
+    /// A repository of its own stands in the file's place.
+    RepositoryThere,
 }
 
 /// A path a restore left as it stands.
@@ -797,6 +799,7 @@ pub fn run_restore(
                     why: match why {
                         crate::vcs::LeftWhy::ChangedSince => LeftWhyOutput::ChangedSince,
                         crate::vcs::LeftWhy::NotCompared => LeftWhyOutput::NotCompared,
+                        crate::vcs::LeftWhy::RepositoryThere => LeftWhyOutput::RepositoryThere,
                     },
                 })
                 .collect(),
@@ -822,6 +825,10 @@ pub fn run_restore(
             crate::vcs::LeftWhy::NotCompared => outln!(
                 "left {path}: the VCS does not compare this file with its entry, so its \
                  contents are not known to be kept"
+            ),
+            crate::vcs::LeftWhy::RepositoryThere => outln!(
+                "left {path}: a repository of its own stands there; move it out of the way to \
+                 have the file back"
             ),
         }
     }

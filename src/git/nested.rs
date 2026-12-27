@@ -1,9 +1,9 @@
 //! The stores inside a checkout, and what removing it takes with them.
 
-use super::{module_stores, store_path_in, subdirectories, topology, GitVcs};
+use super::{module_stores, store_path_in, subdirectories, topology, GitVcs, GITLINK};
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::{NestedGoes, NestedStore, VcsError};
-use std::collections::{HashSet, VecDeque};
+use crate::vcs::{CommitId, NestedGoes, NestedStore, RepositoryInTheWay, VcsError};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 pub(super) const JJ: &str = ".jj";
@@ -312,6 +312,88 @@ pub(super) fn repositories_in(checkout: &Path, itself_too: bool) -> Result<Vec<P
         pending.extend(below.into_iter().map(|name| within.join(name)));
     }
     Ok(found)
+}
+
+/// Every path of `checkout` whose file differs from what one of `commits` has
+/// there: what taking its files to each of them may write.
+pub(super) fn written_on_the_way<'a>(
+    checkout: &Path,
+    commits: impl IntoIterator<Item = &'a CommitId>,
+) -> Result<BTreeSet<String>, VcsError> {
+    let mut written = BTreeSet::new();
+    for commit in commits {
+        let differ = [
+            "diff",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            "--ignore-submodules=all",
+            commit.as_str(),
+        ];
+        let differ = GitVcs::run(differ, checkout)?;
+        written.extend(differ.split_terminator('\0').map(str::to_owned));
+    }
+    Ok(written)
+}
+
+/// A repository that writing or removing `written` in `checkout` would delete
+/// or write in: at or above such a path, or in the folder that stands there. An
+/// ignored one counts, and one that only the index records; a submodule that one
+/// of `commits` records there does not.
+pub(super) fn repository_in_the_way(
+    checkout: &Path,
+    written: &BTreeSet<String>,
+    commits: &[&CommitId],
+) -> Result<Option<RepositoryInTheWay>, VcsError> {
+    let is_folder = |at: &&Path| {
+        let there = checkout.join(at).symlink_metadata();
+        there.is_ok_and(|there| there.is_dir())
+    };
+    let is_submodule = |at: &Path| -> Result<bool, VcsError> {
+        let at = at.display().to_string();
+        for commit in commits {
+            let listed = ["ls-tree", "--full-tree", commit.as_str(), "--", &at];
+            if GitVcs::run(listed, checkout)?.starts_with(GITLINK) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    for path in written {
+        let mut down: Vec<&Path> = Path::new(path).ancestors().collect();
+        down.pop();
+        down.reverse();
+        let folders: Vec<&Path> = down.iter().copied().take_while(is_folder).collect();
+        let mut found: Vec<PathBuf> = folders.iter().map(PathBuf::from).collect();
+        found.retain(|at| holds_a_repository(&checkout.join(at)));
+        if folders.len() == down.len() {
+            for place in repositories_in(&checkout.join(path), true)? {
+                let (Place::Git(within) | Place::Jj(within)) = place;
+                found.push(Path::new(path).join(within));
+            }
+        }
+        for at in found {
+            if !is_submodule(&at)? {
+                let at = checkout.join(at);
+                let commits = GitVcs::run(["rev-list", "--all", "--max-count=1"], &at);
+                let has_commits =
+                    !at.join(".git").is_file() && commits.map_or(true, |listed| !listed.is_empty());
+                return Ok(Some(RepositoryInTheWay { at, has_commits }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Whether `at` itself, no link, is a folder with a repository's files.
+pub(super) fn is_repository_folder(at: &Path) -> bool {
+    at.symlink_metadata().is_ok_and(|there| there.is_dir()) && holds_a_repository(at)
+}
+
+fn holds_a_repository(files: &Path) -> bool {
+    let link = store_path_in(files);
+    let is_link = link.metadata().is_ok_and(|m| m.is_dir() || m.len() > 0);
+    is_link && is_repository(&link) || files.join(JJ).join("repo").exists()
 }
 
 /// Whether `link`, a `.git` entry, is more than an empty name: git reads past a

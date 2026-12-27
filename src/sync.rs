@@ -13237,7 +13237,9 @@ impl StoreRestore {
 fn line_blocks(line: &crate::vcs::RestoreLine) -> bool {
     use crate::vcs::RestoreLine as L;
     match line {
-        L::CannotSwitchBack { .. } | L::StoppedInTheWay { .. } => true,
+        L::CannotSwitchBack { .. } | L::StoppedInTheWay { .. } | L::RepositoryInTheWay { .. } => {
+            true
+        }
         L::SwitchBack { then, .. } | L::Cancel { then, .. } => line_blocks(then),
         _ => false,
     }
@@ -15412,6 +15414,13 @@ fn report_line(
                     dir.display()
                 ),
             ));
+            None
+        }
+        L::RepositoryInTheWay(repository) => {
+            tally.any_foreign = true;
+            eprintln!("  {label}: {repository}");
+            let choice = format!("move {} out of the way", repository.at.display());
+            tally.blocked.push((named.clone(), choice));
             None
         }
         L::Interrupted { operation, key } => {

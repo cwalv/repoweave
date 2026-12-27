@@ -76,6 +76,38 @@ pub(crate) enum RestoreStep {
     Nothing,
 }
 
+/// A repository of a person's that stands where files would be written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryInTheWay {
+    pub at: PathBuf,
+    pub has_commits: bool,
+}
+
+impl std::fmt::Display for RepositoryInTheWay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let lost = match self.has_commits {
+            true => "commits",
+            false => "files",
+        };
+        write!(
+            f,
+            "a repository of its own stands at {}, and its {lost} would be lost; it has to be moved \
+             out of the way first",
+            self.at.display()
+        )
+    }
+}
+
+impl From<RepositoryInTheWay> for super::VcsError {
+    fn from(repository: RepositoryInTheWay) -> Self {
+        Self::Failed {
+            what: format!("write over {}", repository.at.display()),
+            detail: repository.to_string(),
+            ran: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestoreLine {
     /// At its starting state already.
@@ -112,6 +144,8 @@ pub enum RestoreLine {
     StoppedInTheWay {
         stopped: StoppedKind,
     },
+    /// Abort moves nothing until the repository stands elsewhere.
+    RepositoryInTheWay(RepositoryInTheWay),
     /// At a tip neither the starting state nor the operation names: left.
     Foreign {
         at: Option<CommitId>,

@@ -382,6 +382,10 @@ fn backup_restore_corpus() -> Vec<(&'static str, Value)> {
                         path: "c.txt".to_owned(),
                         why: LeftWhyOutput::NotCompared,
                     },
+                    LeftPathOutput {
+                        path: "d.txt".to_owned(),
+                        why: LeftWhyOutput::RepositoryThere,
+                    },
                 ],
                 detached_at: None,
             }),

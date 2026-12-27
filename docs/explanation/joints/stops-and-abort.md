@@ -91,7 +91,9 @@ expires. This is the bar a single-repository reset sets: the VCS keeps the last 
 reset moved off, one deep. An operation's own commits and a commit made at a stop are
 kept alike, so nothing has to decide whose a tip is. Abort prints one line per repo it
 keeps something for, with the command that shows it; `rwv restore-point list` shows the slots
-and `rwv restore-point drop` drops one.
+and `rwv restore-point drop` drops one. A repository of your own inside a checkout is never
+kept: abort leaves it where it stands, and refuses, writing nothing, where it stands in the
+place of a file abort writes.
 
 **Planned whole.** Abort plans every write on both sides before making any. One blocked
 step (a branch gone or checked out elsewhere, a branch the landing moved in its

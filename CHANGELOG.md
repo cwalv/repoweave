@@ -119,22 +119,38 @@ Where an untracked folder in a repo was itself a git repository without a commit
 every time, until you moved the folder or made a commit in it. Everything else that
 keeps your edits in a restore point failed the same way: `rwv restore-point restore`,
 `rwv workweave delete --discard-uncommitted` over an empty one, `rwv doctor --fix`
-where it rewrites `rwv.toml`. They now come to their end, and the folder stays. Only
-where it stands in the place of a file that git tracks or that `rwv abort` brings back
-does it still have to be moved first.
+where it rewrites `rwv.toml`. They now come to their end. The folder stays, but for
+`rwv workweave delete`, which removes the whole checkout and names the folder.
 
 A repository of your own inside a repo, with or without a commit, is no longer part of
-a restore point, unless it stands in the place of a file that git tracks. One with a
-commit was in it by the id of that commit alone, and bringing it back made an empty
-folder; in such a place it still is.
+a restore point. One with a commit was in it by the id of that commit alone, and
+bringing it back made an empty folder.
 
-### Fixed: `rwv restore-point restore` deletes no repository that stands in its way
+### Fixed: a repository of yours that stands in the way of a file is never deleted
 
-Where you had cloned or run `git init` in a place that a restore point holds a file
-for, `rwv restore-point restore` deleted that repository with its commits, exit 0, and
-said nothing of it. It now refuses before it writes anything, exit 1, and names the
-repository to move out of the way. One that git ignores is not seen yet, and is still
-written over.
+Where you had cloned or run `git init` in a place that rwv writes a file to, three
+commands deleted that repository with its commits, exit 0, and said that what stood there
+was kept: `rwv abort`, `rwv restore-point restore` and
+`rwv doctor --fix --set-aside-edited-drift`. They now refuse before they write anything,
+exit 1, and name the repository to move out of the way first; an ignored one too, and one
+you had staged. The same holds when one of them is run again after it was killed. For
+`rwv abort` it holds for every repo of the operation: none is put back until the
+repository has moved.
+
+A repository you put in the place of a submodule that the operation dropped is still
+taken for that submodule by `rwv abort`.
+
+`rwv restore-point restore`, with `--whole` or no path named, says of a file it leaves
+because a repository of yours stands in its place that it is left.
+
+### Fixed: `rwv abort` comes to its end over a clone or a submodule you had staged
+
+Where a clone of yours was staged (`git add -A` does that), `rwv abort` stopped halfway
+with "could not lookup name for submodule", exit 1, and again every time. It now takes the
+clone out of what is staged and leaves its folder. A submodule you had just added kept its
+folder in some repos and lost it, edits included, in others; it now stays in all of them.
+Abort also stopped for good over a file whose edit was staged while the file itself was as
+committed.
 
 ## 0.28.4
 

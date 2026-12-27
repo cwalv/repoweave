@@ -97,6 +97,8 @@ pub enum LeftWhy {
     /// The VCS does not compare the file with its entry, so what the disk
     /// holds is not known to be kept.
     NotCompared,
+    /// A repository of its own stands in the file's place.
+    RepositoryThere,
 }
 
 /// What [`super::StoreOps::guard_backups`] says of one restore point.

@@ -91,6 +91,13 @@
           "enum": [
             "not-compared"
           ]
+        },
+        {
+          "description": "A repository of its own stands in the file's place.",
+          "type": "string",
+          "enum": [
+            "repository-there"
+          ]
         }
       ]
     }

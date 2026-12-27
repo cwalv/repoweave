@@ -313,7 +313,9 @@ that decide each target's line (`RestoreLine`):
   the tip and the edits in a whole-state backup first, then runs the VCS's cancel.
   A stop that is not the operation's, standing where no move is needed, is
   `LeaveStopped`; standing on a tip the operation wrote, it is
-  `StoppedInTheWay`, and abort moves nothing until the stop is ended. A foreign
+  `StoppedInTheWay`, and abort moves nothing until the stop is ended. A
+  repository of a person's at, above or below a path the line would write is
+  `RepositoryInTheWay`, and abort moves nothing until it stands elsewhere. A foreign
   line applies only where no own stop stands.
 - **Edits are kept first.** The backup keeps only what a line would lose: edits,
   or a tip the operation did not write. A move back from the operation's own tip

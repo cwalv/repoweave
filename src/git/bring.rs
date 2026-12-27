@@ -1163,8 +1163,13 @@ fn set_aside(at: At<'_>, plan: BringPlan, key: Option<&RecordKey>) -> Result<Bro
         plan.from.clone().expect("planned"),
         plan.target.clone().expect("planned"),
     );
+    let move_from = match is_ancestor(dir, &s, &t)? {
+        true => s.clone(),
+        false => t.clone(),
+    };
+    out_of_its_way(dir, &move_from, &t, &plan.writes)?;
     let mut kept = Vec::new();
-    if !is_ancestor(dir, &s, &t)? && !reached_by_a_branch(dir, &s)? {
+    if move_from != s && !reached_by_a_branch(dir, &s)? {
         kept.push(keep(at, &branch, &s, None)?);
     }
     let files_at = match (&plan.set_back, &now.standing) {
@@ -1196,11 +1201,6 @@ fn set_aside(at: At<'_>, plan: BringPlan, key: Option<&RecordKey>) -> Result<Bro
     };
     let backup = BackupWitness::written(at.store()?, entry);
     crate::test_pause::point("setaside-backup");
-    let move_from = if is_ancestor(dir, &s, &t)? {
-        s.clone()
-    } else {
-        t.clone()
-    };
     bracket.mark(Marker::new(
         Operation::SetAside,
         key.cloned(),
@@ -1247,6 +1247,22 @@ fn set_aside(at: At<'_>, plan: BringPlan, key: Option<&RecordKey>) -> Result<Bro
     };
     kept.push(backup);
     finish_call(at, bracket, key, outcome, &plan.seen, plan.writes, &kept)
+}
+
+/// Refuse a set-aside that takes the edits of `paths` out and moves from `s` to
+/// `t` over a repository.
+fn out_of_its_way(
+    dir: &Path,
+    s: &CommitId,
+    t: &CommitId,
+    paths: &[String],
+) -> Result<(), VcsError> {
+    let moved = changed_between(dir, s, t)?.into_iter();
+    let written = moved.chain(paths.iter().cloned()).collect();
+    match super::nested::repository_in_the_way(dir, &written, &[s, t])? {
+        Some(repository) => Err(repository.into()),
+        None => Ok(()),
+    }
 }
 
 fn reached_by_a_branch(dir: &Path, c: &CommitId) -> Result<bool, VcsError> {
@@ -2035,6 +2051,7 @@ fn resolve_set_aside(
         repo: dir.to_path_buf(),
         id: backup.to_owned(),
     })?;
+    out_of_its_way(dir, s, t, paths)?;
     let phase = marker.phase;
     let kept = if phase >= 1 && finish_paths_would_leave(dir, s, t, &changed_between(dir, s, t)?)? {
         keep_whole_state(at, marker)?

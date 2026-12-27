@@ -11,8 +11,9 @@ use super::backup::BackupRef;
 use super::bracket::{Bracket, Intent, Marker, Standpoint, WholeEnd};
 use super::bring::{bracket_failed, effect_between, At};
 use super::checkout_record::{self, CheckoutRecord, RecordBody, StoredHold};
+use super::nested::{is_repository_folder, repository_in_the_way};
 use super::whole_state::{self, Snapshot};
-use super::{GitVcs, Scratch};
+use super::{GitVcs, Scratch, GITLINK};
 use crate::vcs::{
     BackupGuard, BackupHeld, BackupHistoryEntry, BackupName, BackupPath, BackupRead, BackupReading,
     BackupRestore, BackupSource, BackupVersion, BackupWitness, CheckoutView, CommitId, Conflict,
@@ -669,20 +670,6 @@ fn conflicted_refused(what: &BackupRestore, now: &State, t: &State) -> Vec<Held>
         .collect()
 }
 
-/// An untracked repository that writing the files of `t` over those of `now`
-/// would write in or delete. A submodule's entry writes neither.
-fn repository_in_the_way(dir: &Path, now: &State, t: &State) -> Result<Option<String>, VcsError> {
-    let mut written = differing(&now.files, &t.files);
-    written.retain(|path| !matches!(t.files.get(path), Some((mode, _)) if mode == super::GITLINK));
-    let inside = whole_state::repositories_inside(dir)?;
-    let is_written_over = |repository: &&Vec<u8>| {
-        let mut written = written.iter();
-        written.any(|path| whole_state::share_a_place(path.as_bytes(), repository))
-    };
-    let found = inside.iter().find(is_written_over);
-    Ok(found.map(|path| String::from_utf8_lossy(path).into_owned()))
-}
-
 fn not_compared(dir: &Path, paths: &BTreeSet<String>) -> Result<BTreeSet<String>, VcsError> {
     if paths.is_empty() {
         return Ok(BTreeSet::new());
@@ -771,6 +758,30 @@ fn ran(out: &std::process::Output) -> Result<(), String> {
     } else {
         Err(String::from_utf8_lossy(&out.stderr).into_owned())
     }
+}
+
+/// Refuse a restore that takes the files `from` to `to`, those of `named` that
+/// `to` has among them, over a repository; where `to` has a submodule, only its
+/// folder is made.
+fn out_of_its_way(dir: &Path, from: &State, to: &State, named: &[String]) -> Result<(), VcsError> {
+    let mut written = differing(&from.files, &to.files);
+    written.extend(named.iter().filter(|p| to.files.contains_key(*p)).cloned());
+    written.retain(|path| to.files.get(path).is_none_or(|(mode, _)| mode != GITLINK));
+    match repository_in_the_way(dir, &written, &[])? {
+        Some(repository) => Err(repository.into()),
+        None => Ok(()),
+    }
+}
+
+/// Each file of `to` that `from` has alike, though a repository stands in its
+/// place: a snapshot reads past it, to the file last committed there.
+fn covered_by_repositories(dir: &Path, from: &State, to: &State) -> Vec<String> {
+    let alike = to.files.iter().filter(|(path, blob)| {
+        blob.0 != GITLINK
+            && from.files.get(*path) == Some(*blob)
+            && is_repository_folder(&dir.join(path))
+    });
+    alike.map(|(path, _)| path.clone()).collect()
 }
 
 /// W1: each file the restore writes, written only where it still holds what
@@ -1041,6 +1052,7 @@ fn steps(at: At<'_>, mut bracket: Bracket, marker: &Marker) -> Result<Wrote, Vcs
     let dir = at.dir;
     let kf = state_of_held(dir, &whole_state::read(dir, kept)?)?;
     let t = state_of_held(dir, &whole_state::read(dir, target)?)?;
+    out_of_its_way(dir, &kf, &t, &[])?;
     let mut out = Wrote::default();
     write_files(&mut bracket, &kf, &t, &mut out)?;
     bracket.reached(1)?;
@@ -1234,17 +1246,6 @@ pub(super) fn restore_backup(
     if !unresolved.is_empty() {
         return Err(bracket.refuse(Why::EditsHeld(unresolved), now_view));
     }
-    if let Some(repository) = repository_in_the_way(dir, &now, &t)? {
-        return Err(VcsError::Failed {
-            what: format!("restore {repository}"),
-            detail: format!(
-                "a git repository stands at {}, and it would be deleted. Move it out of the \
-                 way, then run this again",
-                dir.join(&repository).display()
-            ),
-            ran: false,
-        });
-    }
     let files_at = now_view.on.commit().cloned();
     let t_trees = {
         let scratch = Scratch::take(dir)?;
@@ -1257,6 +1258,18 @@ pub(super) fn restore_backup(
         whole_state::Beside::Nothing,
     )?
     .commit;
+    let (named, brings_every_file) = match &what {
+        BackupRestore::Paths { version, paths, .. } if *version == Version::Working => {
+            (paths.as_deref().unwrap_or_default(), paths.is_none())
+        }
+        BackupRestore::Paths { .. } => (&[][..], false),
+        BackupRestore::Whole => (&[][..], true),
+    };
+    out_of_its_way(dir, &now, &t, named)?;
+    let covered = match brings_every_file {
+        true => covered_by_repositories(dir, &now, &t),
+        false => Vec::new(),
+    };
     let source = match now_view.on.branch() {
         Some(b) => BackupSource::Branch(b.clone()),
         None => BackupSource::DetachedHead,
@@ -1299,7 +1312,9 @@ pub(super) fn restore_backup(
     );
     bracket.mark(marker.clone())?;
     crate::test_pause::point("restorebackup-marked");
-    let out = steps(at, bracket, &marker)?;
+    let mut out = steps(at, bracket, &marker)?;
+    let covered = covered.into_iter().map(|p| (p, LeftWhy::RepositoryThere));
+    out.left.extend(covered);
     restored(at, seen, out, kept)
 }
 

@@ -2142,14 +2142,17 @@ name it there, or name the primary's clone directly. Nothing was written.
 **Condition.** `rwv abort` planned its restore and something blocks the plan: a
 branch gone or checked out where abort may not move it, a landing's target that
 something other than the landing moved since, a
-commit the landing wrote in its target that another lock pins, or something
+commit the landing wrote in its target that another lock pins, a repository of
+your own standing where abort writes or removes a file, or something
 abort could not read. The verdict is the same whichever workspace of the op
 abort runs from.
 
 **Why.** Abort puts each ref back at its starting state, keeping first every tip
 and working copy it discards, in one slot per branch and per checkout. What
 it cannot move, or a target branch something other than the landing moved
-since, it refuses rather than move someone else's work under them.
+since, it refuses rather than move someone else's work under them. No restore
+point holds the commits of a repository inside a checkout, so abort never writes
+over one.
 
 Abort plans every step before it makes one, so the plan is blocked whole: a
 landing's target is restored whole or not at all, and one obstacle on either side

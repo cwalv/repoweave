@@ -103,6 +103,8 @@ Abort does not tell your work from the operation's, so an abort nobody disturbed
 
 A refusal moves and writes nothing: abort plans every step on both sides before it makes any, so one obstacle anywhere (a branch that is gone or checked out elsewhere, a branch the landing moved in its target, project or member, that something else moved since, another lock pinning what a landing wrote in its target, a manifest it cannot read) refuses the whole abort as `foreign-tip`, says `nothing is restored` (for a landing, `nothing of either side is restored`) and leaves `--continue` open.
 
+A repository of your own (a clone, or a folder you ran `git init` in) that stands where abort writes or removes a file refuses the whole abort too, an ignored or a staged one included: no restore point can hold its commits. The refusal names it; move it out of the way, then run `rwv abort` again. One exception: a repository you put in the place of a submodule that the operation's commits record, or dropped, counts as that submodule, and abort treats it as such, so move yours away first.
+
 ### Ending an operation whose record cannot be read
 
 If `rwv status` opens with `unreadable-op-record` and every verb that acts refuses with it, the operation record cannot be read whole: another release wrote it, or it was edited. If another release wrote it, that release resumes or aborts the operation. Otherwise run the command the refusal prints:
