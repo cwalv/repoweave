@@ -734,7 +734,7 @@ mod tests {
             source: IssueSource::integration("npm"),
             severity: Severity::Error,
             message: "lockfile mismatch".into(),
-            kind: IssueKind::ManagedFileDrift,
+            kind: IssueKind::ManagedFileDrift("lockfile".into()),
             safe_to_fix: true,
         }]);
         let integrations: Vec<&dyn Integration> = vec![&cargo, &npm];

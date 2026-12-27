@@ -496,6 +496,58 @@ fn a_part_a_person_marks_as_rwvs_is_kept_and_then_written() {
     assert!(git_in(weave.project(), &["show", &of_kept]).contains("mine-too"));
 }
 
+/// Without rwv's notes of what it wrote, a part no commit has is nobody's word.
+#[test]
+fn a_part_nobody_can_say_who_changed_stays_until_it_is_said() {
+    for (are_gone, is_committed_as_it_is) in [(false, false), (false, true), (true, false)] {
+        let weave = Weave::new();
+        let (file, from, to) = INSIDE[0];
+        let written = weave.on_disk(file);
+        git_in(weave.project(), &["rm", "-q", "--cached", file]);
+        common::commit_staged(weave.project(), "without it");
+        weave.run(&["doctor", "--fix"]);
+        weave.edit(file, from, to);
+        let changed = weave.on_disk(file);
+        let notes = weave.project().join(".rwv-owned-digests");
+        if are_gone {
+            std::fs::remove_file(notes).unwrap();
+        } else {
+            std::fs::write(notes, "{ not json").unwrap();
+            weave.done(&["materialize"]);
+        }
+
+        for args in [
+            &["doctor", "--fix"][..],
+            &["member", "set-role", APP, "fork"],
+        ] {
+            let said = common::cli::describe(&weave.run(args));
+            assert_eq!(weave.on_disk(file), changed, "{args:?}: {said}");
+            for word in [
+                "nobody can say",
+                "`tools/mine`",
+                "commit Cargo.toml as it is",
+            ] {
+                assert!(said.contains(word), "{args:?}: no {word} in {said}");
+            }
+            assert!(!said.contains("restore point"), "{args:?}: {said}");
+        }
+
+        if is_committed_as_it_is {
+            git_in(weave.project(), &["add", file]);
+            common::commit_staged(weave.project(), "as it is");
+        } else {
+            weave.edit(file, to, from);
+        }
+        let said = common::cli::describe(&weave.run(&["doctor", "--fix"]));
+        assert_eq!(weave.on_disk(file), written, "{said}");
+        if is_committed_as_it_is {
+            weave.edit(file, from, to);
+            let said = common::cli::describe(&weave.run(&["doctor", "--fix"]));
+            assert!(said.contains("because of a change of yours"), "{said}");
+        }
+    }
+}
+
 #[test]
 fn doctor_repairs_the_other_files_beside_a_change_inside_rwvs_part() {
     let weave = Weave::new();
@@ -531,6 +583,9 @@ fn lock_commit_brings_rwvs_part_along_once_the_manifest_is_the_committed_one_aga
         !said.contains("Cargo.toml (edited)"),
         "it's rwv's own: {said}"
     );
+    let line = "rwv's part of Cargo.toml, package.json is written anew, as rwv.toml has it";
+    assert!(said.contains(line), "{said}");
+    assert!(!weave.done(&["lock", "--commit"]).contains("written anew"));
     assert_eq!(weave.on_disk("Cargo.toml").trim(), before);
     assert_eq!(git_in(weave.project(), &["status", "--porcelain"]), "");
 }

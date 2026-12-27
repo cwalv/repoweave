@@ -745,7 +745,7 @@ mod tests {
 
         let issues = UvWorkspace.verify(&ctx).unwrap();
         assert_eq!(issues.len(), 1, "expected one finding, got: {issues:?}");
-        assert_eq!(issues[0].kind, IssueKind::ManagedFileDrift);
+        assert!(matches!(issues[0].kind, IssueKind::ManagedFileDrift(_)));
         assert!(issues[0].safe_to_fix, "the strip is the fix");
 
         UvWorkspace.activate(&ctx).unwrap();

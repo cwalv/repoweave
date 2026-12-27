@@ -3922,7 +3922,7 @@ impl IssueKindOutput {
         match kind {
             IssueKind::ToolMissing => Self::ToolMissing,
             IssueKind::ManagedFileMissing => Self::ManagedFileMissing,
-            IssueKind::ManagedFileDrift => Self::ManagedFileDrift,
+            IssueKind::ManagedFileDrift(_) => Self::ManagedFileDrift,
             IssueKind::ManagedFileUserHeld => Self::ManagedFileUserHeld,
             IssueKind::Surfacing => Self::Surfacing,
             IssueKind::ConfigRejected => Self::ConfigRejected,

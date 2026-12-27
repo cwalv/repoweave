@@ -299,7 +299,7 @@ pub enum IssueKind {
     ManagedFileMissing,
     /// On-disk owned content diverges from what `activate()` would write, or
     /// is no longer consumable by the tool that owns it.
-    ManagedFileDrift,
+    ManagedFileDrift(PathBuf),
     /// The owned key or region is present without rwv's ownership marker —
     /// the user holds the pen, and auto-repair would discard their content.
     ManagedFileUserHeld,
@@ -357,7 +357,7 @@ impl IssueKind {
         use IssueFixScope::{Never, PerFinding};
         match self {
             Self::ManagedFileMissing
-            | Self::ManagedFileDrift
+            | Self::ManagedFileDrift(_)
             | Self::Surfacing
             | Self::IntegrationFailed
             | Self::CoreFinding => PerFinding,

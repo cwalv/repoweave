@@ -143,7 +143,7 @@ fn verify_states_reach_issue_kind_intact() {
         remedy,
     );
     assert_eq!(drift.len(), 1);
-    assert_eq!(drift[0].kind, IssueKind::ManagedFileDrift);
+    assert!(matches!(drift[0].kind, IssueKind::ManagedFileDrift(_)));
 
     // CLEAN produces nothing at all.
     let clean = drift_issues(

@@ -552,7 +552,7 @@ mod tests {
 
         let issues = PnpmWorkspaces.verify(&ctx).unwrap();
         assert_eq!(issues.len(), 1, "expected one finding, got: {issues:?}");
-        assert_eq!(issues[0].kind, IssueKind::ManagedFileDrift);
+        assert!(matches!(issues[0].kind, IssueKind::ManagedFileDrift(_)));
         assert!(issues[0].safe_to_fix, "the strip is the fix");
 
         PnpmWorkspaces.activate(&ctx).unwrap();
@@ -592,7 +592,7 @@ mod tests {
 
         let issues = PnpmWorkspaces.verify(&ctx).unwrap();
         assert_eq!(issues.len(), 1, "{issues:?}");
-        assert_eq!(issues[0].kind, IssueKind::ManagedFileDrift);
+        assert!(matches!(issues[0].kind, IssueKind::ManagedFileDrift(_)));
         assert!(issues[0].safe_to_fix);
 
         PnpmWorkspaces.activate(&ctx).unwrap();

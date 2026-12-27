@@ -1972,7 +1972,7 @@ pub fn drift_issues(
             crate::workspace::rwv_line(workspace, "doctor --fix")
         )
         .into(),
-        kind: IssueKind::ManagedFileDrift,
+        kind: IssueKind::ManagedFileDrift(path.to_owned()),
         safe_to_fix: true,
     }]
 }
@@ -2037,7 +2037,7 @@ pub fn orphaned_region_issues<D: ManagedDoc>(
             crate::workspace::rwv_line(workspace, "doctor --fix")
         )
         .into(),
-        kind: IssueKind::ManagedFileDrift,
+        kind: IssueKind::ManagedFileDrift(path.to_owned()),
         safe_to_fix: true,
     }]
 }
@@ -2068,7 +2068,7 @@ pub fn fully_owned_drift_issue(workspace: &Path, name: &str, path: &Path, detail
             crate::workspace::rwv_line(workspace, "doctor --fix")
         )
         .into(),
-        kind: IssueKind::ManagedFileDrift,
+        kind: IssueKind::ManagedFileDrift(path.to_owned()),
         safe_to_fix: true,
     }
 }
@@ -3352,7 +3352,7 @@ replace example.com/legacy => ./vendor/legacy
             let path = write(&tmp, "[workspace]\n# managed by rwv\nmembers = [\"a\"]\n");
             let issues = orphaned(&path);
             assert_eq!(issues.len(), 1, "expected one finding, got: {issues:?}");
-            assert_eq!(issues[0].kind, IssueKind::ManagedFileDrift);
+            assert!(matches!(issues[0].kind, IssueKind::ManagedFileDrift(_)));
             assert!(
                 issues[0].safe_to_fix,
                 "the strip is the fix, so the finding must route to --fix"

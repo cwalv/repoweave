@@ -44,13 +44,16 @@ part `rwv` writes of a file, was written over by the next command that changes `
 and by `rwv doctor --fix`, without a word. It stays now while it is uncommitted. The
 command goes on with everything else and names the line, and the members that are not in
 the file because of it; the committed file gets `rwv`'s part without your line. Where you
-mark a part as `rwv`'s yourself, what stood there is kept as a restore point first.
+mark a part as `rwv`'s yourself, what stood there is kept as a restore point first. Where
+`rwv` has no notes of what it wrote, because they were deleted or did not read, it says
+that nobody can say whose the change is, and leaves it until you commit the file as it is
+or take the line out.
 
 ### Fixed: `rwv lock --commit` puts right a file left behind by a hand edit
 
 A command run beside a hand edit of `rwv.toml` writes `Cargo.toml` and the like for the
 edited `rwv.toml`. With the edit taken back, `rwv lock --commit` left them that way and
-called them your edits. It writes them for the `rwv.toml` it commits now.
+called them your edits. It writes them for the `rwv.toml` it commits now, and says so.
 
 ### Fixed: `rwv lock` after a landing no longer stops the next one on Windows
 

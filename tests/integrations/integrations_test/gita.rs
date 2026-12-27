@@ -445,7 +445,7 @@ fn verify_reports_a_csv_rwv_would_not_author_as_drift() {
 
     let issues = Gita.verify(&ctx).unwrap();
     assert_eq!(issues.len(), 1, "only the rewritten CSV drifts: {issues:?}");
-    assert_eq!(issues[0].kind, IssueKind::ManagedFileDrift);
+    assert!(matches!(issues[0].kind, IssueKind::ManagedFileDrift(_)));
     assert!(issues[0].safe_to_fix);
     assert!(issues[0].message.to_string().contains("groups.csv"));
     assert!(issues[0].message.to_string().contains("rwv doctor --fix"));

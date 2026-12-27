@@ -329,9 +329,10 @@ pub(crate) struct OwnTexts {
     /// Files written whole, by their path in the project.
     #[serde(default)]
     pub(crate) files: BTreeMap<String, String>,
-    /// The part each integration has of a file a person edits too.
+    /// The part each integration has of a file a person edits too; none where
+    /// it was there when a ledger that didn't read was made anew.
     #[serde(default)]
-    pub(crate) regions: BTreeMap<String, BTreeMap<String, String>>,
+    pub(crate) regions: BTreeMap<String, BTreeMap<String, Option<String>>>,
     #[serde(default)]
     pub(crate) pins: BTreeMap<RepoPath, PinWritten>,
     /// What was copied into a workweave, by its path from the root.
@@ -1131,7 +1132,7 @@ pub fn forget_owned_digest(dir: &Path, file_name: &str) -> anyhow::Result<()> {
 /// `own` is what the new one says of rwv's own writes.
 pub(crate) fn reset_unreadable_ledger(
     dir: &Path,
-    own: impl FnOnce() -> OwnTexts,
+    own: impl FnOnce() -> anyhow::Result<OwnTexts>,
 ) -> anyhow::Result<Option<LedgerFault>> {
     match unreadable_ledger(dir) {
         None => return Ok(None),
@@ -1147,7 +1148,7 @@ pub(crate) fn reset_unreadable_ledger(
                 return Err(unreadable_refusal(dir, fault))
             }
             Some(_) => {
-                let last_wrote = own();
+                let last_wrote = own()?;
                 let ledger = Ledger {
                     last_wrote,
                     ..Ledger::default()
@@ -1411,7 +1412,7 @@ pub fn fully_owned_digest_mismatch_issue(name: &str, path: &Path) -> Issue {
             path.display()
         )
         .into(),
-        kind: IssueKind::ManagedFileDrift,
+        kind: IssueKind::ManagedFileDrift(path.to_owned()),
         safe_to_fix: false,
     }
 }
@@ -1598,7 +1599,7 @@ mod tests {
         refused(stamp_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap_err());
         refused(surfaced_links(tmp.path()).unwrap_err());
         assert!(unreadable_ledger(tmp.path()).is_some_and(|fault| fault.newer));
-        refused(reset_unreadable_ledger(tmp.path(), OwnTexts::default).unwrap_err());
+        refused(reset_unreadable_ledger(tmp.path(), || Ok(OwnTexts::default())).unwrap_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
     }
 
@@ -1610,7 +1611,7 @@ mod tests {
         std::fs::write(&path, flat).unwrap();
         assert!(unreadable_ledger(tmp.path())
             .is_some_and(|fault| !fault.newer && fault.earlier.is_some()));
-        let refused = reset_unreadable_ledger(tmp.path(), OwnTexts::default).unwrap_err();
+        let refused = reset_unreadable_ledger(tmp.path(), || Ok(OwnTexts::default())).unwrap_err();
         assert_eq!(
             crate::refusal::kind_of(&refused),
             Some(RefusalKind::Unmigrated),
@@ -1639,9 +1640,11 @@ mod tests {
         refused(stamp_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap_err());
         refused(surfaced_links(tmp.path()).unwrap_err());
         assert!(unreadable_ledger(tmp.path()).is_some());
-        assert!(reset_unreadable_ledger(tmp.path(), OwnTexts::default)
-            .unwrap()
-            .is_some());
+        assert!(
+            reset_unreadable_ledger(tmp.path(), || Ok(OwnTexts::default()))
+                .unwrap()
+                .is_some()
+        );
         assert_eq!(unreadable_ledger(tmp.path()), None);
         stamp_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap();
         assert_eq!(

@@ -1177,7 +1177,7 @@ pub fn issue_corpus() -> Vec<Issue> {
     [
         IssueKind::ToolMissing,
         IssueKind::ManagedFileMissing,
-        IssueKind::ManagedFileDrift,
+        IssueKind::ManagedFileDrift(path("/ws/projects/proj/go.work")),
         IssueKind::ManagedFileUserHeld,
         IssueKind::Surfacing,
         IssueKind::ConfigRejected,
@@ -1217,7 +1217,7 @@ pub fn issue_kind_token(kind: &IssueKind) -> String {
     match kind {
         IssueKind::ToolMissing
         | IssueKind::ManagedFileMissing
-        | IssueKind::ManagedFileDrift
+        | IssueKind::ManagedFileDrift(_)
         | IssueKind::ManagedFileUserHeld
         | IssueKind::Surfacing
         | IssueKind::ConfigRejected

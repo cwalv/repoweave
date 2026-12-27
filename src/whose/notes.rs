@@ -26,7 +26,7 @@ impl OwnTexts {
                 region: Region::Managed(integration),
             }) => {
                 let of_file = self.regions.entry(file.path.clone()).or_default();
-                of_file.insert(integration.clone(), digest);
+                of_file.insert(integration.clone(), Some(digest));
             }
             Written::Region(_) => {}
         }
@@ -34,8 +34,10 @@ impl OwnTexts {
 }
 
 /// What notes made in the place of ones that didn't read say: of each pin that
-/// no commit has, that nobody knows who set it.
-pub(crate) fn made_anew(dir: &Path) -> OwnTexts {
+/// no commit has, that nobody knows who set it, and of each part of a file, that
+/// nobody knows who wrote it.
+pub(crate) fn made_anew(files: &ProjectFiles) -> anyhow::Result<OwnTexts> {
+    let dir = files.at().0.as_path();
     let views = crate::views::Views::new();
     let vcs = crate::vcs::project_vcs();
     let committed = crate::repin::pins_of(crate::lock::committed_lock(&*vcs, &views, dir).as_ref());
@@ -47,10 +49,17 @@ pub(crate) fn made_anew(dir: &Path) -> OwnTexts {
             (member, PinWritten { pin, over, set_by })
         })
         .filter(|(_, noted)| noted.over.as_ref() != Some(&noted.pin));
-    OwnTexts {
+    let mut own = OwnTexts {
         pins: pins.collect(),
         ..OwnTexts::default()
+    };
+    for (path, integration) in files.standing_parts()? {
+        own.regions
+            .entry(path)
+            .or_default()
+            .insert(integration, None);
     }
+    Ok(own)
 }
 
 /// The integrations have just written what they write themselves, but for the
@@ -104,14 +113,17 @@ impl<'a> Window<'a> {
         Ok(Self { files, before })
     }
 
-    pub(crate) fn close(self) -> anyhow::Result<()> {
+    /// Returns the files that differ.
+    pub(crate) fn close(self) -> anyhow::Result<BTreeSet<String>> {
         let mut written = self.files.standing()?;
         written.retain(|of, digest| self.before.get(of) != Some(digest));
         edit_own_texts(&self.files.at().0, |own| {
             for (of, digest) in &written {
                 own.put(of, digest.to_record());
             }
-        })
+        })?;
+        let files = written.into_keys().map(|of| of.path().path.clone());
+        Ok(files.collect())
     }
 }
 

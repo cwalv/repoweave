@@ -27,6 +27,7 @@ pub(crate) struct PartLeft {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Why {
     Changed(LinesApart),
+    NoNotes(LinesApart),
     NobodyCanSay(String),
 }
 
@@ -56,6 +57,12 @@ impl PartLeft {
             Why::Changed(lines) => format!(
                 "{stands}, because of a change of yours there{lines}; take it out of that part, \
                  then run `{write}`"
+            ),
+            Why::NoNotes(lines) => format!(
+                "{stands}, for rwv has no notes of what it last wrote there, and nobody can say \
+                 whether you changed something{lines}; take out what isn't rwv's, or commit {} \
+                 as it is, then run `{write}`",
+                self.path()
             ),
             Why::NobodyCanSay(why) => {
                 format!("{stands}, for nobody can say whether you changed something there: {why}")
@@ -155,13 +162,14 @@ pub(crate) fn changed(
 ) -> anyhow::Result<Changed> {
     let mut asked = BTreeMap::new();
     let noted = own_texts(&files.at().0)?.regions;
+    let has_notes = crate::owned_state::ledger_path(&files.at().0).exists();
     for (of, stands) in files.standing()? {
         let Written::Region(at) = of else { continue };
         let Region::Managed(integration) = &at.region else {
             continue;
         };
         let of_file = noted.get(&at.file.path);
-        let last = of_file.and_then(|of_file| of_file.get(integration));
+        let last = of_file.and_then(|of_file| of_file.get(integration)?.as_ref());
         if last.map(Digest::recorded).as_ref() != Some(&stands) {
             asked.insert(at, stands);
         }
@@ -184,7 +192,11 @@ pub(crate) fn changed(
     let mut words = Words::default();
     for region in asked.into_keys() {
         let path = &region.file.path;
-        if is_repository && !noted.contains_key(path) && !files.has_committed_part(path)? {
+        if is_repository
+            && has_notes
+            && !noted.contains_key(path)
+            && !files.has_committed_part(path)?
+        {
             words.regions.insert(region.clone());
         }
         let of = Written::Region(region.clone());
@@ -193,35 +205,39 @@ pub(crate) fn changed(
         changes.push(Change::Region(region, RegionDeed::WritesOver));
     }
     let verdicts = judge(&facts, &changes, &words);
+    let is_noted = |at: &RegionAt| {
+        let mut of_file = noted.get(&at.file.path).into_iter().flatten();
+        !of_file.any(|(of, last)| last.is_none() && at.region == Region::Managed(of.clone()))
+    };
     let mut changed = Changed::default();
     for (change, verdict) in changes.into_iter().zip(verdicts) {
         let Change::Region(at, _) = change else {
             continue;
         };
+        let texts = files.texts_of(&at.file.path)?;
+        let [stands, would, committed] = texts.map(|text| text.unwrap_or_default());
+        let lines = || LinesApart::of(&stands, &[&would, &committed]);
         let why = match verdict {
             Verdict::Held { by, .. } if by.iter().any(|by| matches!(by, Hold::PlaceOf(_))) => {
-                Some("the project's folder leads to one of another workspace".to_owned())
+                let why = "the project's folder leads to one of another workspace";
+                Why::NobodyCanSay(why.to_owned())
             }
-            Verdict::Held { .. } => None,
-            Verdict::Unknown(unknown) => Some(doubts(&unknown)),
+            Verdict::Held { .. } if has_notes => Why::Changed(lines()),
+            Verdict::Unknown(unknown) if is_noted(&at) => Why::NobodyCanSay(doubts(&unknown)),
+            Verdict::Held { .. } | Verdict::Unknown(_) => Why::NoNotes(lines()),
             Verdict::Keep { .. } if words.regions.contains(&at) => {
                 changed.handed_over.push(at);
                 continue;
             }
             _ => continue,
         };
-        let texts = files.texts_of(&at.file.path)?;
-        let [stands, would, committed] = texts.map(|text| text.unwrap_or_default());
         let members = files.members().filter(|member| {
             let is_named = |text: &str| names(text, member);
             is_named(&would) && !is_named(&stands)
         });
         changed.left.push(PartLeft {
             not_in_it: members.cloned().collect(),
-            why: match why {
-                Some(why) => Why::NobodyCanSay(why),
-                None => Why::Changed(LinesApart::of(&stands, &[&would, &committed])),
-            },
+            why,
             at,
         });
     }

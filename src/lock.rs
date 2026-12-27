@@ -403,17 +403,22 @@ fn parts_brought_along(
     let named = differing.values().copied().collect();
     let written = crate::activate::author_parts(root, files.project(), manifest, &named);
     views.wrote_files(dir);
-    match written.and_then(|()| own_parts(vcs, views, dir, files)) {
+    let parts = |paths: Vec<&str>| format!("rwv's part of {}", paths.join(", "));
+    let own = written.and_then(|written| {
+        if !written.is_empty() {
+            let written = parts(written.iter().map(String::as_str).collect());
+            eprintln!("{written} is written anew, as rwv.toml has it");
+        }
+        own_parts(vcs, views, dir, files)
+    });
+    match own {
         Ok(mut own) => {
             own.retain(|own| differing.contains_key(&own.path));
             Ok(own)
         }
         Err(e) => {
-            let paths: Vec<&str> = differing.keys().map(String::as_str).collect();
-            eprintln!(
-                "[warning] core: rwv's part of {} could not be written anew: {e:#}",
-                paths.join(", ")
-            );
+            let left = parts(differing.keys().map(String::as_str).collect());
+            eprintln!("[warning] core: {left} could not be written anew: {e:#}");
             Ok(Vec::new())
         }
     }

@@ -309,7 +309,7 @@ fn issue_creation_with_warning_severity() {
         source: IssueSource::integration("npm"),
         severity: Severity::Warning,
         message: "outdated lockfile".into(),
-        kind: IssueKind::ManagedFileDrift,
+        kind: IssueKind::ManagedFileDrift("package-lock.json".into()),
         safe_to_fix: true,
     };
     assert_eq!(issue.source, IssueSource::integration("npm"));

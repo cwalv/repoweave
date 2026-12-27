@@ -608,10 +608,14 @@ impl<'a> ProjectFiles<'a> {
             }
             Written::Region(at) if at.file.checkout == self.at => match &at.region {
                 Region::Pin(member) => return self.pin_last_written(member),
-                Region::Managed(integration) => own_texts(&self.at.0)?
-                    .regions
-                    .get_mut(&at.file.path)
-                    .and_then(|of_file| of_file.remove(integration)),
+                Region::Managed(integration) => {
+                    let mut noted = own_texts(&self.at.0)?.regions;
+                    let of_file = noted.get_mut(&at.file.path);
+                    match of_file.and_then(|of_file| of_file.remove(integration)) {
+                        Some(None) => return Err(made_anew()),
+                        noted => noted.flatten(),
+                    }
+                }
             },
             _ => None,
         };
@@ -640,10 +644,7 @@ impl<'a> ProjectFiles<'a> {
                         PinSetBy::Rwv => {
                             Ok(LastWrote::Content(Digest::of(&serde_json::to_vec(&pin)?)))
                         }
-                        PinSetBy::Unknown => Err(crate::untokened!(
-                            EnvironmentPassthrough,
-                            "what rwv noted of it could not be read, and was made anew since"
-                        )),
+                        PinSetBy::Unknown => Err(made_anew()),
                     }
                 }
                 _ => {}
@@ -715,6 +716,19 @@ impl<'a> ProjectFiles<'a> {
             }
         }
         Ok(standing)
+    }
+
+    /// The parts of [`Self::standing`], each with its integration.
+    pub(super) fn standing_parts(&self) -> anyhow::Result<Vec<(String, String)>> {
+        let standing = self.standing()?.into_keys();
+        let parts = standing.filter_map(|of| match of {
+            Written::Region(RegionAt {
+                file,
+                region: Region::Managed(integration),
+            }) => Some((file.path, integration)),
+            _ => None,
+        });
+        Ok(parts.collect())
     }
 
     /// Who the pin is from by the commits that set it.
@@ -987,6 +1001,13 @@ fn left_of(all: &Value, part: &Value) -> Option<Value> {
         _ => all.clone(),
     };
     Some(left)
+}
+
+fn made_anew() -> anyhow::Error {
+    crate::untokened!(
+        EnvironmentPassthrough,
+        "what rwv noted of it could not be read, and was made anew since"
+    )
 }
 
 #[cfg(test)]

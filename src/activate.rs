@@ -198,13 +198,13 @@ pub(crate) fn author_integration_files(root: &Path, project: &ProjectName) -> an
 }
 
 /// Have the `integrations` named write their part of the files they share with
-/// a person, and no other integration anything.
+/// a person, and no other integration anything. Returns the files it changed.
 pub(crate) fn author_parts(
     root: &Path,
     project: &ProjectName,
     manifest: &Manifest,
     named: &BTreeSet<&str>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<BTreeSet<String>> {
     let session = WorkspaceSession::new(root);
     let builtin = builtin_integrations();
     let integrations = builtin.iter().map(|b| b.as_ref());
@@ -313,8 +313,13 @@ pub(crate) fn told_from_a_persons(
     project: &ProjectName,
     manifest: &Manifest,
 ) -> Vec<Issue> {
-    let is_drift = |issue: &Issue| issue.kind == IssueKind::ManagedFileDrift && issue.safe_to_fix;
-    if !findings.iter().any(is_drift) {
+    fn drifted(issue: &Issue) -> Option<&Path> {
+        match &issue.kind {
+            IssueKind::ManagedFileDrift(file) if issue.safe_to_fix => Some(file),
+            _ => None,
+        }
+    }
+    if findings.iter().all(|issue| drifted(issue).is_none()) {
         return findings;
     }
     let (session, vcs) = (WorkspaceSession::new(root), crate::vcs::project_vcs());
@@ -326,14 +331,8 @@ pub(crate) fn told_from_a_persons(
     let told = findings.into_iter().map(|issue| {
         let source = issue.source.to_string();
         let of_it = left.iter().find(|left| {
-            let file = crate::path_spelling::native_relative(left.path());
-            let file = file.display().to_string();
-            is_drift(&issue)
-                && left.integration() == source
-                && issue
-                    .message
-                    .to_string()
-                    .contains(&format!("{}{file}", std::path::MAIN_SEPARATOR))
+            let part = crate::path_spelling::native_relative(left.path());
+            left.integration() == source && drifted(&issue).is_some_and(|file| file.ends_with(part))
         });
         match of_it {
             Some(left) => Issue {
@@ -441,8 +440,13 @@ struct RebuiltLedger(Option<std::path::PathBuf>);
 /// anything reads it; every other verb refuses over it.
 fn rebuild_unreadable_ledger(root: &Path, project: &ProjectName) -> anyhow::Result<RebuiltLedger> {
     let dir = project_dir(root, project);
-    let Some(error) = reset_unreadable_ledger(&dir, || crate::whose::notes::made_anew(&dir))?
-    else {
+    let made_anew = || {
+        let manifest = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
+        let (session, vcs) = (WorkspaceSession::new(root), crate::vcs::project_vcs());
+        let files = ProjectFiles::new(vcs.as_ref(), &session, project, &manifest, &manifest);
+        crate::whose::notes::made_anew(&files)
+    };
+    let Some(error) = reset_unreadable_ledger(&dir, made_anew)? else {
         return Ok(RebuiltLedger(None));
     };
     eprintln!(
