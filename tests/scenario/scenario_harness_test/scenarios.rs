@@ -32526,7 +32526,7 @@ pub fn a_fix_is_not_carried_off_the_replayed_tip(
             .may_rewind(&[Repo::Lib])
             .claim(Claim::OutputContains(left))
             .claim(Claim::OutputContains(
-                "projects/proj: 'proj--w' restored to ",
+                "restore point proj--w/aborted ('proj--w' restored to ",
             ))
             .claim(Claim::Lacks {
                 at: ww("w"),

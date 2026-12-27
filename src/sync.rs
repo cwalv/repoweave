@@ -13250,7 +13250,7 @@ fn restore_left_branch(views: &crate::views::Views, line_at: &LineAt, tally: &mu
         }
         let said = format!("'{branch}' restored to {}", left.saved.short());
         let kept = restored.kept.iter().map(|kept| &kept.backup().name);
-        eprintln!("{}", kept_line(at, &said, &kept.collect::<Vec<_>>()));
+        outln!("{}", kept_line(at, &said, &kept.collect::<Vec<_>>()));
         Ok(None)
     })();
     match restored {
@@ -13700,9 +13700,7 @@ fn plan_in_place_as_ref(
     let read = views.store_handle(&*vcs, &dir).and_then(|store| {
         let saved = views
             .store(&*vcs, &dir)?
-            .ref_savepoints(key)
-            .into_iter()
-            .find(|saved| saved.branch == branch)
+            .saved_ref(key, &branch)
             .map(|saved| saved.at);
         Ok((store, saved))
     });

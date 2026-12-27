@@ -2033,10 +2033,13 @@ fn merge_in_and_abort(ws: &common::PushWorkspace, at_the_stop: &[&[&str]]) {
     }
     let (aborted, said) = run(&["abort"]);
     assert!(aborted, "{said}");
-    let log = ["log", "-g", "-2", "--format=%gs", "x"];
+    let in_a = |args: &[&str]| common::git_in(ws.workspace.join("local/org/a"), args);
     assert_eq!(
-        common::git_in(ws.workspace.join("local/org/a"), &log),
-        "rwv: restored\nrwv: concluded",
+        [
+            in_a(&["log", "-g", "--format=%gs", "x@{1}", "-1"]),
+            in_a(&["log", "--format=%s", "x", "-1"])
+        ],
+        ["rwv: concluded", "reworded"],
         "fixture: the first member merged and the abort took it back"
     );
 }
