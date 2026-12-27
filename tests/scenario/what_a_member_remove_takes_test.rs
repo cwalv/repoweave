@@ -208,6 +208,24 @@ fn a_commit_on_a_tag_of_a_branchs_name_is_still_the_branchs() {
     assert_eq!(weave.git(&clone, &["rev-parse", "refs/heads/main"]), made);
 }
 
+#[test]
+fn who_commits_in_a_clone_goes_with_it_named_and_any_other_setting_holds_by_name() {
+    let weave = Weave::new();
+    let sub = with_a_submodule(&weave);
+    let clone = removed(&weave);
+    weave.git(&clone, &["config", "user.name", "Ada Lovelace"]);
+    weave.git(&sub, &["config", "user.email", "ada@example.org"]);
+    weave.git(&clone, &["config", "http.extraHeader", "a secret"]);
+    let at = common::under(&weave.root, APP);
+    let told = remove(&weave, &weave.root);
+    told.is(3, &["set up with 1 setting (http.extraheader)"]);
+    told.says_none_of(&["a secret", "Ada", "ada@"]);
+    assert!(at.exists());
+    weave.git(&clone, &["config", "--unset", "http.extraHeader"]);
+    let told = goes(&weave, &weave.root);
+    told.is(0, &["user.name=Ada Lovelace", "user.email=ada@example.org"]);
+}
+
 /// Its message is a text somebody wrote.
 #[test]
 fn a_tag_with_a_message_holds_a_clone_until_a_remote_has_that_very_tag() {

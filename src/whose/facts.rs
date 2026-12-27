@@ -769,8 +769,11 @@ impl Fact for EverOurs {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OwnInStore {
     pub hooks: Vec<String>,
+    /// By name alone: a value can be a password.
     pub config: Vec<String>,
     pub excludes: Vec<String>,
+    /// Who commits there, as `user.name=<name>`: easily typed again.
+    pub identity: Vec<String>,
 }
 
 impl Fact for OwnInStore {

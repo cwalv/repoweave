@@ -272,15 +272,20 @@ pub(super) fn own_in_store(store: &Path) -> Result<OwnInStore, VcsError> {
     let excludes = text_of(&store.join("info").join("exclude"))?.unwrap_or_default();
     let lines = excludes.lines().map(str::trim);
     let excludes = lines.filter(|line| !line.is_empty() && !line.starts_with('#'));
+    let (config, identity) = own_settings(store)?;
     Ok(OwnInStore {
         hooks,
-        config: own_settings(store)?,
+        config,
+        identity,
         excludes: excludes.map(str::to_owned).collect(),
     })
 }
 
-fn own_settings(store: &Path) -> Result<Vec<String>, VcsError> {
+/// The names of the settings a person made, and those that say who they are
+/// with their values.
+fn own_settings(store: &Path) -> Result<(Vec<String>, Vec<String>), VcsError> {
     let mut own = BTreeSet::new();
+    let mut identity = Vec::new();
     let of_rwv = answered(
         &["config", "--default=", "--get", PROJECT_URL_REMOTE_KEY],
         store,
@@ -292,10 +297,15 @@ fn own_settings(store: &Path) -> Result<Vec<String>, VcsError> {
         if metadata_of(&at)?.is_none() {
             continue;
         }
-        let args = ["config", "--file", file, "--no-includes", "--name-only"];
+        let args = ["config", "--file", file, "--no-includes"];
         let listing = answered(&[&args[..], &["-z", "--list"]].concat(), store)?;
-        for key in listing.split(|b| *b == 0).filter(|key| !key.is_empty()) {
-            let key = String::from_utf8_lossy(key).into_owned();
+        for entry in listing.split(|b| *b == 0).filter(|key| !key.is_empty()) {
+            let entry = String::from_utf8_lossy(entry);
+            let (key, value) = entry.split_once('\n').unwrap_or((&entry, ""));
+            if ["user.name", "user.email"].contains(&key) {
+                identity.push(format!("{key}={value}"));
+                continue;
+            }
             let of_a_remote = key
                 .strip_prefix("remote.")
                 .and_then(|rest| rest.rsplit_once('.'));
@@ -313,16 +323,16 @@ fn own_settings(store: &Path) -> Result<Vec<String>, VcsError> {
                         "rwv.",
                         &merge_driver,
                     ];
-                    GITS_OWN.contains(&key.as_str())
+                    GITS_OWN.contains(&key)
                         || prefixes.iter().any(|prefix| key.starts_with(prefix))
                 }
             };
             if !is_made {
-                own.insert(key);
+                own.insert(key.to_owned());
             }
         }
     }
-    Ok(own.into_iter().collect())
+    Ok((own.into_iter().collect(), identity))
 }
 
 pub(super) fn borrows_from(borrower: &Path, lender: &Path) -> Result<bool, VcsError> {

@@ -373,5 +373,9 @@ fn set_up(own: &OwnInStore) -> Vec<String> {
         (!names.is_empty())
             .then(|| format!("{} ({})", counted(names.len(), kind), first_few(names)))
     };
-    all.into_iter().filter_map(one).collect()
+    let own_identity = own.identity.iter().cloned();
+    all.into_iter()
+        .filter_map(one)
+        .chain(own_identity)
+        .collect()
 }

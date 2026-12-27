@@ -625,10 +625,16 @@ impl List<'_> {
         self.working_tree_goes(found, folder, home, leaving, word);
         match self.facts.own_in_store.of(store) {
             Ok(own) if *own == OwnInStore::default() => {}
-            Ok(own) if leaving == Leaving::WithItsWorkweave => {
-                found.named.push(Noted::OwnInStoreGoes(own.clone()));
+            Ok(own) => {
+                let holds = OwnInStore {
+                    identity: Vec::new(),
+                    ..own.clone()
+                };
+                match leaving == Leaving::WithItsWorkweave || holds == OwnInStore::default() {
+                    true => found.named.push(Noted::OwnInStoreGoes(own.clone())),
+                    false => found.held.push(Hold::OwnInStore(holds)),
+                }
             }
-            Ok(own) => found.held.push(Hold::OwnInStore(own.clone())),
             Err(unread) => found.unknown.push(unread.into()),
         }
         let standing = self.what_stands_on(found, store, Some(folder));
@@ -1505,8 +1511,9 @@ mod tests {
     fn own_things() -> OwnInStore {
         OwnInStore {
             hooks: vec!["pre-commit".to_owned()],
-            config: vec!["user.email".to_owned()],
+            config: vec!["my.key".to_owned()],
             excludes: vec!["notes".to_owned()],
+            identity: Vec::new(),
         }
     }
 

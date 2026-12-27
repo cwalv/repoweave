@@ -630,16 +630,20 @@ mod tests {
             &["config", "remote.fork.url", "https://host.example/b"],
         );
         git(&clone, &["config", "include.path", "mine"]);
+        git(&clone, &["config", "http.extraHeader", "a secret"]);
+        git(&clone, &["config", "user.name", "Ada = Lovelace"]);
         write(&clone, ".git/mine", "[user]\n\tname = me\n");
         crate::workweave_index::ensure_ignored_in_dir(&clone, "scratch/").unwrap();
         let mine = OwnInStore {
             hooks: vec!["pre-push".to_owned()],
             config: vec![
                 "core.hookspath".to_owned(),
+                "http.extraheader".to_owned(),
                 "include.path".to_owned(),
                 "remote.fork.url".to_owned(),
             ],
             excludes: vec!["scratch/".to_owned()],
+            identity: vec!["user.name=Ada = Lovelace".to_owned()],
         };
         assert_eq!(own(&clone.join(".git")).unwrap(), mine);
     }

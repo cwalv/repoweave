@@ -963,7 +963,8 @@ No flag lets a checkout go over these; once none is left, the same line deletes 
   `.venv`); an operation stopped in it; a commit no remote has, whatever names it (a
   branch, a tag, a restore point, edits set aside, a ref of a tool's); a tag with a message of
   its own that no remote has; a hook, a config value or
-  an exclude line that neither the VCS nor rwv wrote; a checkout that stands on it, in
+  an exclude line that neither the VCS nor rwv wrote, but for who commits there (git:
+  `user.name`, `user.email`), which goes and is named with its value; a checkout that stands on it, in
   a workweave or made by hand, one whose folder is missing too; and another project
   that lists it, or whose `rwv.toml` does not read;
 - **in a workweave**, for the checkout: an edit, an untracked or an ignored file and a

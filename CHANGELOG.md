@@ -359,6 +359,8 @@ integration is enabled.
 - `--delete-shared-clone` and `--discard-unpublished` are gone from this command. A clone
   you want gone with what only it holds is yours to delete by hand; that breaks each
   checkout that stands on it.
+- `user.name` and `user.email` set in a clone go with it and are printed, to be typed again.
+  Any other setting of yours keeps it, and only its name is printed.
 - No fetch goes before it: your remote-tracking branches stay as they were, where the old
   command pruned them and could then refuse.
 - A checkout on no branch goes where another branch of the clone has its commit; it used
