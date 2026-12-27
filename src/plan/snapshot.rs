@@ -4,8 +4,8 @@
 use super::{Bytes, Change, Commit, Content, FileAt, LeadsTo, NewCommit, Otherwise, Plan};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    CommitId, ListedRefs, Paths, Place, Places, RawRefName, ReadsCheckouts, Stand, StandingRefs,
-    Tracked, Untouched,
+    CommitId, Files, ListedRefs, Paths, Place, Places, RawRefName, ReadsCheckouts, Stand,
+    StandingRefs, Tracked, Untouched,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
@@ -101,7 +101,7 @@ struct Sources<'w> {
 }
 
 /// A move of a branch, and how each path stands before and after it.
-type Moves = (CommitId, CommitId, Otherwise);
+type Moves = (Files, Files, Otherwise);
 type Moved = Result<BTreeMap<String, [Place; 2]>, String>;
 
 /// The places a checkout was asked about, and what was answered.
@@ -337,23 +337,23 @@ impl<'w> Snapshot<'w> {
         lacks.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))
     }
 
-    /// `paths` as `commit` has them, which no one can change.
+    /// `paths` as `of` has them, which no one can change.
     pub(super) fn has(
         &self,
         store: &StoreAt,
-        commit: &CommitId,
+        of: &Files,
         paths: &BTreeSet<&str>,
     ) -> Result<Paths, Unread> {
-        let has = self.sources.files.has(store, commit, paths);
+        let has = self.sources.files.has(store, of, paths);
         has.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))
     }
 
-    /// Each path that two commits have otherwise, which no one can change.
+    /// Each path that `from` and `to` have otherwise, which no one can change.
     pub(super) fn brings(
         &self,
         store: &StoreAt,
-        from: &CommitId,
-        to: &CommitId,
+        from: &Files,
+        to: &Files,
     ) -> Result<BTreeMap<String, [Option<Tracked>; 2]>, Unread> {
         let brings = self.sources.files.brings(store, from, to);
         brings.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))

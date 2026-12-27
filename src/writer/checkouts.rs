@@ -354,19 +354,13 @@ mod tests {
     use crate::vcs::{CommitId, RawRefName, Stands, Tracked};
     use crate::whose::change::{BranchAt, CheckoutAt, RefAt, Thing};
     use crate::writer::effects::Watch;
-    use crate::writer::on_disk::sample::{below, git, Kind, Side, Weave};
+    use crate::writer::on_disk::sample::{below, git, made, Kind, Side, Weave};
     use crate::writer::{Became, Ended, NotWritten};
     use std::cell::Cell;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
     type Does<'t> = &'t dyn Fn(&Path);
-
-    fn made() -> (tempfile::TempDir, Weave) {
-        let dir = crate::tempdir().unwrap();
-        let weave = Weave::make(&dir.path().join("weave"), &[]);
-        (dir, weave)
-    }
 
     struct Before<F: Fn(usize, &str)>(F);
 

@@ -39,6 +39,7 @@ mod history;
 mod integrate;
 pub(crate) use integrate::INTEGRATION_FILE;
 mod linked;
+mod made_aside;
 mod merge;
 mod nested;
 mod pick;
@@ -1611,11 +1612,11 @@ struct TargetTree {
 /// Each of `wanted` that `rev`'s tree holds, with its `ls-tree` entry.
 fn tree_entries(
     repo: &Path,
-    rev: &CommitId,
+    of: &str,
     wanted: &BTreeSet<&str>,
 ) -> Result<BTreeMap<String, String>, VcsError> {
     Ok(
-        text_fields(&["ls-tree", "-r", "-z", "--full-tree", rev.as_str()], repo)?
+        text_fields(&["ls-tree", "-r", "-z", "--full-tree", of], repo)?
             .into_iter()
             .filter_map(|record| {
                 let (entry, path) = record.split_once('\t')?;
@@ -1641,8 +1642,8 @@ fn tree_with_paths_from(
     };
     in_index(&["read-tree", left.as_str()], &[])?;
     let wanted: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
-    let in_head = tree_entries(repo, head, &wanted)?;
-    let in_left = tree_entries(repo, left, &wanted)?;
+    let in_head = tree_entries(repo, head.as_str(), &wanted)?;
+    let in_left = tree_entries(repo, left.as_str(), &wanted)?;
     let zero = "0".repeat(head.as_str().len());
     let mut info: Vec<u8> = Vec::new();
     for path in paths.iter().filter(|path| !in_head.contains_key(*path)) {

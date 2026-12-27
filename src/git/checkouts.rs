@@ -7,7 +7,7 @@ use super::untouched::{changed_between, Entry};
 use super::{topology, tree_entries, GitVcs};
 use crate::path_spelling::native_relative;
 use crate::vcs::{
-    CommitId, Paths, Place, Places, ReadsCheckouts, Stages, Stand, Tracked, VcsError,
+    CommitId, Files, Paths, Place, Places, ReadsCheckouts, Stages, Stand, Tracked, VcsError,
     WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
@@ -23,8 +23,8 @@ impl ReadsCheckouts for GitVcs {
     fn brings(
         &self,
         store: &StoreAt,
-        from: &CommitId,
-        to: &CommitId,
+        from: &Files,
+        to: &Files,
     ) -> Result<BTreeMap<String, [Option<Tracked>; 2]>, VcsError> {
         let tracked = |entry: Entry| Tracked {
             mode: entry.mode,
@@ -37,20 +37,15 @@ impl ReadsCheckouts for GitVcs {
             .collect())
     }
 
-    fn has(
-        &self,
-        store: &StoreAt,
-        commit: &CommitId,
-        paths: &BTreeSet<&str>,
-    ) -> Result<Paths, VcsError> {
-        let has = tree_entries(&store.0, commit, paths)?;
+    fn has(&self, store: &StoreAt, of: &Files, paths: &BTreeSet<&str>) -> Result<Paths, VcsError> {
+        let has = tree_entries(&store.0, of.as_str(), paths)?;
         let tracked = |entry: &String| {
             let mut told = entry.split(' ');
             let (mode, id) = (told.next()?.to_owned(), told.nth(1)?.to_owned());
             Some(Tracked { mode, id })
         };
-        let of = |path: &&str| ((*path).to_owned(), has.get(*path).and_then(tracked));
-        Ok(paths.iter().map(of).collect())
+        let placed = |path: &&str| ((*path).to_owned(), has.get(*path).and_then(tracked));
+        Ok(paths.iter().map(placed).collect())
     }
 
     fn lacks(&self, store: &StoreAt, texts: &BTreeSet<&str>) -> Result<Vec<String>, VcsError> {

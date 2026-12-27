@@ -61,6 +61,39 @@ pub(super) fn commit_id(text: &str, args: &[&str], repo: &Path) -> Result<Commit
     CommitId::parse(text.trim()).map_err(|e| failed(args, repo, format!("{e:#}")))
 }
 
+/// The tree of `of`, or none, with `changes` made to it in the index `index`.
+pub(super) fn tree_with(
+    repo: &Path,
+    index: &str,
+    of: Option<&str>,
+    changes: &[FileChange],
+) -> Result<String, VcsError> {
+    let in_index = |args: &[&str], input: &[u8]| {
+        GitVcs::run_bytes_in(args, repo, input, &[("GIT_INDEX_FILE", index)])
+            .map(|out| String::from_utf8_lossy(&out).trim().to_owned())
+    };
+    if let Some(of) = of {
+        in_index(&["read-tree", of], &[])?;
+    }
+    let mut info: Vec<u8> = Vec::new();
+    for change in changes {
+        let path = &change.path;
+        let line = match &change.content {
+            Some(content) => {
+                let args = ["hash-object", "-w", "--stdin"];
+                let blob = GitVcs::run_with_stdin(args, repo, content)?;
+                format!("100644 {}\t{path}\0", blob.trim())
+            }
+            None => format!("0 {}\t{path}\0", "0".repeat(of.map_or(40, str::len))),
+        };
+        info.extend_from_slice(line.as_bytes());
+    }
+    if !info.is_empty() {
+        in_index(&["update-index", "-z", "--index-info"], &info)?;
+    }
+    in_index(&["write-tree"], &[])
+}
+
 impl GitVcs {
     fn rev_tip(repo: &Path, refname: &str) -> Result<Option<CommitId>, VcsError> {
         let spec = format!("{refname}^{{commit}}");
@@ -242,36 +275,7 @@ impl GitVcs {
         changes: &[FileChange],
         message: &str,
     ) -> Result<CommitId, VcsError> {
-        let in_index = |args: &[&str], input: &[u8], extra_env: &[(&str, &str)]| {
-            let mut env = vec![("GIT_INDEX_FILE", index)];
-            env.extend_from_slice(extra_env);
-            Self::run_bytes_in(args, repo, input, &env)
-                .map(|out| String::from_utf8_lossy(&out).trim().to_owned())
-        };
-        if let Some(first) = parents.first() {
-            in_index(&["read-tree", first.as_str()], &[], &[])?;
-        }
-        let mut info: Vec<u8> = Vec::new();
-        for change in changes {
-            match &change.content {
-                Some(content) => {
-                    let blob =
-                        Self::run_with_stdin(["hash-object", "-w", "--stdin"], repo, content)?;
-                    info.extend_from_slice(
-                        format!("100644 {}\t{}", blob.trim(), change.path).as_bytes(),
-                    );
-                }
-                None => {
-                    let zero = "0".repeat(parents.first().map_or(40, |p| p.as_str().len()));
-                    info.extend_from_slice(format!("0 {zero}\t{}", change.path).as_bytes());
-                }
-            }
-            info.push(0);
-        }
-        if !info.is_empty() {
-            in_index(&["update-index", "-z", "--index-info"], &info, &[])?;
-        }
-        let tree = in_index(&["write-tree"], &[], &[])?;
+        let tree = tree_with(repo, index, parents.first().map(CommitId::as_str), changes)?;
         let mut args: Vec<String> = vec!["commit-tree".to_owned(), tree];
         for parent in parents {
             args.push("-p".to_owned());
@@ -285,8 +289,8 @@ impl GitVcs {
         } else {
             &FALLBACK_IDENTITY
         };
-        let commit = in_index(&words, &[], fallback)?;
-        commit_id(&commit, &["commit-tree"], repo)
+        let commit = Self::run_bytes_in(&words, repo, &[], fallback)?;
+        commit_id(&String::from_utf8_lossy(&commit), &["commit-tree"], repo)
     }
 
     pub(super) fn signs_commits(repo: &Path) -> Result<bool, VcsError> {

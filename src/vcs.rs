@@ -50,7 +50,8 @@ pub use capability::{
     ProjectStore, RegistrationRepair, Removed, Repaired,
 };
 pub use checkouts::{
-    Paths, Place, Places, ReadsCheckouts, Stages, Stand, Stands, Tracked, WritesCheckouts,
+    Files, MakesCommits, Paths, Place, Places, ReadsCheckouts, Stages, Stand, Stands, ToMake,
+    Tracked, WritesCheckouts,
 };
 pub use handle::{Checkout, CheckoutOps, Identity, Staging, Store, StoreId, StoreOps};
 pub use history::{

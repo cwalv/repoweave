@@ -1,0 +1,410 @@
+//! The commits a plan leads to, made before anything else of it is written. The
+//! person's hooks are asked meanwhile, and where one refuses, nothing has
+//! happened but that commits lie in the store which nothing leads to.
+
+use super::aside::Aside;
+use super::{disk, entry, refused, NotWritten, Outcome, Run};
+use crate::manifest::RepoPath;
+use crate::plan::snapshot::Snapshot;
+use crate::plan::{LeadsTo, NewCommit, Plan, Planned};
+use crate::vcs::{CommitId, FileChange, ToMake};
+use crate::whose::change::{CheckoutAt, Region};
+use std::collections::BTreeMap;
+
+/// What was made for the last plan, which the next may lead to as well.
+#[derive(Default)]
+pub(super) struct Made {
+    of: Vec<NewCommit>,
+    commits: Vec<CommitId>,
+}
+
+impl Run<'_, '_> {
+    /// `plan` with all that it leads to made.
+    pub(super) fn settle<C: LeadsTo>(
+        &self,
+        now: &Snapshot<'_>,
+        plan: Plan<C>,
+        made: &mut Made,
+    ) -> Outcome<Plan> {
+        if made.of != plan.to_make() {
+            made.commits = self.make_all(&plan)?;
+            made.of = plan.to_make().to_vec();
+        }
+        match C::settled(plan, now, &made.commits).map_err(NotWritten::Unread)? {
+            Planned::Plan(plan) => Ok(plan),
+            Planned::Refused(why) => Err(refused(why)),
+            Planned::Questions(_) | Planned::Lacks(_) => unreachable!("they come before a plan"),
+        }
+    }
+
+    fn make_all<C: LeadsTo>(&self, plan: &Plan<C>) -> Outcome<Vec<CommitId>> {
+        let mut made = Vec::new();
+        for (commit, at) in plan.to_make().iter().zip(plan.made_in()) {
+            if (self.writer.stopped)() {
+                return Err(refused("it was stopped"));
+            }
+            let commit = self.make_one(commit, at, &made);
+            made.push(commit.map_err(refused)?);
+        }
+        Ok(made)
+    }
+
+    fn make_one(
+        &self,
+        commit: &NewCommit,
+        at: Option<&CheckoutAt>,
+        made: &[CommitId],
+    ) -> Result<CommitId, String> {
+        let files = self.writer.files;
+        let parents = commit.parents.iter().cloned();
+        let mut to_make = ToMake {
+            tree: commit.tree.planned.clone(),
+            parents: parents.map(|parent| parent.once_made(made)).collect(),
+            message: commit.message.clone(),
+        };
+        let pinned = self.pinned(commit, made)?;
+        if !pinned.is_empty() {
+            let tree = self.effects.make("write pins", |by| {
+                files.tree_with(by, &commit.store, &to_make.tree, &pinned)
+            });
+            to_make.tree = tree.map_err(|e| format!("{}: {e:#}", commit.store))?;
+        }
+        let dir = at.map_or(&commit.store.0, |at| &at.0);
+        let said = |e| format!("{}: {e:#}", dir.display());
+        if files.has_hooks_for(dir, &to_make).map_err(said)? {
+            let Some(at) = at else {
+                return Err(format!(
+                    "{commit} is to be made where hooks have a say, and no checkout comes to it \
+                     for them to run in"
+                ));
+            };
+            to_make = self.asked(at, to_make)?;
+        }
+        self.effects
+            .make("make a commit", |by| files.make(by, dir, &to_make))
+            .map_err(said)
+    }
+
+    /// The files of `commit` in which it pins others, each with their commits.
+    fn pinned(&self, commit: &NewCommit, made: &[CommitId]) -> Result<Vec<FileChange>, String> {
+        let mut pins: BTreeMap<&str, Vec<(&RepoPath, CommitId)>> = BTreeMap::new();
+        for (at, to) in &commit.tree.pins {
+            let Region::Pin(member) = &at.region else {
+                return Err(format!("{at} is no pin"));
+            };
+            let to = to.clone().once_made(made);
+            pins.entry(&at.file.path).or_default().push((member, to));
+        }
+        let of_file = |(path, pins): (&str, Vec<(&RepoPath, CommitId)>)| {
+            let said = |why: String| format!("{path} of {commit}: {why}");
+            let files = self.writer.files;
+            let text = files.text_in(&commit.store, &commit.tree.planned, path);
+            let text = text.map_err(|e| said(format!("{e:#}")))?;
+            let pins: Vec<_> = pins.iter().map(|(member, to)| (*member, to)).collect();
+            let text = crate::lock::text_with_pins(&String::from_utf8_lossy(&text), &pins);
+            Ok(FileChange {
+                path: path.to_owned(),
+                content: Some(text.map_err(|e| said(format!("{e:#}")))?.into_bytes()),
+            })
+        };
+        pins.into_iter().map(of_file).collect()
+    }
+
+    /// `commit` as the hooks of the checkout at `at` leave it.
+    fn asked(&self, at: &CheckoutAt, commit: ToMake) -> Result<ToMake, String> {
+        let aside = Aside::within(&at.0, &entry::new_id(entry::now_ms()));
+        let folder = aside.new_texts();
+        let files = self.writer.files;
+        let asked = self.claim_aside(&aside).and_then(|()| {
+            self.effects
+                .make("lay a commit aside", |by| {
+                    files.lay_whole(by, at, &commit, &folder)
+                })
+                .map_err(|e| format!("{e:#}"))?;
+            self.effects
+                .make("ask the hooks", |by| {
+                    files.ask_hooks(by, at, commit, &folder)
+                })
+                .map_err(|e| format!("{e:#}"))?
+        });
+        let _ = self.effects.make("remove what was laid for hooks", |by| {
+            disk::sweep_aside(by, &folder)
+        });
+        self.remove_aside(&aside);
+        asked.map_err(|why| format!("{at}: {why}"))
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::super::on_disk::sample::{git, made, Weave};
+    use super::super::{NotWritten, Went};
+    use super::*;
+    use crate::plan::{Commit, Draft, Otherwise, Planned, PlannedTree};
+    use crate::vcs::{RawRefName, Tracked, TreeId};
+    use crate::whose::change::{BranchAt, PathAt, RegionAt};
+    use crate::whose::facts::Unread;
+    use crate::writer::Ended;
+    use std::path::{Path, PathBuf};
+
+    const LOCK: &str = "rwv.lock";
+    const MEMBER: &str = "github/x/a";
+
+    fn tree_of(dir: &Path, of: &str) -> TreeId {
+        TreeId::from_object_name(&git(dir, &["rev-parse", &format!("{of}^{{tree}}")]))
+    }
+
+    /// A project in the clone "b" that pins the member, with an edit of a
+    /// person's, and the tree of its next commit.
+    pub(in super::super) struct Project {
+        pub(in super::super) at: CheckoutAt,
+        next: TreeId,
+        conflict: [Option<Tracked>; 3],
+    }
+
+    impl Project {
+        pub(in super::super) fn made(weave: &Weave) -> Self {
+            let b = weave.dir.join("b");
+            let pin = |to: &CommitId| {
+                format!(
+                    "{{\"repositories\": {{\"{MEMBER}\": {{\"type\": \"git\", \"url\": \
+                     \"https://example.invalid/a.git\", \"version\": \"{to}\"}}}}}}\n"
+                )
+            };
+            std::fs::write(b.join(LOCK), pin(&weave.commit("a", "before"))).unwrap();
+            std::fs::write(b.join("own"), "own\n").unwrap();
+            git(&b, &["add", "."]);
+            git(&b, &["commit", "-q", "-m", "a project"]);
+            std::fs::write(b.join("new"), "new\n").unwrap();
+            git(&b, &["add", "."]);
+            let next = git(&b, &["write-tree"]);
+            git(&b, &["reset", "-q", "--hard"]);
+            std::fs::write(b.join("own"), "a person's\n").unwrap();
+            let text = |of: &str| {
+                let id = git(&b, &["rev-parse", &format!("refs/x/{of}:f")]);
+                let mode = "100644".to_owned();
+                Some(Tracked { mode, id })
+            };
+            Self {
+                next: TreeId::from_object_name(&next),
+                conflict: ["one", "two", "three"].map(text),
+                at: CheckoutAt(b),
+            }
+        }
+
+        /// Lead the member to a new commit, and the project to one that pins it.
+        pub(in super::super) fn plan(
+            &self,
+            weave: &Weave,
+            mut draft: Draft<Commit>,
+            otherwise: Otherwise,
+        ) -> Result<Planned<Draft<Commit>>, Unread> {
+            let member = weave.member();
+            let of_member = draft.commit(NewCommit {
+                store: weave.store("a"),
+                parents: vec![Commit::There(weave.commit("a", "before"))],
+                message: "of the member".to_owned(),
+                tree: PlannedTree {
+                    planned: tree_of(&member.0, "refs/x/after"),
+                    pins: Vec::new(),
+                },
+            });
+            draft.brings(member, weave.members_branch(), of_member.clone());
+            let file = PathAt {
+                checkout: self.at.clone(),
+                path: LOCK.to_owned(),
+            };
+            let region = Region::Pin(RepoPath::new(MEMBER).unwrap());
+            let head = CommitId::parse(&git(&self.at.0, &["rev-parse", "HEAD"])).unwrap();
+            let of_project = draft.commit(NewCommit {
+                store: weave.store("b"),
+                parents: vec![Commit::There(head)],
+                message: "of the project\n\ndrop: this".to_owned(),
+                tree: PlannedTree {
+                    planned: self.next.clone(),
+                    pins: vec![(RegionAt { file, region }, of_member)],
+                },
+            });
+            let branch = BranchAt {
+                store: weave.store("b"),
+                branch: RawRefName::new("main"),
+            };
+            draft.brings_otherwise(self.at.clone(), branch, of_project, otherwise);
+            Ok(Planned::Plan(draft))
+        }
+
+        fn write(&self, weave: &Weave, otherwise: &Otherwise) -> Went<Planned<Option<Ended>>> {
+            let planner =
+                |_: &Snapshot<'_>, draft: Draft<Commit>| self.plan(weave, draft, otherwise.clone());
+            weave
+                .writer()
+                .write_planned(&planner, &weave.typed("write"))
+        }
+
+        pub(in super::super) fn hook(&self, name: &str, script: &str) {
+            let hooks = self.at.0.join(".git/hooks");
+            std::fs::create_dir_all(&hooks).unwrap();
+            let hook = hooks.join(name);
+            std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let may_run = std::fs::Permissions::from_mode(0o755);
+                std::fs::set_permissions(&hook, may_run).unwrap();
+            }
+        }
+
+        fn status(&self) -> String {
+            let args = ["status", "--porcelain", "--untracked-files=all"];
+            git(&self.at.0, &args)
+        }
+
+        fn has(&self, path: &str) -> Option<String> {
+            std::fs::read_to_string(self.at.0.join(path)).ok()
+        }
+
+        /// Whether both stand at their new commits, the one pinned by the other.
+        pub(in super::super) fn is_at_the_new_ones(&self, weave: &Weave) -> bool {
+            let member = git(&weave.member().0, &["rev-parse", "HEAD"]);
+            let pinned = |lock: String| lock.contains(&member);
+            member != weave.commit("a", "before").as_str()
+                && self.has(LOCK).is_some_and(pinned)
+                && self.has("new").as_deref() == Some("new\n")
+                && pinned(git(&self.at.0, &["show", &format!("HEAD:{LOCK}")]))
+        }
+
+        /// What tells where both stand, and what a person has in the project.
+        pub(in super::super) fn stands(&self, weave: &Weave) -> [String; 6] {
+            let member = &weave.member().0;
+            [
+                git(member, &["rev-parse", "HEAD"]),
+                git(member, &["status", "--porcelain"]),
+                git(&self.at.0, &["rev-parse", "HEAD"]),
+                git(&self.at.0, &["ls-files", "-s"]),
+                self.status(),
+                self.has("own").unwrap_or_default(),
+            ]
+        }
+    }
+
+    fn undo(weave: &Weave) {
+        let writer = weave.writer();
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        writer.write(&undo, &weave.typed("undo")).this.unwrap();
+    }
+
+    #[test]
+    fn a_project_goes_to_a_commit_that_pins_one_made_with_it() {
+        let (_dir, weave) = made();
+        let project = Project::made(&weave);
+        let before = project.stands(&weave);
+        let went = project.write(&weave, &Otherwise::default()).this;
+        assert!(matches!(went, Ok(Planned::Plan(Some(_)))), "{went:?}");
+        assert!(project.is_at_the_new_ones(&weave));
+        assert_eq!(project.status(), "M own");
+        assert_eq!(project.has("own").unwrap(), "a person's\n");
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        undo(&weave);
+        assert_eq!(project.stands(&weave), before);
+        assert_eq!(project.has("new"), None);
+    }
+
+    #[test]
+    fn hooks_see_what_will_be_committed_and_what_they_change_comes_with_it() {
+        let (_dir, weave) = made();
+        let project = Project::made(&weave);
+        let old = weave.commit("a", "before");
+        project.hook(
+            "pre-commit",
+            &format!(
+                "test \"$(cat own new)\" = \"own\nnew\" || {{ echo sees others; exit 1; }}\n\
+                 grep -q {old} rwv.lock && {{ echo sees the old pin; exit 1; }}\n\
+                 git diff --quiet || {{ echo sees edits; exit 1; }}\n\
+                 echo added > by-hook; echo mended > f; git add by-hook f; echo stays > unstaged"
+            ),
+        );
+        project.hook(
+            "commit-msg",
+            "sed /^drop/d \"$1\" > \"$1.x\"; mv \"$1.x\" \"$1\"",
+        );
+        let conflicts = [("f".to_owned(), project.conflict.clone())].into();
+        let otherwise = Otherwise {
+            conflicts,
+            ..Otherwise::default()
+        };
+        let before = project.stands(&weave);
+        let went = project.write(&weave, &otherwise).this;
+        assert!(matches!(went, Ok(Planned::Plan(Some(_)))), "{went:?}");
+        assert!(project.is_at_the_new_ones(&weave));
+        assert_eq!(project.has("by-hook").unwrap(), "added\n");
+        assert_eq!(project.has("f").unwrap(), "mended\n");
+        assert_eq!(project.has("unstaged"), None);
+        assert_eq!(project.status(), "UU f\n M own");
+        let message = git(&project.at.0, &["log", "-1", "--format=%B"]);
+        assert_eq!(message.trim_end(), "of the project");
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        undo(&weave);
+        assert_eq!(project.stands(&weave), before);
+        assert_eq!(project.has("by-hook"), None);
+    }
+
+    #[test]
+    fn a_hook_that_refuses_or_brings_what_is_in_the_way_leaves_all_as_it_was() {
+        type Disturbs = fn(&Project);
+        let ways: [(&str, &str, &str, Disturbs); 4] = [
+            ("pre-commit", "echo not so; exit 3", "not so", |_| {}),
+            ("commit-msg", "echo nor so; exit 1", "nor so", |_| {}),
+            ("commit-msg", ": > \"$1\"", "no message", |_| {}),
+            (
+                "pre-commit",
+                "echo added > by-hook; git add by-hook",
+                "by-hook: a file that git doesn't track",
+                |project| std::fs::write(project.at.0.join("by-hook"), "theirs").unwrap(),
+            ),
+        ];
+        for (hook, script, expected, disturbs) in ways {
+            let (_dir, weave) = made();
+            let project = Project::made(&weave);
+            project.hook(hook, script);
+            disturbs(&project);
+            let before = project.stands(&weave);
+            let went = project.write(&weave, &Otherwise::default()).this;
+            let Err(NotWritten::Refused(why)) = went else {
+                panic!("{expected}: {went:?}");
+            };
+            assert!(why.contains(expected), "{why}");
+            assert_eq!(project.stands(&weave), before, "{why}");
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_commit_that_no_checkout_comes_to_is_not_made_past_the_hooks() {
+        let (_dir, weave) = made();
+        let project = Project::made(&weave);
+        let write = || {
+            let planner = |_: &Snapshot<'_>, mut draft: Draft<Commit>| {
+                let new = draft.commit(NewCommit {
+                    store: weave.store("b"),
+                    parents: vec![Commit::There(weave.commit("b", "one"))],
+                    message: "apart".to_owned(),
+                    tree: PlannedTree {
+                        planned: project.next.clone(),
+                        pins: Vec::new(),
+                    },
+                });
+                draft.moves(weave.branch("b", "moves"), Some(new));
+                Ok(Planned::Plan(draft))
+            };
+            let writer = weave.writer();
+            writer.write_planned(&planner, &weave.typed("write")).this
+        };
+        project.hook("pre-commit", "exit 0");
+        let went = write();
+        assert!(matches!(went, Err(NotWritten::Refused(_))), "{went:?}");
+        std::fs::remove_file(project.at.0.join(".git/hooks/pre-commit")).unwrap();
+        let went = write();
+        assert!(matches!(went, Ok(Planned::Plan(Some(_)))), "{went:?}");
+    }
+}

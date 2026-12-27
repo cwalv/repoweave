@@ -1481,38 +1481,10 @@ pub(super) fn write_commit(
     use crate::vcs::{Authorship, MessageFrom, TreeFrom};
     let scratch = super::Scratch::take(run_in)?;
     let index = scratch.path("write-commit-index");
-    let in_index = |args: &[&str], input: &[u8]| {
-        GitVcs::run_bytes_in(args, run_in, input, &[("GIT_INDEX_FILE", index.as_str())])
-            .map(|out| String::from_utf8_lossy(&out).trim().to_owned())
-    };
     let tree = match commit.tree {
         TreeFrom::Tree(id) => id.as_str().to_owned(),
         TreeFrom::Changed { of, changes } => {
-            in_index(&["read-tree", of.as_str()], &[])?;
-            let mut info: Vec<u8> = Vec::new();
-            for change in changes {
-                match &change.content {
-                    Some(content) => {
-                        let blob = GitVcs::run_with_stdin(
-                            ["hash-object", "-w", "--stdin"],
-                            run_in,
-                            content,
-                        )?;
-                        info.extend_from_slice(
-                            format!("100644 {}\t{}", blob.trim(), change.path).as_bytes(),
-                        );
-                    }
-                    None => {
-                        let zero = "0".repeat(of.as_str().len());
-                        info.extend_from_slice(format!("0 {zero}\t{}", change.path).as_bytes());
-                    }
-                }
-                info.push(0);
-            }
-            if !info.is_empty() {
-                in_index(&["update-index", "-z", "--index-info"], &info)?;
-            }
-            in_index(&["write-tree"], &[])?
+            super::records::tree_with(run_in, &index, Some(of.as_str()), changes)?
         }
     };
     let (message, encoding) = match commit.message {

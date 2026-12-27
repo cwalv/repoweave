@@ -126,8 +126,9 @@ pub(super) fn make_aside(_: &Numbered, dir: &Path) -> Result<ClaimFile, ClaimErr
     }
 }
 
-/// No tool of a person's that heeds `.gitignore` sees what lies in it. The
-/// folder it's in isn't made again where somebody took that away.
+/// No tool of a person's that heeds `.gitignore` goes into it from above, while
+/// one that a hook starts further in sees what lies there. The folder it's in
+/// isn't made again where somebody took that away.
 pub(super) fn fill_aside(_: &Numbered, dir: &Path, new: &Path) -> std::io::Result<()> {
     for folder in [dir, new] {
         match std::fs::create_dir(folder) {
@@ -135,7 +136,7 @@ pub(super) fn fill_aside(_: &Numbered, dir: &Path, new: &Path) -> std::io::Resul
             _ => {}
         }
     }
-    std::fs::write(dir.join(IGNORES), "*\n")?;
+    std::fs::write(dir.join(IGNORES), "/*\n")?;
     sync_folder_of(dir)
 }
 

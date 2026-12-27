@@ -59,6 +59,12 @@ pub(crate) mod sample {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
 
+    pub(crate) fn made() -> (tempfile::TempDir, Weave) {
+        let dir = crate::tempdir().unwrap();
+        let weave = Weave::make(&dir.path().join("weave"), &[]);
+        (dir, weave)
+    }
+
     pub(crate) struct Weave {
         pub(crate) dir: PathBuf,
     }

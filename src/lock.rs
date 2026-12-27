@@ -1440,6 +1440,24 @@ pub(crate) fn with_pins<'a>(
     new
 }
 
+/// The text of a lock with each of `pins` at its commit. The lock pins each of
+/// them already.
+pub(crate) fn text_with_pins(
+    text: &str,
+    pins: &[(&RepoPath, &CommitId)],
+) -> anyhow::Result<String> {
+    let mut lock = LockFile::from_json_str(text)?;
+    for (path, to) in pins {
+        let mut entry = lock.get_entry(path).cloned();
+        let entry = entry
+            .as_mut()
+            .with_context(|| format!("no pin of {path} is in it"))?;
+        entry.version = (*to).clone();
+        lock.insert_entry((*path).clone(), entry.clone());
+    }
+    render(&lock)
+}
+
 /// The line for a pin moved by name from `was` to `to`.
 fn repinned_line(verb: &str, path: &RepoPath, was: &str, to: &str) -> String {
     format!("rwv {verb}: {path}: re-pinned {was} to {to}, by name")

@@ -293,18 +293,12 @@ mod tests {
     use crate::plan::{Draft, Planned};
     use crate::vcs::CommitId;
     use crate::writer::effects::Watch;
-    use crate::writer::on_disk::sample::{git, text, Kind, Weave};
+    use crate::writer::on_disk::sample::{git, made, text, Kind, Weave};
     use crate::writer::{Ended, Way, Writer, CLAIM};
     use std::cell::{Cell, RefCell};
     use std::io::{Seek, Write};
 
     const NO_ENTRYS: &str = "0000000000001-0badcafe";
-
-    fn made() -> (tempfile::TempDir, Weave) {
-        let dir = crate::tempdir().unwrap();
-        let weave = Weave::make(&dir.path().join("weave"), &[]);
-        (dir, weave)
-    }
 
     struct After<F: Fn(&str)> {
         does: F,

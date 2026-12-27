@@ -1,7 +1,7 @@
 //! The files of a checkout and what its VCS notes of them, read and made for a
 //! writer that puts both in place by itself.
 
-use super::{CommitId, VcsError};
+use super::{CommitId, FileChange, TreeId, VcsError};
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::writer::effects::Numbered;
 use serde::{Deserialize, Serialize};
@@ -90,6 +90,19 @@ impl Place {
         of_both.chain(of_stages)
     }
 
+    /// Have the commit it's of bring `is` there instead.
+    pub(crate) fn has_become(&mut self, is: Self) -> Result<(), String> {
+        match self {
+            Self::Named(_) => {}
+            Self::Committed(_) => *self = is,
+            Self::InConflict { file, .. } => {
+                let why = "it's in conflict, and the new commit has no file there";
+                *file = is.file().cloned().ok_or(why)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Whether nothing on the disk tells the two apart.
     pub fn is_as(&self, other: &Self) -> bool {
         let all = |of: &Self| {
@@ -103,23 +116,34 @@ impl Place {
     }
 }
 
+/// The files of a commit, or of the tree of one that isn't made yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Files {
+    Of(CommitId),
+    Planned(TreeId),
+}
+
+impl Files {
+    pub(crate) fn as_str(&self) -> &str {
+        match self {
+            Self::Of(commit) => commit.as_str(),
+            Self::Planned(tree) => tree.as_str(),
+        }
+    }
+}
+
 pub trait ReadsCheckouts {
-    /// Each path that two commits have otherwise, as the first and as the
+    /// Each path that `from` and `to` have otherwise, as the first and as the
     /// second has it. What isn't UTF-8 in its name is replaced.
     fn brings(
         &self,
         store: &StoreAt,
-        from: &CommitId,
-        to: &CommitId,
+        from: &Files,
+        to: &Files,
     ) -> Result<BTreeMap<String, [Option<Tracked>; 2]>, VcsError>;
 
-    /// `paths` as `commit` has them, each `None` where it has no file.
-    fn has(
-        &self,
-        store: &StoreAt,
-        commit: &CommitId,
-        paths: &BTreeSet<&str>,
-    ) -> Result<Paths, VcsError>;
+    /// `paths` as `of` has them, each `None` where it has no file.
+    fn has(&self, store: &StoreAt, of: &Files, paths: &BTreeSet<&str>) -> Result<Paths, VcsError>;
 
     /// Those of `texts` that `store` hasn't.
     fn lacks(&self, store: &StoreAt, texts: &BTreeSet<&str>) -> Result<Vec<String>, VcsError>;
@@ -146,7 +170,7 @@ pub struct Stand {
     pub conflicts: BTreeMap<String, Stages>,
 }
 
-pub trait WritesCheckouts: ReadsCheckouts {
+pub trait WritesCheckouts: ReadsCheckouts + MakesCommits {
     /// Where the index of the checkout at `at` stands.
     fn index_of(&self, at: &CheckoutAt) -> Result<PathBuf, VcsError>;
 
@@ -174,4 +198,53 @@ pub trait WritesCheckouts: ReadsCheckouts {
     /// Have `index` know the files as they stand at `at` now, so that none
     /// that is as recorded counts as changed.
     fn refresh(&self, by: &Numbered, at: &CheckoutAt, index: &Path) -> Result<(), VcsError>;
+}
+
+/// A commit whose tree and parents are in the store.
+#[derive(Debug, Clone)]
+pub struct ToMake {
+    pub tree: TreeId,
+    pub parents: Vec<CommitId>,
+    pub message: String,
+}
+
+/// Commits that no checkout's files or index are touched for.
+pub trait MakesCommits {
+    /// The text at `path` in `tree`.
+    fn text_in(&self, store: &StoreAt, tree: &TreeId, path: &str) -> Result<Vec<u8>, VcsError>;
+
+    /// `tree` with `changes` made to it.
+    fn tree_with(
+        &self,
+        by: &Numbered,
+        store: &StoreAt,
+        tree: &TreeId,
+        changes: &[FileChange],
+    ) -> Result<TreeId, VcsError>;
+
+    /// Whether the person has a hook that may refuse `commit`, made in `dir`.
+    fn has_hooks_for(&self, dir: &Path, commit: &ToMake) -> Result<bool, VcsError>;
+
+    /// Lay the files of `commit` in `folder`, inside the checkout at `at`, as a
+    /// checkout of their own, with nothing of it noted in the store.
+    fn lay_whole(
+        &self,
+        by: &Numbered,
+        at: &CheckoutAt,
+        commit: &ToMake,
+        folder: &Path,
+    ) -> Result<(), VcsError>;
+
+    /// Ask the hooks about `commit` as it is laid in `folder`, and answer it as
+    /// they leave it, or what the one says that refuses.
+    fn ask_hooks(
+        &self,
+        by: &Numbered,
+        at: &CheckoutAt,
+        commit: ToMake,
+        folder: &Path,
+    ) -> Result<Result<ToMake, String>, VcsError>;
+
+    /// Make `commit` from `dir`, asking nobody.
+    fn make(&self, by: &Numbered, dir: &Path, commit: &ToMake) -> Result<CommitId, VcsError>;
 }

@@ -7,7 +7,7 @@ pub mod snapshot;
 
 use crate::path_spelling::native_relative;
 use crate::state_file::OwnFile;
-use crate::vcs::{CommitId, Paths, Place, Places, Stages, Stands, Tracked};
+use crate::vcs::{CommitId, Files, Paths, Place, Places, Stages, Stands, Tracked, TreeId};
 use crate::whose::change::{
     BranchAt, CheckoutAt, EntryAt, PathAt, RecordAt, RefAt, RegionAt, RemoteBranchAt, StoreAt,
     Thing,
@@ -46,6 +46,12 @@ pub trait LeadsTo: Clone + Eq + fmt::Debug + fmt::Display + Into<Commit> {
     /// What a plan has to make at the least that is made after others.
     fn to_make_after(before: &[NewCommit]) -> Self::ToMake;
     fn listed(to_make: &Self::ToMake) -> &[NewCommit];
+    /// `plan` once what it has to make is `made`.
+    fn settled(
+        plan: Plan<Self>,
+        asking: &Snapshot<'_>,
+        made: &[CommitId],
+    ) -> Result<Planned<Plan>, Unread>;
 }
 
 impl LeadsTo for CommitId {
@@ -63,6 +69,10 @@ impl LeadsTo for CommitId {
     fn listed((): &()) -> &[NewCommit] {
         &[]
     }
+
+    fn settled(plan: Plan, _: &Snapshot<'_>, _: &[CommitId]) -> Result<Planned<Plan>, Unread> {
+        Ok(Planned::Plan(plan))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,8 +84,11 @@ pub enum Commit {
 /// One of the commits a plan has yet to be made, which only
 /// [`Draft::commit`] hands out. A plan made on top of another goes on counting
 /// where that one ends, so in both it's the same commit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct New(usize);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct New {
+    n: usize,
+    tree: TreeId,
+}
 
 impl LeadsTo for Commit {
     type ToMake = Vec<NewCommit>;
@@ -91,13 +104,28 @@ impl LeadsTo for Commit {
     fn listed(to_make: &Vec<NewCommit>) -> &[NewCommit] {
         to_make
     }
+
+    fn settled(
+        plan: Plan<Self>,
+        asking: &Snapshot<'_>,
+        made: &[CommitId],
+    ) -> Result<Planned<Plan>, Unread> {
+        plan.settled(asking, made)
+    }
 }
 
 impl Commit {
-    fn once_made(self, made: &[CommitId]) -> CommitId {
+    pub(crate) fn once_made(self, made: &[CommitId]) -> CommitId {
         match self {
             Self::There(id) => id,
-            Self::New(New(n)) => made[n].clone(),
+            Self::New(new) => made[new.n].clone(),
+        }
+    }
+
+    fn files(&self) -> Files {
+        match self {
+            Self::There(id) => Files::Of(id.clone()),
+            Self::New(new) => Files::Planned(new.tree.clone()),
         }
     }
 }
@@ -120,7 +148,7 @@ pub struct NewCommit {
 /// it says of commits not made yet stands in it once they are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedTree {
-    pub planned: String,
+    pub planned: TreeId,
     pub pins: Vec<(RegionAt, Commit)>,
 }
 
@@ -530,8 +558,10 @@ impl<C: LeadsTo> Draft<C> {
 impl Draft<Commit> {
     /// A commit to be made after those it names, which are all here already.
     pub fn commit(&mut self, commit: NewCommit) -> Commit {
+        let tree = commit.tree.planned.clone();
         self.to_make.push(commit);
-        Commit::New(New(self.to_make.len() - 1))
+        let n = self.to_make.len() - 1;
+        Commit::New(New { n, tree })
     }
 }
 
@@ -754,35 +784,16 @@ fn brought<C: LeadsTo>(
     if let Some(why) = snapshot::isnt_there_alone(&on_it, &at) {
         return Ok(Err(format!("{of} {why}")));
     }
-    let ends = [from.clone().into(), to.clone().into()];
-    let [Commit::There(first), Commit::There(last)] = ends else {
-        return Ok(Err(format!(
-            "{at} can't go to a commit that isn't made yet"
-        )));
-    };
-    let refused = |why: String| Ok(Err(format!("{at}: {why}")));
+    let ends: [Commit; 2] = [from.clone().into(), to.clone().into()];
     let store = &branch.store;
-    let mut paths = match asking.places(store, [&first, &last], otherwise)? {
+    let paths = match asking.places(store, ends.each_ref().map(Commit::files), otherwise)? {
         Ok(places) => places,
-        Err(why) => return refused(why),
+        Err(why) => return Ok(Err(format!("{at}: {why}"))),
     };
-    let from_there = |(path, [from, _]): (&String, &[Place; 2])| (path.clone(), from.clone());
-    let stand = asking.stand(&at, store, &paths.iter().map(from_there).collect())?;
-    let in_the_way = stand.closed.or_else(|| {
-        let (path, why) = stand.differ.into_iter().next()?;
-        Some(format!("{path}: {why}"))
-    });
-    if let Some(why) = in_the_way {
-        return refused(why);
-    }
-    for (path, stages) in stand.conflicts {
-        if let Some([from, _]) = paths.get_mut(&path) {
-            if let Some(file) = from.file().cloned() {
-                *from = Place::InConflict { file, stages };
-            }
-        }
-    }
-    paths.retain(|_, [from, to]| !from.is_as(to));
+    let paths = match as_they_stand(asking, &at, store, paths)? {
+        Ok(paths) => paths,
+        Err(why) => return Ok(Err(why)),
+    };
     let to = to.clone();
     let branch = Between {
         at: branch,
@@ -794,6 +805,87 @@ fn brought<C: LeadsTo>(
         Some(why) => Err(why),
         None => Ok(it),
     })
+}
+
+/// `paths` as the checkout at `at` has them now, where nothing is in the way of
+/// bringing them on.
+fn as_they_stand(
+    asking: &Snapshot<'_>,
+    at: &CheckoutAt,
+    store: &StoreAt,
+    mut paths: BTreeMap<String, [Place; 2]>,
+) -> Result<Result<BTreeMap<String, [Place; 2]>, String>, Unread> {
+    let from_there = |(path, [from, _]): (&String, &[Place; 2])| (path.clone(), from.clone());
+    let stand = asking.stand(at, store, &paths.iter().map(from_there).collect())?;
+    let in_the_way = stand.closed.or_else(|| {
+        let (path, why) = stand.differ.into_iter().next()?;
+        Some(format!("{path}: {why}"))
+    });
+    if let Some(why) = in_the_way {
+        return Ok(Err(format!("{at}: {why}")));
+    }
+    for (path, stages) in stand.conflicts {
+        if let Some([from, _]) = paths.get_mut(&path) {
+            if let Some(file) = from.file().cloned() {
+                *from = Place::InConflict { file, stages };
+            }
+        }
+    }
+    paths.retain(|_, [from, to]| !from.is_as(to));
+    Ok(Ok(paths))
+}
+
+impl OfCheckout<Commit> {
+    /// The same with its commits `made`. What a hook or a pin has changed in one
+    /// since it was planned is looked at as the rest was.
+    fn settled(
+        self,
+        asking: &Snapshot<'_>,
+        made: &[CommitId],
+    ) -> Result<Result<OfCheckout, String>, Unread> {
+        let (at, mut paths) = (self.at, self.paths);
+        let store = &self.branch.at.store;
+        let mut news = BTreeMap::new();
+        for (n, side) in [&self.branch.from, &self.branch.to].into_iter().enumerate() {
+            let Commit::New(new) = side else {
+                continue;
+            };
+            let is = Files::Of(made[new.n].clone());
+            for (path, sides) in asking.brings(store, &side.files(), &is)? {
+                let of_both = match Otherwise::default().places(&path, sides, &[]) {
+                    Ok(of_both) => of_both,
+                    Err(why) => return Ok(Err(format!("{at}: {path}: {why}"))),
+                };
+                let [planned, is] = of_both;
+                let known = paths.remove(&path);
+                let looked_at = n == 1 && known.is_some();
+                let mut places = known
+                    .or_else(|| news.remove(&path))
+                    .unwrap_or_else(|| [planned.clone(), planned]);
+                if let Err(why) = places[n].has_become(is) {
+                    return Ok(Err(format!("{at}: {path}: {why}")));
+                }
+                match looked_at {
+                    true => paths.insert(path, places),
+                    false => news.insert(path, places),
+                };
+            }
+        }
+        if !news.is_empty() {
+            match as_they_stand(asking, &at, store, news)? {
+                Ok(news) => paths.extend(news),
+                Err(why) => return Ok(Err(why)),
+            }
+        }
+        paths.retain(|_, [from, to]| !from.is_as(to));
+        let Between { at: of, from, to } = self.branch;
+        let branch = Between {
+            at: of,
+            from: from.once_made(made),
+            to: to.once_made(made),
+        };
+        Ok(Ok(OfCheckout { at, branch, paths }))
+    }
 }
 
 impl Snapshot<'_> {
@@ -817,7 +909,7 @@ impl Snapshot<'_> {
     fn places(
         &self,
         store: &StoreAt,
-        [first, last]: [&CommitId; 2],
+        [first, last]: [Files; 2],
         otherwise: &Otherwise,
     ) -> Result<Result<BTreeMap<String, [Place; 2]>, String>, Unread> {
         let of = (first.clone(), last.clone(), otherwise.clone());
@@ -831,10 +923,10 @@ impl Snapshot<'_> {
                 true => Vec::new(),
                 false => self.lacks(store, &texts)?,
             };
-            let mut paths = self.brings(store, first, last)?;
+            let mut paths = self.brings(store, &first, &last)?;
             same.retain(|path| !paths.contains_key(*path));
             if !same.is_empty() {
-                let has = self.has(store, last, &same)?;
+                let has = self.has(store, &last, &same)?;
                 paths.extend(has.into_iter().map(|(path, is)| (path, [is.clone(), is])));
             }
             let placed = paths.into_iter().map(|(path, sides)| {
@@ -934,6 +1026,26 @@ impl<P> Planned<P> {
 }
 
 impl<C: LeadsTo> Plan<C> {
+    /// For each commit to be made, the checkout that comes to it or goes past
+    /// it.
+    pub(crate) fn made_in(&self) -> Vec<Option<&CheckoutAt>> {
+        let to_make = self.to_make();
+        let mut made_in = vec![None; to_make.len()];
+        for change in &self.changes {
+            let Change::Checkout(it) = change else {
+                continue;
+            };
+            let mut comes: Vec<Commit> = vec![it.branch.to.clone().into()];
+            while let Some(commit) = comes.pop() {
+                if let Commit::New(new) = commit {
+                    made_in[new.n].get_or_insert(&it.at);
+                    comes.extend(to_make[new.n].parents.iter().cloned());
+                }
+            }
+        }
+        made_in
+    }
+
     pub fn changes(&self) -> &[Change<C>] {
         &self.changes
     }
@@ -1013,59 +1125,66 @@ impl<C: LeadsTo> Following<C> {
 
 impl Plan<Commit> {
     /// The plan with the commits it led to, `made` in the order of
-    /// [`to_make`](Self::to_make). `None` where one is still open.
-    pub fn settled(self, made: &[CommitId]) -> Option<Plan> {
+    /// [`to_make`](Self::to_make), and what they bring that wasn't planned.
+    pub fn settled(self, weave: &Snapshot<'_>, made: &[CommitId]) -> Result<Planned<Plan>, Unread> {
         if made.len() != self.to_make.len() {
-            return None;
+            let of = self.to_make.len();
+            let why = format!("{} of {of} new commits are made", made.len());
+            return Ok(Planned::Refused(why));
         }
+        let asking = weave.asked_anew();
         let is = |side: Option<Commit>| side.map(|commit| commit.once_made(made));
-        let changes = self.changes.into_iter().map(|change| match change {
-            Change::Ref(it) => Change::Ref(Between {
-                at: it.at,
-                from: is(it.from),
-                to: is(it.to),
-            }),
-            Change::File(it) => Change::File(it),
-            Change::Checkout(OfCheckout { at, branch, paths }) => Change::Checkout(OfCheckout {
-                at,
-                branch: Between {
-                    at: branch.at,
-                    from: branch.from.once_made(made),
-                    to: branch.to.once_made(made),
+        let mut changes = Vec::new();
+        for change in self.changes {
+            changes.push(match change {
+                Change::Ref(it) => Change::Ref(Between {
+                    at: it.at,
+                    from: is(it.from),
+                    to: is(it.to),
+                }),
+                Change::File(it) => Change::File(it),
+                Change::Checkout(it) => match it.settled(&asking, made)? {
+                    Ok(it) => Change::Checkout(it),
+                    Err(why) => return Ok(Planned::Refused(why)),
                 },
-                paths,
-            }),
-        });
+            });
+        }
         let relies_on = self.relies_on.into_iter();
+        let relies_on = relies_on.map(|relied| relied.once_made(made));
         let afterwards = self.afterwards.into_iter();
-        Some(Plan {
+        Ok(Planned::Plan(Plan {
             to_make: (),
-            changes: changes.collect(),
-            relies_on: relies_on.map(|relied| relied.once_made(made)).collect(),
+            changes,
+            relies_on: relies_on.chain(asking.relied_on().0).collect(),
             left: self.left,
             afterwards: afterwards
                 .map(|it| it.map(&|commit: Commit| commit.once_made(made)))
                 .collect(),
-        })
+        }))
     }
 }
 
 impl Following<Commit> {
     /// As [`Plan::settled`].
-    pub fn settled(self, made: &[CommitId]) -> Option<Following> {
+    pub fn settled(
+        self,
+        after: &After<'_>,
+        made: &[CommitId],
+    ) -> Result<Planned<Following>, Unread> {
         let by_the_one_before = self.by_the_one_before.into_iter();
-        Some(Following {
-            plan: self.plan.settled(made)?,
-            by_the_one_before: by_the_one_before
-                .map(|relied| relied.once_made(made))
-                .collect(),
-        })
+        let by_the_one_before = by_the_one_before.map(|relied| relied.once_made(made));
+        let by_the_one_before = by_the_one_before.collect();
+        let plan = self.plan.settled(&after.0, made)?;
+        Ok(plan.map(|plan| Following {
+            plan,
+            by_the_one_before,
+        }))
     }
 }
 
 impl fmt::Display for New {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "new commit {}", self.0 + 1)
+        write!(f, "new commit {}", self.n + 1)
     }
 }
 
@@ -1088,7 +1207,7 @@ impl fmt::Display for NewCommit {
         if self.parents.is_empty() {
             f.write_str("nothing")?;
         }
-        write!(f, ", with the tree {}", self.tree.planned)?;
+        write!(f, ", with the tree {}", self.tree.planned.as_str())?;
         for (pin, commit) in &self.tree.pins {
             write!(f, ", {pin} at {commit}")?;
         }
@@ -1174,7 +1293,8 @@ impl fmt::Display for Left {
 impl<C: LeadsTo> fmt::Display for Plan<C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (n, commit) in self.to_make().iter().enumerate() {
-            writeln!(f, "{}: {commit}", New(n))?;
+            let tree = commit.tree.planned.clone();
+            writeln!(f, "{}: {commit}", New { n, tree })?;
         }
         for change in &self.changes {
             writeln!(f, "{change}")?;
@@ -1351,7 +1471,7 @@ mod tests {
             parents,
             message: message.to_owned(),
             tree: PlannedTree {
-                planned: format!("of {message}"),
+                planned: TreeId::from_object_name(&format!("of {message}")),
                 pins: Vec::new(),
             },
         }
@@ -1406,8 +1526,14 @@ mod tests {
 
         let made = ["two", "three"].map(|text| weave.commit("a", text));
         let made = [&made[..], &[weave.commit("b", "two")]].concat();
-        assert_eq!(open("first").settled(&made[..2]), None);
-        let settled = open("first").settled(&made).unwrap();
+        let writer = weave.writer();
+        let now = writer.snapshot();
+        let too_few = open("first").settled(&now, &made[..2]).unwrap();
+        assert!(matches!(too_few, Planned::Refused(_)), "{too_few:?}");
+        let settled = open("first").settled(&now, &made).unwrap();
+        let Planned::Plan(settled) = settled else {
+            panic!("{settled:?}");
+        };
         let to = |clone: &str, name: &str| {
             let at = weave.branch(clone, name);
             let of_it = |change: &&Change| change.thing() == Thing::Ref(at.clone());
@@ -1448,9 +1574,10 @@ mod tests {
     fn a_plan_on_top_of_another_leads_to_the_others_new_commit() {
         let (_dir, weave) = weave();
         let writer = weave.writer();
-        let (first, second) = two(&weave, &writer.snapshot());
+        let now = writer.snapshot();
+        let (first, second) = two(&weave, &now);
         assert_eq!(second.plan().to_make().len(), 2);
-        let made = ["two", "three"].map(|text| weave.commit("a", text));
+        let are = ["two", "three"].map(|text| weave.commit("a", text));
         let led_to = |plan: &Plan, name: &str| {
             let at = Thing::Ref(weave.branch("a", name));
             match plan.changes().iter().find(|change| change.thing() == at) {
@@ -1458,19 +1585,19 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         };
-        let first_alone = first.clone().settled(&made[..1]).unwrap();
-        let second_alone = second.clone().settled(&made).unwrap();
-        assert_eq!(led_to(&first_alone, "moves"), made[0]);
-        assert_eq!(led_to(second_alone.plan(), "made"), made[0]);
-        assert_eq!(led_to(second_alone.plan(), "goes"), made[1]);
+        let first_alone = made(first.clone().settled(&now, &are[..1]));
+        let second_alone = made(second.clone().settled(&now.after(&first), &are));
+        assert_eq!(led_to(&first_alone, "moves"), are[0]);
+        assert_eq!(led_to(second_alone.plan(), "made"), are[0]);
+        assert_eq!(led_to(second_alone.plan(), "goes"), are[1]);
 
         let both = first.and(&writer.snapshot(), second).unwrap();
         let Planned::Plan(both) = both else {
             panic!("{both:?}");
         };
-        let both = both.settled(&made).unwrap();
-        assert_eq!(led_to(&both, "moves"), made[0]);
-        assert_eq!(led_to(&both, "made"), made[0]);
+        let both = made(both.settled(&now, &are));
+        assert_eq!(led_to(&both, "moves"), are[0]);
+        assert_eq!(led_to(&both, "made"), are[0]);
         let went = writer.write(&both, &weave.typed("both")).this;
         assert!(went.unwrap().is_some());
     }
@@ -1479,12 +1606,13 @@ mod tests {
     fn what_is_so_only_by_the_plan_before_is_asked_once_that_one_is_written() {
         let (_dir, weave) = weave();
         let writer = weave.writer();
-        let made = ["two", "three"].map(|text| weave.commit("a", text));
-        let (first, second) = two(&weave, &writer.snapshot());
-        let second = second.settled(&made).unwrap();
+        let are = ["two", "three"].map(|text| weave.commit("a", text));
+        let now = writer.snapshot();
+        let (first, second) = two(&weave, &now);
+        let second = made(second.settled(&now.after(&first), &are));
         let by_the_first = Relied::Tip(
             weave.branch("a", "moves"),
-            Answer::of(Some(Commit::There(made[0].clone()))),
+            Answer::of(Some(Commit::There(are[0].clone()))),
         );
         let theirs = weave.branch("b", "goes").to_string();
         let asks = |plan: &Plan| {
@@ -1494,7 +1622,7 @@ mod tests {
         };
         assert_eq!(asks(second.plan()), (true, false));
 
-        let first = first.settled(&made[..1]).unwrap();
+        let first = made(first.settled(&now, &are[..1]));
         let ended = writer.write(&first, &weave.typed("first")).this;
         let second = second.once_written(&ended.unwrap().unwrap());
         assert_eq!(asks(&second), (true, true));

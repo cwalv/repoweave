@@ -18,6 +18,7 @@ pub mod effects;
 pub mod entry;
 #[cfg(test)]
 mod killed;
+mod making;
 #[cfg(test)]
 pub(crate) mod on_disk;
 
@@ -26,7 +27,8 @@ use crate::liveness;
 use crate::plan::afterwards::Afterwards;
 use crate::plan::snapshot::{isnt_there_alone, Relied, Snapshot};
 use crate::plan::{
-    self, Between, Change, Content, FileAt, Left, OfCheckout, OfFile, Plan, Planned, Planner,
+    self, Between, Change, Content, FileAt, LeadsTo, Left, Looked, OfCheckout, OfFile, Plan,
+    Planned, Planner,
 };
 use crate::vcs::{
     CommitId, Logged, PreparedRefs, RefMove, RefWrites, RemoteWrites, Untouched, VcsError,
@@ -42,6 +44,7 @@ use checkouts::{OfIndex, OfPath};
 use disk::FileSeen;
 use effects::{Effects, Numbered, Watch};
 use entry::{Entries, Entry, Head, HeldByGit, How, Needs, Open, Unreadable, Who, Why};
+use making::Made;
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -443,10 +446,10 @@ impl<'a> Writer<'a> {
     /// Make so what `planner` plans of the weave. Where something moved between
     /// its look and the writer's, it plans once more, a question of the person's
     /// too: so it does where an open entry stood in what it looked at, which is
-    /// ended in between.
-    pub fn write_planned(
+    /// ended in between. The commits it leads to are made first.
+    pub fn write_planned<C: LeadsTo>(
         &self,
-        planner: &Planner<'_, CommitId>,
+        planner: &Planner<'_, C>,
         typed: &Typed,
     ) -> Went<Planned<Option<Ended>>> {
         let run = self.run();
@@ -457,27 +460,41 @@ impl<'a> Writer<'a> {
                 this: Err(why),
             };
         }
-        let mut moved = false;
+        let (mut moved, mut made) = (false, Made::default());
         loop {
-            let looked = plan::looked(&self.snapshot(), planner);
-            let places = match &looked.planned {
+            let now = self.snapshot();
+            let Looked { planned, asked } = plan::looked(&now, planner);
+            let planned = match planned {
+                Ok(Planned::Plan(plan)) => match run.settle(&now, plan, &mut made) {
+                    Ok(plan) => Ok(Planned::Plan(plan)),
+                    Err(why) => {
+                        run.let_go_of(laid);
+                        return Went {
+                            before,
+                            this: Err(why),
+                        };
+                    }
+                },
+                other => other.map(|other| other.map(|_| unreachable!("it's no plan"))),
+            };
+            let places = match &planned {
                 Ok(Planned::Plan(plan)) => self.places(plan, typed),
-                _ => Ok((Needs::default(), looked_at(&looked.asked))),
+                _ => Ok((Needs::default(), looked_at(&asked))),
             };
             let mut this = places.and_then(|(writes, looks)| {
-                let laid = match &looked.planned {
+                let laid = match &planned {
                     Ok(Planned::Plan(plan)) => Some(run.lay_all(plan, &mut laid)?),
                     _ => None,
                 };
                 run.holding(&writes, looks, &mut before, || {
-                    let planned = match (looked.planned, laid) {
+                    let planned = match (planned, laid) {
                         (Ok(Planned::Plan(plan)), Some(laid)) => {
                             let ended = run.begin(&plan, writes.clone(), typed, laid)?;
                             return Ok(Planned::Plan(ended));
                         }
                         (other, _) => other.map(|other| other.map(|_| None)),
                     };
-                    run.look_again(&looked.asked).map_err(NotWritten::Moved)?;
+                    run.look_again(&asked).map_err(NotWritten::Moved)?;
                     planned.map_err(NotWritten::Unread)
                 })
             });
@@ -650,16 +667,9 @@ impl Run<'_, '_> {
         for it in &laid.checkouts {
             asides.extend(self.asides_of(it, &laid.id)?);
         }
-        for aside in &asides {
-            let said = |why: String| format!("{}: {why}", aside.dir.display());
-            self.sweep_beside(aside);
-            let claim = self
-                .effects
-                .make("make a folder aside", |by| disk::make_aside(by, &aside.dir))
-                .map_err(|e| said(claim_failed(e)))?;
-            self.asides.borrow_mut().insert(aside.clone(), claim);
-            self.fill(aside).map_err(said)?;
-        }
+        asides
+            .iter()
+            .try_for_each(|aside| self.claim_aside(aside))?;
         for it in &laid.files {
             if (self.writer.stopped)() {
                 return Err("it was stopped".to_owned());
@@ -670,6 +680,17 @@ impl Run<'_, '_> {
             self.lay_checkout(it, &laid.id)?;
         }
         asides.iter().try_for_each(|aside| self.finish(aside))
+    }
+
+    fn claim_aside(&self, aside: &Aside) -> Result<(), String> {
+        let said = |why: String| format!("{}: {why}", aside.dir.display());
+        self.sweep_beside(aside);
+        let claim = self
+            .effects
+            .make("make a folder aside", |by| disk::make_aside(by, &aside.dir))
+            .map_err(|e| said(claim_failed(e)))?;
+        self.asides.borrow_mut().insert(aside.clone(), claim);
+        self.fill(aside).map_err(said)
     }
 
     fn fill(&self, aside: &Aside) -> Result<(), String> {

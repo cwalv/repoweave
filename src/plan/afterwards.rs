@@ -189,6 +189,7 @@ impl<C: LeadsTo> fmt::Display for Afterwards<C> {
 mod tests {
     use super::*;
     use crate::plan::{planned, Draft, NewCommit, Planned, PlannedTree};
+    use crate::vcs::TreeId;
     use crate::writer::on_disk::sample::{plan_of, text, ActKind, Weave};
 
     fn weave() -> (tempfile::TempDir, Weave) {
@@ -257,7 +258,7 @@ mod tests {
                 parents: Vec::new(),
                 message: "new".to_owned(),
                 tree: PlannedTree {
-                    planned: "of new".to_owned(),
+                    planned: TreeId::from_object_name("of new"),
                     pins: Vec::new(),
                 },
             });
@@ -271,7 +272,11 @@ mod tests {
         });
         assert!(plan.to_string().contains("to new commit 1, rewritten"));
         let two = weave.commit("a", "two");
-        let settled = plan.settled(std::slice::from_ref(&two)).unwrap();
+        let writer = weave.writer();
+        let settled = plan.settled(&writer.snapshot(), std::slice::from_ref(&two));
+        let Ok(Planned::Plan(settled)) = settled else {
+            panic!("{settled:?}");
+        };
         let it = &settled.afterwards()[0];
         let Does::Remote(remote) = &it.act.does else {
             panic!("{it:?}");
