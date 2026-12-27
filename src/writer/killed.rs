@@ -317,6 +317,24 @@ mod tests {
             ran.lines().count() > 0 && ran.lines().all(|pid| noted.iter().any(|one| one == pid))
         }
 
+        /// Where the next command has to bring all of a run that leads to `there`.
+        /// Without an entry it's either side, and so it is where a git was killed
+        /// with locks that the entry doesn't know: those are in the way of going
+        /// on until a person removes them.
+        fn is_to_end_at(&self, there: Side) -> Option<Side> {
+            let ran = std::fs::read_to_string(self.dir.join(GIT)).unwrap();
+            let knows =
+                self.dies == Dies::Rwv || ran.is_empty() || self.the_entry_knows_every_git();
+            let stands = !self.weave.entry_files().is_empty();
+            let is_there = self.sides().iter().all(|side| *side == there);
+            (stands && (knows || is_there)).then_some(there)
+        }
+
+        fn ended_at(&self, side: Option<Side>, at: &str) {
+            let side = side.unwrap_or_else(|| self.sides().swap_remove(0));
+            self.all_are(&side, at);
+        }
+
         /// The next command ends whatever stands open. Where git died before an
         /// entry could note its locks they are nobody's, so a person removes those
         /// it names.
@@ -451,12 +469,9 @@ mod tests {
                         return false;
                     }
                     case.all_stand_at_a_side(&at);
-                    let stood_open = !case.weave.entry_files().is_empty();
+                    let to_end_at = case.is_to_end_at(Side::To);
                     case.the_next_command_ends_it(&at);
-                    match (stood_open, dies) {
-                        (true, Dies::Rwv) => case.all_are(&Side::To, &at),
-                        _ => case.all_are(&case.sides()[0], &at),
-                    }
+                    case.ended_at(to_end_at, &at);
                     true
                 });
                 assert!(stopped > 5 + kinds.len(), "{kinds:?}: {stopped} effects");
@@ -659,13 +674,14 @@ mod tests {
                 let killed = case.killed(Deed::Next, second);
                 let still = entry.iter().all(|file| file.exists());
                 went.fetch_add(1, Ordering::SeqCst);
+                let mut to_end_at = (dies == Dies::Rwv).then_some(Side::To);
                 if killed {
+                    to_end_at = to_end_at.or_else(|| case.is_to_end_at(Side::To));
                     case.the_next_command_ends_it(&at);
                 }
                 match theirs {
                     Some(theirs) => theirs_stands(&case, theirs, on == Some(true), &at),
-                    None if dies == Dies::Rwv => case.all_are(&Side::To, &at),
-                    None => case.all_are(&case.sides()[0], &at),
+                    None => case.ended_at(to_end_at, &at),
                 }
                 killed && still
             });
@@ -705,12 +721,9 @@ mod tests {
                     return false;
                 }
                 case.all_stand_at_a_side(&at);
-                let stood_open = !case.weave.entry_files().is_empty();
+                let to_end_at = case.is_to_end_at(Side::From);
                 case.the_next_command_ends_it(&at);
-                match (stood_open, dies) {
-                    (true, Dies::Rwv) => case.all_are(&Side::From, &at),
-                    _ => case.all_are(&case.sides()[0], &at),
-                }
+                case.ended_at(to_end_at, &at);
                 true
             });
         };
@@ -1106,6 +1119,158 @@ mod tests {
                 weave.stands("a", "refs/heads/mine").as_deref(),
                 Some(two.as_str())
             );
+        });
+    }
+
+    #[test]
+    fn a_git_that_still_runs_is_waited_for() {
+        in_files(|template| {
+            let noted = |case: &Case| !case.noted().is_empty();
+            let (_dir, case) = killed_where(template, &all(), Dies::GitToo, noted);
+            let mut git = crate::test_env::command("sleep");
+            let mut git = git.arg("2").spawn().unwrap();
+            let runs = crate::liveness::body_of(git.id(), &crate::liveness::host());
+            let file = &case.weave.entry_files()[0];
+            let mut entry: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+            for held in entry["git"].as_array_mut().unwrap() {
+                held["process"] = serde_json::json!({ "pid": git.id(), "born": null });
+            }
+            std::fs::write(file, entry.to_string()).unwrap();
+            let removes = Cell::new(0);
+            let watch = Before(|what: &str| {
+                if what == "remove what a killed git left" {
+                    assert!(crate::liveness::holder_is_gone(&runs), "it still ran");
+                    removes.set(removes.get() + 1);
+                }
+            });
+            std::thread::scope(|scope| {
+                scope.spawn(|| git.wait().unwrap());
+                let went = case.weave.next(&case.weave.watched(&watch));
+                assert_eq!(went.before[0].way, Way::On);
+            });
+            assert!(removes.get() > 0);
+        });
+    }
+
+    #[test]
+    fn a_lock_that_came_to_stand_where_a_killed_git_left_one_is_somebodys() {
+        in_files(|template| {
+            let noted = |case: &Case| !case.noted().is_empty();
+            let (_dir, case) = killed_where(template, &all(), Dies::GitToo, noted);
+            let lock = case.weave.store("a").0.join("refs/heads/moves.lock");
+            assert!(case.noted().contains(&lock));
+            std::fs::rename(&lock, case.dir.join("git-left-it")).unwrap();
+            std::fs::write(&lock, "a person's").unwrap();
+            let ended = &case.weave.end_open().unwrap()[0];
+            assert_eq!(ended.way, Way::Back);
+            let why = ended.why.join("\n");
+            assert!(why.contains(lock.to_str().unwrap()), "{why}");
+            assert_eq!(std::fs::read(&lock).unwrap(), b"a person's");
+            case.all_are(&Side::From, "somebody's lock");
+        });
+    }
+
+    #[test]
+    fn whatever_a_person_put_in_a_notes_place_stays_and_the_entry_ends() {
+        in_files(|template| {
+            for left in [halfway as fn(&Case) -> bool, entered_and_nothing_moved] {
+                let puts = ["link", "dangling link", "folder", "no folder"];
+                for (of, put) in puts
+                    .iter()
+                    .flat_map(|put| ["changes", "made", "goes"].map(|of| (of, *put)))
+                {
+                    let (dir, case) = killed_where(template, &all(), Dies::Rwv, left);
+                    let at = case.weave.note(of);
+                    let theirs = dir.path().join("theirs");
+                    std::fs::write(&theirs, "a person's").unwrap();
+                    let _ = std::fs::remove_file(&at);
+                    match put {
+                        "link" => std::os::unix::fs::symlink(&theirs, &at).unwrap(),
+                        "dangling link" => {
+                            std::os::unix::fs::symlink(dir.path().join("no"), &at).unwrap();
+                        }
+                        "folder" => std::fs::create_dir(&at).unwrap(),
+                        _ => std::fs::remove_dir_all(at.parent().unwrap()).unwrap(),
+                    }
+                    let kind = || at.symlink_metadata().map(|it| it.file_type()).ok();
+                    let stood = kind();
+                    let ended = case.weave.end_open();
+                    assert_eq!(ended.map(|ended| ended.len()).unwrap(), 1, "{of}, {put}");
+                    assert_eq!(kind(), stood, "{of}, {put}");
+                    assert_eq!(std::fs::read(&theirs).unwrap(), b"a person's");
+                    assert_eq!(case.weave.entry_files(), Vec::<PathBuf>::new());
+                }
+            }
+        });
+    }
+
+    /// Killed from outside, at no effect: each round a little later in the one
+    /// move of all of them.
+    #[test]
+    fn a_git_killed_among_many_refs_leaves_them_all_on_one_side() {
+        struct KillsGit<'s, 'e> {
+            scope: &'s std::thread::Scope<'s, 'e>,
+            moves_early: PathBuf,
+            waits: std::time::Duration,
+            did: Cell<bool>,
+        }
+        impl Watch for KillsGit<'_, '_> {
+            fn before(&self, _: usize, what: &str, git: &[u32]) {
+                if what != "move the refs" || self.did.replace(true) {
+                    return;
+                }
+                let (process, file, waits) = (git[0], self.moves_early.clone(), self.waits);
+                let stood = std::fs::read(&file).unwrap();
+                self.scope.spawn(move || {
+                    while std::fs::read(&file).is_ok_and(|now| now == stood) {}
+                    std::thread::sleep(waits);
+                    let process = nix::unistd::Pid::from_raw(i32::try_from(process).unwrap());
+                    let _ = nix::sys::signal::kill(process, nix::sys::signal::Signal::SIGKILL);
+                });
+            }
+
+            fn after(&self, _: usize) {}
+        }
+        const MANY: usize = 400;
+        in_files(|template| {
+            let left_some = (0..4).filter(|round| {
+                let dir = crate::tempdir().unwrap();
+                let weave = template.copied(&dir.path().join("weave"));
+                let a = weave.dir.join("a");
+                let one = weave.commit("a", "one");
+                let two = weave.commit("a", "two");
+                let name = |n: usize| format!("many/{n:03}");
+                std::fs::create_dir(a.join(".git/refs/heads/many")).unwrap();
+                for n in 0..MANY {
+                    let file = a.join(".git/refs/heads").join(name(n));
+                    std::fs::write(file, format!("{one}\n")).unwrap();
+                }
+                let plan = weave.plan(|draft| {
+                    for n in 0..MANY {
+                        let to = (n % 3 != 0).then(|| two.clone());
+                        draft.moves(weave.branch("a", &name(n)), to);
+                    }
+                });
+                let went = std::thread::scope(|scope| {
+                    let watch = KillsGit {
+                        scope,
+                        moves_early: a.join(".git/refs/heads").join(name(1)),
+                        waits: std::time::Duration::from_micros(1500 * round),
+                        did: Cell::new(false),
+                    };
+                    let writer = weave.watched(&watch);
+                    writer.write(&plan, &weave.typed("many")).this
+                });
+                let sides = weave.sides_of(plan.changes());
+                assert!(sides.iter().all(|side| *side == sides[0]), "{went:?}");
+                assert_eq!(weave.left_by_git(), Vec::<PathBuf>::new());
+                assert_eq!(weave.entry_files(), Vec::<PathBuf>::new());
+                let ended = went.ok().flatten();
+                let ended = ended.map(|ended| ended.told).unwrap_or_default();
+                ended.iter().any(|told| told.became == Became::AlreadySo)
+            });
+            println!("killed among them {} times", left_some.count());
         });
     }
 

@@ -1232,7 +1232,7 @@ mod tests {
     use crate::vcs::CommitId;
     use crate::whose::change::{RefAt, StoreAt};
     use std::cell::{Cell, RefCell};
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::path::{Path, PathBuf};
 
     fn made(storage: &[&str]) -> (tempfile::TempDir, Weave) {
@@ -1259,14 +1259,22 @@ mod tests {
 
     type Tree = BTreeMap<PathBuf, (u128, Vec<u8>)>;
 
+    /// The folders too, so one made, or a file that came and went, is seen.
     fn tree(dir: &Path) -> Tree {
-        let files = below(dir).into_iter().map(|file| {
-            let written = file.symlink_metadata().unwrap().modified().unwrap();
+        let files = below(dir);
+        let of_file = files.iter().flat_map(|file| file.ancestors().skip(1));
+        let folders = of_file.filter(|folder| folder.strip_prefix(dir).is_ok());
+        let all: BTreeSet<PathBuf> = folders
+            .map(Path::to_path_buf)
+            .chain(files.clone())
+            .collect();
+        let all = all.into_iter().map(|at| {
+            let written = at.symlink_metadata().unwrap().modified().unwrap();
             let since = written.duration_since(std::time::UNIX_EPOCH).unwrap();
-            let text = std::fs::read(&file).unwrap_or_default();
-            (file, (since.as_nanos(), text))
+            let text = std::fs::read(&at).unwrap_or_default();
+            (at, (since.as_nanos(), text))
         });
-        files.collect()
+        all.collect()
     }
 
     /// Fails where the disk isn't as the last effect left it.
@@ -1335,6 +1343,15 @@ mod tests {
             };
             watched(&stopped);
             all_are(&weave, plan.changes(), &Side::From);
+            #[cfg(unix)]
+            {
+                weave.cut_short(&plan, 2);
+                watched(&|writer| {
+                    let ended = weave.next(writer).before;
+                    assert_eq!((ended.len(), ended[0].way), (1, Way::On));
+                });
+                all_are(&weave, plan.changes(), &Side::To);
+            }
         }
     }
 
@@ -1971,6 +1988,165 @@ mod tests {
         );
     }
 
+    fn tag(weave: &Weave, name: &str) -> RefAt {
+        RefAt::Tag {
+            store: weave.store("a"),
+            tag: crate::vcs::RawRefName::new(name),
+        }
+    }
+
+    #[test]
+    fn every_commit_a_run_goes_from_or_to_is_held_before_its_entry_stands() {
+        for storage in crate::git::ref_storages() {
+            let (_dir, weave) = made(storage);
+            let plan = weave.plan_of_all(Kind::ALL);
+            let looked = Cell::new(false);
+            let watch = Before(|_, what: &str| {
+                if what != "write the entry" {
+                    return;
+                }
+                looked.set(true);
+                for change in plan.changes() {
+                    let Change::Ref(it) = change else { continue };
+                    for commit in [&it.from, &it.to].into_iter().flatten() {
+                        let log = ["merge-base", "--is-ancestor", commit.as_str()];
+                        let log = [&log[..], &["refs/rwv/entries/log"]].concat();
+                        git(&it.at.store().0, &log);
+                    }
+                }
+            });
+            let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+            went.this.unwrap();
+            assert!(looked.get());
+        }
+    }
+
+    #[test]
+    fn what_a_run_took_away_outlives_the_cleaning_of_its_store() {
+        for storage in crate::git::ref_storages() {
+            let (_dir, weave) = made(storage);
+            let a = weave.dir.join("a");
+            git(&a, &["switch", "-q", "--orphan", "only-here"]);
+            git(&a, &["commit", "-q", "--allow-empty", "-m", "only here"]);
+            git(&a, &["tag", "-a", "-m", "tag of it", "marks", "HEAD"]);
+            let went = ["refs/heads/only-here", "refs/tags/marks"];
+            let stood = went.map(|name| git(&a, &["rev-parse", name]));
+            git(&a, &["switch", "-q", "main"]);
+            let plan = weave.plan(|draft| {
+                draft.moves(weave.branch("a", "only-here"), None);
+                draft.moves(tag(&weave, "marks"), None);
+            });
+            let writer = weave.writer();
+            writer.write(&plan, &weave.typed("write")).this.unwrap();
+            git(&a, &["reflog", "expire", "--expire=now", "HEAD"]);
+            git(&a, &["gc", "-q", "--prune=now"]);
+            let kept = writer.finished(&weave.store("a")).unwrap();
+            let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+            writer.write(&undo, &weave.typed("undo")).this.unwrap();
+            assert_eq!(went.map(|name| git(&a, &["rev-parse", name])), stood);
+        }
+    }
+
+    /// Its ref could go, and nothing would bring it back.
+    #[test]
+    fn a_ref_on_a_commit_that_is_missing_is_not_moved() {
+        let (_dir, weave) = made(&[]);
+        let missing = CommitId::parse(&"1234567890".repeat(4)).unwrap();
+        let at = weave.dir.join("a/.git/refs/heads/broken");
+        std::fs::write(&at, format!("{missing}\n")).unwrap();
+        let broken = weave.branch("a", "broken");
+        for (name, change) in [
+            (broken, None),
+            (weave.branch("a", "moves"), Some(missing.clone())),
+        ] {
+            let planner = |_: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+                draft.moves(name.clone(), change.clone());
+                Ok(Planned::Plan(draft))
+            };
+            let went = weave.writer();
+            let went = went.write_planned(&planner, &weave.typed("write")).this;
+            let why = went.unwrap_err();
+            assert!(
+                !matches!(why, NotWritten::WentBack(_) | NotWritten::Stuck { .. }),
+                "{why}"
+            );
+            assert!(why.to_string().contains(missing.short()), "{why}");
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        }
+        assert!(at.exists());
+    }
+
+    /// Git keeps none for a tag by itself, and none at all where it's told so.
+    #[test]
+    fn every_ref_that_moves_has_a_log_that_names_the_run() {
+        for storage in crate::git::ref_storages() {
+            let (_dir, weave) = made(storage);
+            let a = weave.dir.join("a");
+            git(&a, &["config", "core.logAllRefUpdates", "false"]);
+            let two = weave.commit("a", "two");
+            let plan = weave.plan(|draft| {
+                draft.moves(weave.branch("a", "new"), Some(two.clone()));
+                draft.moves(tag(&weave, "new"), Some(two.clone()));
+            });
+            let went = weave.writer().write(&plan, &weave.typed("write"));
+            let id = went.this.unwrap().unwrap().id;
+            for name in ["refs/heads/new", "refs/tags/new"] {
+                let line = git(&a, &["log", "-g", "--format=%gs", name, "--"]);
+                assert!(line.contains(&id) && line.contains("write"), "{line:?}");
+            }
+        }
+    }
+
+    /// Nothing but git's last answer says it.
+    #[cfg(unix)]
+    #[test]
+    fn a_git_that_fails_as_it_moves_the_refs_is_not_taken_to_have_moved_them() {
+        let (_dir, weave) = made(&[]);
+        let plan = weave.plan_of_all(&[Kind::Ref]);
+        let heads = weave.dir.join("a/.git/refs/heads");
+        let watch = Before(|_, what: &str| {
+            if what == "move the refs" {
+                mode_of(&heads, 0o555);
+            }
+        });
+        let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+        let closed = std::fs::write(heads.join("probe"), "").is_err();
+        mode_of(&heads, 0o755);
+        if !closed {
+            return crate::report_skip("this user writes in every folder");
+        }
+        let went = went.this;
+        assert!(matches!(went, Err(NotWritten::Stuck { .. })), "{went:?}");
+        all_are(&weave, plan.changes(), &Side::From);
+        assert_eq!(weave.end_open().unwrap()[0].way, Way::On);
+        all_are(&weave, plan.changes(), &Side::To);
+        assert_eq!(weave.left_by_git(), Vec::<PathBuf>::new());
+    }
+
+    /// `git switch` takes it for that branch as well, and moves it.
+    #[test]
+    fn a_checkout_on_another_name_of_a_branch_is_on_that_branch() {
+        let (_dir, weave) = made(&[]);
+        let a = weave.dir.join("a");
+        let alias = ["symbolic-ref", "refs/heads/alias", "refs/heads/moves"];
+        git(&a, &alias);
+        git(&a, &["switch", "-q", "alias"]);
+        let two = weave.commit("a", "two");
+        let plan = weave.plan(|draft| draft.moves(weave.branch("a", "moves"), Some(two.clone())));
+        let went = weave.writer().write(&plan, &weave.typed("write")).this;
+        assert!(matches!(went, Err(NotWritten::Refused(_))), "{went:?}");
+        all_are(&weave, plan.changes(), &Side::From);
+    }
+
+    #[test]
+    fn a_store_rwv_never_wrote_in_keeps_no_entry() {
+        for storage in crate::git::ref_storages() {
+            let (_dir, weave) = made(storage);
+            let kept = weave.writer().finished(&weave.store("a"));
+            assert!(kept.unwrap().is_empty());
+        }
+    }
+
     /// Nobody can write there, so nothing in it has to be held.
     #[cfg(unix)]
     #[test]
@@ -2022,15 +2198,23 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_that_changes_nothing_touches_nothing() {
+    fn a_plan_that_changes_nothing_only_claims_what_it_looked_at() {
         let (_dir, weave) = made(&[]);
         let stands = weave.commit("a", "one");
         let plan =
             weave.plan(|draft| draft.moves(weave.branch("a", "moves"), Some(stands.clone())));
-        let before = tree(&weave.dir);
-        let went = weave.writer().write(&plan, &weave.typed("write"));
+        let files = || {
+            let mut tree = tree(&weave.dir);
+            tree.retain(|at, _| !at.is_dir());
+            tree
+        };
+        let before = files();
+        let effects = RefCell::new(Vec::new());
+        let watch = Before(|_, what: &str| effects.borrow_mut().push(what.to_owned()));
+        let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
         assert_eq!(went.this.unwrap(), None);
-        assert_eq!(tree(&weave.dir), before);
+        assert_eq!(effects.into_inner(), ["claim", "release"]);
+        assert_eq!(files(), before);
     }
 
     #[test]
