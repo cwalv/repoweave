@@ -1986,6 +1986,19 @@ fn an_overwrite_of_a_commit_the_branch_never_held_asks_and_runs_by_name() {
     );
 }
 
+#[test]
+fn an_overwrite_by_name_is_no_word_for_another_commit_the_branch_once_held() {
+    let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+    let m1 = rewritten_feature(&ws);
+    relock_by_name(&ws);
+    let other = common::git_in(ws.workspace.join("local/org/a"), &["rev-parse", "HEAD"]);
+
+    let out = push(&ws, &["--overwrite", &format!("local/org/a={other}")]);
+
+    common::cli::refused(&out, State::PushBranchForeignTip);
+    assert_eq!(member_tip_on_remote(&ws), m1, "nothing was overwritten");
+}
+
 /// A log message that is not UTF-8, in the commit subject or through
 /// `i18n.logOutputEncoding`, is no reason for an overwrite to stop.
 #[test]

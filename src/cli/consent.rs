@@ -105,26 +105,31 @@ impl OverwriteConsent {
         self.0.is_empty()
     }
 
+    /// The commit each value of the flag names for `repo`; `None` for a bare one.
+    fn tips<'a>(&'a self, repo: &'a RepoOperand) -> impl Iterator<Item = Option<&'a str>> {
+        let of_repo = self.words().filter(move |word| word.repo == *repo);
+        of_repo.map(|word| word.tip.as_deref())
+    }
+
     /// Whether the operator named `repo` at the commit `tip`.
     pub fn names_tip(&self, repo: &RepoOperand, tip: &CommitId) -> bool {
-        self.words().any(|word| {
-            let named = word.tip.as_ref();
-            word.repo == *repo
-                && named.is_some_and(|named| tip.as_str().starts_with(named.as_str()))
-        })
+        self.tips(repo)
+            .flatten()
+            .any(|named| tip.as_str().starts_with(named))
     }
 
     /// The lease that lets a push replace `repo`'s push branch while it still
-    /// holds `expected`: where the operator named `repo`, and `verdict` on that
-    /// commit lets it go.
+    /// holds `expected`, where `verdict` on that commit lets it go: the operator
+    /// named `repo` bare, or at that commit and no other.
     pub fn lease(
         &self,
         repo: &RepoOperand,
         expected: ResolvedRevisionId,
         verdict: &crate::whose::Verdict,
     ) -> Option<Lease> {
-        let is_named = self.named().any(|named| named == repo);
-        (is_named && !verdict.holds()).then_some(Lease { expected })
+        let is_bare = self.tips(repo).any(|named| named.is_none());
+        let is_meant = is_bare || self.names_tip(repo, expected.id());
+        (is_meant && !verdict.holds()).then_some(Lease { expected })
     }
 }
 
