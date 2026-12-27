@@ -982,7 +982,6 @@ next = 0
         #[cfg(unix)]
         pub(crate) fn left_by_git(&self) -> Vec<PathBuf> {
             let mut files = below(&self.dir);
-            files.retain(|file| !is_a_lock_of_ours(file));
             files.retain(|file| {
                 file.extension().is_some_and(|e| e == "lock") && !is_ours(file)
                     || file
@@ -1001,7 +1000,6 @@ next = 0
                     || name.contains(".tmp.")
                     || name.ends_with(".running")
                     || is_ours(file)
-                    || is_a_lock_of_ours(file)
             });
             files.extend(self.entry_files());
             files.extend(self.asides());
@@ -1021,11 +1019,6 @@ next = 0
         let out = git.args(args).current_dir(store).output().unwrap();
         let said = String::from_utf8(out.stdout).unwrap();
         said.lines().map(str::to_owned).collect()
-    }
-
-    fn is_a_lock_of_ours(file: &Path) -> bool {
-        file.extension().is_some_and(|e| e == "lock")
-            && std::fs::read_to_string(file).is_ok_and(|says| entry::is_id(says.trim_end()))
     }
 
     fn name_of(at: &RefAt) -> String {

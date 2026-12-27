@@ -261,11 +261,7 @@ pub(super) fn lay_copy(
     text: Option<&[u8]>,
 ) -> std::io::Result<()> {
     clear_all_of(was, new)?;
-    let folder = was.parent().unwrap_or(Path::new(""));
-    match std::fs::create_dir(folder) {
-        Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
-        _ => {}
-    }
+    make_folder_of(was)?;
     write_own(was, text.unwrap_or_default())?;
     match text {
         Some(text) => write_own(new, text),
@@ -361,6 +357,7 @@ pub(super) fn sync_copy(_: &Numbered, new: &Path) -> std::io::Result<()> {
 }
 
 pub(super) fn lay_lock(_: &Numbered, laid: &Path, says: &[u8]) -> std::io::Result<()> {
+    make_folder_of(laid)?;
     if exists(laid)? {
         durable_file::remove_named(laid)?;
     }
@@ -386,31 +383,35 @@ pub(super) fn take_over(_: &Numbered, at: &Path, aside: &Path) -> std::io::Resul
 /// Lay a copy of what stands at `at` aside, over what lies there. `was` is where
 /// it's made.
 pub(super) fn keep_over(_: &Numbered, at: &Path, was: &Path, aside: &Path) -> std::io::Result<()> {
+    make_folder_of(was)?;
     let made = with_end(was, ".old");
     copy_own(at, &made)?;
     durable_file::rename_over(&made, aside)?;
     sync_folder_of(aside)
 }
 
+pub(super) fn keep(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()> {
+    copy_own(at, aside)?;
+    sync_folder_of(aside)
+}
+
+/// With the time it was written: git reads a file again that is no older than
+/// its index, and trusts any other.
 fn copy_own(at: &Path, to: &Path) -> std::io::Result<()> {
     if exists(to)? {
         durable_file::remove_named(to)?;
     }
     std::fs::copy(at, to)?;
-    durable_file::sync_file(&std::fs::OpenOptions::new().append(true).open(to)?)
+    let copy = std::fs::OpenOptions::new().append(true).open(to)?;
+    copy.set_modified(at.metadata()?.modified()?)?;
+    durable_file::sync_file(&copy)
 }
 
-/// Lay a copy of what stands at `at` aside, with the time it was written: git
-/// reads a file again that is no older than its index, and trusts any other.
-pub(super) fn keep(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()> {
-    if exists(aside)? {
-        durable_file::remove_named(aside)?;
+fn make_folder_of(file: &Path) -> std::io::Result<()> {
+    match std::fs::create_dir(file.parent().unwrap_or(Path::new(""))) {
+        Err(e) if e.kind() != ErrorKind::AlreadyExists => Err(e),
+        _ => Ok(()),
     }
-    std::fs::copy(at, aside)?;
-    let copy = std::fs::OpenOptions::new().append(true).open(aside)?;
-    copy.set_modified(at.metadata()?.modified()?)?;
-    durable_file::sync_file(&copy)?;
-    sync_folder_of(aside)
 }
 
 pub(super) fn put_over(_: &Numbered, aside: &Path, at: &Path) -> std::io::Result<()> {

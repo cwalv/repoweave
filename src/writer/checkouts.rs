@@ -8,8 +8,8 @@
 //! how far the run came.
 
 use super::aside::{Aside, Side, Swap, Writes};
+use super::gits_file::GitsFile;
 use super::{disk, Laid, Run, Stands};
-use crate::liveness;
 use crate::path_spelling::native_relative;
 use crate::plan::OfCheckout;
 use crate::whose::change::{CheckoutAt, PathAt, StoreAt};
@@ -95,6 +95,10 @@ impl OfIndex {
         Aside::beside(&self.index, id)
     }
 
+    fn file(&self, id: &str) -> GitsFile {
+        GitsFile::index(&self.index, id)
+    }
+
     fn lies(&self, folder: PathBuf) -> PathBuf {
         folder.join(self.index.file_name().unwrap_or_default())
     }
@@ -117,25 +121,6 @@ pub(super) fn pieces_of(it: &OfCheckout, on_disk: &OnDisk) -> (Vec<OfPath>, OfIn
         was: on_disk.was.clone(),
     };
     (paths, index)
-}
-
-fn lock_of(index: &Path) -> PathBuf {
-    index.with_extension("lock")
-}
-
-fn words(id: &str) -> String {
-    format!("rwv {id}\n")
-}
-
-/// The run whose lock `lock` is, `None` where it's anybody else's.
-fn holder(lock: &Path) -> Option<(String, String)> {
-    let text = std::fs::read_to_string(lock).ok()?;
-    let (id, process) = text.strip_prefix("rwv ")?.split_once('\n')?;
-    Some((id.to_owned(), process.to_owned()))
-}
-
-fn holds(index: &Path, id: &str) -> bool {
-    holder(&lock_of(index)).is_some_and(|(holder, _)| holder == id)
 }
 
 impl Run<'_, '_> {
@@ -168,7 +153,7 @@ impl Run<'_, '_> {
     pub(super) fn hold_checkouts(&self, laid: &Laid) -> Result<Vec<OnDisk>, String> {
         let hold = |it: &OfCheckout| {
             let index = self.index_of(&it.at)?;
-            self.lock_index(&index, &laid.id)?;
+            self.lock(&GitsFile::index(&index, &laid.id))?;
             let new = Aside::within(&it.at.0, &laid.id).new_texts();
             let mut paths = BTreeMap::new();
             for (path, to) in it.files() {
@@ -199,7 +184,7 @@ impl Run<'_, '_> {
     fn make_index(&self, it: &OfIndex, id: &str) -> Result<(), String> {
         let new = it.lies(it.aside(id).new_texts());
         let said = |why: String| format!("the index of {}: {why}", it.of.at);
-        for left in [lock_of(&new), new.clone()] {
+        for left in [disk::with_end(&new, ".lock"), new.clone()] {
             self.clear_if_there(&left)
                 .map_err(|e| said(format!("{e:#}")))?;
         }
@@ -214,45 +199,6 @@ impl Run<'_, '_> {
             .map_err(|e| said(format!("{e:#}")))
     }
 
-    /// Claimed is the store already, so a lock with a run's words whose process
-    /// is gone and whose entry never came waits for nobody.
-    fn lock_index(&self, index: &Path, id: &str) -> Result<(), String> {
-        let lock = lock_of(index);
-        let text = words(id) + &liveness::holder_body();
-        for last in [false, true] {
-            if holds(index, id) {
-                return Ok(());
-            }
-            let made = self.effects.make("lock the index", |by| {
-                disk::publish(by, &lock, text.as_bytes())
-            });
-            let Err(why) = made else { return Ok(()) };
-            let is_nobodys = holder(&lock).is_some_and(|(of, process)| {
-                let entry = self.entries.file_of(&of);
-                liveness::holder_is_gone(&process) && matches!(disk::exists(&entry), Ok(false))
-            });
-            if last || !is_nobodys {
-                return Err(match disk::exists(&lock) {
-                    Ok(true) => format!(
-                        "{} stands there, which can be removed once no git runs there",
-                        lock.display()
-                    ),
-                    _ => format!("{}: {}", lock.display(), disk::said(&why)),
-                });
-            }
-            self.clear_if_there(&lock)
-                .map_err(|e| format!("{}: {e:#}", lock.display()))?;
-        }
-        Ok(())
-    }
-
-    /// Somebody else's lock stays.
-    pub(super) fn unlock_index(&self, index: &Path, id: &str) {
-        if holds(index, id) {
-            let _ = self.clear_if_there(&lock_of(index));
-        }
-    }
-
     /// Without an entry all that lies aside is new, and the lock holds nothing.
     pub(super) fn let_go_of_checkouts(&self, laid: &Laid) {
         for it in &laid.checkouts {
@@ -260,10 +206,11 @@ impl Run<'_, '_> {
                 continue;
             };
             for aside in asides {
-                let new = aside.new_texts();
-                let _ = self.effects.make("sweep new texts nobody waits for", |by| {
-                    disk::sweep_aside(by, &new)
-                });
+                for laid in [aside.new_texts(), aside.texts_before()] {
+                    let _ = self.effects.make("sweep new texts nobody waits for", |by| {
+                        disk::sweep_aside(by, &laid)
+                    });
+                }
             }
         }
     }
@@ -271,7 +218,7 @@ impl Run<'_, '_> {
     pub(super) fn unlock_all(&self, laid: &Laid) {
         for it in &laid.checkouts {
             if let Ok(index) = self.index_of(&it.at) {
-                self.unlock_index(&index, &laid.id);
+                GitsFile::index(&index, &laid.id).unlock(&self.effects);
             }
         }
     }
@@ -280,7 +227,7 @@ impl Run<'_, '_> {
         let waits = disk::exists(&it.lies(it.aside(id).new_texts()));
         let waits = waits.map_err(|e| format!("{e:#}"))?;
         let is_as_it_was = Seen::at(&it.index)? == it.was;
-        Ok(match (is_as_it_was, holds(&it.index, id)) {
+        Ok(match (is_as_it_was, it.file(id).is_locked_by_us()) {
             (true, _) => Stands::From,
             (false, true) if !waits => Stands::To { ours: true },
             (false, false) if !waits => Stands::Beyond,
@@ -289,10 +236,8 @@ impl Run<'_, '_> {
     }
 
     pub(super) fn index_on(&self, it: &OfIndex, id: &str) -> Result<(), String> {
-        self.lock_index(&it.index, id)?;
-        if Seen::at(&it.index)? != it.was {
-            return Err("it was changed in between".to_owned());
-        }
+        let file = it.file(id);
+        self.lock(&file)?;
         let new = it.lies(it.aside(id).new_texts());
         if !disk::exists(&new).map_err(|e| format!("{e:#}"))? {
             self.make_index(it, id)?;
@@ -303,44 +248,39 @@ impl Run<'_, '_> {
                 files.refresh(by, &it.of.at, &new)
             })
             .map_err(|e| format!("{e:#}"))?;
-        let old = it.lies(it.aside(id).old_texts());
-        self.effects
-            .make("keep what stands aside", |by| {
-                disk::keep(by, &it.index, &old)
-            })
-            .map_err(|e| format!("{e:#}"))?;
-        self.put_index(it, &new)
-    }
-
-    pub(super) fn index_back(&self, it: &OfIndex, id: &str) -> Result<(), String> {
-        self.lock_index(&it.index, id)?;
-        let old = it.lies(it.aside(id).old_texts());
-        match Seen::at(&old)? == it.was {
-            true => self.put_index(it, &old),
-            false => Err(format!("what stood isn't at {}", old.display())),
+        let [old, was] =
+            [it.aside(id).old_texts(), it.aside(id).texts_before()].map(|of| it.lies(of));
+        let is_still = || Ok(Seen::at(&it.index)? == it.was);
+        match file.put_over(&self.effects, is_still, [&new, &was, &old])? {
+            true => Ok(()),
+            false => Err("it was changed in between".to_owned()),
         }
     }
 
-    fn put_index(&self, it: &OfIndex, aside: &Path) -> Result<(), String> {
-        self.effects
-            .make("put the index in its place", |by| {
-                disk::put_over(by, aside, &it.index)
-            })
-            .map_err(|e| format!("{e:#}"))
+    pub(super) fn index_back(&self, it: &OfIndex, id: &str) -> Result<(), String> {
+        let file = it.file(id);
+        self.lock(&file)?;
+        let old = it.lies(it.aside(id).old_texts());
+        match Seen::at(&old)? == it.was {
+            true => file.put(&self.effects, &old),
+            false => Err(format!("what stood isn't at {}", old.display())),
+        }
     }
 
     /// Both indexes are the run's own, and so is the lock. The one that stood
     /// stays where the run ended with everything where it was.
     pub(super) fn let_go_of_index(&self, it: &OfIndex, id: &str, keeps: bool) -> Option<PathBuf> {
-        self.unlock_index(&it.index, id);
+        it.file(id).unlock(&self.effects);
         let aside = it.aside(id);
-        let (new, old) = (it.lies(aside.new_texts()), it.lies(aside.old_texts()));
+        let folders = [aside.new_texts(), aside.old_texts(), aside.texts_before()];
+        let [new, old, was] = folders.map(|of| it.lies(of));
         let stays = (keeps && matches!(disk::exists(&old), Ok(true))).then(|| old.clone());
-        for file in [lock_of(&new), new, old] {
-            if stays.as_ref() != Some(&file) {
-                let _ = self.clear_if_there(&file);
-            }
+        if stays.is_none() {
+            let _ = self.clear_if_there(&old);
         }
+        let _ = self.effects.make("clear the copies aside", |by| {
+            disk::clear_copies(by, &was, &new)
+        });
         self.remove_if_ours(&aside);
         stays
     }
@@ -1206,7 +1146,7 @@ mod tests {
         let add = ["worktree", "add", "-q", "--detach", again.to_str().unwrap()];
         git(&weave.dir.join("a"), &add);
         let watch = Before(|_, what: &str| {
-            if what == "put the index in its place" {
+            if what == "put git's file in its place" {
                 git(&again, &["symbolic-ref", "HEAD", "refs/heads/member"]);
             }
         });

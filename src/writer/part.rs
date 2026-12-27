@@ -51,7 +51,7 @@ impl<'c> Whole<'c> {
             new: aside.new_texts().join(name),
             old: aside.old_texts().join(name),
             was,
-            of_git: GitsFile::of(&first.1.sides.at, id),
+            of_git: GitsFile::config(&first.1.sides.at, id),
             at,
             parts: Vec::new(),
         }
@@ -197,7 +197,7 @@ impl Run<'_, '_> {
                 .lay_changed(whole, stands, way, &to_do)
                 .map_err(|why| whole.named(why))?;
             if let Some(file) = &whole.of_git {
-                file.lock(&self.effects).map_err(|why| whole.named(why))?;
+                self.lock(file).map_err(|why| whole.named(why))?;
             }
             let put = self.put_changed(whole, &laid, way);
             if let Some(file) = &whole.of_git {
@@ -279,7 +279,8 @@ impl Run<'_, '_> {
         }
         if let (Some(file), Some(made_from)) = (&whole.of_git, &laid.made_from) {
             let aside = [&whole.new, &whole.was, aside].map(PathBuf::as_path);
-            return file.put_over(&self.effects, made_from, aside);
+            let is_still = || Ok(text_at(&whole.at)?.as_ref() == Some(made_from));
+            return file.put_over(&self.effects, is_still, aside);
         }
         self.effects
             .make("take the text aside", |by| {
@@ -440,7 +441,7 @@ mod tests {
                     let mut git = crate::git::git_command_in_test();
                     let out = git.args(args).current_dir(weave.dir.join("a")).output();
                     set.set(out.unwrap().status.success());
-                } else if what != "put it over what stood" {
+                } else if what != "put git's file in its place" {
                     let text = std::fs::read_to_string(&config).unwrap();
                     std::fs::write(&config, text + "[person]\n\tk = theirs\n").unwrap();
                     set.set(true);
