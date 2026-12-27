@@ -217,6 +217,39 @@ fn lock_writes_down_the_pins_it_took_and_member_pin_takes_the_note_back() {
     assert_eq!(last_wrote()["pins"], serde_json::json!({}));
 }
 
+/// Neither verb writes `rwv.lock` where it could not write down that it did.
+#[test]
+fn lock_and_member_pin_write_nothing_beside_a_newer_rwvs_ledger() {
+    let tmp = common::tempdir().unwrap();
+    let root = make_workspace(tmp.path(), "ws");
+    let member = "github/acme/server";
+    let first = init_git_repo(&root.join(member));
+    let project_dir = root.join("projects/my-app");
+    write_manifest(
+        &project_dir,
+        &[(member, "https://github.com/acme/server.git")],
+    );
+    common::make_project_repo(&project_dir);
+    first_pins(&root);
+    let second = advance(&root.join(member), "a");
+    let ledger = project_dir.join(".rwv-owned-digests");
+    let newer = "{\"generated\": {}, \"surfaced-links\": [], \"last-wrote\": {}, \"later\": 1}";
+    std::fs::write(&ledger, newer).unwrap();
+    let pins = || std::fs::read_to_string(project_dir.join("rwv.lock")).unwrap();
+    let before = pins();
+    assert!(before.contains(&first));
+    for args in [&["lock"][..], &["member", "pin", member, &second]] {
+        rwv_cmd()
+            .args(args)
+            .current_dir(&root)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("a newer rwv"));
+        assert_eq!(pins(), before, "{args:?}");
+        assert_eq!(std::fs::read_to_string(&ledger).unwrap(), newer);
+    }
+}
+
 /// `rwv lock` records what is there and nothing of when or in what order it
 /// ran: a second run with nothing changed in between leaves `rwv.lock`
 /// byte-identical, with its members in the order the first wrote them.

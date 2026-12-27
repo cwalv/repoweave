@@ -439,6 +439,40 @@ copy = [".env"]
     );
 }
 
+/// Copying a pipe would wait for whoever writes to it.
+#[cfg(unix)]
+#[test]
+fn create_leaves_a_pipe_out_of_a_copy_and_names_it() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    std::fs::create_dir(ws.join("conf")).unwrap();
+    std::fs::write(ws.join("conf/a"), "a\n").unwrap();
+    let made = common::cleared_env::command("mkfifo")
+        .arg(ws.join("conf/pipe"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let project_dir = ws.join("projects/web-app");
+    let manifest = std::fs::read_to_string(project_dir.join("rwv.toml")).unwrap();
+    let copying = format!("{manifest}\n[workweave]\ncopy = [\"conf\"]\n");
+    std::fs::write(project_dir.join("rwv.toml"), copying).unwrap();
+    common::make_project_repo(&project_dir);
+
+    rwv()
+        .args(["workweave", "create", "--project", "web-app", "piped"])
+        .current_dir(&ws)
+        .timeout(std::time::Duration::from_secs(60))
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("conf/pipe is no file, folder or link"));
+    let seat = tmp.path().join(".workweaves/web-app--piped");
+    assert_eq!(std::fs::read_to_string(seat.join("conf/a")).unwrap(), "a\n");
+    assert!(!seat.join("conf/pipe").exists());
+    let ledger = std::fs::read_to_string(seat.join("projects/web-app/.rwv-owned-digests")).unwrap();
+    let ledger: serde_json::Value = serde_json::from_str(&ledger).unwrap();
+    assert!(ledger["last-wrote"]["copies"]["conf"].is_string(), "{ledger:#}");
+}
+
 /// The link source here is a directory, which is the only place the suite
 /// exercises a directory-kind link: the Unix call takes no kind, so nothing
 /// else can tell the two apart.

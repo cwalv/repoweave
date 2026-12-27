@@ -12,7 +12,7 @@ use crate::vcs::{Standing, Vcs};
 use crate::views::Views;
 use crate::workspace::{member_checkout_dir, WorkweaveMarker};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 impl OwnTexts {
     fn put(&mut self, of: &Written, digest: String) {
@@ -97,8 +97,18 @@ pub(crate) struct Told {
     pub(crate) changed_regions: Vec<String>,
     /// Nothing says that these are rwv's.
     pub(crate) maybe_theirs: Vec<String>,
+    /// In a copy, and no file, folder or link: not looked at.
+    pub(crate) left_out: Vec<PathBuf>,
     /// Something of rwv's stands there that no commit has.
     pub(crate) uncommitted: bool,
+}
+
+impl Told {
+    /// Every file with a text that is to be kept first.
+    pub(crate) fn changed(&self) -> impl Iterator<Item = &str> {
+        let changed = self.changed_regions.iter().chain(&self.changed_files);
+        changed.map(String::as_str)
+    }
 }
 
 /// `accepted` are the digests such an rwv did write down of generated files.
@@ -247,9 +257,12 @@ fn tell_of_the_copies(
         }
         told.uncommitted = true;
         let source = marker.parent().as_path().join(entry);
-        match crate::workweave::digest_of_copy(&at) {
-            Ok(digest) if crate::workweave::is_same_tree(&at, &source) => {
-                told.own.copies.insert(entry.clone(), digest);
+        let made = crate::workweave::digest_of_copy(&at).ok();
+        let source = crate::workweave::digest_of_copy(&source).ok();
+        match (made, source) {
+            (Some((made, left_out)), Some((of_source, _))) if made == of_source => {
+                told.own.copies.insert(entry.clone(), made);
+                told.left_out.extend(left_out);
             }
             _ => told.maybe_theirs.push(entry.clone()),
         }

@@ -592,6 +592,14 @@ fn copy_over(root: &Path, entry: &str, src: &Path, dst: &Path) -> anyhow::Result
         }
         return Ok(());
     }
+    let standing = std::fs::metadata(src);
+    if standing.is_ok_and(|standing| !standing.is_dir() && !standing.is_file()) {
+        eprintln!(
+            "rwv workweave create: {entry}: {} is no file, folder or link, and was not copied",
+            src.display()
+        );
+        return Ok(());
+    }
     if src.is_dir() {
         std::fs::create_dir_all(dst)?;
         for child in std::fs::read_dir(src)?.flatten() {
@@ -3085,8 +3093,9 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
             if source.exists() {
                 rollback.copied.push((entry.into(), source.clone()));
                 copy_over(&workweave_dir, entry, &source, &dest)?;
-                if crate::workspace::link_below(&workweave_dir, &dest).is_none() {
-                    copied.insert(entry.clone(), digest_of_copy(&dest)?);
+                let is_copied = dest.symlink_metadata().is_ok();
+                if is_copied && crate::workspace::link_below(&workweave_dir, &dest).is_none() {
+                    copied.insert(entry.clone(), digest_of_copy(&dest)?.0);
                 }
             }
         }
@@ -6329,20 +6338,25 @@ fn same_tree(a: &Path, b: &Path, copied: Copied) -> bool {
     held == source || matches!(copied, Copied::SoFar) && source.starts_with(&held)
 }
 
-pub(crate) fn is_same_tree(a: &Path, b: &Path) -> bool {
-    same_tree(a, b, Copied::Whole)
-}
-
 /// All there is of a copy: the name, the kind and the bytes of everything in
-/// it.
-pub(crate) fn digest_of_copy(at: &Path) -> std::io::Result<String> {
-    fn listed(at: &Path, name: &Path, into: &mut Vec<u8>) -> std::io::Result<()> {
+/// it, and beside that the paths of what is no file, folder or link. Those are
+/// left out: opening a pipe would wait for whoever writes to it.
+pub(crate) fn digest_of_copy(at: &Path) -> std::io::Result<(String, Vec<PathBuf>)> {
+    fn listed(
+        at: &Path,
+        name: &Path,
+        into: &mut Vec<u8>,
+        left_out: &mut Vec<PathBuf>,
+    ) -> std::io::Result<()> {
         let meta = at.symlink_metadata()?;
         let (kind, content) = if meta.is_symlink() {
             let to = std::fs::read_link(at)?;
             ("link", to.as_os_str().as_encoded_bytes().to_vec())
         } else if meta.is_dir() {
             ("folder", Vec::new())
+        } else if !meta.is_file() {
+            left_out.push(at.to_path_buf());
+            return Ok(());
         } else {
             let mut file = std::fs::File::open(at)?;
             let (_, exact) = crate::owned_state::digests_of(&mut file)?;
@@ -6362,14 +6376,14 @@ pub(crate) fn digest_of_copy(at: &Path) -> std::io::Result<String> {
                 .collect::<std::io::Result<Vec<_>>>()?;
             names.sort();
             for child in names.iter().filter(|name| !is_finders_own(&at.join(name))) {
-                listed(&at.join(child), &name.join(child), into)?;
+                listed(&at.join(child), &name.join(child), into, left_out)?;
             }
         }
         Ok(())
     }
-    let mut all = Vec::new();
-    listed(at, Path::new(""), &mut all)?;
-    Ok(crate::owned_state::owned_digest(&all))
+    let (mut all, mut left_out) = (Vec::new(), Vec::new());
+    listed(at, Path::new(""), &mut all, &mut left_out)?;
+    Ok((crate::owned_state::owned_digest(&all), left_out))
 }
 
 const ENTRIES_SHOWN: usize = 20;
@@ -7444,6 +7458,44 @@ pub fn handle_claude_hook() -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::git::git_vcs;
+
+    #[test]
+    fn a_copy_is_told_by_every_name_kind_and_byte_in_it() {
+        let tmp = crate::tempdir().unwrap();
+        let made = |name: &str, files: &[(&str, &str)]| {
+            let at = tmp.path().join(name);
+            for (file, text) in files {
+                let file = at.join(file);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, text).unwrap();
+            }
+            digest_of_copy(&at).unwrap().0
+        };
+        let one = made("one", &[("a", "x"), ("in/b", "y")]);
+        assert_eq!(made("same", &[("in/b", "y"), ("a", "x")]), one);
+        let others = [
+            made("text", &[("a", "x"), ("in/b", "y\n")]),
+            made("name", &[("a", "x"), ("in/c", "y")]),
+            made("place", &[("a", "x"), ("b", "y")]),
+            made("more", &[("a", "x"), ("in/b", "y"), ("c", "")]),
+            made("crlf", &[("a", "x\r\n"), ("in/b", "y")]),
+            made("lf", &[("a", "x\n"), ("in/b", "y")]),
+        ];
+        let distinct: std::collections::BTreeSet<_> = others.iter().chain([&one]).collect();
+        assert_eq!(distinct.len(), others.len() + 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_is_told_by_the_rest_where_a_pipe_is_in_it() {
+        let tmp = crate::tempdir().unwrap();
+        std::fs::write(tmp.path().join("a"), "x").unwrap();
+        let (without, left_out) = digest_of_copy(tmp.path()).unwrap();
+        assert!(left_out.is_empty());
+        let pipe = tmp.path().join("pipe");
+        nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
+        assert_eq!(digest_of_copy(tmp.path()).unwrap(), (without, vec![pipe]));
+    }
 
     /// A directory another user owns that denies this one write is named,
     /// and the walk does not enter it; one this user owns is granted the

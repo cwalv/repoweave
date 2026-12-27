@@ -89,20 +89,57 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
         if text.is_none() && !told.uncommitted {
             continue;
         }
-        let kept = keep_changed(vcs.as_ref(), views, &checkout.dir, &told)?;
-        let maybe_theirs = told.maybe_theirs;
-        if complete_ledger(&checkout.dir, text.as_deref(), told.own)? {
-            wrote = true;
-            outln!("[migrated] digests-format: {path}: records what rwv last wrote");
-            for line in kept {
-                outln!("  {line}");
+        let kept = match keep_changed(vcs.as_ref(), views, &checkout.dir, &told) {
+            Ok(kept) => kept,
+            Err(e) => {
+                let (why, line) = not_kept(&checkout.dir, &told, &e);
+                withheld(&why, &line);
+                continue;
             }
-            if !maybe_theirs.is_empty() {
-                outln!("  taken for yours: {}", maybe_theirs.join(", "));
+        };
+        let (maybe_theirs, left_out) = (told.maybe_theirs, told.left_out);
+        match complete_ledger(&checkout.dir, text.as_deref(), told.own) {
+            Ok(true) => {
+                wrote = true;
+                outln!("[migrated] digests-format: {path}: records what rwv last wrote");
+                if !maybe_theirs.is_empty() {
+                    outln!("  taken for yours: {}", maybe_theirs.join(", "));
+                }
+                for path in left_out {
+                    outln!("  no file, folder or link, and left out: {}", path.display());
+                }
             }
+            Ok(false) => withheld("another rwv wrote it meanwhile", "rwv doctor --migrate"),
+            Err(e) => withheld(&format!("{e:#}"), "rwv doctor --migrate"),
+        }
+        for line in kept {
+            outln!("  {line}");
         }
     }
     Ok(wrote)
+}
+
+/// Why a checkout whose changed files could not be kept is left as it is, and
+/// the lines that let the next run go through: what is committed needs no
+/// restore point.
+fn not_kept(dir: &Path, told: &Told, failure: &anyhow::Error) -> (String, String) {
+    let changed: Vec<&str> = told.changed().collect();
+    let words: Vec<String> = changed
+        .iter()
+        .map(|name| crate::path_spelling::command_word(Path::new(name)))
+        .collect();
+    let (dir, words) = (crate::path_spelling::command_word(dir), words.join(" "));
+    (
+        format!(
+            "changed since rwv wrote it, and no restore point could be made: {}: {failure:#}. \
+             Commit it, then run it again",
+            changed.join(", ")
+        ),
+        format!(
+            "git -C {dir} add -- {words}\n  git -C {dir} commit -m <message> -- {words}\n  \
+             rwv doctor --migrate"
+        ),
+    )
 }
 
 /// Keep the texts that aren't as rwv has them, before they count as its own.
@@ -122,7 +159,7 @@ fn keep_changed(
         true => None,
         false => views.keep_generated(vcs, dir, files)?,
     };
-    let changed: Vec<&str> = regions.iter().chain(files).map(String::as_str).collect();
+    let changed: Vec<&str> = told.changed().collect();
     let line = |witness: crate::vcs::BackupWitness| {
         format!(
             "changed since rwv wrote it, and kept as restore point {}: {}",

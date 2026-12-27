@@ -261,10 +261,11 @@ pub fn require_readable_ledger(state_dir: &Path) -> anyhow::Result<()> {
 }
 
 /// Refuse, before a verb writes the project at `state_dir`, a ledger an
-/// earlier rwv wrote.
-pub(crate) fn refuse_unmigrated(state_dir: &Path) -> anyhow::Result<()> {
+/// earlier or a newer rwv wrote. One that is damaged goes through: the verbs
+/// that decide nothing from it leave it as it is.
+pub(crate) fn refuse_other_release(state_dir: &Path) -> anyhow::Result<()> {
     match unreadable_ledger(state_dir) {
-        Some(fault) if fault.earlier.is_some() => Err(unreadable_refusal(state_dir, &fault)),
+        Some(fault) if fault.earlier.is_some() || fault.newer => Err(unreadable_refusal(state_dir, &fault)),
         _ => Ok(()),
     }
 }

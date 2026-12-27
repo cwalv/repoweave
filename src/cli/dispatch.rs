@@ -788,7 +788,7 @@ fn refuse_unsettled_lock(ctx: &WorkspaceContext, binding: Binding) -> anyhow::Re
     }
     if binding.writes_project {
         crate::lock_driver::refuse_unmigrated(vcs.as_ref(), views, &repo, &dir, None)?;
-        crate::owned_state::refuse_unmigrated(&dir)?;
+        crate::owned_state::refuse_other_release(&dir)?;
     }
     Ok(())
 }

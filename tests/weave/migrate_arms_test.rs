@@ -132,11 +132,10 @@ fn restore_points(project: &Path) -> Vec<String> {
     listed.lines().map(str::to_owned).collect()
 }
 
-#[test]
-fn a_changed_generated_file_no_record_names_is_kept_alone_and_the_second_run_does_nothing() {
-    let w = weave();
+/// Have `npm-workspaces` write `package-lock.json` in `w`'s primary, and change
+/// what is committed of it.
+fn changed_package_lock(w: &Weave) {
     let project = project_of(&w.root);
-    let ledger = project.join(".rwv-owned-digests");
     let manifest = project.join("rwv.toml");
     let listed = std::fs::read_to_string(&manifest).unwrap();
     let member = "github/acme/page";
@@ -159,6 +158,14 @@ fn a_changed_generated_file_no_record_names_is_kept_alone_and_the_second_run_doe
     common::git_in(&project, &["add", "rwv.toml", "package-lock.json"]);
     common::git_in(&project, &["commit", "-qm", "npm"]);
     std::fs::write(project.join("package-lock.json"), "{\"as\": \"changed\"}\n").unwrap();
+}
+
+#[test]
+fn a_changed_generated_file_no_record_names_is_kept_alone_and_the_second_run_does_nothing() {
+    let w = weave();
+    let project = project_of(&w.root);
+    let ledger = project.join(".rwv-owned-digests");
+    changed_package_lock(&w);
     std::fs::write(project.join("notes.md"), "mine\n").unwrap();
     std::fs::write(&ledger, "{\"generated\": {}, \"surfaced-links\": []}").unwrap();
 
@@ -189,6 +196,71 @@ fn a_changed_generated_file_no_record_names_is_kept_alone_and_the_second_run_doe
     assert!(!said(&again).contains("[migrated]"), "{}", said(&again));
     assert_eq!(std::fs::read(&ledger).unwrap(), recorded);
     assert_eq!(restore_points(&project), points);
+}
+
+#[test]
+fn a_checkout_whose_change_cannot_be_kept_is_withheld_alone_and_the_lines_printed_free_it() {
+    let w = weave();
+    let project = project_of(&w.root);
+    changed_package_lock(&w);
+    flat_ledger_in(&w.seat);
+    let ledger = project.join(".rwv-owned-digests");
+    let earlier = "{\"generated\": {}, \"surfaced-links\": []}";
+    std::fs::write(&ledger, earlier).unwrap();
+    common::git_in(&project, &["update-ref", "refs/rwv/backup", "HEAD"]);
+
+    let out = migrate(&w.root);
+    let text = said(&out);
+    assert!(!out.status.success(), "{text}");
+    assert_eq!(text.matches("[withheld] digests-format").count(), 1, "{text}");
+    assert!(text.contains("package-lock.json"), "{text}");
+    assert_eq!(std::fs::read_to_string(&ledger).unwrap(), earlier);
+    assert!(
+        text.contains("[migrated] digests-format"),
+        "the workweave is migrated all the same: {text}"
+    );
+
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("git -C "))
+        .collect();
+    let [add, commit] = lines.as_slice() else {
+        panic!("{text}")
+    };
+    for line in [add, commit] {
+        let words = line.replace("<message>", "changed");
+        let words: Vec<&str> = words.split_whitespace().skip(1).collect();
+        common::git_in(&project, &words);
+    }
+    succeeded(migrate(&w.root));
+    let held: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&ledger).unwrap()).unwrap();
+    assert!(held["last-wrote"]["files"]["package-lock.json"].is_string());
+}
+
+#[test]
+fn a_landing_moves_nothing_where_its_target_holds_another_releases_ledger() {
+    let w = weave();
+    std::fs::write(project_of(&w.seat).join("notes.md"), "work\n").unwrap();
+    common::git_in(project_of(&w.seat), &["add", "notes.md"]);
+    common::git_in(project_of(&w.seat), &["commit", "-qm", "work"]);
+    let head = || common::git_in(project_of(&w.root), &["rev-parse", "HEAD"]);
+    let before = head();
+    let newer = "{\"generated\": {}, \"surfaced-links\": [], \"last-wrote\": {}, \"later\": 1}";
+    for (ledger, says) in [
+        (FLAT_LEDGER, "unmigrated digests-format"),
+        (newer, "a newer rwv"),
+    ] {
+        let path = project_of(&w.root).join(".rwv-owned-digests");
+        std::fs::write(&path, ledger).unwrap();
+        let out = rwv_at(&w.seat, &["land"]);
+        assert!(!out.status.success(), "{}", said(&out));
+        assert!(said(&out).contains(says), "{}", said(&out));
+        assert_eq!(head(), before);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), ledger);
+        assert!(!w.seat.join(".rwv-op").exists(), "nothing is left stopped");
+    }
 }
 
 #[test]

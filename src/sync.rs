@@ -5487,6 +5487,10 @@ fn run_preconditions_after_acquire(
         ),
         &mut report,
     );
+    hold(
+        crate::owned_state::refuse_other_release(migrated_in),
+        &mut report,
+    );
     let refusing = unjudged.is_some()
         || !report.is_empty()
         || drifted.iter().any(|d| !d.found.edits().is_empty());
