@@ -626,3 +626,86 @@ fn pull_merge_upstream_refuses_an_upstream_lock_it_cannot_read_before_it_moves()
         );
     }
 }
+
+/// The member is dropped by a pull, its upstream moves on, and a colleague
+/// lists it again at that newer commit; the clone the drop left is still here.
+/// Returns the weave and the commit the colleague pins.
+fn weave_whose_dropped_member_is_listed_again(diverge_locally: bool) -> (Weave, String) {
+    let weave = weave();
+    weave.git_project(&["config", "user.email", "t@t.com"]);
+    weave.git_project(&["config", "user.name", "T"]);
+    weave.forge_project_commit(Some("[repositories]\n".to_owned()), None);
+    let dropped = weave.rwv(&["pull"]);
+    assert!(dropped.status.success(), "{}", stderr(&dropped));
+    assert!(weave.member().join(".git").exists());
+    let newer = weave.forge_member_commit("newer.txt");
+    if diverge_locally {
+        weave.git_project(&["commit", "--allow-empty", "-m", "local work"]);
+    }
+    weave.forge_project_commit(Some(weave.manifest_with_role("owned")), Some(&newer));
+    (weave, newer)
+}
+
+fn assert_the_listed_again_member_was_fetched_and_aligned(
+    weave: &Weave,
+    newer: &str,
+    out: &std::process::Output,
+) {
+    let text = format!("{}{}", stdout(out), stderr(out));
+    assert!(out.status.success(), "{text}");
+    assert!(!text.contains("unreachable"), "{text}");
+    assert_eq!(weave.git_member(&["rev-parse", "HEAD"]), newer, "{text}");
+}
+
+#[test]
+fn pull_fetches_a_member_it_lists_again_whose_clone_a_drop_left() {
+    let (weave, newer) = weave_whose_dropped_member_is_listed_again(false);
+
+    let out = weave.rwv(&["pull", "--json"]);
+
+    assert_the_listed_again_member_was_fetched_and_aligned(&weave, &newer, &out);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let fetched: Vec<&str> = doc["fetched"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|record| record["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(fetched, [format!("projects/{PROJECT}").as_str(), MEMBER]);
+}
+
+#[test]
+fn pull_merge_upstream_fetches_a_member_it_lists_again_whose_clone_a_drop_left() {
+    let (weave, newer) = weave_whose_dropped_member_is_listed_again(true);
+
+    let out = weave.rwv(&["pull", "--merge-upstream"]);
+
+    assert_the_listed_again_member_was_fetched_and_aligned(&weave, &newer, &out);
+}
+
+#[test]
+fn pull_reset_to_upstream_fetches_a_member_it_lists_again_whose_clone_a_drop_left() {
+    let (weave, newer) = weave_whose_dropped_member_is_listed_again(true);
+
+    let out = weave.rwv(&["pull", "--reset-to-upstream"]);
+
+    assert_the_listed_again_member_was_fetched_and_aligned(&weave, &newer, &out);
+}
+
+#[test]
+fn pull_names_a_member_it_lists_again_that_it_could_not_fetch_after_the_branch_moved() {
+    let (weave, _) = weave_whose_dropped_member_is_listed_again(false);
+    let upstream_tip = common::git_in(&weave.project_forge, &["rev-parse", "HEAD"]);
+    common::take_offline(weave.member());
+
+    let out = weave.rwv(&["pull"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains(&format!("could not fetch {MEMBER}")),
+        "{}",
+        stderr(&out)
+    );
+    assert!(stderr(&out).contains("`rwv fetch`"), "{}", stderr(&out));
+    assert_eq!(weave.git_project(&["rev-parse", "HEAD"]), upstream_tip);
+}

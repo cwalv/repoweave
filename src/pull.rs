@@ -8,7 +8,7 @@
 
 use crate::activate::ActivateOptions;
 use crate::diagnosis::{Report, State};
-use crate::fetch::{fetch_repos, FetchedRepoOutput};
+use crate::fetch::{fetch_repos, FetchStatus, FetchedRepoOutput, FetchedRepos};
 use crate::left_clone::LeftClone;
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoKey, RepoOperand, RepoPath};
 use crate::member_selection::MemberSelection;
@@ -269,14 +269,33 @@ pub fn run_pull(
         }
         (Take::Continue, None) => unreachable!("a continue resumes an op"),
     };
-    let project = take_in_project(views, ctx, &project_name, output, &how)?;
+    let (project, listed_again) = take_in_project(views, ctx, &project_name, jobs, output, &how)?;
+    if listed_again.unconfirmed > 0 {
+        let unfetched: Vec<&str> = listed_again
+            .records
+            .iter()
+            .filter(|record| record.status == FetchStatus::Unconfirmed)
+            .map(|record| record.path.as_str())
+            .collect();
+        crate::refuse!(
+            RefusalKind::PartialRunAborted,
+            "pull took in the project branch, but could not fetch {}, which it lists again and \
+             whose clone is already here; `rwv fetch` them once reachable, then `rwv update`",
+            unfetched.join(", ")
+        );
+    }
 
     crate::test_pause::point("aligning-source");
     let run = update_members(views, ctx, selection, jobs, output, activation)?;
     if output.is_json() {
         PullJsonOutput {
             schema: PULL_SCHEMA_URL.to_owned(),
-            fetched: fetched.map(|fetched| fetched.records).unwrap_or_default(),
+            fetched: fetched
+                .map(|fetched| fetched.records)
+                .unwrap_or_default()
+                .into_iter()
+                .chain(listed_again.records)
+                .collect(),
             project,
             outcomes: run.envelope.outcomes,
             judged: run.envelope.judged,
@@ -327,14 +346,28 @@ fn take_in_project(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &ProjectName,
+    jobs: usize,
     output: OutputMode,
     how: &How,
-) -> anyhow::Result<ProjectTakeInOutput> {
+) -> anyhow::Result<(ProjectTakeInOutput, FetchedRepos)> {
     let at = project_dir(ctx.active_path(), project).join(Manifest::FILE_NAME);
     let before = Manifest::from_path(&at);
     let mut taken = take_in_project_branch(views, ctx, project, output, how)?;
     let manifests = (before, Manifest::from_path(&at));
-    if let (TakeIn::Advanced | TakeIn::Reset, (Ok(before), Ok(now))) = (taken.result, manifests) {
+    let mut listed_again = Vec::new();
+    if let (TakeIn::Advanced | TakeIn::Reset | TakeIn::Merged, (Ok(before), Ok(now))) =
+        (taken.result, &manifests)
+    {
+        listed_again.extend(
+            now.iter_entries()
+                .map(|(path, _)| path)
+                .filter(|path| {
+                    !before.contains_repo(path) && ctx.primary_path().join(path.as_path()).exists()
+                })
+                .cloned(),
+        );
+    }
+    if let (TakeIn::Advanced | TakeIn::Reset, (Ok(before), Ok(now))) = (taken.result, &manifests) {
         for (path, entry) in before.iter_entries().filter(|(p, _)| !now.contains_repo(p)) {
             let vcs = vcs_for(entry.vcs_type);
             let left = LeftClone::of(vcs.as_ref(), views, ctx, project, path);
@@ -349,7 +382,13 @@ fn take_in_project(
             op.finish(views, &savepoint_repos(ctx, project));
         }
     }
-    Ok(taken)
+    let fetched = if listed_again.is_empty() {
+        FetchedRepos::default()
+    } else {
+        let only = MemberSelection::only(&listed_again);
+        fetch_repos(views, ctx, &only, jobs, output)?
+    };
+    Ok((taken, fetched))
 }
 
 fn take_in_project_branch(

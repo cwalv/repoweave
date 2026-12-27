@@ -497,6 +497,7 @@ pub fn run_fetch(
 }
 
 /// What [`fetch_repos`] fetched.
+#[derive(Default)]
 pub(crate) struct FetchedRepos {
     pub(crate) records: Vec<FetchedRepoOutput>,
     pub(crate) unconfirmed: usize,
