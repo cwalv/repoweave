@@ -387,6 +387,7 @@ fn the_lines_for_a_branch_not_checked_out_here_run_where_it_is() {
         weave.at = primary;
         let said = weave.done(&push);
         assert!(said.contains("pin ahead"), "{said}");
+        assert!(!said.contains("push --repo"), "all of it is pushed: {said}");
         assert!(!said.contains("lock --commit"), "{said}");
         let (whose, lines) = match is_in_a_workweave {
             true => ("name", format!("    rwv -C {} {line}\n", seat.display())),
