@@ -1072,7 +1072,7 @@
           "$ref": "#/definitions/TagMoveKind"
         },
         "restore_point": {
-          "description": "The restore point that keeps the commit of a `pruned` tag that no other ref held.",
+          "description": "The restore point that keeps the commit a `pruned` or `taken` tag was at, where no other ref held it.",
           "type": [
             "string",
             "null"

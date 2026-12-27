@@ -2,9 +2,12 @@
 //! remote is asked, and what can't be read whole is an error.
 
 use super::change::{
-    BranchAt, CheckoutAt, RecordAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing,
+    BranchAt, CheckoutAt, RecordAt, RefAt, RemoteBranchAt, RemoteTipAt, RootAt, StoreAt, Thing,
 };
-use super::facts::{Answers, CheckoutState, Fact, OnlyHere, PathTexts, Stands, StartedBy, Texts};
+use super::facts::{
+    Answers, CheckoutState, EverOurs, Fact, OnlyHere, PathTexts, Stands, StartedBy, Texts,
+    WrittenBy,
+};
 use super::parts::ProjectFiles;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
@@ -22,6 +25,33 @@ impl<F: Fact> Answers<F> {
             Err(why) => self.could_not_read(of, format!("{why:#}")),
         }
     }
+}
+
+/// Whether the branch of the store `dir` belongs to that `at` names was ever at
+/// `at`'s commit, and else which of that commit's history it never held.
+pub fn ever_ours(
+    views: &crate::views::Views,
+    vcs: &dyn Vcs,
+    dir: &Path,
+    at: &RemoteTipAt,
+) -> Result<EverOurs, VcsError> {
+    let foreign = views.never_held_by(vcs, dir, &at.branch.branch, &at.tip)?;
+    if foreign.is_empty() {
+        return Ok(EverOurs::Yes);
+    }
+    let theirs = foreign.into_iter().map(|commit| WrittenBy {
+        author: commit
+            .authored
+            .split(" <")
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+        summary: commit.summary,
+        commit: commit.id,
+    });
+    Ok(EverOurs::No {
+        theirs: theirs.collect(),
+    })
 }
 
 /// What the weave has at a checkout's place.

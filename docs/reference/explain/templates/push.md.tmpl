@@ -146,6 +146,11 @@ commit where the clone keeps no log of the branch. `--overwrite <repo>=<id>`, wh
 refusal prints, replaces the push branch only while it is at that commit; one
 that moved refuses again, listing what is new.
 
+**Tags.** `push` publishes tags only where a repo is set to send them along (git:
+`push.followTags`): then the VCS sends each annotated tag on a commit it publishes
+that the remote lacks. Each is named, `published tag <name> on <remote>`, and
+`--dry-run` names them before anything goes. `push` moves no tag at a remote.
+
 Agents call `rwv push --json` to get machine-readable per-repo outcomes so
 they can react to partial failures without parsing human-readable text.
 
@@ -199,7 +204,8 @@ only way to distinguish it from member-repo records in the flat array. Failed
 records carry a `message` field with the free-form error from the git push. A
 `pushed` or `project-repo-pushed` record whose push branch an `--overwrite`
 replaced carries `replaced`: the `commit` it was at, and the `restore_point`
-that holds it, absent where the push published rwv's own rebase of it.
+that holds it, absent where the push published rwv's own rebase of it. One whose
+branch took tags along carries them as `tags`.
 
 `refused` lists each repo push judged when it refused, with that state's
 choices as `rwv explain <axis>` lists them: the project repo's `edits` when it

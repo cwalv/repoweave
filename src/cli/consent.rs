@@ -41,7 +41,7 @@
 //! never a bare `--force`.
 
 use crate::manifest::{OverwriteOperand, ProjectName, RepoOperand};
-use crate::vcs::ResolvedRevisionId;
+use crate::vcs::{CommitId, ResolvedRevisionId};
 
 /// Proof that the operator consented to deleting a branch whose commits have
 /// not landed, after a restore point. Minted from `--discard-unlanded`.
@@ -105,22 +105,26 @@ impl OverwriteConsent {
         self.0.is_empty()
     }
 
-    /// The lease that lets a push replace `repo`'s push branch while it
-    /// still holds `expected`: where the operator named `repo` at that commit,
-    /// or named it bare and `once_held`, the local branch having held it.
+    /// Whether the operator named `repo` at the commit `tip`.
+    pub fn names_tip(&self, repo: &RepoOperand, tip: &CommitId) -> bool {
+        self.words().any(|word| {
+            let named = word.tip.as_ref();
+            word.repo == *repo
+                && named.is_some_and(|named| tip.as_str().starts_with(named.as_str()))
+        })
+    }
+
+    /// The lease that lets a push replace `repo`'s push branch while it still
+    /// holds `expected`: where the operator named `repo`, and `verdict` on that
+    /// commit lets it go.
     pub fn lease(
         &self,
         repo: &RepoOperand,
         expected: ResolvedRevisionId,
-        once_held: bool,
+        verdict: &crate::whose::Verdict,
     ) -> Option<Lease> {
-        self.words()
-            .filter(|word| word.repo == *repo)
-            .any(|word| match &word.tip {
-                Some(tip) => expected.id().as_str().starts_with(tip.as_str()),
-                None => once_held,
-            })
-            .then_some(Lease { expected })
+        let is_named = self.named().any(|named| named == repo);
+        (is_named && !verdict.holds()).then_some(Lease { expected })
     }
 }
 

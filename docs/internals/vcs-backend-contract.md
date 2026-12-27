@@ -93,6 +93,7 @@ Designed: `id`, `view`, `history`, `display_names`, `move_branch`, `set_takes_in
   took back, which no view holds; a backend that keeps no such log answers none.
 - `ask_remote`: what a remote's refs name now, asked before a store goes.
 - `bring_commits`: a remote's commits brought to a store whose refs are to stay.
+- `tags_with`: the tags a push would send along, which only the VCS's own settings say.
 - `take_tags`: the tag half of a fetch: moves the tags core judged no live lock pins.
 - `url_remote`: the remote a url names, read from the view, named by the VCS when absent.
 - `repoint_remote`: a remote pointed at the url its repository moved to, as a moved weave needs.

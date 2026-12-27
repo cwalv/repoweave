@@ -370,8 +370,12 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("drop_savepoints")
     }
 
-    fn push(&self, _p: crate::vcs::Publish) -> Result<crate::vcs::Effect, VcsError> {
+    fn push(&self, _p: crate::vcs::Publish) -> Result<(Vec<String>, crate::vcs::Effect), VcsError> {
         unsupported("push")
+    }
+
+    fn tags_with(&self, _p: &crate::vcs::Publish) -> Result<Vec<String>, VcsError> {
+        unsupported("tags_with")
     }
 
     fn fetched_from(&self, _remote: &RemoteHandle) -> Result<crate::vcs::FetchedFrom, VcsError> {
@@ -408,7 +412,7 @@ impl crate::vcs::StoreOps for FakeStore {
         &self,
         _claim: &crate::fetch_claim::FetchClaim,
         _tags: &[crate::vcs::MovedTag],
-    ) -> Result<crate::vcs::Effect, VcsError> {
+    ) -> Result<(BTreeMap<String, crate::vcs::Backup>, crate::vcs::Effect), VcsError> {
         unsupported("take_tags")
     }
 

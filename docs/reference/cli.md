@@ -773,6 +773,8 @@ Two states complete instead of refusing, and `push` prints each under its repo a
 
 The record is published as one commit on the push target's records branch as last fetched: the branch's own entry, and the entries this machine has dropped; no other local entry, and never a conflicted or unreadable one. A remote that moved meanwhile is fetched and the commit rebuilt. A remote that refuses its records branch does not stop the push: the project branch is published without its record there, and the rejection is reported as a fact (`publish` `records rejected`, the remote's answer listed), saying that another machine opening the branch is asked once how to treat it (`target` `unrecorded`: `rwv fetch`, or `rwv branch set-mode`). The push exits 0.
 
+A tag goes with a branch only where the repo is set to send tags along (git: `push.followTags`). The push names each tag it published, `--dry-run` names them beforehand, and `--json` lists them as `tags`.
+
 | Flag | Effect |
 |---|---|
 | `--role` / `--repo` | Select the repos the push acts on; `projects/<name>` names the project repo. A `dependency` or `reference` repo is pushed only when one names it |

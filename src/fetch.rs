@@ -272,10 +272,11 @@ fn settle_moved_tags(
         });
     }
     if !taking.is_empty() {
-        views.store_write(vcs, dir, |store, _| {
-            let effect = store.take_tags(claim, &taking)?;
-            Ok(((), effect))
-        })?;
+        let kept = views.store_write(vcs, dir, |store, _| store.take_tags(claim, &taking))?;
+        let taken = |report: &&mut TagMoveOutput| report.outcome == TagMoveKind::Taken;
+        for report in reports.iter_mut().filter(taken) {
+            report.restore_point = kept.get(&report.tag).map(|kept| kept.name.to_string());
+        }
     }
     Ok(reports)
 }
@@ -363,8 +364,8 @@ pub struct TagMoveOutput {
     pub outcome: TagMoveKind,
     /// The live locks that pin `from`, for a `held` tag.
     pub held_by: Vec<String>,
-    /// The restore point that keeps the commit of a `pruned` tag that no other
-    /// ref held.
+    /// The restore point that keeps the commit a `pruned` or `taken` tag was at,
+    /// where no other ref held it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restore_point: Option<String>,
 }
@@ -384,22 +385,19 @@ impl TagMoveOutput {
     pub(crate) fn line(&self, repo: &str) -> String {
         let short = |id: &str| crate::vcs::short_revision(id).to_owned();
         let to = short(self.to.as_deref().unwrap_or_default());
+        let kept = self.restore_point.iter();
+        let kept: String = kept
+            .map(|name| format!(", kept as restore point {name}"))
+            .collect();
         match self.outcome {
             TagMoveKind::Pruned => {
-                let kept = self.restore_point.iter();
-                let kept = kept.map(|name| format!(", kept as restore point {name}"));
-                format!(
-                    "tag {} pruned (was {}{})",
-                    self.tag,
-                    short(&self.from),
-                    kept.collect::<String>()
-                )
+                format!("tag {} pruned (was {}{kept})", self.tag, short(&self.from))
             }
             TagMoveKind::Taken => format!(
-                "tag {} moved upstream, taken {}..{}",
+                "tag {} moved upstream, taken {}..{to}{}",
                 self.tag,
                 short(&self.from),
-                to
+                kept.replacen(", ", ", the old commit ", 1)
             ),
             TagMoveKind::Held => format!(
                 "tag {} moved upstream {}..{} and is not taken: {} pins {}; `rwv member pin \

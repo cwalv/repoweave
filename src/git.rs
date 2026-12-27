@@ -2308,9 +2308,10 @@ impl GitVcs {
     pub(super) fn take_tags(
         repo: &Path,
         tags: &[crate::vcs::MovedTag],
-    ) -> Result<crate::vcs::Effect, VcsError> {
+    ) -> Result<(BTreeMap<String, crate::vcs::Backup>, crate::vcs::Effect), VcsError> {
         let repo = Self::work_dir_for_store(repo);
         let repo = repo.as_path();
+        let kept = fetch_tags::keep_moving(repo, tags)?;
         let before = Self::fetched_refs(repo)?;
         let mut remotes: Vec<&crate::vcs::MovedTag> = tags.iter().collect();
         remotes.sort_by(|a, b| a.remote.name().cmp(b.remote.name()));
@@ -2324,11 +2325,11 @@ impl GitVcs {
         }
         let after = Self::fetched_refs(repo)?;
         let moved = Self::moved_tags(repo, &before, &after)?;
-        Ok(if moved.is_empty() {
-            crate::vcs::Effect::Many(Vec::new())
-        } else {
-            crate::vcs::Effect::Others(moved)
-        })
+        let points = kept.values().cloned();
+        let points = points.map(|entry| crate::vcs::Effect::Backup { entry, kept: true });
+        let moved = (!moved.is_empty()).then_some(crate::vcs::Effect::Others(moved));
+        let effects = points.chain(moved).collect();
+        Ok((kept, crate::vcs::Effect::Many(effects)))
     }
 
     /// Keep `tip`, which `branch` no longer reaches, as a restore point marked
@@ -6400,7 +6401,7 @@ mod branch_model_tests {
                 .lease(
                     &repo,
                     ResolvedRevisionId::from(CommitId::parse(tip).unwrap()),
-                    true,
+                    &crate::whose::Verdict::Free,
                 )
                 .unwrap()
         };

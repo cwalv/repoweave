@@ -392,6 +392,13 @@
                   "type": "null"
                 }
               ]
+            },
+            "tags": {
+              "description": "The tags the VCS published with the branch, as the repo is set to (git: `push.followTags`); absent where there were none.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         },
@@ -549,6 +556,13 @@
                   "type": "null"
                 }
               ]
+            },
+            "tags": {
+              "description": "The tags the VCS published with the branch, as the repo is set to (git: `push.followTags`); absent where there were none.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         },

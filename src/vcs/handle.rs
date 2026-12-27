@@ -3,9 +3,10 @@
 //! A handle remembers paths, never anything read through them.
 
 use super::{
-    AbsentRemote, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History,
-    MovedTag, PruningFetch, Publish, RawRefName, RemoteHandle, RestorePointMark, SavepointDrop,
-    SavepointFiling, Spelled, StoreView, ToolReadiness, Unclaimed, Upstream, VcsError,
+    AbsentRemote, Backup, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect,
+    History, MovedTag, PruningFetch, Publish, RawRefName, RemoteHandle, RestorePointMark,
+    SavepointDrop, SavepointFiling, Spelled, StoreView, ToolReadiness, Unclaimed, Upstream,
+    VcsError,
 };
 use super::{
     Annotation, BackupGuard, BackupName, BackupRead, BackupReading, BackupRestore, BringPlan,
@@ -90,9 +91,12 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     fn move_branch(&self, m: BranchMove) -> Result<Effect, VcsError>;
 
     /// Move or delete a branch on a remote only from where `p` says it is
-    /// there; the effect is what the store's copy of the remote's branch
-    /// became.
-    fn push(&self, p: Publish) -> Result<Effect, VcsError>;
+    /// there, and give the tags the store's settings sent with it; the effect is
+    /// what the store's copy of the remote's branch became.
+    fn push(&self, p: Publish) -> Result<(Vec<String>, Effect), VcsError>;
+
+    /// The tags the store's settings would send with `p`, which is not sent.
+    fn tags_with(&self, p: &Publish) -> Result<Vec<String>, VcsError>;
 
     /// Record `to` as the remote branch `branch` takes in from, `None` for
     /// none, only where it takes in from `expect` now.
@@ -191,13 +195,14 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     ) -> Result<(PruningFetch, Effect), VcsError>;
 
     /// Move each of `tags` to the commit its remote has, which a fetch left
-    /// where it was. `claim` is the proof that no other rwv fetches into this
-    /// store meanwhile.
+    /// where it was, and give by tag the backup of each commit left that nothing
+    /// else holds, made first. `claim` is the proof that no other rwv fetches into
+    /// this store meanwhile.
     fn take_tags(
         &self,
         claim: &crate::fetch_claim::FetchClaim,
         tags: &[MovedTag],
-    ) -> Result<Effect, VcsError>;
+    ) -> Result<(BTreeMap<String, Backup>, Effect), VcsError>;
 
     /// Copy into this store what `from` holds of `tips` and everything they
     /// reach, so their ids read here. No ref moves, and nothing is copied

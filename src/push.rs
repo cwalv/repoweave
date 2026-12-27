@@ -23,7 +23,11 @@ use crate::vcs::{
     project_vcs, vcs_for, BackupSource, CommitId, LocalRefName, On, PublishRef, Range, RawRefName,
     RemoteHandle, Replace, ResolvedRevisionId, Spelled, Vcs,
 };
+use crate::whose::change::{Change, RemoteBranchAt, RemoteDeed, RemoteTipAt, StoreAt, Words};
+use crate::whose::facts::Facts;
 use crate::whose::pins::WhosePins;
+use crate::whose::readers::ever_ours;
+use crate::whose::{self, Hold};
 use crate::workspace::{project_dir, project_rel_path, WorkspaceContext};
 use anyhow::Context;
 use schemars::JsonSchema;
@@ -54,6 +58,10 @@ pub enum PushOutcomeOutput {
         /// What an `--overwrite` replaced; absent where nothing was.
         #[serde(skip_serializing_if = "Option::is_none")]
         replaced: Option<ReplacedOutput>,
+        /// The tags the VCS published with the branch, as the repo is set to
+        /// (git: `push.followTags`); absent where there were none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tags: Vec<String>,
     },
     /// Member repo was skipped (e.g. by a selector filter).
     Skipped {
@@ -96,6 +104,10 @@ pub enum PushOutcomeOutput {
         /// What an `--overwrite` replaced; absent where nothing was.
         #[serde(skip_serializing_if = "Option::is_none")]
         replaced: Option<ReplacedOutput>,
+        /// The tags the VCS published with the branch, as the repo is set to
+        /// (git: `push.followTags`); absent where there were none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tags: Vec<String>,
     },
     /// Project repo push failed.
     ProjectRepoFailed {
@@ -244,8 +256,29 @@ struct PushPlanItem {
 
 /// Outcome of pushing a single manifest repo.
 enum PushOutcome {
-    Pushed(Option<ReplacedOutput>),
+    Pushed(Sent),
     Failed(String),
+}
+
+/// What a publish did at the remote beside moving the branch.
+struct Sent {
+    replaced: Option<ReplacedOutput>,
+    tags: Vec<String>,
+}
+
+impl Sent {
+    fn lines<'a>(
+        &'a self,
+        repo: &'a str,
+        target: &'a RemoteHandle,
+    ) -> impl Iterator<Item = String> + 'a {
+        let replaced = self.replaced.iter();
+        let replaced = replaced.map(move |replaced| replaced.line(&repo, target));
+        let tags = self.tags.iter();
+        replaced.chain(
+            tags.map(move |tag| format!("rwv push: {repo}: published tag {tag} on {target}")),
+        )
+    }
 }
 
 fn project_label(project: &ProjectName) -> String {
@@ -423,8 +456,7 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
             .and_then(Report::into_result)
             .map_err(|e| json_refusal(&nothing_reported, e))?;
         }
-        plan.print_dry_run(&pushed, push_project);
-        return Ok(());
+        return plan.print_dry_run(&pushed, &members, pvcs.as_ref(), views, push_project);
     }
 
     publish(
@@ -937,7 +969,20 @@ impl Plan {
         }
     }
 
-    fn print_dry_run(&self, pushed: &Pushed, push_project: bool) {
+    fn print_dry_run(
+        &self,
+        pushed: &Pushed,
+        members: &[Member],
+        pvcs: &dyn Vcs,
+        views: &crate::views::Views,
+        push_project: bool,
+    ) -> anyhow::Result<()> {
+        let print_tags = |vcs: &dyn Vcs, dir: &Path, repo: &str, p: crate::vcs::Publish| {
+            for tag in views.store_handle(vcs, dir)?.tags_with(&p)? {
+                outln!("  {repo}: would publish tag {tag}");
+            }
+            anyhow::Ok(())
+        };
         outln!(
             "rwv push (dry-run): the repos it would publish judged on refs as just fetched, the rest on local refs"
         );
@@ -948,6 +993,14 @@ impl Plan {
                 item.branch,
                 item.target,
             );
+            let member = members.iter().find(|m| m.path == item.repo_path);
+            let member = member.expect("a planned member is a member");
+            let p = crate::vcs::Publish::Tip {
+                remote: item.target.clone(),
+                r: item.publish_ref.clone(),
+                replace: item.replace.clone(),
+            };
+            print_tags(member.vcs.as_ref(), &member.dir, item.repo_path.as_str(), p)?;
         }
         for path in &self.default_skipped {
             outln!(
@@ -971,8 +1024,19 @@ impl Plan {
                     pushed.branch,
                     project.target,
                 );
+                let p = crate::vcs::Publish::Tip {
+                    remote: project.target.clone(),
+                    r: PublishRef::judged(
+                        &LocalRefName::of_branch(&pushed.raw),
+                        pushed.tip.clone(),
+                    ),
+                    replace: project.replace.clone(),
+                };
+                let repo = project_label(&pushed.project);
+                print_tags(pvcs, &pushed.project_dir, &repo, p)?;
             }
         }
+        Ok(())
     }
 }
 
@@ -1608,17 +1672,43 @@ fn replacement(
     let Some(tip) = copy.filter(|_| request.overwrite.named().any(|named| named == repo)) else {
         return Ok(Err(None));
     };
-    let foreign = views.never_held_by(vcs, dir, branch, tip.id())?;
-    if let Some(lease) = (request.overwrite).lease(repo, tip.clone(), foreign.is_empty()) {
+    let at = RemoteTipAt {
+        branch: RemoteBranchAt {
+            store: StoreAt(dir.to_path_buf()),
+            remote: target.expect("its copy was read").clone(),
+            branch: branch.clone(),
+        },
+        tip: tip.id().clone(),
+    };
+    let mut facts = Facts::default();
+    facts
+        .ever_ours
+        .read(at.clone(), ever_ours(views, vcs, dir, &at)?);
+    let mut words = Words::default();
+    if request.overwrite.names_tip(repo, tip.id()) {
+        words.remote_tips.insert(at.clone());
+    }
+    let deed = RemoteDeed::Overwritten {
+        tip: at.tip,
+        declared: false,
+    };
+    let verdicts = whose::judge(&facts, &[Change::RemoteBranch(at.branch, deed)], &words);
+    let verdict = verdicts.first().expect("one change is judged");
+    if let Some(lease) = request.overwrite.lease(repo, tip.clone(), verdict) {
         return Ok(Ok(lease));
     }
+    let holds = verdict.held().map(|(holds, _)| holds).unwrap_or_default();
+    let theirs = holds.iter().flat_map(|hold| match hold {
+        Hold::Theirs(theirs) => theirs.as_slice(),
+        _ => &[],
+    });
     let mut judging = State::PushBranchForeignTip
         .of(repo)
         .checkout(dir)
         .subject(format!("{tip} is at {}", tip.id().short()))
-        .listing(foreign.iter().map(|commit| {
-            let author = commit.authored.split(" <").next().unwrap_or_default();
-            format!("{} {} ({author})", commit.id.short(), commit.summary)
+        .listing(theirs.map(|by| {
+            let commit = by.commit.short();
+            format!("{commit} {} ({})", by.summary, by.author)
         }))
         .bind("<m>", repo)
         .bind("<repo>", repo)
@@ -2332,12 +2422,13 @@ fn publish(
         let path = item.repo_path.to_string();
         let absolute_path = crate::path_spelling::WirePath::of(dir);
         match raw {
-            PushOutcome::Pushed(replaced) => {
+            PushOutcome::Pushed(Sent { replaced, tags }) => {
                 pushed_count += 1;
                 json_outcomes.push(PushOutcomeOutput::Pushed {
                     path,
                     absolute_path,
                     replaced,
+                    tags,
                 });
             }
             PushOutcome::Failed(message) => {
@@ -2527,9 +2618,11 @@ fn publish(
             &[],
         )
         .map_err(|e| format!("{e:#}"))
-        .and_then(|replaced| {
-            if let (OutputMode::Text, Some(replaced)) = (output, &replaced) {
-                outln!("{}", replaced.line(&project_path, &project_plan.target));
+        .and_then(|sent| {
+            if output == OutputMode::Text {
+                for line in sent.lines(&project_path, &project_plan.target) {
+                    outln!("{line}");
+                }
             }
             give_upstream(
                 pvcs,
@@ -2538,16 +2631,19 @@ fn publish(
                 &pushed.raw,
                 &project_plan.target,
             )
-            .map(|()| replaced)
+            .map(|()| sent)
             .map_err(|e| format!("pushed, but could not record the upstream: {e:#}"))
         });
         match result {
-            Ok(replaced) => json_outcomes.push(PushOutcomeOutput::ProjectRepoPushed {
-                path: project_path,
-                absolute_path: project_abs,
-                project: pushed.project.clone(),
-                replaced,
-            }),
+            Ok(Sent { replaced, tags }) => {
+                json_outcomes.push(PushOutcomeOutput::ProjectRepoPushed {
+                    path: project_path,
+                    absolute_path: project_abs,
+                    project: pushed.project.clone(),
+                    replaced,
+                    tags,
+                });
+            }
             Err(e) => {
                 json_outcomes.push(PushOutcomeOutput::ProjectRepoFailed {
                     path: project_path,
@@ -2911,13 +3007,13 @@ fn push_one(
         &item.replace,
         &item.held_pins,
     ) {
-        Ok(replaced) => {
-            if let Some(replaced) = &replaced {
-                reporter.out(&replaced.line(&item.repo_path, &item.target));
+        Ok(sent) => {
+            for line in sent.lines(item.repo_path.as_str(), &item.target) {
+                reporter.out(&line);
             }
             let branch = RawRefName::new(item.branch.clone());
             match give_upstream(vcs, views, repo_dir, &branch, &item.target) {
-                Ok(()) => PushOutcome::Pushed(replaced),
+                Ok(()) => PushOutcome::Pushed(sent),
                 Err(e) => PushOutcome::Failed(format!(
                     "{}: pushed, but could not record the upstream: {e:#}",
                     item.repo_path.as_str()
@@ -2977,7 +3073,7 @@ fn publish_ref(
     r: &PublishRef,
     replace: &Replace,
     held: &[crate::pins::LivePin],
-) -> Result<Option<ReplacedOutput>, PublishFailure> {
+) -> Result<Sent, PublishFailure> {
     let republish = match replace {
         Replace::Leased(lease) => {
             { crate::backup::rebased_holding(vcs, views, repo, r.name(), lease.expected().id()) }
@@ -2996,14 +3092,13 @@ fn publish_ref(
             })
             .map_err(PublishFailure::Backup)?;
     }
-    views
+    let tags = views
         .store_write(vcs, repo, |store, _| {
-            let effect = store.push(crate::vcs::Publish::Tip {
+            store.push(crate::vcs::Publish::Tip {
                 remote: target.clone(),
                 r: r.clone(),
                 replace: replace.clone(),
-            })?;
-            Ok(((), effect))
+            })
         })
         .map_err(PublishFailure::Push)?;
     match republish {
@@ -3014,17 +3109,24 @@ fn publish_ref(
         None => {}
     }
     let Replace::Leased(lease) = replace else {
-        return Ok(None);
+        return Ok(Sent {
+            replaced: None,
+            tags,
+        });
     };
     let of_branch = BackupSource::Branch(r.name().clone());
     let view = views.store(vcs, repo).map_err(PublishFailure::Push)?;
     let mut kept = view.kept.backups.iter();
-    Ok(Some(ReplacedOutput {
+    let replaced = ReplacedOutput {
         commit: lease.expected().id().clone(),
         restore_point: kept
             .find(|kept| kept.source == of_branch && kept.tip == *lease.expected())
             .map(|kept| kept.name.to_string()),
-    }))
+    };
+    Ok(Sent {
+        replaced: Some(replaced),
+        tags,
+    })
 }
 
 /// The pushed branch takes in from its push branch when it takes in from

@@ -162,6 +162,26 @@ fn a_fetch_over_a_line_that_writes_tags_brings_them_and_leaves_those_of_ones_own
     assert_eq!(git(weave.member(), &["tag", "--list", "new"]), "new");
 }
 
+#[test]
+fn a_fetch_that_moves_a_tag_of_ones_own_keeps_the_commit_it_alone_held() {
+    let weave = Weave::new();
+    with_tags_of_ones_own(&weave);
+    let member = weave.member();
+    let mine = git(&member, &["rev-parse", "both^{commit}"]);
+
+    let out = weave.rwv(&["fetch"]);
+
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    let there = git(weave.bare(), &["rev-parse", "both"]);
+    assert_eq!(git(&member, &["rev-parse", "both"]), there, "{said}");
+    let point = format!("tags/both/{}", &mine[..12]);
+    let line = format!("the old commit kept as restore point {point}");
+    assert!(said.contains(&line), "{said}");
+    let kept = format!("refs/rwv/backup/{point}");
+    assert_eq!(git(&member, &["rev-parse", &kept]), mine);
+}
+
 /// `weave`'s member set to take every ref of its remote, two branches, a tag and
 /// a restore point of its own in it.
 fn under_a_line_that_writes_every_ref(weave: &Weave) -> std::path::PathBuf {
@@ -216,7 +236,7 @@ fn a_fetch_line_that_writes_every_ref_is_refused_by_git_where_a_checkout_is_on_a
 }
 
 /// A weave whose project's lock pins each member where it stands, pushed.
-fn locked() -> Weave {
+pub(super) fn locked() -> Weave {
     let weave = Weave::new();
     let locks = weave.rwv(&["lock", "--commit"]);
     assert!(locks.status.success(), "{}", text(&locks.stderr));

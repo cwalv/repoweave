@@ -790,6 +790,7 @@ mod tests {
 
         let theirs = vec![WrittenBy {
             commit: commit(NEXT),
+            summary: "theirs".to_owned(),
             author: "a colleague".to_owned(),
         }];
         for (answer, hold) in [

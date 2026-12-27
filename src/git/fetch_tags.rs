@@ -4,8 +4,10 @@
 
 use super::{rwv_ref, topology, Argv, GitVcs};
 use crate::vcs::{
-    Backup, BackupSource, MovedTag, PrunedTag, PruningFetch, RawRefName, RemoteHandle, VcsError,
+    Backup, BackupSource, MovedTag, PrunedTag, PruningFetch, RawRefName, RemoteHandle,
+    ResolvedRevisionId, VcsError,
 };
+use std::collections::BTreeMap;
 use std::path::Path;
 
 const TAGS: &str = "refs/tags/";
@@ -291,19 +293,9 @@ fn prune(
             going.pop();
             continue;
         };
-        let mut walk = Argv::from(["rev-list", "--max-count=1"]).text(tip.id().as_str());
-        walk = walk.text("--not");
-        for tag in &going {
-            walk = walk.text(format!("--exclude={TAGS}{}", tag.tag));
-        }
-        let is_alone = !GitVcs::run(walk.text("--glob=refs/*").text("--"), repo)?.is_empty();
         let tag = &line.tag;
-        let kept: Option<Backup> = is_alone
-            .then(|| {
-                let source = BackupSource::Branch(RawRefName::new(format!("tags/{tag}")));
-                GitVcs::write_backup_ref(repo, &source, &tip, None)
-            })
-            .transpose()?;
+        let names: Vec<&str> = going.iter().map(|line| line.tag.as_str()).collect();
+        let kept = keep(repo, tag, &tip, &names)?;
         let refname = format!("{TAGS}{tag}");
         let delete = Argv::from(["update-ref", "-d"]).text(&refname);
         match GitVcs::run(delete.text(&line.held), repo) {
@@ -324,4 +316,42 @@ fn prune(
         going.pop();
     }
     Ok(())
+}
+
+/// The restore point that keeps `tip`, which `tag` is about to leave; none where a
+/// ref besides the tags `going` holds it.
+fn keep(
+    repo: &Path,
+    tag: &str,
+    tip: &ResolvedRevisionId,
+    going: &[&str],
+) -> Result<Option<Backup>, VcsError> {
+    let mut walk = Argv::from(["rev-list", "--max-count=1"]).text(tip.id().as_str());
+    walk = walk.text("--not");
+    for tag in going {
+        walk = walk.text(format!("--exclude={TAGS}{tag}"));
+    }
+    if GitVcs::run(walk.text("--glob=refs/*").text("--"), repo)?.is_empty() {
+        return Ok(None);
+    }
+    let source = BackupSource::Branch(RawRefName::new(format!("tags/{tag}")));
+    GitVcs::write_backup_ref(repo, &source, tip, None).map(Some)
+}
+
+/// Keep the commit each of `tags` is about to leave, by tag, where nothing else
+/// holds it.
+pub(super) fn keep_moving(
+    repo: &Path,
+    tags: &[MovedTag],
+) -> Result<BTreeMap<String, Backup>, VcsError> {
+    let mut going: Vec<&str> = tags.iter().map(|tag| tag.tag.as_str()).collect();
+    let mut kept = BTreeMap::new();
+    for moving in tags.iter().rev() {
+        if let Some(tip) = GitVcs::ref_tip(repo, &moving.from)? {
+            let point = keep(repo, &moving.tag, &tip, &going)?;
+            kept.extend(point.map(|point| (moving.tag.clone(), point)));
+        }
+        going.pop();
+    }
+    Ok(kept)
 }

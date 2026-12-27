@@ -10,6 +10,7 @@ mod fetch_moved_tag_test;
 mod fetch_unconfirmed_cause_test;
 mod git_stdout_fidelity_test;
 mod porcelain_columns_test;
+mod push_tags_test;
 mod remote_roles_test;
 mod settle_record_test;
 mod shared_file_conformance_test;

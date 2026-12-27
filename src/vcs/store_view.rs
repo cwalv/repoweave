@@ -334,7 +334,7 @@ pub fn destroy(vcs: &dyn Vcs, proof: DestroyProof) -> Result<Effect, VcsError> {
         return store.drop_backup(backup.clone(), &proof);
     }
     match proof.branch_subject().map(|b| b.site) {
-        Some(Site::Remote(_)) => store.push(Publish::Gone(proof)),
+        Some(Site::Remote(_)) => store.push(Publish::Gone(proof)).map(|(_, gone)| gone),
         Some(Site::Local) | None => store.move_branch(BranchMove::Gone(proof)),
     }
 }

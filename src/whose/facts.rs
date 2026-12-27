@@ -749,6 +749,7 @@ pub enum EverOurs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WrittenBy {
     pub commit: CommitId,
+    pub summary: String,
     pub author: String,
 }
 

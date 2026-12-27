@@ -48,7 +48,8 @@ When a remote has moved a tag to another commit than the repo holds it at,
 repo is unaffected: a moved tag is a report, not a failure. The tag is taken,
 so it reads what the remote has, unless some project's live lock pins the
 commit the repo holds it at, and the report says `tag <name> moved upstream,
-taken <old>..<new>`. A tag a live lock pins stays where it is: the report
+taken <old>..<new>`. A commit that only the tag held is kept first, as a restore
+point the report names. A tag a live lock pins stays where it is: the report
 names the tag, both commits and the locks that pin the old one, and `rwv
 member pin` moves the pin. Nothing but the tag changes either way, and the
 exit status stays 0. `--json` carries each as an entry of `moved_tags` on the

@@ -41,7 +41,8 @@ the caller read, and says what happened.
   `Publish::Gone` with a `DestroyProof`) writes a remote's branch only from where
   the call says it is, and its effect is what the store's copy of the remote's
   branch became. A leased replacement or a deletion is compared at the lease's or
-  the proof's tip.
+  the proof's tip. It gives back the tags the store's settings sent along, and
+  `tags_with` says beforehand which those would be.
 - **`fetch`** takes a `FetchClaim`, the proof that no other rwv fetches into the
   store meanwhile. It updates remote-tracking branches and prunes those a remote
   no longer has; no local branch and no checkout moves, but by a fetch line that
@@ -57,7 +58,8 @@ the caller read, and says what happened.
   `Superseded`. A tag a remote moved to another commit is left where it is and
   returned with both commits, not counted a failure of the remote; **`take_tags`**,
   under the same claim, moves the ones core judged no live lock pins, and its
-  effect names each tag it wrote.
+  effect names each tag it wrote. The commit a tag leaves is kept as a backup first
+  where nothing else holds it.
 - **`write_commit`** writes one commit and moves no ref. A branch takes it by
   `move_branch` or by a bring. `compose_rewrites` folds core's own rewrite of an
   integration's result into that integration's record, refusing a commit the

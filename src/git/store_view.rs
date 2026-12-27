@@ -851,8 +851,74 @@ impl GitVcs {
         }
     }
 
-    pub(super) fn push(store: &StoreId, run_in: &Path, p: Publish) -> Result<Effect, VcsError> {
-        let (remote, branch, lease, refspec) = match &p {
+    pub(super) fn push(
+        store: &StoreId,
+        run_in: &Path,
+        p: Publish,
+    ) -> Result<(Vec<String>, Effect), VcsError> {
+        let (remote, branch, words) = Self::push_words(store, run_in, &p)?;
+        let sent = Self::run_push(&words, run_in)?;
+        let copy = Self::ref_tip(run_in, &super::remote_tracking(&remote, branch.as_str()))?;
+        let effect = Effect::Copies {
+            remote,
+            copies: BTreeMap::from([(branch, copy.map(|tip| tip.id().clone()))]),
+        };
+        Ok((sent, effect))
+    }
+
+    pub(super) fn tags_with(
+        store: &StoreId,
+        run_in: &Path,
+        p: &Publish,
+    ) -> Result<Vec<String>, VcsError> {
+        let follows = ["config", "--type=bool", "--get", "push.followTags"];
+        let follows = Self::run_or_absent(follows, run_in, super::Absent::ConfigKey)?;
+        if follows.is_none_or(|follows| follows.trim() != "true") {
+            return Ok(Vec::new());
+        }
+        let (_, _, words) = Self::push_words(store, run_in, p)?;
+        let asks = ["--dry-run", "--no-verify"].map(str::to_owned);
+        Self::run_push(&[&asks[..], &words].concat(), run_in)
+    }
+
+    /// `git push` with `words`, and the tags it reports as new at the remote.
+    fn run_push(words: &[String], run_in: &Path) -> Result<Vec<String>, VcsError> {
+        let args = super::Argv::from(
+            ["push", "--porcelain"]
+                .into_iter()
+                .chain(words.iter().map(String::as_str)),
+        );
+        let output = super::git_command()
+            .args(&args)
+            .current_dir(run_in)
+            .output()
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
+        let listed = String::from_utf8_lossy(&output.stdout);
+        let of = |flag: &'static str| {
+            listed.lines().filter_map(move |line| {
+                let mut fields = line.strip_prefix(flag)?.splitn(2, '\t');
+                let (_, to) = fields.next()?.rsplit_once(':')?;
+                Some((to, fields.next()?))
+            })
+        };
+        if output.status.success() {
+            let tags = of("*\t").filter_map(|(to, _)| to.strip_prefix("refs/tags/"));
+            return Ok(tags.map(str::to_owned).collect());
+        }
+        let went = of("*\t").chain(of("!\t"));
+        let mut said: String = went.map(|(to, why)| format!("{why} {to}\n")).collect();
+        said.push_str(&String::from_utf8_lossy(&output.stderr));
+        Err(VcsError::command_failed(args.into_words(), run_in, said))
+    }
+
+    /// The remote and the branch there that `p` writes, and `git push`'s words for
+    /// it.
+    fn push_words(
+        store: &StoreId,
+        run_in: &Path,
+        p: &Publish,
+    ) -> Result<(RemoteHandle, RawRefName, Vec<String>), VcsError> {
+        let (remote, branch, lease, refspec) = match p {
             Publish::Tip { remote, r, replace } => {
                 let branch = local_branch(r.name().as_str());
                 let lease = match replace {
@@ -892,16 +958,9 @@ impl GitVcs {
                 (remote, subject.branch, Some(lease), format!(":{branch}"))
             }
         };
-        let mut args: Vec<&str> = vec!["push"];
-        args.extend(lease.as_deref());
-        args.push(remote.name());
-        args.push(&refspec);
-        Self::run(&args, run_in)?;
-        let copy = Self::ref_tip(run_in, &super::remote_tracking(remote, branch.as_str()))?;
-        Ok(Effect::Copies {
-            remote: remote.clone(),
-            copies: BTreeMap::from([(branch.clone(), copy.map(|tip| tip.id().clone()))]),
-        })
+        let mut words: Vec<String> = lease.into_iter().collect();
+        words.extend([remote.name().to_owned(), refspec]);
+        Ok((remote.clone(), branch.clone(), words))
     }
 }
 
@@ -1788,7 +1847,7 @@ mod tests {
             &crate::vcs::LocalRefName::of_branch(&name("out")),
             b.clone().into(),
         );
-        let pushed = store(&clone)
+        let (_, pushed) = store(&clone)
             .push(crate::vcs::Publish::Tip {
                 remote: origin.clone(),
                 r: out,
@@ -1808,7 +1867,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let gone = store(&clone)
+        let (_, gone) = store(&clone)
             .push(crate::vcs::Publish::Gone(proof))
             .unwrap();
         view.apply(&gone);
@@ -1822,7 +1881,7 @@ mod tests {
             &crate::vcs::LocalRefName::of_branch(&name("unseen")),
             a.clone().into(),
         );
-        let pushed = store(&clone)
+        let (_, pushed) = store(&clone)
             .push(crate::vcs::Publish::Tip {
                 remote: origin.clone(),
                 r: unseen,

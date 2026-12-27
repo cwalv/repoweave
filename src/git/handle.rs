@@ -118,8 +118,12 @@ impl StoreOps for GitStore {
         GitVcs::move_branch(&self.id, &self.run_in(), m)
     }
 
-    fn push(&self, p: Publish) -> Result<Effect, VcsError> {
+    fn push(&self, p: Publish) -> Result<(Vec<String>, Effect), VcsError> {
         GitVcs::push(&self.id, &self.run_in(), p)
+    }
+
+    fn tags_with(&self, p: &Publish) -> Result<Vec<String>, VcsError> {
+        GitVcs::tags_with(&self.id, &self.run_in(), p)
     }
 
     fn set_takes_in_from(
@@ -226,7 +230,7 @@ impl StoreOps for GitStore {
         &self,
         _claim: &crate::fetch_claim::FetchClaim,
         tags: &[crate::vcs::MovedTag],
-    ) -> Result<Effect, VcsError> {
+    ) -> Result<(BTreeMap<String, crate::vcs::Backup>, Effect), VcsError> {
         GitVcs::take_tags(&self.run_in(), tags)
     }
 

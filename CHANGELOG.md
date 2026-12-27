@@ -43,7 +43,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv workweave delete`, and `rwv land --retire` before or after it lands: over an edit hidden from git, a checkout locked with `git worktree lock`, a member's folder without its `.git`, something that can't be read, and a clone or submodule whose commits may be the last copy.
 - `rwv abort`, `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift`: over a repository of yours that stands where a file has to go.
 
-**In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and has `restore_point` where its commit was kept. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart.
+**In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart.
 
 ### Changed: only `rwv fetch` takes a repo's tags, and what it deletes is kept
 
@@ -53,13 +53,20 @@ every tag of the server into your clone. In a clone set to prune tags (git:
 had, without a word, and a commit that only such a tag held was then held by nothing.
 Now `rwv fetch` alone brings a repo's tags, moves them or deletes them. It names each tag
 it deletes and first keeps a commit that nothing else holds in a restore point, which
-`rwv restore-point list` shows. A tag on something other than a commit stays. In the
+`rwv restore-point list` shows. So it does with the commit of a tag that the server has
+elsewhere, which `rwv fetch` moves: until now your own tag of that name just went. A tag on something other than a commit stays. In the
 `--json` of `rwv fetch`, `moved_tags` lists the deleted ones as `pruned`. A script that
 reads a new release's tag after `rwv pull` needs `rwv fetch` now.
 
 In a submodule, new tags still come with any command that fetches: a release may have
 no other name, and a submodule moves on only from a commit that has one. No command
 moves or deletes a tag there any more.
+
+### Changed: `rwv push` names the tags it publishes
+
+With `push.followTags` on, git sends your annotated tags along with a branch, and `rwv
+push` said nothing of them. It names each one now, `rwv push --dry-run` names them before
+anything goes, and `--json` lists them as `tags`.
 
 ### Changed: `rwv pull` and `rwv update` exit 3 where a pinned commit doesn't come
 

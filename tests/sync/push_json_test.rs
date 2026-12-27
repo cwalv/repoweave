@@ -31,6 +31,7 @@ fn pushed_outcome_serializes_with_kind_pushed() {
         path: "github/cwalv/foo".into(),
         absolute_path: repoweave::path_spelling::WirePath::of(std::path::Path::new("/abs/foo")),
         replaced: None,
+        tags: Vec::new(),
     });
     assert_eq!(v["kind"], "pushed");
     assert_eq!(v["path"], "github/cwalv/foo");
@@ -67,6 +68,7 @@ fn project_repo_pushed_serializes_with_project_repo_pushed_kind() {
         )),
         project: repoweave::manifest::ProjectName::new("my-app").unwrap(),
         replaced: None,
+        tags: Vec::new(),
     });
     assert_eq!(v["kind"], "project-repo-pushed");
     assert_eq!(v["path"], "projects/my-app");
@@ -133,6 +135,7 @@ fn push_json_envelope_round_trips() {
                     "/abs/github/org/repo",
                 )),
                 replaced: None,
+                tags: Vec::new(),
             },
             PushOutcomeOutput::Skipped {
                 path: "github/org/fork".into(),
@@ -147,6 +150,7 @@ fn push_json_envelope_round_trips() {
                 )),
                 project: repoweave::manifest::ProjectName::new("my-app").unwrap(),
                 replaced: None,
+                tags: Vec::new(),
             },
         ],
         refused: Vec::new(),
@@ -178,6 +182,7 @@ fn push_outcome_is_failure_only_for_failed_variants() {
         path: "p".into(),
         absolute_path: repoweave::path_spelling::WirePath::of(std::path::Path::new("/a")),
         replaced: None,
+        tags: Vec::new(),
     }
     .is_failure());
     assert!(!PushOutcomeOutput::Skipped {
@@ -196,6 +201,7 @@ fn push_outcome_is_failure_only_for_failed_variants() {
         absolute_path: repoweave::path_spelling::WirePath::of(std::path::Path::new("/a")),
         project: repoweave::manifest::ProjectName::new("proj").unwrap(),
         replaced: None,
+        tags: Vec::new(),
     }
     .is_failure());
     assert!(PushOutcomeOutput::ProjectRepoFailed {
