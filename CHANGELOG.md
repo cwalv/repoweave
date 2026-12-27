@@ -230,8 +230,12 @@ you had staged. The same holds when one of them is run again after it was killed
 `rwv abort` it holds for every repo of the operation: none is put back until the
 repository has moved.
 
-A repository you put in the place of a submodule that the operation dropped is still
-taken for that submodule by `rwv abort`.
+A submodule in such a place is in the way only where something of it would go with its
+folder. One with edits or files no commit holds, ignored ones too, is refused, where
+`rwv abort` deleted them. So is one whose commits lie in its own folder, as after
+`git submodule add` of a clone that was there already; the refusal names the
+`git submodule absorbgitdirs` command that moves them into the repo around it. The
+commits of any other submodule stay.
 
 `rwv restore-point restore`, with `--whole` or no path named, says of a file it leaves
 because a repository of yours stands in its place that it is left.
@@ -249,6 +253,23 @@ committed.
 
 With git 2.50, where a new file such as `[id].tsx` was staged, `rwv abort` also deleted a
 committed `i.tsx` or `d.tsx` beside it.
+
+### Fixed: `rwv abort` keeps an edit in a file git was told not to look at
+
+Where `rwv abort` went over a file you had marked assume-unchanged or skip-worktree, your
+edit in it was lost, or the abort stopped halfway, exit 1, and again every time. The edit
+is now in the restore point with your others. The file has lost its mark afterwards; abort
+names it, with the command that sets the mark again.
+
+### Fixed: what `rwv abort` keeps of a repo is all in one restore point
+
+Where you had edited one file and another stood in the way of a file abort puts back,
+the restore point held the second only: what it had kept first was written over. So
+did an ignored file you had taken out of what git tracks: it was in none. Abort now keeps
+everything once, before it writes in that repo.
+
+A file in a folder outside a sparse checkout no longer stops abort and the other commands
+that keep your edits.
 
 ## 0.28.4
 

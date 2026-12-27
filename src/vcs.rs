@@ -66,8 +66,8 @@ pub use reach::{
 };
 pub(crate) use restore::RestoreStep;
 pub use restore::{
-    Attached, LineOutcome, RepositoryInTheWay, RestoreConsent, RestoreLine, RestorePlan,
-    RestoreTarget, RestoreWhat, Restored,
+    Attached, LineOutcome, LostWithIt, RepositoryInTheWay, RestoreConsent, RestoreLine,
+    RestorePlan, RestoreTarget, RestoreWhat, Restored,
 };
 pub use store_view::{
     create_branch, destroy, BranchFacts, BranchMove, Effect, Expect, Kept, LinkedWrite,
@@ -1902,16 +1902,34 @@ pub struct NamedBranch {
 pub struct BackupWitness {
     store: StoreId,
     backup: Backup,
+    unhidden: Vec<Unhidden>,
+}
+
+/// A file the VCS had been told not to look at, whose edit a restore point
+/// holds: it is looked at again, until the command `hides_again` is run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Unhidden {
+    pub path: String,
+    pub hides_again: String,
 }
 
 impl BackupWitness {
     pub(crate) fn written(store: StoreId, backup: Backup) -> Self {
-        Self { store, backup }
+        Self {
+            store,
+            backup,
+            unhidden: Vec::new(),
+        }
+    }
+
+    pub(crate) fn unhiding(self, unhidden: Vec<Unhidden>) -> Self {
+        Self { unhidden, ..self }
     }
 
     /// A restore point a listing of `store` read just now.
     pub(crate) fn listed(store: StoreId, backup: Backup) -> Self {
-        Self { store, backup }
+        Self::written(store, backup)
     }
 
     /// The store holding the restore point.
@@ -1921,6 +1939,17 @@ impl BackupWitness {
 
     pub fn backup(&self) -> &Backup {
         &self.backup
+    }
+
+    /// A line for each file the VCS looks at again.
+    pub fn says_unhidden(&self) -> impl Iterator<Item = String> + '_ {
+        self.unhidden.iter().map(|file| {
+            format!(
+                "{} had an edit hidden from view: it is kept in restore point {}, and the file is \
+                 no longer hidden; this hides it again: {}",
+                file.path, self.backup.name, file.hides_again
+            )
+        })
     }
 }
 

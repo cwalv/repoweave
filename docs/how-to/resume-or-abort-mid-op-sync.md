@@ -78,6 +78,10 @@ A branch the landing moved without a checkout is put back once every checkout is
 
 The first printed command shows what the slots hold that neither the starting state nor any branch or remote-tracking branch reaches. The second, printed where abort kept a working copy's edits, puts them back in that checkout.
 
+An edit in a file you told the VCS not to look at (git: marked assume-unchanged or skip-worktree) is kept too where abort goes over that file. The file has lost its mark afterwards, so that the edit shows once you bring it back, and a line names the file and the command that sets the mark again. Such a file that abort does not go over keeps its edit and its mark.
+
+Abort keeps all of a checkout before it writes there. A file it is not allowed to read stops it for that repository, exit 1; make the file readable or move it away, then run `rwv abort` again.
+
 A slot is one deep: the next abort that keeps something in it overwrites it. What it held before stays in the VCS's own history of that slot until that expires, as a branch's earlier tips do after any single-repository reset. This lists each value a slot has held, newest first, each with when the store took it and the verb that wrote it, with `<name>` the slot's restore point name (`<branch>/aborted` or `<branch>/aborted-working-copy`):
 
 ```bash
@@ -103,7 +107,15 @@ Abort does not tell your work from the operation's, so an abort nobody disturbed
 
 A refusal moves and writes nothing: abort plans every step on both sides before it makes any, so one obstacle anywhere (a branch that is gone or checked out elsewhere, a branch the landing moved in its target, project or member, that something else moved since, another lock pinning what a landing wrote in its target, a manifest it cannot read) refuses the whole abort as `foreign-tip`, says `nothing is restored` (for a landing, `nothing of either side is restored`) and leaves `--continue` open.
 
-A repository of your own (a clone, or a folder you ran `git init` in) that stands where abort writes or removes a file refuses the whole abort too, an ignored or a staged one included: no restore point can hold its commits. The refusal names it; move it out of the way, then run `rwv abort` again. One exception: a repository you put in the place of a submodule that the operation's commits record, or dropped, counts as that submodule, and abort treats it as such, so move yours away first.
+A repository of your own (a clone, or a folder you ran `git init` in) that stands where abort writes or removes a file refuses the whole abort too, an ignored or a staged one included: no restore point can hold its commits. The refusal names it; move it out of the way, then run `rwv abort` again.
+
+A submodule that stands there is in the way only where something of it would go with its folder:
+
+| The submodule | What to do |
+|---|---|
+| Has edits or files that none of its commits holds, ignored ones included | commit them in the submodule, or move them away |
+| Keeps its commits in its own folder, as after `git submodule add` of a clone that was there already | run the `git submodule absorbgitdirs` command the refusal prints: it moves them into the repository around it |
+| Any other | nothing: abort takes its folder away, and its commits stay in the repository around it |
 
 ### Ending an operation whose record cannot be read
 

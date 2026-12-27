@@ -99,7 +99,17 @@ pub(crate) fn finish(
             continue;
         }
         match views.recover(vcs.as_ref(), &dir, RecoverHow::Resolve) {
-            Ok(recovered) => report_kept(verb, &dir, kept_names(&recovered)),
+            Ok(recovered) => {
+                report_kept(verb, &dir, kept_names(&recovered));
+                if let crate::vcs::Recovered::Finished { kept, .. } = &recovered {
+                    for line in kept
+                        .iter()
+                        .flat_map(crate::vcs::BackupWitness::says_unhidden)
+                    {
+                        eprintln!("  {line}");
+                    }
+                }
+            }
             Err(e) if unfinishable(&e) => match abandon {
                 Some(_) => {
                     let abandoned = views.recover(vcs.as_ref(), &dir, RecoverHow::Abandon)?;

@@ -1,8 +1,8 @@
 //! The stores inside a checkout, and what removing it takes with them.
 
-use super::{module_stores, store_path_in, subdirectories, topology, GitVcs, GITLINK};
+use super::{module_stores, store_path_in, subdirectories, topology, GitVcs};
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::{CommitId, NestedGoes, NestedStore, RepositoryInTheWay, VcsError};
+use crate::vcs::{CommitId, LostWithIt, NestedGoes, NestedStore, RepositoryInTheWay, VcsError};
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -337,28 +337,19 @@ pub(super) fn written_on_the_way<'a>(
 }
 
 /// A repository that writing or removing `written` in `checkout` would delete
-/// or write in: at or above such a path, or in the folder that stands there. An
-/// ignored one counts, and one that only the index records; a submodule that one
-/// of `commits` records there does not.
+/// something of: at or above such a path, or in the folder that stands there. An
+/// ignored one counts. What matters is not whose it is but whether anything goes
+/// with its folder: a submodule without edits, whose store the repository around
+/// it keeps, is in nobody's way.
 pub(super) fn repository_in_the_way(
     checkout: &Path,
     written: &BTreeSet<String>,
-    commits: &[&CommitId],
 ) -> Result<Option<RepositoryInTheWay>, VcsError> {
     let is_folder = |at: &&Path| {
         let there = checkout.join(at).symlink_metadata();
         there.is_ok_and(|there| there.is_dir())
     };
-    let is_submodule = |at: &Path| -> Result<bool, VcsError> {
-        let at = at.display().to_string();
-        for commit in commits {
-            let listed = ["ls-tree", "--full-tree", commit.as_str(), "--", &at];
-            if GitVcs::run(listed, checkout)?.starts_with(GITLINK) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    };
+    let own = topology::of(checkout)?;
     for path in written {
         let mut down: Vec<&Path> = Path::new(path).ancestors().collect();
         down.pop();
@@ -372,17 +363,77 @@ pub(super) fn repository_in_the_way(
                 found.push(Path::new(path).join(within));
             }
         }
+        found.dedup();
+        let mut passed: Vec<(PathBuf, PathBuf)> = Vec::new();
         for at in found {
-            if !is_submodule(&at)? {
-                let at = checkout.join(at);
-                let commits = GitVcs::run(["rev-list", "--all", "--max-count=1"], &at);
-                let has_commits =
-                    !at.join(".git").is_file() && commits.map_or(true, |listed| !listed.is_empty());
-                return Ok(Some(RepositoryInTheWay { at, has_commits }));
-            }
+            let within = |(around, _): &&(PathBuf, PathBuf)| at.strip_prefix(around).is_ok();
+            let (around, outer) = match passed.iter().rev().find(within) {
+                Some((around, git_dir)) => (checkout.join(around), git_dir),
+                None => (checkout.to_path_buf(), &own.git_dir),
+            };
+            let files = checkout.join(&at);
+            let lost = match kept_by(outer, &files) {
+                Some(git_dir) if !has_edits(&files)? => {
+                    passed.push((at, git_dir));
+                    continue;
+                }
+                Some(_) => LostWithIt::Edits,
+                None => lost_with((&around, outer), &files)?,
+            };
+            return Ok(Some(RepositoryInTheWay { at: files, lost }));
         }
     }
     Ok(None)
+}
+
+/// The git directory of the repository whose files are at `files`, where it lies
+/// in the modules folder of the git directory `outer`.
+fn kept_by(outer: &Path, files: &Path) -> Option<PathBuf> {
+    let read = topology::of(files).ok()?;
+    let is_its_own = CanonicalPath::of(read.top.as_ref()?) == CanonicalPath::of(files);
+    let modules = CanonicalPath::of(&outer.join("modules"));
+    let is_kept = is_its_own && modules.contains(&CanonicalPath::of(&read.git_dir));
+    is_kept.then(|| read.git_dir.clone())
+}
+
+fn has_edits(files: &Path) -> Result<bool, VcsError> {
+    let status = ["status", "--porcelain", "-z", "--untracked-files=normal"];
+    let status = [&status[..], &["--ignored", "--ignore-submodules=none"]].concat();
+    Ok(!GitVcs::run(status, files)?.is_empty() || !super::unwatched_entries(files)?.is_empty())
+}
+
+/// What goes with the folder `files` of a repository that keeps its own store,
+/// in the checkout `around` it. It is a submodule's own where one is recorded
+/// there and the git directory `outer` has no store for it.
+fn lost_with((around, outer): (&Path, &Path), files: &Path) -> Result<LostWithIt, VcsError> {
+    let commits = GitVcs::run(["rev-list", "--all", "--max-count=1"], files);
+    let has_commits = !files.join(".git").is_file() && commits.map_or(true, |c| !c.is_empty());
+    if !has_commits {
+        return Ok(LostWithIt::Files);
+    }
+    let at = files.strip_prefix(around).unwrap_or(files);
+    let named = "config -z --file .gitmodules --get-regexp ^submodule\\..*\\.path$";
+    let named = GitVcs::run(named.split(' ').collect::<Vec<_>>(), around).unwrap_or_default();
+    let mut named = named.split('\0').filter_map(|line| line.split_once('\n'));
+    let has_no_store = |key: &str| {
+        let name = key.strip_prefix("submodule.");
+        let name = name.and_then(|name| name.strip_suffix(".path"));
+        name.is_some_and(|name| !outer.join("modules").join(name).exists())
+    };
+    let is_without = named.any(|(key, path)| Path::new(path) == at && has_no_store(key));
+    if !is_without
+        || !GitVcs::gitlinks(around)?
+            .iter()
+            .any(|link| Path::new(link) == at)
+    {
+        return Ok(LostWithIt::Commits);
+    }
+    let words = [around, at].map(crate::path_spelling::command_word);
+    let moved_by = format!(
+        "git -C {} submodule absorbgitdirs -- {}",
+        words[0], words[1]
+    );
+    Ok(LostWithIt::SubmodulesCommits { moved_by })
 }
 
 /// Whether `at` itself, no link, is a folder with a repository's files.

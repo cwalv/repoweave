@@ -187,27 +187,18 @@ pub(super) fn snapshot_with(
     }
     let (record, listed) = next_commit_of(checkout, &scratch, &real)?;
     let in_work = [("GIT_INDEX_FILE", work.as_str())];
-    if !hidden.is_empty() {
-        let paths: Vec<u8> = hidden
-            .iter()
-            .flat_map(|p| [p.as_bytes(), &[0]].concat())
-            .collect();
-        for look in ["--no-assume-unchanged", "--no-skip-worktree"] {
-            let args = ["update-index", look, "-z", "--stdin"];
-            GitVcs::run_bytes_in(&args, checkout, &paths, &in_work)?;
-        }
-    }
+    super::watch_again(checkout, hidden, &in_work)?;
     let mut but_repositories = but_repositories(checkout, &listed)?;
-    let mut all = vec!["add", "-A"];
+    let mut all = vec!["add", "-A", "--sparse"];
     if !but_repositories.is_empty() {
-        all.extend(["--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"]);
+        all.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
         but_repositories.splice(0..0, *b":/\0");
     }
     GitVcs::run_bytes_in(all.as_slice(), checkout, &but_repositories, &in_work)?;
     if !forced.is_empty() {
-        let mut add = vec!["add", "-f", "--"];
-        add.extend(forced.iter().map(String::as_str));
-        GitVcs::run_bytes_in(&add, checkout, &[], &in_work)?;
+        let add = "--literal-pathspecs add -f --sparse --pathspec-from-file=- --pathspec-file-nul";
+        let add: Vec<&str> = add.split(' ').collect();
+        GitVcs::run_bytes_in(&add, checkout, forced.join("\0").as_bytes(), &in_work)?;
     }
     let working = GitVcs::run_bytes_in(&["write-tree"], checkout, &[], &in_work).map(text)?;
     Ok(Snapshot { working, ..record })

@@ -501,13 +501,15 @@ move discards. Before a reset, the tip goes in the branch's slot
 (`GitVcs::keep_in_slot`, mark `RestorePointMark::Aborted`) where it holds a commit
 that neither the savepoint nor any other branch or remote-tracking branch
 reaches; the working copy a reset, a switch or a
-cancel discards goes in the checkout's slot (`GitVcs::keep_working_copy`,
+cancel discards goes in the checkout's slot (`keep_whole` in `src/git/restore.rs`,
 mark `RestorePointMark::AbortedWorkingCopy`), named for the branch the checkout is
 on, or that its stopped rebase moves. A slot is a fixed name per branch,
 written by `update-ref` over whatever it held, so the next abort overwrites
-it; both are judged and written at execute time, just before the move, so a
-kill between keep and move leaves the slot holding what the rerun keeps
-again. A repo with no savepoint for the op is `NoSavepoint` and skipped. The
+it; both are judged and written at execute time. The checkout's slot is written
+once per checkout, before the first write and with everything the restore goes
+over: untracked and ignored files in the way, and the edits of files git is told
+not to look at, whose marks it takes off. The marker then names it (`KeptFirst`):
+a rerun after a kill keeps what stands beside it, and only where that differs. A repo with no savepoint for the op is `NoSavepoint` and skipped. The
 plan (`StoreOps::plan_restore`) is made for every checkout of both
 workspaces before anything moves, and the executor re-reads each checkout
 before its write:

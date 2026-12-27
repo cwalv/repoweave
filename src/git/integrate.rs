@@ -1308,9 +1308,16 @@ pub(super) fn resolve(
             branch,
             to,
             savepoint,
+            kept,
             ..
         } => {
-            return super::restore::resolve(dir, bracket, marker, branch.as_ref(), to, savepoint);
+            return super::restore::resolve(
+                dir,
+                bracket,
+                marker,
+                (branch.as_ref(), to, savepoint),
+                kept.as_ref(),
+            );
         }
         _ => unreachable!("resolve is reached only by an integration's intents"),
     };
@@ -3637,6 +3644,7 @@ mod tests {
                 to: to.clone(),
                 cancel: false,
                 savepoint: sp.to_string(),
+                kept: None,
             },
         );
         let private = super::super::bring::private_dir_of(d).unwrap();

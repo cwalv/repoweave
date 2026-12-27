@@ -767,7 +767,7 @@ fn out_of_its_way(dir: &Path, from: &State, to: &State, named: &[String]) -> Res
     let mut written = differing(&from.files, &to.files);
     written.extend(named.iter().filter(|p| to.files.contains_key(*p)).cloned());
     written.retain(|path| to.files.get(path).is_none_or(|(mode, _)| mode != GITLINK));
-    match repository_in_the_way(dir, &written, &[])? {
+    match repository_in_the_way(dir, &written)? {
         Some(repository) => Err(repository.into()),
         None => Ok(()),
     }
@@ -1322,6 +1322,7 @@ pub(super) fn restore_backup(
 fn named_by_intent(intent: &Intent) -> Vec<BackupRef> {
     match intent {
         Intent::SetAside { backup, .. } => vec![backup.clone()],
+        Intent::Restore { kept, .. } => kept.iter().map(|k| k.backup.clone()).collect(),
         Intent::RestoreBackup {
             backup,
             keep_first,
@@ -1350,7 +1351,6 @@ fn named_by_intent(intent: &Intent) -> Vec<BackupRef> {
         | Intent::Merge { .. }
         | Intent::Copy { .. }
         | Intent::Resume { .. }
-        | Intent::Restore { .. }
         | Intent::CreateCheckout { .. }
         | Intent::RemoveCheckout { .. } => Vec::new(),
     }

@@ -1,8 +1,8 @@
 //! Abort's `plan_restore` and `restore` on a git store.
 
-use super::bracket::{Bracket, Intent, Marker, Standpoint};
+use super::bracket::{Bracket, Intent, KeptFirst, Marker, Standpoint};
 use super::nested::{repository_in_the_way, written_on_the_way};
-use super::{GitVcs, RESTORED};
+use super::{whole_state, GitVcs, RESTORED};
 use crate::op_state::SavepointKey;
 use crate::vcs::{
     Attribution, CheckoutRestorePlan, CheckoutView, Effect, Integrates, LineOutcome,
@@ -11,7 +11,7 @@ use crate::vcs::{
 };
 use crate::vcs::{
     BackupSource, BackupWitness, CommitId, Operation, RawRefName, Recovered, RestorePointMark,
-    StoreId,
+    StoreId, Unhidden,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -123,10 +123,8 @@ pub(super) fn written_by_abort(
         written.extend(GitVcs::untracked_in_the_way(dir, commit)?);
     }
     if GitVcs.mid_op(dir).is_some() {
-        let hidden: Vec<String> = super::unwatched_entries(dir)?.into_iter().collect();
-        if !hidden.is_empty() {
-            written.extend(super::carry_edits::uncompared(dir, &hidden)?.assumed);
-        }
+        let hidden = super::unwatched_entries(dir)?.into_iter();
+        written.extend(hidden.filter(|(_, by)| by.assumed).map(|(path, _)| path));
     }
     Ok(written)
 }
@@ -135,14 +133,7 @@ pub(super) fn in_aborts_way(
     dir: &Path,
     goes: &[&CommitId],
 ) -> Result<Option<crate::vcs::RepositoryInTheWay>, VcsError> {
-    let head = head_of(dir);
-    let sides = [
-        GitVcs::ref_tip(dir, "MERGE_HEAD")?,
-        GitVcs::ref_tip(dir, "CHERRY_PICK_HEAD")?,
-    ];
-    let sides = sides.iter().flatten().map(|side| side.id());
-    let through: Vec<&CommitId> = sides.chain(&head).chain(goes.iter().copied()).collect();
-    repository_in_the_way(dir, &written_by_abort(dir, goes)?, &through)
+    repository_in_the_way(dir, &written_by_abort(dir, goes)?)
 }
 
 fn own_stop(
@@ -499,30 +490,107 @@ fn head_of(dir: &Path) -> Option<CommitId> {
         .and_then(|h| CommitId::parse(&h).ok())
 }
 
-/// The checkout's whole state kept as one restore point, where its edits or its
-/// HEAD hold anything `lands_at` does not.
+/// What an abort that takes the files of `dir` through `goes` writes over and git
+/// reports as no edit.
+struct Unreported {
+    /// Untracked and ignored files where a file goes, those HEAD has and the
+    /// next commit drops among them.
+    in_the_way: Vec<String>,
+    /// Edits of files git is told not to look at.
+    hidden: Vec<Unhidden>,
+}
+
+impl Unreported {
+    fn read(dir: &Path, goes: &[&CommitId]) -> Result<Self, VcsError> {
+        let mut in_the_way = Vec::new();
+        for commit in goes {
+            in_the_way.extend(GitVcs::untracked_in_the_way(dir, commit)?);
+        }
+        let written = written_by_abort(dir, goes)?;
+        let gone = "diff --no-renames --diff-filter=D --name-only -z HEAD";
+        let gone = GitVcs::run(gone.split(' ').collect::<Vec<_>>(), dir)?;
+        let stands = |path: &&str| std::fs::symlink_metadata(dir.join(path)).is_ok();
+        let not_gone = gone.split_terminator('\0').filter(stands);
+        in_the_way.extend(not_gone.map(str::to_owned));
+        let at = crate::path_spelling::command_word(dir);
+        let hidden = super::unwatched_entries(dir)?.into_iter();
+        let hidden = hidden.filter(|(path, _)| written.contains(path));
+        let hidden = hidden.map(|(path, by)| {
+            let named = crate::path_spelling::command_word(Path::new(&path));
+            let marks = [
+                (by.assumed, "--assume-unchanged"),
+                (by.skipped, "--skip-worktree"),
+            ];
+            let marks = marks.iter().filter(|(has, _)| *has);
+            let hides =
+                marks.map(|(_, mark)| format!("git -C {at} update-index {mark} -- {named}"));
+            Unhidden {
+                hides_again: hides.collect::<Vec<_>>().join(" && "),
+                path,
+            }
+        });
+        Ok(Self {
+            in_the_way,
+            hidden: hidden.collect(),
+        })
+    }
+
+    fn is_none(&self) -> bool {
+        self.in_the_way.is_empty() && self.hidden.is_empty()
+    }
+}
+
+/// The checkout's whole state kept as one restore point: in the slot that the next
+/// abort writes over, or, where that holds what this abort kept `first`, beside
+/// it. `None` where the slot has it already.
 fn keep_whole(
     dir: &Path,
-    now: &crate::vcs::CheckoutView,
-    lands_at: Option<&CommitId>,
-    cleared: &[String],
-    kept: &mut Vec<BackupWitness>,
-) -> Result<(), VcsError> {
-    let head = head_of(dir);
-    let head_moves = head.is_some() && head.as_ref() != lands_at;
-    if now.edits.is_empty() && !head_moves && cleared.is_empty() {
-        return Ok(());
-    }
-    let (backup, _) = super::whole_state::keep_whole_state_now(
-        dir,
-        &source_of(dir)?,
-        Some(RestorePointMark::AbortedWorkingCopy),
-        head.as_ref(),
-        cleared,
-    )?;
+    unreported: Unreported,
+    first: Option<&KeptFirst>,
+) -> Result<Option<KeptFirst>, VcsError> {
+    let (source, head) = (source_of(dir)?, head_of(dir));
+    let hidden: Vec<String> = unreported.hidden.iter().map(|h| h.path.clone()).collect();
+    let now = whole_state::snapshot_with(dir, &unreported.in_the_way, &hidden)?;
+    let slot = RestorePointMark::AbortedWorkingCopy;
+    let mark = match (first, &head) {
+        (None, _) => Some(slot),
+        (Some(_), Some(head))
+            if whole_state::already_kept(dir, &source, slot, head, &now)?.is_some() =>
+        {
+            return Ok(None);
+        }
+        (Some(_), _) => None,
+    };
+    let nothing = whole_state::Beside::Nothing;
+    let (backup, _) =
+        whole_state::keep_whole_state(dir, &source, mark, head.as_ref(), &now, nothing)?;
+    Ok(Some(KeptFirst {
+        backup: super::backup::BackupRef::of(&backup),
+        unhidden: unreported.hidden,
+    }))
+}
+
+fn witness(dir: &Path, kept: &KeptFirst) -> Result<BackupWitness, VcsError> {
     let store = StoreId::of(&super::bring::common_dir_of(dir)?)?;
-    kept.push(BackupWitness::written(store, backup));
-    Ok(())
+    let commit = CommitId::parse(&kept.backup.commit).map_err(|_| {
+        VcsError::unreadable(
+            dir.to_path_buf(),
+            format!(
+                "the restore marker names a restore point at {}",
+                kept.backup.commit
+            ),
+        )
+    })?;
+    let backup = GitVcs::backup_named(&kept.backup.name, commit);
+    Ok(BackupWitness::written(store, backup).unhiding(kept.unhidden.clone()))
+}
+
+/// Have git look again at every file hidden from it that `kept` holds, as HEAD
+/// has it.
+fn unhide(dir: &Path, kept: &KeptFirst) -> Result<(), VcsError> {
+    let paths: Vec<String> = kept.unhidden.iter().map(|h| h.path.clone()).collect();
+    super::watch_again(dir, &paths, &[])?;
+    put_back(dir, paths.iter().map(String::as_str).collect())
 }
 
 /// Whether an interrupted restore's checkout holds nothing but what it set
@@ -562,9 +630,20 @@ fn run_line(
     let (to, cancel) = savepoint_and_cancel(plan);
     let tip_stays_reached = matches!(plan, CheckoutRestorePlan::SwitchBack { off: Some(_), .. })
         || now.on.commit().is_none_or(|tip| wrote.contains(tip));
-    let leaves_only_its_own = now.edits.is_empty() && tip_stays_reached;
-    if !cancel && !leaves_only_its_own {
-        keep_whole(dir, now, Some(&to), &[], kept)?;
+    let unreported = Unreported::read(dir, &goes_through(plan))?;
+    let discards = !now.edits.is_empty() || !unreported.is_none();
+    let lands_at = match cancel {
+        true => GitVcs.cancel_lands_at(dir)?,
+        false => Some(to.clone()),
+    };
+    let head_stays =
+        head_of(dir).is_none_or(|head| lands_at == Some(head)) || !cancel && tip_stays_reached;
+    let first = match discards || !head_stays {
+        true => keep_whole(dir, unreported, None)?,
+        false => None,
+    };
+    if let Some(first) = &first {
+        kept.push(witness(dir, first)?);
     }
     crate::test_pause::point("restore-backup");
     bracket.mark(Marker::new(
@@ -584,9 +663,13 @@ fn run_line(
             to: to.clone(),
             cancel,
             savepoint: key.to_string(),
+            kept: first.clone(),
         },
     ))?;
     crate::test_pause::point("restore-marked");
+    if let Some(first) = &first {
+        unhide(dir, first)?;
+    }
     steps(dir, bracket, key, plan, kept)
 }
 
@@ -618,9 +701,6 @@ fn steps(
             then,
         } => {
             let lands_at = GitVcs.cancel_lands_at(dir)?;
-            let now = super::bring::view_of(dir)?;
-            let cleared = clear_first.as_deref().unwrap_or_default();
-            keep_whole(dir, &now, lands_at.as_ref(), cleared, kept)?;
             if let Some(paths) = clear_first {
                 GitVcs::run(["reset", "--hard", "HEAD"], dir)?;
                 clear(dir, paths);
@@ -662,12 +742,7 @@ fn steps(
                 });
             }
             put_back_at_head(dir)?;
-            let in_the_way = GitVcs::untracked_in_the_way(dir, savepoint)?;
-            if !in_the_way.is_empty() {
-                let now = super::bring::view_of(dir)?;
-                keep_whole(dir, &now, Some(savepoint), &in_the_way, kept)?;
-                clear(dir, &in_the_way);
-            }
+            clear(dir, &GitVcs::untracked_in_the_way(dir, savepoint)?);
             let out = bracket.git(["read-tree", "-m", "-u", from.as_str(), savepoint.as_str()])?;
             if !out.status.success() {
                 let said = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -701,17 +776,6 @@ fn steps(
                     savepoint,
                 )?);
             }
-            let lands_on = match onto {
-                Some(branch) => GitVcs.local_branch_tip(dir, branch)?,
-                None => Some(crate::vcs::ResolvedRevisionId::from(savepoint.clone())),
-            };
-            if let Some(ignored) = lands_on
-                .map(|to| GitVcs::hard_move_discards(dir, &to))
-                .transpose()?
-                .flatten()
-            {
-                GitVcs.keep_working_copy(dir, &ignored, kept)?;
-            }
             let switch_back = || match onto {
                 Some(branch) => {
                     GitVcs.attach_head_to(dir, &crate::git::LocalRefName::of_branch(branch))
@@ -725,7 +789,7 @@ fn steps(
                 if super::read_now(dir)?.edits.is_empty() {
                     return Err(fail(bracket, format!("{refused:#}")));
                 }
-                GitVcs.discard_edits_kept(dir, kept)?;
+                put_back_at_head(dir)?;
                 if let Err(refused) = switch_back() {
                     return Err(fail(bracket, format!("{refused:#}")));
                 }
@@ -822,30 +886,30 @@ fn steps_unbracketed(
 fn put_back_at_head(dir: &Path) -> Result<(), VcsError> {
     let args = ["diff", "--no-renames", "--name-only", "-z", "HEAD"];
     let edited = GitVcs::run(args, dir)? + &GitVcs::run([&args[..], &["--cached"]].concat(), dir)?;
-    let edited: BTreeSet<&str> = edited.split_terminator('\0').collect();
+    put_back(dir, edited.split_terminator('\0').collect())
+}
+
+fn put_back(dir: &Path, edited: BTreeSet<&str>) -> Result<(), VcsError> {
     if edited.is_empty() {
         return Ok(());
     }
-    let mut listed = vec!["ls-tree", "-r", "--name-only", "-z", "HEAD", "--"];
-    listed.extend(edited.iter().copied());
-    let held = GitVcs::run(listed, dir)?;
-    let held: Vec<&str> = held.split('\0').filter(|p| !p.is_empty()).collect();
+    let held = GitVcs::run(["ls-tree", "-r", "--name-only", "-z", "HEAD"], dir)?;
+    let held: BTreeSet<&str> = held.split_terminator('\0').collect();
     let (at_head, absent): (Vec<&str>, Vec<&str>) =
         edited.into_iter().partition(|path| held.contains(path));
-    if !at_head.is_empty() {
-        let mut args = vec!["--literal-pathspecs", "checkout", "-q", "HEAD", "--"];
-        args.extend(at_head);
-        GitVcs::run(args, dir)?;
-    }
     let (folders, files): (Vec<&str>, Vec<&str>) =
         absent.into_iter().partition(|path| dir.join(path).is_dir());
-    for (how, paths) in [("-f", files), ("-f --cached", folders)] {
+    let rm = ["rm", "-q", "-f", "--sparse", "--ignore-unmatch"];
+    let steps = [
+        (&rm[..], files),
+        (&[&rm[..], &["--cached"]].concat(), folders),
+        (&["checkout", "-q", "HEAD"], at_head),
+    ];
+    for (how, paths) in steps {
         if !paths.is_empty() {
-            let mut args = vec!["--literal-pathspecs", "rm", "-q"];
-            args.extend(how.split(' '));
-            args.extend(["--ignore-unmatch", "--"]);
-            args.extend(paths);
-            GitVcs::run(args, dir)?;
+            let named = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+            let args = [&["--literal-pathspecs"], how, &named].concat();
+            GitVcs::run_bytes_in(&args, dir, paths.join("\0").as_bytes(), &[])?;
         }
     }
     Ok(())
@@ -908,18 +972,17 @@ fn head_back(
     Ok(())
 }
 
-/// `recover(Resolve)` of an interrupted restore: the VCS's cancel run again
-/// (its state kept first) where the operation still stands; done where the
-/// checkout stands back at the starting state; planned again from what stands and
-/// carried out where it stands where the restore began or part way; `Moved`
-/// anywhere else.
+/// `recover(Resolve)` of an interrupted restore. What stands and is not in the
+/// restore point the interrupted run kept is kept first; then the VCS's cancel is
+/// run again where the operation still stands. Done where the checkout stands
+/// back at the starting state; planned again from what stands and carried out
+/// where it stands where the restore began or part way; `Moved` anywhere else.
 pub(super) fn resolve(
     dir: &Path,
     mut bracket: Bracket,
     marker: &Marker,
-    branch: Option<&RawRefName>,
-    to: &CommitId,
-    savepoint: &str,
+    (branch, to, savepoint): (Option<&RawRefName>, &CommitId, &str),
+    first: Option<&KeptFirst>,
 ) -> Result<Recovered, VcsError> {
     let key: SavepointKey = savepoint.parse().map_err(|_| {
         VcsError::unreadable(
@@ -927,7 +990,6 @@ pub(super) fn resolve(
             format!("the restore marker names the starting state {savepoint}"),
         )
     })?;
-    let mut kept = Vec::new();
     let stopped = GitVcs.mid_op(dir);
     let lands_at = match stopped {
         Some(_) => GitVcs.cancel_returns_to(dir)?.map(|r| r.id().clone()),
@@ -937,17 +999,33 @@ pub(super) fn resolve(
     if let Some(repository) = in_aborts_way(dir, &goes)? {
         return Err(repository.into());
     }
+    let is_back = |now: &CheckoutView| now.on.branch() == branch && now.on.commit() == Some(to);
+    let is_known = |now: &CheckoutView| {
+        let head = now.on.commit();
+        head.is_some() && (head == marker.start.tip.as_ref() || head == Some(to))
+    };
+    let mut kept: Vec<KeptFirst> = first.cloned().into_iter().collect();
+    let now = super::bring::view_of(dir)?;
+    if stopped.is_some() || !is_back(&now) && is_known(&now) {
+        let unreported = Unreported::read(dir, &goes)?;
+        let head_moves = stopped.is_some() && lands_at != head_of(dir);
+        if head_moves || !unreported.is_none() || !holds_only_its_own_writes(dir, &now, to)? {
+            kept.extend(keep_whole(dir, unreported, first)?);
+        }
+        for kept in &kept {
+            unhide(dir, kept)?;
+        }
+    }
+    let mut kept: Vec<BackupWitness> = kept
+        .iter()
+        .map(|kept| witness(dir, kept))
+        .collect::<Result<_, _>>()?;
     if let Some(op) = stopped {
-        let now = super::bring::view_of(dir)?;
-        keep_whole(dir, &now, lands_at.as_ref(), &[], &mut kept)?;
         GitVcs.cancel_stopped(dir, op)?;
     }
     let now = super::bring::view_of(dir)?;
-    let head = now.on.commit().cloned();
-    let back = now.on.branch() == branch && head.as_ref() == Some(to);
-    let known = head.is_some() && (head == marker.start.tip || head.as_ref() == Some(to));
-    if !back {
-        if !known {
+    if !is_back(&now) {
+        if !is_known(&now) {
             return Err(VcsError::Refused {
                 repo: dir.to_path_buf(),
                 refusal: Box::new(crate::vcs::Refusal {
@@ -956,9 +1034,6 @@ pub(super) fn resolve(
                     effect: None,
                 }),
             });
-        }
-        if !holds_only_its_own_writes(dir, &now, to)? {
-            keep_whole(dir, &now, Some(to), &[], &mut kept)?;
         }
         let attribution = Attribution {
             integrates: Integrates::Yes,

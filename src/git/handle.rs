@@ -674,7 +674,7 @@ impl CheckoutOps for GitCheckout {
     }
 
     fn hidden_edits(&self) -> Result<Vec<String>, VcsError> {
-        Ok(super::unwatched_entries(&self.dir)?.into_iter().collect())
+        Ok(super::unwatched_entries(&self.dir)?.into_keys().collect())
     }
 
     fn conflicts(&self, seen: &CheckoutView) -> Result<Vec<crate::vcs::Conflict>, VcsError> {

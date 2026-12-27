@@ -15226,6 +15226,12 @@ fn report_restore(
     }
     let names: Vec<&crate::vcs::BackupName> = kept.iter().map(|kept| &kept.backup().name).collect();
     outln!("{}", kept_line(at, &what.unwrap_or_default(), &names));
+    for line in kept
+        .iter()
+        .flat_map(crate::vcs::BackupWitness::says_unhidden)
+    {
+        outln!("  {label}: {line}");
+    }
     for edits in kept
         .iter()
         .map(crate::vcs::BackupWitness::backup)
@@ -15430,8 +15436,7 @@ fn report_line(
         L::RepositoryInTheWay(repository) => {
             tally.any_foreign = true;
             eprintln!("  {label}: {repository}");
-            let choice = format!("move {} out of the way", repository.at.display());
-            tally.blocked.push((named.clone(), choice));
+            tally.blocked.push((named.clone(), repository.way_out()));
             None
         }
         L::Interrupted { operation, key } => {

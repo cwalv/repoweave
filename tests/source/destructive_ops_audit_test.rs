@@ -142,8 +142,8 @@ const ALLOWLIST: &[Allowed] = &[
         pattern: "\"checkout\"",
         count: 1,
         callers: &[],
-        justification: "the reset line's W1: `checkout -q HEAD -- <paths>` \
-            puts back the edited paths, only after the head was read at the \
+        justification: "the reset line's W1, and the switch back over edits: \
+            `checkout -q HEAD -- <paths>` puts back the edited paths, only after the head was read at the \
             tip the plan saw and the whole state was kept as a restore point \
             before the marker, so the two-way move that follows meets no \
             edit.",
@@ -639,19 +639,6 @@ const ALLOWLIST: &[Allowed] = &[
             own status, and stands on a commit another ref of its store \
             holds, so nothing it leaves is lost; anything else is left with a \
             line.",
-    },
-    Allowed {
-        file: "git.rs",
-        pattern: "\"--hard\"",
-        count: 1,
-        callers: &[("discard_edits_kept", 1)],
-        justification: "discard_edits_kept(): the reset to HEAD that lets a \
-            checkout switch back over edits that collide with its saved \
-            branch, only in the workspace abort runs in, and only after the \
-            edits are kept as a restore point in the same function; HEAD does not \
-            move, so no commit is touched. The restore's own resets run in \
-            its bracketed steps in git/restore.rs, the only way to reach a \
-            savepoint-driven rewind.",
     },
     Allowed {
         file: "git.rs",

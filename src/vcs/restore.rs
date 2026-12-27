@@ -76,24 +76,67 @@ pub(crate) enum RestoreStep {
     Nothing,
 }
 
-/// A repository of a person's that stands where files would be written.
+/// A repository that stands where files would be written, and what would be lost
+/// with its folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryInTheWay {
     pub at: PathBuf,
-    pub has_commits: bool,
+    pub lost: LostWithIt,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LostWithIt {
+    Commits,
+    /// No commit is in it yet.
+    Files,
+    /// A submodule whose commits stay: what none of them holds.
+    Edits,
+    /// The commits of a submodule that lie in its folder; the command `moved_by`
+    /// moves them into the repository around it.
+    SubmodulesCommits {
+        moved_by: String,
+    },
+}
+
+impl RepositoryInTheWay {
+    /// What clears the way.
+    pub fn way_out(&self) -> String {
+        let at = self.at.display();
+        match &self.lost {
+            LostWithIt::Commits | LostWithIt::Files => format!("move {at} out of the way"),
+            LostWithIt::Edits => format!("commit the edits and files in {at}, or move them away"),
+            LostWithIt::SubmodulesCommits { moved_by } => {
+                format!("move its commits into the repository around it: {moved_by}")
+            }
+        }
+    }
 }
 
 impl std::fmt::Display for RepositoryInTheWay {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let lost = match self.has_commits {
-            true => "commits",
-            false => "files",
+        let at = self.at.display();
+        let lost = match &self.lost {
+            LostWithIt::Commits => "commits",
+            LostWithIt::Files => "files",
+            LostWithIt::Edits => {
+                return write!(
+                    f,
+                    "the submodule at {at} has edits or files no commit holds, and they would be lost; they \
+                     have to be committed or moved away first"
+                )
+            }
+            LostWithIt::SubmodulesCommits { moved_by } => {
+                return write!(
+                    f,
+                    "the commits of the submodule at {at} lie in its own folder and would be lost \
+                     with it; this moves them into the repository around it: {moved_by}"
+                )
+            }
         };
         write!(
             f,
-            "a repository of its own stands at {}, and its {lost} would be lost; it has to be moved \
-             out of the way first",
-            self.at.display()
+            "a repository of its own stands at {at}, and its {lost} would be lost; it has to be moved \
+             out of the way first"
         )
     }
 }

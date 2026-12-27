@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::op_state::SavepointKey;
-use crate::vcs::{Attribution, RemoteTracking, VerifiedRestoreOutcome};
+use crate::vcs::{Attribution, LostWithIt, RemoteTracking, VerifiedRestoreOutcome};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = git_command()
@@ -466,10 +466,6 @@ fn the_stash_each_obstacle_prints_clears_it() {
     let in_the_way = GitVcs::edits_block_switch(p, &to).unwrap().unwrap();
     set_aside_as_hinted(p, in_the_way);
     assert_eq!(GitVcs::edits_block_switch(p, &to).unwrap(), None);
-    assert_eq!(
-        GitVcs::hard_move_discards(p, &ResolvedRevisionId::from(to.clone())).unwrap(),
-        None
-    );
 }
 
 #[test]
@@ -1009,7 +1005,7 @@ const STATES: [State; 10] = [
             put(p, "hidden", "a person's");
         },
         "Canceled(Untouched)",
-        &["hidden"],
+        &[],
     ),
     (
         "stopped in a rebase, with a file hidden from git",
@@ -1123,35 +1119,112 @@ fn abort_reads_no_file_name_as_a_pattern() {
     assert_eq!(holds("b.txt").as_deref(), Some(edit));
 }
 
-#[test]
-fn only_a_submodule_that_a_commit_on_the_way_records_at_that_path_is_in_nobodys_way() {
-    let sub = repo();
-    let tmp = repo();
-    let p = tmp.path();
-    let sub = sub.path().to_str().unwrap();
-    let add = [
-        "-c",
-        "protocol.file.allow=always",
-        "submodule",
-        "add",
-        "-q",
-        sub,
-        "sub",
-    ];
-    git(p, &add);
+/// `sub`, a submodule of `p` with one of its own in it, made as `git submodule
+/// add` makes it, or from a clone that stood there before.
+fn submodule_at(p: &Path, was_a_clone: bool) {
+    let (from, inner) = (p.with_extension("from"), p.with_extension("inner"));
+    for repository in [&from, &inner] {
+        put(repository, "z", "theirs");
+        git(repository, &["init", "-q", "-b", "main"]);
+    }
+    commit(&inner, "inner");
+    let file = "protocol.file.allow=always";
+    let add = ["-c", file, "submodule", "add", "-q"];
+    git(
+        &from,
+        &[&add[..], &[inner.to_str().unwrap(), "in"]].concat(),
+    );
+    commit(&from, "outer");
+    let from = from.to_str().unwrap();
+    if was_a_clone {
+        let clone = ["-c", file, "clone", "-q", "--recurse-submodules", from];
+        git(p, &[&clone[..], &["sub"]].concat());
+    }
+    git(p, &[&add[..], &[from, "sub"]].concat());
+    let fill = ["-c", file, "submodule", "update", "-q", "--init"];
+    git(p, &[&fill[..], &["--recursive"]].concat());
     git(p, &["commit", "-qm", "a submodule"]);
-    let with_it = head(p);
-    let in_the_way = |commits: &[&CommitId]| {
-        let written = BTreeSet::from(["sub".to_owned()]);
-        let found = super::nested::repository_in_the_way(p, &written, commits).unwrap();
-        found.map(|repository| repository.at)
-    };
-    assert_eq!(in_the_way(&[&with_it]), None);
-    assert_eq!(in_the_way(&[]), Some(p.join("sub")));
+}
 
-    git(p, &["rm", "-q", "--cached", "sub"]);
-    git(p, &["commit", "-qm", "drops it, and its folder stands"]);
-    assert_eq!(in_the_way(&[&head(p)]), Some(p.join("sub")));
+fn lost_at_sub(p: &Path) -> Option<(std::path::PathBuf, LostWithIt)> {
+    let written = BTreeSet::from(["sub".to_owned()]);
+    let found = super::nested::repository_in_the_way(p, &written).unwrap();
+    found.map(|repository| (repository.at, repository.lost))
+}
+
+/// `tmp`'s checkout, and one linked to it.
+fn main_and_linked(tmp: &Path) -> [std::path::PathBuf; 2] {
+    let main = tmp.join("main");
+    std::fs::create_dir(&main).unwrap();
+    git(&main, &["init", "-q", "-b", "main"]);
+    commit(&main, "f");
+    git(&main, &["worktree", "add", "-q", "../linked"]);
+    [main, tmp.join("linked")]
+}
+
+#[test]
+fn a_submodule_whose_store_its_checkout_keeps_is_in_the_way_only_with_edits() {
+    let tmp = crate::tempdir().unwrap();
+    for p in main_and_linked(tmp.path()) {
+        submodule_at(&p, false);
+        assert_eq!(lost_at_sub(&p), None);
+        commit(&p.join("sub"), "mine");
+        assert_eq!(lost_at_sub(&p), None, "a commit stays in the store");
+        for edited in ["sub/z", "sub/new", "sub/in/new"] {
+            put(&p, edited, "a person's");
+            let edits = Some((p.join("sub"), LostWithIt::Edits));
+            assert_eq!(lost_at_sub(&p), edits, "{edited}");
+            for around in ["sub/in", "sub"] {
+                git(&p.join(around), &["add", "-A"]);
+                git(
+                    &p.join(around),
+                    &["commit", "-q", "--allow-empty", "-m", "kept"],
+                );
+            }
+            assert_eq!(lost_at_sub(&p), None, "{edited} in a commit");
+        }
+        let excluded = git(&p.join("sub"), &["rev-parse", "--git-path", "info/exclude"]);
+        std::fs::write(p.join("sub").join(excluded), "ignored").unwrap();
+        put(&p, "sub/ignored", "a person's");
+        assert_eq!(lost_at_sub(&p), Some((p.join("sub"), LostWithIt::Edits)));
+        std::fs::rename(p.join("sub/ignored"), p.with_extension("ignored")).unwrap();
+        git(&p, &["rm", "-q", "--cached", "sub"]);
+        git(&p, &["commit", "-qm", "drops it, and its folder stands"]);
+        assert_eq!(lost_at_sub(&p), None);
+    }
+}
+
+#[test]
+fn a_submodule_with_its_store_in_its_folder_is_in_the_way_until_the_command_told_has_run() {
+    let tmp = crate::tempdir().unwrap();
+    for p in main_and_linked(tmp.path()) {
+        submodule_at(&p, true);
+        let mine = commit(&p.join("sub"), "mine");
+        let lost = lost_at_sub(&p);
+        let Some((_, LostWithIt::SubmodulesCommits { moved_by })) = lost else {
+            panic!("{lost:?}");
+        };
+        let words: Vec<&str> = moved_by.split(' ').collect();
+        assert_eq!(words[..2], ["git", "-C"]);
+        assert_eq!(Path::new(words[2]), p);
+        git(&p, &words[3..]);
+        assert_eq!(lost_at_sub(&p), None);
+        assert_eq!(head(&p.join("sub")), mine);
+    }
+}
+
+#[test]
+fn a_clone_in_the_place_of_a_submodule_is_in_the_way() {
+    let tmp = crate::tempdir().unwrap();
+    for p in main_and_linked(tmp.path()) {
+        submodule_at(&p, false);
+        git(&p, &["submodule", "deinit", "-q", "sub"]);
+        std::fs::remove_dir(p.join("sub")).unwrap();
+        let from = p.with_extension("from");
+        git(&p, &["clone", "-q", from.to_str().unwrap(), "sub"]);
+        let lost = Some((p.join("sub"), LostWithIt::Commits));
+        assert_eq!(lost_at_sub(&p), lost);
+    }
 }
 
 /// A stop of `verb` on the commit `side`, which has a submodule where `main` has
@@ -1199,8 +1272,94 @@ fn a_submodule_that_the_side_taken_in_records_is_in_nobodys_way() {
             .unwrap();
         let goes = super::restore::goes_through(&plan);
         let in_the_way = super::restore::in_aborts_way(p, &goes).unwrap();
-        assert_eq!(in_the_way.map(|found| found.at), None, "{verb}");
+        assert_eq!(in_the_way, None, "{verb}");
         planned_then_run(p, &integrates, "Canceled(Untouched)");
         assert_eq!(std::fs::read_to_string(p.join("both")).unwrap(), "both");
     }
+}
+
+const INTEGRATES: Attribution<'static> = Attribution {
+    integrates: Integrates::Yes,
+    own_steps: &[],
+};
+
+#[test]
+fn a_switch_back_over_an_edit_leaves_what_stands_at_a_hidden_file_it_does_not_change() {
+    for is_clone in [false, true] {
+        let tmp = repo();
+        let p = tmp.path();
+        let base = commit(p, "hidden");
+        put(p, "f", "op");
+        git(p, &["commit", "-qam", "op"]);
+        GitVcs::file_checkout_savepoint(p, &key()).unwrap();
+        git(p, &["switch", "-q", "-c", "other", base.as_str()]);
+        git(p, &["update-index", "--assume-unchanged", "hidden"]);
+        let theirs = if is_clone { "hidden/z" } else { "hidden" };
+        if is_clone {
+            std::fs::rename(p.join("hidden"), p.join(".git/hidden")).unwrap();
+            put(p, theirs, "a person's");
+            git(&p.join("hidden"), &["init", "-q"]);
+            commit(&p.join("hidden"), "mine");
+        } else {
+            put(p, theirs, "a person's");
+        }
+        put(p, "f", "a person's");
+
+        let outcome = planned_then_run(p, &Attribution::default(), "SwitchedBack(Untouched)");
+
+        let stands = std::fs::read_to_string(p.join(theirs)).unwrap();
+        assert_eq!(stands, "a person's", "{outcome:?}");
+        assert_eq!(std::fs::read_to_string(p.join("f")).unwrap(), "op");
+    }
+}
+
+#[test]
+fn a_file_staged_in_a_folders_place_gives_way_to_the_folder() {
+    let tmp = repo();
+    let p = tmp.path();
+    put(p, "dir/a", "before");
+    commit(p, "gone");
+    GitVcs::file_checkout_savepoint(p, &key()).unwrap();
+    git(p, &["rm", "-q", "gone"]);
+    git(p, &["commit", "-qm", "the operation's"]);
+    std::fs::rename(p.join("dir"), p.join(".git/dir")).unwrap();
+    put(p, "dir", "a person's");
+    git(p, &["add", "-A"]);
+
+    planned_then_run(p, &INTEGRATES, "Restored");
+
+    assert_eq!(std::fs::read_to_string(p.join("dir/a")).unwrap(), "before");
+    assert_eq!(git(p, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn an_abort_ends_over_more_hidden_edits_than_a_command_line_holds() {
+    let tmp = repo();
+    let p = tmp.path();
+    let names: Vec<String> = (0..12_000).map(|n| format!("{n:0>200}")).collect();
+    for name in &names {
+        put(p, name, "before");
+    }
+    git(p, &["add", "."]);
+    git(p, &["commit", "-qm", "many"]);
+    stopped_merging(p);
+    GitVcs::file_checkout_savepoint(p, &key()).unwrap();
+    let listed = names.join("\n");
+    let hide = ["update-index", "--assume-unchanged", "--stdin"];
+    GitVcs::run_with_stdin(hide, p, listed.as_bytes()).unwrap();
+    rebase_conflicting(p);
+    for name in &names {
+        put(p, name, "a person's");
+    }
+
+    let outcome = planned_then_run(p, &INTEGRATES, "Canceled(Untouched)");
+
+    let VerifiedRestoreOutcome::Kept { kept, .. } = &outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(kept[0].says_unhidden().count(), names.len());
+    assert_eq!(
+        std::fs::read_to_string(p.join(&names[0])).unwrap(),
+        "before"
+    );
 }

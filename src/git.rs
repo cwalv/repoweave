@@ -1199,12 +1199,33 @@ fn exec_bit_matches(repo: &Path, path: &str, mode: &str, file_mode: &mut Option<
     }
 }
 
+/// Have git look again at each of `paths` it was told not to look at.
+fn watch_again(repo: &Path, paths: &[String], env: &[(&str, &str)]) -> Result<(), VcsError> {
+    let named = paths
+        .iter()
+        .flat_map(|path| [path.as_bytes(), b"\0"].concat());
+    let named: Vec<u8> = named.collect();
+    for look in ["--no-assume-unchanged", "--no-skip-worktree"] {
+        if !paths.is_empty() {
+            GitVcs::run_bytes_in(&["update-index", look, "-z", "--stdin"], repo, &named, env)?;
+        }
+    }
+    Ok(())
+}
+
+/// Which marks tell git not to look at a file.
+#[derive(Debug, Clone, Copy)]
+struct HidingMarks {
+    assumed: bool,
+    skipped: bool,
+}
+
 /// Index entries whose file git does not compare with them, assume-unchanged
 /// ones and skip-worktree ones with something on disk, and whose file does
 /// not hold the entry's content.
-fn unwatched_entries(repo: &Path) -> Result<BTreeSet<String>, VcsError> {
+fn unwatched_entries(repo: &Path) -> Result<BTreeMap<String, HidingMarks>, VcsError> {
     let none = BTreeSet::new();
-    let mut unwatched = BTreeSet::new();
+    let mut unwatched = BTreeMap::new();
     let mut regular: Vec<(String, String, String)> = Vec::new();
     let mut file_mode = None;
     for record in text_fields(&["ls-files", "-v", "-s", "-z"], repo)? {
@@ -1220,14 +1241,17 @@ fn unwatched_entries(repo: &Path) -> Result<BTreeSet<String>, VcsError> {
         if !flagged {
             continue;
         }
+        let marks = HidingMarks {
+            assumed: tag.chars().any(|c| c.is_ascii_lowercase()),
+            skipped: tag.eq_ignore_ascii_case("s"),
+        };
+        unwatched.insert(path.to_owned(), marks);
         let is_file = std::fs::symlink_metadata(repo.join(path)).is_ok_and(|m| m.is_file());
         if matches!(mode, "100644" | "100755")
             && is_file
             && exec_bit_matches(repo, path, mode, &mut file_mode)
         {
             regular.push((path.to_owned(), object.to_owned(), mode.to_owned()));
-        } else {
-            unwatched.insert(path.to_owned());
         }
     }
     let candidates: Vec<(&str, &str)> = regular
@@ -1235,12 +1259,7 @@ fn unwatched_entries(repo: &Path) -> Result<BTreeSet<String>, VcsError> {
         .map(|(path, object, _)| (path.as_str(), object.as_str()))
         .collect();
     let unchanged = files_holding(repo, &candidates);
-    unwatched.extend(
-        regular
-            .into_iter()
-            .map(|(path, _, _)| path)
-            .filter(|path| !unchanged.contains(path)),
-    );
+    unwatched.retain(|path, _| !unchanged.contains(path));
     Ok(unwatched)
 }
 
@@ -1326,7 +1345,7 @@ pub(super) fn path_standings(
             path: path.clone(),
             moved: moved.contains(path),
             index: side(&index_vs_head, &index_vs_left, path),
-            file: match unwatched.contains(path) {
+            file: match unwatched.contains_key(path) {
                 true => Holds::Other,
                 false => side(&file_vs_head, &file_vs_left, path),
             },
@@ -1367,7 +1386,7 @@ pub(super) fn path_standings(
     let candidates: Vec<(&str, &RawChange)> = standings
         .iter()
         .filter(|s| s.moved && s.index == Holds::LeftTip && s.file == Holds::Other)
-        .filter(|s| !unwatched.contains(&s.path) && standing_at_its_own_name(repo, &s.path))
+        .filter(|s| !unwatched.contains_key(&s.path) && standing_at_its_own_name(repo, &s.path))
         .filter_map(|s| Some((s.path.as_str(), file_vs_head.get(&s.path)?)))
         .filter(|(_, change)| change.rev_mode != "000000" && change.rev_mode != GITLINK)
         .collect();
@@ -3381,39 +3400,6 @@ fn savepoint_ref(key: &SavepointKey) -> String {
 }
 
 impl GitVcs {
-    /// Keep `repo`'s whole state, HEAD and the ignored paths `forced` names
-    /// included, in the checkout's one restore point slot, once per restore: named
-    /// for the branch the checkout is on, or that the rebase stopped there
-    /// moves.
-    fn keep_working_copy(
-        &self,
-        repo: &Path,
-        forced: &[String],
-        kept: &mut Vec<BackupWitness>,
-    ) -> Result<(), VcsError> {
-        if kept
-            .iter()
-            .any(|k| k.backup().mark == Some(RestorePointMark::AbortedWorkingCopy))
-        {
-            return Ok(());
-        }
-        let source = match Self::rebasing(repo)? {
-            Some(branch) => BackupSource::Branch(branch),
-            None => self.head_backup_source(repo)?,
-        };
-        let head = Self::ref_tip(repo, "HEAD")?.map(|tip| tip.id().clone());
-        let (backup, _) = whole_state::keep_whole_state_now(
-            repo,
-            &source,
-            Some(RestorePointMark::AbortedWorkingCopy),
-            head.as_ref(),
-            forced,
-        )?;
-        let store = crate::vcs::StoreId::of(&bring::common_dir_of(repo)?)?;
-        kept.push(BackupWitness::written(store, backup));
-        Ok(())
-    }
-
     /// Where a cancel of the operation stopped in `repo` leaves its
     /// checkout: the tip the operation began at, or, for a rebase whose
     /// branch moved since it began, that branch's tip, which the cancel
@@ -3513,104 +3499,6 @@ impl GitVcs {
             }
         }
         Ok(None)
-    }
-
-    /// Keep `repo`'s uncommitted edits in the checkout's slot, once per
-    /// restore, then discard them, HEAD staying where it is.
-    fn discard_edits_kept(
-        &self,
-        repo: &Path,
-        kept: &mut Vec<BackupWitness>,
-    ) -> Result<(), VcsError> {
-        if !read_now(repo)?.edits.is_empty() {
-            self.keep_working_copy(repo, &[], kept)?;
-        }
-        Self::run(["reset", "--hard", "HEAD"], repo).map(|_| ())
-    }
-
-    /// Whether a hard move of `repo`'s checkout to `to` discards anything
-    /// uncommitted: a tracked change, or an untracked file or directory
-    /// (ignored or not) at a path `to` has, inside one, or holding one. Where
-    /// it does, the ignored paths it discards, which a snapshot adds only by
-    /// name. A submodule's state is not among them: `reset --hard` leaves
-    /// the submodule's checkout as it stands.
-    fn hard_move_discards(
-        repo: &Path,
-        to: &ResolvedRevisionId,
-    ) -> Result<Option<Vec<String>>, VcsError> {
-        let tracked_dirt = !Self::run(
-            vec![
-                "status",
-                "--porcelain",
-                "-z",
-                "--untracked-files=no",
-                "--ignore-submodules=all",
-            ],
-            repo,
-        )?
-        .is_empty();
-        let listed = |args: &[&str]| -> Result<Vec<String>, VcsError> {
-            Ok(Self::run(args.to_vec(), repo)?
-                .split('\0')
-                .filter(|p| !p.is_empty())
-                .map(str::to_owned)
-                .collect())
-        };
-        let untracked = listed(&["ls-files", "--others", "--directory", "-z"])?;
-        if untracked.is_empty() {
-            return Ok(tracked_dirt.then(Vec::new));
-        }
-        let ignored: BTreeSet<String> = listed(&[
-            "ls-files",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "--directory",
-            "-z",
-        ])?
-        .into_iter()
-        .collect();
-        let tracked = listed(&["ls-tree", "-r", "-z", "--name-only", to.id().as_str()])?;
-        let mut discarded = false;
-        let mut forced = Vec::new();
-        for path in &untracked {
-            let bare = path.trim_end_matches('/');
-            let collides = |t: &String| {
-                t == bare
-                    || t.strip_prefix(bare)
-                        .is_some_and(|rest| rest.starts_with('/'))
-                    || bare
-                        .strip_prefix(t.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
-            };
-            let hits: Vec<&String> = tracked.iter().filter(|t| collides(t)).collect();
-            if hits.is_empty() {
-                continue;
-            }
-            let untracked_file = !path.ends_with('/');
-            let directory_at_a_tracked_file =
-                path.ends_with('/') && hits.iter().any(|t| *t == bare);
-            let inside: Vec<String> = if path.ends_with('/') && !directory_at_a_tracked_file {
-                listed(&["ls-files", "--others", "-z", "--", bare])?
-                    .into_iter()
-                    .filter(|u| tracked.contains(u))
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            if !(untracked_file || directory_at_a_tracked_file || !inside.is_empty()) {
-                continue;
-            }
-            discarded = true;
-            if ignored.contains(path) {
-                if inside.is_empty() {
-                    forced.push(bare.to_owned());
-                } else {
-                    forced.extend(inside);
-                }
-            }
-        }
-        Ok((discarded || tracked_dirt).then_some(forced))
     }
 
     /// Whether `starting state` reaches `tip`, so moving a ref from `tip` back to

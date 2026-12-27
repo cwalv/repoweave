@@ -42,6 +42,15 @@ impl Standpoint {
     }
 }
 
+/// What a restore kept before its first write, and the files hidden from git
+/// that it has git look at again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct KeptFirst {
+    pub(super) backup: super::backup::BackupRef,
+    pub(super) unhidden: Vec<crate::vcs::Unhidden>,
+}
+
 /// What a bracketed write set out to do, with what it needs to finish it or
 /// put it back. Each operation's own steps read and write their variant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +146,7 @@ pub(super) enum Intent {
         to: CommitId,
         cancel: bool,
         savepoint: String,
+        kept: Option<KeptFirst>,
     },
     Carry(super::carry_plan::write::CarryIntent),
 }

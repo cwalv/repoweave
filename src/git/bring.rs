@@ -1259,7 +1259,7 @@ fn out_of_its_way(
 ) -> Result<(), VcsError> {
     let moved = changed_between(dir, s, t)?.into_iter();
     let written = moved.chain(paths.iter().cloned()).collect();
-    match super::nested::repository_in_the_way(dir, &written, &[s, t])? {
+    match super::nested::repository_in_the_way(dir, &written)? {
         Some(repository) => Err(repository.into()),
         None => Ok(()),
     }

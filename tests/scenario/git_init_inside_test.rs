@@ -5,18 +5,18 @@ use crate::common;
 use common::scenario_sandbox::{Machine, Repo, Sandbox, Seed};
 use std::path::{Path, PathBuf};
 
-const APP: &str = "local/remotes/app";
-const LIB: &str = "local/remotes/lib";
+pub(super) const APP: &str = "local/remotes/app";
+pub(super) const LIB: &str = "local/remotes/lib";
 
-struct Weave {
-    sb: Sandbox,
+pub(super) struct Weave {
+    pub(super) sb: Sandbox,
     root: PathBuf,
-    seat: PathBuf,
+    pub(super) seat: PathBuf,
 }
 
-struct Told {
-    exit: i32,
-    said: String,
+pub(super) struct Told {
+    pub(super) exit: i32,
+    pub(super) said: String,
 }
 
 impl Weave {
@@ -34,7 +34,7 @@ impl Weave {
 
     /// A sync that stopped on a conflict in `lib`, once `app` had come forward
     /// over a commit that takes `gone` away and changes `both`.
-    fn stopped_sync() -> Self {
+    pub(super) fn stopped_sync() -> Self {
         let weave = Self::new();
         let (app, lib) = (weave.at(APP), weave.at(LIB));
         write(&app, "gone", "once here\n");
@@ -63,7 +63,7 @@ impl Weave {
         weave
     }
 
-    fn at(&self, repo: &str) -> PathBuf {
+    pub(super) fn at(&self, repo: &str) -> PathBuf {
         common::under(&self.seat, repo)
     }
 
@@ -72,7 +72,7 @@ impl Weave {
         self.sb.git_ok(at, &["commit", "-qm", message]);
     }
 
-    fn told(&self, at: &Path, args: &[&str]) -> Told {
+    pub(super) fn told(&self, at: &Path, args: &[&str]) -> Told {
         let out = self.sb.rwv_command(at, args).output().unwrap();
         let said = [&out.stdout, &out.stderr].map(|text| String::from_utf8_lossy(text).to_string());
         Told {
@@ -82,7 +82,7 @@ impl Weave {
     }
 
     #[track_caller]
-    fn ends(&self, at: &Path, args: &[&str]) -> String {
+    pub(super) fn ends(&self, at: &Path, args: &[&str]) -> String {
         let told = self.told(at, args);
         assert_eq!(told.exit, 0, "rwv {args:?}:\n{}", told.said);
         told.said
@@ -100,6 +100,14 @@ impl Weave {
     fn stage_clone(&self, repo: &Path, at: &Path) {
         self.init(at, true);
         self.sb.git_ok(repo, &["add", "-A"]);
+    }
+
+    /// The submodule at `place` of `repo`, its files fetched.
+    fn fill(&self, repo: &str, place: &str) -> PathBuf {
+        let fill = ["-c", "protocol.file.allow=always", "submodule", "update"];
+        let fill = [&fill[..], &["--init", "-q"]].concat();
+        self.sb.git_ok(&self.at(repo), &fill);
+        self.at(repo).join(place)
     }
 
     fn move_out(&self, nest: &Path) {
@@ -137,7 +145,7 @@ impl Weave {
     }
 
     #[cfg(feature = "test-pause")]
-    fn killed_at(&self, point: &str, at: &Path, args: &[&str]) {
+    pub(super) fn killed_at(&self, point: &str, at: &Path, args: &[&str]) {
         let rwv = self.sb.rwv_command(at, args);
         let hold = self.root.with_file_name("hold");
         let held = common::pause::Paused::spawn(rwv, point, &hold);
@@ -159,7 +167,7 @@ impl Weave {
     }
 
     /// How many gits `rwv args` starts.
-    fn gits(&self, at: &Path, args: &[&str]) -> usize {
+    pub(super) fn gits(&self, at: &Path, args: &[&str]) -> usize {
         let trace = self.root.with_file_name("gits");
         let mut rwv = self.sb.rwv_command(at, args);
         let out = rwv.env("GIT_TRACE2_EVENT", &trace).output().unwrap();
@@ -183,17 +191,17 @@ impl Weave {
     }
 }
 
-fn write(at: &Path, file: &str, text: &str) {
+pub(super) fn write(at: &Path, file: &str, text: &str) {
     let path = common::under(at, file);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
 
-fn read(at: &Path, file: &str) -> String {
+pub(super) fn read(at: &Path, file: &str) -> String {
     std::fs::read_to_string(common::under(at, file)).unwrap_or_else(|_| "(gone)".into())
 }
 
-const KEPT: &str = "proj--feat/aborted-working-copy";
+pub(super) const KEPT: &str = "proj--feat/aborted-working-copy";
 
 #[test]
 fn abort_ends_over_a_repository_inside_and_leaves_it() {
@@ -732,13 +740,55 @@ fn submodule_taken_in(repo: &str, place: &str) -> Weave {
 fn abort_puts_the_file_back_where_the_operation_brought_a_submodule() {
     for repo in [APP, LIB] {
         let weave = submodule_taken_in(repo, "both");
-        let fill = ["-c", "protocol.file.allow=always", "submodule", "update"];
-        let fill = [&fill[..], &["--init", "-q"]].concat();
-        weave.sb.git_ok(&weave.at(repo), &fill);
-        assert_eq!(read(&weave.at(repo).join("both"), "z"), "mine\n");
+        let sub = weave.fill(repo, "both");
+        write(&sub, "z", "edited\n");
+
+        let told = weave.told(&weave.seat, &["abort"]);
+
+        assert_eq!(told.exit, 1, "{}", told.said);
+        let words = format!("the submodule at {} has edits", sub.display());
+        assert!(told.said.contains(&words), "{}", told.said);
+        assert_eq!(read(&sub, "z"), "edited\n");
+        weave.commit(&sub, "the person's");
         weave.ends(&weave.seat, &["abort"]);
         assert_eq!(read(&weave.at(repo), "both"), "first\n");
     }
+}
+
+#[test]
+fn abort_stops_over_a_clone_in_the_place_of_a_submodule() {
+    for repo in [APP, LIB] {
+        let weave = submodule_taken_in(repo, "both");
+        let nest = weave.fill(repo, "both");
+        std::fs::remove_dir_all(&nest).unwrap();
+        weave.init(&nest, true);
+        let told = weave.told(&weave.seat, &["abort"]);
+        weave.names(&told, &nest, true);
+        weave.move_out(&nest);
+        weave.ends(&weave.seat, &["abort"]);
+        assert_eq!(read(&weave.at(repo), "both"), "first\n");
+    }
+}
+
+#[test]
+fn abort_ends_over_a_clone_added_as_a_submodule_once_its_commits_have_moved_as_told() {
+    let weave = Weave::stopped_sync();
+    let app = weave.at(APP);
+    weave.init(&app.join("gone"), true);
+    weave
+        .sb
+        .git_ok(&app, &["submodule", "add", "-q", "./gone", "gone"]);
+    let told = weave.told(&weave.seat, &["abort"]);
+    assert_eq!(told.exit, 1, "{}", told.said);
+    let (_, command) = told.said.split_once("around it: git -C ").unwrap();
+    let words: Vec<&str> = command.lines().next().unwrap().split(' ').collect();
+    assert_eq!(Path::new(words[0]), app);
+    weave.sb.git_ok(&app, &words[1..]);
+    weave.ends(&weave.seat, &["abort"]);
+    assert_eq!(read(&app, "gone"), "once here\n");
+    let module = ["rev-parse", "--git-path", "modules/gone/refs/heads"];
+    let module = app.join(weave.sb.git_ok(&app, &module).trim());
+    assert_eq!(module.read_dir().unwrap().count(), 1);
 }
 
 /// The operation turned the file `both` into a folder with a submodule in it.
