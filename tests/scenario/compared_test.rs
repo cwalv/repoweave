@@ -1,7 +1,7 @@
 //! The list of differences between what a removal answers and what `judge` says
 //! of it.
 
-use crate::common::compared::{faults, ALLOWED, RACED, UNDECIDED};
+use crate::common::compared::{faults, ALLOWED, NO_LINE_YET, RACED};
 use std::collections::BTreeSet;
 
 const TEST: &str = "some_test::some";
@@ -28,7 +28,7 @@ fn a_difference_nobody_named_is_a_fault_and_one_on_the_same_thing_hides_none() {
     assert_eq!(told(&[BEGINS, REMOVES, &line, ENDED]), [""; 0]);
     let new = compared(known.of, "asks no more: commits");
     assert_eq!(told(&[BEGINS, REMOVES, &new, ENDED]).len(), 1);
-    let elsewhere = compared(UNDECIDED[0].of, UNDECIDED[0].what);
+    let elsewhere = compared(NO_LINE_YET[0].of, NO_LINE_YET[0].what);
     assert_eq!(told(&[BEGINS, REMOVES, &elsewhere, ENDED]).len(), 1);
 }
 
@@ -38,8 +38,12 @@ fn a_removal_nobody_compared_is_a_fault_and_one_killed_half_way_is_not() {
     assert_eq!(told(&[BEGINS, REMOVES]), [""; 0]);
     assert_eq!(told(&[REMOVES]).len(), 1);
     assert_eq!(told(&[BEGINS, REMOVES, ENDED]).len(), 1);
-    let unplanned = r#"{"event":"compared","unplanned":"no list"}"#;
-    assert_eq!(told(&[BEGINS, REMOVES, unplanned, ENDED]).len(), 1);
+    let unplanned = |refused: bool| {
+        let line =
+            serde_json::json!({ "event": "compared", "unplanned": "why", "refused": refused });
+        told(&[BEGINS, REMOVES, &line.to_string(), ENDED]).len()
+    };
+    assert_eq!((unplanned(false), unplanned(true)), (1, 0));
     let touched = r#"{"event":"compared","differences":[],"touched":["/a"]}"#;
     assert_eq!(told(&[BEGINS, REMOVES, touched, ENDED]).len(), 1);
 }
@@ -56,7 +60,7 @@ fn a_named_difference_its_test_no_longer_meets_is_a_fault() {
 
 #[test]
 fn every_named_difference_names_a_test_that_exists() {
-    let named = ALLOWED.iter().chain(UNDECIDED).map(|known| known.met_by);
+    let named = ALLOWED.iter().chain(NO_LINE_YET).map(|known| known.met_by);
     for tests in named.chain([RACED.0]) {
         assert!(!tests.is_empty());
         for test in tests {

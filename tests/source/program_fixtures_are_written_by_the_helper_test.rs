@@ -54,6 +54,11 @@ const NOT_A_PROGRAM: &[(&str, &str, &str)] = &[
         "closes a directory of a checkout to its owner, or opens it again",
     ),
     (
+        "tests/scenario/what_a_removal_takes_test.rs",
+        "set_permissions(at, std::fs::Permissions::from_mode(mode))",
+        "closes a directory of a workweave to its owner, or opens it again",
+    ),
+    (
         "tests/common/mod.rs",
         "&& chmod 555 \\\"$2\\\"",
         "the helper itself: the copy and its mode are made by a child process",

@@ -19,3 +19,4 @@ mod store_memory_test;
 mod took_in_review_test;
 mod two_merge_bases_test;
 mod verb_scope_test;
+mod what_a_removal_takes_test;
