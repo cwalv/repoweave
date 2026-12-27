@@ -152,6 +152,11 @@ folder in some repos and lost it, edits included, in others; it now stays in all
 Abort also stopped for good over a file whose edit was staged while the file itself was as
 committed.
 
+### Fixed: `rwv abort` takes no other file away with a new one named like a pattern
+
+With git 2.50, where a new file such as `[id].tsx` was staged, `rwv abort` also deleted a
+committed `i.tsx` or `d.tsx` beside it.
+
 ## 0.28.4
 
 ### Fixed: the commands rwv prints run in Command Prompt too

@@ -1038,7 +1038,9 @@ const STATES: [State; 10] = [
         "killed once some files were back",
         |p| {
             moved(p);
-            git(p, &["checkout", "-q", "HEAD~1", "--", "changed", "gone"]);
+            put(p, "changed", "before");
+            put(p, "gone", "before");
+            git(p, &["add", "changed", "gone"]);
         },
         "Restored",
         &["changed", "gone"],
@@ -1088,6 +1090,37 @@ fn every_file_an_abort_changes_is_on_the_list_it_looks_for_repositories_by() {
             "{state}: {changed:?}"
         );
     }
+}
+
+/// Holds with any git; one older than 2.50 takes a name that exists as it is.
+#[test]
+fn abort_reads_no_file_name_as_a_pattern() {
+    let tmp = repo();
+    let p = tmp.path();
+    put(p, "a.txt", "before");
+    put(p, "b.txt", "before");
+    put(p, "[b].txt", "before");
+    commit(p, "tracked");
+    moved(p);
+    put(p, "[ab].txt", "a person's");
+    git(p, &["add", "[[]ab].txt"]);
+    git(p, &["update-index", "--assume-unchanged", "b.txt"]);
+    put(p, "b.txt", "an edit git is told not to look at");
+    put(p, "[b].txt", "an edit");
+    let integrates = Attribution {
+        integrates: Integrates::Yes,
+        own_steps: &[],
+    };
+
+    planned_then_run(p, &integrates, "Restored");
+
+    let after = files(p);
+    let holds = |path: &str| after.get(path).map(|text| String::from_utf8_lossy(text));
+    assert_eq!(holds("[ab].txt"), None);
+    assert_eq!(holds("a.txt").as_deref(), Some("before"));
+    assert_eq!(holds("[b].txt").as_deref(), Some("before"));
+    let edit = "an edit git is told not to look at";
+    assert_eq!(holds("b.txt").as_deref(), Some(edit));
 }
 
 #[test]

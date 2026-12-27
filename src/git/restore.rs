@@ -833,17 +833,16 @@ fn put_back_at_head(dir: &Path) -> Result<(), VcsError> {
     let (at_head, absent): (Vec<&str>, Vec<&str>) =
         edited.into_iter().partition(|path| held.contains(path));
     if !at_head.is_empty() {
-        let mut args = vec!["checkout", "-q", "HEAD", "--"];
+        let mut args = vec!["--literal-pathspecs", "checkout", "-q", "HEAD", "--"];
         args.extend(at_head);
         GitVcs::run(args, dir)?;
     }
     let (folders, files): (Vec<&str>, Vec<&str>) =
         absent.into_iter().partition(|path| dir.join(path).is_dir());
-    for (mut args, paths) in [
-        (vec!["rm", "-q", "-f"], files),
-        (vec!["rm", "-q", "-f", "--cached"], folders),
-    ] {
+    for (how, paths) in [("-f", files), ("-f --cached", folders)] {
         if !paths.is_empty() {
+            let mut args = vec!["--literal-pathspecs", "rm", "-q"];
+            args.extend(how.split(' '));
             args.extend(["--ignore-unmatch", "--"]);
             args.extend(paths);
             GitVcs::run(args, dir)?;
