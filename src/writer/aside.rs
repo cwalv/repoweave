@@ -62,19 +62,25 @@ impl Aside {
         self.dir.join("was")
     }
 
+    /// A clone on its way out: whatever has this name is rwv's to delete.
+    pub(super) fn gone(&self) -> PathBuf {
+        self.dir.join("gone")
+    }
+
     /// Whether every new text was laid: `old/` is made after the last of them.
     pub(super) fn is_whole(&self) -> bool {
         self.old_texts().is_dir()
     }
 
-    /// Every file that was taken, which is none where the folder isn't whole.
+    /// Every file and every clone that was taken, which is none where the folder isn't whole.
     pub(super) fn taken(&self) -> std::io::Result<Vec<PathBuf>> {
         let mut taken = Vec::new();
         let mut folders = Vec::from_iter(self.is_whole().then(|| self.old_texts()));
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(folder)? {
                 let entry = entry?;
-                match entry.file_type()?.is_dir() {
+                let is_clone = crate::git::store_path_in(&entry.path()).exists();
+                match entry.file_type()?.is_dir() && !is_clone {
                     true => folders.push(entry.path()),
                     false => taken.push(entry.path()),
                 }
@@ -82,6 +88,14 @@ impl Aside {
         }
         taken.sort();
         Ok(taken)
+    }
+
+    /// The clones that were taken and lie there still.
+    pub(super) fn clones(&self) -> Vec<PathBuf> {
+        let taken = self.taken().unwrap_or_default().into_iter();
+        taken
+            .filter(|at| crate::git::store_path_in(at).exists())
+            .collect()
     }
 
     /// Those in `folder`, each with the entry it's of.

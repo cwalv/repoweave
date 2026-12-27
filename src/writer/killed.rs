@@ -31,7 +31,7 @@ mod tests {
     use crate::writer::effects::Watch;
     use crate::writer::entry::Entry;
     use crate::writer::making::tests::Project;
-    use crate::writer::on_disk::sample::{below, git, ActKind, Kind, Side, Weave};
+    use crate::writer::on_disk::sample::{below, git, that_go_back, ActKind, Kind, Side, Weave};
     use crate::writer::{Became, Ended, NotWritten, Told, Typed, Way, Went, Writer};
     use std::cell::{Cell, RefCell};
     use std::path::{Path, PathBuf};
@@ -347,8 +347,10 @@ mod tests {
             }
         }
 
-        /// Take what the changes led to for where they come from.
+        /// Take what the changes led to for where they come from. A clone that was
+        /// taken away has no way back.
         fn turn_round(&mut self) {
+            self.changes = that_go_back(&self.changes);
             for change in &mut self.changes {
                 *change = change.clone().reversed();
             }
@@ -372,7 +374,7 @@ mod tests {
                 let file = match change {
                     Change::File(it) => Some(it.sides.at.path()),
                     Change::Part(it) => Some(it.sides.at.file()),
-                    Change::Ref(_) | Change::Checkout(_) => None,
+                    Change::Ref(_) | Change::Checkout(_) | Change::Clone(_) => None,
                 };
                 let lies = |of: &str| {
                     let at = file.as_ref().unwrap();
@@ -384,9 +386,8 @@ mod tests {
                         .any(|aside| aside.join(of).join(name).symlink_metadata().is_ok())
                 };
                 let is_between = side == Side::Neither(None)
-                    && has_a_third_side(change)
-                    && lies("old")
-                    && lies("new");
+                    && (matches!(change, Change::Clone(_))
+                        || has_a_third_side(change) && lies("old") && lies("new"));
                 assert!(
                     is_between || !matches!(side, Side::Neither(_)),
                     "{at}: {change}: {side:?}"
@@ -879,6 +880,8 @@ mod tests {
             Change::Ref(it) => sides[theirs] == Side::To && it.to.is_some(),
             Change::Checkout(_) => moved || was_put,
             Change::File(_) | Change::Part(_) => moved || sides[theirs] == Side::To,
+            // What stands in none of its places closes no way.
+            Change::Clone(_) => true,
         }
     }
 
@@ -1096,7 +1099,8 @@ mod tests {
 
         each_by_itself!(
             Ref in refs_alone, File in files, Checkout in checkouts,
-            Config in configs, Excluded in excluded_lines, Region in regions
+            Config in configs, Excluded in excluded_lines, Region in regions,
+            Clone in clones
         );
 
         #[test]
@@ -1114,10 +1118,11 @@ mod tests {
     fn undone_everywhere(template: &Weave, kinds: &[Kind], dies: Dies) {
         until_through(|n| {
             let dir = crate::tempdir().unwrap();
-            let case = Case::new(template, dir.path(), kinds, dies);
+            let mut case = Case::new(template, dir.path(), kinds, dies);
             let at = format!("undo, {dies:?} dies, effect {n}");
             assert!(!case.killed(Deed::Write, usize::MAX));
             case.all_are(&Side::To, &at);
+            case.changes = that_go_back(&case.changes);
             if !case.killed(Deed::Undo, n) {
                 case.all_are(&Side::From, &at);
                 return false;
@@ -2079,7 +2084,7 @@ mod tests {
                     Change::Ref(it) => it.at.store().0 == b,
                     Change::Part(it) => it.sides.at.store().is_some_and(|store| store.0 == b),
                     Change::Checkout(it) => it.branch.at.store.0 == b,
-                    Change::File(_) => false,
+                    Change::File(_) | Change::Clone(_) => false,
                 };
                 let rest: Vec<Change> = case
                     .changes
@@ -2248,7 +2253,9 @@ mod tests {
             let writer = copy.writer();
             let kept = writer.finished(&copy.store("a")).unwrap();
             let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
-            assert_eq!(undo.left().len(), if outside { IN_B } else { 0 });
+            let clone = |left: &&crate::plan::Left| matches!(left.thing, Thing::Store(_));
+            let left = undo.left().len() - undo.left().iter().filter(clone).count();
+            assert_eq!(left, if outside { IN_B } else { 0 });
             // Git in the copy's checkout is that of the first until it's mended.
             let why = writer.write(&undo, &copy.typed("undo")).this.unwrap_err();
             assert!(matches!(why, NotWritten::Refused(_)), "{why}");

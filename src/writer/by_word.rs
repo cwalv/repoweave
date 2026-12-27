@@ -94,9 +94,9 @@ impl Writer<'_> {
         run.no_hook_of_ours()?;
         let mut needs = run.found(id)?.needs();
         needs.weave = true;
-        let claims = run.claim(&Needs::default(), &needs)?;
+        run.held.replace(run.claim(&Needs::default(), &needs)?);
         let done = run.end_by_word(id);
-        run.release(claims);
+        run.release(run.held.take());
         done
     }
 }
@@ -121,7 +121,10 @@ impl Run<'_, '_> {
         };
         let mut ended = Vec::new();
         let why = match self.end_all(vec![entry], &mut ended) {
-            Ok(()) => return self.whole(id, ended.pop()),
+            Ok(()) => {
+                self.delete_left(&mut ended);
+                return self.whole(id, ended.pop());
+            }
             Err(NotWritten::Stuck { why, .. }) => why,
             Err(other) => return Err(other),
         };
@@ -286,7 +289,10 @@ impl Run<'_, '_> {
                 Ok(Stands::To { .. } | Stands::Beyond) => Became::AlreadySo,
                 Ok(Stands::From) => Became::Left(was_to_go(piece, "it wasn't moved")),
                 Ok(Stands::Between) => {
-                    let why = "it was taken away and nothing was put there";
+                    let why = match piece {
+                        Piece::Clone(_) => "not every checkout linked to it leads there",
+                        _ => "it was taken away and nothing was put there",
+                    };
                     Became::Left(was_to_go(piece, why))
                 }
                 Ok(Stands::Theirs(why) | Stands::OutOfReach(why)) | Err(why) => {

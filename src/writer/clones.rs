@@ -1,0 +1,696 @@
+//! A clone on its way: one move of its folder to where nothing stands, and
+//! then the files by which linked checkouts and it lead to each other. The way
+//! back is the same with the folders changed over. One that is taken away is
+//! moved into the folder aside, and deleted once nothing leads back.
+
+use super::aside::Aside;
+use super::entry::Entry;
+use super::{disk, Became, Piece, Run, Stands, Way};
+use crate::path_spelling::CanonicalPath;
+use crate::plan::clones::OfClone;
+use crate::plan::Change;
+use std::path::{Path, PathBuf};
+
+const CHANGED: &str =
+    "something in it changed in between, which the look of another program at it \
+                       can do; the same command again finds it as it is now";
+
+pub(super) fn clone_of(change: &Change) -> Option<&OfClone> {
+    match change {
+        Change::Clone(it) => Some(it),
+        Change::Ref(_) | Change::File(_) | Change::Checkout(_) | Change::Part(_) => None,
+    }
+}
+
+/// The folder aside that one that's taken away goes to.
+pub(super) fn aside_of(it: &OfClone, id: &str) -> Option<Aside> {
+    let from = it.sides.from.as_ref();
+    let taken = from.filter(|_| it.is_taken_away());
+    taken.map(|from| Aside::beside(&from.0, id))
+}
+
+/// Where it stands before the run of entry `id`, and after.
+fn ends(it: &OfClone, id: &str) -> [PathBuf; 2] {
+    let from = it.sides.from.as_ref().map(|at| at.0.clone());
+    let from = from.or_else(|| it.waits.clone()).unwrap_or_default();
+    let to = match (&it.sides.to, aside_of(it, id)) {
+        (Some(to), _) => to.0.clone(),
+        (None, Some(aside)) => {
+            let name = from.file_name().unwrap_or_default();
+            aside.old_texts().join(name)
+        }
+        (None, None) => PathBuf::new(),
+    };
+    [from, to]
+}
+
+fn failed(e: impl std::fmt::Display) -> String {
+    format!("{e:#}")
+}
+
+impl Run<'_, '_> {
+    /// Whether the clone `it` is of stands at `at`.
+    fn stands_there(&self, it: &OfClone, at: &Path) -> Result<bool, String> {
+        let seen = self.writer.untouched.store_at(at).map_err(failed)?;
+        let is_it = |seen| it.sides.at.as_ref().is_none_or(|which| *which == seen);
+        Ok(seen.is_some_and(is_it))
+    }
+
+    fn is_as_read(&self, it: &OfClone, at: &Path) -> Result<bool, String> {
+        let Some(holds) = &it.holds else {
+            return Ok(true);
+        };
+        let now = self.writer.untouched.holds(at).map_err(failed)?;
+        Ok(now == *holds)
+    }
+
+    pub(super) fn clone_stands(&self, it: &OfClone, id: &str) -> Result<Stands, String> {
+        let [from, to] = ends(it, id);
+        if let Some(aside) = aside_of(it, id) {
+            if disk::exists(&aside.gone()).map_err(failed)? {
+                return Ok(Stands::To { ours: true });
+            }
+        }
+        for (at, other, stands) in [
+            (&from, &to, Stands::From),
+            (&to, &from, Stands::To { ours: true }),
+        ] {
+            if self.stands_there(it, at)? {
+                let links = self.writer.untouched.links_to_write(&it.linked, other, at);
+                return Ok(match links.map_err(failed)?.is_empty() {
+                    true => stands,
+                    false => Stands::Between,
+                });
+            }
+        }
+        Ok(Stands::OutOfReach(format!(
+            "it stands neither at {} nor at {}",
+            from.display(),
+            to.display()
+        )))
+    }
+
+    pub(super) fn carry_clone(&self, it: &OfClone, id: &str, way: Way) -> Result<(), String> {
+        let [from, to] = ends(it, id);
+        if way == Way::Back {
+            self.move_clone(it, way, [&to, &from])?;
+            for folder in it.makes.iter().rev() {
+                self.effects.make("remove a folder made for it", |by| {
+                    disk::remove_if_empty(by, folder);
+                });
+            }
+            return Ok(());
+        }
+        match aside_of(it, id) {
+            Some(aside) if !aside.is_whole() => {
+                let (new, old) = (aside.new_texts(), aside.old_texts());
+                self.effects
+                    .make("make a folder for what goes", |by| {
+                        disk::fill_aside(by, &aside.dir, &new)?;
+                        disk::finish_aside(by, &old)
+                    })
+                    .map_err(|e| format!("{}: {e:#}", aside.dir.display()))?;
+            }
+            _ => {}
+        }
+        if let (Some(above), false) = (to.parent(), it.makes.is_empty()) {
+            self.effects
+                .make("make the folder above it", |by| {
+                    disk::make_folder(by, above)
+                })
+                .map_err(failed)?;
+        }
+        self.move_clone(it, way, [&from, &to])
+    }
+
+    /// What somebody did in it closes the way on. Back it goes with all of that.
+    fn move_clone(&self, it: &OfClone, way: Way, ends: [&Path; 2]) -> Result<(), String> {
+        let [from, to] = ends;
+        if !self.stands_there(it, to)? {
+            self.let_go_in(&crate::git::store_path_in(from));
+            self.move_folder("move the clone", from, to)?;
+            let is_ours =
+                || self.stands_there(it, to) == Ok(true) && self.is_as_read(it, to) == Ok(true);
+            if way == Way::On && !is_ours() {
+                return Err(self.put_clone_back(to, from));
+            }
+        }
+        let links = self.writer.untouched.links_to_write(&it.linked, from, to);
+        for link in links.map_err(failed)? {
+            self.effects
+                .make("lead a checkout and its clone to each other", |by| {
+                    disk::publish_again(by, &link.file, link.text.as_bytes())
+                })
+                .map_err(|e| format!("{}: {e:#}", link.file.display()))?;
+        }
+        Ok(())
+    }
+
+    fn move_folder(&self, what: &str, from: &Path, to: &Path) -> Result<(), String> {
+        self.effects
+            .make(what, |by| disk::move_folder(by, from, to))
+    }
+
+    fn put_clone_back(&self, lies: &Path, at: &Path) -> String {
+        match self.move_folder("put the clone back", lies, at) {
+            Ok(()) => CHANGED.to_owned(),
+            Err(why) => format!("{CHANGED}. It lies at {}: {why}", lies.display()),
+        }
+    }
+
+    /// Give each clone that `entry`, which went on, took away the name under
+    /// which it's deleted. One that somebody worked in since goes back to its
+    /// place, and what `became` of it is told so.
+    pub(super) fn give_up_clones(&self, entry: &Entry, became: &mut [Became]) {
+        for (piece, became) in entry.pieces().iter().zip(became) {
+            let Piece::Clone(it) = piece else { continue };
+            let Some(aside) = aside_of(it, entry.id()) else {
+                continue;
+            };
+            let [from, lies] = ends(it, entry.id());
+            if self.stands_there(it, &lies) != Ok(true) {
+                continue;
+            }
+            if self.is_as_read(it, &lies) != Ok(true) {
+                *became = Became::Left(self.put_clone_back(&lies, &from));
+                continue;
+            }
+            if let Err(why) = self.move_folder("give the clone up", &lies, &aside.gone()) {
+                *became = Became::Left(format!("it lies at {}: {why}", lies.display()));
+            }
+        }
+    }
+
+    /// Whether a clone that `entry` took away has still to be deleted.
+    pub(super) fn has_gone(&self, entry: &Entry) -> bool {
+        self.gone_of(entry)
+            .any(|(_, aside)| !matches!(disk::exists(&aside.gone()), Ok(false)))
+    }
+
+    /// Each that it took away in this weave, with the folder aside it went to.
+    pub(super) fn gone_of<'e>(
+        &'e self,
+        entry: &'e Entry,
+    ) -> impl Iterator<Item = (PathBuf, Aside)> + 'e {
+        let root = &self.entries.root;
+        let taken = entry.changes.iter().filter_map(|change| {
+            let it = clone_of(change)?;
+            let [from, _] = ends(it, entry.id());
+            Some((from, aside_of(it, entry.id())?))
+        });
+        taken.filter(|(at, _)| !entry.head.is_elsewhere(at, root))
+    }
+
+    /// Delete what was [given up](Self::give_up_clones), its store's name first,
+    /// so that nothing takes for a clone what a kill leaves of one.
+    pub(super) fn delete_clones(&self, entry: &Entry) -> Result<(), String> {
+        for (at, aside) in self.gone_of(entry) {
+            let gone = aside.gone();
+            if !disk::exists(&gone).map_err(failed)? {
+                continue;
+            }
+            self.effects
+                .make("delete the clone", |by| disk::delete_clone(by, &gone))
+                .map_err(|e| {
+                    let (at, gone) = (at.display(), gone.display());
+                    format!("what is left of the clone {at} lies at {gone}: {e:#}")
+                })?;
+            if self.has_claimed(&aside) {
+                self.remove_aside(&aside);
+            }
+        }
+        Ok(())
+    }
+
+    /// No folder with an open file in it moves on Windows, and what holds an
+    /// entry that has a clone in it is the claim on the weave's own files.
+    fn let_go_in(&self, store: &Path) {
+        let store = CanonicalPath::of(store);
+        let mut held = self.held.borrow_mut();
+        let is_there = |claim: &mut crate::durable_file::ClaimFile| {
+            let folder = claim.path().parent().map(CanonicalPath::of);
+            folder.as_ref() == Some(&store)
+        };
+        let there: Vec<_> = held.0.extract_if(.., is_there).collect();
+        drop(held);
+        self.release(super::Claims(there));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::path_spelling::resolve;
+    use crate::plan::{planned, Bytes, Draft, Plan, Planned};
+    use crate::vcs::CommitId;
+    use crate::whose::change::CheckoutAt;
+    use crate::writer::effects::Watch;
+    use crate::writer::on_disk::sample::{git, text, Kind, Weave};
+    use crate::writer::{Ended, NotWritten, Writer};
+    use std::cell::Cell;
+    use std::collections::BTreeMap;
+
+    fn made() -> (tempfile::TempDir, Weave) {
+        let dir = crate::tempdir().unwrap();
+        let weave = Weave::make(&dir.path().join("weave"), &[]);
+        (dir, weave)
+    }
+
+    /// Does `deed` before each effect, by its name.
+    struct Before<F: Fn(&str)>(F);
+
+    impl<F: Fn(&str)> Watch for Before<F> {
+        fn before(&self, _: usize, what: &str, _: &[u32]) {
+            (self.0)(what);
+        }
+
+        fn after(&self, _: usize) {}
+    }
+
+    fn write(weave: &Weave, writer: &Writer<'_>, plan: &Plan) -> Ended {
+        let went = writer.write(plan, &weave.typed("write")).this;
+        went.unwrap().unwrap()
+    }
+
+    fn at(weave: &Weave, name: &str) -> CheckoutAt {
+        CheckoutAt(weave.dir.join(name))
+    }
+
+    fn moves(weave: &Weave) -> Plan {
+        weave.plan(|draft| draft.moves_clone(at(weave, "moves"), at(weave, "new/owner/moves")))
+    }
+
+    fn takes(weave: &Weave) -> Plan {
+        weave.plan(|draft| draft.takes_clone_away(at(weave, "goes")))
+    }
+
+    /// Every file of every whole clone, with when it was written.
+    fn all_in(weave: &Weave) -> BTreeMap<PathBuf, (std::time::SystemTime, Vec<u8>)> {
+        let of = |name: &str| crate::writer::on_disk::sample::below(&weave.dir.join(name));
+        let files = ["moves", "brought", "goes", "out", "rel"].into_iter();
+        let files = files.flat_map(of);
+        let read = |at: PathBuf| {
+            let written = at.symlink_metadata().unwrap().modified().unwrap();
+            let bytes = std::fs::read(&at).unwrap();
+            (at, (written, bytes))
+        };
+        files.map(read).collect()
+    }
+
+    fn undo(weave: &Weave) -> Plan {
+        let kept = weave.writer().finished(&weave.store("a")).unwrap();
+        let last = kept[0].as_ref().unwrap();
+        weave.writer().taking_back(last).unwrap()
+    }
+
+    #[test]
+    fn a_clone_that_moves_and_the_checkouts_linked_to_it_find_each_other_there_and_back() {
+        let (_dir, weave) = made();
+        let finds = |clone: &str| {
+            let clone = weave.dir.join(clone);
+            let checkouts = [
+                clone.join("in/side"),
+                weave.dir.join("out"),
+                weave.dir.join("rel"),
+            ];
+            for checkout in &checkouts {
+                let store = git(checkout, &["rev-parse", "--git-common-dir"]);
+                let store = resolve(&checkout.join(store)).unwrap();
+                assert_eq!(store, resolve(&clone.join(".git")).unwrap());
+                assert_eq!(git(checkout, &["status", "--porcelain"]), "");
+            }
+            for (file, text) in weave.links(&clone) {
+                let stands = std::fs::read_to_string(&file).unwrap();
+                assert_eq!(stands, text, "{}", file.display());
+            }
+        };
+        finds("moves");
+        let ended = write(&weave, &weave.writer(), &moves(&weave));
+        assert!(ended.told.iter().all(|it| it.became == Became::Written));
+        assert!(!weave.dir.join("moves").exists());
+        finds("new/owner/moves");
+        write(&weave, &weave.writer(), &undo(&weave));
+        assert!(!weave.dir.join("new/owner/moves").exists());
+        finds("moves");
+    }
+
+    #[test]
+    fn a_turn_back_brings_every_file_of_every_clone_where_it_was() {
+        let (_dir, weave) = made();
+        let before = all_in(&weave);
+        let plan = weave.plan_of_all(&[Kind::Clone]);
+        let moved = Cell::new(0);
+        let watch = Before(|what: &str| {
+            moved.set(moved.get() + usize::from(what == "move the clone"));
+        });
+        let writer = Writer {
+            stopped: &|| moved.get() == 3,
+            ..weave.watched(&watch)
+        };
+        let went = writer.write(&plan, &weave.typed("write")).this;
+        assert!(matches!(went, Err(NotWritten::WentBack(_))), "{went:?}");
+        assert_eq!(moved.get(), 6);
+        let after = all_in(&weave);
+        assert_eq!(
+            before.keys().collect::<Vec<_>>(),
+            after.keys().collect::<Vec<_>>()
+        );
+        let led = weave.links(&weave.dir.join("moves"));
+        for (file, was) in &before {
+            let is_link = led
+                .iter()
+                .any(|(link, _)| resolve(link).unwrap() == resolve(file).unwrap());
+            let now = &after[file];
+            assert_eq!(was.1, now.1, "{}", file.display());
+            assert!(is_link || was.0 == now.0, "{}", file.display());
+        }
+        assert!(!weave.dir.join("new").exists());
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn what_somebody_wrote_in_a_clone_before_it_was_taken_takes_all_of_it_back() {
+        let (_dir, weave) = made();
+        let theirs = weave.dir.join("goes/theirs");
+        let watch = Before(|what: &str| {
+            if what == "move the clone" && !theirs.exists() {
+                std::fs::write(&theirs, "a person's").unwrap();
+            }
+        });
+        let plan = weave.plan(|draft| {
+            draft.writes(weave.file("changes"), text("new"));
+            draft.takes_clone_away(at(&weave, "goes"));
+        });
+        let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+        let why = went.this.unwrap_err();
+        assert!(matches!(why, NotWritten::WentBack(_)), "{why}");
+        assert!(why.to_string().contains("the same command again"), "{why}");
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"a person's");
+        assert_eq!(
+            git(&weave.dir.join("goes"), &["log", "--format=%s"]),
+            "goes"
+        );
+        assert_eq!(std::fs::read(weave.note("changes")).unwrap(), b"old");
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_turn_back_brings_what_somebody_did_in_a_taken_clone_back_with_it() {
+        let (_dir, weave) = made();
+        let taken = Cell::new(false);
+        let writer = Writer {
+            stopped: &|| {
+                let aside = weave.asides().into_iter();
+                let lies = aside.map(|at| at.join("old/goes")).find(|at| at.exists());
+                if let Some(lies) = lies {
+                    std::fs::write(lies.join("theirs"), "a person's").unwrap();
+                    taken.set(true);
+                }
+                taken.get()
+            },
+            ..weave.writer()
+        };
+        let went = writer.write(&takes(&weave), &weave.typed("write")).this;
+        assert!(matches!(went, Err(NotWritten::WentBack(_))), "{went:?}");
+        let theirs = std::fs::read(weave.dir.join("goes/theirs")).unwrap();
+        assert_eq!(theirs, b"a person's");
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_clone_somebody_worked_in_once_it_was_taken_is_put_back_and_the_rest_stays_written() {
+        let (_dir, weave) = made();
+        let watch = Before(|what: &str| {
+            if what == "move the refs" {
+                let aside = weave.asides().into_iter();
+                let mut lies = aside.map(|at| at.join("old/goes"));
+                let lies = lies.find(|at| at.exists()).unwrap();
+                std::fs::write(lies.join("theirs"), "a person's").unwrap();
+            }
+        });
+        let plan = weave.plan(|draft| {
+            draft.moves(weave.branch("b", "goes"), None);
+            draft.takes_clone_away(at(&weave, "goes"));
+        });
+        let ended = write(&weave, &weave.watched(&watch), &plan);
+        let became: Vec<_> = ended.told.iter().map(|told| &told.became).collect();
+        let [Became::Written, Became::Left(why)] = became[..] else {
+            panic!("{ended:?}");
+        };
+        assert!(why.contains("the same command again"), "{why}");
+        let theirs = std::fs::read(weave.dir.join("goes/theirs")).unwrap();
+        assert_eq!(theirs, b"a person's");
+        assert_eq!(weave.stands("b", "refs/heads/goes"), None);
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn whatever_changes_in_a_clone_after_the_plan_keeps_it_from_being_taken() {
+        type Deed = fn(&Path);
+        let deeds: [Deed; 5] = [
+            |at| drop(git(at, &["commit", "-q", "--allow-empty", "-m", "new"])),
+            |at| std::fs::write(at.join("ignored"), "changed").unwrap(),
+            |at| std::fs::write(at.join(".git/index.lock"), "").unwrap(),
+            |at| std::fs::write(at.join(".git/hooks-of-theirs"), "").unwrap(),
+            |at| {
+                std::fs::rename(at, at.with_extension("away")).unwrap();
+                git(at.parent().unwrap(), &["init", "-q", "goes"]);
+            },
+        ];
+        for (n, deed) in deeds.into_iter().enumerate() {
+            let (_dir, weave) = made();
+            let plan = takes(&weave);
+            deed(&weave.dir.join("goes"));
+            let went = weave.writer().write(&plan, &weave.typed("write")).this;
+            assert!(matches!(went, Err(NotWritten::Moved(_))), "{n}: {went:?}");
+            assert!(weave.dir.join("goes/.git").exists(), "{n}");
+        }
+    }
+
+    /// The rest of it is no clone to anybody, and the next command that meets
+    /// the entry deletes it.
+    #[cfg(unix)]
+    #[test]
+    fn a_clone_that_could_not_all_be_deleted_is_named_and_deleted_by_the_next_command() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, weave) = made();
+        let mode = |at: &Path, mode| {
+            std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let closed = std::cell::RefCell::new(None);
+        let watch = Before(|what: &str| {
+            if what == "delete the clone" {
+                let aside = weave.asides().remove(0);
+                mode(&aside, 0o500);
+                closed.replace(Some(aside));
+            }
+        });
+        let ended = write(&weave, &weave.watched(&watch), &takes(&weave));
+        let aside = closed.take().unwrap();
+        mode(&aside, 0o700);
+        let gone = aside.join("gone");
+        if !gone.exists() {
+            return crate::report_skip("this user deletes in a folder closed to writing");
+        }
+        assert!(!weave.dir.join("goes").exists());
+        let why = ended.file_stays.unwrap();
+        assert!(why.contains(gone.to_str().unwrap()), "{why}");
+        assert!(!gone.join(".git").exists());
+
+        weave.next(&weave.writer()).this.unwrap();
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_clone_is_deleted_once_nothing_is_claimed_and_another_command_leaves_that_alone() {
+        let (_dir, weave) = made();
+        let deletes = Cell::new(0);
+        let watch = Before(|what: &str| {
+            if what == "delete the clone" {
+                deletes.set(deletes.get() + 1);
+                let went = weave.next(&weave.writer());
+                went.this.unwrap();
+                assert!(went.before.is_empty(), "{:?}", went.before);
+                assert!(weave.asides()[0].join("gone/.git").exists());
+            }
+        });
+        let ended = write(&weave, &weave.watched(&watch), &takes(&weave));
+        assert_eq!((deletes.get(), ended.file_stays), (1, None));
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn what_comes_to_stand_where_a_clone_goes_stays_and_the_clone_too() {
+        type Puts = fn(&Path);
+        let puts: [Puts; 2] = [
+            |at| std::fs::create_dir(at).unwrap(),
+            |at| std::fs::write(at, "a person's").unwrap(),
+        ];
+        for puts in puts {
+            let (_dir, weave) = made();
+            let to = weave.dir.join("new/owner/moves");
+            let watch = Before(|what: &str| {
+                if what == "move the clone" && !to.exists() {
+                    puts(&to);
+                }
+            });
+            let plan = moves(&weave);
+            let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+            let why = went.this.unwrap_err();
+            assert!(matches!(why, NotWritten::WentBack(_)), "{why}");
+            assert!(to.exists() && !to.join(".git").exists());
+            assert_eq!(
+                git(&weave.dir.join("moves"), &["status", "--porcelain"]),
+                ""
+            );
+        }
+    }
+
+    #[test]
+    fn a_checkout_that_somebody_led_elsewhere_stays_as_they_have_it() {
+        let (_dir, weave) = made();
+        let plan = moves(&weave);
+        let link = weave.dir.join("out/.git");
+        let theirs = format!("gitdir: {}\n", weave.dir.join("a/.git").display());
+        let watch = Before(|what: &str| {
+            if what == "move the clone" {
+                std::fs::write(&link, &theirs).unwrap();
+            }
+        });
+        write(&weave, &weave.watched(&watch), &plan);
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), theirs);
+    }
+
+    #[test]
+    fn a_clone_that_was_made_is_only_taken_back_as_it_was_made() {
+        let puts = |weave: &Weave| {
+            weave.plan(|draft| draft.puts_clone(weave.dir.join("brought/new"), at(weave, "made")))
+        };
+        let (_dir, weave) = made();
+        write(&weave, &weave.writer(), &puts(&weave));
+        std::fs::write(weave.dir.join("made/ignored"), "a person's").unwrap();
+        let plan = undo(&weave);
+        assert!(plan.changes().is_empty());
+        assert!(plan.left()[0].why.contains("changed"), "{plan}");
+
+        let (_dir, weave) = made();
+        write(&weave, &weave.writer(), &puts(&weave));
+        write(&weave, &weave.writer(), &undo(&weave));
+        assert!(!weave.dir.join("made").exists());
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+
+        write(&weave, &weave.writer(), &takes(&weave));
+        let plan = undo(&weave);
+        assert!(plan.left()[0].why.contains("for good"), "{plan}");
+    }
+
+    type Leads = fn(&Weave, &mut Draft<CommitId>);
+    /// What was done to the weave, what is asked then, and what it's refused by.
+    type Refused = (fn(&Path), Leads, &'static str);
+
+    #[test]
+    fn what_is_not_moved_or_taken_is_refused_by_name_before_anything_is_written() {
+        let taken: Leads = |weave, draft| draft.takes_clone_away(at(weave, "goes"));
+        let moved: Leads = |weave, draft| draft.moves_clone(at(weave, "moves"), at(weave, "to"));
+        let to_moves: Leads = |weave, draft| draft.moves_clone(at(weave, "goes"), at(weave, "a"));
+        let inside: Leads = |weave, draft| {
+            draft.moves_clone(at(weave, "goes"), at(weave, "goes/in"));
+        };
+        let with_a_ref: Leads = |weave, draft| {
+            draft.moves(weave.branch("c", "goes"), None);
+            draft.takes_clone_away(at(weave, "c"));
+        };
+        let with_a_checkout: Leads = |weave, draft| {
+            draft.moves_clone(at(weave, "a"), at(weave, "to"));
+            let after = weave.commit("a", "after");
+            draft.brings(weave.member(), weave.members_branch(), after);
+        };
+        let with_a_value: Leads = |weave, draft| {
+            draft.sets(weave.key("c", "made"), vec![Bytes(b"new".to_vec())]);
+            draft.takes_clone_away(at(weave, "c"));
+        };
+        let with_a_line: Leads = |weave, draft| {
+            draft.moves_clone(at(weave, "c"), at(weave, "to"));
+            draft.excludes(weave.line("c", "made/"), true);
+        };
+        let linked: Leads = |weave, draft| draft.takes_clone_away(at(weave, "moves"));
+        let nothing: fn(&Path) = |_| {};
+        let cases: Vec<Refused> = vec![
+            (nothing, linked, "linked to it"),
+            (nothing, to_moves, "something stands at"),
+            (nothing, inside, "lies in"),
+            (nothing, with_a_ref, "in one go"),
+            (nothing, with_a_checkout, "in one go"),
+            (nothing, with_a_value, "in one go"),
+            (nothing, with_a_line, "in one go"),
+            (
+                |dir| drop(git(&dir.join("goes"), &["init", "-q", "ignored-one"])),
+                taken,
+                "another repository is in it",
+            ),
+            (
+                |dir| std::fs::write(dir.join("goes/.git/index.lock"), "").unwrap(),
+                taken,
+                "git is at work in it",
+            ),
+            (
+                |dir| {
+                    let git = dir.join("goes/.git");
+                    std::fs::rename(&git, dir.join("store")).unwrap();
+                    let leads = format!("gitdir: {}\n", dir.join("store").display());
+                    std::fs::write(git, leads).unwrap();
+                },
+                taken,
+                "lies elsewhere",
+            ),
+            (
+                |dir| std::fs::remove_dir_all(dir.join("goes/.git")).unwrap(),
+                taken,
+                "no clone",
+            ),
+            (
+                |dir| {
+                    let list = dir.join("moves/.git/objects/info/alternates");
+                    std::fs::write(list, "../../../a/.git/objects\n").unwrap();
+                },
+                moved,
+                "borrows",
+            ),
+            (
+                |dir| {
+                    let modules = dir.join("moves/.git/worktrees/out/modules");
+                    std::fs::create_dir(&modules).unwrap();
+                    git(&modules, &["init", "-q", "--bare", "sub"]);
+                },
+                moved,
+                "submodule",
+            ),
+            #[cfg(unix)]
+            (
+                |dir| {
+                    std::fs::rename(dir.join("goes"), dir.join("there")).unwrap();
+                    std::os::unix::fs::symlink("there", dir.join("goes")).unwrap();
+                },
+                |weave, draft| draft.takes_clone_away(at(weave, "goes")),
+                "link",
+            ),
+        ];
+        for (before, leads, says) in cases {
+            let (_dir, weave) = made();
+            before(&weave.dir);
+            let plan = planned(&weave.writer().snapshot(), &|_, mut draft| {
+                leads(&weave, &mut draft);
+                Ok(Planned::<Draft<CommitId>>::Plan(draft))
+            });
+            let Planned::Refused(why) = plan.unwrap() else {
+                panic!("it isn't refused where it {says}");
+            };
+            assert!(why.contains(says), "{says}: {why}");
+        }
+        let (_dir, weave) = made();
+        let mut typed = weave.typed("write");
+        typed.kept_in = crate::whose::change::StoreAt(weave.dir.join("goes/.git"));
+        let went = weave.writer().write(&takes(&weave), &typed).this;
+        assert!(matches!(went, Err(NotWritten::Refused(_))), "{went:?}");
+    }
+}

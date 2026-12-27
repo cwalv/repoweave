@@ -677,6 +677,13 @@ pub(crate) fn remove_tree_outlasting_child_handles(dir: &Path) -> std::io::Resul
     outlasting_child_handles(|| std::fs::remove_dir_all(dir))
 }
 
+/// Remove `dir` with all in it, what is closed to this process and its own
+/// included.
+pub(crate) fn delete_tree(dir: &Path) -> std::io::Result<()> {
+    grant_under(dir, Opened::ToEmpty);
+    remove_tree_outlasting_child_handles(dir)
+}
+
 /// `remove`, retried as [`remove_tree_outlasting_child_handles`] is.
 pub(crate) fn outlasting_child_handles(
     remove: impl Fn() -> std::io::Result<()>,

@@ -11,6 +11,7 @@ pub mod afterwards;
 mod aside;
 mod by_word;
 mod checkouts;
+mod clones;
 #[cfg(test)]
 mod counted;
 mod disk;
@@ -27,6 +28,7 @@ mod part;
 use crate::durable_file::{ClaimError, ClaimFile};
 use crate::liveness;
 use crate::plan::afterwards::Afterwards;
+use crate::plan::clones::OfClone;
 use crate::plan::part::OfPart;
 use crate::plan::snapshot::{isnt_there_alone, Relied, Snapshot};
 use crate::plan::{
@@ -44,6 +46,7 @@ use afterwards::{After, AtWork, ToDo};
 use aside::{Aside, Swap, Writes};
 pub use by_word::{ByWord, Kept, Stays, Was};
 use checkouts::{OfIndex, OfPath};
+use clones::{aside_of, clone_of};
 use disk::FileSeen;
 use effects::{Effects, Numbered, Watch};
 use entry::{Entries, Entry, Head, HeldByGit, How, Needs, Open, Unreadable, Who, Why};
@@ -57,7 +60,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-const CLAIM: &str = "rwv-writing";
+pub(crate) const CLAIM: &str = "rwv-writing";
 
 pub struct Writer<'a> {
     pub root: WeaveRoot,
@@ -213,9 +216,11 @@ struct Run<'r, 'a> {
     /// The folders aside this run made, each claimed for as long as it needs it.
     asides: RefCell<BTreeMap<Aside, ClaimFile>>,
     still_aside: RefCell<Vec<PathBuf>>,
-    to_do: RefCell<Option<ToDo>>,
+    to_do: RefCell<Vec<ToDo>>,
+    held: RefCell<Claims>,
 }
 
+#[derive(Default)]
 struct Claims(Vec<ClaimFile>);
 
 #[derive(Default)]
@@ -265,6 +270,7 @@ enum Piece {
     Path(OfPath),
     Index(OfIndex),
     Part(OfPart),
+    Clone(OfClone),
 }
 
 impl Piece {
@@ -275,6 +281,7 @@ impl Piece {
             Self::Path(it) => Thing::Path(it.at.clone()),
             Self::Index(it) => Thing::Checkout(it.checkout().clone()),
             Self::Part(it) => it.sides.at.thing(),
+            Self::Clone(it) => it.thing(),
         }
     }
 
@@ -286,6 +293,7 @@ impl Piece {
             Self::Path(it) => it.told(),
             Self::Part(it) => Change::<CommitId>::Part(it.clone()).sides(),
             Self::Index(_) => ("its index".to_owned(), "the new one".to_owned()),
+            Self::Clone(it) => it.said(),
         }
     }
 
@@ -306,6 +314,7 @@ impl Entry {
                 Change::Ref(it) => pieces.push(Piece::Ref(it.clone(), None)),
                 Change::File(it) => pieces.push(Piece::File(it.clone())),
                 Change::Part(it) => pieces.push(Piece::Part(it.clone())),
+                Change::Clone(it) => pieces.push(Piece::Clone(it.clone())),
                 Change::Checkout(it) => {
                     let of = &it.branch;
                     let sides = Between {
@@ -375,6 +384,9 @@ impl<'a> Writer<'a> {
                     Some(store) => self.store_out_of_reach(entry, &store.0),
                     None => Ok(self.of_another_weave(entry, &it.sides.at.file())),
                 },
+                Change::Clone(it) => {
+                    Ok(it.places().find_map(|at| self.of_another_weave(entry, at)))
+                }
             };
             match why {
                 Ok(Some(why)) => left.push(Left {
@@ -406,6 +418,7 @@ impl<'a> Writer<'a> {
                 Some(store) => self.store_out_of_reach(entry, &store.0),
                 None => Ok(self.of_another_weave(entry, &it.sides.at.file())),
             },
+            Piece::Clone(it) => Ok(it.places().find_map(|at| self.of_another_weave(entry, at))),
         }
     }
 
@@ -541,7 +554,16 @@ impl<'a> Writer<'a> {
         if !plan.does_nothing() {
             let kept_in = crate::path_spelling::resolve(&typed.kept_in.0);
             let unread = |e| refused(format!("{}: {e:#}", typed.kept_in.0.display()));
-            writes.stores.insert(kept_in.map_err(unread)?);
+            let kept_in = kept_in.map_err(unread)?;
+            let mut clones = plan.changes().iter().filter_map(clone_of);
+            if let Some(it) = clones.find(|it| it.stores().any(|store| store == kept_in)) {
+                let why = "that store is to keep what this did, and so it can't go itself";
+                return Err(refused(format!(
+                    "{}: {why}",
+                    Change::<CommitId>::Clone(it.clone()).thing()
+                )));
+            }
+            writes.stores.insert(kept_in);
         }
         let mut looks = looked_at(plan.relies_on());
         looks.add(&writes);
@@ -562,16 +584,19 @@ impl<'a> Writer<'a> {
             asides: RefCell::default(),
             still_aside: RefCell::default(),
             to_do: RefCell::default(),
+            held: RefCell::default(),
         }
     }
 
     fn entry_of(
         &self,
         plan: &Plan,
-        needs: Needs,
+        mut needs: Needs,
         typed: &Typed,
         id: &str,
     ) -> std::io::Result<Entry> {
+        let clones = plan.changes().iter().filter_map(clone_of);
+        needs.stores.extend(clones.flat_map(OfClone::stores));
         let kept_in = crate::path_spelling::resolve(&typed.kept_in.0)?;
         Ok(Entry {
             head: Head {
@@ -620,28 +645,28 @@ fn store_of(change: &Change) -> Option<&StoreAt> {
         Change::Ref(it) => Some(it.at.store()),
         Change::Checkout(it) => Some(&it.branch.at.store),
         Change::Part(it) => it.sides.at.store(),
-        Change::File(_) => None,
+        Change::File(_) | Change::Clone(_) => None,
     }
 }
 
 fn file_of(change: &Change) -> Option<&OfFile> {
     match change {
         Change::File(it) => Some(it),
-        Change::Ref(_) | Change::Checkout(_) | Change::Part(_) => None,
+        Change::Ref(_) | Change::Checkout(_) | Change::Part(_) | Change::Clone(_) => None,
     }
 }
 
 fn checkout_of(change: &Change) -> Option<&OfCheckout> {
     match change {
         Change::Checkout(it) => Some(it),
-        Change::Ref(_) | Change::File(_) | Change::Part(_) => None,
+        Change::Ref(_) | Change::File(_) | Change::Part(_) | Change::Clone(_) => None,
     }
 }
 
 fn part_of(change: &Change) -> Option<&OfPart> {
     match change {
         Change::Part(it) => Some(it),
-        Change::Ref(_) | Change::File(_) | Change::Checkout(_) => None,
+        Change::Ref(_) | Change::File(_) | Change::Checkout(_) | Change::Clone(_) => None,
     }
 }
 
@@ -774,8 +799,8 @@ impl Run<'_, '_> {
             }
             match other.taken() {
                 Ok(taken) if taken.is_empty() => {
-                    for laid in [other.new_texts(), other.texts_before()] {
-                        let _ = self.effects.make("sweep new texts nobody waits for", |by| {
+                    for laid in [other.new_texts(), other.texts_before(), other.gone()] {
+                        let _ = self.effects.make("sweep what nobody waits for", |by| {
                             disk::sweep_aside(by, &laid)
                         });
                     }
@@ -863,6 +888,16 @@ impl Run<'_, '_> {
                 Piece::Index(it) if !entry.head.is_elsewhere(&it.store().0, root) => {
                     stay.extend(self.let_go_of_index(it, id, by_word));
                 }
+                Piece::Clone(it) => {
+                    let aside = aside_of(it, id);
+                    let here = |aside: &Aside| !entry.head.is_elsewhere(&aside.dir, root);
+                    if let Some(aside) = aside.filter(here) {
+                        stay.extend(aside.clones());
+                        if matches!(disk::exists(&aside.gone()), Ok(false)) {
+                            asides.insert(aside);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -925,8 +960,10 @@ impl Run<'_, '_> {
         work: impl FnOnce() -> Outcome<T>,
     ) -> Outcome<T> {
         let (claims, open) = self.claim_all(writes, looks)?;
+        self.held.replace(claims);
         let done = self.end_all(open, before).and_then(|()| work());
-        self.release(claims);
+        self.release(self.held.take());
+        self.delete_left(before);
         done
     }
 
@@ -1138,7 +1175,9 @@ impl Run<'_, '_> {
     /// can go on, go back, and be taken back later, and so is what a remote loses
     /// afterwards.
     fn hold(&self, entry: &Entry) -> Result<(), VcsError> {
-        for store in &entry.head.needs.stores {
+        let clones = entry.changes.iter().filter_map(clone_of);
+        let go: BTreeSet<PathBuf> = clones.flat_map(OfClone::stores).collect();
+        for store in entry.head.needs.stores.difference(&go) {
             let text = format!("rwv holds what {} needs", entry.id());
             self.hold_in(store, entry, &text)?;
         }
@@ -1317,6 +1356,7 @@ impl Run<'_, '_> {
             Piece::Path(it) => return named(it.swap(entry.id()).stands()),
             Piece::Index(it) => return named(self.index_stands(it, entry.id())),
             Piece::Part(it) => return named(self.part_stands(it, entry.id())),
+            Piece::Clone(it) => return self.clone_stands(it, entry.id()),
             Piece::Ref(it, _) => it,
         };
         let tip = read.now.tip_as(&it.at).map_err(|e| why_unread(&e))?;
@@ -1577,6 +1617,8 @@ impl Run<'_, '_> {
             }
             Piece::Index(it) if on => self.index_on(it, id),
             Piece::Index(it) => self.index_back(it, id),
+            Piece::Clone(it) if on => self.carry_clone(it, id, Way::On),
+            Piece::Clone(it) => self.carry_clone(it, id, Way::Back),
             Piece::Ref(..) => unreachable!("the VCS moves the refs"),
             Piece::Part(_) => unreachable!("all parts of a file are one writing of it"),
         }
@@ -1732,8 +1774,11 @@ impl Run<'_, '_> {
         doing: &Doing,
         way: Way,
         why: Vec<String>,
-        became: Vec<Became>,
+        mut became: Vec<Became>,
     ) -> Outcome<Ended> {
+        if way == Way::On {
+            self.give_up_clones(&doing.entry, &mut became);
+        }
         let others_on_it = match way {
             Way::On | Way::Neither => Vec::new(),
             Way::Back => self.others_on(&doing.entry.pieces(), &became),
@@ -1749,7 +1794,7 @@ impl Run<'_, '_> {
             ..doing.entry.clone()
         };
         let kept = self.keep(&entry).map(|()| StoreAt(entry.kept_in.clone()));
-        match way == Way::On && !entry.afterwards.is_empty() {
+        match way == Way::On && (!entry.afterwards.is_empty() || self.has_gone(&entry)) {
             true => self.stays(entry, kept, &doing.afterwards),
             false => self.remove_entry(entry, kept),
         }
@@ -1962,7 +2007,7 @@ impl std::error::Error for NotWritten {}
 mod tests {
     use super::effects::Watch;
     use super::entry::{Entries, Needs};
-    use super::on_disk::sample::{below, git, text, ActKind, Kind, Side, Weave};
+    use super::on_disk::sample::{below, git, text, that_go_back, ActKind, Kind, Side, Weave};
     use super::{NotWritten, Way, Writer};
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{Change, Draft, Planned};
@@ -2044,31 +2089,36 @@ mod tests {
         }
     }
 
+    fn watched(weave: &Weave, deed: &dyn Fn(&Writer<'_>)) {
+        let watch = NothingBetween {
+            dir: weave.dir.clone(),
+            left: RefCell::new(tree(&weave.dir)),
+            effects: Cell::new(0),
+        };
+        deed(&weave.watched(&watch));
+        watch.is_as_left("at the end");
+        assert!(watch.effects.get() > 5);
+    }
+
     #[test]
     fn nothing_changes_a_disk_but_a_numbered_effect() {
         for storage in crate::git::ref_storages() {
             let (_dir, weave) = made(storage);
-            let watched = |deed: &dyn Fn(&Writer<'_>)| {
-                let watch = NothingBetween {
-                    dir: weave.dir.clone(),
-                    left: RefCell::new(tree(&weave.dir)),
-                    effects: Cell::new(0),
-                };
-                deed(&weave.watched(&watch));
-                watch.is_as_left("at the end");
-                assert!(watch.effects.get() > 5);
-            };
             let plan = weave.plan_of_all(Kind::ALL);
-            watched(&|writer| {
+            watched(&weave, &|writer| {
                 let went = writer.write(&plan, &weave.typed("write"));
                 assert_eq!(went.this.unwrap().unwrap().way, Way::On);
             });
-            watched(&|writer| {
+            watched(&weave, &|writer| {
                 let kept = writer.finished(&weave.store("a")).unwrap();
                 let back = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
                 writer.write(&back, &weave.typed("undo")).this.unwrap();
             });
-            all_are(&weave, plan.changes(), &Side::From);
+            all_are(&weave, &that_go_back(plan.changes()), &Side::From);
+        }
+        for storage in crate::git::ref_storages() {
+            let (_dir, weave) = made(storage);
+            let plan = weave.plan_of_all(Kind::ALL);
             let stopped = |writer: &Writer<'_>| {
                 let writer = Writer {
                     root: writer.root.clone(),
@@ -2078,12 +2128,12 @@ mod tests {
                 let went = writer.write(&plan, &weave.typed("write")).this;
                 assert!(matches!(went, Err(NotWritten::WentBack(_))), "{went:?}");
             };
-            watched(&stopped);
+            watched(&weave, &stopped);
             all_are(&weave, plan.changes(), &Side::From);
             #[cfg(unix)]
             {
                 weave.cut_short(&plan, 2);
-                watched(&|writer| {
+                watched(&weave, &|writer| {
                     let ended = weave.next(writer).before;
                     assert_eq!((ended.len(), ended[0].way), (1, Way::On));
                 });
@@ -2147,6 +2197,7 @@ mod tests {
             include_str!("writer/afterwards.rs"),
             include_str!("writer/aside.rs"),
             include_str!("writer/checkouts.rs"),
+            include_str!("writer/clones.rs"),
             include_str!("writer/entry.rs"),
             include_str!("writer/effects.rs"),
             include_str!("writer/part.rs"),
@@ -2154,6 +2205,7 @@ mod tests {
             include_str!("plan/part.rs"),
             include_str!("plan/region.rs"),
             include_str!("plan.rs"),
+            include_str!("plan/clones.rs"),
             include_str!("plan/snapshot.rs"),
         ];
         for file in elsewhere {
@@ -2207,7 +2259,10 @@ mod tests {
                 let when = format!("{change}, before effect {at}: {went:?}");
                 assert_eq!(matches!(stands, Side::Neither(_)), did.get(), "{when}");
                 assert!(sides.iter().all(|s| *s == sides[0]), "{when}: {sides:?}");
+                // A claim goes along with a store that somebody moves.
+                let elsewhere = weave.dir.join("elsewhere");
                 let mut left = weave.left_by_rwv();
+                left.retain(|file| !file.ancestors().any(|at| at == elsewhere));
                 if matches!(change, Change::Part(_)) {
                     left.retain(|left| !when.contains(left.to_str().unwrap()));
                 }
@@ -2835,10 +2890,11 @@ mod tests {
         let stores = ["a", "b"].map(|clone| weave.store(clone).0);
         let places = [&stores[..], &[weave.dir.join(super::entry::DIR)]].concat();
         let claims = || places.iter().map(|place| place.join(super::CLAIM).exists());
-        let effects = Cell::new(0);
+        let (effects, deletes) = (Cell::new(0), Cell::new(false));
         let watch = Before(|_, what: &str| {
+            deletes.set(deletes.get() || what == "delete the clone");
             if COPIES.contains(&what) {
-            } else if LAYS.contains(&what) {
+            } else if LAYS.contains(&what) || deletes.get() {
                 assert!(!claims().any(|claimed| claimed), "before {what}");
             } else if !["make the entries' folder", "claim", "release"].contains(&what) {
                 assert!(claims().all(|claimed| claimed), "before {what}");
@@ -2847,7 +2903,7 @@ mod tests {
         });
         let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
         went.this.unwrap();
-        assert!(effects.get() > 5);
+        assert!(effects.get() > 5 && deletes.get());
     }
 
     #[test]
@@ -3037,7 +3093,9 @@ mod tests {
         let plan = weave.plan_of_all(Kind::ALL);
         let writer = weave.writer();
         writer.write(&plan, &weave.typed("write")).this.unwrap();
-        for change in [&plan.changes()[0], plan.changes().last().unwrap()] {
+        let is_clone = |change: &&Change| matches!(change, Change::Clone(_));
+        let (clones, others): (Vec<_>, Vec<_>) = plan.changes().iter().partition(is_clone);
+        for change in [others[0], others[others.len() - 1]] {
             let kept = writer.finished(&weave.store("a")).unwrap();
             assert!(weave.disturb(change));
             let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
@@ -3048,8 +3106,9 @@ mod tests {
             let thing = change.thing().to_string();
             assert!(what.iter().any(|what| what.contains(&thing)), "{what:?}");
         }
-        let rest = &plan.changes()[1..plan.changes().len() - 1];
-        all_are(&weave, rest, &Side::To);
+        let rest = others[1..others.len() - 1].iter().chain(&clones);
+        let rest: Vec<Change> = rest.map(|change| (*change).clone()).collect();
+        all_are(&weave, &rest, &Side::To);
     }
 
     #[test]

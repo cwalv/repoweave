@@ -109,7 +109,8 @@ const ALLOWLIST: &[Allowed] = &[
         callers: &[],
         justification: "sweep_aside: `new/` in a folder .rwv-<entry>, which \
             holds what a run that died before it wrote its entry was going to \
-            put somewhere. Its one caller holds that folder's claim, so its \
+            put somewhere, and `gone/`, which holds only what delete_clone \
+            (below, at workweave.rs) was given. Its one caller holds that folder's claim, so its \
             maker is dead, has found no entry of that name while it holds it, \
             and has found `old/`, where a person's text would lie, empty.",
     },
@@ -319,7 +320,14 @@ const ALLOWLIST: &[Allowed] = &[
             --discard-unlanded at CLI dispatch. \
             Both list what is lost first. The branch deletions inside \
             the same verb each additionally hold their own DestroyProof (R3); \
-            this entry covers the directory removal only.",
+            this entry covers the directory removal only. \
+            (3) delete_tree, whose one caller is the writer's delete_clone: \
+            `gone/` in a folder .rwv-<entry>, where give_up_clones alone puts \
+            a clone. The plan names it to be taken away, which its verb asks \
+            judge about first; the digest of every path, size and time in it \
+            was the same when it was planned, under the claims, once it lay \
+            aside, and right before it got that name; and the entry has \
+            ended, so nothing leads back to it.",
     },
     Allowed {
         file: "whose/parts.rs",

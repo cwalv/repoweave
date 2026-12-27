@@ -10,6 +10,7 @@ pub(crate) mod sample {
     #[cfg(unix)]
     use crate::path_spelling::CanonicalPath;
     use crate::plan::afterwards::{Act, Does, Ground, Sent, Tool};
+    use crate::plan::clones::OfClone;
     #[cfg(unix)]
     use crate::plan::part::OfPart;
     use crate::plan::part::PartAt;
@@ -59,6 +60,7 @@ pub(crate) mod sample {
         Config: Change::Part(OfPart { sides: Between { at: PartAt::Config(_), .. }, .. }),
         Excluded: Change::Part(OfPart { sides: Between { at: PartAt::Excluded(_), .. }, .. }),
         Region: Change::Part(OfPart { sides: Between { at: PartAt::Region(_), .. }, .. }),
+        Clone: Change::Clone(_),
     );
     kinds!(ActKind of Does: Tool: Does::Tool(_), Remote: Does::Remote(_));
 
@@ -194,6 +196,7 @@ next = 0
                 )
                 .unwrap();
             }
+            weave.make_whole_clones(storage);
             std::fs::write(weave.note("changes"), "old").unwrap();
             std::fs::write(weave.note("goes"), "was here").unwrap();
             #[cfg(unix)]
@@ -349,6 +352,56 @@ next = 0
 
         fn mark(&self) {
             self.marker(&self.dir).write(&self.seat()).unwrap();
+            let moves = ["moves", "new/owner/moves"].map(|at| self.dir.join(at));
+            let stands = moves.iter().find(|at| at.join(".git").exists()).unwrap();
+            self.lead_links(stands);
+        }
+
+        /// One that moves, with checkouts linked to it in it and beside it, one
+        /// brought aside, and one that goes, each with a file git ignores.
+        fn make_whole_clones(&self, storage: &[&str]) {
+            for name in ["moves", "brought/new", "goes"] {
+                let at = self.dir.join(name);
+                std::fs::create_dir_all(&at).unwrap();
+                let args = ["init", "-q", "--initial-branch=main", "--template="];
+                git(&at, &[&args[..], storage].concat());
+                std::fs::write(at.join(".gitignore"), "ignored\nin\n").unwrap();
+                std::fs::write(at.join("ignored"), name).unwrap();
+                git(&at, &["add", ".gitignore"]);
+                git(&at, &["commit", "-q", "-m", name]);
+            }
+            let moves = self.dir.join("moves");
+            for (branch, to) in [("side", "in/side"), ("out", "../out"), ("rel", "../rel")] {
+                git(&moves, &["worktree", "add", "-q", "-b", branch, to]);
+            }
+        }
+
+        /// Write what leads the checkouts of the clone `moves` to it at `at`, and
+        /// it to them: one of them is linked by relative paths.
+        fn lead_links(&self, at: &Path) {
+            for (file, text) in self.links(at) {
+                std::fs::write(file, text).unwrap();
+            }
+        }
+
+        pub(crate) fn links(&self, clone: &Path) -> Vec<(PathBuf, String)> {
+            let clone = crate::path_spelling::CanonicalPath::of(clone).into_path_buf();
+            let dir = crate::path_spelling::CanonicalPath::of(&self.dir).into_path_buf();
+            let records = clone.join(".git/worktrees");
+            let slashed = |at: &Path| at.display().to_string().replace('\\', "/");
+            let mut links = Vec::new();
+            for (id, folder) in [("side", clone.join("in/side")), ("out", dir.join("out"))] {
+                let link = folder.join(".git");
+                let record = records.join(id);
+                links.push((record.join("gitdir"), format!("{}\n", slashed(&link))));
+                links.push((link, format!("gitdir: {}\n", slashed(&record))));
+            }
+            let down = slashed(clone.strip_prefix(&dir).unwrap());
+            let up = "../".repeat(down.split('/').count() + 3);
+            links.push((records.join("rel/gitdir"), format!("{up}rel/.git\n")));
+            let text = format!("gitdir: ../{down}/.git/worktrees/rel\n");
+            links.push((dir.join("rel/.git"), text));
+            links
         }
 
         pub(crate) fn marker(&self, parent: &Path) -> WorkweaveMarker {
@@ -616,6 +669,12 @@ next = 0
                         let tool = vec![(bytes("[tool]\n"), bytes("[tool]\n# uv's\nuv = 1\n"))];
                         draft.region(self.region_at("uv"), tool);
                     }
+                    Kind::Clone => {
+                        let at = |name: &str| CheckoutAt(self.dir.join(name));
+                        draft.moves_clone(at("moves"), at("new/owner/moves"));
+                        draft.puts_clone(self.dir.join("brought/new"), at("made"));
+                        draft.takes_clone_away(at("goes"));
+                    }
                 }
             }
         }
@@ -753,6 +812,57 @@ next = 0
                         true
                     }
                 },
+                Change::Clone(it) => {
+                    let mut places = it.places();
+                    let stands = places.find(|at| at.exists());
+                    let at = stands.or(it.places().next()).unwrap();
+                    if stands.is_some() {
+                        std::fs::rename(at, self.dir.join("elsewhere")).unwrap();
+                    }
+                    std::fs::create_dir_all(at).unwrap();
+                    std::fs::write(at.join("theirs"), "a person's").unwrap();
+                    true
+                }
+            }
+        }
+
+        /// By what stands in its places, and where each link leads that leads
+        /// anywhere in this weave. Halfway it's neither, with nothing to name.
+        fn side_of_clone(&self, it: &OfClone) -> Side {
+            let mut theirs = it
+                .places()
+                .map(|at| std::fs::read_to_string(at.join("theirs")));
+            if let Some(Ok(theirs)) = theirs.find(Result::is_ok) {
+                return Side::Neither(Some(theirs));
+            }
+            let from = it.sides.from.as_ref().map(|at| at.0.clone());
+            let from = from.or(it.waits.clone()).unwrap();
+            let to = it.sides.to.as_ref().map(|at| at.0.clone());
+            let lies = |at: &Path| {
+                let ignored = std::fs::read_to_string(at.join("ignored"));
+                at.join(".git/HEAD").exists() && ignored.is_ok()
+            };
+            let is_led = |at: &Path| {
+                it.linked.is_empty()
+                    || self.links(at).into_iter().all(|(file, text)| {
+                        let stands = std::fs::read_to_string(file).unwrap();
+                        let dir = crate::path_spelling::resolve(&self.dir).unwrap();
+                        let of_this = [dir.to_str().unwrap(), ".."];
+                        stands == text || !of_this.iter().any(|dir| stands.contains(dir))
+                    })
+            };
+            match to {
+                _ if lies(&from) && to.as_ref().is_none_or(|to| !to.exists()) => {
+                    match is_led(&from) {
+                        true => Side::From,
+                        false => Side::Neither(None),
+                    }
+                }
+                Some(to) if lies(&to) && !from.exists() && is_led(&to) => Side::To,
+                None if !from.exists() => Side::To,
+                // An undo has nowhere to put back one that was made.
+                Some(to) if it.waits.is_some() && !to.exists() && !from.exists() => Side::From,
+                _ => Side::Neither(None),
             }
         }
 
@@ -770,6 +880,7 @@ next = 0
             }
             let side = |change: &Change| {
                 let (now, from, to) = match change {
+                    Change::Clone(it) => return self.side_of_clone(it),
                     Change::Ref(it) => {
                         let name = format!("{} ", name_of(&it.at));
                         let lines = stand[it.at.store()].lines();
@@ -889,7 +1000,12 @@ next = 0
 
         /// The next command of a person's, which needs all that a sample does.
         pub(crate) fn next(&self, writer: &Writer<'_>) -> Went {
-            let planner = |_: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+            let planner = |now: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+                for clone in ["moves", "new/owner/moves", "brought/new", "made", "goes"] {
+                    if self.store(clone).0.exists() {
+                        now.tip(&self.branch(clone, "next"))?;
+                    }
+                }
                 for clone in ["a", "b"] {
                     let one = self.commit(clone, "one");
                     let stands = self.stands(clone, "refs/heads/next");
@@ -987,7 +1103,13 @@ next = 0
         /// The folders aside, wherever a sample has a file.
         pub(crate) fn asides(&self) -> Vec<PathBuf> {
             let record = self.store("a").0.join("worktrees/member");
-            let mut folders = vec![self.dir.join("notes"), self.seat(), self.member().0, record];
+            let mut folders = vec![
+                self.dir.join("notes"),
+                self.seat(),
+                self.member().0,
+                record,
+                self.dir.clone(),
+            ];
             for clone in ["a", "b"] {
                 let store = self.store(clone).0;
                 folders.extend([self.dir.join(clone), store.join("info"), store]);
@@ -996,7 +1118,7 @@ next = 0
             let mut all: Vec<_> = all.map(|entry| entry.unwrap().path()).collect();
             all.retain(|at| {
                 let name = at.file_name().unwrap().to_string_lossy();
-                name.starts_with(".rwv-") && at.is_dir()
+                name.starts_with(".rwv-") && name != entry::DIR && at.is_dir()
             });
             all
         }
@@ -1068,6 +1190,14 @@ next = 0
             Planned::Plan(plan) => plan,
             other => panic!("{other:?}"),
         }
+    }
+
+    /// All but the clones that were taken away, which have no way back.
+    pub(crate) fn that_go_back(changes: &[Change]) -> Vec<Change> {
+        let is_for_good =
+            |change: &Change| matches!(change, Change::Clone(it) if it.is_taken_away());
+        let back = changes.iter().filter(|change| !is_for_good(change));
+        back.cloned().collect()
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]

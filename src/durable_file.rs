@@ -129,6 +129,10 @@ impl ClaimFile {
     pub(crate) fn waited(&self) -> bool {
         self.waited
     }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
 }
 
 /// Take the claim at `path`, waiting for a live peer's to go. A claim file
@@ -522,6 +526,26 @@ fn move_with(publisher: Publisher, from: &Path, to: &Path) -> Result<(), CreateN
         )),
         Err(e) => Err(occupied(e)),
     }
+}
+
+/// [`move_where_nothing_stands`] for a folder, which takes no link. A plain
+/// rename puts one over nothing but an empty folder, so where no other is to
+/// be had that one does.
+pub(crate) fn move_folder_where_nothing_stands(
+    from: &Path,
+    to: &Path,
+) -> Result<(), CreateNewError> {
+    let renamed = match (Publisher::native_at(to).rename_no_replace)(from, to) {
+        Err(e) if makes_no_rename_no_replace(&e) => match to.symlink_metadata() {
+            Ok(_) => return Err(CreateNewError::AlreadyExists),
+            Err(_) => std::fs::rename(from, to),
+        },
+        renamed => renamed,
+    };
+    renamed.map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => CreateNewError::AlreadyExists,
+        _ => CreateNewError::Io(e),
+    })
 }
 
 pub(crate) const PROBE: &str = ".rwv-publish-probe";

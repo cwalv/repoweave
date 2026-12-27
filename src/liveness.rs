@@ -609,7 +609,12 @@ fn identity(file: &File) -> std::io::Result<Option<Identity>> {
 /// opened: a file deleted while still open refuses that, and reads as gone.
 #[cfg(windows)]
 pub(crate) fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
-    identity(&File::open(path)?)
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+    let mut open = std::fs::OpenOptions::new();
+    // Without that flag no folder opens.
+    open.read(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0);
+    identity(&open.open(path)?)
 }
 
 #[cfg(not(any(unix, windows)))]

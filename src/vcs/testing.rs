@@ -649,6 +649,33 @@ impl crate::vcs::History for FakeHistory {
     }
 }
 
+impl crate::vcs::WholeClones for FakeVcs {
+    fn clone_at(
+        &self,
+        _at: &Path,
+        _look: crate::vcs::Look,
+    ) -> Result<crate::vcs::AtPlace, VcsError> {
+        unsupported("clone_at")
+    }
+
+    fn store_at(&self, _at: &Path) -> Result<Option<crate::vcs::StoreSeen>, VcsError> {
+        unsupported("store_at")
+    }
+
+    fn holds(&self, _at: &Path) -> Result<String, VcsError> {
+        unsupported("holds")
+    }
+
+    fn links_to_write(
+        &self,
+        _linked: &[crate::vcs::Linked],
+        _stood: &Path,
+        _stands: &Path,
+    ) -> Result<Vec<crate::vcs::LinkText>, VcsError> {
+        unsupported("links_to_write")
+    }
+}
+
 impl crate::vcs::Untouched for FakeVcs {
     fn checkout_state(
         &self,

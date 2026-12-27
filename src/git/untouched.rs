@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 
 mod branches;
+mod clone_at;
 pub(super) mod refs;
 mod stores;
 

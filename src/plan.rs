@@ -3,6 +3,7 @@
 //! prints and compares, and one in which nothing is open reverses.
 
 pub mod afterwards;
+pub mod clones;
 pub mod part;
 pub mod region;
 pub mod snapshot;
@@ -16,6 +17,7 @@ use crate::whose::change::{
 };
 use crate::whose::facts::Unread;
 use afterwards::{Act, Afterwards, AtRemote, Does, Ground, Sent, Tool};
+use clones::{Goes, OfClone};
 use part::{OfPart, PartAt};
 use region::EitherOf;
 use serde::{Deserialize, Serialize};
@@ -165,6 +167,7 @@ pub enum Change<C = CommitId> {
     File(OfFile),
     Checkout(OfCheckout<C>),
     Part(OfPart),
+    Clone(OfClone),
 }
 
 /// A checkout that stays on its branch, which moves with its files and index.
@@ -374,6 +377,7 @@ impl<C> Change<C> {
             Self::File(it) => it.sides.at.thing(),
             Self::Checkout(it) => Thing::Checkout(it.at.clone()),
             Self::Part(it) => it.sides.at.thing(),
+            Self::Clone(it) => it.thing(),
         }
     }
 }
@@ -425,6 +429,7 @@ impl Change {
                 sides: sides.reversed(),
                 file,
             }),
+            Self::Clone(it) => Self::Clone(it.reversed()),
         }
     }
 }
@@ -514,6 +519,7 @@ enum Leads<C> {
     File(FileAt, Option<Content>),
     Checkout(CheckoutAt, BranchAt, C, Otherwise),
     Part(PartAt, Vec<Bytes>),
+    Clone(Goes),
 }
 
 /// An act without where the branch it is of stands.
@@ -588,6 +594,33 @@ impl<C: LeadsTo> Draft<C> {
     pub fn excludes(&mut self, at: LineAt, stands: bool) {
         let to = part::line_where(stands, &at.line);
         self.leads.push(Leads::Part(PartAt::Excluded(at), to));
+    }
+
+    /// Have the clone that was brought to `waits` be the one at `to`.
+    pub fn puts_clone(&mut self, waits: PathBuf, to: CheckoutAt) {
+        self.leads.push(Leads::Clone(Goes {
+            stands: waits,
+            is_new: true,
+            to: Some(to.0),
+        }));
+    }
+
+    pub fn moves_clone(&mut self, from: CheckoutAt, to: CheckoutAt) {
+        self.leads.push(Leads::Clone(Goes {
+            stands: from.0,
+            is_new: false,
+            to: Some(to.0),
+        }));
+    }
+
+    /// Have the clone at `from` deleted, once [`judge`](crate::whose::judge) has
+    /// said that it may go: nothing here asks whose anything in it is.
+    pub fn takes_clone_away(&mut self, from: CheckoutAt) {
+        self.leads.push(Leads::Clone(Goes {
+            stands: from.0,
+            is_new: false,
+            to: None,
+        }));
     }
 }
 
@@ -672,7 +705,7 @@ fn following<C: LeadsTo>(
         Planned::Lacks(lacks) => return Ok(Planned::Lacks(lacks)),
         Planned::Refused(why) => return Ok(Planned::Refused(why)),
     };
-    let mut changes = Vec::new();
+    let (mut changes, mut left) = (Vec::new(), draft.left);
     let (mut refs, mut files) = (BTreeSet::new(), BTreeSet::new());
     let mut led = BTreeSet::new();
     let (mut parts, mut with_parts) = (BTreeSet::new(), BTreeSet::new());
@@ -708,6 +741,13 @@ fn following<C: LeadsTo>(
                 let sides = Between { at, from, to };
                 (Change::Part(OfPart { sides, file }), stays)
             }
+            Leads::Clone(goes) => match clones::made(asking, &goes)? {
+                Ok((it, missing)) => {
+                    left.extend(missing.into_iter().map(not_led_there));
+                    (Change::Clone(it), false)
+                }
+                Err(why) => return Ok(Planned::Refused(why)),
+            },
         };
         let is_the_first = match &change {
             Change::Ref(it) => refs.insert(it.at.clone()),
@@ -716,6 +756,10 @@ fn following<C: LeadsTo>(
             Change::Part(it) => {
                 with_parts.insert(snapshot::place_of(&it.sides.at.file()));
                 parts.insert(it.sides.at.thing())
+            }
+            Change::Clone(it) => {
+                let mut places = it.places().map(snapshot::place_of);
+                places.all(|place| files.insert(place))
             }
         };
         let thing = change.thing();
@@ -745,7 +789,7 @@ fn following<C: LeadsTo>(
         to_make: draft.to_make,
         changes,
         relies_on,
-        left: draft.left,
+        left,
         afterwards,
     };
     Ok(Planned::Plan(Following {
@@ -790,6 +834,7 @@ fn act<C: LeadsTo>(
                     Thing::Record(RecordAt::Note(at)) => {
                         Thing::Record(RecordAt::Note(snapshot::place_of(&at)))
                     }
+                    Thing::Store(at) => Thing::Store(StoreAt(snapshot::folder_named(&at.0))),
                     Thing::Path(at) => snapshot::file_named(&FileAt::InCheckout(at)).thing(),
                     Thing::Entry(at) => snapshot::file_named(&FileAt::AtRoot(at)).thing(),
                     Thing::Checkout(at) => Thing::Checkout(snapshot::checkout_named(&at)),
@@ -989,7 +1034,16 @@ impl Snapshot<'_> {
     }
 }
 
-/// Why `changes` can't be made together. A store moves its refs all or none, so
+fn not_led_there(checkout: CheckoutAt) -> Left {
+    let why = "its folder isn't there, so what in it leads to its clone stays as it was";
+    Left {
+        thing: Thing::Checkout(checkout),
+        why: why.to_owned(),
+    }
+}
+
+/// Why `changes` can't be made together. A clone goes with all that's in it, so
+/// nothing in it changes beside that. A store moves its refs all or none, so
 /// one that goes doesn't make room for one that's made: not for a name below or
 /// above its own, nor for one that a disk may take for the same.
 fn clash<C: LeadsTo>(
@@ -998,6 +1052,23 @@ fn clash<C: LeadsTo>(
 ) -> Result<Option<String>, Unread> {
     if let Some(why) = beside_what_is_brought(changes) {
         return Ok(Some(why));
+    }
+    for (n, change) in changes.iter().enumerate() {
+        let Change::Clone(it) = change else { continue };
+        let others = changes.iter().enumerate().filter(|(other, _)| *other != n);
+        let mut meets = others.filter(|(_, other)| match other {
+            Change::Ref(other) => it.has(&other.at.store().0),
+            Change::File(other) => it.has(&other.sides.at.path()),
+            Change::Part(other) => it.has(&other.sides.at.file()),
+            Change::Clone(other) => other.places().any(|at| it.meets(at)),
+            Change::Checkout(other) => it.has(&other.at.0) || it.has(&other.branch.at.store.0),
+        });
+        if let Some((_, other)) = meets.next() {
+            let (one, other) = (change.thing(), other.thing());
+            return Ok(Some(format!(
+                "{one} and {other} can't be changed in one go, for one goes with the other's folder"
+            )));
+        }
     }
     let mut refs = BTreeMap::new();
     for change in changes {
@@ -1010,7 +1081,7 @@ fn clash<C: LeadsTo>(
                     return Ok(Some(why));
                 }
             }
-            Change::File(_) | Change::Part(_) => {}
+            Change::File(_) | Change::Part(_) | Change::Clone(_) => {}
         }
     }
     let goes = refs.iter().filter(|(_, it)| it.to.is_none());
@@ -1049,7 +1120,7 @@ fn beside_what_is_brought<C>(changes: &[Change<C>]) -> Option<String> {
         let file = match change {
             Change::File(it) => it.sides.at.path(),
             Change::Part(it) => it.sides.at.file(),
-            Change::Ref(_) | Change::Checkout(_) => return None,
+            Change::Ref(_) | Change::Checkout(_) | Change::Clone(_) => return None,
         };
         let above = file.ancestors().find_map(|above| brought.get(above));
         let below = || {
@@ -1069,21 +1140,37 @@ fn beside_what_is_brought<C>(changes: &[Change<C>]) -> Option<String> {
 pub fn taking_back(
     weave: &Snapshot<'_>,
     changes: Vec<Change>,
-    left: Vec<Left>,
+    mut left: Vec<Left>,
 ) -> Result<Plan, Unread> {
     let asking = weave.asked_anew();
-    for change in &changes {
-        match change {
+    let as_it_led = changes.iter().flat_map(Relied::where_it_leads);
+    let as_it_led: Vec<Relied> = as_it_led.collect();
+    let mut back = Vec::new();
+    for change in changes.into_iter().rev() {
+        match &change {
             Change::Ref(it) => drop(asking.in_use(&it.at)?),
             Change::Checkout(it) => drop(asking.in_use(&RefAt::Branch(it.branch.at.clone()))?),
             Change::File(_) | Change::Part(_) => {}
+            Change::Clone(it) => {
+                match clones::back(&asking, it)? {
+                    Ok((it, missing)) => {
+                        left.extend(missing.into_iter().map(not_led_there));
+                        back.push(Change::Clone(it));
+                    }
+                    Err(why) => left.push(Left {
+                        thing: change.thing(),
+                        why,
+                    }),
+                }
+                continue;
+            }
         }
+        back.push(change.reversed());
     }
-    let as_it_led = changes.iter().flat_map(Relied::where_it_leads);
     Ok(Plan {
         to_make: (),
-        relies_on: as_it_led.chain(asking.relied_on().0).collect(),
-        changes: reversed(changes),
+        relies_on: as_it_led.into_iter().chain(asking.relied_on().0).collect(),
+        changes: back,
         left,
         afterwards: Vec::new(),
     })
@@ -1223,6 +1310,7 @@ impl Plan<Commit> {
                     Err(why) => return Ok(Planned::Refused(why)),
                 },
                 Change::Part(it) => Change::Part(it),
+                Change::Clone(it) => Change::Clone(it),
             });
         }
         if let Some(why) = beside_what_is_brought(&changes) {
@@ -1361,6 +1449,7 @@ impl<C: LeadsTo> Change<C> {
                 (from, format!("{to}, on {at}, with {paths} paths"))
             }
             Self::Part(it) => (texts(&it.sides.from), texts(&it.sides.to)),
+            Self::Clone(it) => it.said(),
         }
     }
 }

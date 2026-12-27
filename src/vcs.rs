@@ -20,6 +20,7 @@ mod backup_read;
 mod bring;
 mod capability;
 mod checkouts;
+mod clone_at;
 mod config_file;
 mod handle;
 mod history;
@@ -54,6 +55,7 @@ pub use checkouts::{
     Files, MakesCommits, Paths, Place, Places, ReadsCheckouts, Stages, Stand, Stands, ToMake,
     Tracked, WritesCheckouts,
 };
+pub use clone_at::{AtPlace, CloneSeen, LinkText, Linked, LinkedAt, Look, StoreSeen, WholeClones};
 pub use config_file::ConfigFile;
 pub use handle::{Checkout, CheckoutOps, Identity, Staging, Store, StoreId, StoreOps};
 pub use history::{

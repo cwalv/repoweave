@@ -1,12 +1,13 @@
 //! The weave as a planner sees it: it asks, and what it asked is noted with the
 //! answer, so that a plan says what it rests on.
 
+use super::clones::OfClone;
 use super::part::{part_in, FileThen, PartAt};
 use super::{Bytes, Change, Commit, Content, FileAt, LeadsTo, NewCommit, Otherwise, Plan};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    CommitId, ConfigFile, Files, ListedRefs, Paths, Place, Places, RawRefName, ReadsCheckouts,
-    Stand, StandingRefs, Tracked, Untouched,
+    AtPlace, CommitId, ConfigFile, Files, ListedRefs, Look, Paths, Place, Places, RawRefName,
+    ReadsCheckouts, Stand, StandingRefs, Tracked, Untouched,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
@@ -68,6 +69,32 @@ impl Fact for Part {
     type Of = PartAt;
 }
 
+/// A folder a clone stands in or comes to, with what is to be done there.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LookedAt {
+    pub(super) at: CheckoutAt,
+    store: StoreAt,
+    look: Look,
+}
+
+impl LookedAt {
+    pub(super) fn new(at: PathBuf, look: Look) -> Self {
+        Self {
+            store: StoreAt(crate::git::store_path_in(&at)),
+            at: CheckoutAt(at),
+            look,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Whole(AtPlace);
+
+impl Fact for Whole {
+    const ASKS: Question = Question::WhichRepositoriesAreInside;
+    type Of = LookedAt;
+}
+
 /// An answer, or why there is none. Two that couldn't be read are the same
 /// answer, whatever the reason.
 #[derive(Debug, Clone)]
@@ -101,6 +128,7 @@ pub enum Relied {
     /// That paths of a checkout of the store stand so.
     Paths(CheckoutAt, StoreAt, Places, Answer<Stand>),
     Part(PartAt, Answer<Vec<Bytes>>),
+    Clone(LookedAt, Answer<AtPlace>),
 }
 
 #[derive(Clone)]
@@ -126,6 +154,7 @@ struct Read {
     in_use: Answers<InUse>,
     files: Answers<Found>,
     parts: Answers<Part>,
+    clones: Answers<Whole>,
     checkouts: BTreeMap<StoreAt, OnBranches>,
     refs: BTreeMap<StoreAt, Option<Rc<ListedRefs>>>,
     moves: BTreeMap<StoreAt, Vec<(Moves, Rc<Moved>)>>,
@@ -141,6 +170,9 @@ pub struct Snapshot<'w> {
     /// What the plans before make so, and the commits they have yet to be
     /// made.
     by_plan: BTreeSet<Thing>,
+    /// The clones that they make, move or take away, of which nothing is known
+    /// until they are written.
+    clones_by_plan: Vec<OfClone>,
     to_make: Vec<NewCommit>,
 }
 
@@ -219,6 +251,7 @@ impl<'w> Snapshot<'w> {
             read: RefCell::default(),
             asked: RefCell::default(),
             by_plan: BTreeSet::new(),
+            clones_by_plan: Vec::new(),
             to_make: Vec::new(),
         }
     }
@@ -227,7 +260,10 @@ impl<'w> Snapshot<'w> {
     /// can that be a commit that isn't made yet.
     pub fn tip(&self, at: &RefAt) -> Result<Option<Commit>, Unread> {
         let at = &named(at);
-        let known = self.read.borrow().tips.of(at).cloned();
+        let known = match self.goes_with(&at.store().0) {
+            Some(why) => Err(unread::<Tip>(at, why)),
+            None => self.read.borrow().tips.of(at).cloned(),
+        };
         let answer = known.or_else(|unread| {
             not_asked(unread)?;
             let mut kept = self.read.borrow_mut();
@@ -252,7 +288,10 @@ impl<'w> Snapshot<'w> {
     /// operation that moves it in the end.
     pub fn in_use(&self, at: &RefAt) -> Result<Vec<CheckoutAt>, Unread> {
         let at = &named(at);
-        let known = self.read.borrow().in_use.of(at).cloned();
+        let known = match self.goes_with(&at.store().0) {
+            Some(why) => Err(unread::<InUse>(at, why)),
+            None => self.read.borrow().in_use.of(at).cloned(),
+        };
         let answer = known.or_else(|unread| {
             not_asked(unread)?;
             let mut kept = self.read.borrow_mut();
@@ -268,7 +307,10 @@ impl<'w> Snapshot<'w> {
     /// What stands at `at`, which lies in no commit, `None` where nothing does.
     pub fn content_of(&self, at: &FileAt) -> Result<Option<Content>, Unread> {
         let of = file_named(at);
-        let known = self.read.borrow().files.of(&of).cloned();
+        let known = match self.goes_with(&of.path()) {
+            Some(why) => Err(unread::<Found>(&of, why)),
+            None => self.read.borrow().files.of(&of).cloned(),
+        };
         let answer = known.or_else(|unread| {
             not_asked(unread)?;
             let mut kept = self.read.borrow_mut();
@@ -373,6 +415,32 @@ impl<'w> Snapshot<'w> {
         brings.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))
     }
 
+    /// The clone in a folder, whole, or that nothing stands there.
+    pub(super) fn clone_at(&self, at: &LookedAt) -> Result<AtPlace, Unread> {
+        let known = match self.goes_with(&at.at.0) {
+            Some(why) => Err(unread::<Whole>(at, why)),
+            None => self.read.borrow().clones.of(at).cloned(),
+        };
+        let answer = known.or_else(|unread| {
+            not_asked(unread)?;
+            let mut kept = self.read.borrow_mut();
+            let read = self.sources.untouched.clone_at(&at.at.0, at.look);
+            let read = read.map_err(|e| format!("{e:#}"));
+            kept.clones.take(at.clone(), read.map(Whole));
+            kept.clones.of(at).cloned()
+        });
+        let answer = answer.map(|Whole(found)| found);
+        self.note(Relied::Clone(at.clone(), noted(&answer)));
+        answer
+    }
+
+    fn goes_with(&self, at: &Path) -> Option<WhyUnread> {
+        let mut clones = self.clones_by_plan.iter();
+        clones.any(|it| it.has(at)).then(|| {
+            WhyUnread::CouldNotRead("a plan before this one changes the clone it's in".to_owned())
+        })
+    }
+
     /// The mode of what [`content_of`](Self::content_of) found at `at`.
     pub(super) fn mode_of(&self, at: &FileAt) -> Option<u32> {
         let read = self.read.borrow();
@@ -454,6 +522,7 @@ impl<'w> Snapshot<'w> {
                     let part = Part(it.sides.to.clone(), it.file);
                     read.parts.read(it.sides.at.clone(), part);
                 }
+                Change::Clone(it) => after.clones_by_plan.push(it.clone()),
             }
             after.by_plan.insert(change.thing());
         }
@@ -472,6 +541,7 @@ impl<'w> Snapshot<'w> {
             read: RefCell::new(self.read.borrow().clone()),
             asked: RefCell::default(),
             by_plan: self.by_plan.clone(),
+            clones_by_plan: self.clones_by_plan.clone(),
             to_make: self.to_make.clone(),
         }
     }
@@ -482,7 +552,7 @@ impl<'w> Snapshot<'w> {
         let of_the_weave = |relied: &Relied| match relied {
             Relied::Tip(at, _) => !self.by_plan.contains(&Thing::Ref(at.clone())),
             Relied::File(at, _) => !self.by_plan.contains(&at.thing()),
-            Relied::InUse(..) | Relied::Paths(..) => true,
+            Relied::InUse(..) | Relied::Paths(..) | Relied::Clone(..) => true,
             Relied::Part(at, _) => !self.by_plan.contains(&at.thing()),
         };
         self.asked.borrow().iter().cloned().partition(of_the_weave)
@@ -499,6 +569,7 @@ impl<'w> Snapshot<'w> {
                 Relied::Paths(at.clone(), store.clone(), paths.clone(), stand)
             }
             Relied::Part(at, _) => Relied::Part(at.clone(), noted(&self.part_of(at))),
+            Relied::Clone(at, _) => Relied::Clone(at.clone(), noted(&self.clone_at(at))),
         }
     }
 
@@ -591,9 +662,11 @@ fn mode_at(at: &Path) -> Option<u32> {
 }
 
 impl Relied {
-    /// That a thing stands where `change` leads.
+    /// That a thing stands where `change` leads: nothing of a clone, which is
+    /// looked at as it stands then.
     pub(super) fn where_it_leads(change: &Change) -> Vec<Self> {
         match change {
+            Change::Clone(_) => Vec::new(),
             Change::Ref(it) => {
                 let tip = it.to.clone().map(Commit::There);
                 vec![Self::Tip(it.at.clone(), Answer(Ok(tip)))]
@@ -623,6 +696,7 @@ impl Relied {
         match self {
             Self::Tip(at, _) | Self::InUse(at, _) => Some(at.store()),
             Self::Paths(_, store, ..) => Some(store),
+            Self::Clone(at, _) => Some(&at.store),
             Self::File(..) => None,
             Self::Part(at, _) => at.store(),
         }
@@ -634,7 +708,11 @@ impl Relied {
                 let is = |commit: Commit| Commit::There(commit.once_made(made));
                 Self::Tip(at, Answer(tip.map(|tip| tip.map(is))))
             }
-            Self::InUse(..) | Self::File(..) | Self::Paths(..) | Self::Part(..) => self,
+            Self::InUse(..)
+            | Self::File(..)
+            | Self::Paths(..)
+            | Self::Part(..)
+            | Self::Clone(..) => self,
         }
     }
 }
@@ -682,6 +760,11 @@ impl fmt::Display for Relied {
                 })
             }
             Self::Part(at, texts) => say(f, at, texts, |it| super::texts(it)),
+            Self::Clone(at, found) => say(f, at, found, |found| match found {
+                AtPlace::Nothing => "not there".to_owned(),
+                AtPlace::Clone(_) => "there, as it was read".to_owned(),
+                AtPlace::Stays(why) => why.clone(),
+            }),
         }
     }
 }

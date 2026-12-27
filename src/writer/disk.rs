@@ -463,6 +463,32 @@ pub(super) fn put(
         .map_err(|e| format!("{e:#}"))
 }
 
+/// Move the folder `from`, and all in it, to `to`, where nothing may stand.
+pub(super) fn move_folder(_: &Numbered, from: &Path, to: &Path) -> Result<(), String> {
+    durable_file::move_folder_where_nothing_stands(from, to).map_err(|e| said(&e))?;
+    sync_folder_of(to)
+        .and_then(|()| sync_folder_of(from))
+        .map_err(|e| format!("{e:#}"))
+}
+
+pub(super) fn remove_if_empty(_: &Numbered, folder: &Path) {
+    let _ = std::fs::remove_dir(folder);
+}
+
+/// What a clone's store is called while it's deleted, by which none opens it.
+const NO_STORE: &str = ".rwv-was-a-store";
+
+pub(super) fn delete_clone(_: &Numbered, gone: &Path) -> anyhow::Result<()> {
+    let store = crate::git::store_path_in(gone);
+    if exists(&store)? {
+        std::fs::rename(&store, gone.join(NO_STORE))?;
+        sync_folder_of(&store)?;
+    }
+    crate::workweave::delete_tree(gone)?;
+    sync_folder_of(gone)?;
+    Ok(())
+}
+
 pub(super) fn said(e: &CreateNewError) -> String {
     match e {
         CreateNewError::AlreadyExists => "something came to stand there".to_owned(),

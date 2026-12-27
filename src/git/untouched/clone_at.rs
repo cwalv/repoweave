@@ -1,0 +1,375 @@
+//! A clone read as a whole. Git has no command that moves one, and its `worktree
+//! repair` mends neither a checkout inside the clone nor a link that is
+//! written relative, so both files of each link are read and spelled here.
+
+use super::{entries_of, is_absent, metadata_of, printed_path, read_failed, store_path_in, GitVcs};
+use crate::git::{git_dir_link, module_stores, GitDirLink, GIT_DIR_ENTRY_NAME};
+use crate::liveness;
+use crate::path_spelling::{weave_relative, wire_path, CanonicalPath};
+use crate::vcs::{
+    AtPlace, CloneSeen, LinkText, Linked, LinkedAt, Look, StoreSeen, VcsError, WholeClones,
+};
+use sha2::{Digest, Sha256};
+use std::fs::Metadata;
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+const LEADS: &str = "gitdir: ";
+
+impl WholeClones for GitVcs {
+    fn clone_at(&self, at: &Path, look: Look) -> Result<AtPlace, VcsError> {
+        let stays = |why: String| Ok(AtPlace::Stays(why));
+        let Some(meta) = metadata_of(at)? else {
+            return Ok(AtPlace::Nothing);
+        };
+        if meta.is_symlink() {
+            return stays("it's a link, and what it leads to lies elsewhere".to_owned());
+        }
+        let store = store_path_in(at);
+        match metadata_of(&store)? {
+            Some(meta) if meta.is_dir() => {}
+            Some(_) => return stays("the store of what stands there lies elsewhere".to_owned()),
+            None => return stays("what stands there is no clone".to_owned()),
+        }
+        let Some(seen) = self.store_at(at)? else {
+            return stays("nothing here tells its store from another".to_owned());
+        };
+        let holds = match walk(at)? {
+            Walked::All(holds) => holds,
+            Walked::Stays(why) => return stays(why),
+        };
+        let (mut linked, mut missing) = (Vec::new(), Vec::new());
+        for one in linked_to(at)? {
+            let folder = one.folder(at);
+            match leads_from(&folder)? {
+                None => missing.push(folder),
+                Some(to) if same(&to, &registration(at, &one.id)) => linked.push(one),
+                Some(_) => {}
+            }
+        }
+        if look == Look::TakesAway {
+            if let Some(one) = linked.first() {
+                let folder = one.folder(at);
+                return stays(format!("the checkout {} is linked to it", folder.display()));
+            }
+        } else {
+            let elsewhere = |one: &&Linked| matches!(one.at, LinkedAt::Elsewhere(_));
+            for one in linked.iter().filter(elsewhere) {
+                if !module_stores(&registration(at, &one.id).join("modules")).is_empty() {
+                    let folder = one.folder(at).display().to_string();
+                    return stays(format!(
+                        "the checkout {folder}, which is linked to it, has a submodule"
+                    ));
+                }
+            }
+            if borrows_by_relative_path(&store)? {
+                return stays("it borrows objects from a path written relative to it".to_owned());
+            }
+        }
+        Ok(AtPlace::Clone(CloneSeen {
+            store: seen,
+            holds: (look != Look::Moves).then_some(holds),
+            linked,
+            missing,
+        }))
+    }
+
+    fn store_at(&self, at: &Path) -> Result<Option<StoreSeen>, VcsError> {
+        let store = store_path_in(at);
+        let Some(meta) = metadata_of(&store)?.filter(Metadata::is_dir) else {
+            return Ok(None);
+        };
+        let identity = match liveness::identity_at(&store) {
+            Ok(identity) => identity,
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) => return Err(read_failed(&store)(e)),
+        };
+        let born = meta.created().ok();
+        let born = born.and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+        Ok(identity.map(|(_, inode)| StoreSeen {
+            inode: inode.to_string(),
+            born_ns: born.and_then(|since| u64::try_from(since.as_nanos()).ok()),
+        }))
+    }
+
+    fn holds(&self, at: &Path) -> Result<String, VcsError> {
+        match walk(at)? {
+            Walked::All(holds) => Ok(holds),
+            Walked::Stays(why) => Err(VcsError::unreadable(at, why)),
+        }
+    }
+
+    fn links_to_write(
+        &self,
+        linked: &[Linked],
+        stood: &Path,
+        stands: &Path,
+    ) -> Result<Vec<LinkText>, VcsError> {
+        let mut write = Vec::new();
+        for one in linked {
+            let (folder, stood_in) = (one.folder(stands), one.folder(stood));
+            let (record, was) = (registration(stands, &one.id), registration(stood, &one.id));
+            let link = store_path_in(&folder);
+            if let Some((now, relative)) = named_in(&link, LEADS)? {
+                if is_ours(&now, &was, &record) {
+                    let text = spelled(&folder, &record, relative);
+                    write.push(LinkText {
+                        file: link.clone(),
+                        text: format!("{LEADS}{text}\n"),
+                    });
+                }
+            }
+            let back = record.join("gitdir");
+            if let Some((now, relative)) = named_in(&back, "")? {
+                let was = store_path_in(&stood_in);
+                if is_ours(&now, &was, &link) {
+                    let text = spelled(&record, &link, relative);
+                    write.push(LinkText {
+                        file: back,
+                        text: format!("{text}\n"),
+                    });
+                }
+            }
+        }
+        Ok(write)
+    }
+}
+
+impl Linked {
+    fn folder(&self, clone: &Path) -> PathBuf {
+        match &self.at {
+            LinkedAt::Inside(path) => clone.join(path),
+            LinkedAt::Elsewhere(at) => at.clone(),
+        }
+    }
+}
+
+/// Whether a link that names `now` has still to be led to `is`: it leads
+/// nowhere, or to where that `was`.
+fn is_ours(now: &Path, was: &Path, is: &Path) -> bool {
+    !same(now, is) && (same(now, was) || now.symlink_metadata().is_err())
+}
+
+fn same(one: &Path, other: &Path) -> bool {
+    CanonicalPath::of(&plain(one)) == CanonicalPath::of(&plain(other))
+}
+
+/// `at` without its `..`, of which the folders before may be gone.
+fn plain(at: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in at.components() {
+        match part {
+            Component::ParentDir => drop(plain.pop()),
+            Component::CurDir => {}
+            part => plain.push(part),
+        }
+    }
+    plain
+}
+
+fn registration(clone: &Path, id: &str) -> PathBuf {
+    store_path_in(clone).join("worktrees").join(id)
+}
+
+/// The path that `file` names after `begins`, and whether it's written relative
+/// to the file's folder. `None` where no such file stands.
+fn named_in(file: &Path, begins: &str) -> Result<Option<(PathBuf, bool)>, VcsError> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if is_absent(&e) || e.kind() == ErrorKind::IsADirectory => return Ok(None),
+        Err(e) => return Err(read_failed(file)(e)),
+    };
+    let named = text.strip_prefix(begins).map(|named| named.trim_end());
+    Ok(named.map(|named| {
+        let (named, folder) = (printed_path(named), file.parent().unwrap_or(Path::new("")));
+        (folder.join(&named), named.is_relative())
+    }))
+}
+
+fn leads_from(checkout: &Path) -> Result<Option<PathBuf>, VcsError> {
+    let named = named_in(&store_path_in(checkout), LEADS)?;
+    Ok(named.map(|(named, _)| named))
+}
+
+fn spelled(folder: &Path, to: &Path, relative: bool) -> String {
+    if !relative {
+        return wire_path(to);
+    }
+    let (folder, to) = (CanonicalPath::of(folder), CanonicalPath::of(to));
+    let (mut from, mut to) = (
+        folder.as_path().components().peekable(),
+        to.as_path().components().peekable(),
+    );
+    while from.peek().is_some() && from.peek() == to.peek() {
+        from.next();
+        to.next();
+    }
+    let up = from.map(|_| Component::ParentDir);
+    weave_relative(&up.chain(to).collect::<PathBuf>())
+}
+
+fn linked_to(clone: &Path) -> Result<Vec<Linked>, VcsError> {
+    let records = store_path_in(clone).join("worktrees");
+    let mut linked = Vec::new();
+    for entry in entries_of(&records)? {
+        let Ok(id) = entry.file_name().into_string() else {
+            let not_text = "the name of one of its checkouts isn't UTF-8";
+            return Err(VcsError::unreadable(clone, not_text));
+        };
+        let Some((link, _)) = named_in(&entry.path().join("gitdir"), "")? else {
+            continue;
+        };
+        let link = plain(&link);
+        let folder = CanonicalPath::of(link.parent().unwrap_or(&link)).into_path_buf();
+        let home = CanonicalPath::of(clone);
+        let at = match folder.strip_prefix(home.as_path()) {
+            Ok(inside) => LinkedAt::Inside(inside.to_path_buf()),
+            Err(_) => LinkedAt::Elsewhere(folder),
+        };
+        linked.push(Linked { id, at });
+    }
+    Ok(linked)
+}
+
+fn borrows_by_relative_path(store: &Path) -> Result<bool, VcsError> {
+    let list = store.join("objects/info/alternates");
+    match std::fs::read_to_string(&list) {
+        Ok(listed) => Ok(listed.lines().any(|line| {
+            let is_path = !line.is_empty() && !line.starts_with(['#', '"']);
+            is_path && Path::new(line).is_relative()
+        })),
+        Err(e) if is_absent(&e) => Ok(false),
+        Err(e) => Err(read_failed(&list)(e)),
+    }
+}
+
+enum Walked {
+    All(String),
+    Stays(String),
+}
+
+/// Look at every name below `clone`, no link followed. What tells one state
+/// from another is where each file is, how long it is and when it was written.
+fn walk(clone: &Path) -> Result<Walked, VcsError> {
+    let stays = |why: String| Ok(Walked::Stays(why));
+    let home = CanonicalPath::of(clone);
+    if let Some(at) = mounted_below(&home)? {
+        return stays(format!("another disk is mounted in it at {}", at.display()));
+    }
+    let store = store_path_in(clone);
+    let disk = disk_of(clone)?;
+    let mut all = Sha256::new();
+    let mut folders = vec![clone.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let mut entries = entries_of(&folder)?;
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            let at = entry.path();
+            let meta = entry.metadata().map_err(read_failed(&at))?;
+            let in_store = folder.strip_prefix(&store).is_ok();
+            if in_store && entry.file_name() == crate::writer::CLAIM {
+                continue;
+            }
+            if in_store && meta.is_file() && at.extension().is_some_and(|ext| ext == "lock") {
+                return stays(format!(
+                    "git is at work in it, or was cut short: {} stands there",
+                    at.display()
+                ));
+            }
+            if entry.file_name() == GIT_DIR_ENTRY_NAME && at != store {
+                match git_dir_link(&folder) {
+                    Some(GitDirLink::Linked(to))
+                        if home.contains(&CanonicalPath::of(&plain(&folder.join(&to)))) => {}
+                    _ => {
+                        return stays(format!("another repository is in it: {}", folder.display()))
+                    }
+                }
+            }
+            if meta.is_dir() {
+                if disk_of(&at)? != disk {
+                    return stays(format!("another disk is mounted in it at {}", at.display()));
+                }
+                folders.push(at.clone());
+            }
+            let name = at.strip_prefix(clone).unwrap_or(&at);
+            line_of(&mut all, &at, name, &meta)?;
+        }
+    }
+    Ok(Walked::All(format!("{:x}", all.finalize())))
+}
+
+/// A folder is told by its name alone: what comes and goes in it touches its
+/// own time.
+fn line_of(all: &mut Sha256, at: &Path, name: &Path, meta: &Metadata) -> Result<(), VcsError> {
+    let text = name.as_os_str().as_encoded_bytes();
+    all.update((text.len() as u64).to_le_bytes());
+    all.update(text);
+    if meta.is_dir() {
+        all.update(b"folder");
+    } else if meta.is_symlink() {
+        let to = std::fs::read_link(at).map_err(read_failed(at))?;
+        let to = to.as_os_str().as_encoded_bytes();
+        all.update((to.len() as u64).to_le_bytes());
+        all.update(to);
+    } else {
+        let written = meta.modified().map_err(read_failed(at))?;
+        let since = written.duration_since(UNIX_EPOCH).unwrap_or_default();
+        all.update(meta.len().to_le_bytes());
+        all.update(since.as_nanos().to_le_bytes());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn disk_of(at: &Path) -> Result<Option<u64>, VcsError> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = at.symlink_metadata().map_err(read_failed(at))?;
+    Ok(Some(meta.dev()))
+}
+
+/// A disk mounted in a folder is a link of its own kind there, which no walk
+/// follows.
+#[cfg(not(unix))]
+fn disk_of(_: &Path) -> Result<Option<u64>, VcsError> {
+    Ok(None)
+}
+
+/// A folder of the same disk can be mounted there too, which its number
+/// doesn't show.
+#[cfg(target_os = "linux")]
+fn mounted_below(home: &CanonicalPath) -> Result<Option<PathBuf>, VcsError> {
+    use std::os::unix::ffi::OsStringExt;
+    let list = Path::new("/proc/self/mountinfo");
+    let listed = match std::fs::read(list) {
+        Ok(listed) => listed,
+        Err(e) if is_absent(&e) => return Ok(None),
+        Err(e) => return Err(read_failed(list)(e)),
+    };
+    let places = listed.split(|b| *b == b'\n').filter_map(|line| {
+        let spelled = line.split(|b| *b == b' ').nth(4)?;
+        let (mut place, mut rest) = (Vec::new(), spelled);
+        while let Some((first, after)) = rest.split_first() {
+            let octal = (*first == b'\\').then(|| after.get(..3)).flatten();
+            let octal = octal.and_then(|digits| std::str::from_utf8(digits).ok());
+            match octal.and_then(|digits| u8::from_str_radix(digits, 8).ok()) {
+                Some(byte) => {
+                    place.push(byte);
+                    rest = &after[3..];
+                }
+                None => {
+                    place.push(*first);
+                    rest = after;
+                }
+            }
+        }
+        Some(PathBuf::from(std::ffi::OsString::from_vec(place)))
+    });
+    let mut below = places.filter(|at| at.strip_prefix(home.as_path()).is_ok());
+    Ok(below.next())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn mounted_below(_: &CanonicalPath) -> Result<Option<PathBuf>, VcsError> {
+    Ok(None)
+}

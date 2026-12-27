@@ -10,7 +10,9 @@ pub(super) mod tests {
     use std::time::{Duration, Instant};
 
     fn acts(case: &Case) -> Vec<Act> {
-        let plan = plan_named(&case.weave, &case.plan);
+        let is_change = |name: &&str| Kind::ALL.iter().any(|kind| format!("{kind:?}") == **name);
+        let named: Vec<_> = case.plan.split(',').filter(|it| !is_change(it)).collect();
+        let plan = plan_named(&case.weave, &named.join(","));
         plan.afterwards().iter().map(|it| it.act.clone()).collect()
     }
 

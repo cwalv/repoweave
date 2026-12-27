@@ -57,14 +57,18 @@ write in ends it first. An entry spells the paths below the root from there, so
 it goes along when the weave is moved. While it writes, a run holds `rwv-writing`
 in that folder and in every store it looked at.
 
-`.rwv-<entry>/` beside a file a run changes (`src/writer/aside.rs`) is its folder
-aside: `new/` holds what is to stand there, `old/` what stood. `<entry>` is an
-entry's name, thirteen digits or more, a hyphen and eight hex digits, which no
-other name of rwv's has. A run makes it before it takes any claim, holds
-`rwv-writing` in it, and removes it before its entry. The next run that writes
-in the same folder sweeps one whose maker is dead and that no entry names, as
-long as `old/` is empty. What lies in `old/` without an entry is somebody's: it
-is named and never removed. A file that only rwv writes (`OwnFile` in
+`.rwv-<entry>/` beside a file a run changes or a clone it takes away
+(`src/writer/aside.rs`) is its folder aside: `new/` holds what is to stand
+there, `old/` what stood. `<entry>` is an entry's name, thirteen digits or more,
+a hyphen and eight hex digits, which no other name of rwv's has. A run makes it
+before it takes any claim, holds `rwv-writing` in it, and removes it before its
+entry. The next run that writes in the same folder sweeps one whose maker is
+dead and that no entry names, as long as `old/` is empty. What lies in `old/`
+without an entry is somebody's: it is named and never removed. A clone that is
+taken away lies in `old/` too, in a folder that is made once the entry stands,
+until its run has gone through; then it's moved to `gone/`, its store is given
+another name so that nothing opens it as a clone, and it's deleted. `gone/` is
+rwv's to delete whenever it's found. A file that only rwv writes (`OwnFile` in
 `src/state_file.rs`) is replaced by one move over it, so it never goes for a
 moment; any other changes by two moves, and between them its name is empty.
 

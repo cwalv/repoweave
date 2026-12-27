@@ -6,12 +6,14 @@ use super::checkouts::OnDisk;
 use super::disk::FileSeen;
 use super::{Became, Way};
 use crate::plan::afterwards::{Act, AtRemote, Does, Sent, Tool};
+use crate::plan::clones::OfClone;
 use crate::plan::part::{FileThen, OfPart, PartAt};
 use crate::plan::region::EitherOf;
 use crate::plan::{Between, Bytes, Change, Content, FileAt, OfCheckout, OfFile};
 use crate::state_file::OwnFile;
 use crate::vcs::{
-    BackupName, CommitId, Place, Process, RawRefName, RemoteHandle, RestorePointMark,
+    BackupName, CommitId, Linked, LinkedAt, Place, Process, RawRefName, RemoteHandle,
+    RestorePointMark, StoreSeen,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt};
 use crate::whose::change::{ConfigAt, LineAt, Region, RegionAt, RemoteBranchAt, RootAt, StoreAt};
@@ -219,6 +221,15 @@ enum Spelled {
         to: Vec<Bytes>,
         file: FileThen,
     },
+    Clone {
+        which: Option<StoreSeen>,
+        from: Option<PathBuf>,
+        to: Option<PathBuf>,
+        waits: Option<PathBuf>,
+        holds: Option<String>,
+        linked: Vec<Linked>,
+        makes: Vec<PathBuf>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -304,6 +315,24 @@ impl From<Change> for Spelled {
                         to,
                         file,
                     },
+                };
+            }
+            Change::Clone(it) => {
+                let OfClone {
+                    sides,
+                    waits,
+                    holds,
+                    linked,
+                    makes,
+                } = it;
+                return Self::Clone {
+                    which: sides.at,
+                    from: sides.from.map(|at| at.0),
+                    to: sides.to.map(|at| at.0),
+                    waits,
+                    holds,
+                    linked,
+                    makes,
                 };
             }
             Change::Ref(it) => it,
@@ -408,6 +437,28 @@ impl From<Spelled> for Change {
                 let at = PartAt::Region(EitherOf::new(at, from.clone(), to.clone()));
                 let sides = Between { at, from, to };
                 return Self::Part(OfPart { sides, file });
+            }
+            Spelled::Clone {
+                which,
+                from,
+                to,
+                waits,
+                holds,
+                linked,
+                makes,
+            } => {
+                let sides = Between {
+                    at: which,
+                    from: from.map(CheckoutAt),
+                    to: to.map(CheckoutAt),
+                };
+                return Self::Clone(OfClone {
+                    sides,
+                    waits,
+                    holds,
+                    linked,
+                    makes,
+                });
             }
             Spelled::Branch {
                 store,
@@ -595,6 +646,15 @@ impl Entry {
         &self.changes
     }
 
+    /// A weave that was copied has clones of its own in the same places.
+    fn tells_clones_by_place(&mut self) {
+        for change in &mut self.changes {
+            if let Change::Clone(it) = change {
+                it.sides.at = None;
+            }
+        }
+    }
+
     fn with_paths(self, spelled: &dyn Fn(PathBuf) -> PathBuf) -> Self {
         let change = |change: Change| match change {
             Change::File(mut it) => {
@@ -617,6 +677,27 @@ impl Entry {
             Change::Part(mut it) => {
                 it.sides.at = it.sides.at.in_folder(spelled);
                 Change::Part(it)
+            }
+            Change::Clone(it) => {
+                let side = |side: Option<CheckoutAt>| side.map(|at| CheckoutAt(spelled(at.0)));
+                let linked = |one: Linked| match one.at {
+                    LinkedAt::Inside(_) => one,
+                    LinkedAt::Elsewhere(at) => Linked {
+                        at: LinkedAt::Elsewhere(spelled(at)),
+                        ..one
+                    },
+                };
+                Change::Clone(OfClone {
+                    sides: Between {
+                        at: it.sides.at,
+                        from: side(it.sides.from),
+                        to: side(it.sides.to),
+                    },
+                    waits: it.waits.map(spelled),
+                    linked: it.linked.into_iter().map(linked).collect(),
+                    makes: it.makes.into_iter().map(spelled).collect(),
+                    ..it
+                })
             }
             Change::Ref(it) => {
                 let store = StoreAt(spelled(it.at.store().0.clone()));
@@ -764,10 +845,15 @@ pub(crate) fn parse(bytes: &[u8], root: &Path) -> Result<Entry, Why> {
         return Err(why(Some(head), "another version's".to_owned()));
     }
     match serde_json::from_value::<Entry>(value) {
-        Ok(entry) => Ok(Entry {
-            head,
-            ..entry.with_paths(&at_root)
-        }),
+        Ok(mut entry) => {
+            if head.root != root {
+                entry.tells_clones_by_place();
+            }
+            Ok(Entry {
+                head,
+                ..entry.with_paths(&at_root)
+            })
+        }
         Err(e) => Err(why(Some(head), format!("{e:#}"))),
     }
 }
@@ -958,6 +1044,36 @@ mod tests {
             let file = FileThen::WasNone;
             changes.push(Change::Part(OfPart { sides, file }));
         }
+        let at = |name: &str| Some(CheckoutAt(Path::new("/weave").join(name)));
+        let linked = [
+            LinkedAt::Inside(PathBuf::from("in/it")),
+            LinkedAt::Elsewhere(PathBuf::from("/weave/out")),
+        ];
+        let linked = linked.map(|at| Linked {
+            id: "it".to_owned(),
+            at,
+        });
+        for (from, to, waits) in [
+            (at("a"), at("b"), None),
+            (None, at("c"), Some(PathBuf::from("/weave/brought"))),
+            (at("d"), None, None),
+        ] {
+            let which = StoreSeen {
+                inode: "7".to_owned(),
+                born_ns: Some(7),
+            };
+            changes.push(Change::Clone(OfClone {
+                sides: Between {
+                    at: Some(which),
+                    from,
+                    to,
+                },
+                waits,
+                holds: Some("all".to_owned()),
+                linked: linked.to_vec(),
+                makes: vec![PathBuf::from("/weave/above")],
+            }));
+        }
         Entry {
             head: Head {
                 version: VERSION,
@@ -1052,6 +1168,15 @@ mod tests {
             Change::File(it) => it.sides.at.path().parent() == Some(moved),
             Change::Checkout(it) => it.branch.at.store.0 == there,
             Change::Part(it) => it.sides.at.file().strip_prefix(moved).is_ok(),
+            Change::Clone(it) => {
+                let linked = it.linked.iter().filter_map(|one| match &one.at {
+                    LinkedAt::Elsewhere(at) => Some(at.as_path()),
+                    LinkedAt::Inside(_) => None,
+                });
+                let makes = it.makes.iter().map(PathBuf::as_path);
+                let mut all = it.places().chain(linked).chain(makes);
+                it.sides.at.is_none() && all.all(|at| at.parent() == Some(moved))
+            }
         }));
         assert!(read.afterwards.iter().all(|act| match &act.does {
             Does::Tool(tool) => tool.dir == moved.join("web"),
@@ -1060,6 +1185,7 @@ mod tests {
         assert!(read.head.is_elsewhere(&outside, moved));
         assert!(!read.head.is_elsewhere(&there, moved));
         let again = parse(&read.text(moved).unwrap(), Path::new("/weave")).unwrap();
+        one.tells_clones_by_place();
         assert_eq!(
             (&again.changes, &again.afterwards),
             (&one.changes, &one.afterwards)
