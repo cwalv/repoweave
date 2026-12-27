@@ -2,13 +2,14 @@
 //! answer, so that a plan says what it rests on.
 
 use super::{Bytes, Change, Commit, LeadsTo, NewCommit, Plan};
+use crate::path_spelling::CanonicalPath;
 use crate::vcs::{CommitId, RawRefName, StandingRefs, Untouched};
 use crate::whose::change::{CheckoutAt, RecordAt, RefAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Where a ref stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +96,21 @@ pub struct Snapshot<'w> {
     to_make: Vec<NewCommit>,
 }
 
+/// `at` as every answer about it is kept: whichever way its store is spelled,
+/// it's one.
+pub(super) fn named(at: &RefAt) -> RefAt {
+    let store = CanonicalPath::of(&at.store().0);
+    at.clone().in_store(StoreAt(store.into_path_buf()))
+}
+
+/// The file itself may be a link, which is then what stands there.
+pub(super) fn note_named(at: &Path) -> PathBuf {
+    match (at.parent(), at.file_name()) {
+        (Some(folder), Some(name)) => CanonicalPath::of(folder).as_path().join(name),
+        _ => at.to_path_buf(),
+    }
+}
+
 /// The weave as it would be once a plan is written.
 pub struct After<'w>(pub(super) Snapshot<'w>);
 
@@ -112,6 +128,7 @@ impl<'w> Snapshot<'w> {
     /// Where `at` stands, `None` where there is no such ref. Only after a plan
     /// can that be a commit that isn't made yet.
     pub fn tip(&self, at: &RefAt) -> Result<Option<Commit>, Unread> {
+        let at = &named(at);
         let known = self.read.borrow().tips.of(at).cloned();
         let answer = known.or_else(|unread| {
             not_asked(unread)?;
@@ -129,6 +146,7 @@ impl<'w> Snapshot<'w> {
     /// The checkouts that have `at` checked out, or are stopped in an
     /// operation that moves it in the end.
     pub fn in_use(&self, at: &RefAt) -> Result<Vec<CheckoutAt>, Unread> {
+        let at = &named(at);
         let known = self.read.borrow().in_use.of(at).cloned();
         let answer = known.or_else(|unread| {
             not_asked(unread)?;
@@ -144,7 +162,8 @@ impl<'w> Snapshot<'w> {
 
     /// The text of a file of rwv's own, `None` where there is none.
     pub fn text_of_note(&self, at: &Path) -> Result<Option<Bytes>, Unread> {
-        let of = Thing::Record(RecordAt::Note(at.to_path_buf()));
+        let at = &note_named(at);
+        let of = Thing::Record(RecordAt::Note(at.clone()));
         let known = self.read.borrow().notes.of(&of).cloned();
         let answer = known.or_else(|unread| {
             not_asked(unread)?;

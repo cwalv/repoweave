@@ -16,7 +16,7 @@ mod tests {
     use crate::writer::effects::Watch;
     use crate::writer::entry::Entry;
     use crate::writer::on_disk::sample::{git, Kind, Side, Weave};
-    use crate::writer::{Became, NotWritten, Told, Way, Went, Writer};
+    use crate::writer::{Became, Ended, NotWritten, Told, Way, Went, Writer};
     use std::cell::Cell;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -522,7 +522,7 @@ mod tests {
     #[test]
     fn what_a_kill_within_an_effect_leaves_is_gone_after_the_next_command() {
         in_files(|template| {
-            let entries = template.dir.join(crate::writer::ENTRIES_DIR);
+            let entries = template.dir.join(crate::writer::entry::DIR);
             std::fs::create_dir_all(&entries).unwrap();
             let temp = format!("0000000000001-00000000.json.tmp.1.{:016x}.0", 7);
             std::fs::write(entries.join(temp), "{\"head").unwrap();
@@ -1078,6 +1078,250 @@ mod tests {
                 Some(two.as_str())
             );
         });
+    }
+
+    fn all() -> String {
+        name_of(Kind::ALL)
+    }
+
+    fn copy_whole(from: &Path, to: &Path) {
+        let copied = crate::test_env::command("cp")
+            .args(["-Rp", from.to_str().unwrap(), to.to_str().unwrap()])
+            .status();
+        assert!(copied.unwrap().success());
+    }
+
+    fn left(ended: &Ended) -> Vec<String> {
+        let told = ended.told.iter().filter_map(|told| match &told.became {
+            Became::Left(why) => Some(format!("{}: {why}", told.thing)),
+            _ => None,
+        });
+        told.collect()
+    }
+
+    #[test]
+    fn a_command_in_a_workweave_ends_what_stands_open_in_its_weave() {
+        in_files(|template| {
+            let (dir, case) = killed_where(template, &all(), Dies::Rwv, halfway);
+            let workweave = dir.path().join("weave--feature");
+            std::fs::create_dir(&workweave).unwrap();
+            let marker = crate::workspace::WorkweaveMarker::new(
+                &case.weave.dir,
+                crate::manifest::ProjectName::new("p").unwrap(),
+                crate::manifest::WorkweaveName::new("feature").unwrap(),
+                &case.weave.dir,
+            );
+            marker.write(&workweave).unwrap();
+            let there = crate::workspace::WorkspaceContext::resolve_unbound(&workweave).unwrap();
+            let writer = Writer {
+                root: there.weave_root(),
+                ..case.weave.writer()
+            };
+            let went = case.weave.next(&writer);
+            went.this.unwrap();
+            assert_eq!(went.before.len(), 1);
+            case.all_are(&Side::To, "ended from a workweave");
+            assert_eq!(std::fs::read_dir(&workweave).unwrap().count(), 1);
+        });
+    }
+
+    #[test]
+    fn a_store_that_is_gone_is_left_and_named_and_the_rest_goes_on() {
+        in_files(|template| {
+            for (dies, when) in [
+                (Dies::Rwv, halfway as fn(&Case) -> bool),
+                (Dies::Rwv, entered_and_nothing_moved),
+                (Dies::GitToo, |case| !case.noted().is_empty()),
+            ] {
+                let (_dir, case) = killed_where(template, &all(), dies, when);
+                let b = case.weave.store("b").0;
+                let of_b = |file: &PathBuf| file.strip_prefix(&b).is_ok();
+                let locked: Vec<PathBuf> = case.noted().into_iter().filter(of_b).collect();
+                assert_eq!(locked.is_empty(), dies == Dies::Rwv);
+                std::fs::remove_dir_all(case.weave.dir.join("b")).unwrap();
+                let ended = &case.weave.end_open().unwrap()[0];
+                assert_eq!(ended.way, Way::On);
+                let left = left(ended);
+                assert_eq!(left.len(), 2, "{left:?}");
+                assert!(left.iter().all(|left| left.contains("its store is gone")));
+                for file in locked {
+                    assert!(left[0].contains(file.to_str().unwrap()), "{left:?}");
+                }
+                let in_b =
+                    |change: &Change| matches!(change, Change::Ref(it) if it.at.store().0 == b);
+                let rest: Vec<Change> = case
+                    .changes
+                    .iter()
+                    .filter(|it| !in_b(it))
+                    .cloned()
+                    .collect();
+                let sides = case.weave.sides_of(&rest);
+                assert!(sides.iter().all(|side| *side == Side::To), "{sides:?}");
+                assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new());
+                assert_eq!(case.weave.left_by_git(), Vec::<PathBuf>::new());
+            }
+        });
+    }
+
+    /// A folder that doesn't open, a link that leads nowhere for now, and a
+    /// disk that isn't there, whose folder is missing with all that was in it.
+    #[test]
+    fn a_store_that_cannot_be_read_keeps_its_entry_open_and_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |at: &Path, mode| {
+            std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        in_files(|template| {
+            for how in ["closed", "dangling"] {
+                let (dir, case) = killed_where(template, &all(), Dies::Rwv, halfway);
+                let b = case.weave.dir.join("b");
+                let away = dir.path().join("away");
+                match how {
+                    "closed" => mode(&b, 0o000),
+                    _ => {
+                        std::fs::rename(b.join(".git"), &away).unwrap();
+                        std::os::unix::fs::symlink(dir.path().join("nowhere"), b.join(".git"))
+                            .unwrap();
+                    }
+                }
+                if how == "closed" && std::fs::read_dir(&b).is_ok() {
+                    continue;
+                }
+                let ended = case.weave.end_open();
+                match how {
+                    "closed" => mode(&b, 0o755),
+                    _ => {
+                        std::fs::remove_file(b.join(".git")).unwrap();
+                        std::fs::rename(&away, b.join(".git")).unwrap();
+                    }
+                }
+                let why = ended.unwrap_err();
+                let NotWritten::Stuck { id, .. } = &why else {
+                    panic!("{how}: {why}");
+                };
+                let said = why.to_string();
+                for part in [id.as_str(), b.join(".git").to_str().unwrap()] {
+                    assert!(said.contains(part), "{how}: {said}");
+                }
+                assert_eq!(case.weave.end_open().unwrap()[0].way, Way::On, "{how}");
+                case.all_are(&Side::To, how);
+            }
+        });
+        let dir = crate::tempdir().unwrap();
+        let store = dir.path().join("disk/github/x/a/.git");
+        let gone = |store: &Path| crate::writer::disk::store_is_gone(store).map_err(|e| e.kind());
+        assert_eq!(gone(&store), Err(std::io::ErrorKind::NotFound));
+        std::fs::create_dir_all(dir.path().join("disk/github/x")).unwrap();
+        assert_eq!(
+            gone(&store),
+            Ok(true),
+            "its clone is gone from where it was"
+        );
+        assert_eq!(
+            gone(&dir.path().join("disk/bare/a")),
+            Err(std::io::ErrorKind::NotFound)
+        );
+        assert_eq!(gone(&dir.path().join("disk/a")), Ok(true));
+        std::fs::create_dir_all(&store).unwrap();
+        assert_eq!(gone(&store), Ok(false));
+    }
+
+    #[test]
+    fn a_weave_that_was_moved_finds_its_entry_whole() {
+        storages(|template| {
+            for dies in [Dies::Rwv, Dies::GitToo] {
+                let when = |case: &Case| match dies {
+                    Dies::Rwv => halfway(case),
+                    Dies::GitToo => !case.noted().is_empty(),
+                };
+                let (dir, case) = killed_where(template, &all(), dies, when);
+                let moved = Weave {
+                    dir: dir.path().join("moved"),
+                };
+                std::fs::rename(&case.weave.dir, &moved.dir).unwrap();
+                let went = moved.next(&moved.writer());
+                went.this.unwrap();
+                assert_eq!((went.before.len(), went.before[0].way), (1, Way::On));
+                let kept = moved.writer().finished(&moved.store("a")).unwrap();
+                let entry = kept.iter().flatten().find(|entry| entry.verb() == "write");
+                let sides = moved.sides_of(entry.unwrap().changes());
+                assert!(sides.iter().all(|side| *side == Side::To), "{sides:?}");
+                assert_eq!(moved.left_by_rwv(), Vec::<PathBuf>::new());
+                assert_eq!(moved.left_by_git(), Vec::<PathBuf>::new());
+            }
+        });
+    }
+
+    /// The clone `b` lies outside the weave, where a link leads.
+    fn with_a_clone_outside(dir: &Path) -> Weave {
+        let weave = Weave::make(&dir.join("weave"), &[]);
+        let outside = dir.join("outside");
+        std::fs::rename(weave.dir.join("b"), &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, weave.dir.join("b")).unwrap();
+        weave
+    }
+
+    #[test]
+    fn a_copy_of_a_weave_with_an_open_entry_ends_its_own_and_nothing_of_the_first() {
+        for outside in [false, true] {
+            let dir = crate::tempdir().unwrap();
+            let weave = match outside {
+                true => with_a_clone_outside(dir.path()),
+                false => Weave::make(&dir.path().join("weave"), &[]),
+            };
+            let plan = weave.plan_of_all(Kind::ALL);
+            weave.cut_short(&plan, 2);
+            let before = weave.sides_of(plan.changes());
+            let copy = Weave {
+                dir: dir.path().join("copy"),
+            };
+            copy_whole(&weave.dir, &copy.dir);
+            let ended = &copy.end_open().unwrap()[0];
+            assert_eq!(ended.way, Way::On);
+            assert_eq!(weave.sides_of(plan.changes()), before);
+            assert_eq!(weave.entry_files().len(), 1);
+            let left = left(ended);
+            assert_eq!(left.len(), if outside { 2 } else { 0 }, "{left:?}");
+            assert!(left
+                .iter()
+                .all(|left| left.contains("lies outside this weave")));
+            let to = copy.stands("a", "refs/heads/moves");
+            assert_eq!(to.as_deref(), Some(copy.commit("a", "two").as_str()));
+
+            assert_eq!(weave.end_open().unwrap()[0].way, Way::On);
+            let sides = weave.sides_of(plan.changes());
+            assert!(sides.iter().all(|side| *side == Side::To), "{sides:?}");
+        }
+    }
+
+    #[test]
+    fn an_undo_in_a_copy_of_a_weave_takes_nothing_back_in_the_first() {
+        for outside in [false, true] {
+            let dir = crate::tempdir().unwrap();
+            let weave = match outside {
+                true => with_a_clone_outside(dir.path()),
+                false => Weave::make(&dir.path().join("weave"), &[]),
+            };
+            let plan = weave.plan_of_all(Kind::ALL);
+            weave
+                .writer()
+                .write(&plan, &weave.typed("write"))
+                .this
+                .unwrap();
+            let copy = Weave {
+                dir: dir.path().join("copy"),
+            };
+            copy_whole(&weave.dir, &copy.dir);
+            let writer = copy.writer();
+            let kept = writer.finished(&copy.store("a")).unwrap();
+            let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+            assert_eq!(undo.left().len(), if outside { 2 } else { 0 });
+            writer.write(&undo, &copy.typed("undo")).this.unwrap();
+            let sides = weave.sides_of(plan.changes());
+            assert!(sides.iter().all(|side| *side == Side::To), "{sides:?}");
+            let sides = copy.sides_of(undo.changes());
+            assert!(sides.iter().all(|side| *side == Side::To), "{sides:?}");
+        }
     }
 
     /// The sample is of every kind, and each kind's part of it changes that kind.

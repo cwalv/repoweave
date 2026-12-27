@@ -326,12 +326,14 @@ fn following<C: LeadsTo>(
     for leads in draft.leads {
         match leads {
             Leads::Ref(at, to) => {
+                let at = snapshot::named(&at);
                 let from = asking.tip_as(&at)?;
                 if from != to {
                     changes.push(Change::Ref(Between { at, from, to }));
                 }
             }
             Leads::Note(at, to) => {
+                let at = snapshot::note_named(&at);
                 let from = asking.text_of_note(&at)?;
                 if from != to {
                     changes.push(Change::Note(Between { at, from, to }));
@@ -353,9 +355,13 @@ fn following<C: LeadsTo>(
     }))
 }
 
-/// The plan that takes `changes` back. What they relied on was so before they
-/// were made, so it asks anew.
-pub fn taking_back(weave: &Snapshot<'_>, changes: Vec<Change>) -> Result<Plan, Unread> {
+/// The plan that takes `changes` back and does without `left`. What they relied
+/// on was so before they were made, so it asks anew.
+pub fn taking_back(
+    weave: &Snapshot<'_>,
+    changes: Vec<Change>,
+    left: Vec<Left>,
+) -> Result<Plan, Unread> {
     let asking = weave.asked_anew();
     for change in &changes {
         match change {
@@ -371,7 +377,7 @@ pub fn taking_back(weave: &Snapshot<'_>, changes: Vec<Change>) -> Result<Plan, U
         to_make: (),
         changes: reversed(changes),
         relies_on: asking.relied_on().0,
-        left: Vec::new(),
+        left,
         afterwards: Vec::new(),
     })
 }

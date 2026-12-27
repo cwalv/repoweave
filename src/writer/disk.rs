@@ -4,6 +4,7 @@ use super::effects::Numbered;
 use crate::durable_file::{self, ClaimError, ClaimFile, CreateNewError};
 use crate::plan::{snapshot::note_at, Bytes};
 use serde::{Deserialize, Serialize};
+use std::ffi::OsStr;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
@@ -55,6 +56,29 @@ impl FileSeen {
 pub(super) fn aside(at: &Path, id: &str) -> PathBuf {
     let name = at.file_name().unwrap_or_default().to_string_lossy();
     at.with_file_name(format!(".{name}.rwv-{id}"))
+}
+
+/// Whether the store that stood at `at` is gone, and not only out of reach: the
+/// folder that held it, or its clone, still stands and can be read. What
+/// stands there and leads nowhere is an error of whoever asks it something.
+pub(super) fn store_is_gone(at: &Path) -> std::io::Result<bool> {
+    let missing = match at.symlink_metadata() {
+        Ok(_) => return Ok(false),
+        Err(e) if e.kind() == ErrorKind::NotFound => e,
+        Err(e) => return Err(e),
+    };
+    let clone = at
+        .parent()
+        .filter(|_| at.file_name() == Some(OsStr::new(".git")));
+    let held_by = [at.parent(), clone.and_then(Path::parent)];
+    for folder in held_by.into_iter().flatten() {
+        match std::fs::read_dir(folder) {
+            Ok(_) => return Ok(true),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(missing)
 }
 
 pub(super) fn lay_aside(_: &Numbered, aside: &Path, text: &Bytes) -> std::io::Result<()> {

@@ -41,7 +41,8 @@ impl StandingRefs for GitVcs {
     }
 
     /// Git shows no line of a log that leads to a tag's own object, so there
-    /// where the tag stands speaks alone.
+    /// where the tag stands speaks alone, and one that somebody else brought
+    /// there counts as the run's.
     fn logged(&self, at: &RefAt, to: &CommitId, run: &str) -> Result<Logged, VcsError> {
         let store = &at.store().0;
         if matches!(at, RefAt::Tag { .. }) {

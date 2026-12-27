@@ -525,6 +525,18 @@ impl RefAt {
         }
     }
 
+    /// The same ref, of `store`.
+    pub(crate) fn in_store(mut self, store: StoreAt) -> Self {
+        *match &mut self {
+            RefAt::Branch(at) => &mut at.store,
+            RefAt::RemoteCopy(at) => &mut at.store,
+            RefAt::Tag { store, .. }
+            | RefAt::RestorePoint { store, .. }
+            | RefAt::Other { store, .. } => store,
+        } = store;
+        self
+    }
+
     /// The branch it is, or is a copy of.
     pub(super) fn branch(&self) -> Option<&RawRefName> {
         match self {

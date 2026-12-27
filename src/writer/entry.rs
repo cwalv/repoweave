@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 /// says so.
 pub(crate) const VERSION: u32 = 1;
 
+pub(crate) const DIR: &str = ".rwv-entries";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
@@ -67,7 +69,24 @@ pub struct Head {
     pub(crate) created_ms: u64,
     /// The entry this one takes back.
     pub(crate) takes_back: Option<String>,
+    /// The root of the weave it was written for. In the file the paths below
+    /// it are written from there, so a weave that was moved finds its entries
+    /// whole, and one that was copied has them speak of the copy.
+    pub(crate) root: PathBuf,
     pub(crate) needs: Needs,
+}
+
+impl Head {
+    fn with_paths(mut self, spelled: &dyn Fn(PathBuf) -> PathBuf) -> Self {
+        self.needs.stores = self.needs.stores.into_iter().map(spelled).collect();
+        self
+    }
+
+    /// Whether `at` is no place of the weave at `root`: it lies outside it,
+    /// and the entry was written for another.
+    pub(super) fn is_elsewhere(&self, at: &Path, root: &Path) -> bool {
+        self.root != root && at.strip_prefix(root).is_err()
+    }
 }
 
 /// What nobody else may write in until the entry has ended.
@@ -286,8 +305,45 @@ impl Entry {
         &self.changes
     }
 
-    pub(super) fn text(&self) -> anyhow::Result<Vec<u8>> {
-        let mut bytes = serde_json::to_vec_pretty(self)?;
+    fn with_paths(self, spelled: &dyn Fn(PathBuf) -> PathBuf) -> Self {
+        let change = |change: Change| match change {
+            Change::Note(it) => Change::Note(Between {
+                at: spelled(it.at),
+                ..it
+            }),
+            Change::Ref(it) => {
+                let store = StoreAt(spelled(it.at.store().0.clone()));
+                Change::Ref(Between {
+                    at: it.at.in_store(store),
+                    ..it
+                })
+            }
+        };
+        let held = |mut held: HeldByGit| {
+            for file in &mut held.files {
+                file.path = spelled(std::mem::take(&mut file.path));
+            }
+            held
+        };
+        Self {
+            head: self.head.with_paths(spelled),
+            who: Who {
+                workspace: spelled(self.who.workspace),
+                ..self.who
+            },
+            kept_in: spelled(self.kept_in),
+            changes: self.changes.into_iter().map(change).collect(),
+            git: self.git.into_iter().map(held).collect(),
+            ..self
+        }
+    }
+
+    pub(super) fn text(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
+        let from_root = |at: PathBuf| match at.strip_prefix(root) {
+            Ok(below) => below.to_path_buf(),
+            Err(_) => at,
+        };
+        let mut bytes = serde_json::to_vec_pretty(&self.clone().with_paths(&from_root))?;
         bytes.push(b'\n');
         Ok(bytes)
     }
@@ -344,7 +400,9 @@ impl std::fmt::Display for Unreadable {
     }
 }
 
-pub(crate) fn parse(bytes: &[u8]) -> Result<Entry, Why> {
+/// The entry in `bytes`, as the weave at `root` finds it.
+pub(crate) fn parse(bytes: &[u8], root: &Path) -> Result<Entry, Why> {
+    let at_root = |at: PathBuf| root.join(at);
     let torn = |e: serde_json::Error| Why {
         head: None,
         release: None,
@@ -361,10 +419,19 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Entry, Why> {
     };
     let head: Head =
         serde_json::from_value(head).map_err(|e| why(None, format!("its head: {e:#}")))?;
+    let mut head = head.with_paths(&at_root);
+    let needs = std::mem::take(&mut head.needs.stores).into_iter();
+    head.needs.stores = needs.filter(|at| !head.is_elsewhere(at, root)).collect();
     if head.version != VERSION {
         return Err(why(Some(head), "another version's".to_owned()));
     }
-    serde_json::from_value(value).map_err(|e| why(Some(head), format!("{e:#}")))
+    match serde_json::from_value::<Entry>(value) {
+        Ok(entry) => Ok(Entry {
+            head,
+            ..entry.with_paths(&at_root)
+        }),
+        Err(e) => Err(why(Some(head), format!("{e:#}"))),
+    }
 }
 
 /// The entries that haven't ended, and the files among them that can't be read
@@ -375,18 +442,23 @@ pub struct Open {
     pub unreadable: Vec<Unreadable>,
 }
 
+/// The entries kept at the root of a weave.
 pub(crate) struct Entries {
-    pub(crate) dir: PathBuf,
+    pub(crate) root: PathBuf,
 }
 
 impl Entries {
+    pub(crate) fn dir(&self) -> PathBuf {
+        self.root.join(DIR)
+    }
+
     pub(crate) fn file_of(&self, id: &str) -> PathBuf {
-        self.dir.join(format!("{id}.json"))
+        self.dir().join(format!("{id}.json"))
     }
 
     /// Oldest first.
     pub(crate) fn open(&self) -> std::io::Result<Open> {
-        let names = match std::fs::read_dir(&self.dir) {
+        let names = match std::fs::read_dir(self.dir()) {
             Ok(names) => names,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Open::default()),
             Err(e) => return Err(e),
@@ -402,7 +474,7 @@ impl Entries {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e),
             };
-            match parse(&bytes).and_then(|entry| of_its_name(entry, &file)) {
+            match parse(&bytes, &self.root).and_then(|entry| of_its_name(entry, &file)) {
                 Ok(entry) => open.entries.push(entry),
                 Err(why) => open.unreadable.push(Unreadable { file, why }),
             }
@@ -496,6 +568,7 @@ mod tests {
                 id: "0000000000007-0badcafe".to_owned(),
                 created_ms: 7,
                 takes_back: None,
+                root: PathBuf::from("/weave"),
                 needs: Needs {
                     weave: true,
                     stores: BTreeSet::from([store().0]),
@@ -522,17 +595,46 @@ mod tests {
     #[test]
     fn an_entry_reads_back_as_it_was_written_and_so_does_what_takes_it_back() {
         let one = entry();
-        assert_eq!(parse(&one.text().unwrap()), Ok(one.clone()));
+        let root = Path::new("/weave");
+        assert_eq!(parse(&one.text(root).unwrap(), root), Ok(one.clone()));
         let back = Entry {
             changes: reversed(one.changes.clone()),
             ..one
         };
-        assert_eq!(parse(&back.text().unwrap()), Ok(back));
+        assert_eq!(parse(&back.text(root).unwrap(), root), Ok(back));
+    }
+
+    /// What lies outside the root is nothing of another weave's, and what lies
+    /// below it goes along.
+    #[test]
+    fn an_entry_read_at_another_root_speaks_of_what_is_there() {
+        let mut one = entry();
+        let outside = PathBuf::from("/elsewhere/b/.git");
+        one.head.needs.stores.insert(outside.clone());
+        let text = one.text(Path::new("/weave")).unwrap();
+        let moved = Path::new("/moved");
+        let read = parse(&text, moved).unwrap();
+        let there = moved.join("a/.git");
+        assert_eq!(read.head.needs.stores, BTreeSet::from([there.clone()]));
+        assert_eq!(
+            (&read.kept_in, &read.who.workspace),
+            (&there, &moved.join(""))
+        );
+        assert!(read.changes.iter().all(|change| match change {
+            Change::Ref(it) => it.at.store().0 == there,
+            Change::Note(it) => it.at == moved.join("note"),
+        }));
+        assert!(read.head.is_elsewhere(&outside, moved));
+        assert!(!read.head.is_elsewhere(&there, moved));
+        let again = parse(&read.text(moved).unwrap(), Path::new("/weave")).unwrap();
+        assert_eq!(again.changes, one.changes);
+        let at_home = parse(&text, Path::new("/weave")).unwrap();
+        assert!(at_home.head.needs.stores.contains(&outside));
     }
 
     #[test]
     fn the_head_is_spelled_as_every_release_spells_it() {
-        let text = String::from_utf8(entry().text().unwrap()).unwrap();
+        let text = String::from_utf8(entry().text(Path::new("/weave")).unwrap()).unwrap();
         let head = r#"{
   "head": {
     "version": 1,
@@ -540,10 +642,11 @@ mod tests {
     "id": "0000000000007-0badcafe",
     "created_ms": 7,
     "takes_back": null,
+    "root": "/weave",
     "needs": {
       "weave": true,
       "stores": [
-        "/weave/a/.git"
+        "a/.git"
       ]
     }
   },
@@ -554,7 +657,7 @@ mod tests {
     fn with(change: impl FnOnce(&mut serde_json::Value)) -> Why {
         let mut value = serde_json::to_value(entry()).unwrap();
         change(&mut value);
-        parse(value.to_string().as_bytes()).unwrap_err()
+        parse(value.to_string().as_bytes(), Path::new("/weave")).unwrap_err()
     }
 
     #[test]
@@ -577,14 +680,14 @@ mod tests {
 
     #[test]
     fn an_entry_cut_off_anywhere_is_none() {
-        let text = entry().text().unwrap();
+        let text = entry().text(Path::new("/weave")).unwrap();
         for end in 0..text.len() - 2 {
-            let why = parse(&text[..end]).unwrap_err();
+            let why = parse(&text[..end], Path::new("/weave")).unwrap_err();
             assert_eq!(why.head, None, "{end}");
         }
         let anywhere = Unreadable {
             file: PathBuf::new(),
-            why: parse(b"").unwrap_err(),
+            why: parse(b"", Path::new("/weave")).unwrap_err(),
         };
         assert!(anywhere.stands_in(&Needs::default()));
     }
@@ -593,13 +696,16 @@ mod tests {
     fn an_entry_under_anothers_name_is_not_taken_for_it() {
         let dir = crate::tempdir().unwrap();
         let entries = Entries {
-            dir: dir.path().to_path_buf(),
+            root: dir.path().to_path_buf(),
         };
-        std::fs::write(entries.file_of("another"), entry().text().unwrap()).unwrap();
-        std::fs::write(entries.file_of(entry().id()), entry().text().unwrap()).unwrap();
-        std::fs::write(dir.path().join("a.tmp"), "half").unwrap();
+        std::fs::create_dir(entries.dir()).unwrap();
+        let text = entry().text(Path::new("/weave")).unwrap();
+        std::fs::write(entries.file_of("another"), &text).unwrap();
+        std::fs::write(entries.file_of(entry().id()), &text).unwrap();
+        std::fs::write(entries.dir().join("a.tmp"), "half").unwrap();
         let open = entries.open().unwrap();
-        assert_eq!(open.entries, [entry()]);
+        let ids: Vec<_> = open.entries.iter().map(Entry::id).collect();
+        assert_eq!(ids, [entry().id()]);
         assert_eq!(open.unreadable.len(), 1);
         assert_eq!(open.unreadable[0].file, entries.file_of("another"));
     }

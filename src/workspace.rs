@@ -123,6 +123,18 @@ pub struct WorkspaceContext {
     project_provenance: Option<ProjectProvenance>,
 }
 
+/// The one root that every workspace of a weave has in common, resolved. Only
+/// resolving a workspace gives one, so what is kept at it is found from all of
+/// them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WeaveRoot(CanonicalPath);
+
+impl WeaveRoot {
+    pub fn as_path(&self) -> &Path {
+        self.0.as_path()
+    }
+}
+
 /// Which step of the project resolution chain chose the active project.
 ///
 /// The chain, in priority order:
@@ -2017,6 +2029,11 @@ impl WorkspaceContext {
     /// under the primary regardless of where CWD currently is.
     pub fn primary_path(&self) -> &Path {
         self.primary_root.as_path()
+    }
+
+    /// The root of the weave this workspace is of.
+    pub fn weave_root(&self) -> WeaveRoot {
+        WeaveRoot(self.primary_root.clone())
     }
 
     /// The primary weave's identity, for comparing it with another location.

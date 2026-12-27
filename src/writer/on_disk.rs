@@ -7,10 +7,11 @@ pub(crate) mod sample {
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{planned, Bytes, Change, Draft, LeadsTo, Plan, Planned};
     use crate::vcs::{CommitId, RawRefName, RemoteHandle, Vcs};
-    use crate::whose::change::{BranchAt, RefAt, RemoteBranchAt, RootAt, StoreAt};
+    use crate::whose::change::{BranchAt, RefAt, RemoteBranchAt, StoreAt};
+    use crate::workspace::WorkspaceContext;
     use crate::writer::effects::{Unwatched, Watch};
-    use crate::writer::entry::{Entry, Needs};
-    use crate::writer::{Ended, Outcome, Typed, Went, Writer, CLAIM, ENTRIES_DIR};
+    use crate::writer::entry;
+    use crate::writer::{Ended, Outcome, Typed, Went, Writer, CLAIM};
     use std::path::{Path, PathBuf};
 
     /// Each kind of change is a line here: every test that goes through the kinds
@@ -58,7 +59,9 @@ pub(crate) mod sample {
             let weave = Weave {
                 dir: dir.to_path_buf(),
             };
-            std::fs::create_dir_all(weave.dir.join("notes")).unwrap();
+            for folder in ["projects", "notes"] {
+                std::fs::create_dir_all(weave.dir.join(folder)).unwrap();
+            }
             for clone in CLONES {
                 let at = weave.dir.join(clone);
                 std::fs::create_dir(&at).unwrap();
@@ -227,7 +230,9 @@ pub(crate) mod sample {
         pub(crate) fn watched<'a>(&self, watch: &'a dyn Watch) -> Writer<'a> {
             static VCS: std::sync::OnceLock<Box<dyn Vcs>> = std::sync::OnceLock::new();
             Writer {
-                root: RootAt(self.dir.clone()),
+                root: WorkspaceContext::resolve_unbound(&self.dir)
+                    .unwrap()
+                    .weave_root(),
                 untouched: VCS.get_or_init(git_vcs).untouched(),
                 refs: ref_writes(),
                 watch,
@@ -275,10 +280,32 @@ pub(crate) mod sample {
             }
         }
 
+        /// Write `plan` up to where the refs of its `store`th store would move,
+        /// and leave there what a killed process leaves.
+        #[cfg(unix)]
+        pub(crate) fn cut_short(&self, plan: &Plan, store: usize) {
+            struct Until(std::cell::Cell<usize>);
+            impl Watch for Until {
+                fn before(&self, _: usize, what: &str, _: &[u32]) {
+                    let moves = usize::from(what == "move the refs");
+                    self.0.set(self.0.get() - moves);
+                    if self.0.get() == 0 {
+                        std::panic::resume_unwind(Box::new("cut short"));
+                    }
+                }
+                fn after(&self, _: usize) {}
+            }
+            let until = Until(std::cell::Cell::new(store));
+            let writer = self.watched(&until);
+            let write = std::panic::AssertUnwindSafe(|| writer.write(plan, &self.typed("write")));
+            assert!(std::panic::catch_unwind(write).is_err(), "it got through");
+            assert_eq!(self.entry_files().len(), 1);
+        }
+
         /// End what stands open in the first clone, and do nothing else.
         #[cfg(unix)]
         pub(crate) fn end_open(&self) -> Outcome<Vec<Ended>> {
-            self.writer().end_open_in(&Needs {
+            self.writer().end_open_in(&entry::Needs {
                 weave: false,
                 stores: [crate::path_spelling::resolve(&self.store("a").0).unwrap()].into(),
             })
@@ -288,12 +315,12 @@ pub(crate) mod sample {
         #[cfg(unix)]
         pub(crate) fn finished_verbs(&self) -> Vec<String> {
             let finished = self.writer().finished(&self.store("a")).unwrap();
-            let verb = |entry: Result<Entry, _>| entry.unwrap().verb().to_owned();
+            let verb = |entry: Result<entry::Entry, _>| entry.unwrap().verb().to_owned();
             finished.into_iter().map(verb).collect()
         }
 
         pub(crate) fn entry_files(&self) -> Vec<PathBuf> {
-            let mut files = below(&self.dir.join(ENTRIES_DIR));
+            let mut files = below(&self.dir.join(entry::DIR));
             files.retain(|file| file.extension().is_some_and(|e| e == "json"));
             files
         }
