@@ -274,9 +274,13 @@ pub(crate) mod sample {
                 draft.writes(self.note("next"), Some(Bytes([&stands[..], b"+"].concat())));
                 Ok(Planned::Plan(draft))
             };
-            match writer.write_planned(&planner, &self.typed("next")).unwrap() {
-                Planned::Plan(went) => went,
-                other => panic!("{other:?}"),
+            let went = writer.write_planned(&planner, &self.typed("next"));
+            Went {
+                before: went.before,
+                this: went.this.map(|planned| match planned {
+                    Planned::Plan(ended) => ended,
+                    other => panic!("{other:?}"),
+                }),
             }
         }
 

@@ -12,12 +12,16 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::plan::{Change, Plan};
+    use crate::plan::snapshot::Snapshot;
+    use crate::plan::{planned, Change, Draft, ForThePerson, Lack, Plan, Planned};
+    use crate::vcs::CommitId;
+    use crate::whose::change::Thing;
+    use crate::whose::facts::Unread;
     use crate::writer::effects::Watch;
     use crate::writer::entry::Entry;
     use crate::writer::on_disk::sample::{git, Kind, Side, Weave};
-    use crate::writer::{Became, Ended, NotWritten, Told, Way, Went, Writer};
-    use std::cell::Cell;
+    use crate::writer::{Became, Ended, NotWritten, Told, Typed, Way, Went, Writer};
+    use std::cell::{Cell, RefCell};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -30,6 +34,7 @@ mod tests {
     const OUTCOME: &str = "outcome";
     const GIT: &str = "git-that-ran";
     const SO: &str = "went-on";
+    const CLAIMS: &str = "came-to-its-claims";
     const CHILD: &str = "child";
     const ASKED: &str = "RWV_TEST_WRITER_ASKED";
 
@@ -49,6 +54,18 @@ mod tests {
         NextAtLast,
         WithAChild,
         Stopped,
+        Other,
+    }
+
+    /// Does `deed` before each effect, by its name.
+    struct Before<F: Fn(&str)>(F);
+
+    impl<F: Fn(&str)> Watch for Before<F> {
+        fn before(&self, _: usize, what: &str, _: &[u32]) {
+            (self.0)(what);
+        }
+
+        fn after(&self, _: usize) {}
     }
 
     struct Kill {
@@ -151,6 +168,18 @@ mod tests {
                     before: Vec::new(),
                     this: Ok(None),
                 }
+            }
+            "other" => {
+                let claims = Before(|what: &str| {
+                    if what == "claim" {
+                        std::fs::write(dir.join(CLAIMS), "").unwrap();
+                    }
+                });
+                let one = weave.commit("b", "one");
+                let plan = weave.plan(|draft| {
+                    draft.moves(weave.branch("b", "back"), Some(one.clone()));
+                });
+                weave.watched(&claims).write(&plan, &typed_in(&weave, "b"))
             }
             "withachild" => {
                 let watch = WithAChild(&dir);
@@ -1077,6 +1106,155 @@ mod tests {
                 weave.stands("a", "refs/heads/mine").as_deref(),
                 Some(two.as_str())
             );
+        });
+    }
+
+    /// A person's command that only looks at where `back` in `b` stands, and
+    /// writes in `c`.
+    fn relying(weave: &Weave) -> Plan {
+        let two = weave.commit("c", "two");
+        let planner = |now: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+            now.tip(&weave.branch("b", "back"))?;
+            draft.moves(weave.branch("c", "moves"), Some(two.clone()));
+            Ok(Planned::Plan(draft))
+        };
+        match planned(&weave.writer().snapshot(), &planner).unwrap() {
+            Planned::Plan(plan) => plan,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn typed_in(weave: &Weave, clone: &str) -> Typed {
+        Typed {
+            kept_in: weave.store(clone),
+            ..weave.typed("relies")
+        }
+    }
+
+    /// The other is a process of its own, and has come to where it takes its
+    /// claims before the first moves anything.
+    #[test]
+    fn what_a_run_relies_on_is_not_moved_by_another_until_it_is_through() {
+        in_files(|template| {
+            let dir = crate::tempdir().unwrap();
+            let case = Case::new(template, dir.path(), Kind::ALL, Dies::Rwv);
+            let weave = &case.weave;
+            let plan = relying(weave);
+            let stood = weave.stands("b", "refs/heads/back");
+            let other = RefCell::new(None);
+            let watch = Before(|what: &str| match what {
+                "prepare the refs" => {
+                    let mut child = case.child(Deed::Other, 0);
+                    let child = child.stdout(std::process::Stdio::null()).spawn();
+                    *other.borrow_mut() = Some(child.unwrap());
+                    while !dir.path().join(CLAIMS).exists() {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                }
+                "move the refs" => {
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+                    while std::time::Instant::now() < until {
+                        assert_eq!(weave.stands("b", "refs/heads/back"), stood);
+                    }
+                }
+                _ => {}
+            });
+            let went = weave.watched(&watch).write(&plan, &typed_in(weave, "c"));
+            assert_eq!(went.this.unwrap().unwrap().way, Way::On);
+            let other = other.into_inner().unwrap().wait_with_output().unwrap();
+            assert!(other.status.success());
+            let one = weave.commit("b", "one");
+            assert_eq!(
+                weave.stands("b", "refs/heads/back").as_deref(),
+                Some(one.as_str())
+            );
+        });
+    }
+
+    #[test]
+    fn an_entry_that_stands_in_what_a_plan_only_looked_at_is_ended_first() {
+        in_files(|template| {
+            let (_dir, case) = killed_where(template, &all(), Dies::Rwv, halfway);
+            let weave = &case.weave;
+            let went = weave.writer().write(&relying(weave), &typed_in(weave, "c"));
+            assert_eq!((went.before.len(), went.before[0].way), (1, Way::On));
+            assert!(
+                matches!(went.this, Err(NotWritten::Moved(_))),
+                "{:?}",
+                went.this
+            );
+            case.all_are(&Side::To, "looked at");
+        });
+    }
+
+    /// The first two fit neither before a run nor after it: read halfway, there's
+    /// nothing to do, or a question that nobody could answer.
+    #[test]
+    fn what_was_planned_on_a_half_written_state_is_planned_anew() {
+        in_files(|template| {
+            for lacks in [false, true] {
+                let (_dir, case) = killed_where(template, &all(), Dies::Rwv, halfway);
+                let weave = &case.weave;
+                let plans = Cell::new(0);
+                let planner = |now: &Snapshot<'_>, draft: Draft<CommitId>| {
+                    plans.set(plans.get() + 1);
+                    let tip = |clone: &str, name: &str| {
+                        let tip = now.tip(&weave.branch(clone, name))?;
+                        Ok::<_, Unread>(tip == Some(weave.commit(clone, "two").into()))
+                    };
+                    let (a, b) = (tip("a", "moves")?, now.tip(&weave.branch("b", "goes"))?);
+                    if a == b.is_none() {
+                        return Ok(Planned::Plan(draft));
+                    }
+                    let about = Thing::Ref(weave.branch("b", "goes"));
+                    let why = "they don't fit".to_owned();
+                    Ok(match lacks {
+                        true => Planned::Lacks(vec![Lack {
+                            of: about,
+                            what: why,
+                        }]),
+                        false => Planned::Questions(vec![ForThePerson {
+                            about,
+                            why,
+                            answers: Vec::new(),
+                        }]),
+                    })
+                };
+                let went = weave.writer().write_planned(&planner, &weave.typed("asks"));
+                assert!(
+                    matches!(went.this, Ok(Planned::Plan(None))),
+                    "{:?}",
+                    went.this
+                );
+                assert_eq!((plans.get(), went.before.len()), (2, 1));
+                case.all_are(&Side::To, "asked about");
+            }
+        });
+    }
+
+    #[test]
+    fn a_command_with_nothing_to_do_does_not_pass_over_an_open_entry() {
+        in_files(|template| {
+            let (_dir, case) = killed_where(template, &all(), Dies::Rwv, halfway);
+            let weave = &case.weave;
+            let two = weave.commit("a", "two");
+            let planner = |_: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+                draft.moves(weave.branch("a", "moves"), Some(two.clone()));
+                Ok(Planned::Plan(draft))
+            };
+            let b = weave.dir.join("b");
+            git(&b, &["update-ref", "refs/heads/back", "refs/x/apart"]);
+            let went = weave
+                .writer()
+                .write_planned(&planner, &weave.typed("moves"));
+            assert_eq!((went.before.len(), went.before[0].way), (1, Way::Back));
+            assert!(
+                matches!(went.this, Ok(Planned::Plan(Some(_)))),
+                "{:?}",
+                went.this
+            );
+            let stands = weave.stands("a", "refs/heads/moves");
+            assert_eq!(stands.as_deref(), Some(two.as_str()));
         });
     }
 

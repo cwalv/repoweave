@@ -103,6 +103,14 @@ impl Needs {
         (self.weave && other.weave) || !self.stores.is_disjoint(&other.stores)
     }
 
+    /// In a store, or in the weave's own files.
+    pub(crate) fn needs(&mut self, store: Option<&StoreAt>) {
+        match store {
+            Some(store) => drop(self.stores.insert(store.0.clone())),
+            None => self.weave = true,
+        }
+    }
+
     pub(crate) fn add(&mut self, other: &Needs) {
         self.weave |= other.weave;
         self.stores.extend(other.stores.iter().cloned());

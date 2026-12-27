@@ -222,13 +222,13 @@ impl<'w> Snapshot<'w> {
 
     /// What was asked: first what the weave answered, then what is so only by
     /// the plans before.
-    pub(super) fn relied_on(self) -> (Vec<Relied>, Vec<Relied>) {
+    pub(super) fn relied_on(&self) -> (Vec<Relied>, Vec<Relied>) {
         let of_the_weave = |relied: &Relied| match relied {
             Relied::Tip(at, _) => !self.by_plan.contains(&Thing::Ref(at.clone())),
             Relied::Note(of, _) => !self.by_plan.contains(of),
             Relied::InUse(..) => true,
         };
-        self.asked.into_inner().into_iter().partition(of_the_weave)
+        self.asked.borrow().iter().cloned().partition(of_the_weave)
     }
 
     /// The answer this gives to what was asked before.
@@ -309,6 +309,25 @@ pub(crate) fn note_at(at: &Path) -> Result<Option<Bytes>, String> {
 }
 
 impl Relied {
+    /// That a thing stands where `change` leads.
+    pub(super) fn where_it_leads(change: &Change) -> Self {
+        match change {
+            Change::Ref(it) => {
+                let tip = it.to.clone().map(Commit::There);
+                Self::Tip(it.at.clone(), Answer(Ok(tip)))
+            }
+            Change::Note(it) => Self::Note(change.thing(), Answer(Ok(it.to.clone()))),
+        }
+    }
+
+    /// The store it was asked of, `None` for what lies in none.
+    pub(crate) fn store(&self) -> Option<&StoreAt> {
+        match self {
+            Self::Tip(at, _) | Self::InUse(at, _) => Some(at.store()),
+            Self::Note(..) => None,
+        }
+    }
+
     pub(super) fn once_made(self, made: &[CommitId]) -> Self {
         match self {
             Self::Tip(at, Answer(tip)) => {

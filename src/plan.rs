@@ -295,7 +295,23 @@ pub fn planned<C: LeadsTo>(
     weave: &Snapshot<'_>,
     planner: &Planner<'_, C>,
 ) -> Result<Planned<Plan<C>>, Unread> {
-    Ok(following(weave, planner)?.map(|following| following.plan))
+    looked(weave, planner).planned
+}
+
+/// What came of planning, and all that was asked for it: a question of a
+/// person's, or that there's nothing to do, rests on it as a plan does.
+pub(crate) struct Looked<C: LeadsTo> {
+    pub(crate) planned: Result<Planned<Plan<C>>, Unread>,
+    pub(crate) asked: Vec<Relied>,
+}
+
+pub(crate) fn looked<C: LeadsTo>(weave: &Snapshot<'_>, planner: &Planner<'_, C>) -> Looked<C> {
+    let asking = weave.asked_anew();
+    let following = following(&asking, planner);
+    Looked {
+        planned: following.map(|it| it.map(|following| following.plan)),
+        asked: asking.relied_on().0,
+    }
 }
 
 /// [`planned`] of the weave as it would be after another plan.
@@ -303,21 +319,20 @@ pub fn planned_after<C: LeadsTo>(
     after: &After<'_>,
     planner: &Planner<'_, C>,
 ) -> Result<Planned<Following<C>>, Unread> {
-    following(&after.0, planner)
+    following(&after.0.asked_anew(), planner)
 }
 
 fn following<C: LeadsTo>(
-    weave: &Snapshot<'_>,
+    asking: &Snapshot<'_>,
     planner: &Planner<'_, C>,
 ) -> Result<Planned<Following<C>>, Unread> {
-    let asking = weave.asked_anew();
     let empty = Draft {
         to_make: C::to_make_after(asking.to_make()),
         leads: Vec::new(),
         left: Vec::new(),
         afterwards: Vec::new(),
     };
-    let draft = match planner(&asking, empty)? {
+    let draft = match planner(asking, empty)? {
         Planned::Plan(draft) => draft,
         Planned::Questions(questions) => return Ok(Planned::Questions(questions)),
         Planned::Lacks(lacks) => return Ok(Planned::Lacks(lacks)),
@@ -364,19 +379,15 @@ pub fn taking_back(
 ) -> Result<Plan, Unread> {
     let asking = weave.asked_anew();
     for change in &changes {
-        match change {
-            Change::Ref(it) => {
-                asking.in_use(&it.at)?;
-            }
-            Change::Note(it) => {
-                asking.text_of_note(&it.at)?;
-            }
+        if let Change::Ref(it) = change {
+            asking.in_use(&it.at)?;
         }
     }
+    let as_it_led = changes.iter().map(Relied::where_it_leads);
     Ok(Plan {
         to_make: (),
+        relies_on: as_it_led.chain(asking.relied_on().0).collect(),
         changes: reversed(changes),
-        relies_on: asking.relied_on().0,
         left,
         afterwards: Vec::new(),
     })
