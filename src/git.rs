@@ -2889,7 +2889,10 @@ impl Vcs for GitVcs {
     fn advice(&self, action: &Action) -> Option<Spelling> {
         let words = |args: &[Arg]| {
             args.iter()
-                .map(|a| crate::path_spelling::shell_word(a))
+                .map(|a| match a.starts_with('<') && a.ends_with('>') {
+                    true => (*a).to_owned(),
+                    false => crate::path_spelling::shell_word(a).into_owned(),
+                })
                 .collect::<Vec<_>>()
                 .join(" ")
         };

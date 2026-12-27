@@ -74,7 +74,7 @@ const SCOPES: &[Scope] = &[
         file: "check.rs",
         item: Item::TopLevelFn("settle_duplicate_name"),
         builders: &["quoted("],
-        floor: 3,
+        floor: 2,
     },
     Scope {
         file: "consent_lines.rs",

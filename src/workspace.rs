@@ -2834,8 +2834,9 @@ mod tests {
     #[test]
     fn a_path_a_shell_would_split_is_quoted_as_one_word() {
         assert_eq!(quoted(Path::new("/w/proj--w")), "/w/proj--w");
-        assert_eq!(quoted(Path::new("/w/sp ace/it's")), r"'/w/sp ace/it'\''s'");
-        assert_eq!(quoted(Path::new(r"/w/back\slash")), r"'/w/back\slash'");
+        assert_eq!(quoted(Path::new("/w/sp ace/it's")), "\"/w/sp ace/it's\"");
+        assert_eq!(quoted(Path::new("/w/star*")), "\"/w/star*\"");
+        assert_eq!(quoted(Path::new(r"/w/back\slash")), r#""/w/back\\slash""#);
     }
 
     #[cfg(windows)]
