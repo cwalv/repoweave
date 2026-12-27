@@ -60,7 +60,6 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv workweave create` on another branch than before: where the clone's record of a deleted checkout in its place holds a stopped operation or does not read.
 - `rwv doctor --fix --forget-gone-workspace`: over a record locked with `git worktree lock`, one that does not read, and one with commits only a submodule of it has.
 - `rwv abort`, `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift`: over a repository of yours that stands where a file has to go.
-
 - `rwv switch` and `rwv branch create`: before anything moves, where a new or ignored file is in a member's way. They stopped half-way, exit 1 too, with the project on the new branch and that member on the old one.
 
 **A command goes on where it stopped:**
