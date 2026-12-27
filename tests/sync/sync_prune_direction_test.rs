@@ -919,7 +919,7 @@ fn abort_after_a_landing_dropped_a_member_lists_it_again_over_the_clone_left() {
     let s1 = seat_that_dropped_extra(&weave);
     let clone = common::under(&weave.root, EXTRA);
     let at = head(&clone);
-    std::fs::write(clone.join("notes"), "mine\n").unwrap();
+    hold_what_status_hides(&weave);
     let mut land = common::rwv_std();
     land.args(["land", "--retire", "--allow-member-change", EXTRA])
         .current_dir(&s1);
@@ -932,10 +932,7 @@ fn abort_after_a_landing_dropped_a_member_lists_it_again_over_the_clone_left() {
 
     assert!(names_extra(&weave.root));
     assert_eq!(head(&clone), at);
-    assert_eq!(
-        std::fs::read_to_string(clone.join("notes")).unwrap(),
-        "mine\n"
-    );
+    assert!(clone.join(".env").is_file());
 }
 
 /// A ref at the starting state namespace's own name in `lib`'s store, below which
