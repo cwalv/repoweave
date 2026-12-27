@@ -600,7 +600,7 @@
       }
     },
     "LeftClone": {
-      "description": "The primary's clone of a member the project no longer lists. It stays where it is: only a command that names it deletes it.",
+      "description": "The primary's clone of a member the project no longer lists, which only a command that names it deletes, or a workweave's checkout of one that holds something. It stays where it is.",
       "type": "object",
       "required": [
         "absolute_path",
@@ -612,8 +612,15 @@
         "absolute_path": {
           "$ref": "#/definitions/WirePath"
         },
+        "failed": {
+          "description": "Why removing it failed, where nothing held it. Absent where none began.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "holds": {
-          "description": "What the clone holds that is nowhere else, its remotes as last fetched: one entry for each kind of thing, counted, the first few named. Each is display text, not a typed discriminant. Empty, not absent, when it holds nothing alone; not read where another project lists the member.",
+          "description": "What keeps it: what is only in it, for a clone with its remotes as last fetched, and what needs it. A remote as last fetched says nothing of its tags, so none of the clone's is listed: the deleting command asks. Each is display text, not a typed discriminant. Empty, not absent, when nothing does; not read where another project lists the member.",
           "type": "array",
           "items": {
             "type": "string"
@@ -630,7 +637,7 @@
           "type": "string"
         },
         "remove": {
-          "description": "The command that deletes the clone. Absent where another project lists the member.",
+          "description": "The command that deletes it once nothing holds it. Absent where another project lists the member.",
           "type": [
             "string",
             "null"
@@ -774,7 +781,7 @@
           ]
         },
         "left": {
-          "description": "The primary's clone of each member the pull dropped from `rwv.toml`, which stays where it is. Empty, not absent, when it dropped none.",
+          "description": "The clone in the primary of each member the pull dropped from `rwv.toml`, and in a workweave each checkout of one that holds something, which stay where they are. The latter end the run with exit 3. Empty, not absent, when none stays.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/LeftClone"
