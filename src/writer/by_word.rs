@@ -6,7 +6,7 @@ use super::afterwards::After;
 use super::aside::Aside;
 use super::entry::{Entry, HeldByGit, How, Needs, Unreadable};
 use super::{disk, listed_paths, refused, stuck, Became, Ended, NotWritten, Outcome, Run};
-use super::{Part, Stands, Told, Way, Writer};
+use super::{Piece, Stands, Told, Way, Writer};
 use crate::whose::change::StoreAt;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -278,19 +278,19 @@ impl Run<'_, '_> {
     /// Where everything of `entry` stands, for a person who is to know what was
     /// done and what wasn't.
     pub(super) fn told_where_it_stands(&self, entry: &Entry) -> Vec<Told> {
-        let parts = entry.parts();
-        let standing = parts.iter().zip(self.standing(entry));
-        let told = standing.map(|(part, stands)| Told {
-            thing: part.thing(),
+        let pieces = entry.pieces();
+        let standing = pieces.iter().zip(self.standing(entry));
+        let told = standing.map(|(piece, stands)| Told {
+            thing: piece.thing(),
             became: match stands {
                 Ok(Stands::To { .. } | Stands::Beyond) => Became::AlreadySo,
-                Ok(Stands::From) => Became::Left(was_to_go(part, "it wasn't moved")),
+                Ok(Stands::From) => Became::Left(was_to_go(piece, "it wasn't moved")),
                 Ok(Stands::Between) => {
                     let why = "it was taken away and nothing was put there";
-                    Became::Left(was_to_go(part, why))
+                    Became::Left(was_to_go(piece, why))
                 }
                 Ok(Stands::Theirs(why) | Stands::OutOfReach(why)) | Err(why) => {
-                    Became::Left(was_to_go(part, &why))
+                    Became::Left(was_to_go(piece, &why))
                 }
             },
         });
@@ -298,8 +298,8 @@ impl Run<'_, '_> {
     }
 }
 
-fn was_to_go(part: &Part, why: &str) -> String {
-    let (from, to) = part.sides();
+fn was_to_go(piece: &Piece, why: &str) -> String {
+    let (from, to) = piece.sides();
     format!("{why}, and it was to go from {from} to {to}")
 }
 

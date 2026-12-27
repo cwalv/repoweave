@@ -62,7 +62,7 @@ pub(super) struct How {
     pub(super) way: Way,
     /// What closed the way on, where it went back.
     pub(super) why: Vec<String>,
-    /// Of each part of the changes, in their order.
+    /// Of each piece of the changes, in their order.
     pub(super) became: Vec<Became>,
     /// Branches of others that stand on a commit this took a ref back from.
     pub(super) others_on_it: Vec<String>,

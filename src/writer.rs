@@ -84,7 +84,7 @@ pub enum Way {
     Neither,
 }
 
-/// What became of one thing. A change may answer more than once, for each part
+/// What became of one thing. A change may answer more than once, for each piece
 /// of it that can be left by itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Told {
@@ -213,7 +213,7 @@ struct Claims(Vec<ClaimFile>);
 struct Steps {
     /// Whether a ref had moved before these.
     refs_moved: bool,
-    files: Vec<(usize, Part)>,
+    files: Vec<(usize, Piece)>,
     refs: Vec<Together>,
 }
 
@@ -256,14 +256,14 @@ struct Together {
 
 /// What of a change stands or is left by itself.
 #[derive(Clone)]
-enum Part {
+enum Piece {
     Ref(Between<RefAt, Option<CommitId>>, Option<CheckoutAt>),
     File(OfFile),
     Path(OfPath),
     Index(OfIndex),
 }
 
-impl Part {
+impl Piece {
     fn thing(&self) -> Thing {
         match self {
             Self::Ref(it, _) => Thing::Ref(it.at.clone()),
@@ -292,13 +292,13 @@ impl Part {
 }
 
 impl Entry {
-    fn parts(&self) -> Vec<Part> {
+    fn pieces(&self) -> Vec<Piece> {
         let mut on_disk = self.on_disk.iter();
-        let mut parts = Vec::new();
+        let mut pieces = Vec::new();
         for change in &self.changes {
             match change {
-                Change::Ref(it) => parts.push(Part::Ref(it.clone(), None)),
-                Change::File(it) => parts.push(Part::File(it.clone())),
+                Change::Ref(it) => pieces.push(Piece::Ref(it.clone(), None)),
+                Change::File(it) => pieces.push(Piece::File(it.clone())),
                 Change::Checkout(it) => {
                     let of = &it.branch;
                     let sides = Between {
@@ -306,17 +306,17 @@ impl Entry {
                         from: Some(of.from.clone()),
                         to: Some(of.to.clone()),
                     };
-                    parts.push(Part::Ref(sides, Some(it.at.clone())));
+                    pieces.push(Piece::Ref(sides, Some(it.at.clone())));
                     let Some(on_disk) = on_disk.next() else {
                         continue;
                     };
-                    let (paths, index) = checkouts::parts_of(it, on_disk);
-                    parts.extend(paths.into_iter().map(Part::Path));
-                    parts.push(Part::Index(index));
+                    let (paths, index) = checkouts::pieces_of(it, on_disk);
+                    pieces.extend(paths.into_iter().map(Piece::Path));
+                    pieces.push(Piece::Index(index));
                 }
             }
         }
-        parts
+        pieces
     }
 }
 
@@ -377,17 +377,17 @@ impl<'a> Writer<'a> {
         plan::taking_back(&self.snapshot(), changes, left)
     }
 
-    fn out_of_reach(&self, entry: &Entry, part: &Part) -> Result<Option<String>, String> {
+    fn out_of_reach(&self, entry: &Entry, piece: &Piece) -> Result<Option<String>, String> {
         let is_gone = |at: &CheckoutAt| matches!(disk::exists(&at.0), Ok(false));
-        match part {
-            Part::File(it) => Ok(self.of_another_weave(entry, &it.sides.at.path())),
-            Part::Ref(it, _) => self.store_out_of_reach(entry, &it.at.store().0),
-            Part::Path(it) => {
+        match piece {
+            Piece::File(it) => Ok(self.of_another_weave(entry, &it.sides.at.path())),
+            Piece::Ref(it, _) => self.store_out_of_reach(entry, &it.at.store().0),
+            Piece::Path(it) => {
                 let of_another = self.of_another_weave(entry, &it.at.checkout.0);
                 let gone = is_gone(&it.at.checkout).then(|| "its checkout is gone".to_owned());
                 Ok(of_another.or(gone))
             }
-            Part::Index(it) => match self.store_out_of_reach(entry, &it.store().0)? {
+            Piece::Index(it) => match self.store_out_of_reach(entry, &it.store().0)? {
                 None if is_gone(it.checkout()) => Ok(Some("its folder is gone".to_owned())),
                 why => Ok(why),
             },
@@ -788,20 +788,20 @@ impl Run<'_, '_> {
         let root = &self.entries.root;
         let (mut asides, mut stay) = (BTreeSet::new(), Vec::new());
         let by_word = matches!(&entry.ended, Some(how) if how.way == Way::Neither);
-        for (part, became) in entry.parts().iter().zip(became) {
+        for (piece, became) in entry.pieces().iter().zip(became) {
             let keeps_old = by_word || !keeps && matches!(became, Became::Left(_));
             let id = entry.id();
-            match part {
-                Part::File(it) if !entry.head.is_elsewhere(&it.sides.at.path(), root) => {
+            match piece {
+                Piece::File(it) if !entry.head.is_elsewhere(&it.sides.at.path(), root) => {
                     let swap = swap(it, id);
                     self.empty(&swap, keeps_old, &mut stay);
                     asides.insert(Aside::beside(&swap.at, id));
                 }
-                Part::Path(it) if !entry.head.is_elsewhere(&it.at.checkout.0, root) => {
+                Piece::Path(it) if !entry.head.is_elsewhere(&it.at.checkout.0, root) => {
                     self.empty(&it.swap(id), keeps_old, &mut stay);
                     asides.insert(Aside::within(&it.at.checkout.0, id));
                 }
-                Part::Index(it) if !entry.head.is_elsewhere(&it.store().0, root) => {
+                Piece::Index(it) if !entry.head.is_elsewhere(&it.store().0, root) => {
                     stay.extend(self.let_go_of_index(it, id, by_word));
                 }
                 _ => {}
@@ -1036,7 +1036,7 @@ impl Run<'_, '_> {
             published: false,
             afterwards: plan.afterwards().to_vec(),
         };
-        let standing = doing.entry.parts().iter().map(|_| Stands::From).collect();
+        let standing = doing.entry.pieces().iter().map(|_| Stands::From).collect();
         let went = self.go(&mut doing, Way::On, standing);
         laid.entered.set(doing.published);
         let why = match went {
@@ -1047,9 +1047,9 @@ impl Run<'_, '_> {
             return Err(NotWritten::Refused(why));
         }
         let standing = self.standing(&doing.entry).into_iter();
-        let parts = doing.entry.parts();
-        let moved = parts.iter().zip(standing).any(|(part, stands)| {
-            part.as_ref().is_some() && stands.is_ok_and(|stands| stands.moved_by_us())
+        let pieces = doing.entry.pieces();
+        let moved = pieces.iter().zip(standing).any(|(piece, stands)| {
+            piece.as_ref().is_some() && stands.is_ok_and(|stands| stands.moved_by_us())
         });
         let ways: &[Way] = match moved {
             true => &[Way::On, Way::Back],
@@ -1074,8 +1074,8 @@ impl Run<'_, '_> {
     }
 
     fn hold_in(&self, store: &Path, entry: &Entry, text: &str) -> Result<(), VcsError> {
-        let parts = entry.parts();
-        let of_store = parts.iter().filter_map(Part::as_ref);
+        let pieces = entry.pieces();
+        let of_store = pieces.iter().filter_map(Piece::as_ref);
         let of_store = of_store.filter(|it| it.at.store().0 == store);
         let commits = of_store
             .flat_map(|it| [it.from.clone(), it.to.clone()])
@@ -1185,19 +1185,19 @@ impl Run<'_, '_> {
     }
 
     fn standing(&self, entry: &Entry) -> Vec<Result<Stands, String>> {
-        let parts = entry.parts();
-        let read = self.refs_read(entry, &parts);
-        let stands = parts.iter().map(|part| self.stands(part, entry, &read));
+        let pieces = entry.pieces();
+        let read = self.refs_read(entry, &pieces);
+        let stands = pieces.iter().map(|piece| self.stands(piece, entry, &read));
         stands.collect()
     }
 
     /// The refs of `entry` that stand and were to, with their logs.
-    fn refs_read<'e>(&'e self, entry: &Entry, parts: &'e [Part]) -> RefsRead<'e> {
+    fn refs_read<'e>(&'e self, entry: &Entry, pieces: &'e [Piece]) -> RefsRead<'e> {
         let now = self.writer.snapshot();
         let mut led: BTreeMap<&StoreAt, Vec<(&RefAt, &CommitId)>> = BTreeMap::new();
-        for part in parts {
-            let in_reach = || matches!(self.writer.out_of_reach(entry, part), Ok(None));
-            let Some((it, to)) = part.as_ref().and_then(|it| Some((it, it.to.as_ref()?))) else {
+        for piece in pieces {
+            let in_reach = || matches!(self.writer.out_of_reach(entry, piece), Ok(None));
+            let Some((it, to)) = piece.as_ref().and_then(|it| Some((it, it.to.as_ref()?))) else {
                 continue;
             };
             if in_reach() && matches!(now.tip(&it.at), Ok(Some(_))) {
@@ -1217,32 +1217,32 @@ impl Run<'_, '_> {
         RefsRead { now, logged }
     }
 
-    /// Where `part` is on its way, as a ref's own log tells what the run of
+    /// Where `piece` is on its way, as a ref's own log tells what the run of
     /// `entry` did to it. A log that has expired since names nobody, and then
     /// what the run moved counts as somebody else's; a branch it made and
     /// somebody deleted since stands where it did before, and is made again.
-    fn stands(&self, part: &Part, entry: &Entry, read: &RefsRead<'_>) -> Result<Stands, String> {
-        if let Some(why) = self.writer.out_of_reach(entry, part)? {
+    fn stands(&self, piece: &Piece, entry: &Entry, read: &RefsRead<'_>) -> Result<Stands, String> {
+        if let Some(why) = self.writer.out_of_reach(entry, piece)? {
             return Ok(Stands::OutOfReach(why));
         }
         let named = |stands: Result<Stands, String>| {
-            let named = |why| format!("{}: {why}", part.thing());
+            let named = |why| format!("{}: {why}", piece.thing());
             Ok(match stands {
                 Ok(Stands::Theirs(why)) => Stands::Theirs(named(why)),
                 Ok(stands) => stands,
                 Err(why) => Stands::Theirs(named(format!("it can't be read: {why}"))),
             })
         };
-        let it = match part {
-            Part::File(it) => return named(swap(it, entry.id()).stands()),
-            Part::Path(it) => return named(it.swap(entry.id()).stands()),
-            Part::Index(it) => return named(self.index_stands(it, entry.id())),
-            Part::Ref(it, _) => it,
+        let it = match piece {
+            Piece::File(it) => return named(swap(it, entry.id()).stands()),
+            Piece::Path(it) => return named(it.swap(entry.id()).stands()),
+            Piece::Index(it) => return named(self.index_stands(it, entry.id())),
+            Piece::Ref(it, _) => it,
         };
         let tip = read.now.tip_as(&it.at).map_err(|e| why_unread(&e))?;
         let logged = match read.logged.get(&it.at) {
             Some(Ok(logged)) => *logged,
-            Some(Err(why)) => return Err(format!("{} can't be read: {why}", part.thing())),
+            Some(Err(why)) => return Err(format!("{} can't be read: {why}", piece.thing())),
             // A ref that goes takes its log with it.
             None => Logged::Last,
         };
@@ -1252,8 +1252,8 @@ impl Run<'_, '_> {
             tip if tip == it.to => Stands::To {
                 ours: logged == Logged::Last,
             },
-            Some(tip) => Stands::Theirs(format!("{} was moved to {}", part.thing(), tip.short())),
-            None => Stands::Theirs(format!("{} was removed", part.thing())),
+            Some(tip) => Stands::Theirs(format!("{} was moved to {}", piece.thing(), tip.short())),
+            None => Stands::Theirs(format!("{} was removed", piece.thing())),
         })
     }
 
@@ -1266,7 +1266,7 @@ impl Run<'_, '_> {
         standing: Vec<Stands>,
     ) -> Result<Vec<Became>, String> {
         let mut told = vec![Became::AlreadySo; standing.len()];
-        let steps = self.steps(&doing.entry.parts(), way, standing, &mut told)?;
+        let steps = self.steps(&doing.entry.pieces(), way, standing, &mut told)?;
         let mut prepared = Vec::new();
         let went = self.carry_out(doing, way, steps, &mut prepared, &mut told);
         for refs in prepared {
@@ -1278,21 +1278,21 @@ impl Run<'_, '_> {
     /// What is still to be done, or why this way is closed.
     fn steps(
         &self,
-        parts: &[Part],
+        pieces: &[Piece],
         way: Way,
         standing: Vec<Stands>,
         told: &mut [Became],
     ) -> Result<Steps, String> {
-        let moved = parts
+        let moved = pieces
             .iter()
             .zip(&standing)
-            .any(|(part, stands)| part.as_ref().is_some() && stands.moved_by_us());
+            .any(|(piece, stands)| piece.as_ref().is_some() && stands.moved_by_us());
         let mut steps = Steps {
             refs_moved: moved,
             ..Steps::default()
         };
-        for (n, (part, stands)) in parts.iter().zip(standing).enumerate() {
-            let is_ref = part.as_ref().is_some();
+        for (n, (piece, stands)) in pieces.iter().zip(standing).enumerate() {
+            let is_ref = piece.as_ref().is_some();
             match (way, stands) {
                 (Way::Neither, _) => continue,
                 (Way::On, Stands::From)
@@ -1306,7 +1306,7 @@ impl Run<'_, '_> {
                     continue;
                 }
                 (Way::Back, Stands::Beyond) if is_ref => {
-                    return Err(format!("somebody went on from {}", part.thing()))
+                    return Err(format!("somebody went on from {}", piece.thing()))
                 }
                 (Way::Back, Stands::Beyond) => {
                     told[n] = Became::Left("somebody changed it since".to_owned());
@@ -1318,8 +1318,8 @@ impl Run<'_, '_> {
                     continue;
                 }
             };
-            match part.clone() {
-                Part::Ref(it, checkout) => {
+            match piece.clone() {
+                Piece::Ref(it, checkout) => {
                     let it = match way {
                         Way::On => it,
                         Way::Back | Way::Neither => it.reversed(),
@@ -1398,8 +1398,8 @@ impl Run<'_, '_> {
             Way::Back => {
                 self.in_their_checkouts(&moving)?;
                 self.move_refs(prepared, of_store, told)?;
-                for (n, part) in &steps.files {
-                    let back = self.change(part, doing.entry.id(), false);
+                for (n, piece) in &steps.files {
+                    let back = self.change(piece, doing.entry.id(), false);
                     told[*n] = back.map_or_else(Became::Left, |()| Became::Written);
                 }
                 Ok(())
@@ -1481,11 +1481,11 @@ impl Run<'_, '_> {
         Err("it was stopped".to_owned())
     }
 
-    fn change(&self, part: &Part, id: &str, on: bool) -> Result<(), String> {
-        match part {
-            Part::File(it) if on => swap(it, id).on(&self.effects),
-            Part::File(it) => swap(it, id).back(&self.effects),
-            Part::Path(it) => {
+    fn change(&self, piece: &Piece, id: &str, on: bool) -> Result<(), String> {
+        match piece {
+            Piece::File(it) if on => swap(it, id).on(&self.effects),
+            Piece::File(it) => swap(it, id).back(&self.effects),
+            Piece::Path(it) => {
                 if let Some(why) = self.writer.files.in_the_way(&it.at.checkout, &it.at.path) {
                     return Err(why);
                 }
@@ -1494,9 +1494,9 @@ impl Run<'_, '_> {
                     false => it.swap(id).back(&self.effects),
                 }
             }
-            Part::Index(it) if on => self.index_on(it, id),
-            Part::Index(it) => self.index_back(it, id),
-            Part::Ref(..) => unreachable!("the VCS moves the refs"),
+            Piece::Index(it) if on => self.index_on(it, id),
+            Piece::Index(it) => self.index_back(it, id),
+            Piece::Ref(..) => unreachable!("the VCS moves the refs"),
         }
     }
 
@@ -1505,16 +1505,16 @@ impl Run<'_, '_> {
     fn write_files(
         &self,
         doing: &mut Doing,
-        files: &[(usize, Part)],
+        files: &[(usize, Piece)],
         moved: bool,
         told: &mut [Became],
     ) -> Result<(), String> {
         let laid = self.lay_what_is_gone(&doing.entry, files);
         let mut put = Vec::new();
-        for (n, part) in files {
+        for (n, piece) in files {
             self.unless_stopped(doing, moved)?;
-            let named = |why| format!("{}: {why}", part.thing());
-            let on = |()| self.change(part, doing.entry.id(), true).map_err(named);
+            let named = |why| format!("{}: {why}", piece.thing());
+            let on = |()| self.change(piece, doing.entry.id(), true).map_err(named);
             match laid.clone().and_then(on) {
                 Ok(()) => put.push(*n),
                 Err(why) if moved => told[*n] = Became::Left(why),
@@ -1533,11 +1533,12 @@ impl Run<'_, '_> {
 
     /// Somebody may have cleaned away what a killed run had laid. The entry has
     /// every text.
-    fn lay_what_is_gone(&self, entry: &Entry, parts: &[(usize, Part)]) -> Result<(), String> {
+    fn lay_what_is_gone(&self, entry: &Entry, pieces: &[(usize, Piece)]) -> Result<(), String> {
         let id = entry.id();
         let to_lay = |it: &&OfCheckout| {
-            let of_it = |part: &Part| matches!(part, Part::Path(path) if path.at.checkout == it.at);
-            parts.iter().any(|(_, part)| of_it(part)) && !Aside::within(&it.at.0, id).is_whole()
+            let of_it =
+                |piece: &Piece| matches!(piece, Piece::Path(path) if path.at.checkout == it.at);
+            pieces.iter().any(|(_, piece)| of_it(piece)) && !Aside::within(&it.at.0, id).is_whole()
         };
         for it in entry.changes.iter().filter_map(checkout_of).filter(to_lay) {
             let aside = Aside::within(&it.at.0, id);
@@ -1555,8 +1556,8 @@ impl Run<'_, '_> {
             self.lay_checkout(it, id)?;
             self.finish(&aside)?;
         }
-        let files = parts.iter().filter_map(|(n, part)| match part {
-            Part::File(it) => Some((*n, it.clone())),
+        let files = pieces.iter().filter_map(|(n, piece)| match piece {
+            Piece::File(it) => Some((*n, it.clone())),
             _ => None,
         });
         let files: Vec<(usize, OfFile)> = files.collect();
@@ -1619,7 +1620,7 @@ impl Run<'_, '_> {
     ) -> Outcome<Ended> {
         let others_on_it = match way {
             Way::On | Way::Neither => Vec::new(),
-            Way::Back => self.others_on(&doing.entry.parts(), &became),
+            Way::Back => self.others_on(&doing.entry.pieces(), &became),
         };
         let entry = Entry {
             git: Vec::new(),
@@ -1638,10 +1639,10 @@ impl Run<'_, '_> {
         }
     }
 
-    fn others_on(&self, parts: &[Part], became: &[Became]) -> Vec<String> {
+    fn others_on(&self, pieces: &[Piece], became: &[Became]) -> Vec<String> {
         let mut taken: BTreeMap<&StoreAt, Vec<(&RefAt, &CommitId)>> = BTreeMap::new();
-        for (part, became) in parts.iter().zip(became) {
-            let (Part::Ref(it, _), Became::Written) = (part, became) else {
+        for (piece, became) in pieces.iter().zip(became) {
+            let (Piece::Ref(it, _), Became::Written) = (piece, became) else {
                 continue;
             };
             let of_store = taken.entry(it.at.store()).or_default();
@@ -1745,8 +1746,8 @@ fn claim_failed(e: ClaimError) -> String {
 /// What an entry that has ended says of itself.
 fn ended(entry: &Entry, kept: Result<StoreAt, String>) -> Ended {
     let how = entry.ended.clone().expect("only of one that has ended");
-    let parts = entry.parts();
-    let told = parts.iter().map(Part::thing).zip(how.became);
+    let pieces = entry.pieces();
+    let told = pieces.iter().map(Piece::thing).zip(how.became);
     Ended {
         id: entry.id().to_owned(),
         verb: entry.verb.clone(),

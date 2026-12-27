@@ -4,7 +4,7 @@
 mod tests {
     use super::super::*;
     use crate::writer::entry::{DIR as ENTRIES, VERSION};
-    use crate::writer::{ByWord, Kept, Part, Stays};
+    use crate::writer::{ByWord, Kept, Piece, Stays};
 
     type Entry = serde_json::Value;
 
@@ -88,12 +88,12 @@ mod tests {
             let weave = &case.weave;
             let (id, stands) = (id_of(weave), all_that_stands(weave));
             let stuck = weave.next(&weave.writer()).this.unwrap_err().to_string();
-            let parts = weave.writer().open().unwrap().entries[0].parts();
+            let pieces = weave.writer().open().unwrap().entries[0].pieces();
             let ended = stays(weave.writer().end_by_word(&id).unwrap());
             assert_eq!(all_that_stands(weave), stands);
 
             let told = &ended.was.as_ref().unwrap().told;
-            let things: Vec<Thing> = parts.iter().map(Part::thing).collect();
+            let things: Vec<Thing> = pieces.iter().map(Piece::thing).collect();
             assert!(things.len() > case.changes.len());
             assert!(told.iter().map(|told| &told.thing).eq(&things));
             let left = |change: &Change| {
@@ -108,16 +108,16 @@ mod tests {
                     "{change}: {side:?}"
                 );
             }
-            let is_left = |part: &&Part| {
-                let told = told.iter().find(|told| told.thing == part.thing());
+            let is_left = |piece: &&Piece| {
+                let told = told.iter().find(|told| told.thing == piece.thing());
                 matches!(told.unwrap().became, Became::Left(_))
             };
             for said in [stuck, ended.to_string()] {
                 assert!(said.contains(&id), "{said}");
-                for part in parts.iter().filter(is_left) {
-                    let (from, to) = part.sides();
+                for piece in pieces.iter().filter(is_left) {
+                    let (from, to) = piece.sides();
                     let was_to = format!("it was to go from {from} to {to}");
-                    assert!(said.contains(&part.thing().to_string()), "{said}");
+                    assert!(said.contains(&piece.thing().to_string()), "{said}");
                     assert!(said.contains(&was_to), "{said}");
                 }
                 assert!(

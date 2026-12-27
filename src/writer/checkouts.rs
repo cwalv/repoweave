@@ -100,8 +100,8 @@ impl OfIndex {
     }
 }
 
-/// The parts of `it` in the order they change: what goes makes room.
-pub(super) fn parts_of(it: &OfCheckout, on_disk: &OnDisk) -> (Vec<OfPath>, OfIndex) {
+/// The pieces of `it` in the order they change: what goes makes room.
+pub(super) fn pieces_of(it: &OfCheckout, on_disk: &OnDisk) -> (Vec<OfPath>, OfIndex) {
     let path = |(path, sides): (&String, &[Option<Seen>; 2])| OfPath {
         at: PathAt {
             checkout: it.at.clone(),
@@ -191,7 +191,7 @@ impl Run<'_, '_> {
     /// The new indexes, each made of the one that stands and is held.
     pub(super) fn make_indexes(&self, laid: &Laid, on_disk: &[OnDisk]) -> Result<(), String> {
         for (it, on_disk) in laid.checkouts.iter().zip(on_disk) {
-            self.make_index(&parts_of(it, on_disk).1, &laid.id)?;
+            self.make_index(&pieces_of(it, on_disk).1, &laid.id)?;
         }
         Ok(())
     }
