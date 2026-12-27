@@ -6,13 +6,14 @@ use super::checkouts::OnDisk;
 use super::disk::FileSeen;
 use super::{Became, Way};
 use crate::plan::afterwards::{Act, AtRemote, Does, Sent, Tool};
-use crate::plan::{Between, Change, Content, FileAt, OfCheckout, OfFile};
+use crate::plan::part::{FileThen, OfPart, PartAt};
+use crate::plan::{Between, Bytes, Change, Content, FileAt, OfCheckout, OfFile};
 use crate::state_file::OwnFile;
 use crate::vcs::{
     BackupName, CommitId, Place, Process, RawRefName, RemoteHandle, RestorePointMark,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt};
-use crate::whose::change::{RemoteBranchAt, RootAt, StoreAt};
+use crate::whose::change::{ConfigAt, LineAt, RemoteBranchAt, RootAt, StoreAt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -195,6 +196,20 @@ enum Spelled {
         to: CommitId,
         paths: BTreeMap<String, [Place; 2]>,
     },
+    Config {
+        store: PathBuf,
+        key: String,
+        from: Vec<Bytes>,
+        to: Vec<Bytes>,
+        file: FileThen,
+    },
+    Excluded {
+        store: PathBuf,
+        line: String,
+        from: Vec<Bytes>,
+        to: Vec<Bytes>,
+        file: FileThen,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,6 +269,25 @@ impl From<Change> for Spelled {
                     to: branch.to,
                     paths,
                 }
+            }
+            Change::Part(OfPart { sides, file }) => {
+                let (from, to) = (sides.from, sides.to);
+                return match sides.at {
+                    PartAt::Config(ConfigAt { store, key }) => Self::Config {
+                        store: store.0,
+                        key,
+                        from,
+                        to,
+                        file,
+                    },
+                    PartAt::Excluded(LineAt { store, line }) => Self::Excluded {
+                        store: store.0,
+                        line,
+                        from,
+                        to,
+                        file,
+                    },
+                };
             }
             Change::Ref(it) => it,
         };
@@ -318,6 +352,30 @@ impl From<Spelled> for Change {
                     branch: Between { at, from, to },
                     paths,
                 });
+            }
+            Spelled::Config {
+                store,
+                key,
+                from,
+                to,
+                file,
+            } => {
+                let store = StoreAt(store);
+                let at = PartAt::Config(ConfigAt { store, key });
+                let sides = Between { at, from, to };
+                return Self::Part(OfPart { sides, file });
+            }
+            Spelled::Excluded {
+                store,
+                line,
+                from,
+                to,
+                file,
+            } => {
+                let store = StoreAt(store);
+                let at = PartAt::Excluded(LineAt { store, line });
+                let sides = Between { at, from, to };
+                return Self::Part(OfPart { sides, file });
             }
             Spelled::Branch {
                 store,
@@ -523,6 +581,11 @@ impl Entry {
                 it.at.0 = spelled(it.at.0);
                 it.branch.at.store.0 = spelled(it.branch.at.store.0);
                 Change::Checkout(it)
+            }
+            Change::Part(mut it) => {
+                let store = StoreAt(spelled(it.sides.at.store().0.clone()));
+                it.sides.at = it.sides.at.in_store(store);
+                Change::Part(it)
             }
             Change::Ref(it) => {
                 let store = StoreAt(spelled(it.at.store().0.clone()));
@@ -778,7 +841,7 @@ pub(super) fn new_id(now_ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::{reversed, Bytes};
+    use crate::plan::reversed;
     use crate::state_file::StateFile;
 
     fn id(of: char) -> Option<CommitId> {
@@ -836,6 +899,22 @@ mod tests {
         ] {
             let sides = Between { at, from, to };
             changes.push(Change::File(OfFile { sides, mode }));
+        }
+        let store = || StoreAt(PathBuf::from("/weave/a/.git"));
+        for at in [
+            PartAt::Config(ConfigAt {
+                store: store(),
+                key: "a.b".to_owned(),
+            }),
+            PartAt::Excluded(LineAt {
+                store: store(),
+                line: "b".to_owned(),
+            }),
+        ] {
+            let (from, to) = (Vec::new(), vec![Bytes(b"b".to_vec()), Bytes(vec![0xff])]);
+            let sides = Between { at, from, to };
+            let file = FileThen::WasNone;
+            changes.push(Change::Part(OfPart { sides, file }));
         }
         Entry {
             head: Head {
@@ -930,6 +1009,7 @@ mod tests {
             Change::Ref(it) => it.at.store().0 == there,
             Change::File(it) => it.sides.at.path().parent() == Some(moved),
             Change::Checkout(it) => it.branch.at.store.0 == there,
+            Change::Part(it) => it.sides.at.store().0 == there,
         }));
         assert!(read.afterwards.iter().all(|act| match &act.does {
             Does::Tool(tool) => tool.dir == moved.join("web"),

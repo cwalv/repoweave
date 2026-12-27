@@ -3,17 +3,19 @@
 //! prints and compares, and one in which nothing is open reverses.
 
 pub mod afterwards;
+pub mod part;
 pub mod snapshot;
 
 use crate::path_spelling::native_relative;
 use crate::state_file::OwnFile;
 use crate::vcs::{CommitId, Files, Paths, Place, Places, Stages, Stands, Tracked, TreeId};
 use crate::whose::change::{
-    BranchAt, CheckoutAt, EntryAt, PathAt, RecordAt, RefAt, RegionAt, RemoteBranchAt, StoreAt,
-    Thing,
+    BranchAt, CheckoutAt, ConfigAt, EntryAt, LineAt, PathAt, RecordAt, RefAt, RegionAt,
+    RemoteBranchAt, StoreAt, Thing,
 };
 use crate::whose::facts::Unread;
 use afterwards::{Act, Afterwards, AtRemote, Does, Ground, Sent, Tool};
+use part::{OfPart, PartAt};
 use serde::{Deserialize, Serialize};
 use snapshot::{After, Relied, Snapshot};
 use std::collections::{BTreeMap, BTreeSet};
@@ -160,6 +162,7 @@ pub enum Change<C = CommitId> {
     Ref(Between<RefAt, Option<C>>),
     File(OfFile),
     Checkout(OfCheckout<C>),
+    Part(OfPart),
 }
 
 /// A checkout that stays on its branch, which moves with its files and index.
@@ -368,6 +371,7 @@ impl<C> Change<C> {
             Self::Ref(it) => Thing::Ref(it.at.clone()),
             Self::File(it) => it.sides.at.thing(),
             Self::Checkout(it) => Thing::Checkout(it.at.clone()),
+            Self::Part(it) => it.sides.at.thing(),
         }
     }
 }
@@ -400,6 +404,10 @@ impl<C: LeadsTo> Change<C> {
                 let at = one.at;
                 (!stays).then_some(Self::Checkout(OfCheckout { at, branch, paths }))
             }
+            (Self::Part(OfPart { sides, file }), Self::Part(next)) => {
+                let sides = joined(sides, next.sides.to);
+                sides.map(|sides| Self::Part(OfPart { sides, file }))
+            }
             (_, next) => Some(next),
         }
     }
@@ -411,6 +419,10 @@ impl Change {
             Self::Ref(it) => Self::Ref(it.reversed()),
             Self::File(it) => Self::File(it.reversed()),
             Self::Checkout(it) => Self::Checkout(it.reversed()),
+            Self::Part(OfPart { sides, file }) => Self::Part(OfPart {
+                sides: sides.reversed(),
+                file,
+            }),
         }
     }
 }
@@ -499,6 +511,7 @@ enum Leads<C> {
     Ref(RefAt, Option<C>),
     File(FileAt, Option<Content>),
     Checkout(CheckoutAt, BranchAt, C, Otherwise),
+    Part(PartAt, Vec<Bytes>),
 }
 
 /// An act without where the branch it is of stands.
@@ -552,6 +565,18 @@ impl<C: LeadsTo> Draft<C> {
         otherwise: Otherwise,
     ) {
         self.leads.push(Leads::Checkout(at, branch, to, otherwise));
+    }
+
+    /// Have the key say `to` in the store's own config, one value after the
+    /// other, and nothing where that is empty. What a file it includes says, or
+    /// a checkout's own config, stays and may still be what git goes by.
+    pub fn sets(&mut self, at: ConfigAt, to: Vec<Bytes>) {
+        self.leads.push(Leads::Part(PartAt::Config(at), to));
+    }
+
+    pub fn excludes(&mut self, at: LineAt, stands: bool) {
+        let to = part::line_where(stands, &at.line);
+        self.leads.push(Leads::Part(PartAt::Excluded(at), to));
     }
 }
 
@@ -639,6 +664,7 @@ fn following<C: LeadsTo>(
     let mut changes = Vec::new();
     let (mut refs, mut files) = (BTreeSet::new(), BTreeSet::new());
     let mut led = BTreeSet::new();
+    let (mut parts, mut with_parts) = (BTreeSet::new(), BTreeSet::new());
     for leads in draft.leads {
         let (change, stays) = match leads {
             Leads::Ref(at, to) => {
@@ -663,13 +689,26 @@ fn following<C: LeadsTo>(
                 let stays = it.branch.from == it.branch.to;
                 (Change::Checkout(it), stays)
             }
+            Leads::Part(at, to) => {
+                let at = at.named();
+                let from = asking.part_of(&at)?;
+                let stays = from == to;
+                let file = asking.file_then(&at);
+                let sides = Between { at, from, to };
+                (Change::Part(OfPart { sides, file }), stays)
+            }
         };
         let is_the_first = match &change {
             Change::Ref(it) => refs.insert(it.at.clone()),
             Change::File(it) => files.insert(snapshot::place_of(&it.sides.at.path())),
             Change::Checkout(it) => refs.insert(RefAt::Branch(it.branch.at.clone())),
+            Change::Part(it) => {
+                with_parts.insert(it.sides.at.file());
+                parts.insert(it.sides.at.clone())
+            }
         };
         let thing = change.thing();
+        let is_the_first = is_the_first && files.is_disjoint(&with_parts);
         if !is_the_first {
             return Ok(Planned::Refused(format!("{thing} was given two ends")));
         }
@@ -957,7 +996,7 @@ fn clash<C: LeadsTo>(
                     return Ok(Some(why));
                 }
             }
-            Change::File(_) => {}
+            Change::File(_) | Change::Part(_) => {}
         }
     }
     let goes = refs.iter().filter(|(_, it)| it.to.is_none());
@@ -994,7 +1033,7 @@ pub fn taking_back(
         match change {
             Change::Ref(it) => drop(asking.in_use(&it.at)?),
             Change::Checkout(it) => drop(asking.in_use(&RefAt::Branch(it.branch.at.clone()))?),
-            Change::File(_) => {}
+            Change::File(_) | Change::Part(_) => {}
         }
     }
     let as_it_led = changes.iter().flat_map(Relied::where_it_leads);
@@ -1140,6 +1179,7 @@ impl Plan<Commit> {
                     Ok(it) => Change::Checkout(it),
                     Err(why) => return Ok(Planned::Refused(why)),
                 },
+                Change::Part(it) => Change::Part(it),
             });
         }
         let relies_on = self.relies_on.into_iter();
@@ -1230,6 +1270,14 @@ fn side(of: Option<&impl fmt::Display>) -> String {
     of.map_or_else(|| "nothing".to_owned(), ToString::to_string)
 }
 
+fn texts(of: &[Bytes]) -> String {
+    let said: Vec<_> = of.iter().map(ToString::to_string).collect();
+    match said.is_empty() {
+        true => "nothing".to_owned(),
+        false => said.join(", "),
+    }
+}
+
 impl<C: LeadsTo> Change<C> {
     /// Where it comes from and where it leads, as they are printed.
     pub(crate) fn sides(&self) -> (String, String) {
@@ -1266,6 +1314,7 @@ impl<C: LeadsTo> Change<C> {
                 let (at, paths) = (&it.branch.at.branch, it.paths.len());
                 (from, format!("{to}, on {at}, with {paths} paths"))
             }
+            Self::Part(it) => (texts(&it.sides.from), texts(&it.sides.to)),
         }
     }
 }

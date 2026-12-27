@@ -146,12 +146,12 @@ pub(super) fn finish_aside(_: &Numbered, old: &Path) -> std::io::Result<()> {
 }
 
 /// What is still in it stays, and the folder with that.
-pub(super) fn remove_aside(_: &Numbered, dir: &Path, folders: [&Path; 2]) {
+pub(super) fn remove_aside(_: &Numbered, dir: &Path, folders: [&Path; 3]) {
     let emptied = folders.map(|folder| {
         remove_empty_below(folder);
         std::fs::remove_dir(folder).is_ok() || !folder.is_dir()
     });
-    if emptied == [true, true] {
+    if emptied == [true; 3] {
         let _ = std::fs::remove_file(dir.join(IGNORES));
         let _ = std::fs::remove_dir(dir);
     }
@@ -166,8 +166,8 @@ fn remove_empty_below(folder: &Path) {
     }
 }
 
-pub(super) fn sweep_aside(_: &Numbered, new: &Path) -> std::io::Result<()> {
-    match std::fs::remove_dir_all(new) {
+pub(super) fn sweep_aside(_: &Numbered, laid: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(laid) {
         Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
@@ -246,6 +246,45 @@ pub(super) fn take_from(_: &Numbered, at: &Path, aside: &Path, root: &Path) -> s
     Ok(())
 }
 
+pub(super) fn with_end(file: &Path, end: &str) -> PathBuf {
+    let mut name = file.as_os_str().to_os_string();
+    name.push(end);
+    name.into()
+}
+
+/// Lay `text` at `was`, and once more at `new` to be changed there. Nobody else
+/// reads either, and a new file nobody has written in is as open as any.
+pub(super) fn lay_copy(
+    by: &Numbered,
+    was: &Path,
+    new: &Path,
+    text: Option<&[u8]>,
+) -> std::io::Result<()> {
+    clear_copies(by, was, new)?;
+    let folder = was.parent().unwrap_or(Path::new(""));
+    match std::fs::create_dir(folder) {
+        Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    write_own(was, text.unwrap_or_default())?;
+    match text {
+        Some(text) => write_own(new, text),
+        None => std::fs::write(new, ""),
+    }
+}
+
+/// With what a git that was killed left at `new`, and a run at `was`.
+pub(super) fn clear_copies(_: &Numbered, was: &Path, new: &Path) -> std::io::Result<()> {
+    for file in [was, new] {
+        for file in [file, &with_end(file, ".lock"), &with_end(file, ".old")] {
+            if exists(file)? {
+                durable_file::remove_named(file)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// [`put`] of a file with the mode it has, in the folders it needs.
 pub(super) fn put_into(_: &Numbered, aside: &Path, at: &Path) -> Result<(), String> {
     let folder = at.parent().unwrap_or(Path::new("."));
@@ -298,6 +337,63 @@ fn is_program(meta: &std::fs::Metadata) -> bool {
 #[cfg(not(unix))]
 fn is_program(_: &std::fs::Metadata) -> bool {
     false
+}
+
+fn write_own(at: &Path, text: &[u8]) -> std::io::Result<()> {
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    open.open(at)?.write_all(text)
+}
+
+pub(super) fn write_copy(_: &Numbered, new: &Path, text: &[u8]) -> std::io::Result<()> {
+    std::fs::write(new, text)
+}
+
+pub(super) fn sync_copy(_: &Numbered, new: &Path) -> std::io::Result<()> {
+    durable_file::sync_file(&std::fs::OpenOptions::new().append(true).open(new)?)?;
+    sync_folder_of(new)
+}
+
+pub(super) fn lay_lock(_: &Numbered, laid: &Path, says: &[u8]) -> std::io::Result<()> {
+    if exists(laid)? {
+        durable_file::remove_named(laid)?;
+    }
+    write_own(laid, says)
+}
+
+/// Move what stands at `at` to `aside`, over what lies there. Where nothing
+/// stands an empty text says so.
+pub(super) fn take_over(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()> {
+    match exists(at)? {
+        true => durable_file::rename_over(at, aside)?,
+        false => {
+            if exists(aside)? {
+                durable_file::remove_named(aside)?;
+            }
+            write_own(aside, b"")?;
+        }
+    }
+    sync_folder_of(aside)?;
+    sync_folder_of(at)
+}
+
+/// Lay a copy of what stands at `at` aside, over what lies there. `was` is where
+/// it's made.
+pub(super) fn keep_over(_: &Numbered, at: &Path, was: &Path, aside: &Path) -> std::io::Result<()> {
+    let made = with_end(was, ".old");
+    copy_own(at, &made)?;
+    durable_file::rename_over(&made, aside)?;
+    sync_folder_of(aside)
+}
+
+fn copy_own(at: &Path, to: &Path) -> std::io::Result<()> {
+    if exists(to)? {
+        durable_file::remove_named(to)?;
+    }
+    std::fs::copy(at, to)?;
+    durable_file::sync_file(&std::fs::OpenOptions::new().append(true).open(to)?)
 }
 
 /// Lay a copy of what stands at `at` aside, with the time it was written: git

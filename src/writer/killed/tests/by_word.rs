@@ -485,7 +485,7 @@ mod tests {
                 let taken = |case: &Case| {
                     let sides = case.changes.iter().zip(case.sides());
                     let mut between = sides.filter(|(change, side)| {
-                        is_a_persons(change) && matches!(side, Side::Neither(None))
+                        has_a_third_side(change) && matches!(side, Side::Neither(None))
                     });
                     between.next().map(|(change, _)| change.clone())
                 };
@@ -526,7 +526,7 @@ mod tests {
             let is_between = |case: &Case| {
                 let mut sides = case.changes.iter().zip(case.sides());
                 sides.any(|(change, side)| {
-                    is_a_persons(change) && matches!(side, Side::Neither(None))
+                    has_a_third_side(change) && matches!(side, Side::Neither(None))
                 })
             };
             let (_dir, case) = killed_where(template, &all(), Dies::Rwv, is_between);

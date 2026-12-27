@@ -3,18 +3,23 @@
 
 #[cfg(test)]
 pub(crate) mod sample {
-    use crate::git::{checkouts, git_command_in_test, git_vcs, ref_writes, remote_writes};
+    use crate::git::{
+        checkouts, config_file, git_command_in_test, git_vcs, ref_writes, remote_writes,
+    };
     use crate::naming::{ProjectName, WorkweaveName};
     #[cfg(unix)]
     use crate::path_spelling::CanonicalPath;
     use crate::plan::afterwards::{Act, Does, Ground, Sent, Tool};
+    use crate::plan::part::{OfPart, PartAt};
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{
-        planned, Bytes, Change, Content, Draft, FileAt, LeadsTo, OfCheckout, Plan, Planned,
+        planned, Between, Bytes, Change, Content, Draft, FileAt, LeadsTo, OfCheckout, Plan, Planned,
     };
     use crate::state_file::StateFile;
     use crate::vcs::{CommitId, Place, RawRefName, RemoteHandle, Tracked, Vcs};
-    use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, RemoteBranchAt, StoreAt};
+    use crate::whose::change::{
+        BranchAt, CheckoutAt, ConfigAt, LineAt, PathAt, RefAt, RemoteBranchAt, StoreAt,
+    };
     use crate::workspace::{WorkspaceContext, WorkweaveMarker};
     use crate::writer::effects::{Unwatched, Watch};
     use crate::writer::entry;
@@ -27,7 +32,7 @@ pub(crate) mod sample {
     /// every test that goes through the kinds takes it in by that. `of` doesn't
     /// compile for one that has none.
     macro_rules! kinds {
-        ($kinds:ident of $thing:ident: $($kind:ident),*) => {
+        ($kinds:ident of $thing:ident: $($kind:ident: $change:pat),* $(,)?) => {
             #[derive(Debug, Clone, Copy, PartialEq, Eq)]
             pub(crate) enum $kinds { $($kind),* }
 
@@ -36,13 +41,20 @@ pub(crate) mod sample {
 
                 #[cfg(unix)]
                 pub(crate) fn of<C>(it: &$thing<C>) -> $kinds {
-                    match it { $($thing::$kind(_) => $kinds::$kind),* }
+                    match it { $($change => $kinds::$kind),* }
                 }
             }
         };
     }
-    kinds!(Kind of Change: Ref, File, Checkout);
-    kinds!(ActKind of Does: Tool, Remote);
+    kinds!(
+        Kind of Change:
+        Ref: Change::Ref(_),
+        File: Change::File(_),
+        Checkout: Change::Checkout(_),
+        Config: Change::Part(OfPart { sides: Between { at: PartAt::Config(_), .. }, .. }),
+        Excluded: Change::Part(OfPart { sides: Between { at: PartAt::Excluded(_), .. }, .. }),
+    );
+    kinds!(ActKind of Does: Tool: Does::Tool(_), Remote: Does::Remote(_));
 
     pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
         let out = git_command_in_test()
@@ -134,6 +146,14 @@ pub(crate) mod sample {
             std::fs::write(weave.note("goes"), "was here").unwrap();
             #[cfg(unix)]
             std::os::unix::fs::symlink("changes", weave.note("link")).unwrap();
+            for (key, value) in [("changes", "old"), ("goes", "was here")] {
+                git(
+                    &weave.dir.join("a"),
+                    &["config", &format!("rwv.{key}"), value],
+                );
+            }
+            std::fs::create_dir(weave.store("b").0.join("info")).unwrap();
+            std::fs::write(weave.excluded("b"), "goes/\nstays/").unwrap();
             weave.mark();
             weave
         }
@@ -322,6 +342,34 @@ pub(crate) mod sample {
             StoreAt(self.dir.join(clone).join(".git"))
         }
 
+        /// `a` was cloned from a template that has no such file.
+        pub(crate) fn excluded(&self, clone: &str) -> PathBuf {
+            self.store(clone).0.join("info/exclude")
+        }
+
+        pub(crate) fn key(&self, clone: &str, name: &str) -> ConfigAt {
+            ConfigAt {
+                store: self.store(clone),
+                key: format!("rwv.{name}"),
+            }
+        }
+
+        pub(crate) fn line(&self, clone: &str, line: &str) -> LineAt {
+            LineAt {
+                store: self.store(clone),
+                line: line.to_owned(),
+            }
+        }
+
+        /// Every value git itself finds.
+        pub(crate) fn values(&self, clone: &str, key: &str) -> Vec<String> {
+            let args = ["config", "--local", "--get-all", key];
+            let mut git = git_command_in_test();
+            let out = git.args(args).current_dir(self.dir.join(clone)).output();
+            let said = String::from_utf8(out.unwrap().stdout).unwrap();
+            said.lines().map(str::to_owned).collect()
+        }
+
         pub(crate) fn branch(&self, clone: &str, name: &str) -> RefAt {
             RefAt::Branch(BranchAt {
                 store: self.store(clone),
@@ -481,6 +529,18 @@ pub(crate) mod sample {
                         let after = self.commit("a", "after");
                         draft.brings(self.member(), self.members_branch(), after);
                     }
+                    Kind::Config => {
+                        let value = |text: &str| Bytes(text.as_bytes().to_vec());
+                        draft.sets(self.key("a", "changes"), vec![value("new")]);
+                        draft.sets(self.key("a", "made"), vec![value("-one"), value("two")]);
+                        draft.sets(self.key("a", "goes"), Vec::new());
+                        draft.sets(self.key("b", "made"), vec![value("made")]);
+                    }
+                    Kind::Excluded => {
+                        draft.excludes(self.line("a", "made/"), true);
+                        draft.excludes(self.line("b", "made/"), true);
+                        draft.excludes(self.line("b", "goes/"), false);
+                    }
                 }
             }
         }
@@ -564,7 +624,7 @@ pub(crate) mod sample {
         }
 
         /// Have a person's work stand where `change` is of, if git lets them and
-        /// they'd write there at all.
+        /// they'd write there at all. A line has no third side.
         pub(crate) fn disturb(&self, change: &Change) -> bool {
             match change {
                 Change::Ref(it) => {
@@ -591,6 +651,15 @@ pub(crate) mod sample {
                     std::fs::write(it.at.0.join("changes"), "a person's").unwrap();
                     true
                 }
+                Change::Part(it) => match &it.sides.at {
+                    PartAt::Config(at) => {
+                        let args = ["config", "--replace-all", &at.key, "a person's"];
+                        let mut git = git_command_in_test();
+                        let out = git.args(args).current_dir(&at.store.0).output();
+                        out.unwrap().status.success()
+                    }
+                    PartAt::Excluded(_) => false,
+                },
             }
         }
 
@@ -627,6 +696,25 @@ pub(crate) mod sample {
                         (said(&now), said(&it.sides.from), said(&it.sides.to))
                     }
                     Change::Checkout(it) => return self.checkout_stands(it),
+                    Change::Part(it) => {
+                        let clone = it.sides.at.store().0.parent().unwrap();
+                        let clone = clone.file_name().unwrap().to_str().unwrap();
+                        let now = match &it.sides.at {
+                            PartAt::Config(at) => self.values(clone, &at.key),
+                            PartAt::Excluded(at) => {
+                                let text = std::fs::read_to_string(self.excluded(clone));
+                                let text = text.unwrap_or_default();
+                                let lines = text.lines().filter(|line| *line == at.line);
+                                lines.map(str::to_owned).collect()
+                            }
+                        };
+                        let said = |of: &Vec<Bytes>| {
+                            let text = |one: &Bytes| String::from_utf8(one.0.clone()).unwrap();
+                            Some(format!("{:?}", of.iter().map(text).collect::<Vec<_>>()))
+                        };
+                        let now = Some(format!("{now:?}"));
+                        (now, said(&it.sides.from), said(&it.sides.to))
+                    }
                 };
                 match now {
                     now if now == from => Side::From,
@@ -651,6 +739,7 @@ pub(crate) mod sample {
                 refs: ref_writes(),
                 remotes: remote_writes(),
                 files: checkouts(),
+                config: config_file(),
                 watch,
                 stopped: &|| false,
             }
@@ -697,6 +786,11 @@ pub(crate) mod sample {
                         false => one,
                     };
                     draft.moves(self.branch(clone, "next"), Some(to));
+                    let has = self.values(clone, "rwv.next").concat() + "+";
+                    draft.sets(self.key(clone, "next"), vec![Bytes(has.into_bytes())]);
+                    let excluded = std::fs::read_to_string(self.excluded(clone));
+                    let stands = excluded.is_ok_and(|text| text.contains("next/"));
+                    draft.excludes(self.line(clone, "next/"), !stands);
                 }
                 let own = StateFile::OwnedDigests.in_dir(&self.seat());
                 let own = FileAt::Own(own.only_rwv_writes().unwrap());
@@ -773,15 +867,11 @@ pub(crate) mod sample {
         /// The folders aside, wherever a sample has a file.
         pub(crate) fn asides(&self) -> Vec<PathBuf> {
             let record = self.store("a").0.join("worktrees/member");
-            let b = self.dir.join("b");
-            let folders = [
-                self.dir.join("notes"),
-                self.seat(),
-                self.member().0,
-                record,
-                b.join(".git"),
-                b,
-            ];
+            let mut folders = vec![self.dir.join("notes"), self.seat(), self.member().0, record];
+            for clone in ["a", "b"] {
+                let store = self.store(clone).0;
+                folders.extend([self.dir.join(clone), store.join("info"), store]);
+            }
             let all = folders.iter().flat_map(std::fs::read_dir).flatten();
             let mut all: Vec<_> = all.map(|entry| entry.unwrap().path()).collect();
             all.retain(|at| {
@@ -801,6 +891,7 @@ pub(crate) mod sample {
         #[cfg(unix)]
         pub(crate) fn left_by_git(&self) -> Vec<PathBuf> {
             let mut files = below(&self.dir);
+            files.retain(|file| !is_a_lock_of_ours(file));
             files.retain(|file| {
                 file.extension().is_some_and(|e| e == "lock") && !is_ours(file)
                     || file
@@ -819,6 +910,7 @@ pub(crate) mod sample {
                     || name.contains(".tmp.")
                     || name.ends_with(".running")
                     || is_ours(file)
+                    || is_a_lock_of_ours(file)
             });
             files.extend(self.entry_files());
             files.extend(self.asides());
@@ -829,6 +921,11 @@ pub(crate) mod sample {
     fn is_ours(lock: &Path) -> bool {
         lock.extension().is_some_and(|e| e == "lock")
             && std::fs::read(lock).is_ok_and(|text| text.starts_with(b"rwv "))
+    }
+
+    fn is_a_lock_of_ours(file: &Path) -> bool {
+        file.extension().is_some_and(|e| e == "lock")
+            && std::fs::read_to_string(file).is_ok_and(|says| entry::is_id(says.trim_end()))
     }
 
     fn name_of(at: &RefAt) -> String {

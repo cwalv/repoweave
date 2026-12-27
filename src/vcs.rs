@@ -20,6 +20,7 @@ mod backup_read;
 mod bring;
 mod capability;
 mod checkouts;
+mod config_file;
 mod handle;
 mod history;
 mod integrate;
@@ -53,6 +54,7 @@ pub use checkouts::{
     Files, MakesCommits, Paths, Place, Places, ReadsCheckouts, Stages, Stand, Stands, ToMake,
     Tracked, WritesCheckouts,
 };
+pub use config_file::ConfigFile;
 pub use handle::{Checkout, CheckoutOps, Identity, Staging, Store, StoreId, StoreOps};
 pub use history::{
     Annotation, CommitInfo, ContentAt, History, Range, Relation, Spelled, SpelledBy,

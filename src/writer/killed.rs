@@ -16,6 +16,7 @@ mod tests {
     mod by_word;
     mod quick;
 
+    use crate::plan::part::{OfPart, PartAt};
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{
         planned, Change, Draft, FileAt, ForThePerson, Lack, Otherwise, Plan, Planned,
@@ -357,7 +358,7 @@ mod tests {
                     continue;
                 }
                 let is_between = match (change, &side) {
-                    (Change::File(it), Side::Neither(None)) if is_a_persons(change) => {
+                    (Change::File(it), Side::Neither(None)) if has_a_third_side(change) => {
                         let at = it.sides.at.path();
                         let name = at.file_name().unwrap();
                         let lies = |of: &str| {
@@ -385,7 +386,8 @@ mod tests {
         /// The one folder that lies beside the notes.
         fn aside(&self) -> PathBuf {
             let mut asides = self.weave.asides();
-            asides.retain(|at| at.parent() == Some(&self.weave.dir.join("notes")));
+            let notes = self.weave.dir.join("notes");
+            asides.retain(|at| at.parent() == Some(&notes));
             assert_eq!(asides.len(), 1, "{asides:?}");
             asides.remove(0)
         }
@@ -496,8 +498,12 @@ mod tests {
         }
     }
 
-    fn is_a_persons(change: &Change) -> bool {
-        !matches!(change, Change::File(it) if matches!(it.sides.at, FileAt::Own(_)))
+    /// A person can bring it to where neither the run nor nobody does.
+    fn has_a_third_side(change: &Change) -> bool {
+        match change {
+            Change::File(it) => !matches!(it.sides.at, FileAt::Own(_)),
+            _ => Kind::of(change) != Kind::Excluded,
+        }
     }
 
     /// The first case of `plan` that a kill leaves as `is_it` wants it, with no
@@ -759,8 +765,10 @@ mod tests {
 
     /// The place in the sample of one change of each kind.
     fn one_of_each_kind(changes: &[Change]) -> Vec<usize> {
-        let first = |kind| changes.iter().position(|change| Kind::of(change) == kind);
-        Kind::ALL.iter().map(|kind| first(*kind).unwrap()).collect()
+        let is_of =
+            |kind| move |change: &Change| Kind::of(change) == kind && has_a_third_side(change);
+        let first = |kind: &Kind| changes.iter().position(is_of(*kind));
+        Kind::ALL.iter().filter_map(first).collect()
     }
 
     /// What a person put at the change `theirs` stands, and all the rest is on one
@@ -774,6 +782,23 @@ mod tests {
             sides.iter().all(|side| *side == expected),
             "{at}: {sides:?}"
         );
+    }
+
+    /// By an editor, which heeds no lock.
+    fn edited(case: &Case, change: &Change) -> bool {
+        let Change::Part(OfPart { sides, .. }) = change else {
+            return false;
+        };
+        let PartAt::Config(at) = &sides.at else {
+            return false;
+        };
+        let theirs = case.dir.join("edited");
+        std::fs::copy(sides.at.file(), &theirs).unwrap();
+        let file = theirs.to_str().unwrap();
+        let set = ["config", "--file", file, "--replace-all", &at.key];
+        git(&case.dir, &[&set[..], &["a person's"]].concat());
+        std::fs::rename(theirs, sides.at.file()).unwrap();
+        true
     }
 
     /// A person at work once rwv and its git are gone. Answers whether the next
@@ -796,12 +821,13 @@ mod tests {
             Change::Checkout(it) => was_put(&it.at.0),
             _ => false,
         };
-        assert!(case.weave.disturb(&case.changes[theirs]), "{at}");
+        let change = &case.changes[theirs];
+        assert!(case.weave.disturb(change) || edited(case, change), "{at}");
         match &case.changes[theirs] {
             _ if through => true,
             Change::Ref(it) => sides[theirs] == Side::To && it.to.is_some(),
             Change::Checkout(_) => moved || was_put,
-            Change::File(_) => moved || sides[theirs] == Side::To,
+            Change::File(_) | Change::Part(_) => moved || sides[theirs] == Side::To,
         }
     }
 
@@ -810,7 +836,7 @@ mod tests {
         in_files(|template| {
             let plan = template.plan_of_all(Kind::ALL);
             let changes = plan.changes().iter().enumerate();
-            let each = changes.filter(|(_, change)| is_a_persons(change));
+            let each = changes.filter(|(_, change)| has_a_third_side(change));
             let each = each.map(|(n, _)| n).collect();
             let undone = one_of_each_kind(plan.changes());
             for (deed, of) in [(Deed::Write, each), (Deed::Undo, undone)] {
@@ -835,6 +861,43 @@ mod tests {
                     });
                 }
             }
+        });
+    }
+
+    /// In each file of which the run writes a part.
+    #[test]
+    fn what_a_person_wrote_beside_it_since_the_kill_stays() {
+        let kinds = [Kind::Ref, Kind::Config, Kind::Excluded];
+        storages(|template| {
+            let stopped = until_through(|n| {
+                let dir = crate::tempdir().unwrap();
+                let case = Case::new(template, dir.path(), &kinds, Dies::Rwv);
+                if !case.killed(Deed::Write, n) {
+                    return false;
+                }
+                let at = format!("effect {n}");
+                let config = case.weave.store("a").0.join("config");
+                let mut text = std::fs::read_to_string(&config).unwrap();
+                text.push_str("[person]\n\tk = v ; theirs\n");
+                std::fs::write(&config, &text).unwrap();
+                let excluded = case.weave.excluded("b");
+                let is_there = excluded.exists();
+                if is_there {
+                    let mut text = std::fs::read_to_string(&excluded).unwrap();
+                    text.insert_str(0, "# theirs\n");
+                    std::fs::write(&excluded, text).unwrap();
+                }
+                let to_end_at = case.is_to_end_at(Side::To);
+                case.the_next_command_ends_it(&at);
+                case.ended_at(to_end_at, &at);
+                let text = std::fs::read_to_string(&config).unwrap();
+                assert!(text.contains("\tk = v ; theirs\n"), "{at}: {text}");
+                let text = std::fs::read_to_string(&excluded).unwrap();
+                assert_eq!(text.starts_with("# theirs\n"), is_there, "{at}: {text}");
+                assert!(text.contains("stays/\n"), "{at}: {text}");
+                true
+            });
+            assert!(stopped > 20, "{stopped}");
         });
     }
 
@@ -898,9 +961,8 @@ mod tests {
             in_files(|template| {
                 let kinds = with_refs(kind);
                 let plan = template.plan_of_all(&kinds);
-                let mut changes = plan.changes().iter();
-                let theirs = changes.position(|change| Kind::of(change) == kind);
-                assert!(tried(template, &kinds, Dies::Rwv, Some(theirs.unwrap())) > 50);
+                let theirs = one_of_each_kind(plan.changes()).pop();
+                assert!(tried(template, &kinds, Dies::Rwv, theirs) > 50);
             });
         }
 
@@ -929,7 +991,10 @@ mod tests {
             };
         }
 
-        each_by_itself!(Ref in refs_alone, File in files, Checkout in checkouts);
+        each_by_itself!(
+            Ref in refs_alone, File in files, Checkout in checkouts,
+            Config in configs, Excluded in excluded_lines
+        );
 
         #[test]
         fn no_kind_is_left_out() {

@@ -86,6 +86,13 @@ works, because the filesystem has no advisory locks and the process the file
 names isn't known to be gone, every command names the list with that, and
 nothing removes the entry.
 
+Where a run changes only a part of a file, a value in a store's `config` or a
+line in its `info/exclude`, the folder aside also has `was/`, with the text the
+new one was made from. A `config` changes as git changes it, under `config.lock`
+and by one move over it (`src/writer/gits_file.rs`). That lock holds the entry's
+name, so one that a killed run left is told from git's, and the end of the entry
+removes it. Till then git writes nothing in that `config`.
+
 ## Refs
 
 Every ref rwv writes is below `refs/rwv/` and in a namespace of `RwvRef`

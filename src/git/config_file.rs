@@ -1,0 +1,69 @@
+//! The settings in one file, by `git config --file`: it follows no include,
+//! and takes in nothing that git is told another way.
+
+use super::argv::GitArg;
+use super::GitVcs;
+use crate::plan::Bytes;
+use crate::vcs::{ConfigFile, VcsError};
+use crate::writer::effects::Numbered;
+use std::path::Path;
+
+pub fn config_file() -> &'static dyn ConfigFile {
+    &GitVcs
+}
+
+impl ConfigFile for GitVcs {
+    fn values(&self, file: &Path, key: &str) -> Result<Vec<Bytes>, VcsError> {
+        if !file.exists() {
+            return Ok(Vec::new());
+        }
+        let (folder, name) = beside(file)?;
+        let listed = Self::run(["config", "--file", &name, "-z", "--list"], folder)?;
+        let mut values = Vec::new();
+        for setting in listed.split_terminator('\0') {
+            match setting.split_once('\n') {
+                Some((of, value)) if of == key => values.push(Bytes(value.into())),
+                None if setting == key => {
+                    let why = format!("{key} stands there without a value");
+                    return Err(VcsError::unreadable(file, why));
+                }
+                _ => {}
+            }
+        }
+        Ok(values)
+    }
+
+    fn set_values(
+        &self,
+        _: &Numbered,
+        file: &Path,
+        key: &str,
+        values: &[Bytes],
+    ) -> Result<(), VcsError> {
+        let (folder, name) = beside(file)?;
+        let set = |how: &str, value: &[&str]| {
+            // A value may begin as an option does.
+            let args = ["config", "--file", &name, how, "--", key];
+            Self::run([&args[..], value].concat(), folder).map(drop)
+        };
+        let Some((first, more)) = values.split_first() else {
+            return set("--unset-all", &[]);
+        };
+        let text = |value: &Bytes| {
+            let text = String::from_utf8(value.0.clone());
+            text.map_err(|_| VcsError::unreadable(file, format!("a value of {key} is no UTF-8")))
+        };
+        set("--replace-all", &[&text(first)?])?;
+        more.iter()
+            .try_for_each(|value| set("--add", &[&text(value)?]))
+    }
+}
+
+fn beside(file: &Path) -> Result<(&Path, String), VcsError> {
+    let folder = file.parent().unwrap_or(Path::new("."));
+    let name = Path::new(file.file_name().unwrap_or_default());
+    Ok((
+        folder,
+        GitArg::from_path(name, "config file")?.as_str().to_owned(),
+    ))
+}

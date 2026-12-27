@@ -57,6 +57,11 @@ impl Aside {
         self.dir.join("old")
     }
 
+    /// Where a file only changes in parts: the text the new one was made from.
+    pub(super) fn texts_before(&self) -> PathBuf {
+        self.dir.join("was")
+    }
+
     /// Whether every new text was laid: `old/` is made after the last of them.
     pub(super) fn is_whole(&self) -> bool {
         self.old_texts().is_dir()

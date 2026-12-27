@@ -146,22 +146,23 @@ impl StateFile {
         }
     }
 
-    fn is_written_by_rwv_alone(self) -> bool {
+    fn is_replaced_by_rwv_alone(self) -> bool {
         match self {
             StateFile::OwnedDigests
             | StateFile::ActiveProject
             | StateFile::WorkweaveMarker
-            | StateFile::DeleteJournal
             | StateFile::WorkweaveIndex
-            | StateFile::OldPathWorkweaveIndex
             | StateFile::WorkspaceState
             | StateFile::OpRecord
-            | StateFile::OpLease
             | StateFile::CheckoutMarker
             | StateFile::CheckoutRecord
             | StateFile::Integration
             | StateFile::Settled
             | StateFile::OneRunTakes => true,
+            // None is ever replaced.
+            StateFile::DeleteJournal | StateFile::OldPathWorkweaveIndex | StateFile::OpLease => {
+                false
+            }
             // A person may type a pin into it.
             StateFile::ProjectLock => false,
             // Another file under the name would be held by nobody.
@@ -183,7 +184,7 @@ impl StateFile {
     }
 }
 
-/// A state file that nobody but rwv writes, and nobody holds by a lock on the
+/// A state file that rwv replaces and nobody else writes, and nobody holds by a lock on the
 /// very file. Whoever has one may move another over it without asking what a
 /// person did there, so this is made of no other path.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -242,7 +243,9 @@ impl StatePath {
     }
 
     pub(crate) fn only_rwv_writes(self) -> Option<OwnFile> {
-        self.file.is_written_by_rwv_alone().then_some(OwnFile(self))
+        self.file
+            .is_replaced_by_rwv_alone()
+            .then_some(OwnFile(self))
     }
 
     fn located(&self) -> PathBuf {
@@ -365,7 +368,11 @@ mod tests {
             let is_own = at.clone().only_rwv_writes();
             assert_eq!(own(&at.to_string()).ok(), is_own, "{file:?}");
             let is_a_claim = format!("{file:?}").ends_with("Claim");
-            assert!(!is_a_claim || is_own.is_none(), "{file:?}");
+            let is_made_once = matches!(file, StateFile::OpLease | StateFile::DeleteJournal);
+            assert!(
+                !(is_a_claim || is_made_once) || is_own.is_none(),
+                "{file:?}"
+            );
         }
         let marker = StateFile::WorkweaveMarker.in_dir(Path::new("p"));
         assert!(marker.only_rwv_writes().is_some());

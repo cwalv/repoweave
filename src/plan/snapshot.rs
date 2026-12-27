@@ -1,11 +1,12 @@
 //! The weave as a planner sees it: it asks, and what it asked is noted with the
 //! answer, so that a plan says what it rests on.
 
+use super::part::{part_in, FileThen, PartAt};
 use super::{Bytes, Change, Commit, Content, FileAt, LeadsTo, NewCommit, Otherwise, Plan};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    CommitId, Files, ListedRefs, Paths, Place, Places, RawRefName, ReadsCheckouts, Stand,
-    StandingRefs, Tracked, Untouched,
+    CommitId, ConfigFile, Files, ListedRefs, Paths, Place, Places, RawRefName, ReadsCheckouts,
+    Stand, StandingRefs, Tracked, Untouched,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
@@ -59,6 +60,14 @@ impl Fact for Brings {
     type Of = StoreAt;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Part(Vec<Bytes>, FileThen);
+
+impl Fact for Part {
+    const ASKS: Question = Question::WhichTextsStand;
+    type Of = PartAt;
+}
+
 /// An answer, or why there is none. Two that couldn't be read are the same
 /// answer, whatever the reason.
 #[derive(Debug, Clone)]
@@ -91,6 +100,7 @@ pub enum Relied {
     File(FileAt, Answer<Option<Content>>),
     /// That paths of a checkout of the store stand so.
     Paths(CheckoutAt, StoreAt, Places, Answer<Stand>),
+    Part(PartAt, Answer<Vec<Bytes>>),
 }
 
 #[derive(Clone)]
@@ -98,6 +108,7 @@ struct Sources<'w> {
     untouched: &'w dyn Untouched,
     refs: &'w dyn StandingRefs,
     files: &'w dyn ReadsCheckouts,
+    config: &'w dyn ConfigFile,
 }
 
 /// A move of a branch, and how each path stands before and after it.
@@ -114,6 +125,7 @@ struct Read {
     tips: Answers<Tip>,
     in_use: Answers<InUse>,
     files: Answers<Found>,
+    parts: Answers<Part>,
     checkouts: BTreeMap<StoreAt, OnBranches>,
     refs: BTreeMap<StoreAt, Option<Rc<ListedRefs>>>,
     moves: BTreeMap<StoreAt, Vec<(Moves, Rc<Moved>)>>,
@@ -195,12 +207,14 @@ impl<'w> Snapshot<'w> {
         untouched: &'w dyn Untouched,
         refs: &'w dyn StandingRefs,
         files: &'w dyn ReadsCheckouts,
+        config: &'w dyn ConfigFile,
     ) -> Self {
         Self {
             sources: Sources {
                 untouched,
                 refs,
                 files,
+                config,
             },
             read: RefCell::default(),
             asked: RefCell::default(),
@@ -366,6 +380,36 @@ impl<'w> Snapshot<'w> {
         found.as_ref()?.1
     }
 
+    /// What stands of `at` in its own file: every value of a key, and a line
+    /// where there is one.
+    pub fn part_of(&self, at: &PartAt) -> Result<Vec<Bytes>, Unread> {
+        let of = at.clone().named();
+        let known = self.read.borrow().parts.of(&of).cloned();
+        let answer = known.or_else(|unread| {
+            not_asked(unread)?;
+            let mut kept = self.read.borrow_mut();
+            let file = of.file();
+            let then = match file.exists() {
+                true => FileThen::Stood,
+                false => FileThen::WasNone,
+            };
+            let read = part_in(self.sources.config, &file, &of);
+            kept.parts
+                .take(of.clone(), read.map(|texts| Part(texts, then)));
+            kept.parts.of(&of).cloned()
+        });
+        let answer = answer.map(|Part(texts, _)| texts);
+        self.note(Relied::Part(of, noted(&answer)));
+        answer
+    }
+
+    /// Of what [`part_of`](Self::part_of) was asked, and answered.
+    pub(super) fn file_then(&self, at: &PartAt) -> FileThen {
+        let read = self.read.borrow();
+        let part = read.parts.of(at);
+        part.map_or(FileThen::Stood, |Part(_, then)| *then)
+    }
+
     /// [`tip`](Self::tip), for a plan that has nothing to say of a commit that
     /// isn't made yet.
     pub(crate) fn tip_as<C: LeadsTo>(&self, at: &RefAt) -> Result<Option<C>, Unread> {
@@ -404,6 +448,10 @@ impl<'w> Snapshot<'w> {
                     let brought = read.brought.entry(it.at.clone()).or_default();
                     brought.extend(it.side(1));
                 }
+                Change::Part(it) => {
+                    let part = Part(it.sides.to.clone(), it.file);
+                    read.parts.read(it.sides.at.clone(), part);
+                }
             }
             after.by_plan.insert(change.thing());
         }
@@ -433,6 +481,7 @@ impl<'w> Snapshot<'w> {
             Relied::Tip(at, _) => !self.by_plan.contains(&Thing::Ref(at.clone())),
             Relied::File(at, _) => !self.by_plan.contains(&at.thing()),
             Relied::InUse(..) | Relied::Paths(..) => true,
+            Relied::Part(at, _) => !self.by_plan.contains(&at.thing()),
         };
         self.asked.borrow().iter().cloned().partition(of_the_weave)
     }
@@ -447,6 +496,7 @@ impl<'w> Snapshot<'w> {
                 let stand = noted(&self.stand(at, store, paths));
                 Relied::Paths(at.clone(), store.clone(), paths.clone(), stand)
             }
+            Relied::Part(at, _) => Relied::Part(at.clone(), noted(&self.part_of(at))),
         }
     }
 
@@ -559,6 +609,10 @@ impl Relied {
                     Self::Paths(it.at.clone(), store.clone(), it.side(1), as_it_is),
                 ]
             }
+            Change::Part(it) => {
+                let to = it.sides.to.clone();
+                vec![Self::Part(it.sides.at.clone(), Answer(Ok(to)))]
+            }
         }
     }
 
@@ -568,6 +622,7 @@ impl Relied {
             Self::Tip(at, _) | Self::InUse(at, _) => Some(at.store()),
             Self::Paths(_, store, ..) => Some(store),
             Self::File(..) => None,
+            Self::Part(at, _) => Some(at.store()),
         }
     }
 
@@ -577,7 +632,7 @@ impl Relied {
                 let is = |commit: Commit| Commit::There(commit.once_made(made));
                 Self::Tip(at, Answer(tip.map(|tip| tip.map(is))))
             }
-            Self::InUse(..) | Self::File(..) | Self::Paths(..) => self,
+            Self::InUse(..) | Self::File(..) | Self::Paths(..) | Self::Part(..) => self,
         }
     }
 }
@@ -624,6 +679,7 @@ impl fmt::Display for Relied {
                     }
                 })
             }
+            Self::Part(at, texts) => say(f, at, texts, |it| super::texts(it)),
         }
     }
 }

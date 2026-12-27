@@ -108,6 +108,13 @@ pub struct ConfigAt {
     pub key: String,
 }
 
+/// One line of the paths a store has git ignore in all its checkouts.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LineAt {
+    pub store: StoreAt,
+    pub line: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Thing {
     Path(PathAt),
@@ -121,6 +128,7 @@ pub enum Thing {
     RemoteBranch(RemoteBranchAt),
     Record(RecordAt),
     Config(ConfigAt),
+    Line(LineAt),
 }
 
 /// A thing with what is about to be done to it. A verb hands over a line for
@@ -464,6 +472,7 @@ impl fmt::Display for Thing {
             }
             Self::Record(RecordAt::Note(path)) => path.display().fmt(f),
             Self::Config(at) => write!(f, "{} in {}", at.key, at.store),
+            Self::Line(at) => write!(f, "{} among what {} has ignored", at.line, at.store),
         }
     }
 }
