@@ -116,6 +116,10 @@ const SEAM: &[Trait] = &[
                 Extra("checkouts nested in the store's checkouts, a capability as linked ones are"),
             ),
             (
+                "own_hooks",
+                Extra("the programs the VCS runs in this store alone, which go with it unasked"),
+            ),
+            (
                 "shared_dir",
                 Extra("where rwv's own files live beside a store, which is the backend's to know"),
             ),
@@ -166,6 +170,13 @@ const SEAM: &[Trait] = &[
                 Extra(
                     "the files the VCS's ignore rules hide, which a view does not list, since \
                      listing them would cost every view's read a walk of ignored directories",
+                ),
+            ),
+            (
+                "hidden_edits",
+                Extra(
+                    "which of the files a view gives as not compared differ, since comparing \
+                     them would cost every view the reading of each",
                 ),
             ),
             ("keep_edits", Designed),

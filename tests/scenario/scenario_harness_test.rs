@@ -2579,7 +2579,7 @@ every_scenario!(
     a_landing_stopped_on_a_member_conflict_prints_the_way_on,
     land_retire_from_the_primary_deletes_what_landed,
     a_branchs_dependent_is_no_rebind_candidate,
-    a_landing_that_cannot_prune_the_target_prints_the_removal_there,
+    the_printed_removal_of_a_clone_a_seat_stands_on_names_the_removal_there,
     a_landings_unpinned_target_member_offers_only_what_runs,
     squashed_pin_off_remote_offers_the_reset,
     landed_pin_diverged_offers_the_reset,
@@ -2878,11 +2878,11 @@ fn a_member_merge_that_conflicts_leaves_no_project_commit_until_it_continues() {
     assert_eq!(parents.split(' ').count(), 3, "{parents}");
     assert!(!sandbox.weave_root(Machine::B).join(".rwv-op").exists());
     assert!(
-        !sandbox
+        sandbox
             .weave_root(Machine::B)
             .join(Repo::Docs.rel_path())
             .exists(),
-        "the dropped member's checkout is pruned once every member has merged"
+        "the primary's clone of the dropped member stays"
     );
 }
 
@@ -6890,9 +6890,11 @@ fn a_landings_pin_unpinned_offers_the_lock_alone() {
 }
 
 #[test]
-fn a_blocked_prune_prints_the_removal_in_the_blocking_workspace() {
-    runner::run(scenarios::a_landing_that_cannot_prune_the_target_prints_the_removal_there())
-        .assert_fully_decided_green();
+fn a_blocked_removal_prints_the_removal_in_the_blocking_workspace() {
+    runner::run(
+        scenarios::the_printed_removal_of_a_clone_a_seat_stands_on_names_the_removal_there(),
+    )
+    .assert_fully_decided_green();
 }
 
 #[test]

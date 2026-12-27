@@ -88,6 +88,7 @@ Designed: `id`, `view`, `history`, `display_names`, `move_branch`, `set_takes_in
 - `url_remote`: the remote a url names, read from the view, named by the VCS when absent.
 - `repoint_remote`: a remote pointed at the url its repository moved to, as a moved weave needs.
 - `nested`: checkouts nested in the store's checkouts, a capability as linked ones are.
+- `own_hooks`: the programs the VCS runs in this store alone, which go with it unasked.
 - `shared_dir`: where rwv's own files live beside a store, which is the backend's to know.
 - `write_commit`: a commit written with no ref moved, for a branch to take by a move.
 - `compose_rewrites`: an operation record's rewrites composed with core's own, kept whole.
@@ -97,6 +98,7 @@ Designed: `id`, `view`, `history`, `display_names`, `move_branch`, `set_takes_in
 Designed: `dir`, `store`, `is_store_home`, `resolve`, `view`, `plan_bring`, `bring`, `commit`, `integrate`, `resume`, `conflicts`, `keep_edits`, `recover`, `read_backup`, `restore_backup`.
 
 - `ignored`: the files the VCS's ignore rules hide, which a view does not list, since listing them would cost every view's read a walk of ignored directories.
+- `hidden_edits`: which of the files a view gives as not compared differ, since comparing them would cost every view the reading of each.
 - `at_rest`: where HEAD stands for a checkout nothing is stopped or held in, read without the edits a view lists, since deciding that a member need not move would otherwise cost every member a status.
 - `files_stand_at_head`: whether a checkout at rest has its files at the commit it stands on, by its own record of its moves and without the edits a view lists, since judging that a member needs no drift refresh would otherwise cost every member a status.
 - `picks`: a version of a conflicted path read region by region as the VCS marks them.

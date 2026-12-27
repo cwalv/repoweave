@@ -7734,13 +7734,13 @@ pub fn a_landings_unpinned_target_member_offers_only_what_runs() -> Scenario {
     )
 }
 
-/// A seat removes `app` without deleting its checkout and lands the removal:
-/// the landing cannot prune the primary's clone while the seat's own worktree
-/// derives from it. The printed choice removes the checkout there, as printed,
-/// and the landing then prunes the clone.
-pub fn a_landing_that_cannot_prune_the_target_prints_the_removal_there() -> Scenario {
+/// A seat removes `app` without deleting its checkout and lands the removal,
+/// which leaves the primary's clone. The removal it prints refuses while the
+/// seat's own worktree derives from the clone; the choice it prints removes
+/// that checkout, as printed, and the removal then deletes the clone.
+pub fn the_printed_removal_of_a_clone_a_seat_stands_on_names_the_removal_there() -> Scenario {
     scenario(
-        "a landing that cannot prune the target prints the removal there",
+        "the printed removal of a clone a seat stands on names the removal there",
         vec![
             create("w"),
             Step::rwv(&ww("w"), &["member", "remove", APP]).expect(Exit::Succeeds),
@@ -7749,9 +7749,14 @@ pub fn a_landing_that_cannot_prune_the_target_prints_the_removal_there() -> Scen
                 &["land", "--history", "merge", "--allow-member-change", APP],
             )
             .expect(Exit::Succeeds)
-            .claim(Claim::OutputContains("checkout in another workspace"))
-            .claim(Claim::OutputLacks("rwv switch")),
-            Step::rwv_printed_holding(&a(), "rwv -C", " member remove").expect(Exit::Succeeds),
+            .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
+            Step::rwv_printed_quoted(&ww("w"), "rwv -C ", " member remove ")
+                .expect(Exit::refuses(Repo::App, State::CheckoutInAnotherWorkspace))
+                .claim(Claim::OutputLacks("rwv switch")),
+            Step::rwv_printed_holding(&ww("w"), "rwv ", " member remove").expect(Exit::Succeeds),
+            Step::rwv(&a(), &["member", "remove", APP, "--delete"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
         ],
     )
 }
@@ -13347,8 +13352,8 @@ pub fn abort_after_a_landing_stopped_at_its_in_place_move() -> Scenario {
 /// `removal-is-member-change`: a feature removing a member its target lists
 /// refuses to land until `--allow-member-change` names the member, before
 /// anything lands; the consent, run as the refusal prints it, lands it, and
-/// the target's checkout of the member is pruned once the members have
-/// merged; then the target no longer lists it.
+/// the primary's clone of the member is left and named; then the target no
+/// longer lists it.
 pub fn removal_is_member_change() -> Scenario {
     scenario(
         "removal is a member change",
@@ -13377,7 +13382,10 @@ pub fn removal_is_member_change() -> Scenario {
             .claim(Claim::DirStands(Machine::A, "weave/local/remotes/lib")),
             Step::release("landing")
                 .expect(Exit::Succeeds)
-                .claim(Claim::DirGone(Machine::A, "weave/local/remotes/lib"))
+                .claim(Claim::OutputContains(
+                    "local/remotes/lib: its clone is left at",
+                ))
+                .claim(Claim::DirStands(Machine::A, "weave/local/remotes/lib"))
                 .claim(Claim::Contains {
                     at: a(),
                     repo: Repo::App,
@@ -13421,8 +13429,8 @@ pub fn the_printed_re_add_clears_a_removal() -> Scenario {
 /// `dc06-member-set-from-merge`: `main` adds `docs` while the feature
 /// removes `lib` and adds a `[workweave]` table. Landing, with `lib` named,
 /// leaves `main` listing exactly the merged set, pinning exactly it, the
-/// `[workweave]` table landed unnamed, `main`'s checkout of `lib` pruned once
-/// the members have merged, and the relock as the last commit.
+/// `[workweave]` table landed unnamed, the primary's clone of `lib` left and
+/// named, and the relock as the last commit.
 pub fn dc06_member_set_from_merge() -> Scenario {
     scenario(
         "dc06 member set from merge",
@@ -13463,7 +13471,10 @@ pub fn dc06_member_set_from_merge() -> Scenario {
                     rev: "main",
                     mark: "w-app",
                 })
-                .claim(Claim::DirGone(Machine::A, "weave/local/remotes/lib")),
+                .claim(Claim::OutputContains(
+                    "local/remotes/lib: its clone is left at",
+                ))
+                .claim(Claim::DirStands(Machine::A, "weave/local/remotes/lib")),
             Step::git(&a(), Repo::Proj, &["show", "main:rwv.toml"])
                 .claim(Claim::OutputLacks(LIB))
                 .claim(Claim::OutputContains(DOCS))
@@ -31267,7 +31278,10 @@ fn settle_by_the_printed_merge_then_push(b_moved_lib: bool) -> Vec<Step> {
             member: Repo::App,
             mark: "a-app",
         })
-        .claim(Claim::DirGone(Machine::A, "weave/local/remotes/docs"));
+        .claim(Claim::OutputContains(
+            "local/remotes/docs: its clone is left at",
+        ))
+        .claim(Claim::DirStands(Machine::A, "weave/local/remotes/docs"));
     let mut push = publishes_records(Step::rwv(&a(), &["push"]))
         .pushes(Remote::origin(Repo::Proj), "main")
         .pushes(Remote::origin(Repo::App), "main")

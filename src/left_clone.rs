@@ -145,7 +145,7 @@ fn may_go(manifest: &Manifest, path: &Path) -> bool {
         .any(|output| path.iter().any(|name| name == *output))
         || (manifest.workweave.iter())
             .flat_map(|config| &config.disposable)
-            .any(|below| path.starts_with(below))
+            .any(|below| path.strip_prefix(below).is_ok())
 }
 
 /// What the judgment before a deletion refuses over, read without asking a
