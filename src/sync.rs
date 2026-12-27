@@ -14619,7 +14619,17 @@ fn abort_leaving_target(
     if tally.any_failure {
         return Err(crate::untokened!(Tally, "abort completed with failures"));
     }
-    outln!("rwv abort: done: the source is back as it was; the target is left as it stands");
+    let but_for = match tally.left.is_empty() {
+        true => String::new(),
+        false => format!(
+            ", but for {}, left where each stands",
+            tally.left.join(", ")
+        ),
+    };
+    outln!(
+        "rwv abort: done: the source is back as it was{but_for}; the target is left as it \
+         stands"
+    );
     Ok(())
 }
 
