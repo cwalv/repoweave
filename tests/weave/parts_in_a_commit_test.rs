@@ -122,6 +122,13 @@ impl Weave {
         std::fs::read_to_string(self.project().join(file)).unwrap()
     }
 
+    /// What git brings back has the line endings of the checkout.
+    #[track_caller]
+    fn is_back(&self, file: &str, stood: &str, said: &str) {
+        let now = self.on_disk(file);
+        assert!(now.lines().eq(stood.lines()), "{said}: {now}");
+    }
+
     fn committed(&self, file: &str) -> String {
         git_in(self.project(), &["show", &format!("HEAD:{file}")])
     }
@@ -889,7 +896,7 @@ fn what_was_changed_in_the_files_of_an_integration_turned_off_is_kept_before_the
         let point = point.unwrap_or_else(|| panic!("{command:?}: {said}"));
         let point = point.split([':', ' ']).next().unwrap();
         weave.done(&["restore-point", "restore", "projects/p", point]);
-        assert_eq!(weave.on_disk("Cargo.toml"), stood, "{command:?}");
+        weave.is_back("Cargo.toml", &stood, &said);
         assert!(weave.on_disk(LOCK).contains("# mine"), "{command:?}");
     }
 }
@@ -1098,7 +1105,7 @@ fn turned_on_again_an_integration_writes_its_part_and_what_was_changed_comes_bac
     assert!(anew.contains(to) && anew.contains(APP_LISTED), "{anew}");
     assert!(!anew.contains("tools/mine"), "{anew}");
     weave.done(&back);
-    assert_eq!(weave.on_disk(file), stood);
+    weave.is_back(file, &stood, &said);
 }
 
 #[test]
@@ -1258,7 +1265,7 @@ fn a_tool_goes_on_from_a_changed_lock_and_what_stood_there_comes_back_by_the_lin
         assert!(weave.on_disk(LOCK).contains("0.2.0"), "{command:?}: {said}");
         assert_eq!(weave.kept_of_tools(), 1, "{command:?}: {said}");
         weave.done(&way_back(&said));
-        assert_eq!(weave.on_disk(LOCK), stood, "{command:?}");
+        weave.is_back(LOCK, &stood, &said);
     }
 }
 

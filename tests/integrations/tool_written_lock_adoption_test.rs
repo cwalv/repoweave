@@ -289,8 +289,8 @@ fn a_lock_changed_at_the_root_and_in_the_project_goes_on_from_the_root_and_the_o
     let back = lines.find(|line| line.starts_with("rwv restore-point restore "));
     let back = run_advised_in(&weave, back.unwrap());
     assert!(back.status.success(), "{}", stderr_of(&back));
-    let back = weave.project_file("Cargo.lock");
-    assert_eq!(back.as_deref(), Some("# edited\n"));
+    let back = weave.project_file("Cargo.lock").unwrap();
+    assert!(back.lines().eq(["# edited"]), "{back}");
 }
 
 /// A context verb never writes the project: it names the file and the repair,

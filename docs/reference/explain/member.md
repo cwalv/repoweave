@@ -338,7 +338,7 @@ command that performs it; nothing is said when it skipped none:
 
 The manifest edit and the regeneration it drives land together or not at all.
 When activation refuses before the install hooks run — an integration rejects
-the new member, or a surfacing path is occupied — `rwv.toml` and every
+the new member, say — `rwv.toml` and every
 regenerated file are put back as they were, and the error says so. The
 install hooks run after that point and have no undo, so a hook that fails is
 reported as a skipped effect, naming `rwv materialize` to retry it and `rwv
