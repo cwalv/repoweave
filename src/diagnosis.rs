@@ -5987,7 +5987,10 @@ const LIST: &str = "\u{1e}";
 /// `template` with every bound `<placeholder>` replaced by its value, quoted
 /// where it holds whitespace. An unbound one stays for the operator to fill.
 fn fill(template: &str, bindings: &BTreeMap<&'static str, String>) -> String {
-    let quoted = |value: &str| crate::path_spelling::shell_word(value).into_owned();
+    let quoted = |value: &str| match value.starts_with('<') && value.ends_with('>') {
+        true => value.to_owned(),
+        false => crate::path_spelling::shell_word(value).into_owned(),
+    };
     bindings
         .iter()
         .fold(template.to_owned(), |text, (placeholder, value)| {
