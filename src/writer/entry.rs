@@ -3,6 +3,7 @@
 //! run belongs to keeps its text, for as long as the VCS keeps the log it's in.
 
 use super::disk::FileSeen;
+use super::{Became, Way};
 use crate::plan::{Between, Bytes, Change};
 use crate::vcs::{BackupName, CommitId, Process, RawRefName, RemoteHandle, RestorePointMark};
 use crate::whose::change::{BranchAt, RefAt, RemoteBranchAt, StoreAt};
@@ -36,6 +37,22 @@ pub struct Entry {
     pub(super) git: Vec<HeldByGit>,
     /// The person stopped it, so whoever finds it goes back first.
     pub(super) called_off: bool,
+    /// Only in the text its store keeps: a run whose entry is kept has ended,
+    /// whatever became of the file.
+    pub(super) ended: Option<How>,
+}
+
+/// How a run ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct How {
+    pub(super) way: Way,
+    /// What closed the way on, where it went back.
+    pub(super) why: Vec<String>,
+    /// Of each change, in their order.
+    pub(super) became: Vec<Became>,
+    /// Branches of others that stand on a commit this took a ref back from.
+    pub(super) others_on_it: Vec<String>,
 }
 
 /// What an entry's file begins with. Its shape is the one thing no version may
@@ -498,6 +515,7 @@ mod tests {
             afterwards: Vec::new(),
             git: Vec::new(),
             called_off: false,
+            ended: None,
         }
     }
 

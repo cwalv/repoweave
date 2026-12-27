@@ -65,7 +65,7 @@ pub use reach::{
     reached_by_no_branch, reached_by_remote, refs_unreachable_from, stray_commits, summaries,
     unpushed_on, unpushed_on_each, Pool, RemotesHold,
 };
-pub use ref_writes::{PreparedRefs, Process, RefMove, RefWrites, StandingRefs};
+pub use ref_writes::{Logged, PreparedRefs, Process, RefMove, RefWrites, StandingRefs};
 pub(crate) use restore::RestoreStep;
 pub use restore::{
     Attached, LineOutcome, LostWithIt, RepositoryInTheWay, RestoreConsent, RestoreLine,

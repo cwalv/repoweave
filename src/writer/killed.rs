@@ -12,17 +12,19 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::plan::Change;
+    use crate::plan::{Change, Plan};
     use crate::writer::effects::Watch;
+    use crate::writer::entry::Entry;
     use crate::writer::on_disk::sample::{git, Kind, Side, Weave};
-    use crate::writer::{NotWritten, Way, Went, Writer};
+    use crate::writer::{Became, NotWritten, Told, Way, Went, Writer};
     use std::cell::Cell;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const DEED: &str = "RWV_TEST_WRITER_DEED";
     const DIR: &str = "RWV_TEST_WRITER_DIR";
-    const KINDS: &str = "RWV_TEST_WRITER_KINDS";
+    const PLAN: &str = "RWV_TEST_WRITER_PLAN";
+    const FETCH: &str = "fetch";
     const STOP: &str = "RWV_TEST_WRITER_STOP";
     const DIES: &str = "RWV_TEST_WRITER_DIES";
     const OUTCOME: &str = "outcome";
@@ -111,10 +113,7 @@ mod tests {
         };
         let writer = weave.watched(&watch);
         let went = match deed.as_str() {
-            "write" => writer.write(
-                &weave.plan_of_all(&kinds_named(&var(KINDS))),
-                &weave.typed("write"),
-            ),
+            "write" => writer.write(&plan_named(&weave, &var(PLAN)), &weave.typed("write")),
             "undo" => {
                 let entries = writer.finished(&weave.store("a")).unwrap();
                 let last = entries[0].as_ref().unwrap();
@@ -144,7 +143,7 @@ mod tests {
                     stopped: &stopped,
                     ..writer
                 };
-                let plan = weave.plan_of_all(&kinds_named(&var(KINDS)));
+                let plan = plan_named(&weave, &var(PLAN));
                 let went = writer.write(&plan, &weave.typed("write"));
                 assert!(matches!(went.this, Err(NotWritten::WentBack(_)) | Ok(_)));
                 std::fs::write(dir.join(SO), format!("{}", went.this.is_ok())).unwrap();
@@ -155,7 +154,7 @@ mod tests {
             }
             "withachild" => {
                 let watch = WithAChild(&dir);
-                let plan = weave.plan_of_all(&kinds_named(&var(KINDS)));
+                let plan = plan_named(&weave, &var(PLAN));
                 weave.watched(&watch).write(&plan, &weave.typed("write"))
             }
             other => panic!("{other}"),
@@ -165,15 +164,30 @@ mod tests {
         std::fs::write(dir.join(OUTCOME), went).unwrap();
     }
 
-    fn kinds_named(names: &str) -> Vec<Kind> {
-        let named = |kind: &&Kind| names.split(',').any(|name| name == format!("{kind:?}"));
-        Kind::ALL.iter().filter(named).copied().collect()
+    /// The plan of a case, by the name its child is given.
+    fn plan_named(weave: &Weave, name: &str) -> Plan {
+        if name == FETCH {
+            let two = weave.commit("a", "two");
+            return weave.plan(|draft| {
+                for branch in ["main", "topic"] {
+                    draft.moves(weave.of_origin("a", branch), Some(two.clone()));
+                }
+            });
+        }
+        let named = |kind: &&Kind| name.split(',').any(|name| name == format!("{kind:?}"));
+        let kinds: Vec<Kind> = Kind::ALL.iter().filter(named).copied().collect();
+        weave.plan_of_all(&kinds)
+    }
+
+    fn name_of(kinds: &[Kind]) -> String {
+        let names: Vec<String> = kinds.iter().map(|kind| format!("{kind:?}")).collect();
+        names.join(",")
     }
 
     struct Case {
         dir: PathBuf,
         weave: Weave,
-        kinds: Vec<Kind>,
+        plan: String,
         changes: Vec<Change>,
         dies: Dies,
         /// Whether to stop is answered with yes from the time it is asked for
@@ -183,11 +197,15 @@ mod tests {
 
     impl Case {
         fn new(template: &Weave, dir: &Path, kinds: &[Kind], dies: Dies) -> Self {
+            Self::of(template, dir, &name_of(kinds), dies)
+        }
+
+        fn of(template: &Weave, dir: &Path, plan: &str, dies: Dies) -> Self {
             let weave = template.copied(&dir.join("weave"));
             Self {
-                changes: weave.plan_of_all(kinds).changes().to_vec(),
+                changes: plan_named(&weave, plan).changes().to_vec(),
                 dir: dir.to_path_buf(),
-                kinds: kinds.to_vec(),
+                plan: plan.to_owned(),
                 weave,
                 dies,
                 asked: 0,
@@ -195,7 +213,6 @@ mod tests {
         }
 
         fn child(&self, deed: Deed, stop: usize) -> std::process::Command {
-            let kinds: Vec<String> = self.kinds.iter().map(|kind| format!("{kind:?}")).collect();
             let name = concat!(module_path!(), "::plays_the_writer");
             let name = name.split_once("::").unwrap().1;
             let mut child = crate::test_env::command(std::env::current_exe().unwrap());
@@ -205,7 +222,7 @@ mod tests {
                 .env("TMPDIR", &self.dir)
                 .env(DEED, format!("{deed:?}").to_lowercase())
                 .env(DIR, &self.dir)
-                .env(KINDS, kinds.join(","))
+                .env(PLAN, &self.plan)
                 .env(STOP, stop.to_string())
                 .env(DIES, format!("{:?}", self.dies).to_lowercase())
                 .env(ASKED, self.asked.to_string());
@@ -321,6 +338,38 @@ mod tests {
         }
     }
 
+    /// The first case of `plan` that a kill leaves as `is_it` wants it, with no
+    /// git of it running any more.
+    fn killed_where(
+        template: &Weave,
+        plan: &str,
+        dies: Dies,
+        is_it: impl Fn(&Case) -> bool,
+    ) -> (tempfile::TempDir, Case) {
+        for stop in 1.. {
+            let dir = crate::tempdir().unwrap();
+            let case = Case::of(template, dir.path(), plan, dies);
+            assert!(case.killed(Deed::Write, stop), "no kill left it so");
+            case.wait_for_git();
+            if is_it(&case) {
+                return (dir, case);
+            }
+        }
+        unreachable!()
+    }
+
+    /// One store's refs moved and the other's not.
+    fn halfway(case: &Case) -> bool {
+        let refs = case.changes.iter().zip(case.sides());
+        let refs = refs.filter(|(change, _)| Kind::of(change) == Kind::Ref);
+        let of = |side: Side| refs.clone().any(|(_, at)| at == side);
+        of(Side::From) && of(Side::To)
+    }
+
+    fn entered_and_nothing_moved(case: &Case) -> bool {
+        !case.weave.entry_files().is_empty() && case.sides().iter().all(|at| *at == Side::From)
+    }
+
     /// Every kind by itself, and all of them in one plan.
     fn plans() -> Vec<Vec<Kind>> {
         let each = Kind::ALL.iter().map(|kind| vec![*kind]);
@@ -433,19 +482,9 @@ mod tests {
     #[test]
     fn a_process_that_got_the_number_of_a_killed_git_does_not_hold_up_the_entry() {
         in_files(|template| {
-            let mut stop = 0;
-            let (_dir, case) = loop {
-                stop += 1;
-                let dir = crate::tempdir().unwrap();
-                let case = Case::new(template, dir.path(), Kind::ALL, Dies::GitToo);
-                assert!(
-                    case.killed(Deed::Write, stop),
-                    "no kill left a lock an entry notes"
-                );
-                if !case.weave.entry_files().is_empty() && !case.noted().is_empty() {
-                    break (dir, case);
-                }
-            };
+            let (_dir, case) = killed_where(template, &name_of(Kind::ALL), Dies::GitToo, |case| {
+                !case.weave.entry_files().is_empty() && !case.noted().is_empty()
+            });
             let file = &case.weave.entry_files()[0];
             let text = std::fs::read(file).unwrap();
             let mut entry: serde_json::Value = serde_json::from_slice(&text).unwrap();
@@ -465,21 +504,11 @@ mod tests {
     #[test]
     fn refs_of_which_git_moved_only_some_are_all_moved_by_the_next_command() {
         in_files(|template| {
-            let mut stop = 0;
-            let (_dir, case) = loop {
-                stop += 1;
-                let dir = crate::tempdir().unwrap();
-                let case = Case::new(template, dir.path(), Kind::ALL, Dies::GitToo);
-                assert!(
-                    case.killed(Deed::Write, stop),
-                    "no kill was after the files"
-                );
+            let (_dir, case) = killed_where(template, &name_of(Kind::ALL), Dies::GitToo, |case| {
                 let sides = case.changes.iter().zip(case.sides());
                 let mut notes = sides.filter(|(change, _)| Kind::of(change) == Kind::Note);
-                if notes.all(|(_, side)| side == Side::To) {
-                    break (dir, case);
-                }
-            };
+                notes.all(|(_, side)| side == Side::To)
+            });
             let a = case.weave.dir.join("a");
             std::fs::remove_file(a.join(".git/refs/heads/moves.lock")).unwrap();
             git(&a, &["update-ref", "refs/heads/moves", "refs/x/two"]);
@@ -525,15 +554,22 @@ mod tests {
     }
 
     /// A person at work once rwv and its git are gone. Answers whether the next
-    /// command goes on all the same.
+    /// command goes on all the same: in a run that was through, at a file once a
+    /// ref has moved, and at a ref the run had moved itself, unless that took its
+    /// log away.
     fn disturb(case: &Case, theirs: usize, at: &str) -> bool {
-        let sides = case.changes.iter().zip(case.sides());
-        let mut refs = sides.filter(|(change, _)| Kind::of(change) == Kind::Ref);
-        let moved = refs.any(|(_, side)| side == Side::To);
-        let at_a_file = Kind::of(&case.changes[theirs]) != Kind::Ref;
+        let sides = case.sides();
+        let refs = case.changes.iter().zip(&sides);
+        let mut refs = refs.filter(|(change, _)| Kind::of(change) == Kind::Ref);
+        let moved = refs.any(|(_, side)| *side == Side::To);
         case.wait_for_git();
+        let through = kept_and_not_removed(case, Way::On);
         assert!(case.weave.disturb(&case.changes[theirs]), "{at}");
-        moved && at_a_file
+        match &case.changes[theirs] {
+            _ if through => true,
+            Change::Ref(it) => sides[theirs] == Side::To && it.to.is_some(),
+            _ => moved,
+        }
     }
 
     #[test]
@@ -723,27 +759,7 @@ mod tests {
     #[test]
     fn what_can_go_neither_on_nor_back_stays_and_keeps_out_only_who_needs_it() {
         in_files(|template| {
-            let halfway = |case: &Case| {
-                let sides = case.sides();
-                let refs = case.changes.iter().zip(sides);
-                let refs = refs.filter(|(change, _)| Kind::of(change) == Kind::Ref);
-                let of = |to: Side| refs.clone().any(|(_, side)| side == to);
-                of(Side::From) && of(Side::To)
-            };
-            let mut stop = 1;
-            let (_dir, case) = loop {
-                let dir = crate::tempdir().unwrap();
-                let case = Case::new(template, dir.path(), Kind::ALL, Dies::Rwv);
-                assert!(
-                    case.killed(Deed::Write, stop),
-                    "no kill was between the stores"
-                );
-                if halfway(&case) {
-                    break (dir, case);
-                }
-                stop += 1;
-            };
-            case.wait_for_git();
+            let (_dir, case) = killed_where(template, &name_of(Kind::ALL), Dies::Rwv, halfway);
             let weave = &case.weave;
             let (a, b) = (weave.dir.join("a"), weave.dir.join("b"));
             let stood = weave.stands("b", "refs/heads/back").unwrap();
@@ -781,6 +797,286 @@ mod tests {
                 Some(three.as_str())
             );
             assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        });
+    }
+
+    /// What becomes of an open entry once a person has moved refs, each line one
+    /// way a ref can stand. `moves` goes from one to two, and `back` in the
+    /// other store, which a person has moved apart, closes the way on.
+    #[test]
+    fn how_a_ref_stands_is_told_by_its_own_log() {
+        const APART: [&str; 3] = ["b", "back", "apart"];
+        type Row = (
+            &'static str,
+            fn(&Case) -> bool,
+            &'static [[&'static str; 3]],
+            Result<Way, &'static str>,
+            &'static str,
+        );
+        let rows: &[Row] = &[
+            ("ours", halfway, &[APART], Ok(Way::Back), "one"),
+            (
+                "moved on from ours",
+                halfway,
+                &[["a", "moves", "three"], APART],
+                Err("somebody went on from branch moves"),
+                "three",
+            ),
+            (
+                "moved on from ours and to where it began",
+                halfway,
+                &[["a", "moves", "three"], ["a", "moves", "one"], APART],
+                Err("somebody went on from branch moves"),
+                "one",
+            ),
+            (
+                "moved on from ours, and the way on is open",
+                halfway,
+                &[["a", "moves", "apart"]],
+                Ok(Way::On),
+                "apart",
+            ),
+            (
+                "where it leads, by somebody else",
+                entered_and_nothing_moved,
+                &[["a", "moves", "two"]],
+                Ok(Way::On),
+                "two",
+            ),
+            (
+                "where it leads, by somebody else, and the way on is closed",
+                entered_and_nothing_moved,
+                &[["a", "moves", "two"], APART],
+                Ok(Way::Back),
+                "two",
+            ),
+            (
+                "elsewhere, by somebody else",
+                entered_and_nothing_moved,
+                &[["a", "moves", "three"]],
+                Ok(Way::Back),
+                "three",
+            ),
+        ];
+        storages(|template| {
+            for (name, when, deeds, ends, stands) in rows {
+                let (_dir, case) = killed_where(template, &name_of(Kind::ALL), Dies::Rwv, when);
+                let weave = &case.weave;
+                for [clone, branch, to] in *deeds {
+                    let args = [
+                        "update-ref",
+                        &format!("refs/heads/{branch}"),
+                        &format!("refs/x/{to}"),
+                    ];
+                    git(&weave.dir.join(clone), &args);
+                }
+                let ended = weave.end_open();
+                let now = weave.stands("a", "refs/heads/moves");
+                assert_eq!(
+                    now.as_deref(),
+                    Some(weave.commit("a", stands).as_str()),
+                    "{name}"
+                );
+                match (ends, ended) {
+                    (Ok(way), Ok(ended)) => {
+                        assert_eq!(ended[0].way, *way, "{name}: {:?}", ended[0]);
+                        let moves = weave.branch("a", "moves").to_string();
+                        let told = ended[0].told.iter();
+                        let left = told.filter(|told| matches!(told.became, Became::Left(_)));
+                        let left: Vec<_> = left.map(|told| told.thing.to_string()).collect();
+                        let somebodys = *way == Way::Back && *stands != "one";
+                        assert_eq!(left.contains(&moves), somebodys, "{name}: {left:?}");
+                        // It goes with its log, so there's none to ask.
+                        let goes = weave.stands("a", "refs/heads/goes");
+                        assert_eq!(goes.is_some(), *way == Way::Back, "{name}");
+                    }
+                    (Err(said), Err(why)) => {
+                        assert!(why.to_string().contains(said), "{name}: {why}");
+                        assert_eq!(weave.entry_files().len(), 1, "{name}");
+                    }
+                    (_, ended) => panic!("{name}: {ended:?}"),
+                }
+            }
+        });
+    }
+
+    /// Git writes the line first, and in reftable both at once.
+    #[test]
+    fn a_ref_that_git_logged_and_did_not_move_is_moved_by_the_next_command() {
+        in_files(|template| {
+            let (_dir, case) = killed_where(template, &name_of(Kind::ALL), Dies::Rwv, halfway);
+            let one = case.weave.commit("a", "one");
+            let moves = case.weave.dir.join("a/.git/refs/heads/moves");
+            std::fs::write(moves, format!("{one}\n")).unwrap();
+            assert_eq!(case.weave.end_open().unwrap()[0].way, Way::On);
+            case.all_are(&Side::To, "logged and not moved");
+        });
+    }
+
+    #[test]
+    fn a_ref_whose_log_expired_since_is_left_and_named() {
+        storages(|template| {
+            let (_dir, case) = killed_where(template, &name_of(Kind::ALL), Dies::Rwv, halfway);
+            let weave = &case.weave;
+            let expire = ["reflog", "expire", "--expire=now", "refs/heads/moves"];
+            git(&weave.dir.join("a"), &expire);
+            git(
+                &weave.dir.join("b"),
+                &["update-ref", "refs/heads/back", "refs/x/apart"],
+            );
+            let ended = weave.end_open().unwrap();
+            assert_eq!(ended[0].way, Way::Back);
+            let left = |told: &Told| matches!(&told.became, Became::Left(why) if why.contains("somebody else"));
+            assert!(left(&ended[0].told[0]), "{:?}", ended[0].told);
+            let stands = weave.stands("a", "refs/heads/moves");
+            assert_eq!(stands.as_deref(), Some(weave.commit("a", "two").as_str()));
+        });
+    }
+
+    #[test]
+    fn an_entry_waits_for_a_log_that_cannot_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+        storages(|template| {
+            let (_dir, case) = killed_where(template, &name_of(Kind::ALL), Dies::Rwv, halfway);
+            let store = case.weave.dir.join("a/.git");
+            let tables = store.join("reftable/tables.list");
+            let log = match tables.exists() {
+                true => tables,
+                false => store.join("logs/refs/heads/moves"),
+            };
+            let mode = |mode| {
+                std::fs::set_permissions(&log, std::fs::Permissions::from_mode(mode)).unwrap();
+            };
+            mode(0o000);
+            if std::fs::File::open(&log).is_ok() {
+                return crate::report_skip("this user reads every file");
+            }
+            let sides = |case: &Case| case.weave.sides_of(&case.changes[3..]);
+            let before = sides(&case);
+            let ended = case.weave.end_open();
+            assert_eq!(sides(&case), before);
+            mode(0o644);
+            let why = ended.unwrap_err();
+            assert!(matches!(why, NotWritten::Stuck { .. }), "{why}");
+            assert!(why.to_string().contains("can't be read"), "{why}");
+            assert_eq!(case.weave.end_open().unwrap()[0].way, Way::On);
+            case.all_are(&Side::To, "the log reads again");
+        });
+    }
+
+    /// A fetch killed before it moved anything, and then a person's own.
+    #[test]
+    fn an_entry_that_moved_nothing_ends_whatever_was_fetched_since() {
+        storages(|template| {
+            let at = |weave: &Weave, [main, topic]: [&str; 2]| {
+                for (name, to) in [("main", main), ("topic", topic)] {
+                    let name = format!("refs/remotes/origin/{name}");
+                    git(
+                        &weave.dir.join("a"),
+                        &["update-ref", &name, &format!("refs/x/{to}")],
+                    );
+                }
+            };
+            at(template, ["one", "one"]);
+            let (_dir, case) = killed_where(template, FETCH, Dies::Rwv, entered_and_nothing_moved);
+            at(&case.weave, ["three", "apart"]);
+            let ended = case.weave.end_open().unwrap();
+            assert_eq!(ended[0].way, Way::Back);
+            assert!(ended[0]
+                .told
+                .iter()
+                .all(|told| matches!(told.became, Became::Left(_))));
+            assert!(case.weave.entry_files().is_empty());
+            for (name, to) in [("main", "three"), ("topic", "apart")] {
+                let stands = case
+                    .weave
+                    .stands("a", &format!("refs/remotes/origin/{name}"));
+                assert_eq!(stands.as_deref(), Some(case.weave.commit("a", to).as_str()));
+            }
+        });
+    }
+
+    /// Whether the run is through in that its store keeps the entry whose file
+    /// still stands.
+    fn kept_and_not_removed(case: &Case, way: Way) -> bool {
+        let kept = case.weave.writer().ended(&case.weave.store("a")).unwrap();
+        let of_it = |entry: &&Entry| {
+            let mut files = case.weave.entry_files().into_iter();
+            files.any(|file| file.file_stem().unwrap() == entry.id())
+        };
+        let mut of_it = kept.iter().flatten().filter(of_it);
+        of_it.any(|entry| entry.ended.as_ref().is_some_and(|how| how.way == way))
+    }
+
+    #[test]
+    fn a_run_that_was_through_stays_so_whatever_a_person_did_since() {
+        storages(|template| {
+            let all = name_of(Kind::ALL);
+            let (_dir, case) = killed_where(template, &all, Dies::Rwv, |case| {
+                kept_and_not_removed(case, Way::On)
+            });
+            case.all_are(&Side::To, "through");
+            let a = case.weave.dir.join("a");
+            git(&a, &["update-ref", "refs/heads/moves", "refs/x/apart"]);
+            let ended = case.weave.end_open().unwrap();
+            assert_eq!(ended[0].way, Way::On);
+            assert_eq!(ended[0].told.len(), case.changes.len());
+            let sides = case.sides();
+            assert!(sides[1..].iter().all(|side| *side == Side::To), "{sides:?}");
+            assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new());
+        });
+    }
+
+    #[test]
+    fn a_run_that_was_taken_back_is_not_made_so_after_all() {
+        in_files(|template| {
+            for second in 1.. {
+                let (_dir, case) = killed_where(template, &name_of(Kind::ALL), Dies::Rwv, halfway);
+                let back = |to: &str| {
+                    let b = case.weave.dir.join("b");
+                    git(
+                        &b,
+                        &["update-ref", "refs/heads/back", &format!("refs/x/{to}")],
+                    );
+                };
+                back("apart");
+                assert!(
+                    case.killed(Deed::Next, second),
+                    "no kill was before its file went"
+                );
+                if !kept_and_not_removed(&case, Way::Back) {
+                    continue;
+                }
+                back("three");
+                assert_eq!(case.weave.end_open().unwrap()[0].way, Way::Back);
+                case.all_are(&Side::From, "taken back");
+                assert_eq!(case.weave.finished_verbs(), Vec::<String>::new());
+                break;
+            }
+        });
+    }
+
+    #[test]
+    fn going_back_names_the_branch_that_stands_on_what_it_takes_a_ref_from() {
+        storages(|template| {
+            let (_dir, case) = killed_where(template, &name_of(Kind::ALL), Dies::Rwv, halfway);
+            let weave = &case.weave;
+            git(&weave.dir.join("a"), &["branch", "mine", "moves"]);
+            git(
+                &weave.dir.join("b"),
+                &["update-ref", "refs/heads/back", "refs/x/apart"],
+            );
+            let ended = weave.end_open().unwrap();
+            assert_eq!(ended[0].way, Way::Back);
+            let mine = weave.branch("a", "mine").to_string();
+            let named = &ended[0].others_on_it;
+            let names = |said: &String| said.starts_with(&mine) && said.contains("branch moves");
+            assert!(named.iter().any(names), "{named:?}");
+            let two = weave.commit("a", "two");
+            assert_eq!(
+                weave.stands("a", "refs/heads/mine").as_deref(),
+                Some(two.as_str())
+            );
         });
     }
 

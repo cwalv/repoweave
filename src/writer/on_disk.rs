@@ -6,10 +6,11 @@ pub(crate) mod sample {
     use crate::git::{git_command_in_test, git_vcs, ref_writes};
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{planned, Bytes, Change, Draft, LeadsTo, Plan, Planned};
-    use crate::vcs::{CommitId, RawRefName, Vcs};
-    use crate::whose::change::{BranchAt, RefAt, RootAt, StoreAt};
+    use crate::vcs::{CommitId, RawRefName, RemoteHandle, Vcs};
+    use crate::whose::change::{BranchAt, RefAt, RemoteBranchAt, RootAt, StoreAt};
     use crate::writer::effects::{Unwatched, Watch};
-    use crate::writer::{Typed, Went, Writer, CLAIM, ENTRIES_DIR};
+    use crate::writer::entry::{Entry, Needs};
+    use crate::writer::{Ended, Outcome, Typed, Went, Writer, CLAIM, ENTRIES_DIR};
     use std::path::{Path, PathBuf};
 
     /// Each kind of change is a line here: every test that goes through the kinds
@@ -114,6 +115,15 @@ pub(crate) mod sample {
         pub(crate) fn branch(&self, clone: &str, name: &str) -> RefAt {
             RefAt::Branch(BranchAt {
                 store: self.store(clone),
+                branch: RawRefName::new(name),
+            })
+        }
+
+        #[cfg(unix)]
+        pub(crate) fn of_origin(&self, clone: &str, name: &str) -> RefAt {
+            RefAt::RemoteCopy(RemoteBranchAt {
+                store: self.store(clone),
+                remote: RemoteHandle::new("origin"),
                 branch: RawRefName::new(name),
             })
         }
@@ -265,6 +275,23 @@ pub(crate) mod sample {
             }
         }
 
+        /// End what stands open in the first clone, and do nothing else.
+        #[cfg(unix)]
+        pub(crate) fn end_open(&self) -> Outcome<Vec<Ended>> {
+            self.writer().end_open_in(&Needs {
+                weave: false,
+                stores: [crate::path_spelling::resolve(&self.store("a").0).unwrap()].into(),
+            })
+        }
+
+        /// The verbs of what can be taken back, the newest first.
+        #[cfg(unix)]
+        pub(crate) fn finished_verbs(&self) -> Vec<String> {
+            let finished = self.writer().finished(&self.store("a")).unwrap();
+            let verb = |entry: Result<Entry, _>| entry.unwrap().verb().to_owned();
+            finished.into_iter().map(verb).collect()
+        }
+
         pub(crate) fn entry_files(&self) -> Vec<PathBuf> {
             let mut files = below(&self.dir.join(ENTRIES_DIR));
             files.retain(|file| file.extension().is_some_and(|e| e == "json"));
@@ -299,6 +326,7 @@ pub(crate) mod sample {
     fn name_of(at: &RefAt) -> String {
         match at {
             RefAt::Branch(at) => format!("refs/heads/{}", at.branch),
+            RefAt::RemoteCopy(at) => format!("refs/remotes/{}/{}", at.remote.name(), at.branch),
             other => panic!("no sample moves {other}"),
         }
     }

@@ -1,6 +1,8 @@
 //! Where single refs stand, and what rwv's log of finished changes has.
 
-use super::{every_ref, failed, is_reftable, metadata_of, output, run, VcsError};
+use super::{
+    answered, every_ref, failed, is_absent, is_reftable, metadata_of, output, read_failed, VcsError,
+};
 use crate::vcs::CommitId;
 use std::path::Path;
 
@@ -34,7 +36,7 @@ pub(in crate::git) fn stands(store: &Path, name: &str) -> Result<Option<CommitId
         return Ok(Some(id));
     }
     if is_reftable(store) {
-        return Ok(None);
+        return every_table_opens(store).map(|()| None);
     }
     // Git lists what it may not open as if nothing were there.
     match metadata_of(&store.join(name))? {
@@ -46,50 +48,92 @@ pub(in crate::git) fn stands(store: &Path, name: &str) -> Result<Option<CommitId
     }
 }
 
-pub(in crate::git) fn has_all_of(
-    store: &Path,
-    earlier: &CommitId,
-    later: &CommitId,
-) -> Result<bool, VcsError> {
-    let args = [
-        "merge-base",
-        "--is-ancestor",
-        earlier.as_str(),
-        later.as_str(),
-    ];
-    let out = output(&args, store, &[])?;
-    match out.status.code() {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
-        _ => Err(failed(&args, store, &String::from_utf8_lossy(&out.stderr))),
+/// Git answers as if there were no refs and no logs where it can't open the
+/// tables that hold them. One that is gone was merged into another meanwhile.
+fn every_table_opens(store: &Path) -> Result<(), VcsError> {
+    let tables = store.join("reftable");
+    let list = tables.join("tables.list");
+    let names = std::fs::read_to_string(&list).map_err(read_failed(&list))?;
+    for table in names.lines().map(|name| tables.join(name)) {
+        match std::fs::File::open(&table) {
+            Err(e) if !is_absent(&e) => return Err(read_failed(&table)(e)),
+            _ => {}
+        }
     }
+    Ok(())
 }
 
-/// The message of each commit in the log of `name`, the newest first.
-pub(in crate::git) fn logged_messages(store: &Path, name: &str) -> Result<Vec<String>, VcsError> {
-    if stands(store, name)?.is_none() {
-        return Ok(Vec::new());
+/// The refs below `namespace` that stand on `commit`, by their names in it.
+pub(in crate::git) fn names_on(
+    store: &Path,
+    namespace: &str,
+    commit: &CommitId,
+) -> Result<Vec<String>, VcsError> {
+    let on = format!("--points-at={commit}");
+    let listed = every_ref(
+        &["for-each-ref", "--format=%(refname)", &on, namespace],
+        store,
+    )?;
+    let listed = String::from_utf8_lossy(&listed);
+    let names = listed
+        .lines()
+        .filter_map(|line| line.strip_prefix(namespace));
+    Ok(names.map(str::to_owned).collect())
+}
+
+/// The lines of the log of `name`, which stands, the newest first, each as
+/// `format` has it. Git leaves out those whose object is lost or no commit,
+/// and shows a log it can't open as if there were none.
+fn walked(store: &Path, name: &str, format: &str) -> Result<Vec<String>, VcsError> {
+    let log = store.join("logs").join(name);
+    if is_reftable(store) {
+        every_table_opens(store)?;
+    } else if metadata_of(&log)?.is_some_and(|meta| !meta.is_dir()) {
+        std::fs::File::open(&log).map_err(read_failed(&log))?;
     }
+    let format = format!("--format={format}%x00");
     let args = [
         "-c",
         "i18n.logOutputEncoding=UTF-8",
         "log",
         "--walk-reflogs",
         "--no-show-signature",
-        "--format=%B%x00",
+        &format,
         name,
         "--",
     ];
-    let out = run(&args, store, &[], |printed| {
-        let mut text = Vec::new();
-        printed.read_to_end(&mut text).map(|_| text)
-    })?;
-    if !out.status.success() {
-        return Err(failed(&args, store, &String::from_utf8_lossy(&out.stderr)));
+    let printed = answered(&args, store)?;
+    let printed = String::from_utf8_lossy(&printed);
+    let lines = printed.split('\0').map(|line| line.trim().to_owned());
+    Ok(lines.filter(|line| !line.is_empty()).collect())
+}
+
+/// Where the newest line in the log of `name` whose reason has `run` in it
+/// leads, and how many lines came after it.
+pub(in crate::git) fn newest_line_of(
+    store: &Path,
+    name: &str,
+    run: &str,
+) -> Result<Option<(CommitId, usize)>, VcsError> {
+    let lines = walked(store, name, "%H %gs")?;
+    let of_it = lines.iter().enumerate().find_map(|(after, line)| {
+        let (led_to, reason) = line.split_once(' ')?;
+        reason.contains(run).then_some((led_to, after))
+    });
+    let Some((led_to, after)) = of_it else {
+        return Ok(None);
+    };
+    let led_to = CommitId::parse(led_to)
+        .map_err(|e| VcsError::unreadable(store, format!("the log of {name}: {e:#}")))?;
+    Ok(Some((led_to, after)))
+}
+
+/// The message of each commit in the log of `name`, the newest first.
+pub(in crate::git) fn logged_messages(store: &Path, name: &str) -> Result<Vec<String>, VcsError> {
+    match stands(store, name)? {
+        Some(_) => walked(store, name, "%B"),
+        None => Ok(Vec::new()),
     }
-    let printed = String::from_utf8_lossy(&out.printed).into_owned();
-    let messages = printed.split('\0').map(|message| message.trim().to_owned());
-    Ok(messages.filter(|message| !message.is_empty()).collect())
 }
 
 /// Those of `ids` that `store` has, each with the word git has for its kind.
@@ -139,6 +183,50 @@ mod tests {
             assert!(why.contains("another name"), "{why}");
             assert!(stands(&store, "HEAD").is_err());
             assert!(stands(&weave.dir.join("no-clone"), "refs/heads/moves").is_err());
+        }
+    }
+
+    /// Git lets both pass for "there is none".
+    #[cfg(unix)]
+    #[test]
+    fn tables_and_logs_that_do_not_open_are_not_taken_for_none() {
+        use std::os::unix::fs::PermissionsExt;
+        for storage in crate::git::ref_storages() {
+            let dir = crate::tempdir().unwrap();
+            let weave = Weave::make(&dir.path().join("weave"), storage);
+            let store = weave.store("a").0;
+            let update = [
+                "update-ref",
+                "--create-reflog",
+                "-m",
+                "why",
+                "refs/heads/moves",
+            ];
+            git(
+                &weave.dir.join("a"),
+                &[&update[..], &["refs/x/two"]].concat(),
+            );
+            let asks = || newest_line_of(&store, "refs/heads/moves", "why");
+            assert_eq!(asks().unwrap(), Some((weave.commit("a", "two"), 0)));
+            assert_eq!(
+                newest_line_of(&store, "refs/heads/moves", "else").unwrap(),
+                None
+            );
+            assert_eq!(newest_line_of(&store, "refs/x/one", "why").unwrap(), None);
+            let closed = match is_reftable(&store) {
+                true => crate::writer::on_disk::sample::below(&store.join("reftable")),
+                false => vec![store.join("logs/refs/heads/moves")],
+            };
+            assert!(!closed.is_empty());
+            for file in closed {
+                let mode = std::fs::metadata(&file).unwrap().permissions();
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+                let opens = std::fs::File::open(&file).is_ok();
+                let read = (asks(), stands(&store, "refs/heads/nowhere"));
+                std::fs::set_permissions(&file, mode).unwrap();
+                assert!(opens || read.0.is_err(), "{}: {read:?}", file.display());
+                assert!(opens || !is_reftable(&store) || read.1.is_err(), "{read:?}");
+            }
         }
     }
 

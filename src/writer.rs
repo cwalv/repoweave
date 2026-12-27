@@ -19,12 +19,13 @@ use crate::durable_file::{ClaimError, ClaimFile};
 use crate::liveness;
 use crate::plan::snapshot::{note_at, Snapshot};
 use crate::plan::{self, Between, Bytes, Change, Commit, Plan, Planned, Planner};
-use crate::vcs::{CommitId, PreparedRefs, RefMove, RefWrites, Untouched};
+use crate::vcs::{CommitId, Logged, PreparedRefs, RefMove, RefWrites, Untouched, VcsError};
 use crate::whose::change::{RefAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use disk::FileSeen;
 use effects::{Effects, Watch};
-use entry::{Entries, Entry, Head, HeldByGit, Needs, Open, Unreadable, Who, Why};
+use entry::{Entries, Entry, Head, HeldByGit, How, Needs, Open, Unreadable, Who, Why};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -54,7 +55,8 @@ pub struct Typed {
     pub takes_back: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Way {
     On,
     Back,
@@ -68,7 +70,8 @@ pub struct Told {
     pub became: Became,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Became {
     Written,
     /// It stood there before this run came to it, or somebody went on from it.
@@ -84,8 +87,13 @@ pub struct Ended {
     /// What closed the way on, where it went back.
     pub why: Vec<String>,
     pub told: Vec<Told>,
-    /// Why it can't be taken back later, where the store didn't keep it.
-    pub not_kept: Option<String>,
+    /// Branches of others that stand on a commit this took a ref back from.
+    pub others_on_it: Vec<String>,
+    /// The store that keeps the entry with every text and commit in it, or why
+    /// none does: then it can't be taken back later.
+    pub kept: Result<StoreAt, String>,
+    /// Why the entry's file still stands, which keeps nobody from anything.
+    pub file_stays: Option<String>,
 }
 
 #[derive(Debug)]
@@ -119,10 +127,19 @@ pub type Outcome<T> = Result<T, NotWritten>;
 
 enum Stands {
     From,
-    To,
-    /// Somebody went on from there, so it has all that was to be there.
+    /// `ours` is whether this run brought it there.
+    To {
+        ours: bool,
+    },
+    /// This run brought it there and somebody moved it since, wherever to.
     Beyond,
-    Elsewhere(String),
+    Theirs(String),
+}
+
+impl Stands {
+    fn moved_by_us(&self) -> bool {
+        matches!(self, Self::To { ours: true } | Self::Beyond)
+    }
 }
 
 /// An entry with whether its file stands.
@@ -162,15 +179,20 @@ impl<'a> Writer<'a> {
         self.entries().open()
     }
 
-    /// What `store` keeps of the runs that went through, the newest first, with
-    /// what another release wrote and this one can't read named in its place.
-    pub fn finished(
-        &self,
-        store: &StoreAt,
-    ) -> Result<Vec<Result<Entry, Why>>, crate::vcs::VcsError> {
+    /// What `store` keeps of the runs that ended, the newest first, with what
+    /// another release wrote and this one can't read named in its place.
+    pub fn ended(&self, store: &StoreAt) -> Result<Vec<Result<Entry, Why>>, VcsError> {
         let texts = self.refs.held_texts(store)?.into_iter();
         let entries = texts.filter(|text| text.starts_with('{'));
         Ok(entries.map(|text| entry::parse(text.as_bytes())).collect())
+    }
+
+    /// Those of [`ended`](Self::ended) that can be taken back.
+    pub fn finished(&self, store: &StoreAt) -> Result<Vec<Result<Entry, Why>>, VcsError> {
+        let went_on = |entry: &Entry| entry.ended.as_ref().is_some_and(|how| how.way == Way::On);
+        let mut ended = self.ended(store)?;
+        ended.retain(|entry| entry.as_ref().map_or(true, went_on));
+        Ok(ended)
     }
 
     /// The plan that takes `entry` back.
@@ -280,6 +302,7 @@ impl<'a> Writer<'a> {
             afterwards: plan.afterwards().iter().map(ToString::to_string).collect(),
             git: Vec::new(),
             called_off: false,
+            ended: None,
         })
     }
 }
@@ -383,6 +406,11 @@ impl Run<'_, '_> {
 
     fn end_all(&self, open: Vec<Entry>, ended: &mut Vec<Ended>) -> Outcome<()> {
         for entry in open {
+            if let Some(kept) = self.kept(&entry)? {
+                let kept_in = StoreAt(entry.kept_in);
+                ended.push(self.remove_file(kept, Ok(kept_in))?);
+                continue;
+            }
             let mut doing = Doing {
                 entry,
                 published: true,
@@ -435,14 +463,15 @@ impl Run<'_, '_> {
         };
         let standing = doing.entry.changes.iter().map(|_| Stands::From).collect();
         let why = match self.go(&mut doing, Way::On, standing) {
-            Ok(told) => return Ok(self.close(&doing, Way::On, Vec::new(), told)),
+            Ok(became) => return self.close(&doing, Way::On, Vec::new(), became),
             Err(why) => why,
         };
         if !doing.published {
             return Err(NotWritten::Refused(why));
         }
         let moved = doing.entry.changes.iter().any(|change| {
-            ref_of(change).is_some() && matches!(self.stands(change), Stands::To | Stands::Beyond)
+            let stands = || self.stands(change, doing.entry.id());
+            ref_of(change).is_some() && stands().is_ok_and(|stands| stands.moved_by_us())
         });
         let ways: &[Way] = match moved {
             true => &[Way::On, Way::Back],
@@ -457,7 +486,7 @@ impl Run<'_, '_> {
 
     /// Every commit the entry goes from or to is held where it is, so that it
     /// can go on, go back, and be taken back later.
-    fn hold(&self, entry: &Entry) -> Result<(), crate::vcs::VcsError> {
+    fn hold(&self, entry: &Entry) -> Result<(), VcsError> {
         for store in &entry.head.needs.stores {
             let text = format!("rwv holds what {} needs", entry.id());
             self.hold_in(store, entry, &text)?;
@@ -465,7 +494,7 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    fn hold_in(&self, store: &Path, entry: &Entry, text: &str) -> Result<(), crate::vcs::VcsError> {
+    fn hold_in(&self, store: &Path, entry: &Entry, text: &str) -> Result<(), VcsError> {
         let of_store = entry.changes.iter().filter_map(ref_of).filter(|it| {
             crate::path_spelling::resolve(&it.at.store().0).is_ok_and(|at| at == store)
         });
@@ -479,25 +508,23 @@ impl Run<'_, '_> {
         })
     }
 
-    /// Try `ways` in turn until one ends the entry.
+    /// Try `ways` in turn until one ends the entry. Where something can't be
+    /// read, neither is open.
     fn end(&self, doing: &mut Doing, ways: &[Way], mut why: Vec<String>) -> Outcome<Ended> {
         for way in ways {
             let went = self.clear_after_git(&doing.entry).and_then(|()| {
                 let standing = doing.entry.changes.iter();
-                let standing = standing.map(|change| self.stands(change)).collect();
+                let standing = standing.map(|change| self.stands(change, doing.entry.id()));
+                let standing = standing.collect::<Result<_, _>>()?;
                 self.go(doing, *way, standing)
             });
             match went {
-                Ok(told) => return Ok(self.close(doing, *way, why, told)),
+                Ok(became) => return self.close(doing, *way, why, became),
                 Err(reason) => why.push(reason),
             }
         }
         why.dedup();
-        Err(NotWritten::Stuck {
-            id: doing.entry.id().to_owned(),
-            verb: doing.entry.verb.clone(),
-            why,
-        })
+        Err(stuck(&doing.entry, why))
     }
 
     /// Wait until no git that this entry started runs, and remove what one
@@ -527,44 +554,49 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    fn stands(&self, change: &Change) -> Stands {
-        let refs = self.writer.refs;
-        match change {
-            Change::Note(it) => match note_at(&it.at) {
-                Ok(text) if text == it.to => Stands::To,
-                Ok(text) if text == it.from => Stands::From,
-                Ok(_) => Stands::Elsewhere(format!("{} was changed", change.thing())),
-                Err(why) => Stands::Elsewhere(format!("{} can't be read: {why}", change.thing())),
-            },
-            Change::Ref(it) => {
-                let tip = match refs.stands(&it.at) {
-                    Ok(tip) if tip == it.to => return Stands::To,
-                    Ok(tip) if tip == it.from => return Stands::From,
-                    Ok(tip) => tip,
-                    Err(e) => {
-                        return Stands::Elsewhere(format!(
-                            "{} can't be read: {e:#}",
-                            change.thing()
-                        ))
-                    }
-                };
-                match went_on(refs, it, tip.as_ref()) {
-                    Ok(true) => Stands::Beyond,
-                    Ok(false) => Stands::Elsewhere(match tip {
-                        Some(tip) => format!("{} was moved to {}", change.thing(), tip.short()),
-                        None => format!("{} was removed", change.thing()),
-                    }),
-                    Err(e) => {
-                        Stands::Elsewhere(format!("{} can't be compared: {e:#}", change.thing()))
-                    }
-                }
+    /// Where `change` is on its way, as a ref's own log tells what the run `id`
+    /// did to it. A log that has expired since names nobody, and then what the
+    /// run moved counts as somebody else's; a branch it made and somebody
+    /// deleted since stands where it did before, and is made again.
+    fn stands(&self, change: &Change, id: &str) -> Result<Stands, String> {
+        let it = match change {
+            Change::Note(it) => {
+                return Ok(match note_at(&it.at) {
+                    Ok(text) if text == it.to => Stands::To { ours: true },
+                    Ok(text) if text == it.from => Stands::From,
+                    Ok(_) => Stands::Theirs(format!("{} was changed", change.thing())),
+                    Err(why) => Stands::Theirs(format!("{} can't be read: {why}", change.thing())),
+                })
             }
-        }
+            Change::Ref(it) => it,
+        };
+        let unread = |e: VcsError| format!("{} can't be read: {e:#}", change.thing());
+        let refs = self.writer.refs;
+        let tip = refs.stands(&it.at).map_err(unread)?;
+        let logged = match (&it.to, &tip) {
+            (Some(to), Some(_)) => refs.logged(&it.at, to, id).map_err(unread)?,
+            // A ref that goes takes its log with it.
+            _ => Logged::Last,
+        };
+        Ok(match tip {
+            _ if logged == Logged::ThenOthers => Stands::Beyond,
+            tip if tip == it.from => Stands::From,
+            tip if tip == it.to => Stands::To {
+                ours: logged == Logged::Last,
+            },
+            Some(tip) => Stands::Theirs(format!("{} was moved to {}", change.thing(), tip.short())),
+            None => Stands::Theirs(format!("{} was removed", change.thing())),
+        })
     }
 
     /// Bring everything to one side. An error before any ref has moved leaves
     /// files on either side and every ref where it was.
-    fn go(&self, doing: &mut Doing, way: Way, standing: Vec<Stands>) -> Result<Vec<Told>, String> {
+    fn go(
+        &self,
+        doing: &mut Doing,
+        way: Way,
+        standing: Vec<Stands>,
+    ) -> Result<Vec<Became>, String> {
         let mut told = vec![Became::AlreadySo; standing.len()];
         let steps = self.steps(&doing.entry.changes, way, standing, &mut told)?;
         let mut prepared = Vec::new();
@@ -572,10 +604,7 @@ impl Run<'_, '_> {
         for refs in prepared {
             self.let_go(refs);
         }
-        went?;
-        let things = doing.entry.changes.iter().map(Change::thing);
-        let told = things.zip(told);
-        Ok(told.map(|(thing, became)| Told { thing, became }).collect())
+        went.map(|()| told)
     }
 
     /// What is still to be done, or why this way is closed.
@@ -586,9 +615,10 @@ impl Run<'_, '_> {
         standing: Vec<Stands>,
         told: &mut [Became],
     ) -> Result<Steps, String> {
-        let moved = changes.iter().zip(&standing).any(|(change, stands)| {
-            ref_of(change).is_some() && matches!(stands, Stands::To | Stands::Beyond)
-        });
+        let moved = changes
+            .iter()
+            .zip(&standing)
+            .any(|(change, stands)| ref_of(change).is_some() && stands.moved_by_us());
         let mut steps = Steps {
             refs_moved: moved,
             ..Steps::default()
@@ -598,13 +628,19 @@ impl Run<'_, '_> {
             let is_ref = ref_of(change).is_some();
             let to_do = match (way, stands) {
                 (Way::On, Stands::From) => change.clone(),
-                (Way::Back, Stands::To) => change.clone().reversed(),
-                (Way::On, Stands::To | Stands::Beyond) | (Way::Back, Stands::From) => continue,
+                (Way::Back, Stands::To { ours: true }) => change.clone().reversed(),
+                (Way::On, Stands::To { .. } | Stands::Beyond) | (Way::Back, Stands::From) => {
+                    continue
+                }
+                (Way::Back, Stands::To { ours: false }) => {
+                    told[n] = Became::Left("somebody else brought it there".to_owned());
+                    continue;
+                }
                 (Way::Back, Stands::Beyond) => {
                     return Err(format!("somebody went on from {}", change.thing()))
                 }
-                (Way::On, Stands::Elsewhere(why)) if is_ref || !moved => return Err(why),
-                (_, Stands::Elsewhere(why)) => {
+                (Way::On, Stands::Theirs(why)) if is_ref || !moved => return Err(why),
+                (_, Stands::Theirs(why)) => {
                     told[n] = Became::Left(why);
                     continue;
                 }
@@ -638,8 +674,8 @@ impl Run<'_, '_> {
         told: &mut [Became],
     ) -> Result<(), String> {
         let why = match way {
-            Way::On => format!("rwv {}", doing.entry.verb),
-            Way::Back => format!("rwv {}, taken back", doing.entry.verb),
+            Way::On => format!("rwv {}, {}", doing.entry.verb, doing.entry.id()),
+            Way::Back => format!("rwv {}, taken back, {}", doing.entry.verb, doing.entry.id()),
         };
         let mut of_store = Vec::new();
         for (store, moves) in steps.refs {
@@ -846,10 +882,30 @@ impl Run<'_, '_> {
         self.effects.git_ended(process);
     }
 
-    /// The entry's text goes to the store that keeps it only where it went
-    /// through. A store that doesn't take it costs the way back and no more.
-    fn close(&self, doing: &Doing, way: Way, why: Vec<String>, told: Vec<Told>) -> Ended {
-        let entry = &doing.entry;
+    /// The run has ended once its store keeps the entry, with every text it
+    /// went from and to. A store that doesn't take it costs the way back later
+    /// and no more.
+    fn close(
+        &self,
+        doing: &Doing,
+        way: Way,
+        why: Vec<String>,
+        became: Vec<Became>,
+    ) -> Outcome<Ended> {
+        let others_on_it = match way {
+            Way::On => Vec::new(),
+            Way::Back => self.others_on(&doing.entry.changes, &became),
+        };
+        let entry = Entry {
+            git: Vec::new(),
+            ended: Some(How {
+                way,
+                why,
+                became,
+                others_on_it,
+            }),
+            ..doing.entry.clone()
+        };
         for change in &entry.changes {
             let Change::Note(note) = change else {
                 continue;
@@ -857,65 +913,93 @@ impl Run<'_, '_> {
             let aside = disk::aside(&note.at, entry.id());
             let _ = self.clear_aside(&aside);
         }
-        let not_kept = match way {
-            Way::On => self.keep(entry).err(),
-            Way::Back => None,
-        };
+        let kept = self.keep(&entry).map(|()| StoreAt(entry.kept_in.clone()));
+        self.remove_file(entry, kept)
+    }
+
+    fn others_on(&self, changes: &[Change], became: &[Became]) -> Vec<String> {
+        let mut told = Vec::new();
+        for (change, became) in changes.iter().zip(became) {
+            let (Change::Ref(it), Became::Written) = (change, became) else {
+                continue;
+            };
+            let Some(taken_from) = &it.to else {
+                continue;
+            };
+            match self.writer.refs.branches_on(it.at.store(), taken_from) {
+                Ok(on) => told.extend(on.iter().filter(|on| **on != it.at).map(|on| {
+                    let commit = taken_from.short();
+                    format!(
+                        "{on} stands on {commit}, which {} was taken back from",
+                        it.at
+                    )
+                })),
+                Err(e) => told.push(format!("who else stands on it can't be read: {e:#}")),
+            }
+        }
+        told
+    }
+
+    fn remove_file(&self, entry: Entry, kept: Result<StoreAt, String>) -> Outcome<Ended> {
         let file = self.entries.file_of(entry.id());
-        let _ = self
+        let removed = self
             .effects
             .make("remove the entry", |by| disk::clear(by, &file));
-        Ended {
+        let file_stays = removed.err().map(|e| format!("{}: {e:#}", file.display()));
+        let how = entry.ended.clone().expect("only one that ended is removed");
+        if let (Err(kept), Some(stays)) = (&kept, &file_stays) {
+            let all = match how.way {
+                Way::On => "all of it is written",
+                Way::Back => "all of it was taken back",
+            };
+            let why =
+                format!("{all}, and the entry can be neither kept ({kept}) nor removed ({stays})");
+            return Err(stuck(&entry, vec![why]));
+        }
+        let told = entry.changes.iter().map(Change::thing).zip(how.became);
+        Ok(Ended {
             id: entry.id().to_owned(),
             verb: entry.verb.clone(),
-            why: match way {
+            way: how.way,
+            why: match how.way {
                 Way::On => Vec::new(),
-                Way::Back => why,
+                Way::Back => how.why,
             },
-            way,
-            told,
-            not_kept,
-        }
+            told: told.map(|(thing, became)| Told { thing, became }).collect(),
+            others_on_it: how.others_on_it,
+            kept,
+            file_stays,
+        })
+    }
+
+    /// The text its store keeps of `entry`, which has ended where there is one.
+    fn kept(&self, entry: &Entry) -> Outcome<Option<Entry>> {
+        let ended = self.writer.ended(&StoreAt(entry.kept_in.clone()));
+        let ended = ended.map_err(|e| {
+            stuck(
+                entry,
+                vec![format!("whether it has ended can't be read: {e:#}")],
+            )
+        })?;
+        Ok(ended
+            .into_iter()
+            .flatten()
+            .find(|kept| kept.id() == entry.id()))
     }
 
     fn keep(&self, entry: &Entry) -> Result<(), String> {
-        let store = StoreAt(entry.kept_in.clone());
-        let kept = self.writer.finished(&store).map_err(|e| format!("{e:#}"))?;
-        if kept.iter().flatten().any(|kept| kept.id() == entry.id()) {
-            return Ok(());
-        }
-        let text = Entry {
-            git: Vec::new(),
-            ..entry.clone()
-        }
-        .text()
-        .map_err(|e| format!("{e:#}"))?;
-        self.hold_in(&store.0, entry, &String::from_utf8_lossy(&text))
+        let text = entry.text().map_err(|e| format!("{e:#}"))?;
+        self.hold_in(&entry.kept_in, entry, &String::from_utf8_lossy(&text))
             .map_err(|e| format!("{e:#}"))
     }
 }
 
-/// Whether somebody went on from where `it` leads. A tip that has all of both
-/// sides, where the change went back from one to the other, went on from the
-/// side it came from.
-fn went_on(
-    refs: &dyn RefWrites,
-    it: &Between<RefAt, Option<CommitId>>,
-    tip: Option<&CommitId>,
-) -> Result<bool, crate::vcs::VcsError> {
-    let (to, tip) = match (&it.to, tip) {
-        (Some(to), Some(tip)) => (to, tip),
-        // Whether it was removed first or never, only a person could tell.
-        _ => return Ok(false),
-    };
-    let store = it.at.store();
-    if matches!(it.at, RefAt::Tag { .. }) || !refs.has_all_of(store, to, tip)? {
-        return Ok(false);
+fn stuck(entry: &Entry, why: Vec<String>) -> NotWritten {
+    NotWritten::Stuck {
+        id: entry.id().to_owned(),
+        verb: entry.verb.clone(),
+        why,
     }
-    Ok(match &it.from {
-        Some(from) => !(refs.has_all_of(store, to, from)? && refs.has_all_of(store, from, tip)?),
-        None => true,
-    })
 }
 
 fn why_unread(unread: &Unread) -> String {
@@ -933,12 +1017,27 @@ impl fmt::Display for NotWritten {
             Self::Refused(why) => write!(f, "nothing was written: {why}"),
             Self::WentBack(ended) => {
                 write!(f, "it was taken back: {}", ended.why.join("; "))?;
+                let mut any = false;
                 for told in &ended.told {
                     if let Became::Left(why) = &told.became {
                         write!(f, "; left: {}: {why}", told.thing)?;
+                        any = true;
                     }
                 }
-                Ok(())
+                for other in &ended.others_on_it {
+                    write!(f, "; {other}")?;
+                }
+                match &ended.kept {
+                    Ok(store) if any => {
+                        write!(f, "; {store} keeps what stood there, in entry {}", ended.id)?
+                    }
+                    Err(why) => write!(f, "; what stood there is kept nowhere: {why}")?,
+                    Ok(_) => {}
+                }
+                match &ended.file_stays {
+                    Some(why) => write!(f, "; its entry has ended and its file stays: {why}"),
+                    None => Ok(()),
+                }
             }
             Self::Stuck { id, verb, why } => write!(
                 f,
@@ -1255,6 +1354,114 @@ mod tests {
         assert!(ended.why[0].contains("no-folder"), "{:?}", ended.why);
         all_are(&weave, plan.changes(), &Side::From);
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[cfg(unix)]
+    fn mode_of(at: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_text_that_could_not_be_put_back_is_in_the_entry_its_store_keeps() {
+        let (_dir, weave) = made(&[]);
+        let plan = weave.plan_of_all(&[Kind::Note]);
+        let notes = weave.dir.join("notes");
+        let puts = Cell::new(0);
+        let watch = Before(|_, what: &str| {
+            puts.set(puts.get() + usize::from(what == "put a text in its place"));
+            if puts.get() == 2 {
+                mode_of(&notes, 0o555);
+            }
+        });
+        let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+        mode_of(&notes, 0o755);
+        let why = went.this.unwrap_err();
+        let NotWritten::WentBack(ended) = &why else {
+            panic!("{why:?}");
+        };
+        let store = ended.kept.as_ref().unwrap();
+        for said in [&ended.id, &store.to_string(), &"left: ".to_owned()] {
+            assert!(why.to_string().contains(said), "{why}");
+        }
+        let kept = weave.writer().ended(store).unwrap();
+        let kept = kept[0].as_ref().unwrap();
+        assert_eq!(kept.id(), ended.id);
+        let texts: Vec<_> = kept.changes().iter().map(ToString::to_string).collect();
+        assert!(texts[0].contains("from \"old\" to \"new\""), "{texts:?}");
+        assert!(weave.writer().finished(store).unwrap().is_empty());
+    }
+
+    /// Whether the store takes the entry, and whether its file can go.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_has_ended_where_its_entry_is_kept_or_its_file_is_gone() {
+        for (keeps, goes) in [(true, true), (true, false), (false, true), (false, false)] {
+            let (_dir, weave) = made(&[]);
+            let plan = weave.plan_of_all(Kind::ALL);
+            let lock = weave.dir.join("a/.git/refs/rwv/entries/log.lock");
+            let entries = weave.dir.join(super::ENTRIES_DIR);
+            let watch = Before(|_, what: &str| {
+                if what == "move the refs" && !goes {
+                    mode_of(&entries, 0o555);
+                }
+                if what == "move the refs" && !keeps {
+                    std::fs::write(&lock, "").unwrap();
+                }
+            });
+            let went = weave
+                .watched(&watch)
+                .write(&plan, &weave.typed("write"))
+                .this;
+            mode_of(&entries, 0o755);
+            all_are(&weave, plan.changes(), &Side::To);
+            let when = format!("kept: {keeps}, removed: {goes}: {went:?}");
+            assert_eq!(weave.entry_files().is_empty(), goes, "{when}");
+            match went {
+                Ok(Some(ended)) => {
+                    assert_eq!(ended.kept.is_ok(), keeps, "{when}");
+                    assert_eq!(ended.file_stays.is_none(), goes, "{when}");
+                    assert!(keeps || goes, "{when}");
+                }
+                Err(why @ NotWritten::Stuck { .. }) => {
+                    assert!(!keeps && !goes, "{when}");
+                    let why = why.to_string();
+                    for said in ["all of it is written", "log.lock", ".rwv-entries"] {
+                        assert!(why.contains(said), "{why}");
+                    }
+                }
+                _ => panic!("{when}"),
+            }
+            if !keeps {
+                std::fs::remove_file(&lock).unwrap();
+            }
+            let next = weave.next(&weave.writer());
+            next.this.unwrap();
+            assert_eq!(next.before.len(), usize::from(!goes));
+            assert!(next.before.iter().all(|ended| ended.way == Way::On));
+            all_are(&weave, plan.changes(), &Side::To);
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        }
+    }
+
+    /// Git syncs no object it writes by its own default, and the ref that names
+    /// it is synced.
+    #[test]
+    fn an_object_of_its_log_that_a_power_cut_took_does_not_shut_the_store() {
+        for lost in [false, true] {
+            let (_dir, weave) = made(&[]);
+            weave.next(&weave.writer()).this.unwrap();
+            let a = weave.dir.join("a");
+            let id = git(&a, &["rev-parse", "refs/rwv/entries/log"]);
+            let object = a.join(".git/objects").join(&id[..2]).join(&id[2..]);
+            std::fs::remove_file(&object).unwrap();
+            if !lost {
+                std::fs::write(&object, "").unwrap();
+            }
+            let ended = weave.next(&weave.writer()).this.unwrap().unwrap();
+            assert!(ended.kept.is_ok(), "{ended:?}");
+        }
     }
 
     #[test]

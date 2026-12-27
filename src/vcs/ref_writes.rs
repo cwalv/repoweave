@@ -14,17 +14,27 @@ pub trait StandingRefs {
     /// such ref.
     fn stands(&self, at: &RefAt) -> Result<Option<CommitId>, VcsError>;
 
-    /// Whether `later` has all that `earlier` has.
-    fn has_all_of(
-        &self,
-        store: &StoreAt,
-        earlier: &CommitId,
-        later: &CommitId,
-    ) -> Result<bool, VcsError>;
+    /// What the log of `at`, which stands, says of the run that led it to `to`
+    /// and gave `run` in its reason.
+    fn logged(&self, at: &RefAt, to: &CommitId, run: &str) -> Result<Logged, VcsError>;
+
+    /// The branches of `store` that stand on `commit`.
+    fn branches_on(&self, store: &StoreAt, commit: &CommitId) -> Result<Vec<RefAt>, VcsError>;
 
     /// The texts [`RefWrites::hold`] kept in `store`, the newest first, as far
     /// back as the VCS still has them by its own settings.
     fn held_texts(&self, store: &StoreAt) -> Result<Vec<String>, VcsError>;
+}
+
+/// How the newest line of a run stands in a ref's log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Logged {
+    /// There is none, or it leads elsewhere.
+    No,
+    /// It leads there, and no line comes after it.
+    Last,
+    /// It leads there, and somebody moved the ref after it.
+    ThenOthers,
 }
 
 pub trait RefWrites: StandingRefs {
@@ -39,7 +49,8 @@ pub trait RefWrites: StandingRefs {
     ) -> Result<(), VcsError>;
 
     /// Have the VCS lock every ref in `moves`, find each where its move says it
-    /// is, and ask whoever may refuse. `why` goes into the log of each ref.
+    /// is, and ask whoever may refuse. `why` goes into the log of each ref,
+    /// where [`StandingRefs::logged`] finds the run it names.
     fn prepare(
         &self,
         by: &Numbered,

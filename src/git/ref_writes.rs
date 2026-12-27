@@ -6,8 +6,10 @@ use super::records::FALLBACK_IDENTITY;
 use super::untouched::refs;
 use super::{git_command, remote_tracking, GitVcs, RwvRef, LOCAL_BRANCH_NAMESPACE};
 use crate::liveness;
-use crate::vcs::{CommitId, PreparedRefs, Process, RefMove, RefWrites, StandingRefs, VcsError};
-use crate::whose::change::{RefAt, StoreAt};
+use crate::vcs::{
+    CommitId, Logged, PreparedRefs, Process, RawRefName, RefMove, RefWrites, StandingRefs, VcsError,
+};
+use crate::whose::change::{BranchAt, RefAt, StoreAt};
 use crate::writer::effects::Numbered;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -38,13 +40,33 @@ impl StandingRefs for GitVcs {
         refs::stands(&at.store().0, &spelled(at))
     }
 
-    fn has_all_of(
-        &self,
-        store: &StoreAt,
-        earlier: &CommitId,
-        later: &CommitId,
-    ) -> Result<bool, VcsError> {
-        refs::has_all_of(&store.0, earlier, later)
+    /// Git shows no line of a log that leads to a tag's own object, so there
+    /// where the tag stands speaks alone.
+    fn logged(&self, at: &RefAt, to: &CommitId, run: &str) -> Result<Logged, VcsError> {
+        let store = &at.store().0;
+        if matches!(at, RefAt::Tag { .. }) {
+            let of_a_commit = |(_, kind): &(_, Option<String>)| kind.as_deref() == Some("commit");
+            if !refs::kinds(store, &[to])?.iter().all(of_a_commit) {
+                return Ok(Logged::Last);
+            }
+        }
+        Ok(match refs::newest_line_of(store, &spelled(at), run)? {
+            Some((led_to, _)) if led_to != *to => Logged::No,
+            Some((_, 0)) => Logged::Last,
+            Some(_) => Logged::ThenOthers,
+            None => Logged::No,
+        })
+    }
+
+    fn branches_on(&self, store: &StoreAt, commit: &CommitId) -> Result<Vec<RefAt>, VcsError> {
+        let names = refs::names_on(&store.0, LOCAL_BRANCH_NAMESPACE, commit)?.into_iter();
+        let branch = |name: String| {
+            RefAt::Branch(BranchAt {
+                store: store.clone(),
+                branch: RawRefName::new(name),
+            })
+        };
+        Ok(names.map(branch).collect())
     }
 
     fn held_texts(&self, store: &StoreAt) -> Result<Vec<String>, VcsError> {
@@ -319,6 +341,35 @@ impl PreparedRefs for Transaction {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::writer::on_disk::sample::{git, Weave};
+
+    /// Of an annotated one git's log shows nothing, whoever moved it.
+    #[test]
+    fn a_tag_is_told_by_its_log_where_that_leads_to_a_commit_and_else_by_where_it_stands() {
+        for storage in crate::git::ref_storages() {
+            let dir = crate::tempdir().unwrap();
+            let weave = Weave::make(&dir.path().join("weave"), storage);
+            let a = weave.dir.join("a");
+            git(&a, &["tag", "-a", "-m", "another", "another", "refs/x/two"]);
+            let another = CommitId::parse(&git(&a, &["rev-parse", "refs/tags/another"])).unwrap();
+            let two = weave.commit("a", "two");
+            let tag = |name: &str| RefAt::Tag {
+                store: weave.store("a"),
+                tag: RawRefName::new(name),
+            };
+            let logged = |name: &str, to: &CommitId| {
+                let update = ["update-ref", "--create-reflog", "-m", "of this run"];
+                let name = [&format!("refs/tags/{name}"), to.as_str()].map(str::to_owned);
+                git(&a, &[&update[..], &[&name[0], &name[1]]].concat());
+                let name = name[0].trim_start_matches("refs/tags/");
+                ["of this run", "of another"].map(|run| ref_writes().logged(&tag(name), to, run))
+            };
+            let [ours, theirs] = logged("light", &two).map(Result::unwrap);
+            assert_eq!((ours, theirs), (Logged::Last, Logged::No));
+            let [ours, theirs] = logged("tag", &another).map(Result::unwrap);
+            assert_eq!((ours, theirs), (Logged::Last, Logged::Last));
+        }
+    }
 
     /// This test's own process and one it started stand for whatever has the
     /// number of a git that ended long ago.
