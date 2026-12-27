@@ -1257,9 +1257,19 @@ fn out_of_its_way(
     t: &CommitId,
     paths: &[String],
 ) -> Result<(), VcsError> {
-    let moved = changed_between(dir, s, t)?.into_iter();
-    let written = moved.chain(paths.iter().cloned()).collect();
-    match super::nested::repository_in_the_way(dir, &written)? {
+    let mut planned = changed_between(dir, s, t)?;
+    planned.extend_from_slice(paths);
+    let stands = index_entries(dir, &planned)?;
+    let [at_s, at_t] = [s, t].map(|commit| entries_at(dir, commit.as_str(), &planned));
+    let (at_s, at_t) = (at_s?, at_t?);
+    let steps = [(&stands, &at_s), (&at_s, &at_t)];
+    let written = planned.into_iter().filter(|path| {
+        steps.iter().any(|(from, to)| {
+            let (from, to) = (from.get(path), to.get(path));
+            super::nested::writes_a_file(from.map(String::as_str), to.map(String::as_str))
+        })
+    });
+    match super::nested::repository_in_the_way(dir, &written.collect())? {
         Some(repository) => Err(repository.into()),
         None => Ok(()),
     }

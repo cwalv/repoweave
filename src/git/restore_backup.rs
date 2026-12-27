@@ -11,7 +11,7 @@ use super::backup::BackupRef;
 use super::bracket::{Bracket, Intent, Marker, Standpoint, WholeEnd};
 use super::bring::{bracket_failed, effect_between, At};
 use super::checkout_record::{self, CheckoutRecord, RecordBody, StoredHold};
-use super::nested::{is_repository_folder, repository_in_the_way};
+use super::nested::{is_repository_folder, repository_in_the_way, writes_a_file};
 use super::whole_state::{self, Snapshot};
 use super::{GitVcs, Scratch, GITLINK};
 use crate::vcs::{
@@ -789,8 +789,7 @@ fn ran(out: &std::process::Output) -> Result<(), String> {
 }
 
 /// Refuse a restore that takes the files `from` to `to`, those of `named` that
-/// `to` has among them, over a repository; where `to` has a submodule, only its
-/// folder is made.
+/// `to` has among them, over a repository.
 fn out_of_its_way(
     dir: &Path,
     from: &State,
@@ -800,7 +799,8 @@ fn out_of_its_way(
     let mut written = differing(&from.files, &to.files);
     let named = named.iter().filter_map(NamedPath::as_file);
     written.extend(named.filter(|p| to.files.contains_key(*p)).cloned());
-    written.retain(|path| to.files.get(path).is_none_or(|(mode, _)| mode != GITLINK));
+    let mode = |at: &State, path: &String| at.files.get(path).map(|(mode, _)| mode.clone());
+    written.retain(|path| writes_a_file(mode(from, path).as_deref(), mode(to, path).as_deref()));
     match repository_in_the_way(dir, &written)? {
         Some(repository) => Err(repository.into()),
         None => Ok(()),
@@ -836,7 +836,8 @@ fn write_files(
     let write = classify(&paths, &uncompared, &now.files, &kf.files, &t.files, out);
     let (present, absent): (Vec<String>, Vec<String>) =
         write.into_iter().partition(|p| t.files.contains_key(p));
-    for p in absent {
+    let is_deleted = |p: &String| writes_a_file(kf.files.get(p).map(|(mode, _)| &mode[..]), None);
+    for p in absent.into_iter().filter(is_deleted) {
         match std::fs::remove_file(dir.join(&p)) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

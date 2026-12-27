@@ -237,6 +237,8 @@ folder. One with edits or files no commit holds, ignored ones too, is refused, w
 deletes them. So is one whose commits lie in its own folder, as after `git submodule add`
 of a clone that was there already; the refusal names the `git submodule absorbgitdirs`
 command that moves them into the repo around it. The commits of any other submodule stay.
+One whose recorded commit only moves, or that the other side does not have, is in nobody's
+way: its folder stays as it is, with your edits and ignored files.
 
 `rwv restore-point restore`, with `--whole` or no path named, says of a file it leaves
 because a repository of yours stands in its place that it is left.

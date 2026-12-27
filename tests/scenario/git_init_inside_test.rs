@@ -860,3 +860,201 @@ fn abort_stops_over_a_bare_repository_and_over_a_worktree_of_the_persons() {
     );
     assert!(nest.join("README").exists(), "{}", told.said);
 }
+
+/// What a commit has at `sub`.
+#[derive(Clone, Copy, Debug)]
+enum AtSub {
+    First,
+    Second,
+    File,
+    Nothing,
+}
+
+/// The primary's `app` drifted from a commit that has `first` at `sub` to one
+/// that has `second` there, `both` edited; its submodule stands at `sub`, with an
+/// edit and an ignored file in it.
+fn drifted_over_a_submodule(weave: &Weave, first: AtSub, second: AtSub) -> (PathBuf, PathBuf) {
+    let app = common::under(&weave.root, APP);
+    let sub = submodule_with_two_commits(weave, &app);
+    let rev = |at: &Path, name: &str| weave.sb.git_ok(at, &["rev-parse", name]).trim().to_owned();
+    let mut commits = Vec::new();
+    for (text, stands) in [("first\n", first), ("second\n", second)] {
+        write(&app, "both", text);
+        weave.sb.git_ok(&app, &["add", "both"]);
+        let entry = match stands {
+            AtSub::First => format!("160000,{},sub", rev(&sub, "HEAD~1")),
+            AtSub::Second => format!("160000,{},sub", rev(&sub, "HEAD")),
+            AtSub::File => format!("100644,{},sub", rev(&app, ":both")),
+            AtSub::Nothing => String::new(),
+        };
+        let records = match stands {
+            AtSub::Nothing => vec!["update-index", "--force-remove", "sub"],
+            _ => vec!["update-index", "--add", "--cacheinfo", &entry],
+        };
+        weave.sb.git_ok(&app, &records);
+        weave.sb.git_ok(&app, &["commit", "-qm", text.trim()]);
+        commits.push(rev(&app, "HEAD"));
+    }
+    weave.sb.git_ok(&app, &["reset", "-q", &commits[0]]);
+    let branch = weave.sb.git_ok(&app, &["symbolic-ref", "HEAD"]);
+    weave
+        .sb
+        .git_ok(&app, &["update-ref", branch.trim(), &commits[1]]);
+    weave.sb.git_ok(&sub, &["checkout", "-q", "HEAD~1"]);
+    write(&app, "both", "edited\n");
+    write(&sub, "z", "edited\n");
+    write(&sub, ".env", "mine\n");
+    (app, sub)
+}
+
+/// The submodule `sub` of `repo`, committed there at the second of its commits.
+fn submodule_with_two_commits(weave: &Weave, repo: &Path) -> PathBuf {
+    let from = weave.root.with_file_name("two");
+    weave.init(&from, true);
+    write(&from, ".gitignore", ".env\n");
+    weave.commit(&from, "ignores one");
+    let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+    let add = [&add[..], &[from.to_str().unwrap(), "sub"]].concat();
+    write(&from, "more", "more\n");
+    weave.commit(&from, "more");
+    weave.sb.git_ok(repo, &add);
+    weave.commit(repo, "a submodule");
+    repo.join("sub")
+}
+
+#[track_caller]
+fn stands_with_its_files(sub: &Path, said: &str) {
+    assert_eq!(read(sub, "z"), "edited\n", "{said}");
+    assert_eq!(read(sub, ".env"), "mine\n", "{said}");
+}
+
+#[test]
+fn doctor_sets_edits_aside_over_a_submodule_whose_folder_the_move_leaves() {
+    for second in [AtSub::Second, AtSub::Nothing] {
+        let weave = Weave::new();
+        let (app, sub) = drifted_over_a_submodule(&weave, AtSub::First, second);
+
+        let told = weave.told(&weave.root, &SET_ASIDE);
+
+        assert!(
+            told.said.contains("[fixed] core: drift in"),
+            "{second:?}: {}",
+            told.said
+        );
+        assert_eq!(read(&app, "both"), "second\n", "{second:?}: {}", told.said);
+        stands_with_its_files(&sub, &told.said);
+    }
+}
+
+#[test]
+fn doctor_sets_no_edits_aside_where_a_file_takes_a_submodules_place() {
+    let weave = Weave::new();
+    let (app, sub) = drifted_over_a_submodule(&weave, AtSub::First, AtSub::File);
+    for (edited, words) in [
+        (true, "has edits or new files that no commit holds (z)"),
+        (false, "ignored ones only: 1 (.env)"),
+    ] {
+        if !edited {
+            write(&sub, "z", "mine\n");
+        }
+        let told = weave.told(&weave.root, &SET_ASIDE);
+        assert!(told.said.contains(words), "{}", told.said);
+        assert_eq!(read(&sub, ".env"), "mine\n");
+        assert_eq!(read(&app, "both"), "edited\n");
+    }
+}
+
+#[test]
+fn a_restore_ends_over_a_submodule_whose_folder_it_leaves() {
+    for goes in [false, true] {
+        let weave = Weave::new();
+        let (app, sub) = drifted_over_a_submodule(&weave, AtSub::First, AtSub::Second);
+        if goes {
+            let goes = ["update-index", "--force-remove", "sub"];
+            weave.sb.git_ok(&app, &goes);
+        }
+        let whole = restore_of_the_edits_set_aside(&weave, &app, &sub);
+
+        let told = weave.told(&weave.root, &whole.each_ref().map(String::as_str));
+
+        assert_eq!(told.exit, 0, "{goes}: {}", told.said);
+        assert_eq!(read(&app, "both"), "edited\n", "{goes}: {}", told.said);
+        stands_with_its_files(&sub, &told.said);
+        let recorded = weave.sb.git_ok(&app, &["ls-files", "sub"]);
+        assert_eq!(recorded.is_empty(), goes, "{recorded}");
+    }
+}
+
+#[test]
+fn a_restore_is_refused_where_a_file_takes_a_submodules_place() {
+    let weave = Weave::new();
+    let (app, sub) = drifted_over_a_submodule(&weave, AtSub::File, AtSub::Second);
+    let whole = restore_of_the_edits_set_aside(&weave, &app, &sub);
+    write(&sub, "z", "mine\n");
+    let told = weave.told(&weave.root, &whole.each_ref().map(String::as_str));
+    assert_eq!(told.exit, 1, "{}", told.said);
+    assert!(told.said.contains("only: 1 (.env)"), "{}", told.said);
+    assert_eq!(read(&sub, ".env"), "mine\n");
+    assert_eq!(read(&app, "both"), "second\n");
+}
+
+/// Sets the edits of `app` aside with `sub` out of the way, and gives the restore
+/// of all they were.
+fn restore_of_the_edits_set_aside(weave: &Weave, app: &Path, sub: &Path) -> [String; 5] {
+    let aside = weave.root.with_file_name("aside");
+    std::fs::rename(sub, &aside).unwrap();
+    weave.sb.git_ok(app, &["checkout-index", "-f", "-a"]);
+    write(app, "both", "edited\n");
+    let told = weave.told(&weave.root, &SET_ASIDE);
+    assert_eq!(read(app, "both"), "second\n", "{}", told.said);
+    let _ = std::fs::remove_dir(sub);
+    std::fs::rename(&aside, sub).unwrap();
+    let point = weave.points(app);
+    let point = point.trim_start_matches("refs/rwv/backup/");
+    ["restore-point", "restore", APP, point, "--whole"].map(str::to_owned)
+}
+
+#[test]
+fn abort_ends_over_a_submodule_whose_recorded_commit_the_operation_moved() {
+    let weave = Weave::new();
+    let (app, lib) = (
+        common::under(&weave.root, APP),
+        common::under(&weave.root, LIB),
+    );
+    let sub = submodule_with_two_commits(&weave, &app);
+    weave.sb.git_ok(&sub, &["checkout", "-q", "HEAD~1"]);
+    weave.commit(&app, "the first of them");
+    weave.ends(&weave.root, &["lock", "--commit"]);
+    weave.ends(&weave.seat, &["sync"]);
+    let sub_there = weave.fill(APP, "sub");
+    write(&weave.at(LIB), "lib.txt", "mine\n");
+    weave.commit(&weave.at(LIB), "the seat's lib");
+    weave.ends(&weave.seat, &["lock", "--commit"]);
+    weave.sb.git_ok(&sub, &["checkout", "-q", "-"]);
+    weave.commit(&app, "the second of them");
+    write(&lib, "lib.txt", "theirs\n");
+    weave.commit(&lib, "another lib");
+    weave.ends(&weave.root, &["lock", "--commit"]);
+    let stopped = weave.told(&weave.seat, &["sync"]);
+    assert!(stopped.said.contains("conflict"), "{}", stopped.said);
+    write(&sub_there, "z", "edited\n");
+    write(&sub_there, ".env", "mine\n");
+
+    let said = weave.ends(&weave.seat, &["abort"]);
+
+    stands_with_its_files(&sub_there, &said);
+}
+
+#[test]
+fn abort_ends_over_a_submodule_the_operation_brought_where_nothing_was() {
+    let weave = submodule_taken_in(APP, "sub");
+    let sub = weave.fill(APP, "sub");
+    write(&sub, "z", "edited\n");
+    write(&sub, ".gitignore", ".env\n");
+    write(&sub, ".env", "mine\n");
+
+    let said = weave.ends(&weave.seat, &["abort"]);
+
+    stands_with_its_files(&sub, &said);
+    assert_eq!(read(&weave.at(APP), "both"), "first\n");
+}

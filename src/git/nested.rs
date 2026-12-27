@@ -1,12 +1,14 @@
 //! The stores inside a checkout, and what removing it takes with them.
 
-use super::{module_stores, store_path_in, subdirectories, topology, GitVcs};
+use super::{module_stores, store_path_in, subdirectories, topology, GitVcs, GITLINK};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     Action, CommitId, LostWithIt, NestedGoes, NestedStore, RepositoryInTheWay, VcsError,
 };
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+
+const ABSENT: &str = "000000";
 
 pub(super) const JJ: &str = ".jj";
 
@@ -316,24 +318,30 @@ pub(super) fn repositories_in(checkout: &Path, itself_too: bool) -> Result<Vec<P
     Ok(found)
 }
 
-/// Every path of `checkout` whose file differs from what one of `commits` has
-/// there: what taking its files to each of them may write.
+/// Whether taking a path from the entry `from` to the entry `to` writes or
+/// deletes a file there, each a mode with what may follow it. Where a submodule
+/// comes, goes or moves to another commit, git leaves its folder as it stands; a
+/// file that takes its place takes the folder away.
+pub(super) fn writes_a_file(from: Option<&str>, to: Option<&str>) -> bool {
+    let is_submodule = |entry: Option<&str>| entry.is_some_and(|mode| mode.starts_with(GITLINK));
+    let goes = to.is_none_or(|mode| mode.starts_with(ABSENT));
+    !is_submodule(to) && !(goes && is_submodule(from))
+}
+
+/// Every path of `checkout` where taking its files to each of `commits` may write
+/// or delete one.
 pub(super) fn written_on_the_way<'a>(
     checkout: &Path,
     commits: impl IntoIterator<Item = &'a CommitId>,
 ) -> Result<BTreeSet<String>, VcsError> {
     let mut written = BTreeSet::new();
     for commit in commits {
-        let differ = [
-            "diff",
-            "--no-renames",
-            "--name-only",
-            "-z",
-            "--ignore-submodules=all",
-            commit.as_str(),
-        ];
-        let differ = GitVcs::run(differ, checkout)?;
-        written.extend(differ.split_terminator('\0').map(str::to_owned));
+        let differ = ["diff", "--raw", "-z", "--no-abbrev", "--no-renames"];
+        let differ = [&differ[..], &["--ignore-submodules=dirty", commit.as_str()]].concat();
+        let differ = super::raw_changes(&differ, checkout)?.into_iter();
+        let differ =
+            differ.filter(|(_, is)| writes_a_file(Some(&is.other_mode), Some(&is.rev_mode)));
+        written.extend(differ.map(|(path, _)| path));
     }
     Ok(written)
 }

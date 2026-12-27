@@ -1039,10 +1039,15 @@ fn changed_against(
         args.push("--cached");
     }
     args.push(rev);
-    let fields = listed_fields(&args, repo)?;
+    raw_changes(&args, repo)
+}
+
+/// Each record of the `--raw -z` listing the git command `args` prints, by path.
+fn raw_changes(args: &[&str], repo: &Path) -> Result<BTreeMap<String, RawChange>, VcsError> {
+    let fields = listed_fields(args, repo)?;
     let unreadable = || {
         VcsError::io(
-            format!("unreadable diff-index record in {}", repo.display()),
+            format!("unreadable git {} record in {}", args[0], repo.display()),
             std::io::Error::new(std::io::ErrorKind::InvalidData, "malformed -z stream"),
         )
     };
