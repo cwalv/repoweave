@@ -16,8 +16,8 @@ branch moves, each member that move lists and whose clone is already here, and n
 that fetch stands among the others in `fetched` of `--json`, and `--merge-upstream`,
 `--reset-to-upstream` and `--continue` do the same. Where it cannot reach one, `rwv pull`
 exits 1 naming it and `rwv fetch`; the project branch has moved by then, and `rwv update`
-follows. 0.28.3 did this after a drop by `rwv pull`; 0.28.4 does it after a landing as
-well, since the landing no longer deletes the clone.
+follows. 0.28.3 had the fault after a drop by `rwv pull`; it met it more often once a
+landing no longer deleted the clone.
 
 ### Fixed: landing, syncing or pulling no longer deletes your clone of a member that was removed
 
