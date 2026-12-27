@@ -561,7 +561,7 @@ fn update_for_project(
 
     // Aggregate errors in input order — matches the existing serial shape.
     let mut errors: Vec<String> = Vec::new();
-    let mut updated = 0usize;
+    let mut advanced: Vec<RepoPath> = Vec::new();
 
     // Build JSON records if requested. We zip work_items with outcomes by
     // position (run_in_parallel preserves input order in its output).
@@ -583,7 +583,7 @@ fn update_for_project(
                 let kind = if old_sha.as_deref() == Some(new_sha.as_str()) {
                     UpdateKind::UpToDate
                 } else {
-                    updated += 1;
+                    advanced.push(item.repo_path.clone());
                     UpdateKind::Updated
                 };
                 RepoUpdateRecord {
@@ -638,7 +638,7 @@ fn update_for_project(
     }
 
     if output == OutputMode::Text {
-        outln!("rwv update --remote: advanced {updated} repo(s)");
+        outln!("rwv update --remote: advanced {} repo(s)", advanced.len());
     }
 
     // Under JSON mode with failures: emit output first, then bail.
@@ -662,7 +662,7 @@ fn update_for_project(
         );
     }
 
-    let advanced = crate::member_selection::MemberSelection::new(filter.clone());
+    let advanced = crate::member_selection::MemberSelection::only(&advanced);
     crate::update::follow_member_submodules(
         views,
         active_root,
