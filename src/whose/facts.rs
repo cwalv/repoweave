@@ -33,6 +33,7 @@ pub enum Question {
     WhatStandsAtTheRoot,
     WhetherTheTipWasEverOurs,
     WhatIsThePersonsInTheStore,
+    WhereARefStands,
 }
 
 /// An answer to one [`Question`], and what the question is asked of.
@@ -96,7 +97,7 @@ impl<F: Fact> Answers<F> {
     }
 }
 
-pub(super) fn unread<F: Fact>(of: &F::Of, why: WhyUnread) -> Unread {
+pub(crate) fn unread<F: Fact>(of: &F::Of, why: WhyUnread) -> Unread {
     Unread {
         question: F::ASKS,
         of: of.to_string(),

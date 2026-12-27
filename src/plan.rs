@@ -1,0 +1,886 @@
+//! What a command would change, as a value: each thing with what stands there
+//! and what is to stand there, what that rests on, and what is left out. It
+//! prints and compares, and one in which nothing is open reverses.
+
+pub mod snapshot;
+
+use crate::vcs::CommitId;
+use crate::whose::change::{RecordAt, RefAt, RegionAt, StoreAt, Thing};
+use crate::whose::facts::Unread;
+use serde::{Deserialize, Serialize};
+use snapshot::{After, Relied, Snapshot};
+use std::fmt;
+use std::path::PathBuf;
+
+/// One thing with its two sides, which differ.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Between<T, S> {
+    pub(crate) at: T,
+    pub(crate) from: S,
+    pub(crate) to: S,
+}
+
+impl<T, S> Between<T, S> {
+    fn reversed(self) -> Self {
+        Self {
+            at: self.at,
+            from: self.to,
+            to: self.from,
+        }
+    }
+}
+
+/// What a plan leads refs to: commits that are there, or, as [`Commit`], some
+/// that are made between the plan and the writing.
+pub trait LeadsTo: Clone + Eq + fmt::Debug + fmt::Display + Into<Commit> {
+    type ToMake: Clone + Eq + fmt::Debug;
+    fn of(commit: Commit) -> Option<Self>;
+    /// What a plan has to make at the least that is made after others.
+    fn to_make_after(before: &[NewCommit]) -> Self::ToMake;
+    fn listed(to_make: &Self::ToMake) -> &[NewCommit];
+}
+
+impl LeadsTo for CommitId {
+    type ToMake = ();
+
+    fn of(commit: Commit) -> Option<Self> {
+        match commit {
+            Commit::There(id) => Some(id),
+            Commit::New(_) => None,
+        }
+    }
+
+    fn to_make_after(_: &[NewCommit]) {}
+
+    fn listed((): &()) -> &[NewCommit] {
+        &[]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Commit {
+    There(CommitId),
+    New(New),
+}
+
+/// One of the commits a plan has yet to be made, which only
+/// [`Draft::commit`] hands out. A plan made on top of another goes on counting
+/// where that one ends, so in both it's the same commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct New(usize);
+
+impl LeadsTo for Commit {
+    type ToMake = Vec<NewCommit>;
+
+    fn of(commit: Commit) -> Option<Self> {
+        Some(commit)
+    }
+
+    fn to_make_after(before: &[NewCommit]) -> Vec<NewCommit> {
+        before.to_vec()
+    }
+
+    fn listed(to_make: &Vec<NewCommit>) -> &[NewCommit] {
+        to_make
+    }
+}
+
+impl Commit {
+    fn once_made(self, made: &[CommitId]) -> CommitId {
+        match self {
+            Self::There(id) => id,
+            Self::New(New(n)) => made[n].clone(),
+        }
+    }
+}
+
+impl From<CommitId> for Commit {
+    fn from(id: CommitId) -> Self {
+        Self::There(id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewCommit {
+    pub store: StoreAt,
+    pub parents: Vec<Commit>,
+    pub message: String,
+    pub tree: PlannedTree,
+}
+
+/// The tree of a commit as it is planned: a hook may still change it, and what
+/// it says of commits not made yet stands in it once they are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedTree {
+    pub planned: String,
+    pub pins: Vec<(RegionAt, Commit)>,
+}
+
+/// A thing a command changes. A kind has a variant here once the writer makes
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change<C = CommitId> {
+    /// A ref that no checkout is on and no stopped operation will move.
+    Ref(Between<RefAt, Option<C>>),
+    /// A file outside every commit that only rwv writes.
+    Note(Between<PathBuf, Option<Bytes>>),
+}
+
+impl<C> Change<C> {
+    pub fn thing(&self) -> Thing {
+        match self {
+            Self::Ref(it) => Thing::Ref(it.at.clone()),
+            Self::Note(it) => Thing::Record(RecordAt::Note(it.at.clone())),
+        }
+    }
+}
+
+impl<C: LeadsTo> Change<C> {
+    /// This and then `next`, which is of the same thing and goes on from where
+    /// this leads: `None` where that is where this began.
+    fn and(self, next: Self) -> Option<Self> {
+        fn joined<T, S: PartialEq>(one: Between<T, S>, to: S) -> Option<Between<T, S>> {
+            (one.from != to).then_some(Between { to, ..one })
+        }
+        match (self, next) {
+            (Self::Ref(one), Self::Ref(next)) => joined(one, next.to).map(Self::Ref),
+            (Self::Note(one), Self::Note(next)) => joined(one, next.to).map(Self::Note),
+            (_, next) => Some(next),
+        }
+    }
+}
+
+impl Change {
+    pub fn reversed(self) -> Self {
+        match self {
+            Self::Ref(it) => Self::Ref(it.reversed()),
+            Self::Note(it) => Self::Note(it.reversed()),
+        }
+    }
+}
+
+/// What takes `changes` back: each reversed, last first.
+pub fn reversed(changes: Vec<Change>) -> Vec<Change> {
+    changes.into_iter().rev().map(Change::reversed).collect()
+}
+
+/// A file's bytes, written as text where they are text.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(from = "Spelled", into = "Spelled")]
+pub struct Bytes(pub Vec<u8>);
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Spelled {
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
+impl From<Spelled> for Bytes {
+    fn from(spelled: Spelled) -> Self {
+        match spelled {
+            Spelled::Text(text) => Self(text.into_bytes()),
+            Spelled::Bytes(bytes) => Self(bytes),
+        }
+    }
+}
+
+impl From<Bytes> for Spelled {
+    fn from(Bytes(bytes): Bytes) -> Self {
+        String::from_utf8(bytes).map_or_else(|e| Self::Bytes(e.into_bytes()), Self::Text)
+    }
+}
+
+impl fmt::Debug for Bytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Bytes({:?})", String::from_utf8_lossy(&self.0))
+    }
+}
+
+/// What the plan does without: it stays where it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Left {
+    pub thing: Thing,
+    pub why: String,
+}
+
+/// What happens once everything is written, and what it depends on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Afterwards {
+    pub does: String,
+    pub only_if: Option<String>,
+}
+
+/// What only the person can say, with what they can type or do to say it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForThePerson {
+    pub about: Thing,
+    pub why: String,
+    pub answers: Vec<String>,
+}
+
+/// What isn't on this disk and has to be brought before a plan can be made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lack {
+    pub of: Thing,
+    pub what: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Planned<P> {
+    Plan(P),
+    Questions(Vec<ForThePerson>),
+    Lacks(Vec<Lack>),
+}
+
+/// What a planner puts together, given to it empty. Where a thing stands now
+/// isn't the planner's to say, nor what it asked: both are added to it.
+#[derive(Debug, Clone)]
+pub struct Draft<C: LeadsTo> {
+    to_make: C::ToMake,
+    leads: Vec<Leads<C>>,
+    pub left: Vec<Left>,
+    pub afterwards: Vec<Afterwards>,
+}
+
+#[derive(Debug, Clone)]
+enum Leads<C> {
+    Ref(RefAt, Option<C>),
+    Note(PathBuf, Option<Bytes>),
+}
+
+impl<C: LeadsTo> Draft<C> {
+    pub fn moves(&mut self, at: RefAt, to: Option<C>) {
+        self.leads.push(Leads::Ref(at, to));
+    }
+
+    pub fn writes(&mut self, note: PathBuf, to: Option<Bytes>) {
+        self.leads.push(Leads::Note(note, to));
+    }
+}
+
+impl Draft<Commit> {
+    /// A commit to be made after those it names, which are all here already.
+    pub fn commit(&mut self, commit: NewCommit) -> Commit {
+        self.to_make.push(commit);
+        Commit::New(New(self.to_make.len() - 1))
+    }
+}
+
+/// What a command would do. As `Plan<Commit>` it may lead to commits that
+/// aren't made yet; the writer takes one in which nothing is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan<C: LeadsTo = CommitId> {
+    to_make: C::ToMake,
+    changes: Vec<Change<C>>,
+    relies_on: Vec<Relied>,
+    left: Vec<Left>,
+    afterwards: Vec<Afterwards>,
+}
+
+/// A plan made on top of another, which holds only once that one is written.
+/// It becomes a [`Plan`] as one with it, by [`Plan::and`], or after it, by
+/// [`once_written`](Self::once_written).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Following<C: LeadsTo = CommitId> {
+    plan: Plan<C>,
+    /// What the plan before it makes so.
+    by_the_one_before: Vec<Relied>,
+}
+
+pub type Planner<'p, C> = dyn Fn(&Snapshot<'_>, Draft<C>) -> Result<Planned<Draft<C>>, Unread> + 'p;
+
+/// Have `planner` make a plan of `weave`, which it can see and nothing else.
+pub fn planned<C: LeadsTo>(
+    weave: &Snapshot<'_>,
+    planner: &Planner<'_, C>,
+) -> Result<Planned<Plan<C>>, Unread> {
+    Ok(following(weave, planner)?.map(|following| following.plan))
+}
+
+/// [`planned`] of the weave as it would be after another plan.
+pub fn planned_after<C: LeadsTo>(
+    after: &After<'_>,
+    planner: &Planner<'_, C>,
+) -> Result<Planned<Following<C>>, Unread> {
+    following(&after.0, planner)
+}
+
+fn following<C: LeadsTo>(
+    weave: &Snapshot<'_>,
+    planner: &Planner<'_, C>,
+) -> Result<Planned<Following<C>>, Unread> {
+    let asking = weave.asked_anew();
+    let empty = Draft {
+        to_make: C::to_make_after(asking.to_make()),
+        leads: Vec::new(),
+        left: Vec::new(),
+        afterwards: Vec::new(),
+    };
+    let draft = match planner(&asking, empty)? {
+        Planned::Plan(draft) => draft,
+        Planned::Questions(questions) => return Ok(Planned::Questions(questions)),
+        Planned::Lacks(lacks) => return Ok(Planned::Lacks(lacks)),
+    };
+    let mut changes = Vec::new();
+    for leads in draft.leads {
+        match leads {
+            Leads::Ref(at, to) => {
+                let from = asking.tip_as(&at)?;
+                if from != to {
+                    changes.push(Change::Ref(Between { at, from, to }));
+                }
+            }
+            Leads::Note(at, to) => {
+                let from = asking.text_of_note(&at)?;
+                if from != to {
+                    changes.push(Change::Note(Between { at, from, to }));
+                }
+            }
+        }
+    }
+    let (relies_on, by_the_one_before) = asking.relied_on();
+    let plan = Plan {
+        to_make: draft.to_make,
+        changes,
+        relies_on,
+        left: draft.left,
+        afterwards: draft.afterwards,
+    };
+    Ok(Planned::Plan(Following {
+        plan,
+        by_the_one_before,
+    }))
+}
+
+/// The plan that takes `changes` back. What they relied on was so before they
+/// were made, so it asks anew.
+pub fn taking_back(weave: &Snapshot<'_>, changes: Vec<Change>) -> Result<Plan, Unread> {
+    let asking = weave.asked_anew();
+    for change in &changes {
+        match change {
+            Change::Ref(it) => {
+                asking.in_use(&it.at)?;
+            }
+            Change::Note(it) => {
+                asking.text_of_note(&it.at)?;
+            }
+        }
+    }
+    Ok(Plan {
+        to_make: (),
+        changes: reversed(changes),
+        relies_on: asking.relied_on().0,
+        left: Vec::new(),
+        afterwards: Vec::new(),
+    })
+}
+
+impl<P> Planned<P> {
+    fn map<Q>(self, plan: impl FnOnce(P) -> Q) -> Planned<Q> {
+        match self {
+            Self::Plan(it) => Planned::Plan(plan(it)),
+            Self::Questions(questions) => Planned::Questions(questions),
+            Self::Lacks(lacks) => Planned::Lacks(lacks),
+        }
+    }
+}
+
+impl<C: LeadsTo> Plan<C> {
+    pub fn changes(&self) -> &[Change<C>] {
+        &self.changes
+    }
+
+    pub fn relies_on(&self) -> &[Relied] {
+        &self.relies_on
+    }
+
+    pub fn left(&self) -> &[Left] {
+        &self.left
+    }
+
+    pub fn afterwards(&self) -> &[Afterwards] {
+        &self.afterwards
+    }
+
+    /// Every commit to be made, those of the plans before it first.
+    pub fn to_make(&self) -> &[NewCommit] {
+        C::listed(&self.to_make)
+    }
+
+    /// This and `next`, which was made on top of it, as one plan. What `next`
+    /// had from this one is no longer asked of anybody.
+    pub fn and(mut self, next: Following<C>) -> Self {
+        let next = next.plan;
+        for change in next.changes {
+            let same = |one: &Change<C>| one.thing() == change.thing();
+            match self.changes.iter().position(same) {
+                Some(n) => {
+                    let one = self.changes.remove(n);
+                    if let Some(both) = one.and(change) {
+                        self.changes.insert(n, both);
+                    }
+                }
+                None => self.changes.push(change),
+            }
+        }
+        for relied in next.relies_on {
+            if !self.relies_on.contains(&relied) {
+                self.relies_on.push(relied);
+            }
+        }
+        self.to_make = next.to_make;
+        self.left.extend(next.left);
+        self.afterwards.extend(next.afterwards);
+        self
+    }
+}
+
+impl<C: LeadsTo> Following<C> {
+    pub fn plan(&self) -> &Plan<C> {
+        &self.plan
+    }
+
+    /// The plan by itself, now that the one before it is written, which its
+    /// writing asks about as about everything else.
+    pub fn once_written(self, _: &crate::writer::Ended) -> Plan<C> {
+        let mut plan = self.plan;
+        plan.relies_on.extend(self.by_the_one_before);
+        plan
+    }
+}
+
+impl Plan<Commit> {
+    /// The plan with the commits it led to, `made` in the order of
+    /// [`to_make`](Self::to_make). `None` where one is still open.
+    pub fn settled(self, made: &[CommitId]) -> Option<Plan> {
+        if made.len() != self.to_make.len() {
+            return None;
+        }
+        let is = |side: Option<Commit>| side.map(|commit| commit.once_made(made));
+        let changes = self.changes.into_iter().map(|change| match change {
+            Change::Ref(it) => Change::Ref(Between {
+                at: it.at,
+                from: is(it.from),
+                to: is(it.to),
+            }),
+            Change::Note(it) => Change::Note(it),
+        });
+        let relies_on = self.relies_on.into_iter();
+        Some(Plan {
+            to_make: (),
+            changes: changes.collect(),
+            relies_on: relies_on.map(|relied| relied.once_made(made)).collect(),
+            left: self.left,
+            afterwards: self.afterwards,
+        })
+    }
+}
+
+impl Following<Commit> {
+    /// As [`Plan::settled`].
+    pub fn settled(self, made: &[CommitId]) -> Option<Following> {
+        let by_the_one_before = self.by_the_one_before.into_iter();
+        Some(Following {
+            plan: self.plan.settled(made)?,
+            by_the_one_before: by_the_one_before
+                .map(|relied| relied.once_made(made))
+                .collect(),
+        })
+    }
+}
+
+impl fmt::Display for New {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "new commit {}", self.0 + 1)
+    }
+}
+
+impl fmt::Display for Commit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::There(id) => f.write_str(id.short()),
+            Self::New(new) => new.fmt(f),
+        }
+    }
+}
+
+impl fmt::Display for NewCommit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let subject = self.message.lines().next().unwrap_or_default();
+        write!(f, "{subject:?} in {}, on ", self.store)?;
+        for (n, parent) in self.parents.iter().enumerate() {
+            write!(f, "{}{parent}", if n == 0 { "" } else { " and " })?;
+        }
+        if self.parents.is_empty() {
+            f.write_str("nothing")?;
+        }
+        write!(f, ", with the tree {}", self.tree.planned)?;
+        for (pin, commit) in &self.tree.pins {
+            write!(f, ", {pin} at {commit}")?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Bytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match std::str::from_utf8(&self.0) {
+            Ok(text) if text.len() <= 60 => write!(f, "{text:?}"),
+            _ => write!(f, "{} bytes", self.0.len()),
+        }
+    }
+}
+
+fn side(of: Option<&impl fmt::Display>) -> String {
+    of.map_or_else(|| "nothing".to_owned(), ToString::to_string)
+}
+
+impl<C: LeadsTo> fmt::Display for Change<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (from, to) = match self {
+            Self::Ref(it) => {
+                let tip = |of: &Option<C>| side(of.clone().map(Into::<Commit>::into).as_ref());
+                (tip(&it.from), tip(&it.to))
+            }
+            Self::Note(it) => (side(it.from.as_ref()), side(it.to.as_ref())),
+        };
+        write!(f, "{}: from {from} to {to}", self.thing())
+    }
+}
+
+impl fmt::Display for Left {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.thing, self.why)
+    }
+}
+
+impl fmt::Display for Afterwards {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.does)?;
+        match &self.only_if {
+            Some(condition) => write!(f, ", only if {condition}"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl<C: LeadsTo> fmt::Display for Plan<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (n, commit) in self.to_make().iter().enumerate() {
+            writeln!(f, "{}: {commit}", New(n))?;
+        }
+        for change in &self.changes {
+            writeln!(f, "{change}")?;
+        }
+        for relied in &self.relies_on {
+            writeln!(f, "relies on: {relied}")?;
+        }
+        for left in &self.left {
+            writeln!(f, "left: {left}")?;
+        }
+        for afterwards in &self.afterwards {
+            writeln!(f, "afterwards: {afterwards}")?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manifest::RepoPath;
+    use crate::whose::change::{CheckoutAt, PathAt, Region};
+    use crate::writer::on_disk::sample::{plan_of, text, Kind, Weave};
+    use snapshot::Answer;
+
+    fn weave() -> (tempfile::TempDir, Weave) {
+        let dir = crate::tempdir().unwrap();
+        let weave = Weave::make(&dir.path().join("weave"), &[]);
+        (dir, weave)
+    }
+
+    fn made<P: fmt::Debug>(planned: Result<Planned<P>, Unread>) -> P {
+        match planned.unwrap() {
+            Planned::Plan(plan) => plan,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn every_kind_reversed_twice_is_what_it_was_and_once_leads_the_other_way() {
+        let (_dir, weave) = weave();
+        for kind in Kind::ALL {
+            let changes = weave.plan_of_all(&[*kind]).changes().to_vec();
+            let back = reversed(changes.clone());
+            assert_ne!(back, changes);
+            assert_eq!(back[0].thing(), changes.last().unwrap().thing());
+            assert_eq!(reversed(back), changes);
+        }
+    }
+
+    #[test]
+    fn what_a_planner_asks_is_in_its_own_plan_and_in_no_other() {
+        let (_dir, weave) = weave();
+        let writer = weave.writer();
+        let now = writer.snapshot();
+        let (goes, moves) = (weave.branch("a", "goes"), weave.branch("a", "moves"));
+        let asks = |of: &RefAt| {
+            let plan = planned::<CommitId>(&now, &|now, mut draft| {
+                now.tip(of)?;
+                now.in_use(of)?;
+                draft.writes(weave.note("made"), text("x"));
+                Ok(Planned::Plan(draft))
+            });
+            made(plan)
+        };
+        let about = |plan: &Plan, of: &RefAt| {
+            let said = plan.relies_on().iter().map(ToString::to_string);
+            said.filter(|said| said.contains(&of.to_string())).count()
+        };
+        let (first, second) = (asks(&goes), asks(&moves));
+        assert_eq!((about(&first, &goes), about(&first, &moves)), (2, 0));
+        assert_eq!((about(&second, &goes), about(&second, &moves)), (0, 2));
+        assert_eq!(first.relies_on().len(), 3, "{first}");
+    }
+
+    #[test]
+    fn what_cannot_be_read_stops_only_a_plan_that_asks_for_it() {
+        let (_dir, weave) = weave();
+        std::fs::create_dir(weave.note("folder")).unwrap();
+        let writer = weave.writer();
+        let now = writer.snapshot();
+        let asks = |of: &str| {
+            let of = weave.note(of);
+            planned::<CommitId>(&now, &move |now, draft| {
+                now.text_of_note(&of)?;
+                Ok(Planned::Plan(draft))
+            })
+        };
+        assert!(asks("folder").is_err());
+        made(asks("changes"));
+        let goes_on = planned::<CommitId>(&now, &|now, draft| {
+            assert!(now.text_of_note(&weave.note("folder")).is_err());
+            Ok(Planned::Plan(draft))
+        });
+        let relies_on = made(goes_on);
+        let said = relies_on.to_string();
+        assert!(said.contains("can't be read: what stands there"), "{said}");
+    }
+
+    #[test]
+    fn a_plan_prints_what_it_does_and_two_that_do_the_same_are_equal() {
+        let (_dir, weave) = weave();
+        let plan = || {
+            weave.plan(|draft| {
+                draft.moves(weave.branch("a", "moves"), Some(weave.commit("a", "two")));
+                draft.writes(weave.note("goes"), None);
+                draft.left.push(Left {
+                    thing: Thing::Ref(weave.branch("a", "goes")),
+                    why: "it was asked for".to_owned(),
+                });
+                draft.afterwards.push(Afterwards {
+                    does: "run a tool".to_owned(),
+                    only_if: Some("it's there".to_owned()),
+                });
+            })
+        };
+        assert_eq!(plan(), plan());
+        assert_ne!(plan(), weave.plan_of_all(&[Kind::Ref]));
+        let (one, two) = (weave.commit("a", "one"), weave.commit("a", "two"));
+        let (moves, goes) = (weave.branch("a", "moves"), weave.note("goes"));
+        let note = Thing::Record(RecordAt::Note(goes));
+        let expected = format!(
+            "{moves}: from {} to {}\n{note}: from \"was here\" to nothing\n\
+             relies on: {moves}: at {}\nrelies on: {note}: \"was here\"\n\
+             left: {}: it was asked for\nafterwards: run a tool, only if it's there\n",
+            one.short(),
+            two.short(),
+            one.short(),
+            weave.branch("a", "goes"),
+        );
+        assert_eq!(plan().to_string(), expected);
+    }
+
+    fn new_commit(weave: &Weave, clone: &str, message: &str, parents: Vec<Commit>) -> NewCommit {
+        NewCommit {
+            store: weave.store(clone),
+            parents,
+            message: message.to_owned(),
+            tree: PlannedTree {
+                planned: format!("of {message}"),
+                pins: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_plan_that_leads_to_commits_not_made_yet_prints_compares_and_settles() {
+        let (_dir, weave) = weave();
+        let pin = RegionAt {
+            file: PathAt {
+                checkout: CheckoutAt(weave.dir.join("b")),
+                path: "rwv.lock".to_owned(),
+            },
+            region: Region::Pin(RepoPath::new("github/x/a").unwrap()),
+        };
+        let open = |message: &str| {
+            plan_of::<Commit>(&weave, |draft| {
+                let one = Commit::There(weave.commit("a", "one"));
+                let first = draft.commit(new_commit(&weave, "a", message, vec![one]));
+                let parents = vec![first.clone()];
+                let second = draft.commit(new_commit(&weave, "a", "second", parents));
+                let mut of_project = new_commit(&weave, "b", "pins", Vec::new());
+                of_project.tree.pins.push((pin.clone(), second.clone()));
+                let of_project = draft.commit(of_project);
+                draft.moves(weave.branch("a", "moves"), Some(second.clone()));
+                draft.moves(weave.branch("a", "made"), Some(second));
+                draft.moves(weave.branch("a", "back"), Some(first));
+                draft.moves(weave.branch("b", "moves"), Some(of_project));
+            })
+        };
+        assert_eq!(open("first"), open("first"));
+        assert_ne!(open("first"), open("another"));
+        let said = open("first").to_string();
+        for line in [
+            format!(
+                "new commit 1: \"first\" in {}, on {}, with the tree of first",
+                weave.store("a"),
+                weave.commit("a", "one").short()
+            ),
+            format!(
+                "new commit 2: \"second\" in {}, on new commit 1, with the tree of second",
+                weave.store("a")
+            ),
+            format!(
+                "new commit 3: \"pins\" in {}, on nothing, with the tree of pins, {pin} at new commit 2",
+                weave.store("b")
+            ),
+            format!("{}: from nothing to new commit 2", weave.branch("a", "made")),
+        ] {
+            assert!(said.contains(&line), "{line}\n{said}");
+        }
+
+        let made = ["two", "three"].map(|text| weave.commit("a", text));
+        let made = [&made[..], &[weave.commit("b", "two")]].concat();
+        assert_eq!(open("first").settled(&made[..2]), None);
+        let settled = open("first").settled(&made).unwrap();
+        let to = |clone: &str, name: &str| {
+            let at = weave.branch(clone, name);
+            let of_it = |change: &&Change| change.thing() == Thing::Ref(at.clone());
+            match settled.changes().iter().find(of_it) {
+                Some(Change::Ref(it)) => it.to.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(to("a", "moves").as_ref(), Some(&made[1]));
+        assert_eq!(to("a", "made").as_ref(), Some(&made[1]));
+        assert_eq!(to("a", "back").as_ref(), Some(&made[0]));
+        assert_eq!(to("b", "moves").as_ref(), Some(&made[2]));
+    }
+
+    /// The second takes from the first a commit that isn't made yet.
+    fn two(weave: &Weave, now: &Snapshot<'_>) -> (Plan<Commit>, Following<Commit>) {
+        let first = made(planned::<Commit>(now, &|_, mut draft| {
+            let one = Commit::There(weave.commit("a", "one"));
+            let new = draft.commit(new_commit(weave, "a", "first", vec![one]));
+            draft.moves(weave.branch("a", "moves"), Some(new));
+            Ok(Planned::Plan(draft))
+        }));
+        let after = now.after(&first);
+        let second = planned_after::<Commit>(&after, &|now, mut draft| {
+            let new = now.tip(&weave.branch("a", "moves"))?;
+            assert!(matches!(new, Some(Commit::New(_))), "{new:?}");
+            now.tip(&weave.branch("b", "goes"))?;
+            let parents = vec![new.clone().unwrap()];
+            let next = draft.commit(new_commit(weave, "a", "second", parents));
+            draft.moves(weave.branch("a", "made"), new);
+            draft.moves(weave.branch("a", "goes"), Some(next));
+            Ok(Planned::Plan(draft))
+        });
+        (first, made(second))
+    }
+
+    #[test]
+    fn a_plan_on_top_of_another_leads_to_the_others_new_commit() {
+        let (_dir, weave) = weave();
+        let writer = weave.writer();
+        let (first, second) = two(&weave, &writer.snapshot());
+        assert_eq!(second.plan().to_make().len(), 2);
+        let made = ["two", "three"].map(|text| weave.commit("a", text));
+        let led_to = |plan: &Plan, name: &str| {
+            let at = Thing::Ref(weave.branch("a", name));
+            match plan.changes().iter().find(|change| change.thing() == at) {
+                Some(Change::Ref(it)) => it.to.clone().unwrap(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let first_alone = first.clone().settled(&made[..1]).unwrap();
+        let second_alone = second.clone().settled(&made).unwrap();
+        assert_eq!(led_to(&first_alone, "moves"), made[0]);
+        assert_eq!(led_to(second_alone.plan(), "made"), made[0]);
+        assert_eq!(led_to(second_alone.plan(), "goes"), made[1]);
+
+        let both = first.and(second).settled(&made).unwrap();
+        assert_eq!(led_to(&both, "moves"), made[0]);
+        assert_eq!(led_to(&both, "made"), made[0]);
+        let went = writer.write(&both, &weave.typed("both")).this;
+        assert!(went.unwrap().is_some());
+    }
+
+    #[test]
+    fn what_is_so_only_by_the_plan_before_is_asked_once_that_one_is_written() {
+        let (_dir, weave) = weave();
+        let writer = weave.writer();
+        let made = ["two", "three"].map(|text| weave.commit("a", text));
+        let (first, second) = two(&weave, &writer.snapshot());
+        let second = second.settled(&made).unwrap();
+        let by_the_first = Relied::Tip(
+            weave.branch("a", "moves"),
+            Answer::of(Some(Commit::There(made[0].clone()))),
+        );
+        let theirs = weave.branch("b", "goes").to_string();
+        let asks = |plan: &Plan| {
+            let relies_on = plan.relies_on();
+            let foreign = relies_on.iter().any(|it| it.to_string().contains(&theirs));
+            (foreign, relies_on.contains(&by_the_first))
+        };
+        assert_eq!(asks(second.plan()), (true, false));
+
+        let first = first.settled(&made[..1]).unwrap();
+        let ended = writer.write(&first, &weave.typed("first")).this;
+        let second = second.once_written(&ended.unwrap().unwrap());
+        assert_eq!(asks(&second), (true, true));
+
+        let moved_on = ["update-ref", "refs/heads/moves", "refs/x/three"];
+        crate::writer::on_disk::sample::git(&weave.dir.join("a"), &moved_on);
+        let went = writer.write(&second, &weave.typed("second")).this;
+        let why = went.unwrap_err().to_string();
+        assert!(why.contains("branch moves"), "{why}");
+    }
+
+    #[test]
+    fn two_plans_as_one_change_each_thing_once_and_what_comes_back_not_at_all() {
+        let (_dir, weave) = weave();
+        let writer = weave.writer();
+        let now = writer.snapshot();
+        let leads = |to: [&'static str; 2]| {
+            let weave = &weave;
+            move |_: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+                draft.writes(weave.note("changes"), text(to[0]));
+                draft.writes(weave.note("made"), text(to[1]));
+                Ok(Planned::Plan(draft))
+            }
+        };
+        let first = made(planned(&now, &leads(["new", "a"])));
+        let second = made(planned_after(&now.after(&first), &leads(["old", "b"])));
+        let both = first.and(second);
+        let expected = Change::Note(Between {
+            at: weave.note("made"),
+            from: None,
+            to: text("b"),
+        });
+        assert_eq!(both.changes(), [expected]);
+        assert_eq!(both.relies_on().len(), 2, "{both}");
+    }
+}

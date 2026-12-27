@@ -1,0 +1,1336 @@
+//! The one place that makes a plan so: all of it or none, known from one
+//! entry on disk, which the next command that needs anything in it ends.
+//!
+//! Whatever can fail by itself comes before the first ref moves: git locks the
+//! refs and asks its hooks, the entry is written, every new text is laid beside
+//! its place, and the files change theirs. Up to there a failure leads back.
+//! Then only refs are left, and the way leads on. How far a run came is read
+//! from what stands there, and noted nowhere.
+
+mod disk;
+pub mod effects;
+pub mod entry;
+#[cfg(test)]
+mod killed;
+#[cfg(test)]
+pub(crate) mod on_disk;
+
+use crate::durable_file::{ClaimError, ClaimFile};
+use crate::liveness;
+use crate::plan::snapshot::{note_at, Snapshot};
+use crate::plan::{self, Between, Bytes, Change, Commit, Plan, Planned, Planner};
+use crate::vcs::{CommitId, PreparedRefs, RefMove, RefWrites, Untouched};
+use crate::whose::change::{RefAt, RootAt, StoreAt, Thing};
+use crate::whose::facts::Unread;
+use disk::FileSeen;
+use effects::{Effects, Watch};
+use entry::{Entries, Entry, Head, HeldByGit, Needs, Open, Unreadable, Who, Why};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+const ENTRIES_DIR: &str = ".rwv-entries";
+const CLAIM: &str = "rwv-writing";
+
+pub struct Writer<'a> {
+    pub root: RootAt,
+    pub untouched: &'a dyn Untouched,
+    pub refs: &'a dyn RefWrites,
+    pub watch: &'a dyn Watch,
+    /// Whether the person asked for it to stop, which leads back while no ref
+    /// has moved.
+    pub stopped: &'a dyn Fn() -> bool,
+}
+
+/// The command a plan is written for.
+#[derive(Debug, Clone)]
+pub struct Typed {
+    pub verb: String,
+    pub args: Vec<String>,
+    pub workspace: PathBuf,
+    /// The store that keeps the entry once it has ended.
+    pub kept_in: StoreAt,
+    pub takes_back: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    On,
+    Back,
+}
+
+/// What became of one thing. A change may answer more than once, for each part
+/// of it that can be left by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Told {
+    pub thing: Thing,
+    pub became: Became,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Became {
+    Written,
+    /// It stood there before this run came to it, or somebody went on from it.
+    AlreadySo,
+    Left(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub id: String,
+    pub verb: String,
+    pub way: Way,
+    /// What closed the way on, where it went back.
+    pub why: Vec<String>,
+    pub told: Vec<Told>,
+    /// Why it can't be taken back later, where the store didn't keep it.
+    pub not_kept: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct Went {
+    /// The entries of earlier runs that were ended on the way, whatever became
+    /// of this one.
+    pub before: Vec<Ended>,
+    /// `None` for a plan that changes nothing.
+    pub this: Outcome<Option<Ended>>,
+}
+
+#[derive(Debug)]
+pub enum NotWritten {
+    /// Something is no more as the plan has it. Nothing was written.
+    Moved(Vec<String>),
+    /// Nothing was written.
+    Refused(String),
+    /// It was begun and all of it taken back, but for what is told as left.
+    WentBack(Box<Ended>),
+    /// An entry that can go neither on nor back. It stays, and keeps others
+    /// from writing in what it needs.
+    Stuck {
+        id: String,
+        verb: String,
+        why: Vec<String>,
+    },
+    Unreadable(Box<Unreadable>),
+}
+
+pub type Outcome<T> = Result<T, NotWritten>;
+
+enum Stands {
+    From,
+    To,
+    /// Somebody went on from there, so it has all that was to be there.
+    Beyond,
+    Elsewhere(String),
+}
+
+/// An entry with whether its file stands.
+struct Doing {
+    entry: Entry,
+    published: bool,
+}
+
+struct Run<'r, 'a> {
+    writer: &'r Writer<'a>,
+    effects: Effects<'r>,
+    entries: Entries,
+}
+
+struct Claims(Vec<ClaimFile>);
+
+struct NoteStep {
+    n: usize,
+    note: Between<PathBuf, Option<Bytes>>,
+}
+
+#[derive(Default)]
+struct Steps {
+    /// Whether a ref had moved before these.
+    refs_moved: bool,
+    notes: Vec<NoteStep>,
+    refs: BTreeMap<PathBuf, Vec<(usize, RefMove)>>,
+}
+
+impl<'a> Writer<'a> {
+    pub fn snapshot(&self) -> Snapshot<'a> {
+        Snapshot::of(self.untouched, self.refs)
+    }
+
+    /// The entries that stand open, for a command that needs nothing in them.
+    pub fn open(&self) -> std::io::Result<Open> {
+        self.entries().open()
+    }
+
+    /// What `store` keeps of the runs that went through, the newest first, with
+    /// what another release wrote and this one can't read named in its place.
+    pub fn finished(
+        &self,
+        store: &StoreAt,
+    ) -> Result<Vec<Result<Entry, Why>>, crate::vcs::VcsError> {
+        let texts = self.refs.held_texts(store)?.into_iter();
+        let entries = texts.filter(|text| text.starts_with('{'));
+        Ok(entries.map(|text| entry::parse(text.as_bytes())).collect())
+    }
+
+    /// The plan that takes `entry` back.
+    pub fn taking_back(&self, entry: &Entry) -> Result<Plan, Unread> {
+        plan::taking_back(&self.snapshot(), entry.changes().to_vec())
+    }
+
+    /// Make `plan` so.
+    pub fn write(&self, plan: &Plan, typed: &Typed) -> Went {
+        let run = self.run();
+        let mut before = Vec::new();
+        let this = match plan.changes().is_empty() {
+            true => Ok(None),
+            false => self
+                .entry_of(plan, typed)
+                .map_err(refused)
+                .and_then(|entry| {
+                    let needs = entry.head.needs.clone();
+                    run.holding(&needs, &mut before, || run.begin(plan, entry).map(Some))
+                }),
+        };
+        Went { before, this }
+    }
+
+    /// Make so what `planner` plans of the weave. Where something moved
+    /// between its look and the writer's, it plans once more.
+    pub fn write_planned(
+        &self,
+        planner: &Planner<'_, CommitId>,
+        typed: &Typed,
+    ) -> Result<Planned<Went>, Unread> {
+        let mut before = Vec::new();
+        let mut plans = 0;
+        loop {
+            plans += 1;
+            let plan = match plan::planned(&self.snapshot(), planner)? {
+                Planned::Plan(plan) => plan,
+                Planned::Questions(questions) => return Ok(Planned::Questions(questions)),
+                Planned::Lacks(lacks) => return Ok(Planned::Lacks(lacks)),
+            };
+            let went = self.write(&plan, typed);
+            before.extend(went.before);
+            if plans > 1 || !matches!(went.this, Err(NotWritten::Moved(_))) {
+                let this = went.this;
+                return Ok(Planned::Plan(Went { before, this }));
+            }
+        }
+    }
+
+    /// End every entry that stands in the way of writing in `needs`.
+    pub fn end_open_in(&self, needs: &Needs) -> Outcome<Vec<Ended>> {
+        let mut before = Vec::new();
+        self.run().holding(needs, &mut before, || Ok(()))?;
+        Ok(before)
+    }
+
+    fn entries(&self) -> Entries {
+        Entries {
+            dir: self.root.0.join(ENTRIES_DIR),
+        }
+    }
+
+    fn run(&self) -> Run<'_, 'a> {
+        Run {
+            writer: self,
+            effects: Effects::new(self.watch),
+            entries: self.entries(),
+        }
+    }
+
+    fn entry_of(&self, plan: &Plan, typed: &Typed) -> std::io::Result<Entry> {
+        let kept_in = crate::path_spelling::resolve(&typed.kept_in.0)?;
+        let mut needs = Needs {
+            weave: false,
+            stores: BTreeSet::from([kept_in.clone()]),
+        };
+        for change in plan.changes() {
+            match change {
+                Change::Ref(it) => {
+                    let store = crate::path_spelling::resolve(&it.at.store().0)?;
+                    needs.stores.insert(store);
+                }
+                Change::Note(_) => needs.weave = true,
+            }
+        }
+        let created_ms = entry::now_ms();
+        Ok(Entry {
+            head: Head {
+                version: entry::VERSION,
+                release: env!("CARGO_PKG_VERSION").to_owned(),
+                id: entry::new_id(created_ms),
+                created_ms,
+                takes_back: typed.takes_back.clone(),
+                needs,
+            },
+            verb: typed.verb.clone(),
+            args: typed.args.clone(),
+            who: Who {
+                workspace: typed.workspace.clone(),
+                host: liveness::host(),
+                pid: std::process::id(),
+            },
+            kept_in,
+            changes: plan.changes().to_vec(),
+            relies_on: plan.relies_on().iter().map(ToString::to_string).collect(),
+            left: plan.left().iter().map(ToString::to_string).collect(),
+            afterwards: plan.afterwards().iter().map(ToString::to_string).collect(),
+            git: Vec::new(),
+        })
+    }
+}
+
+fn refused(why: impl fmt::Display) -> NotWritten {
+    NotWritten::Refused(format!("{why:#}"))
+}
+
+/// Notes and refs are held apart, so that everything of a kind that may fail
+/// comes before anything that may not.
+fn ref_of(change: &Change) -> Option<&Between<RefAt, Option<CommitId>>> {
+    match change {
+        Change::Ref(it) => Some(it),
+        Change::Note(_) => None,
+    }
+}
+
+impl Run<'_, '_> {
+    /// Do `work` with every claim on `needs`, once the entries that stand in
+    /// its way have ended.
+    fn holding<T>(
+        &self,
+        needs: &Needs,
+        before: &mut Vec<Ended>,
+        work: impl FnOnce() -> Outcome<T>,
+    ) -> Outcome<T> {
+        let (claims, open) = self.claim_all(needs)?;
+        let done = self.end_all(open, before).and_then(|()| work());
+        self.release(claims);
+        done
+    }
+
+    /// Claims are taken in one order by every run, so an entry that needs more
+    /// than `needs` has them all let go and taken again.
+    fn claim_all(&self, needs: &Needs) -> Outcome<(Claims, Vec<Entry>)> {
+        let mut all = needs.clone();
+        loop {
+            let claims = self.claim(&all)?;
+            let mut open = match self.entries.open() {
+                Ok(open) => open,
+                Err(e) => {
+                    self.release(claims);
+                    return Err(refused(e));
+                }
+            };
+            let stands_in = |unreadable: &Unreadable| unreadable.stands_in(needs);
+            if let Some(n) = open.unreadable.iter().position(stands_in) {
+                self.release(claims);
+                return Err(NotWritten::Unreadable(Box::new(
+                    open.unreadable.swap_remove(n),
+                )));
+            }
+            open.entries.retain(|entry| entry.head.needs.meet(needs));
+            let had = all.clone();
+            for entry in &open.entries {
+                all.add(&entry.head.needs);
+            }
+            if all == had {
+                return Ok((claims, open.entries));
+            }
+            self.release(claims);
+        }
+    }
+
+    fn claim(&self, needs: &Needs) -> Outcome<Claims> {
+        let mut files = Vec::new();
+        if needs.weave {
+            let dir = &self.entries.dir;
+            self.effects
+                .make("make the entries' folder", |by| disk::make_folder(by, dir))
+                .map_err(refused)?;
+            files.push(dir.join(CLAIM));
+        }
+        files.extend(needs.stores.iter().map(|store| store.join(CLAIM)));
+        let mut claims = Claims(Vec::new());
+        for file in files {
+            match self.effects.make("claim", |by| disk::claim(by, &file)) {
+                Ok(claim) => claims.0.push(claim),
+                Err(e) => {
+                    self.release(claims);
+                    return Err(match e {
+                        ClaimError::Held(by) => {
+                            NotWritten::Refused(format!("{} is held by {by}", file.display()))
+                        }
+                        ClaimError::Io(e) => refused(e),
+                        ClaimError::Refused(e) => refused(e),
+                    });
+                }
+            }
+        }
+        Ok(claims)
+    }
+
+    /// A claim that can't be removed is free all the same once this process
+    /// has let go of it.
+    fn release(&self, claims: Claims) {
+        for claim in claims.0.into_iter().rev() {
+            let _ = self.effects.make("release", |by| disk::release(by, claim));
+        }
+    }
+
+    fn end_all(&self, open: Vec<Entry>, ended: &mut Vec<Ended>) -> Outcome<()> {
+        for entry in open {
+            let mut doing = Doing {
+                entry,
+                published: true,
+            };
+            ended.push(self.end(&mut doing, &[Way::On, Way::Back], Vec::new())?);
+        }
+        Ok(())
+    }
+
+    /// Everything is as the plan has it, or nothing is written.
+    fn look_again(&self, plan: &Plan) -> Result<(), Vec<String>> {
+        let now = self.writer.snapshot();
+        let mut moved = Vec::new();
+        for change in plan.changes() {
+            let stands = match change {
+                Change::Ref(it) => now
+                    .tip(&it.at)
+                    .map(|tip| tip == it.from.clone().map(Commit::There)),
+                Change::Note(it) => now.text_of_note(&it.at).map(|text| text == it.from),
+            };
+            match stands {
+                Ok(true) => {}
+                Ok(false) => moved.push(format!("{} was changed", change.thing())),
+                Err(unread) => moved.push(why_unread(&unread)),
+            }
+        }
+        for relied in plan.relies_on() {
+            let again = now.again(relied);
+            if again != *relied {
+                moved.push(format!("{relied}, and now {again}"));
+            }
+        }
+        match moved.is_empty() {
+            true => Ok(()),
+            false => Err(moved),
+        }
+    }
+
+    fn begin(&self, plan: &Plan, entry: Entry) -> Outcome<Ended> {
+        self.look_again(plan).map_err(NotWritten::Moved)?;
+        entry.text().map_err(refused)?;
+        self.hold(&entry).map_err(refused)?;
+        let mut doing = Doing {
+            entry,
+            published: false,
+        };
+        let standing = doing.entry.changes.iter().map(|_| Stands::From).collect();
+        let why = match self.go(&mut doing, Way::On, standing) {
+            Ok(told) => return Ok(self.close(&doing, Way::On, Vec::new(), told)),
+            Err(why) => why,
+        };
+        if !doing.published {
+            return Err(NotWritten::Refused(why));
+        }
+        let moved = doing.entry.changes.iter().any(|change| {
+            ref_of(change).is_some() && matches!(self.stands(change), Stands::To | Stands::Beyond)
+        });
+        let ways: &[Way] = match moved {
+            true => &[Way::On, Way::Back],
+            false => &[Way::Back],
+        };
+        let ended = self.end(&mut doing, ways, vec![why])?;
+        match ended.way {
+            Way::On => Ok(ended),
+            Way::Back => Err(NotWritten::WentBack(Box::new(ended))),
+        }
+    }
+
+    /// Every commit the entry goes from or to is held where it is, so that it
+    /// can go on, go back, and be taken back later.
+    fn hold(&self, entry: &Entry) -> Result<(), crate::vcs::VcsError> {
+        for store in &entry.head.needs.stores {
+            let text = format!("rwv holds what {} needs", entry.id());
+            self.hold_in(store, entry, &text)?;
+        }
+        Ok(())
+    }
+
+    fn hold_in(&self, store: &Path, entry: &Entry, text: &str) -> Result<(), crate::vcs::VcsError> {
+        let of_store = entry.changes.iter().filter_map(ref_of).filter(|it| {
+            crate::path_spelling::resolve(&it.at.store().0).is_ok_and(|at| at == store)
+        });
+        let commits = of_store
+            .flat_map(|it| [it.from.clone(), it.to.clone()])
+            .flatten()
+            .collect();
+        let store = StoreAt(store.to_path_buf());
+        self.effects.make("hold the commits", |by| {
+            self.writer.refs.hold(by, &store, &commits, text)
+        })
+    }
+
+    /// Try `ways` in turn until one ends the entry.
+    fn end(&self, doing: &mut Doing, ways: &[Way], mut why: Vec<String>) -> Outcome<Ended> {
+        for way in ways {
+            let went = self.clear_after_git(&doing.entry).and_then(|()| {
+                let standing = doing.entry.changes.iter();
+                let standing = standing.map(|change| self.stands(change)).collect();
+                self.go(doing, *way, standing)
+            });
+            match went {
+                Ok(told) => return Ok(self.close(doing, *way, why, told)),
+                Err(reason) => why.push(reason),
+            }
+        }
+        why.dedup();
+        Err(NotWritten::Stuck {
+            id: doing.entry.id().to_owned(),
+            verb: doing.entry.verb.clone(),
+            why,
+        })
+    }
+
+    /// Wait until no git that this entry started runs, and remove what one
+    /// left that was killed. A lock the entry doesn't know is somebody's.
+    fn clear_after_git(&self, entry: &Entry) -> Result<(), String> {
+        for held in &entry.git {
+            let holder = liveness::body_of(held.pid, &entry.who.host);
+            let until = Instant::now() + crate::durable_file::CLAIM_WAIT;
+            while held.files.iter().any(FileSeen::stands) && !liveness::holder_is_gone(&holder) {
+                if Instant::now() >= until {
+                    return Err(format!(
+                        "the process {} on {} still holds refs that `rwv {}` had it lock",
+                        held.pid, entry.who.host, entry.verb
+                    ));
+                }
+                std::thread::sleep(crate::durable_file::CLAIM_POLL);
+            }
+            for file in held.files.iter().filter(|file| file.stands()) {
+                self.effects
+                    .make("remove what a killed git left", |by| {
+                        disk::clear(by, &file.path)
+                    })
+                    .map_err(|e| format!("{}: {e:#}", file.path.display()))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn stands(&self, change: &Change) -> Stands {
+        let refs = self.writer.refs;
+        match change {
+            Change::Note(it) => match note_at(&it.at) {
+                Ok(text) if text == it.to => Stands::To,
+                Ok(text) if text == it.from => Stands::From,
+                Ok(_) => Stands::Elsewhere(format!("{} was changed", change.thing())),
+                Err(why) => Stands::Elsewhere(format!("{} can't be read: {why}", change.thing())),
+            },
+            Change::Ref(it) => {
+                let tip = match refs.stands(&it.at) {
+                    Ok(tip) if tip == it.to => return Stands::To,
+                    Ok(tip) if tip == it.from => return Stands::From,
+                    Ok(tip) => tip,
+                    Err(e) => {
+                        return Stands::Elsewhere(format!(
+                            "{} can't be read: {e:#}",
+                            change.thing()
+                        ))
+                    }
+                };
+                match went_on(refs, it, tip.as_ref()) {
+                    Ok(true) => Stands::Beyond,
+                    Ok(false) => Stands::Elsewhere(match tip {
+                        Some(tip) => format!("{} was moved to {}", change.thing(), tip.short()),
+                        None => format!("{} was removed", change.thing()),
+                    }),
+                    Err(e) => {
+                        Stands::Elsewhere(format!("{} can't be compared: {e:#}", change.thing()))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Bring everything to one side. An error before any ref has moved leaves
+    /// files on either side and every ref where it was.
+    fn go(&self, doing: &mut Doing, way: Way, standing: Vec<Stands>) -> Result<Vec<Told>, String> {
+        let mut told = vec![Became::AlreadySo; standing.len()];
+        let steps = self.steps(&doing.entry.changes, way, standing, &mut told)?;
+        let mut prepared = Vec::new();
+        let went = self.carry_out(doing, way, steps, &mut prepared, &mut told);
+        for refs in prepared {
+            self.let_go(refs);
+        }
+        went?;
+        let things = doing.entry.changes.iter().map(Change::thing);
+        let told = things.zip(told);
+        Ok(told.map(|(thing, became)| Told { thing, became }).collect())
+    }
+
+    /// What is still to be done, or why this way is closed.
+    fn steps(
+        &self,
+        changes: &[Change],
+        way: Way,
+        standing: Vec<Stands>,
+        told: &mut [Became],
+    ) -> Result<Steps, String> {
+        let moved = changes.iter().zip(&standing).any(|(change, stands)| {
+            ref_of(change).is_some() && matches!(stands, Stands::To | Stands::Beyond)
+        });
+        let mut steps = Steps {
+            refs_moved: moved,
+            ..Steps::default()
+        };
+        let now = self.writer.snapshot();
+        for (n, (change, stands)) in changes.iter().zip(standing).enumerate() {
+            let is_ref = ref_of(change).is_some();
+            let to_do = match (way, stands) {
+                (Way::On, Stands::From) => change.clone(),
+                (Way::Back, Stands::To) => change.clone().reversed(),
+                (Way::On, Stands::To | Stands::Beyond) | (Way::Back, Stands::From) => continue,
+                (Way::Back, Stands::Beyond) => {
+                    return Err(format!("somebody went on from {}", change.thing()))
+                }
+                (Way::On, Stands::Elsewhere(why)) if is_ref || !moved => return Err(why),
+                (_, Stands::Elsewhere(why)) => {
+                    told[n] = Became::Left(why);
+                    continue;
+                }
+            };
+            match to_do {
+                Change::Note(note) => steps.notes.push(NoteStep { n, note }),
+                Change::Ref(it) => {
+                    let in_use = now.in_use(&it.at).map_err(|unread| why_unread(&unread))?;
+                    if let Some(checkout) = in_use.first() {
+                        return Err(format!("{} is in use in {checkout}", it.at));
+                    }
+                    let one = RefMove {
+                        at: it.at,
+                        from: it.from,
+                        to: it.to,
+                    };
+                    let store = one.at.store().0.clone();
+                    steps.refs.entry(store).or_default().push((n, one));
+                }
+            }
+        }
+        Ok(steps)
+    }
+
+    fn carry_out(
+        &self,
+        doing: &mut Doing,
+        way: Way,
+        steps: Steps,
+        prepared: &mut Vec<Box<dyn PreparedRefs>>,
+        told: &mut [Became],
+    ) -> Result<(), String> {
+        let why = match way {
+            Way::On => format!("rwv {}", doing.entry.verb),
+            Way::Back => format!("rwv {}, taken back", doing.entry.verb),
+        };
+        let mut of_store = Vec::new();
+        for (store, moves) in steps.refs {
+            let (at, moves): (Vec<usize>, Vec<RefMove>) = moves.into_iter().unzip();
+            let store = StoreAt(store);
+            let refs = self.writer.refs;
+            let ready = self
+                .effects
+                .make("prepare the refs", |by| {
+                    refs.prepare(by, &store, &moves, &why)
+                })
+                .map_err(|e| format!("{e:#}"))?;
+            self.effects.git_runs(ready.process());
+            prepared.push(ready);
+            of_store.push(at);
+        }
+        self.publish(doing, prepared)?;
+        match way {
+            Way::On => {
+                self.write_notes(doing, &steps.notes, steps.refs_moved, told)?;
+                self.move_refs(prepared, of_store, told)
+            }
+            Way::Back => {
+                self.move_refs(prepared, of_store, told)?;
+                for step in &steps.notes {
+                    let back = self
+                        .lay_aside(doing, step)
+                        .and_then(|()| self.put(doing, step));
+                    told[step.n] = back.map_or_else(Became::Left, |()| Became::Written);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Write the entry with the locks git holds now.
+    fn publish(&self, doing: &mut Doing, prepared: &[Box<dyn PreparedRefs>]) -> Result<(), String> {
+        let mut git = Vec::new();
+        for refs in prepared {
+            let mut files = Vec::new();
+            for file in refs.files() {
+                let seen = FileSeen::of(file);
+                let seen = seen.map_err(|e| format!("{}: {e:#}", file.display()))?;
+                files.extend(seen);
+            }
+            git.push(HeldByGit {
+                pid: refs.process(),
+                files,
+            });
+        }
+        if doing.published && git == doing.entry.git {
+            return Ok(());
+        }
+        let host = liveness::host();
+        let mut entry = doing.entry.clone();
+        entry.git = git;
+        entry.who.host = host;
+        let text = entry.text().map_err(|e| format!("{e:#}"))?;
+        let file = self.entries.file_of(entry.id());
+        if doing.published {
+            self.effects
+                .make("write the entry again", |by| {
+                    disk::publish_again(by, &file, &text)
+                })
+                .map_err(|e| format!("{e:#}"))?;
+        } else {
+            let dir = &self.entries.dir;
+            self.effects
+                .make("make the entries' folder", |by| disk::make_folder(by, dir))
+                .map_err(|e| format!("{}: {e:#}", dir.display()))?;
+            self.effects
+                .make("write the entry", |by| disk::publish(by, &file, &text))
+                .map_err(|e| format!("{}: {}", file.display(), disk::said(&e)))?;
+        }
+        doing.entry = entry;
+        doing.published = true;
+        Ok(())
+    }
+
+    /// Before the first ref has moved a note that fails leads back. After it
+    /// that one note is left.
+    fn write_notes(
+        &self,
+        doing: &Doing,
+        notes: &[NoteStep],
+        moved: bool,
+        told: &mut [Became],
+    ) -> Result<(), String> {
+        let stop = || match !moved && (self.writer.stopped)() {
+            true => Err("it was stopped".to_owned()),
+            false => Ok(()),
+        };
+        let mut fails = |n: usize, why: String| match moved {
+            true => {
+                told[n] = Became::Left(why);
+                Ok(())
+            }
+            false => Err(why),
+        };
+        let mut laid = Vec::new();
+        for step in notes {
+            stop()?;
+            match self.lay_aside(doing, step) {
+                Ok(()) => laid.push(step),
+                Err(why) => fails(step.n, why)?,
+            }
+        }
+        let mut put = Vec::new();
+        for step in laid {
+            stop()?;
+            match self.put(doing, step) {
+                Ok(()) => put.push(step.n),
+                Err(why) => fails(step.n, why)?,
+            }
+        }
+        stop()?;
+        for n in put {
+            told[n] = Became::Written;
+        }
+        Ok(())
+    }
+
+    fn lay_aside(&self, doing: &Doing, step: &NoteStep) -> Result<(), String> {
+        let Some(text) = &step.note.to else {
+            return Ok(());
+        };
+        let aside = disk::aside(&step.note.at, doing.entry.id());
+        self.effects
+            .make("lay a text aside", |by| disk::lay_aside(by, &aside, text))
+            .map_err(|e| format!("{}: {e:#}", step.note.at.display()))
+    }
+
+    fn put(&self, doing: &Doing, step: &NoteStep) -> Result<(), String> {
+        let Between { at, from, to } = &step.note;
+        let done = match (from, to) {
+            (Some(from), None) => self
+                .effects
+                .make("take a file away", |by| disk::take_away(by, at, from)),
+            _ => {
+                let aside = disk::aside(at, doing.entry.id());
+                self.effects.make("put a text in its place", |by| {
+                    disk::put(by, &aside, at, from.as_ref())
+                })
+            }
+        };
+        done.map_err(|why| format!("{}: {why}", at.display()))
+    }
+
+    fn move_refs(
+        &self,
+        prepared: &mut Vec<Box<dyn PreparedRefs>>,
+        of_store: Vec<Vec<usize>>,
+        told: &mut [Became],
+    ) -> Result<(), String> {
+        for at in of_store {
+            let refs = prepared.remove(0);
+            let process = refs.process();
+            let moved = self.effects.make("move the refs", |by| refs.commit(by));
+            self.effects.git_ended(process);
+            moved.map_err(|e| format!("{e:#}"))?;
+            for n in at {
+                told[n] = Became::Written;
+            }
+        }
+        Ok(())
+    }
+
+    fn let_go(&self, refs: Box<dyn PreparedRefs>) {
+        let process = refs.process();
+        self.effects.make("let the refs go", |by| refs.give_up(by));
+        self.effects.git_ended(process);
+    }
+
+    /// The entry's text goes to the store that keeps it only where it went
+    /// through. A store that doesn't take it costs the way back and no more.
+    fn close(&self, doing: &Doing, way: Way, why: Vec<String>, told: Vec<Told>) -> Ended {
+        let entry = &doing.entry;
+        for change in &entry.changes {
+            let Change::Note(note) = change else {
+                continue;
+            };
+            let aside = disk::aside(&note.at, entry.id());
+            if aside.symlink_metadata().is_ok() {
+                let _ = self
+                    .effects
+                    .make("clear a text aside", |by| disk::clear(by, &aside));
+            }
+        }
+        let not_kept = match way {
+            Way::On => self.keep(entry).err(),
+            Way::Back => None,
+        };
+        let file = self.entries.file_of(entry.id());
+        let _ = self
+            .effects
+            .make("remove the entry", |by| disk::clear(by, &file));
+        Ended {
+            id: entry.id().to_owned(),
+            verb: entry.verb.clone(),
+            why: match way {
+                Way::On => Vec::new(),
+                Way::Back => why,
+            },
+            way,
+            told,
+            not_kept,
+        }
+    }
+
+    fn keep(&self, entry: &Entry) -> Result<(), String> {
+        let store = StoreAt(entry.kept_in.clone());
+        let kept = self.writer.finished(&store).map_err(|e| format!("{e:#}"))?;
+        if kept.iter().flatten().any(|kept| kept.id() == entry.id()) {
+            return Ok(());
+        }
+        let text = Entry {
+            git: Vec::new(),
+            ..entry.clone()
+        }
+        .text()
+        .map_err(|e| format!("{e:#}"))?;
+        self.hold_in(&store.0, entry, &String::from_utf8_lossy(&text))
+            .map_err(|e| format!("{e:#}"))
+    }
+}
+
+/// Whether somebody went on from where `it` leads. A tip that has all of both
+/// sides, where the change went back from one to the other, went on from the
+/// side it came from.
+fn went_on(
+    refs: &dyn RefWrites,
+    it: &Between<RefAt, Option<CommitId>>,
+    tip: Option<&CommitId>,
+) -> Result<bool, crate::vcs::VcsError> {
+    let (to, tip) = match (&it.to, tip) {
+        (Some(to), Some(tip)) => (to, tip),
+        // Whether it was removed first or never, only a person could tell.
+        _ => return Ok(false),
+    };
+    let store = it.at.store();
+    if matches!(it.at, RefAt::Tag { .. }) || !refs.has_all_of(store, to, tip)? {
+        return Ok(false);
+    }
+    Ok(match &it.from {
+        Some(from) => !(refs.has_all_of(store, to, from)? && refs.has_all_of(store, from, tip)?),
+        None => true,
+    })
+}
+
+fn why_unread(unread: &Unread) -> String {
+    let why = match &unread.why {
+        crate::whose::facts::WhyUnread::CouldNotRead(why) => why.as_str(),
+        _ => "it wasn't asked",
+    };
+    format!("{} can't be read: {why}", unread.of)
+}
+
+impl fmt::Display for NotWritten {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Moved(what) => write!(f, "nothing was written: {}", what.join("; ")),
+            Self::Refused(why) => write!(f, "nothing was written: {why}"),
+            Self::WentBack(ended) => {
+                write!(f, "it was taken back: {}", ended.why.join("; "))?;
+                for told in &ended.told {
+                    if let Became::Left(why) = &told.became {
+                        write!(f, "; left: {}: {why}", told.thing)?;
+                    }
+                }
+                Ok(())
+            }
+            Self::Stuck { id, verb, why } => write!(
+                f,
+                "`rwv {verb}` was cut short (entry {id}) and can go neither on nor back: {}",
+                why.join("; ")
+            ),
+            Self::Unreadable(unreadable) => unreadable.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for NotWritten {}
+
+#[cfg(test)]
+mod tests {
+    use super::effects::Watch;
+    use super::entry::{Entries, Needs};
+    use super::on_disk::sample::{below, git, text, Kind, Side, Weave};
+    use super::{NotWritten, Way, Writer};
+    use crate::plan::snapshot::Snapshot;
+    use crate::plan::{Change, Draft, Planned};
+    use crate::vcs::CommitId;
+    use std::cell::{Cell, RefCell};
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+
+    fn made(storage: &[&str]) -> (tempfile::TempDir, Weave) {
+        let dir = crate::tempdir().unwrap();
+        let weave = Weave::make(&dir.path().join("weave"), storage);
+        (dir, weave)
+    }
+
+    /// Does `deed` before the effect of its choice, whose number and name it's told.
+    struct Before<F: Fn(usize, &str)>(F);
+
+    impl<F: Fn(usize, &str)> Watch for Before<F> {
+        fn before(&self, n: usize, what: &str, _: &[u32]) {
+            (self.0)(n, what);
+        }
+
+        fn after(&self, _: usize) {}
+    }
+
+    fn all_are(weave: &Weave, changes: &[Change], side: &Side) {
+        let sides = weave.sides_of(changes);
+        assert!(sides.iter().all(|now| now == side), "{sides:?}");
+    }
+
+    type Tree = BTreeMap<PathBuf, (u128, Vec<u8>)>;
+
+    fn tree(dir: &Path) -> Tree {
+        let files = below(dir).into_iter().map(|file| {
+            let written = file.symlink_metadata().unwrap().modified().unwrap();
+            let since = written.duration_since(std::time::UNIX_EPOCH).unwrap();
+            let text = std::fs::read(&file).unwrap_or_default();
+            (file, (since.as_nanos(), text))
+        });
+        files.collect()
+    }
+
+    /// Fails where the disk isn't as the last effect left it.
+    struct NothingBetween {
+        dir: PathBuf,
+        left: RefCell<Tree>,
+        effects: Cell<usize>,
+    }
+
+    impl NothingBetween {
+        fn is_as_left(&self, when: &str) {
+            let (now, left) = (tree(&self.dir), self.left.borrow());
+            let names = now.keys().chain(left.keys());
+            let changed: Vec<_> = names.filter(|at| now.get(*at) != left.get(*at)).collect();
+            assert!(
+                changed.is_empty(),
+                "changed {when}, in no effect: {changed:?}"
+            );
+        }
+    }
+
+    impl Watch for NothingBetween {
+        fn before(&self, n: usize, what: &str, _: &[u32]) {
+            self.is_as_left(&format!("before effect {n}, {what}"));
+        }
+
+        fn after(&self, n: usize) {
+            *self.left.borrow_mut() = tree(&self.dir);
+            self.effects.set(n);
+        }
+    }
+
+    #[test]
+    fn nothing_changes_a_disk_but_a_numbered_effect() {
+        for storage in crate::git::ref_storages() {
+            let (_dir, weave) = made(storage);
+            let watched = |deed: &dyn Fn(&Writer<'_>)| {
+                let watch = NothingBetween {
+                    dir: weave.dir.clone(),
+                    left: RefCell::new(tree(&weave.dir)),
+                    effects: Cell::new(0),
+                };
+                deed(&weave.watched(&watch));
+                watch.is_as_left("at the end");
+                assert!(watch.effects.get() > 5);
+            };
+            let plan = weave.plan_of_all(Kind::ALL);
+            watched(&|writer| {
+                let went = writer.write(&plan, &weave.typed("write"));
+                assert_eq!(went.this.unwrap().unwrap().way, Way::On);
+            });
+            watched(&|writer| {
+                let kept = writer.finished(&weave.store("a")).unwrap();
+                let back = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+                writer.write(&back, &weave.typed("undo")).this.unwrap();
+            });
+            all_are(&weave, plan.changes(), &Side::From);
+            let stopped = |writer: &Writer<'_>| {
+                let writer = Writer {
+                    root: writer.root.clone(),
+                    stopped: &|| true,
+                    ..*writer
+                };
+                let went = writer.write(&plan, &weave.typed("write")).this;
+                assert!(matches!(went, Err(NotWritten::WentBack(_))), "{went:?}");
+            };
+            watched(&stopped);
+            all_are(&weave, plan.changes(), &Side::From);
+        }
+    }
+
+    /// The types let nothing in the writer change a disk without a number but by
+    /// calling the standard library or another module past them.
+    #[test]
+    fn what_the_writer_does_to_files_stands_in_one_place_and_asks_for_the_number() {
+        let changes = [
+            "create",
+            "write(",
+            "remove_",
+            "rename",
+            "hard_link",
+            "set_",
+            "OpenOptions",
+            "copy(",
+            "symlink(",
+            "Command",
+            "durable_file::replace",
+            "durable_file::claim",
+        ];
+        let named = |line: &str| {
+            let code = line.split("//").next().unwrap_or_default();
+            ["fs::", "File::", "durable_file::", "Command"]
+                .iter()
+                .any(|of| code.contains(of))
+                && changes.iter().any(|change| code.contains(change))
+        };
+        let tests = "#[cfg(test)]\nmod tests {";
+        let elsewhere = [
+            include_str!("writer.rs"),
+            include_str!("writer/entry.rs"),
+            include_str!("writer/effects.rs"),
+            include_str!("plan.rs"),
+            include_str!("plan/snapshot.rs"),
+        ];
+        for file in elsewhere {
+            let made = file.split(tests).next().unwrap();
+            let found: Vec<_> = made.lines().filter(|line| named(line)).collect();
+            assert!(found.is_empty(), "{found:?}");
+        }
+        let disk = include_str!("writer/disk.rs");
+        let deeds: Vec<_> = disk.split("\npub(super) fn ").skip(1).collect();
+        assert!(deeds.len() > 8);
+        let mut numbered = 0;
+        for deed in deeds {
+            let body = deed.split("\n}\n").next().unwrap();
+            if body.lines().any(named) {
+                assert!(body.contains("_: &Numbered"), "{body}");
+                numbered += 1;
+            }
+        }
+        assert!(numbered > 5, "{numbered}");
+    }
+
+    #[test]
+    fn what_a_person_does_while_it_runs_stands_afterwards() {
+        let dir = crate::tempdir().unwrap();
+        let template = Weave::make(&dir.path().join("template"), &[]);
+        let changes = template.plan_of_all(Kind::ALL).changes().len();
+        for theirs in 0..changes {
+            let mut at = 0;
+            loop {
+                at += 1;
+                let dir = crate::tempdir().unwrap();
+                let weave = template.copied(&dir.path().join("weave"));
+                let plan = weave.plan_of_all(Kind::ALL);
+                let change = &plan.changes()[theirs];
+                let (reached, did) = (Cell::new(false), Cell::new(false));
+                let watch = Before(|n, _: &str| {
+                    if n == at {
+                        reached.set(true);
+                        did.set(weave.disturb(change));
+                    }
+                });
+                let went = weave
+                    .watched(&watch)
+                    .write(&plan, &weave.typed("write"))
+                    .this;
+                if !reached.get() {
+                    break;
+                }
+                let mut sides = weave.sides_of(plan.changes());
+                let stands = sides.remove(theirs);
+                let when = format!("{change}, before effect {at}: {went:?}");
+                assert_eq!(matches!(stands, Side::Neither(_)), did.get(), "{when}");
+                assert!(sides.iter().all(|s| *s == sides[0]), "{when}: {sides:?}");
+                let nothing = Vec::<PathBuf>::new();
+                assert_eq!(weave.left_by_rwv(), nothing, "{when}");
+            }
+            assert!(at > 10);
+        }
+    }
+
+    #[test]
+    fn a_ref_nobody_asked_about_may_move_all_the_while() {
+        let (_dir, weave) = made(&[]);
+        let plan = weave.plan_of_all(Kind::ALL);
+        let ids = ["one", "two"].map(|text| weave.commit("a", text));
+        let last = Cell::new(0);
+        let watch = Before(|n, _: &str| {
+            let at = weave.dir.join("a");
+            git(
+                &at,
+                &["update-ref", "refs/heads/foreign", ids[n % 2].as_str()],
+            );
+            last.set(n % 2);
+        });
+        let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+        assert_eq!(went.this.unwrap().unwrap().way, Way::On);
+        all_are(&weave, plan.changes(), &Side::To);
+        let foreign = weave.stands("a", "refs/heads/foreign");
+        assert_eq!(foreign.as_deref(), Some(ids[last.get()].as_str()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hook_that_says_no_to_a_ref_says_so_before_anything_is_written() {
+        for storage in crate::git::ref_storages() {
+            let (_dir, weave) = made(storage);
+            let hooks = weave.dir.join("b/.git/hooks");
+            std::fs::create_dir_all(&hooks).unwrap();
+            crate::write_executable(
+                &hooks.join("reference-transaction"),
+                "#!/bin/sh\n[ \"$1\" != prepared ] || ! grep -q refs/heads/ || { echo not here >&2; exit 1; }\n",
+            );
+            let plan = weave.plan_of_all(Kind::ALL);
+            let why = weave.writer().write(&plan, &weave.typed("write")).this;
+            let why = why.unwrap_err();
+            assert!(matches!(why, NotWritten::Refused(_)), "{why:?}");
+            assert!(why.to_string().contains("not here"), "{why}");
+            all_are(&weave, plan.changes(), &Side::From);
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+            assert_eq!(weave.left_by_git(), Vec::<PathBuf>::new());
+        }
+    }
+
+    /// Whenever a person stops it, all of it is so or none.
+    #[test]
+    fn a_stop_leads_back_until_the_first_ref_moves_and_not_after() {
+        let dir = crate::tempdir().unwrap();
+        let template = Weave::make(&dir.path().join("template"), &[]);
+        let mut ways = Vec::new();
+        for at in 1.. {
+            let dir = crate::tempdir().unwrap();
+            let weave = template.copied(&dir.path().join("weave"));
+            let plan = weave.plan_of_all(Kind::ALL);
+            let stopped = Cell::new(false);
+            let watch = Before(|n, _: &str| stopped.set(stopped.get() || n == at));
+            let asked = || stopped.get();
+            let writer = Writer {
+                stopped: &asked,
+                ..weave.watched(&watch)
+            };
+            let went = writer.write(&plan, &weave.typed("write")).this;
+            if !stopped.get() {
+                break;
+            }
+            let (way, side) = match went {
+                Ok(_) => (Way::On, Side::To),
+                Err(NotWritten::WentBack(_)) => (Way::Back, Side::From),
+                other => panic!("{at}: {other:?}"),
+            };
+            all_are(&weave, plan.changes(), &side);
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+            ways.push(way);
+        }
+        ways.dedup();
+        assert_eq!(ways, [Way::Back, Way::On]);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_takes_everything_back() {
+        let (_dir, weave) = made(&[]);
+        let plan = weave.plan(|draft| {
+            weave.sample(Kind::ALL, draft);
+            draft.writes(weave.dir.join("no-folder/note"), text("x"));
+        });
+        let went = weave.writer().write(&plan, &weave.typed("write")).this;
+        let Err(NotWritten::WentBack(ended)) = went else {
+            panic!("{went:?}");
+        };
+        assert!(ended.why[0].contains("no-folder"), "{:?}", ended.why);
+        all_are(&weave, plan.changes(), &Side::From);
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_plan_that_changes_nothing_touches_nothing() {
+        let (_dir, weave) = made(&[]);
+        let stands = weave.commit("a", "one");
+        let plan =
+            weave.plan(|draft| draft.moves(weave.branch("a", "moves"), Some(stands.clone())));
+        let before = tree(&weave.dir);
+        let went = weave.writer().write(&plan, &weave.typed("write"));
+        assert_eq!(went.this.unwrap(), None);
+        assert_eq!(tree(&weave.dir), before);
+    }
+
+    #[test]
+    fn a_branch_a_checkout_is_on_is_not_moved_under_it() {
+        let (_dir, weave) = made(&[]);
+        let one = weave.commit("a", "one");
+        let plan = weave.plan(|draft| draft.moves(weave.branch("a", "main"), Some(one.clone())));
+        let why = weave.writer().write(&plan, &weave.typed("write")).this;
+        let why = why.unwrap_err().to_string();
+        assert!(why.contains("is in use in"), "{why}");
+        all_are(&weave, plan.changes(), &Side::From);
+    }
+
+    /// Of a ref the plan only asked about.
+    #[test]
+    fn an_answer_that_changed_since_has_the_command_plan_once_more_and_then_refuse() {
+        for keeps_moving in [false, true] {
+            let (_dir, weave) = made(&[]);
+            let plans = Cell::new(0);
+            let planner = |weave_now: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+                weave_now.tip(&weave.branch("b", "goes"))?;
+                draft.moves(weave.branch("a", "moves"), Some(weave.commit("a", "two")));
+                if keeps_moving || plans.get() == 0 {
+                    let to = ["refs/x/one", "refs/x/three"][plans.get() % 2];
+                    git(&weave.dir.join("b"), &["update-ref", "refs/heads/goes", to]);
+                }
+                plans.set(plans.get() + 1);
+                Ok(Planned::Plan(draft))
+            };
+            let went = weave
+                .writer()
+                .write_planned(&planner, &weave.typed("write"));
+            let Planned::Plan(went) = went.unwrap() else {
+                panic!("no plan");
+            };
+            assert_eq!(plans.get(), 2);
+            match (keeps_moving, went.this) {
+                (false, Ok(Some(ended))) => assert_eq!(ended.way, Way::On),
+                (true, Err(NotWritten::Moved(what))) => {
+                    assert!(what[0].contains("branch goes"), "{what:?}");
+                    assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+                }
+                (_, other) => panic!("{other:?}"),
+            }
+        }
+    }
+
+    fn written_by_another(weave: &Weave, text: &str) -> PathBuf {
+        let entries = Entries {
+            dir: weave.dir.join(super::ENTRIES_DIR),
+        };
+        std::fs::create_dir_all(&entries.dir).unwrap();
+        let file = entries.file_of("0000000000001-00000000");
+        std::fs::write(&file, text).unwrap();
+        file
+    }
+
+    #[test]
+    fn an_entry_of_a_newer_rwv_is_named_and_nothing_is_written_where_it_is() {
+        let (_dir, weave) = made(&[]);
+        let store = crate::path_spelling::resolve(&weave.store("b").0).unwrap();
+        let text = serde_json::json!({
+            "head": {
+                "version": 2, "release": "9.9.9", "id": "0000000000001-00000000",
+                "created_ms": 1, "takes_back": null,
+                "needs": { "weave": false, "stores": [store] },
+            },
+            "what": "no release of this version knows",
+        });
+        let file = written_by_another(&weave, &text.to_string());
+        let of = |clone: &str| {
+            let plan = weave.plan(|draft| {
+                draft.moves(weave.branch(clone, "goes"), None);
+            });
+            let mut typed = weave.typed("write");
+            typed.kept_in = weave.store(clone);
+            (
+                plan.changes()[0].clone(),
+                weave.writer().write(&plan, &typed).this,
+            )
+        };
+        let (change, why) = of("b");
+        let why = why.unwrap_err().to_string();
+        for said in ["9.9.9", "version 2", file.to_str().unwrap()] {
+            assert!(why.contains(said), "{why}");
+        }
+        all_are(&weave, &[change], &Side::From);
+        let (change, went) = of("a");
+        assert_eq!(went.unwrap().unwrap().way, Way::On);
+        all_are(&weave, &[change], &Side::To);
+    }
+
+    #[test]
+    fn a_file_that_is_no_whole_entry_keeps_everybody_from_writing() {
+        let (_dir, weave) = made(&[]);
+        let file = written_by_another(&weave, "{\"head\": {\"version\": 1, ");
+        let why = weave.next(&weave.writer()).this.unwrap_err().to_string();
+        assert!(why.contains(file.to_str().unwrap()), "{why}");
+        let needs = Needs {
+            weave: false,
+            stores: [crate::path_spelling::resolve(&weave.store("c").0).unwrap()].into(),
+        };
+        let ended = weave.writer().end_open_in(&needs);
+        assert!(matches!(ended, Err(NotWritten::Unreadable(_))), "{ended:?}");
+        assert_eq!(weave.stands("a", "refs/heads/next"), None);
+    }
+}

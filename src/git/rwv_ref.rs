@@ -10,6 +10,7 @@ pub(super) enum RwvRef {
     PreOp,
     Backup,
     Records,
+    Entries,
 }
 
 /// How long a ref in a namespace stands.
@@ -21,6 +22,8 @@ pub(super) enum Lifetime {
     OneOperation,
     /// Until the operator drops it, or prunes the ones a branch reaches.
     UntilDropped,
+    /// As long as git keeps its log, by the operator's settings.
+    AsLongAsItsLog,
 }
 
 /// The prefix of the refs an earlier release filed an abort's starting states
@@ -28,13 +31,14 @@ pub(super) enum Lifetime {
 pub(super) const EARLIER_PRE_ABORT_PREFIX: &str = "refs/rwv/pre-abort/";
 
 impl RwvRef {
-    pub(super) const ALL: [Self; 3] = [Self::PreOp, Self::Backup, Self::Records];
+    pub(super) const ALL: [Self; 4] = [Self::PreOp, Self::Backup, Self::Records, Self::Entries];
 
     pub(super) fn namespace(self) -> &'static str {
         match self {
             Self::PreOp => "refs/rwv/pre-op",
             Self::Backup => "refs/rwv/backup",
             Self::Records => "refs/rwv/records",
+            Self::Entries => "refs/rwv/entries",
         }
     }
 
@@ -44,6 +48,7 @@ impl RwvRef {
             Self::PreOp => "src/git.rs",
             Self::Backup => "src/git/backup.rs",
             Self::Records => "src/git/bring.rs",
+            Self::Entries => "src/git/ref_writes.rs",
         }
     }
 
@@ -53,6 +58,7 @@ impl RwvRef {
             Self::PreOp => Lifetime::OneOperation,
             Self::Backup => Lifetime::UntilDropped,
             Self::Records => Lifetime::OneOperation,
+            Self::Entries => Lifetime::AsLongAsItsLog,
         }
     }
 
@@ -86,6 +92,7 @@ mod tests {
             let lifetime = match namespace.lifetime() {
                 Lifetime::OneOperation => "one operation",
                 Lifetime::UntilDropped => "until dropped",
+                Lifetime::AsLongAsItsLog => "as long as its log",
             };
             let row = page
                 .lines()

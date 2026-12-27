@@ -23,6 +23,7 @@ use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 
+pub(super) mod refs;
 mod stores;
 
 impl Untouched for GitVcs {

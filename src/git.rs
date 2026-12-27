@@ -43,6 +43,8 @@ mod pick;
 mod place;
 mod project;
 mod records;
+mod ref_writes;
+pub use ref_writes::ref_writes;
 mod replay;
 mod restore;
 mod restore_backup;

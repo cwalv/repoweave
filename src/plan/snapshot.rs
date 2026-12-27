@@ -1,0 +1,332 @@
+//! The weave as a planner sees it: it asks, and what it asked is noted with the
+//! answer, so that a plan says what it rests on.
+
+use super::{Bytes, Change, Commit, LeadsTo, NewCommit, Plan};
+use crate::vcs::{CommitId, RawRefName, StandingRefs, Untouched};
+use crate::whose::change::{CheckoutAt, RecordAt, RefAt, StoreAt, Thing};
+use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::Path;
+
+/// Where a ref stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Tip(Option<Commit>);
+
+impl Fact for Tip {
+    const ASKS: Question = Question::WhereARefStands;
+    type Of = RefAt;
+}
+
+/// The checkouts that have a ref checked out, or are stopped in an operation
+/// that moves it in the end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InUse(Vec<CheckoutAt>);
+
+impl Fact for InUse {
+    const ASKS: Question = Question::WhatStandsOnIt;
+    type Of = RefAt;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NoteText(Option<Bytes>);
+
+impl Fact for NoteText {
+    const ASKS: Question = Question::WhichTextsStand;
+    type Of = Thing;
+}
+
+/// An answer, or why there is none. Two that couldn't be read are the same
+/// answer, whatever the reason.
+#[derive(Debug, Clone)]
+pub struct Answer<T>(Result<T, String>);
+
+impl<T: PartialEq> PartialEq for Answer<T> {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Ok(a), Ok(b)) => a == b,
+            (Err(_), Err(_)) => true,
+            _ => false,
+        }
+    }
+}
+
+impl<T: Eq> Eq for Answer<T> {}
+
+#[cfg(test)]
+impl<T> Answer<T> {
+    pub(super) fn of(answer: T) -> Self {
+        Self(Ok(answer))
+    }
+}
+
+/// A question with the answer a plan was made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Relied {
+    Tip(RefAt, Answer<Option<Commit>>),
+    InUse(RefAt, Answer<Vec<CheckoutAt>>),
+    Note(Thing, Answer<Option<Bytes>>),
+}
+
+#[derive(Clone)]
+struct Sources<'w> {
+    untouched: &'w dyn Untouched,
+    refs: &'w dyn StandingRefs,
+}
+
+type OnBranches = Result<Vec<(CheckoutAt, Result<Vec<RawRefName>, String>)>, String>;
+
+#[derive(Clone, Default)]
+struct Read {
+    tips: Answers<Tip>,
+    in_use: Answers<InUse>,
+    notes: Answers<NoteText>,
+    checkouts: BTreeMap<StoreAt, OnBranches>,
+}
+
+pub struct Snapshot<'w> {
+    sources: Sources<'w>,
+    read: RefCell<Read>,
+    asked: RefCell<Vec<Relied>>,
+    /// What the plans before make so, and the commits they have yet to be
+    /// made.
+    by_plan: BTreeSet<Thing>,
+    to_make: Vec<NewCommit>,
+}
+
+/// The weave as it would be once a plan is written.
+pub struct After<'w>(pub(super) Snapshot<'w>);
+
+impl<'w> Snapshot<'w> {
+    pub(crate) fn of(untouched: &'w dyn Untouched, refs: &'w dyn StandingRefs) -> Self {
+        Self {
+            sources: Sources { untouched, refs },
+            read: RefCell::default(),
+            asked: RefCell::default(),
+            by_plan: BTreeSet::new(),
+            to_make: Vec::new(),
+        }
+    }
+
+    /// Where `at` stands, `None` where there is no such ref. Only after a plan
+    /// can that be a commit that isn't made yet.
+    pub fn tip(&self, at: &RefAt) -> Result<Option<Commit>, Unread> {
+        let known = self.read.borrow().tips.of(at).cloned();
+        let answer = known.or_else(|unread| {
+            not_asked(unread)?;
+            let read = self.sources.refs.stands(at);
+            let mut kept = self.read.borrow_mut();
+            kept.tips
+                .take(at.clone(), read.map(|tip| Tip(tip.map(Commit::There))));
+            kept.tips.of(at).cloned()
+        });
+        let answer = answer.map(|Tip(tip)| tip);
+        self.note(Relied::Tip(at.clone(), noted(&answer)));
+        answer
+    }
+
+    /// The checkouts that have `at` checked out, or are stopped in an
+    /// operation that moves it in the end.
+    pub fn in_use(&self, at: &RefAt) -> Result<Vec<CheckoutAt>, Unread> {
+        let known = self.read.borrow().in_use.of(at).cloned();
+        let answer = known.or_else(|unread| {
+            not_asked(unread)?;
+            let mut kept = self.read.borrow_mut();
+            let read = self.read_in_use(&mut kept, at);
+            kept.in_use.take(at.clone(), read.map(InUse));
+            kept.in_use.of(at).cloned()
+        });
+        let answer = answer.map(|InUse(checkouts)| checkouts);
+        self.note(Relied::InUse(at.clone(), noted(&answer)));
+        answer
+    }
+
+    /// The text of a file of rwv's own, `None` where there is none.
+    pub fn text_of_note(&self, at: &Path) -> Result<Option<Bytes>, Unread> {
+        let of = Thing::Record(RecordAt::Note(at.to_path_buf()));
+        let known = self.read.borrow().notes.of(&of).cloned();
+        let answer = known.or_else(|unread| {
+            not_asked(unread)?;
+            let mut kept = self.read.borrow_mut();
+            kept.notes.take(of.clone(), note_at(at).map(NoteText));
+            kept.notes.of(&of).cloned()
+        });
+        let answer = answer.map(|NoteText(text)| text);
+        self.note(Relied::Note(of, noted(&answer)));
+        answer
+    }
+
+    /// [`tip`](Self::tip), for a plan that has nothing to say of a commit that
+    /// isn't made yet.
+    pub(super) fn tip_as<C: LeadsTo>(&self, at: &RefAt) -> Result<Option<C>, Unread> {
+        let Some(tip) = self.tip(at)? else {
+            return Ok(None);
+        };
+        let open = format!("{tip} isn't made yet");
+        C::of(tip)
+            .map(Some)
+            .ok_or_else(|| unread::<Tip>(at, WhyUnread::CouldNotRead(open)))
+    }
+
+    pub fn after<C: LeadsTo>(&self, plan: &Plan<C>) -> After<'w> {
+        let mut after = self.asked_anew();
+        let read = after.read.get_mut();
+        for change in plan.changes() {
+            match change {
+                Change::Ref(it) => {
+                    let tip = it.to.clone().map(Into::into);
+                    read.tips.read(it.at.clone(), Tip(tip));
+                }
+                Change::Note(it) => read.notes.read(change.thing(), NoteText(it.to.clone())),
+            }
+            after.by_plan.insert(change.thing());
+        }
+        after.to_make = plan.to_make().to_vec();
+        After(after)
+    }
+
+    pub(super) fn to_make(&self) -> &[NewCommit] {
+        &self.to_make
+    }
+
+    /// The same reading, with nothing asked of it.
+    pub(super) fn asked_anew(&self) -> Snapshot<'w> {
+        Snapshot {
+            sources: self.sources.clone(),
+            read: RefCell::new(self.read.borrow().clone()),
+            asked: RefCell::default(),
+            by_plan: self.by_plan.clone(),
+            to_make: self.to_make.clone(),
+        }
+    }
+
+    /// What was asked: first what the weave answered, then what is so only by
+    /// the plans before.
+    pub(super) fn relied_on(self) -> (Vec<Relied>, Vec<Relied>) {
+        let of_the_weave = |relied: &Relied| match relied {
+            Relied::Tip(at, _) => !self.by_plan.contains(&Thing::Ref(at.clone())),
+            Relied::Note(of, _) => !self.by_plan.contains(of),
+            Relied::InUse(..) => true,
+        };
+        self.asked.into_inner().into_iter().partition(of_the_weave)
+    }
+
+    /// The answer this gives to what was asked before.
+    pub(crate) fn again(&self, relied: &Relied) -> Relied {
+        match relied {
+            Relied::Tip(at, _) => Relied::Tip(at.clone(), noted(&self.tip(at))),
+            Relied::InUse(at, _) => Relied::InUse(at.clone(), noted(&self.in_use(at))),
+            Relied::Note(of, _) => {
+                let text = match of {
+                    Thing::Record(RecordAt::Note(at)) => noted(&self.text_of_note(at)),
+                    _ => Answer(Err("no file of rwv's".to_owned())),
+                };
+                Relied::Note(of.clone(), text)
+            }
+        }
+    }
+
+    fn note(&self, relied: Relied) {
+        let mut asked = self.asked.borrow_mut();
+        if !asked.contains(&relied) {
+            asked.push(relied);
+        }
+    }
+
+    fn read_in_use(&self, kept: &mut Read, at: &RefAt) -> Result<Vec<CheckoutAt>, String> {
+        let RefAt::Branch(branch) = at else {
+            return Ok(Vec::new());
+        };
+        let checkouts = kept
+            .checkouts
+            .entry(branch.store.clone())
+            .or_insert_with(|| self.on_branches(&branch.store));
+        let mut on_it = Vec::new();
+        for (checkout, branches) in checkouts.as_ref().map_err(String::clone)? {
+            let branches = branches
+                .as_ref()
+                .map_err(|why| format!("{checkout}: {why}"))?;
+            if branches.contains(&branch.branch) {
+                on_it.push(checkout.clone());
+            }
+        }
+        Ok(on_it)
+    }
+
+    fn on_branches(&self, store: &StoreAt) -> OnBranches {
+        let holds = self.sources.untouched.store_holds(store);
+        let checkouts = holds.map_err(|e| format!("{e:#}"))?.checkouts.into_iter();
+        Ok(checkouts
+            .map(|checkout| (CheckoutAt(checkout.dir), checkout.branches))
+            .collect())
+    }
+}
+
+fn not_asked(unread: Unread) -> Result<(), Unread> {
+    match unread.why {
+        WhyUnread::NotAsked => Ok(()),
+        WhyUnread::CouldNotRead(_) | WhyUnread::AskedWithout(_) => Err(unread),
+    }
+}
+
+fn noted<T: Clone>(answer: &Result<T, Unread>) -> Answer<T> {
+    Answer(answer.clone().map_err(|unread| match unread.why {
+        WhyUnread::CouldNotRead(why) => why,
+        WhyUnread::NotAsked | WhyUnread::AskedWithout(_) => "it wasn't asked".to_owned(),
+    }))
+}
+
+/// The text of the file at `at`. What stands there and is no file has no text
+/// of rwv's.
+pub(crate) fn note_at(at: &Path) -> Result<Option<Bytes>, String> {
+    let said = |e: std::io::Error| format!("{e:#}");
+    match at.symlink_metadata() {
+        Ok(meta) if meta.is_file() => std::fs::read(at).map(Bytes).map(Some).map_err(said),
+        Ok(_) => Err("what stands there is no file".to_owned()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(said(e)),
+    }
+}
+
+impl Relied {
+    pub(super) fn once_made(self, made: &[CommitId]) -> Self {
+        match self {
+            Self::Tip(at, Answer(tip)) => {
+                let is = |commit: Commit| Commit::There(commit.once_made(made));
+                Self::Tip(at, Answer(tip.map(|tip| tip.map(is))))
+            }
+            Self::InUse(..) | Self::Note(..) => self,
+        }
+    }
+}
+
+impl fmt::Display for Relied {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fn say<T>(
+            f: &mut fmt::Formatter<'_>,
+            of: &dyn fmt::Display,
+            answer: &Answer<T>,
+            told: impl FnOnce(&T) -> String,
+        ) -> fmt::Result {
+            match &answer.0 {
+                Ok(answer) => write!(f, "{of}: {}", told(answer)),
+                Err(why) => write!(f, "{of} can't be read: {why}"),
+            }
+        }
+        match self {
+            Self::Tip(at, tip) => say(f, at, tip, |tip| match tip {
+                Some(tip) => format!("at {tip}"),
+                None => "not there".to_owned(),
+            }),
+            Self::InUse(at, checkouts) => say(f, at, checkouts, |checkouts| {
+                let named: Vec<_> = checkouts.iter().map(ToString::to_string).collect();
+                match named.is_empty() {
+                    true => "in no checkout".to_owned(),
+                    false => format!("in {}", named.join(", ")),
+                }
+            }),
+            Self::Note(at, text) => say(f, at, text, |text| super::side(text.as_ref())),
+        }
+    }
+}

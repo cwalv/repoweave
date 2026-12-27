@@ -1,0 +1,592 @@
+//! The file that says what is being written: one per run, the whole plan in it
+//! before the first change, gone once the run has ended. Then the store the
+//! run belongs to keeps its text, for as long as the VCS keeps the log it's in.
+
+use super::disk::FileSeen;
+use crate::plan::{Between, Bytes, Change};
+use crate::vcs::{BackupName, CommitId, RawRefName, RemoteHandle, RestorePointMark};
+use crate::whose::change::{BranchAt, RefAt, RemoteBranchAt, StoreAt};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+/// It goes up where what an entry already says comes to mean something else, or
+/// a struct in it gets another field. A kind of change is added without that: a
+/// release that doesn't know the kind can't read an entry that holds one, and
+/// says so.
+pub(crate) const VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    pub(crate) head: Head,
+    pub(crate) verb: String,
+    pub(crate) args: Vec<String>,
+    pub(crate) who: Who,
+    /// The store that keeps the entry once it has ended.
+    pub(crate) kept_in: PathBuf,
+    #[serde(with = "spelled")]
+    pub(crate) changes: Vec<Change>,
+    /// For a person reading it, as the plan printed them.
+    pub(crate) relies_on: Vec<String>,
+    pub(crate) left: Vec<String>,
+    pub(crate) afterwards: Vec<String>,
+    pub(super) git: Vec<HeldByGit>,
+}
+
+/// What an entry's file begins with. Its shape is the one thing no version may
+/// change: by it a release judges the entries of every other.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Head {
+    pub(crate) version: u32,
+    /// The rwv release that wrote it.
+    pub(crate) release: String,
+    pub(crate) id: String,
+    pub(crate) created_ms: u64,
+    /// The entry this one takes back.
+    pub(crate) takes_back: Option<String>,
+    pub(crate) needs: Needs,
+}
+
+/// What nobody else may write in until the entry has ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Needs {
+    /// The files of the weave that are in no store.
+    pub(crate) weave: bool,
+    pub(crate) stores: BTreeSet<PathBuf>,
+}
+
+impl Needs {
+    pub(crate) fn meet(&self, other: &Needs) -> bool {
+        (self.weave && other.weave) || !self.stores.is_disjoint(&other.stores)
+    }
+
+    pub(crate) fn add(&mut self, other: &Needs) {
+        self.weave |= other.weave;
+        self.stores.extend(other.stores.iter().cloned());
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Who {
+    pub(crate) workspace: PathBuf,
+    pub(crate) host: String,
+    pub(crate) pid: u32,
+}
+
+/// A process of git's that had refs locked when the entry was written, with
+/// the files it made for that.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HeldByGit {
+    pub(super) pid: u32,
+    pub(super) files: Vec<FileSeen>,
+}
+
+/// A change as the file spells it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, tag = "kind", rename_all = "kebab-case")]
+enum Spelled {
+    Branch {
+        store: PathBuf,
+        branch: RawRefName,
+        from: Option<CommitId>,
+        to: Option<CommitId>,
+    },
+    Tag {
+        store: PathBuf,
+        tag: RawRefName,
+        from: Option<CommitId>,
+        to: Option<CommitId>,
+    },
+    RemoteBranch {
+        store: PathBuf,
+        remote: String,
+        branch: RawRefName,
+        from: Option<CommitId>,
+        to: Option<CommitId>,
+    },
+    RestorePoint {
+        store: PathBuf,
+        name: String,
+        mark: Option<RestorePointMark>,
+        from: Option<CommitId>,
+        to: Option<CommitId>,
+    },
+    OtherRef {
+        store: PathBuf,
+        name: String,
+        from: Option<CommitId>,
+        to: Option<CommitId>,
+    },
+    Note {
+        path: PathBuf,
+        from: Option<Bytes>,
+        to: Option<Bytes>,
+    },
+}
+
+impl From<Change> for Spelled {
+    fn from(change: Change) -> Self {
+        let it = match change {
+            Change::Note(Between { at, from, to }) => return Self::Note { path: at, from, to },
+            Change::Ref(it) => it,
+        };
+        let (from, to) = (it.from, it.to);
+        match it.at {
+            RefAt::Branch(BranchAt { store, branch }) => Self::Branch {
+                store: store.0,
+                branch,
+                from,
+                to,
+            },
+            RefAt::Tag { store, tag } => Self::Tag {
+                store: store.0,
+                tag,
+                from,
+                to,
+            },
+            RefAt::RemoteCopy(at) => Self::RemoteBranch {
+                store: at.store.0,
+                remote: at.remote.name().to_owned(),
+                branch: at.branch,
+                from,
+                to,
+            },
+            RefAt::RestorePoint { store, name, mark } => Self::RestorePoint {
+                store: store.0,
+                name: name.as_str().to_owned(),
+                mark,
+                from,
+                to,
+            },
+            RefAt::Other { store, spelled } => Self::OtherRef {
+                store: store.0,
+                name: spelled,
+                from,
+                to,
+            },
+        }
+    }
+}
+
+impl From<Spelled> for Change {
+    fn from(spelled: Spelled) -> Self {
+        let (at, from, to) = match spelled {
+            Spelled::Note { path, from, to } => return Self::Note(Between { at: path, from, to }),
+            Spelled::Branch {
+                store,
+                branch,
+                from,
+                to,
+            } => {
+                let store = StoreAt(store);
+                (RefAt::Branch(BranchAt { store, branch }), from, to)
+            }
+            Spelled::Tag {
+                store,
+                tag,
+                from,
+                to,
+            } => {
+                let store = StoreAt(store);
+                (RefAt::Tag { store, tag }, from, to)
+            }
+            Spelled::RemoteBranch {
+                store,
+                remote,
+                branch,
+                from,
+                to,
+            } => {
+                let at = RemoteBranchAt {
+                    store: StoreAt(store),
+                    remote: RemoteHandle::new(remote),
+                    branch,
+                };
+                (RefAt::RemoteCopy(at), from, to)
+            }
+            Spelled::RestorePoint {
+                store,
+                name,
+                mark,
+                from,
+                to,
+            } => {
+                let (store, name) = (StoreAt(store), BackupName::new(name));
+                (RefAt::RestorePoint { store, name, mark }, from, to)
+            }
+            Spelled::OtherRef {
+                store,
+                name,
+                from,
+                to,
+            } => {
+                let (store, spelled) = (StoreAt(store), name);
+                (RefAt::Other { store, spelled }, from, to)
+            }
+        };
+        Self::Ref(Between { at, from, to })
+    }
+}
+
+mod spelled {
+    use super::{Change, Spelled};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(changes: &[Change], to: S) -> Result<S::Ok, S::Error> {
+        let spelled: Vec<Spelled> = changes.iter().cloned().map(Spelled::from).collect();
+        spelled.serialize(to)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Change>, D::Error> {
+        let spelled = Vec::<Spelled>::deserialize(from)?;
+        Ok(spelled.into_iter().map(Change::from).collect())
+    }
+}
+
+impl Entry {
+    pub fn id(&self) -> &str {
+        &self.head.id
+    }
+
+    pub fn verb(&self) -> &str {
+        &self.verb
+    }
+
+    pub fn takes_back(&self) -> Option<&str> {
+        self.head.takes_back.as_deref()
+    }
+
+    pub fn changes(&self) -> &[Change] {
+        &self.changes
+    }
+
+    pub(super) fn text(&self) -> anyhow::Result<Vec<u8>> {
+        let mut bytes = serde_json::to_vec_pretty(self)?;
+        bytes.push(b'\n');
+        Ok(bytes)
+    }
+}
+
+/// Why a file is no entry this release can read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Why {
+    /// The head, where that can be read.
+    pub(crate) head: Option<Box<Head>>,
+    /// The release that wrote it, where it says so.
+    pub(crate) release: Option<String>,
+    pub(crate) detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreadable {
+    pub(crate) file: PathBuf,
+    pub(crate) why: Why,
+}
+
+impl Unreadable {
+    /// Whether it keeps others from writing in `needs`: everywhere, where not
+    /// even its head can be read.
+    pub(crate) fn stands_in(&self, needs: &Needs) -> bool {
+        self.why
+            .head
+            .as_ref()
+            .is_none_or(|head| head.needs.meet(needs))
+    }
+}
+
+impl std::fmt::Display for Why {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.release {
+            Some(release) => write!(f, "rwv {release} wrote it, ")?,
+            None => f.write_str("an rwv release that records no version in it wrote it, ")?,
+        }
+        match &self.head {
+            Some(head) if head.version != VERSION => write!(
+                f,
+                "in version {}, and this release can't read that",
+                head.version
+            ),
+            Some(_) => write!(f, "and it holds what this one can't read: {}", self.detail),
+            None => write!(f, "and it isn't whole: {}", self.detail),
+        }
+    }
+}
+
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.file.display(), self.why)
+    }
+}
+
+pub(crate) fn parse(bytes: &[u8]) -> Result<Entry, Why> {
+    let torn = |e: serde_json::Error| Why {
+        head: None,
+        release: None,
+        detail: format!("{e:#}"),
+    };
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(torn)?;
+    let head = value.get("head").cloned().unwrap_or_default();
+    let release = head.get("release").and_then(|r| r.as_str());
+    let release = release.map(str::to_owned);
+    let why = |head: Option<Head>, detail| Why {
+        head: head.map(Box::new),
+        release: release.clone(),
+        detail,
+    };
+    let head: Head =
+        serde_json::from_value(head).map_err(|e| why(None, format!("its head: {e:#}")))?;
+    if head.version != VERSION {
+        return Err(why(Some(head), "another version's".to_owned()));
+    }
+    serde_json::from_value(value).map_err(|e| why(Some(head), format!("{e:#}")))
+}
+
+/// The entries that haven't ended, and the files among them that can't be read
+/// as one.
+#[derive(Debug, Default)]
+pub struct Open {
+    pub entries: Vec<Entry>,
+    pub unreadable: Vec<Unreadable>,
+}
+
+pub(crate) struct Entries {
+    pub(crate) dir: PathBuf,
+}
+
+impl Entries {
+    pub(crate) fn file_of(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{id}.json"))
+    }
+
+    /// Oldest first.
+    pub(crate) fn open(&self) -> std::io::Result<Open> {
+        let names = match std::fs::read_dir(&self.dir) {
+            Ok(names) => names,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Open::default()),
+            Err(e) => return Err(e),
+        };
+        let files: Result<Vec<PathBuf>, _> = names.map(|name| name.map(|n| n.path())).collect();
+        let mut files = files?;
+        files.retain(|file| file.extension() == Some(OsStr::new("json")));
+        files.sort();
+        let mut open = Open::default();
+        for file in files {
+            let bytes = match std::fs::read(&file) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            match parse(&bytes).and_then(|entry| of_its_name(entry, &file)) {
+                Ok(entry) => open.entries.push(entry),
+                Err(why) => open.unreadable.push(Unreadable { file, why }),
+            }
+        }
+        Ok(open)
+    }
+}
+
+fn of_its_name(entry: Entry, file: &Path) -> Result<Entry, Why> {
+    match file.file_stem() == Some(OsStr::new(&entry.head.id)) {
+        true => Ok(entry),
+        false => Err(Why {
+            head: None,
+            release: Some(entry.head.release),
+            detail: format!("it holds entry {}", entry.head.id),
+        }),
+    }
+}
+
+pub(super) fn now_ms() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |since| since.as_millis() as u64)
+}
+
+/// A name no other entry has, which sorts by when it was given.
+pub(super) fn new_id(now_ms: u64) -> String {
+    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let digest = Sha256::digest(format!(
+        "{} {serial} {nanos} {}",
+        std::process::id(),
+        crate::liveness::host()
+    ));
+    let suffix: String = digest[..4].iter().map(|b| format!("{b:02x}")).collect();
+    format!("{now_ms:013}-{suffix}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::reversed;
+
+    fn id(of: char) -> Option<CommitId> {
+        Some(CommitId::parse(&of.to_string().repeat(40)).unwrap())
+    }
+
+    fn entry() -> Entry {
+        let store = || StoreAt(PathBuf::from("/weave/a/.git"));
+        let branch = |name: &str| RawRefName::new(name);
+        let refs = [
+            RefAt::Branch(BranchAt {
+                store: store(),
+                branch: branch("topic/x"),
+            }),
+            RefAt::Tag {
+                store: store(),
+                tag: branch("v1"),
+            },
+            RefAt::RemoteCopy(RemoteBranchAt {
+                store: store(),
+                remote: RemoteHandle::new("origin"),
+                branch: branch("main"),
+            }),
+            RefAt::RestorePoint {
+                store: store(),
+                name: BackupName::new("kept"),
+                mark: None,
+            },
+            RefAt::Other {
+                store: store(),
+                spelled: "refs/notes/x".to_owned(),
+            },
+        ];
+        let sides = [(None, id('a')), (id('a'), id('b')), (id('b'), None)];
+        let refs = refs.into_iter().zip(sides.into_iter().cycle());
+        let mut changes: Vec<Change> = refs
+            .map(|(at, (from, to))| Change::Ref(Between { at, from, to }))
+            .collect();
+        changes.push(Change::Note(Between {
+            at: PathBuf::from("/weave/note"),
+            from: Some(Bytes(b"text\n".to_vec())),
+            to: Some(Bytes(vec![0, 0xff, b'"'])),
+        }));
+        Entry {
+            head: Head {
+                version: VERSION,
+                release: "0.1.0".to_owned(),
+                id: "0000000000007-0badcafe".to_owned(),
+                created_ms: 7,
+                takes_back: None,
+                needs: Needs {
+                    weave: true,
+                    stores: BTreeSet::from([store().0]),
+                },
+            },
+            verb: "land".to_owned(),
+            args: vec!["--retire".to_owned()],
+            who: Who {
+                workspace: PathBuf::from("/weave"),
+                host: "here".to_owned(),
+                pid: 1,
+            },
+            kept_in: store().0,
+            changes,
+            relies_on: vec!["something".to_owned()],
+            left: Vec::new(),
+            afterwards: Vec::new(),
+            git: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn an_entry_reads_back_as_it_was_written_and_so_does_what_takes_it_back() {
+        let one = entry();
+        assert_eq!(parse(&one.text().unwrap()), Ok(one.clone()));
+        let back = Entry {
+            changes: reversed(one.changes.clone()),
+            ..one
+        };
+        assert_eq!(parse(&back.text().unwrap()), Ok(back));
+    }
+
+    #[test]
+    fn the_head_is_spelled_as_every_release_spells_it() {
+        let text = String::from_utf8(entry().text().unwrap()).unwrap();
+        let head = r#"{
+  "head": {
+    "version": 1,
+    "release": "0.1.0",
+    "id": "0000000000007-0badcafe",
+    "created_ms": 7,
+    "takes_back": null,
+    "needs": {
+      "weave": true,
+      "stores": [
+        "/weave/a/.git"
+      ]
+    }
+  },
+"#;
+        assert!(text.starts_with(head), "{text}");
+    }
+
+    fn with(change: impl FnOnce(&mut serde_json::Value)) -> Why {
+        let mut value = serde_json::to_value(entry()).unwrap();
+        change(&mut value);
+        parse(value.to_string().as_bytes()).unwrap_err()
+    }
+
+    #[test]
+    fn what_this_release_does_not_know_is_told_and_the_head_still_read() {
+        let newer = with(|entry| {
+            entry["head"]["version"] = (VERSION + 1).into();
+            entry["changes"] = "spelled otherwise".into();
+        });
+        assert_eq!(newer.head.as_ref().unwrap().needs, entry().head.needs);
+        assert!(newer.to_string().contains("in version 2"), "{newer}");
+
+        let kind = with(|entry| entry["changes"][0]["kind"] = "checkout".into());
+        assert!(kind.head.is_some());
+        assert!(kind.to_string().contains("checkout"), "{kind}");
+
+        let field = with(|entry| entry["more"] = 1.into());
+        assert!(field.head.is_some());
+        assert!(field.to_string().contains("more"), "{field}");
+    }
+
+    #[test]
+    fn an_entry_cut_off_anywhere_is_none() {
+        let text = entry().text().unwrap();
+        for end in 0..text.len() - 2 {
+            let why = parse(&text[..end]).unwrap_err();
+            assert_eq!(why.head, None, "{end}");
+        }
+        let anywhere = Unreadable {
+            file: PathBuf::new(),
+            why: parse(b"").unwrap_err(),
+        };
+        assert!(anywhere.stands_in(&Needs::default()));
+    }
+
+    #[test]
+    fn an_entry_under_anothers_name_is_not_taken_for_it() {
+        let dir = crate::tempdir().unwrap();
+        let entries = Entries {
+            dir: dir.path().to_path_buf(),
+        };
+        std::fs::write(entries.file_of("another"), entry().text().unwrap()).unwrap();
+        std::fs::write(entries.file_of(entry().id()), entry().text().unwrap()).unwrap();
+        std::fs::write(dir.path().join("a.tmp"), "half").unwrap();
+        let open = entries.open().unwrap();
+        assert_eq!(open.entries, [entry()]);
+        assert_eq!(open.unreadable.len(), 1);
+        assert_eq!(open.unreadable[0].file, entries.file_of("another"));
+    }
+
+    #[test]
+    fn names_differ_and_sort_by_when_they_were_given() {
+        let names: Vec<String> = (0..100).map(|at| new_id(at / 2)).collect();
+        assert_eq!(names.iter().collect::<BTreeSet<_>>().len(), names.len());
+        assert!(names.windows(3).all(|three| three[0] < three[2]));
+    }
+}

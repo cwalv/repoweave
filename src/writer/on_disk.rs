@@ -1,0 +1,357 @@
+//! A weave of three clones for the tests of plans and of the writer, and one
+//! sample of each kind of change in it.
+
+#[cfg(test)]
+pub(crate) mod sample {
+    use crate::git::{git_command_in_test, git_vcs, ref_writes};
+    use crate::plan::snapshot::Snapshot;
+    use crate::plan::{planned, Bytes, Change, Draft, LeadsTo, Plan, Planned};
+    use crate::vcs::{CommitId, RawRefName, Vcs};
+    use crate::whose::change::{BranchAt, RefAt, RootAt, StoreAt};
+    use crate::writer::effects::{Unwatched, Watch};
+    use crate::writer::{Typed, Went, Writer, CLAIM, ENTRIES_DIR};
+    use std::path::{Path, PathBuf};
+
+    /// Each kind of change is a line here: every test that goes through the kinds
+    /// takes it in by that. [`Kind::of`] doesn't compile for one that has none.
+    macro_rules! kinds {
+        ($($kind:ident),*) => {
+            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            pub(crate) enum Kind { $($kind),* }
+
+            impl Kind {
+                pub(crate) const ALL: &'static [Kind] = &[$(Kind::$kind),*];
+
+                pub(crate) fn of<C>(change: &Change<C>) -> Kind {
+                    match change { $(Change::$kind(_) => Kind::$kind),* }
+                }
+            }
+        };
+    }
+    kinds!(Ref, Note);
+
+    pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
+        let out = git_command_in_test()
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    pub(crate) struct Weave {
+        pub(crate) dir: PathBuf,
+    }
+
+    pub(crate) const CLONES: [&str; 3] = ["a", "b", "c"];
+
+    impl Weave {
+        pub(crate) fn make(dir: &Path, storage: &[&str]) -> Weave {
+            let weave = Weave {
+                dir: dir.to_path_buf(),
+            };
+            std::fs::create_dir_all(weave.dir.join("notes")).unwrap();
+            for clone in CLONES {
+                let at = weave.dir.join(clone);
+                std::fs::create_dir(&at).unwrap();
+                let args = ["init", "-q", "--initial-branch=main", "--template="];
+                git(&at, &[&args[..], storage].concat());
+                for text in ["one", "two", "three"] {
+                    std::fs::write(at.join("f"), text).unwrap();
+                    git(&at, &["add", "f"]);
+                    git(&at, &["commit", "-q", "-m", text]);
+                    git(&at, &["update-ref", &format!("refs/x/{text}"), "HEAD"]);
+                }
+                git(&at, &["checkout", "-q", "--orphan", "aside"]);
+                git(&at, &["commit", "-q", "-m", "apart"]);
+                git(&at, &["update-ref", "refs/x/apart", "HEAD"]);
+                git(&at, &["checkout", "-q", "main"]);
+                git(&at, &["branch", "-D", "-q", "aside"]);
+                for (branch, stands) in [("moves", "one"), ("back", "three"), ("goes", "two")] {
+                    git(&at, &["branch", branch, &format!("refs/x/{stands}")]);
+                }
+                git(&at, &["tag", "-a", "-m", "tag", "tag", "refs/x/one"]);
+                git(&at, &["pack-refs", "--all"]);
+                let listed = [
+                    "for-each-ref",
+                    "--format=%(refname) %(objectname)",
+                    "refs/x",
+                ];
+                std::fs::write(
+                    weave.dir.join(format!("{clone}-commits")),
+                    git(&at, &listed),
+                )
+                .unwrap();
+            }
+            std::fs::write(weave.note("changes"), "old").unwrap();
+            std::fs::write(weave.note("goes"), "was here").unwrap();
+            weave
+        }
+
+        /// The same at `dir`, where no file yet says where it stands.
+        pub(crate) fn copied(&self, dir: &Path) -> Weave {
+            copy(&self.dir, dir);
+            Weave {
+                dir: dir.to_path_buf(),
+            }
+        }
+
+        pub(crate) fn note(&self, name: &str) -> PathBuf {
+            self.dir.join("notes").join(name)
+        }
+
+        pub(crate) fn store(&self, clone: &str) -> StoreAt {
+            StoreAt(self.dir.join(clone).join(".git"))
+        }
+
+        pub(crate) fn branch(&self, clone: &str, name: &str) -> RefAt {
+            RefAt::Branch(BranchAt {
+                store: self.store(clone),
+                branch: RawRefName::new(name),
+            })
+        }
+
+        /// As they were listed when the clone was made: asking git in each of the
+        /// runs of a kill test is most of what it takes.
+        pub(crate) fn commit(&self, clone: &str, text: &str) -> CommitId {
+            let listed =
+                std::fs::read_to_string(self.dir.join(format!("{clone}-commits"))).unwrap();
+            let of = format!("refs/x/{text} ");
+            let id = listed.lines().find_map(|line| line.strip_prefix(&of));
+            CommitId::parse(id.unwrap()).unwrap()
+        }
+
+        /// Where git itself says `name` stands.
+        pub(crate) fn stands(&self, clone: &str, name: &str) -> Option<String> {
+            let args = ["for-each-ref", "--format=%(objectname)", name];
+            Some(git(&self.dir.join(clone), &args)).filter(|id| !id.is_empty())
+        }
+
+        pub(crate) fn sample(&self, kinds: &[Kind], draft: &mut Draft<CommitId>) {
+            for kind in kinds {
+                match kind {
+                    Kind::Ref => {
+                        let to = |clone, text| Some(self.commit(clone, text));
+                        draft.moves(self.branch("a", "moves"), to("a", "two"));
+                        draft.moves(self.branch("a", "goes"), None);
+                        draft.moves(self.branch("a", "made"), to("a", "three"));
+                        draft.moves(self.branch("b", "back"), to("b", "one"));
+                        draft.moves(self.branch("b", "goes"), None);
+                    }
+                    Kind::Note => {
+                        draft.writes(self.note("changes"), text("new"));
+                        draft.writes(self.note("made"), text("made"));
+                        draft.writes(self.note("goes"), None);
+                    }
+                }
+            }
+        }
+
+        /// Have a person's work stand where `change` is of, if git lets them.
+        pub(crate) fn disturb(&self, change: &Change) -> bool {
+            match change {
+                Change::Ref(it) => {
+                    let clone = it.at.store().0.parent().unwrap();
+                    let name = clone.file_name().unwrap().to_str().unwrap();
+                    let apart = self.commit(name, "apart");
+                    let args = ["update-ref", &name_of(&it.at), apart.as_str()];
+                    let mut git = git_command_in_test();
+                    let out = git.args(args).current_dir(clone).output().unwrap();
+                    out.status.success()
+                }
+                Change::Note(it) => {
+                    std::fs::write(&it.at, "a person's").unwrap();
+                    true
+                }
+            }
+        }
+
+        /// What git and the files themselves say of `changes`.
+        pub(crate) fn sides_of(&self, changes: &[Change]) -> Vec<Side> {
+            let mut stand = std::collections::BTreeMap::new();
+            for change in changes {
+                if let Change::Ref(it) = change {
+                    let store = it.at.store();
+                    stand.entry(store.clone()).or_insert_with(|| {
+                        let listed = ["for-each-ref", "--format=%(refname) %(objectname)"];
+                        git(&store.0, &listed)
+                    });
+                }
+            }
+            let side = |change: &Change| {
+                let (now, from, to) = match change {
+                    Change::Ref(it) => {
+                        let name = format!("{} ", name_of(&it.at));
+                        let lines = stand[it.at.store()].lines();
+                        let now = lines.filter_map(|line| line.strip_prefix(&name)).next();
+                        let id = |of: &Option<CommitId>| of.as_ref().map(ToString::to_string);
+                        (now.map(str::to_owned), id(&it.from), id(&it.to))
+                    }
+                    Change::Note(it) => {
+                        let said =
+                            |of: &Option<Bytes>| of.as_ref().map(|Bytes(b)| format!("{b:?}"));
+                        let now = std::fs::read(&it.at).ok().map(Bytes);
+                        (said(&now), said(&it.from), said(&it.to))
+                    }
+                };
+                match now {
+                    now if now == from => Side::From,
+                    now if now == to => Side::To,
+                    now => Side::Neither(now),
+                }
+            };
+            changes.iter().map(side).collect()
+        }
+
+        pub(crate) fn writer(&self) -> Writer<'static> {
+            self.watched(&Unwatched)
+        }
+
+        pub(crate) fn watched<'a>(&self, watch: &'a dyn Watch) -> Writer<'a> {
+            static VCS: std::sync::OnceLock<Box<dyn Vcs>> = std::sync::OnceLock::new();
+            Writer {
+                root: RootAt(self.dir.clone()),
+                untouched: VCS.get_or_init(git_vcs).untouched(),
+                refs: ref_writes(),
+                watch,
+                stopped: &|| false,
+            }
+        }
+
+        pub(crate) fn typed(&self, verb: &str) -> Typed {
+            Typed {
+                verb: verb.to_owned(),
+                args: vec!["--flag".to_owned()],
+                workspace: self.dir.clone(),
+                kept_in: self.store("a"),
+                takes_back: None,
+            }
+        }
+
+        pub(crate) fn plan(&self, draft: impl Fn(&mut Draft<CommitId>)) -> Plan {
+            plan_of(self, draft)
+        }
+
+        pub(crate) fn plan_of_all(&self, kinds: &[Kind]) -> Plan {
+            self.plan(|draft| self.sample(kinds, draft))
+        }
+
+        /// The next command of a person's, which needs all that a sample does.
+        pub(crate) fn next(&self, writer: &Writer<'_>) -> Went {
+            let planner = |_: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+                for clone in ["a", "b"] {
+                    let one = self.commit(clone, "one");
+                    let stands = self.stands(clone, "refs/heads/next");
+                    let to = match stands.as_deref() == Some(one.as_str()) {
+                        true => self.commit(clone, "two"),
+                        false => one,
+                    };
+                    draft.moves(self.branch(clone, "next"), Some(to));
+                }
+                let stands = std::fs::read(self.note("next")).unwrap_or_default();
+                draft.writes(self.note("next"), Some(Bytes([&stands[..], b"+"].concat())));
+                Ok(Planned::Plan(draft))
+            };
+            match writer.write_planned(&planner, &self.typed("next")).unwrap() {
+                Planned::Plan(went) => went,
+                other => panic!("{other:?}"),
+            }
+        }
+
+        pub(crate) fn entry_files(&self) -> Vec<PathBuf> {
+            let mut files = below(&self.dir.join(ENTRIES_DIR));
+            files.retain(|file| file.extension().is_some_and(|e| e == "json"));
+            files
+        }
+
+        /// What git left that would stand in its own way.
+        pub(crate) fn left_by_git(&self) -> Vec<PathBuf> {
+            let mut files = below(&self.dir);
+            files.retain(|file| {
+                file.extension().is_some_and(|e| e == "lock")
+                    || file
+                        .file_name()
+                        .is_some_and(|name| name == "packed-refs.new")
+            });
+            files
+        }
+
+        /// What is left of rwv's own once nothing is being written.
+        pub(crate) fn left_by_rwv(&self) -> Vec<PathBuf> {
+            let mut files = below(&self.dir);
+            files.retain(|file| {
+                let name = file.file_name().unwrap().to_string_lossy();
+                name == CLAIM || name.contains(".rwv-") || name.contains(".tmp.")
+            });
+            files.extend(self.entry_files());
+            files
+        }
+    }
+
+    fn name_of(at: &RefAt) -> String {
+        match at {
+            RefAt::Branch(at) => format!("refs/heads/{}", at.branch),
+            other => panic!("no sample moves {other}"),
+        }
+    }
+
+    pub(crate) fn plan_of<C: LeadsTo>(weave: &Weave, draft: impl Fn(&mut Draft<C>)) -> Plan<C> {
+        let planned = planned(&weave.writer().snapshot(), &|_, mut empty| {
+            draft(&mut empty);
+            Ok(Planned::Plan(empty))
+        });
+        match planned.unwrap() {
+            Planned::Plan(plan) => plan,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(crate) enum Side {
+        From,
+        To,
+        Neither(Option<String>),
+    }
+
+    pub(crate) fn text(text: &str) -> Option<Bytes> {
+        Some(Bytes(text.as_bytes().to_vec()))
+    }
+
+    /// Every file below `dir`.
+    pub(crate) fn below(dir: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        let mut folders = vec![dir.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            let Ok(entries) = std::fs::read_dir(&folder) else {
+                continue;
+            };
+            for entry in entries {
+                let entry = entry.unwrap();
+                match entry.file_type().unwrap().is_dir() {
+                    true => folders.push(entry.path()),
+                    false => found.push(entry.path()),
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let to = to.join(entry.file_name());
+            match entry.file_type().unwrap().is_dir() {
+                true => copy(&entry.path(), &to),
+                false => drop(std::fs::copy(entry.path(), to).unwrap()),
+            }
+        }
+    }
+}

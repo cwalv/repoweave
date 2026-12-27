@@ -493,6 +493,19 @@ pub(crate) fn create_new(path: &Path, bytes: &[u8]) -> Result<(), CreateNewError
     create_new_with(Publisher::native_at(path), path, bytes)
 }
 
+/// Give `staged`, which lies whole beside `path`, that name, where nothing has
+/// it. Its old name may stay, for the caller to remove.
+pub(crate) fn put_where_nothing_stands(staged: &Path, path: &Path) -> Result<(), CreateNewError> {
+    match Publisher::native_at(path).publish(staged, path) {
+        Ok(()) => sync_dir(parent_of(path)).map_err(CreateNewError::Io),
+        Err(Published::Occupied) => Err(CreateNewError::AlreadyExists),
+        Err(Published::Io(e)) => Err(CreateNewError::Io(e)),
+        Err(Published::Unsupported { link, rename }) => Err(CreateNewError::NoExclusivePublish(
+            no_exclusive_publish(path, &link, &rename),
+        )),
+    }
+}
+
 pub(crate) const PROBE: &str = ".rwv-publish-probe";
 
 /// Refuse, as a publish there would, where `dir` makes neither publish mode:

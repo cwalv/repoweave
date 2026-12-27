@@ -24,6 +24,7 @@ mod history;
 mod integrate;
 mod nested;
 mod reach;
+mod ref_writes;
 mod restore;
 mod store_view;
 #[cfg(test)]
@@ -64,6 +65,7 @@ pub use reach::{
     reached_by_no_branch, reached_by_remote, refs_unreachable_from, stray_commits, summaries,
     unpushed_on, unpushed_on_each, Pool, RemotesHold,
 };
+pub use ref_writes::{PreparedRefs, RefMove, RefWrites, StandingRefs};
 pub(crate) use restore::RestoreStep;
 pub use restore::{
     Attached, LineOutcome, LostWithIt, RepositoryInTheWay, RestoreConsent, RestoreLine,
