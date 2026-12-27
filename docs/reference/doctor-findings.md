@@ -1467,8 +1467,10 @@ workweave's entry in the index with it. The finding names the workweave.
 
 **What to do:** if the workweave moved, run `rwv doctor --fix` inside it, which
 records each checkout where it stands, as for `directory-moved`. If it is gone,
+`rwv workweave create <name> --project <project>` brings it back where it was, each
+checkout on the commit and branch it was on with its staged files, and
 `rwv workweave delete <name> --project <project>` drops its registrations and its
-entry.
+entry. What was not staged went with the folder.
 
 #### `held-by-operation`
 

@@ -70,6 +70,16 @@ impl Weave {
 }
 
 const CREATE: [&str; 5] = ["workweave", "create", "--project", "demo", "feat"];
+/// The same name on another branch, which leaves nothing for the records.
+const ANEW: [&str; 7] = [
+    "workweave",
+    "create",
+    "--project",
+    "demo",
+    "feat",
+    "--new-branch",
+    "anew",
+];
 const FIX: [&str; 2] = ["doctor", "--fix"];
 
 fn text(out: &Output) -> String {
@@ -295,7 +305,7 @@ fn a_create_keeps_what_the_records_in_its_place_hold_or_refuses_before_it_writes
         let all = || [MEMBER, PROJECT].map(|place| stands(&w.clone_of(place)));
         let before = all();
         if state.goes {
-            let said = ends(0, &w.primary, &CREATE);
+            let said = ends(0, &w.primary, &ANEW);
             let refs = common::git_in(&clone, &["rev-list", "--all", "--objects"]);
             for id in &held {
                 assert!(refs.contains(id.as_str()), "{}: {id}: {said}", state.name);
@@ -304,10 +314,50 @@ fn a_create_keeps_what_the_records_in_its_place_hold_or_refuses_before_it_writes
             assert!(said.contains("next commit: beside"), "{said}");
             continue;
         }
-        let said = ends(1, &w.primary, &CREATE);
+        let said = ends(1, &w.primary, &ANEW);
         assert!(said.contains(state.says), "{}: {said}", state.name);
         assert_eq!(all(), before, "{}: {said}", state.name);
         assert!(!w.workweave.exists(), "{}: {said}", state.name);
+    }
+}
+
+#[test]
+fn a_create_under_its_old_name_brings_a_gone_workweave_back_with_what_it_held() {
+    for state in STATES.iter().filter(|s| s.goes || s.says.starts_with("it is locked")) {
+        let w = Weave::new();
+        let places = [MEMBER, PROJECT].map(|place| common::under(&w.workweave, place));
+        let held = places.each_ref().map(|at| (state.make)(at));
+        let read = |args: &[&str]| places.each_ref().map(|at| common::git_in(at, args));
+        let all = || {
+            let head = read(&["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"]);
+            (head, read(&["diff", "--cached", "--raw"]))
+        };
+        let before = all();
+        let told = ends(0, &w.primary, &["workweave", "list", "--project", "demo"]);
+        assert!(told.contains("feat"), "{told}");
+        std::fs::remove_dir_all(&w.workweave).unwrap();
+        let told = ends(0, &w.primary, &["doctor"]);
+        let line = common::advised_command(&told, "rwv workweave create");
+
+        let ran = common::run_advised(&line, &w.primary);
+
+        let said = text(&ran);
+        assert!(ran.status.success(), "{}: {said}", state.name);
+        assert_eq!(all(), before, "{}: {said}", state.name);
+        for (place, held) in [MEMBER, PROJECT].iter().zip(&held) {
+            let clone = w.clone_of(place);
+            let refs = common::git_in(&clone, &["rev-list", "--all", "--objects", "--indexed-objects"]);
+            let at = common::under(&w.workweave, place);
+            for id in held {
+                let has = refs.contains(id.as_str())
+                    || common::git_in(&at, &["ls-files", "--stage"]).contains(id.as_str())
+                    || common::git_in(&at, &["rev-list", "--reflog"]).contains(id.as_str());
+                assert!(has, "{}: {id}: {said}", state.name);
+            }
+        }
+        let healthy = ends(0, &w.workweave, &["doctor"]);
+        assert!(!healthy.contains("workweave-drift"), "{}: {healthy}", state.name);
+        ends(0, &w.primary, &CREATE);
     }
 }
 
@@ -397,11 +447,11 @@ fn the_unlock_line_works_as_printed_also_through_a_link() {
             )
             .unwrap();
         }
-        let said = ends(1, &w.primary, &CREATE);
+        let said = ends(1, &w.primary, &ANEW);
         let lines = printed(&said);
         assert_eq!(lines.len(), 1, "{said}");
         type_it(&lines[0], &w.primary);
-        ends(0, &w.primary, &CREATE);
+        ends(0, &w.primary, &ANEW);
     }
 }
 

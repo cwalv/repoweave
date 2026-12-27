@@ -2427,6 +2427,18 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         Placement::Basedir(basedir) => basedir.join(&flat),
         Placement::DefaultBasedir => workweave_basedir(primary_root, project)?.join(&flat),
     };
+    let gone = gone_workweave(project_vcs.as_ref(), views, primary_root, project, name)?;
+    let is_plain = matches!(branch, BranchChoice::Minted)
+        && spelling.is_none()
+        && at.is_none()
+        && entries.is_empty();
+    let back = gone.as_ref().filter(|gone| {
+        let at = CanonicalPath::of(&gone.dir);
+        let is_there = matches!(placement, Placement::DefaultBasedir)
+            || at == CanonicalPath::of(&workweave_dir);
+        is_plain && is_there
+    });
+    let workweave_dir = back.map_or(workweave_dir, |gone| gone.dir.clone());
     workweave_index::refuse_without_exclusive_publish(primary_root, project)?;
     if let Some(existing) = workweave_dir.ancestors().find(|dir| dir.is_dir()) {
         crate::durable_file::refuse_without_exclusive_publish(existing)?;
@@ -2439,7 +2451,12 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     if let Some(recorded) = workweave_index::lookup_raw(primary_root, project, name)? {
         if recorded != CanonicalPath::of(&workweave_dir) {
             let mut listed = vec![format!("recorded at {}", recorded.as_path().display())];
-            if recorded.as_path().symlink_metadata().is_err() {
+            if gone.is_some() {
+                listed.push(format!(
+                    "that path no longer exists; `rwv workweave create {name}` alone brings the \
+                     workweave back there"
+                ));
+            } else if recorded.as_path().symlink_metadata().is_err() {
                 listed.push(
                     "that path no longer exists; `rwv doctor --fix` prunes the stale entry"
                         .to_owned(),
@@ -2523,20 +2540,30 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     }
 
     let mut report = crate::diagnosis::Report::default();
-    let Some(intent) = judge_intent(
-        &ctx,
-        project_vcs.as_ref(),
-        views,
-        project,
-        &source_project,
-        &flat,
-        &branch,
-        spelling.as_ref(),
-        at.as_deref(),
-        &entries,
-        &mut report,
-    )?
-    else {
+    let intent = match back {
+        Some(gone) => Some(Intent {
+            start: gone.stood_at.clone(),
+            head: views.head(project_vcs.as_ref(), &source_project)?,
+            branch: None,
+            creating: None,
+            opening: None,
+            steps: Vec::new(),
+        }),
+        None => judge_intent(
+            &ctx,
+            project_vcs.as_ref(),
+            views,
+            project,
+            &source_project,
+            &flat,
+            &branch,
+            spelling.as_ref(),
+            at.as_deref(),
+            &entries,
+            &mut report,
+        )?,
+    };
+    let Some(intent) = intent else {
         return Err(report
             .into_result()
             .expect_err("a create with no start reports why"));
@@ -2559,12 +2586,13 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     let places = manifest
         .iter_repo_paths()
         .map(|path| path.as_path().to_path_buf());
-    let gone: Vec<(PathBuf, PathBuf)> = places
+    let replaced: Vec<(PathBuf, PathBuf)> = places
         .chain([project_rel_dir(project)])
+        .filter(|_| back.is_none())
         .map(|place| (source_root.join(&place), workweave_dir.join(place)))
         .filter(|(clone, _)| views.handle(project_vcs.as_ref(), clone).is_ok())
         .collect();
-    records.refuse_held(&gone)?;
+    records.refuse_held(&replaced)?;
     if let Some(opening) = &intent.opening {
         crate::switch::localize_opened(project_vcs.as_ref(), views, &source_project, opening)?;
     }
@@ -2585,7 +2613,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         &manifest,
     );
 
-    for (clone, gone) in &gone {
+    for (clone, gone) in &replaced {
         for line in records.let_go(clone, gone)? {
             eprintln!("rwv workweave create: {line}");
         }
@@ -2650,6 +2678,28 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
                 && ephemeral.is_some();
             let started = pinned_start(&workspace_lock, vcs.as_ref(), views, &repo_abs, repo_path);
             match (&ephemeral, on_branch) {
+                _ if back.is_some() => match started.and_then(|start| {
+                    materialize_member(
+                        vcs.as_ref(),
+                        views,
+                        primary_root,
+                        &workweave_dir,
+                        project,
+                        name,
+                        repo_path,
+                        entry.role,
+                        entry.recurse_submodules,
+                        start.id().as_str(),
+                        BranchPolicy::Restore,
+                        None,
+                    )
+                }) {
+                    Ok(made) => {
+                        eprintln!("rwv workweave create: {repo_path}: {}", made.summary());
+                        placement = made.files;
+                    }
+                    Err(e) => result = Err(e),
+                },
                 (Some(ephemeral), true) => match started.and_then(|start| {
                     birth_ephemeral_worktree(
                         vcs.as_ref(),
@@ -2775,6 +2825,13 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         std::fs::create_dir_all(project_wt_dest.parent().unwrap())?;
         rollback.record_checkout(project_dir.clone(), project_wt_dest.clone());
         let birth = match &ephemeral {
+            _ if back.is_some() => {
+                remake_checkout_of_project(views, primary_root, project, name, &project_wt_dest)
+                    .and_then(|made| {
+                        let lost = "its record and its branch are gone";
+                        made.then_some(()).with_context(|| lost.to_owned())
+                    })
+            }
             Some(ephemeral) => birth_ephemeral_worktree(
                 project_vcs.as_ref(),
                 views,
@@ -2941,7 +2998,8 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     // where to land. For workweaves forked directly from primary, parent
     // == primary; for workweaves forked from another workweave, parent is
     // that workweave's directory.
-    let marker = WorkweaveMarker::new(primary_root, project.clone(), name.clone(), source_root);
+    let parent = back.map_or(source_root, |gone| gone.parent.as_path());
+    let marker = WorkweaveMarker::new(primary_root, project.clone(), name.clone(), parent);
     // The marker is the ONLY identity file a workweave root gets: it and
     // `.rwv-active` name the same fact and are mutually exclusive, occupying
     // one tier of the resolution chain rather than two. A pointer beside it
@@ -2974,7 +3032,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         project,
         name,
         CanonicalPath::of(&workweave_dir),
-        CanonicalPath::of(source_root),
+        CanonicalPath::of(parent),
     )
     .context("failed to record workweave in the primary-side registry")?;
     if waited_for_a_peer {
@@ -3003,7 +3061,9 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     }
     let seat = crate::workspace::WorkspaceContext::resolve_for_project(&workweave_dir, project)?;
     crate::member_branch::apply_entries(views, &seat, CREATE, &intent.steps, activation)?;
-    align_new_workweave(views, &seat, project, primary_root, intent.branch.is_none())?;
+    if back.is_none() {
+        align_new_workweave(views, &seat, project, primary_root, intent.branch.is_none())?;
+    }
     if let (Some(branch), None) = (&intent.branch, &intent.creating) {
         let kept = crate::alignment::took_in(
             vcs,
@@ -3031,7 +3091,15 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
 
     rollback.defuse();
 
-    report_parent_leftovers(&leftovers, source_root, &workweave_dir);
+    match back {
+        Some(gone) => eprintln!(
+            "rwv workweave create: {name} is back at {}, whose folder was gone: its branches, \
+             commits and staged files are as the clones had them recorded. What was not staged \
+             went with the folder",
+            gone.dir.display()
+        ),
+        None => report_parent_leftovers(&leftovers, source_root, &workweave_dir),
+    }
 
     if let Some(cause) = hooks_failed {
         return Err(HooksIncomplete {
@@ -3045,6 +3113,38 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         path: workweave_dir,
         placements,
     })
+}
+
+/// A recorded workweave whose folder is gone, and of whose project checkout the
+/// clone still has its record.
+struct GoneWorkweave {
+    dir: PathBuf,
+    parent: CanonicalPath,
+    stood_at: ResolvedRevisionId,
+}
+
+fn gone_workweave(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    primary_root: &Path,
+    project: &ProjectName,
+    name: &WorkweaveName,
+) -> anyhow::Result<Option<GoneWorkweave>> {
+    let index = workweave_index::read(primary_root, project)?;
+    let Some(entry) = index.as_ref().and_then(|index| index.workweaves.get(name)) else {
+        return Ok(None);
+    };
+    let dir = entry.path.as_path();
+    if !is_absent(dir) {
+        return Ok(None);
+    }
+    let view = views.store(vcs, &project_dir(primary_root, project))?;
+    let stood_at = view.commit_recorded_at(&project_dir(dir, project));
+    Ok(stood_at.map(|stood_at| GoneWorkweave {
+        dir: dir.to_path_buf(),
+        parent: entry.parent.clone(),
+        stood_at,
+    }))
 }
 
 /// One line totaling how the members' files were placed, or none where no
@@ -4308,19 +4408,31 @@ pub(crate) fn remake_project_checkout(
     let Some(name) = workweave_name_for_path(primary, &project, seat)? else {
         return Ok(false);
     };
+    remake_checkout_of_project(views, primary, &project, &name, dir)
+}
+
+/// [`remake_project_checkout`] for the workweave `name`, whether or not its marker
+/// stands yet.
+fn remake_checkout_of_project(
+    views: &crate::views::Views,
+    primary: &Path,
+    project: &ProjectName,
+    name: &WorkweaveName,
+    dir: &Path,
+) -> anyhow::Result<bool> {
     let vcs = project_vcs();
-    let store = project_dir(primary, &project);
+    let store = project_dir(primary, project);
     let recorded = crate::vcs::RegistrationRepair::Reattach { checkout: dir };
     let repaired = views.repair_registrations(vcs.as_ref(), &store, recorded)?;
     if repaired == crate::vcs::Repaired::Done {
         return Ok(true);
     }
-    let records = Records::of(vcs.as_ref(), views, primary, &project);
+    let records = Records::of(vcs.as_ref(), views, primary, project);
     records.refuse_held(&[(store.clone(), dir.to_path_buf())])?;
     let branch = EphemeralRefName::mint(
         &WorkweaveId {
             project: project.clone(),
-            name,
+            name: name.clone(),
         }
         .flat(),
     );
