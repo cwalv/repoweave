@@ -1350,7 +1350,7 @@ fn a_left_clone_is_in_no_verbs_way_and_member_add_takes_it_back() {
     hold_what_status_hides(&weave);
     succeed(&s1, &["land", "--allow-member-change", EXTRA]);
 
-    for args in [&["lock"][..], &["update"], &["status"]] {
+    for args in [&["lock", "--commit"][..], &["update"], &["status"]] {
         succeed(&weave.root, args);
     }
     commit_note(&common::under(&s1, LIB), "more\n");
