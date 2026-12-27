@@ -314,7 +314,8 @@ fn realignment_resolves_the_pin_locally_and_does_not_fetch_a_missing_one() {
         .current_dir(&fx.workspace)
         .assert()
         .success()
-        .stdout(predicate::str::contains("github/acme/a: pin unreachable"));
+        .stdout(predicate::str::contains("github/acme/a: pin unreachable"))
+        .stdout(predicate::str::contains("remote add <r> file://"));
 
     assert!(
         !git_ok(&["cat-file", "-e", &format!("{third}^{{commit}}")], &dest),

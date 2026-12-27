@@ -7208,6 +7208,23 @@ mod tests {
     }
 
     #[test]
+    fn a_take_in_for_a_branch_checked_out_nowhere_here_switches_to_it_first() {
+        let vcs = git();
+        let mut report = Report::default();
+        report.add(
+            State::PushBranchBehind
+                .of("github/o/lib")
+                .member()
+                .checkout(Path::new("/w/github/o/lib"))
+                .bind("<m>", "github/o/lib")
+                .judge(vcs.as_ref()),
+        );
+        report.where_checked_out("feat", None);
+        let text = report.render("push");
+        assert!(text.contains("rwv switch feat"), "{text}");
+    }
+
+    #[test]
     fn a_line_judged_twice_is_printed_once() {
         let vcs = git();
         let busy = || {
