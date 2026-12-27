@@ -376,7 +376,7 @@ cannot repair it.
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.28.3/docs/reference/schemas/doctor.json (`rwv explain doctor --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.4/docs/reference/schemas/doctor.json (`rwv explain doctor --schema` prints it in full)
 
 ## Exit codes
 
