@@ -174,6 +174,7 @@ pub(crate) mod sample {
 
         /// Whether the text at `path` in the checkout of `it` is that of the side
         /// `n`.
+        #[cfg(unix)]
         pub(crate) fn file_is(&self, it: &OfCheckout, path: &str, n: usize) -> bool {
             match it.at == self.member() {
                 true => self.members_file_is(path, n),
