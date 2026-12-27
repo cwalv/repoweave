@@ -1216,6 +1216,91 @@ fn assert_left_whole_then_deleted_as_told(weave: &Weave, said: &str, reader: &Pa
     assert!(ending.contains(&format!("With it went {went}")), "{ending}");
 }
 
+/// Hides in the checkout at `dir`, whose store is `store`, an ignored file, a hook
+/// and an edit.
+fn hide_three(dir: &Path, store: &Path) {
+    std::fs::create_dir_all(store.join("info")).unwrap();
+    std::fs::write(store.join("info/exclude"), ".env\ntarget/\n").unwrap();
+    std::fs::write(dir.join(".env"), "secret\n").unwrap();
+    std::fs::create_dir(dir.join("target")).unwrap();
+    std::fs::write(dir.join("target/built"), "").unwrap();
+    std::fs::create_dir_all(store.join("hooks")).unwrap();
+    std::fs::write(store.join("hooks/pre-commit"), "#!/bin/sh\n").unwrap();
+    common::git_in(dir, &["update-index", "--skip-worktree", "README.md"]);
+    std::fs::write(dir.join("README.md"), "my work\n").unwrap();
+}
+
+#[test]
+fn what_status_hides_in_the_submodules_and_clones_of_a_left_clone_is_named() {
+    let weave = weave();
+    let upstream = weave._tmp.path().join("upstream-sub");
+    let of_submodules = |within: &Path, args: &[&str]| {
+        let allowed = ["-c", "protocol.file.allow=always", "submodule"];
+        common::git_in(within, &[&allowed[..], args].concat());
+    };
+    let submodule = |within: &Path, of: &Path, at: &str| {
+        of_submodules(within, &["add", "-q", &common::file_url(of), at]);
+        common::git_in(within, &["commit", "-qm", at]);
+    };
+    let inner = upstream_repo(&upstream, "inner");
+    let sub = upstream_repo(&upstream, "sub");
+    submodule(&sub, &inner, "inner");
+    let extra = weave._tmp.path().join("upstream/owner/extra");
+    submodule(&extra, &sub, "sub");
+    submodule(&extra, &inner, "gone");
+    let s1 = seat_that_dropped_extra(&weave);
+    let clone = common::under(&weave.root, EXTRA);
+    of_submodules(&clone, &["update", "-q", "--init", "--recursive"]);
+    let modules = clone.join(".git/modules");
+    hide_three(&clone.join("sub"), &modules.join("sub"));
+    hide_three(&clone.join("sub/inner"), &modules.join("sub/modules/inner"));
+    std::fs::write(modules.join("gone/hooks/pre-push"), "#!/bin/sh\n").unwrap();
+    common::git_in(&clone, &["submodule", "deinit", "-q", "-f", "gone"]);
+    for at in ["vendored", "target/fetched"] {
+        let url = common::file_url(&inner);
+        common::git_in(&clone, &["clone", "-q", &url, at]);
+        let store = clone.join(at).join(".git");
+        hide_three(&clone.join(at), &store);
+    }
+    std::fs::write(clone.join(".git/info/exclude"), "vendored/\ntarget/\n").unwrap();
+
+    let said = told(&s1, &["land", "--allow-member-change", EXTRA]);
+
+    let three = "1 ignored file (.env), 1 hook (pre-commit), 1 hidden edit (README.md)";
+    let went = format!(
+        "1 ignored folder (vendored/); submodule sub: {three}; submodule sub/inner: {three}; \
+         clone vendored: {three}; submodule .git/modules/gone: 1 hook (pre-push)"
+    );
+    assert!(
+        said.contains(&format!("held nowhere else, as last fetched: {went}\n")),
+        "no `{went}`: {said}"
+    );
+    let ran = common::run_advised(&common::advised_command(&said, "rwv "), &s1);
+    let ending = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{ending}");
+    assert!(
+        ending.contains(&format!("With it went {went}\n")),
+        "{ending}"
+    );
+}
+
+#[test]
+fn what_goes_with_a_member_named_as_a_tools_output_is_named() {
+    let weave = weave();
+    let upstream = upstream_repo(&weave._tmp.path().join("upstream"), "target");
+    add_and_commit(&weave.root, &common::file_url(&upstream), "owned");
+    let clone = common::under(&weave.root, "local/owner/target");
+    hide_three(&clone, &clone.join(".git"));
+
+    let said = told(
+        &weave.root,
+        &["member", "remove", "local/owner/target", "--delete"],
+    );
+
+    let went = "With it went 1 ignored file (.env); 1 hook (pre-commit); 1 hidden edit (README.md)";
+    assert!(said.contains(went), "{said}");
+}
+
 /// A seat forked from the primary that has taken [`EXTRA`] off the list, its own
 /// checkout with it.
 fn seat_that_dropped_extra(weave: &Weave) -> PathBuf {

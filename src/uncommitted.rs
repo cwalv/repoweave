@@ -1632,9 +1632,10 @@ fn submodules(
     apart: &[(String, NestedStanding)],
     reference: bool,
 ) -> Judging {
-    let listed = apart
-        .iter()
-        .map(|(path, stands)| format!("{path}: {stands}"));
+    let listed = apart.iter().map(|(path, stands)| {
+        let first = stands.overwrites().map(|first| format!("; {first}"));
+        format!("{path}: {stands}{}", first.unwrap_or_default())
+    });
     let paths_where = |is: fn(&NestedStanding) -> bool| -> Vec<&String> {
         let found = apart.iter().filter(|(_, stands)| is(stands));
         found.map(|(path, _)| path).collect()
@@ -1646,13 +1647,15 @@ fn submodules(
             .listing(listed)
             .only_forms(&[Form::EndSubmoduleOperation]);
     }
-    let movable = paths_where(|stands| !stands.would_lose_commits());
+    let movable =
+        paths_where(|stands| !stands.would_lose_commits() && stands.in_the_way.is_empty());
     let ahead = paths_where(|stands| !stands.is_behind());
     if ahead.is_empty() {
-        return State::EditsSubmoduleBehind
-            .of(repo)
-            .bind_list("<paths>", movable)
-            .listing(listed);
+        let judging = State::EditsSubmoduleBehind.of(repo).listing(listed);
+        if movable.is_empty() {
+            return judging.only_forms(&[Form::C13WorkweaveDelete]);
+        }
+        return judging.bind_list("<paths>", movable);
     }
     let mut judging = State::EditsSubmoduleElsewhere
         .of(repo)

@@ -187,7 +187,9 @@ its member records, fetched only from the copies the canonical clone holds.
 One on a branch, holding edits, on a commit no ref of its store holds, or whose
 recorded commit is held nowhere here is left, with a line saying how many
 commits it is beyond the recorded one or behind it, why it is left, and the VCS
-line that moves it. One whose commits the move would leave without a name is
+line that moves it. So is one that holds an ignored file where the recorded
+commit has a file: the line names it, and the VCS line refuses until it is
+moved or removed. One whose commits the move would leave without a name is
 left too, and the line puts them on a branch instead; so is one with a rebase,
 merge, cherry-pick, revert or bisect in progress, and only ending that is
 named. A name is a branch, a tag or a remote's copy of a branch in its store,

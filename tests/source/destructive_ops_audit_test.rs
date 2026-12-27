@@ -611,7 +611,8 @@ const ALLOWLIST: &[Allowed] = &[
             its starting state names, after the working copy the move would \
             discard is kept. \
             (3) NestedCheckouts::follow: moves a submodule's checkout to the \
-            commit its member records (`checkout --detach <commit>`, no -f), \
+            commit its member records (`checkout --no-overwrite-ignore \
+            --detach <commit>`, no -f), so git refuses over an ignored file too, \
             only where that checkout is on no branch, holds no edits by its \
             own status, and stands on a commit another ref of its store \
             holds, so nothing it leaves is lost; anything else is left with a \

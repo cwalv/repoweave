@@ -4876,6 +4876,10 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
             GitDirLink::Owned(dir) | GitDirLink::Linked(dir) => dir,
         });
         let git_dir = git_dir.as_deref();
+        let in_the_way = match apart {
+            Some(_) => carry_plan::standing_in_the_way(&dest, &submodule.commit)?,
+            None => BTreeSet::new(),
+        };
         let is_named = is_held_by(&["refs/heads", "refs/tags", "refs/remotes"], &head, &dest)?
             || git_dir
                 .and_then(canonical_copy_of)
@@ -4886,6 +4890,7 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
         Ok(Some(crate::vcs::NestedStanding {
             at: commit_id_printed(&head, &of_head, &dest)?,
             apart,
+            in_the_way: in_the_way.into_iter().collect(),
             is_named,
             stopped: git_dir
                 .and_then(view::marker)
@@ -4949,7 +4954,10 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
             Ok(SubmoduleFollow::Left {
                 standing: standing.clone(),
                 why,
-                by_hand: format!("`{in_it} checkout --detach {}` moves it", submodule.commit),
+                by_hand: format!(
+                    "`{in_it} checkout --no-overwrite-ignore --detach {}` moves it",
+                    submodule.commit
+                ),
             })
         };
         if !held {
@@ -4966,10 +4974,11 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
         if read_now(&dest)?.reports_edits() {
             return left("it holds edits".to_owned());
         }
-        GitVcs::run(
-            ["checkout", "--quiet", "--detach", submodule.commit.as_str()],
-            &dest,
-        )?;
+        let checkout = ["checkout", "--quiet", "--no-overwrite-ignore", "--detach"];
+        let to = submodule.commit.as_str();
+        if let Err(e) = GitVcs::run(Argv::from(checkout).text(to), &dest) {
+            return standing.overwrites().map_or(Err(e), left);
+        }
         Ok(SubmoduleFollow::Moved {
             module_data: module_repository(module_data, submodule),
         })

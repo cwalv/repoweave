@@ -469,7 +469,8 @@ record is gone) calls `follow_submodules` in `src/share.rs` for each member
 checkout of the workspace that recurses: `NestedCheckouts::follow` moves a
 populated submodule, on no branch, clean by its own status and stopped in no
 operation, standing on a commit another ref of its store holds, to the commit
-its member records, where that leaves no commit without a name. The commit is
+its member records, where that leaves no commit without a name and overwrites no
+ignored file (`checkout --no-overwrite-ignore`, git's own refusal). The commit is
 fetched only from the copy under the canonical store, and the submodule's own
 submodules are walked after. Anything else is left with a line saying where it
 stands, why, and the backend's line that moves it, that puts its commits on a
@@ -491,8 +492,9 @@ for a backend that makes no nested checkouts. Its seven methods:
   from upstream (`NestedFrom::Upstream`) with everything nested in it.
 - `discard`: the undo.
 - `standing`: where a made checkout stands against its recorded commit: how
-  many commits beyond it and behind it, whether a name holds the commit it
-  stands at, and the operation it is stopped in. For git a name is a ref under
+  many commits beyond it and behind it, the files no commit holds that a move
+  there would overwrite, whether a name holds the commit it stands at, and the
+  operation it is stopped in. For git a name is a ref under
   `refs/heads`, `refs/tags` or `refs/remotes` of its store, or under the last
   two in the canonical clone's `modules` copy: a workweave's submodule store is
   cloned from that copy, so it has the copy's branches as its remote's and not

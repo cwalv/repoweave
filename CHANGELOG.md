@@ -37,7 +37,9 @@ list in `project` of `rwv pull`. Scripts that relied on the clone being gone hav
 to run the command.
 
 `rwv member remove <member> --delete` in the primary still deletes ignored files,
-hooks and hidden edits without asking, and now names them.
+hooks and hidden edits without asking, and now names them. Both name those in the
+clone's submodules, checked out or not, and in clones inside it, at any depth, each
+under the submodule or clone it is in.
 
 ### Fixed: `rwv abort`'s last line no longer says every repo is back where one is not
 
@@ -97,8 +99,20 @@ commit that the commit its member records contains is now moved along, as the
 refusals already said it could be. One standing on a commit of its own that the
 recorded one does not contain, on a branch, with edits, in an operation in
 progress, or whose recorded commit is held nowhere here, is left where it stands,
-as before. A workweave an earlier release left in that state still refuses,
+as before; so is one with an ignored file in the way, as the next entry says. A workweave an earlier release left in that state still refuses,
 and the line it prints is needed once; after that the submodule goes along.
+
+### Fixed: moving a submodule along no longer overwrites a file git ignores in it
+
+Where a submodule held an ignored file (`.env`) and the commit its member now
+records has a file of that name, `rwv sync`, `rwv land`, `rwv pull` and `rwv update`
+moved the submodule and replaced your file with that one, exited 0 and said nothing.
+0.28.3 did so too. The submodule is now left where it stands, with a warning that
+names the file, as rwv refuses in the same case for a member itself. Move or remove
+the file, then run the `git` line the warning prints, which refuses while the file
+is there. The refusal `edits` `submodule behind` names the file too, and prints no
+line that would overwrite it. An ignored file the new commit has nothing in place of
+is no obstacle.
 
 ## 0.28.3
 

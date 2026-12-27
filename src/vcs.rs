@@ -3408,6 +3408,9 @@ pub struct NestedStanding {
     /// How many commits it has that the recorded one lacks, and how many it
     /// lacks; none where its store lacks the recorded one.
     pub apart: Option<(usize, usize)>,
+    /// The files no commit records, those the VCS ignores among them, that a
+    /// move to the recorded commit would overwrite; empty where `apart` is none.
+    pub in_the_way: Vec<String>,
     /// Whether a branch, a tag or a remote's copy of a branch in its store
     /// holds the commit it stands at, or a tag or a remote's copy in the
     /// canonical clone's copy of its repository does.
@@ -3426,6 +3429,17 @@ impl NestedStanding {
     /// nothing names.
     pub fn would_lose_commits(&self) -> bool {
         !self.is_named && !self.is_behind()
+    }
+
+    /// What moving it to the recorded commit overwrites, said before the move.
+    pub fn overwrites(&self) -> Option<String> {
+        let Some(_) = self.apart else {
+            let may = "moving it overwrites an ignored file that commit has under the same name";
+            return Some(may.to_owned());
+        };
+        let paths = self.in_the_way.join(", ");
+        let has = "it has untracked file(s) that would be overwritten";
+        (!paths.is_empty()).then(|| format!("{has}: {paths}. Move or remove them first"))
     }
 }
 

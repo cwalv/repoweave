@@ -1376,6 +1376,28 @@ fn held(
     Ok(held)
 }
 
+/// What stands in `checkout`, which holds no edits, where a move from HEAD to
+/// `to` puts a file HEAD lacks.
+pub(super) fn standing_in_the_way(
+    checkout: &Path,
+    to: &CommitId,
+) -> Result<BTreeSet<String>, VcsError> {
+    let from = tree_listing(checkout, "HEAD")?;
+    let to = tree_listing(checkout, to.as_str())?;
+    let index = IndexListing::read(checkout, &["ls-files", "-s", "-v", "-z"], &[])?;
+    let ignorecase = config_bool(checkout, "core.ignorecase")?.unwrap_or(false);
+    let gone = from.keys().filter(|path| !to.contains_key(*path));
+    let removed: BTreeSet<&str> = gone.map(String::as_str).collect();
+    let stands = |at: &&Path| checkout.join(at).symlink_metadata().is_ok();
+    Ok(to
+        .iter()
+        .filter(|(path, entry)| !from.contains_key(*path) && !entry.is_gitlink())
+        .filter(|(path, _)| in_the_way(checkout, path, &index, &removed, ignorecase))
+        .filter_map(|(path, _)| Path::new(path).ancestors().find(stands))
+        .map(|at| at.to_string_lossy().into_owned())
+        .collect())
+}
+
 /// Whether something the write would replace stands at `path` or where its
 /// directories go, read from the disk and the index alone: ignore rules do
 /// not matter, since git's write overwrites an ignored file.

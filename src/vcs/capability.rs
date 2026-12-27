@@ -386,12 +386,13 @@ pub trait NestedCheckouts: Send + Sync {
     /// branch with no edits; content it lacks comes from the copy under
     /// `module_data` and from nothing else. A checkout on a branch, holding
     /// edits, stopped in an operation, whose move would leave a commit without
-    /// a name, or whose recorded commit is held nowhere here is left, with why.
+    /// a name or overwrite a file the VCS ignores, or whose recorded commit is
+    /// held nowhere here is left, with why.
     ///
-    /// For git: `checkout --detach` in the submodule, after a fetch of the
-    /// commit from its copy under `module_data`'s `modules` where its own
-    /// store lacks it, which runs before anything is judged, so the line a
-    /// checkout left is given runs where it stands.
+    /// For git: `checkout --no-overwrite-ignore --detach` in the submodule,
+    /// after a fetch of the commit from its copy under `module_data`'s
+    /// `modules` where its own store lacks it, which runs before anything is
+    /// judged, so the line a checkout left is given runs where it stands.
     fn follow(
         &self,
         workspace: &Path,

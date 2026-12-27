@@ -529,7 +529,10 @@ fn fetching_a_recorded_commit_the_submodule_lacks_is_named_before_recording_it()
     let said = seat.refused_delete();
 
     assert!(
-        said.contains("and its store lacks the recorded one\n"),
+        said.contains(
+            "and its store lacks the recorded one; moving it overwrites an ignored file that \
+             commit has under the same name\n"
+        ),
         "{said}"
     );
     assert_eq!(
@@ -543,4 +546,168 @@ fn fetching_a_recorded_commit_the_submodule_lacks_is_named_before_recording_it()
     git(&seat.app, &["submodule", "update", "--checkout", "--", ONE]);
     let at = git(&seat.app.join(ONE), &["rev-parse", "HEAD"]);
     assert_eq!(at, recorded);
+}
+
+/// Has git ignore `path` in `checkout`, and puts a file of mine there.
+fn ignored_file(checkout: &Path, path: &str) {
+    let at = ["rev-parse", "--path-format=absolute", "--git-path"];
+    let exclude = PathBuf::from(git(checkout, &[&at[..], &["info/exclude"]].concat()));
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    std::fs::write(exclude, format!("{path}\n")).unwrap();
+    let file = common::under(checkout, path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, "mine\n").unwrap();
+    assert_eq!(git(checkout, &["status", "--porcelain"]), "");
+}
+
+fn commit_file(repo: &Path, path: &str) -> String {
+    let file = common::under(repo, path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, "theirs\n").unwrap();
+    git(repo, &["add", "-f", "--", path]);
+    git(repo, &["commit", "-m", path]);
+    git(repo, &["rev-parse", "HEAD"])
+}
+
+fn is_mine(checkout: &Path, path: &str) -> bool {
+    std::fs::read_to_string(common::under(checkout, path)).is_ok_and(|text| text == "mine\n")
+}
+
+/// `said` leaves `submodule` over `named`, and the line it gives refuses while
+/// what is `mine` stands there, and moves the submodule once it is gone.
+fn assert_left_over(said: &str, submodule: &Path, mine: &str, named: &str, recorded: &str) {
+    let stood = git(submodule, &["rev-parse", "HEAD"]);
+    let left = format!(
+        "1 commit behind the recorded one: it has untracked file(s) that would be overwritten: \
+         {named}. Move or remove them first; `git -C "
+    );
+    assert!(said.contains(&left), "no `{left}`: {said}");
+    assert!(is_mine(submodule, mine), "{said}");
+    let line = common::advised_command(said, "git -C ");
+    assert!(!common::run_advised(&line, submodule).status.success());
+    assert!(is_mine(submodule, mine), "{line}");
+    assert_eq!(git(submodule, &["rev-parse", "HEAD"]), stood);
+
+    std::fs::remove_file(common::under(submodule, mine)).unwrap();
+    assert!(
+        common::run_advised(&line, submodule).status.success(),
+        "{line}"
+    );
+    assert_eq!(git(submodule, &["rev-parse", "HEAD"]), recorded);
+}
+
+#[test]
+fn a_move_leaves_a_submodule_whose_ignored_file_it_would_overwrite_and_no_way_named_takes_it() {
+    for (theirs, mine, named) in [
+        (".env", ".env", ".env"),
+        ("out/f", "out/f", "out/f"),
+        ("out", "out/f", "out"),
+        ("x/y", "x", "x"),
+    ] {
+        let seat = seat();
+        let one = seat.app.join(ONE);
+        ignored_file(&one, mine);
+        let recorded = commit_file(&upstream_lib(&seat.weave), theirs);
+        primary_records(&seat.weave, &seat.member, &recorded);
+
+        let synced = rwv(&seat.workweave(), &["sync"]);
+
+        let refused = seat.refused_delete();
+        let line = format!(
+            "{ONE}: 1 commit behind the recorded one; it has untracked file(s) that would be \
+             overwritten: {named}. Move or remove them first\n"
+        );
+        assert!(refused.contains(&line), "no `{line}`: {refused}");
+        assert_eq!(ways(&refused), [""; 0], "{refused}");
+        assert_left_over(&synced, &one, mine, named, &recorded);
+    }
+}
+
+#[test]
+fn the_line_that_moves_submodules_names_none_whose_ignored_file_it_would_overwrite() {
+    let seat = seat();
+    ignored_file(&seat.app.join(ONE), "f");
+    let lib = upstream_lib(&seat.weave);
+    let recorded = commit_file(&lib, "f");
+    for path in [ONE, TWO] {
+        git(&seat.app.join(path), &["fetch", "origin"]);
+        let gitlink = format!("160000,{recorded},{path}");
+        git(&seat.app, &["update-index", "--cacheinfo", &gitlink]);
+    }
+    git(&seat.app, &["commit", "-m", "as a merge brings it"]);
+
+    let said = seat.refused_delete();
+
+    assert_eq!(
+        ways(&said),
+        [format!("submodule update --checkout -- {TWO}")],
+        "{said}"
+    );
+}
+
+#[test]
+fn an_ignored_file_the_recorded_commit_lacks_does_not_hold_a_submodule() {
+    let seat = seat();
+    let one = seat.app.join(ONE);
+    ignored_file(&one, "out/f");
+    let recorded = commit_file(&upstream_lib(&seat.weave), "out/g");
+    primary_records(&seat.weave, &seat.member, &recorded);
+
+    let said = rwv(&seat.workweave(), &["sync"]);
+
+    assert_eq!(git(&one, &["rev-parse", "HEAD"]), recorded, "{said}");
+    assert!(is_mine(&one, "out/f"), "{said}");
+}
+
+#[test]
+fn an_ignored_file_in_a_submodule_of_a_submodule_is_not_overwritten() {
+    let weave = weave();
+    let member = weave.add();
+    weave.lock_and_commit();
+    let sub = weave.seat("s").join(&member).join("libs/sub");
+    ignored_file(&sub.join("deep"), ".env");
+    let upstream = weave.upstream_app.parent().unwrap();
+    let recorded = commit_file(&upstream.join("deep"), ".env");
+    let canonical = weave.canonical(&member);
+    git(&upstream.join("sub/deep"), &["fetch", "origin"]);
+    git(&upstream.join("sub/deep"), &["checkout", &recorded]);
+    git(
+        &upstream.join("sub"),
+        &["commit", "-m", "move deep", "--", "deep"],
+    );
+    let sub_recorded = git(&upstream.join("sub"), &["rev-parse", "HEAD"]);
+    git(&canonical.join("libs/sub"), &["fetch", "origin"]);
+    git(
+        &canonical.join("libs/sub"),
+        &["checkout", "--detach", &sub_recorded],
+    );
+    git(
+        &canonical.join("libs/sub"),
+        &["submodule", "update", "--", "deep"],
+    );
+    git(&canonical, &["commit", "-m", "move sub", "--", "libs/sub"]);
+    weave.lock_and_commit();
+
+    let said = rwv(sub.ancestors().nth(5).unwrap(), &["sync"]);
+
+    assert_eq!(git(&sub, &["rev-parse", "HEAD"]), sub_recorded, "{said}");
+    assert_left_over(&said, &sub.join("deep"), ".env", ".env", &recorded);
+}
+
+#[test]
+fn a_landing_leaves_the_targets_submodule_whose_ignored_file_it_would_overwrite() {
+    let seat = seat();
+    let lib = upstream_lib(&seat.weave);
+    let recorded = commit_file(&lib, ".env");
+    let one = seat.app.join(ONE);
+    git(&one, &["fetch", "origin"]);
+    git(&one, &["checkout", "--detach", &recorded]);
+    seat.record_in_the_seat();
+    let landed_on = seat.weave.canonical(&seat.member).join(ONE);
+    git(&landed_on, &["fetch", "origin"]);
+    ignored_file(&landed_on, ".env");
+
+    let said = rwv(&seat.workweave(), &["land"]);
+
+    assert_left_over(&said, &landed_on, ".env", ".env", &recorded);
 }
