@@ -390,7 +390,7 @@ impl SetUrl {
             set_lock_url(&mut lock, member, &new);
             lock
         });
-        crate::add_remove::settle_manifest_and_lock(
+        let made = crate::add_remove::settle_manifest_and_lock(
             ctx,
             &loaded.project,
             Some(&manifest),
@@ -422,6 +422,7 @@ impl SetUrl {
                 edit_manifest: Some(&edit_manifest),
                 edit_lock: had_pin.then_some(&edit_lock as &dyn Fn(&mut crate::manifest::LockFile)),
                 surfaced: &[],
+                made: Some(&made),
                 message: &format!("member set-url {member}\n\n  - {member}: {}", new),
                 naming: crate::repin::Naming::Unnamed,
             },

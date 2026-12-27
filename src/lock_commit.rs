@@ -350,7 +350,11 @@ pub(crate) fn run(
             .iter()
             .filter(|entry| entry.step.pin.is_some())
             .map(|entry| entry.member.clone());
-        crate::lock::commit_project_lock(views, &pending.by_name("lock --commit", named), true)?;
+        crate::lock::commit_project_lock(
+            views,
+            &pending.by_name("lock --commit", named),
+            Some(&BTreeSet::new()),
+        )?;
     }
     Ok(relocked.left)
 }

@@ -115,8 +115,17 @@ impl<'a> Window<'a> {
 
     /// Returns the files that differ.
     pub(crate) fn close(self) -> anyhow::Result<BTreeSet<String>> {
+        self.close_beside(&BTreeSet::new())
+    }
+
+    /// [`Self::close`] where a tool may have written over one of `held`, which
+    /// stays the person's.
+    pub(crate) fn close_beside(self, held: &BTreeSet<String>) -> anyhow::Result<BTreeSet<String>> {
         let mut written = self.files.standing()?;
-        written.retain(|of, digest| self.before.get(of) != Some(digest));
+        written.retain(|of, digest| {
+            let is_held = matches!(of, Written::File(at) if held.contains(&at.path));
+            !is_held && self.before.get(of) != Some(digest)
+        });
         edit_own_texts(&self.files.at().0, |own| {
             for (of, digest) in &written {
                 own.put(of, digest.to_record());

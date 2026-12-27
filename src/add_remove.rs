@@ -16,6 +16,7 @@ use crate::registry::{
 use crate::vcs::{vcs_for, On, RemoteHandle, TrackingRef, UrlRemote, Vcs};
 use crate::workspace::{project_dir, Checkout, WorkspaceContext};
 use anyhow::Context;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Resolve the project directory for an action verb.
@@ -174,12 +175,14 @@ fn place_member(
 /// over a partial member set they would be rewritten without the rest. The
 /// manifest change still lands, and `rwv doctor --fix` regenerates once the
 /// member set is whole.
+///
+/// Returns the tools' files that [`crate::activate::Activated::made`] names.
 pub(crate) fn settle_manifest(
     ctx: &WorkspaceContext,
     project: &ProjectName,
     edited: Option<&Manifest>,
     opts: ActivateOptions,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<BTreeSet<String>> {
     settle_manifest_and_lock(ctx, project, edited, None, opts)
 }
 
@@ -192,7 +195,7 @@ pub(crate) fn settle_manifest_and_lock(
     edited: Option<&Manifest>,
     lock: Option<(&crate::views::Views, &LockFile)>,
     opts: ActivateOptions,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<BTreeSet<String>> {
     let root = ctx.active_path();
     let manifest_path = project_dir(root, project).join(Manifest::FILE_NAME);
     let on_disk = Manifest::from_path(&manifest_path)
@@ -216,16 +219,16 @@ pub(crate) fn settle_manifest_and_lock(
             eprintln!("  - {path}");
         }
         eprintln!("run `rwv update` to materialize them, then `rwv doctor --fix` to regenerate.");
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
 
     match activate_intent_for(project, ctx, opts) {
-        Ok(_) => {
+        Ok(activated) => {
             // Report only: the manifest change has already landed.
             for issue in crate::activate::member_incompatibilities(root, project, manifest) {
                 eprintln!("{}", issue.line());
             }
-            Ok(())
+            Ok(activated.made)
         }
         Err(ActivationFailure::BeforeHooks(e)) => {
             let unrestored = restore_point.restore();
@@ -720,7 +723,7 @@ fn settle_and_commit(
         settle_manifest_and_lock(ctx, project, Some(manifest), Some((views, &lock)), opts);
     let on_disk = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME));
     let Some(on_disk) = on_disk.ok().filter(|m| m.contains_repo(repo_path)) else {
-        return settled;
+        return settled.map(drop);
     };
     let committed = commit_addition(
         ctx,
@@ -731,6 +734,7 @@ fn settle_and_commit(
         canonical,
         vcs,
         views,
+        settled.as_ref().ok(),
     );
     settled.and(committed)
 }
@@ -753,7 +757,7 @@ fn settle_registered(
     let pinned =
         crate::lock::read_old_lock(project_dir)?.is_some_and(|lock| lock.contains_repo(repo_path));
     if pinned || !canonical.exists() || manifest.get_entry(repo_path).is_none() {
-        return settle_manifest(ctx, project, None, opts);
+        return settle_manifest(ctx, project, None, opts).map(drop);
     }
     let (_, lock) = pinned_lock(project_dir, &manifest, repo_path, canonical, vcs, views)?;
     let settled = settle_manifest_and_lock(ctx, project, None, Some((views, &lock)), opts);
@@ -766,6 +770,7 @@ fn settle_registered(
         canonical,
         vcs,
         views,
+        settled.as_ref().ok(),
     );
     settled.and(committed)
 }
@@ -798,6 +803,7 @@ fn commit_addition(
     canonical: &Path,
     vcs: &dyn Vcs,
     views: &crate::views::Views,
+    made: Option<&BTreeSet<String>>,
 ) -> anyhow::Result<()> {
     let entry = manifest
         .get_entry(repo_path)
@@ -847,6 +853,7 @@ fn commit_addition(
             edit_manifest: Some(&edit_manifest),
             edit_lock: Some(&edit_lock),
             surfaced: &[],
+            made,
             message: &message,
             naming: crate::repin::Naming::Unnamed,
         },
@@ -1588,7 +1595,8 @@ pub fn run_remove(
     );
     let on_disk = Manifest::from_path(&manifest_path).ok();
     if on_disk.is_some_and(|m| !m.contains_repo(&repo_path)) {
-        commit_removal(views, ctx, &project, &project_dir, &repo_path)?;
+        let made = settled.as_ref().ok();
+        commit_removal(views, ctx, &project, &project_dir, &repo_path, made)?;
     }
     settled?;
 
@@ -1640,6 +1648,7 @@ fn commit_removal(
     project: &ProjectName,
     project_dir: &Path,
     repo_path: &RepoPath,
+    made: Option<&BTreeSet<String>>,
 ) -> anyhow::Result<()> {
     if let Some(mut lock) = crate::lock::read_old_lock(project_dir)? {
         if lock.repositories.remove(repo_path).is_some() {
@@ -1663,6 +1672,7 @@ fn commit_removal(
             edit_manifest: Some(&edit_manifest),
             edit_lock: Some(&edit_lock),
             surfaced: &[],
+            made,
             message: &format!("member remove {repo_path}\n\n  - {repo_path}: removed"),
             naming: crate::repin::Naming::Unnamed,
         },

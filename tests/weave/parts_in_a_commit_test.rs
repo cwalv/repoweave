@@ -693,3 +693,148 @@ fn lock_commit_commits_no_other_layout_of_a_file_it_has_nothing_to_write_in() {
     assert_eq!(weave.committed("package.json"), spaced.trim());
     assert_eq!(weave.on_disk("package.json"), edited);
 }
+
+const LOCK: &str = "Cargo.lock";
+const REMOVE_AND_RUN: &[&str] = &["member", "remove", LIB];
+const LISTS_LIB: &str = "name = \"lib\"";
+const OLD_LOCK: &str = "Cargo.lock stays out, so the commit has the old one beside rwv's new part \
+                        of Cargo.toml: ";
+
+impl Weave {
+    /// [`Self::new`] with the lock cargo made committed.
+    fn with_a_lock() -> Option<Self> {
+        if common::skip_without_tool("cargo") {
+            return None;
+        }
+        let weave = Self::new();
+        assert!(weave.committed(LOCK).contains(LISTS_LIB));
+        Some(weave)
+    }
+
+    #[track_caller]
+    fn leaves_the_lock(&self, args: &[&str], committed: &str) -> String {
+        let said = self.done(args);
+        assert_eq!(self.committed(LOCK), committed, "{args:?}: {said}");
+        let how = ["edited", "untracked"].map(|how| format!("{LOCK} ({how})"));
+        assert!(how.iter().any(|how| said.contains(how)), "{args:?}: {said}");
+        said
+    }
+}
+
+#[test]
+fn a_setter_commits_the_lock_its_run_of_the_tool_made() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    let said = weave.done(REMOVE_AND_RUN);
+    assert!(!weave.committed(LOCK).contains(LISTS_LIB), "{said}");
+    assert!(!said.contains("uncommitted"), "{said}");
+    assert_eq!(git_in(weave.project(), &["status", "--porcelain"]), "");
+
+    git_in(weave.project(), &["rm", "-q", "--cached", LOCK]);
+    common::commit_staged(weave.project(), "no lock");
+    weave.done(&["member", "set-role", APP, "fork"]);
+    assert!(weave.committed(LOCK).contains("name = \"app\""));
+}
+
+/// Also where the tool then wrote it, as it does where nothing notes that the
+/// file was rwv's before.
+#[test]
+fn a_lock_somebody_changed_stays_out_of_every_commit_until_they_commit_it() {
+    for is_noted in [true, false] {
+        let Some(weave) = Weave::with_a_lock() else {
+            return;
+        };
+        let committed = weave.committed(LOCK);
+        weave.edit(LOCK, "", "\n# mine\n");
+        if !is_noted {
+            std::fs::remove_file(weave.project().join(".rwv-owned-digests")).unwrap();
+        }
+        let said = weave.leaves_the_lock(REMOVE_AND_RUN, &committed);
+        assert!(said.contains(OLD_LOCK), "{said}");
+        assert_eq!(weave.on_disk(LOCK).contains(LISTS_LIB), is_noted, "{said}");
+        let said = weave.leaves_the_lock(&["member", "set-role", APP, "fork"], &committed);
+        assert!(!said.contains(OLD_LOCK), "{said}");
+        weave.stage(LOCK);
+        common::commit_staged(weave.project(), "my lock");
+        weave.run(&["materialize", "--adopt-drifted"]);
+        let said = weave.done(&["member", "set-role", APP, "owned"]);
+        assert!(!said.contains("Cargo.lock ("), "{said}");
+        assert!(!weave.committed(LOCK).contains(LISTS_LIB), "{said}");
+    }
+}
+
+#[test]
+fn lock_commit_runs_no_tool_and_takes_in_no_lock_of_one() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    let committed = weave.committed(LOCK);
+    let manifest = without_lib(&weave.on_disk("rwv.toml"));
+    std::fs::write(weave.project().join("rwv.toml"), manifest).unwrap();
+    let at = committed.find("\n[[package]]\nname = \"lib\"").unwrap();
+    std::fs::write(weave.project().join(LOCK), &committed[..at]).unwrap();
+    let said = weave.leaves_the_lock(&["lock", "--commit"], &committed);
+    assert!(said.contains(OLD_LOCK), "{said}");
+    assert!(!weave.committed("Cargo.toml").contains("acme/lib"));
+    let said = weave.leaves_the_lock(&["lock", "--commit"], &committed);
+    assert!(!said.contains(OLD_LOCK), "{said}");
+
+    git_in(weave.project(), &["rm", "-q", "--cached", LOCK]);
+    common::commit_staged(weave.project(), "no lock");
+    let said = weave.done(&["lock", "--commit"]);
+    assert!(said.contains("Cargo.lock (untracked)"), "{said}");
+}
+
+/// Its own part of `Cargo.toml` is held back, so the tool ran over another one
+/// than the commit has.
+#[test]
+fn a_lock_made_from_a_part_the_commit_does_not_have_stays_out() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    let mine = weave.root().join("tools/mine");
+    std::fs::create_dir_all(mine.join("src")).unwrap();
+    std::fs::write(mine.join("src/lib.rs"), "").unwrap();
+    let package = "[package]\nname = \"mine\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    std::fs::write(mine.join("Cargo.toml"), package).unwrap();
+    let committed = weave.committed(LOCK);
+    let (file, from, to) = INSIDE[0];
+    weave.edit(file, from, to);
+    weave.leaves_the_lock(REMOVE_AND_RUN, &committed);
+    assert!(weave.on_disk(LOCK).contains("name = \"mine\""));
+    assert!(!weave.committed(file).contains("acme/lib"));
+}
+
+/// The tool read the person's edit, and the lock is still the one the members
+/// committed beside it need.
+#[test]
+fn a_lock_made_beside_a_persons_part_goes_in_and_the_output_says_with_what() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    let mine = weave.root().join("tools/mine");
+    std::fs::create_dir_all(mine.join("src")).unwrap();
+    std::fs::write(mine.join("src/lib.rs"), "").unwrap();
+    let package = "[package]\nname = \"mine\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    std::fs::write(mine.join("Cargo.toml"), package).unwrap();
+    let patch = "\n[patch.crates-io]\nmine = { path = \"tools/mine\" }\n";
+    weave.edit("Cargo.toml", "", patch);
+    let said = weave.done(REMOVE_AND_RUN);
+    let committed = weave.committed(LOCK);
+    assert!(!committed.contains(LISTS_LIB), "{said}");
+    assert!(committed.contains("name = \"mine\""), "{committed}");
+    assert!(!weave.committed("Cargo.toml").contains("tools/mine"));
+    let line = "Cargo.lock goes in as made with your uncommitted edit of Cargo.toml";
+    assert!(said.contains(line), "{said}");
+}
+
+#[test]
+fn an_integration_turned_off_takes_its_tools_lock_out_of_the_commit_too() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    weave.done(&["integration", "set-enabled", "cargo-workspace", "false"]);
+    assert_eq!(git_in(weave.project(), &["ls-files", LOCK]), "");
+    assert_eq!(git_in(weave.project(), &["status", "--porcelain"]), "");
+}

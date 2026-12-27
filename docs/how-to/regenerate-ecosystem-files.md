@@ -69,7 +69,7 @@ rwv materialize --remove-undeclared-links
 
 - **User-owned keys in hybrid files:** `rwv doctor --fix` and the authoring verbs only touch keys marked by `rwv`'s sentinel comments or metadata keys, leaving your custom `[profile.*]`, `scripts`, `replace`, or `[tool.ruff]` settings intact.
 - **An uncommitted change of yours inside `rwv`'s part of a hybrid file:** a path you put into the marked `members` of `Cargo.toml` stays, and `rwv` names the line. The part takes no new member until you move the line out of it and run `rwv doctor --fix`; a crate inside a member repo is added with the [`members` setting](../reference/integrations/cargo-workspace.md#members-sub-path-config) instead.
-- **Ecosystem lockfiles (`Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `uv.lock`, `go.work.sum`):** Updated by the ecosystem's own tool during install hooks (or when `go` commands run against `go.work`).
+- **Ecosystem lockfiles (`Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `uv.lock`, `go.work.sum`):** Updated by the ecosystem's own tool during install hooks (or when `go` commands run against `go.work`). A command that changes `rwv.toml` commits such a file where it ran the tool itself, over a file that was as committed or as `rwv` last wrote it; one that you or a build of yours changed stays uncommitted and is named.
 - **Compiled native extensions (`maturin` / `PyO3`):** `uv sync` reacts to dependency resolution changes, not edits to `.rs` source files inside an already-installed package. See [uv-workspace: a compiled extension can go stale](../reference/integrations/uv-workspace.md#polyglot-cargouv-a-compiled-extension-can-go-stale) for the `maturin-import-hook` setup.
 
 ## Verify the result

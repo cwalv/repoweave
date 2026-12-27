@@ -374,7 +374,7 @@ pub fn run_activate_hooks(
     ctx_base: &IntegrationContextBase,
 ) -> HookRun {
     let _ = permit;
-    let mut skipped = Vec::new();
+    let (mut skipped, mut ran) = (Vec::new(), BTreeSet::new());
     let issues = for_each_enabled(integrations, manifest, |integration, config| {
         let ctx = ctx_base.build_context(config, manifest);
         if !config.installs() {
@@ -383,13 +383,21 @@ pub fn run_activate_hooks(
             }
             return Ok(Vec::new());
         }
-        let outcome = integration.activate_hook(&ctx)?;
-        if let HookOutcome::ToolMissing(missing) = outcome {
-            skipped.push(SkippedEffect::tool_missing(integration, missing));
+        match integration.activate_hook(&ctx)? {
+            HookOutcome::Done => {
+                ran.insert(integration.name().to_owned());
+            }
+            HookOutcome::ToolMissing(missing) => {
+                skipped.push(SkippedEffect::tool_missing(integration, missing));
+            }
         }
         Ok(Vec::new())
     });
-    HookRun { issues, skipped }
+    HookRun {
+        issues,
+        skipped,
+        ran,
+    }
 }
 
 /// Whether any enabled integration's install hook would run its tool. A hook
@@ -417,6 +425,8 @@ pub struct HookRun {
     pub issues: Vec<Issue>,
     /// The hooks that did not run because their tool is not on `PATH`.
     pub skipped: Vec<SkippedEffect>,
+    /// The integrations whose hook ran to completion.
+    pub ran: BTreeSet<String>,
 }
 
 /// Run [`Integration::fit_to_host`] for each enabled integration, collecting a

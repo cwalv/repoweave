@@ -177,7 +177,7 @@ pub fn run_place(
         lock.insert_entry(to.clone(), held);
         Some(lock)
     });
-    crate::add_remove::settle_manifest_and_lock(
+    let made = crate::add_remove::settle_manifest_and_lock(
         ctx,
         &loaded.project,
         Some(&manifest),
@@ -207,6 +207,7 @@ pub fn run_place(
                 .is_some()
                 .then_some(&edit_lock as &dyn Fn(&mut crate::manifest::LockFile)),
             surfaced: &[],
+            made: Some(&made),
             message: &format!("member move {from}\n\n  - {from}: moved to {to}"),
             naming: crate::repin::Naming::Unnamed,
         },

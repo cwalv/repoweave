@@ -168,6 +168,7 @@ pub fn run(
             edit_manifest: Some(&edit),
             edit_lock: None,
             surfaced: &[],
+            made: None,
             message: &format!(
                 "branch set-history {key} {}\n\n  - {key}: history {} -> {}",
                 spelled(now),

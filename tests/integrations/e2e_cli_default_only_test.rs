@@ -729,6 +729,8 @@ mod cargo {
             "resolver = \"2\"\n",
         );
         std::fs::write(proj_dir.join("Cargo.toml"), stale_cargo).unwrap();
+        common::git_in(&proj_dir, &["add", "Cargo.toml"]);
+        common::commit_staged(&proj_dir, "as an earlier run left it");
 
         // Also symlink at workspace root so rwv can locate it.
         let symlink_path = ws.join("Cargo.toml");

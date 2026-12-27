@@ -6,7 +6,7 @@ use crate::integrations::merge::holds_text;
 use crate::manifest::{
     LockEntry, LockFile, Manifest, Project, RepoPath, ResolvedLockEntry, ResolvedLockFile,
 };
-use crate::manifest_commit::{as_they_stand, commit_taken, own_parts, report_left, Taken};
+use crate::manifest_commit::{commit_taken, of_tools, own_parts, report_left, Taken};
 use crate::repin::{pins_of, Naming};
 use crate::selector::RepoFilter;
 use crate::uncommitted::{Counting, JudgedCheckout};
@@ -205,23 +205,23 @@ pub fn write_lock_in<L: serde::Serialize>(
 ) -> anyhow::Result<bool> {
     let json = render(lock)?;
     let path = LockFile::path_in(project_dir);
-    if holds(views, project_dir, &json) {
-        return Ok(false);
-    }
+    let is_written = !holds(views, project_dir, &json);
     let read = |text: &str| LockFile::from_json_str(text).ok();
     let before = path.read_to_string().ok().and_then(|text| read(&text));
-    let written = path
-        .publish(json.as_bytes())
-        .with_context(|| format!("failed to write {path}"));
-    views.wrote_files(project_dir);
-    written?;
+    if is_written {
+        let written = path
+            .publish(json.as_bytes())
+            .with_context(|| format!("failed to write {path}"));
+        views.wrote_files(project_dir);
+        written?;
+    }
     let Some(lock) = read(&json) else {
-        return Ok(true);
+        return Ok(is_written);
     };
     let committed = committed_lock(project_vcs().as_ref(), views, project_dir);
     let (before, committed) = (before.as_ref(), committed.as_ref());
     crate::owned_state::wrote_lock(project_dir, &json, &lock, before, committed)?;
-    Ok(true)
+    Ok(is_written)
 }
 
 /// Whether the lock of the project at `project_dir` is `text` already. A
@@ -337,7 +337,7 @@ fn commit_lock_file(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     pending: &PendingLockCommit,
-    regenerated: bool,
+    made: Option<&BTreeSet<String>>,
 ) -> anyhow::Result<()> {
     let PendingLockCommit {
         project_name: project,
@@ -362,13 +362,16 @@ fn commit_lock_file(
     }
     keep_marked_alone(vcs, views, pending, &taken)?;
     let mut records = taken.len();
-    if regenerated {
-        taken.extend(own_parts(vcs, views, dir, &files)?);
-        taken.extend(as_they_stand(vcs, views, dir, &files, &[])?);
-    } else {
-        taken.extend(parts_brought_along(vcs, views, root, &files, &on_disk)?);
-        records = taken.len();
+    let own = match made {
+        Some(_) => own_parts(vcs, views, dir, &files)?,
+        None => parts_brought_along(vcs, views, root, &files, &on_disk)?,
+    };
+    if made.is_none() {
+        records += own.len();
     }
+    let made = made.cloned().unwrap_or_default();
+    let of_tools = of_tools(vcs, views, root, &files, &own, &made)?;
+    taken.extend(own.into_iter().chain(of_tools));
     let committed = committed_lock(vcs, views, dir);
     let message = match &pending.message {
         CommitMessage::Generated => {
@@ -588,7 +591,7 @@ pub fn lock(
     }
     let relocked = relock(views, ctx, &relocking, commit)?;
     if let Some(pending) = &relocked.pending {
-        commit_project_lock(views, pending, false)?;
+        commit_project_lock(views, pending, None)?;
     }
     remainder(&relocked.left)
 }
@@ -1560,14 +1563,15 @@ impl PendingLockCommit {
     }
 }
 
-/// Commit a written `rwv.lock`, with rwv's part of the files the caller
-/// `regenerated` against the same tips.
+/// Commit a written `rwv.lock`; where the caller regenerated the integrations'
+/// files against the same tips, with rwv's part of them and what the tools
+/// `made`.
 pub(crate) fn commit_project_lock(
     views: &crate::views::Views,
     pending: &PendingLockCommit,
-    regenerated: bool,
+    made: Option<&BTreeSet<String>>,
 ) -> anyhow::Result<()> {
-    commit_lock_file(project_vcs().as_ref(), views, pending, regenerated)
+    commit_lock_file(project_vcs().as_ref(), views, pending, made)
 }
 
 #[cfg(test)]
@@ -1602,12 +1606,22 @@ mod tests {
         assert!(views.checkout(vcs.as_ref(), dir).unwrap().edits.is_empty());
 
         let lock: LockFile = serde_json::from_str("{\"repositories\": {}}").unwrap();
-        write_lock_in(&views, &lock, dir).unwrap();
+        assert!(write_lock_in(&views, &lock, dir).unwrap());
 
         let edits = views.checkout(vcs.as_ref(), dir).unwrap().edits.clone();
         assert!(
             edits.iter().any(|e| e.path == LockFile::FILE_NAME),
             "{edits:?}"
+        );
+
+        let noted = || crate::owned_state::own_texts(dir).unwrap().files;
+        let written = noted();
+        crate::owned_state::edit_own_texts(dir, |own| own.files.clear()).unwrap();
+        assert!(!write_lock_in(&views, &lock, dir).unwrap());
+        assert_eq!(
+            noted(),
+            written,
+            "a run that was cut short is caught up with"
         );
     }
 }

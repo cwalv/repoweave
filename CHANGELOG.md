@@ -37,6 +37,17 @@ and yours stays uncommitted, or marked for commit where you had marked it, and i
 Beside another edit of yours in `rwv.toml`, rwv's part was rewritten on disk and left out
 of the commit without a word. It goes in now, made from the `rwv.toml` that is committed.
 
+### Changed: a tool's lock file goes into a commit only where the same command made it
+
+`rwv member set-role` and the other commands that change `rwv.toml`, and `rwv lock
+--commit` with an edited one, committed `Cargo.lock`, `package-lock.json` and the like as
+they stood, with whatever a build or a `cargo update` of yours had changed. Now such a
+file goes in only where the command ran the tool itself, over a file that was as committed
+or as `rwv` last wrote it. Else it stays as it is and is named. `rwv lock --commit` runs no
+tool, so it takes in none: where it commits a new part of `Cargo.toml` beside an old
+`Cargo.lock`, it says that a build with `--locked` can fail until you commit that file
+too. A lock made with an edit of yours in `Cargo.toml` goes in, and the output says so.
+
 ### Fixed: a line of yours inside `rwv`'s part of a file stays
 
 A path you put into the marked `members` of `Cargo.toml`, or any other change inside the

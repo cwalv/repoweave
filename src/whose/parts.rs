@@ -290,6 +290,32 @@ impl<'a> ProjectFiles<'a> {
         files.map(SurfacedFile::into_parts).collect()
     }
 
+    /// The files the integrations' tools write whole, each with the integration.
+    pub(crate) fn by_tools(&self) -> BTreeMap<String, &str> {
+        let mut by_tools = BTreeMap::new();
+        for (n, integration) in self.integrations.iter().enumerate() {
+            for manifest in [self.was, self.will_be] {
+                if is_enabled(
+                    integration.as_ref(),
+                    &config_of(manifest, integration.as_ref()),
+                ) {
+                    let written = self.authored_by(n, manifest, None).into_iter();
+                    let written =
+                        written.filter(|(_, at)| *at == SurfacedSource::WrittenThroughLink);
+                    by_tools.extend(written.map(|(path, _)| (path, integration.name())));
+                }
+            }
+        }
+        by_tools
+    }
+
+    /// The files `integration` shares with a person.
+    pub(crate) fn shared_by<'b>(&'b self, integration: &'b str) -> impl Iterator<Item = &'b str> {
+        let shared = self.shared_files().iter();
+        let shared = shared.filter(move |(_, &n)| self.integrations[n].name() == integration);
+        shared.map(|(path, _)| path.as_str())
+    }
+
     /// Write what `act` has the integration write, but for the files `left`,
     /// which stay as they stand.
     pub(crate) fn write_beside(

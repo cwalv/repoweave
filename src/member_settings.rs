@@ -10,6 +10,7 @@ use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::vcs_for;
 use crate::workspace::WorkspaceContext;
 use anyhow::Context;
+use std::collections::BTreeSet;
 
 /// Commit `apply` to `repo_path`'s entry as HEAD has it, with what the
 /// verb's regeneration rewrote and nothing else the project repo holds
@@ -20,6 +21,7 @@ fn commit_entry(
     ctx: &WorkspaceContext,
     project: &crate::manifest::ProjectName,
     project_dir: &std::path::Path,
+    made: Option<&BTreeSet<String>>,
     repo_path: &RepoPath,
     apply: impl Fn(&mut crate::manifest::RepoEntry),
     message: String,
@@ -40,6 +42,7 @@ fn commit_entry(
             edit_manifest: Some(&edit),
             edit_lock: None,
             surfaced: &[],
+            made,
             message: &message,
             naming: crate::repin::Naming::Unnamed,
         },
@@ -97,7 +100,7 @@ pub fn run_set_role(
     }
 
     if was == role {
-        settle_manifest(ctx, &project, None, opts)?;
+        let made = settle_manifest(ctx, &project, None, opts)?;
         let changed = if checked_out {
             crate::settle::settle(vcs.as_ref(), &member, role)
                 .with_context(|| format!("failed to settle the files of '{repo_path}'"))?
@@ -109,6 +112,7 @@ pub fn run_set_role(
             ctx,
             &project,
             &project_dir,
+            Some(&made),
             &repo_path,
             |entry| entry.role = role,
             format!("member set-role {repo_path} {role}\n\n  - {repo_path}: role {role}"),
@@ -150,6 +154,7 @@ pub fn run_set_role(
             ctx,
             &project,
             &project_dir,
+            landed.as_ref().ok(),
             &repo_path,
             |entry| entry.role = role,
             format!("member set-role {repo_path} {role}\n\n  - {repo_path}: role {was} -> {role}"),
@@ -198,12 +203,13 @@ pub fn run_set_recurse_submodules(
     let recurse = bool::from(recursion);
     crate::manifest_commit::judge(views, &project_dir)?;
     if was == recursion {
-        settle_manifest(ctx, &project, None, opts)?;
+        let made = settle_manifest(ctx, &project, None, opts)?;
         commit_entry(
             views,
             ctx,
             &project,
             &project_dir,
+            Some(&made),
             &repo_path,
             |entry| entry.recurse_submodules = recursion,
             format!(
@@ -227,6 +233,7 @@ pub fn run_set_recurse_submodules(
             ctx,
             &project,
             &project_dir,
+            landed.as_ref().ok(),
             &repo_path,
             |entry| entry.recurse_submodules = recursion,
             format!(

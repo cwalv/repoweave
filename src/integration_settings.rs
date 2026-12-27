@@ -8,16 +8,19 @@ use crate::manifest::{Enablement, Manifest};
 use crate::refusal::RefusalKind;
 use crate::workspace::WorkspaceContext;
 use anyhow::Context;
+use std::collections::BTreeSet;
 
 /// Commit `apply` to the manifest as HEAD has it, with what the verb's
 /// regeneration wrote and the files the change newly surfaces, and nothing
 /// else the project repo holds uncommitted.
+#[allow(clippy::too_many_arguments)]
 fn commit_change(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &crate::manifest::ProjectName,
     project_dir: &std::path::Path,
     before: &Manifest,
+    made: Option<&BTreeSet<String>>,
     apply: impl Fn(&mut Manifest),
     message: String,
 ) -> anyhow::Result<()> {
@@ -36,6 +39,7 @@ fn commit_change(
             edit_manifest: Some(&apply),
             edit_lock: None,
             surfaced: &surfaced,
+            made,
             message: &message,
             naming: crate::repin::Naming::Unnamed,
         },
@@ -67,11 +71,7 @@ fn judge_setting(name: &str, key: &str, value: &toml::Value) -> anyhow::Result<(
             );
         }
         let said = format!("{e:#}");
-        let reason = said
-            .lines()
-            .rev()
-            .find(|line| !line.trim().is_empty())
-            .unwrap_or(&said);
+        let reason = said.trim_end().lines().last().unwrap_or(&said);
         crate::refuse!(
             RefusalKind::UnknownIntegrationSetting,
             "`[integrations.{name}] {key}`: {reason}"
@@ -141,18 +141,40 @@ pub fn run_set_enabled(
     let name_for_edit = name.to_owned();
     let apply = move |m: &mut Manifest| m.set_integration_enabled(&name_for_edit, enabled);
     if was == stated {
-        settle_manifest(ctx, &project, None, opts)?;
-        commit_change(views, ctx, &project, &project_dir, &before, apply, message)?;
+        let made = &settle_manifest(ctx, &project, None, opts)?;
+        commit_change(
+            views,
+            ctx,
+            &project,
+            &project_dir,
+            &before,
+            Some(made),
+            apply,
+            message,
+        )?;
         eprintln!("[integrations.{name}] already has enabled = {enabled}; nothing to change");
     } else {
         manifest.set_integration_enabled(name, enabled);
-        let landed =
-            settle_manifest(ctx, &project, Some(&manifest), opts).and_then(|()| match enabled {
-                true => Ok(()),
-                false => crate::activate::strip_disabled(ctx.active_path(), &project).map(drop),
-            });
+        let landed = settle_manifest(ctx, &project, Some(&manifest), opts).and_then(|mut made| {
+            if !enabled {
+                made.extend(crate::activate::strip_disabled(
+                    ctx.active_path(),
+                    &project,
+                )?);
+            }
+            Ok(made)
+        });
         let committed = if landed.is_ok() {
-            commit_change(views, ctx, &project, &project_dir, &before, apply, message)
+            commit_change(
+                views,
+                ctx,
+                &project,
+                &project_dir,
+                &before,
+                landed.as_ref().ok(),
+                apply,
+                message,
+            )
         } else {
             Ok(())
         };
@@ -228,16 +250,39 @@ pub fn run_swap(
         m.set_integration_enabled(&to_for_edit, true);
     };
     if !from_is_on {
-        settle_manifest(ctx, &project, None, opts)?;
-        commit_change(views, ctx, &project, &project_dir, &before, apply, message)?;
+        let made = &settle_manifest(ctx, &project, None, opts)?;
+        commit_change(
+            views,
+            ctx,
+            &project,
+            &project_dir,
+            &before,
+            Some(made),
+            apply,
+            message,
+        )?;
         eprintln!("`{from}` is already off and `{to}` on; nothing to change");
         return Ok(());
     }
     apply(&mut manifest);
-    let landed = settle_manifest(ctx, &project, Some(&manifest), opts)
-        .and_then(|()| crate::activate::strip_disabled(ctx.active_path(), &project).map(drop));
+    let landed = settle_manifest(ctx, &project, Some(&manifest), opts).and_then(|mut made| {
+        made.extend(crate::activate::strip_disabled(
+            ctx.active_path(),
+            &project,
+        )?);
+        Ok(made)
+    });
     let committed = if landed.is_ok() {
-        commit_change(views, ctx, &project, &project_dir, &before, apply, message)
+        commit_change(
+            views,
+            ctx,
+            &project,
+            &project_dir,
+            &before,
+            landed.as_ref().ok(),
+            apply,
+            message,
+        )
     } else {
         Ok(())
     };
@@ -321,8 +366,17 @@ pub fn run_set(
     };
     let message = format!("integration set {name} {key}\n\n  - {name}: {key} {spelled}");
     if held == value {
-        settle_manifest(ctx, &project, None, opts)?;
-        commit_change(views, ctx, &project, &project_dir, &before, apply, message)?;
+        let made = &settle_manifest(ctx, &project, None, opts)?;
+        commit_change(
+            views,
+            ctx,
+            &project,
+            &project_dir,
+            &before,
+            Some(made),
+            apply,
+            message,
+        )?;
         match &value {
             Some(value) => {
                 eprintln!("[integrations.{name}] already has {key} = {value}; nothing to change")
@@ -334,7 +388,16 @@ pub fn run_set(
     manifest.set_integration_setting(name, key, value.clone());
     let landed = settle_manifest(ctx, &project, Some(&manifest), opts);
     let committed = if landed.is_ok() {
-        commit_change(views, ctx, &project, &project_dir, &before, apply, message)
+        commit_change(
+            views,
+            ctx,
+            &project,
+            &project_dir,
+            &before,
+            landed.as_ref().ok(),
+            apply,
+            message,
+        )
     } else {
         Ok(())
     };

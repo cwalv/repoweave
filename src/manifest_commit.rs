@@ -9,6 +9,7 @@ use crate::vcs::{project_vcs, EditKind, Recorded, Staging, Vcs};
 use crate::whose::change::CheckoutAt;
 use crate::whose::facts::Digest;
 use crate::whose::parts::ProjectFiles;
+use crate::whose::tools;
 use crate::workspace::WorkspaceSession;
 use anyhow::Context;
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +25,8 @@ pub(crate) struct MemberCommit<'a> {
     pub(crate) edit_lock: Option<&'a dyn Fn(&mut LockFile)>,
     /// The files of the person's own that this change surfaces.
     pub(crate) surfaced: &'a [String],
+    /// What [`crate::activate::Activated::made`] names, where the tools ran.
+    pub(crate) made: Option<&'a BTreeSet<String>>,
     pub(crate) message: &'a str,
     pub(crate) naming: crate::repin::Naming,
 }
@@ -358,13 +361,20 @@ pub(crate) fn commit(
         let before = before.as_ref().unwrap_or(&manifest);
         let files = ProjectFiles::new(vcs, &session, change.project, before, &manifest);
         let own = own_parts(vcs, views, dir, &files)?;
-        let beside = change.surfaced.iter();
-        let beside = beside.filter(|path| own.iter().all(|own| own.path != **path));
-        let beside: Vec<String> = beside.cloned().collect();
-        taken.extend(own);
+        let made = change.made.cloned().unwrap_or_default();
+        taken.extend(of_tools(vcs, views, change.root, &files, &own, &made)?);
         if manifest.declares_same(&on_disk) {
-            taken.extend(as_they_stand(vcs, views, dir, &files, &beside)?);
+            let (shown, by_tools) = (shown(vcs, views, dir)?, files.by_tools());
+            let beside = change.surfaced.iter().filter(|path| {
+                shown(path)
+                    && !by_tools.contains_key(*path)
+                    && own.iter().all(|own| own.path != **path)
+            });
+            for path in beside {
+                taken.push(Taken::the_file(vcs, files.at(), path)?);
+            }
         }
+        taken.extend(own);
     }
 
     let committed = commit_taken(
@@ -380,23 +390,66 @@ pub(crate) fn commit(
     Ok(committed)
 }
 
-/// The files a tool writes, and those of `beside`, whole as they stand.
-pub(crate) fn as_they_stand(
+/// The files the tools `made` in this run, as they stand, where they were made
+/// from rwv's part as this commit has it: with `own`, or as it was committed.
+/// Says so where one stays out beside a new part.
+pub(crate) fn of_tools(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
-    dir: &Path,
+    root: &Path,
     files: &ProjectFiles<'_>,
-    beside: &[String],
+    own: &[Taken],
+    made: &BTreeSet<String>,
 ) -> anyhow::Result<Vec<Taken>> {
+    let dir = &files.at().0;
     let shown = shown(vcs, views, dir)?;
-    let authored = files.authored().into_iter();
-    let of_tools = authored.filter(|(_, source)| *source == SurfacedSource::WrittenThroughLink);
-    let paths = of_tools.map(|(path, _)| path).chain(beside.iter().cloned());
-    let paths: BTreeSet<String> = paths.filter(|path| shown(path)).collect();
-    paths
-        .into_iter()
-        .map(|path| Taken::the_file(vcs, files.at(), &path))
-        .collect()
+    let go_in = tools::of_tools(vcs, files, root, &|path| made.contains(path))?.go_in;
+    let by_tools = files.by_tools().into_iter();
+    let mut taken = Vec::new();
+    for (path, integration) in by_tools.filter(|(path, _)| shown(path)) {
+        let (mut goes_in, mut edited) = (go_in.contains(&path), Vec::new());
+        let mut new = Vec::new();
+        for shared in files.shared_by(integration) {
+            let own = own.iter().find(|own| own.path == shared);
+            new.extend(own.map(|_| shared));
+            let committed = match own {
+                Some(Taken {
+                    goes_in: GoesIn::Text(text),
+                    ..
+                }) => Some(text.clone()),
+                Some(_) => None,
+                None => {
+                    vcs.untouched()
+                        .recorded(files.at(), shared, None)?
+                        .committed
+                }
+            };
+            let stands = std::fs::read(dir.join(native_relative(shared))).ok();
+            let [committed, stands] = [committed.as_deref(), stands.as_deref()];
+            goes_in &= files.is_same_part(shared, committed, stands)?;
+            if committed.map(Digest::of) != stands.map(Digest::of) {
+                edited.push(shared);
+            }
+        }
+        if !goes_in {
+            let was = vcs.untouched().recorded(files.at(), &path, None)?;
+            if !new.is_empty() && was.committed.is_some() {
+                let new = new.join(", ");
+                eprintln!(
+                    "{path} stays out, so the commit has the old one beside rwv's new part of \
+                     {new}: a build that takes only the committed lock, as with `--locked`, can \
+                     fail until you commit {path} too"
+                );
+            }
+            continue;
+        }
+        if !edited.is_empty() {
+            let edited = edited.join(", ");
+            eprintln!("{path} goes in as made with your uncommitted edit of {edited}");
+        }
+        taken.push(Taken::the_file(vcs, files.at(), &path)?);
+    }
+    Ok(taken)
 }
 
 /// Name what stays uncommitted, but for rwv's own part of a file where nothing

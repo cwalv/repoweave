@@ -418,6 +418,7 @@ fn enter_destination(
                 edit_manifest: Some(&edit_manifest),
                 edit_lock: Some(&edit_lock),
                 surfaced: &[],
+                made: settled.as_ref().ok(),
                 message: &message("from", repos, &sides.from, "added"),
                 naming: crate::repin::Naming::Unnamed,
             },
@@ -427,7 +428,7 @@ fn enter_destination(
         })?;
         crate::test_pause::point("member-move-entered");
     }
-    settled
+    settled.map(drop)
 }
 
 fn leave_source(
@@ -492,6 +493,7 @@ fn leave_source(
                 edit_manifest: Some(&edit_manifest),
                 edit_lock: Some(&edit_lock),
                 surfaced: &[],
+                made: settled.as_ref().ok(),
                 message: &message("to", &pending, &sides.to, "removed"),
                 naming: crate::repin::Naming::Unnamed,
             },
@@ -501,5 +503,5 @@ fn leave_source(
         })?;
         crate::test_pause::point("member-move-left");
     }
-    settled
+    settled.map(drop)
 }

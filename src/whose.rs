@@ -23,6 +23,7 @@ pub mod removal;
 mod repositories;
 pub(crate) mod said;
 pub mod stores;
+pub(crate) mod tools;
 pub mod weave;
 
 use crate::vcs::{CommitId, HeldAlone, RawRefName, RestorePointMark, StoppedKind};

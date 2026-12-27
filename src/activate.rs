@@ -61,6 +61,7 @@ use crate::whose::change::{Region, RegionAt};
 use crate::whose::notes;
 use crate::whose::parts::ProjectFiles;
 use crate::whose::regions::{self, PartLeft};
+use crate::whose::tools::{of_tools, OfTools};
 use crate::workspace::{
     manifest_placements, observe_root, project_dir, project_rel_dir, strip_projects_prefix,
     Checkout, RootObservation, WorkspaceContext, WorkspaceSession, PROJECTS_DIR,
@@ -332,7 +333,7 @@ pub(crate) fn told_from_a_persons(
         let source = issue.source.to_string();
         let of_it = left.iter().find(|left| {
             let part = crate::path_spelling::native_relative(left.path());
-            left.integration() == source && drifted(&issue).is_some_and(|file| file.ends_with(part))
+            left.integration() == source && drifted(&issue) == Some(&files.at().0.join(part))
         });
         match of_it {
             Some(left) => Issue {
@@ -1171,7 +1172,19 @@ fn activate_at(
     skip: Option<HookSkip>,
     mode: ActivationMode,
 ) -> anyhow::Result<Vec<SkippedEffect>> {
-    activate_in_phases(root, project, skip, mode).map_err(ActivationFailure::into_error)
+    let activated = activate_in_phases(root, project, skip, mode);
+    activated
+        .map(|activated| activated.skipped)
+        .map_err(ActivationFailure::into_error)
+}
+
+/// What an activation did beside writing the integrations' files.
+#[derive(Debug, Default)]
+pub(crate) struct Activated {
+    pub(crate) skipped: Vec<SkippedEffect>,
+    /// The files a tool wrote in this run where they stood as committed or as
+    /// rwv last wrote them.
+    pub(crate) made: BTreeSet<String>,
 }
 
 /// How far an activation got before it failed, which is what decides whether
@@ -1203,7 +1216,7 @@ pub(crate) fn activate_intent_for(
     project: &ProjectName,
     ctx: &WorkspaceContext,
     opts: ActivateOptions,
-) -> Result<Vec<SkippedEffect>, ActivationFailure> {
+) -> Result<Activated, ActivationFailure> {
     match &ctx.checkout {
         Checkout::Workweave { dir, .. } => workweave_intent(project, dir.as_path()),
         Checkout::Primary { .. } => activate_in_phases(
@@ -1223,7 +1236,7 @@ fn activate_in_phases(
     project: &ProjectName,
     skip: Option<HookSkip>,
     mode: ActivationMode,
-) -> Result<Vec<SkippedEffect>, ActivationFailure> {
+) -> Result<Activated, ActivationFailure> {
     let manifest_path = project_dir(root, project).join(Manifest::FILE_NAME);
     let manifest = Manifest::from_path(&manifest_path).map_err(ActivationFailure::BeforeHooks)?;
 
@@ -1240,6 +1253,21 @@ fn activate_in_phases(
         manifest.workweave.as_ref(),
     );
     let project_vcs = crate::vcs::project_vcs();
+    // Before anything is taken in from the root. A consent settles whose a
+    // changed one is.
+    let is_asked = skip.is_none() && !matches!(mode, ActivationMode::Materialize(Some(_)));
+    let files = ProjectFiles::new(
+        project_vcs.as_ref(),
+        &session,
+        project,
+        &manifest,
+        &manifest,
+    );
+    let before = is_asked.then(|| of_tools(project_vcs.as_ref(), &files, root, &|_| true));
+    let before = before
+        .transpose()
+        .map_err(ActivationFailure::BeforeHooks)?
+        .unwrap_or_default();
 
     let Some(noticed) = author_and_surface(
         project_vcs.as_ref(),
@@ -1255,7 +1283,10 @@ fn activate_in_phases(
     else {
         let skipped = SkippedEffect::not_presented(project).to_vec();
         skipped.iter().for_each(SkippedEffect::report);
-        return Ok(skipped);
+        return Ok(Activated {
+            skipped,
+            ..Activated::default()
+        });
     };
     let hooks = run_hooks(
         project_vcs.as_ref(),
@@ -1265,6 +1296,7 @@ fn activate_in_phases(
         skip,
         mode,
         &noticed,
+        &before,
     );
     match mode {
         ActivationMode::Context | ActivationMode::Materialize(_) => {
@@ -1438,6 +1470,7 @@ fn fit_to_host(
 /// symlinked package.json). Suppressed by `--no-materialize` for fast
 /// context-switches; the user can run install commands directly when they need
 /// them.
+#[allow(clippy::too_many_arguments)]
 fn run_hooks(
     project_vcs: &dyn Vcs,
     integrations: &[&dyn Integration],
@@ -1446,8 +1479,9 @@ fn run_hooks(
     skip: Option<HookSkip>,
     mode: ActivationMode,
     noticed: &[String],
-) -> anyhow::Result<Vec<SkippedEffect>> {
-    let mut skipped = Vec::new();
+    before: &OfTools,
+) -> anyhow::Result<Activated> {
+    let (mut skipped, mut made) = (Vec::new(), BTreeSet::new());
     let permit = match skip {
         None => permit_hooks(integrations, manifest, ctx_base)?,
         Some(_) => None,
@@ -1458,15 +1492,16 @@ fn run_hooks(
             ctx_base.project(),
             ctx_base.workspace_root(),
         )?;
-        let own_window = notes::Window::open(ProjectFiles::new(
-            project_vcs,
-            ctx_base.session(),
-            ctx_base.project(),
-            manifest,
-            manifest,
-        ))?;
+        let (session, project) = (ctx_base.session(), ctx_base.project());
+        let files = || ProjectFiles::new(project_vcs, session, project, manifest, manifest);
+        let own_window = notes::Window::open(files())?;
         let hooks = run_activate_hooks(permit, integrations, manifest, ctx_base);
-        own_window.close()?;
+        own_window.close_beside(&before.held)?;
+        for (path, integration) in files().by_tools() {
+            if hooks.ran.contains(integration) && before.go_in.contains(&path) {
+                made.insert(path);
+            }
+        }
         hooks.skipped.iter().for_each(SkippedEffect::report);
         skipped.extend(hooks.skipped);
         let outcome = match mode {
@@ -1518,7 +1553,7 @@ fn run_hooks(
         skipped.push(hooks);
     }
 
-    Ok(skipped)
+    Ok(Activated { skipped, made })
 }
 
 /// Proof that the install hooks may run: no arrived drift is unsettled, and
@@ -2020,7 +2055,7 @@ pub(crate) fn activate_workweave(
     project: &ProjectName,
     workweave_dir: &Path,
     opts: ActivateOptions,
-) -> Result<Vec<SkippedEffect>, ActivationFailure> {
+) -> Result<Activated, ActivationFailure> {
     activate_in_phases(
         workweave_dir,
         project,
@@ -2044,7 +2079,10 @@ pub fn activate_workweave_intent(
     project: &ProjectName,
     workweave_dir: &Path,
 ) -> anyhow::Result<Vec<SkippedEffect>> {
-    workweave_intent(project, workweave_dir).map_err(ActivationFailure::into_error)
+    let activated = workweave_intent(project, workweave_dir);
+    activated
+        .map(|activated| activated.skipped)
+        .map_err(ActivationFailure::into_error)
 }
 
 /// Author the files the project's integrations own that the checkout at
@@ -2086,7 +2124,7 @@ pub(crate) fn author_what_the_branch_lacks(
 fn workweave_intent(
     project: &ProjectName,
     workweave_dir: &Path,
-) -> Result<Vec<SkippedEffect>, ActivationFailure> {
+) -> Result<Activated, ActivationFailure> {
     activate_in_phases(
         workweave_dir,
         project,

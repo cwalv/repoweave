@@ -736,12 +736,10 @@ fn update_for_project(
     // bails above if any member is missing or failed to advance; a filtered one
     // proves nothing about the repos it skipped, so it leaves the managed files
     // alone and `rwv doctor --fix` remains the repair path.
-    let skipped = if filter.is_empty() {
-        let skipped = match workweave_dir {
-            Some(dir) => crate::activate::activate_workweave_intent(project_name, dir),
-            None => crate::activate::activate_intent_with_options(project_name, ctx, opts),
-        }
-        .context("failed to regenerate integration content after update")?;
+    let activated = if filter.is_empty() {
+        let activated = crate::activate::activate_intent_for(project_name, ctx, opts)
+            .map_err(crate::activate::ActivationFailure::into_error)
+            .context("failed to regenerate integration content after update")?;
 
         // Report at the moment of causation. Advancing members can raise what
         // they require above a go.work go-line (or any other
@@ -761,19 +759,22 @@ fn update_for_project(
         {
             eprintln!("{}", issue.line());
         }
-        skipped
+        activated
     } else {
         let skipped = crate::skipped::SkippedEffect::narrowed().to_vec();
         skipped
             .iter()
             .for_each(crate::skipped::SkippedEffect::report);
-        skipped
+        crate::activate::Activated {
+            skipped,
+            ..Default::default()
+        }
     };
 
     // The regenerated content and the lock that records the tips it was
     // derived from are one change: commit them together, after authoring.
     if let Some(pending) = &pending_commit {
-        lock::commit_project_lock(views, pending, filter.is_empty())
+        lock::commit_project_lock(views, pending, filter.is_empty().then_some(&activated.made))
             .context("failed to commit lock after update")?;
     }
 
@@ -789,7 +790,7 @@ fn update_for_project(
             repos: json_records,
             placements,
             resolution: Some(ctx.resolution()),
-            skipped,
+            skipped: activated.skipped,
             left_pins: relocked.left.iter().map(LeftPinOutput::of).collect(),
         };
         let out =

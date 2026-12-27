@@ -105,6 +105,7 @@ pub fn run(ctx: &WorkspaceContext, carried: Carried, paths: Vec<String>) -> anyh
             edit_manifest: Some(&edit),
             edit_lock: None,
             surfaced: &[],
+            made: None,
             message: &format!(
                 "{verb} {}\n\n  - workweave: {key} {} -> {}",
                 paths.join(" "),

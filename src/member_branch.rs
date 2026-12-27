@@ -864,7 +864,7 @@ pub(crate) fn apply_entries(
         }
     }
     let touches_lock = steps.iter().any(|step| step.pin.is_some());
-    crate::add_remove::settle_manifest_and_lock(
+    let made = crate::add_remove::settle_manifest_and_lock(
         ctx,
         &loaded.project,
         Some(&manifest),
@@ -945,6 +945,7 @@ pub(crate) fn apply_entries(
             edit_manifest: Some(&edit_manifest),
             edit_lock: touches_lock.then_some(&edit_lock as &dyn Fn(&mut LockFile)),
             surfaced: &[],
+            made: Some(&made),
             message: &format!("{verb}: set member branches\n{listing}"),
             naming: crate::repin::Naming::by_name(
                 verb,
@@ -1147,7 +1148,7 @@ pub(crate) fn set_branch_as(
             );
         }
     }
-    crate::add_remove::settle_manifest_and_lock(
+    let made = crate::add_remove::settle_manifest_and_lock(
         ctx,
         &loaded.project,
         Some(&manifest),
@@ -1226,6 +1227,7 @@ pub(crate) fn set_branch_as(
             edit_manifest: Some(&edit_manifest),
             edit_lock: touches_lock.then_some(&edit_lock as &dyn Fn(&mut LockFile)),
             surfaced: &[],
+            made: Some(&made),
             message: &format!(
                 "{verb} {member} {branch_now}\n\n  - {member}: branch {branch_was} -> {branch_now}"
             ),
