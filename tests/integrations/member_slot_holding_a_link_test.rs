@@ -221,7 +221,7 @@ fn drift_records(seat: &Path) -> Vec<(String, String)> {
 }
 
 #[test]
-fn a_member_path_holding_a_link_is_reported_missing_and_doctor_fix_makes_the_checkout() {
+fn a_link_at_a_member_path_stays_and_once_moved_away_update_makes_the_checkout() {
     let tmp = common::tempdir().unwrap();
     let weave = unmigrated_weave(tmp.path());
     let linked_before = canonical_state(&weave.linked_canonical);
@@ -231,8 +231,8 @@ fn a_member_path_holding_a_link_is_reported_missing_and_doctor_fix_makes_the_che
     assert_eq!(
         before,
         vec![
-            (DANGLING_PATH.to_owned(), "missing".to_owned()),
-            (LINKED_PATH.to_owned(), "missing".to_owned()),
+            (DANGLING_PATH.to_owned(), "link-in-place".to_owned()),
+            (LINKED_PATH.to_owned(), "link-in-place".to_owned()),
         ],
         "a link holds no checkout, whether it resolves or dangles"
     );
@@ -246,36 +246,36 @@ fn a_member_path_holding_a_link_is_reported_missing_and_doctor_fix_makes_the_che
         "a link is not a second store"
     );
 
-    let out = rwv()
-        .args(["doctor", "--fix"])
-        .current_dir(&weave.seat)
-        .output()
-        .unwrap();
-    let said = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    for (path, target) in [
+    let links = [
         (LINKED_PATH, &weave.linked_canonical),
         (DANGLING_PATH, &weave.moved_from),
-    ] {
-        let line = format!(
-            "{}: removed a link to {}; creating the checkout in its place",
-            weave
-                .seat
-                .join(repoweave::path_spelling::native_relative(path))
-                .display(),
-            target.display()
-        );
-        assert!(said.contains(&line), "missing `{line}` in:\n{said}");
+    ];
+    let run = |args: &[&str], code: i32| {
+        let out = rwv()
+            .args(args)
+            .current_dir(&weave.seat)
+            .output()
+            .unwrap();
+        let said = common::cli::describe(&out);
+        assert_eq!(out.status.code(), Some(code), "{said}");
+        said
+    };
+    for (args, code) in [(&["doctor", "--fix"][..], 1), (&["update"], 3)] {
+        let said = run(args, code);
+        for (path, target) in links {
+            let slot = common::under(&weave.seat, path);
+            assert_eq!(&std::fs::read_link(&slot).unwrap(), target, "{said}");
+            assert!(said.contains(&slot.display().to_string()), "{said}");
+        }
+        let settled = canonical_state(&weave.linked_canonical);
+        assert_eq!(settled, linked_before, "{said}");
     }
-    assert!(
-        out.status.success(),
-        "doctor --fix must make the checkouts; stdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let line = common::advised_command(&run(&["doctor"], 1), "rwv update");
+    for (path, _) in links {
+        std::fs::remove_file(common::under(&weave.seat, path)).unwrap();
+    }
+    let out = common::run_advised(&line, &weave.seat);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
 
     assert_worktree_at(
         &weave.seat.join(LINKED_PATH),

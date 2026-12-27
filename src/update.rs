@@ -615,14 +615,15 @@ fn update_members_for(
         ),
         Checkout::Primary { .. } => Ok(Made::default()),
     };
-    let left = created.as_ref().is_ok_and(|made| made.left);
+    let left = created.as_ref().is_ok_and(|made| !made.left.is_empty());
     let aligned = match &created {
-        Ok(_) => align_checkouts(
+        Ok(made) => align_checkouts(
             views,
             ctx,
             &aligner,
             &project_dir,
             selection,
+            &made.left,
             jobs,
             output,
             flavor.verb,
@@ -756,16 +757,17 @@ fn sole_unselected_project(ctx: &WorkspaceContext) -> Option<crate::manifest::Pr
 #[derive(Default)]
 struct Made {
     any: bool,
-    /// Whether one is not made, because its clone's record of a gone one stays.
-    left: bool,
+    /// The slots left without one, since what stands there stays, or the
+    /// clone's record of a gone one.
+    left: Vec<PathBuf>,
 }
 
 /// Give the workweave the worktree of each member it lacks — nothing at the
-/// slot while its `rwv.lock` pins the member, a symlink, or a checkout whose
+/// slot while its `rwv.lock` pins the member, or a checkout whose
 /// link dangles — through [`crate::workweave::materialize_member`], once the
-/// canonical clones hold the pinned revisions. A symlinked member the lock does not pin starts at
-/// the canonical clone's HEAD, which is what the link showed. How each one's
-/// files were placed is added to `placements` for the envelope.
+/// canonical clones hold the pinned revisions. What else stands at a slot is
+/// left, and named. How each one's files were placed is added to `placements`
+/// for the envelope.
 #[allow(clippy::too_many_arguments)]
 fn materialize_workweave_members(
     views: &crate::views::Views,
@@ -793,12 +795,19 @@ fn materialize_workweave_members(
             continue;
         }
         let slot = ctx.active_path().join(repo_path.as_path());
-        if !slot.is_symlink() && !crate::workweave::is_dangling_link(&slot) && slot.exists() {
+        let home = ctx.primary_path().join(repo_path.as_path());
+        let vcs = vcs_for(entry.vcs_type);
+        if let Some(why) = crate::workweave::stand_in(vcs.as_ref(), views, &slot, &home) {
+            eprintln!("rwv {verb}: left without a checkout: {repo_path}: {why}");
+            made.left.push(slot);
+            continue;
+        }
+        if !crate::workweave::is_dangling_link(&slot) && slot.exists() {
             if crate::workweave::scan_uninitialized_submodules(&slot).is_empty() {
                 continue;
             }
             crate::workweave::populate_member_submodules(
-                vcs_for(entry.vcs_type).as_ref(),
+                vcs.as_ref(),
                 views,
                 &slot,
                 repo_path,
@@ -808,7 +817,6 @@ fn materialize_workweave_members(
             );
             continue;
         }
-        let vcs = vcs_for(entry.vcs_type);
         let start = match lock.as_ref().and_then(|lock| lock.get_entry(repo_path)) {
             Some(pin) => pin.version.as_str().to_owned(),
             None => continue,
@@ -817,7 +825,7 @@ fn materialize_workweave_members(
             ctx.active_path(),
             crate::op_state::LinkedWrite {
                 repo: crate::manifest::RepoKey::Member(repo_path.clone()),
-                store: ctx.primary_path().join(repo_path.as_path()),
+                store: home,
                 dir: slot.clone(),
                 kind: crate::op_state::LinkedKind::Create,
                 done: false,
@@ -859,7 +867,7 @@ fn materialize_workweave_members(
                 }
             }
             Err(e) if crate::gone_record::stays(&e) => {
-                made.left = true;
+                made.left.push(slot);
                 eprintln!("rwv {verb}: left without a checkout: {e:#}");
             }
             Err(e) => {
@@ -1208,6 +1216,7 @@ fn align_checkouts(
     aligner: &Aligner,
     project_dir: &Path,
     selection: &MemberSelection,
+    left_alone: &[PathBuf],
     jobs: usize,
     output: OutputMode,
     verb: &str,
@@ -1230,7 +1239,8 @@ fn align_checkouts(
                 ctx.active_path().join(rp.as_path()),
             )
         })
-        .filter(|(_, _, _, dir)| dir.exists() && !crate::workweave::is_dangling_link(dir))
+        .filter(|(_, _, _, dir)| dir.exists() && !left_alone.contains(dir))
+        .filter(|(_, _, _, dir)| !crate::workweave::is_dangling_link(dir))
         .collect();
     let results = run_in_parallel(&items, jobs, |_idx, (rp, entry, vcs, dir)| {
         let member = Member {

@@ -150,6 +150,7 @@ pub fn case_token(v: &CheckViolation) -> String {
         CheckViolation::WorkweaveDrift { kind, .. } => match kind {
             DriftKind::Missing => "workweave-drift/missing".into(),
             DriftKind::MissingUnfetched => "workweave-drift/missing-unfetched".into(),
+            DriftKind::LinkInPlace => "workweave-drift/link-in-place".into(),
             DriftKind::Extra => "workweave-drift/extra".into(),
             DriftKind::DanglingLink => "workweave-drift/dangling-link".into(),
             DriftKind::DanglingLinkUnfetched => "workweave-drift/dangling-link-unfetched".into(),
@@ -468,6 +469,12 @@ pub fn corpus() -> Vec<CheckViolation> {
         CheckViolation::WorkweaveDrift {
             workweave: Some(workweave()),
             kind: DriftKind::Extra,
+            repo: repo(),
+            dir: path("/ws/github/o/r"),
+        },
+        CheckViolation::WorkweaveDrift {
+            workweave: Some(workweave()),
+            kind: DriftKind::LinkInPlace,
             repo: repo(),
             dir: path("/ws/github/o/r"),
         },

@@ -20,7 +20,7 @@ canonical clone: an `owned` or `fork` member on the workweave's ephemeral
 branch, a `dependency` or `reference` member detached at the revision the
 workweave's lock pins. In the primary, a member is the canonical clone itself.
 There is no second shape. A symlink at a member
-slot is not a member checkout of any kind, and is refused or repaired (§8).
+slot is not a member checkout of any kind, and is left and named (§8).
 `rwv workweave create --worktree-references`, which once asked for
 a worktree where the default was a symlink, exits 2 saying every member is now
 a worktree.
@@ -378,13 +378,14 @@ lands; other workspaces follow when they sync.
 
 ## 8. Repairing a member slot
 
-A link at a member slot holds no checkout. `rwv doctor` reports it as
-`workweave-drift` `missing` (or `missing-unfetched`, when the canonical clone
-lacks the pinned revision), not as `standalone-in-workweave`: the clone-topology
-scan skips a slot that is a link, which would otherwise read as the canonical
-store. `materialize_member` removes the link before it makes the worktree, so
-`rwv doctor --fix` and `rwv update` in the workweave place the checkout; what
-the link pointed at is never touched. The slot of a member the workweave's
+A link at a member slot holds no checkout, and it is the operator's. `rwv doctor`
+reports it as `workweave-drift` `link-in-place`, not as `standalone-in-workweave`: the
+clone-topology scan skips a slot that is a link, which would otherwise read as the
+canonical store. `stand_in` in `src/workweave.rs` is the one question every verb asks
+of a slot: a link, a full clone and a checkout of another clone are left as they
+are, and nothing is written behind them. `rwv update`, `rwv switch` and `rwv member add`
+go on without that member and end with 3; `Aligner` refuses for a verb that has to move
+it. An empty slot of a member the workweave's
 `rwv.lock` does not pin has no finding.
 
 - **Relink.** `materialize_member` is also the repair for a member whose

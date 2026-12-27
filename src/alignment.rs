@@ -587,6 +587,7 @@ pub fn record(
 pub struct Accounting {
     declarations: crate::declarations::LiveDeclarations,
     recorded: BTreeSet<String>,
+    primary: Option<PathBuf>,
 }
 
 pub use crate::declarations::RecordedHistory;
@@ -638,6 +639,7 @@ impl Accounting {
                 views, primary, projects,
             )?,
             recorded,
+            primary: Some(primary.to_path_buf()),
         })
     }
 
@@ -1213,6 +1215,27 @@ impl Aligner {
         }
     }
 
+    /// [`crate::workweave::stand_in`] for the member, `None` in the primary.
+    pub(crate) fn stand_in(&self, views: &crate::views::Views, m: &Member<'_>) -> Option<String> {
+        use crate::path_spelling::CanonicalPath;
+        let primary = self.accounting.primary.as_deref();
+        let primary = primary.filter(|at| CanonicalPath::of(at) != CanonicalPath::of(&self.root));
+        let home = primary?.join(m.path.as_path());
+        crate::workweave::stand_in(m.vcs, views, m.dir, &home)
+    }
+
+    fn refuse_stand_in(
+        &self,
+        views: &crate::views::Views,
+        m: &Member<'_>,
+        repo: &dyn std::fmt::Display,
+    ) -> anyhow::Result<()> {
+        if let Some(why) = self.stand_in(views, m) {
+            crate::refuse!(RefusalKind::StandaloneInWorkweave, "{repo}: {why}");
+        }
+        Ok(())
+    }
+
     pub fn is_detached_workspace(&self) -> bool {
         self.mode == Mode::Detached && self.standing == ProjectStanding::Aligned
     }
@@ -1511,6 +1534,7 @@ impl Aligner {
         plan: &Plan,
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<Applied> {
+        self.refuse_stand_in(views, m, repo)?;
         if views.at_rest(m.vcs, m.dir)?.is_none() {
             views.finish_own_in(m.vcs, m.dir, crate::vcs::Operation::Switch)?;
         }
@@ -1622,6 +1646,7 @@ impl Aligner {
         plan: &Plan,
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<Vec<Judged>> {
+        self.refuse_stand_in(views, m, repo)?;
         let at = JudgedCheckout::here(repo, m.dir);
         let to = Self::destination(views, m, plan)?;
         let on_the_way = |to: &ResolvedRevisionId| {
@@ -1714,6 +1739,7 @@ impl Aligner {
         repo: &dyn std::fmt::Display,
         workspace: Option<&Path>,
     ) -> anyhow::Result<Option<Judged>> {
+        self.refuse_stand_in(views, m, repo)?;
         if matches!(plan.target, Target::AsFound) || self.is_aligned(views, m, plan)? {
             return Ok(None);
         }
@@ -2009,7 +2035,7 @@ impl Aligner {
         lock: Option<&LockFile>,
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<Vec<Judged>> {
-        if views.checkout(m.vcs, m.dir)?.carry_holds() {
+        if self.stand_in(views, m).is_some() || views.checkout(m.vcs, m.dir)?.carry_holds() {
             return Ok(Vec::new());
         }
         let plan = self.plan(views, m, lock)?;

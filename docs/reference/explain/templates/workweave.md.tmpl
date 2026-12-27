@@ -11,8 +11,8 @@ checked out detached at its pin. A `reference` repo's tracked files carry no wri
 bit, here and in the primary: every verb that writes or moves a member's files
 settles them for its role, and `rwv doctor` reports a member whose files
 disagree (`rwv explain member-permissions`). A symlink at a member's slot counts as
-no checkout (`rwv explain workweave-drift`): `rwv update` or `rwv doctor --fix`
-replaces it with a worktree and never touches what it pointed at. Each
+no checkout (`rwv explain workweave-drift`) and stays: once you have moved it away,
+`rwv update` or `rwv doctor --fix` makes the worktree. Each
 workweave is fully
 self-describing: it carries `.rwv-workweave`, recording the primary weave,
 project, and parent workspace. That marker is a workweave root's only

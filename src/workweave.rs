@@ -1706,9 +1706,8 @@ impl Materialized {
 }
 
 /// Give the workweave at `workweave_dir` the workspace it lacks for
-/// `repo_path`: nothing at the slot, a symlink there (unlinked first; what it
-/// pointed at is never touched), or a checkout whose link to the canonical
-/// clone under `primary_root` dangles.
+/// `repo_path`: nothing at the slot, or a checkout whose link to the canonical
+/// clone under `primary_root` dangles. A symlink at the slot stays, and refuses.
 ///
 /// What the canonical clone still holds decides how, and no ref is moved or
 /// deleted to get there:
@@ -1721,8 +1720,6 @@ impl Materialized {
 /// A registration that does not bring the checkout back is dropped first, what
 /// only it holds kept in restore points, unless [`crate::gone_record`] says that
 /// it stays. A dangling checkout keeps its files: they are registered in place.
-/// A link standing at the slot holds no checkout: it is removed first, and
-/// what it points at is left as it is.
 ///
 /// With [`BranchPolicy::Fresh`] a surviving branch is not attached: the
 /// worktree must stand at `start`, so a branch standing elsewhere is refused
@@ -1753,16 +1750,8 @@ pub(crate) fn materialize_member(
         );
     }
     let dest = workweave_dir.join(repo_path.as_path());
-    if dest.is_symlink() {
-        let target = std::fs::read_link(&dest)
-            .map(|t| t.display().to_string())
-            .unwrap_or_else(|_| "an unreadable target".to_owned());
-        crate::symlink::remove(&dest)
-            .with_context(|| format!("failed to remove the link at {}", dest.display()))?;
-        eprintln!(
-            "{}: removed a link to {target}; creating the checkout in its place",
-            dest.display()
-        );
+    if let Some(why) = stand_in(vcs, views, &dest, &canonical) {
+        crate::refuse!(RefusalKind::WorkweaveDrift, "{repo_path}: {why}");
     }
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)
@@ -1899,6 +1888,52 @@ fn attach_in_place(
 /// elsewhere.
 pub(crate) fn is_own_store(store: &Path, checkout: &Path) -> bool {
     CanonicalPath::of(store) == CanonicalPath::of(&crate::git::store_path_in(checkout))
+}
+
+/// The store behind `slot`, a member's place in a workweave, where it is not the
+/// one of the member's clone at `home`: a clone stands there, or a checkout of
+/// another one, and nothing of rwv's is written in either.
+pub(crate) fn anothers_store(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    slot: &Path,
+    home: &Path,
+) -> Result<Option<PathBuf>, VcsError> {
+    let store = views.store_handle(vcs, slot)?;
+    let store = store.shared_dir().to_path_buf();
+    Ok((!is_own_store(&store, home)).then_some(store))
+}
+
+/// What stands at `slot`, a member's place in a workweave, where the checkout of
+/// the member's clone at `home` belongs, and the way on. rwv leaves it as it is
+/// and writes nothing behind it. A slot that doesn't read is not one of these.
+pub(crate) fn stand_in(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    slot: &Path,
+    home: &Path,
+) -> Option<String> {
+    let mut linked = String::new();
+    let what = if slot.is_symlink() {
+        let to = std::fs::read_link(slot).ok();
+        let to = to.map_or_else(|| "somewhere".to_owned(), |to| to.display().to_string());
+        format!("a link to {to}")
+    } else {
+        let store = anothers_store(vcs, views, slot, home).ok()??;
+        match is_own_store(&store, slot) {
+            true => {
+                linked = links_again(&linked_to(vcs, views, slot).unwrap_or_default());
+                "a full clone".to_owned()
+            }
+            false => format!("a checkout of another clone, {},", store.display()),
+        }
+    };
+    Some(format!(
+        "{what} stands at {}, where its checkout goes, and rwv leaves it as it is; move it out \
+         of the workweave, then run `{}`, which makes the checkout{linked}",
+        slot.display(),
+        crate::workspace::rwv_line_for(slot, "update"),
+    ))
 }
 
 /// The checkouts that stand linked to `clone`, as its own records spell them.

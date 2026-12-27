@@ -294,28 +294,6 @@ fn missing_unfetched_advice_followed_from_the_workweave_clears_it() {
 }
 
 #[test]
-fn missing_unfetched_advice_followed_from_the_workweave_clears_it_over_a_link() {
-    let tmp = common::tempdir().unwrap();
-    let (weave, seat) = make_weave(tmp.path());
-    let (cloned, pin) = add_a_member_pinned_past_its_canonical_clone(&weave, &seat);
-    let canonical = weave.primary.join(LATE_PATH);
-    repoweave::symlink::create(
-        &canonical,
-        &seat.join(LATE_PATH),
-        repoweave::symlink::LinkTarget::Directory,
-    )
-    .unwrap();
-
-    assert_advice_clears(
-        &seat,
-        "workweave-drift/missing-unfetched",
-        &canonical,
-        &cloned,
-        &pin,
-    );
-}
-
-#[test]
 fn a_canonical_clone_update_creates_from_a_workweave_is_born_at_the_primarys_pin() {
     let tmp = common::tempdir().unwrap();
     let (weave, seat) = make_weave(tmp.path());

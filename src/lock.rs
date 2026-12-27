@@ -832,6 +832,8 @@ fn judge_member(
     };
     if let Some(off) = branch_tip
         .is_none()
+        .then(|| aligner.stand_in(views, &member))
+        .is_some_and(|standing| standing.is_none())
         .then(|| aligner.refusal(views, &member, placed.as_ref().unwrap_or(&plan), path))
         .transpose()?
         .flatten()

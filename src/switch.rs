@@ -325,6 +325,9 @@ fn judge_members(
         if !views.handle(vcs.as_ref(), &dir).is_ok() {
             continue;
         }
+        if aligner.stand_in(views, &member).is_some() {
+            continue;
+        }
         let plan = aligner.plan(views, &member, lock)?;
         aligner.refuse_claimed(views, &member, &plan)?;
         for judged in aligner.blocked(views, &member, &plan, path)? {

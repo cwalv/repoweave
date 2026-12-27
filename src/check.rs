@@ -929,7 +929,9 @@ impl CheckViolation {
             },
             CheckViolation::WorkweaveDrift { kind, .. } => match kind {
                 DriftKind::Missing | DriftKind::DanglingLink => Auto,
-                DriftKind::MissingUnfetched | DriftKind::Extra => ReportOnly,
+                DriftKind::MissingUnfetched | DriftKind::LinkInPlace | DriftKind::Extra => {
+                    ReportOnly
+                }
                 DriftKind::DanglingLinkUnfetched => Consented("--abandon-lost-pins"),
             },
             CheckViolation::RecordDrift { kind, .. } => match kind {
@@ -1062,6 +1064,7 @@ impl CheckViolation {
                 DriftKind::Extra => Warning,
                 DriftKind::Missing
                 | DriftKind::MissingUnfetched
+                | DriftKind::LinkInPlace
                 | DriftKind::DanglingLink
                 | DriftKind::DanglingLinkUnfetched => Error,
             },
@@ -1600,13 +1603,13 @@ pub enum PermissionsKind {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum DriftKind {
-    /// No checkout at the slot (nothing, or a link), and the canonical clone
-    /// holds the pinned revision.
+    /// Nothing at the slot, and the canonical clone holds the pinned revision.
     Missing,
-    /// No checkout at the slot (nothing, or a link), and the canonical clone
-    /// does not hold the pinned
+    /// Nothing at the slot, and the canonical clone does not hold the pinned
     /// revision, or is not on disk.
     MissingUnfetched,
+    /// A link at the slot, whatever it leads to.
+    LinkInPlace,
     /// A checkout exists for a path `rwv.lock` names and the manifest does
     /// not: a member removed by hand from `rwv.toml`.
     Extra,
@@ -6109,7 +6112,7 @@ fn scan_clone_topology(
 
             // Reached through a link, the slot reads as the canonical store
             // itself and would classify as `StandaloneInWorkweave`; the link
-            // holds no checkout and is reported as a missing one.
+            // holds no checkout and is reported as a link.
             if ww_checkout.is_symlink() {
                 continue;
             }
@@ -6137,7 +6140,7 @@ fn scan_clone_topology(
             }
 
             let vcs = backends.at(&ww_checkout);
-            let store = anothers_store(&*vcs, views, &ww_checkout, &canonical_slot);
+            let store = crate::workweave::anothers_store(&*vcs, views, &ww_checkout, &canonical_slot);
             let Ok(Some(store)) = store else {
                 continue;
             };
@@ -6200,20 +6203,6 @@ fn scan_clone_topology(
     }
 
     violations
-}
-
-/// The store behind `slot`, a member's place in a workweave, where it is not the
-/// one of the member's clone at `home`: a clone stands there, or a checkout of
-/// another one, and nothing of rwv's is written in either.
-fn anothers_store(
-    vcs: &dyn crate::vcs::Vcs,
-    views: &crate::views::Views,
-    slot: &Path,
-    home: &Path,
-) -> Result<Option<PathBuf>, crate::vcs::VcsError> {
-    let store = views.store_handle(vcs, slot)?;
-    let store = store.shared_dir().to_path_buf();
-    Ok((!crate::workweave::is_own_store(&store, home)).then_some(store))
 }
 
 /// Scan every workspace's member checkouts against where the workspace's
@@ -6351,15 +6340,6 @@ fn scan_workspace_alignment(
         {
             continue;
         }
-        let standalone = workspace != ws_root
-            && views
-                .store_handle(&*member_vcs, &dir)
-                .ok()
-                .map(|store| store.shared_dir().to_path_buf())
-                .is_some_and(|store| crate::workweave::is_own_store(&store, &dir));
-        if standalone {
-            continue;
-        }
         let member = Member {
             path: repo_path,
             entry,
@@ -6438,7 +6418,7 @@ fn scan_uninitialized_submodules_in_workweaves(
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
             let home = ctx.primary_path().join(repo_path.as_path());
             if empty_paths.is_empty()
-                || matches!(anothers_store(&*vcs, views, &worktree, &home), Ok(Some(_)))
+                || crate::workweave::stand_in(&*vcs, views, &worktree, &home).is_some()
             {
                 continue;
             }
@@ -6517,7 +6497,7 @@ fn repair_uninitialized_submodules(
             if entry.recurse_submodules == crate::manifest::SubmoduleRecursion::Skip
                 || !member.is_dir()
                 || crate::workweave::scan_uninitialized_submodules(&member).is_empty()
-                || !matches!(anothers_store(&*vcs, views, &member, &home), Ok(None))
+                || crate::workweave::stand_in(&*vcs, views, &member, &home).is_some()
             {
                 continue;
             }
@@ -6605,7 +6585,7 @@ struct MemberSlot {
 
 /// Every member checkout of the primary when doctor runs there, for the
 /// projects in scope, and of each workweave [`workweaves_in_scope`] names. A
-/// slot that is absent, a symlink or [`anothers_store`] is not a checkout. A clone
+/// slot that is absent, a symlink or [another's](crate::workweave::anothers_store) is not a checkout. A clone
 /// several projects of the primary list is counted once.
 fn member_slots(
     views: &crate::views::Views,
@@ -6632,7 +6612,7 @@ fn member_slots(
             }
             let read = match &workweave {
                 None => Ok(()),
-                Some(_) => match anothers_store(&*vcs, views, &checkout, &home) {
+                Some(_) => match crate::workweave::anothers_store(&*vcs, views, &checkout, &home) {
                     Ok(Some(_)) => continue,
                     read => read.map(|_| ()),
                 },
@@ -6992,12 +6972,14 @@ fn repair_member_permissions(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GapSlot {
     Empty,
+    /// A link, which stays.
+    Link,
     DanglingLink,
 }
 
 /// A member of a workweave with no usable worktree there, while the
-/// workweave's `rwv.lock` pins it: nothing at its slot, a symlink, or a
-/// checkout whose link dangles.
+/// workweave's `rwv.lock` pins it: nothing at its slot, or a checkout whose
+/// link dangles; or a link at its slot, pinned or not.
 struct MemberGap {
     workweave: WorkweaveId,
     workweave_dir: PathBuf,
@@ -7019,6 +7001,7 @@ impl MemberGap {
         let kind = match (self.slot, self.local) {
             (GapSlot::Empty, true) => DriftKind::Missing,
             (GapSlot::Empty, false) => DriftKind::MissingUnfetched,
+            (GapSlot::Link, _) => DriftKind::LinkInPlace,
             (GapSlot::DanglingLink, true) => DriftKind::DanglingLink,
             (GapSlot::DanglingLink, false) => DriftKind::DanglingLinkUnfetched,
         };
@@ -7035,10 +7018,6 @@ impl MemberGap {
 /// in, or, from the primary, each registered workweave of a project in scope.
 /// A workweave no registry entry names has no name to mint its branch from;
 /// the tree-integrity scan reports it.
-///
-/// A symlinked member the lock does not pin still counts, at the revision the
-/// link showed — the canonical clone's HEAD: every verb refuses while the link
-/// stands, `rwv lock` included, so it cannot wait for a pin.
 fn scan_member_gaps(
     views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
@@ -7063,7 +7042,7 @@ fn scan_gaps(
         for (repo, entry) in loaded.manifest.iter_entries() {
             let slot_path = workweave_dir.join(repo.as_path());
             let slot = if slot_path.is_symlink() {
-                GapSlot::Empty
+                GapSlot::Link
             } else if crate::workweave::is_dangling_link(&slot_path) {
                 if !ctx.primary_path().join(repo.as_path()).exists() {
                     continue;
@@ -7082,10 +7061,10 @@ fn scan_gaps(
                 .as_ref()
                 .and_then(|lock| lock.get_entry(repo))
                 .map(|e| e.version.as_str().to_owned());
-            let revision = match pinned {
-                Some(rev) => Some(rev),
-                None => continue,
-            };
+            if pinned.is_none() && slot != GapSlot::Link {
+                continue;
+            }
+            let revision = pinned;
             let local = canonical_is_repo
                 && (revision.as_ref().is_some_and(|rev| {
                     views
@@ -7230,6 +7209,9 @@ fn repair_member_gaps(
     fix_errors: &mut FixErrors,
 ) {
     for gap in scan_member_gaps(views, ctx, project_scope) {
+        if gap.slot == GapSlot::Link {
+            continue;
+        }
         let vcs = crate::vcs::vcs_for(gap.vcs_type);
         let slot = gap.workweave_dir.join(gap.repo.as_path());
         let abandoned = match (gap.local, gap.slot, &abandon_lost_pins) {
@@ -9363,6 +9345,15 @@ impl CheckViolation {
                             seat.line("update")
                         ),
                     ),
+                    DriftKind::LinkInPlace => (
+                        "a link stands in the place of the checkout of",
+                        format!(
+                            ", at {}; rwv leaves it and what it leads to as they are. Move it \
+                             out of the workweave; `{}` then makes the checkout",
+                            dir.display(),
+                            seat.line("update")
+                        ),
+                    ),
                     DriftKind::Extra => (
                         "leftover checkout of",
                         format!(
@@ -9949,9 +9940,8 @@ impl CheckViolation {
                         actual_store_path,
                     } => format!(
                         "clone-topology: workweave checkout of `{repo}` at {} is linked into \
-                             {} instead of the weave canonical {}; cross-DAG merged-checks \
-                             silently answer `no` \
-                             (report-only; repair requires object-store re-parenting)",
+                             {} instead of the weave canonical {}, and rwv leaves it as it is. \
+                             Move it out of the workweave; `{fix}` then puts the checkout there",
                         workspace_path.display(),
                         actual_store_path.display(),
                         expected_store_path.display(),

@@ -29,6 +29,8 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv update` and `rwv member add` in a workweave: 3 where a member stays without its checkout because the clone's record of a deleted one is locked, holds a stopped operation or does not read; it was 1 over a lock, and 0 with the record gone otherwise.
 - `rwv doctor --fix`: 1 while a clone stands in a checkout's place; it was 0 after renaming one that held nothing of its own.
 - `rwv pull` and `rwv update`: 3 where a commit the lock pins doesn't come for a member; it was 0 in the primary, and 1 in a workweave.
+- `rwv update`, `rwv switch`, `rwv branch create` and `rwv member add` in a workweave: 3 where a link, a clone or a checkout of another clone stands in the place of a member's checkout; it was 0, after the link was taken away, or a branch made in that clone.
+- `rwv doctor --fix`: 1 while a link stands in the place of a member's checkout; it was 0 after taking the link away.
 
 **A flag is gone:**
 
@@ -50,7 +52,19 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv doctor --fix --forget-gone-workspace`: over a record locked with `git worktree lock`, one that does not read, and one with commits only a submodule of it has.
 - `rwv abort`, `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift`: over a repository of yours that stands where a file has to go.
 
-**In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by` and `remove` in place of `refusal`, `refused` and `message`. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`.
+**In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by` and `remove` in place of `refusal`, `refused` and `message`. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`.
+
+### Changed: what you put in the place of a member's checkout stays
+
+A link at a member's place in a workweave was taken away by `rwv doctor --fix` and `rwv
+update`, and where it led to something, `rwv member add` took that for the checkout and set
+the write bits of its files. Over a checkout that is linked to another clone, or a clone,
+`rwv update`, `rwv switch` and `rwv branch create` made a branch in that clone and moved what
+stands there onto it. Now all of these leave it as it is, write nothing behind it, name it with
+what to do, and go on with the other members. `rwv sync`, `rwv land` and `rwv pull` refuse
+over one they would have to move, and say what stands there; they sent you to `rwv update`
+before, which did not help. Move it out of the workweave, and `rwv update` makes the
+checkout.
 
 ### Fixed: a new workweave starts with what git tracks as it was committed
 

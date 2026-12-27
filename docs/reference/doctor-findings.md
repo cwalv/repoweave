@@ -100,7 +100,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `duplicate-name` | Warning | Report-only |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `unfinished-delete`, `project-checkout-gone` | Warning | Auto-fixable |
 | [`workweave-drift`](#workweave-drift) / `missing`, `dangling-link` | Error | Auto-fixable |
-| [`workweave-drift`](#workweave-drift) / `missing-unfetched` | Error | Report-only |
+| [`workweave-drift`](#workweave-drift) / `missing-unfetched`, `link-in-place` | Error | Report-only |
 | [`workweave-drift`](#workweave-drift) / `dangling-link-unfetched` | Error | Report-only by default (`--abandon-lost-pins`) |
 | [`workweave-drift`](#workweave-drift) / `extra` | Warning | Report-only |
 | [`member-permissions`](#member-permissions) (`writable-reference`, `read-only-member`) | Warning | Auto-fixable |
@@ -1189,8 +1189,8 @@ member of a workweave, whatever its `role`, is a worktree of the canonical
 clone on the workweave's ephemeral branch. Doctor checks the workspace it runs
 in; from the primary, also every workweave of the projects in scope.
 
-A symlink at a member's slot, dangling or not, counts as no worktree.
-Replacing it unlinks the symlink and never touches what it pointed at.
+A symlink at a member's slot, dangling or not, is no worktree, and stays: rwv
+neither removes it nor writes to what it leads to ([`link-in-place`](#link-in-place)).
 
 While a workweave records an operation in progress, a member it has no
 worktree for is not reported, here or as
@@ -1231,8 +1231,8 @@ as a restore point and drops the record.
 
 #### `missing`
 
-**Error. Auto-fixable.** No checkout is at the member's slot: nothing is there,
-or a symlink is, dangling or not. The canonical clone holds a record of the
+**Error. Auto-fixable.** Nothing is at the member's slot.
+The canonical clone holds a record of the
 checkout, the workweave's branch or the revision `rwv.lock` pins.
 
 **What to do:** `rwv doctor --fix`, or `rwv update` in the workweave. Where the
@@ -1243,8 +1243,7 @@ that were not staged went with the directory. Where its branch has moved or was
 deleted since, and the checkout held more than the branch does, it comes back
 detached at the commit it was on. Without a record, the checkout is
 made on the workweave's branch at its own tip, or at the pinned revision where
-the branch is gone. A symlink is removed first, and what it points at is left as
-it is. No network is involved. Where two of its names differ only in case and the
+the branch is gone. No network is involved. Where two of its names differ only in case and the
 disk holds them as one, the checkout has the file of one and shows the other as
 changed, as after a checkout by git. Where its files cannot be written, the line gives
 git's reason and the two commands that give the folder back with what was staged.
@@ -1257,14 +1256,24 @@ checkout is gone too and a stopped operation is what the delete ends.
 
 #### `missing-unfetched`
 
-**Error. Report-only.** No checkout is at the member's slot (nothing, or a
-symlink), and the canonical clone holds neither the workweave's branch nor the pinned revision, or is not
+**Error. Report-only.** Nothing is at the member's slot, and the canonical clone holds neither the workweave's branch nor the pinned revision, or is not
 on disk.
 
 **What to do:** `rwv update` run in the workweave fetches the pinned revision
 into the canonical clone, cloning the canonical clone first where it is not on
 disk, and creates the worktree. It moves no branch of the primary's. Doctor
 never fetches.
+
+#### `link-in-place`
+
+**Error. Report-only.** A symlink stands at the member's slot, where a worktree
+goes, whether it leads somewhere or dangles.
+
+**What to do:** move the link out of the workweave, or delete it, then run
+`rwv update` in the workweave, which makes the checkout. Until then `rwv update` goes
+on with the other members and exits 3, `rwv member add` lists and commits
+the member and exits 3, and a verb that has to move the member refuses. What the
+link leads to is never written to.
 
 #### `dangling-link`
 
@@ -1551,12 +1560,14 @@ affected workweave worktrees so they resolve to `<weave>/<repo_path>`.
 **Report-only.** A linked worktree under `.workweaves/<workweave>/<repo_path>`
 whose canonical store is not the weave canonical. Commits made there land in a
 different object store than the canonical, and merged-checks across the two
-answer "no" silently.
+answer "no" silently. That clone is not the weave's, so rwv makes no branch in it and
+moves nothing there: `rwv update` and `rwv switch` leave the worktree, name that
+clone and exit 3, and `rwv sync`, `rwv land` and `rwv pull` refuse
+(`standalone-in-workweave`), as over a full clone in its place.
 
-**What to do:** fetch any unique commits from that worktree into
-`<weave>/<repo_path>`, remove the mislinked worktree directory, and run
-`rwv doctor --fix` (or `rwv workweave create <name>`) to re-link it
-against the weave canonical store.
+**What to do:** move the worktree out of the workweave, and run `rwv doctor --fix`,
+which puts the member's own checkout there. To keep commits it holds, fetch them from
+where it stands then into `<weave>/<repo_path>`.
 
 #### `weave-clone-is-worktree`
 

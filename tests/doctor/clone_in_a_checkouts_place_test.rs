@@ -446,3 +446,108 @@ fn doctor_fix_writes_nothing_in_a_repository_that_does_not_read_and_says_so() {
         assert!(changed.is_empty(), "{changed:#?}\n{said}");
     }
 }
+
+/// A clone, a checkout of another one, or a link to the weave's own.
+#[derive(Clone, Copy, Debug)]
+enum Stands {
+    Clone,
+    OfAnother,
+    Link,
+}
+
+/// `update`, `switch` and `branch create` go on without the member; `sync`,
+/// which has to move it, refuses. Each writes nothing behind what stands there.
+#[test]
+fn a_verb_leaves_what_stands_in_a_checkouts_place_and_the_line_brings_the_checkout_back() {
+    let verbs: [(&[&str], i32); 4] = [
+        (&["update"], 3),
+        (&["branch", "create", "next"], 3),
+        (&["switch", "--detach"], 3),
+        (&["sync"], 1),
+    ];
+    for stands in [Stands::Clone, Stands::OfAnother, Stands::Link] {
+        for (verb, code) in verbs {
+            if let (Stands::Link, "sync") = (stands, verb[0]) {
+                continue;
+            }
+            let weave = Weave::with_a_clone("owned");
+            let behind = match stands {
+                Stands::Clone => weave.clone.clone(),
+                Stands::OfAnother => {
+                    let other = weave.moved_out();
+                    let place = weave.clone.to_str().unwrap();
+                    git_in(&other, &["worktree", "add", "-qb", "other", place]);
+                    other
+                }
+                Stands::Link => {
+                    weave.moved_out();
+                    let kind = repoweave::symlink::LinkTarget::Directory;
+                    repoweave::symlink::create(&weave.canonical, &weave.clone, kind).unwrap();
+                    weave.canonical.clone()
+                }
+            };
+            if verb[0] == "sync" {
+                let primary = weave.tmp.path().join("primary/projects/app");
+                std::fs::write(primary.join("new.txt"), "new\n").unwrap();
+                git_in(&primary, &["add", "new.txt"]);
+                git_in(&primary, &["commit", "-qm", "new"]);
+            }
+            let before = tree(&behind);
+
+            let ran = common::rwv()
+                .args(verb)
+                .current_dir(&weave.seat)
+                .output()
+                .unwrap();
+
+            let said = format!("{stands:?}: {}", common::cli::describe(&ran));
+            assert_eq!(ran.status.code(), Some(code), "{said}");
+            let changed = differing(&before, &tree(&behind));
+            assert!(changed.is_empty(), "{changed:#?}\n{said}");
+            let place = weave.clone.display().to_string();
+            assert!(said.contains(&place), "{said}");
+            let line = common::advised_command(&said, "rwv update");
+            match weave.clone.is_symlink() {
+                true => std::fs::remove_file(&weave.clone).unwrap(),
+                false => std::fs::rename(&weave.clone, weave.tmp.path().join("away")).unwrap(),
+            }
+            let ran = common::run_advised(&line, &weave.seat);
+            let said = format!("{stands:?} {verb:?}: {}", common::cli::describe(&ran));
+            assert!(ran.status.success(), "{said}");
+            assert!(weave.clone.join(".git").is_file(), "{said}");
+        }
+    }
+}
+
+#[test]
+fn member_add_lists_the_member_and_leaves_the_link_in_its_place() {
+    let weave = Weave::with_a_clone("owned");
+    let added = "local/org/added";
+    let source = weave.tmp.path().join("primary").join(added);
+    std::fs::create_dir_all(&source).unwrap();
+    git_in(&source, &["init", "-qb", "main"]);
+    write(source.join("inner"));
+    git_in(&source, &["add", "."]);
+    git_in(&source, &["commit", "-qm", "inner"]);
+    let url = common::file_url(&source);
+    git_in(&source, &["remote", "add", "origin", &url]);
+    let place = common::under(&weave.seat, added);
+    let kind = repoweave::symlink::LinkTarget::Directory;
+    repoweave::symlink::create(&source, &place, kind).unwrap();
+    let before = tree(&source);
+
+    let ran = common::rwv()
+        .args(["member", "add", &url, "--role", "reference", "--path", added])
+        .current_dir(&weave.seat)
+        .output()
+        .unwrap();
+
+    let said = common::cli::describe(&ran);
+    assert_eq!(ran.status.code(), Some(3), "{said}");
+    assert!(place.is_symlink(), "{said}");
+    let changed = differing(&before, &tree(&source));
+    assert!(changed.is_empty(), "{changed:#?}\n{said}");
+    let committed = git_in(weave.seat.join("projects/app"), &["show", "HEAD:rwv.toml"]);
+    assert!(committed.contains(added), "{committed}\n{said}");
+    assert!(said.contains(&place.display().to_string()), "{said}");
+}

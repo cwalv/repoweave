@@ -74,6 +74,10 @@ fn create_worktree_in_workweave(
     recurse_submodules: SubmoduleRecursion,
 ) -> anyhow::Result<Placed> {
     let dest = workweave_dir.join(repo_path.as_path());
+    if let Some(why) = crate::workweave::stand_in(vcs, views, &dest, canonical_clone) {
+        eprintln!("rwv member add: {repo_path} gets no checkout here: {why}");
+        return Ok(Err(CompletedWithRemainder));
+    }
     if dest.exists() {
         crate::settle::settle(vcs, &dest, role)?;
         return Ok(Ok(()));
@@ -128,8 +132,8 @@ fn create_worktree_in_workweave(
     Ok(Ok(()))
 }
 
-/// Whether a member just added has its checkout. One that has none, because its
-/// clone's record of a gone one stays, has been told of.
+/// Whether a member just added has its checkout. One that has none, because of
+/// what stands in its place or its clone's record of a gone one, has been told of.
 type Placed = Result<(), CompletedWithRemainder>;
 
 /// Give the workspace `ctx` resolves to the member whose canonical clone is

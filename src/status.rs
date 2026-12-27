@@ -776,6 +776,9 @@ pub fn run_status(
                     dir: &repo_abs,
                     vcs: vcs.as_ref(),
                 };
+                if let Some(why) = aligner.stand_in(views, &member) {
+                    eprintln!("rwv status: {repo_path}: {why}");
+                }
                 match aligner.status_lines(views, &member, aligned_lock.as_ref(), repo_path) {
                     Ok(lines) => lines.into_iter().for_each(|line| judged.add(line)),
                     Err(e) => {
