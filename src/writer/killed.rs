@@ -431,8 +431,15 @@ mod tests {
                 assert!(unknown.is_empty(), "{at}: no entry notes {unknown:?}");
             }
             let writer = self.the_next_commands(at);
+            let next = || {
+                self.weave.next(&writer).this?;
+                match self.plan == STORES && !self.weave.left_by_rwv().is_empty() {
+                    true => self.weave.goes_and_comes_in_the_other_store(),
+                    false => Ok(()),
+                }
+            };
             let mut tries = 0;
-            while let Err(why) = self.weave.next(&writer).this {
+            while let Err(why) = next() {
                 let why = why.to_string();
                 tries += 1;
                 assert!(self.dies == Dies::GitToo && tries < 9, "{at}: {why}");

@@ -463,16 +463,33 @@ pub(crate) mod sample {
             }
         }
 
+        #[cfg(unix)]
+        fn brings_the_other(&self, draft: &mut Draft<CommitId>, to: &str) {
+            let main = BranchAt {
+                store: self.store("b"),
+                branch: RawRefName::new("main"),
+            };
+            let at = CheckoutAt(self.dir.join("b"));
+            draft.brings(at, main, self.commit("b", to));
+        }
+
+        /// Commands that write where [`next`](Self::next) doesn't, and by that
+        /// sweep there what a killed run laid for an entry that never came.
+        #[cfg(unix)]
+        pub(crate) fn goes_and_comes_in_the_other_store(&self) -> Outcome<()> {
+            for to in ["one", "three"] {
+                let plan = self.plan(|draft| self.brings_the_other(draft, to));
+                self.writer().write(&plan, &self.typed("other")).this?;
+            }
+            Ok(())
+        }
+
         /// A checkout in each of two stores, and refs beside a branch that one is
         /// on.
         #[cfg(unix)]
         pub(crate) fn sample_of_stores(&self, draft: &mut Draft<CommitId>) {
             self.sample(&[Kind::Checkout], draft);
-            let RefAt::Branch(main) = self.branch("b", "main") else {
-                unreachable!();
-            };
-            let b = CheckoutAt(self.dir.join("b"));
-            draft.brings(b, main, self.commit("b", "two"));
+            self.brings_the_other(draft, "two");
             for (name, to) in [("made", Some("three")), ("goes", None)] {
                 let at = RefAt::Other {
                     store: self.store("a"),
