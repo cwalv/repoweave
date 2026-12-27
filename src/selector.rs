@@ -199,7 +199,7 @@ impl RepoFilter {
     /// The flags this was parsed from, each value as a shell reads it back.
     pub fn flags(&self) -> impl Iterator<Item = String> + '_ {
         let spelled = self.spelled.iter().filter_map(|flag| flag.split_once(' '));
-        spelled.map(|(flag, value)| format!("{flag} {}", crate::check::shell_word(value)))
+        spelled.map(|(flag, value)| format!("{flag} {}", crate::path_spelling::shell_word(value)))
     }
 
     /// Refuse a filter that names nothing among `members` (path and role) or

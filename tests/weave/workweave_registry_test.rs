@@ -1359,13 +1359,11 @@ fn doctor_fix_leaves_a_copied_workweave_and_names_the_command_that_removes_it() 
         "{text}"
     );
 
-    let advised = common::advised_command(&text, "rm -rf");
-    let removed = crate::common::cleared_env::command("sh")
-        .args(["-c", &advised])
-        .status()
-        .unwrap();
-    assert!(removed.success(), "{advised}");
-    assert!(!copy.exists(), "{advised}");
+    assert!(
+        text.contains("delete it") && !text.contains("rm -rf"),
+        "{text}"
+    );
+    std::fs::remove_dir_all(&copy).unwrap();
     let kinds = doctor_kinds(&ws);
     assert!(
         !kinds.iter().any(|kind| kind.contains("duplicate-name")),

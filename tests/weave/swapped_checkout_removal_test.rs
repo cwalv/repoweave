@@ -572,7 +572,7 @@ fn a_directory_recorded_for_two_is_the_ones_its_marker_names(own: &str) {
         let names = match own {
             "back" => format!("dropped the record of {address}"),
             "gone" => format!("left: {LIB} {address}: unlanded"),
-            _ => format!("rm {}", place.display()),
+            _ => format!("take the link at {} away", place.display()),
         };
         assert!(deleted.contains(&names), "{said}\n{deleted}");
         if own == "linked" {

@@ -4672,10 +4672,9 @@ pub(crate) fn settle_duplicate_name(
                 return format!(
                     "{} is a copy: its project checkout is the one at {}{shows}. rwv leaves it \
                      where it is. Once you need nothing in it, files git ignores included, \
-                     `rm -rf {}` removes it",
+                     delete it",
                     dir.display(),
                     original.display(),
-                    crate::workspace::quoted(dir)
                 );
             }
             let parent = crate::workspace::WorkweaveMarker::read(dir)
@@ -7417,11 +7416,10 @@ fn repair_standalone_members(
                     "[fixed] core: replaced the full clone of {repo} in workweave {workweave} \
                      with a linked checkout of the canonical clone at {at}{files}\n  \
                      the full clone now stands at {aside}. Once you need nothing in it, \
-                     `rm -rf {removed}` removes it",
+                     delete it",
                     at = born.at.id().short(),
                     files = crate::share::files_note(born.files),
                     aside = aside.display(),
-                    removed = crate::workspace::quoted(&aside),
                 ),
                 Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
                     format!("clone-topology fix left {workweave}/{repo} standing"),
@@ -14842,33 +14840,6 @@ pub fn run_check_json(
         serde_json::to_string_pretty(&payload).context("failed to serialize doctor output")?;
     outln!("{out}");
     Ok(verdict)
-}
-
-/// `word` as one shell argument: bare when no shell would split, expand or
-/// unescape it, single-quoted otherwise.
-pub(crate) fn shell_word(word: &str) -> std::borrow::Cow<'_, str> {
-    let bare = !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_alphanumeric() || "/:._-+=@,".contains(c));
-    if bare {
-        word.into()
-    } else {
-        format!("'{}'", word.replace('\'', "'\\''")).into()
-    }
-}
-
-#[cfg(test)]
-mod shell_word_tests {
-    use super::shell_word;
-
-    #[test]
-    fn a_path_a_shell_would_split_is_quoted_whole() {
-        assert_eq!(shell_word("/a/b-c_d.e"), "/a/b-c_d.e");
-        assert_eq!(shell_word("/my weave/lib"), "'/my weave/lib'");
-        assert_eq!(shell_word("/it's"), "'/it'\\''s'");
-        assert_eq!(shell_word(r"C:\w\lib"), r"'C:\w\lib'");
-    }
 }
 
 #[cfg(test)]

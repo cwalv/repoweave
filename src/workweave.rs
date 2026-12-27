@@ -235,15 +235,15 @@ impl LinkedPlace {
     }
 
     pub(crate) fn refuse(&self) -> anyhow::Error {
-        let link = crate::workspace::quoted(&self.link);
+        let link = self.link.display();
         let way_on = match self.leads_home() {
             true => format!(
-                "Take the link away, put the workweave back there and run this again:\n  \
-                 rm {link}\n  mv {} {link}",
-                crate::workspace::quoted(CanonicalPath::of(&self.link).as_path())
+                "Take the link at {link} away, put the workweave at {} back there and run this \
+                 again",
+                CanonicalPath::of(&self.link).as_path().display()
             ),
             false => format!(
-                "Take the link away, and put `{}` back there if you moved it:\n  rm {link}",
+                "Take the link at {link} away, and put `{}` back there if you moved it",
                 self.id
             ),
         };
@@ -376,9 +376,8 @@ pub(crate) fn refuse_in_the_place_of_another(
         RefusalKind::StaleRegistryEntry,
         "{}, in the place of another workweave. Nothing was changed. To delete from the workspace \
          it leads to:\n  {rerun}\nTo delete from the workweave whose place it is, take the link \
-         away and put that workweave back first:\n  rm {}",
+         away and put that workweave back first",
         crate::vcs::a_link_stands(&link),
-        crate::workspace::quoted(&link)
     )
 }
 
@@ -1057,8 +1056,8 @@ impl<'v> CreateRollbackGuard<'v> {
         if link_at_root.is_some() {
             let first = match made_again {
                 true => format!(
-                    "where it does, `rm -r {}` removes it; ",
-                    crate::workspace::quoted(&root)
+                    "where it does, delete {}; ",
+                    root.display()
                 ),
                 false => String::new(),
             };
@@ -1074,10 +1073,9 @@ impl<'v> CreateRollbackGuard<'v> {
                 false => "once no checkout stands there, ",
             };
             said.push(format!(
-                "{first}move what you want to keep out of {}; `rm -r {}` then takes the rest \
-                 away, and this workweave can be created again",
+                "{first}move what you want to keep out of {}, then delete what is left of it, \
+                 and this workweave can be created again",
                 root.display(),
-                crate::workspace::quoted(&root)
             ));
         }
         self.views.waited();
@@ -1390,10 +1388,7 @@ impl Drop for CreateRollbackGuard<'_> {
 }
 
 fn take_link_away(link: &Path) -> String {
-    format!(
-        "`rm {}` takes that link away",
-        crate::workspace::quoted(link)
-    )
+    format!("take the link at {} away", link.display())
 }
 
 fn stays(at: &Path, why: impl std::fmt::Display) -> String {
@@ -2048,20 +2043,17 @@ fn refuse_unless_replaceable(
         crate::refuse!(
             RefusalKind::StandaloneInWorkweave,
             "not replacing the full clone at {}: {}. Nothing behind it was touched. Take the \
-             link away (`rm {}`); `rwv doctor --fix` then creates the linked checkout.",
+             link away; `rwv doctor --fix` then creates the linked checkout.",
             standalone.display(),
             crate::vcs::a_link_stands(&link),
-            crate::workspace::quoted(&link),
         );
     }
 
     if aside.symlink_metadata().is_ok() {
         reasons.push(format!(
             "{} already exists, and the clone would be moved there. An earlier repair leaves \
-             the clone it replaced under that name: once you need nothing in it, `rm -rf {}` \
-             removes it.",
+             the clone it replaced under that name: once you need nothing in it, delete it.",
             aside.display(),
-            crate::workspace::quoted(aside)
         ));
     }
 
@@ -5492,15 +5484,20 @@ pub(crate) fn refuse_gone(
         if gone.symlink_metadata().is_err() && crate::git::record_of_gone(&store, &gone).is_some() {
             let [dir, clone] = [&gone, &store].map(|path| crate::workspace::quoted(path));
             let back = match here.contains(&place) && !is_retiring {
-                true => crate::workspace::rwv_line(seat, "update"),
+                true => format!(
+                    "Have it back with `{}`",
+                    crate::workspace::rwv_line(seat, "update")
+                ),
                 false => format!(
-                    "mkdir -p {dir}`, `git -C {clone} worktree repair`, `git -C {dir} restore ."
+                    "Make the folder {} again, then run `git -C {clone} worktree repair` and `git \
+                     -C {dir} restore .`",
+                    gone.display()
                 ),
             };
             crate::refuse!(
                 RefusalKind::WorkweaveDrift,
                 "{}: its folder is gone, but its clone still has the commit and the changes marked \
-                 for the next one. Have it back with `{back}`, then run this again",
+                 for the next one. {back}, then run this again",
                 crate::path_spelling::weave_relative(&place)
             );
         }
@@ -6170,9 +6167,8 @@ fn refuse_unrecognized_entries(
         }
         holds.push(format!(
             "`rwv doctor --fix` moved a full clone aside to {}. Once you need nothing in it, \
-             `rm -rf {}` removes it.",
+             delete it.",
             at.display(),
-            crate::workspace::quoted(&at)
         ));
     }
     let consequence = match deleter {

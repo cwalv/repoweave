@@ -296,7 +296,7 @@ fn walk(
                     format!(
                         "checked out nowhere, and it lacks the tip of '{parent}': open it with \
                          `rwv workweave create <name> --branch {}` and sync there",
-                        node.branch
+                        crate::path_spelling::shell_word(&node.branch)
                     ),
                 );
                 return Ok(());

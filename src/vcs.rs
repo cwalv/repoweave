@@ -844,10 +844,9 @@ pub(crate) fn a_link_stands(link: &Path) -> String {
 /// named.
 pub(crate) fn way_past_a_link(link: &Path, home: &Path) -> String {
     format!(
-        "{}. Nothing behind it was touched. Take the link away (`rm {}`); \
+        "{}. Nothing behind it was touched. Take the link away; \
          `rwv -C {} doctor --fix` then drops the record of the checkout that stood there",
         a_link_stands(link),
-        crate::workspace::quoted(link),
         crate::workspace::quoted(home)
     )
 }
@@ -1052,7 +1051,7 @@ impl VcsError {
                 "VCS action (git: `git -C {} {}`) failed",
                 crate::workspace::quoted(repo.as_ref()),
                 args.iter()
-                    .map(|arg| crate::check::shell_word(arg))
+                    .map(|arg| crate::path_spelling::shell_word(arg))
                     .collect::<Vec<_>>()
                     .join(" ")
             ),

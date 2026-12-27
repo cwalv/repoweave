@@ -2889,10 +2889,7 @@ impl Vcs for GitVcs {
     fn advice(&self, action: &Action) -> Option<Spelling> {
         let words = |args: &[Arg]| {
             args.iter()
-                .map(|a| match a.contains(char::is_whitespace) {
-                    true => format!("\"{a}\""),
-                    false => (*a).to_owned(),
-                })
+                .map(|a| crate::path_spelling::shell_word(a))
                 .collect::<Vec<_>>()
                 .join(" ")
         };
@@ -2947,7 +2944,7 @@ impl Vcs for GitVcs {
                 format!("branch --unset-upstream {}", words(&[branch]))
             }
             Action::SetIdentity => return Some(Spelling(
-                "git config --global user.name <name> && git config --global user.email <email>"
+                "git config --global user.name <name>\n  git config --global user.email <email>"
                     .to_owned(),
             )),
             Action::SetCheckoutIdentity => return Some(Spelling(

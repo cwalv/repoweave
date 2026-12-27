@@ -28,10 +28,10 @@ is its `.rwv-active` if it named `tools`.
 
 If a project here already has `github/acme/lib` from the same url, this weave
 uses its own clone. The incoming one stays where it is, with everything in it,
-and `adopt` prints the command that removes it:
+and `adopt` names the folder, to delete once you need nothing in it:
 
 ```text
-rwv adopt: github/acme/lib: this weave's clone serves it; the incoming clone at /home/me/old-weave/github/acme/lib stays. Once you need nothing in it, `rm -rf /home/me/old-weave/github/acme/lib` removes it
+rwv adopt: github/acme/lib: this weave's clone serves it; the incoming clone at /home/me/old-weave/github/acme/lib stays. Once you need nothing in it, delete it
 ```
 
 Look through it before you run that: files git ignores, such as a `.env`, are

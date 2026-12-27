@@ -5987,13 +5987,7 @@ const LIST: &str = "\u{1e}";
 /// `template` with every bound `<placeholder>` replaced by its value, quoted
 /// where it holds whitespace. An unbound one stays for the operator to fill.
 fn fill(template: &str, bindings: &BTreeMap<&'static str, String>) -> String {
-    let quoted = |value: &str| {
-        if value.contains(char::is_whitespace) {
-            format!("\"{value}\"")
-        } else {
-            value.to_owned()
-        }
-    };
+    let quoted = |value: &str| crate::path_spelling::shell_word(value).into_owned();
     bindings
         .iter()
         .fold(template.to_owned(), |text, (placeholder, value)| {
@@ -6279,11 +6273,11 @@ impl Report {
         }
     }
 
-    /// Every merge and reset to the upstream led to where `branch` is checked
+    /// Every take-in, merge and reset to the upstream led to where `branch` is checked
     /// out: addressed to `workspace`, or behind a switch to it here.
     pub fn where_checked_out(&mut self, branch: &str, workspace: Option<&Path>) {
         let choices = self.lines.iter_mut().flat_map(|line| &mut line.choices);
-        for offered in choices.filter(|o| matches!(o.choice, ChoiceId::C2 | ChoiceId::C3)) {
+        for offered in choices.filter(|o| matches!(o.choice, ChoiceId::C1 | ChoiceId::C2 | ChoiceId::C3)) {
             match workspace {
                 Some(workspace) => {
                     for line in &mut offered.run {

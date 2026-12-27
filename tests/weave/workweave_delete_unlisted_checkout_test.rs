@@ -627,13 +627,13 @@ fn delete_refuses_over_a_clone_doctor_moved_aside_until_it_is_removed() {
         "{stderr}"
     );
     assert!(!stderr.contains("set-disposable"), "{stderr}");
-    let advised = common::advised_command(&stderr, "rm -rf");
-    let removed = common::cleared_env::command("sh")
-        .args(["-c", &advised])
-        .status()
-        .unwrap();
-    assert!(removed.success(), "{advised}");
-    assert!(!aside.exists(), "{advised}");
+    assert!(
+        stderr.contains(&format!("stands at {}", aside.display()))
+            && stderr.contains("delete it")
+            && !stderr.contains("rm -rf"),
+        "{stderr}"
+    );
+    std::fs::remove_dir_all(&aside).unwrap();
     let out = delete(&weave, &[]);
     assert!(out.status.success(), "{}", cli::describe(&out));
     assert!(!s1.exists());
@@ -685,7 +685,7 @@ fn a_clone_another_workweave_has_moved_aside_is_never_offered_to_be_removed() {
     let link = format!("a link stands at {}", linked.display());
     let named = |said: &str| {
         assert!(said.contains(&link), "{said}");
-        assert!(!said.contains("rm -rf"), "{said}");
+        assert!(!said.contains("delete it"), "{said}");
         assert!(aside.is_dir(), "{said}");
     };
 

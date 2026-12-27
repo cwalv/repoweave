@@ -6,6 +6,22 @@ claim that nothing changed in them.
 
 ## 0.28.4
 
+### Fixed: the commands rwv prints run in Command Prompt too
+
+Some lines rwv prints for you to type did not run in Command Prompt on Windows:
+`mkdir -p` ended with "The syntax of the command is incorrect" where the folder was
+unquoted, and made an empty folder named `-p` where it was quoted; paths and
+patterns in single quotes (`'glob:*/org/a'`, a path with a space) reached git or rwv
+with the quotes in them; and the two `git config --global` lines for a missing
+identity were joined by `&&`, which PowerShell 5 refuses. rwv now says in words what
+everybody knows how to do: it names the folder to delete, the link to take away, or
+the folder to make again, and prints no `rm`, `mkdir` or `del` line. What it still
+prints is one command to a line, in double quotes where a word needs them, which
+Command Prompt, PowerShell and a POSIX shell each read as one word. A pin that
+cannot be reached prints the url of the remote to add where it printed
+`<url>`, and `rwv push --branch` names the workspace that holds the branch in the
+line that takes in a repo that is only behind.
+
 ### Fixed: `rwv pull` finds the pin of a member it lists again whose clone is already here
 
 Where a pulled `rwv.toml` listed a member again whose clone an earlier drop had left

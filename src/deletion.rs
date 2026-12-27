@@ -208,7 +208,10 @@ impl Outcome {
                     eprintln!(
                         "  publish {target} and read the remote again, if it has landed since"
                     );
-                    line(format!("rwv push --branch {target}"));
+                    line(format!(
+                        "rwv push --branch {}",
+                        crate::path_spelling::shell_word(&target)
+                    ));
                     line("rwv fetch".to_owned());
                     eprintln!("  or give it up, keeping it as a restore point");
                     line(discard);

@@ -317,18 +317,14 @@ fn doctor_fix_replaces_the_clone_with_a_worktree_at_the_commit_it_had_checked_ou
         .assert()
         .success();
 
-    let advised = common::advised_command(&out, "rm -rf");
-    run_in_shell(&advised);
-    assert!(!aside(&weave).exists(), "{advised}");
-    assert!(weave.clone.join("README.md").exists(), "{advised}");
-}
-
-fn run_in_shell(command: &str) {
-    let ran = common::cleared_env::command("sh")
-        .args(["-c", command])
-        .status()
-        .unwrap();
-    assert!(ran.success(), "{command}");
+    assert!(
+        out.contains(&format!("stands at {}", aside(&weave).display()))
+            && out.contains("delete it")
+            && !out.contains("rm -rf"),
+        "{out}"
+    );
+    std::fs::remove_dir_all(aside(&weave)).unwrap();
+    assert!(weave.clone.join("README.md").exists(), "{out}");
 }
 
 /// Work that git's own status passes over: an edit in a file marked
@@ -402,9 +398,9 @@ fn a_clone_a_link_leads_to_stays_and_the_link_is_named() {
     assert_eq!(code, Some(1), "{out}");
     assert!(tree_bytes(&elsewhere) == bytes_before, "{out}");
     assert!(out.contains("a link stands at"), "{out}");
-    let advised = common::advised_command(&out, "rm ");
-    run_in_shell(&advised);
-    assert!(owner.symlink_metadata().is_err(), "{advised}");
+    assert!(!out.contains("`rm "), "{out}");
+    std::fs::remove_file(&owner).unwrap();
+    assert!(owner.symlink_metadata().is_err(), "{out}");
     let (_, out) = doctor_fix(&weave);
     assert!(weave.clone.join(".git").is_file(), "{out}");
     assert!(tree_bytes(&elsewhere) == bytes_before, "{out}");

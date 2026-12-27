@@ -121,17 +121,25 @@ impl Weave {
     /// Run each command `said` prints from the rollback on, then create again.
     fn leads_out(&self, said: &str) {
         let printed = said.split_once("rollback").map_or("", |(_, rest)| rest);
+        let between = |from: &str, to: &str| {
+            printed
+                .split(from)
+                .skip(1)
+                .filter_map(|rest| rest.split_once(to))
+                .map(|(path, _)| PathBuf::from(path))
+                .collect::<Vec<_>>()
+        };
+        for link in between("take the link at ", " away") {
+            std::fs::remove_file(link).unwrap();
+        }
+        for dir in between("where it does, delete ", ";")
+            .into_iter()
+            .chain(between("keep out of ", ", then delete what is left of it"))
+        {
+            assert!(!dir.exists() || std::fs::remove_dir_all(dir).is_ok());
+        }
         for command in printed.split('`').skip(1).step_by(2) {
             if !command.contains(' ') || command.contains("restore-point") {
-                continue;
-            }
-            if let Some(dir) = command.strip_prefix("rm -r ") {
-                let dir = Path::new(dir.trim_matches('\''));
-                assert!(!dir.exists() || std::fs::remove_dir_all(dir).is_ok());
-                continue;
-            }
-            if let Some(link) = command.strip_prefix("rm ") {
-                std::fs::remove_file(link.trim_matches('\'')).unwrap();
                 continue;
             }
             let command = command.replace("<branch>", "kept-by-me");

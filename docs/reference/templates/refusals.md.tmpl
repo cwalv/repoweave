@@ -828,7 +828,7 @@ it for the project repo, whose canonical branch it is.
 fabricated guess would be wrong silently.
 
 **Exits.** The message names the repair for the VCS in question — for git,
-`git fetch origin && git remote set-head origin -a` in the named repo — then
+`git fetch origin`, then `git remote set-head origin -a`, in the named repo — then
 re-run. `rwv member add <url>` names its own, in the clone it keeps: a fresh clone
 records any default the remote names, so the remote has either no branch yet
 or a default that names none of its branches. For the first, commit in the
@@ -1350,7 +1350,7 @@ list. Age, size and name decide nothing. A directory that holds no file goes too
 `.DS_Store` file that macOS writes in a folder its Finder shows.
 
 **Exits.** Move what you want to keep and run the verb again; for a clone moved
-aside, the refusal prints the `rm -rf` that removes it;
+aside, the refusal names the folder to delete;
 `--discard-unrecognized` (`rwv land --continue --discard-unrecognized` after a
 retire stopped here) removes the listed entries with no backup, once nothing
 that a clone moved aside alone holds refuses as `dropped-repo-has-unique-commits`,

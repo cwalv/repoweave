@@ -1433,8 +1433,9 @@ pub fn run_rename(
     outln!("moved the record of {old} to {new}: {moved}");
     for dependent in &dependents {
         outln!(
-            "retargeted {dependent}: it now lands into {new}; `rwv push --branch {dependent}` \
-             publishes it"
+            "retargeted {dependent}: it now lands into {new}; `rwv push --branch {}` \
+             publishes it",
+            crate::path_spelling::shell_word(dependent.as_str())
         );
     }
     if let Some(why) =

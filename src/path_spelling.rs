@@ -314,16 +314,31 @@ pub fn wire_path(path: &Path) -> String {
 /// `path`. On Windows the separator is `/`, which cmd, PowerShell, a POSIX
 /// shell and git all read as one, where a POSIX shell drops a bare `\`.
 pub fn command_word(path: &Path) -> String {
-    let text = WirePath::of(path).as_str().to_owned();
-    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-:~+@,=".contains(c);
-    if !text.is_empty() && text.chars().all(plain) {
-        return text;
+    shell_word(WirePath::of(path).as_str()).into_owned()
+}
+
+/// `word` as one argument of a printed command, which Command Prompt,
+/// PowerShell and a POSIX shell each read back as `word`: bare where none of
+/// them would split, expand or unescape it, else in double quotes, the only
+/// quotes all three know. Inside them a POSIX shell still reads `\`, `"`, `$`
+/// and a backtick as syntax, so each is escaped for it; Command Prompt and
+/// PowerShell read a word holding one of those differently, and a path that
+/// holds one is not spelled for them.
+pub fn shell_word(word: &str) -> std::borrow::Cow<'_, str> {
+    let bare_char = |c: char| c.is_ascii_alphanumeric() || "/._-:+=@~".contains(c);
+    if !word.is_empty() && word.chars().all(bare_char) && !word.starts_with(['~', '@']) {
+        return word.into();
     }
-    if cfg!(windows) {
-        format!("\"{text}\"")
-    } else {
-        format!("'{}'", text.replace('\'', r"'\''"))
+    let mut quoted = String::with_capacity(word.len() + 2);
+    quoted.push('"');
+    for c in word.chars() {
+        if "\\\"$`".contains(c) {
+            quoted.push('\\');
+        }
+        quoted.push(c);
     }
+    quoted.push('"');
+    quoted.into()
 }
 
 /// A path another program printed or wrote, spelled as rwv holds one.
@@ -478,6 +493,22 @@ fn encode_url_path(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_word_is_quoted_so_the_three_shells_read_it_back_whole() {
+        for (word, spelled) in [
+            ("/a/b-c_d.e", "/a/b-c_d.e"),
+            ("/my weave/lib", "\"/my weave/lib\""),
+            ("glob:*/org/a", "\"glob:*/org/a\""),
+            ("/it's", "\"/it's\""),
+            (r"C:\w\lib", r#""C:\\w\\lib""#),
+            ("a$b`c\"d", r#""a\$b\`c\"d""#),
+            ("", "\"\""),
+            ("~x", "\"~x\""),
+        ] {
+            assert_eq!(shell_word(word), spelled, "{word}");
+        }
+    }
 
     #[test]
     fn a_file_url_reads_back_as_the_path_it_was_minted_from() {

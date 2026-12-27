@@ -1762,6 +1762,7 @@ impl Aligner {
                 .member()
                 .checkout(m.dir)
                 .bind("<m>", m.path)
+                .bind("<url>", &m.entry.url)
                 .judge(m.vcs),
         )
     }

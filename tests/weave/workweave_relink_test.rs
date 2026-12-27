@@ -874,10 +874,9 @@ fn a_checkout_that_cannot_be_written_leaves_nothing_behind_and_its_line_gives_th
         |w, said| {
             assert!(said.contains(&*lost.borrow()), "git's reason: {said}");
             assert_eq!(left_unfinished(w), Vec::<String>::new());
-            let at = repoweave::path_spelling::command_word(&w.checkout());
             let clone = repoweave::path_spelling::command_word(&w.canonical());
             let steps = [
-                format!("`mkdir {at}`"),
+                format!("make the folder {} again", w.checkout().display()),
                 format!("`git -C {clone} worktree repair`"),
             ];
             assert_names(said, &steps.each_ref().map(String::as_str));
@@ -1108,7 +1107,7 @@ fn refused(dir: &Path, args: &[&str], gone: &str) -> String {
 fn by_git(said: &str, clone: &Path, gone: &Path) {
     let [at, store] = [gone, clone].map(repoweave::path_spelling::command_word);
     let steps = [
-        format!("`mkdir -p {at}`"),
+        format!("Make the folder {} again", gone.display()),
         format!("`git -C {store} worktree repair`"),
         format!("`git -C {at} restore .`"),
     ];

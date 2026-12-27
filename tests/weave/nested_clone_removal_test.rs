@@ -1773,8 +1773,7 @@ impl Moved {
     /// [`Self::stands_named`], with taking the link away as the way on.
     fn is_named(&self, out: &Output) -> String {
         let said = self.stands_named(out);
-        let rm = format!("`rm {}`", command_word(&self.link));
-        assert!(said.contains(&rm), "no {rm} in {said}");
+        assert!(said.contains("Take the link "), "no way on in {said}");
         said
     }
 

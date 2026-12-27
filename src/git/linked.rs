@@ -826,7 +826,9 @@ fn bring_back(run_in: &Path, registration: &Path, checkout: &Path) -> Result<Rep
         what: format!("could not write {dir}"),
         detail: format!(
             "{e:#}\nWhat was staged there is kept. Mend that and run this again, or have the folder \
-             with its files deleted: `mkdir {dir}`, then `git -C {store} worktree repair`"
+             with its files deleted: make the folder {at} again, then run `git -C {store} \
+             worktree repair`",
+            at = checkout.display()
         ),
         ran: false,
     })

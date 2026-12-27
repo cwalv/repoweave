@@ -176,17 +176,13 @@ fn a_member_the_pool_holds_at_the_pin_keeps_the_pools_clone() {
     let said = common::cli::describe(&out);
     assert!(source.join(LIB).join(".git").exists(), "{said}");
     let printed = String::from_utf8_lossy(&out.stdout).into_owned();
-    let removes = printed.split('`').nth(1).expect("a command");
-    assert!(removes.starts_with("rm -rf "), "{said}");
-    if cfg!(unix) {
-        let ran = common::cleared_env::command("/bin/sh")
-            .args(["-c", removes])
-            .status()
-            .unwrap();
-        assert!(ran.success() && !source.join(LIB).exists(), "{removes}");
-    } else {
-        std::fs::remove_dir_all(source.join(LIB)).unwrap();
-    }
+    assert!(
+        printed.contains(&format!("stands at {}", source.join(LIB).display()))
+            && printed.contains("delete it")
+            && !printed.contains('`'),
+        "{said}"
+    );
+    std::fs::remove_dir_all(source.join(LIB)).unwrap();
     assert!(dest.join(LIB).join(".git").exists());
     rwv_ok(&dest, &["status", "--project", "tools"]);
     let doctor = rwv_out(&source, &["doctor", "--all"]);
@@ -397,7 +393,7 @@ fn an_incoming_clone_behind_a_link_is_named_with_the_link() {
     assert!(third.join(LIB).join(".git").exists(), "{said}");
     assert!(link.is_symlink(), "{said}");
     assert!(said.contains("stays: a link stands at "), "{said}");
-    assert!(!said.contains("rm -rf"), "{said}");
+    assert!(!said.contains("delete it"), "{said}");
     rwv_ok(&third, &["status"]);
 }
 
@@ -548,7 +544,7 @@ fn an_incoming_clone_this_weaves_borrows_from_is_named_with_no_command() {
         let said = common::cli::describe(&out);
         assert!(out.status.success(), "{spelled}: {said}");
         assert!(said.contains(says), "{spelled}: {said}");
-        assert!(!said.contains("rm -rf"), "{spelled}: {said}");
+        assert!(!said.contains("delete it"), "{spelled}: {said}");
         common::git_in(&lib, &["cat-file", "-e", "HEAD:only-here.txt"]);
         rwv_ok(&dest, &["status", "--project", "tools"]);
     }
