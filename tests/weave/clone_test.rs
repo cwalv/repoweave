@@ -1045,12 +1045,11 @@ fn clone_over_a_pointer_to_a_missing_project_activates_the_clone() {
     );
 }
 
-/// The line an `rwv update` failure prints for the pin it cannot find,
-/// split into the words to run.
+/// The line `rwv update` prints for the pin it cannot find, split into the words to run.
 fn printed_pin_repair(text: &str) -> Vec<String> {
     let start = text
         .find("`rwv member pin ")
-        .unwrap_or_else(|| panic!("the failure prints no `rwv member pin` line:\n{text}"));
+        .unwrap_or_else(|| panic!("the output has no `rwv member pin` line:\n{text}"));
     text[start + 1..]
         .split_once('`')
         .unwrap()
@@ -1079,17 +1078,17 @@ fn a_pin_the_remote_no_longer_holds_is_repaired_by_the_member_pin_update_prints(
     common::cli::succeed(&["workweave", "create", "feat"], &ws);
     let seat = tmp.path().join(".workweaves/project--feat");
 
-    let refused = common::cli::run(&["update"], &seat);
-    let said = common::cli::describe(&refused);
-    assert_eq!(refused.status.code(), Some(1), "{said}");
-    assert!(said.contains("rwv explain revision-not-found"), "{said}");
+    let left = common::cli::run(&["update"], &seat);
+    let said = common::cli::describe(&left);
+    assert_eq!(left.status.code(), Some(3), "{said}");
+    assert!(said.contains("rwv explain pin"), "{said}");
     assert!(said.contains(&gone), "{said}");
 
     common::cli::succeed(&["fetch", "--repo", "local/team/lib"], &seat);
     let still = common::cli::run(&["update"], &seat);
     assert_eq!(
         still.status.code(),
-        Some(1),
+        Some(3),
         "fetching again does not find a pin the remote lost:\n{}",
         common::cli::describe(&still)
     );

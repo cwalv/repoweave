@@ -541,6 +541,8 @@ fn a_pin_that_does_not_come_leaves_its_member_named_and_the_others_aligned() {
             );
             let asks = verb == "pull" || in_a_workweave;
             assert_eq!(said.contains("unadvertised object"), asks, "{case}");
+            let repair = format!("`rwv member pin {MEMBER} ");
+            assert_eq!(said.contains(&repair), asks, "{case}");
             for record in json["fetched"].as_array().into_iter().flatten() {
                 assert_eq!(record["status"], "fetched", "{case}");
             }

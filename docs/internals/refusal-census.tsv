@@ -153,6 +153,7 @@ src/feature_sync.rs	push-branch behind	-	1
 src/feature_sync.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	5
 src/feature_sync.rs	target no target	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/feature_sync.rs	unparseable-project at	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/fetch.rs	(untokened:environment-passthrough)	-	1
 src/fetch.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	1
 src/fetch_claim.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/init.rs	(untokened:owed)	-	1

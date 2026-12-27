@@ -74,9 +74,10 @@ A lock can pin a commit that no branch of the member's server has, only a tag, o
 at all. `rwv pull`, and `rwv update` in a workweave, now ask the server once for exactly
 that commit. It comes without the tag. Where the server doesn't give it, the other
 members are aligned, that member stays where it is, and the output names it with git's
-words and `rwv fetch`, which also brings tags. The run then exits 3. **For a script:** in
-the primary both commands exited 0 there, and in a workweave they exited 1, before they
-had aligned the other members.
+words, with `rwv fetch`, which also brings tags, and with the `rwv member pin` line that
+pins a commit the server has. The run then exits 3. **For a script:** in the primary both
+commands exited 0 there, and in a workweave they exited 1, before they had aligned the
+other members.
 
 In the `--json` of `rwv pull`, `fetched` has one record for each repo of its first fetch
 and no more. The entry of 0.28.4 on a member that is listed again says that the second

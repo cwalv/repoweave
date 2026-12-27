@@ -1663,24 +1663,22 @@ fn make_pin_local(
     let found = resolve_pin(vcs, views, store, pin)
         .map_err(anyhow::Error::from)
         .and_then(|found| found.ok_or_else(|| crate::refusal::revision_not_found(store, pin)));
+    let repo = repo_path.as_str();
+    let lacked = crate::fetch::LackedPin {
+        pin: pin.clone(),
+        declared: crate::vcs::RawRefName::new(entry.branch.on_remote().branch()),
+    };
     if let (Err(_), Some(why), MissingPin::Left { .. }) = (&found, &why, missing) {
-        let not_given = crate::fetch::not_given(&url_remote, pin);
-        eprintln!("rwv {verb}: {repo_path}: {not_given}: {}", why.cause());
+        let not_given = lacked.not_given(vcs, views, store, repo, &url_remote, why);
+        eprintln!("rwv {verb}: {repo}: {not_given}");
         return left;
     }
     match found {
         Ok(_) => reached,
         Err(e) => {
-            let declared = crate::vcs::RawRefName::new(entry.branch.on_remote().branch());
-            let rev = views
-                .store(vcs, store)
-                .ok()
-                .and_then(|view| view.on_remote(&url_remote, &declared))
-                .map_or_else(|| "<rev>".to_owned(), |tip| tip.id().to_string());
+            let repair = lacked.repair(vcs, views, store, repo, &url_remote);
             MemberStep::Failed(e.context(format!(
-                "{repo}: {pin} is not on {url_remote} either; `rwv member pin {repo} {rev} \
-                 --commit` pins a revision it holds",
-                repo = repo_path.as_str(),
+                "{repo}: {pin} is not on {url_remote} either; {repair}"
             )))
         }
     }

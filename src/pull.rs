@@ -8,7 +8,7 @@
 
 use crate::activate::ActivateOptions;
 use crate::diagnosis::{Report, State};
-use crate::fetch::{bring_pins, fetch_repos, FetchedRepoOutput};
+use crate::fetch::{bring_pins, fetch_repos, FetchedRepoOutput, LackedPin};
 use crate::left_clone::LeftClone;
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoKey, RepoOperand, RepoPath};
 use crate::member_selection::MemberSelection;
@@ -22,9 +22,7 @@ use crate::selector::RepoFilter;
 use crate::skipped::SkippedEffect;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::update::{update_members, MemberOutcomeOutput};
-use crate::vcs::{
-    project_vcs, vcs_for, CommitId, Range, RawRefName, ResolvedRevisionId, Spelled, Tags, Vcs,
-};
+use crate::vcs::{project_vcs, vcs_for, Range, RawRefName, ResolvedRevisionId, Spelled, Tags, Vcs};
 use crate::workspace::{project_dir, project_rel_path, Checkout, Resolution, WorkspaceContext};
 use anyhow::Context;
 use schemars::JsonSchema;
@@ -365,7 +363,7 @@ fn pins_the_clone_lacks(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &ProjectName,
-) -> BTreeMap<RepoPath, CommitId> {
+) -> BTreeMap<RepoPath, LackedPin> {
     let Ok(Recorded {
         manifest,
         lock: Some(lock),
@@ -383,7 +381,11 @@ fn pins_the_clone_lacks(
                 .handle(&*vcs, &dir)
                 .ok()?
                 .resolve_spelled(&Spelled::in_lock(pin.version.as_str()));
-            (dir.exists() && matches!(held, Ok(None))).then(|| (path.clone(), pin.version.clone()))
+            let lacked = LackedPin {
+                pin: pin.version.clone(),
+                declared: RawRefName::new(entry.branch.on_remote().branch()),
+            };
+            (dir.exists() && matches!(held, Ok(None))).then(|| (path.clone(), lacked))
         })
         .collect()
 }

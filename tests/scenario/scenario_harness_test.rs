@@ -483,7 +483,7 @@ fn a_relock_over_another_projects_pending_commit_is_reported_to_both_projects() 
 }
 
 #[test]
-fn a_pin_only_an_absent_fork_remote_holds_offers_the_remote_first() {
+fn a_pin_only_an_absent_fork_remote_holds_offers_the_remote() {
     runner::run(scenarios::fork_remote_missing()).assert_fully_decided_green();
 }
 

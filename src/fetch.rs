@@ -667,7 +667,7 @@ pub(crate) fn fetch_repos(
 pub(crate) fn bring_pins(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
-    missing: &BTreeMap<crate::manifest::RepoPath, crate::vcs::CommitId>,
+    missing: &BTreeMap<crate::manifest::RepoPath, LackedPin>,
     jobs: usize,
     output: OutputMode,
 ) -> anyhow::Result<()> {
@@ -678,23 +678,26 @@ pub(crate) fn bring_pins(
     let targets = targets(ctx, &project_of(ctx)?, &MemberSelection::only(&only))?;
     let pin_of = |target: &Target| target.member.as_ref().and_then(|path| missing.get(path));
     let brought = run_in_parallel(&targets, jobs, |_, target| {
-        let (Some(url), Some(pin)) = (&target.url, pin_of(target)) else {
+        let (Some(url), Some(lacked)) = (&target.url, pin_of(target)) else {
             return Ok(());
         };
         let (vcs, dir) = (target.vcs.as_ref(), &target.dir);
         let remote = crate::url_remote::ensure(vcs, views, &target.path, "pull", dir, url)?;
         let store = views.store_handle(vcs, dir)?;
-        let brought = store.bring_commits(&remote, std::slice::from_ref(pin), None);
-        brought.with_context(|| not_given(&remote, pin))
+        let brought = store.bring_commits(&remote, std::slice::from_ref(&lacked.pin), None);
+        brought.map_err(|why| {
+            let said = lacked.not_given(vcs, views, dir, &target.path, &remote, &why);
+            crate::untokened!(EnvironmentPassthrough, "{said}")
+        })
     });
     for (target, brought) in targets.iter().zip(brought) {
         let path = &target.path;
         match (brought, pin_of(target)) {
             (Err(e), _) => eprintln!("rwv pull: {path}: {e:#}"),
-            (Ok(()), Some(pin)) if output == OutputMode::Text => {
+            (Ok(()), Some(lacked)) if output == OutputMode::Text => {
                 outln!(
                     "rwv pull: {path}: brought {}, which the lock pins",
-                    pin.short()
+                    lacked.pin.short()
                 );
             }
             _ => {}
@@ -703,8 +706,46 @@ pub(crate) fn bring_pins(
     Ok(())
 }
 
-pub(crate) fn not_given(remote: &crate::vcs::RemoteHandle, pin: &crate::vcs::CommitId) -> String {
-    format!("{remote} did not give {}, which the lock pins", pin.short())
+/// A commit the lock pins that a member's clone lacks, and the branch the member
+/// declares.
+pub(crate) struct LackedPin {
+    pub(crate) pin: crate::vcs::CommitId,
+    pub(crate) declared: crate::vcs::RawRefName,
+}
+
+impl LackedPin {
+    /// What to say where `remote` did not give the pin for `why`.
+    pub(crate) fn not_given(
+        &self,
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+        store: &Path,
+        repo: &str,
+        remote: &crate::vcs::RemoteHandle,
+        why: &crate::vcs::VcsError,
+    ) -> String {
+        format!(
+            "{remote} did not give {}, which the lock pins: {}; {}",
+            self.pin.short(),
+            why.cause(),
+            self.repair(vcs, views, store, repo, remote)
+        )
+    }
+
+    /// The command that pins `repo` where the branch it declares is on `remote`.
+    pub(crate) fn repair(
+        &self,
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+        store: &Path,
+        repo: &str,
+        remote: &crate::vcs::RemoteHandle,
+    ) -> String {
+        let view = views.store(vcs, store).ok();
+        let tip = view.and_then(|view| view.on_remote(remote, &self.declared));
+        let rev = tip.map_or_else(|| "<rev>".to_owned(), |tip| tip.id().to_string());
+        format!("`rwv member pin {repo} {rev} --commit` pins a revision it holds")
+    }
 }
 
 /// What `pin off remote` is judged against: the pins every live lock holds,
