@@ -20,8 +20,30 @@ fn succeeds(weave: &Weave, args: &[&str]) {
     assert!(out.status.success(), "rwv {args:?}: {}", stderr(&out));
 }
 
-#[test]
-fn a_pull_takes_the_upstream_in_whatever_the_branchs_merge_options_say() {
+/// `rwv args` run as `git -c branch.main.mergeOptions=<options>` runs an alias
+/// of the operator's that starts it.
+fn under_dash_c(weave: &Weave, options: &str, args: &[&str]) {
+    let rwv = env!("CARGO_BIN_EXE_rwv");
+    let alias = format!("!cd \"${{GIT_PREFIX:-.}}\" && '{rwv}'");
+    let set = common::git()
+        .args(["config", "--global", "alias.rwv-here", &alias])
+        .output()
+        .unwrap();
+    assert!(set.status.success(), "{}", stderr(&set));
+    let ran = common::git()
+        .args([
+            "-c",
+            &format!("branch.main.mergeOptions={options}"),
+            "rwv-here",
+        ])
+        .args(args)
+        .current_dir(&weave.primary)
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{options} {args:?}: {}", stderr(&ran));
+}
+
+fn a_pull_takes_the_upstream_whatever_the_merge_options_and_however_they_are_given(dash_c: bool) {
     for options in OPTIONS {
         for merges in [false, true] {
             let weave = weave();
@@ -32,9 +54,12 @@ fn a_pull_takes_the_upstream_in_whatever_the_branchs_merge_options_say() {
                 commit(&project, "mine.txt");
                 pull.push("--merge-upstream");
             }
-            weave.git_project(&["config", "branch.main.mergeOptions", options]);
-
-            succeeds(&weave, &pull);
+            if dash_c {
+                under_dash_c(&weave, options, &pull);
+            } else {
+                weave.git_project(&["config", "branch.main.mergeOptions", options]);
+                succeeds(&weave, &pull);
+            }
 
             let holds = ["merge-base", "--is-ancestor", &upstream, "main"];
             weave.git_project(&holds);
@@ -43,6 +68,16 @@ fn a_pull_takes_the_upstream_in_whatever_the_branchs_merge_options_say() {
             assert_eq!(weave.git_project(&["status", "--porcelain"]), "");
         }
     }
+}
+
+#[test]
+fn a_pull_takes_the_upstream_in_whatever_the_branchs_merge_options_say() {
+    a_pull_takes_the_upstream_whatever_the_merge_options_and_however_they_are_given(false);
+}
+
+#[test]
+fn a_pull_takes_the_upstream_in_whatever_a_dash_c_says_of_the_merge_options() {
+    a_pull_takes_the_upstream_whatever_the_merge_options_and_however_they_are_given(true);
 }
 
 #[test]

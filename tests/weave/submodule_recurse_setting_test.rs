@@ -82,7 +82,7 @@ fn bring_to(checkout: &Path, commit: &str) {
 }
 
 /// Has `superproject` record `commit`, which the submodule's upstream has.
-fn records(superproject: &Path, submodule: &str, commit: &str) -> String {
+pub(super) fn records(superproject: &Path, submodule: &str, commit: &str) -> String {
     bring_to(&superproject.join(submodule), commit);
     git(superproject, &["commit", "-m", "move it", "--", submodule]);
     head(superproject)
@@ -91,9 +91,9 @@ fn records(superproject: &Path, submodule: &str, commit: &str) -> String {
 /// A sync stopped on a conflict, in the member with the submodules or, with
 /// that one moved, in the one beside it; the member's checkout records another
 /// commit at [`ONE`], where the submodule stands too.
-struct Stopped {
-    seat: Seat,
-    one: PathBuf,
+pub(super) struct Stopped {
+    pub(super) seat: Seat,
+    pub(super) one: PathBuf,
     /// Where the submodule stood when the sync began.
     began: String,
     moved: String,
@@ -101,7 +101,7 @@ struct Stopped {
 
 const CONFLICTS_IN: [&str; 2] = ["app", "web"];
 
-fn stopped(recurse: &str, conflicts_in: &str) -> Stopped {
+pub(super) fn stopped(recurse: &str, conflicts_in: &str) -> Stopped {
     let seat = seat_after(|weave, _| {
         let web = weave.upstream_app.with_file_name("web");
         init_repo(&web, &["page"]);
@@ -190,22 +190,6 @@ fn an_abort_leaves_and_names_a_submodule_committed_in_at_the_stop() {
 }
 
 #[test]
-fn an_abort_leaves_a_submodule_edited_at_the_stop_where_the_setting_is_given_to_git_however_it_is_given(
-) {
-    for given in [Given::InConfigFile, Given::InEnvironment, Given::ByDashC] {
-        let Stopped { seat, one, .. } = stopped("false", "app");
-        std::fs::write(one.join("lib.txt"), "mine\n").unwrap();
-
-        let (done, said) = rwv_given(given, &seat.workweave(), &["abort"]);
-
-        assert!(done, "{given:?}: {said}");
-        assert!(is_mine(&one, "lib.txt"), "{given:?}: {said}");
-        let why = format!("{}/{ONE}: submodule left where it stands", seat.member);
-        assert!(said.contains(&why), "{given:?}: {said}");
-    }
-}
-
-#[test]
 fn an_abort_that_cannot_read_which_submodules_to_bring_says_so() {
     let Stopped { seat, .. } = stopped("false", "app");
     let manifest = seat.workweave().join("projects/proj/rwv.toml");
@@ -237,6 +221,28 @@ fn a_switch_moves_a_clean_submodule_and_leaves_one_whose_ignored_file_it_would_o
         ignored_file(&one, ".env");
         let (done, said) = rwv_where(recurse, primary, &["switch", "x"]);
         assert!(done, "{said}");
+        assert_left_over(&said, &one, ".env", ".env", &recorded);
+    }
+}
+
+#[test]
+fn a_switch_leaves_a_submodule_whose_ignored_file_it_would_overwrite_however_the_setting_is_given()
+{
+    for given in [Given::InConfigFile, Given::InEnvironment, Given::ByDashC] {
+        let seat = seat();
+        let primary = &seat.weave.primary;
+        let one = seat.weave.canonical(&seat.member).join(ONE);
+        rwv(primary, &["branch", "create", "x"]);
+        rwv(primary, &["switch", "x"]);
+        let recorded = commit_file(&upstream_lib(&seat.weave), ".env");
+        primary_records(&seat.weave, &seat.member, &recorded);
+
+        let (done, said) = rwv_given(given, primary, &["switch", "main"]);
+        assert!(done, "{given:?}: {said}");
+
+        ignored_file(&one, ".env");
+        let (done, said) = rwv_given(given, primary, &["switch", "x"]);
+        assert!(done, "{given:?}: {said}");
         assert_left_over(&said, &one, ".env", ".env", &recorded);
     }
 }
