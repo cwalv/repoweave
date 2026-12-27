@@ -106,7 +106,10 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
                     outln!("  taken for yours: {}", maybe_theirs.join(", "));
                 }
                 for path in left_out {
-                    outln!("  no file, folder or link, and left out: {}", path.display());
+                    outln!(
+                        "  no file, folder or link, and left out: {}",
+                        path.display()
+                    );
                 }
             }
             Ok(false) => withheld("another rwv wrote it meanwhile", "rwv doctor --migrate"),

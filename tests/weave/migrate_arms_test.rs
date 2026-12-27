@@ -212,7 +212,11 @@ fn a_checkout_whose_change_cannot_be_kept_is_withheld_alone_and_the_lines_printe
     let out = migrate(&w.root);
     let text = said(&out);
     assert!(!out.status.success(), "{text}");
-    assert_eq!(text.matches("[withheld] digests-format").count(), 1, "{text}");
+    assert_eq!(
+        text.matches("[withheld] digests-format").count(),
+        1,
+        "{text}"
+    );
     assert!(text.contains("package-lock.json"), "{text}");
     assert_eq!(std::fs::read_to_string(&ledger).unwrap(), earlier);
     assert!(

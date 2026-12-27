@@ -265,7 +265,9 @@ pub fn require_readable_ledger(state_dir: &Path) -> anyhow::Result<()> {
 /// that decide nothing from it leave it as it is.
 pub(crate) fn refuse_other_release(state_dir: &Path) -> anyhow::Result<()> {
     match unreadable_ledger(state_dir) {
-        Some(fault) if fault.earlier.is_some() || fault.newer => Err(unreadable_refusal(state_dir, &fault)),
+        Some(fault) if fault.earlier.is_some() || fault.newer => {
+            Err(unreadable_refusal(state_dir, &fault))
+        }
         _ => Ok(()),
     }
 }
