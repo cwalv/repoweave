@@ -19,7 +19,7 @@ The exit status is the reproducibility check: `0` means every member repository 
 
 During development, workspace integrations resolve cross-repo imports to local checkouts without version bumps or registry publishes. When a member repository is published externally (crates.io, npm, PyPI, Go module proxy), tag and publish in dependency order after locking.
 
-A version bump usually also changes the ecosystem lockfile in `projects/<project>/` (`Cargo.lock`, `package-lock.json`, `uv.lock`). `rwv lock --commit` commits `rwv.lock`, a changed `rwv.toml` and `rwv`'s own part of files like `Cargo.toml`; it runs no ecosystem tool, so a lockfile with uncommitted changes stays out of the commit and is named, as any other file there is. To record the lock and the ecosystem lockfile in one commit, write the lock with `rwv lock` and commit both files with git, as the npm recipe below does.
+A version bump usually also changes the ecosystem lockfile in `projects/<project>/` (`Cargo.lock`, `package-lock.json`, `uv.lock`). `rwv lock --commit` commits `rwv.lock`, a changed `rwv.toml` and `rwv`'s own part of files like `Cargo.toml`; it runs no ecosystem tool, so a lockfile with uncommitted changes stays out of the commit and is named, as any other file there is. Where it commits a new part of `Cargo.toml` beside an older `Cargo.lock`, it says that a build with `--locked` can fail, and prints the lines that make a new one and commit it. To record the lock and the ecosystem lockfile in one commit, write the lock with `rwv lock` and commit both files with git, as the npm recipe below does.
 
 ### Cargo (crates.io)
 

@@ -370,7 +370,7 @@ fn commit_lock_file(
         records += own.len();
     }
     let made = made.cloned().unwrap_or_default();
-    let of_tools = of_tools(vcs, views, root, &files, &own, &made)?;
+    let (of_tools, old_locks) = of_tools(vcs, views, root, &files, &own, &made)?;
     taken.extend(own.into_iter().chain(of_tools));
     let committed = committed_lock(vcs, views, dir);
     let message = match &pending.message {
@@ -385,6 +385,7 @@ fn commit_lock_file(
     if !commit_taken(vcs, views, dir, &taken, &message, lock, naming)? {
         eprintln!("Lock unchanged, nothing to commit.");
     }
+    old_locks.report(vcs, root, dir);
     report_left(vcs, views, root, project, &on_disk)
 }
 

@@ -697,8 +697,7 @@ fn lock_commit_commits_no_other_layout_of_a_file_it_has_nothing_to_write_in() {
 const LOCK: &str = "Cargo.lock";
 const REMOVE_AND_RUN: &[&str] = &["member", "remove", LIB];
 const LISTS_LIB: &str = "name = \"lib\"";
-const OLD_LOCK: &str = "Cargo.lock stays out, so the commit has the old one beside rwv's new part \
-                        of Cargo.toml: ";
+const OLD_LOCK: &str = " beside an older ";
 
 impl Weave {
     /// [`Self::new`] with the lock cargo made committed.
@@ -709,6 +708,13 @@ impl Weave {
         let weave = Self::new();
         assert!(weave.committed(LOCK).contains(LISTS_LIB));
         Some(weave)
+    }
+
+    fn commit_a_lock_of_npm(&self) {
+        let lock = "{\"lockfileVersion\": 3, \"name\": \"p\"}\n";
+        std::fs::write(self.project().join("package-lock.json"), lock).unwrap();
+        self.stage("package-lock.json");
+        common::commit_staged(self.project(), "the lock of npm");
     }
 
     #[track_caller]
@@ -784,6 +790,54 @@ fn lock_commit_runs_no_tool_and_takes_in_no_lock_of_one() {
     common::commit_staged(weave.project(), "no lock");
     let said = weave.done(&["lock", "--commit"]);
     assert!(said.contains("Cargo.lock (untracked)"), "{said}");
+}
+
+/// Nor where it is rwv's own, from the tool's last run.
+#[test]
+fn lock_commit_leaves_the_lock_an_earlier_command_had_made() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    let committed = weave.committed(LOCK);
+    let manifest = without_lib(&weave.on_disk("rwv.toml"));
+    std::fs::write(weave.project().join("rwv.toml"), manifest).unwrap();
+    let said = weave.done(&["lock", "--commit"]);
+    assert!(said.contains(OLD_LOCK), "{said}");
+    weave.done(&["materialize"]);
+    assert!(!weave.on_disk(LOCK).contains(LISTS_LIB));
+    let said = weave.leaves_the_lock(&["lock", "--commit"], &committed);
+    assert!(!said.contains(OLD_LOCK), "{said}");
+}
+
+#[test]
+fn every_lock_older_than_the_new_part_is_in_the_one_line_that_commits_them() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    weave.commit_a_lock_of_npm();
+    let said = weave.done(REMOVE);
+    let older =
+        "new part of Cargo.toml, package.json beside an older Cargo.lock, package-lock.json:";
+    assert!(said.contains(older), "{said}");
+    assert_eq!(said.matches("\n    rwv materialize\n").count(), 1, "{said}");
+    let commit = " commit -m \"Cargo.lock, package-lock.json\" -- Cargo.lock package-lock.json";
+    assert!(said.contains(commit), "{said}");
+    assert_eq!(said.matches(OLD_LOCK).count(), 1, "{said}");
+}
+
+/// No run of the tool would make a new one.
+#[test]
+fn an_integration_turned_off_by_hand_leaves_no_word_of_an_older_lock() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    weave.commit_a_lock_of_npm();
+    let off = "\n[integrations.cargo-workspace]\nenabled = false\n";
+    let manifest = without_lib(&weave.on_disk("rwv.toml")) + off;
+    std::fs::write(weave.project().join("rwv.toml"), manifest).unwrap();
+    let said = weave.done(&["lock", "--commit"]);
+    assert!(said.contains(OLD_LOCK), "npm's is one: {said}");
+    assert!(!said.contains("older Cargo.lock"), "{said}");
 }
 
 /// Its own part of `Cargo.toml` is held back, so the tool ran over another one

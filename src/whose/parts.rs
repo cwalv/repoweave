@@ -309,6 +309,25 @@ impl<'a> ProjectFiles<'a> {
         by_tools
     }
 
+    /// Whether the manifest to be has `integration` on.
+    pub(crate) fn is_on(&self, integration: &str) -> bool {
+        let mut own = self.integrations.iter();
+        let own = own.find(|own| own.name() == integration);
+        own.is_some_and(|own| is_enabled(own.as_ref(), &config_of(self.will_be, own.as_ref())))
+    }
+
+    /// The setting that keeps `integration` from having its tool make a new
+    /// lock file, as its table has it.
+    pub(crate) fn keeps_tool_from_lock(&self, integration: &str) -> Option<&'static str> {
+        let config = self.will_be.integrations.get(integration)?;
+        if !config.installs() {
+            return Some("install = false");
+        }
+        let settings = config.settings::<toml::Table>().unwrap_or_default();
+        let is_locked = settings.get("locked").and_then(toml::Value::as_bool);
+        (is_locked == Some(true)).then_some("locked = true")
+    }
+
     /// The files `integration` shares with a person.
     pub(crate) fn shared_by<'b>(&'b self, integration: &'b str) -> impl Iterator<Item = &'b str> {
         let shared = self.shared_files().iter();

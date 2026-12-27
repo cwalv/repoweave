@@ -69,6 +69,9 @@ pub enum Action {
     /// Record as a commit, with the message at `<message>`, where the nested
     /// checkouts at the paths stand.
     RecordNested(Args),
+    /// Record the files at the paths, as they stand, as a commit with the
+    /// message at `<message>`, leaving every other edit where it is.
+    CommitPaths(Args),
     /// The action, run in the nested checkout at the path.
     Within {
         nested: Arg,
@@ -179,6 +182,7 @@ impl Action {
             Action::SetCheckoutIdentity => "record who authors commits made in the checkout",
             Action::FollowNested(_) => "put the nested checkouts where the commit records them",
             Action::RecordNested(_) => "commit where the nested checkouts stand",
+            Action::CommitPaths(_) => "commit the paths as they stand",
             Action::Within { action, .. } => action.said(),
             Action::NameCurrentCommit => "the id of the commit the checkout stands on",
             Action::UnlockCheckout(_) => "unlock the store's record of the linked checkout",

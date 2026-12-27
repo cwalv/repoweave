@@ -698,3 +698,173 @@ fn materialize_over_an_unreadable_record_names_the_lock_it_records() {
     );
     assert!(recorded.contains("edit of yours"), "{recorded}");
 }
+
+const MEMBERS: [(&str, &str); 2] = [("github/acme/app", "owned"), ("github/acme/lib", "owned")];
+const OLD_LOCK: &str = "rwv's new part of Cargo.toml beside an older Cargo.lock: ";
+
+/// A weave whose committed `Cargo.lock` was made while `lib` was left out of
+/// the cargo workspace, and `[integrations.cargo-workspace]` with `more`.
+fn weave_with_a_lock_without_lib(more: &str) -> common::PushWorkspace {
+    let weave = common::build_workspace("p", &MEMBERS);
+    let project = weave.workspace.join("projects/p");
+    for (member, name) in [(MEMBERS[0].0, "app"), (MEMBERS[1].0, "lib")] {
+        let dir = weave.workspace.join(member);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let package =
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+        std::fs::write(dir.join("Cargo.toml"), package).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "").unwrap();
+        git_commit_all(&dir, "a package");
+    }
+    let manifest = project.join("rwv.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let without = "\n[integrations.cargo-workspace]\nexclude = [\"github/acme/lib\"]\n";
+    std::fs::write(&manifest, text + without).unwrap();
+    done(&["lock", "--commit"], &weave.workspace);
+    done(&["doctor", "--fix"], &weave.workspace);
+    done(&["materialize"], &weave.workspace);
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, text + more).unwrap();
+    git_commit_all(&project, "the lock");
+    weave
+}
+
+#[track_caller]
+fn done(args: &[&str], dir: &Path) -> String {
+    let out = common::rwv().args(args).current_dir(dir).output().unwrap();
+    let said = common::cli::describe(&out);
+    assert!(out.status.success(), "rwv {args:?}: {said}");
+    said
+}
+
+fn workweave_of(weave: &common::PushWorkspace) -> std::path::PathBuf {
+    done(
+        &["workweave", "create", "--project", "p", "ww"],
+        &weave.workspace,
+    );
+    weave.workspace.parent().unwrap().join(".workweaves/p--ww")
+}
+
+fn let_lib_in(seat: &Path) {
+    let manifest = seat.join("projects/p/rwv.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let with = text.replacen("exclude = [\"github/acme/lib\"]", "exclude = []", 1);
+    assert_ne!(text, with);
+    std::fs::write(&manifest, with).unwrap();
+}
+
+/// With the lock as it is committed.
+fn builds_locked(seat: &Path) -> bool {
+    let status = common::git_in(seat.join("projects/p"), &["status", "--porcelain"]);
+    assert_eq!(status, "");
+    let out = common::cleared_env::command("cargo")
+        .args(["build", "--locked"])
+        .current_dir(seat)
+        .output()
+        .unwrap();
+    out.status.success()
+}
+
+/// The lines `said` prints under the one about the old lock, each typed.
+fn type_the_lines(said: &str, seat: &Path) {
+    let after = said.split_once("to make a new Cargo.lock and commit it:\n");
+    let (_, lines) = after.unwrap_or_else(|| panic!("no lines: {said}"));
+    let lines: Vec<&str> = lines.lines().take(2).map(str::trim).collect();
+    for line in &lines {
+        let words: Vec<&str> = line.split(' ').map(|word| word.trim_matches('"')).collect();
+        let typed = match words[0] {
+            "rwv" => common::cli::run(&words[1..], seat),
+            program => common::cleared_env::command(program)
+                .args(&words[1..])
+                .current_dir(seat)
+                .output()
+                .unwrap(),
+        };
+        assert!(
+            typed.status.success(),
+            "{line}: {}",
+            common::cli::describe(&typed)
+        );
+    }
+    assert!(lines[0].starts_with("rwv ") && lines[1].starts_with("git "));
+}
+
+#[test]
+fn the_lines_beside_an_old_lock_lead_to_a_commit_that_builds_locked() {
+    if common::skip_without_tool("cargo") {
+        return;
+    }
+    for in_workweave in [false, true] {
+        let weave = weave_with_a_lock_without_lib("");
+        let seat = match in_workweave {
+            false => weave.workspace.clone(),
+            true => workweave_of(&weave),
+        };
+        assert!(builds_locked(&seat));
+        let_lib_in(&seat);
+        let said = done(&["lock", "--commit"], &seat);
+        assert!(said.contains(OLD_LOCK), "{said}");
+        assert!(!builds_locked(&seat), "{said}");
+        type_the_lines(&said, &seat);
+        assert!(builds_locked(&seat), "{said}");
+    }
+}
+
+/// A command that changes `rwv.toml` runs no tool in a workweave.
+#[test]
+fn a_setter_in_a_workweave_prints_the_lines_beside_an_old_lock_too() {
+    if common::skip_without_tool("cargo") {
+        return;
+    }
+    let weave = weave_with_a_lock_without_lib("");
+    let seat = workweave_of(&weave);
+    let set = ["integration", "set", "cargo-workspace", "exclude", "[]"];
+    let said = done(&set, &seat);
+    assert!(said.contains(OLD_LOCK), "{said}");
+    assert!(!builds_locked(&seat), "{said}");
+    type_the_lines(&said, &seat);
+    assert!(builds_locked(&seat), "{said}");
+}
+
+#[test]
+fn beside_an_old_lock_somebody_changed_materialize_alone_is_printed() {
+    if common::skip_without_tool("cargo") {
+        return;
+    }
+    let weave = weave_with_a_lock_without_lib("");
+    let seat = &weave.workspace;
+    let_lib_in(seat);
+    let lock = seat.join("projects/p/Cargo.lock");
+    let text = std::fs::read_to_string(&lock).unwrap();
+    std::fs::write(&lock, text + "\n# mine\n").unwrap();
+    let said = done(&["lock", "--commit"], seat);
+    assert!(said.contains(OLD_LOCK), "{said}");
+    assert!(
+        said.contains("Cargo.lock holds a change that rwv can't call its own"),
+        "{said}"
+    );
+    assert!(said.contains("\n    rwv materialize\n"), "{said}");
+    assert!(!said.contains(" commit -m "), "{said}");
+    let out = common::rwv().arg("materialize").current_dir(seat).output();
+    let said = common::cli::describe(&out.unwrap());
+    let choices = ["--adopt-drifted", "--regenerate-drifted"];
+    assert!(choices.iter().all(|choice| said.contains(choice)), "{said}");
+}
+
+#[test]
+fn a_setting_that_keeps_the_tool_from_a_new_lock_is_named_and_no_line_is_printed() {
+    if common::skip_without_tool("cargo") {
+        return;
+    }
+    for setting in ["install = false", "locked = true"] {
+        let weave = weave_with_a_lock_without_lib(&format!("{setting}\n"));
+        let_lib_in(&weave.workspace);
+        let said = done(&["lock", "--commit"], &weave.workspace);
+        assert!(said.contains(OLD_LOCK), "{setting}: {said}");
+        let named = format!("`{setting}` in `[integrations.cargo-workspace]` keeps rwv from");
+        assert!(said.contains(&named), "{said}");
+        for line in ["rwv materialize", " commit -m "] {
+            assert!(!said.contains(line), "{setting}: {said}");
+        }
+    }
+}

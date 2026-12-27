@@ -2960,7 +2960,9 @@ impl Vcs for GitVcs {
                     words(paths)
                 )
             }
-            Action::RecordNested(paths) => format!("commit -m <message> -- {}", words(paths)),
+            Action::RecordNested(paths) | Action::CommitPaths(paths) => {
+                format!("commit -m <message> -- {}", words(paths))
+            }
             Action::Within { nested, action } => {
                 let Spelling(line) = self.advice(action)?;
                 return Some(Spelling(line.replace("<checkout>", nested)));

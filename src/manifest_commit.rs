@@ -4,8 +4,8 @@
 
 use crate::integration::SurfacedSource;
 use crate::manifest::{LockFile, Manifest, Project, ProjectName};
-use crate::path_spelling::native_relative;
-use crate::vcs::{project_vcs, EditKind, Recorded, Staging, Vcs};
+use crate::path_spelling::{native_relative, shell_word};
+use crate::vcs::{project_vcs, Action, EditKind, Recorded, Staging, Vcs};
 use crate::whose::change::CheckoutAt;
 use crate::whose::facts::Digest;
 use crate::whose::parts::ProjectFiles;
@@ -331,6 +331,7 @@ pub(crate) fn commit(
     }
 
     let mut lock = None;
+    let mut old_locks = OldLocks::default();
     if let Some(edit_lock) = change.edit_lock {
         let edited = |mut lock: LockFile| {
             edit_lock(&mut lock);
@@ -362,7 +363,9 @@ pub(crate) fn commit(
         let files = ProjectFiles::new(vcs, &session, change.project, before, &manifest);
         let own = own_parts(vcs, views, dir, &files)?;
         let made = change.made.cloned().unwrap_or_default();
-        taken.extend(of_tools(vcs, views, change.root, &files, &own, &made)?);
+        let (made, old) = of_tools(vcs, views, change.root, &files, &own, &made)?;
+        taken.extend(made);
+        old_locks = old;
         if manifest.declares_same(&on_disk) {
             let (shown, by_tools) = (shown(vcs, views, dir)?, files.by_tools());
             let beside = change.surfaced.iter().filter(|path| {
@@ -386,13 +389,15 @@ pub(crate) fn commit(
         lock.as_ref(),
         &change.naming,
     )?;
+    old_locks.report(vcs, change.root, dir);
     report_left(vcs, views, change.root, change.project, &on_disk)?;
     Ok(committed)
 }
 
 /// The files the tools `made` in this run, as they stand, where they were made
 /// from rwv's part as this commit has it: with `own`, or as it was committed.
-/// Says so where one stays out beside a new part.
+/// Beside them the committed ones that are older than the new part they are made
+/// from.
 pub(crate) fn of_tools(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -400,13 +405,12 @@ pub(crate) fn of_tools(
     files: &ProjectFiles<'_>,
     own: &[Taken],
     made: &BTreeSet<String>,
-) -> anyhow::Result<Vec<Taken>> {
+) -> anyhow::Result<(Vec<Taken>, OldLocks)> {
     let dir = &files.at().0;
     let shown = shown(vcs, views, dir)?;
     let go_in = tools::of_tools(vcs, files, root, &|path| made.contains(path))?.go_in;
-    let by_tools = files.by_tools().into_iter();
-    let mut taken = Vec::new();
-    for (path, integration) in by_tools.filter(|(path, _)| shown(path)) {
+    let (mut taken, mut old) = (Vec::new(), OldLocks::default());
+    for (path, integration) in files.by_tools() {
         let (mut goes_in, mut edited) = (go_in.contains(&path), Vec::new());
         let mut new = Vec::new();
         for shared in files.shared_by(integration) {
@@ -431,16 +435,20 @@ pub(crate) fn of_tools(
                 edited.push(shared);
             }
         }
-        if !goes_in {
+        let is_new = goes_in && made.contains(&path);
+        if !is_new && !new.is_empty() && files.is_on(integration) {
             let was = vcs.untouched().recorded(files.at(), &path, None)?;
-            if !new.is_empty() && was.committed.is_some() {
-                let new = new.join(", ");
-                eprintln!(
-                    "{path} stays out, so the commit has the old one beside rwv's new part of \
-                     {new}: a build that takes only the committed lock, as with `--locked`, can \
-                     fail until you commit {path} too"
-                );
+            if was.committed.is_some() {
+                old.beside.extend(new.into_iter().map(str::to_owned));
+                match files.keeps_tool_from_lock(integration) {
+                    Some(setting) => old
+                        .kept
+                        .push((path.clone(), setting, integration.to_owned())),
+                    None => old.to_make.push(path.clone()),
+                }
             }
+        }
+        if !goes_in || !shown(&path) {
             continue;
         }
         if !edited.is_empty() {
@@ -449,7 +457,73 @@ pub(crate) fn of_tools(
         }
         taken.push(Taken::the_file(vcs, files.at(), &path)?);
     }
-    Ok(taken)
+    if !old.to_make.is_empty() {
+        let changed = tools::of_tools(vcs, files, root, &|_| true)?.held;
+        let drifted = crate::owned_state::drifted_attested_owned_files(dir)?;
+        let drifted = drifted.into_iter().map(|file| file.name);
+        old.changed = changed.into_iter().chain(drifted).collect();
+    }
+    Ok((taken, old))
+}
+
+/// The committed lock files that are older than rwv's part beside them.
+#[derive(Debug, Default)]
+pub(crate) struct OldLocks {
+    beside: BTreeSet<String>,
+    to_make: Vec<String>,
+    /// Each with the setting that keeps its tool from it, and whose that is.
+    kept: Vec<(String, &'static str, String)>,
+    /// What a tool may not write over before its owner has said so.
+    changed: BTreeSet<String>,
+}
+
+impl OldLocks {
+    /// Once the commit stands.
+    pub(crate) fn report(&self, vcs: &dyn Vcs, root: &Path, dir: &Path) {
+        let kept = self.kept.iter().map(|(path, ..)| path);
+        let old: Vec<&str> = self
+            .to_make
+            .iter()
+            .chain(kept)
+            .map(String::as_str)
+            .collect();
+        if old.is_empty() {
+            return;
+        }
+        let beside: Vec<&str> = self.beside.iter().map(String::as_str).collect();
+        eprintln!(
+            "the commit has rwv's new part of {} beside an older {}: a build that takes the lock \
+             as it is committed, as with `--locked` or `npm ci`, can fail",
+            beside.join(", "),
+            old.join(", ")
+        );
+        for (path, setting, integration) in &self.kept {
+            eprintln!(
+                "  `{setting}` in `[integrations.{integration}]` keeps rwv from making a new {path}"
+            );
+        }
+        if self.to_make.is_empty() {
+            return;
+        }
+        let materialize = crate::workspace::rwv_line(root, "materialize");
+        let paths = self.to_make.join(", ");
+        if !self.changed.is_empty() {
+            let changed: Vec<&str> = self.changed.iter().map(String::as_str).collect();
+            eprintln!(
+                "  {} holds a change that rwv can't call its own; before it makes a new {paths}, \
+                 this says what you can choose:\n    {materialize}",
+                changed.join(", ")
+            );
+            return;
+        }
+        let words = self.to_make.iter().map(|path| shell_word(path));
+        let words = words.collect::<Vec<_>>().join(" ");
+        let commit = Action::CommitPaths(&["<paths>"]);
+        let commit = crate::vcs::spelled_in(vcs, commit, dir)
+            .replace("<message>", &shell_word(&paths))
+            .replace("<paths>", &words);
+        eprintln!("  to make a new {paths} and commit it:\n    {materialize}\n    {commit}");
+    }
 }
 
 /// Name what stays uncommitted, but for rwv's own part of a file where nothing

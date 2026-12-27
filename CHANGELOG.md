@@ -44,9 +44,14 @@ of the commit without a word. It goes in now, made from the `rwv.toml` that is c
 they stood, with whatever a build or a `cargo update` of yours had changed. Now such a
 file goes in only where the command ran the tool itself, over a file that was as committed
 or as `rwv` last wrote it. Else it stays as it is and is named. `rwv lock --commit` runs no
-tool, so it takes in none: where it commits a new part of `Cargo.toml` beside an old
-`Cargo.lock`, it says that a build with `--locked` can fail until you commit that file
-too. A lock made with an edit of yours in `Cargo.toml` goes in, and the output says so.
+tool, so it takes in none. A lock made with an edit of yours in `Cargo.toml` goes in, and
+the output says so.
+
+Where a commit has a new part of `Cargo.toml` beside a `Cargo.lock` that is older, a build
+with `--locked` can fail, and until now the first to say so was a red build elsewhere. The
+command says it now, with the two lines that make a new lock and commit it, or with the
+setting that keeps `rwv` from making one. So does a command that changes `rwv.toml` in a
+workweave, where it runs no tool. It is the same for npm, pnpm and uv.
 
 ### Fixed: a line of yours inside `rwv`'s part of a file stays
 
