@@ -2330,7 +2330,7 @@ impl State {
                     Meets(&["push"], "reports it and goes on"),
                     When("cherry-pick", "for a member it would copy onto"),
                 ],
-                offers: &[Form::C5Lock, Form::C25, Form::C7PushRepo],
+                offers: &[Form::C5Lock, Form::FollowCheckout, Form::C7PushRepo],
                 verb_offers: &[],
             },
             Self::PinUnpinned => &StateRow {
@@ -2352,6 +2352,7 @@ impl State {
                     Form::C5Lock,
                     Form::SplitMemberBranch,
                     Form::C25,
+                    Form::FollowCheckout,
                     Form::C3UpdateRemote,
                 ],
                 verb_offers: &[("land", Form::OpenWorkweave)],
@@ -3014,6 +3015,7 @@ pub enum ChoiceId {
     C23,
     C24,
     C25,
+    FollowCheckout,
     KeepOwnPin,
     C26,
     C27,
@@ -3252,6 +3254,11 @@ impl ChoiceId {
                 id: Some("C25"),
                 phrase: "pin it at a commit you choose on its declared branch",
                 keeps_work: "re-pins by name; restore point for a checkout on no branch",
+            },
+            Self::FollowCheckout => &ChoiceRow {
+                id: None,
+                phrase: "pin what is checked out, and follow it from there on",
+                keeps_work: "re-pins by name; the next lock takes the pin along again",
             },
             Self::KeepOwnPin => &ChoiceRow {
                 id: None,
@@ -3822,6 +3829,7 @@ pub enum Form {
     C23SetHistoryRepo,
     C24,
     C25,
+    FollowCheckout,
     KeepOwnPin,
     KeepOwnPinPull,
     C25AtCherryPick,
@@ -3935,7 +3943,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 151] = [
+    pub const ALL: [Form; 152] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -4003,6 +4011,7 @@ impl Form {
         Self::C23SetHistoryRepo,
         Self::C24,
         Self::C25,
+        Self::FollowCheckout,
         Self::KeepOwnPin,
         Self::KeepOwnPinPull,
         Self::C25AtCherryPick,
@@ -4563,6 +4572,12 @@ impl Form {
             Self::C25 => &FormRow {
                 choice: C::C25,
                 steps: &[Rwv("rwv member pin <m> <rev> --commit")],
+                at: W::WithBranch,
+                shipped: true,
+            },
+            Self::FollowCheckout => &FormRow {
+                choice: C::FollowCheckout,
+                steps: &[Rwv("rwv member pin <m> HEAD --commit")],
                 at: W::WithBranch,
                 shipped: true,
             },

@@ -620,8 +620,8 @@ impl PinLeft {
             false => format!("; the checkout is at {}", self.stands.short()),
         };
         eprintln!(
-            "rwv {verb}: {member}: stays pinned at {pin}, for {why}{at}\n  \
-             pin what is checked out, and follow it from there on\n    {}",
+            "rwv {verb}: {member}: stays pinned at {pin}, for {why}{at}\n  {}\n    {}",
+            crate::diagnosis::ChoiceId::FollowCheckout.row().phrase,
             follow_the_checkout(member)
         );
     }

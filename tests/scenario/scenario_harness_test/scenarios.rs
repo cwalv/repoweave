@@ -5269,8 +5269,12 @@ pub fn member_pin_behind() -> Scenario {
                 .expect(Exit::Succeeds)
                 .claim(Claim::Judged(Repo::Lib, State::PinAhead))
                 .claim(Claim::OutputContains("pinned-by: proj keeps-lib-three"))
-                .claim(Claim::OutputContains("record it: the lock"))
-                .claim(Claim::OutputLine("    rwv lock --commit"))
+                .claim(Claim::OutputContains("pin-set-by: name"))
+                .claim(Claim::OutputContains("follow it from there on"))
+                .claim(Claim::OutputLine(
+                    "    rwv member pin local/remotes/lib HEAD --commit",
+                ))
+                .claim(Claim::OutputLacks("rwv lock --commit"))
                 .claim(Claim::OutputLine("    rwv push --repo local/remotes/lib")),
             Step::rwv(&a(), &["switch", "--detach", "HEAD"])
                 .expect(Exit::Succeeds)

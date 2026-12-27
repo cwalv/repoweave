@@ -448,7 +448,10 @@ fn judging(
             for fact in facts(beyond) {
                 judging = judging.fact(fact);
             }
-            let judging = judging.without(&[left.map_or(ChoiceId::C25, |_| ChoiceId::C5)]);
+            let judging = judging.without(&[match left {
+                Some(_) => ChoiceId::C5,
+                None => ChoiceId::FollowCheckout,
+            }]);
             match beyond.any_unpushed {
                 true => judging,
                 false => judging.without(&[ChoiceId::C7]),
@@ -467,10 +470,10 @@ fn judging(
                 judging = judging.fact(fact);
             }
             judging = judging.bind("<rev>", head.id().as_str());
-            let mut only = vec![ChoiceId::C25];
-            if left.is_none() {
-                only.push(ChoiceId::C5);
-            }
+            let mut only = match left {
+                Some(_) => vec![ChoiceId::FollowCheckout],
+                None => vec![ChoiceId::C5, ChoiceId::C25],
+            };
             if splittable {
                 only.push(ChoiceId::SplitMemberBranch);
             }
@@ -482,7 +485,7 @@ fn judging(
     };
     Some(match left {
         None => judged,
-        Some(whose) => judged.bind("<rev>", "HEAD").fact(Fact {
+        Some(whose) => judged.fact(Fact {
             kind: FactKind::PinSetBy,
             about: Some(match whose {
                 Whose::NobodyCanSay(why) => format!("nobody can say: {why}"),

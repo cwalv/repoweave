@@ -362,11 +362,12 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | `behind` | C6: align members for the checked-out branch | `rwv update` | here | moves only what alignment moves |
 | `behind` | C1: take in the incoming commits | `rwv update --remote --repo <m>` | any workspace | fast-forward only |
 | `ahead` | C5: record it: the lock, and `rwv.toml` as it stands | `rwv lock --commit` | a workspace with the branch checked out | records only |
-| `ahead` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| `ahead` | pin what is checked out, and follow it from there on | `rwv member pin <m> HEAD --commit` | a workspace with the branch checked out | re-pins by name; the next lock takes the pin along again |
 | `ahead` | C7: publish it | `rwv push --repo <m>` | here | adds only |
 | `unpinned` | C5: record it: the lock, and `rwv.toml` as it stands | `rwv lock --commit` | a workspace with the branch checked out | records only |
 | `unpinned` | keep them on this branch: give the member a branch of its own, and put the shared one back where something else holds it | `rwv member split-branch <m>` | a workspace with the branch checked out | moves no commit out of reach; the shared branch's tip stays on the new one |
 | `unpinned` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| `unpinned` | pin what is checked out, and follow it from there on | `rwv member pin <m> HEAD --commit` | a workspace with the branch checked out | re-pins by name; the next lock takes the pin along again |
 | `unpinned` | C3: take the incoming; yours is kept in a restore point | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
 | `unpinned`, for `rwv land` | open it | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
 | `none` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
@@ -480,7 +481,7 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
 | C5: record it: the lock, and `rwv.toml` as it stands | `rwv lock --commit` | a workspace with the branch checked out | records only |
-| C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| pin what is checked out, and follow it from there on | `rwv member pin <m> HEAD --commit` | a workspace with the branch checked out | re-pins by name; the next lock takes the pin along again |
 | C7: publish it | `rwv push --repo <m>` | here | adds only |
 
 #### `unpinned`
@@ -498,6 +499,7 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | C5: record it: the lock, and `rwv.toml` as it stands | `rwv lock --commit` | a workspace with the branch checked out | records only |
 | keep them on this branch: give the member a branch of its own, and put the shared one back where something else holds it | `rwv member split-branch <m>` | a workspace with the branch checked out | moves no commit out of reach; the shared branch's tip stays on the new one |
 | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| pin what is checked out, and follow it from there on | `rwv member pin <m> HEAD --commit` | a workspace with the branch checked out | re-pins by name; the next lock takes the pin along again |
 | C3: take the incoming; yours is kept in a restore point | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
 | open it (for `rwv land`) | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
 

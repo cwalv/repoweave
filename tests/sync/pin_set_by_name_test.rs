@@ -297,6 +297,7 @@ fn status_offers_the_line_that_moves_a_pin_the_lock_leaves() {
         let said = weave.status();
         let line = format!("rwv member pin {LIB} HEAD --commit");
         assert!(said.contains(&line), "{said}");
+        assert_eq!(said.matches("rwv member pin").count(), 1, "{said}");
         assert!(!said.contains("rwv lock --commit"), "{said}");
         let whose = match is_known {
             true => "pin-set-by: name",
