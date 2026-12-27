@@ -22,6 +22,7 @@ pub(crate) mod sample {
             impl Kind {
                 pub(crate) const ALL: &'static [Kind] = &[$(Kind::$kind),*];
 
+                #[cfg(unix)]
                 pub(crate) fn of<C>(change: &Change<C>) -> Kind {
                     match change { $(Change::$kind(_) => Kind::$kind),* }
                 }
@@ -271,6 +272,7 @@ pub(crate) mod sample {
         }
 
         /// What git left that would stand in its own way.
+        #[cfg(unix)]
         pub(crate) fn left_by_git(&self) -> Vec<PathBuf> {
             let mut files = below(&self.dir);
             files.retain(|file| {

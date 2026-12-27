@@ -117,16 +117,14 @@ impl RefWrites for GitVcs {
             input.extend_from_slice(line.as_bytes());
         }
         input.extend_from_slice(b"prepare\0");
-        let mut transaction = Transaction::start(store, why)?;
-        let ready = transaction
-            .say(&input)
-            .and_then(|()| transaction.hears("start: ok"))
-            .and_then(|()| transaction.hears("prepare: ok"));
         let names: Vec<_> = moves.iter().map(|one| spelled(&one.at)).collect();
         let removes = moves.iter().any(|one| one.to.is_none());
-        let files = files_held(&transaction.store, &names, removes);
-        ready.map_err(|e| in_the_way(e, &files))?;
-        transaction.files = files;
+        let locks = locks_of(&store, &names, removes);
+        let mut transaction = Transaction::start(store, why, locks)?;
+        transaction.say(&input)?;
+        transaction.hears("start: ok")?;
+        transaction.hears("prepare: ok")?;
+        transaction.files = standing(&transaction.locks);
         Ok(Box::new(transaction))
     }
 
@@ -158,51 +156,50 @@ fn log_as_held(store: &Path, id: &CommitId) -> Result<(), VcsError> {
         .map_err(|e| VcsError::io(format!("failed to run git {args:?}"), e))?;
     match out.status.success() {
         true => Ok(()),
-        false => {
-            let said = String::from_utf8_lossy(&out.stderr).into_owned();
-            let failed = super::records::failed(&args, store, said);
-            Err(in_the_way(failed, &files_held(store, &[log], false)))
-        }
+        false => Err(super::records::failed(
+            &args,
+            store,
+            beside_what_stands(
+                &String::from_utf8_lossy(&out.stderr),
+                &locks_of(store, std::slice::from_ref(&log), false),
+            ),
+        )),
     }
 }
 
-/// `failed`, with the locks that stand where git would make its own: it doesn't
-/// name them itself in every storage.
-fn in_the_way(failed: VcsError, files: &[PathBuf]) -> VcsError {
-    match failed {
-        VcsError::Failed { what, detail, ran } if !files.is_empty() => {
-            let files: Vec<_> = files.iter().map(|f| f.display().to_string()).collect();
-            VcsError::Failed {
-                what,
-                detail: format!("{}\nin its way: {}", detail.trim_end(), files.join(", ")),
-                ran,
-            }
-        }
-        failed => failed,
+/// What git said, with those of `locks` that stand where it would make its own:
+/// it doesn't name them itself in every storage.
+fn beside_what_stands(complaints: &str, locks: &[PathBuf]) -> String {
+    let mut told = complaints.trim_end().to_owned();
+    for lock in standing(locks) {
+        told.push_str(&format!("\nin its way: {}", lock.display()));
     }
+    told
 }
 
-/// The files a transaction over the refs `names` holds while it's prepared.
-/// Git makes each so that it fails where one stands, so those that stand while
-/// it is are its own.
-fn files_held(store: &Path, names: &[String], removes: bool) -> Vec<PathBuf> {
-    let mut held = Vec::new();
+/// The files git makes to lock the refs `names`. It makes each so that it fails
+/// where one stands, so those that stand while it holds them are its own.
+fn locks_of(store: &Path, names: &[String], removes: bool) -> Vec<PathBuf> {
     if store.join("reftable").is_dir() {
-        held.push(store.join("reftable").join("tables.list.lock"));
-    } else {
-        held.extend(names.iter().map(|name| store.join(format!("{name}.lock"))));
-        let head = std::fs::read_to_string(store.join("HEAD")).ok();
-        let head = head.as_deref().and_then(|head| head.strip_prefix("ref:"));
-        if head.is_some_and(|head| names.iter().any(|name| name == head.trim())) {
-            held.push(store.join("HEAD.lock"));
-        }
-        if removes {
-            held.push(store.join("packed-refs.lock"));
-            held.push(store.join("packed-refs.new"));
-        }
+        return vec![store.join("reftable").join("tables.list.lock")];
     }
-    held.retain(|file| file.symlink_metadata().is_ok());
-    held
+    let of_a_ref = |name: &String| store.join(format!("{name}.lock"));
+    let mut locks: Vec<PathBuf> = names.iter().map(of_a_ref).collect();
+    let head = std::fs::read_to_string(store.join("HEAD")).ok();
+    let head = head.as_deref().and_then(|head| head.strip_prefix("ref:"));
+    if head.is_some_and(|head| names.iter().any(|name| name == head.trim())) {
+        locks.push(store.join("HEAD.lock"));
+    }
+    if removes {
+        locks.push(store.join("packed-refs.lock"));
+        locks.push(store.join("packed-refs.new"));
+    }
+    locks
+}
+
+fn standing(files: &[PathBuf]) -> Vec<PathBuf> {
+    let stands = |file: &&PathBuf| file.symlink_metadata().is_ok();
+    files.iter().filter(stands).cloned().collect()
 }
 
 /// Git ends it, and removes its locks, when `input` closes. No other child may
@@ -214,7 +211,8 @@ struct Transaction {
     input: Option<ChildStdin>,
     answers: BufReader<ChildStdout>,
     /// A file, since a hook may say more than a pipe holds.
-    said: std::fs::File,
+    complaints: std::fs::File,
+    locks: Vec<PathBuf>,
     files: Vec<PathBuf>,
 }
 
@@ -229,9 +227,9 @@ const ARGS: [&str; 7] = [
 ];
 
 impl Transaction {
-    fn start(store: PathBuf, why: &str) -> Result<Self, VcsError> {
+    fn start(store: PathBuf, why: &str, locks: Vec<PathBuf>) -> Result<Self, VcsError> {
         let failed = |e| VcsError::io(format!("failed to run git {ARGS:?}"), e);
-        let said = tempfile::tempfile().map_err(failed)?;
+        let complaints = tempfile::tempfile().map_err(failed)?;
         let mut args = ARGS;
         args[6] = why;
         let mut git = git_command()
@@ -239,7 +237,7 @@ impl Transaction {
             .current_dir(&store)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(said.try_clone().map_err(failed)?.into())
+            .stderr(complaints.try_clone().map_err(failed)?.into())
             .spawn()
             .map_err(failed)?;
         let process = Process {
@@ -254,7 +252,8 @@ impl Transaction {
             process,
             input,
             answers,
-            said,
+            complaints,
+            locks,
             files: Vec::new(),
         })
     }
@@ -278,15 +277,11 @@ impl Transaction {
 
     fn refused(&mut self) -> VcsError {
         self.end();
-        let mut said = Vec::new();
-        let read = self.said.seek(SeekFrom::Start(0));
-        let _ = read.and_then(|_| self.said.read_to_end(&mut said));
-        let said = String::from_utf8_lossy(&said).trim().to_owned();
-        let said = match said.is_empty() {
-            true => "it ended without a word".to_owned(),
-            false => said,
-        };
-        super::records::failed(&ARGS[..4], &self.store, said)
+        let mut complaints = Vec::new();
+        let read = self.complaints.seek(SeekFrom::Start(0));
+        let _ = read.and_then(|_| self.complaints.read_to_end(&mut complaints));
+        let complaints = beside_what_stands(&String::from_utf8_lossy(&complaints), &self.locks);
+        super::records::failed(&ARGS[..4], &self.store, complaints)
     }
 
     /// Close its input and wait until it has ended, its locks gone with it.

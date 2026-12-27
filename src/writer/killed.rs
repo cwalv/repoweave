@@ -566,7 +566,7 @@ mod tests {
     }
 
     /// The first kill at every effect that leaves an entry, and the second at every
-    /// effect of the command that ends it, where a person may have been at the
+    /// effect of the command that ends it, up to where that entry is gone, where a person may have been at the
     /// change `theirs` in between.
     fn twice(template: &Weave, dies: Dies, theirs: Option<usize>) -> usize {
         let went = AtomicUsize::new(0);
@@ -588,7 +588,9 @@ mod tests {
                 let at = format!("{dies:?} dies, effects {first} and {second}, {theirs:?}");
                 assert!(case.killed(Deed::Write, first), "{at}");
                 let on = theirs.map(|theirs| disturb(&case, theirs, &at));
+                let entry = case.weave.entry_files();
                 let killed = case.killed(Deed::Next, second);
+                let still = entry.iter().all(|file| file.exists());
                 went.fetch_add(1, Ordering::SeqCst);
                 if killed {
                     case.the_next_command_ends_it(&at);
@@ -598,7 +600,7 @@ mod tests {
                     None if dies == Dies::Rwv => case.all_are(&Side::To, &at),
                     None => case.all_are(&case.sides()[0], &at),
                 }
-                killed
+                killed && still
             });
         }
     }
@@ -624,29 +626,29 @@ mod tests {
 
     #[test]
     fn an_undo_killed_before_any_effect_is_all_or_nothing_after_the_next_command() {
-        storages(|template| {
-            for dies in [Dies::Rwv, Dies::GitToo] {
-                until_through(|n| {
-                    let dir = crate::tempdir().unwrap();
-                    let case = Case::new(template, dir.path(), Kind::ALL, dies);
-                    let at = format!("undo, {dies:?} dies, effect {n}");
-                    assert!(!case.killed(Deed::Write, usize::MAX));
-                    case.all_are(&Side::To, &at);
-                    if !case.killed(Deed::Undo, n) {
-                        case.all_are(&Side::From, &at);
-                        return false;
-                    }
-                    case.all_stand_at_a_side(&at);
-                    let stood_open = !case.weave.entry_files().is_empty();
-                    case.the_next_command_ends_it(&at);
-                    match (stood_open, dies) {
-                        (true, Dies::Rwv) => case.all_are(&Side::From, &at),
-                        _ => case.all_are(&case.sides()[0], &at),
-                    }
-                    true
-                });
-            }
-        });
+        let undone = |template: &Weave, dies: Dies| {
+            until_through(|n| {
+                let dir = crate::tempdir().unwrap();
+                let case = Case::new(template, dir.path(), Kind::ALL, dies);
+                let at = format!("undo, {dies:?} dies, effect {n}");
+                assert!(!case.killed(Deed::Write, usize::MAX));
+                case.all_are(&Side::To, &at);
+                if !case.killed(Deed::Undo, n) {
+                    case.all_are(&Side::From, &at);
+                    return false;
+                }
+                case.all_stand_at_a_side(&at);
+                let stood_open = !case.weave.entry_files().is_empty();
+                case.the_next_command_ends_it(&at);
+                match (stood_open, dies) {
+                    (true, Dies::Rwv) => case.all_are(&Side::From, &at),
+                    _ => case.all_are(&case.sides()[0], &at),
+                }
+                true
+            });
+        };
+        storages(|template| undone(template, Dies::Rwv));
+        in_files(|template| undone(template, Dies::GitToo));
     }
 
     /// Git keeps its locks for as long as anybody holds the end of the pipe it

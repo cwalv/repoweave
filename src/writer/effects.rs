@@ -1,6 +1,6 @@
 //! Every change the writer makes to a disk, one after the other and numbered
 //! by the run itself. What changes anything asks for a [`Numbered`], which only
-//! [`Effects::make`] has.
+//! `Effects::make` has.
 
 use std::cell::{Cell, RefCell};
 

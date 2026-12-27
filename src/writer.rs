@@ -708,7 +708,7 @@ impl Run<'_, '_> {
                 .make("make the entries' folder", |by| disk::make_folder(by, dir))
                 .map_err(|e| format!("{}: {e:#}", dir.display()))?;
             self.effects
-                .make("sweep what killed runs staged", |by| disk::sweep(by, dir));
+                .make("sweep what killed runs left", |by| disk::sweep(by, dir));
             self.effects
                 .make("write the entry", |by| disk::publish(by, &file, &text))
                 .map_err(|e| format!("{}: {}", file.display(), disk::said(&e)))?;
@@ -1125,7 +1125,7 @@ mod tests {
         let dir = crate::tempdir().unwrap();
         let template = Weave::make(&dir.path().join("template"), &[]);
         let changes = template.plan_of_all(Kind::ALL).changes().len();
-        for theirs in 0..changes {
+        let disturbed = &|theirs: usize| {
             let mut at = 0;
             loop {
                 at += 1;
@@ -1156,7 +1156,12 @@ mod tests {
                 assert_eq!(weave.left_by_rwv(), nothing, "{when}");
             }
             assert!(at > 10);
-        }
+        };
+        std::thread::scope(|scope| {
+            for theirs in 0..changes {
+                scope.spawn(move || disturbed(theirs));
+            }
+        });
     }
 
     #[test]
