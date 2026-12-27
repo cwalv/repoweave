@@ -1149,9 +1149,7 @@ pub fn a_workweave_delete_counts_no_stale_remote_branch_of_the_primary() -> Scen
         sub(&at, &["checkout", "-q", "--detach", "HEAD~1"]),
         Step::rwv(&a(), &["workweave", "delete", "w"])
             .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-            .claim(Claim::OutputContains(
-                "submodule sub: 1 commit (branch feat)",
-            )),
+            .claim(Claim::OutputContains("sub: branch feat (")),
         sub(&a(), &["rev-parse", "--verify", "-q", "origin/feat"]),
         Step::rwv(&a(), &["fetch"]).expect(Exit::Succeeds),
         sub(&at, &["log", "-1", "--format=%s", "feat"]).claim(Claim::OutputContains("made-here")),
@@ -1388,7 +1386,7 @@ pub fn a_submodules_own_commit_is_kept_by_each_way_printed(way: SubmoduleCommitK
                 .claim(Claim::OutputLacks("+")),
             Step::rwv(&a(), &["workweave", "delete", "w"])
                 .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-                .claim(Claim::OutputContains("submodule sub: 1 commit")),
+                .claim(Claim::OutputContains("sub: the checked-out commit ")),
         ]),
     }
     scenario(
@@ -1544,9 +1542,7 @@ pub fn workweave_delete_refuses_edits_in_an_ignored_submodule() -> Scenario {
             .claim(Claim::OutputLacks("sub")),
         Step::rwv(&a(), &["workweave", "delete", "w"])
             .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-            .claim(Claim::OutputContains(
-                "submodule sub: 1 edited file (README)",
-            ))
+            .claim(Claim::OutputContains("sub: 1 edited file (README)"))
             .claim(Claim::DirStands(
                 Machine::A,
                 ".workweaves/proj--w/local/remotes/app",
@@ -1597,9 +1593,7 @@ pub fn workweave_delete_over_a_submodule_holding_drift(edited: bool) -> Scenario
             .claim(Claim::WorkweaveGone(ww("w"))),
         true => delete
             .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-            .claim(Claim::OutputContains(
-                "submodule sub: 1 untracked file (mine.txt)",
-            ))
+            .claim(Claim::OutputContains("sub: 1 untracked file (mine.txt)"))
             .claim(Claim::OutputLacks("rwv doctor --fix"))
             .claim(Claim::DirStands(
                 Machine::A,
@@ -1666,7 +1660,7 @@ pub fn removal_counts_a_commit_only_a_detached_worktree_of_a_submodule_holds(
         removal
             .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
             .claim(Claim::OutputContains("the checked-out commit"))
-            .claim(Claim::OutputContains("submodule sub: "))
+            .claim(Claim::OutputContains("sub: "))
             .claim(Claim::DirStands(Machine::A, stands)),
     ]);
     scenario(
@@ -1769,38 +1763,42 @@ pub fn checkout_removal_asks_the_submodule_stores_of_a_workweave(
     let mut steps = app_gains_a_submodule();
     steps.push(create("w"));
     steps.extend(submodule_side_branch(&ww("w")));
-    let held = "submodule sub: 1 commit (branch side)";
+    let refuses = Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits);
+    let held = "branch side (";
     let gone = ".workweaves/proj--w/local/remotes/app";
-    let (refused, discard) = match by {
+    let (refused, exit, held, discard) = match by {
         CheckoutRemovedBy::MemberRemoveDelete => (
             Step::rwv(&ww("w"), &["member", "remove", APP, "--delete"]),
+            refuses,
+            "submodule sub: 1 commit (branch side)",
             Step::rwv_printed_quoted(&ww("w"), "rwv member remove ", "--discard-unpublished"),
         ),
         CheckoutRemovedBy::WorkweaveDelete => (
             Step::rwv(&a(), &["workweave", "delete", "w"]),
+            refuses,
+            held,
             Step::rwv_printed_quoted(&a(), "rwv workweave delete ", "--discard-unpublished"),
         ),
         CheckoutRemovedBy::Retire => {
             steps.push(Step::commit(&ww("w"), Repo::Proj, "w-proj"));
             (
                 Step::rwv(&ww("w"), &["land", "--retire"])
-                    .claim(Claim::OutputContains(
-                        "the landing has landed and the workweave was not deleted; `rwv abort` \
-                         would roll the landing back whole",
-                    ))
+                    .claim(Claim::OutputContains("left: workweave w"))
                     .claim(Claim::Contains {
                         at: a(),
                         repo: Repo::Proj,
                         rev: "main",
                         mark: "w-proj",
                     }),
-                Step::rwv_printed_quoted(&ww("w"), "rwv land --continue", "--discard-unpublished"),
+                Exit::Code(3),
+                held,
+                Step::rwv_printed_quoted(&ww("w"), "rwv -C ", "--discard-unpublished"),
             )
         }
     };
     steps.extend([
         refused
-            .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
+            .expect(exit)
             .claim(Claim::OutputContains(held))
             .claim(Claim::DirStands(Machine::A, gone)),
         discard
@@ -1816,8 +1814,8 @@ pub fn checkout_removal_asks_the_submodule_stores_of_a_workweave(
 
 /// The ordinary flow: a commit made in a workweave's submodule, its gitlink
 /// committed in the member, then `land --retire`. The landing lands the
-/// gitlink and keeps the workweave, the only place the commit is; once the
-/// commit is published, the retire it names runs as printed.
+/// gitlink and leaves the workweave, the only place the commit is; once the
+/// commit is published, the delete it names runs as printed.
 pub fn retire_keeps_the_only_store_of_a_landed_submodule_commit() -> Scenario {
     let mut steps = app_gains_a_submodule();
     steps.extend([
@@ -1838,9 +1836,9 @@ pub fn retire_keeps_the_only_store_of_a_landed_submodule_commit() -> Scenario {
         Step::git(&ww("w"), Repo::App, &["commit", "-qam", "use the new sub"]),
         Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
         Step::rwv(&ww("w"), &["land", "--retire"])
-            .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
+            .expect(Exit::Code(3))
             .claim(Claim::OutputContains("the checked-out commit"))
-            .claim(Claim::OutputContains("the landing has landed"))
+            .claim(Claim::OutputContains("left: workweave w"))
             .claim(Claim::DirStands(
                 Machine::A,
                 ".workweaves/proj--w/local/remotes/app",
@@ -1851,7 +1849,7 @@ pub fn retire_keeps_the_only_store_of_a_landed_submodule_commit() -> Scenario {
             &["-C", "sub", "push", "-q", "origin", "HEAD:refs/heads/main"],
         )
         .pushes(Remote::origin(Repo::Lib), "main"),
-        Step::rwv_printed_quoted(&ww("w"), "rwv land --continue", "")
+        Step::rwv_printed_quoted(&ww("w"), "rwv -C ", "workweave delete w --project proj")
             .expect(Exit::Succeeds)
             .claim(Claim::WorkweaveGone(ww("w"))),
     ]);
@@ -3100,14 +3098,10 @@ pub fn worktree_add_force_on_weave_branch() -> Scenario {
             .expect(Exit::Succeeds),
             Step::rwv_printed(&ww("wt"), "rwv update").expect(Exit::Succeeds),
             Step::rwv(&ww("wt"), &["land", "--retire"])
-                .expect(Exit::refuses(Repo::App, State::CheckoutInRawLinkedCheckout))
-                .claim(Claim::OutputContains("worktree remove")),
-            Step::rwv_printed(&ww("wt"), "git -C").expect(Exit::Succeeds),
-            Step::rwv(&ww("wt"), &["land", "--continue"])
                 .expect(Exit::Code(3))
                 .claim(Claim::WorkweaveGone(ww("wt")))
                 .claim(Claim::OutputContains(
-                    "left: local/remotes/app proj--wt: unlanded",
+                    "left: local/remotes/app proj--wt: checked-out",
                 )),
             Step::git(&a(), Repo::App, &["log", "--format=%s", "kept"])
                 .claim(Claim::OutputLine("stray-1")),
@@ -10901,24 +10895,17 @@ pub fn a_landing_contacts_no_remote_for_a_history_pin_it_lacks() -> Scenario {
     )
 }
 
-/// `parallel-retire-fetch`: four published seats retire in one clone. A
-/// pruning fetch that meets the store's fetch claim held by a retiring seat
-/// waits for it rather than failing on a ref lock, and each retire's
-/// deletion completes. A second seat lands while the first retires, its
-/// landing claim on `main` already given up, and its own retire's fetch then
-/// waits on the first's, as a plain fetch does. `main` records `merge`, so
-/// each later seat lands by a merge commit whose first parent is `main` and
-/// which its published branch is an ancestor of: no published branch is
-/// rewritten, and each retire deletes what landed.
-pub fn parallel_retire_fetch() -> Scenario {
+/// `parallel-delete-fetch`: three published seats whose work hasn't landed are
+/// deleted in one clone. Each asks the remote whether it landed there; one that
+/// meets the store's fetch claim held by another waits for it rather than
+/// failing on a ref lock, as a plain fetch does, and each deletion completes.
+pub fn parallel_delete_fetch() -> Scenario {
     let seats = [
         ("s1", "feat-1", "f1-app"),
         ("s2", "feat-2", "f2-app"),
         ("s3", "feat-3", "f3-app"),
-        ("s4", "feat-4", "f4-app"),
     ];
-    let mut steps =
-        vec![Step::rwv(&a(), &["branch", "set-history", "merge"]).expect(Exit::Succeeds)];
+    let mut steps = Vec::new();
     for (seat, branch, mark) in seats {
         steps.extend([
             Step::rwv(
@@ -10942,47 +10929,22 @@ pub fn parallel_retire_fetch() -> Scenario {
                 .expect(Exit::Succeeds),
         ]);
     }
-    let retired = |step: Step, seat: &str, mark: &'static str| {
-        step.expect(Exit::Succeeds)
+    let deleted = |step: Step, seat: &str| {
+        step.expect(Exit::Code(3))
             .claim(Claim::WorkweaveGone(ww(seat)))
-            .claim(Claim::OutputLacks("left:"))
-            .claim(Claim::Contains {
-                at: a(),
-                repo: Repo::App,
-                rev: "main",
-                mark,
-            })
+            .claim(Claim::OutputContains(": unlanded"))
     };
-    let after_s1 = |step: Step| {
-        step.claim(Claim::OutputLacks("rebased"))
-            .claim(Claim::Contains {
-                at: a(),
-                repo: Repo::App,
-                rev: "main^1",
-                mark: "f1-app",
-            })
-    };
+    let delete = |seat: &'static str| ["workweave", "delete", seat];
     steps.extend([
-        Step::rwv_paused(
-            &ww("s1"),
-            &["land", "--retire"],
-            "fetch-under-claim",
-            "retire-s1",
-        ),
-        Step::rwv_paused(&ww("s2"), &["land", "--retire"], "claim-held", "retire-s2"),
+        Step::rwv_paused(&a(), &delete("s1"), "fetch-under-claim", "delete-s1"),
+        Step::rwv_paused(&a(), &delete("s2"), "claim-held", "delete-s2"),
         Step::rwv_paused(&a(), &["fetch"], "claim-held", "fetch-a"),
-        retired(Step::release("retire-s1"), "s1", "f1-app"),
-        retired(after_s1(Step::release("retire-s2")), "s2", "f2-app"),
+        deleted(Step::release("delete-s1"), "s1"),
+        deleted(Step::release("delete-s2"), "s2"),
         Step::release("fetch-a").expect(Exit::Succeeds),
+        deleted(Step::rwv(&a(), &delete("s3")), "s3"),
     ]);
-    for (seat, _, mark) in &seats[2..] {
-        steps.push(retired(
-            after_s1(Step::rwv(&ww(seat), &["land", "--retire"])),
-            seat,
-            mark,
-        ));
-    }
-    scenario("parallel retire fetch", steps)
+    scenario("parallel delete fetch", steps)
 }
 
 /// `dc11-drift-before-dirt`: a member's branch moved under its worktree, by a
@@ -11476,7 +11438,8 @@ pub fn moved_and_edited_judged_by(verb: HeldVerb) -> Scenario {
 /// tip's content, with `other.txt` edited, judged by `verb`. A verb that
 /// judges edits refreshes the drift first and judges `other.txt` alone
 /// `dirty`, so each choice it prints sets aside the edit and not the move's
-/// reverse; plain doctor names the drift as drift and writes nothing.
+/// reverse. Two write nothing: plain doctor names the drift as drift, and a
+/// delete refuses naming the refresh.
 pub fn plain_drift_judged_by(verb: HeldVerb) -> Scenario {
     let me = ww("me");
     let (at, args): (Place, &[&str]) = match verb {
@@ -11533,6 +11496,23 @@ pub fn plain_drift_judged_by(verb: HeldVerb) -> Scenario {
         ]);
         return scenario("plain drift, judged by plain doctor", steps);
     }
+    if verb == HeldVerb::WorkweaveDelete {
+        steps.extend([
+            Step::rwv(&at, args)
+                .expect(Exit::refuses(Repo::Lib, State::EditsDriftLeftInPlace))
+                .claim(Claim::OutputContains("    other.txt"))
+                .claim(Claim::OutputLacks("    stale.txt"))
+                .claim(Claim::OutputLacks("commit your edits")),
+            stale_untouched.clone().expect(Exit::Code(1)),
+            Step::rwv_printed_holding(&at, "rwv -C ", "doctor --fix").expect(Exit::Succeeds),
+            stale_untouched.expect(Exit::Succeeds),
+            Step::rwv(&at, args).expect(Exit::refuses(Repo::Lib, State::EditsDirty)),
+            Step::rwv_printed_holding(&at, "rwv workweave delete me", "--discard-uncommitted")
+                .expect(Exit::Code(3))
+                .claim(Claim::WorkweaveGone(ww("me"))),
+        ]);
+        return scenario("plain drift, judged by workweave delete", steps);
+    }
     let refused = || {
         Step::rwv(&at, args)
             .expect(Exit::refuses(Repo::Lib, State::EditsDirty))
@@ -11563,10 +11543,6 @@ pub fn plain_drift_judged_by(verb: HeldVerb) -> Scenario {
             HeldVerb::Switch => Step::rwv(&at, args)
                 .expect(Exit::refuses(Repo::Proj, State::CheckoutInAnotherWorkspace))
                 .claim(Claim::OutputLacks("edits")),
-            HeldVerb::WorkweaveDelete => {
-                Step::rwv(&at, &["workweave", "delete", "me", "--discard-unlanded"])
-                    .expect(Exit::Succeeds)
-            }
             _ => Step::rwv(&at, args).expect(Exit::Succeeds),
         },
     ]);
@@ -11577,8 +11553,7 @@ pub fn plain_drift_judged_by(verb: HeldVerb) -> Scenario {
             HeldVerb::UpdateRemote => "plain drift, judged by update --remote",
             HeldVerb::Switch => "plain drift, judged by switch",
             HeldVerb::Sync => "plain drift, judged by sync",
-            HeldVerb::Doctor => "plain drift, judged by plain doctor",
-            HeldVerb::WorkweaveDelete => "plain drift, judged by workweave delete",
+            HeldVerb::Doctor | HeldVerb::WorkweaveDelete => unreachable!("returned above"),
         },
         steps,
     )
@@ -16999,16 +16974,20 @@ impl LandedStop {
     }
 }
 
-/// A landing run in `w` with `args`, stopped in its retire with the retire
-/// recorded as stopped: killed before it released the target, then continued
-/// into a retire that refuses on an edit in `docs`, which it never moves.
-fn retire_refused_on_dirt(args: &[&str]) -> Vec<Step> {
-    vec![
-        Step::rwv_paused(&ww("w"), args, "retiring", "landing"),
-        Step::kill("landing"),
-        Step::hand_edit(&ww("w"), Repo::Docs, "README", "docs", "w dirt"),
-        Step::rwv(&ww("w"), &["land", "--continue"])
-            .expect(Exit::refuses(Repo::Docs, State::EditsDirty)),
+/// A landing run in `seat` with `args`, stopped in its retire with the retire
+/// recorded as stopped: an edit is saved in `docs`, which it never moves, once
+/// the retire has judged it and is taking `app`'s checkout away.
+fn retire_stopped_by_a_late_edit(seat: &str, args: &[&str]) -> [Step; 3] {
+    let landing: &'static str = match seat {
+        "w2" => "w2-landing",
+        _ => "landing",
+    };
+    [
+        Step::rwv_paused(&ww(seat), args, "remove-marked", landing),
+        Step::hand_edit(&ww(seat), Repo::Docs, "README", "docs", "late edit"),
+        Step::release(landing)
+            .expect(Exit::refuses_kind(RefusalKind::ChangedSinceJudged))
+            .claim(Claim::OutputContains("the workweave was not deleted")),
     ]
 }
 
@@ -17016,7 +16995,7 @@ fn retire_refused_on_dirt(args: &[&str]) -> Vec<Step> {
 /// killed; someone edits `app` there. `rwv abort`, run in either workspace,
 /// keeps the edits as a restore point, then resets, and the printed show line
 /// returns them. Stopped in its retire, the landing is aborted from the
-/// target only once its retire refused, so its record shows it stopped.
+/// target only once its retire stopped, so its record shows it.
 pub fn abort_keeps_edits_made_in_the_target_after_the_stop(
     stop: LandedStop,
     from: AbortFrom,
@@ -17024,7 +17003,7 @@ pub fn abort_keeps_edits_made_in_the_target_after_the_stop(
     let recorded = stop == LandedStop::Retire && from == AbortFrom::Target;
     let mut steps = vec![create("w"), Step::commit(&ww("w"), Repo::App, "w-app")];
     if recorded {
-        steps.extend(retire_refused_on_dirt(&["land", "--retire"]));
+        steps.extend(retire_stopped_by_a_late_edit("w", &["land", "--retire"]));
     } else {
         steps.extend([
             Step::rwv_paused(&ww("w"), &["land", "--retire"], stop.point(), "landing"),
@@ -17062,6 +17041,7 @@ pub fn abort_keeps_edits_made_in_the_target_after_the_stop(
             Repo::Docs,
             &["checkout", "--", "README"],
         ));
+        steps.push(Step::rwv(&ww("w"), &["update"]).expect(Exit::Succeeds));
     }
     steps.push(
         Step::rwv(&ww("w"), &["land", "--retire"])
@@ -17740,7 +17720,7 @@ fn colliding_edits_in_the_target(stop: LandedStop, recorded: bool) -> Vec<Step> 
         LIB,
     ];
     let stopped = if recorded && stop == LandedStop::Retire {
-        retire_refused_on_dirt(&landing)
+        retire_stopped_by_a_late_edit("w", &landing).to_vec()
     } else {
         vec![
             Step::rwv_paused(&ww("w"), &landing, stop.point(), "landing"),
@@ -17816,7 +17796,7 @@ pub fn abort_from_the_source_keeps_colliding_edits(stop: LandedStop) -> Scenario
 
 /// Edits colliding with the target checkout's switch back
 /// ([`colliding_edits_in_the_target`]): abort run in the target keeps them
-/// as a restore point, then restores, and the printed show line returns them. Stopped in its retire, the retire refused, so abort in
+/// as a restore point, then restores, and the printed show line returns them. Stopped in its retire, its record shows it, so abort in
 /// the target takes it up.
 pub fn abort_in_the_target_keeps_colliding_edits(stop: LandedStop) -> Scenario {
     let mut steps = colliding_edits_in_the_target(stop, true);
@@ -19007,7 +18987,7 @@ pub fn a_refused_abort_puts_back_what_it_took(stop: LandedStop) -> Scenario {
 
 /// A landing killed once it recorded its retire, before it released its
 /// target: its `rwv land --continue` releases the target before it retires,
-/// so while the retire refuses a dirty workweave another landing lands.
+/// so another landing lands while the dirty workweave stands.
 pub fn a_continued_retire_releases_the_target_first() -> Scenario {
     scenario(
         "a continued retire releases the target first",
@@ -19031,7 +19011,8 @@ pub fn a_continued_retire_releases_the_target_first() -> Scenario {
                 "edited after the stop",
             ),
             Step::rwv(&ww("w1"), &["land", "--continue"])
-                .expect(Exit::refuses(Repo::App, State::EditsDirty)),
+                .expect(Exit::Code(3))
+                .claim(Claim::OutputContains("local/remotes/app: edits dirty")),
             Step::rwv(&ww("w2"), &["land", "--history", "linear", "--retire"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::WorkweaveGone(ww("w2"))),
@@ -19039,7 +19020,7 @@ pub fn a_continued_retire_releases_the_target_first() -> Scenario {
     )
 }
 
-/// A landing whose retire refused on a dirty workweave has released its
+/// A landing whose retire stopped on an edit saved meanwhile has released its
 /// target and recorded that its retire stopped: `rwv abort` typed in the
 /// target's workspace names that landing before it moves anything, and
 /// restores. With two such landings it refuses, printing the abort of each
@@ -19050,32 +19031,12 @@ pub fn abort_typed_in_the_target_names_the_landing(two: bool) -> Scenario {
         create("w2"),
         Step::commit(&ww("w1"), Repo::App, "w1-app"),
         Step::commit(&ww("w2"), Repo::Lib, "w2-lib"),
-        Step::rwv_paused(
-            &ww("w1"),
-            &["land", "--history", "linear", "--retire"],
-            "retiring",
-            "w1-landing",
-        ),
-        Step::kill("w1-landing"),
-        Step::hand_edit(&ww("w1"), Repo::Docs, "README", "docs", "w1 dirt"),
-        Step::rwv(&ww("w1"), &["land", "--continue"])
-            .expect(Exit::refuses(Repo::Docs, State::EditsDirty))
-            .claim(Claim::OutputContains(
-                "rolls it back whole, or names what stops it before anything moves",
-            )),
     ];
+    let landing = ["land", "--history", "linear", "--retire"];
+    steps.extend(retire_stopped_by_a_late_edit("w1", &landing));
     if two {
+        steps.extend(retire_stopped_by_a_late_edit("w2", &landing));
         steps.extend([
-            Step::rwv_paused(
-                &ww("w2"),
-                &["land", "--history", "linear", "--retire"],
-                "retiring",
-                "w2-landing",
-            ),
-            Step::kill("w2-landing"),
-            Step::hand_edit(&ww("w2"), Repo::Docs, "README", "docs", "w2 dirt"),
-            Step::rwv(&ww("w2"), &["land", "--continue"])
-                .expect(Exit::refuses(Repo::Docs, State::EditsDirty)),
             Step::rwv(&a(), &["abort"])
                 .expect(Exit::refuses_kind(RefusalKind::AbortInItsWorkspace))
                 .claim(Claim::OutputContains("proj--w1 abort"))
@@ -22680,32 +22641,6 @@ fn landing_merge_stopped() -> Vec<Step> {
         )
         .expect(Exit::Succeeds),
     ]
-}
-
-/// `--discard-unpublished` consents only at the stop that lists what it lets
-/// go, a landing's retire refused over its stores: a fresh landing and a
-/// landing stopped on a conflict refuse it before anything moves, naming
-/// where it applies.
-pub fn discard_unpublished_applies_only_at_the_retire_stop() -> Scenario {
-    let mut steps = landing_merge_stopped();
-    steps.extend([
-        Step::git(&ww("w"), Repo::App, &["checkout", "--ours", "README"]),
-        Step::git(&ww("w"), Repo::App, &["add", "README"]),
-        Step::rwv(&ww("w"), &["land", "--continue", "--discard-unpublished"])
-            .expect(Exit::refuses_kind(RefusalKind::InapplicableFlag))
-            .claim(Claim::OutputContains("where this landing's retire stopped"))
-            .claim(Claim::LocalStateUnchanged(ww("w"))),
-        Step::rwv(&ww("w"), &["land", "--continue"]).expect(Exit::Succeeds),
-        create("v"),
-        Step::commit(&ww("v"), Repo::Proj, "v-proj"),
-        Step::rwv(&ww("v"), &["land", "--retire", "--discard-unpublished"])
-            .expect(Exit::refuses_kind(RefusalKind::InapplicableFlag))
-            .claim(Claim::LocalStateUnchanged(ww("v"))),
-    ]);
-    scenario(
-        "--discard-unpublished applies only at the retire stop",
-        steps,
-    )
 }
 
 /// [`landing_merge_stopped`], resolved and continued: the project gets one
@@ -34771,8 +34706,8 @@ pub fn j19_a_landing_killed_midway_is_given_up() -> Journey {
 }
 
 /// A workspace holds a commit inside a nested repository that no remote has;
-/// its landing stops at the retire, the nested commit is published, and the
-/// landing finishes.
+/// its landing leaves the workspace, the nested commit is published, and the
+/// delete the landing named finishes.
 pub fn j17_a_retire_stops_over_unpublished_nested_work() -> Journey {
     let w = ww("w");
     let mut path = app_gains_a_submodule();
@@ -34795,16 +34730,17 @@ pub fn j17_a_retire_stops_over_unpublished_nested_work() -> Journey {
         Step::git(&w, Repo::App, &["add", "sub"]),
         Step::git(&w, Repo::App, &["commit", "-qm", "bump sub"]),
         Step::rwv(&w, &["land", "--retire"])
-            .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-            .claim(Claim::OutputContains("submodule sub: "))
-            .claim(Claim::OutputContains("rwv land --continue")),
+            .expect(Exit::Code(3))
+            .claim(Claim::OutputContains("left: workweave w"))
+            .claim(Claim::OutputContains("sub: the checked-out commit ")),
         Step::git(
             &w,
             Repo::App,
             &["-C", "sub", "push", "-q", "origin", "HEAD:main"],
         )
         .pushes(Remote::origin(Repo::Lib), "main"),
-        Step::rwv_printed_quoted(&w, "rwv land --continue", "").expect(Exit::Succeeds),
+        Step::rwv_printed_quoted(&w, "rwv -C ", "workweave delete w --project proj")
+            .expect(Exit::Succeeds),
     ]);
     let fault = path.len() - 1;
     Journey {

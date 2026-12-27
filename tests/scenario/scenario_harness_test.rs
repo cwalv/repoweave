@@ -1086,12 +1086,6 @@ fn a_commit_only_the_primarys_stale_remote_branch_holds_keeps_the_workweave() {
 }
 
 #[test]
-fn discard_unpublished_applies_only_at_the_retire_stop() {
-    runner::run(scenarios::discard_unpublished_applies_only_at_the_retire_stop())
-        .assert_fully_decided_green();
-}
-
-#[test]
 fn a_workweave_delete_counts_a_commit_only_a_detached_submodule_worktree_holds() {
     runner::run(
         scenarios::removal_counts_a_commit_only_a_detached_worktree_of_a_submodule_holds(
@@ -2241,7 +2235,7 @@ every_scenario!(
     a_landing_records_new_work_over_a_pin_put_back(true),
     a_landing_judges_the_checkout_it_records,
     a_pin_put_back_by_name_is_restored_by_its_printed_choice,
-    parallel_retire_fetch,
+    parallel_delete_fetch,
     dc11_drift_before_dirt,
     moved_and_edited(scenarios::MovedAndEditedEnd::Stash),
     moved_and_edited(scenarios::MovedAndEditedEnd::MergeClean),
@@ -2317,7 +2311,6 @@ every_scenario!(
     removal_counts_a_commit_only_a_detached_worktree_of_a_submodule_holds(
         scenarios::DetachedWorktreeOf::Primary
     ),
-    discard_unpublished_applies_only_at_the_retire_stop,
     a_workweave_delete_counts_no_stale_remote_branch_of_the_primary,
     a_workweave_removal_judges_an_untouched_submodule_store_offline(
         scenarios::InTheSubmodule::Nothing,
@@ -7196,10 +7189,10 @@ holding_rwv! {
 }
 
 holding_rwv! {
-    /// A pruning fetch meeting the fetch claim a retiring seat holds waits
-    /// for it, and every seat's retire completes its deletion.
-    fn retiring_seats_fetch_one_at_a_time_under_the_store_claim_and_each_deletion_completes() {
-        runner::run(scenarios::parallel_retire_fetch()).assert_green();
+    /// A pruning fetch meeting the fetch claim a delete holds waits for it, and
+    /// every deletion completes.
+    fn deletes_fetch_one_at_a_time_under_the_store_claim_and_each_completes() {
+        runner::run(scenarios::parallel_delete_fetch()).assert_green();
     }
 }
 
@@ -7562,7 +7555,7 @@ fn plain_doctor_names_plain_drift_as_drift_and_writes_nothing() {
 }
 
 #[test]
-fn workweave_delete_refreshes_plain_drift_and_judges_only_the_edit_left() {
+fn workweave_delete_names_the_refresh_over_an_edit_beside_plain_drift() {
     runner::run(scenarios::plain_drift_judged_by(
         scenarios::HeldVerb::WorkweaveDelete,
     ))
@@ -9992,7 +9985,7 @@ fn a_wip_branch_with_commits_is_kept_by_the_printed_choice_and_the_workweave_lan
 }
 
 #[test]
-fn a_raw_worktree_on_a_weave_branch_is_refused_and_its_printed_choices_run() {
+fn a_branch_a_raw_worktree_is_on_stays_when_its_workweave_goes() {
     runner::run(scenarios::worktree_add_force_on_weave_branch()).assert_fully_decided_green();
 }
 

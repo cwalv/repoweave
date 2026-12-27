@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::vcs::{Action, Including, StoppedKind, Unseen, Vcs};
+use crate::vcs::{Action, Including, Unseen, Vcs};
 
 /// The verb whose refusals name `rwv activate <project> --update` where other
 /// refusals name `rwv update`: a line judged for it is one that switching to
@@ -1229,16 +1229,7 @@ impl State {
                     When("pull", "for a shared member as `dirty` is"),
                 ],
                 offers: &[Form::C32],
-                verb_offers: &[
-                    ("workweave delete", Form::AbandonRebaseThenDelete),
-                    ("workweave delete", Form::AbandonMergeThenDelete),
-                    ("workweave delete", Form::AbandonCherryPickThenDelete),
-                    ("workweave delete", Form::AbandonRevertThenDelete),
-                    ("workweave delete", Form::FinishRebaseThenDelete),
-                    ("workweave delete", Form::FinishMergeThenDelete),
-                    ("workweave delete", Form::FinishCherryPickThenDelete),
-                    ("workweave delete", Form::FinishRevertThenDelete),
-                ],
+                verb_offers: &[],
             },
             Self::EditsLockUnresolved => &StateRow {
                 axis: Axis::Edits,
@@ -2975,7 +2966,6 @@ impl State {
             verb: None,
             only: None,
             only_forms: None,
-            stopped: None,
             without: Vec::new(),
             given: Vec::new(),
             bindings: BTreeMap::new(),
@@ -3093,8 +3083,6 @@ pub enum ChoiceId {
     TakeInAgain,
     TakenOwn,
     TakenLanded,
-    AbandonStopThenDelete,
-    FinishStopThenDelete,
 }
 
 /// A choice's id, as `--json` and the page print it (none for a choice the
@@ -3568,20 +3556,6 @@ impl ChoiceId {
                 keeps_work: "what this branch held of `<b>` is kept in a restore point, which \
                              the output names; `rwv abort` undoes it",
             },
-            Self::AbandonStopThenDelete => &ChoiceRow {
-                id: None,
-                phrase: "abandon the operation in progress, then run the same `rwv workweave delete` \
-                         again",
-                keeps_work: "the branch goes back to where the operation began, and the delete \
-                             then judges the checkout again",
-            },
-            Self::FinishStopThenDelete => &ChoiceRow {
-                id: None,
-                phrase: "finish the operation in progress, then run the same `rwv workweave delete` \
-                         again",
-                keeps_work: "the VCS records what you resolved, and the delete then judges the \
-                             checkout again",
-            },
             Self::FollowSubmodule => &ChoiceRow {
                 id: None,
                 phrase: "move each submodule named to the commit its member records",
@@ -3825,7 +3799,6 @@ pub enum Form {
     C13Commit,
     C13CommitUntracked,
     C13WorkweaveDelete,
-    C13CommitWorkweaveDelete,
     C14Keep,
     C14Return,
     C15,
@@ -3935,14 +3908,6 @@ pub enum Form {
     TakenOwnSync,
     TakenOwnLand,
     TakenLanded,
-    AbandonRebaseThenDelete,
-    AbandonMergeThenDelete,
-    AbandonCherryPickThenDelete,
-    AbandonRevertThenDelete,
-    FinishRebaseThenDelete,
-    FinishMergeThenDelete,
-    FinishCherryPickThenDelete,
-    FinishRevertThenDelete,
 }
 
 /// A form's choice, steps and Where, and whether its verb has shipped.
@@ -3970,7 +3935,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 160] = [
+    pub const ALL: [Form; 151] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -4015,7 +3980,6 @@ impl Form {
         Self::C13Commit,
         Self::C13CommitUntracked,
         Self::C13WorkweaveDelete,
-        Self::C13CommitWorkweaveDelete,
         Self::C14Keep,
         Self::C14Return,
         Self::C15,
@@ -4117,14 +4081,6 @@ impl Form {
         Self::TakenOwnSync,
         Self::TakenOwnLand,
         Self::TakenLanded,
-        Self::AbandonRebaseThenDelete,
-        Self::AbandonMergeThenDelete,
-        Self::AbandonCherryPickThenDelete,
-        Self::AbandonRevertThenDelete,
-        Self::FinishRebaseThenDelete,
-        Self::FinishMergeThenDelete,
-        Self::FinishCherryPickThenDelete,
-        Self::FinishRevertThenDelete,
         Self::StashUnreadDrift,
         Self::UnmarkThenStashUnreadDrift,
         Self::TakeFilesAsEdits,
@@ -4428,14 +4384,6 @@ impl Form {
             },
             Self::C13WorkweaveDelete => &FormRow {
                 choice: C::C13,
-                steps: &[Rwv(
-                    "rwv workweave delete <ww> --project <project> --discard-uncommitted",
-                )],
-                at: W::Primary,
-                shipped: true,
-            },
-            Self::C13CommitWorkweaveDelete => &FormRow {
-                choice: C::CommitEdits,
                 steps: &[Rwv(
                     "rwv workweave delete <ww> --project <project> --discard-uncommitted",
                 )],
@@ -4954,54 +4902,6 @@ impl Form {
                 at: W::Here,
                 shipped: true,
             },
-            Self::AbandonRebaseThenDelete => &FormRow {
-                choice: C::AbandonStopThenDelete,
-                steps: &[Do(Action::CancelStopped(StoppedKind::Replay))],
-                at: W::Checkout,
-                shipped: true,
-            },
-            Self::AbandonMergeThenDelete => &FormRow {
-                choice: C::AbandonStopThenDelete,
-                steps: &[Do(Action::CancelStopped(StoppedKind::Merge))],
-                at: W::Checkout,
-                shipped: true,
-            },
-            Self::AbandonCherryPickThenDelete => &FormRow {
-                choice: C::AbandonStopThenDelete,
-                steps: &[Do(Action::CancelStopped(StoppedKind::Copy))],
-                at: W::Checkout,
-                shipped: true,
-            },
-            Self::AbandonRevertThenDelete => &FormRow {
-                choice: C::AbandonStopThenDelete,
-                steps: &[Do(Action::CancelStopped(StoppedKind::Undo))],
-                at: W::Checkout,
-                shipped: true,
-            },
-            Self::FinishRebaseThenDelete => &FormRow {
-                choice: C::FinishStopThenDelete,
-                steps: &[Do(Action::ContinueStopped(StoppedKind::Replay))],
-                at: W::Checkout,
-                shipped: true,
-            },
-            Self::FinishMergeThenDelete => &FormRow {
-                choice: C::FinishStopThenDelete,
-                steps: &[Do(Action::ContinueStopped(StoppedKind::Merge))],
-                at: W::Checkout,
-                shipped: true,
-            },
-            Self::FinishCherryPickThenDelete => &FormRow {
-                choice: C::FinishStopThenDelete,
-                steps: &[Do(Action::ContinueStopped(StoppedKind::Copy))],
-                at: W::Checkout,
-                shipped: true,
-            },
-            Self::FinishRevertThenDelete => &FormRow {
-                choice: C::FinishStopThenDelete,
-                steps: &[Do(Action::ContinueStopped(StoppedKind::Undo))],
-                at: W::Checkout,
-                shipped: true,
-            },
             Self::RetargetDependent => &FormRow {
                 choice: C::RetargetDependent,
                 steps: &[Rwv("rwv branch set-mode <dep> feature --target <T>")],
@@ -5313,7 +5213,6 @@ impl Form {
         match self {
             Self::C13 => Self::C13Commit,
             Self::C13Untracked => Self::C13CommitUntracked,
-            Self::C13WorkweaveDelete => Self::C13CommitWorkweaveDelete,
             _ => self,
         }
     }
@@ -5347,14 +5246,6 @@ impl Form {
             ),
             _ => None,
         }
-    }
-
-    /// The kind of stop this form ends, where it ends one.
-    fn ends_stop(self) -> Option<StoppedKind> {
-        self.row().steps.iter().find_map(|step| match step {
-            Step::Do(Action::CancelStopped(kind) | Action::ContinueStopped(kind)) => Some(*kind),
-            _ => None,
-        })
     }
 
     fn phrase(self, bindings: &BTreeMap<&'static str, String>) -> String {
@@ -5445,7 +5336,6 @@ pub struct Judging {
     verb: Option<&'static str>,
     only: Option<Vec<ChoiceId>>,
     only_forms: Option<Vec<Form>>,
-    stopped: Option<StoppedKind>,
     without: Vec<ChoiceId>,
     given: Vec<&'static str>,
     bindings: BTreeMap<&'static str, String>,
@@ -5545,13 +5435,6 @@ impl Judging {
     /// them holds.
     pub fn only_forms(mut self, forms: &[Form]) -> Self {
         self.only_forms = Some(forms.to_vec());
-        self
-    }
-
-    /// The checkout is stopped in an operation of this kind: of the forms
-    /// that end a stop, only those ending this kind are offered.
-    pub fn stopped_in(mut self, kind: StoppedKind) -> Self {
-        self.stopped = Some(kind);
         self
     }
 
@@ -5869,10 +5752,6 @@ impl Judging {
                         .iter()
                         .all(|placeholder| OPERATOR_CHOSEN.contains(placeholder))
                 })
-            })
-            .filter(|form| {
-                form.ends_stop()
-                    .is_none_or(|kind| self.stopped == Some(kind))
             })
             .filter(|form| {
                 self.only_forms

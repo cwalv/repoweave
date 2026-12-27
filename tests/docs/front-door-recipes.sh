@@ -376,15 +376,25 @@ recipe_pr_review() {
   expect "the review workweave is gone" test ! -d "$HOME/.workweaves/web-app--pr-42"
 }
 
-# A landing that stops in its retire: a submodule store of the workweave holds a branch no remote has.
-retire_stop() { # retire_stop <workweave name>
+# A landing in a workweave whose submodule store holds a branch no remote has: it lands and leaves the workweave.
+retire_leaves() { # retire_leaves <workweave name>
   rwv workweave create "$1" >/dev/null 2>&1 || { fail "create $1"; return 1; }
   cd "$HOME/.workweaves/web-app--$1" || exit 2
   commit_in github/chatly/server "$1.txt" "server: $1"
   git -C github/chatly/server/vendor switch -qc keep && git -C github/chatly/server/vendor commit -q --allow-empty -m "vendor: local only" \
     && git -C github/chatly/server/vendor switch -q --detach main || fail "unpublished work in the submodule store"
-  stops "the retire meets a store holding unpublished work" rwv land --retire
-  grep -qF 'rwv explain dropped-repo-has-unique-commits' <<<"$OUT" || fail "claim not met: the retire refuses for the store (got: $OUT)"
+  OUT=$(rwv land --retire 2>&1); [ $? -eq 3 ] || fail "the retire meets a store holding unpublished work and exits 3 (got: $OUT)"
+  grep -qF 'vendor: branch keep' <<<"$OUT" || fail "claim not met: what holds the workweave is named (got: $OUT)"
+}
+
+# A landing stopped in its retire: git's record of one checkout can't be written.
+retire_stop() { # retire_stop <workweave name>
+  rwv workweave create "$1" >/dev/null 2>&1 || { fail "create $1"; return 1; }
+  cd "$HOME/.workweaves/web-app--$1" || exit 2
+  commit_in github/chatly/server "$1.txt" "server: $1"
+  RECORD=$(git -C github/chatly/protocol rev-parse --absolute-git-dir)
+  chmod a-w "$RECORD"
+  stops "the retire can't remove a checkout" rwv land --retire
 }
 
 recipe_stops() {
@@ -397,18 +407,19 @@ recipe_stops() {
   git -C github/chatly/server submodule add -q https://github.com/chatly/vendor.git vendor 2>/dev/null \
     && git -C github/chatly/server commit -qm "server: vendor submodule" && rwv lock --commit >/dev/null 2>&1 && rwv push >/dev/null 2>&1 || fail "submodule member"
 
-  retire_stop w1
+  retire_leaves w1
   expect "the landing itself is done" test -f "$HOME/work/github/chatly/server/w1.txt"
-  says "status opens with the operation" "land in progress" rwv status
-  echo "+ rwv land --continue --discard-unpublished   (printed)"
-  grep -qF '`rwv land --continue --discard-unpublished`' <<<"$OUT" || fail "not printed: rwv land --continue --discard-unpublished"
-  rwv land --continue --discard-unpublished || fail "exit $?: rwv land --continue --discard-unpublished"
-  expect "the retire went through" test ! -d "$ww/web-app--w1"
+  expect "no operation is left" test ! -e .rwv-op
+  OUT=$(sed -n 's/.*`\([^`]*workweave delete [^`]*--discard-unpublished\)`.*/\1/p' <<<"$OUT")
+  cd ~/work && run_printed 'workweave delete w1'
+  expect "the workweave went" test ! -d "$ww/web-app--w1"
 
   cd ~/work && retire_stop w2
   (cd ~/work && rwv workweave create w3 >/dev/null 2>&1 && commit_in "$ww/web-app--w3/github/chatly/web" w3.txt "web: w3" \
     && cd "$ww/web-app--w3" && rwv land --retire >/dev/null 2>&1) || fail "a second landing builds on the target"
   cd "$ww/web-app--w2" || exit 2
+  chmod u+w "$RECORD"
+  says "status opens with the operation" "land in progress" rwv status
   stops "abort over a target built on" rwv abort
   grep -qF 'rwv explain foreign-tip' <<<"$OUT" || fail "claim not met: abort refuses whole as foreign-tip (got: $OUT)"
   run_printed 'rwv abort --leave-target'

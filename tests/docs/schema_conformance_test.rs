@@ -2212,6 +2212,9 @@ fn survivors_of_every_reason() -> Vec<Survivor> {
         Reason::Pinned,
         Reason::OpenHead,
         Reason::Members,
+        Reason::Dependents,
+        Reason::CheckedOut,
+        Reason::Unread,
         Reason::Unconfirmed,
     ]
     .into_iter()
@@ -2561,16 +2564,21 @@ fn workweave_corpus() -> Vec<(&'static str, Value)> {
                     edits: vec![KeptWork {
                         path: REPO.to_owned(),
                         backup: "proj--feat-a/aaaaaaaaaaaa".to_owned(),
+                        holds: vec!["1 edited file (a.txt)".to_owned()],
+                        back: "rwv restore-point restore".to_owned(),
                     }],
                     detached_commits: vec![KeptWork {
                         path: REPO.to_owned(),
                         backup: "HEAD/bbbbbbbbbbbb".to_owned(),
+                        holds: vec!["the checked-out commit bbbbbbbbbbbb".to_owned()],
+                        back: "rwv restore-point restore".to_owned(),
                     }],
                     unlanded_branches: vec![UnlandedBranch {
                         path: REPO.to_owned(),
                         branch: "proj--feat-a".to_owned(),
                         backup: "proj--feat-a/cccccccccccc".to_owned(),
                     }],
+                    gone: vec![format!("{REPO}: 1 ignored went, kept nowhere: .env")],
                 },
                 outcome: Outcome {
                     deleted: deleted_by_every_ground(),
@@ -2589,6 +2597,7 @@ fn workweave_corpus() -> Vec<(&'static str, Value)> {
                     edits: Vec::new(),
                     detached_commits: Vec::new(),
                     unlanded_branches: Vec::new(),
+                    gone: Vec::new(),
                 },
                 outcome: Outcome::default(),
             }),

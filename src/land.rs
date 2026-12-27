@@ -498,17 +498,7 @@ fn judge_source(
     let project = ctx.require_bound_project()?;
     judge_source_members(views, ctx.active_path(), project, report)?;
     if retire {
-        let manifest = Manifest::from_path(
-            &project_dir(ctx.active_path(), project).join(Manifest::FILE_NAME),
-        )?;
-        crate::sync::judge_retiring_checkouts(
-            views,
-            project_vcs().as_ref(),
-            ctx,
-            &manifest,
-            &[],
-            report,
-        )?;
+        crate::sync::judge_retiring_checkouts(views, ctx, &[], report)?;
     }
     read
 }

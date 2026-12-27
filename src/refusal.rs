@@ -181,6 +181,8 @@ pub enum RefusalKind {
     DanglingPrimary,
     /// A weave root carries both the marker and the active-project pointer.
     WeaveRootIdentityConflict,
+    /// A person's lock holds a checkout a removal would take.
+    LockedCheckout,
     /// A checkout inside a workweave is a full clone rather than a worktree of
     /// the canonical clone, and the verb will not remove it.
     StandaloneInWorkweave,

@@ -52,6 +52,66 @@ commit took the file and the staged text was gone. It is now kept as a restore p
 first, and named. `rwv lock --commit` also names the untracked files it leaves, and
 refuses while the project repo is in a `git bisect`, before it writes anything.
 
+### Changed: `rwv workweave delete` and `rwv land --retire` ask about more, and about less
+
+Both now judge everything in the workweave in one go before they change anything, and
+say what they found and the line that leads on. A refused delete leaves no trace.
+
+**They now ask, and didn't:**
+
+- Over an edit git was told not to look at (`skip-worktree`, `assume-unchanged`), and over
+  a line you wrote in your part of a file rwv shares with you.
+- Over a checkout you locked with `git worktree lock` (`locked-checkout`), before anything
+  is removed or landed. The line that unlocks it is printed.
+- Over a folder of a member that lost its `.git` file, whoever lists the member.
+- Over a repository, a checkout or an entry at the workweave's top folder that can't be
+  read. It is named, and no flag lets it go: `--discard-unpublished` did, over a repository
+  inside a checkout.
+- Over a repository with work in it in a folder at the workweave's root, one declared
+  `disposable` or generated (`target/`) too. A full clone that no `rwv.toml` names is an
+  entry nothing declares.
+- Over work in a clone or a checkout of another clone that stands in a member's place,
+  whatever flags you give: move it out.
+
+**They no longer ask:**
+
+- Over a `Cargo.lock`, or another file rwv or an integration generated, that a build
+  changed. Yours is kept as a restore point, and `rwv restore-point prune` clears it away.
+- Over a link in a checkout's place or at the root. The link goes, named with where it led;
+  what it leads to stays.
+- Over a branch that others land into, or that another checkout is on: the branch stays and
+  is named, the rest goes, and the exit status is 3.
+- Over a branch whose work is in its target here, when the remote doesn't answer.
+- Over a workweave whose whole folder you removed by hand: what only git's record of it
+  still held, a commit on no branch or staged files, is kept as a restore point and named.
+
+**They say what goes and is kept nowhere:** how many ignored files went with each checkout
+and the first few, single files such as `.env` before folders; every repository that went
+with a checkout; the hooks and settings a clone was set up with; a link you had made lead
+elsewhere. Commits that only a bisect or a tool's refs in one checkout held are kept as a
+restore point. Beside edits and commits that were kept stands the command that brings them
+back.
+
+The record of another branch that exists nowhere any more stays: a delete takes the record
+of its own workweave's branch alone. `rwv branch delete` still clears such records away.
+
+Where a single member's folder is missing, a second line is printed that says it is meant
+to be gone.
+
+### Changed: a `rwv land --retire` that can't remove the workweave is done, and says "left"
+
+It stopped with the landing done and waited for `rwv land --continue`. Now the landing
+ends, what holds the workweave is named with the `rwv workweave delete` line that goes
+on, and the exit status is 3. An edit in a member, a commit on no branch, a locked
+checkout and a missing folder still refuse before anything lands, and what else will
+hold the workweave is named beforehand. `rwv land --continue` no longer takes
+`--discard-unlanded`, `--discard-unpublished` and `--discard-unrecognized`: a script that
+passes them runs the printed `rwv workweave delete` line instead.
+
+### Fixed: `rwv workweave delete --json` and `rwv branch delete --json` name three more reasons
+
+`survivors` can carry `dependents`, `checked-out` and `unread` beside the reasons it had.
+
 ### Fixed: an operation comes to its end over a folder in which you ran `git init`
 
 Where an untracked folder in a repo was itself a git repository without a commit yet,

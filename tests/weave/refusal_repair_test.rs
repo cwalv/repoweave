@@ -942,7 +942,7 @@ fn a_workweave_with_another_users_directory_is_deleted_by_the_rerun_the_refusal_
 
 #[cfg(unix)]
 #[test]
-fn a_retire_stopped_by_another_users_directory_is_finished_by_continue_and_ended_by_abort() {
+fn a_workweave_left_over_another_users_directory_goes_by_the_line_printed() {
     if !cfg!(feature = "test-pause") {
         common::report_skip("a stand-in for another user's directory needs a test-pause build");
         return;
@@ -961,9 +961,10 @@ fn a_retire_stopped_by_another_users_directory_is_finished_by_continue_and_ended
         ],
         &ws,
     );
-    for name in ["finish", "keep"] {
-        cli::succeed(&["workweave", "create", "--project", "web-app", name], &ws);
-    }
+    cli::succeed(
+        &["workweave", "create", "--project", "web-app", "finish"],
+        &ws,
+    );
     cli::succeed(
         &[
             "workweave",
@@ -975,29 +976,17 @@ fn a_retire_stopped_by_another_users_directory_is_finished_by_continue_and_ended
         &ws,
     );
     let finish = tmp.path().join(".workweaves/web-app--finish");
-    let keep = tmp.path().join(".workweaves/web-app--keep");
     let finish_cache = another_users_directory(&finish);
-    let keep_cache = another_users_directory(&keep);
 
     let out = as_another_user(&["land", "--retire"], &finish);
-    let stderr = cli::refused(&out, RefusalKind::UnremovableEntries);
+    let stderr = cli::describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
     let rerun = printed_rerun(&stderr);
-    assert_eq!(rerun, ["rwv", "land", "--continue"], "{stderr}");
+    assert_eq!(rerun[..2], ["rwv", "-C"], "{stderr}");
     assert!(finish.exists(), "{stderr}");
     handed_back(&finish_cache);
-    let out = cli::run(&["land", "--continue"], &finish);
+    let rerun: Vec<&str> = rerun[1..].iter().map(AsRef::as_ref).collect();
+    let out = cli::run(&rerun, &finish);
     assert!(out.status.success(), "{}", cli::describe(&out));
-    assert!(!finish.exists(), "continue finished the retire");
-
-    let out = as_another_user(&["land", "--retire"], &keep);
-    cli::refused(&out, RefusalKind::UnremovableEntries);
-    let out = cli::run(&["abort"], &keep);
-    assert!(out.status.success(), "{}", cli::describe(&out));
-    assert!(keep.exists(), "abort keeps the workweave");
-    handed_back(&keep_cache);
-    let out = cli::run(
-        &["workweave", "delete", "keep", "--project", "web-app"],
-        &ws,
-    );
-    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!finish.exists(), "the printed line finished the retire");
 }

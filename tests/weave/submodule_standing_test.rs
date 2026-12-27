@@ -528,7 +528,8 @@ fn fetching_a_recorded_commit_the_submodule_lacks_is_named_before_recording_it()
     git(&seat.app, &["update-index", "--cacheinfo", &gitlink]);
     git(&seat.app, &["commit", "-m", "as a pull brings it"]);
 
-    let said = seat.refused_delete();
+    let (done, said) = rwv_output(&seat.app, &["lock"]);
+    assert!(!done, "{said}");
 
     assert!(
         said.contains(

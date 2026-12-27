@@ -534,6 +534,14 @@ fn standing(private_dir: &Path, common_dir: &Path, stands: Stands) -> Result<Tol
         stopped = view::recorded_stop(&layout, &On::Detached { at })?;
     }
     let mut op = None;
+    let is_of_the_checkout = stopped.is_none()
+        && interrupted.as_ref().is_some_and(|cut| {
+            use crate::vcs::Operation;
+            matches!(
+                cut.operation,
+                Operation::CreateCheckout | Operation::RemoveCheckout
+            )
+        });
     let stopped = match stopped {
         Some(stopped) => {
             let of_this = is_of_this_stop(private_dir, stopped.kind)?;
@@ -558,6 +566,7 @@ fn standing(private_dir: &Path, common_dir: &Path, stands: Stands) -> Result<Tol
                 operation,
                 started_by,
                 branches_held,
+                is_of_the_checkout,
             })
         }
         None => None,
@@ -1546,13 +1555,19 @@ mod tests {
             tip: None,
         };
         let at = CommitId::parse(&"0".repeat(40)).unwrap();
-        let intent = bracket::Intent::Detach { at };
-        let mut cut_short = bracket::Marker::new(Operation::Advance, None, start, intent);
-        cut_short.holder = "pid 4294967295 host nowhere".to_owned();
-        bracket::write_marker(&private_dir, &cut_short, false).unwrap();
-        let stopped = checkout_state(dir.path(), None).unwrap().0;
-        let stopped = stopped.stopped.unwrap();
-        let of_rwvs = (StoppedKind::Other, StartedBy::Rwv);
-        assert_eq!((stopped.operation, stopped.started_by), of_rwvs);
+        for (operation, of_the_checkout) in [
+            (Operation::Advance, false),
+            (Operation::RemoveCheckout, true),
+        ] {
+            let intent = bracket::Intent::Detach { at: at.clone() };
+            let mut cut_short = bracket::Marker::new(operation, None, start.clone(), intent);
+            cut_short.holder = "pid 4294967295 host nowhere".to_owned();
+            bracket::write_marker(&private_dir, &cut_short, false).unwrap();
+            let stopped = checkout_state(dir.path(), None).unwrap().0;
+            let stopped = stopped.stopped.unwrap();
+            let of_rwvs = (StoppedKind::Other, StartedBy::Rwv);
+            assert_eq!((stopped.operation, stopped.started_by), of_rwvs);
+            assert_eq!(stopped.is_of_the_checkout, of_the_checkout);
+        }
     }
 }

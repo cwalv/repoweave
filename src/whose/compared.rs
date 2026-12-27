@@ -11,14 +11,13 @@
 use super::change::{Change, CheckoutAt, RecordAt, RefAt, StoreAt, Thing};
 use super::facts::{Facts, Stands, WhyUnread};
 use super::readers::Holders;
-use super::removal::{journal_in, Asked, Removal, Said};
+use super::removal::{Asked, Removal, Said};
 use super::{judge, Doubt, Hold, Kept, Noted, Persons, Seen, Verdict};
 use crate::deletion::{Outcome, Reason};
 use crate::diagnosis::{Report, State};
 use crate::refusal::RefusalKind;
 use crate::vcs::HeldKind;
 use crate::views::Views;
-use crate::workweave::Discarded;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -33,19 +32,12 @@ pub(crate) fn removes() {
     }
 }
 
-/// What a removal that went through says it did.
-#[derive(Default)]
-pub(crate) struct Did<'a> {
-    pub(crate) discarded: Option<&'a Discarded>,
-    pub(crate) branches: Option<&'a Outcome>,
-}
-
 /// Run `verb` with what [`judge`] says of the same removal read before it, and
 /// write down how the two compare.
 pub(crate) fn beside<'a, T>(
     asked: impl FnOnce(&Views) -> anyhow::Result<Beside<'a>>,
     verb: impl FnOnce() -> anyhow::Result<T>,
-    did: impl Fn(&T) -> Did<'_>,
+    did: impl Fn(&T) -> &Outcome,
 ) -> anyhow::Result<T> {
     let Some(file) = std::env::var_os(VARIABLE).map(PathBuf::from) else {
         return verb();
@@ -87,8 +79,6 @@ struct Read {
     verdicts: Vec<Verdict>,
     stores: BTreeMap<StoreAt, Holders>,
     touched: Vec<PathBuf>,
-    /// A removal cut short, or refused, had left its note.
-    was_on_its_way: bool,
 }
 
 fn read(views: &Views, beside: Beside) -> anyhow::Result<Read> {
@@ -116,10 +106,6 @@ fn read(views: &Views, beside: Beside) -> anyhow::Result<Read> {
             .filter(|(at, stamp)| before.get(*at) != Some(stamp) || after.get(*at) != Some(stamp))
             .map(|(at, _)| at.clone())
             .collect(),
-        was_on_its_way: plan
-            .root
-            .as_ref()
-            .is_some_and(|root| journal_in(root).exists()),
         plan,
         changes,
         facts,
@@ -164,7 +150,7 @@ struct Judged {
 }
 
 impl Read {
-    fn compared(&self, today: Result<Did, &anyhow::Error>) -> serde_json::Value {
+    fn compared(&self, today: Result<&Outcome, &anyhow::Error>) -> serde_json::Value {
         let why = today.as_ref().err().map(|why| format!("{why:#}"));
         let refused = today.as_ref().err().map(|why| self.refused(why));
         let mut differences = Vec::new();
@@ -205,9 +191,8 @@ impl Read {
                 "unread": judged.unread,
             }));
         }
-        match &today {
-            Ok(did) => differences.extend(self.gone_without_a_line(did)),
-            Err(_) => differences.extend(self.said_to_be_on_its_way()),
+        if let Ok(did) = &today {
+            differences.extend(self.gone_without_a_line(did));
         }
         let elsewhere = self.facts.state.all().filter(|state| {
             matches!(&state.stands, Stands::Linked { store }
@@ -342,23 +327,12 @@ impl Read {
     }
 
     /// What a run that went through did with `thing`.
-    fn done(&self, thing: &Thing, did: &Did) -> Today {
+    fn done(&self, thing: &Thing, did: &Outcome) -> Today {
         let mut today = Today {
             goes: true,
             ..Today::default()
         };
         match thing {
-            Thing::Checkout(at) => {
-                let label = self.label(at);
-                let is_it = |kept: &crate::workweave::KeptWork| is_label(&kept.path, &label);
-                let discarded = did.discarded;
-                if discarded.is_some_and(|kept| kept.edits.iter().any(is_it)) {
-                    today.keeps.insert("edits");
-                }
-                if discarded.is_some_and(|kept| kept.detached_commits.iter().any(is_it)) {
-                    today.keeps.insert("commits");
-                }
-            }
             Thing::Ref(RefAt::Branch(at)) => {
                 let label = self.label_of_store(&at.store);
                 self.branch(&mut today, did, &label, "local");
@@ -368,20 +342,16 @@ impl Read {
                 self.branch(&mut today, did, &label, &format!("remote {}", at.remote));
             }
             Thing::Record(RecordAt::Branch { name, .. }) => {
-                let dropped = did.branches.map(|did| &did.records_dropped);
-                today.goes = dropped.is_some_and(|all| all.iter().any(|n| n == name.as_str()));
+                let mut dropped = did.records_dropped.iter();
+                today.goes = dropped.any(|dropped| dropped == name.as_str());
             }
             _ => {}
         }
         today
     }
 
-    fn branch(&self, today: &mut Today, did: &Did, label: &str, site: &str) {
+    fn branch(&self, today: &mut Today, did: &Outcome, label: &str, site: &str) {
         let is_local = site == "local";
-        let Some(did) = did.branches else {
-            today.goes = false;
-            return;
-        };
         let mut deleted = did.deleted.iter();
         let deleted = deleted.find(|gone| gone.path == label && gone.site == site);
         today.goes = deleted.is_some();
@@ -397,6 +367,7 @@ impl Read {
                 Reason::OpenHead => "its copy is open",
                 Reason::Members => "a member's stays",
                 Reason::Unconfirmed => "a remote didn't answer",
+                Reason::Dependents | Reason::CheckedOut | Reason::Unread => "stays",
             });
         let mut published = did.published.iter().filter(|_| !is_local);
         if published.any(|left| left.path == label) {
@@ -451,7 +422,7 @@ impl Read {
                 of_the_named(&mut refused, "a clone in its place")
             }
             Some(RefusalKind::DroppedRepoHasUniqueCommits | RefusalKind::RemotesUnconfirmed) => {
-                let is_clone = text.contains("the checkout, a full clone");
+                let is_clone = text.contains("the checkout itself");
                 let asks = match is_clone {
                     true => "a clone in its place",
                     false => "a repository inside",
@@ -537,27 +508,9 @@ impl Read {
         }
     }
 
-    /// The note of a removal that was refused all the same, by which a repair
-    /// ends the removal later. No word is written before the last question.
-    fn said_to_be_on_its_way(&self) -> Option<serde_json::Value> {
-        let journal = journal_in(self.plan.root.as_ref()?);
-        let mut lines = self.changes.iter().zip(&self.verdicts);
-        let is_refused = lines.any(|(change, verdict)| {
-            let thing = change.thing();
-            matches!(thing, Thing::Checkout(_) | Thing::Entry(_)) && verdict.holds()
-        });
-        (is_refused && !self.was_on_its_way && journal.exists()).then(|| {
-            json!({
-                "of": "a record",
-                "what": "writes no more: a refused removal is on its way",
-                "thing": journal.display().to_string(),
-            })
-        })
-    }
-
     /// What the run took away in a store it went to, and the list has no line
     /// for.
-    fn gone_without_a_line(&self, did: &Did) -> Vec<serde_json::Value> {
+    fn gone_without_a_line(&self, did: &Outcome) -> Vec<serde_json::Value> {
         let mut found = Vec::new();
         let mut goes = |of: &str, thing: String| {
             let what = "goes without a line";
@@ -588,8 +541,7 @@ impl Read {
                 }
             }
         }
-        let dropped = did.branches.iter().flat_map(|did| &did.records_dropped);
-        for name in dropped {
+        for name in &did.records_dropped {
             let is_listed = |thing: &Thing| {
                 matches!(thing, Thing::Record(RecordAt::Branch { name: listed, .. })
                     if listed.as_str() == name)

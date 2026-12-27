@@ -127,6 +127,7 @@
       "required": [
         "detached_commits",
         "edits",
+        "gone",
         "unlanded_branches"
       ],
       "properties": {
@@ -142,6 +143,13 @@
             "$ref": "#/definitions/KeptWork"
           }
         },
+        "gone": {
+          "description": "What went and is kept nowhere, one line for each repo and kind.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "unlanded_branches": {
           "description": "Branches that had not landed, each deleted after the restore point named.",
           "type": "array",
@@ -154,10 +162,23 @@
     "KeptWork": {
       "type": "object",
       "required": [
+        "back",
+        "holds",
         "path",
         "restore_point"
       ],
       "properties": {
+        "back": {
+          "description": "The command that brings it back.",
+          "type": "string"
+        },
+        "holds": {
+          "description": "What is in it: how much of each kind, and the first few.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "path": {
           "type": "string"
         },
@@ -251,6 +272,27 @@
           "type": "string",
           "enum": [
             "members"
+          ]
+        },
+        {
+          "description": "Another branch lands into it.",
+          "type": "string",
+          "enum": [
+            "dependents"
+          ]
+        },
+        {
+          "description": "Another checkout has it checked out.",
+          "type": "string",
+          "enum": [
+            "checked-out"
+          ]
+        },
+        {
+          "description": "What it holds or what stands on it could not be read.",
+          "type": "string",
+          "enum": [
+            "unread"
           ]
         },
         {

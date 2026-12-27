@@ -122,18 +122,15 @@ fn an_unpushed_commit_in_an_ignored_clone_refuses_until_it_may_go() {
     let nest = weave.clone_at(IGNORED);
     commit(&nest, "work.txt", TYPED);
     let says = [
-        "clone scratch/nest: 1 commit (branch main)",
+        "scratch/nest: branch main (",
         "no restore point",
         "--discard-unpublished",
     ];
     weave.stays(&weave.delete(&[]), &nest, &says);
     let out = weave.delete(&["--discard-unpublished"]);
     weave.goes(&out);
-    assert!(
-        describe(&out).contains("scratch/nest"),
-        "{}",
-        describe(&out)
-    );
+    let went = "scratch/nest went for good, with no restore point: branch main (";
+    assert!(describe(&out).contains(went), "{}", describe(&out));
 }
 
 #[test]
@@ -143,12 +140,14 @@ fn an_untracked_clone_is_never_called_kept() {
     commit(&nest, "work.txt", TYPED);
     weave.stays(&weave.delete(&[]), &nest, &[]);
     let edits_only = weave.delete(&["--discard-uncommitted"]);
-    weave.stays(&edits_only, &nest, &["clone nest: 1 commit (branch main)"]);
-    let out = weave.delete(&["--discard-uncommitted", "--discard-unpublished"]);
+    weave.stays(&edits_only, &nest, &["nest: branch main ("]);
+    let out = weave.delete(&["--discard-unpublished"]);
     weave.goes(&out);
     let said = describe(&out);
-    let loses = "nest/ is a repository of its own, and goes: no restore point holds its commits";
-    assert!(said.contains(loses), "{said}");
+    assert!(
+        said.contains("nest went for good, with no restore point"),
+        "{said}"
+    );
     assert!(!said.contains("kept as restore point"), "{said}");
 }
 
@@ -167,17 +166,20 @@ fn edits_in_a_clone_go_for_good_by_the_one_flag_that_names_them() {
     let nest = weave.clone_at(IGNORED);
     std::fs::write(nest.join("typed.txt"), TYPED).unwrap();
     std::fs::write(nest.join("base.txt"), TYPED).unwrap();
-    let named = "clone scratch/nest: 1 edited file (base.txt), 1 untracked file (typed.txt)";
-    weave.stays(&weave.delete(&[]), &nest, &[named, "no restore point"]);
+    let named = "1 edited file (base.txt), 1 untracked file (typed.txt)";
+    weave.stays(
+        &weave.delete(&[]),
+        &nest,
+        &["scratch/nest: ", named, "no restore point"],
+    );
     let edits_only = weave.delete(&["--discard-uncommitted"]);
     weave.stays(&edits_only, &nest, &[named]);
     let out = weave.delete(&["--discard-unpublished"]);
     weave.goes(&out);
     let said = describe(&out);
-    assert!(
-        said.contains(named) && said.contains("no restore point"),
-        "{said}"
-    );
+    let named = "2 edited or untracked files (base.txt, typed.txt)";
+    let went = format!("scratch/nest went for good, with no restore point: {named}");
+    assert!(said.contains(&went), "{said}");
 }
 
 #[test]
@@ -190,46 +192,16 @@ fn twenty_patched_clones_are_one_refusal_and_one_line_to_type() {
     let out = weave.delete(&[]);
     let first = common::under(weave.app(), "scratch/dep10");
     let says = [
-        "clone scratch/dep14: 1 edited file (base.txt)",
-        "and 15 more with edits only, 15 files: scratch/dep15, ",
-        "scratch/dep29",
+        "scratch/dep14: 1 edited file (base.txt)",
+        "scratch/dep29: 1 edited file (base.txt)",
     ];
     weave.stays(&out, &first, &says);
     let said = describe(&out);
     assert_eq!(said.matches("--discard-unpublished").count(), 1, "{said}");
-    assert!(!said.contains("clone scratch/dep15"), "{said}");
     let advised =
         common::advised_command(&said, "rwv workweave delete seat --project proj --discard");
     let ran = common::run_advised(&advised, weave.primary());
     weave.goes(&ran);
-}
-
-#[test]
-fn a_clone_that_holds_more_than_edits_is_never_folded_away() {
-    let weave = Weave::with_a_seat();
-    for n in 10..30 {
-        let nest = weave.clone_at(&format!("scratch/dep{n}"));
-        std::fs::write(nest.join("base.txt"), TYPED).unwrap();
-    }
-    let at = |n: usize| common::under(weave.app(), &format!("scratch/dep{n}"));
-    commit(&at(21), "work.txt", TYPED);
-    common::git_in(at(24), &["stash", "push", "-q"]);
-    std::fs::write(at(27).join(".git/HEAD"), "").unwrap();
-    std::fs::write(at(29).join("typed.txt"), TYPED).unwrap();
-    let says = [
-        "clone scratch/dep21: 1 commit (branch main)",
-        "clone scratch/dep24: 2 commits (edits set aside)",
-        "clone scratch/dep27: what could not be read",
-        "clone scratch/dep11: 1 edited file (base.txt)",
-        "and 15 more with edits only, 16 files: scratch/dep12, ",
-    ];
-    weave.stays(&weave.delete(&[]), &at(21), &says);
-    let out = weave.delete(&["--discard-unpublished"]);
-    weave.goes(&out);
-    let said = describe(&out);
-    for word in says {
-        assert!(said.contains(word), "no `{word}` in {said}");
-    }
 }
 
 /// Each as a build tool leaves it, with nobody's work in it.
@@ -325,8 +297,22 @@ fn what_a_clone_jj_made_holds_counts() {
     let nest = common::under(weave.app(), IGNORED);
     let store = jj_clone(&weave, &nest);
     let kept = jj_keeps(&store, "origin/main^{tree}", "origin/main", "mine");
-    let says = format!("clone scratch/nest: 1 commit (commit {}", &kept[..7]);
+    let says = format!("scratch/nest: commit {}", &kept[..7]);
     weave.stays(&weave.delete(&[]), &nest, &[&says]);
+}
+
+#[test]
+fn a_clone_jj_made_at_the_workweaves_root_is_named_with_its_commits_as_it_goes() {
+    let weave = Weave::with_a_seat();
+    let nest = common::under(&weave.seat, "tools/x");
+    std::fs::create_dir_all(nest.parent().unwrap()).unwrap();
+    let store = jj_clone(&weave, &nest);
+    let kept = jj_keeps(&store, "origin/main^{tree}", "origin/main", "mine");
+    let says = format!("commit {}", &kept[..7]);
+    weave.stays(&weave.delete(&[]), &nest, &["tools", &says]);
+    let out = weave.delete(&["--discard-unrecognized"]);
+    weave.goes(&out);
+    assert!(describe(&out).contains(&says), "{}", describe(&out));
 }
 
 #[test]
@@ -335,10 +321,11 @@ fn an_edit_jj_has_not_looked_at_counts() {
     let nest = common::under(weave.app(), IGNORED);
     jj_clone(&weave, &nest);
     std::fs::write(nest.join("base.txt"), TYPED).unwrap();
-    let named = "clone scratch/nest: 1 edited file (base.txt)";
-    weave.stays(&weave.delete(&[]), &nest, &[named]);
+    let named = "1 untracked file (base.txt)";
+    weave.stays(&weave.delete(&[]), &nest, &["scratch/nest: ", named]);
     let out = weave.delete(&["--discard-unpublished"]);
     weave.goes(&out);
+    let named = "1 edited or untracked file (base.txt)";
     assert!(describe(&out).contains(named), "{}", describe(&out));
 }
 
@@ -350,7 +337,7 @@ fn a_branch_only_a_mirror_has_is_neither_taken_nor_pruned() {
     let tree = "main^{tree}";
     let made = common::git_in(&mirror, &["commit-tree", tree, "-p", "main", "-m", "mine"]);
     common::git_in(&mirror, &["branch", "mine", &made]);
-    let says = ["clone scratch/nest.git: 1 commit (branch mine)"];
+    let says = ["scratch/nest.git: branch mine ("];
     weave.stays(&weave.delete(&[]), &mirror, &says);
     assert_eq!(common::git_in(&mirror, &["rev-parse", "mine"]), made);
 }
@@ -373,7 +360,7 @@ fn a_commit_in_a_shallow_clone_counts_and_the_clone_stays_as_small() {
     let at = common::under(weave.app(), IGNORED);
     let nest = weave.clone_with(&at, &["--depth", "1"]);
     commit(&nest, "work.txt", TYPED);
-    let says = ["clone scratch/nest: 1 commit (branch main)"];
+    let says = ["scratch/nest: branch main ("];
     weave.stays(&weave.delete(&[]), &nest, &says);
     let first = common::git_in(weave.upstream(), &["rev-parse", "v1"]);
     let held = common::git_in(&nest, &["cat-file", "--batch-all-objects", "--batch-check"]);
@@ -385,7 +372,7 @@ fn a_remote_that_does_not_answer_refuses_until_it_may_go() {
     let weave = Weave::with_a_seat();
     let nest = weave.clone_into(&common::under(weave.app(), IGNORED));
     unreachable(&weave, &nest);
-    let says = ["could not ask", "clone scratch/nest: origin: ", "tag rel"];
+    let says = ["scratch/nest: ", "and no answer from origin", "tag rel"];
     weave.stays(&weave.delete(&[]), &nest, &says);
     weave.goes(&weave.delete(&["--discard-unpublished"]));
 }
@@ -434,16 +421,8 @@ fn a_remote_is_not_asked_about_what_none_can_have() {
 
     commit(&nest, "work.txt", TYPED);
     let (out, asked) = traced_delete(&weave, &[]);
-    weave.stays(&out, &nest, &["1 commit (branch main)"]);
+    weave.stays(&out, &nest, &["branch main ("]);
     assert!(asked, "over a commit: {}", describe(&out));
-
-    let weave = Weave::with_a_seat();
-    let nest = weave.clone_at(IGNORED);
-    unreachable(&weave, &nest);
-    commit(&nest, "work.txt", TYPED);
-    let (out, asked) = traced_delete(&weave, &["--discard-unpublished"]);
-    weave.goes(&out);
-    assert!(!asked, "with consent: {}", describe(&out));
 }
 
 #[test]
@@ -495,10 +474,9 @@ fn a_remote_that_hangs_refuses_in_time_and_leaves_nothing_running() {
         .unwrap();
     assert!(started.elapsed() < std::time::Duration::from_secs(120));
     let says = [
-        "could not ask",
-        "clone scratch/one: origin: no answer in time",
-        "clone scratch/two: origin: no answer in time",
-        "clone scratch/one: 1 commit (branch main",
+        "scratch/one: branch main (",
+        "scratch/two: branch main (",
+        "and no answer from origin",
     ];
     weave.stays(&out, &common::under(weave.app(), "scratch/one"), &says);
     let told = std::fs::read_to_string(told).unwrap();
@@ -550,14 +528,14 @@ fn a_remote_that_is_a_folder_here_is_looked_at_and_not_believed() {
     type Changes = fn(&Path);
     let changes: [(&str, bool, Changes); 3] = [
         ("stands", false, |_| {}),
-        ("where no repository stands now", true, |at| {
+        ("a folder that is gone", true, |at| {
             std::fs::remove_dir_all(at).unwrap();
         }),
-        ("1 commit (branch main", true, |at| {
+        ("without the commit", true, |at| {
             common::git_in(at, &["update-ref", "refs/heads/main", "main~1"]);
         }),
     ];
-    for (says, refuses, change) in changes {
+    for (how, refuses, change) in changes {
         let weave = Weave::with_a_seat();
         let nest = weave.clone_at(IGNORED);
         commit(&nest, "work.txt", TYPED);
@@ -569,8 +547,8 @@ fn a_remote_that_is_a_folder_here_is_looked_at_and_not_believed() {
             weave.goes(&out);
             continue;
         }
-        weave.stays(&out, &nest, &[says]);
-        assert!(!describe(&out).contains("could not ask"), "{says}");
+        weave.stays(&out, &nest, &["branch main (", "no remote that stays"]);
+        assert!(!describe(&out).contains("no answer"), "{how}");
         weave.goes(&weave.delete(&["--discard-unpublished"]));
     }
 }
@@ -603,7 +581,7 @@ fn a_submodule_stays_where_its_remote_was_a_folder_since_deleted() {
     let weave = Weave::with_a_seat();
     add_a_submodule(&weave);
     std::fs::rename(weave.upstream(), weave.outside().join("gone")).unwrap();
-    let says = ["submodule sub: ", "where no repository stands now"];
+    let says = ["sub: branch main (", "where no repository stands now"];
     let nest = weave.app().join("sub");
     weave.stays(&weave.delete(&[]), &nest, &says);
     let out = weave.delete(&["--discard-unpublished"]);
@@ -622,10 +600,8 @@ fn a_consent_names_what_a_remote_that_is_a_folder_no_longer_has() {
     let out = weave.delete(&["--discard-unpublished"]);
     weave.goes(&out);
     let said = describe(&out);
-    assert!(
-        said.contains("clone scratch/nest: 1 commit (branch main"),
-        "{said}"
-    );
+    let went = "scratch/nest went for good, with no restore point: branch main (";
+    assert!(said.contains(went), "{said}");
 }
 
 #[test]
@@ -650,7 +626,7 @@ fn two_clones_that_are_each_others_remote_are_both_named() {
         common::git_in(nest, &["remote", "set-url", "origin", &url]);
         common::git_in(nest, &["fetch", "-q", "origin"]);
     }
-    let says = ["clone scratch/one: ", "clone scratch/two: ", "goes too"];
+    let says = ["scratch/one: branch main (", "scratch/two: ", "goes too"];
     weave.stays(&weave.delete(&[]), &one, &says);
 }
 
@@ -696,9 +672,8 @@ fn a_remote_that_wants_a_password_refuses_and_asks_nobody() {
             .envs(env)
             .output()
             .unwrap();
-        weave.stays(&out, &nest, &["could not ask", "1 commit (branch main"]);
+        weave.stays(&out, &nest, &["branch main (", "and no answer from origin"]);
         let said = describe(&out);
-        assert!(!said.contains("no answer in time"), "{from}: {said}");
         let asked = std::fs::read_to_string(&asked).unwrap_or_default();
         assert_eq!(asked, "", "{from}: {said}");
     }
@@ -782,9 +757,12 @@ fn a_repository_that_does_not_read_counts() {
         let out = weave.delete(&[]);
         let said = describe(&out);
         assert!(!out.status.success() && nest.exists(), "{what}: {said}");
-        let named = "clone scratch/nest: what could not be read";
+        let named = "What only it holds cannot be told, and no word lets it go";
         assert!(said.contains(named), "{what}: {said}");
-        weave.goes(&weave.delete(&["--discard-unpublished"]));
+        let consent = weave.delete(&["--discard-unpublished"]);
+        weave.stays(&consent, &nest, &["could not be read"]);
+        std::fs::rename(&nest, weave.outside().join("kept")).unwrap();
+        weave.goes(&weave.delete(&[]));
     }
 }
 
@@ -799,7 +777,7 @@ fn a_commit_only_a_linked_worktree_stands_on_counts() {
         let add = ["worktree", "add", "-q", "--detach", nest.to_str().unwrap()];
         common::git_in(&of, &add);
         commit(&nest, "work.txt", TYPED);
-        let says = ["clone scratch/nest: 1 commit (the checked-out commit "];
+        let says = ["scratch/nest: the checked-out commit "];
         weave.stays(&weave.delete(&[]), &nest, &says);
         common::git_in(&nest, &["switch", "-q", "-C", "side"]);
         common::git_in(&of, &["worktree", "remove", nest.to_str().unwrap()]);
@@ -849,7 +827,7 @@ fn a_removal_run_through_a_linked_root_asks_and_goes_the_same() {
     commit(&nest, "work.txt", TYPED);
     let link = weave.outside().join("link");
     std::os::unix::fs::symlink(weave.primary(), &link).unwrap();
-    let says = ["clone scratch/nest: 1 commit (branch main)"];
+    let says = ["scratch/nest: branch main ("];
     weave.stays(&run(DELETE, &link), &nest, &says);
     let let_go = [DELETE, &["--discard-unpublished"]].concat();
     weave.goes(&run(&let_go, &link));
@@ -860,13 +838,15 @@ fn a_landing_that_retires_refuses_over_a_clone() {
     let weave = Weave::with_a_seat();
     let nest = weave.clone_at(IGNORED);
     commit(&nest, "work.txt", TYPED);
-    let named = "clone scratch/nest: 1 commit (branch main)";
     let out = run(&["land", "--retire"], &weave.seat);
-    weave.stays(&out, &nest, &[named, "rwv land --continue"]);
-    let let_go = ["land", "--continue", "--discard-unpublished"];
-    let out = run(&let_go, &weave.seat);
+    let says = ["scratch/nest: branch main (", "left: workweave seat"];
+    weave.stays(&out, &nest, &says);
+    assert_eq!(out.status.code(), Some(3), "{}", describe(&out));
+    let line = offered(&describe(&out));
+    let out = common::run_advised(&line, &weave.seat);
     weave.goes(&out);
-    assert!(describe(&out).contains(named), "{}", describe(&out));
+    let went = "scratch/nest went for good, with no restore point: branch main (";
+    assert!(describe(&out).contains(went), "{}", describe(&out));
 }
 
 #[test]
@@ -998,13 +978,16 @@ fn the_line_printed_over_a_cut_removal_ends_it() {
 /// A person cleared the folder a killed removal left and started anew in it.
 #[cfg(feature = "test-pause")]
 #[test]
-fn clones_a_removal_of_0_28_2_left_in_pieces_go_by_the_printed_line() {
+fn a_clone_a_removal_of_0_28_2_left_unreadable_stays_until_it_is_moved_out() {
     let weave = Weave::with_a_seat();
     let (one, two) = (weave.clone_at("scratch/one"), weave.clone_at("scratch/two"));
     held_before_deleting(&weave, &[]).kill();
     as_0_28_2_marked_it(&weave);
     std::fs::remove_file(one.join("base.txt")).unwrap();
     std::fs::remove_file(two.join(".git/HEAD")).unwrap();
+    let consent = weave.delete(&["--discard-unpublished"]);
+    weave.stays(&consent, &two, &["could not be read", "move it out"]);
+    std::fs::rename(&two, weave.outside().join("kept")).unwrap();
     let first = format!("rwv {}", DELETE.join(" "));
     let flags = ["--discard-unpublished"];
     typed_as_printed(&first, weave.primary(), &weave.seat, &flags);
@@ -1052,30 +1035,24 @@ fn keeps_mine_and_says_so(store: &Path, out: &Output) {
     let kept = common::git_in(store, &kept);
     assert!(kept.contains("mine.txt"), "{kept}");
     let said = describe(out);
-    assert!(said.contains("is kept as restore point"), "{said}");
+    assert!(said.contains("kept as restore point"), "{said}");
 }
 
 #[cfg(feature = "test-pause")]
 #[test]
-fn a_retire_cut_short_ends_by_the_lines_it_prints() {
-    for by_0_28_2 in [false, true] {
-        let weave = Weave::with_a_seat();
-        let nest = weave.clone_at(IGNORED);
-        commit(&nest, "work.txt", TYPED);
-        let refused = run(&["land", "--retire"], &weave.seat);
-        assert!(!refused.status.success(), "{}", describe(&refused));
-        let let_go = ["land", "--continue", "--discard-unpublished"];
-        held_at(&weave, &let_go, &weave.seat, "remove-marked").kill();
-        if by_0_28_2 {
-            as_0_28_2_marked_it(&weave);
-        }
-        commit(&nest, "since.txt", TYPED);
-        let abandon = "rwv land --continue --abandon-interrupted";
-        let out = run(&["land", "--continue"], &weave.seat);
-        weave.stays(&out, &nest, &[abandon]);
-        let flags = ["--discard-unpublished"];
-        typed_as_printed(abandon, &weave.seat, &weave.seat, &flags);
-    }
+fn a_retire_cut_short_leaves_what_was_made_since_and_names_the_line_for_it() {
+    let weave = Weave::with_a_seat();
+    held_at(&weave, &["land", "--retire"], &weave.seat, "remove-marked").kill();
+    let nest = weave.clone_at(IGNORED);
+    commit(&nest, "since.txt", TYPED);
+    let out = run(&["land", "--continue"], &weave.seat);
+    weave.stays(&out, &nest, &["scratch/nest: 1 commit (branch main)"]);
+    let typed = "rwv land --continue --abandon-interrupted";
+    assert!(describe(&out).contains(typed), "{}", describe(&out));
+    let left = common::run_advised(typed, &weave.seat);
+    weave.stays(&left, &nest, &["scratch/nest: branch main ("]);
+    let typed = offered(&describe(&left));
+    weave.goes(&common::run_advised(&typed, &weave.seat));
 }
 
 /// The consent is for what the run named, not for what came while it went on.
@@ -1146,13 +1123,40 @@ fn what_is_made_in_a_full_clone_after_it_was_judged_stays() {
     ];
     for (make, named) in made {
         let weave = Weave::with_a_seat();
-        let extra = weave.clone_with(&weave.app().with_file_name("extra"), &["--no-tags"]);
+        let extra = common::under(&weave.seat, LIB);
+        std::fs::remove_dir_all(&extra).unwrap();
+        weave.clone_with(&extra, &["--no-tags"]);
         weave.clone_with(&extra.join("vendor/nest"), &["--no-tags"]);
         std::fs::write(extra.join(".git/info/exclude"), "vendor/\n").unwrap();
         let held = held_before_deleting(&weave, &[]);
         make(&extra);
         weave.stays(&held.release(), &extra, &[named]);
         weave.stays(&weave.delete(&[]), &extra, &[]);
+    }
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn what_is_made_in_a_checkout_of_another_clone_after_it_was_judged_stays() {
+    type Makes = fn(&Path);
+    let made: [(Makes, &str); 2] = [
+        (
+            |at| std::fs::write(at.join("base.txt"), TYPED).unwrap(),
+            "1 edited file (base.txt)",
+        ),
+        (|at| commit(at, "work.txt", TYPED), "1 commit"),
+    ];
+    for (make, named) in made {
+        let weave = Weave::with_a_seat();
+        let lib = common::under(&weave.seat, LIB);
+        std::fs::remove_dir_all(&lib).unwrap();
+        let other = weave.clone_with(&weave.outside().join("other"), &[]);
+        let at = lib.to_str().unwrap();
+        common::git_in(&other, &["worktree", "add", "-q", "--detach", at]);
+        let held = held_before_deleting(&weave, &[]);
+        make(&lib);
+        weave.stays(&held.release(), &lib, &[named]);
+        weave.stays(&weave.delete(&[]), &lib, &[]);
     }
 }
 
@@ -1240,10 +1244,7 @@ fn the_lines_a_delete_prints_lead_out() {
     }
     let made: [(Leaves, &[&str]); 10] = [
         (|weave| jj_clone_with_work(weave, IGNORED), &[UNPUBLISHED]),
-        (
-            |weave| jj_clone_with_work(weave, UNTRACKED),
-            &[UNCOMMITTED, UNPUBLISHED],
-        ),
+        (|weave| jj_clone_with_work(weave, UNTRACKED), &[UNPUBLISHED]),
         (
             |weave| {
                 weave.clone_at(IGNORED);
@@ -1253,11 +1254,11 @@ fn the_lines_a_delete_prints_lead_out() {
         ),
         (
             |weave| commit(&weave.clone_at(UNTRACKED), "work.txt", TYPED),
-            &[UNCOMMITTED, UNPUBLISHED],
+            &[UNPUBLISHED],
         ),
         (
             |weave| std::fs::write(weave.clone_at(UNTRACKED).join("base.txt"), TYPED).unwrap(),
-            &[UNCOMMITTED, UNPUBLISHED],
+            &[UNPUBLISHED],
         ),
         (
             |weave| {
@@ -1271,7 +1272,7 @@ fn the_lines_a_delete_prints_lead_out() {
                 add_a_submodule(weave);
                 std::fs::write(weave.app().join("sub/typed.txt"), TYPED).unwrap();
             },
-            &[UNCOMMITTED, UNPUBLISHED],
+            &[UNPUBLISHED],
         ),
         (
             |weave| {
@@ -1312,7 +1313,8 @@ fn the_lines_a_delete_prints_lead_out() {
 #[test]
 fn the_line_over_edits_keeps_the_flag_the_delete_was_given() {
     let weave = Weave::with_a_seat();
-    commit(&weave.clone_at(UNTRACKED), "work.txt", TYPED);
+    commit(&weave.clone_at(IGNORED), "work.txt", TYPED);
+    std::fs::write(weave.app().join("typed.txt"), TYPED).unwrap();
     let first = "rwv workweave delete seat --discard-unpublished";
     let refused = describe(&common::run_advised(first, weave.primary()));
     assert!(refused.contains("edits dirty"), "{refused}");
@@ -1344,7 +1346,7 @@ fn the_lines_printed_over_a_clone_moved_aside_lead_out() {
         ),
         (
             |_, aside| std::fs::write(aside.join("typed.txt"), TYPED).unwrap(),
-            &[UNCOMMITTED, UNRECOGNIZED, UNPUBLISHED],
+            &[UNRECOGNIZED],
         ),
         (
             |weave, _| commit(&weave.clone_at(IGNORED), "work.txt", TYPED),
@@ -1394,9 +1396,14 @@ fn what_only_a_clone_moved_aside_has_too_is_on_no_remote() {
             false => weave.primary().to_path_buf(),
         };
         let moved_aside = common::run_advised(first, &at);
-        weave.stays(&moved_aside, &aside, &["moved a full clone aside to"]);
+        let undeclared = "nothing declares disposable";
+        weave.stays(
+            &moved_aside,
+            &aside,
+            &[undeclared, "scratch/nest: branch main ("],
+        );
         let refused = common::run_advised(&offered(&describe(&moved_aside)), &at);
-        weave.stays(&refused, &nest, &["clone scratch/nest: ", "goes too"]);
+        weave.stays(&refused, &aside, &[undeclared]);
         weave.goes(&common::run_advised(&offered(&describe(&refused)), &at));
     }
 }
@@ -1423,56 +1430,26 @@ fn a_member_removal_leaves_a_clone_moved_aside_and_counts_it_as_a_remote() {
     }
 }
 
-/// Its own refusal goes by the repair it prints, and what is left then is a
-/// clone moved aside like any other.
 #[test]
-fn a_full_clone_with_a_commit_goes_by_the_lines_printed_over_it() {
-    for detached in [false, true] {
-        let weave = Weave::with_a_seat();
-        let app = weave.app();
-        std::fs::remove_dir_all(&app).unwrap();
-        let primary = common::under(weave.primary(), APP);
-        common::git_in(&primary, &["worktree", "prune"]);
-        let exclude = weave.primary().join("projects/proj/.git/info/exclude");
-        std::fs::write(exclude, "*.code-workspace\n").unwrap();
-        let bare = weave
-            .outside()
-            .join(format!("{}.git", APP.replace('/', "_")));
-        let url = common::file_url(&bare);
-        let clone = ["clone", "-q", &url, app.to_str().unwrap()];
-        common::git_in(weave.outside(), &clone);
-        common::git_in(&app, &["checkout", "-q", "-b", "proj--seat"]);
-        if !detached {
-            commit(&app, "work.txt", TYPED);
-            let said = describe(&weave.delete(&[]));
-            for start in ["git -C ", "rwv -C "] {
-                let line = said.lines().find_map(|l| l.trim().strip_prefix(start));
-                let line = format!("{start}{}", line.unwrap_or_else(|| panic!("{said}")));
-                let out = common::run_advised(&line, weave.primary());
-                assert!(out.status.success(), "`{line}`: {}", describe(&out));
-            }
-        } else {
-            succeed(&["doctor", "--fix"], &weave.seat);
-        }
-        let aside = app.with_file_name(".app.rwv-replaced");
-        assert!(aside.exists());
-        if detached {
-            common::git_in(&aside, &["checkout", "-q", "--detach"]);
-            commit(&aside, "work.txt", TYPED);
-        }
-        let said = describe(&weave.delete(&[]));
-        assert!(!said.contains("canonical store"), "{said}");
-        let flags = match detached {
-            false => &["--discard-unrecognized", "--discard-unpublished"][..],
-            true => &[
-                "--discard-unlanded",
-                "--discard-unrecognized",
-                "--discard-unpublished",
-            ],
-        };
-        let first = "rwv workweave delete seat";
-        typed_as_printed(first, weave.primary(), &weave.seat, flags);
+fn a_full_clone_with_a_commit_goes_by_no_word_until_it_is_moved_out() {
+    let weave = Weave::with_a_seat();
+    let app = weave.app();
+    std::fs::remove_dir_all(&app).unwrap();
+    let primary = common::under(weave.primary(), APP);
+    common::git_in(&primary, &["worktree", "prune"]);
+    let exclude = weave.primary().join("projects/proj/.git/info/exclude");
+    std::fs::write(exclude, "*.code-workspace\n").unwrap();
+    let url = common::file_url(&primary);
+    let clone = ["clone", "-q", &url, app.to_str().unwrap()];
+    common::git_in(weave.outside(), &clone);
+    common::git_in(&app, &["checkout", "-q", "-b", "proj--seat"]);
+    commit(&app, "work.txt", TYPED);
+    for flags in [&[][..], &["--discard-unpublished", "--discard-unlanded"]] {
+        let says = ["Only there:\n  branch proj--seat (", "Move the clone out"];
+        weave.stays(&weave.delete(flags), &app, &says);
     }
+    std::fs::rename(&app, weave.outside().join("kept")).unwrap();
+    weave.goes(&weave.delete(&[]));
 }
 
 /// So nothing is asked of it, and no flag offered that would not remove it.
@@ -1511,7 +1488,6 @@ fn a_member_removal_over_a_full_clone_in_its_place_refuses_before_it_writes() {
     }
 }
 
-/// The other member's checkout goes in the same run.
 #[test]
 fn a_full_clone_that_is_the_only_remote_of_a_clone_in_another_member_goes_with_neither() {
     for name in ["extra", "app"] {
@@ -1523,21 +1499,10 @@ fn a_full_clone_that_is_the_only_remote_of_a_clone_in_another_member_goes_with_n
         weave.clone_with(&full, &["--no-tags"]);
         let nest = common::under(common::under(&weave.seat, LIB), IGNORED);
         only_each_other(&weave, &full, &nest);
-        let first = weave.delete(&[]);
-        let said = describe(&first);
-        assert!(!first.status.success(), "{said}");
-        assert!(full.exists() && nest.exists(), "{said}");
-        // One checkout is named at a time; once its clone is out, the other is.
-        let kept = weave.outside().join("kept");
-        let (moved, other, says) = match said.contains("clone scratch/nest: ") {
-            true => (&nest, &full, "the checkout, a full clone: "),
-            false => (&full, &nest, "clone scratch/nest: "),
-        };
-        std::fs::rename(moved, &kept).unwrap();
-        let second = weave.delete(&[]);
-        let said = describe(&second);
-        assert!(!second.status.success() && other.exists(), "{said}");
-        assert!(said.contains(says), "{said}");
+        let both = weave.delete(&[]);
+        weave.stays(&both, &full, &["scratch/nest: branch main ("]);
+        std::fs::rename(&nest, weave.outside().join("kept")).unwrap();
+        weave.stays(&weave.delete(&[]), &full, &["branch main ("]);
     }
 }
 
@@ -1556,7 +1521,7 @@ fn what_only_a_full_clone_at_a_members_depth_holds_counts() {
             common::git_in(at, &["tag", "mine"]);
             common::git_in(at, &["checkout", "-q", "main"]);
         }),
-        ("where no repository stands now", |weave, at| {
+        ("branch main (", |weave, at| {
             let hub = weave.outside().join("hub.git");
             commit(at, "work.txt", TYPED);
             bare_origin(weave, at, &hub);
@@ -1564,12 +1529,9 @@ fn what_only_a_full_clone_at_a_members_depth_holds_counts() {
         }),
     ];
     let places: [(&str, &[&str]); 3] = [
-        (
-            ".app.rwv-replaced",
-            &["--discard-unrecognized", "--discard-unpublished"],
-        ),
-        ("extra", &["--discard-unpublished"]),
-        ("lib", &["--discard-unpublished"]),
+        (".app.rwv-replaced", &["--discard-unrecognized"]),
+        ("extra", &["--discard-unrecognized"]),
+        ("lib", &[]),
     ];
     for (says, leave) in holds {
         for (name, flags) in places {
@@ -1589,20 +1551,16 @@ fn what_only_a_full_clone_at_a_members_depth_holds_counts() {
                     true => ("rwv land --retire", weave.seat.clone()),
                     false => ("rwv workweave delete seat", weave.primary().to_path_buf()),
                 };
-                let mut out = common::run_advised(first, &from);
-                for flag in flags {
-                    let said = describe(&out);
-                    assert!(!out.status.success(), "{name}: {said}");
-                    assert!(at.exists(), "{name}: {said}");
-                    if *flag == "--discard-unpublished" {
-                        assert!(said.contains("the checkout, a full clone: "), "{said}");
-                        assert!(said.contains(says), "{says}: {said}");
-                    }
-                    let line = offered(&said);
-                    assert!(line.contains(flag), "{line}");
-                    out = common::run_advised(&line, &from);
+                let out = common::run_advised(first, &from);
+                weave.stays(&out, &at, &[says]);
+                if flags.is_empty() {
+                    let consent = weave.delete(&["--discard-unpublished"]);
+                    weave.stays(&consent, &at, &[says, "Move the clone out"]);
+                    continue;
                 }
-                weave.goes(&out);
+                let line = offered(&describe(&out));
+                assert!(line.contains(flags[0]), "{line}");
+                weave.goes(&common::run_advised(&line, &from));
             }
         }
     }
@@ -1612,16 +1570,28 @@ fn what_only_a_full_clone_at_a_members_depth_holds_counts() {
 #[test]
 fn a_full_clone_nobody_worked_in_goes_unasked() {
     let weave = Weave::with_a_seat();
-    let extra = weave.clone_with(&weave.app().with_file_name("extra"), &["--no-tags"]);
+    let extra = weave.app();
+    std::fs::remove_dir_all(&extra).unwrap();
+    weave.clone_with(&extra, &["--no-tags"]);
     unreachable(&weave, &extra);
     weave.goes(&weave.delete(&[]));
+}
+
+#[test]
+fn a_full_clone_that_no_list_names_is_asked_about() {
+    let weave = Weave::with_a_seat();
+    let extra = weave.clone_with(&weave.app().with_file_name("extra"), &["--no-tags"]);
+    weave.stays(&weave.delete(&[]), &extra, &["nothing declares disposable"]);
+    weave.goes(&weave.delete(&["--discard-unrecognized"]));
 }
 
 /// As one inside a checkout does.
 #[test]
 fn a_full_clone_nobody_worked_in_with_another_push_address_goes_unasked() {
     let weave = Weave::with_a_seat();
-    let extra = weave.clone_with(&weave.app().with_file_name("extra"), &["--no-tags"]);
+    let extra = weave.app();
+    std::fs::remove_dir_all(&extra).unwrap();
+    weave.clone_with(&extra, &["--no-tags"]);
     unreachable(&weave, &extra);
     let elsewhere = ["remote", "set-url", "--push", "origin"];
     common::git_in(&extra, &[&elsewhere[..], &["ssh://127.0.0.1:9/x"]].concat());
@@ -1696,7 +1666,7 @@ fn a_clone_in_a_directory_closed_to_its_owner_counts() {
     set_mode(nest.parent().unwrap(), 0o000);
     let out = weave.delete(&[]);
     set_mode(nest.parent().unwrap(), 0o700);
-    let named = "clone scratch/data/nest: 1 commit (branch main)";
+    let named = "scratch/data/nest: branch main (";
     weave.stays(&out, &nest, &[named]);
 }
 
@@ -1793,6 +1763,14 @@ impl Moved {
         said
     }
 
+    /// `out` took the link, and named where it led.
+    fn stands_behind(&self, out: &Output) {
+        let said = describe(out);
+        let named = format!("a link to {} stood there", self.to.display());
+        assert!(said.contains(&named), "no `{named}` in {said}");
+        self.stands(&said);
+    }
+
     fn stands(&self, said: &str) {
         assert!(contents(&self.to) == self.before, "{said}");
     }
@@ -1809,73 +1787,45 @@ impl Moved {
 }
 
 #[test]
-fn a_delete_takes_nothing_out_of_a_checkout_a_link_leads_to() {
+fn a_delete_takes_the_link_in_a_checkouts_place_and_nothing_behind_it() {
     let weave = Weave::with_a_seat();
     let moved = Moved::from(&weave, &weave.app());
-
-    moved.is_named(&weave.delete(&["--discard-unpublished"]));
-    let said = moved.is_named(&weave.delete(&[]));
-
-    moved.way_on(&said);
     let out = weave.delete(&[]);
     weave.goes(&out);
-    moved.stands(&describe(&out));
+    moved.stands_behind(&out);
 }
 
 #[test]
-fn a_retire_takes_nothing_out_of_a_checkout_a_link_leads_to() {
-    let weave = Weave::with_a_seat();
-    let moved = Moved::from(&weave, &weave.app());
-
-    let said = moved.is_named(&run(&["land", "--retire"], &weave.seat));
-
-    assert!(said.contains("`rwv land --continue`"), "{said}");
-    moved.way_on(&said);
-    let refused = describe(&run(&["land", "--continue"], &weave.seat));
-    assert!(refused.contains("its folder is gone"), "{refused}");
-    std::fs::create_dir_all(&moved.link).unwrap();
-    let clone = common::under(weave.primary(), APP);
-    common::git_in(&clone, &["worktree", "repair"]);
-    common::git_in(&moved.link, &["restore", "."]);
-    let out = run(&["land", "--continue"], &weave.seat);
-    weave.goes(&out);
-    moved.stands(&describe(&out));
+fn a_retire_takes_the_link_in_a_checkouts_place_and_nothing_behind_it() {
+    for place in [APP, "projects/proj"] {
+        let weave = Weave::with_a_seat();
+        let exclude = common::under(weave.primary(), "projects/proj/.git/info/exclude");
+        std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+        std::fs::write(exclude, "scratch/\n").unwrap();
+        let moved = Moved::from(&weave, &common::under(&weave.seat, place));
+        let out = run(&["land", "--retire"], &weave.seat);
+        weave.goes(&out);
+        moved.stands_behind(&out);
+    }
 }
 
-/// Without its project's checkout a landing cannot go on.
-#[test]
-fn a_retire_over_a_link_to_the_projects_checkout_ends_by_a_delete() {
-    let weave = Weave::with_a_seat();
-    let project = common::under(&weave.seat, "projects/proj");
-    let exclude = common::under(weave.primary(), "projects/proj/.git/info/exclude");
-    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
-    std::fs::write(exclude, "scratch/\n").unwrap();
-    let moved = Moved::from(&weave, &project);
-
-    let said = moved.is_named(&run(&["land", "--retire"], &weave.seat));
-
-    assert!(said.contains("workweave delete seat"), "{said}");
-    moved.way_on(&said);
-    let out = weave.delete(&[]);
-    weave.goes(&out);
-    moved.stands(&describe(&out));
-}
-
-/// The record of the checkout, which the way on drops, alone keeps them.
+/// The record of the checkout alone keeps them.
 #[test]
 fn commits_of_a_detached_head_behind_a_link_are_named_with_it() {
     let weave = Weave::with_a_seat();
     let moved = Moved::from(&weave, &weave.app());
     common::git_in(&moved.to, &["checkout", "-q", "--detach"]);
-    common::git_in(
-        &moved.to,
-        &["commit", "-q", "--allow-empty", "-m", "on no branch"],
-    );
+    let alone = ["commit", "-q", "--allow-empty", "-m", "on no branch"];
+    common::git_in(&moved.to, &alone);
+    let id = common::git_in(&moved.to, &["rev-parse", "HEAD"]);
+    let id = id[..7].to_owned();
 
-    for flags in [&[][..], &["--discard-unlanded"]] {
-        let said = moved.is_named(&weave.delete(flags));
-        assert!(said.contains("on no branch"), "{said}");
-    }
+    let out = weave.delete(&["--discard-unlanded"]);
+    weave.stays(&out, &moved.link, &["a link to ", &id]);
+    let out = common::run_advised(&offered(&describe(&out)), weave.primary());
+    weave.goes(&out);
+    assert!(describe(&out).contains(&id), "{}", describe(&out));
+    moved.stands_behind(&out);
 }
 
 #[test]
@@ -1902,14 +1852,13 @@ fn no_verb_names_a_removal_of_a_checkout_a_link_leads_to() {
 
 /// The primary's `rwv.toml` no longer names the member, the workweave's does.
 #[test]
-fn a_member_only_the_workweave_lists_is_left_behind_its_link() {
+fn a_link_in_the_place_of_a_member_only_the_workweave_lists_goes_alone() {
     let weave = Weave::with_a_seat();
     succeed(&["member", "remove", APP], weave.primary());
     let moved = Moved::from(&weave, &weave.app());
-
-    let said = moved.is_named(&weave.delete(&[]));
-
-    moved.way_on(&said);
+    let out = weave.delete(&[]);
+    weave.goes(&out);
+    moved.stands_behind(&out);
 }
 
 /// What a removal of the app from the workweave changes outside the checkout.

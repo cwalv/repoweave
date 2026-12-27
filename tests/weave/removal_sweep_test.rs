@@ -45,6 +45,7 @@ enum Reason {
     ItIsEmpty,
     AToolMakesTheFolderAgain,
     TheProjectSaysItMayGo,
+    OnlyTheLinkGoes,
 }
 
 fn spelled(place: &Path) -> String {
@@ -75,11 +76,11 @@ fn kind(project: &str, place: &Path) -> Option<Kind> {
 fn may_go(kind: Kind, thing: Thing) -> Option<Reason> {
     match (kind, thing) {
         (Kind::CopiedFromThePrimary, _) => None,
-        // It stands as deep as a member's checkout, and is judged as one.
-        (Kind::DeclaredDisposable, Thing::CloneInAnIgnoredFolder) => None,
+        (_, Thing::CloneWithAStash | Thing::CloneInAnIgnoredFolder) => None,
         (_, Thing::EmptyFolder) => Some(Reason::ItIsEmpty),
         (Kind::DeclaredDisposable, _) => Some(Reason::TheProjectSaysItMayGo),
         (Kind::MadeByATool, _) => Some(Reason::AToolMakesTheFolderAgain),
+        (Kind::Root | Kind::AboveACheckout, Thing::LinkLeadingOut) => Some(Reason::OnlyTheLinkGoes),
         (Kind::InTheMember | Kind::InTheProject, Thing::IgnoredFile) => {
             Some(Reason::ItsRepositoryIgnoresIt)
         }
@@ -487,10 +488,8 @@ fn what_stands_in_the_place_of_what_rwv_made_is_not_taken_for_it() {
     assert!(wrong.is_empty(), "{}\n\n{}", wrong.len(), wrong.join("\n"));
 }
 
-/// `git worktree remove` takes such an edit without a word, as nothing git
-/// says of the checkout names it.
 #[test]
-fn an_edit_git_was_told_not_to_look_for_goes_as_with_git() {
+fn an_edit_git_was_told_not_to_look_at_holds_its_workweave() {
     let weave = Weave::new("app");
     let marked = |told: &str, name: &str| {
         let seat = weave.seat(name);
@@ -504,8 +503,26 @@ fn an_edit_git_was_told_not_to_look_for_goes_as_with_git() {
         for verb in [Verb::Delete, Verb::Retire] {
             let name = format!("{verb:?}-{mark}");
             let seat = marked(told, &name);
+            let said = cli::describe(&verb.run(&weave, &seat, &name));
+            let lib = common::under(&seat, LIB);
+            assert!(lib.join("src/lib.rs").exists(), "{said}");
+            assert!(
+                said.contains("src/lib.rs (git is told not to look at it)"),
+                "{said}"
+            );
+            let from = match verb {
+                Verb::Delete => &weave.root,
+                Verb::Retire => &seat,
+            };
+            let look = common::advised_command(&said, "git -C ");
+            let looked = common::run_advised(&look, from);
+            assert!(
+                looked.status.success(),
+                "`{look}`: {}",
+                cli::describe(&looked)
+            );
+            common::git_in(&lib, &["restore", "src/lib.rs"]);
             let out = verb.run(&weave, &seat, &name);
-            assert!(out.status.success(), "{}", cli::describe(&out));
             assert!(!seat.exists(), "{}", cli::describe(&out));
         }
         let seat = marked(told, &format!("Remove-{mark}"));
@@ -623,12 +640,11 @@ fn what_finder_writes_goes_and_makes_no_folder_stay() {
             }
             let out = weave.tmp.path().join("elsewhere");
             std::fs::create_dir_all(&out).unwrap();
-            let link = seat.join("local").join(FINDERS);
+            let link = seat.join(".tool").join(FINDERS);
             repoweave::symlink::create(&out, &link, LinkTarget::Directory).unwrap();
         });
         let said = cli::describe(&verb.run(&weave, &seat, &name));
-        let named =
-            "local/.DS_Store, projects/.DS_Store, projects/.DS_Store_notes, projects/notes.";
+        let named = ".tool, projects/.DS_Store, projects/.DS_Store_notes, projects/notes.";
         assert!(said.contains(named), "{said}");
         assert!(seat.join("projects/notes/brief.md").exists(), "{said}");
     }

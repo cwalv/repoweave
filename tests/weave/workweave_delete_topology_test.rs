@@ -152,7 +152,7 @@ fn canonical_store_resolves_to_linked_clone_under_correct_topology() {
 /// canonical store's registration is cleaned up) and leave no stale
 /// entry behind. The disconnected primary slot stays untouched.
 #[test]
-fn delete_uses_resolved_parent_under_inverted_topology() {
+fn delete_writes_nothing_in_another_clone_a_checkout_is_linked_to_and_names_it() {
     let tmp = common::tempdir().unwrap();
     let (ws, primary_slot) = make_workspace(tmp.path(), "web-app");
 
@@ -197,11 +197,7 @@ fn delete_uses_resolved_parent_under_inverted_topology() {
         "primary slot should NOT know about the workweave worktree:\n{primary_worktrees}"
     );
 
-    // Under the bug, delete would run `worktree remove` in `primary_slot`
-    // (the wrong DAG) and leave a stale registration in `real_canonical`.
-    // Under the fix it resolves to `real_canonical` and the registration is
-    // cleaned up. Both waivers: this pins topology, not the dirty or merged
-    // gates.
+    // Both waivers: this pins topology, not the dirty or merged gates.
     let out = delete(&ws, "ww", BOTH_WAIVERS);
     assert!(
         out.status.success(),
@@ -213,18 +209,22 @@ fn delete_uses_resolved_parent_under_inverted_topology() {
         "workweave dir should be gone after delete"
     );
 
-    // The real canonical store's worktree list must no longer include
-    // the workweave checkout — `worktree remove` ran in the right repo.
+    // rwv writes nothing in a clone that is not the weave's, and says so.
     let real_after = common::git_in(&real_canonical, &["worktree", "list", "--porcelain"]);
+    assert_eq!(
+        real_after.replace("\nprunable gitdir file points to non-existent location", ""),
+        real_worktrees
+    );
+    let said = stderr_of(&out);
     assert!(
-        !real_after.contains("web-app--ww/github/org/repo"),
-        "real canonical should have no stale workweave registration after delete:\n{real_after}"
+        said.contains("it was a checkout of the clone") && said.contains("real-canonical"),
+        "{said}"
     );
 }
 
 /// When a workweave checkout is itself a canonical store that OTHER
 /// worktrees link into (the catastrophic case the joint flags as
-/// hazard 2), delete must refuse, pointing at `rwv doctor`. The condition it
+/// hazard 2), delete must refuse. The condition it
 /// carries is the one doctor reports for this topology, so the operator meets
 /// one name for it rather than two. The refusal is NOT bypassable with the
 /// discard waivers.
@@ -281,8 +281,8 @@ fn delete_refuses_when_checkout_hosts_foreign_worktrees_even_with_waivers() {
         "delete should refuse when a checkout hosts foreign worktrees:\n{msg}"
     );
     assert!(
-        msg.contains("inverted clone topology") && msg.contains("rwv doctor"),
-        "refusal must name what it found and point at `rwv doctor`. got:\n{msg}"
+        msg.contains("a clone of its own stands") && msg.contains("Move the clone out"),
+        "refusal must name what it found and the way on. got:\n{msg}"
     );
     assert!(
         msg.contains(&format!(

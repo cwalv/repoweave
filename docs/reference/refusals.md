@@ -146,14 +146,6 @@ The others follow.
 | `submodule at another commit` | record in the member, in place of the commit it records now, the one each submodule named stands at, and publish that one from the submodule: no other clone can check it out before | VCS action (git: `git -C <checkout> commit -m <message> -- <ahead>`) | the checkout | the submodule stays on its commit, and the member's commit names it; until it is published, only this checkout has it |
 | `submodule at another commit`, for `rwv workweave delete` | C13: commit your edits, or set them aside | `rwv workweave delete <ww> --project <project> --discard-uncommitted` | the primary | both keep edits |
 | `mid-operation` | C32: finish or abandon the operation in progress first | VCS action (git: `git -C <checkout> status`) | the checkout | rwv moves nothing until it ends |
-| `mid-operation`, for `rwv workweave delete` | abandon the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> rebase --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
-| `mid-operation`, for `rwv workweave delete` | abandon the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> merge --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
-| `mid-operation`, for `rwv workweave delete` | abandon the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> cherry-pick --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
-| `mid-operation`, for `rwv workweave delete` | abandon the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> revert --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
-| `mid-operation`, for `rwv workweave delete` | finish the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> rebase --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
-| `mid-operation`, for `rwv workweave delete` | finish the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> merge --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
-| `mid-operation`, for `rwv workweave delete` | finish the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> cherry-pick --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
-| `mid-operation`, for `rwv workweave delete` | finish the operation in progress, then run the same `rwv workweave delete` again | VCS action (git: `git -C <checkout> revert --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
 | `rwv.toml or rwv.lock uncommitted` | C5: record it: the lock, and `rwv.toml` as it stands | `rwv lock --commit` | a workspace with the branch checked out | records only |
 | `rwv.toml or rwv.lock uncommitted`, for `rwv switch` | C30: return the project repo to a branch, or start one carrying the edits | `rwv branch create <W> --target <T>`; `rwv branch create <W> --declared` | here | moves only what alignment moves |
 | `rwv.toml or rwv.lock uncommitted`, for `rwv branch create` | C30: return the project repo to a branch, or start one carrying the edits | `rwv branch create <W> --target <T>`; `rwv branch create <W> --declared` | here | moves only what alignment moves |
@@ -668,14 +660,6 @@ there.
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
 | C32: finish or abandon the operation in progress first | VCS action (git: `git -C <checkout> status`) | the checkout | rwv moves nothing until it ends |
-| abandon the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> rebase --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
-| abandon the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> merge --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
-| abandon the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> cherry-pick --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
-| abandon the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> revert --abort`) | the checkout | the branch goes back to where the operation began, and the delete then judges the checkout again |
-| finish the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> rebase --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
-| finish the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> merge --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
-| finish the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> cherry-pick --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
-| finish the operation in progress, then run the same `rwv workweave delete` again (for `rwv workweave delete`) | VCS action (git: `git -C <checkout> revert --continue`) | the checkout | the VCS records what you resolved, and the delete then judges the checkout again |
 
 ### `edits/rwv.toml or rwv.lock uncommitted`
 
@@ -1995,13 +1979,12 @@ an operation's starting state, edits the VCS set aside, or a checked-out commit 
 no branch. Every nested store the removal removes is asked the same,
 a submodule's, checked out or not, and that of a repository somebody cloned or
 made inside the checkout, in an ignored directory too: each inside the clone,
-and each a workweave's checkout keeps, which `rwv workweave delete` and `rwv
-land --retire` remove too. Edits and untracked files in one count as its commits do.
+and each in a workweave's checkout or in an entry at its root that `rwv workweave
+delete` and `rwv land --retire` remove. Edits and untracked files in one count as its commits do.
 Each is one line: the path of the nested repository, or, for a store with no checkout,
-the store's path; then how many commits, how many edited and untracked files, the first
-few by name, or why it could not be read. The remotes are asked first, so the comparison
-is with what they hold now (those of a clone made inside the checkout only for what its
-last fetch does not account for), and what a ref of a remote names, a tag's commit included, is
+the store's path; then what only it holds, the first few files by name. Remotes are asked
+where a store holds anything of its own, so the comparison
+is with what they hold now, and what a ref of a remote names, a tag's commit included, is
 that remote's; a remote that does not answer is
 [`remotes-unconfirmed`](#remotes-unconfirmed). In a workweave, it is also a
 worktree tip the canonical clone does not contain.
@@ -2028,16 +2011,16 @@ doctor --fix` keeps a starting state no operation holds as a restore point. Othe
 work that is genuinely unwanted is deleted with the VCS (the branch or tag
 deleted, the set-aside edits dropped), so the loss is a deliberate act, or
 let go whole with `--discard-unpublished` (`rwv member remove <repo> --delete
---discard-unpublished`, `rwv workweave delete <name> --discard-unpublished`,
-`rwv land --continue --discard-unpublished`), which lists what went and keeps no
+--discard-unpublished`, `rwv workweave delete <name> --discard-unpublished`), which lists what went and keeps no
 restore point of it, the edits in a nested repository included; the
 refusal prints the line for the verb that met it, with the flags that run was given.
 Where the repositories inside a checkout could not be listed, the refusal names what did
-not read: mend it, or let it go with the same flag. A directory that is only closed to its
+not read. A clone `rwv member remove --delete` removes goes with the same flag even so; in a
+workweave nothing that does not read goes: mend it or move it out. A directory that is only closed to its
 owner is opened and listed; another user's refuses as
-[`unremovable-entries`](#unremovable-entries). A retire this refuses
-leaves the landing done and the workweave in place, and `rwv land
---continue` retires it once nothing refuses. A
+[`unremovable-entries`](#unremovable-entries). A `rwv land --retire` this stands in the
+way of lands, leaves the workweave in place and prints the `rwv workweave delete` line
+that goes on. A
 landing or sync whose prune this refuses still completes and prints the
 checkout it kept, why, and the removal that takes it later, `rwv -C <ws>
 member remove <repo> --delete`; a sync then exits 1. Re-running it will not
@@ -2064,9 +2047,9 @@ there is no incumbent whose files would give way.
 
 **Condition.** Removing a checkout would destroy a store — the clone in the
 primary weave, or a store nested in it or in a workweave's checkout — and one of that store's remotes did not answer: it is
-offline, gone, or refused. A clone somebody made inside a checkout is asked about only
-for a commit or a tag that no branch it last fetched has; the clones of a checkout have 20
-seconds for all their remotes together, and nobody is prompted for a password.
+offline, gone, or refused. A clone in a workweave that only ever fetched, from a server, is
+not asked about; all that goes with a workweave has 20
+seconds for its remotes together, and nobody is prompted for a password.
 
 **Why.** Whether the store holds what no remote has is read against what the
 remotes hold now. A remote that does not answer leaves that unknowable, and
@@ -2268,6 +2251,19 @@ message names which one was broken.
 
 **Where this sits.** [Formats](./formats.md) lists the characters rwv's own
 naming rules exclude on top of git's.
+
+### `locked-checkout`
+
+**Condition.** A workweave being removed, by `rwv workweave delete` or by `rwv land
+--retire`, has a checkout somebody locked (git: `git worktree lock`), its folder there
+or gone.
+
+**Why.** A lock says that the checkout is to stay, or that its disk is not always
+mounted. It is asked before anything is removed or landed, so a workweave is never left
+half taken down over it.
+
+**Exits.** The refusal prints the line that unlocks the checkout, and the reason given
+with the lock where there is one. No flag takes a lock off.
 
 ### `malformed-provider`
 
@@ -2955,28 +2951,27 @@ directory too.
 
 **Condition.** A workweave being removed, by `rwv workweave delete` or by
 `rwv land --retire`, holds, outside its checkouts, entries nothing declares
-disposable, at its root, beside a member or in `projects/` beside the project, or
-a full clone that `rwv doctor --fix` moved aside to `.<repo>.rwv-replaced`, and
-`--discard-unrecognized` does not consent to losing them.
+disposable, at its root, beside a member or in `projects/` beside the project, a full
+clone no `rwv.toml` names and one `rwv doctor --fix` moved aside to
+`.<repo>.rwv-replaced` included, and `--discard-unrecognized` does not consent to losing
+them. A repository in such an entry is named with what only it holds.
 
 **Why.** A seat's root is where briefs, reports and logs end up, content held
 nowhere else, and removing the directory would lose them with no way back.
 Only a declaration makes an entry disposable: rwv's own files, the paths an
 enabled integration generates at the root, the links the `[workweave]` `link` entries made,
-`copy` entries still byte-identical to their source, and the `disposable`
+`copy` entries nobody changed, and the `disposable`
 list. Age, size and name decide nothing. A directory that holds no file goes too, and the
 `.DS_Store` file that macOS writes in a folder its Finder shows.
 
 **Exits.** Move what you want to keep and run the verb again; for a clone moved
 aside, the refusal names the folder to delete;
-`--discard-unrecognized` (`rwv land --continue --discard-unrecognized` after a
-retire stopped here) removes the listed entries with no backup, once nothing
-that a clone moved aside alone holds refuses as `dropped-repo-has-unique-commits`,
-and the line
+`rwv workweave delete <name> --discard-unrecognized` removes the listed entries, the
+repositories in them included, with no backup, and the line
 printed for it repeats the other `--discard-*` flags the run was given;
 `rwv workweave set-disposable <path>...` declares paths that go without
-asking. A refused `rwv land --retire` has landed: the
-workweave stays.
+asking, save for a repository in them that holds what no remote is confirmed to have. A
+`rwv land --retire` lands and leaves the workweave in place, with status 3.
 
 ### `unremovable-entries`
 
@@ -2994,8 +2989,7 @@ tree is going anyway.
 
 **Exits.** Remove the named directories, or give them to this user, then run
 the command the refusal names: `rwv workweave delete <name>` or `rwv member
-remove <repo> --delete` again, or `rwv land --continue` to finish a landing's retire. Or `rwv abort` the
-landing, which keeps the workweave.
+remove <repo> --delete` again.
 
 ### `unaccepted-generated-content`
 
@@ -3123,7 +3117,10 @@ unreadable repo is refused rather than assumed.
 
 **Exits.** Inspect the named repos directly (`git -C <repo> status`) and fix
 what makes them unreadable, then re-run. No commit-or-stash advice is offered
-here on purpose: rwv cannot enumerate changes it could not read.
+here on purpose: rwv cannot enumerate changes it could not read. A workweave is
+not deleted over anything in it that does not read, whatever the flags: mend it, or
+move it out. Where a clone's record of a checkout whose folder is gone does not
+read, the refusal prints the line that drops the record.
 
 ### `unrenderable-name`
 

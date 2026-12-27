@@ -315,6 +315,10 @@ const SEAM: &[Trait] = &[
                 "recover_letting_go",
                 Extra("a removal cut short finished with consent to lose what named nested stores hold"),
             ),
+            (
+                "keep_of_gone",
+                Extra("what only the record of a checkout whose folder is gone holds, kept"),
+            ),
         ],
     ),
     (
@@ -362,10 +366,6 @@ const SEAM: &[Trait] = &[
             (
                 "itself",
                 Extra("a full clone in a checkout's place, as one of the stores its removal takes"),
-            ),
-            (
-                "kept_for",
-                Extra("the nested stores kept for a linked checkout's record, which go with it"),
             ),
         ],
     ),

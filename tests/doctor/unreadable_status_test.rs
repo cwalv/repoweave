@@ -267,7 +267,8 @@ fn workweave_delete_over_a_member_that_does_not_read_refuses_whatever_it_discard
             "{said}"
         );
         assert_no_edits_judgement(&said);
-        assert!(!said.contains("--discard-uncommitted"), "{said}");
+        assert!(said.contains("no word lets it go"), "{said}");
+        assert_eq!(said.contains("--discard-uncommitted"), !discard.is_empty());
         assert_eq!(readme(&member), EDITED);
     }
 }
@@ -310,10 +311,10 @@ fn workweave_create_says_a_parent_checkout_did_not_read() {
     );
 }
 
-/// `rwv doctor --fix` refreshes only what a manifest lists, so a checkout no
-/// manifest lists is offered the set-aside, which runs there.
+/// Files a moved branch left behind are no edits, in a repository no manifest
+/// lists either.
 #[test]
-fn retire_offers_an_unlisted_checkouts_edits_beside_drift_a_choice_that_clears_them() {
+fn retire_names_an_unlisted_repositorys_edits_and_not_what_its_moved_branch_left_behind() {
     let tmp = common::tempdir().unwrap();
     let weave = weave_with_a_seat(tmp.path());
     let stray = weave.seat.join("github/org/stray");
@@ -333,16 +334,9 @@ fn retire_offers_an_unlisted_checkouts_edits_beside_drift_a_choice_that_clears_t
     let said = refusal(&weave.seat, &["land", "--retire"]);
 
     assert!(
-        said.contains("github/org/stray: edits drift left in place"),
+        said.contains("github/org/stray: 1 edited file (README.md)"),
         "{said}"
     );
-    assert!(
-        said.contains("README.md") && !said.contains("moved.txt"),
-        "{said}"
-    );
-    assert!(
-        said.contains("stash push") && !said.contains("rwv doctor --fix"),
-        "{said}"
-    );
+    assert!(!said.contains("moved.txt"), "{said}");
     assert_eq!(readme(&stray), EDITED);
 }

@@ -22,7 +22,9 @@ use crate::manifest::{IntegrationConfig, Manifest, ProjectName, RepoOperand, Rep
 use crate::records::{self, BranchName, Lookup, Mode, View};
 use crate::state_file::{StateFile, StatePath};
 use crate::sync::CLONES_ANSWER_WITHIN;
-use crate::vcs::{BackupSource, CommitId, RawRefName, RestorePointMark, RunRemoves, Vcs, VcsError};
+use crate::vcs::{
+    BackupSource, CommitId, RawRefName, RemoteHandle, RestorePointMark, RunRemoves, Vcs, VcsError,
+};
 use crate::views::Views;
 use crate::workspace::{project_dir, project_rel_dir, WorkspaceSession};
 use anyhow::Context;
@@ -51,6 +53,11 @@ pub struct Removal {
     pub checkouts: Vec<CheckoutGoes>,
     /// The names of what stands at the root.
     pub entries: Vec<String>,
+    /// The clones the feature may have a branch in.
+    pub(crate) homes: Vec<Home>,
+    /// The members in which live branches of the weave declare the feature's
+    /// branch, so that it is theirs, each with who does.
+    pub(crate) declared: BTreeMap<RepoPath, Vec<String>>,
     pub branches: Vec<BranchGoes>,
     pub at_remotes: Vec<RemoteGoes>,
     /// The restore points of rebases that go with those branches.
@@ -68,6 +75,16 @@ pub struct CheckoutGoes {
     pub at: CheckoutAt,
     /// The store of the weave's own clone, or where that belongs.
     pub of: StoreAt,
+}
+
+/// A clone of the weave's in which a feature may have a branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Home {
+    pub(crate) repo: RepoOperand,
+    pub(crate) dir: PathBuf,
+    pub(crate) store: StoreAt,
+    pub(crate) url_remote: Option<RemoteHandle>,
+    pub(crate) lands_into: Vec<RawRefName>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +164,7 @@ impl Removal {
         let mut words = Words::default();
         if said.edits {
             words.edits_in = all().collect();
+            words.records = all().map(RecordAt::Checkout).collect();
         }
         if said.commits {
             words.commits_on_no_branch_in = all().collect();
@@ -189,6 +207,37 @@ impl Removal {
         Ok(plan)
     }
 
+    /// Read anew what goes of the feature's branches, the remotes having been
+    /// asked since, and judge it. What else goes stays as it was read.
+    pub(crate) fn branches_again(
+        &mut self,
+        views: &Views,
+        asked: &Asked,
+        facts: &mut Facts,
+    ) -> anyhow::Result<()> {
+        let Some((branch, target)) = &asked.feature else {
+            return Ok(());
+        };
+        self.homes.clear();
+        self.branches.clear();
+        self.at_remotes.clear();
+        self.rebased.clear();
+        self.records.clear();
+        self.add_branches(views, asked, branch, target)?;
+        let mut reader = Reader::new(asked, self.beside());
+        reader.facts = std::mem::take(facts);
+        reader.branches_go(self, records_of(views, asked));
+        *facts = reader.facts;
+        Ok(())
+    }
+
+    /// Everything that goes, by which each fact is asked.
+    fn beside(&self) -> BTreeSet<Thing> {
+        let changes = self.changes().into_iter();
+        let going = changes.filter(|change| change.lets_go());
+        going.map(|change| change.thing()).collect()
+    }
+
     /// The feature's branch in the project, in each member its `rwv.toml`
     /// lists, and in the clone of every checkout that goes. One another live
     /// branch of the weave declares for a member belongs to that one.
@@ -216,20 +265,25 @@ impl Removal {
         let sharing = crate::shared_members::projects_sharing(primary, primary, asked.project);
         let declared = LiveDeclarations::scan_projects(views, primary, &sharing)?;
 
-        let listed = listed.iter().flat_map(Manifest::iter_repo_paths).cloned();
+        let named = listed.iter().flat_map(Manifest::iter_repo_paths).cloned();
         let below = |checkout: &CheckoutGoes| {
             let root = asked.workweave?;
             RepoPath::below(&root.0, &checkout.at.0).ok()
         };
         let is_projects = |goes: &CheckoutGoes| goes.at.0.ends_with(project_rel_dir(asked.project));
-        let members: BTreeSet<RepoPath> = listed
+        let members: BTreeSet<RepoPath> = named
             .chain(
                 self.checkouts
                     .iter()
                     .filter(|at| !is_projects(at))
                     .filter_map(below),
             )
-            .filter(|member| declared.declarers(member, name.as_str()).is_empty())
+            .collect();
+        self.declared = members
+            .iter()
+            .map(|member| (member.clone(), declared.declarers(member, name.as_str())))
+            .filter(|(_, by)| !by.is_empty())
+            .map(|(member, by)| (member, by.iter().map(ToString::to_string).collect()))
             .collect();
 
         let seats = asked.workweave.and_then(|root| {
@@ -249,16 +303,31 @@ impl Removal {
 
         let into = vec![RawRefName::new(target.as_str())];
         let own = RepoOperand::Project(asked.project.clone());
-        let mut homes = vec![(own, project, into)];
+        let mut homes = vec![(own, project, home, into)];
         for member in members {
+            if self.declared.contains_key(&member) {
+                continue;
+            }
             let (dir, into) = (primary.join(member.as_path()), lands_into(&member));
-            homes.push((RepoOperand::Member(member), dir, into));
+            let lists = |of: &Option<Manifest>| Some(of.as_ref()?.get_entry(&member)?.url.clone());
+            let remote = match lists(&listed).or_else(|| lists(&seats)) {
+                Some(url) => crate::url_remote::present(vcs, views, &dir, &url)?,
+                None => None,
+            };
+            homes.push((RepoOperand::Member(member), dir, remote, into));
         }
-        for (repo, clone, lands_into) in homes {
-            let Some(store) = store_at(vcs, &clone)? else {
+        for (repo, dir, url_remote, lands_into) in homes {
+            let Some(store) = store_at(vcs, &dir)? else {
                 continue;
             };
-            let view = views.store(vcs, &clone)?;
+            let view = views.store(vcs, &dir)?;
+            self.homes.push(Home {
+                repo: repo.clone(),
+                dir: dir.clone(),
+                store: store.clone(),
+                url_remote: url_remote.clone(),
+                lands_into: lands_into.clone(),
+            });
             let at = BranchAt {
                 store: store.clone(),
                 branch: name.clone(),
@@ -267,7 +336,7 @@ impl Removal {
             let mut copies = view.copies_of(&name);
             let is_named = deletes.unlanded.contains(&repo);
             if deletes.landed || is_named {
-                let target = view.push_target(&name, home.as_ref());
+                let target = view.push_target(&name, url_remote.as_ref());
                 let (pushed, stay): (Vec<_>, Vec<_>) = copies
                     .into_iter()
                     .partition(|copy| Some(&copy.remote) == target.as_ref());
@@ -301,7 +370,7 @@ impl Removal {
                 }));
             if matches!(repo, RepoOperand::Project(_)) && copies.is_empty() {
                 self.records.push(RecordAt::Branch {
-                    project: CheckoutAt(clone),
+                    project: CheckoutAt(dir),
                     name: name.clone(),
                 });
             }
@@ -313,7 +382,7 @@ impl Removal {
 
 /// The note that a removal of what stands at `root` is on its way, by which one
 /// cut short is told and ended.
-pub(super) fn journal_in(root: &RootAt) -> PathBuf {
+fn journal_in(root: &RootAt) -> PathBuf {
     place(&StateFile::DeleteJournal.in_dir(&root.0))
 }
 
@@ -426,9 +495,7 @@ impl Removal {
     /// can't be read is told so for the one thing it is asked of, and so is a
     /// folder closed to its owner: whoever goes by these facts opens it first.
     pub fn facts(&self, views: &Views, asked: &Asked) -> Facts {
-        let changes = self.changes();
-        let going = changes.iter().filter(|change| change.lets_go());
-        let mut reader = Reader::new(asked, going.map(Change::thing).collect());
+        let mut reader = Reader::new(asked, self.beside());
         for checkout in &self.checkouts {
             reader.checkout_goes(checkout);
         }
@@ -851,6 +918,8 @@ mod tests {
                 of: store.clone(),
             }],
             entries: vec!["scratch".to_owned()],
+            homes: Vec::new(),
+            declared: BTreeMap::new(),
             branches: vec![BranchGoes {
                 at: BranchAt {
                     store: store.clone(),
@@ -918,8 +987,10 @@ mod tests {
         };
         assert_eq!(say(|_| {}, &plan), Words::default());
         let its_checkout = BTreeSet::from([CheckoutAt(PathBuf::from("/w/feat/app"))]);
+        let its_record = RecordAt::Checkout(CheckoutAt(PathBuf::from("/w/feat/app")));
         let edits = Words {
             edits_in: its_checkout.clone(),
+            records: BTreeSet::from([its_record]),
             ..Words::default()
         };
         assert_eq!(say(|said| said.edits = true, &plan), edits);

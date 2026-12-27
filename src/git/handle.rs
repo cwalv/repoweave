@@ -373,7 +373,7 @@ impl crate::vcs::LinkedCheckouts for GitStore {
         seen: &CheckoutView,
         key: Option<&crate::vcs::RecordKey>,
     ) -> Result<crate::vcs::Removed, VcsError> {
-        self.remove_checkout_letting_go(c, seen, &[], key)
+        self.remove_checkout_letting_go(c, seen, &[], None, key)
     }
 
     fn remove_checkout_letting_go(
@@ -381,14 +381,28 @@ impl crate::vcs::LinkedCheckouts for GitStore {
         c: Checkout,
         seen: &CheckoutView,
         let_go: &[crate::vcs::NestedHolds],
+        mark: Option<crate::vcs::RestorePointMark>,
         key: Option<&crate::vcs::RecordKey>,
     ) -> Result<crate::vcs::Removed, VcsError> {
         let dir = c.dir().to_path_buf();
         let nested = super::nested::removed_with(&dir)?;
         let nested = crate::vcs::refuse_over_nested(&GitVcs, &dir, &nested, let_go)?;
-        let removed = super::linked::remove(&self.run_in(), &self.common_dir, c, seen, nested, key);
+        let (run_in, common_dir) = (self.run_in(), &self.common_dir);
+        let removed = super::linked::remove(&run_in, common_dir, c, seen, nested, mark, key);
         super::topology::forget(&dir);
         removed
+    }
+
+    fn keep_of_gone(&self, dir: &Path) -> Result<(Option<crate::vcs::Backup>, Effect), VcsError> {
+        let kept = super::linked::keep_of_gone(&self.run_in(), dir)?;
+        let effect = match &kept {
+            Some(entry) => Effect::Backup {
+                entry: entry.clone(),
+                kept: true,
+            },
+            None => Effect::none(),
+        };
+        Ok((kept, effect))
     }
 
     fn repair_registrations(

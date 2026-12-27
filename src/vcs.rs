@@ -54,8 +54,9 @@ pub use integrate::{
     Resumed, Rewrites, TreeFrom, VcsStop,
 };
 pub use nested::{
-    nested_lines, nested_name, refuse_over_nested, refuse_over_nested_since, several, LostRemote,
-    NestedEdit, NestedHolds, RemotesLeft, RunRemoves,
+    counted, first_few, nested_lines, nested_name, read_each, refuse_over_nested,
+    refuse_over_nested_since, several, LostRemote, NestedEdit, NestedHolds, RemotesLeft,
+    RunRemoves,
 };
 pub use reach::{
     all_reached, held_beyond, held_by_no_ref, held_by_no_remote, listed_backups,

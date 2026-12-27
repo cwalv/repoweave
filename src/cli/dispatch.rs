@@ -2307,26 +2307,10 @@ pub fn run() -> anyhow::Result<()> {
             json,
             jobs,
             project,
-            discard_unlanded,
-            discard_unpublished,
-            discard_unrecognized,
             do_continue,
             consent: _,
             take_as_finished: _,
         }) => {
-            for (flag, given) in [
-                ("--discard-unlanded", discard_unlanded),
-                ("--discard-unpublished", discard_unpublished),
-                ("--discard-unrecognized", discard_unrecognized),
-            ] {
-                if given && !do_continue {
-                    crate::refuse!(
-                        RefusalKind::InapplicableFlag,
-                        "`{flag}` applies only with `--continue`, where a landing's retire \
-                         stopped over what that flag consents to, which that stop lists"
-                    );
-                }
-            }
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = resolve_project_scoped(origin_dir, project_override.clone(), binding)?;
             let request = if do_continue {
@@ -2335,13 +2319,6 @@ pub fn run() -> anyhow::Result<()> {
                     op: Box::new(op),
                     project_override,
                     allow_member_change,
-                    discard_unlanded: consent::DiscardUnlandedConsent::from_flag(discard_unlanded),
-                    discard_unpublished: consent::DiscardUnpublishedConsent::from_flag(
-                        discard_unpublished,
-                    ),
-                    discard_unrecognized: consent::DiscardUnrecognizedConsent::from_flag(
-                        discard_unrecognized,
-                    ),
                 }
             } else {
                 crate::branch::require_recorded(views, &ctx)?;

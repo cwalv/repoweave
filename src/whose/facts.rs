@@ -478,6 +478,9 @@ pub struct StoppedIn {
     pub operation: StoppedKind,
     pub started_by: StartedBy,
     pub branches_held: Vec<RawRefName>,
+    /// It is the making or the removing of the checkout itself, which another
+    /// removal ends.
+    pub is_of_the_checkout: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

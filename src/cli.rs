@@ -622,21 +622,6 @@ pub enum Commands {
         /// With `--continue`, how to settle the `rwv.toml` the stop left, marking it resolved; refused where it was edited since
         #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
         keep: Option<crate::manifest_conflict::Side>,
-        /// With `--continue`, retire the workweave even if a checkout of it is detached
-        /// holding commits no branch reaches, or a branch of it has not landed, as `rwv
-        /// workweave delete --discard-unlanded` does: each is kept as a restore point first
-        #[arg(long)]
-        discard_unlanded: bool,
-        /// With `--continue`, retire the workweave even if a repository nested in one of its
-        /// checkouts holds what no remote is confirmed to have, edits included, for good, as
-        /// `rwv workweave delete --discard-unpublished` does
-        #[arg(long)]
-        discard_unpublished: bool,
-        /// With `--continue`, retire the workweave even if its root holds entries nothing
-        /// declares disposable, as `rwv workweave delete --discard-unrecognized` does; no
-        /// restore point is kept
-        #[arg(long)]
-        discard_unrecognized: bool,
         /// With `--continue`, take the branch of each repo whose replay result its record cannot account for (a plan edited by hand, a record file deleted, commits the replay did not make) as the integration's result, as it stands: the relock pins it, and no pin is moved by a guess at which commit became which. Journaled per repo with the tip it took
         #[arg(long, requires = "do_continue")]
         take_as_finished: bool,

@@ -25,17 +25,18 @@ moves. Then:
    the target's new pins.
 4. **Retire on `--retire`.** The workweave's worktrees, the branches that
    belong to it by the deletion rule, and its directory are removed. The
-   directory goes whole, with the ignored files in its checkouts. Beside the
+   directory goes whole, with the ignored files in its checkouts, which are
+   counted and the first few named. Beside the
    checkouts it holds what rwv made, what an integration generates there, and
    what the project declares disposable, and the `.DS_Store` files macOS writes;
-   any other entry, at the root, beside a
-   member or in `projects/`, stops the retire after the landing, listed, and the
-   workweave stays. Move what you want to keep and
-   run `rwv land --continue`, or run `rwv land --continue
-   --discard-unrecognized` to remove those entries, with no backup. For
+   with any other entry, at the root, beside a
+   member or in `projects/`, the landing is done and the workweave is left, its
+   entries listed, with exit status `3`. Move what you want to keep and
+   run the `rwv workweave delete` line it prints, or run that line with
+   `--discard-unrecognized` to remove those entries, with no backup. For
    scratch every workweave of the project leaves at its root, such as a log
    directory, declare the paths once with `rwv workweave set-disposable
-   <path>...` and the retire removes them without stopping.
+   <path>...` and the retire removes them unasked.
 
 To land into another branch for one run, name it: `rwv land --target stable`.
 The record is unchanged.
@@ -64,12 +65,12 @@ Add `--json` for a machine-readable envelope. To read a workweave from outside i
 - Every repo the landing moves, here and in the target's workspace, must be
   clean; under `--retire`, every checkout of the workweave, untracked files
   included.
-- Under `--retire` (and in `rwv workweave delete`), a submodule of a member whose
-  commits no remote is confirmed to hold, or whose remote does not answer,
-  refuses (`dropped-repo-has-unique-commits`, `remotes-unconfirmed`), and so does a
-  clone somebody made inside the checkout, edits in either included. Publish the work, or
-  rerun when the remote answers; or pass `--discard-unpublished` to retire anyway, which
-  lists what goes and keeps no restore point of it.
+- Under `--retire`, a submodule of a member or a clone somebody made inside the
+  checkout stops nothing: where it holds edits, or commits no remote is
+  confirmed to have, the landing is done and the workweave is left, with exit
+  status `3`. Publish the work, or wait for the remote to answer, and run the
+  `rwv workweave delete` line it prints; with `--discard-unpublished` that line
+  asks no remote, lists what goes and keeps no restore point of it.
 - In the target's workspace, a receiving branch holding commits its lock does
   not record, and no other lock or remote holds, refuses (`pin` `unpinned`).
   The refusal names the target's workspace and prints its choices addressed
@@ -225,9 +226,13 @@ rwv doctor --fix
 
 The delete refuses, as it always does, where anything unlanded is at stake, and its refusal names what to do.
 
+## If the workweave is left
+
+`land` ends with `left: workweave <name>` and status `3` where the workweave holds something that goes nowhere with the landing: an untracked file in the project's repo, a log at its root, a repository somebody made in a checkout. The landing is done. Publish or move out what is named, then run the `rwv workweave delete` line it prints.
+
 ## If `--retire` leaves a branch behind
 
-A branch of the workweave that has not landed on the branch the workweave's record lands into survives the retire. The workweave is gone, `land` exits with status `3`, and the output lists each branch and why (`unlanded`, `pinned`, `open-head`, `members`, `unconfirmed`). Land it, or delete it with `rwv branch delete <branch> --discard-unlanded`, which keeps its tip as a restore point first.
+A branch of the workweave that has not landed on the branch the workweave's record lands into survives the retire. The workweave is gone, `land` exits with status `3`, and the output lists each branch and why (`unlanded`, `pinned`, `dependents`, `checked-out`, `open-head`, `members`, `unread`, `unconfirmed`). Land it, or delete it with `rwv branch delete <branch> --discard-unlanded`, which keeps its tip as a restore point first.
 
 ## Related
 

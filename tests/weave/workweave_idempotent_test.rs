@@ -824,33 +824,10 @@ fn printed_lines(stderr: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Runs each line verbatim through a shell in `dir`, as an operator pastes it.
-fn run_each_line_verbatim(lines: &[&str], dir: &Path) {
-    for line in lines {
-        let mut command = crate::common::cleared_env::command("sh");
-        command.args(["-c", line]).current_dir(dir);
-        for var in common::GIT_ENV_VARS {
-            command.env_remove(var);
-        }
-        command
-            .envs(common::git_config_env(&[]))
-            .env("PATH", common::path_finding_this_rwv());
-        let ran = command.output().unwrap();
-        assert!(
-            ran.status.success(),
-            "{line}: {}{}",
-            String::from_utf8_lossy(&ran.stdout),
-            String::from_utf8_lossy(&ran.stderr)
-        );
-    }
-}
-
-/// A workweave member that is a full clone holding commits no remote has
-/// stops a delete; the repair the refusal names, run as printed, makes the
-/// member a checkout of the primary's clone, keeping the commits, and once the
-/// clone it moved aside is removed the delete runs.
+/// A workweave member that is a full clone holding commits no remote has stops
+/// a delete by no word that lets it go, and the delete runs once it is out.
 #[test]
-fn a_delete_stopped_by_a_standalone_clone_runs_after_the_repair_it_names() {
+fn a_delete_stopped_by_a_standalone_clone_runs_once_that_is_moved_out() {
     let tmp = common::tempdir().unwrap();
     let ws = make_workspace(tmp.path(), "web-app");
     rwv()
@@ -859,48 +836,28 @@ fn a_delete_stopped_by_a_standalone_clone_runs_after_the_repair_it_names() {
         .assert()
         .success();
     let ww_dir = tmp.path().join(".workweaves/web-app--solo");
-    let (member, canonical, only_here) = strand_the_member(&ws, &ww_dir);
+    let (member, _canonical, only_here) = strand_the_member(&ws, &ww_dir);
+    strand_a_repo_no_manifest_names(&ww_dir);
 
-    let out = rwv()
-        .args(["workweave", "delete", "solo", "--project", "web-app"])
-        .current_dir(&ws)
-        .output()
-        .unwrap();
-    let stderr = common::cli::refused(&out, RefusalKind::StandaloneInWorkweave);
-    let printed = printed_lines(&stderr);
-    assert_eq!(printed.len(), 2, "{stderr}");
-    run_each_line_verbatim(&printed, &ws);
-    assert!(stderr.contains("remove the clone it names"), "{stderr}");
-    std::fs::remove_dir_all(member.with_file_name(".repo.rwv-replaced")).unwrap();
-    assert_eq!(
-        common::git_in(&canonical, &["rev-parse", "web-app--solo"]),
-        only_here
-    );
+    let delete = [
+        "workweave",
+        "delete",
+        "solo",
+        "--project",
+        "web-app",
+        "--discard-unpublished",
+        "--discard-unrecognized",
+    ];
+    let run = || rwv().args(delete).current_dir(&ws).output().unwrap();
+    let stderr = common::cli::refused(&run(), RefusalKind::StandaloneInWorkweave);
+    let named = format!("branch web-app--solo ({}", &only_here[..7]);
+    assert!(stderr.contains(&named), "{stderr}");
+    assert!(stderr.contains("Move the clone out"), "{stderr}");
 
-    let out = rwv()
-        .args([
-            "workweave",
-            "delete",
-            "solo",
-            "--project",
-            "web-app",
-            "--discard-uncommitted",
-        ])
-        .current_dir(&ws)
-        .output()
-        .unwrap();
-    assert_eq!(
-        out.status.code(),
-        Some(3),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    std::fs::rename(&member, tmp.path().join("moved-out")).unwrap();
+    let out = run();
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
     assert!(!ww_dir.exists());
-    assert_eq!(
-        common::git_in(&canonical, &["rev-parse", "web-app--solo"]),
-        only_here,
-        "the unlanded branch keeps the commits"
-    );
 }
 
 /// A repo the manifest does not name has no clone in the weave to bring its
@@ -924,16 +881,13 @@ fn a_standalone_repo_no_manifest_names_is_offered_only_the_exits_that_exist() {
         .current_dir(&ws)
         .output()
         .unwrap();
-    let stderr = common::cli::refused(&out, RefusalKind::StandaloneInWorkweave);
+    let stderr = common::cli::refused(&out, RefusalKind::UnrecognizedRootEntries);
     assert!(
-        stderr.contains("github/org/extra (not a manifest member): main (1 commit(s))"),
+        stderr.contains("github/org/extra: branch main ("),
         "{stderr}"
     );
     assert_eq!(printed_lines(&stderr), Vec::<&str>::new(), "{stderr}");
-    assert!(
-        stderr.contains("Move it out of the workweave, or remove it"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("move what you want to keep"), "{stderr}");
 
     std::fs::rename(&extra, tmp.path().join("moved-out")).unwrap();
     let out = rwv()
@@ -955,43 +909,6 @@ fn a_standalone_repo_no_manifest_names_is_offered_only_the_exits_that_exist() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(!ww_dir.exists());
-}
-
-/// With a member and a repo the manifest does not name both stranded, every
-/// printed line runs as printed and none of them is for the unnamed repo.
-#[test]
-fn a_standalone_member_beside_an_unnamed_repo_prints_lines_that_run_as_printed() {
-    let tmp = common::tempdir().unwrap();
-    let ws = make_workspace(tmp.path(), "web-app");
-    rwv()
-        .args(["workweave", "create", "--project", "web-app", "solo"])
-        .current_dir(&ws)
-        .assert()
-        .success();
-    let ww_dir = tmp.path().join(".workweaves/web-app--solo");
-    let (_member, canonical, only_here) = strand_the_member(&ws, &ww_dir);
-    let extra = strand_a_repo_no_manifest_names(&ww_dir);
-
-    let out = rwv()
-        .args(["workweave", "delete", "solo", "--project", "web-app"])
-        .current_dir(&ws)
-        .output()
-        .unwrap();
-    let stderr = common::cli::refused(&out, RefusalKind::StandaloneInWorkweave);
-    let printed = printed_lines(&stderr);
-    assert_eq!(printed.len(), 2, "{stderr}");
-    assert!(
-        printed
-            .iter()
-            .all(|line| !line.contains("not a manifest member")
-                && !line.contains(extra.to_str().unwrap())),
-        "{stderr}"
-    );
-    run_each_line_verbatim(&printed, &ws);
-    assert_eq!(
-        common::git_in(&canonical, &["rev-parse", "web-app--solo"]),
-        only_here
-    );
 }
 
 /// A member holding a branch below the name a workweave's branch takes,

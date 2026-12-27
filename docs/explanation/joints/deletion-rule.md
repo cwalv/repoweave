@@ -39,11 +39,15 @@ record, reported with its reason:
 | `pinned` | a live lock pins a commit only it reaches |
 | `open-head` | its published copy is a pull request head holding a change the target carries nowhere |
 | `members` | the project branch, while a member branch that belongs survives |
+| `dependents` | another branch's record lands into it |
+| `checked-out` | another workspace has it checked out |
+| `unread` | whether it has landed, or who pins it, could not be read |
 | `unconfirmed` | its remote could not be fetched, so nothing on it is deleted |
 
 A delete that leaves a survivor exits with status `3`; the survivors are listed, and
-under `--json` named with their reasons. A branch never published is judged on local
-refs alone, offline too; the rule fetches only the remotes the branches have an upstream
+under `--json` named with their reasons. A branch whose work the target holds here is
+deleted offline too; the rule fetches only where a branch has not landed as last
+fetched, and only the remotes the branches have an upstream
 or a push branch on. A record is dropped in the same write only when its branch is gone
 locally and from every remote and no workspace is aligned for it.
 
@@ -59,9 +63,8 @@ Each flag lifts one clause and names what it gives up:
 | `--delete-remote-unlanded <repo>` | the landed condition on that repo's push branch, an open pull request head included; needs `--discard-unlanded`; never the push branch of a declared-mode project branch (record it as a feature first) | its tip, as a restore point; leased to the fetched tip |
 | `--discard-unpublished` | the stores' refusal below, over the edits in a nested repository too | nothing: it goes with the store, for good, and lists what went |
 
-No flag lifts clause 2 or 4. A pinned branch survives `--discard-unlanded`, and a branch
-with dependents is refused outright, since its dependents would be left targeting
-nothing. Remote deletes never run unless named, and never on a declared branch.
+No flag lifts clause 2 or 4. A pinned branch survives `--discard-unlanded`, and so does a
+branch with dependents, since they would be left targeting nothing. Remote deletes never run unless named, and never on a declared branch.
 
 A declared line that is being given up unlanded is first recorded as a feature
 (`rwv branch set-mode <W> feature --target <T>`), which makes it an ordinary branch
@@ -93,18 +96,21 @@ path `<T>` has changed since reads as not carried.
 ## A workweave's removal
 
 `rwv workweave delete` refuses, before changing anything, a checkout with uncommitted
-changes, a detached HEAD holding commits no branch reaches, and a branch with dependents.
+changes, a detached HEAD holding commits no branch reaches, a checkout somebody locked, and
+anything that does not read.
 It also refuses when the workweave's marker, the project clone's index and its project
 checkout's link to that clone disagree, restoring nothing and naming `rwv doctor --fix`.
 Then it removes the workweave and applies the rule to its branch when that is a feature.
-Both refusals cover every checkout under the workweave, a clone put there by hand
-included. A workweave whose recorded directory is gone is a full deletion as well: the
+This covers every checkout under the workweave, one no manifest names included. What goes
+and is kept nowhere, the ignored files in a checkout first, is counted and named.
+A workweave whose recorded directory is gone is a full deletion as well: the
 rule judges the branch its project checkout's registration has checked out (deleted, or
-kept and listed), the stores its registrations keep are asked as below, and then the
+kept and listed), what only a registration holds is kept as a restore point and named, the
+stores they keep are asked as below, and then the
 registrations and the index entry go. A verb addressed at such a workweave with `-w`
-refuses (`stale-registry-entry`); `rwv workweave delete <name>` is the way out. `rwv land --retire` does the same after a landing, and a refusal then leaves the
-landing done and the workweave in place; `rwv land --continue` retires it once nothing
-refuses.
+refuses (`stale-registry-entry`); `rwv workweave delete <name>` is the way out. `rwv land --retire` asks the same: an edit in a member, a commit on no branch, a lock and
+a missing folder refuse before the landing, and over anything else the landing is done and the
+workweave is left, with the `rwv workweave delete` line that goes on, and status `3`.
 
 ## Removing a store
 
@@ -120,34 +126,31 @@ store has reaches: a branch, a tag, a restore point, an operation's starting sta
 aside, a checked-out commit on no branch. What one of the remotes names itself, by a tag
 no branch reaches or a branch of its own, is no store's alone. It asks the remotes first,
 so the answer is what they hold now; a nested repository's own refs stay as they are while
-it is asked. A clone in the checkout is asked about only where what it last fetched leaves
-a commit or a tag over, within a time limit and with no prompt, so one nobody worked in goes
-with the network down where all it has is on a branch it fetched. The other exception is a submodule's store that holds only what it
+it is asked. The exception is a store that holds only what it
 fetched: no ref but branches and remote-tracking branches, each reached by its
 remote-tracking branches as last fetched, and a record of where its checkout stood that
-names only clones, checkouts and resets to fetched commits. A submodule nothing was
+names only clones, checkouts and resets to fetched commits. A submodule or clone nothing was
 committed, set aside or tagged in is judged without reaching its remote, so deleting or
-retiring a workweave over an untouched submodule works with the network down. Neither
-exception holds for a remote that is a directory of this machine: it is always looked at,
+retiring a workweave over an untouched one works with the network down. The
+exception does not hold for a remote that is a directory of this machine: it is always looked at,
 and one that is gone, or goes in the same removal, counts as no remote. A repository
 committed as a gitlink that `.gitmodules` does not describe is a store like any other, and
 so is each repository in the checkout's files, bare or not, whether or not the checkout
 ignores the directory it is in.
 
 What such a repository has not committed counts too: an edit or an untracked file in one
-refuses as its commits do. Files that repository itself ignores do not count. A linked
+refuses as its commits do, one the VCS was told not to look at included. Files that repository itself ignores do not count. A linked
 worktree of a repository outside the checkout is asked for its edits, and for the commits
 its detached HEAD stands on that no ref reaches, since every other commit stays where that
-repository is. One rwv cannot read counts as holding something. An operation stopped in
+repository is. One rwv cannot read refuses, and in a workweave no flag lets it go. An operation stopped in
 one refuses whatever the flags, until its own continue or abort ends it.
 
 The removal refuses before it changes anything in two cases:
 
-- **`dropped-repo-has-unique-commits`**: the store holds work no remote has: commits, edits,
-  what was set aside. Files kept beside the commits, such as Git LFS's in `.git/lfs`, are not
-  looked at. The refusal
-  names each item, and gives each nested repository a line: its path, how many commits,
-  how many edited and untracked files, the first few by name. Publish or merge the work, take back set-aside edits, or drop a restore point you do not want with
+- **`dropped-repo-has-unique-commits`**: the store holds work no remote has. Files
+  kept beside the commits, such as Git LFS's in `.git/lfs`, are not looked at. The refusal
+  names each item, and gives each nested repository a line: its path, what only it holds,
+  the first few files by name. Publish or merge the work, take back set-aside edits, or drop a restore point you do not want with
   `rwv restore-point drop`.
 - **`remotes-unconfirmed`**: a remote did not answer, or not in time, so the comparison
   cannot be made. It says nothing about whether work would be lost.
@@ -157,9 +160,7 @@ The removal refuses before it changes anything in two cases:
 `--discard-unpublished` lets the removal go on with the work no remote holds, judged
 against the remotes as last fetched, and lists what went. In a nested repository it lets
 the edits go too, for good: the one flag of the removal verbs that does. What appears in
-such a repository after the list is printed refuses, since nobody consented to it. On `rwv land` it is accepted only
-with `--continue`, at the retire stop that listed what the stores hold; anywhere else it is
-refused (`inapplicable-flag`). No restore point is kept for it,
+such a repository after it was judged refuses, since nobody consented to it. No restore point is kept for it,
 because the restore point would be inside the store being removed. A removal that touches no
 store asks no remote at all.
 

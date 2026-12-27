@@ -293,17 +293,23 @@ pub trait LinkedCheckouts: Send + Sync {
 
     /// [`LinkedCheckouts::remove_checkout`] where what each store of `let_go`
     /// held was judged: the operator was named it and consented to losing it,
-    /// or a remote answered that it has it. Anything there since refuses.
+    /// or a remote answered that it has it. Anything there since refuses. `mark`
+    /// is that of the restore point its edits are kept in.
     fn remove_checkout_letting_go(
         &self,
         c: Checkout,
         seen: &CheckoutView,
         let_go: &[super::NestedHolds],
+        mark: Option<super::RestorePointMark>,
         key: Option<&super::RecordKey>,
     ) -> Result<Removed, VcsError> {
-        let _ = let_go;
+        let _ = (let_go, mark);
         self.remove_checkout(c, seen, key)
     }
+
+    /// Keep what the store's record of the checkout at `dir`, whose folder is
+    /// gone, has marked for the next commit; `None` where it has no record.
+    fn keep_of_gone(&self, dir: &Path) -> Result<(Option<super::Backup>, Effect), VcsError>;
 
     /// Change the store's record of one checkout, with the store's
     /// checkouts after. Reopen the handle of the checkout named after any
@@ -429,14 +435,6 @@ pub trait NestedCheckouts: Send + Sync {
     /// This store as one its checkout's removal takes, `checkout` being the
     /// full clone itself.
     fn itself(&self, checkout: &Path) -> NestedStore;
-
-    /// The stores this store keeps for its linked checkout at `checkout`,
-    /// beside its record of that checkout, at any depth, each absolute: what
-    /// goes with the record whether or not the checkout stands.
-    ///
-    /// For git: every repository under the `modules` directory of the
-    /// checkout's worktree registration, and of each one found.
-    fn kept_for(&self, checkout: &Path) -> Result<Vec<NestedStore>, VcsError>;
 }
 
 /// A store a removal takes with the checkout it is nested in.
@@ -456,7 +454,8 @@ pub struct NestedStore {
 }
 
 impl NestedStore {
-    /// A full clone that stands where a linked checkout would, listed in itself.
+    /// What stands where a checkout of the weave's own clone would, listed in
+    /// itself.
     pub fn the_checkout_itself() -> Self {
         Self {
             dir: PathBuf::new(),

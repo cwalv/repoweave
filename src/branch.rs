@@ -1675,7 +1675,6 @@ pub fn run_delete(
             target: target.clone(),
             discard_unlanded: request.discard_unlanded,
             remote_deletes: &request.remote_deletes,
-            leaving: None,
             verb: "branch delete",
         },
     )?;
@@ -1872,7 +1871,8 @@ pub(crate) fn live_dependents(
 }
 
 /// Drop the records whose branches exist nowhere: no local branch, no
-/// remote-tracking branch, and no workspace of this machine aligned for it.
+/// remote-tracking branch, and no workspace of this machine aligned for it;
+/// with `only`, that branch's alone.
 /// Nothing drops while a fetch of the project repo went unconfirmed. What
 /// exists is read once per attempt, as the write that drops reads the
 /// records; a writer that creates a branch creates it before it writes the
@@ -1883,6 +1883,7 @@ pub fn drop_records(
     views: &crate::views::Views,
     project: &ProjectName,
     primary: &Path,
+    only: Option<&BranchName>,
     unconfirmed: bool,
 ) -> anyhow::Result<Vec<String>> {
     if unconfirmed {
@@ -1895,6 +1896,7 @@ pub fn drop_records(
         let existing = ExistingBranches::read(vcs.as_ref(), views, project, primary, names)?;
         Ok(names
             .iter()
+            .filter(|name| only.is_none_or(|only| only.as_str() == *name))
             .filter(|name| !existing.holds(name))
             .cloned()
             .collect())

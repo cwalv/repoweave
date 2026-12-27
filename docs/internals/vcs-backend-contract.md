@@ -57,7 +57,7 @@ its answer from the others.
 | History-changing operations | `CheckoutOps::integrate` (`Integration::Replay`, `Merge`, `Copy`) and `resume`; `History::merge`, a tree merge written into no checkout; `StoreOps::write_commit` and `compose_rewrites` | each reports what it did in its record (`Rewrites`: which old commit became which, which were copied from where, a copy that came out empty) and stops on a conflict as the VCS does |
 | Operations in progress | the view's `stopped` (the operation and the branch it moves when done), `CheckoutOps::conflicts` (each side's content), `CheckoutOps::picks`; a stopped operation is canceled by `StoreOps::restore` | observe the operation a checkout is stopped in and cancel it; core never reads the VCS's own markers |
 | Savepoints and backups | `StoreOps::file_savepoints`, `drop_savepoints`, `StoreView.kept`, `StoreOps::plan_restore`, `restore`, `keep`, `drop_backup`, `guard_backups`; `CheckoutOps::keep_edits`, `keep_generated`, `read_backup`, `restore_backup`, `anchor_backups`; the `CheckoutView`'s `unanchored` | refs rwv owns, one per ref an operation may move; a slot is a backup with a fixed name whose earlier values stay readable |
-| Checkouts and stores | `Vcs::open`, `Vcs::open_store`, `CheckoutOps::private_dir`, the `StoreView`'s `checkouts` (`holders`, `gone_holders`, `home`, `registration`), the `CheckoutView`'s `recorded_elsewhere` and `left`, `StoreOps::nested` (`NestedCheckouts::removed_with`, gitlinks and repositories made in its files included, and `kept_for`, each nested store with what of it goes: `NestedGoes`); `StoreOps::linked` (`LinkedCheckouts::create_checkout`, `remove_checkout`, `remove_checkout_letting_go`, `repair_registrations`, `recover`, `recover_letting_go`) | the relation between a workspace and the store whose refs it shares; a per-workspace private directory where workspace state lives; for a checkout that no longer stands, the stores the store keeps for its record and the branch the record has checked out |
+| Checkouts and stores | `Vcs::open`, `Vcs::open_store`, `CheckoutOps::private_dir`, the `StoreView`'s `checkouts` (`holders`, `gone_holders`, `home`, `registration`), the `CheckoutView`'s `recorded_elsewhere` and `left`, `StoreOps::nested` (`NestedCheckouts::removed_with`, gitlinks and repositories made in its files included, each nested store with what of it goes: `NestedGoes`); `StoreOps::linked` (`LinkedCheckouts::create_checkout`, `remove_checkout`, `remove_checkout_letting_go`, `repair_registrations`, `recover`, `recover_letting_go`) | the relation between a workspace and the store whose refs it shares; a per-workspace private directory where workspace state lives; for a checkout that no longer stands, the branch the record has checked out |
 | Working copy | `CheckoutOps::bring` (`BringTo::BranchTip` with an `EditsPolicy`: `Refuse`, `Carry`, `SetAside`; `TakeFilesAsEdits`), `stage` (`Staging`: the next-commit record written apart from a commit), `commit` (`CommitWhat`; a commit of paths takes their next-commit versions), `ignored` (the files the ignore rules hide, which the view does not list), `Vcs::has_commit_identity` | edits are observed and carried or set aside by the backend |
 | Lock driver (optional: `ProjectStore::merge_driver`) | `MergeDriver::state`, `install`, `declare`, `declaration`, `merging_commits` | the VCS runs `rwv lock --merge-driver` when it merges `rwv.lock`; where it cannot run, the command merges the text as the VCS would, so a conflict is marked, never a silent side. Without one, `rwv.lock` merges as text and a conflict stops for the operator |
 
@@ -135,6 +135,7 @@ Designed: `create_checkout`, `remove_checkout`, `repair_registrations`, `recover
 
 - `remove_checkout_letting_go`: a removal given what its caller read in the nested stores and answered for.
 - `recover_letting_go`: a removal cut short, finished given the same.
+- `keep_of_gone`: what the record of a checkout whose folder is gone has staged, kept as a restore point.
 
 ### `ProjectStore` (`src/vcs/capability.rs`)
 
@@ -155,7 +156,6 @@ Designed: `state`, `install`, `declare`, `declaration`, `merging_commits`.
 - `fetch`: a recorded commit fetched into the local copy.
 - `removed_with`: the nested stores a checkout's removal takes, each judged before it goes.
 - `itself`: a full clone in a checkout's place, as one of the stores its removal takes.
-- `kept_for`: the nested stores kept for a linked checkout's record, which go with it.
 
 ### `Placer` (`src/vcs/capability.rs`)
 

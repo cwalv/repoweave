@@ -634,17 +634,13 @@ fn a_stop_whose_project_checkout_is_gone_is_ended_by_deleting_its_workweave() {
     ];
     let out = rwv(&parked.primary.root, &delete);
     let stderr = common::cli::refused(&out, State::EditsMidOperation);
-    let lib = repoweave::path_spelling::command_word(&parked.seat.lib);
+    let again = delete.join(" ");
     for way in [
-        format!("git -C {lib} rebase --abort"),
-        format!("git -C {lib} rebase --continue"),
-        "abandon the operation in progress, then run the same `rwv workweave delete` again"
-            .to_owned(),
-        "finish the operation in progress, then run the same `rwv workweave delete` again"
-            .to_owned(),
+        "finish or abandon the operation in progress",
+        again.as_str(),
     ] {
         assert!(
-            stderr.contains(&way),
+            stderr.contains(way),
             "the refusal must name `{way}`:\n{}",
             transcript(&out)
         );

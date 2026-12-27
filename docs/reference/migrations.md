@@ -71,7 +71,7 @@ left anywhere in the weave.
 
 **State.** A `discard-unrecognized` key in the `[workweave]` table of `rwv.toml`, and any `ignore-if-unknown` entry that names it.
 
-**Why it changed.** Removing what nothing declares disposable at a workweave's root is asked for on each run, with `--discard-unrecognized` on `rwv workweave delete`, or on the continue of a stopped `rwv land --retire`, so no setting holds it.
+**Why it changed.** Removing what nothing declares disposable at a workweave's root is asked for on each run, with `--discard-unrecognized` on `rwv workweave delete`, so no setting holds it.
 
 **What `--migrate` does.** Removes the key and the `ignore-if-unknown` entries that name it, in the working file and in HEAD's, committing only that, together with what `member-keys` rewrites in the same file.
 

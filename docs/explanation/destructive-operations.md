@@ -38,16 +38,17 @@ verify the gate matches the destruction it guards. Anonymous guards
 
 Examples in the current tree:
 
-- `rwv workweave delete` checks every checkout under the workweave, a
-  manifest member or not, for uncommitted changes and for a detached HEAD
-  holding commits no branch reaches before removing the workweave directory.
-  Both refusals fire with actionable error messages. Its two override flags
+- `rwv workweave delete` judges everything that would go, a manifest member's
+  checkout or not, before it removes any of it: uncommitted changes, commits only a
+  detached HEAD holds, repositories inside, and entries nothing declares
+  disposable. Each refusal names what it found and the way on. Of its override
+  flags, `--discard-uncommitted` and `--discard-unlanded`
   keep what they consent to losing as a restore point first (rule 3). A branch of the
   workweave that has not landed is not deleted at all: the deletion rule keeps
   it, and `--discard-unlanded` is the override that backs it up and deletes it.
 - `rwv land --retire` applies the same checks and the same rule, with no
-  override: its dirty check covers every checkout under the workweave, and a
-  branch that has not landed survives.
+  override. What a commit would settle refuses before the landing; over anything else the
+  landing is done and the workweave is left, with status 3.
 - `rwv branch delete` deletes a branch only when everything on it has landed on
   the branch it lands into and no live lock pins a commit only it reaches;
   `--discard-unlanded` lifts the first of those after a restore point, and nothing

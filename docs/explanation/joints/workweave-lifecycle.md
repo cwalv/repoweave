@@ -156,14 +156,14 @@ Workweaves live at `<parent>/.workweaves/<project>--<name>/` — by default a si
 Retire is a step of the landing, not a separate command. It runs
 only after the target has moved. It does two things:
 
-**Dirty-check** — no checkout in the workweave may have uncommitted
-changes, whether a manifest member names it or not (a clone put there by
-hand is listed with the suffix `(not a manifest member)`). Any dirty path
-blocks retire. A detached HEAD holding commits no branch reaches blocks it
-too (`alignment`).
+**What stands in the workweave** — retire judges everything that would go, as `rwv
+workweave delete` does without its `--discard-*` overrides. An uncommitted change in a
+member, a detached HEAD holding commits no branch reaches, a checkout somebody locked and
+a member's missing folder refuse before the landing moves anything. Over anything
+else, an entry nothing declares disposable or a repository somebody made in a checkout,
+the landing is done and the workweave is left.
 
-**The deletion rule** — retire removes the workweave as `rwv workweave delete`
-does without its `--discard-*` overrides, then applies the deletion rule to the
+**The deletion rule** — retire removes the workweave, then applies the deletion rule to the
 workweave's branches: a branch that landed on the branch the workweave's record
 lands into is deleted, with its record, and one that did not survives with its
 reason. A workweave retired with a branch the rule kept is gone and reports it;
@@ -201,22 +201,18 @@ shape, and one that would silently delete something outside CWD.
 close out this workweave — regardless of where in the workweave tree it
 sits.
 
-### If retire fails
+### If the workweave is left
 
-A failed retire check keeps the op record, stopped at retire. The landing
-into the target has already completed, and the workweave is preserved. The
-repair loop:
+The landing into the target has completed, and the workweave stays with everything in
+it. `land` names what holds it, prints the `rwv workweave delete` line that goes on, and exits
+with status `3`:
 
 ```bash
-# fix what the refusal names (commit or discard the edits), then:
-rwv land --continue    # re-runs the retire check
-
-# or roll back the entire op:
-rwv abort
+# publish or move out what is named, then, from anywhere in the weave:
+rwv workweave delete <name>
 ```
 
-`rwv abort` restores both CWD and the target to their pre-op starting states.
-See [stops and abort](./stops-and-abort.md).
+The landing itself is over: `rwv abort` has nothing to take back.
 
 ## Deletion
 
@@ -226,23 +222,24 @@ To delete without landing:
 rwv workweave delete <name>
 ```
 
-Refuses if:
+Everything that would go is judged first, and the delete refuses, having changed nothing, if:
 
 - Any checkout has **uncommitted changes** (staged, unstaged, or untracked
-  files outside `.gitignore`).
-- Any checkout's HEAD is detached holding **commits no branch or
-  remote-tracking branch reaches** — work that would be lost with the
-  directory.
-- The workweave's branch is one other branches' records land into.
+  files outside `.gitignore`, and an edit git was told not to look at).
+- Any checkout's HEAD is detached holding **commits no branch reaches** — work that would
+  be lost with the directory.
+- A checkout is locked, or one checkout's folder is gone while the workweave stands.
+- A repository inside, in a checkout or at the workweave's root, holds what no remote has.
+- An entry at the root, beside a member or in `projects/` is declared disposable by nothing.
+- Something that would go does not read.
 
-Both checks cover every checkout under the workweave, not only the members
+This covers every checkout under the workweave, not only the members
 the project's manifest names: a member replay dropped but could not prune, a
 member the workweave added that has not landed, or a clone put there by
-hand. The refusal lists the dirty or diverged paths, marking those outside
-the manifest `(not a manifest member)`. Options:
+hand. The refusal names each thing it found and the way on. Options:
 
 - Commit the work and land it: `rwv land --retire`
-- Set the uncommitted changes aside or discard them, then delete
+- Move out what you want to keep, then delete
 - Consent to losing the checkouts' own work: `rwv workweave delete <name>
   --discard-uncommitted --discard-unlanded`
 
@@ -270,7 +267,7 @@ asked, before the repository goes, whether it holds commits or edits no remote h
 ```
 create ──→ work ──→ land --retire ──→ (gone)
              │            │
-             │      (fail: preserve, fix, --continue or abort)
+             │      (left: fix what is named, then delete)
              │
              └──→ land (without --retire) ──→ work ──→ delete
                                                             │

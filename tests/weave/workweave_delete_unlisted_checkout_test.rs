@@ -185,7 +185,7 @@ fn delete_refuses_over_untracked_work_in_a_checkout_no_member_covers() {
         &out,
         &s1,
         "edits",
-        &format!("rwv workweave delete: {EXTRA}: edits dirty {OUTSIDE}\n    scratch.txt\n"),
+        &format!("rwv workweave delete: {EXTRA}: edits dirty\n    scratch.txt\n"),
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -305,9 +305,8 @@ fn delete_keeps_the_branch_of_a_member_only_the_workweave_names() {
     );
 }
 
-/// A clone placed in the workweave by hand, with a commit of its own: it is its
-/// own store and no remote has the commit, so no restore point written there could
-/// keep it, and no waiver consents to losing it.
+/// A clone placed in the workweave by hand, with a commit of its own: it goes as
+/// any other thing nothing declares, by the one word for those, and is named.
 #[test]
 fn delete_refuses_over_a_commit_in_a_clone_no_baseline_holds() {
     let weave = weave();
@@ -330,8 +329,8 @@ fn delete_refuses_over_a_commit_in_a_clone_no_baseline_holds() {
         assert!(stray.join("only-here.txt").is_file(), "{stderr}");
         assert!(!out.status.success(), "{stderr}");
         assert!(
-            stderr.contains("\n\nrwv explain standalone-in-workweave\n")
-                && stderr.contains(&format!("local/owner/stray {OUTSIDE}: main (1 commit(s))")),
+            stderr.contains("\n\nrwv explain unrecognized-root-entries\n")
+                && stderr.contains("local/owner/stray: branch main ("),
             "{stderr}"
         );
     }
@@ -400,7 +399,7 @@ fn registers(store: &Path, checkout: &Path) -> bool {
 }
 
 /// A clone placed in the workweave by hand that other worktrees link into:
-/// removing the workweave would orphan them, and no waiver consents to that.
+/// removing the workweave would orphan them, so they are named.
 #[test]
 fn delete_refuses_when_an_unlisted_checkout_hosts_a_foreign_worktree_even_with_waivers() {
     let weave = weave();
@@ -426,11 +425,9 @@ fn delete_refuses_when_an_unlisted_checkout_hosts_a_foreign_worktree_even_with_w
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
     assert!(
-        stderr.contains("\n\nrwv explain standalone-in-workweave\n")
-            && stderr.contains(&format!(
-                "local/owner/stray {OUTSIDE}: checkout is itself a canonical store with 1 \
-                 dependent linked checkout(s):"
-            )),
+        stderr.contains("\n\nrwv explain unrecognized-root-entries\n")
+            && stderr.contains("local/owner/stray: the checkout ")
+            && stderr.contains("foreign stands on it"),
         "{stderr}"
     );
     assert!(stray.join(".git").is_dir(), "{stderr}");
@@ -527,10 +524,8 @@ fn retire_refuses_over_untracked_work_in_a_checkout_no_member_covers() {
     );
     assert!(!out.status.success(), "{stderr}");
     assert!(
-        stderr.ends_with("\n\nrwv explain edits\n")
-            && stderr.contains(&format!(
-                "rwv land: local/owner/stray: edits dirty {OUTSIDE}\n    scratch.txt\n"
-            )),
+        stderr.contains("left: workweave s1")
+            && stderr.contains("local/owner/stray: 1 untracked file (scratch.txt)"),
         "{stderr}"
     );
 }
@@ -547,6 +542,16 @@ fn seat_root_holds_notes(weave: &Weave) -> PathBuf {
 
 fn refused_unrecognized(out: &Output) -> String {
     cli::refused(out, RefusalKind::UnrecognizedRootEntries)
+}
+
+/// The landing is done and the workweave left, over what nothing declares.
+fn left_unrecognized(out: &Output) -> String {
+    let said = cli::describe(out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(said.contains("left: workweave s1"), "{said}");
+    assert!(said.contains("the landing is done"), "{said}");
+    assert!(said.contains("nothing declares disposable"), "{said}");
+    said
 }
 
 #[test]
@@ -573,7 +578,7 @@ fn delete_refuses_root_entries_nothing_declares_and_the_flag_removes_them() {
 }
 
 #[test]
-fn retire_lands_then_refuses_root_entries_nothing_declares_and_continue_with_the_flag_retires() {
+fn retire_lands_then_leaves_root_entries_nothing_declares_and_names_the_delete_that_takes_them() {
     let weave = weave();
     let s1 = seat_root_holds_notes(&weave);
     let lib = common::under(&s1, LIB);
@@ -581,19 +586,16 @@ fn retire_lands_then_refuses_root_entries_nothing_declares_and_continue_with_the
     common::git_in(&lib, &["add", "landed.txt"]);
     common::git_in(&lib, &["commit", "-qm", "seat work"]);
 
-    let stderr = refused_unrecognized(&run(&s1, &["land", "--retire"]));
-    assert!(stderr.contains("the landing is done"), "{stderr}");
-    assert!(
-        stderr.contains("rwv land --continue --discard-unrecognized"),
-        "{stderr}"
-    );
+    let stderr = left_unrecognized(&run(&s1, &["land", "--retire"]));
+    let line = common::advised_command(&stderr, "rwv -C ");
+    assert!(stderr.contains("workweave delete s1"), "{stderr}");
     assert!(s1.join("NOTES.md").exists(), "the seat stays");
     assert!(
         common::under(&weave.root, LIB).join("landed.txt").exists(),
         "the landing completed"
     );
 
-    let out = run(&s1, &["land", "--continue", "--discard-unrecognized"]);
+    let out = common::run_advised(&format!("{line} --discard-unrecognized"), &s1);
     assert!(out.status.success(), "{}", cli::describe(&out));
     assert!(!s1.exists());
 }
@@ -615,7 +617,7 @@ fn seat_with_a_clone_moved_aside(weave: &Weave) -> (PathBuf, PathBuf) {
 }
 
 #[test]
-fn delete_refuses_over_a_clone_doctor_moved_aside_until_it_is_removed() {
+fn delete_refuses_over_a_clone_doctor_moved_aside_until_it_is_moved_out() {
     let weave = weave();
     let (s1, aside) = seat_with_a_clone_moved_aside(&weave);
 
@@ -626,6 +628,8 @@ fn delete_refuses_over_a_clone_doctor_moved_aside_until_it_is_removed() {
         "only here\n",
         "{stderr}"
     );
+    let hidden = "1 edited file git is told not to look at (README.md)";
+    assert!(stderr.contains(hidden), "{stderr}");
     assert!(!stderr.contains("set-disposable"), "{stderr}");
     assert!(
         stderr.contains(&format!("aside to {}", aside.display()))
@@ -633,24 +637,20 @@ fn delete_refuses_over_a_clone_doctor_moved_aside_until_it_is_removed() {
             && !stderr.contains("rm -rf"),
         "{stderr}"
     );
-    std::fs::remove_dir_all(&aside).unwrap();
+    std::fs::rename(&aside, weave.root.with_file_name("kept")).unwrap();
     let out = delete(&weave, &[]);
     assert!(out.status.success(), "{}", cli::describe(&out));
     assert!(!s1.exists());
 }
 
 #[test]
-fn retire_refuses_over_a_clone_doctor_moved_aside_and_continue_with_the_flag_retires() {
+fn retire_leaves_a_workweave_with_a_clone_doctor_moved_aside() {
     let weave = weave();
     let (s1, aside) = seat_with_a_clone_moved_aside(&weave);
 
-    let stderr = refused_unrecognized(&run(&s1, &["land", "--retire"]));
+    let stderr = left_unrecognized(&run(&s1, &["land", "--retire"]));
 
-    assert!(stderr.contains("the landing is done"), "{stderr}");
     assert!(aside.join("README.md").is_file(), "{stderr}");
-    let out = run(&s1, &["land", "--continue", "--discard-unrecognized"]);
-    assert!(out.status.success(), "{}", cli::describe(&out));
-    assert!(!s1.exists());
 }
 
 /// What is set aside in the clone goes with it, so no line offers to.
@@ -664,7 +664,6 @@ fn an_edit_in_a_clone_moved_aside_is_never_offered_to_be_set_aside_there() {
         let said = cli::describe(&out);
         assert!(!out.status.success(), "{said}");
         assert!(said.contains("untracked.txt"), "{said}");
-        assert!(said.contains("commit your edits"), "{said}");
         assert!(!said.contains("stash"), "{said}");
         assert!(!said.contains("or set them aside"), "{said}");
     }
@@ -683,30 +682,23 @@ fn a_clone_another_workweave_has_moved_aside_is_never_offered_to_be_removed() {
     std::os::unix::fs::symlink(folder, &linked).unwrap();
 
     let link = format!("a link stands at {}", linked.display());
-    let named = |said: &str| {
-        assert!(said.contains(&link), "{said}");
-        assert!(!said.contains("delete it"), "{said}");
-        assert!(aside.is_dir(), "{said}");
+    let stays = |out: &Output| {
+        let said = cli::describe(out);
+        assert!(!out.status.success(), "{said}");
+        assert!(!said.contains("rm -rf"), "{said}");
+        assert!(aside.is_dir() && s2.exists(), "{said}");
+        said
     };
 
     let out = run(&weave.root, &["workweave", "delete", "s2"]);
-    assert!(!out.status.success(), "{}", cli::describe(&out));
-    named(&cli::describe(&out));
+    let said = stays(&out);
+    assert!(said.contains(&link), "{said}");
 
     for beside in ["lib", "extra"] {
         std::fs::rename(folder.join(beside), weave.root.with_file_name(beside)).unwrap();
     }
     let out = run(&weave.root, &["workweave", "delete", "s2"]);
-    named(&refused_unrecognized(&out));
-}
-
-#[test]
-fn land_refuses_the_discard_flag_outside_a_continue() {
-    let weave = weave();
-    let s1 = seat_root_holds_notes(&weave);
-    let out = run(&s1, &["land", "--retire", "--discard-unrecognized"]);
-    cli::refused(&out, RefusalKind::InapplicableFlag);
-    assert!(s1.join("NOTES.md").exists());
+    stays(&out);
 }
 
 #[test]
@@ -931,7 +923,7 @@ fn retire_beside_rwvs_surfaced_links_refuses_only_over_what_the_operator_left() 
     let s1 = cargo_seat(&weave);
     std::fs::write(s1.join("NOTE-AT-ROOT.md"), "mine\n").unwrap();
 
-    let stderr = refused_unrecognized(&run(&s1, &["land", "--retire"]));
+    let stderr = left_unrecognized(&run(&s1, &["land", "--retire"]));
 
     assert!(
         stderr.contains("holds 1 entry that nothing declares disposable: NOTE-AT-ROOT.md."),
@@ -978,14 +970,14 @@ fn a_cargo_target_directory_goes_where_the_cargo_integration_owns_it_and_target2
     std::fs::create_dir_all(s1.join("target2")).unwrap();
     std::fs::write(s1.join("target2").join("out"), "x\n").unwrap();
 
-    let stderr = refused_unrecognized(&run(&s1, &["land", "--retire"]));
+    let stderr = left_unrecognized(&run(&s1, &["land", "--retire"]));
     assert!(
         stderr.contains("nothing declares disposable: target2."),
         "{stderr}"
     );
 
     std::fs::remove_dir_all(s1.join("target2")).unwrap();
-    let out = run(&s1, &["land", "--continue"]);
+    let out = delete(&weave, &[]);
     assert!(out.status.success(), "{}", cli::describe(&out));
     assert!(!s1.exists());
 }
@@ -1039,7 +1031,7 @@ fn retire_refuses_a_directory_of_surfaced_links_holding_an_operator_file() {
     let s1 = cargo_config_seat(&weave);
     std::fs::write(s1.join(".cargo").join("notes.txt"), "mine\n").unwrap();
 
-    let stderr = refused_unrecognized(&run(&s1, &["land", "--retire"]));
+    let stderr = left_unrecognized(&run(&s1, &["land", "--retire"]));
 
     assert!(
         stderr.contains("nothing declares disposable: .cargo."),
@@ -1188,15 +1180,11 @@ fn retire_names_only_flags_land_accepts_over_a_detached_linked_checkout() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
     assert!(
-        stderr.contains(&format!(
-            "rwv land: local/owner/linked: alignment detached with unpushed commits {OUTSIDE}"
-        )) || stderr.contains("local/owner/linked (not a manifest member): alignment detached"),
+        stderr.contains("local/owner/linked: alignment detached with unpushed commits"),
         "{stderr}"
     );
     assert!(
-        stderr.contains(
-            "`rwv land --continue --discard-unlanded` keeps these commits as a restore point"
-        ),
+        stderr.contains("--discard-unlanded` keeps these commits as a restore point"),
         "{stderr}"
     );
     assert!(!stderr.contains("`--discard-unlanded` keeps"), "{stderr}");
@@ -1204,14 +1192,17 @@ fn retire_names_only_flags_land_accepts_over_a_detached_linked_checkout() {
 }
 
 #[test]
-fn land_continue_discard_unlanded_retires_a_detached_linked_checkout_keeping_its_commit() {
+fn the_line_a_retire_prints_over_a_detached_linked_checkout_keeps_its_commit() {
     let weave = weave();
     let s1 = seat_with_a_detached_linked_checkout(&weave);
     let linked = common::under(&s1, "local/owner/linked");
     let commit = common::git_in(&linked, &["rev-parse", "HEAD"]);
-    run(&s1, &["land", "--retire"]);
+    let left = cli::describe(&run(&s1, &["land", "--retire"]));
+    let line = left
+        .split('`')
+        .find(|words| words.ends_with(" --discard-unlanded"));
 
-    let out = run(&s1, &["land", "--continue", "--discard-unlanded"]);
+    let out = common::run_advised(line.unwrap_or_else(|| panic!("{left}")), &s1);
 
     assert!(out.status.success(), "{}", cli::describe(&out));
     assert!(!s1.exists());
@@ -1245,17 +1236,8 @@ fn retire_removes_a_clean_linked_checkout_the_manifest_does_not_name() {
     );
 }
 
-#[test]
-fn land_refuses_discard_unlanded_outside_a_continue() {
-    let weave = weave();
-    let s1 = weave.seat("s1");
-    let out = run(&s1, &["land", "--retire", "--discard-unlanded"]);
-    cli::refused(&out, RefusalKind::InapplicableFlag);
-    assert!(s1.exists());
-}
-
-/// A detached HEAD in a clone that is its own store holds commits no restore
-/// point written there could keep: both verbs refuse, and no flag waives it.
+/// A detached HEAD in a clone nothing declares: both verbs leave it and name the
+/// commit only that holds.
 #[test]
 fn a_detached_stray_clone_holding_a_commit_refuses_retire_and_delete_alike() {
     let weave = weave();
@@ -1265,21 +1247,18 @@ fn a_detached_stray_clone_holding_a_commit_refuses_retire_and_delete_alike() {
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(!out.status.success(), "{stderr}");
     assert!(
-        stderr.contains("\n\nrwv explain standalone-in-workweave\n")
-            && stderr.contains(&format!(
-                "local/owner/stray {OUTSIDE}: detached HEAD (1 commit(s))"
-            )),
+        stderr.contains("left: workweave s1")
+            && stderr.contains("local/owner/stray: the checked-out commit "),
         "{stderr}"
     );
     assert!(stray.join("only-here.txt").is_file(), "{stderr}");
     assert_every_printed_flag_parses(&weave, &stderr);
-    run(&s1, &["abort"]);
 
     let out = delete(&weave, &["--discard-uncommitted", "--discard-unlanded"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
     assert!(
-        stderr.contains("\n\nrwv explain standalone-in-workweave\n"),
+        stderr.contains("\n\nrwv explain unrecognized-root-entries\n"),
         "{stderr}"
     );
     assert!(stray.join("only-here.txt").is_file(), "{stderr}");
@@ -1293,7 +1272,7 @@ fn every_flag_a_retire_refusal_prints_is_one_the_parser_accepts() {
     std::fs::write(lib.join("landed.txt"), "landed\n").unwrap();
     common::git_in(&lib, &["add", "landed.txt"]);
     common::git_in(&lib, &["commit", "-qm", "seat work"]);
-    let stderr = refused_unrecognized(&run(&s1, &["land", "--retire"]));
+    let stderr = left_unrecognized(&run(&s1, &["land", "--retire"]));
     assert!(
         printed_rwv_commands(&stderr).len() >= 2,
         "the refusal prints its ways out: {stderr}"
@@ -1358,10 +1337,9 @@ fn a_retire_stopped_after_the_landing_over_an_untracked_file_says_where_it_goes(
         "{stderr}"
     );
     assert!(
-        stderr.contains("the landing is done and the workweave was not deleted; generated output a repo should never hold goes in that repo's `.gitignore`, and work to keep is committed, then `rwv land --continue` re-runs the retire check"),
+        stderr.contains("left: workweave s1") && stderr.contains("the landing is done"),
         "{stderr}"
     );
-    assert!(!stderr.contains("once these are clean"), "{stderr}");
     assert_every_printed_flag_parses(&weave, &stderr);
 }
 
@@ -1384,57 +1362,6 @@ fn stop_the_retire_past_the_unlisted_removal(
             .unwrap_or_else(|e| panic!("{e}"))
             .kill();
     }
-}
-
-#[cfg(feature = "test-pause")]
-#[test]
-fn abort_names_an_unlisted_checkout_it_does_not_make_again_and_its_restore_point() {
-    let weave = weave();
-    let s1 = seat_with_a_detached_linked_checkout(&weave);
-    let linked = common::under(&s1, "local/owner/linked");
-    let commit = common::git_in(&linked, &["rev-parse", "HEAD"]);
-    run(&s1, &["land", "--retire"]);
-    stop_the_retire_past_the_unlisted_removal(
-        &weave,
-        &s1,
-        &["land", "--continue", "--discard-unlanded"],
-        &["land", "--continue", "--discard-unlanded"],
-    );
-    assert!(!linked.exists(), "the retire removed the unlisted checkout");
-    assert!(
-        project_dir(&s1).is_dir(),
-        "the retire stopped before the project checkout"
-    );
-
-    let out = run(&s1, &["abort"]);
-    let said = cli::describe(&out);
-
-    assert!(out.status.success(), "{said}");
-    assert!(!said.contains("everything"), "{said}");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let named = stderr
-        .lines()
-        .find(|line| line.contains("did not make again the checkout"))
-        .unwrap_or_else(|| panic!("{said}"));
-    assert!(named.contains("linked"), "{said}");
-    let shows = stderr
-        .lines()
-        .find_map(|line| line.split_once("this shows it: ").map(|(_, cmd)| cmd))
-        .unwrap_or_else(|| panic!("{said}"));
-    let name = shows.rsplit(' ').next().unwrap();
-    let kept = common::git_in(
-        common::under(&weave.root, LIB),
-        &["rev-list", &format!("refs/rwv/backup/{name}")],
-    );
-    assert!(kept.lines().any(|held| held == commit), "{said}");
-    let mut command = crate::common::cleared_env::command("sh");
-    command
-        .args(["-c", shows])
-        .current_dir(&weave.root)
-        .envs(common::git_config_env(&[]))
-        .env("PATH", common::path_finding_this_rwv());
-    let ran = command.output().unwrap();
-    assert!(ran.status.success(), "{shows}: {}", cli::describe(&ran));
 }
 
 #[cfg(feature = "test-pause")]

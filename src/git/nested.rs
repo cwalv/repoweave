@@ -54,17 +54,14 @@ pub(super) fn removed_with(checkout: &Path) -> Result<Vec<NestedStore>, VcsError
 
 pub(super) fn itself(checkout: &Path) -> NestedStore {
     let mut store = NestedStore::the_checkout_itself();
+    let is_linked = |at: std::sync::Arc<topology::Topology>| {
+        CanonicalPath::of(&at.git_dir) != CanonicalPath::of(&at.common_dir)
+    };
+    if topology::of(checkout).is_ok_and(is_linked) {
+        store.goes = NestedGoes::WorkingTree;
+    }
     excuse_what_it_fetched(checkout, &mut store);
     store
-}
-
-pub(super) fn kept_beside(registration: PathBuf) -> Vec<NestedStore> {
-    let kept = modules_beneath(vec![registration.clone()], HashSet::new());
-    let mut stores: Vec<NestedStore> = kept.into_iter().map(submodule_store).collect();
-    for store in &mut stores {
-        excuse_what_it_fetched(&registration, store);
-    }
-    stores
 }
 
 fn submodule_store(dir: PathBuf) -> NestedStore {

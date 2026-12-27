@@ -745,7 +745,8 @@ pub(super) mod tests {
             let source = two.primary();
             crate::workweave::what_stands_at_root(&feat, &app(), &[&manifest], &[], Some(&source))
         };
-        assert!(at_root().unwrap().iter().any(|at| !at.is_declared));
+        let undeclared = |at: &crate::workweave::AtRoot| at.entry == RootEntry::Undeclared;
+        assert!(at_root().unwrap().iter().any(undeclared));
         for (dir, mode, named) in cases {
             let _closed = Closed::to(dir, mode);
             let Err(why) = at_root() else {

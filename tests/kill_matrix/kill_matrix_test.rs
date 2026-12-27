@@ -28,6 +28,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use crate::common;
+use crate::common::scenario_invariants::{Mode, Record};
 use crate::common::scenario_runner::{self, Claim, Exit, Scenario, Step, Tamper};
 use crate::common::scenario_sandbox::{
     declared_branch_text, Machine, Place, Remote, Repo, Sandbox, SecondProject, Seed,
@@ -2496,8 +2497,8 @@ fn already_ended(shape: &Shape, point: &str) -> bool {
 /// How the end state of a cell killed at `point` differs from an unkilled
 /// run's, as [`line_diff`] prints it. A retiring landing killed as it writes
 /// the records has deleted the seat's branch and not yet dropped its record;
-/// the next run of the deletion rule anywhere drops it
-/// (`a_stale_record_is_dropped_by_the_next_deletion_rule`); a workweave delete
+/// the next `rwv branch delete` anywhere drops it
+/// (`a_stale_record_stays_when_another_workweave_goes_until_a_branch_delete`); a workweave delete
 /// killed there, or as it takes the project checkout's scratch once the
 /// members' branches are gone (a clean member takes none), leaves the same. Killed there, at its end, or with its seat
 /// moved into the trash, the next `rwv doctor --fix` keeps the seat's two
@@ -4425,7 +4426,7 @@ fn every_shape_aborts_and_continues_once_after_a_doctor_fix_elsewhere() {
 }
 
 #[test]
-fn a_stale_record_is_dropped_by_the_next_deletion_rule() {
+fn a_stale_record_stays_when_another_workweave_goes_until_a_branch_delete() {
     let mut steps = linear_seat();
     steps.push(create("w2"));
     steps.push(Step::rwv_paused(
@@ -4456,11 +4457,23 @@ fn a_stale_record_is_dropped_by_the_next_deletion_rule() {
             .claim(Claim::RecordIs {
                 machine: Machine::A,
                 branch: "proj--w1",
+                record: Some(Record::Feature {
+                    target: "main".to_owned(),
+                    as_mode: Mode::Declared,
+                }),
+            }),
+        Step::rwv(&a(), &["branch", "create", "other"]).expect(Exit::Succeeds),
+        Step::rwv(&a(), &["switch", "main"]).expect(Exit::Succeeds),
+        Step::rwv(&a(), &["branch", "delete", "other"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::RecordIs {
+                machine: Machine::A,
+                branch: "proj--w1",
                 record: None,
             }),
     ]);
     let report = scenario_runner::run(Scenario {
-        name: "a stale record is dropped by the next deletion rule",
+        name: "a stale record stays when another workweave goes",
         seed: default_seed(),
         steps,
     });

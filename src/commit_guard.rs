@@ -36,7 +36,6 @@ fn judge(
         let judging = State::EditsMidOperation
             .of(repo)
             .project_repo()
-            .stopped_in(bisect.stopped())
             .subject(bisect.operation())
             .checkout(dir);
         return Err(judging.judge(vcs).refused());

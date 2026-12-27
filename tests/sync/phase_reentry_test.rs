@@ -737,18 +737,16 @@ fn write_land_retire_record(
     std::fs::write(owner.join(".rwv-op"), body).unwrap();
 }
 
-/// Test: a retire refusal keeps the phase=retire record, and holds nothing on
-/// the target: its lease there is released before the retire is judged.
+/// Test: a retire over a workweave that is held ends the landing, which is done,
+/// and leaves the workweave.
 ///
 /// Setup: ww and primary share tips (advance-target ran clean) and an
-/// untracked file sits in ww's server repo, which the retire's dirty check
-/// refuses. Verify:
-///   - rwv land --continue fails.
-///   - owner record still present at ww, still at phase=retire.
-///   - no lease at primary.
-///   - the error names `--continue` and `rwv abort`.
+/// untracked file sits in ww's server repo. Verify:
+///   - rwv land --continue exits 3 and says "left".
+///   - no owner record at ww, no lease at primary.
+///   - the way on is `rwv workweave delete`.
 #[test]
-fn retire_refusal_leaves_phase_retire_and_no_target_lease() {
+fn a_retire_over_a_held_workweave_ends_the_landing_and_leaves_the_workweave() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _sha) = make_retire_workspaces(tmp.path());
 
@@ -770,48 +768,26 @@ fn retire_refusal_leaves_phase_retire_and_no_target_lease() {
         .current_dir(&ww.root)
         .output()
         .expect("rwv command failed to run");
-    assert!(
-        !out.status.success(),
-        "land --continue must fail when the retire refuses; stderr:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-
-    assert!(
-        ww.root.join(".rwv-op").exists(),
-        "owner record must survive a retire refusal"
-    );
-    let record_json = std::fs::read_to_string(ww.root.join(".rwv-op")).expect("read owner record");
-    assert!(
-        record_json.contains("\"phase\": \"retire\""),
-        "owner record must remain at phase=retire after a retire refusal; got:\n{record_json}"
-    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
+    assert!(!ww.root.join(".rwv-op").exists(), "{stderr}");
     assert!(
         !primary.root.join(".rwv-op-lease").exists(),
         "a landing at retire holds no lease on its target"
     );
 
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("--continue") || stderr.contains("land --continue"),
-        "error must mention --continue for resumability; stderr:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("rwv abort"),
-        "error must mention rwv abort for rollback; stderr:\n{stderr}"
-    );
-    assert!(
-        ww.root.exists(),
-        "a refused retire must leave the workweave in place"
-    );
+    assert!(stderr.contains("left: workweave "), "{stderr}");
+    assert!(stderr.contains("workweave delete "), "{stderr}");
+    assert!(ww.server_dir.join("stray.txt").exists(), "{stderr}");
 }
 
-/// Test: --continue completes retire after the operator cleans up.
+/// Test: the delete a retire names completes after the operator cleans up.
 ///
 /// Setup: same as the refusal test. After the first --continue is refused for
-/// the untracked file, the operator removes it; --continue then deletes the
-/// workweave and clears the lease.
+/// the untracked file, the operator removes it; the delete it named then deletes
+/// the workweave.
 #[test]
-fn retire_continue_completes_after_the_operator_cleans_up() {
+fn the_delete_a_left_workweave_names_takes_it_once_the_operator_cleaned_up() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _sha) = make_retire_workspaces(tmp.path());
 
@@ -837,19 +813,21 @@ fn retire_continue_completes_after_the_operator_cleans_up() {
         .current_dir(&ww.root)
         .output()
         .expect("rwv command failed to run");
-    assert!(
-        !out.status.success(),
-        "initial --continue must fail; stderr:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let said = common::cli::describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    let mut lines = said.lines().map(str::trim);
+    let line = lines
+        .find(|line| line.starts_with("rwv ") && line.contains(" workweave delete "))
+        .unwrap_or_else(|| panic!("{said}"));
 
     std::fs::remove_file(&stray).unwrap();
 
-    rwv()
-        .args(["land", "--continue"])
-        .current_dir(&ww.root)
-        .assert()
-        .success();
+    let deleted = common::run_advised(line.trim_end_matches(" --discard-uncommitted"), &ww.root);
+    assert!(
+        deleted.status.success(),
+        "{}",
+        common::cli::describe(&deleted)
+    );
 
     assert!(
         !ww.root.exists(),
@@ -858,72 +836,6 @@ fn retire_continue_completes_after_the_operator_cleans_up() {
     assert!(
         !primary.root.join(".rwv-op-lease").exists(),
         "target lease must be cleared after successful retire"
-    );
-}
-
-/// Test: retire refuses to delete a workweave that still has uncommitted
-/// changes, even once the merged-check (manifest repos match target) passes.
-///
-/// Setup: ww and primary already share tips (no divergence, unlike the
-/// merged-check-failure test above), so the first retire guard clears. An
-/// untracked file left in ww's manifest repo worktree is the uncommitted
-/// change the second guard must catch. Verify:
-///   - rwv land --continue fails, naming the dirty path.
-///   - the workweave is NOT deleted.
-///   - the untracked file is untouched (the refusal took no action).
-#[test]
-fn retire_refuses_when_workweave_has_uncommitted_changes_after_convergence() {
-    let tmp = common::tempdir().unwrap();
-    let (primary, ww, _sha) = make_retire_workspaces(tmp.path());
-
-    let op_id = "retire-dirty-check";
-
-    write_land_retire_record(&ww.root, &ww.root, &primary.root, op_id, &[]);
-    write_lease_with_id(&primary.root, &ww.root, op_id);
-
-    let target_op_id = format!("{op_id}-target");
-    create_savepoint(&ww.project_dir, op_id);
-    create_savepoint(&ww.server_dir, op_id);
-    create_savepoint(&primary.project_dir, &target_op_id);
-    create_savepoint(&primary.server_dir, &target_op_id);
-
-    // Leave an uncommitted (untracked) file in ww's manifest repo. Tips still
-    // match primary's, so the merged-check passes and the dirty-check is what
-    // must fire.
-    std::fs::write(ww.server_dir.join("stray.txt"), "not committed\n").unwrap();
-
-    let out = rwv()
-        .args(["land", "--continue"])
-        .current_dir(&ww.root)
-        .output()
-        .expect("rwv command failed to run");
-    assert!(
-        !out.status.success(),
-        "land --continue must fail when the workweave is dirty; stderr:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("--retire: the landing is done and the workweave was not deleted"),
-        "the refusal must name itself as the retire dirty-check; stderr:\n{stderr}"
-    );
-    assert!(
-        stderr.contains(SERVER_PATH),
-        "the refusal must name which repo is dirty; stderr:\n{stderr}"
-    );
-
-    assert!(
-        ww.root.exists(),
-        "a workweave refused for dirtiness must not be deleted"
-    );
-    assert!(
-        ww.server_dir.join("stray.txt").exists(),
-        "the refusal must not have touched the uncommitted file"
-    );
-    assert!(
-        ww.root.join(".rwv-op").exists(),
-        "owner record must survive the dirty-check refusal"
     );
 }
 

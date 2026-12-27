@@ -202,14 +202,20 @@ Delete a workweave, and apply the deletion rule to its branches.
 rwv workweave delete <name> [--discard-uncommitted] [--discard-unlanded] [--discard-unpublished] [--discard-unrecognized] [--delete-remote] [--delete-remote-unlanded <repo>]... [--json] [--project <name>]
 ```
 
-Refuses, before it changes anything, if:
+Everything that would go is judged first, and either all of it is judged clear or
+nothing is changed. The delete refuses if:
 
-- Any checkout under the workweave, a manifest member or not, has
-  **uncommitted changes** (`edits` `dirty`).
-- Any checkout's HEAD is detached holding **commits no branch or
-  remote-tracking branch reaches** (`alignment` `detached with unpushed
-  commits`).
-- Any checkout under the workweave is **stopped mid-operation** (a rebase,
+- A checkout, a manifest member's or not, holds an **edit** (`edits` `dirty`): a
+  changed or untracked file, one the VCS was told not to look at included
+  (git: marked skip-worktree or assume-unchanged), and a line you wrote in your
+  part of a file rwv shares with you. What rwv or an enabled integration
+  generated is no edit: where such a file differs from its commit (a `Cargo.lock` a
+  build changed), it is kept as a restore point and the delete goes on. Files a
+  branch moved from elsewhere left behind are no edits either; the commit they
+  stand at is kept where the branch no longer has it.
+- A checkout's HEAD is detached holding **commits no branch reaches**
+  (`alignment` `detached with unpushed commits`).
+- A checkout is **stopped mid-operation** (a rebase,
   merge, cherry-pick or bisect), or the workspace records an operation (`edits`
   `mid-operation`). No discard flag lifts it: the operation's own continue, or
   `rwv abort`, ends it. An operation whose project checkout directory is gone
@@ -217,42 +223,48 @@ Refuses, before it changes anything, if:
   its own rebase still refuses. The delete also lets go of the claim that
   landing held on its target, so the next landing into that branch, and a push
   or switch of it, run.
+- A checkout is **locked** (`locked-checkout`), its folder there or gone. The
+  refusal prints the line that unlocks it.
+- One checkout's **folder is gone** while the workweave stands, and its clone
+  still has something for it (`workweave-drift`). The refusal prints a line that
+  brings the folder back, and one that says it is meant to be gone, which keeps
+  what the clone's record holds as a restore point. Where the whole workweave's
+  folder is gone, this delete says so by itself.
 - A repository nested in a checkout (a submodule's, or one somebody cloned or
-  made inside it, in an ignored directory too), or a full clone in the place of a
-  checkout, **holds what no remote is
+  made inside it, in an ignored directory too), or in an entry at the
+  workweave's root, one declared disposable too, **holds what no remote is
   confirmed to have**, edits and untracked files included
   (`dropped-repo-has-unique-commits`), or a remote does not answer
-  (`remotes-unconfirmed`). Commit and push it, move the repository out of the
-  checkout, or pass `--discard-unpublished`. The refusal names each repository
-  in one line: how many commits, edited files and untracked files, the first
-  few by name. A remote that is a directory of this machine counts only while a
-  repository stands there that the delete does not remove too. A server is not
-  asked about what a clone last fetched from it or pushed to it, so a branch it
-  has dropped since is not noticed: where that may be, fetch in the clone first,
-  pruning (git: `git fetch --prune`).
-- The workweave's branch is a feature other branches' records land into
-  (`target` `dependents`), or is checked out in another workspace (`checkout`).
-  Land the feature with `rwv land --retire`, which records each dependent as
-  landing into the target the feature landed into (each accepts the new record
-  with `rwv update`); or retarget a dependent with `rwv branch set-mode <dep>
-  feature --target <T>`, or land it first. `rwv workweave create --branch <dep>`
-  opens a dependent checked out nowhere, and `rwv sync --recurse` brings a stack
-  of workweaves up to date (`rwv explain sync`).
+  (`remotes-unconfirmed`). Commit and push it, move the repository out, or pass
+  `--discard-unpublished`. The refusal names each repository in one line, with
+  the branches, tags, edits set aside and edits only it holds, the first few files by
+  name. A remote that is a directory of this machine counts only while a
+  repository stands there that the delete does not remove too. A repository
+  that only ever fetched, from a server, is not asked about.
+- A **full clone stands in a checkout's place** and holds such work
+  (`standalone-in-workweave`), or a checkout linked to a clone that is not the
+  weave's holds an edit, or a commit nothing else does. No flag lets either go:
+  move it out of the workweave.
+- Something that would go **does not read** (`unreadable-status`). No flag lets it
+  go; it is named, to be mended or moved out.
 - The workweave holds, outside its checkouts, entries nothing declares disposable
   (`unrecognized-root-entries`): at its root, beside a member, or in `projects/`
-  beside the project. Disposable by declaration alone: rwv's own files, the paths an enabled integration that governs a member generates at the root
+  beside the project, a full clone that no `rwv.toml` names included. Disposable
+  by declaration alone: rwv's own files, the paths an enabled integration that governs a member generates at the root
   (cargo's `target`, `node_modules`, `.venv`), the links the `[workweave]` `link` entries made, `copy`
-  entries still byte-identical to their source, and the `disposable` list. A
+  entries nobody changed, and the `disposable` list. A
   directory that holds no file goes too, and the `.DS_Store` file that macOS
-  writes in a folder its Finder shows. The refusal lists the rest. `--discard-unrecognized` removes them, with no
-  backup, for that run; `rwv land --retire` lands, then stops with the workweave in place,
-  and `rwv land --continue --discard-unrecognized` finishes it.
+  writes in a folder its Finder shows. The refusal lists the rest, and the
+  repositories in them with what only those hold. `--discard-unrecognized` removes
+  them, with no backup, for that run.
 
 It then removes the worktrees, prunes their registrations and removes the
-workweave directory whole: ignored files in a checkout go with it, as they do
-when the VCS removes a working tree, and so does an edit the VCS was told
-not to look for (git: in a file marked skip-worktree or assume-unchanged); then
-the entries that `--discard-unrecognized` consents to, named in one line before they go. The workweave's own branches are the rule's: the branch
+workweave directory whole. What goes and is kept nowhere is named: how many
+ignored files went with a checkout and the first few of them, each repository that
+went, and the hooks and settings a clone was set up with. A link standing in a checkout's place or at the
+root goes, named with where it led; what it leads to stays.
+
+The workweave's own branches are the rule's: the branch
 the workweave is aligned for, when its record is a feature, and the branch of
 that name in each member that lists it.
 
@@ -270,18 +282,18 @@ are judged first. A local branch that belongs is deleted when:
    branch that belongs survives.
 
 Otherwise it survives, with its record. Each survivor is reported with its
-reason: `unlanded`, `pinned`, `open-head`, `members` or `unconfirmed`. The
-pruning fetch covers only the remotes these branches have an upstream or a push
-branch on, and a branch on a remote that could not be fetched is kept
-(`unconfirmed`); a branch never published is judged on local refs alone. A
+reason: `unlanded`, `pinned`, `dependents` (a branch whose record lands into
+it), `checked-out` (in another workspace), `open-head`, `members`, `unread` or
+`unconfirmed`. Remotes are fetched only where a branch has not landed as last
+fetched, and only those these branches have an upstream or a push branch on. A
 declared branch never belongs, so `main` and a release line's member branches
 are never touched. When anything survives the exit status is **3**, and
 `--json` lists what survived and why.
 
 **`--discard-unpublished`** waives the nested-repository refusal for all of them
-at once, listing what goes, commits and edits alike. It is the one flag here by
-which edits go for good: no restore point is kept, since it would go with the
-repository. What appears in one after the list is printed refuses.
+at once, naming what goes, commits and edits alike. Those go for good: no
+restore point is kept, since it would go with the
+repository. What appears in one after it was judged refuses.
 
 **`--discard-uncommitted`** waives the `edits` `dirty` refusal; **`--discard-unlanded`**
 waives the detached-commits refusal and lifts clause 1 for every branch of the
@@ -291,7 +303,9 @@ Before anything is removed each keeps what it consents to losing as a restore po
 files included, ignored ones not), the commits a detached HEAD holds, and the
 tip of each unlanded branch. A restore point that cannot be written stops the delete
 with nothing changed. The report lists what was discarded by kind: edits,
-detached commits, unlanded branches.
+detached commits, unlanded branches. Under each of the first two is the command that
+brings it back: edits into the checkout of the workspace it is typed for, the primary's
+as printed, and a commit onto a branch you name.
 
 **`--delete-remote`** also deletes each push branch of what belongs that has
 landed on the target's remote-tracking branch, its upstream. **`--delete-remote-unlanded
@@ -372,8 +386,8 @@ one line: `[skipped] core: the install hooks did not run (--no-materialize);
 (<site>): <because>` for a branch it deleted, `left: <repo> <branch>: <reason>`
 (on stderr, with the commits or locks behind it) for a survivor, and the
 restore points and discards by kind on stderr. With `--json` it emits one envelope,
-whose `discarded` object lists `edits`, `detached_commits` and
-`unlanded_branches`, and whose `deleted`, `survivors` and `published` arrays carry
+whose `discarded` object lists `edits` and `detached_commits`, each with that
+command as `back`, and `unlanded_branches`, and whose `deleted`, `survivors` and `published` arrays carry
 the rest. `published` lists the push branches left on their remotes, for the
 operator to delete; on stderr each is a `published: <path>: <remote>'s copy of
 <branch> ...` line with its standing (`landed`, `equivalent`, `unlanded`) and the

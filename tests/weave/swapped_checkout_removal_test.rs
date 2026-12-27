@@ -389,21 +389,21 @@ fn a_deletion_typed_in_a_workweaves_place_that_leads_to_another_is_refused() {
     }
 }
 
+#[cfg(feature = "test-pause")]
 #[test]
 fn a_retire_continued_in_a_workweaves_place_that_leads_to_another_is_refused() {
     let weave = Weave::new();
     let to = weave.seat.with_file_name("proj--other");
     swap_the_seat(&weave, &to);
-    let notes = to.join("notes.txt");
-    std::fs::write(&notes, "mine\n").unwrap();
-    let stopped = run(&["land", "--retire"], &to);
-    assert!(!stopped.status.success(), "{}", describe(&stopped));
-    std::fs::remove_file(&notes).unwrap();
+    let mut retire = common::rwv_std();
+    retire.args(["land", "--retire"]).current_dir(&to);
+    let hold = to.with_file_name("hold");
+    common::pause::Paused::spawn(retire, "remove-marked", &hold)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .kill();
 
     let go_on = &["land", "--continue"];
     let said = refuses_where_the_seat_leads(go_on, &weave.seat, &weave, &to);
-    let discarding = [go_on, &["--discard-unlanded", "--discard-unrecognized"][..]].concat();
-    refuses_where_the_seat_leads(&discarding, &weave.seat, &weave, &to);
 
     let mut lines = said.lines().map(str::trim);
     let printed = lines.find(|line| line.starts_with("rwv -C ")).unwrap();

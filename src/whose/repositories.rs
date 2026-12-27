@@ -351,7 +351,9 @@ impl List<'_> {
             }
         }
         self.place(found, at, false)?;
-        self.in_use(found, state, false);
+        let stopped = state.stopped.as_ref();
+        let ends_it = stopped.is_some_and(|stopped| stopped.is_of_the_checkout);
+        self.in_use(found, state, ends_it);
         if let Some(reason) = &state.locked {
             let reason = reason.clone();
             found.held.push(Hold::Locked { reason });
@@ -995,6 +997,24 @@ mod tests {
         ] {
             assert_eq!(one(&facts, checkout(deed), &every_word()), cut_short);
         }
+    }
+
+    #[test]
+    fn a_removal_cut_short_does_not_hold_the_removal_that_ends_it() {
+        let mut facts = nothing_in_it();
+        writes_in(&mut facts, &app(), [], []);
+        let mut state = stopped(StartedBy::Rwv);
+        let cut_short = state.stopped.as_mut().unwrap();
+        cut_short.operation = StoppedKind::Other;
+        cut_short.is_of_the_checkout = true;
+        facts.state.read(app(), state);
+        for leaving in LEAVING {
+            assert_eq!(one(&facts, goes(leaving), &no_word()), Verdict::Free);
+        }
+        assert_eq!(
+            one(&facts, checkout(CheckoutDeed::CommitTaken), &every_word()),
+            held([Hold::Stopped(StoppedKind::Other)])
+        );
     }
 
     #[test]

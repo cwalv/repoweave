@@ -1211,7 +1211,11 @@ locked. `rwv update` run in the workweave takes the same path.
 **As a refusal.** `rwv land` refuses with this token, writing nothing, when a
 member's checkout is gone from the workspace it runs in and the feature holds
 a commit of that member that has not landed. The refusal names each such member,
-the commit, and `rwv update`, after which `rwv land` lands it.
+the commit, and `rwv update`, after which `rwv land` lands it. `rwv workweave
+delete` and `rwv land --retire` refuse with it when one checkout's folder is gone while
+the workweave stands, and the clone still has something for it: the refusal prints
+the line that brings the folder back, and the one that keeps what the clone's record holds
+as a restore point and drops the record.
 
 #### `missing`
 
@@ -1490,7 +1494,7 @@ The repair removes nothing: it renames the full clone to `.<repo>.rwv-replaced`
 beside the new worktree, and what the new worktree lacks is still there, such as
 work in a submodule or an edit in a file marked skip-worktree. Until you remove
 it, [`orphaned-clone`](#orphaned-clone) reports it, and `rwv workweave delete` and
-`rwv land --retire` refuse to remove the workweave over it, as
+`rwv land --retire` do not remove the workweave over it, as
 [`unrecognized-root-entries`](./refusals.md#unrecognized-root-entries).
 
 It refuses, changing nothing, while the clone holds anything it sees the
@@ -1517,12 +1521,12 @@ delete the files, then re-run `rwv doctor --fix`. rwv never runs the `git
 clean` it names. Do not repair by hand with `git worktree add`: a worktree rwv
 did not create is not registered in the workweave's index.
 
-**As a refusal.** `rwv workweave delete` refuses with this token when a
-checkout in the workweave is itself a canonical store that other worktrees
-link into, since deleting it would orphan them; neither discard flag waives
-it. The `--fix` refusal above carries the token too. In both cases `rwv doctor`
-reports the finding, and this entry is the one `rwv explain
-standalone-in-workweave` serves.
+**As a refusal.** `rwv workweave delete` refuses with this token when a full
+clone in a member's place holds what nothing else does: an edit, a commit no
+remote is confirmed to have, or a checkout linked to it, which
+deleting it would orphan. No flag waives it: move the clone out of the workweave, then run
+the delete again. The `--fix` refusal above carries the token too, and this entry is the
+one `rwv explain standalone-in-workweave` serves.
 
 #### `disconnected-weave-clone`
 

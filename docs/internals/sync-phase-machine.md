@@ -434,14 +434,13 @@ the idempotent re-entry rule a `--continue` depends on.
 
 A checkout the replay could not prune is not removed by the retire: the
 deletion leaves what it may not remove and lists it, and the op's end names
-every checkout pruning refused (`fail_on_stranded_checkouts`). The retire runs the
-merged-check (member repo tips equal in CWD and target after the preceding
-advance-target) and the dirty-check (no checkout under the workweave has
-uncommitted changes, a manifest member or not), then delete the workweave.
-A failure from any of the three preserves the op record at phase `retire` —
-`--continue` retries after the operator reconciles; `rwv abort` rolls back
-the whole op, target included. The removal itself is idempotent (a missing
-workweave directory is a no-op).
+every checkout pruning refused (`fail_on_stranded_checkouts`). The retire judges
+everything that would go ([`store-removal.md`](./store-removal.md)) and then deletes the
+workweave. Where something in it is held, the workweave is left, named with what holds it,
+the op ends as one that completed, and the exit status is 3. A
+removal that fails or is killed preserves the op record at phase `retire` —
+`--continue` goes on with it; `rwv abort` rolls back
+the whole op, target included.
 
 The unpruned set is `stranded_checkouts`: the repos CWD's manifest named
 when the op started (read at the project savepoint), named by no manifest

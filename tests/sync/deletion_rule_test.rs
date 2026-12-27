@@ -1243,22 +1243,22 @@ fn a_pre_schema_tip_the_rule_acts_on_is_read_through_the_migration() {
     );
 }
 
-/// A retire that removes the member's checkout in full, then stops on the
-/// project checkout, whose registration is locked: once the operator
-/// unlocks it, `rwv abort` finishes the removal it left interrupted and
-/// makes both checkouts again on the workweave's branches where they stood.
+/// A retire killed once it has removed a checkout: `rwv abort` makes it again on
+/// the workweave's branch where it stood.
 #[test]
+#[cfg(feature = "test-pause")]
 fn abort_makes_again_the_checkouts_a_stopped_retire_removed() {
     let w = weave(&[LIB]);
     let ww = create_workweave(&w.workspace, "feat");
     let tip = commit_in(&ww.join(LIB), "work.txt");
     let project = project_dir(&ww);
-    common::git_in(&project, &["worktree", "lock", "."]);
-
-    let out = run(&["land", "--retire"], &ww);
-    assert!(!out.status.success(), "{}", describe(&out));
-    assert!(!ww.join(LIB).exists(), "{}", describe(&out));
-    common::git_in(&project, &["worktree", "unlock", "."]);
+    let mut land = common::rwv_std();
+    land.args(["land", "--retire"]).current_dir(&ww);
+    let pause = w.workspace.parent().unwrap().join("pause");
+    common::pause::Paused::spawn(land, "remove-deleted", &pause)
+        .unwrap_or_else(|e| panic!("never reached remove-deleted: {e}"))
+        .kill();
+    assert!(!ww.join(LIB).exists());
 
     let out = run(&["abort"], &ww);
 
@@ -1822,12 +1822,18 @@ fn a_checkout_changed_while_a_removal_takes_another_stays_and_the_way_on_is_name
             let again: Vec<&str> = way_on.split(' ').skip(1).collect();
             let out = run(&again, at);
 
-            refused_judging(&out, &[(LIB, State::EditsDirty)]);
+            let said = describe(&out);
+            assert_eq!(
+                out.status.code(),
+                Some(if is_landing { 3 } else { 1 }),
+                "{said}"
+            );
+            assert!(said.contains(&format!("{LIB}: edits dirty")), "{said}");
             common::git_in(&lib, &["add", "."]);
             common::git_in(&lib, &["commit", "-qm", "meanwhile"]);
             let tip = common::git_in(&lib, &["rev-parse", "HEAD"]);
 
-            let out = run(&again, at);
+            let out = run(if is_landing { &DELETE[..5] } else { &again }, &w.workspace);
 
             assert!(!ww.exists(), "{}", describe(&out));
             let points_at = format!("--points-at={tip}");

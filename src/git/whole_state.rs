@@ -24,7 +24,7 @@ use super::records::FALLBACK_IDENTITY;
 use super::{scratch::copy_index, GitVcs, Scratch};
 use crate::vcs::{Backup, BackupSource, CommitId, ResolvedRevisionId, RestorePointMark, VcsError};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const WHOLE_STATE: &str = "rwv restore-point of the working copy";
 const UNBORN: &str = "unborn";
@@ -198,23 +198,81 @@ fn repositories_apart(checkout: &Path, indexed: &[Entry]) -> Result<Vec<u8>, Vcs
 /// writing nothing the checkout reads: each from its own byte copy of the
 /// index. `forced` names ignored paths to take as well.
 pub(super) fn snapshot(checkout: &Path, forced: &[String]) -> Result<Snapshot, VcsError> {
+    snapshot_with(checkout, forced, &[])
+}
+
+/// [`snapshot`] with each of `hidden`, paths git is told not to look at, as its
+/// file stands.
+pub(super) fn snapshot_with(
+    checkout: &Path,
+    forced: &[String],
+    hidden: &[String],
+) -> Result<Snapshot, VcsError> {
     let scratch = Scratch::take(checkout)?;
-    let real = GitVcs::run_trimmed(
-        ["rev-parse", "--path-format=absolute", "--git-path", "index"],
-        checkout,
-    )?;
-    let io = |e: std::io::Error| {
+    let real = index_of(checkout)?;
+    let work = scratch.path("work-index");
+    if real.exists() {
+        copy_index(&real, Path::new(&work)).map_err(uncopied(checkout))?;
+    }
+    let (record, listed) = next_commit_of(checkout, &scratch, &real)?;
+    let in_work = [("GIT_INDEX_FILE", work.as_str())];
+    if !hidden.is_empty() {
+        let paths: Vec<u8> = hidden
+            .iter()
+            .flat_map(|p| [p.as_bytes(), &[0]].concat())
+            .collect();
+        for look in ["--no-assume-unchanged", "--no-skip-worktree"] {
+            let args = ["update-index", look, "-z", "--stdin"];
+            GitVcs::run_bytes_in(&args, checkout, &paths, &in_work)?;
+        }
+    }
+    let mut but_repositories = repositories_apart(checkout, &listed)?;
+    let mut all = vec!["add", "-A"];
+    if !but_repositories.is_empty() {
+        all.extend(["--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"]);
+        but_repositories.splice(0..0, *b":/\0");
+    }
+    GitVcs::run_bytes_in(all.as_slice(), checkout, &but_repositories, &in_work)?;
+    if !forced.is_empty() {
+        let mut add = vec!["add", "-f", "--"];
+        add.extend(forced.iter().map(String::as_str));
+        GitVcs::run_bytes_in(&add, checkout, &[], &in_work)?;
+    }
+    let working = GitVcs::run_bytes_in(&["write-tree"], checkout, &[], &in_work).map(text)?;
+    Ok(Snapshot { working, ..record })
+}
+
+fn index_of(checkout: &Path) -> Result<PathBuf, VcsError> {
+    let index = ["rev-parse", "--path-format=absolute", "--git-path", "index"];
+    GitVcs::run_trimmed(index, checkout).map(PathBuf::from)
+}
+
+fn uncopied(checkout: &Path) -> impl Fn(std::io::Error) -> VcsError + '_ {
+    move |e| {
         VcsError::io(
             format!("failed to copy the index of {}", checkout.display()),
             e,
         )
-    };
+    }
+}
+
+/// What the record of a checkout at `git_dir`, whose folder is gone, has marked
+/// for the next commit: the files as they stand there too.
+pub(super) fn snapshot_of_record(git_dir: &Path) -> Result<Snapshot, VcsError> {
+    let scratch = Scratch::take(git_dir)?;
+    let (record, _) = next_commit_of(git_dir, &scratch, &git_dir.join("index"))?;
+    Ok(record)
+}
+
+/// The next-commit record of the index `real` alone, and what the index lists.
+fn next_commit_of(
+    checkout: &Path,
+    scratch: &Scratch,
+    real: &Path,
+) -> Result<(Snapshot, Vec<Entry>), VcsError> {
     let record = scratch.path("record-index");
-    let work = scratch.path("work-index");
-    let real = Path::new(&real);
     if real.exists() {
-        copy_index(real, Path::new(&record)).map_err(io)?;
-        copy_index(real, Path::new(&work)).map_err(io)?;
+        copy_index(real, Path::new(&record)).map_err(uncopied(checkout))?;
     }
 
     let in_record = [("GIT_INDEX_FILE", record.as_str())];
@@ -280,28 +338,13 @@ pub(super) fn snapshot(checkout: &Path, forced: &[String]) -> Result<Snapshot, V
             &intent_to_add,
         )?)
     };
-
-    let in_work = [("GIT_INDEX_FILE", work.as_str())];
-    let mut but_repositories = repositories_apart(checkout, &listed)?;
-    let mut all = vec!["add", "-A"];
-    if !but_repositories.is_empty() {
-        all.extend(["--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"]);
-        but_repositories.splice(0..0, *b":/\0");
-    }
-    let all = all.as_slice();
-    GitVcs::run_bytes_in(all, checkout, &but_repositories, &in_work)?;
-    if !forced.is_empty() {
-        let mut add = vec!["add", "-f", "--"];
-        add.extend(forced.iter().map(String::as_str));
-        GitVcs::run_bytes_in(&add, checkout, &[], &in_work)?;
-    }
-    let working = GitVcs::run_bytes_in(&["write-tree"], checkout, &[], &in_work).map(text)?;
-    Ok(Snapshot {
-        working,
+    let record = Snapshot {
+        working: next_commit.clone(),
         next_commit,
         stages,
         intent_to_add,
-    })
+    };
+    Ok((record, listed))
 }
 
 /// The files of `files_at` with what stands at `paths` in place of theirs, and

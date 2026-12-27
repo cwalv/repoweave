@@ -532,6 +532,10 @@ impl crate::vcs::LinkedCheckouts for FakeStore {
         unsupported("remove_checkout")
     }
 
+    fn keep_of_gone(&self, _dir: &Path) -> Result<(Option<crate::vcs::Backup>, Effect), VcsError> {
+        unsupported("keep_of_gone")
+    }
+
     fn repair_registrations(
         &self,
         _repair: crate::vcs::RegistrationRepair<'_>,

@@ -200,7 +200,7 @@ fn restore_writable(weave: &Weave) {
 }
 
 #[test]
-fn a_retire_refuses_the_build_residue_and_its_discard_removes_links_not_what_they_reach() {
+fn a_retire_leaves_the_build_residue_and_takes_links_not_what_they_reach() {
     let weave = the_recipe();
     create_seat(&weave);
     let landed = seat_work(&weave);
@@ -213,19 +213,8 @@ fn a_retire_refuses_the_build_residue_and_its_discard_removes_links_not_what_the
         "{}",
         common::cli::describe(&refused)
     );
-    assert!(stderr.contains("unrecognized-root-entries"), "{stderr}");
-    let listed = format!("holds {} entries that nothing", residue.len());
-    assert!(stderr.contains(&listed), "expected `{listed}`:\n{stderr}");
-    for entry in &residue {
-        assert!(
-            stderr.contains(entry.as_str()),
-            "{entry} not named:\n{stderr}"
-        );
-    }
-    assert!(
-        stderr.contains("rwv land --continue --discard-unrecognized"),
-        "{stderr}"
-    );
+    let listed = "holds 1 entry that nothing declares disposable: MODULE.bazel.lock.";
+    assert!(stderr.contains(listed), "expected `{listed}`:\n{stderr}");
     assert_eq!(
         common::git_in(weave.primary.join(MEMBER), &["rev-parse", "HEAD"]),
         landed,
@@ -234,17 +223,26 @@ fn a_retire_refuses_the_build_residue_and_its_discard_removes_links_not_what_the
     assert!(weave.seat().join("MODULE.bazel.lock").is_file());
     assert!(weave.seat().join(MEMBER).join("zlib.h").is_file());
 
-    rwv_ok(
-        &["land", "--continue", "--discard-unrecognized"],
-        &weave.seat(),
-    );
+    let line = stderr
+        .split('`')
+        .find(|words| words.ends_with(" --discard-unrecognized"))
+        .unwrap_or_else(|| panic!("{stderr}"));
+    let out = common::run_advised(line, weave.seat());
+    let said = common::cli::describe(&out);
+    assert!(out.status.success(), "{said}");
+    for link in residue.iter().filter(|entry| *entry != "MODULE.bazel.lock") {
+        assert!(
+            said.contains(&format!("{link}: a link to ")),
+            "{link}: {said}"
+        );
+    }
     assert!(!weave.seat().exists(), "the workweave must be gone");
     assert_nothing_followed(&weave);
     restore_writable(&weave);
 }
 
 #[test]
-fn set_disposable_covers_exact_names_and_the_execroot_link_still_refuses() {
+fn set_disposable_covers_the_build_residue_and_the_execroot_link_goes_named() {
     let weave = the_recipe();
     let mut declared = vec!["workweave", "set-disposable", "MODULE.bazel.lock"];
     declared.extend(FIXED_LINKS);
@@ -253,20 +251,9 @@ fn set_disposable_covers_exact_names_and_the_execroot_link_still_refuses() {
     seat_work(&weave);
     bazel_build_residue(&weave);
 
-    let refused = common::cli::run(&["land", "--retire"], &weave.seat());
-    let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
-    assert!(
-        !refused.status.success(),
-        "{}",
-        common::cli::describe(&refused)
-    );
-    assert!(
-        stderr.contains("holds 1 entry that nothing declares disposable: .bazel-edge--seat."),
-        "{stderr}"
-    );
-
-    std::fs::remove_file(weave.seat().join(".bazel-edge--seat")).unwrap();
-    rwv_ok(&["land", "--continue"], &weave.seat());
+    let retired = rwv_ok(&["land", "--retire"], &weave.seat());
+    let stderr = String::from_utf8_lossy(&retired.stderr).into_owned();
+    assert!(stderr.contains(".bazel-edge--seat: a link to "), "{stderr}");
     assert!(!weave.seat().exists(), "the workweave must be gone");
     assert_nothing_followed(&weave);
     restore_writable(&weave);

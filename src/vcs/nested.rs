@@ -31,7 +31,7 @@ pub struct NestedHolds {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LostRemote {
     /// The remote, and why.
-    said: String,
+    pub said: String,
     /// Whether no repository stands where it is now, as on a disk that is not
     /// mounted.
     pub may_come_back: bool,
@@ -324,7 +324,7 @@ impl NestedEdit {
 }
 
 /// `names`, the first few, and how many more.
-fn first_few(names: &[String]) -> String {
+pub fn first_few(names: &[String]) -> String {
     const SHOWN: usize = 3;
     let mut said = names[..names.len().min(SHOWN)].join(", ");
     if names.len() > SHOWN {
@@ -338,7 +338,7 @@ pub fn several(names: &[String], what: &str) -> Option<String> {
     (!names.is_empty()).then(|| format!("{} ({})", counted(names.len(), what), first_few(names)))
 }
 
-fn counted(n: usize, what: &str) -> String {
+pub fn counted(n: usize, what: &str) -> String {
     match n {
         1 => format!("1 {what}"),
         _ => format!("{n} {what}s"),
@@ -352,7 +352,7 @@ pub fn nested_name(is_submodule: bool, dir: &Path) -> String {
     match (is_submodule, dir.as_os_str().is_empty()) {
         (true, _) => format!("submodule {at}"),
         (false, false) => format!("clone {at}"),
-        (false, true) => "the checkout, a full clone".to_owned(),
+        (false, true) => "the checkout itself".to_owned(),
     }
 }
 
@@ -470,7 +470,7 @@ pub fn refuse_over_nested_since(
     )
 }
 
-fn read_each(vcs: &dyn Vcs, checkout: &Path, stores: &[NestedStore]) -> Vec<NestedHolds> {
+pub fn read_each(vcs: &dyn Vcs, checkout: &Path, stores: &[NestedStore]) -> Vec<NestedHolds> {
     let mut run = RunRemoves::default();
     run.add(checkout);
     if let Ok(opened) = vcs.open(checkout) {

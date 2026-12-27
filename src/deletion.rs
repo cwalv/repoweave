@@ -28,6 +28,9 @@ use crate::vcs::{
     project_vcs, vcs_for, DestroyProof, Range, RawRefName, RemoteHandle, RemoteTip,
     ResolvedRevisionId, Site, Vcs, VcsError,
 };
+use crate::whose::change::{BranchAt, RefAt, StoreAt, Thing};
+use crate::whose::removal::{Home, Removal};
+use crate::whose::{said, Hold, Verdict};
 use crate::workspace::{project_dir, project_rel_path};
 
 /// Why a branch that belongs survived the rule.
@@ -43,6 +46,12 @@ pub enum Reason {
     OpenHead,
     /// A member branch that belongs to it survives.
     Members,
+    /// Another branch lands into it.
+    Dependents,
+    /// Another checkout has it checked out.
+    CheckedOut,
+    /// What it holds or what stands on it could not be read.
+    Unread,
     /// A remote it has a copy on could not be fetched, or did not take the
     /// delete.
     Unconfirmed,
@@ -55,6 +64,9 @@ impl Reason {
             Self::Pinned => "pinned",
             Self::OpenHead => "open-head",
             Self::Members => "members",
+            Self::Dependents => "dependents",
+            Self::CheckedOut => "checked-out",
+            Self::Unread => "unread",
             Self::Unconfirmed => "unconfirmed",
         }
     }
@@ -276,6 +288,12 @@ pub struct RemoteDeletes {
     pub unlanded: Vec<RepoOperand>,
 }
 
+impl RemoteDeletes {
+    pub(crate) fn any(&self) -> bool {
+        self.landed || !self.unlanded.is_empty()
+    }
+}
+
 pub struct Request<'a> {
     pub primary: &'a Path,
     pub project: &'a ProjectName,
@@ -283,9 +301,6 @@ pub struct Request<'a> {
     pub target: BranchName,
     pub discard_unlanded: Option<DiscardUnlandedConsent>,
     pub remote_deletes: &'a RemoteDeletes,
-    /// A workspace the verb removes before the rule runs: a checkout of the
-    /// branch in it is not a reason to keep the branch.
-    pub leaving: Option<&'a Path>,
     pub verb: &'static str,
 }
 
@@ -298,7 +313,27 @@ struct Repo {
     names_in_target: Vec<RawRefName>,
 }
 
+const A_MEMBERS_STAYS: &str = "a member branch that belongs to it survives";
+
+fn is_a_pin(hold: &Hold) -> bool {
+    matches!(hold, Hold::PinnedBy { .. })
+}
+
 impl Repo {
+    fn at(home: &Home) -> Self {
+        Self {
+            operand: home.repo.clone(),
+            dir: home.dir.clone(),
+            vcs: project_vcs(),
+            url_remote: home.url_remote.clone(),
+            member: match &home.repo {
+                RepoOperand::Member(member) => Some(member.clone()),
+                RepoOperand::Project(_) => None,
+            },
+            names_in_target: home.lands_into.clone(),
+        }
+    }
+
     fn label(&self) -> String {
         self.operand.to_string()
     }
@@ -311,8 +346,12 @@ pub struct Rule<'a> {
     repos: Vec<Repo>,
     w_record_mode: Option<Mode>,
     target_mode: Mode,
-    unconfirmed: BTreeMap<usize, BTreeMap<String, String>>,
+    unconfirmed: Unconfirmed,
 }
+
+/// The remotes that could not be fetched, each with the cause, by the clone they
+/// are of.
+type Unconfirmed = BTreeMap<PathBuf, BTreeMap<String, String>>;
 
 type NamedTip = (BranchRef, ResolvedRevisionId);
 
@@ -481,7 +520,258 @@ pub(crate) fn holders(
     Ok(held)
 }
 
+/// Refuse while a landing's claim holds the branch.
+fn refuse_claimed(views: &crate::views::Views, request: &Request) -> anyhow::Result<()> {
+    let branch = request.branch.to_string();
+    crate::landing_claim::refuse_moving_claimed(
+        project_vcs().as_ref(),
+        views,
+        &project_dir(request.primary, request.project),
+        request.project,
+        &[(crate::manifest::RepoKey::Project, branch)],
+        None,
+    )
+}
+
+/// Refuse a remote delete of the branch in a member of `declared`, for which
+/// live branches of the weave declare it.
+fn refuse_declared(
+    request: &Request,
+    declared: &BTreeMap<RepoPath, Vec<String>>,
+) -> anyhow::Result<()> {
+    let deletes = request.remote_deletes;
+    let mut protected = Report::default();
+    for (member, by) in declared {
+        if deletes.landed
+            || deletes
+                .unlanded
+                .contains(&RepoOperand::Member(member.clone()))
+        {
+            protected.add(
+                State::ProtectedDeclared
+                    .of(member)
+                    .member()
+                    .subject(&request.branch)
+                    .listing(by.iter().cloned())
+                    .bind("<m>", member)
+                    .without(&[crate::diagnosis::ChoiceId::C12])
+                    .by_verb(request.verb)
+                    .judge(project_vcs().as_ref()),
+            );
+        }
+    }
+    protected.into_result()
+}
+
+/// How the records have the target used, which refuses where they can't say,
+/// and the branch.
+fn recorded_modes(
+    views: &crate::views::Views,
+    request: &Request,
+) -> anyhow::Result<(Mode, Option<Mode>)> {
+    let vcs = project_vcs();
+    let project_path = project_dir(request.primary, request.project);
+    let store = Store::open(vcs.as_ref(), views, &project_path)?;
+    let view = store.view()?;
+    let of_the_branch = match view.lookup(&request.branch) {
+        Lookup::Value(record) => Some(record.mode()),
+        _ => None,
+    };
+    match view.lookup(&request.target) {
+        Lookup::Value(record) => Ok((record.mode(), of_the_branch)),
+        lookup => Err(crate::branch::judge_lookup(
+            vcs.as_ref(),
+            views,
+            &store,
+            request.project,
+            &project_path,
+            &request.target,
+            lookup,
+        )?
+        .refused()),
+    }
+}
+
 impl<'a> Rule<'a> {
+    /// The rule over the clones a removal planned, whose branches are judged by
+    /// what was read of them. Refuses what that doesn't tell: a claim on the
+    /// branch, a target no record names, flags that make no sense together.
+    pub(crate) fn over(
+        views: &crate::views::Views,
+        request: Request<'a>,
+        plan: &Removal,
+    ) -> anyhow::Result<Self> {
+        refuse_claimed(views, &request)?;
+        refuse_declared(&request, &plan.declared)?;
+        let (target_mode, w_record_mode) = recorded_modes(views, &request)?;
+        let rule = Self {
+            branch_name: RawRefName::new(request.branch.as_str()),
+            repos: plan.homes.iter().map(Repo::at).collect(),
+            request,
+            w_record_mode,
+            target_mode,
+            unconfirmed: Unconfirmed::new(),
+        };
+        rule.judge_flags()?;
+        Ok(rule)
+    }
+
+    /// Ask the remotes, for they may have taken in what hasn't landed as last
+    /// fetched. One that doesn't answer holds nothing back.
+    pub(crate) fn ask_remotes(&mut self, views: &crate::views::Views) -> anyhow::Result<()> {
+        self.unconfirmed = self.fetch(views)?;
+        Ok(())
+    }
+
+    /// Take away the branches of `plan` that `judged` lets go, and leave the
+    /// others, each with what holds it.
+    pub(crate) fn take(
+        mut self,
+        views: &crate::views::Views,
+        plan: &Removal,
+        judged: &BTreeMap<Thing, Verdict>,
+    ) -> anyhow::Result<Outcome> {
+        self.repos = plan.homes.iter().map(Repo::at).collect();
+        let mut outcome = Outcome::default();
+        let mut stays = false;
+        for index in (1..self.repos.len()).chain([0]) {
+            let (repo, store) = (&self.repos[index], &plan.homes[index].store);
+            stays |= self.take_remote(views, repo, store, plan, judged, &mut outcome)?;
+            let local = views
+                .store(repo.vcs.as_ref(), &repo.dir)
+                .map(|view| view.resolved_tip(&self.branch_name))?;
+            let at = Thing::Ref(RefAt::Branch(BranchAt {
+                store: store.clone(),
+                branch: self.branch_name.clone(),
+            }));
+            let (Some(local), Some(verdict)) = (local, judged.get(&at)) else {
+                continue;
+            };
+            stays |= if let Some((reason, detail)) = self.held(views, repo, &local, verdict)? {
+                self.survives(repo, reason, detail, &mut outcome);
+                true
+            } else if repo.member.is_some() {
+                self.delete_local(views, repo, &local, &mut outcome)?
+            } else if stays {
+                self.survives(
+                    repo,
+                    Reason::Members,
+                    vec![A_MEMBERS_STAYS.to_owned()],
+                    &mut outcome,
+                );
+                true
+            } else {
+                self.delete_projects(views, repo, &local, &mut outcome)?
+            };
+        }
+        let mut records = plan.records.iter().map(|at| Thing::Record(at.clone()));
+        if !stays && records.any(|at| judged.get(&at).is_some_and(|v| !v.holds())) {
+            outcome.records_dropped = crate::branch::drop_records(
+                views,
+                self.request.project,
+                self.request.primary,
+                Some(&self.request.branch),
+                false,
+            )?;
+        }
+        Ok(outcome)
+    }
+
+    /// Whether the branch stays at its remote though it was to go there.
+    fn take_remote(
+        &self,
+        views: &crate::views::Views,
+        repo: &Repo,
+        store: &StoreAt,
+        plan: &Removal,
+        judged: &BTreeMap<Thing, Verdict>,
+        outcome: &mut Outcome,
+    ) -> anyhow::Result<bool> {
+        let Some(pushed) = self.push_branch_of(views, repo)? else {
+            return Ok(false);
+        };
+        let onto = self.target_upstream_refs(views, repo)?;
+        let site = Site::Remote(pushed.remote.clone());
+        let (vcs, name) = (repo.vcs.as_ref(), &self.branch_name);
+        let landed = DestroyProof::landed_on(vcs, &repo.dir, site.clone(), name, &onto)?;
+        let mut goes = plan.at_remotes.iter().map(|goes| &goes.at.branch);
+        let at = goes.find(|at| at.store == *store);
+        match at.and_then(|at| judged.get(&Thing::RemoteBranch(at.clone()))) {
+            Some(verdict) if !verdict.holds() => {
+                self.destroy_at_its_remote(views, repo, landed, site, outcome)
+            }
+            Some(Verdict::Held { by, .. }) if by.iter().any(is_a_pin) => {
+                let detail = by.iter().filter_map(|hold| self.pinned_by(hold)).collect();
+                self.survives(repo, Reason::Pinned, detail, outcome);
+                Ok(true)
+            }
+            _ => {
+                let has_landed = landed.is_some();
+                self.is_left_at_its_remote(views, repo, &pushed, &onto, has_landed, outcome);
+                Ok(false)
+            }
+        }
+    }
+
+    fn pinned_by(&self, hold: &Hold) -> Option<String> {
+        let Hold::PinnedBy { lock, commit } = hold else {
+            return None;
+        };
+        let (commit, branch) = (commit.short(), &self.branch_name);
+        Some(format!(
+            "{commit} is pinned by {lock}, and only {branch} reaches it"
+        ))
+    }
+
+    /// Why `verdict` has the branch of `repo` stay, `None` where it goes. What
+    /// a word would let go is said only where nothing else holds it.
+    fn held(
+        &self,
+        views: &crate::views::Views,
+        repo: &Repo,
+        local: &ResolvedRevisionId,
+        verdict: &Verdict,
+    ) -> anyhow::Result<Option<(Reason, Vec<String>)>> {
+        let Some((by, unknown)) = verdict.held() else {
+            return Ok(None);
+        };
+        let mut reasons = Vec::new();
+        let mut detail = Vec::new();
+        for hold in by {
+            let (reason, line) = match hold {
+                Hold::PinnedBy { .. } => (Reason::Pinned, self.pinned_by(hold)),
+                Hold::LandsIntoIt(from) => {
+                    let line = crate::workspace::spelled_here(format!(
+                        "rwv branch set-mode {from} feature --target {}",
+                        self.request.target
+                    ));
+                    let line = format!("{from} lands into it; `{line}` has it land there instead");
+                    (Reason::Dependents, Some(line))
+                }
+                Hold::StandsOnIt(at) => (Reason::CheckedOut, Some(format!("{at} is on it"))),
+                _ => continue,
+            };
+            reasons.push(reason);
+            detail.extend(line);
+        }
+        let of_a_member = |hold: &Hold| matches!(hold, Hold::NamesOneThatStays(_));
+        if let Some(reason) = reasons.first() {
+            return Ok(Some((*reason, detail)));
+        }
+        if by.iter().any(of_a_member) {
+            return Ok(Some((Reason::Members, vec![A_MEMBERS_STAYS.to_owned()])));
+        }
+        if let Some(doubt) = unknown.first() {
+            return Ok(Some((Reason::Unread, vec![said::doubt(doubt)])));
+        }
+        let (vcs, home) = (repo.vcs.as_ref(), repo.url_remote.as_ref());
+        let onto = landing_refs(vcs, views, &repo.dir, &repo.names_in_target, home)?;
+        let mut detail = self.unlanded_commits(views, repo, local, &tips(&onto));
+        let silent = self.cut_off(views, repo, &self.unconfirmed)?.into_iter();
+        detail.extend(silent.map(|why| format!("as last fetched, for {why}")));
+        Ok(Some((Reason::Unlanded, detail)))
+    }
+
     /// Judge every refusal: the branch exists, its target has a record that
     /// reads, nothing lands into it, no workspace holds it checked out, the
     /// flags make sense together, and, after the pruning fetch, no remote
@@ -491,17 +781,7 @@ impl<'a> Rule<'a> {
         let project_path = project_dir(request.primary, request.project);
         let project_label = project_rel_path(request.project);
         let branch_name = RawRefName::new(request.branch.as_str());
-        crate::landing_claim::refuse_moving_claimed(
-            project_vcs.as_ref(),
-            views,
-            &project_path,
-            request.project,
-            &[(
-                crate::manifest::RepoKey::Project,
-                request.branch.to_string(),
-            )],
-            None,
-        )?;
+        refuse_claimed(views, &request)?;
         let store = Store::open(project_vcs.as_ref(), views, &project_path)?;
         let view = store.view()?;
 
@@ -547,25 +827,7 @@ impl<'a> Rule<'a> {
             report.into_result()?;
         }
 
-        let target_mode = match view.lookup(&request.target) {
-            Lookup::Value(record) => record.mode(),
-            lookup => {
-                return Err(crate::branch::judge_lookup(
-                    project_vcs.as_ref(),
-                    views,
-                    &store,
-                    request.project,
-                    &project_path,
-                    &request.target,
-                    lookup,
-                )?
-                .refused())
-            }
-        };
-        let w_record_mode = match view.lookup(&request.branch) {
-            Lookup::Value(record) => Some(record.mode()),
-            _ => None,
-        };
+        let (target_mode, w_record_mode) = recorded_modes(views, &request)?;
 
         let known = views
             .store(project_vcs.as_ref(), &project_path)
@@ -712,25 +974,12 @@ impl<'a> Rule<'a> {
             self.request.primary,
             self.request.project,
         )?;
-        let leaving = self
-            .request
-            .leaving
-            .map(crate::path_spelling::CanonicalPath::of);
         let mut report = Report::default();
         for repo in &self.repos {
             for checkout in views
                 .store(repo.vcs.as_ref(), &repo.dir)
                 .map(|view| view.holders(&self.branch_name))?
             {
-                let at = crate::path_spelling::CanonicalPath::of(&checkout);
-                if let Some(dir) = &leaving {
-                    if dir.contains(&at) {
-                        continue;
-                    }
-                    if dir.holds_place(&checkout) {
-                        crate::vcs::refuse_behind_a_link(&checkout, &repo.dir)?;
-                    }
-                }
                 report.add(crate::sync::judge_checkout(
                     repo.vcs.as_ref(),
                     views,
@@ -788,8 +1037,8 @@ impl<'a> Rule<'a> {
             &self.request.target,
             self.target_mode,
         )?;
-        let mut protected = Report::default();
         let mut declared: Vec<usize> = Vec::new();
+        let mut by_member = BTreeMap::new();
         for (index, repo) in self.repos.iter_mut().enumerate().skip(1) {
             let path = repo
                 .member
@@ -797,30 +1046,13 @@ impl<'a> Rule<'a> {
                 .expect("every repo after the first is a member");
             let declarers = declarations.declarers(&path, self.request.branch.as_str());
             if !declarers.is_empty() {
-                let named = self
-                    .request
-                    .remote_deletes
-                    .unlanded
-                    .contains(&RepoOperand::Member(path.clone()));
-                if self.request.remote_deletes.landed || named {
-                    protected.add(
-                        State::ProtectedDeclared
-                            .of(&path)
-                            .member()
-                            .subject(&self.request.branch)
-                            .listing(declarers.iter().map(ToString::to_string))
-                            .bind("<m>", &path)
-                            .without(&[crate::diagnosis::ChoiceId::C12])
-                            .by_verb(self.request.verb)
-                            .judge(repo.vcs.as_ref()),
-                    );
-                }
+                by_member.insert(path, declarers.iter().map(ToString::to_string).collect());
                 declared.push(index);
                 continue;
             }
             repo.names_in_target = lands_into.of_member(&path);
         }
-        protected.into_result()?;
+        refuse_declared(&self.request, &by_member)?;
         for index in declared.into_iter().rev() {
             self.repos.remove(index);
         }
@@ -830,12 +1062,9 @@ impl<'a> Rule<'a> {
     /// Fetch the remotes the branches have an upstream or a push branch on,
     /// and return, per repo, the remotes that could not be fetched with the
     /// cause.
-    fn fetch(
-        &self,
-        views: &crate::views::Views,
-    ) -> anyhow::Result<BTreeMap<usize, BTreeMap<String, String>>> {
-        let mut unconfirmed: BTreeMap<usize, BTreeMap<String, String>> = BTreeMap::new();
-        for (index, repo) in self.repos.iter().enumerate() {
+    fn fetch(&self, views: &crate::views::Views) -> anyhow::Result<Unconfirmed> {
+        let mut unconfirmed = Unconfirmed::new();
+        for repo in &self.repos {
             let remotes: Vec<RemoteHandle> = self
                 .remote_of(views, repo)?
                 .into_iter()
@@ -849,7 +1078,7 @@ impl<'a> Rule<'a> {
                     .with_context(|| format!("{}: the pruning fetch failed", repo.label()))?;
             for remote in fetched.fetch.unconfirmed {
                 unconfirmed
-                    .entry(index)
+                    .entry(repo.dir.clone())
                     .or_default()
                     .insert(remote.remote, remote.cause);
             }
@@ -880,7 +1109,8 @@ impl<'a> Rule<'a> {
             views,
             self.request.project,
             self.request.primary,
-            unconfirmed.contains_key(&0),
+            None,
+            unconfirmed.contains_key(&self.repos[0].dir),
         )?;
         Ok(outcome)
     }
@@ -888,14 +1118,14 @@ impl<'a> Rule<'a> {
     fn cut_off(
         &self,
         views: &crate::views::Views,
-        index: usize,
-        unconfirmed: &BTreeMap<usize, BTreeMap<String, String>>,
+        repo: &Repo,
+        unconfirmed: &Unconfirmed,
     ) -> anyhow::Result<Vec<String>> {
-        let Some(blocked) = unconfirmed.get(&index) else {
+        let Some(blocked) = unconfirmed.get(&repo.dir) else {
             return Ok(Vec::new());
         };
         Ok(self
-            .remote_of(views, &self.repos[index])?
+            .remote_of(views, repo)?
             .iter()
             .filter_map(|r| blocked.get(r).map(|cause| format!("{r}: {cause}")))
             .collect())
@@ -906,7 +1136,7 @@ impl<'a> Rule<'a> {
         &self,
         views: &crate::views::Views,
         index: usize,
-        unconfirmed: &BTreeMap<usize, BTreeMap<String, String>>,
+        unconfirmed: &Unconfirmed,
         pins: &BTreeMap<RepoPath, Vec<LivePin>>,
         outcome: &mut Outcome,
     ) -> anyhow::Result<bool> {
@@ -914,7 +1144,7 @@ impl<'a> Rule<'a> {
         let local = views
             .store(repo.vcs.as_ref(), &repo.dir)
             .map(|view| view.resolved_tip(&self.branch_name))?;
-        let cut_off = self.cut_off(views, index, unconfirmed)?;
+        let cut_off = self.cut_off(views, repo, unconfirmed)?;
         if !cut_off.is_empty() {
             if local.is_none() {
                 return Ok(false);
@@ -938,7 +1168,7 @@ impl<'a> Rule<'a> {
     fn judge_project(
         &self,
         views: &crate::views::Views,
-        unconfirmed: &BTreeMap<usize, BTreeMap<String, String>>,
+        unconfirmed: &Unconfirmed,
         pins: &BTreeMap<RepoPath, Vec<LivePin>>,
         member_survives: bool,
         outcome: &mut Outcome,
@@ -947,7 +1177,7 @@ impl<'a> Rule<'a> {
         let local = views
             .store(repo.vcs.as_ref(), &repo.dir)
             .map(|view| view.resolved_tip(&self.branch_name))?;
-        let cut_off = self.cut_off(views, 0, unconfirmed)?;
+        let cut_off = self.cut_off(views, repo, unconfirmed)?;
         if !cut_off.is_empty() {
             if local.is_some() {
                 self.survives(repo, Reason::Unconfirmed, cut_off, outcome);
@@ -962,22 +1192,34 @@ impl<'a> Rule<'a> {
             self.survives(
                 repo,
                 Reason::Members,
-                vec!["a member branch that belongs to it survives".to_owned()],
+                vec![A_MEMBERS_STAYS.to_owned()],
                 outcome,
             );
             return Ok(());
         }
-        if let Some(open) = self.open_head(views, repo)? {
-            self.survives(repo, Reason::OpenHead, open, outcome);
-            if repo.member.is_none() && self.w_record_mode == Some(Mode::Declared) {
-                if let Some(survivor) = outcome.survivors.last_mut() {
-                    survivor.choices = self.retire_choices(repo);
-                }
-            }
-            return Ok(());
-        }
-        self.delete_local(views, repo, &local, outcome)?;
+        self.delete_projects(views, repo, &local, outcome)?;
         Ok(())
+    }
+
+    /// [`Rule::delete_local`] of the project's branch, unless its published
+    /// copy is an open head.
+    fn delete_projects(
+        &self,
+        views: &crate::views::Views,
+        repo: &Repo,
+        local: &ResolvedRevisionId,
+        outcome: &mut Outcome,
+    ) -> anyhow::Result<bool> {
+        let Some(open) = self.open_head(views, repo)? else {
+            return self.delete_local(views, repo, local, outcome);
+        };
+        self.survives(repo, Reason::OpenHead, open, outcome);
+        if self.w_record_mode == Some(Mode::Declared) {
+            if let Some(survivor) = outcome.survivors.last_mut() {
+                survivor.choices = self.retire_choices(repo);
+            }
+        }
+        Ok(true)
     }
 
     /// Delete the local branch when it has landed, or when
@@ -1188,20 +1430,7 @@ impl<'a> Rule<'a> {
         let reached = (flags.landed && landed.is_some())
             || (named && self.request.discard_unlanded.is_some());
         if !reached {
-            let standing = match landed {
-                Some(_) => PublishedStanding::Landed,
-                None if self.carries_every_change(views, repo, &pushed, &onto) => {
-                    PublishedStanding::Equivalent
-                }
-                None => PublishedStanding::Unlanded,
-            };
-            outcome.published.push(Published {
-                path: repo.label(),
-                branch: self.branch_name.to_string(),
-                remote: pushed.remote.to_string(),
-                lands_into: self.request.target.to_string(),
-                standing,
-            });
+            self.is_left_at_its_remote(views, repo, &pushed, &onto, landed.is_some(), outcome);
             return Ok(false);
         }
         if let Some(member) = &repo.member {
@@ -1226,6 +1455,18 @@ impl<'a> Rule<'a> {
                 return Ok(true);
             }
         }
+        self.destroy_at_its_remote(views, repo, landed, site, outcome)
+    }
+
+    /// Whether it stays there.
+    fn destroy_at_its_remote(
+        &self,
+        views: &crate::views::Views,
+        repo: &Repo,
+        landed: Option<DestroyProof>,
+        site: Site,
+        outcome: &mut Outcome,
+    ) -> anyhow::Result<bool> {
         let proof = match (landed, self.request.discard_unlanded) {
             (Some(proof), _) => proof,
             (None, Some(consent)) => DestroyProof::backed_up(
@@ -1238,6 +1479,31 @@ impl<'a> Rule<'a> {
             (None, None) => return Ok(false),
         };
         Ok(!self.destroy(views, repo, proof, site, outcome)?)
+    }
+
+    fn is_left_at_its_remote(
+        &self,
+        views: &crate::views::Views,
+        repo: &Repo,
+        pushed: &RemoteTip,
+        onto: &[NamedTip],
+        has_landed: bool,
+        outcome: &mut Outcome,
+    ) {
+        let standing = match has_landed {
+            true => PublishedStanding::Landed,
+            false if self.carries_every_change(views, repo, pushed, onto) => {
+                PublishedStanding::Equivalent
+            }
+            false => PublishedStanding::Unlanded,
+        };
+        outcome.published.push(Published {
+            path: repo.label(),
+            branch: self.branch_name.to_string(),
+            remote: pushed.remote.to_string(),
+            lands_into: self.request.target.to_string(),
+            standing,
+        });
     }
 
     /// Whether a branch of `onto` carries every change the published copy

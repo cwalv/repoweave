@@ -101,7 +101,7 @@ To throw away a workweave without landing its changes:
 rwv workweave delete payments
 ```
 
-Deletion refuses if any checkout in the workweave, a manifest member or not, has uncommitted changes, or a detached HEAD holding commits no branch reaches; pass `--discard-uncommitted` and/or `--discard-unlanded` to confirm discarding that work. It refuses too while a submodule or a clone inside a checkout holds commits or edits no remote has; `--discard-unpublished` lets those go for good. A branch of the workweave whose commits have not landed on the branch it lands into is not a refusal: the workweave is removed, the branch stays, and the exit status is `3` (see [`rwv branch delete`](../reference/cli.md#rwv-branch)).
+Deletion refuses if any checkout in the workweave, a manifest member or not, has uncommitted changes, or a detached HEAD holding commits no branch reaches; pass `--discard-uncommitted` and/or `--discard-unlanded` to confirm discarding that work. It refuses too while a submodule or a clone inside holds commits or edits no remote has, for which `--discard-unpublished` lets those go for good, and over files at the workweave's root that nothing declares disposable, which `--discard-unrecognized` removes. Ignored files in a checkout go with it, counted and named. A branch of the workweave whose commits have not landed on the branch it lands into is not a refusal: the workweave is removed, the branch stays, and the exit status is `3` (see [`rwv branch delete`](../reference/cli.md#rwv-branch)).
 
 ## Related
 

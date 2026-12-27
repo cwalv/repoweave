@@ -98,22 +98,22 @@ To keep no lock, add `common --lockfile_mode=off` to the `.bazelrc`.
 
 ## Retire a workweave that has built
 
-A build leaves `MODULE.bazel.lock` and the `.bazel-*` links at the workweave's root. rwv did not make them, so `rwv land --retire` lands the work and then stops with `unrecognized-root-entries`, naming each entry; nothing in the workweave is removed. Stop the workweave's Bazel server and finish the retire from its root:
+A build leaves `MODULE.bazel.lock` and the `.bazel-*` links at the workweave's root. The links go with the workweave, each named with where it led. The lock is a file rwv did not make, so `rwv land --retire` lands the work and leaves the workweave in place, naming the file, with exit status 3. Stop the workweave's Bazel server at its root, then delete the workweave from the weave root:
 
 ```bash
 bazel shutdown
-rwv land --continue --discard-unrecognized
+rwv workweave delete feature --discard-unrecognized
 ```
 
 The retire removes the `.bazel-*` links, not what they reach: Bazel's output tree is left as it was. The overlay's `_` in a workweave reaches that workweave's own member, which the retire removes as it removes every checkout of a workweave whose work has landed; the member in the weave root and in every other workweave is untouched.
 
-To retire without the flag, declare the names every workweave shares, once, from the weave root:
+To retire without the flag, declare the lock, once, from the weave root:
 
 ```bash
-rwv workweave set-disposable MODULE.bazel.lock .bazel-bin .bazel-out .bazel-testlogs
+rwv workweave set-disposable MODULE.bazel.lock
 ```
 
-The list holds exact paths, not patterns. The link to Bazel's execution root is named after the checkout's directory (`.bazel-edge--feature` in workweave `feature`), so the retire still stops on that one: delete it and run `rwv land --continue`, or finish with `--discard-unrecognized` as above.
+The list holds exact paths, not patterns.
 
 ## Members that already use Bazel
 

@@ -11,9 +11,10 @@ When a verb removes a checkout, it may remove an object store with it: the
 primary's clone of a member is the store every workweave's checkout is linked
 into, and a checkout can hold stores nested inside it (git: submodule clones, and any repository somebody made in its files).
 Everything such a store holds that no remote has is gone once it is removed.
-This page is the contract for the judgment that stands in front of every
-removal, in `src/sync.rs` (`plan_checkout_removal`, `RemovalRun::judged`)
-and its callers.
+This page is the contract for the judgment that stands in front of the
+removal of one checkout, in `src/sync.rs` (`plan_checkout_removal`,
+`RemovalRun::judged`) and its callers, and says at its end how a whole
+workweave's removal is judged.
 
 ## What the judgment asks
 
@@ -40,29 +41,20 @@ whether or not the submodule file describes it, each other repository in the
 checkout's files (`src/git/nested.rs` walks them, ignored directories included, and
 leaves out a bare one the checkout tracks as files of its own), then each repository under
 the checkout's `modules` directory and each found store's, and where the checkout is
-its own store, each linked worktree's. A checkout that no longer stands has no
-index to read: a workweave whose directory is gone is judged by the stores its
-store keeps for its record (`NestedCheckouts::kept_for`, git: every repository
-under the `modules` directory of the worktree registration), which go with the
-record. Each is listed with what of it goes (`NestedGoes`): the store; the store, holding
+its own store, each linked worktree's. Each is listed with what of it goes (`NestedGoes`): the store; the store, holding
 only what it fetched; the working tree alone, for a linked worktree and a checkout whose
 store lies outside, whose edits and detached HEAD are asked for; or nothing readable, with
 git's reason. Git reads past a repository it cannot read to the one around it, so an answer
 counts only where git's root is the directory asked about. A clone jj made without `.git`
 beside its files is listed by its store below `.jj`, with the files no commit under
 `refs/jj/keep/` holds as they stand: jj takes edits in only when it next runs. That is read
-through a scratch index and object directory, and jj is not run. A store whose backend makes no nested checkouts has none to list. A `sync::Leaving` made for it lists its stores for that judgment, and the retire reads
-the branch the record has checked out through `StoreView::registration` in place
-of the workspace state that went with the directory.
+through a scratch index and object directory, and jj is not run. A store whose backend makes no nested checkouts has none to list.
 
 A workweave checkout that is itself a standalone store, with no primary-side
 clone to compare against, is refused (`clone-topology`, `RefusalKind::CloneTopology`) rather than removed:
 nothing has established that its objects exist anywhere else.
 
-Where a whole workweave goes, a full clone standing in the place of a linked checkout is
-listed as a store too (`NestedCheckouts::itself`), before those nested in it. No engine step
-removes it, as it goes with the directory, so the delete asks `vcs::refuse_over_nested` of it
-where it would remove a linked checkout. `rwv member remove --delete` leaves such a clone
+`rwv member remove --delete` leaves such a clone
 and refuses before it writes (`standalone-in-workweave`).
 
 ### The engine's own refusal
@@ -111,11 +103,8 @@ included, which the removal goes on to read again to delete it.
    many such clones, and an untouched one goes with no network. Its questions share one
    deadline (`CLONES_ANSWER_WITHIN`), at which `bracket::run_until` ends git with every process it started,
    and they never prompt. With `--discard-unpublished` it is not asked.
-   A full clone in the place of a linked checkout, which no record of a store leads to, is
-   listed in itself (`NestedStore::the_checkout_itself`), so its own store is judged as a nested one is.
    The run is listed first (`sync::RemovalRun`): each checkout it removes with its private
-   directory and its nested stores, and the workweave's directory. All of a delete or a
-   retire is one run, so that no remote counts which a later checkout takes along.
+   directory and its nested stores.
    `StoreOps::fetched_from` says where a remote would be fetched from: the url
    as the VCS rewrites it (git: `remote get-url`, so `insteadOf` of every config counts and a
    push url does not), a relative one read from where git reads it. For a directory of this
@@ -177,12 +166,6 @@ included, which the removal goes on to read again to delete it.
 
 No remote is asked where the removal removes no store.
 
-`--discard-unpublished` is accepted only where a landing's retire stopped over
-what the stores it removes hold: with `--continue` of a `land`, and only when
-the op record's phase is `retire`. Anywhere else it refuses as
-`inapplicable-flag` (`RefusalKind::InapplicableFlag`); the retire's own stop
-lists what it would remove.
-
 ## Who runs it
 
 `RemovalCause` names the situation in a refusal and picks the rerun line:
@@ -191,8 +174,6 @@ lists what it would remove.
 |---|---|
 | `DroppedFromLock` | a replay or relock whose merged manifest drops a member (`prune_dropped_repo`), in a workweave alone; the prune follows every member merge, so an aborted op prunes nothing |
 | `RemoveDelete` | `rwv member remove --delete` |
-| `WorkweaveDelete` | `rwv workweave delete` (`judge_nested_stores`, each checkout of the workweave) |
-| `Retire` | `rwv land --retire`, and `delete_workweave_for_retire`, which carries the consent a `--continue` of the retire passes |
 
 Each runs the judgment before the manifest is written or any directory is
 removed, so a refused removal leaves the state as it was. A prune whose
@@ -232,6 +213,39 @@ A part that cannot be read is named as unread, and fails nothing.
   (`src/deletion.rs`), which judges branches, not stores.
 - A checkout the VCS can release without removing a store: its registration is
   released (`workweave::release_checkout`), and the store keeps everything.
+
+## A whole workweave
+
+`rwv workweave delete` and `rwv land --retire` ask one judge, `whose::judge`, about
+everything that goes at once. `Removal::planned` (`src/whose/removal.rs`) lists what goes:
+each checkout, whatever stands in its place, the records its clone keeps, the entries at the
+root, the branches and their settings. `Removal::facts` reads what the judge is to know about
+each, and `workweave::removal` (`src/workweave/removal.rs`) turns the verdicts into one of
+three ends: `settle` refuses with all that is held, having written nothing; what is `Keep` is
+kept as a restore point; what is `Named` is said once it has gone.
+
+- The repositories inside a checkout, in an entry of the root or standing in a checkout's
+  place are read with their own files and stores (`git::untouched`), at any depth. One whose
+  store only ever fetched, by the measure of step 0 above, and has no remote on this
+  machine, is asked about its files alone.
+- Every other one's commits are first read here. Those no remote-tracking branch settles are
+  asked for of the store's own remotes, then of the remotes of each other store that goes and
+  has the commit too, all under one deadline. A remote that answers with branches whose
+  commits are not here has them brought (`StoreOps::bring_commits`): objects alone, no ref,
+  tag or record of a fetch. Under `--discard-unpublished` no remote elsewhere is asked,
+  and its remote-tracking branches answer (`Holders::at_remote`).
+- `RemotesLeft` reads a remote on this machine as above.
+- What does not read is `Unknown`, which no flag lets go.
+- After remotes were asked, the entries of the root are read and judged again: they are the
+  one thing the engine does not look at itself.
+- The engine's own refusal stands behind it for every linked checkout, with what was judged
+  handed to `remove_checkout_letting_go`; for a full clone in one's place, which goes with
+  the directory, the delete asks it (`refuse_full_clone_since`).
+
+A landing asks before it moves anything (`judge_before_landing`), refuses what a person has
+to settle in a checkout first, and names what will leave the workweave standing. When it is
+done it asks again; a workweave that is held then is left, the operation ends, and the
+exit status is 3.
 
 ## Pins
 

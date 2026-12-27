@@ -37,7 +37,6 @@ mod history;
 mod integrate;
 pub(crate) use integrate::INTEGRATION_FILE;
 mod linked;
-pub(crate) use linked::record_of_gone;
 mod merge;
 mod nested;
 mod pick;
@@ -839,18 +838,6 @@ pub(crate) fn linked_clone_dir(repo: &Path) -> Option<PathBuf> {
 /// diagnosing a *deleted* store has nothing else left to go on.
 pub fn store_above_worktree_dir(git_dir: &Path) -> Option<PathBuf> {
     Some(git_dir.parent()?.parent()?.to_path_buf())
-}
-
-/// True when `checkout` is a linked worktree rather than a canonical store.
-///
-/// The test is git's own on-disk convention: a linked worktree's `.git` is a
-/// *file* holding a gitlink into `.git/worktrees/<name>`, where a canonical
-/// store's is a directory. `git worktree remove` refuses on the latter with
-/// "is a main working tree", so a caller that has to tell them apart is asking
-/// a question about git's layout and nothing else.
-pub(crate) fn is_linked_worktree(checkout: &Path) -> bool {
-    let dot_git = store_path_in(checkout);
-    dot_git.exists() && dot_git.is_file()
 }
 
 // ---------------------------------------------------------------------------
@@ -5068,12 +5055,6 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
 
     fn itself(&self, checkout: &Path) -> crate::vcs::NestedStore {
         nested::itself(checkout)
-    }
-
-    fn kept_for(&self, checkout: &Path) -> Result<Vec<crate::vcs::NestedStore>, VcsError> {
-        Ok(GitVcs::registration_dir(&self.run_in(), checkout)?
-            .map(nested::kept_beside)
-            .unwrap_or_default())
     }
 }
 

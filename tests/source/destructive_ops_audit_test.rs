@@ -335,6 +335,17 @@ const ALLOWLIST: &[Allowed] = &[
             needed: a link holds no work.",
     },
     Allowed {
+        file: "workweave/removal.rs",
+        pattern: "symlink::remove(",
+        count: 1,
+        callers: &[],
+        justification: "take_checkout: unlinks a link standing in a checkout's \
+            place as its workweave goes, where the judge's verdict on that link \
+            is Named and the settling before the first write read it again. \
+            symlink::remove unlinks the link itself, never following it, so what \
+            it leads to stays; the report names where it led.",
+    },
+    Allowed {
         file: "switch.rs",
         pattern: "remove_file",
         count: 1,

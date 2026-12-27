@@ -6,9 +6,7 @@
 //! starting states.
 
 use crate::check::UnparseableProjectKind;
-use crate::cli::consent::{
-    DiscardUnlandedConsent, DiscardUnpublishedConsent, DiscardUnrecognizedConsent,
-};
+use crate::cli::consent::DiscardUnpublishedConsent;
 use crate::diagnosis::{Report, State};
 use crate::left_clone::LeftClone;
 use crate::manifest::{
@@ -2220,12 +2218,6 @@ pub(crate) enum RemovalCause<'a> {
         listed: bool,
         given: GivenFlags<'a>,
     },
-    WorkweaveDelete(
-        &'a ProjectName,
-        &'a crate::manifest::WorkweaveName,
-        GivenFlags<'a>,
-    ),
-    Retire(GivenFlags<'a>),
 }
 
 /// The flags a removal was run with that waive one of its refusals.
@@ -2241,9 +2233,7 @@ impl<'a> RemovalCause<'a> {
     fn given(self) -> GivenFlags<'a> {
         match self {
             Self::DroppedFromLock => &[],
-            Self::RemoveDelete { given, .. }
-            | Self::WorkweaveDelete(_, _, given)
-            | Self::Retire(given) => given,
+            Self::RemoveDelete { given, .. } => given,
         }
     }
 
@@ -2252,26 +2242,14 @@ impl<'a> RemovalCause<'a> {
     /// brings back the refusal it waived.
     pub(crate) fn line(self, workspace: &Path, repo: &str, adding: &[&'static str]) -> String {
         let flags = crate::diagnosis::flags_after(&[self.given(), adding].concat());
-        match self {
-            Self::DroppedFromLock | Self::RemoveDelete { .. } => {
-                let line = format!("rwv member remove {repo} --delete{flags}");
-                crate::workspace::addressed(workspace, &crate::diagnosis::for_spelled_project(line))
-            }
-            Self::WorkweaveDelete(project, name, _) => {
-                crate::workweave::delete_line(workspace, project, name, &flags)
-            }
-            Self::Retire(_) => {
-                crate::workspace::rwv_line(workspace, &format!("land --continue{flags}"))
-            }
-        }
+        let line = format!("rwv member remove {repo} --delete{flags}");
+        crate::workspace::addressed(workspace, &crate::diagnosis::for_spelled_project(line))
     }
 
     fn releaser(self) -> crate::workweave::Releaser {
         match self {
             Self::DroppedFromLock => crate::workweave::Releaser::Prune,
-            Self::RemoveDelete { .. } | Self::WorkweaveDelete(..) | Self::Retire(_) => {
-                crate::workweave::Releaser::Remove
-            }
+            Self::RemoveDelete { .. } => crate::workweave::Releaser::Remove,
         }
     }
 
@@ -2279,10 +2257,6 @@ impl<'a> RemovalCause<'a> {
         match self {
             Self::DroppedFromLock => "dropped from lock".to_owned(),
             Self::RemoveDelete { .. } => "named for `rwv member remove --delete`".to_owned(),
-            Self::WorkweaveDelete(_, name, _) => {
-                format!("a checkout of workweave `{name}`, named for `rwv workweave delete`")
-            }
-            Self::Retire(_) => "a checkout of the workweave `rwv land --retire` removes".to_owned(),
         }
     }
 
@@ -2293,19 +2267,14 @@ impl<'a> RemovalCause<'a> {
         let line = self.line(workspace, repo, &[]);
         match self {
             Self::DroppedFromLock => format!("remove the checkout with `{line}`"),
-            Self::RemoveDelete { .. } | Self::WorkweaveDelete(..) => format!("re-run `{line}`"),
-            Self::Retire(_) => format!("`{line}` re-runs the retire check"),
+            Self::RemoveDelete { .. } => format!("re-run `{line}`"),
         }
     }
 
     fn then_rerun(self, first: &str, workspace: &Path, repo: &str) -> String {
         match self {
-            Self::DroppedFromLock | Self::Retire(_) => {
-                format!("{first}, then {}", self.rerun(workspace, repo))
-            }
-            Self::RemoveDelete { .. } | Self::WorkweaveDelete(..) => {
-                format!("{first} and {}", self.rerun(workspace, repo))
-            }
+            Self::DroppedFromLock => format!("{first}, then {}", self.rerun(workspace, repo)),
+            Self::RemoveDelete { .. } => format!("{first} and {}", self.rerun(workspace, repo)),
         }
     }
 
@@ -2313,16 +2282,6 @@ impl<'a> RemovalCause<'a> {
     /// hold.
     fn discarding(self, workspace: &Path, repo: &str) -> String {
         self.line(workspace, repo, &["--discard-unpublished"])
-    }
-
-    fn preface(self) -> &'static str {
-        match self {
-            Self::Retire(_) => {
-                "the landing has landed and the workweave was not deleted; `rwv abort` would \
-                 roll the landing back whole. "
-            }
-            Self::DroppedFromLock | Self::RemoveDelete { .. } | Self::WorkweaveDelete(..) => "",
-        }
     }
 
     fn when_unconfirmed(self, workspace: &Path, repo: &str) -> String {
@@ -2337,11 +2296,6 @@ impl<'a> RemovalCause<'a> {
                 "Run it again once the remote answers; or keep the clone: `{}`, without `--delete`, removes the member and leaves its clone on disk; \
                  or remove it with what no remote is confirmed to hold: `{discard}`",
                 crate::workspace::spelled_here(format!("rwv member remove {repo}"))
-            ),
-            Self::WorkweaveDelete(..) | Self::Retire(_) => format!(
-                "Once the remote answers, {}; or remove it with what no remote is confirmed to \
-                 hold: `{discard}`",
-                self.rerun(workspace, repo)
             ),
         }
     }
@@ -2825,54 +2779,6 @@ impl<'a> Leaving<'a> {
             stores,
         })
     }
-
-    /// A linked checkout of `home` at `dest` that no longer stands: the stores
-    /// `home` keeps for it go with its record.
-    pub(crate) fn gone(
-        vcs: &'a dyn Vcs,
-        views: &crate::views::Views,
-        home: &Path,
-        dest: &Path,
-        repo: &'a str,
-        by: Removing,
-    ) -> anyhow::Result<Self> {
-        let situation = by.cause.situation();
-        let kept = views
-            .store_handle(vcs, home)
-            .and_then(|handle| match handle.nested() {
-                Some(nested) => nested.kept_for(dest),
-                None => Ok(Vec::new()),
-            });
-        let kept = match (kept, by.discard) {
-            (Ok(kept), _) => kept,
-            (Err(e), Some(_)) => {
-                eprintln!(
-                    "rwv: {repo}: removing the record of {} with the stores kept for it, which \
-                     could not be listed: {e:#}",
-                    dest.display()
-                );
-                Vec::new()
-            }
-            (Err(e), None) => crate::refuse!(
-                RefusalKind::DroppedRepoHasUniqueCommits,
-                "{}{repo}: {situation}, but the stores kept for its checkout could not be listed \
-                 ({e:#}), so whether they hold what no remote has cannot be told; or remove it \
-                 with them: `{}`",
-                by.cause.preface(),
-                by.cause.discarding(by.workspace, repo)
-            ),
-        };
-        let store = views.store(vcs, home).ok();
-        let private_dir = store.and_then(|s| s.registration(dest)?.private_dir.clone());
-        Ok(Self {
-            vcs,
-            dest: dest.to_path_buf(),
-            private_dir,
-            repo,
-            removed: StoresRemoved::Nested,
-            stores: kept.into_iter().map(RemovedStore::Nested).collect(),
-        })
-    }
 }
 
 /// Every checkout one run removes, listed before any of them is judged.
@@ -3173,9 +3079,8 @@ fn judge_stores(
     if clones_unasked {
         crate::refuse!(
             RefusalKind::RemotesUnconfirmed,
-            "{}{repo}: {situation}, but rwv could not ask every remote ({}), so it cannot tell \
+            "{repo}: {situation}, but rwv could not ask every remote ({}), so it cannot tell \
              whether they have what the last fetch does not account for:{all}{}{}",
-            cause.preface(),
             unanswered_lines(&unanswered),
             match nested.is_empty() {
                 true => ". ",
@@ -3191,10 +3096,9 @@ fn judge_stores(
         };
         crate::refuse!(
             RefusalKind::RemotesUnconfirmed,
-            "{}{repo}: {situation}, but what its remotes hold could not be confirmed ({}), so \
+            "{repo}: {situation}, but what its remotes hold could not be confirmed ({}), so \
              whether {whose} what no remote has cannot be told; against its remotes as last \
              fetched, it holds{all}{}{}",
-            cause.preface(),
             unanswered_lines(&unanswered),
             match nested.is_empty() {
                 true => ". ",
@@ -3228,8 +3132,7 @@ fn judge_stores(
     };
     crate::refuse!(
         RefusalKind::DroppedRepoHasUniqueCommits,
-        "{}{repo}: {situation}, but {}{separator}removing {} removes all of it. {}; or {}: `{}`",
-        cause.preface(),
+        "{repo}: {situation}, but {}{separator}removing {} removes all of it. {}; or {}: `{}`",
         goes.join("; and "),
         match removed {
             StoresRemoved::OwnAndNested => "the clone",
@@ -3535,6 +3438,7 @@ fn stores_removed_with(
         Err(VcsError::Failed { ran: false, .. }) => {
             crate::workweave::open_for_removal(
                 dest,
+                crate::workweave::Opened::ToEmpty,
                 &format!("the checkout of {repo}"),
                 &cause.line(workspace, repo, &[]),
             )?;
@@ -3554,30 +3458,15 @@ fn stores_removed_with(
         }
         (Err(e), None) => crate::refuse!(
             RefusalKind::DroppedRepoHasUniqueCommits,
-            "{}{repo}: {situation}, but the stores nested inside its checkout could not be \
+            "{repo}: {situation}, but the stores nested inside its checkout could not be \
              listed ({e:#}), so whether they hold what no remote has cannot be told; or remove it \
              with them: `{}`",
-            cause.preface(),
             cause.discarding(workspace, repo)
         ),
     };
     let own = (removed == StoresRemoved::OwnAndNested).then_some(RemovedStore::Own);
-    // A removal of one member leaves a full clone standing where its linked
-    // checkout is registered.
-    let takes_the_whole_workweave = matches!(
-        cause,
-        RemovalCause::WorkweaveDelete(..) | RemovalCause::Retire(_)
-    );
-    let itself = || {
-        let store = views.store_handle(vcs, dest).ok()?;
-        Some(store.nested()?.itself(dest))
-    };
-    let in_place_of_a_linked_one = (takes_the_whole_workweave && is_full_clone(vcs, views, dest))
-        .then(|| itself().unwrap_or_else(NestedStore::the_checkout_itself))
-        .map(RemovedStore::Nested);
     Ok(own
         .into_iter()
-        .chain(in_place_of_a_linked_one)
         .chain(nested.into_iter().map(RemovedStore::Nested))
         .collect())
 }
@@ -3608,7 +3497,6 @@ fn publishing(
     let listed = match cause {
         RemovalCause::DroppedFromLock => false,
         RemovalCause::RemoveDelete { listed, .. } => listed,
-        RemovalCause::WorkweaveDelete(..) | RemovalCause::Retire(_) => true,
     };
     if listed {
         return Publishing::RwvPush;
@@ -3881,7 +3769,7 @@ pub struct OpCoordinates {
 
 /// Witness that `--retire` deleted a workweave.
 ///
-/// Produced by the delete's own return in `retire_workweave_after_landing`
+/// Produced by the delete's own return in `run_retire`
 /// and nowhere else, so a `retired` claim cannot be assembled from the flags
 /// the operator passed.
 pub struct RetiredWorkweave {
@@ -4072,9 +3960,6 @@ struct OpContext<'a> {
     /// Set when retire removed the workweave and the deletion rule kept
     /// branches of it.
     retire_left: std::sync::atomic::AtomicBool,
-    discard_unlanded: Option<DiscardUnlandedConsent>,
-    discard_unpublished: Option<DiscardUnpublishedConsent>,
-    discard_unrecognized: Option<DiscardUnrecognizedConsent>,
     jobs: usize,
     handler: &'a dyn OutputHandler,
     /// The landing's claim on its target, held until the target's workspace
@@ -4417,16 +4302,6 @@ pub enum SyncRequest {
         /// The repos `--allow-member-change` names, added to the consent the
         /// op recorded at its start.
         allow_member_change: Vec<RepoOperand>,
-        /// Consent to the retire removing a workweave whose detached HEAD
-        /// holds commits no branch reaches, or a branch that has not landed,
-        /// after a restore point, for this run.
-        discard_unlanded: Option<DiscardUnlandedConsent>,
-        /// Consent to the retire removing stores with what no remote is
-        /// confirmed to hold, for this run.
-        discard_unpublished: Option<DiscardUnpublishedConsent>,
-        /// Consent to the retire removing the entries of the workweave's
-        /// root that nothing declares disposable, for this run.
-        discard_unrecognized: Option<DiscardUnrecognizedConsent>,
     },
 }
 
@@ -4452,39 +4327,7 @@ fn run_machine(
     request: SyncRequest,
     handler: &dyn OutputHandler,
 ) -> anyhow::Result<()> {
-    let (discard_unlanded, discard_unpublished, discard_unrecognized) = match &request {
-        SyncRequest::Continue {
-            discard_unlanded,
-            discard_unpublished,
-            discard_unrecognized,
-            op,
-            ..
-        } => {
-            for (flag, given) in [
-                ("--discard-unlanded", discard_unlanded.is_some()),
-                ("--discard-unpublished", discard_unpublished.is_some()),
-                ("--discard-unrecognized", discard_unrecognized.is_some()),
-            ] {
-                if given && op.record.phase != op_state::OpPhase::Retire {
-                    crate::refuse!(
-                        RefusalKind::InapplicableFlag,
-                        "`{flag}` applies only where this landing's retire stopped over what \
-                         it consents to, which that stop lists; this landing is mid `{}`, and \
-                         `{}` resumes it",
-                        op.record.phase,
-                        op_state::resume_command(op_state::OpVerb::Land)
-                    );
-                }
-            }
-            (
-                *discard_unlanded,
-                *discard_unpublished,
-                *discard_unrecognized,
-            )
-        }
-        SyncRequest::Fresh { .. } => (None, None, None),
-    };
-    let mut ctx = match request {
+    let ctx = match request {
         SyncRequest::Fresh {
             landing,
             history,
@@ -4530,9 +4373,6 @@ fn run_machine(
             handler,
         )?,
     };
-    ctx.discard_unlanded = discard_unlanded;
-    ctx.discard_unpublished = discard_unpublished;
-    ctx.discard_unrecognized = discard_unrecognized;
 
     // Reported before the first phase, so a run that fails partway still
     // describes the op it was running rather than the arguments it was
@@ -4609,7 +4449,7 @@ fn drive(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                     let moved = source_moved(ctx);
                     align_after_landing(ctx, &ctx.cwd_ctx, moved.as_deref());
                 }
-                if ctx.verb == op_state::OpVerb::Land && !ctx.retire {
+                if ctx.verb == op_state::OpVerb::Land && source_stays(ctx) {
                     record_landed_took_in(ctx)?;
                 }
                 ctx.handler.record_complete();
@@ -5250,15 +5090,10 @@ fn run_preconditions_after_acquire(
         Some(&mut *drifted),
     );
     hold(read, &mut report);
+    let mut will_hold = Vec::new();
     if retire {
-        let read = judge_retiring_checkouts(
-            views,
-            project_vcs,
-            cwd_ctx,
-            &cwd_project.manifest,
-            drifted,
-            &mut report,
-        );
+        let read = judge_retiring_checkouts(views, cwd_ctx, drifted, &mut report);
+        let read = read.map(|labels| will_hold = labels);
         hold(read, &mut report);
     }
     let primary = cwd_ctx.primary_path();
@@ -5529,6 +5364,12 @@ fn run_preconditions_after_acquire(
         }
     }
 
+    if !will_hold.is_empty() {
+        eprintln!(
+            "rwv land: the workweave will stay when the landing is done, for what stands in {}",
+            crate::vcs::first_few(&will_hold)
+        );
+    }
     Ok(PreconditionOutcome {
         snapshot,
         cwd_project,
@@ -6258,9 +6099,6 @@ fn guard_and_mark<'a>(
         retire,
         started_as,
         retire_left: std::sync::atomic::AtomicBool::new(false),
-        discard_unlanded: None,
-        discard_unpublished: None,
-        discard_unrecognized: None,
         jobs,
         handler,
         project_vcs,
@@ -6599,9 +6437,6 @@ fn load_continuing_context<'a>(
         retire: record.retire,
         started_as,
         retire_left: std::sync::atomic::AtomicBool::new(false),
-        discard_unlanded: None,
-        discard_unpublished: None,
-        discard_unrecognized: None,
         jobs: 1,
         handler,
         project_vcs,
@@ -7021,54 +6856,40 @@ fn target_moved_line(
 // Pre-loop helpers (precondition checks used by guard_and_mark)
 // ---------------------------------------------------------------------------
 
-/// What retiring the source workweave refuses beyond its edits: untracked
-/// files and commits no branch holds, in every checkout `report` has not
-/// judged already.
+/// What retiring the source workweave refuses beyond its edits, in every
+/// checkout `report` or `drifted` has not judged already; and what else will
+/// hold it, once the landing is done.
 pub(crate) fn judge_retiring_checkouts(
     views: &crate::views::Views,
-    project_vcs: &dyn Vcs,
     cwd_ctx: &WorkspaceContext,
-    manifest: &Manifest,
     drifted: &[DriftedCheckout],
     report: &mut Report,
-) -> anyhow::Result<()> {
-    let Checkout::Workweave { dir, project, .. } = &cwd_ctx.checkout else {
-        return Ok(());
+) -> anyhow::Result<Vec<String>> {
+    let Checkout::Workweave {
+        dir, name, project, ..
+    } = &cwd_ctx.checkout
+    else {
+        return Ok(Vec::new());
     };
-    let mut dirty = Report::default();
-    let read = crate::workweave::judge_dirty_checkouts(
-        project_vcs,
+    let is_edited =
+        |found: &&Uncommitted| found.at().elsewhere.is_none() && !found.edits().is_empty();
+    let edited = drifted.iter().map(|d| &d.found).filter(is_edited);
+    let removing = crate::workweave::removal::Removing {
         views,
-        dir.as_path(),
+        primary: cwd_ctx.primary_path(),
         project,
-        manifest,
-        None,
-        &mut dirty,
-    );
-    let project_repo = project_rel_path(project);
-    let mut added = false;
-    for line in dirty.lines() {
-        let judged = report.lines().iter().any(|l| l.repo() == line.repo())
-            || drifted.iter().map(|d| &d.found).any(|found| {
-                found.at().elsewhere.is_none()
-                    && found.at().repo == line.repo()
-                    && !found.edits().is_empty()
-            });
-        if !judged && line.repo() != project_repo {
-            report.add(line.clone());
-            added = true;
-        }
-    }
-    if added {
-        report.note(format!(
-            "--retire: {RETIRE_DIRTY_WAY_OUT}, then run the landing again"
-        ));
-    }
-    let at = (cwd_ctx.primary_path(), dir.as_path());
-    read.and(crate::workweave::refuse_gone(at, project, manifest, false))
+        name: name.require(dir.as_path(), project)?,
+        dir: dir.as_path(),
+        discards: crate::workweave::removal::Discards::default(),
+        remote_deletes: &crate::deletion::RemoteDeletes::default(),
+        deleter: crate::workweave::removal::Deleter::Landing,
+    };
+    let edited: Vec<&str> = edited.map(|found| found.at().repo.as_str()).collect();
+    crate::workweave::removal::judge_before_landing(&removing, &edited, report)
 }
 
-const RETIRE_DIRTY_WAY_OUT: &str = "generated output a repo should never hold goes in that \
+pub(crate) const RETIRE_DIRTY_WAY_OUT: &str =
+    "generated output a repo should never hold goes in that \
     repo's `.gitignore`, and work to keep is committed";
 
 /// land dirty-target preflight: refuse if a repo of the target workspace that
@@ -10259,7 +10080,14 @@ fn unjournal(ctx: &OpContext<'_>, key: &RepoKey) -> anyhow::Result<()> {
 /// Whether the landing's source aligns once the landing ends: it does unless
 /// a retire removed it.
 fn source_aligns(ctx: &OpContext<'_>) -> bool {
-    ctx.verb == op_state::OpVerb::Land && (ctx.switches_primary.is_some() || !ctx.retire)
+    ctx.verb == op_state::OpVerb::Land && (ctx.switches_primary.is_some() || source_stays(ctx))
+}
+
+/// Whether the workweave the landing came from stands when it ends.
+fn source_stays(ctx: &OpContext<'_>) -> bool {
+    !ctx.retire
+        || matches!(ctx.cwd_ctx.checkout, Checkout::Workweave { .. })
+            && ctx.cwd_workspace_dir.exists()
 }
 
 /// Align the workspace `ctx` names to the branch the landing left it on.
@@ -10365,14 +10193,12 @@ fn align_after_landing(op: &OpContext<'_>, ctx: &WorkspaceContext, moved: Option
 // Phase: retire (--retire only)
 // ---------------------------------------------------------------------------
 //
-// Retire runs the merged-check (manifest repo tips equal on both sides) and
-// dirty-check, then calls `delete_workweave`. A failure from any of these
-// propagates as an error from `run_retire`, which keeps the op record at
-// phase=retire (cleanup never runs on error, per the driver invariant).
+// A failure of the removal propagates as an error from `run_retire`, which
+// keeps the op record at phase=retire (cleanup never runs on error, per the
+// driver invariant).
 //
-// Re-entry rule: both the merged-check and dirty-check are read-only; the
-// workweave removal itself is idempotent (a missing workweave dir is a no-op
-// in delete_workweave). So re-entering retire after a prior failure is safe.
+// Re-entry rule: the removal judges before it writes and goes on from what a
+// cut one left, so re-entering retire after a prior failure is safe.
 //
 // Abort from phase=retire: run_abort scans the target workspace for repos with
 // op-id savepoints and restores them to their pre-op state. Target savepoints
@@ -10423,42 +10249,39 @@ fn run_retire(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                 name.require(dir.as_path(), project)?,
                 landed_into(ctx, project)?,
             );
-            let retire = || {
-                retire_workweave_after_landing(
-                    views,
-                    ctx.project_vcs.as_ref(),
-                    &ctx.cwd_ctx,
-                    dir.as_path(),
-                    name,
-                    project,
-                    &ctx.cwd_project_dir,
-                    target.clone(),
-                    ctx.discard_unlanded,
-                    ctx.discard_unpublished,
-                    ctx.discard_unrecognized,
-                    || release_records(views, ctx),
-                )
+            let remote_deletes = crate::deletion::RemoteDeletes::default();
+            let primary = ctx.cwd_ctx.primary_path();
+            let dir = dir.as_path();
+            let settled = crate::workweave::retiring(
+                views,
+                primary,
+                project,
+                name,
+                dir,
+                &remote_deletes,
+                target,
+            )
+            .and_then(|removing| Ok((removing.settle()?, removing)));
+            let (settled, removing) = match settled {
+                Ok(settled) => settled,
+                Err(held) => {
+                    eprintln!(
+                        "rwv land: left: workweave {name} at {}, for the landing is done and what \
+                         stands in it is not taken away unasked:\n{held:#}",
+                        dir.display()
+                    );
+                    ctx.retire_left
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    return Ok(());
+                }
             };
-            #[cfg(feature = "test-pause")]
-            let retire = || {
-                let said = crate::whose::removal::Said {
-                    edits: false,
-                    commits: ctx.discard_unlanded.is_some(),
-                    repositories_inside: ctx.discard_unpublished.is_some(),
-                    entries: ctx.discard_unrecognized.is_some(),
-                };
-                crate::workweave::compared::a_workweave_into(
-                    ctx.cwd_ctx.primary_path(),
-                    project,
-                    dir.as_path(),
-                    Some(&target),
-                    &crate::deletion::RemoteDeletes::default(),
-                    said,
-                    retire,
-                    |retired| &retired.deletion,
-                )
+            release_records(views, ctx);
+            let retired = RetiredWorkweave {
+                name: name.clone(),
+                deletion: removing
+                    .take_away(settled)
+                    .context("--retire: the landing is done and the workweave was not deleted")?,
             };
-            let retired = retire()?;
             views.waited();
             eprintln!("retired workweave {}", retired.name().as_str());
             if emit_text {
@@ -10577,7 +10400,6 @@ fn retire_feature_in_primary(ctx: &OpContext<'_>) -> anyhow::Result<()> {
             target: target.clone(),
             discard_unlanded: None,
             remote_deletes: &remote_deletes,
-            leaving: None,
             verb: "land",
         };
         crate::deletion::Rule::open(views, request)?.apply(views)
@@ -10842,82 +10664,6 @@ fn drop_rebased_backups(ctx: &OpContext<'_>) {
         &owner.backends,
         kept.iter().filter(|k| !k.outlives_op),
     );
-}
-
-/// `rwv land --retire` post-land cleanup.
-///
-/// Verify that no worktree has uncommitted changes, then delete the
-/// workweave and apply the deletion rule to its branches. Bails (preserving
-/// the workweave) on dirt so the operator can fix and re-run; a branch that
-/// has not landed is kept by the rule and reported, not a refusal.
-///
-/// The [`RetiredWorkweave`] returned is the only evidence a retire happened:
-/// every path that does not reach the delete returns `Err`, and the primary
-/// weave never calls this at all.
-#[allow(clippy::too_many_arguments)]
-fn retire_workweave_after_landing(
-    views: &crate::views::Views,
-    project_vcs: &dyn Vcs,
-    ctx: &WorkspaceContext,
-    workweave_dir: &Path,
-    workweave_name: &WorkweaveName,
-    project: &crate::manifest::ProjectName,
-    cwd_project_dir: &Path,
-    landed_into: crate::records::BranchName,
-    discard_unlanded: Option<DiscardUnlandedConsent>,
-    discard_unpublished: Option<DiscardUnpublishedConsent>,
-    discard_unrecognized: Option<DiscardUnrecognizedConsent>,
-    before_delete: impl FnOnce(),
-) -> anyhow::Result<RetiredWorkweave> {
-    let given = given_flags(&[
-        ("--discard-unlanded", discard_unlanded.is_some()),
-        ("--discard-unpublished", discard_unpublished.is_some()),
-        ("--discard-unrecognized", discard_unrecognized.is_some()),
-    ]);
-    let resume = RemovalCause::Retire(&given).line(workweave_dir, "", &[]);
-
-    // Reload manifest post-Phase 3 so we see any repos newly added by sync.
-    let manifest_path = cwd_project_dir.join(Manifest::FILE_NAME);
-    let manifest =
-        Manifest::from_path(&manifest_path).context("--retire: failed to reload manifest")?;
-
-    // Reuse the shared dirty-path check. Any dirty worktree blocks retire.
-    let mut dirty = Report::default();
-    let read = crate::workweave::judge_dirty_checkouts(
-        project_vcs,
-        views,
-        workweave_dir,
-        project,
-        &manifest,
-        None,
-        &mut dirty,
-    )
-    .context("--retire: the landing is done and the workweave was not deleted");
-    dirty.note(format!(
-        "--retire: the landing is done and the workweave was not deleted; {RETIRE_DIRTY_WAY_OUT}, \
-         then `{resume}` re-runs the retire check; or {abort}",
-        abort = op_state::ABORT_ROLLS_BACK,
-    ));
-    dirty.into_result_beside(read)?;
-
-    before_delete();
-    let deletion = crate::workweave::delete_workweave_for_retire(
-        views,
-        ctx.primary_path(),
-        project,
-        workweave_name,
-        workweave_dir,
-        landed_into,
-        discard_unlanded,
-        discard_unpublished,
-        discard_unrecognized,
-    )
-    .context("--retire: the landing is done and the workweave was not deleted")?;
-
-    Ok(RetiredWorkweave {
-        name: workweave_name.clone(),
-        deletion,
-    })
 }
 
 /// A conflict a composing merge or rebase stopped on, as the hint for it

@@ -1,0 +1,294 @@
+//! What a verb says of what [`judge`](super::judge) held, kept and named, in
+//! the words a person reads.
+
+use super::change::{CheckoutAt, PathAt};
+use super::facts::{GoneRecord, ListedBy, OwnInStore, WhyUnread};
+use super::{Doubt, Hold, Kept, Noted, Persons, Seen};
+use crate::vcs::{counted, first_few, CommitId, HeldAlone, HeldKind, StoppedKind};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// What could not be read, a line for each thing: where one read of it fails the
+/// others do.
+pub(crate) fn doubts(all: &[Doubt]) -> Option<String> {
+    let of = |doubt: &Doubt| match doubt {
+        Doubt::Unread(unread) => unread.of.clone(),
+        Doubt::NotListed(thing) => thing.to_string(),
+    };
+    let mut told = BTreeMap::new();
+    for one in all {
+        told.entry(of(one)).or_insert_with(|| doubt(one));
+    }
+    let lines: Vec<String> = told.into_values().collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+pub(crate) fn doubt(doubt: &Doubt) -> String {
+    match doubt {
+        Doubt::Unread(unread) => match &unread.why {
+            WhyUnread::CouldNotRead(why) => format!("{} could not be read: {why}", unread.of),
+            WhyUnread::NotAsked => format!("nobody looked at {}", unread.of),
+            WhyUnread::AskedWithout(thing) => {
+                format!("{} was read as if {thing} stayed", unread.of)
+            }
+        },
+        Doubt::NotListed(thing) => format!("nobody looked at {thing}"),
+    }
+}
+
+/// `at` as it is named from `base`.
+pub(crate) fn below(base: &Path, at: &Path) -> String {
+    let at = at.strip_prefix(base).unwrap_or(at);
+    let at = crate::path_spelling::weave_relative(at);
+    crate::workspace::shown(Path::new(&at))
+}
+
+fn path(base: &Path, at: &PathAt) -> String {
+    below(base, &at.checkout.0.join(&at.path))
+}
+
+fn commit(held: &HeldAlone, commit: &CommitId) -> String {
+    match held.kind {
+        HeldKind::CheckedOut => held.to_string(),
+        _ => format!("{held} ({})", commit.short()),
+    }
+}
+
+/// How many of each kind there are, and the first few.
+#[derive(Default)]
+struct Listed(BTreeMap<&'static str, Vec<String>>);
+
+impl Listed {
+    fn add(&mut self, kind: &'static str, name: String) {
+        self.0.entry(kind).or_default().push(name);
+    }
+
+    fn said(self) -> Vec<String> {
+        let one = |(kind, names): (&str, Vec<String>)| {
+            format!("{} ({})", counted(names.len(), kind), first_few(&names))
+        };
+        self.0.into_iter().map(one).collect()
+    }
+}
+
+const EDITED: &str = "edited file";
+const UNTRACKED: &str = "untracked file";
+/// Git was told to say nothing of it.
+const HIDDEN: &str = "edited file git is told not to look at";
+
+/// Each thing in `by`, in a few words, as it is named from `base`.
+pub(crate) fn holds(base: &Path, by: &[Hold]) -> Vec<String> {
+    let mut edits = Listed::default();
+    let mut said = Vec::new();
+    let mut unconfirmed: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for hold in by {
+        said.push(match hold {
+            Hold::Edit { at, seen } => {
+                let kind = match seen {
+                    Seen::Changed => EDITED,
+                    Seen::Untracked => UNTRACKED,
+                    Seen::Hidden => HIDDEN,
+                };
+                edits.add(kind, path(base, at));
+                continue;
+            }
+            Hold::Unsettled(at) => {
+                edits.add("file with both sides of a conflict", path(base, at));
+                continue;
+            }
+            Hold::Region(at) | Hold::Pin(at) => {
+                edits.add(EDITED, path(base, &at.file));
+                continue;
+            }
+            Hold::Commit(held, id) => commit(held, id),
+            Hold::Unconfirmed {
+                held,
+                commit: id,
+                no_answer,
+            } => {
+                let silent = no_answer.iter();
+                let silent = silent.map(|one| format!("{} ({})", one.remote, one.why));
+                let silent = silent.collect::<Vec<_>>().join(", ");
+                unconfirmed
+                    .entry(silent)
+                    .or_default()
+                    .push(commit(held, id));
+                continue;
+            }
+            Hold::Inside(at, by) => inside(base, at, by),
+            Hold::Stopped(kind) => format!("{} stopped in it", stopped(*kind)),
+            Hold::UsedByAnotherProcess => "another process is writing in it".to_owned(),
+            Hold::Locked { reason } if reason.is_empty() => "it is locked".to_owned(),
+            Hold::Locked { reason } => format!("it is locked: {reason}"),
+            Hold::StandsOnIt(at) => format!("the checkout {at} stands on it"),
+            Hold::BorrowsFromIt(at) => format!("the clone {} borrows from it", at.display()),
+            Hold::ListedBy(ListedBy::Project(project)) => format!("project {project} lists it"),
+            Hold::ListedBy(ListedBy::MayBe(project)) => {
+                format!("project {project} may list it, for its list does not read")
+            }
+            Hold::LinkedElsewhere { .. } | Hold::Clone(_) | Hold::Entry(..) => continue,
+            _ => "something only it has".to_owned(),
+        });
+    }
+    let mut all = edits.said();
+    all.extend(said);
+    all.extend(
+        unconfirmed.into_iter().map(|(silent, commits)| {
+            format!("{}, and no answer from {silent}", commits.join(", "))
+        }),
+    );
+    all
+}
+
+pub(crate) fn staged(record: &GoneRecord) -> String {
+    format!("marked for the next commit: {}", first_few(&record.staged))
+}
+
+/// What the record of a checkout holds whose files are gone.
+pub(crate) fn recorded(record: &GoneRecord) -> Vec<String> {
+    let commits = record
+        .commits
+        .iter()
+        .map(|id| format!("commit {}", id.short()));
+    let own = record
+        .own_refs
+        .iter()
+        .map(|(name, id)| format!("{name} ({})", id.short()));
+    let staged = (!record.staged.is_empty()).then(|| staged(record));
+    commits.chain(own).chain(staged).collect()
+}
+
+/// What only the repository `at` holds.
+pub(crate) fn inside(base: &Path, at: &CheckoutAt, by: &[Hold]) -> String {
+    format!("{}: {}", below(base, &at.0), holds(&at.0, by).join(", "))
+}
+
+fn stopped(kind: StoppedKind) -> &'static str {
+    match kind {
+        StoppedKind::Replay => "a rebase",
+        StoppedKind::Merge => "a merge",
+        StoppedKind::Copy => "a cherry-pick",
+        StoppedKind::Undo => "a revert",
+        StoppedKind::Search => "a bisect",
+        StoppedKind::Carry => "the carrying of edits onto a moved branch",
+        StoppedKind::Other => "a write of rwv's own",
+    }
+}
+
+fn persons<'a>(base: &Path, all: impl Iterator<Item = &'a Persons>) -> Vec<String> {
+    let mut edits = Listed::default();
+    let mut said = Vec::new();
+    for one in all {
+        match one {
+            Persons::Edit(at) => edits.add("edited or untracked file", path(base, at)),
+            Persons::StagedText(at) => edits.add("next-commit version", path(base, at)),
+            Persons::Ignored(at) => edits.add("ignored file", path(base, at)),
+            Persons::Commit(held, id) => said.push(commit(held, id)),
+            Persons::Branch(at) => said.push(at.to_string()),
+            Persons::RemoteTip(id) => said.push(format!("commit {}", id.short())),
+            Persons::Record(_) => said.push("what was marked for the next commit".to_owned()),
+        }
+    }
+    let mut all = edits.said();
+    all.extend(said);
+    all
+}
+
+/// What a restore point took in of the checkout at `base`.
+pub(crate) fn kept(base: &Path, kept: &[Kept]) -> Vec<String> {
+    let mut rwvs = Listed::default();
+    let mut own = Vec::new();
+    for kept in kept {
+        match kept {
+            Kept::GeneratedFile(at) => rwvs.add("generated file", path(base, at)),
+            Kept::Region(at) => rwvs.add("generated part", path(base, &at.file)),
+            Kept::Persons(one) => own.push(one),
+        }
+    }
+    let mut all = persons(base, own.into_iter());
+    all.extend(rwvs.said());
+    all
+}
+
+/// The lines that tell what goes with the folder at `base`, named `label`,
+/// and is kept nowhere. Read before it goes.
+pub(crate) fn goes(label: &str, base: &Path, named: &[Noted]) -> Vec<String> {
+    let mut ignored = Vec::new();
+    // Told ahead of the repository they were in.
+    let mut for_good = Vec::new();
+    let mut own = None;
+    let mut said = Vec::new();
+    let is_link = named.iter().any(|n| matches!(n, Noted::LinkGoes { .. }));
+    for noted in named {
+        match noted {
+            Noted::IgnoredGoes(at) => {
+                let file = at.checkout.0.join(&at.path);
+                let is_folder = file.is_dir() && !file.is_symlink();
+                let end = if is_folder { "/" } else { "" };
+                ignored.push((is_folder, format!("{}{end}", path(base, at))));
+            }
+            Noted::GoesForGood(one) => for_good.push(one),
+            Noted::CloneGoes(at) => {
+                let name = below(base, &at.0);
+                let the = match name == label {
+                    true => format!("{label}: the repository"),
+                    false => format!("{label}: the repository {name}"),
+                };
+                let lost = persons(&at.0, for_good.drain(..)).join(", ");
+                said.push(match lost.is_empty() {
+                    true => format!("{the} went"),
+                    false => format!("{the} went for good, with no restore point: {lost}"),
+                });
+                let own = own.take().map(|own| set_up(own).join(", "));
+                said.extend(own.map(|own| format!("{the} was set up with {own}")));
+            }
+            Noted::LinkGoes { to, .. } => said.push(format!(
+                "{label}: a link to {} stood there; the link went, and what it leads to stays",
+                to.display()
+            )),
+            Noted::OwnInStoreGoes(all) => own = Some(all),
+            Noted::CloneElsewhere(store) => said.push(format!(
+                "{label}: it was a checkout of the clone {store}, which still lists it"
+            )),
+            Noted::RecordGoes(_) if !is_link => said.push(format!(
+                "{label}: its folder was gone, and its clone's record of it went"
+            )),
+            _ => {}
+        }
+    }
+    ignored.sort();
+    if !ignored.is_empty() {
+        let names: Vec<String> = ignored.into_iter().map(|(_, name)| name).collect();
+        let (count, few) = (names.len(), first_few(&names));
+        said.insert(
+            0,
+            format!("{label}: {count} ignored went, kept nowhere: {few}"),
+        );
+    }
+    if let Some(own) = own {
+        said.push(format!(
+            "{label}: the clone was set up with {}",
+            set_up(own).join(", ")
+        ));
+    }
+    if !for_good.is_empty() {
+        let all = persons(base, for_good.into_iter()).join(", ");
+        said.push(format!(
+            "{label}: gone for good, with no restore point: {all}"
+        ));
+    }
+    said
+}
+
+fn set_up(own: &OwnInStore) -> Vec<String> {
+    let all = [
+        ("hook", &own.hooks),
+        ("setting", &own.config),
+        ("exclude line", &own.excludes),
+    ];
+    let one = |(kind, names): (&str, &Vec<String>)| {
+        (!names.is_empty())
+            .then(|| format!("{} ({})", counted(names.len(), kind), first_few(names)))
+    };
+    all.into_iter().filter_map(one).collect()
+}

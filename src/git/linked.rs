@@ -8,9 +8,10 @@ use super::bracket::{read_marker, Bracket, CheckoutHold, Intent, Marker, Standpo
 use super::{same_location, store_path_in, whole_state, GitVcs, WorktreeFiles};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    Backup, BackupSource, Birth, Born, Checkout, CheckoutFiles, CheckoutView, CommitId, Effect,
-    LinkedRecovered, On, Operation, RawRefName, RecordKey, RecoverHow, Refusal, Registered,
-    RegistrationPrune, RegistrationRepair, Removed, Repaired, ResolvedRevisionId, VcsError, Why,
+    Backup, BackupSource, Birth, Born, Checkout, CheckoutFiles, CheckoutView, CommitId, Edit,
+    EditKind, Effect, LinkedRecovered, On, Operation, RawRefName, RecordKey, RecoverHow, Refusal,
+    Registered, RegistrationPrune, RegistrationRepair, Removed, Repaired, ResolvedRevisionId,
+    RestorePointMark, VcsError, Why,
 };
 use crate::workweave::{outlasting_child_handles, remove_tree_outlasting_child_handles};
 use std::path::{Path, PathBuf};
@@ -371,6 +372,7 @@ pub(super) fn remove(
     c: Checkout,
     seen: &CheckoutView,
     nested: Vec<crate::vcs::NestedHolds>,
+    mark: Option<RestorePointMark>,
     step: Option<&RecordKey>,
 ) -> Result<Removed, VcsError> {
     let dir = c.dir().to_path_buf();
@@ -405,18 +407,26 @@ pub(super) fn remove(
     let kept = if nothing_to_keep {
         None
     } else {
-        let snapshot = whole_state::snapshot(&dir, &[])?;
-        if snapshot.is_clean(&dir, head.as_ref())? && !unreached {
+        let is_hidden = |edit: &&Edit| matches!(edit.kind, EditKind::NotCompared(_));
+        let hidden = now.edits.iter().filter(is_hidden);
+        let hidden: Vec<String> = hidden.map(|edit| edit.path.clone()).collect();
+        let snapshot = whole_state::snapshot_with(&dir, &[], &hidden)?;
+        let moved = crate::vcs::Untouched::branch_moved(
+            &GitVcs,
+            &crate::whose::change::CheckoutAt(dir.clone()),
+        )?;
+        let files_at = moved.files_go_along().or(head.as_ref());
+        if snapshot.is_clean(&dir, files_at)? && !unreached {
             None
         } else {
             let whole =
-                whole_state::commit(&dir, head.as_ref(), &snapshot, whole_state::Beside::Nothing)?;
+                whole_state::commit(&dir, files_at, &snapshot, whole_state::Beside::Nothing)?;
             let tip = ResolvedRevisionId::from(whole.commit.clone());
             Some(GitVcs::write_backup_ref(
                 &dir,
                 &source_of(branch.as_ref()),
                 &tip,
-                None,
+                mark.filter(|_| !unreached),
             )?)
         }
     };
@@ -756,21 +766,25 @@ pub(super) fn repair(run_in: &Path, repair: RegistrationRepair<'_>) -> Result<Re
     }
 }
 
+/// Keep what `store`'s record of `checkout`, whose folder is gone, has marked for
+/// the next commit, with the commit it stood on; `None` where there is no record.
+pub(super) fn keep_of_gone(store: &Path, checkout: &Path) -> Result<Option<Backup>, VcsError> {
+    let Some(record) = GitVcs::registration_dir(store, checkout)? else {
+        return Ok(None);
+    };
+    let snapshot = whole_state::snapshot_of_record(&record)?;
+    let source = source_of(branch_of(&record).as_ref());
+    let at = head_of(&record);
+    let nothing = whole_state::Beside::Nothing;
+    let kept =
+        whole_state::keep_whole_state(&record, &source, None, at.as_ref(), &snapshot, nothing);
+    kept.map(|(backup, _)| Some(backup))
+}
+
 fn link(git_dir: &Path, dir: &Path) -> Result<(), VcsError> {
     let link = store_path_in(dir);
     std::fs::write(&link, format!("gitdir: {}\n", git_dir.display()))
         .map_err(io(format!("failed to write {}", link.display())))
-}
-
-/// `store`'s record of `checkout`, whose directory is gone, where it has the files
-/// staged there and no create or remove of rwv's own stopped there.
-pub(crate) fn record_of_gone(store: &Path, checkout: &Path) -> Option<PathBuf> {
-    let record = GitVcs::registration_dir(store, checkout).ok()??;
-    let stopped = writes(&record.join("../..")).unwrap_or_default();
-    let files = ["ls-files", "--error-unmatch", "."];
-    let is_whole = stopped.iter().all(|w| !same_location(&w.dir, checkout))
-        && in_store(&record, &record.join("index"), &record, &files).is_ok();
-    is_whole.then_some(record)
 }
 
 /// Make `checkout`, whose directory is gone, again as `registration` records

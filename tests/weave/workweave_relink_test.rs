@@ -1075,8 +1075,11 @@ fn a_create_where_a_locked_record_of_a_gone_checkout_stands_names_the_unlock_alo
     let at = gone.to_string_lossy().into_owned();
     common::git_in(w.canonical(), &["worktree", "lock", &at]);
     std::fs::remove_dir_all(&w.workweave).unwrap();
-    rwv(&w.primary, &["workweave", "delete", "feat"]);
-
+    let project = w.primary.join("projects/demo");
+    common::git_in(&project, &["worktree", "prune"]);
+    for clone in [&project, &w.canonical()] {
+        common::git_in(clone, &["branch", "-D", BRANCH]);
+    }
     let create = ["workweave", "create", "feat"];
     let refused = run(&w.primary, &create);
     assert!(!refused.status.success());
@@ -1186,25 +1189,39 @@ fn a_landed_workweave_whose_checkouts_folder_is_gone_stays_until_it_is_back() {
     stage(&w.checkout(), "new", "staged\n");
     std::fs::remove_dir_all(w.checkout()).unwrap();
 
-    let said = refused(&w.workweave, &["land", "--continue"], MEMBER);
+    let said = refused(&w.primary, &DELETE, MEMBER);
 
     assert_eq!(head(&w.canonical()), tip, "the landing is done");
-    by_git(&said, &w.canonical(), &w.checkout());
-    let judged = text(&run(&w.workweave, &["land", "--continue"]));
+    assert_names(&said, &[" update`"]);
+    rwv(&w.workweave, &["update"]);
+    let judged = text(&run(&w.primary, &DELETE));
     assert!(judged.contains("edits dirty"), "{judged}");
     common::git_in(w.checkout(), &["rm", "--quiet", "--force", "new"]);
-    rwv(&w.workweave, &["land", "--continue"]);
+    rwv(&w.primary, &DELETE);
     assert!(!w.workweave.exists());
 }
 
 #[test]
-fn a_delete_goes_on_over_a_gone_checkout_whose_record_gives_nothing_back() {
+fn a_record_of_a_gone_checkout_that_does_not_read_holds_a_delete_and_goes_by_the_line_printed() {
     for place in [MEMBER, "projects/demo"] {
         let w = Weave::new();
         let gone = w.workweave.join(place);
         let record = common::git_in(&gone, &["rev-parse", "--absolute-git-dir"]);
         std::fs::remove_dir_all(&gone).unwrap();
         std::fs::write(Path::new(record.trim()).join("index"), "broken\n").unwrap();
+        let out = run(
+            &w.primary,
+            &[&DELETE[..], &["--discard-uncommitted"]].concat(),
+        );
+        let said = text(&out);
+        assert!(!out.status.success() && w.workweave.exists(), "{said}");
+        assert!(said.contains("could not be read"), "{said}");
+        let mut lines = said.split('`').skip(1).step_by(2);
+        let line = lines.find(|line| line.contains(" worktree remove "));
+        let line = line.unwrap_or_else(|| panic!("{said}"));
+        assert!(line.contains(&*w.primary.join(place).to_string_lossy()));
+        let ran = common::run_advised(line, &w.primary);
+        assert!(ran.status.success(), "`{line}`: {}", text(&ran));
         rwv(&w.primary, &DELETE);
         assert!(!w.workweave.exists());
     }

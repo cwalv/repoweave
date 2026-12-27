@@ -107,9 +107,14 @@ claim tokens). That privacy is why `src/main.rs` stays empty.
 `workweave delete` and `land --retire`; none decides one itself. What belongs
 to a weave branch `W` is the project branch `W` and, in each member `W`'s
 `rwv.toml` lists, the branch named `W` that no live weave branch declares.
-`Rule::open` reads what belongs and refuses what the rule cannot judge (the
-branch is missing, its target has no record that reads, something lands into
-it, a workspace holds it, a landing claim names it); `Rule::apply` judges each.
+For `branch delete`, `Rule::open` reads what belongs and refuses what the rule
+cannot judge (the branch is missing, its target has no record that reads,
+something lands into it, a workspace holds it, a landing claim names it), and
+`Rule::apply` judges each. A removed workweave's branches are judged by `judge`
+with everything else that goes ([`store-removal.md`](./store-removal.md)):
+`Rule::over` refuses a claim and a flag that makes no sense, and `Rule::take`
+carries the verdicts out. There a branch something lands into, or another
+checkout holds, survives too.
 A branch that belongs is **deleted** when:
 
 1. every commit on it is reached by the branch it lands into or that branch's
@@ -122,8 +127,8 @@ A branch that belongs is **deleted** when:
    none of its member branches survive.
 
 Otherwise it **survives** with a `Reason`: `Unlanded`, `Pinned`, `OpenHead`,
-`Members` or `Unconfirmed` (a remote it has a copy on could not be fetched, or
-did not take the delete). A push branch is deleted only with `--delete-remote`
+`Members`, `Dependents`, `CheckedOut`, `Unread` or `Unconfirmed` (a remote it has
+a copy on could not be fetched, or did not take the delete). A push branch is deleted only with `--delete-remote`
 (landed ones) or `--delete-remote-unlanded <repo>` (named, leased, with a
 backup). A declared branch is never destroyed by rwv: `protected` lists the
 live branches declaring it. The record of a deleted branch goes by the drop rule

@@ -633,13 +633,18 @@ fn a_retire_whose_records_come_to_disagree_mid_op_deletes_nothing() {
     unlist(&main, &ww);
     let out = held.release();
 
-    common::cli::refused(&out, repoweave::refusal::RefusalKind::StaleRegistryEntry);
+    let said = common::cli::describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(
+        said.contains("the index and the checkout relation disagree"),
+        "{said}"
+    );
     assert!(ww.root.exists(), "the retire deleted nothing");
 }
 
 /// A checkout the manifest does not name that is its own store, holding
-/// commits no remote has, cannot be retired over: nothing a restore point written
-/// there could keep would survive the directory.
+/// commits no remote has, leaves its workweave once the landing is done: nothing
+/// a restore point written there could keep would survive the directory.
 #[test]
 fn retire_refuses_a_stranded_standalone_checkout() {
     let tmp = common::tempdir().unwrap();
@@ -650,12 +655,11 @@ fn retire_refuses_a_stranded_standalone_checkout() {
     let out = retire_into(&a, &p2);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
-    let routes: Vec<&str> = stderr
-        .lines()
-        .filter_map(|l| l.strip_prefix("rwv explain "))
-        .collect();
-    assert_eq!(routes, vec!["standalone-in-workweave"], "{stderr}");
-    assert!(stderr.contains("github/org/extra"), "{stderr}");
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
+    assert!(
+        stderr.contains("github/org/extra: branch main ("),
+        "{stderr}"
+    );
     assert!(a.root.exists(), "a refused retire leaves the workweave");
 }
 

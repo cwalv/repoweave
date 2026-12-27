@@ -36,6 +36,17 @@ const fn verb(
 const V0_26_0: Release = Release(0, 26, 0);
 const V0_27_0: Release = Release(0, 27, 0);
 const V0_27_2: Release = Release(0, 27, 2);
+const V0_28_3: Release = Release(0, 28, 3);
+
+const fn let_go_by_land(flag: &'static str) -> Removal {
+    Removal {
+        under: &["land"],
+        form: Form::Flag(flag),
+        removed_in: V0_28_3,
+        successor: "a landing that can't remove its workweave is done, and names the `rwv \
+                    workweave delete` line that goes on, which takes this flag",
+    }
+}
 
 pub const REMOVALS: &[Removal] = &[
     verb(&["add"], V0_26_0, "`rwv member add` adds a member"),
@@ -64,8 +75,8 @@ pub const REMOVALS: &[Removal] = &[
     verb(
         &["workweave", "set-discard-unrecognized"],
         V0_27_2,
-        "`--discard-unrecognized` on `rwv workweave delete`, or on the continue of a stopped \
-         `rwv land --retire`, removes what nothing declares disposable, for that run; \
+        "`--discard-unrecognized` on `rwv workweave delete` removes what nothing declares \
+         disposable, for that run; \
          `rwv workweave set-disposable` declares paths every delete removes",
     ),
     Removal {
@@ -109,6 +120,9 @@ pub const REMOVALS: &[Removal] = &[
         removed_in: V0_27_0,
         successor: "`--role` selects the roles to clone",
     },
+    let_go_by_land("--discard-unlanded"),
+    let_go_by_land("--discard-unpublished"),
+    let_go_by_land("--discard-unrecognized"),
 ];
 
 fn spelled(removal: &Removal) -> String {

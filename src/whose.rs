@@ -20,6 +20,7 @@ pub(crate) mod pins;
 pub mod readers;
 pub mod removal;
 mod repositories;
+pub(crate) mod said;
 pub mod stores;
 pub mod weave;
 
@@ -117,7 +118,30 @@ pub enum Persons {
 impl Verdict {
     /// Whether the thing stays as it is.
     pub(crate) fn holds(&self) -> bool {
-        matches!(self, Self::Held { .. } | Self::Unknown(_))
+        self.held().is_some()
+    }
+
+    /// What holds it, and what nobody can say, where it stays as it is.
+    pub(crate) fn held(&self) -> Option<(&[Hold], &[Doubt])> {
+        match self {
+            Self::Held { by, unknown } => Some((by, unknown)),
+            Self::Unknown(unknown) => Some((&[], unknown)),
+            Self::Free | Self::Named(_) | Self::Keep { .. } => None,
+        }
+    }
+
+    pub(crate) fn kept(&self) -> &[Kept] {
+        match self {
+            Self::Keep { kept, .. } => kept,
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn named(&self) -> &[Noted] {
+        match self {
+            Self::Named(named) | Self::Keep { named, .. } => named,
+            _ => &[],
+        }
     }
 }
 
@@ -487,6 +511,7 @@ mod fixture {
                 operation: StoppedKind::Replay,
                 started_by,
                 branches_held: vec![name("feat")],
+                is_of_the_checkout: false,
             }),
             ..linked()
         }
