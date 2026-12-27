@@ -9,6 +9,7 @@ claim that nothing changed in them.
 ### Upgrade: from 0.28.4 to this release
 
 1. **Scripts that run `rwv lock` or `rwv update --remote`.** A pin set with `rwv member pin` to another commit than the one checked out now stays, and each run names it and exits 3 while the checkout is elsewhere. Earlier releases recorded every such pin alike, so one that only recorded what was checked out counts too, once: type `rwv member pin <member> HEAD --commit` for each member whose pin should follow its checkout again. `rwv lock` also refuses an `rwv.lock` that does not parse, where it wrote a new one without pins, and, in a workweave, a pin from a full clone, a link or another clone's checkout in a member's place.
+2. **All who push a project should upgrade together.** A lock commit can now record that nobody can say who set a pin, and `rwv push` of an earlier release takes that record for a pin set by name.
 
 ### Changed: `rwv lock` leaves a pin you set by name where you put it
 
