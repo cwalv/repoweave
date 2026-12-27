@@ -93,23 +93,25 @@ fn backend(file: &str) -> bool {
 }
 
 #[derive(Debug)]
-struct Site {
-    file: String,
-    line: usize,
-    text: String,
+pub struct Site {
+    pub file: String,
+    pub line: usize,
+    pub text: String,
 }
 
 /// One file's production text with comments and literal contents blanked,
 /// and the line each byte came from.
-struct Source {
-    file: String,
-    code: Vec<u8>,
+pub struct Source {
+    pub file: String,
+    pub code: Vec<u8>,
+    /// The same with its comments and literals, byte for byte.
+    pub raw: Vec<u8>,
     line_of: Vec<usize>,
     lines: Vec<(usize, String)>,
 }
 
 impl Source {
-    fn of(file: &str, lines: &[&SourceLine]) -> Source {
+    pub fn of(file: &str, lines: &[&SourceLine]) -> Source {
         let mut code = Vec::new();
         let mut line_of = Vec::new();
         for line in lines {
@@ -118,16 +120,18 @@ impl Source {
                 line_of.push(line.line);
             }
         }
+        let raw = code.clone();
         blank_literals_and_comments(&mut code);
         Source {
             file: file.to_owned(),
             code,
+            raw,
             line_of,
             lines: lines.iter().map(|l| (l.line, l.text.clone())).collect(),
         }
     }
 
-    fn site(&self, at: usize) -> Site {
+    pub fn site(&self, at: usize) -> Site {
         let line = self.line_of[at];
         let text = self
             .lines
@@ -192,7 +196,7 @@ fn is_ident(byte: u8) -> bool {
 }
 
 /// Every whole-word occurrence of `word` in `code`.
-fn occurrences(code: &[u8], word: &str) -> Vec<usize> {
+pub fn occurrences(code: &[u8], word: &str) -> Vec<usize> {
     let word = word.as_bytes();
     (0..code.len().saturating_sub(word.len() - 1))
         .filter(|&i| {
@@ -218,7 +222,7 @@ fn back_ws(code: &[u8], mut at: usize) -> usize {
 }
 
 /// The index one past the bracket closing the one at `open`.
-fn close_of(code: &[u8], open: usize) -> usize {
+pub fn close_of(code: &[u8], open: usize) -> usize {
     let (opener, closer) = (
         code[open],
         match code[open] {
@@ -270,14 +274,14 @@ fn ident_at(code: &[u8], at: usize) -> (String, usize) {
     (String::from_utf8_lossy(&code[at..end]).into_owned(), end)
 }
 
-struct Link {
-    method: String,
+pub struct Link {
+    pub method: String,
     args: String,
 }
 
 /// The method chain applied to the value ending at `at`, continued out of
 /// each call that value is an argument of.
-fn chain_from(code: &[u8], mut start: usize, mut at: usize) -> (Vec<Link>, usize) {
+pub fn chain_from(code: &[u8], mut start: usize, mut at: usize) -> (Vec<Link>, usize) {
     let mut links = Vec::new();
     loop {
         loop {
@@ -319,7 +323,7 @@ fn chain_from(code: &[u8], mut start: usize, mut at: usize) -> (Vec<Link>, usize
 
 /// Whether the occurrence of a tracked name at `at` is the text itself, as
 /// opposed to a field name, a builder method or a type.
-fn is_text(code: &[u8], at: usize, len: usize) -> bool {
+pub fn is_text(code: &[u8], at: usize, len: usize) -> bool {
     let after = skip_ws(code, at + len);
     let field_name = code.get(after) == Some(&b':') && code.get(after + 1) != Some(&b':');
     let before = back_ws(code, at);
@@ -343,8 +347,8 @@ fn tracked_names(sources: &[Source]) -> BTreeSet<String> {
                     if let Some(bound) = let_binding_holding(code, at) {
                         names.insert(bound);
                     }
-                    if let Some(param) = parameter_receiving(sources, code, at) {
-                        names.insert(param);
+                    if let Some(received) = parameter_receiving(sources, code, at) {
+                        names.insert(received.name);
                     }
                 }
             }
@@ -357,7 +361,7 @@ fn tracked_names(sources: &[Source]) -> BTreeSet<String> {
 
 /// The name a `let <name> = …;` binds when `at` lies in its value; a
 /// `VcsError` built from the text carries it to the operator and binds none.
-fn let_binding_holding(code: &[u8], at: usize) -> Option<String> {
+pub fn let_binding_holding(code: &[u8], at: usize) -> Option<String> {
     let mut depth = 0;
     for i in (0..at).rev() {
         match code[i] {
@@ -388,8 +392,19 @@ fn let_binding_holding(code: &[u8], at: usize) -> Option<String> {
     None
 }
 
-/// The parameter of a backend function that receives the argument at `at`.
-fn parameter_receiving(sources: &[Source], code: &[u8], at: usize) -> Option<String> {
+/// The parameter an argument arrives as, and where its function is defined.
+pub struct Received<'a> {
+    pub name: String,
+    pub source: &'a Source,
+    pub definition: usize,
+}
+
+/// The parameter of a function in `sources` that receives the argument at `at`.
+pub fn parameter_receiving<'a>(
+    sources: &'a [Source],
+    code: &[u8],
+    at: usize,
+) -> Option<Received<'a>> {
     let open = enclosing_call(code, at)?;
     let before = back_ws(code, open);
     let name_start = (0..before)
@@ -424,7 +439,11 @@ fn parameter_receiving(sources: &[Source], code: &[u8], at: usize) -> Option<Str
                 }
                 let params: Vec<String> =
                     params.into_iter().filter(|p| !p.contains("self")).collect();
-                receiving(&params, index)
+                Some(Received {
+                    name: receiving(&params, index)?,
+                    source,
+                    definition,
+                })
             })
     })
 }
@@ -465,7 +484,7 @@ fn split_top_level(code: &[u8]) -> Vec<String> {
     parts
 }
 
-fn reads_words(links: &[Link]) -> bool {
+pub fn reads_words(links: &[Link]) -> bool {
     links.iter().enumerate().any(|(i, link)| {
         let method = link.method.as_str();
         MATCHING.contains(&method)
@@ -479,7 +498,7 @@ fn reads_words(links: &[Link]) -> bool {
     })
 }
 
-fn compared(code: &[u8], at: usize, end: usize) -> bool {
+pub fn compared(code: &[u8], at: usize, end: usize) -> bool {
     let after = skip_ws(code, end);
     let before = back_ws(code, at);
     let around = [

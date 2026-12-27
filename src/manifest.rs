@@ -1215,10 +1215,12 @@ impl fmt::Display for NewerRwvLock {
 /// spelling for: serde's unknown-variant text, a role or a patch mode that
 /// names no variant.
 fn unknown_value_remedy(file: &str, cause: &str) -> Option<String> {
-    let unknown = cause.contains("unknown variant")
-        || cause.contains("is not a recognized role")
-        || cause.contains("unknown patch mode");
-    unknown.then(|| {
+    let unknown = [
+        "unknown variant",
+        "is not a recognized role",
+        "unknown patch mode",
+    ];
+    unknown.iter().any(|says| cause.contains(says)).then(|| {
         format!(
             "{file} holds a value this rwv does not know: a typo, or {}",
             written_by_a_newer_rwv()
