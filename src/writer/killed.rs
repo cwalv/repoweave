@@ -783,64 +783,103 @@ mod tests {
         });
     }
 
-    /// The first kill at every effect that leaves an entry, and the second at every
-    /// effect of the command that ends it, up to where that entry is gone, where a person may have been at the
-    /// change `theirs` in between.
-    fn twice(template: &Weave, dies: Dies, theirs: Option<usize>) -> usize {
-        let went = AtomicUsize::new(0);
-        let kinds = Kind::ALL;
-        let mut first = 0;
-        loop {
-            first += 1;
-            let dir = crate::tempdir().unwrap();
-            let once = Case::new(template, dir.path(), kinds, dies);
-            if !once.killed(Deed::Write, first) {
-                return went.into_inner();
-            }
-            if once.weave.entry_files().is_empty() {
-                continue;
-            }
-            until_through(|second| {
+    /// Two kills in a row. Their pairs grow with the square of the effects, so each
+    /// plan has refs, by which a run is halfway, and at most one kind beside them;
+    /// a plan of all kinds is only killed once.
+    mod twice {
+        use super::*;
+
+        /// The first kill at every effect that leaves an entry, and the second at
+        /// every effect of the command that ends it, up to where that entry is gone,
+        /// where a person may have been at the change `theirs` in between.
+        fn tried(template: &Weave, kinds: &[Kind], dies: Dies, theirs: Option<usize>) -> usize {
+            let went = AtomicUsize::new(0);
+            let mut first = 0;
+            loop {
+                first += 1;
                 let dir = crate::tempdir().unwrap();
-                let case = Case::new(template, dir.path(), kinds, dies);
-                let at = format!("{dies:?} dies, effects {first} and {second}, {theirs:?}");
-                assert!(case.killed(Deed::Write, first), "{at}");
-                let on = theirs.map(|theirs| disturb(&case, theirs, &at));
-                let entry = case.weave.entry_files();
-                let killed = case.killed(Deed::Next, second);
-                let still = entry.iter().all(|file| file.exists());
-                went.fetch_add(1, Ordering::SeqCst);
-                let mut to_end_at = (dies == Dies::Rwv).then_some(Side::To);
-                if killed {
-                    to_end_at = to_end_at.or_else(|| case.is_to_end_at(Side::To));
-                    case.the_next_command_ends_it(&at);
+                let once = Case::new(template, dir.path(), kinds, dies);
+                if !once.killed(Deed::Write, first) {
+                    return went.into_inner();
                 }
-                match theirs {
-                    Some(theirs) => theirs_stands(&case, theirs, on == Some(true), &at),
-                    None => case.ended_at(to_end_at, &at),
+                if once.weave.entry_files().is_empty() {
+                    continue;
                 }
-                killed && still
+                until_through(|second| {
+                    let dir = crate::tempdir().unwrap();
+                    let case = Case::new(template, dir.path(), kinds, dies);
+                    let at = format!("{dies:?} dies, effects {first} and {second}, {theirs:?}");
+                    assert!(case.killed(Deed::Write, first), "{at}");
+                    let on = theirs.map(|theirs| disturb(&case, theirs, &at));
+                    let entry = case.weave.entry_files();
+                    let killed = case.killed(Deed::Next, second);
+                    let still = entry.iter().all(|file| file.exists());
+                    went.fetch_add(1, Ordering::SeqCst);
+                    let mut to_end_at = (dies == Dies::Rwv).then_some(Side::To);
+                    if killed {
+                        to_end_at = to_end_at.or_else(|| case.is_to_end_at(Side::To));
+                        case.the_next_command_ends_it(&at);
+                    }
+                    match theirs {
+                        Some(theirs) => theirs_stands(&case, theirs, on == Some(true), &at),
+                        None => case.ended_at(to_end_at, &at),
+                    }
+                    killed && still
+                });
+            }
+        }
+
+        fn with_refs(kind: Kind) -> Vec<Kind> {
+            let mut kinds = vec![Kind::Ref, kind];
+            kinds.dedup();
+            kinds
+        }
+
+        fn goes_on(kind: Kind, dies: Dies) {
+            in_files(|template| assert!(tried(template, &with_refs(kind), dies, None) > 50));
+        }
+
+        fn leaves_what_a_person_did_to(kind: Kind) {
+            in_files(|template| {
+                let kinds = with_refs(kind);
+                let plan = template.plan_of_all(&kinds);
+                let mut changes = plan.changes().iter();
+                let theirs = changes.position(|change| Kind::of(change) == kind);
+                assert!(tried(template, &kinds, Dies::Rwv, Some(theirs.unwrap())) > 50);
             });
         }
-    }
 
-    #[test]
-    fn going_on_killed_before_any_effect_still_goes_on() {
-        in_files(|template| assert!(twice(template, Dies::Rwv, None) > 50));
-    }
+        macro_rules! each_by_itself {
+            ($($kind:ident in $named:ident),*) => {
+                const TRIED: &[Kind] = &[$(Kind::$kind),*];
 
-    #[test]
-    fn going_on_killed_with_its_git_is_all_or_nothing_after_the_next_command() {
-        in_files(|template| assert!(twice(template, Dies::GitToo, None) > 50));
-    }
+                $(mod $named {
+                    use super::*;
 
-    #[test]
-    fn an_end_killed_before_any_effect_leaves_what_a_person_did_in_between() {
-        in_files(|template| {
-            for theirs in one_of_each_kind(template.plan_of_all(Kind::ALL).changes()) {
-                assert!(twice(template, Dies::Rwv, Some(theirs)) > 50);
-            }
-        });
+                    #[test]
+                    fn going_on_killed_before_any_effect_still_goes_on() {
+                        goes_on(Kind::$kind, Dies::Rwv);
+                    }
+
+                    #[test]
+                    fn going_on_killed_with_its_git_is_all_or_nothing_after_the_next_command() {
+                        goes_on(Kind::$kind, Dies::GitToo);
+                    }
+
+                    #[test]
+                    fn an_end_killed_before_any_effect_leaves_what_a_person_did_in_between() {
+                        leaves_what_a_person_did_to(Kind::$kind);
+                    }
+                })*
+            };
+        }
+
+        each_by_itself!(Ref in refs_alone, File in files, Checkout in checkouts);
+
+        #[test]
+        fn no_kind_is_left_out() {
+            assert_eq!(TRIED, Kind::ALL);
+        }
     }
 
     #[test]
