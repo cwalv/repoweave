@@ -57,6 +57,7 @@ mod tests {
         Undo,
         Next,
         NextAtLast,
+        NextAndTold,
         WithAChild,
         Stopped,
         Other,
@@ -154,6 +155,13 @@ mod tests {
                     before: Vec::new(),
                     this: writer.end_by_word(id).map(|_| None),
                 }
+            }
+            "nextandtold" => {
+                let went = weave.next(&writer);
+                for ended in &went.before {
+                    writer.told(ended).unwrap();
+                }
+                went
             }
             "nextatlast" => loop {
                 let went = weave.next(&writer);

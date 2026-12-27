@@ -31,7 +31,7 @@ use crate::vcs::{
 use crate::whose::change::{RefAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use crate::workspace::WeaveRoot;
-use afterwards::{After, ToDo};
+use afterwards::{After, AtWork, ToDo};
 use aside::{Aside, Swap, Writes};
 pub use by_word::{ByWord, Kept, Stays, Was};
 use disk::FileSeen;
@@ -223,11 +223,12 @@ impl<'a> Writer<'a> {
     }
 
     /// The entries that stand open, for a command that needs nothing in them,
-    /// and those that have ended and [owe](Ended::owed) something nobody does.
+    /// and those that have ended and [owe](Self::owed_by) something nobody is
+    /// known to do.
     pub fn open(&self) -> std::io::Result<Open> {
         let mut open = self.entries().open()?;
         let entries = &mut open.entries;
-        entries.retain(|entry| entry.ended.is_none() || !self.is_at_work(entry.id()));
+        entries.retain(|entry| entry.ended.is_none() || self.at_work(entry) != AtWork::Yes);
         Ok(open)
     }
 

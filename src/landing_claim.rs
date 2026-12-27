@@ -109,11 +109,12 @@ fn hold_while_running(path: &StatePath) -> Option<crate::liveness::Running> {
     crate::liveness::Running::hold_open(path.open_existing().ok()?, &path.reported())
 }
 
-/// Whether a process holds the claim at `path` locked: its op is running.
+/// Whether the op that holds the claim at `path` runs, or its process can't be
+/// shown gone.
 fn holder_runs(path: &StatePath) -> bool {
     matches!(
         crate::liveness::Running::asks(&path.reported()),
-        crate::liveness::Runs::Yes(_)
+        crate::liveness::Runs::Yes(_) | crate::liveness::Runs::Unknown(Some(_))
     )
 }
 

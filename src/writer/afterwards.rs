@@ -30,6 +30,15 @@ pub enum Did {
     Unknown(String),
 }
 
+/// Whether the run of an entry that has ended still works on what comes after
+/// it, or why that can't be told.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum AtWork {
+    Yes,
+    No,
+    CantTell(String),
+}
+
 /// What this run has to do once it has let go of its claims.
 pub(super) struct ToDo {
     entry: Entry,
@@ -78,6 +87,15 @@ impl Entry {
         let went_on = |how: &super::entry::How| how.way == Way::On;
         self.ended.as_ref().is_some_and(went_on) && !self.afterwards.is_empty()
     }
+
+    fn owed(&self, why: &str, did: fn(String) -> Did) -> Vec<After> {
+        let named = |act: &Act| After {
+            act: act.clone(),
+            did: did(why.to_owned()),
+        };
+        let owed = self.afterwards.iter().filter(|_| self.owes());
+        owed.map(named).collect()
+    }
 }
 
 /// The stores of the remotes `afterwards` asks: what one of them loses is held
@@ -92,19 +110,36 @@ pub(super) fn places(afterwards: &[Afterwards], needs: &mut Needs) {
 
 impl Writer<'_> {
     /// Forget what `ended` owes, once the person has been told. Until then every
-    /// command that comes upon it names it again.
+    /// command that comes upon it names it again, and for good where the run
+    /// may still work on it.
     pub fn told(&self, ended: &Ended) -> Result<(), String> {
         match ended.owed().next() {
-            Some(_) => self.run().forget(&ended.id),
-            None => Ok(()),
+            Some(_) if ended.file_stays.is_none() => self.run().forget(&ended.id),
+            _ => Ok(()),
         }
     }
 
-    /// Whether the run of an entry that has ended still works on what comes
-    /// after it.
-    pub(super) fn is_at_work(&self, id: &str) -> bool {
-        let file = self.entries().file_of(id);
-        matches!(Running::asks_beside(&file), Runs::Yes(_))
+    /// What `entry`, whose run has ended, lists that nobody is known to do.
+    pub fn owed_by(&self, entry: &Entry) -> Vec<After> {
+        match self.at_work(entry) {
+            AtWork::Yes => Vec::new(),
+            AtWork::No => entry.owed(CUT_SHORT, Did::Unknown),
+            AtWork::CantTell(why) => entry.owed(&why, Did::Unknown),
+        }
+    }
+
+    pub(super) fn at_work(&self, entry: &Entry) -> AtWork {
+        let file = self.entries().file_of(entry.id());
+        let named = match Running::asks_beside(&file) {
+            Runs::Yes(_) => return AtWork::Yes,
+            Runs::No => return AtWork::No,
+            Runs::Unknown(named) => named,
+        };
+        let who = &entry.who;
+        let (host, pid) = named.map_or_else(|| (who.host.clone(), who.pid), |it| (it.host, it.pid));
+        AtWork::CantTell(format!(
+            "whether rwv on {host} (process {pid}) still works on it can't be told from here"
+        ))
     }
 }
 
@@ -134,11 +169,7 @@ impl Run<'_, '_> {
             _ => None,
         };
         let why_not = why.clone().unwrap_or_else(|| CUT_SHORT.to_owned());
-        let nothing_done = |act: &Act| After {
-            act: act.clone(),
-            did: Did::Not(why_not.clone()),
-        };
-        let afterwards = entry.afterwards.iter().map(nothing_done).collect();
+        let afterwards = entry.owed(&why_not, Did::Not);
         if kept.is_err() && noted.is_err() {
             drop(running);
             let _ = self.remove_beside(entry.id());
@@ -277,22 +308,14 @@ impl Run<'_, '_> {
         kept: Result<StoreAt, String>,
         never_began: bool,
     ) -> Option<Ended> {
-        if self.writer.is_at_work(entry.id()) {
-            return None;
-        }
-        if !entry.owes() {
-            let stays = self.forget(entry.id()).err();
-            return Some(super::ended(entry, kept, stays, Vec::new()));
-        }
-        let cut_short = |act: &Act| After {
-            act: act.clone(),
-            did: match never_began {
-                true => Did::Not(CUT_SHORT.to_owned()),
-                false => Did::Unknown(CUT_SHORT.to_owned()),
-            },
+        let (owed, stays) = match self.writer.at_work(entry) {
+            AtWork::Yes => return None,
+            _ if !entry.owes() => (Vec::new(), self.forget(entry.id()).err()),
+            AtWork::No if never_began => (entry.owed(CUT_SHORT, Did::Not), None),
+            AtWork::No => (entry.owed(CUT_SHORT, Did::Unknown), None),
+            AtWork::CantTell(why) => (entry.owed(&why, Did::Unknown), Some(why)),
         };
-        let afterwards = entry.afterwards.iter().map(cut_short).collect();
-        Some(super::ended(entry, kept, None, afterwards))
+        Some(super::ended(entry, kept, stays, owed))
     }
 
     fn remove_beside(&self, id: &str) -> Result<(), String> {

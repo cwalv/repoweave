@@ -2548,7 +2548,10 @@ fn refuse_beside_running(owner_workspace: &Path, verb: OpVerb) -> anyhow::Result
         return Ok(());
     }
     let record = OwnerRecord::path_in(owner_workspace).reported();
-    if let crate::liveness::Runs::Yes(who) = crate::liveness::Running::asks_beside(&record) {
+    use crate::liveness::Runs;
+    if let Runs::Yes(who) | Runs::Unknown(who @ Some(_)) =
+        crate::liveness::Running::asks_beside(&record)
+    {
         let named = who.map_or_else(String::new, |who| format!(" (its lock file names {who})"));
         crate::refuse!(
             RefusalKind::OpInProgress,

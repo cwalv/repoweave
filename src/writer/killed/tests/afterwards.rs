@@ -290,6 +290,83 @@ mod tests {
         assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new());
     }
 
+    fn began_and_did_nothing(case: &Case) -> bool {
+        let goes_on = |entry: &PathBuf| crate::liveness::beside(entry).exists();
+        case.weave.entry_files().iter().any(goes_on) && case.weave.ran().is_empty()
+    }
+
+    /// The file that says it goes on can't be opened, so nobody is named by it.
+    #[test]
+    fn what_nobody_can_tell_the_end_of_is_named_by_every_command_and_stays() {
+        let (_dir, template) = with_remotes(&[]);
+        let (_dir, case) = killed_where(&template, "Tool", Dies::Rwv, began_and_did_nothing);
+        let goes_on = crate::liveness::beside(&case.weave.entry_files()[0]);
+        std::fs::remove_file(&goes_on).unwrap();
+        std::os::unix::fs::symlink(&goes_on, &goes_on).unwrap();
+        let writer = case.weave.writer();
+        let open = writer.open().unwrap().entries.remove(0);
+        let why = format!(
+            "whether rwv on {} (process {}) still works on it can't be told from here",
+            open.who.host, open.who.pid
+        );
+        let says_so = |named: &[After]| {
+            assert_eq!(named.len(), acts(&case).len());
+            assert!(named
+                .iter()
+                .all(|after| after.did == Did::Unknown(why.clone())));
+        };
+        says_so(&writer.owed_by(&open));
+        for _ in 0..2 {
+            let went = case.weave.next(&writer);
+            assert!(went.this.unwrap().is_some());
+            says_so(&owed(&went.before));
+            assert_eq!(went.before[0].file_stays.as_ref(), Some(&why));
+            writer.told(&went.before[0]).unwrap();
+            assert_eq!(case.weave.entry_files().len(), 1);
+            assert!(goes_on.symlink_metadata().is_ok());
+        }
+        assert!(case.weave.ran().is_empty());
+    }
+
+    /// No file there can be locked, so what the file says is all there is.
+    #[cfg(feature = "test-pause")]
+    #[test]
+    fn without_locks_only_a_run_that_is_gone_from_this_host_has_ended() {
+        let (_dir, template) = with_remotes(&[]);
+        let here = std::process::id();
+        let this_host = crate::liveness::host();
+        for (who, can_tell) in [
+            (Some((1, "elsewhere.invalid")), false),
+            (Some((here, this_host.as_str())), false),
+            (None, true),
+        ] {
+            let (_dir, case) = killed_where(&template, "Tool", Dies::Rwv, began_and_did_nothing);
+            let goes_on = crate::liveness::beside(&case.weave.entry_files()[0]);
+            if let Some((pid, host)) = who {
+                std::fs::write(&goes_on, crate::liveness::body_of(pid, host)).unwrap();
+            }
+            for time in 0..2 {
+                let mut child = case.child(Deed::NextAndTold, usize::MAX);
+                let child = child.env("RWV_TEST_WITHHOLD", "advisory-lock").output();
+                assert!(child.unwrap().status.success());
+                let read = |name| std::fs::read_to_string(case.dir.join(name)).unwrap();
+                assert_eq!(read(OUTCOME), "written", "{who:?}");
+                let named = read(NAMED);
+                let names = named.lines().filter(|line| match who {
+                    Some((pid, host)) => line.contains(&format!(
+                        "whether rwv on {host} (process {pid}) still works on it can't be told"
+                    )),
+                    None => line.contains("rwv was cut short"),
+                });
+                let every_time = !can_tell || time == 0;
+                let expected = acts(&case).len() * usize::from(every_time);
+                assert_eq!(names.count(), expected, "{who:?}, {time}: {named}");
+                assert_eq!(case.weave.left_by_rwv().is_empty(), can_tell, "{who:?}");
+            }
+            assert!(case.weave.ran().is_empty());
+        }
+    }
+
     /// Of a hook that ended long ago, whose rwv this one was told of.
     #[test]
     fn a_tool_is_not_told_that_anybody_writes() {

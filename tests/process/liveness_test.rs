@@ -184,7 +184,7 @@ fn a_process_the_holder_left_behind_does_not_keep_it_running() {
 }
 
 #[test]
-fn without_advisory_locks_the_pid_its_file_names_decides() {
+fn without_advisory_locks_only_a_process_that_is_gone_is_told() {
     let tmp = common::tempdir().unwrap();
     let state = state_in(tmp.path());
     let holder = hold(tmp.path(), &state, false, true);
@@ -193,7 +193,7 @@ fn without_advisory_locks_the_pid_its_file_names_decides() {
         ask_in_child(&state, true),
         format!(
             "{:?}",
-            Runs::Yes(Some(Who {
+            Runs::Unknown(Some(Who {
                 pid,
                 host: host_of(&state)
             }))

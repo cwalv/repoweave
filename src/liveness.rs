@@ -56,14 +56,13 @@ impl std::fmt::Display for Who {
 /// Whether the holder of a lock file runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Runs {
-    /// It holds the lock, or this host cannot show it gone. The process is
-    /// named where the file names it.
+    /// It holds the lock. The process is named where the file names it.
     Yes(Option<Who>),
     /// Its lock can be taken, or it names a process on this host that ended.
     No,
-    /// The filesystem has no advisory locks and the file names no holder:
-    /// nothing shows it gone, and nothing shows it running.
-    Unknown,
+    /// The filesystem has no advisory locks, or the file can't be read, and
+    /// nothing shows the process it names, if any, gone.
+    Unknown(Option<Who>),
 }
 
 /// What a process holds while it runs: the lock on its lock file, let go when
@@ -126,7 +125,7 @@ impl Running {
         let file = match File::open(lock_file) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Runs::No,
-            Err(_) => return Runs::Unknown,
+            Err(_) => return Runs::Unknown(None),
         };
         match try_hold_shared(&LockedFile::new(file), lock_file) {
             Hold::Busy => Runs::Yes(
@@ -138,10 +137,9 @@ impl Running {
             Hold::Unavailable => match std::fs::read_to_string(lock_file) {
                 Ok(body) => match who(&body) {
                     Some(_) if holder_is_gone(&body) => Runs::No,
-                    Some(named) => Runs::Yes(Some(named)),
-                    None => Runs::Unknown,
+                    named => Runs::Unknown(named),
                 },
-                Err(_) => Runs::Unknown,
+                Err(_) => Runs::Unknown(None),
             },
         }
     }

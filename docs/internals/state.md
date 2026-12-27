@@ -81,7 +81,10 @@ then, but a lock on `<id>.json.running` beside it (`Running::hold_beside`), for
 as long as it works, and a command that meets the entry meanwhile passes it by.
 Where that lock is free, the command names what the entry lists with what a
 person types to have it done, and does none of it. `Writer::told` removes the
-entry once the person has been told.
+entry once the person has been told. Where nobody can tell whether the run still
+works, because the filesystem has no advisory locks and the process the file
+names isn't known to be gone, every command names the list with that, and
+nothing removes the entry.
 
 ## Refs
 
