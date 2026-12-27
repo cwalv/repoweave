@@ -542,7 +542,7 @@ mod tests {
             std::fs::create_dir(b.join("src/foo")).unwrap();
             std::fs::rename(b.join("src/foo.rs"), b.join("src/foo/mod.rs")).unwrap();
         });
-        let before = everything(&at.0);
+        let before = state(&at);
         brought(&weave, &at, &to);
         assert_eq!(
             std::fs::read(at.0.join("src/foo/mod.rs")).unwrap(),
@@ -551,7 +551,7 @@ mod tests {
         assert!(!at.0.join("src/foo.rs").exists());
         assert_eq!(status(&at.0), "");
         undo(&weave);
-        assert_eq!(everything(&at.0), before);
+        assert_eq!(state(&at), before);
         assert!(!at.0.join("src/foo").exists());
     }
 
