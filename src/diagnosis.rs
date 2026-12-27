@@ -6172,13 +6172,20 @@ impl Report {
         }
     }
 
-    /// Every take-in, merge and reset to the upstream led to where `branch` is checked
-    /// out: addressed to `workspace`, or behind a switch to it here.
+    /// Every take-in, merge and reset to the upstream, and every line that writes the
+    /// lock, led to where `branch` is checked out: addressed to `workspace`, or behind a
+    /// switch to it here.
     pub fn where_checked_out(&mut self, branch: &str, workspace: Option<&Path>) {
         let choices = self.lines.iter_mut().flat_map(|line| &mut line.choices);
-        for offered in
-            choices.filter(|o| matches!(o.choice, ChoiceId::C1 | ChoiceId::C2 | ChoiceId::C3))
-        {
+        let of_the_branch = [
+            ChoiceId::C1,
+            ChoiceId::C2,
+            ChoiceId::C3,
+            ChoiceId::C5,
+            ChoiceId::C25,
+            ChoiceId::FollowCheckout,
+        ];
+        for offered in choices.filter(|o| of_the_branch.contains(&o.choice)) {
             match workspace {
                 Some(workspace) => {
                     for line in &mut offered.run {

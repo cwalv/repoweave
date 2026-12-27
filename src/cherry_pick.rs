@@ -25,6 +25,7 @@ use crate::vcs::{
     project_vcs, vcs_for, Annotation, CommitId, CommitInfo, Edit, Range, ResolvedRevisionId,
     Spelled, Vcs, VcsError,
 };
+use crate::whose::pins::WhosePins;
 use crate::workspace::{project_dir, project_rel_path, WorkspaceContext};
 use anyhow::Context;
 use schemars::JsonSchema;
@@ -881,6 +882,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
         ctx.active_path(),
         &here.project,
     )?;
+    let whose = WhosePins::of(Some(ctx.active_path()), &here.project, &ours);
     let mut record = PickRecord {
         rev: commit.clone(),
         mainline: args.mainline,
@@ -1037,6 +1039,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
                     args.mainline,
                     our_pins.get(path),
                     &live,
+                    &whose,
                     &mut report,
                 )? {
                     if !pick.base_not_held.is_empty() {
@@ -1189,6 +1192,7 @@ fn plan_copies(
     mainline: Option<usize>,
     pin_here: Option<&CommitId>,
     live: &BTreeMap<RepoPath, Vec<crate::pins::LivePin>>,
+    whose: &WhosePins<'_>,
     report: &mut Report,
 ) -> anyhow::Result<Option<PlannedCopies>> {
     let (path, mdir, mvcs) = (member.path, member.dir, member.vcs);
@@ -1300,11 +1304,9 @@ fn plan_copies(
         Some(pin) => {
             let held = live.get(path).map(Vec::as_slice).unwrap_or_default();
             let standing = crate::pins::standing(mvcs, views, mdir, &head, &rev(pin), held)?;
-            if let Some(line) =
-                crate::pins::judge(path, mdir, mvcs, views, &standing, (&head, &rev(pin)), None)
-            {
-                report.add(line);
-            }
+            let (rev, offers) = (rev(pin), crate::pins::Offers::default());
+            let line = crate::pins::judge(member, views, &standing, (&head, &rev), whose, &offers);
+            line.into_iter().for_each(|line| report.add(line));
         }
         None => report.add(
             State::PinNone

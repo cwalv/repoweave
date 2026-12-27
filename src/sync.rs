@@ -25,6 +25,7 @@ use crate::vcs::{
     NestedGoes, NestedHolds, NestedStore, On, Range, RefSavepoint, RemoteHandle, RemoteRefs,
     RemotesHold, RemotesLeft, ResolvedRevisionId, Spelled, Vcs, VcsError, VcsErrorOutput,
 };
+use crate::whose::pins::WhosePins;
 use crate::wire_token::wire_token;
 use crate::workspace::{
     project_dir, project_rel_path, AdvisoryOutput, Checkout, Resolution, WorkspaceContext,
@@ -4948,6 +4949,11 @@ fn judge_target_pins(
 ) -> anyhow::Result<()> {
     let live = crate::pins::live_pins_sharing(views, primary, root, project)?;
     judge_unreachable_target_pins(class, root, report);
+    let whose = WhosePins::of(Some(root), project, manifest);
+    let offers = crate::pins::Offers {
+        in_target: true,
+        ..Default::default()
+    };
     for r in class
         .relations
         .iter()
@@ -4972,18 +4978,14 @@ fn judge_target_pins(
         if !matches!(standing, crate::pins::Standing::Unpinned(_)) {
             continue;
         }
-        if let Some(judged) = crate::pins::judge_elsewhere(
-            &r.repo_path,
-            &dir,
-            vcs.as_ref(),
-            views,
-            &standing,
-            head,
-            pin,
-            root,
-        ) {
-            report.add(judged);
-        }
+        let member = crate::alignment::Member {
+            path: &r.repo_path,
+            entry,
+            dir: &dir,
+            vcs: vcs.as_ref(),
+        };
+        let judged = crate::pins::judge(&member, views, &standing, (head, pin), &whose, &offers);
+        judged.into_iter().for_each(|judged| report.add(judged));
     }
     Ok(())
 }

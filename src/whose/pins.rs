@@ -8,9 +8,11 @@ use super::parts::ProjectFiles;
 use super::readers::{checkout_state, texts, Belongs};
 use super::removal::store_at;
 use super::{judge, weave, Doubt, Hold, Verdict};
-use crate::manifest::{LockFile, RepoPath};
+use crate::manifest::{LockFile, Manifest, ProjectName, RepoPath};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{CommitId, Vcs};
+use crate::workspace::WorkspaceSession;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -22,6 +24,68 @@ pub(crate) enum Whose {
     Persons,
     /// With why.
     NobodyCanSay(String),
+}
+
+impl Whose {
+    /// Who set a pin that `rwv lock` leaves; `None` for one it moves.
+    pub(crate) fn set_by(&self) -> Option<String> {
+        match self {
+            Self::Rwvs => None,
+            Self::Persons => Some("name".to_owned()),
+            Self::NobodyCanSay(why) => Some(format!("nobody can say: {why}")),
+        }
+    }
+}
+
+/// Whose the pins are that the lock in one workspace has. They are looked up
+/// the first time one is asked for, and not again.
+pub(crate) struct WhosePins<'a> {
+    /// `None` where no workspace has the branch checked out whose lock it is.
+    workspace: Option<&'a Path>,
+    project: &'a ProjectName,
+    manifest: &'a Manifest,
+    each: OnceCell<Result<BTreeMap<RepoPath, Whose>, String>>,
+}
+
+impl<'a> WhosePins<'a> {
+    pub(crate) fn of(
+        workspace: Option<&'a Path>,
+        project: &'a ProjectName,
+        manifest: &'a Manifest,
+    ) -> Self {
+        Self {
+            workspace,
+            project,
+            manifest,
+            each: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn workspace(&self) -> Option<&'a Path> {
+        self.workspace
+    }
+
+    pub(crate) fn whose(&self, member: &RepoPath) -> Whose {
+        match self.each.get_or_init(|| self.look()) {
+            Ok(each) => each.get(member).cloned().unwrap_or_else(|| {
+                Whose::NobodyCanSay("it was not asked of this member".to_owned())
+            }),
+            Err(why) => Whose::NobodyCanSay(why.clone()),
+        }
+    }
+
+    fn look(&self) -> Result<BTreeMap<RepoPath, Whose>, String> {
+        let workspace = self
+            .workspace
+            .ok_or("its branch is not checked out here".to_owned())?;
+        let vcs = crate::vcs::project_vcs();
+        let session = WorkspaceSession::new(workspace);
+        let manifest = self.manifest;
+        let files = ProjectFiles::new(vcs.as_ref(), &session, self.project, manifest, manifest);
+        let mut pins = Pins::of(vcs.as_ref(), files, workspace, None, []);
+        let each = pins.each(manifest.iter_repo_paths());
+        each.map_err(|e| format!("{e:#}"))
+    }
 }
 
 pub(crate) struct Pins<'a> {

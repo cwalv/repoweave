@@ -11,7 +11,7 @@ use crate::refusal::RefusalKind;
 use crate::repin::Naming;
 use crate::vcs::{vcs_for, On};
 use crate::whose::parts::ProjectFiles;
-use crate::whose::pins::{Pins, Whose};
+use crate::whose::pins::{Pins, Whose, WhosePins};
 use crate::workspace::{project_dir, WorkspaceContext};
 use anyhow::Context;
 
@@ -220,7 +220,7 @@ pub fn run_pin(
         let next = commit
             .is_none()
             .then(|| crate::workspace::spelled_here(line));
-        report_standing(views, ctx, &project_name, &member, &to, next)?;
+        report_standing(views, ctx, &project_name, manifest, &member, &to, next)?;
     } else {
         eprintln!(
             "rwv member pin: {path}: this workspace holds no checkout of it; `rwv update` \
@@ -310,6 +310,7 @@ fn report_standing(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &crate::manifest::ProjectName,
+    manifest: &crate::manifest::Manifest,
     member: &Member<'_>,
     pin: &crate::vcs::ResolvedRevisionId,
     next: Option<String>,
@@ -320,8 +321,10 @@ fn report_standing(
         crate::pins::live_pins_sharing(views, ctx.primary_path(), ctx.active_path(), project)?;
     let held = live.get(path).map(Vec::as_slice).unwrap_or_default();
     let standing = crate::pins::standing(vcs, views, dir, &head, pin, held)?;
-    let Some(line) = crate::pins::judge(path, dir, vcs, views, &standing, (&head, pin), None)
-    else {
+    let whose = WhosePins::of(Some(ctx.active_path()), project, manifest);
+    let offers = crate::pins::Offers::default();
+    let line = crate::pins::judge(member, views, &standing, (&head, pin), &whose, &offers);
+    let Some(line) = line else {
         return Ok(());
     };
     let mut report = Report::default();

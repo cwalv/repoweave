@@ -310,6 +310,102 @@ fn status_offers_the_line_that_moves_a_pin_the_lock_leaves() {
     }
 }
 
+impl Weave {
+    /// `lib` one commit beyond a pin set by name.
+    fn lib_beyond_its_pin(&self) {
+        let to = self.head_of(LIB);
+        commit_in(&self.member(LIB), "one");
+        self.done(&["lock", "--commit"]);
+        self.done(&["member", "pin", LIB, &to, "--commit"]);
+    }
+
+    /// Runs the lines `said` prints that start with `rwv`, below its choice
+    /// for a pin set by name.
+    fn follow(&self, said: &str) {
+        assert!(said.contains("pin-set-by: name"), "{said}");
+        assert!(!said.contains("lock --commit"), "{said}");
+        let below = said.split_once("follow it from there on\n").unwrap().1;
+        let lines = below.lines().map(str::trim);
+        for line in lines.take_while(|line| line.starts_with("rwv ")) {
+            let words: Vec<&str> = line.split_whitespace().skip(1).collect();
+            self.done(&words);
+        }
+    }
+}
+
+#[test]
+fn what_stops_over_a_pin_set_by_name_says_so_and_its_line_leads_on() {
+    let weave = Weave::new();
+    weave.lib_beyond_its_pin();
+    weave.follow(&weave.ends(&["push", "--dry-run"], 1));
+    weave.done(&["push"]);
+
+    let weave = Weave::new();
+    weave.done(&["branch", "create", "feat"]);
+    weave.done(&["switch", "feat"]);
+    weave.lib_beyond_its_pin();
+    let feat = weave.head_of(LIB);
+    weave.done(&["switch", "main"]);
+    let push = ["push", "--dry-run", "--branch", "feat"];
+    let said = weave.ends(&push, 1);
+    assert_eq!(said.matches("    rwv switch feat\n").count(), 2, "{said}");
+    weave.follow(&said.replace("nobody can say: its branch is not checked out here", "name"));
+    assert_eq!(weave.committed_pin(LIB), feat);
+    weave.done(&push);
+
+    let weave = Weave::in_a_workweave();
+    let there = &weave.w.workspace;
+    commit_in(&there.join(LIB), "theirs");
+    commit_in(&weave.member(APP), "mine");
+    let run = |args: &[&str]| rwv().args(args).current_dir(there).output().unwrap();
+    let to = git_in(there.join(LIB), &["rev-parse", "HEAD~1"]);
+    assert!(run(&["lock", "--commit"]).status.success());
+    assert!(run(&["member", "pin", LIB, &to, "--commit"])
+        .status
+        .success());
+    weave.follow(&weave.ends(&["land"], 1));
+    weave.done(&["land"]);
+}
+
+#[test]
+fn a_port_onto_a_pin_set_by_name_says_so_and_its_line_leads_on() {
+    let mut weave = Weave::in_a_workweave();
+    commit_in(&weave.member(LIB), "ported");
+    weave.done(&["lock", "--commit"]);
+    let from = std::mem::replace(&mut weave.at, weave.w.workspace.clone());
+    weave.done(&["workweave", "create", "--project", PROJECT, "v"]);
+    weave.at = from.with_file_name(format!("{PROJECT}--v"));
+    weave.lib_beyond_its_pin();
+    weave.follow(&weave.ends(&["cherry-pick", &format!("{PROJECT}--w")], 1));
+    weave.done(&["cherry-pick", &format!("{PROJECT}--w")]);
+}
+
+#[test]
+fn doctor_names_the_line_that_moves_a_pin_set_by_name() {
+    for is_pushed in [false, true] {
+        let weave = Weave::new();
+        weave.lib_beyond_its_pin();
+        if is_pushed {
+            git_in(weave.member(LIB), &["push", "-q", "origin", "main"]);
+        }
+        let of_the_pin = || {
+            let out = String::from_utf8(weave.run(&["doctor"]).stdout).unwrap();
+            out.lines()
+                .find(|line| line.contains("pin/"))
+                .map(str::to_owned)
+        };
+        let said = of_the_pin().unwrap();
+        let line = format!("`rwv member pin {LIB} HEAD --commit` records");
+        assert!(
+            said.contains("set by name") && said.contains(&line),
+            "{said}"
+        );
+        assert!(!said.contains("rwv lock --commit"), "{said}");
+        weave.done(&["member", "pin", LIB, "HEAD", "--commit"]);
+        assert_eq!(of_the_pin(), None);
+    }
+}
+
 #[test]
 fn a_pin_typed_in_with_a_member_added_by_hand_is_the_one_committed() {
     let weave = Weave::new();

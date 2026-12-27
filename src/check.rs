@@ -17,6 +17,7 @@ use crate::uncommitted::{
     DriftReading, EditedDriftMerge, MovedUnder,
 };
 use crate::vcs::{CommitId, Holds, ResolvedRevisionId, VcsError};
+use crate::whose::pins::WhosePins;
 use crate::workspace::{project_dir, project_rel_path, projects_dir, PointerContent, Resolution};
 use anyhow::Context;
 use schemars::JsonSchema;
@@ -108,6 +109,8 @@ pub enum CheckViolation {
         /// member's tip, the checkout on a branch, so `rwv land` pins what
         /// it holds.
         landing_records: bool,
+        /// Who set the pin, for a checkout beyond one that `rwv lock` leaves.
+        set_by: Option<String>,
     },
 
     /// A workweave without the worktree a member its `rwv.lock` pins needs —
@@ -1442,7 +1445,9 @@ impl PinKind {
                 "The checkout holds commits beyond its pin, and each is pushed or pinned by \
                  another project's live lock: the ordinary state between committing and \
                  `rwv lock`, so `rwv doctor` warns and exits as it does for any warning. \
-                 **What to do:** `rwv lock` records the checkout's commit."
+                 **What to do:** `rwv lock --commit` records the checkout's commit. A pin set \
+                 by name it leaves: `rwv member pin <repo> HEAD --commit` records the commit \
+                 there."
             }
             Self::Unpinned => {
                 "The checkout holds commits beyond its pin that no remote-tracking branch \
@@ -1451,7 +1456,8 @@ impl PinKind {
                  checked out, whose landing records the checkout's commit: there it is a \
                  warning. \
                  **What to do:** `rwv lock --commit` records them; in a feature, `rwv land` \
-                 records them as it lands."
+                 records them as it lands. A pin set by name `rwv lock` leaves: `rwv member \
+                 pin <repo> HEAD --commit` records them there."
             }
             Self::Diverged => {
                 "Neither the checkout nor its pin is an ancestor of the other. **What to \
@@ -6628,7 +6634,9 @@ fn scan_pins(
             actual: None,
             listed: Vec::new(),
             landing_records: false,
+            set_by: None,
         };
+        let whose = WhosePins::of(Some(&world.workspace_dir), &project.name, &project.manifest);
         let feature = matches!(
             crate::alignment::Aligner::open(
                 views,
@@ -6694,6 +6702,12 @@ fn scan_pins(
                     continue;
                 }
             };
+            let set_by = match standing {
+                crate::pins::Standing::Ahead(_) | crate::pins::Standing::Unpinned(_) => {
+                    whose.whose(repo).set_by()
+                }
+                _ => None,
+            };
             let (sub_kind, listed) = match standing {
                 crate::pins::Standing::At => continue,
                 crate::pins::Standing::Behind { .. } => (PinKind::Behind, Vec::new()),
@@ -6726,6 +6740,7 @@ fn scan_pins(
                 actual: Some(head.clone()),
                 listed,
                 landing_records,
+                set_by,
             });
         }
     }
@@ -9196,6 +9211,7 @@ impl CheckViolation {
                 actual,
                 listed,
                 landing_records,
+                set_by,
             } => {
                 let current = actual
                     .as_ref()
@@ -9209,7 +9225,13 @@ impl CheckViolation {
                     _ => String::new(),
                 };
                 let pin_current = rwv.line(&format!("member pin {repo} {current}"));
-                let lock = rwv.line("lock --commit");
+                let (pin, lock) = match set_by {
+                    None => ("its pin".to_owned(), rwv.line("lock --commit")),
+                    Some(who) => (
+                        format!("its pin, which a lock leaves (set by {who})"),
+                        rwv.line(&format!("member pin {repo} HEAD --commit")),
+                    ),
+                };
                 match sub_kind {
                     PinKind::None => format!(
                         "{project}: {repo} has no rwv.lock entry; pin it with `{}`",
@@ -9229,19 +9251,19 @@ impl CheckViolation {
                         rwv.line("update")
                     ),
                     PinKind::Ahead => format!(
-                        "{project}: {repo} {compared}; the checkout is ahead of its pin: \
+                        "{project}: {repo} {compared}; the checkout is ahead of {pin}: \
                          `{lock}` records its commit"
                     ),
                     PinKind::Unpinned if landing_records => format!(
                         "{project}: {repo} {compared}; the checkout holds commits nothing \
-                         else holds beyond its pin ({}): `{}` records them as it lands, \
+                         else holds beyond {pin} ({}): `{}` records them as it lands, \
                          or `{lock}` records them now",
                         listed.join("; "),
                         rwv.line("land")
                     ),
                     PinKind::Unpinned => format!(
                         "{project}: {repo} {compared}; the checkout holds commits nothing \
-                         else holds beyond its pin ({}): `{lock}` records them",
+                         else holds beyond {pin} ({}): `{lock}` records them",
                         listed.join("; ")
                     ),
                     PinKind::Diverged => format!(

@@ -23,6 +23,7 @@ use crate::vcs::{
     project_vcs, vcs_for, BackupSource, CommitId, LocalRefName, On, PublishRef, Range, RawRefName,
     RemoteHandle, Replace, ResolvedRevisionId, Spelled, Vcs,
 };
+use crate::whose::pins::WhosePins;
 use crate::workspace::{project_dir, project_rel_path, WorkspaceContext};
 use anyhow::Context;
 use schemars::JsonSchema;
@@ -1019,10 +1020,19 @@ fn judge(
     let mut reported = Report::default();
     let mut failures: Vec<String> = Vec::new();
     let mut plan = Plan::new();
+    let elsewhere = (!pushed.checked_out).then(|| {
+        let branch = pushed.branch.as_str();
+        crate::diagnosis::workspace_holding(pvcs, views, &pushed.project_dir, branch)
+    });
+    let workspace = match &elsewhere {
+        None => Some(ctx.active_path()),
+        Some(holding) => holding.as_deref(),
+    };
     let result = judge_into(
         ctx,
         request,
         pushed,
+        workspace,
         members,
         pvcs,
         views,
@@ -1076,10 +1086,10 @@ fn judge(
     for flag in branch.into_iter().chain(request.filter.flags()) {
         refusals.join_also(format!("rwv push {flag}"));
     }
-    if !pushed.checked_out {
-        let branch = pushed.branch.as_str();
-        let held = crate::diagnosis::workspace_holding(pvcs, views, &pushed.project_dir, branch);
-        refusals.where_checked_out(branch, held.as_deref());
+    if let Some(holding) = &elsewhere {
+        for report in [&mut refusals, &mut reported] {
+            report.where_checked_out(pushed.branch.as_str(), holding.as_deref());
+        }
     }
     match (result, refusals.is_empty()) {
         (Err(e), true) => finish(plan, reported, e, false),
@@ -1105,6 +1115,7 @@ fn judge_into(
     ctx: &WorkspaceContext,
     request: &PushRequest<'_>,
     pushed: &Pushed,
+    workspace: Option<&Path>,
     members: &[Member],
     pvcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -1130,6 +1141,7 @@ fn judge_into(
     };
     let target_lock = target_lock_of(pushed, pvcs, views, project_url_remote, refusals)?;
     let declared = declared_by_pushed_range(pushed, pvcs, views, project_url_remote)?;
+    let whose = WhosePins::of(workspace, &pushed.project, &pushed.manifest);
     for member in members {
         if !member.acting {
             if request.filter.is_empty() {
@@ -1153,6 +1165,7 @@ fn judge_into(
             aligner.as_ref(),
             fetched.url_remote(&member.path),
             &live,
+            &whose,
             target_lock.as_ref(),
             refusals,
             reported,
@@ -1412,6 +1425,7 @@ fn judge_member(
     aligner: Option<&Aligner>,
     url_remote: Option<&RemoteHandle>,
     live: &BTreeMap<RepoPath, Vec<crate::pins::LivePin>>,
+    whose: &WhosePins<'_>,
     target_lock: Option<&LockFile>,
     refusals: &mut Report,
     reported: &mut Report,
@@ -1491,15 +1505,10 @@ fn judge_member(
             return Ok(());
         }
     };
-    if let Some(judged) = crate::pins::judge(
-        path,
-        &member.dir,
-        vcs,
-        views,
-        &standing,
-        (&head, &pin),
-        None,
-    ) {
+    let offers = crate::pins::Offers::default();
+    if let Some(judged) =
+        crate::pins::judge(&aligned, views, &standing, (&head, &pin), whose, &offers)
+    {
         if judged.state() == State::PinAhead {
             reported.add(judged);
         } else {

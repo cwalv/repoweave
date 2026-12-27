@@ -11,13 +11,14 @@ use std::path::Path;
 
 use anyhow::Context;
 
+use crate::alignment::Member;
 use crate::branch_ref::BranchRef;
 use crate::diagnosis::{ChoiceId, Fact, FactKind, Form, Judged, State};
 use crate::manifest::{LockFile, ProjectName, RepoPath};
 use crate::vcs::{
     project_vcs, CommitId, CommitSummary, Relation, ResolvedRevisionId, Spelled, Vcs,
 };
-use crate::whose::pins::Whose;
+use crate::whose::pins::WhosePins;
 use crate::workspace::{discover_projects, project_dir};
 
 const LISTED_COMMITS_CAP: usize = 20;
@@ -260,79 +261,42 @@ fn push_branch_tip(
         .map(ResolvedRevisionId::from)
 }
 
+/// What is known of a member beyond its pin, for the choices it is offered.
+#[derive(Default)]
+pub(crate) struct Offers<'a> {
+    pub(crate) reset: Option<&'a crate::feature_sync::ResetOffer>,
+    /// `rwv member split-branch` would give it a branch of its own.
+    pub(crate) splittable: bool,
+    /// A landing from another workspace judges it: its choices run where the
+    /// lock is.
+    pub(crate) in_target: bool,
+}
+
 /// The line for a member standing `standing` to `pin`, `None` where it is at
-/// the pin. `head` is the commit the checkout is at.
+/// the pin. `head` is the commit the checkout is at. Where it is beyond the
+/// pin, `whose` says whether `rwv lock` moves it.
 pub(crate) fn judge(
-    repo: &RepoPath,
-    dir: &Path,
-    vcs: &dyn Vcs,
+    member: &Member<'_>,
     views: &crate::views::Views,
     standing: &Standing,
     (head, pin): (&ResolvedRevisionId, &ResolvedRevisionId),
-    reset: Option<&crate::feature_sync::ResetOffer>,
+    whose: &WhosePins<'_>,
+    offers: &Offers<'_>,
 ) -> Option<Judged> {
-    judging(
-        repo, dir, vcs, views, standing, head, pin, reset, false, None,
-    )
-    .map(|judging| judging.judge(vcs))
-}
-
-/// [`judge`], splittable or not, for a pin that `rwv lock` leaves, for a person
-/// set it or nobody can say that none did.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn judge_left(
-    repo: &RepoPath,
-    dir: &Path,
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    standing: &Standing,
-    (head, pin): (&ResolvedRevisionId, &ResolvedRevisionId),
-    splittable: bool,
-    whose: &Whose,
-) -> Option<Judged> {
-    let whose = Some(whose).filter(|whose| **whose != Whose::Rwvs);
-    judging(
-        repo, dir, vcs, views, standing, head, pin, None, splittable, whose,
-    )
-    .map(|judging| judging.judge(vcs))
-}
-
-/// [`judge`] for a member `rwv member split-branch` would give a branch of its own.
-pub(crate) fn judge_splittable(
-    repo: &RepoPath,
-    dir: &Path,
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    standing: &Standing,
-    (head, pin): (&ResolvedRevisionId, &ResolvedRevisionId),
-) -> Option<Judged> {
-    judging(repo, dir, vcs, views, standing, head, pin, None, true, None)
-        .map(|judging| judging.judge(vcs))
-}
-
-/// [`judge`] for a checkout of the workspace at `workspace`, which a landing
-/// judges from its source: its choices run there.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn judge_elsewhere(
-    repo: &RepoPath,
-    dir: &Path,
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    standing: &Standing,
-    head: &ResolvedRevisionId,
-    pin: &ResolvedRevisionId,
-    workspace: &Path,
-) -> Option<Judged> {
-    judging(
-        repo, dir, vcs, views, standing, head, pin, None, false, None,
-    )
-    .map(|judging| {
-        judging
-            .elsewhere(workspace)
-            .only_forms(&[Form::C5Lock])
-            .by_verb("land")
-            .judge(vcs)
-    })
+    let set_by = match standing {
+        Standing::Ahead(_) | Standing::Unpinned(_) => whose.whose(member.path).set_by(),
+        Standing::At | Standing::Behind { .. } | Standing::Diverged => None,
+    };
+    let mut judging = judging(member, views, standing, head, pin, offers, set_by)?;
+    if offers.in_target {
+        judging = judging
+            .only_forms(&[Form::C5Lock, Form::FollowCheckout])
+            .by_verb("land");
+        if let Some(workspace) = whose.workspace() {
+            judging = judging.elsewhere(workspace);
+        }
+    }
+    Some(judging.judge(member.vcs))
 }
 
 /// A branch `target` declares, checked out nowhere, beyond `target`'s pin by
@@ -370,19 +334,16 @@ pub(crate) fn judge_unpinned_branch(
         .judge(vcs)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn judging(
-    repo: &RepoPath,
-    dir: &Path,
-    vcs: &dyn Vcs,
+    member: &Member<'_>,
     views: &crate::views::Views,
     standing: &Standing,
     head: &ResolvedRevisionId,
     pin: &ResolvedRevisionId,
-    reset: Option<&crate::feature_sync::ResetOffer>,
-    splittable: bool,
-    left: Option<&Whose>,
+    offers: &Offers<'_>,
+    set_by: Option<String>,
 ) -> Option<crate::diagnosis::Judging> {
+    let (repo, dir, vcs) = (member.path, member.dir, member.vcs);
     let judging = |state: State| {
         state
             .of(repo)
@@ -424,7 +385,7 @@ fn judging(
             if push_branch.is_some() {
                 only.push(ChoiceId::C3);
             }
-            if let Some(reset) = reset.filter(|r| r.landed(vcs, views, dir, pin.id())) {
+            if let Some(reset) = offers.reset.filter(|r| r.landed(vcs, views, dir, pin.id())) {
                 judging = judging.fact(Fact {
                     kind: FactKind::PinLanded,
                     about: Some(reset.landing_branch.clone()),
@@ -448,7 +409,7 @@ fn judging(
             for fact in facts(beyond) {
                 judging = judging.fact(fact);
             }
-            let judging = judging.without(&[match left {
+            let judging = judging.without(&[match set_by {
                 Some(_) => ChoiceId::C5,
                 None => ChoiceId::FollowCheckout,
             }]);
@@ -470,11 +431,11 @@ fn judging(
                 judging = judging.fact(fact);
             }
             judging = judging.bind("<rev>", head.id().as_str());
-            let mut only = match left {
+            let mut only = match set_by {
                 Some(_) => vec![ChoiceId::FollowCheckout],
                 None => vec![ChoiceId::C5, ChoiceId::C25],
             };
-            if splittable {
+            if offers.splittable {
                 only.push(ChoiceId::SplitMemberBranch);
             }
             if push_branch.as_ref() == Some(pin) {
@@ -483,14 +444,11 @@ fn judging(
             judging.only(&only)
         }
     };
-    Some(match left {
+    Some(match set_by {
         None => judged,
-        Some(whose) => judged.fact(Fact {
+        Some(set_by) => judged.fact(Fact {
             kind: FactKind::PinSetBy,
-            about: Some(match whose {
-                Whose::NobodyCanSay(why) => format!("nobody can say: {why}"),
-                Whose::Persons | Whose::Rwvs => "name".to_owned(),
-            }),
+            about: Some(set_by),
         }),
     })
 }

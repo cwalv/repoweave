@@ -470,7 +470,7 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 
 #### `ahead`
 
-**Warning. Report-only.** The checkout holds commits beyond its pin, and each is pushed or pinned by another project's live lock: the ordinary state between committing and `rwv lock`, so `rwv doctor` warns and exits as it does for any warning. **What to do:** `rwv lock` records the checkout's commit.
+**Warning. Report-only.** The checkout holds commits beyond its pin, and each is pushed or pinned by another project's live lock: the ordinary state between committing and `rwv lock`, so `rwv doctor` warns and exits as it does for any warning. **What to do:** `rwv lock --commit` records the checkout's commit. A pin set by name it leaves: `rwv member pin <repo> HEAD --commit` records the commit there.
 
 **Means.** the checkout holds commits beyond the commit the lock pins, and each is pushed or pinned by another live lock, which the facts name; the commits are published with `rwv push` only where none is pushed yet
 
@@ -486,7 +486,7 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 
 #### `unpinned`
 
-**Error. Report-only.** The checkout holds commits beyond its pin that no remote-tracking branch and no live lock reaches, listed: nothing but this checkout holds them. An error, except for an `owned` or `fork` member on a branch in a feature checked out, whose landing records the checkout's commit: there it is a warning. **What to do:** `rwv lock --commit` records them; in a feature, `rwv land` records them as it lands.
+**Error. Report-only.** The checkout holds commits beyond its pin that no remote-tracking branch and no live lock reaches, listed: nothing but this checkout holds them. An error, except for an `owned` or `fork` member on a branch in a feature checked out, whose landing records the checkout's commit: there it is a warning. **What to do:** `rwv lock --commit` records them; in a feature, `rwv land` records them as it lands. A pin set by name `rwv lock` leaves: `rwv member pin <repo> HEAD --commit` records them there.
 
 **Means.** the checkout holds the commits listed beyond the commit the lock pins, which no remote-tracking branch and no live lock reaches
 
