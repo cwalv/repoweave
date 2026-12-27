@@ -250,12 +250,15 @@ const DELETE: &[&str] = &["workweave", "delete", "--project", "proj", "seat"];
 fn follow_the_way_on(said: &str, link: &Path, to: &Path) {
     let stands = format!("{}, leading to {}", link.display(), to.display());
     assert!(said.contains(&stands), "{said}");
-    for command in said.lines().map(str::trim) {
-        let words: Vec<&str> = command.split(' ').collect();
-        match words[..] {
-            ["rm", at] => std::fs::remove_file(at).unwrap(),
-            ["mv", from, back] => std::fs::rename(from, back).unwrap(),
-            _ => {}
+    for line in said.lines().map(str::trim) {
+        let Some(rest) = line.strip_prefix("Take the link at ") else {
+            continue;
+        };
+        let (at, rest) = rest.split_once(" away").unwrap();
+        std::fs::remove_file(at).unwrap();
+        let moved = rest.strip_prefix(", put the workweave at ");
+        if let Some((from, _)) = moved.and_then(|rest| rest.split_once(" back there")) {
+            std::fs::rename(from, at).unwrap();
         }
     }
     assert!(!link.is_symlink(), "{said}");
@@ -572,7 +575,7 @@ fn a_directory_recorded_for_two_is_the_ones_its_marker_names(own: &str) {
         let names = match own {
             "back" => format!("dropped the record of {address}"),
             "gone" => format!("left: {LIB} {address}: unlanded"),
-            _ => format!("take the link at {} away", place.display()),
+            _ => format!("Take the link at {} away", place.display()),
         };
         assert!(deleted.contains(&names), "{said}\n{deleted}");
         if own == "linked" {

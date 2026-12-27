@@ -177,7 +177,7 @@ fn a_member_the_pool_holds_at_the_pin_keeps_the_pools_clone() {
     assert!(source.join(LIB).join(".git").exists(), "{said}");
     let printed = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(
-        printed.contains(&format!("stands at {}", source.join(LIB).display()))
+        printed.contains(&format!("clone at {} stays", source.join(LIB).display()))
             && printed.contains("delete it")
             && !printed.contains('`'),
         "{said}"

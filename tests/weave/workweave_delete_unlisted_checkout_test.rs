@@ -628,7 +628,7 @@ fn delete_refuses_over_a_clone_doctor_moved_aside_until_it_is_removed() {
     );
     assert!(!stderr.contains("set-disposable"), "{stderr}");
     assert!(
-        stderr.contains(&format!("stands at {}", aside.display()))
+        stderr.contains(&format!("aside to {}", aside.display()))
             && stderr.contains("delete it")
             && !stderr.contains("rm -rf"),
         "{stderr}"

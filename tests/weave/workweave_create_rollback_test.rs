@@ -132,12 +132,6 @@ impl Weave {
         for link in between("take the link at ", " away") {
             std::fs::remove_file(link).unwrap();
         }
-        for dir in between("where it does, delete ", ";")
-            .into_iter()
-            .chain(between("keep out of ", ", then delete what is left of it"))
-        {
-            assert!(!dir.exists() || std::fs::remove_dir_all(dir).is_ok());
-        }
         for command in printed.split('`').skip(1).step_by(2) {
             if !command.contains(' ') || command.contains("restore-point") {
                 continue;
@@ -150,8 +144,18 @@ impl Weave {
                 describe(&out)
             );
         }
+        for dir in between("where it does, delete ", ";")
+            .into_iter()
+            .chain(between("keep out of ", ", then delete what is left of it"))
+        {
+            assert!(!dir.exists() || std::fs::remove_dir_all(dir).is_ok());
+        }
         self.alone_again();
-        assert!(!self.seat.exists(), "{:?}", everything_in(&self.seat));
+        assert!(
+            !self.seat.exists(),
+            "{:?}\n{said}",
+            everything_in(&self.seat)
+        );
         succeed(CREATE, &self.of.workspace);
     }
 
