@@ -541,9 +541,14 @@ impl<C: LeadsTo> Plan<C> {
         C::listed(&self.to_make)
     }
 
-    /// This and `next`, which was made on top of it, as one plan. What `next`
-    /// had from this one is no longer asked of anybody.
-    pub fn and(mut self, next: Following<C>) -> Self {
+    /// This and `next`, which was made on top of it, as one plan of `weave`. What
+    /// `next` had from this one is no longer asked of anybody. Refused where the
+    /// two could only be written one after the other.
+    pub fn and(
+        mut self,
+        weave: &Snapshot<'_>,
+        next: Following<C>,
+    ) -> Result<Planned<Self>, Unread> {
         let next = next.plan;
         for change in next.changes {
             let same = |one: &Change<C>| one.thing() == change.thing();
@@ -565,7 +570,10 @@ impl<C: LeadsTo> Plan<C> {
         self.to_make = next.to_make;
         self.left.extend(next.left);
         self.afterwards.extend(next.afterwards);
-        self
+        Ok(match clash(weave, &self.changes)? {
+            Some(why) => Planned::Refused(why),
+            None => Planned::Plan(self),
+        })
     }
 }
 
@@ -678,9 +686,10 @@ fn side(of: Option<&impl fmt::Display>) -> String {
     of.map_or_else(|| "nothing".to_owned(), ToString::to_string)
 }
 
-impl<C: LeadsTo> fmt::Display for Change<C> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (from, to) = match self {
+impl<C: LeadsTo> Change<C> {
+    /// Where it comes from and where it leads, as they are printed.
+    pub(crate) fn sides(&self) -> (String, String) {
+        match self {
             Self::Ref(it) => {
                 let tip = |of: &Option<C>| side(of.clone().map(Into::<Commit>::into).as_ref());
                 (tip(&it.from), tip(&it.to))
@@ -689,7 +698,13 @@ impl<C: LeadsTo> fmt::Display for Change<C> {
                 let (from, to) = (it.sides.from.as_ref(), it.sides.to.as_ref());
                 (side(from), side(to))
             }
-        };
+        }
+    }
+}
+
+impl<C: LeadsTo> fmt::Display for Change<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (from, to) = self.sides();
         write!(f, "{}: from {from} to {to}", self.thing())
     }
 }
@@ -998,7 +1013,11 @@ mod tests {
         assert_eq!(led_to(second_alone.plan(), "made"), made[0]);
         assert_eq!(led_to(second_alone.plan(), "goes"), made[1]);
 
-        let both = first.and(second).settled(&made).unwrap();
+        let both = first.and(&writer.snapshot(), second).unwrap();
+        let Planned::Plan(both) = both else {
+            panic!("{both:?}");
+        };
+        let both = both.settled(&made).unwrap();
         assert_eq!(led_to(&both, "moves"), made[0]);
         assert_eq!(led_to(&both, "made"), made[0]);
         let went = writer.write(&both, &weave.typed("both")).this;
@@ -1051,7 +1070,7 @@ mod tests {
         };
         let first = made(planned(&now, &leads(["new", "a"])));
         let second = made(planned_after(&now.after(&first), &leads(["old", "b"])));
-        let both = first.and(second);
+        let both = made(first.and(&now, second));
         let expected = Change::File(OfFile {
             sides: Between {
                 at: weave.file("made"),
@@ -1062,5 +1081,37 @@ mod tests {
         });
         assert_eq!(both.changes(), [expected]);
         assert_eq!(both.relies_on().len(), 2, "{both}");
+    }
+
+    /// Each pair can be written one after the other, and not at once.
+    #[test]
+    fn two_plans_that_can_only_be_written_in_turn_are_refused_as_one() {
+        let (_dir, weave) = weave();
+        let writer = weave.writer();
+        let now = writer.snapshot();
+        let one = || Some(weave.commit("a", "one"));
+        let leads = |name: &str, to: Option<CommitId>| {
+            let at = weave.branch("a", name);
+            move |_: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+                draft.moves(at.clone(), to.clone());
+                Ok(Planned::Plan(draft))
+            }
+        };
+        let joined = |first: (&str, Option<CommitId>), second: (&str, Option<CommitId>)| {
+            let first = made(planned(&now, &leads(first.0, first.1)));
+            let second = planned_after(&now.after(&first), &leads(second.0, second.1));
+            first.and(&now, made(second)).unwrap()
+        };
+        for (goes, comes) in [("goes", "goes/on"), ("goes", "GOES")] {
+            let Planned::Refused(why) = joined((goes, None), (comes, one())) else {
+                panic!("{goes} makes room for {comes}");
+            };
+            let named = [goes, comes].map(|name| weave.branch("a", name).to_string());
+            assert!(named.iter().all(|name| why.contains(name)), "{why}");
+        }
+        let apart = joined(("goes", None), ("other/on", one()));
+        assert!(matches!(apart, Planned::Plan(_)), "{apart:?}");
+        let made_and_gone = joined(("other", one()), ("other", None));
+        assert!(matches!(made_and_gone, Planned::Plan(plan) if plan.changes().is_empty()));
     }
 }
