@@ -6,6 +6,49 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Upgrade: from 0.28.4 to this release
+
+1. **Scripts that run `rwv lock` or `rwv update --remote`.** A pin set with `rwv member pin` to another commit than the one checked out now stays, and each run names it and exits 3 while the checkout is elsewhere. Earlier releases recorded every such pin alike, so one that only recorded what was checked out counts too, once: type `rwv member pin <member> HEAD --commit` for each member whose pin should follow its checkout again. `rwv lock` also refuses an `rwv.lock` that does not parse, where it wrote a new one without pins, and, in a workweave, a pin from a full clone, a link or another clone's checkout in a member's place.
+
+### Changed: `rwv lock` leaves a pin you set by name where you put it
+
+After `rwv member pin <member> <rev>` the next `rwv lock` moved the pin on to what was
+checked out, and so did `rwv update --remote`, `--commit` or not, without a word that
+it was yours. A pin typed into `rwv.lock` went the same way. Now such a pin stays,
+whatever is checked out later, and every run names it, with `rwv member pin <member>
+HEAD --commit`, which pins what is checked out and lets the pin go on with it. The other
+members are recorded as before. The run exits 3 where the checkout is at another commit
+than the pin it left. In a clone of the project made with `--depth`, where the commit
+that set a pin may be missing, that pin stays too, with the line that fetches the rest.
+A first pin, and one at the commit that is checked out, go on with the checkout. A pin
+you set without `--commit` keeps its record in whichever lock commit takes it in. In the
+`--json` of `rwv update --remote`, `left_pins` lists the pins left.
+
+### Changed: `rwv lock` refuses a lock that does not parse
+
+Over an `rwv.lock` with conflict marks in it, or cut short, `rwv lock` wrote a new lock
+without a single pin and exited 0, and `--commit` committed it. It now refuses and
+leaves the file, as every other command that writes the lock did already, and says how
+to get the pins back: restore the file from version control, or, where no commit has one
+that reads, move it away and pin each member again with `rwv member pin <member> HEAD
+--commit`.
+
+### Fixed: `rwv lock` takes a pin only from the member's own checkout
+
+In a workweave where a full clone, a link or another clone's checkout stood in the place
+of a member's checkout, `rwv lock` recorded its commit without a word, also one that the
+weave's own clone does not have, so a landing stopped over it later. It also recorded the
+commit a stopped rebase, or an rwv that was killed, had left a checkout at. Where the pin
+would move, both are refused now, naming what is there. `rwv update --remote` does the
+same.
+
+### Fixed: `rwv lock --commit` no longer drops what only you had staged
+
+Where `rwv.toml` or `rwv.lock` was staged with one text and the file held another, the
+commit took the file and the staged text was gone. It is now kept as a restore point
+first, and named. `rwv lock --commit` also names the untracked files it leaves, and
+refuses while the project repo is in a `git bisect`, before it writes anything.
+
 ### Fixed: an operation comes to its end over a folder in which you ran `git init`
 
 Where an untracked folder in a repo was itself a git repository without a commit yet,
