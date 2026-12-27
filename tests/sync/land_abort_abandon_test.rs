@@ -322,6 +322,13 @@ fn a_target_moved_since_refuses_the_abort_and_leave_target_leaves_both_copies() 
         stdout.contains("which this operation did not write"),
         "{stdout}"
     );
+    assert!(
+        stdout.ends_with(&format!(
+            "rwv abort: done: the source is back as it was, but for {SERVER_PATH}, left where \
+             each stands; the target is left as it stands\n"
+        )),
+        "{stdout}"
+    );
     assert_eq!(
         common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]),
         src_foreign,
@@ -342,6 +349,30 @@ fn a_target_moved_since_refuses_the_abort_and_leave_target_leaves_both_copies() 
         !primary.root.join(".rwv-op-lease").exists(),
         "target lease must be cleared"
     );
+}
+
+/// Where the source is all back, `--leave-target` ends with the line it
+/// always had.
+#[test]
+fn leave_target_with_the_source_all_back_ends_with_the_old_line() {
+    let tmp = common::tempdir().unwrap();
+    let (primary, ww) = make_shared_workspaces(tmp.path());
+    plant_crashed_land(&primary, &ww, "land-abandon-clean");
+    make_commit(
+        &primary.server_dir,
+        "tgt.txt",
+        "tgt\n",
+        "foreign: on target",
+    );
+
+    rwv()
+        .args(["abort", "--leave-target"])
+        .current_dir(&ww.root)
+        .assert()
+        .success()
+        .stdout(predicates::str::ends_with(
+            "rwv abort: done: the source is back as it was; the target is left as it stands\n",
+        ));
 }
 
 // ---------------------------------------------------------------------------

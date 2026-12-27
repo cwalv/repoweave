@@ -12720,9 +12720,7 @@ fn plan_abort_workspace(
             && members.0.get(path).is_some_and(|vcs_type| {
                 views
                     .store(&*OpMembers::vcs(*vcs_type), &primary.join(path.as_path()))
-                    .ok()
-                    .and_then(|view| view.saved_tip(&restore_key))
-                    .is_some()
+                    .map_or(true, |view| view.saved_tip(&restore_key).is_some())
             })
     }) {
         plan.missing.push(format!(

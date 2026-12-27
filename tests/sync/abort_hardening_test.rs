@@ -771,17 +771,48 @@ fn abort_leaves_a_tip_the_op_did_not_write_where_it_stands() {
     assert!(!ws.root.join(".rwv-op").exists());
 }
 
-/// A member whose folder is gone, and whose starting state no store left
-/// can show, was not moved by the operation as far as abort can tell: the
-/// last line does not name it.
+/// A clone deleted in the primary takes its starting state with it: where the
+/// operation's record says it moves the member, the last line names it.
 #[test]
-fn abort_does_not_name_a_missing_member_it_holds_no_starting_state_for() {
+fn abort_names_a_deleted_primary_clone_the_record_says_the_op_moves() {
     let tmp = common::tempdir().unwrap();
     let ws = make_fixture(tmp.path(), "primary");
     let op_id = "20991231T000005Z";
     let project_pre = common::git_in(&ws.project_dir, &["rev-parse", "HEAD"]);
     plant_savepoint(&ws.project_dir, op_id, &project_pre);
     plant_owner_record(&ws.root, op_id, "replay", &[]);
+    std::fs::remove_dir_all(&ws.server_dir).unwrap();
+
+    rwv()
+        .arg("abort")
+        .current_dir(&ws.root)
+        .assert()
+        .success()
+        .stdout(predicate::str::ends_with(format!(
+            "rwv abort: done: every other repo the operation moved is back as it was; left \
+             where each stands: {SERVER_PATH} (its checkout is missing)\n"
+        )));
+}
+
+/// The same deletion of a member the record does not say the operation moves
+/// leaves the old line.
+#[test]
+fn abort_does_not_name_a_deleted_primary_clone_the_op_never_moved() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_fixture(tmp.path(), "primary");
+    let op_id = "20991231T000005Z";
+    let project_pre = common::git_in(&ws.project_dir, &["rev-parse", "HEAD"]);
+    plant_savepoint(&ws.project_dir, op_id, &project_pre);
+    plant_owner_record(&ws.root, op_id, "replay", &[]);
+    let record = ws.root.join(".rwv-op");
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    json["take_in"]["upstream_tips"]
+        .as_object_mut()
+        .unwrap()
+        .remove(SERVER_PATH)
+        .unwrap();
+    std::fs::write(&record, json.to_string()).unwrap();
     std::fs::remove_dir_all(&ws.server_dir).unwrap();
 
     rwv()
