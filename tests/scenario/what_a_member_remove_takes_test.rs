@@ -399,6 +399,25 @@ fn a_submodule_holds_the_clone_over_what_is_only_in_it() {
     goes(&weave, &weave.root);
 }
 
+/// The primary's copy has what an untouched one has.
+#[test]
+fn a_workweaves_untouched_submodule_goes_offline_and_one_worked_in_holds() {
+    let weave = Weave::new();
+    with_a_submodule(&weave);
+    let [worked, untouched, dropped] = ["worked", "untouched", "dropped"].map(|n| weave.seat(n));
+    let sub = worked.at(APP).join("vendor/lib");
+    let made = weave.commit_in(&sub, "mine", "mine\n");
+    for remote in [Repo::App, Repo::Lib].map(|repo| weave.remote_of(repo)) {
+        std::fs::rename(&remote, remote.with_extension("away")).unwrap();
+    }
+    stays(&weave, &worked.dir, &["vendor/lib", &made[..12]]);
+    goes(&weave, &untouched.dir);
+    weave.rwv(&weave.root, &["member", "remove", APP]);
+    let told = weave.told(weave.command(&dropped.dir, &["sync"]));
+    told.is(0, &["pruned (dropped from lock)"]);
+    assert!(!dropped.at(APP).exists());
+}
+
 #[test]
 fn any_other_repository_inside_holds_the_clone_untouched_or_not() {
     let weave = Weave::new();
