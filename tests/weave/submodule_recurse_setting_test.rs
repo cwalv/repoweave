@@ -257,6 +257,9 @@ fn deep_of(app: &Path) -> PathBuf {
 fn a_sync_overwrites_no_ignored_file_in_a_submodule_of_a_submodule() {
     for recurse in ON_AND_OFF {
         let deeper = Deeper::new();
+        // git moves along only a submodule its own `--init` registered.
+        let init = ["submodule", "update", "--init", "--recursive"];
+        git(&deeper.app, &init);
         ignored_file(&deep_of(&deeper.app), ".env");
         deeper.recorded_in(&deeper.weave.canonical(&deeper.member));
         deeper.weave.lock_and_commit();
