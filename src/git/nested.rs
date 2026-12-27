@@ -366,30 +366,28 @@ pub(super) fn repository_in_the_way(
             }
         }
         found.dedup();
-        let mut passed: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut kept: Vec<PathBuf> = Vec::new();
         let mut ignored = None;
         for at in found {
-            let within = |(around, _): &&(PathBuf, PathBuf)| at.strip_prefix(around).is_ok();
-            let (around, outer) = match passed.iter().rev().find(within) {
-                Some((around, git_dir)) => (checkout.join(around), git_dir),
-                None => (checkout.to_path_buf(), &own.git_dir),
+            let files = checkout.join(at);
+            let lost = if keeps_store_of(&own, &files) {
+                kept.push(files.clone());
+                uncommitted_in(&files)?
+            } else {
+                let mut around = kept.iter().rev();
+                let around = around.find(|kept| files.strip_prefix(kept).is_ok());
+                Some(lost_with(
+                    around.map_or(checkout, PathBuf::as_path),
+                    &files,
+                )?)
             };
-            let files = checkout.join(&at);
-            let lost = match kept_by(outer, &files) {
-                Some(git_dir) => {
-                    passed.push((at, git_dir));
-                    match uncommitted_in(&files)? {
-                        None => continue,
-                        Some(lost @ LostWithIt::Ignored { .. }) => {
-                            ignored.get_or_insert(RepositoryInTheWay { at: files, lost });
-                            continue;
-                        }
-                        Some(lost) => lost,
-                    }
+            let found = lost.map(|lost| RepositoryInTheWay { at: files, lost });
+            match &found {
+                Some(repository) if !matches!(repository.lost, LostWithIt::Ignored { .. }) => {
+                    return Ok(found)
                 }
-                None => lost_with((&around, outer), &files)?,
-            };
-            return Ok(Some(RepositoryInTheWay { at: files, lost }));
+                _ => ignored = ignored.or(found),
+            }
         }
         if ignored.is_some() {
             return Ok(ignored);
@@ -398,14 +396,15 @@ pub(super) fn repository_in_the_way(
     Ok(None)
 }
 
-/// The git directory of the repository whose files are at `files`, where it lies
-/// in the modules folder of the git directory `outer`.
-fn kept_by(outer: &Path, files: &Path) -> Option<PathBuf> {
-    let read = topology::of(files).ok()?;
-    let is_its_own = CanonicalPath::of(read.top.as_ref()?) == CanonicalPath::of(files);
-    let modules = CanonicalPath::of(&outer.join("modules"));
-    let is_kept = is_its_own && modules.contains(&CanonicalPath::of(&read.git_dir));
-    is_kept.then(|| read.git_dir.clone())
+/// Whether the store of the repository whose files are at `files` lies in the
+/// modules folder of the checkout `own`, as that of every submodule in it does.
+fn keeps_store_of(own: &topology::Topology, files: &Path) -> bool {
+    let modules = CanonicalPath::of(&own.git_dir.join("modules"));
+    topology::of(files).is_ok_and(|read| {
+        let is_its_own = |top: &PathBuf| CanonicalPath::of(top) == CanonicalPath::of(files);
+        read.top.as_ref().is_some_and(is_its_own)
+            && modules.contains(&CanonicalPath::of(&read.git_dir))
+    })
 }
 
 /// What no commit holds in the submodule at `files`, whose commits stay.
@@ -434,8 +433,8 @@ fn uncommitted_in(files: &Path) -> Result<Option<LostWithIt>, VcsError> {
 
 /// What goes with the folder `files` of a repository that keeps its own store,
 /// in the checkout `around` it. It is a submodule's own where one is recorded
-/// there and the git directory `outer` has no store for it.
-fn lost_with((around, outer): (&Path, &Path), files: &Path) -> Result<LostWithIt, VcsError> {
+/// there and that checkout has no store for it.
+fn lost_with(around: &Path, files: &Path) -> Result<LostWithIt, VcsError> {
     let commits = GitVcs::run(["rev-list", "--all", "--max-count=1"], files);
     let has_commits = !files.join(".git").is_file() && commits.map_or(true, |c| !c.is_empty());
     if !has_commits {
@@ -445,10 +444,11 @@ fn lost_with((around, outer): (&Path, &Path), files: &Path) -> Result<LostWithIt
     let named = "config -z --file .gitmodules --get-regexp ^submodule\\..*\\.path$";
     let named = GitVcs::run(named.split(' ').collect::<Vec<_>>(), around).unwrap_or_default();
     let mut named = named.split('\0').filter_map(|line| line.split_once('\n'));
+    let modules = topology::of(around)?.git_dir.join("modules");
     let has_no_store = |key: &str| {
         let name = key.strip_prefix("submodule.");
         let name = name.and_then(|name| name.strip_suffix(".path"));
-        name.is_some_and(|name| !outer.join("modules").join(name).exists())
+        name.is_some_and(|name| !modules.join(name).exists())
     };
     let is_without = named.any(|(key, path)| Path::new(path) == at && has_no_store(key));
     if !is_without

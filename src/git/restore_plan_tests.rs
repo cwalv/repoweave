@@ -1233,6 +1233,29 @@ fn a_submodule_with_ignored_files_is_in_the_way_until_the_command_told_has_run()
 }
 
 #[test]
+fn a_store_in_an_inner_submodules_folder_is_moved_by_the_submodule_around_it() {
+    let tmp = crate::tempdir().unwrap();
+    for p in main_and_linked(tmp.path()) {
+        submodule_at(&p, false);
+        let sub = p.join("sub");
+        std::fs::create_dir(sub.join("own")).unwrap();
+        git(&sub.join("own"), &["init", "-q"]);
+        commit(&sub.join("own"), "mine");
+        git(&sub, &["submodule", "add", "-q", "./own", "own"]);
+        git(&sub, &["commit", "-qm", "one more"]);
+        let lost = lost_at_sub(&p);
+        let Some((at, LostWithIt::SubmodulesCommits { moved_by })) = lost else {
+            panic!("{lost:?}");
+        };
+        assert_eq!(at, sub.join("own"));
+        let words: Vec<&str> = moved_by.split(' ').collect();
+        assert_eq!(Path::new(words[2]), sub);
+        git(&sub, &words[3..]);
+        assert_eq!(lost_at_sub(&p), None);
+    }
+}
+
+#[test]
 fn a_submodule_git_cannot_read_ends_the_look_with_an_error() {
     let tmp = repo();
     let p = tmp.path();
