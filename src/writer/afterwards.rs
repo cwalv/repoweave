@@ -418,7 +418,8 @@ mod tests {
         }
     }
 
-    /// Somebody pushed between the plan's look and ours, to every branch.
+    /// Somebody pushed between the plan's look and ours, to every branch, and what
+    /// they pushed was fetched here since.
     #[test]
     fn a_remote_loses_no_commit_the_plan_did_not_see() {
         let (_dir, weave) = made(&[]);
@@ -433,6 +434,7 @@ mod tests {
                         &["update-ref", &format!("refs/heads/{name}"), &theirs],
                     );
                 }
+                git(&weave.dir.join("a"), &["fetch", "-q", "origin"]);
             }
         });
         let plan = acts_of(&weave, &[ActKind::Remote]);
