@@ -81,6 +81,13 @@ verb is that deletion, said in as many words:
   accepted-generation record;
 - the weave-root symlinks that surfaced them are unlinked.
 
+Where you changed the region or the whole file since rwv last wrote it, what stands
+there is kept as a restore point first, and the output gives the line that brings it
+back. A file git ignores goes without one. Where neither the committed `rwv.toml` nor
+rwv's own record says that rwv wrote it, it stays; so does an ignored file that you
+changed since, where the integration was off in the commit before. The output names
+what stays and why, and the run ends with status 3.
+
 Each removal is printed as it happens. Nothing you authored is touched:
 attribution runs off rwv's own ownership marker, so a hand-authored workspace
 file — and the lock beside it — is never named or removed. Re-enabling the
@@ -112,7 +119,7 @@ opposite things and only the operator knows which applies:
 
 | Flag | Effect |
 |---|---|
-| `--regenerate-drifted` | Discard the current content and regenerate it from the current inputs |
+| `--regenerate-drifted` | Discard the current content, of which rwv keeps no copy, and regenerate it from the current inputs |
 | `--adopt-drifted` | Record the current content as the accepted generation |
 
 Regenerating throws away a deliberate edit; adopting attests an accident.

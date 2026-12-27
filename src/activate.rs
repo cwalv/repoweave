@@ -31,7 +31,7 @@
 //!
 //! `deactivate` removes the symlinks and `.rwv-active`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::Context;
@@ -62,6 +62,7 @@ use crate::whose::notes;
 use crate::whose::parts::ProjectFiles;
 use crate::whose::regions::{self, PartLeft};
 use crate::whose::tools::of_tools;
+use crate::whose::{turned_off, Kept};
 use crate::workspace::{
     manifest_placements, observe_root, project_dir, project_rel_dir, strip_projects_prefix,
     Checkout, RootObservation, WorkspaceContext, WorkspaceSession, PROJECTS_DIR,
@@ -578,6 +579,43 @@ fn remove_undeclared_links(root: &Path, project: &ProjectName) -> anyhow::Result
     unsurface_undeclared(&links)
 }
 
+/// Keep what of a disabled integration's files isn't as rwv last wrote them or
+/// as they are committed, before they go.
+fn keep_before_it_goes(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    (dir, label): (&Path, String),
+    kept: &[Kept],
+) -> anyhow::Result<()> {
+    if kept.is_empty() {
+        return Ok(());
+    }
+    let generated: Option<Vec<String>> = kept
+        .iter()
+        .map(|kept| match kept {
+            Kept::GeneratedFile(at) => Some(at.path.clone()),
+            _ => None,
+        })
+        .collect();
+    let point = match generated {
+        Some(paths) => views.keep_generated(vcs, dir, &paths)?,
+        None => views.keep_edits(vcs, dir)?,
+    };
+    if let Some(point) = point {
+        let name = point.backup().name.to_string();
+        let line = crate::workspace::spelled_here(format!(
+            "rwv restore-point restore {} {}",
+            crate::workspace::quoted(Path::new(&label)),
+            crate::path_spelling::shell_word(&name)
+        ));
+        eprintln!(
+            "what was changed there is kept as restore point {name}: {}; to bring it back\n    {line}",
+            crate::whose::said::kept(dir, kept).join(", ")
+        );
+    }
+    Ok(())
+}
+
 /// Remove what a disabled integration authored: the state disablement implies
 /// is absence, and this is the verb that makes an implied state real.
 ///
@@ -608,8 +646,27 @@ fn strip_disabled_integrations(
 ) -> anyhow::Result<Vec<String>> {
     let found = disabled_integration_artifacts(integrations, manifest, ctx_base);
     let output_dir = ctx_base.output_dir();
-    let default_config = IntegrationConfig::default();
     let mut stripped = Vec::new();
+    let mut left = BTreeMap::new();
+    if !found.is_empty() {
+        let vcs = crate::vcs::project_vcs();
+        let views = crate::views::Views::new();
+        let committed =
+            crate::manifest_commit::committed_manifest(vcs.as_ref(), &views, output_dir);
+        let committed = committed.ok().flatten();
+        let (session, project) = (ctx_base.session(), ctx_base.project());
+        let went = turned_off::Went {
+            vcs: vcs.as_ref(),
+            session,
+            project,
+            committed: committed.as_ref(),
+            manifest,
+        };
+        let leaving = turned_off::leaving(&went, integrations, &found)?;
+        let label = crate::workspace::project_rel_path(project).to_string();
+        keep_before_it_goes(vcs.as_ref(), &views, (output_dir, label), &leaving.kept)?;
+        left = leaving.left;
+    }
 
     for artifacts in &found {
         let Some(integration) = integrations
@@ -618,70 +675,56 @@ fn strip_disabled_integrations(
         else {
             continue;
         };
+        let name = &artifacts.integration;
+        let is_part = |path: &&OwnedPath| matches!(path, OwnedPath::MarkedRegion(_));
+        let stays = |path: &OwnedPath| left.contains_key(path.name());
+        let (parts, whole): (Vec<&OwnedPath>, Vec<_>) = artifacts.paths.iter().partition(is_part);
+        // An integration takes out all its parts or none.
+        let parts_stay = parts.iter().any(|part| stays(part));
+        let gone = parts.iter().copied().filter(|_| !parts_stay);
+        let gone = gone.chain(whole.into_iter().filter(|path| !stays(path)));
+        let gone: Vec<&OwnedPath> = gone.collect();
         // The integration's own cleanup shape, and ONLY for the class that
         // needs it: taking rwv's region out of a file the operator co-owns
         // needs the format knowledge that lives in the integration. Whole
         // files are removed below instead, because `deactivate` removes the
-        // ones it declares without asking whether rwv wrote them — harmless
-        // where it was already wired (the checkout is being deleted around
-        // it), and a deletion of operator content here.
-        if artifacts
-            .paths
-            .iter()
-            .any(|path| matches!(path, OwnedPath::MarkedRegion(_)))
-        {
+        // ones it declares without asking whether rwv wrote them.
+        if !parts_stay && !parts.is_empty() {
             integration.deactivate(output_dir).with_context(|| {
-                format!(
-                    "{}: stripping the content of a disabled integration",
-                    artifacts.integration
-                )
+                format!("{name}: stripping the content of a disabled integration")
             })?;
         }
-
-        for path in &artifacts.paths {
-            let OwnedPath::WholeFile(name) = path else {
-                continue;
-            };
-            let file = output_dir.join(crate::path_spelling::native_relative(name));
-            if file.is_file() {
-                std::fs::remove_file(&file)
-                    .with_context(|| format!("removing {}", file.display()))?;
+        let mut did = Vec::new();
+        for path in &gone {
+            let file = output_dir.join(crate::path_spelling::native_relative(path.name()));
+            if let OwnedPath::WholeFile(name) = path {
+                if file.is_file() {
+                    std::fs::remove_file(&file)
+                        .with_context(|| format!("removing {}", file.display()))?;
+                }
+                forget_owned_digest(output_dir, name)?;
+                prune_emptied_parent(output_dir, &file);
             }
-            forget_owned_digest(output_dir, name)?;
-            prune_emptied_parent(output_dir, &file);
+            did.push(match file.is_file() {
+                true => format!("took its part out of {}", path.name()),
+                false => format!("removed {}", path.name()),
+            });
         }
-
-        let names: Vec<String> = artifacts
+        turned_off::forget(output_dir, name, &gone)?;
+        let names: Vec<String> = gone.iter().map(|path| path.name().to_owned()).collect();
+        unsurface_names(root, &names)?;
+        if !did.is_empty() {
+            eprintln!("[stripped] {name}: disabled, {}", did.join(", "));
+        }
+        for (path, why) in artifacts
             .paths
             .iter()
-            .map(|p| p.name().to_string())
-            .collect();
-        unsurface_names(root, &names)?;
-        stripped.extend(names.iter().cloned());
-        let config = manifest
-            .integrations
-            .get(artifacts.integration.as_str())
-            .unwrap_or(&default_config);
-        let ctx = ctx_base.build_context(config, manifest);
-        let remaining = integration.owned_paths_on_disk(&ctx);
-        eprintln!(
-            "[stripped] {}: disabled, removed {}",
-            artifacts.integration,
-            names.join(", ")
-        );
-        if !remaining.is_empty() {
-            return Err(crate::untokened!(
-                InternalInvariant,
-                "{}: strip left {} behind; the finding that named this verb would \
-                 fire again",
-                artifacts.integration,
-                remaining
-                    .iter()
-                    .map(|p| p.name())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
+            .filter_map(|path| left.get_key_value(path.name()))
+        {
+            eprintln!("[warning] {name}: disabled, but what stands in {path} stays, for {why}");
+            crate::exit_status::something_stays();
         }
+        stripped.extend(names);
     }
     strip_disabled_links(root, manifest, ctx_base)?;
     Ok(stripped)

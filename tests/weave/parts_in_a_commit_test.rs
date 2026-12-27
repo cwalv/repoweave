@@ -825,6 +825,279 @@ fn every_lock_older_than_the_new_part_is_in_the_one_line_that_commits_them() {
     assert_eq!(said.matches(OLD_LOCK).count(), 1, "{said}");
 }
 
+const OFF: [&[&str]; 3] = [
+    &["integration", "set-enabled", "cargo-workspace", "false"],
+    &["lock", "--commit"],
+    &["materialize"],
+];
+
+/// What rwv wrote where nothing stood, and a person's from then on.
+const SEEDED: &str = "[workspace]\nresolver = \"2\"\n";
+
+impl Weave {
+    /// Turned off by the command, or by hand before it.
+    fn turn_cargo_off(&self, command: &[&str]) -> String {
+        if command[0] != "integration" {
+            self.edit(
+                "rwv.toml",
+                "",
+                "\n[integrations.cargo-workspace]\nenabled = false\n",
+            );
+        }
+        self.done(command)
+    }
+}
+
+/// And nothing of the person's in the files goes with them.
+#[test]
+fn what_was_changed_in_the_files_of_an_integration_turned_off_is_kept_before_they_go() {
+    for command in OFF {
+        let Some(weave) = Weave::with_a_lock() else {
+            return;
+        };
+        weave.edit(LOCK, "", "\n# mine\n");
+        weave.edit(INSIDE[0].0, INSIDE[0].1, INSIDE[0].2);
+        weave.edit(SHARED[0].0, SHARED[0].1, SHARED[0].2);
+        let stood = weave.on_disk("Cargo.toml");
+        let said = weave.turn_cargo_off(command);
+        assert!(!weave.project().join(LOCK).exists(), "{command:?}: {said}");
+        let left = weave.on_disk("Cargo.toml");
+        assert_eq!(
+            left,
+            format!("{SEEDED}{}", SHARED[0].2),
+            "{command:?}: {said}"
+        );
+        assert!(!said.contains("goes in as made"), "{command:?}: {said}");
+        assert!(!weave.committed("Cargo.toml").contains("profile"), "{said}");
+        for file in ["took its part out of Cargo.toml", "removed Cargo.lock"] {
+            assert!(said.contains(file), "{file}, {command:?}: {said}");
+        }
+        assert!(!said.contains("--adopt-drifted"), "{command:?}: {said}");
+        let point = said.split("kept as restore point ").nth(1);
+        let point = point.unwrap_or_else(|| panic!("{command:?}: {said}"));
+        let point = point.split([':', ' ']).next().unwrap();
+        weave.done(&["restore-point", "restore", "projects/p", point]);
+        assert_eq!(weave.on_disk("Cargo.toml"), stood, "{command:?}");
+        assert!(weave.on_disk(LOCK).contains("# mine"), "{command:?}");
+    }
+}
+
+#[test]
+fn the_files_of_an_integration_turned_off_go_unasked_where_nobody_changed_them() {
+    for command in OFF {
+        let Some(weave) = Weave::with_a_lock() else {
+            return;
+        };
+        let said = weave.turn_cargo_off(command);
+        assert!(!weave.project().join(LOCK).exists(), "{command:?}: {said}");
+        assert_eq!(git_in(weave.project(), &["ls-files", LOCK]), "", "{said}");
+        assert_eq!(weave.on_disk("Cargo.toml"), SEEDED, "{command:?}: {said}");
+        assert_eq!(weave.committed("Cargo.toml"), SEEDED.trim(), "{command:?}");
+        let went = "took its part out of Cargo.toml, removed Cargo.lock";
+        assert!(said.contains(went), "{said}");
+        assert!(!said.contains("restore point"), "{command:?}: {said}");
+        let left = match command[0] {
+            "materialize" => "M rwv.toml",
+            _ => "",
+        };
+        assert_eq!(git_in(weave.project(), &["status", "--porcelain"]), left);
+    }
+}
+
+/// The commit before says it is rwv's, or rwv's notes do. Where neither does,
+/// nobody has.
+#[test]
+fn what_an_integration_left_goes_only_where_something_says_it_is_rwvs() {
+    for (is_committed_off, is_noted) in [(true, true), (false, false), (true, false)] {
+        let Some(weave) = Weave::with_a_lock() else {
+            return;
+        };
+        let off = "\n[integrations.cargo-workspace]\nenabled = false\n";
+        weave.edit("rwv.toml", "", off);
+        if is_committed_off {
+            weave.stage("rwv.toml");
+            common::commit_staged(weave.project(), "off");
+        }
+        weave.edit(LOCK, "", "\n# mine\n");
+        if !is_noted {
+            std::fs::remove_file(weave.project().join(".rwv-owned-digests")).unwrap();
+        }
+        let stays = is_committed_off && !is_noted;
+        let out = weave.run(&["materialize"]);
+        let said = common::cli::describe(&out);
+        assert_eq!(out.status.code(), Some(if stays { 3 } else { 0 }), "{said}");
+        assert_eq!(weave.project().join(LOCK).exists(), stays, "{said}");
+        let has_part = weave.on_disk("Cargo.toml").contains("members");
+        assert_eq!(has_part, stays, "{said}");
+        for file in ["Cargo.toml", LOCK] {
+            let line = format!("what stands in {file} stays, for rwv has no note");
+            assert_eq!(said.contains(&line), stays, "{said}");
+        }
+        assert_eq!(said.contains("kept as restore point"), !stays, "{said}");
+    }
+}
+
+#[test]
+fn what_a_person_puts_where_the_files_of_an_integration_were_is_theirs() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    let was = ["Cargo.toml", LOCK].map(|file| (file, weave.on_disk(file)));
+    weave.turn_cargo_off(OFF[0]);
+    for (file, text) in &was {
+        std::fs::write(weave.project().join(file), text).unwrap();
+    }
+    let out = weave.run(&["materialize"]);
+    let said = common::cli::describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    for (file, text) in &was {
+        assert_eq!(&weave.on_disk(file), text, "{said}");
+    }
+}
+
+/// So that they are not listed among those that hold a person's work.
+#[test]
+fn a_restore_point_of_a_lock_alone_is_marked_as_one_of_a_generated_file() {
+    for (file, is_marked) in [(LOCK, true), ("Cargo.toml", false)] {
+        let Some(weave) = Weave::with_a_lock() else {
+            return;
+        };
+        match is_marked {
+            true => weave.edit(file, "", "\n# mine\n"),
+            false => weave.edit(INSIDE[0].0, INSIDE[0].1, INSIDE[0].2),
+        }
+        let said = weave.turn_cargo_off(OFF[0]);
+        let point = said.split("kept as restore point ").nth(1).unwrap();
+        let point = point.split(':').next().unwrap();
+        let of_it = format!("refs/rwv/backup/{point}");
+        git_in(weave.project(), &["rev-parse", "--verify", &of_it]);
+        assert_eq!(point.contains("/generated-"), is_marked, "{point}");
+    }
+}
+
+/// The words of the line of `said` that brings back what was kept.
+fn way_back(said: &str) -> Vec<&str> {
+    let mut lines = said.lines().map(str::trim);
+    let line = lines.find_map(|line| line.strip_prefix("rwv restore-point restore "));
+    let line = line.unwrap_or_else(|| panic!("no way back: {said}"));
+    let words = ["restore-point", "restore"].into_iter();
+    words.chain(line.split_whitespace()).collect()
+}
+
+#[test]
+fn an_ignored_file_of_an_integration_turned_off_stays_only_where_it_was_off_before_and_changed() {
+    for (is_committed_off, is_changed) in
+        [(false, true), (false, false), (true, true), (true, false)]
+    {
+        let Some(weave) = Weave::with_a_lock() else {
+            return;
+        };
+        std::fs::write(weave.project().join(".gitignore"), "/Cargo.lock\n").unwrap();
+        weave.stage(".gitignore");
+        git_in(weave.project(), &["rm", "-q", "--cached", LOCK]);
+        common::commit_staged(weave.project(), "my own lock");
+        let off = "\n[integrations.cargo-workspace]\nenabled = false\n";
+        weave.edit("rwv.toml", "", off);
+        if is_committed_off {
+            weave.stage("rwv.toml");
+            common::commit_staged(weave.project(), "off");
+        }
+        if is_changed {
+            weave.edit(LOCK, "", "\n# mine\n");
+        }
+        let stays = is_committed_off && is_changed;
+        let out = weave.run(&["materialize"]);
+        let said = common::cli::describe(&out);
+        assert_eq!(out.status.code(), Some(if stays { 3 } else { 0 }), "{said}");
+        assert_eq!(weave.project().join(LOCK).exists(), stays, "{said}");
+        let line = "what stands in Cargo.lock stays, for it is not as rwv last wrote it";
+        assert_eq!(said.contains(line), stays, "{said}");
+        assert_eq!(said.contains("removed Cargo.lock"), !stays, "{said}");
+        assert!(!said.contains("restore point"), "{said}");
+    }
+}
+
+/// The key is set and committed all the same, and the next run asks anew.
+#[test]
+fn where_nobody_can_say_whose_a_part_is_it_stays_and_the_verb_leaves_part_of_its_work() {
+    let swap: &[&str] = &["integration", "swap", "npm-workspaces", "pnpm-workspaces"];
+    let cargo = (INSIDE[0], "cargo-workspace");
+    let of_cargo = OFF.map(|command| (command, cargo));
+    for (command, ((file, from, to), name)) in of_cargo
+        .into_iter()
+        .chain([(swap, (INSIDE[1], "npm-workspaces"))])
+    {
+        let Some(weave) = Weave::with_a_lock() else {
+            return;
+        };
+        std::fs::write(weave.project().join(".rwv-owned-digests"), "<<<<").unwrap();
+        weave.done(&["materialize"]);
+        weave.edit(file, from, to);
+        if command[0] != "integration" {
+            let off = "\n[integrations.cargo-workspace]\nenabled = false\n";
+            weave.edit("rwv.toml", "", off);
+        }
+        let mut whys = Vec::new();
+        for command in [command, &["materialize"]] {
+            let out = weave.run(command);
+            let said = common::cli::describe(&out);
+            assert_eq!(out.status.code(), Some(3), "{command:?}: {said}");
+            let line = format!("{name}: disabled, but what stands in {file} stays, for ");
+            assert!(said.contains(&line), "{command:?}: {said}");
+            assert!(weave.on_disk(file).contains("tools/mine"), "{said}");
+            whys.push(said.contains(&format!("{line}nobody can say")));
+        }
+        assert!(whys[0], "{command:?}");
+        assert!(
+            weave.committed("rwv.toml").contains("enabled = false") || command[0] == "materialize"
+        );
+        assert!(!weave.committed(file).contains("tools/mine"), "{command:?}");
+    }
+}
+
+#[test]
+fn turned_on_again_an_integration_writes_its_part_and_what_was_changed_comes_back_by_its_line() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    let (file, from, to) = SHARED[0];
+    weave.edit(file, from, to);
+    weave.stage(file);
+    common::commit_staged(weave.project(), "mine");
+    weave.edit(INSIDE[0].0, INSIDE[0].1, INSIDE[0].2);
+    let stood = weave.on_disk(file);
+    let said = weave.turn_cargo_off(OFF[0]);
+    let back = way_back(&said);
+    weave.done(&["integration", "set-enabled", "cargo-workspace", "true"]);
+    let anew = weave.on_disk(file);
+    assert!(anew.contains(to) && anew.contains(APP_LISTED), "{anew}");
+    assert!(!anew.contains("tools/mine"), "{anew}");
+    weave.done(&back);
+    assert_eq!(weave.on_disk(file), stood);
+}
+
+#[test]
+fn what_was_changed_in_the_part_of_an_integration_swapped_for_another_is_kept() {
+    let weave = Weave::new();
+    weave.commit_a_lock_of_npm();
+    weave.edit("package-lock.json", "3", "2");
+    let (file, from, to) = INSIDE[1];
+    weave.edit(file, from, to);
+    let said = weave.done(&["integration", "swap", "npm-workspaces", "pnpm-workspaces"]);
+    assert!(
+        !weave.project().join("package-lock.json").exists(),
+        "{said}"
+    );
+    let is_still_npms = weave.on_disk(file).contains("tools/mine");
+    assert!(!is_still_npms, "{said}");
+    let back = way_back(&said);
+    let point = format!("refs/rwv/backup/{}", back.last().unwrap());
+    for (file, mine) in [(file, "tools/mine"), ("package-lock.json", "2")] {
+        let kept = git_in(weave.project(), &["show", &format!("{point}:{file}")]);
+        assert!(kept.contains(mine), "{file}: {kept}");
+    }
+}
+
 #[test]
 fn no_older_lock_is_told_of_where_none_was_ever_committed() {
     let Some(weave) = Weave::with_a_lock() else {

@@ -646,6 +646,16 @@ impl<'a> ProjectFiles<'a> {
         Ok(WouldWrite::Generated { integration, now })
     }
 
+    /// Whether the whole file holds what rwv noted that it wrote there.
+    pub(super) fn is_as_last_written(&self, of: &Written) -> anyhow::Result<bool> {
+        let Written::File(at) = of else {
+            return Ok(false);
+        };
+        let stands = self.on_disk(&at.path)?.map(|text| Digest::of(&text));
+        let last = self.last_wrote(of)?;
+        Ok(stands.is_some_and(|stands| last == LastWrote::Content(stands)))
+    }
+
     pub fn last_wrote(&self, of: &Written) -> anyhow::Result<LastWrote> {
         let recorded = match of {
             Written::File(at) if at.checkout == self.at => {

@@ -104,6 +104,19 @@ command says it now, with the two lines that make a new lock and commit it, or w
 setting that keeps `rwv` from making one. So does a command that changes `rwv.toml` in a
 workweave, where it runs no tool. It is the same for npm, pnpm and uv.
 
+### Fixed: turning an integration off keeps what you had changed in its files
+
+`rwv integration set-enabled <x> false`, `rwv integration swap`, and `rwv materialize`
+after the same edit by hand removed `Cargo.lock`, `package-lock.json` and the like, and
+took `rwv`'s part out of `Cargo.toml`, with a `cargo update` or a line of yours in them
+and no word of it. In the same run they offered to keep that lock with
+`--adopt-drifted`. What isn't as `rwv` last wrote it is kept as a restore point first now,
+and the output gives the line that brings it back. A file git ignores goes as before,
+unless the integration was off already and you changed the file since. What nothing says
+is `rwv`'s stays, is named, and the command ends with status 3. `rwv lock --commit` after
+such an edit by hand committed `Cargo.toml` without `rwv`'s part and left the part in your
+file; it takes it out there too, and the lock file with it.
+
 ### Fixed: a line of yours inside `rwv`'s part of a file stays
 
 A path you put into the marked `members` of `Cargo.toml`, or any other change inside the

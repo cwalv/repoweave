@@ -185,7 +185,7 @@ pub(crate) fn changed(
     let is_repository = !matches!(opened, Err(VcsErrorKind::NotACheckout));
     let read = match is_repository {
         true => texts(vcs, at, None, &BTreeSet::new(), Some(files)),
-        false => Ok(of_no_repository(&asked)),
+        false => Ok(of_no_repository(files.standing()?)),
     };
     facts.texts.take(at.clone(), read);
     let mut changes = Vec::new();
@@ -245,9 +245,9 @@ pub(crate) fn changed(
 }
 
 /// Nothing of a project that is no repository is committed.
-fn of_no_repository(regions: &BTreeMap<RegionAt, Digest>) -> Texts {
+pub(super) fn of_no_repository(standing: BTreeMap<Written, Digest>) -> Texts {
     let mut texts = BTreeMap::new();
-    for (at, digest) in regions {
+    for (of, digest) in standing {
         let nothing = Versions {
             committed: None,
             staged: Staged::Nothing,
@@ -255,21 +255,28 @@ fn of_no_repository(regions: &BTreeMap<RegionAt, Digest>) -> Texts {
         };
         let text = Text {
             kind: TextKind::File,
-            digest: digest.clone(),
+            digest,
         };
         let stands = Versions {
             file: Some(text),
             ..nothing.clone()
         };
-        let versions = Parts::Split {
-            rwvs: BTreeMap::from([(at.region.clone(), stands)]),
-            rest: nothing,
+        let (path, versions) = match of {
+            Written::File(at) => (at.path, Parts::Whole(stands)),
+            Written::Region(at) => {
+                let rwvs = BTreeMap::from([(at.region, stands)]);
+                let split = Parts::Split {
+                    rwvs,
+                    rest: nothing,
+                };
+                (at.file.path, split)
+            }
         };
         let compared = PathTexts::Compared {
             hidden: false,
             versions,
         };
-        texts.insert(at.file.path.clone(), compared);
+        texts.insert(path, compared);
     }
     Texts::of_the_whole_checkout(texts)
 }

@@ -186,6 +186,13 @@ pub(crate) fn settle_manifest(
     settle_manifest_and_lock(ctx, project, edited, None, opts)
 }
 
+fn turns_one_off(was: &Manifest, will_be: &Manifest) -> bool {
+    use crate::integration::is_enabled_in;
+    let builtin = crate::integrations::builtin_integrations();
+    let mut all = builtin.iter().map(|integration| integration.as_ref());
+    all.any(|integration| is_enabled_in(was, integration) && !is_enabled_in(will_be, integration))
+}
+
 /// [`settle_manifest`] for a change that also moves pins: `lock` is written
 /// with the manifest, inside the same restore point, before anything is
 /// regenerated, since a generation records the lock it was derived from.
@@ -201,7 +208,17 @@ pub(crate) fn settle_manifest_and_lock(
     let on_disk = Manifest::from_path(&manifest_path)
         .with_context(|| format!("failed to load manifest at {}", manifest_path.display()))?;
     let manifest = edited.unwrap_or(&on_disk);
-    let restore_point = RestorePoint::take(root, project, &[&on_disk, manifest])?;
+    let committed = match edited {
+        Some(_) => None,
+        None => {
+            let (vcs, views) = (crate::vcs::project_vcs(), crate::views::Views::new());
+            let dir = project_dir(root, project);
+            let committed = crate::manifest_commit::committed_manifest(vcs.as_ref(), &views, &dir);
+            committed.ok().flatten()
+        }
+    };
+    let was = committed.as_ref().unwrap_or(&on_disk);
+    let restore_point = RestorePoint::take(root, project, &[was, &on_disk, manifest])?;
     if let Some(edited) = edited {
         Manifest::edit_file(&manifest_path, |m| *m = edited.clone())?;
     }
@@ -209,8 +226,15 @@ pub(crate) fn settle_manifest_and_lock(
         crate::lock::write_lock_in(views, lock, &project_dir(root, project))?;
     }
 
+    let stripped = match turns_one_off(was, manifest) {
+        true => crate::activate::strip_disabled(root, project),
+        false => Ok(Vec::new()),
+    };
+    let mut made: BTreeSet<String> = BTreeSet::new();
+    let stripped = stripped.map(|stripped| made.extend(stripped));
+
     let missing = missing_active_members(root, manifest.iter_entries());
-    if !missing.is_empty() {
+    if stripped.is_ok() && !missing.is_empty() {
         eprintln!(
             "warning: {} member repo(s) not on disk; managed files left unchanged:",
             missing.len()
@@ -219,16 +243,20 @@ pub(crate) fn settle_manifest_and_lock(
             eprintln!("  - {path}");
         }
         eprintln!("run `rwv update` to materialize them, then `rwv doctor --fix` to regenerate.");
-        return Ok(BTreeSet::new());
+        return Ok(made);
     }
 
-    match activate_intent_for(project, ctx, opts) {
+    let settled = stripped
+        .map_err(ActivationFailure::BeforeHooks)
+        .and_then(|()| activate_intent_for(project, ctx, opts));
+    match settled {
         Ok(activated) => {
             // Report only: the manifest change has already landed.
             for issue in crate::activate::member_incompatibilities(root, project, manifest) {
                 eprintln!("{}", issue.line());
             }
-            Ok(activated.made)
+            made.extend(activated.made);
+            Ok(made)
         }
         Err(ActivationFailure::BeforeHooks(e)) => {
             let unrestored = restore_point.restore();

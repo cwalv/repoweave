@@ -1261,6 +1261,14 @@ pub fn is_enabled(integration: &dyn Integration, config: &IntegrationConfig) -> 
     config.enablement().resolve(integration)
 }
 
+pub(crate) fn is_enabled_in(
+    manifest: &crate::manifest::Manifest,
+    integration: &dyn Integration,
+) -> bool {
+    let config = manifest.integrations.get(integration.name());
+    is_enabled(integration, &config.cloned().unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

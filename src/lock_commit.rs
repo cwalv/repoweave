@@ -321,7 +321,7 @@ pub(crate) fn run(
             crate::settle::settle(vcs.as_ref(), &located.dir, change.now.role)?;
         }
     }
-    crate::add_remove::settle_manifest(
+    let made = crate::add_remove::settle_manifest(
         ctx,
         &loaded.project,
         None,
@@ -353,7 +353,7 @@ pub(crate) fn run(
         crate::lock::commit_project_lock(
             views,
             &pending.by_name("lock --commit", named),
-            Some(&BTreeSet::new()),
+            Some(&made),
         )?;
     }
     Ok(relocked.left)

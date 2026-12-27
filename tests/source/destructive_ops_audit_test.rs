@@ -981,7 +981,9 @@ const ALLOWLIST: &[Allowed] = &[
             acts. Recoverable by re-enabling the integration and running \
             `rwv doctor --fix`, which regenerates every artifact removed here \
             except the ecosystem lock, whose next generation is the ecosystem \
-            tool's to produce. \
+            tool's to produce; what differs from rwv's last writing and from \
+            the commit is in a restore point before anything goes, and what \
+            neither the committed rwv.toml nor rwv's notes say it wrote stays. \
             (5) RestorePoint::restore, on an intent verb's regeneration that \
             failed before any install hook ran (ActivationFailure::BeforeHooks). \
             Precondition: the path was ABSENT when RestorePoint::take read it, \

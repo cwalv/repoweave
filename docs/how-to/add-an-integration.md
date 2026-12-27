@@ -55,9 +55,9 @@ Turn it off. The setter strips the managed regions and generated files `rwv` aut
 rwv integration set-enabled npm-workspaces false
 ```
 
-It prints one `[stripped] <integration>: disabled, removed <files>` line per integration. It strips `rwv`'s marked region out of each hybrid file and keeps your content, removes any lock file the integration generated, and removes the weave-root links; tool state such as `node_modules/` stays.
+It prints one `[stripped] <integration>: disabled, took its part out of <file>, removed <file>` line per integration. What you changed in the lock file or inside `rwv`'s region is kept as a restore point first, and the output gives the line that brings it back. It strips `rwv`'s marked region out of each hybrid file and keeps your content, removes any lock file the integration generated, and removes the weave-root links; tool state such as `node_modules/` stays.
 
-After a hand edit of `enabled` in `rwv.toml`, `rwv doctor` reports what is left as `disabled-integration-artifact`, and `rwv materialize` strips it and commits the strip; a file that held your own uncommitted edits besides `rwv`'s region keeps them, and its strip is left for your commit. `rwv doctor --fix` does not strip.
+After a hand edit of `enabled` in `rwv.toml`, `rwv doctor` reports what is left as `disabled-integration-artifact`. `rwv lock --commit` strips it in the commit that takes in your `rwv.toml`; `rwv materialize` strips it and commits the strip; a file that held your own uncommitted edits besides `rwv`'s region keeps them, and its strip is left for your commit. `rwv doctor --fix` does not strip.
 
 Explicit disabling is only needed for `vscode-workspace` or for an integration whose ecosystem files are present: the other default-enabled integrations do nothing for a project with no matching member (for example, `npm-workspaces` is a no-op when no member has a `package.json`).
 

@@ -451,7 +451,7 @@ pub(crate) fn of_tools(
         if !goes_in || !shown(&path) {
             continue;
         }
-        if !edited.is_empty() {
+        if !edited.is_empty() && dir.join(native_relative(&path)).exists() {
             let edited = edited.join(", ");
             eprintln!("{path} goes in as made with your uncommitted edit of {edited}");
         }

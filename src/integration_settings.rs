@@ -155,15 +155,7 @@ pub fn run_set_enabled(
         eprintln!("[integrations.{name}] already has enabled = {enabled}; nothing to change");
     } else {
         manifest.set_integration_enabled(name, enabled);
-        let landed = settle_manifest(ctx, &project, Some(&manifest), opts).and_then(|mut made| {
-            if !enabled {
-                made.extend(crate::activate::strip_disabled(
-                    ctx.active_path(),
-                    &project,
-                )?);
-            }
-            Ok(made)
-        });
+        let landed = settle_manifest(ctx, &project, Some(&manifest), opts);
         let committed = if landed.is_ok() {
             commit_change(
                 views,
@@ -265,13 +257,7 @@ pub fn run_swap(
         return Ok(());
     }
     apply(&mut manifest);
-    let landed = settle_manifest(ctx, &project, Some(&manifest), opts).and_then(|mut made| {
-        made.extend(crate::activate::strip_disabled(
-            ctx.active_path(),
-            &project,
-        )?);
-        Ok(made)
-    });
+    let landed = settle_manifest(ctx, &project, Some(&manifest), opts);
     let committed = if landed.is_ok() {
         commit_change(
             views,

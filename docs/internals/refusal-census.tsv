@@ -2,7 +2,6 @@
 # which states what a site and a read are. A row whose instrument is `-` is a site
 # no test drives while asserting the token it prints.
 # file	token-or-disposition	instrument-that-reads-this-site	sites
-src/activate.rs	(untokened:internal-invariant)	-	1
 src/activate.rs	(untokened:tally)	-	4
 src/activate.rs	conflicting-root-write	tests/integrations/tool_written_lock_adoption_test.rs	1
 src/activate.rs	no-active-project	tests/weave/project_and_source_spelling_test.rs	1

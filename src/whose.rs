@@ -24,6 +24,7 @@ mod repositories;
 pub(crate) mod said;
 pub mod stores;
 pub(crate) mod tools;
+pub(crate) mod turned_off;
 pub mod weave;
 
 use crate::vcs::{CommitId, HeldAlone, RawRefName, RestorePointMark, StoppedKind};

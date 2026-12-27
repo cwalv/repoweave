@@ -756,6 +756,29 @@ fn commits_project(command: Option<&Commands>) -> bool {
     }
 }
 
+/// Whether `command` writes what the integrations generate, or takes it away,
+/// and so left part of its work where some of that stays.
+fn leaves_work_where_something_stays(command: Option<&Commands>) -> bool {
+    match command {
+        Some(Commands::Member { .. })
+        | Some(Commands::Integration { .. })
+        | Some(Commands::Lock { .. })
+        | Some(Commands::Materialize { .. }) => true,
+        Some(Commands::Update { remote, .. }) => *remote,
+        Some(Commands::Branch { action }) => matches!(action, BranchAction::SetHistory { .. }),
+        Some(Commands::Workweave {
+            action: Some(action),
+            ..
+        }) => matches!(
+            action,
+            WorkweaveAction::SetLink { .. }
+                | WorkweaveAction::SetCopy { .. }
+                | WorkweaveAction::SetDisposable { .. }
+        ),
+        _ => false,
+    }
+}
+
 /// Refuse while the project's lock is unmerged, and, for a verb that writes
 /// the project repo or its lock, while its lock merge driver is not set up as
 /// this release sets it up.
@@ -897,7 +920,7 @@ fn destroys_workweave(command: Option<&Commands>) -> bool {
 /// stdout; nothing else may print an error and return one.
 pub fn run_and_report() -> std::process::ExitCode {
     match run() {
-        Ok(()) => std::process::ExitCode::SUCCESS,
+        Ok(()) => std::process::ExitCode::from(crate::exit_status::of_success()),
         Err(err) if crate::exit_status::is_remainder(&err) => {
             std::process::ExitCode::from(crate::exit_status::COMPLETED_WITH_REMAINDER)
         }
@@ -1047,6 +1070,9 @@ pub fn run() -> anyhow::Result<()> {
 
     if drives_repositories(cli.command.as_ref()) {
         crate::vcs::refuse_unready_tools()?;
+    }
+    if leaves_work_where_something_stays(cli.command.as_ref()) {
+        crate::exit_status::ends_so_where_something_stays();
     }
 
     if let Some(Commands::Lock {
