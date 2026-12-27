@@ -11,13 +11,13 @@ claim that nothing changed in them.
 Where a pulled `rwv.toml` listed a member again whose clone an earlier drop had left
 in place, and its upstream had moved since, `rwv pull` exited 0 with "pin unreachable",
 because it had fetched the members it listed before the project branch moved. A second
-`rwv pull` fixed it, and nothing said so. A pull now also fetches, after the project
-branch moves, each member that move lists and whose clone is already here, and no other:
-that fetch stands among the others in `fetched` of `--json`, and `--merge-upstream`,
-`--reset-to-upstream` and `--continue` do the same. Where it cannot reach one, `rwv pull`
-exits 1 naming it and `rwv fetch`; the project branch has moved by then, and `rwv update`
-follows. 0.28.3 had the fault after a drop by `rwv pull`; it met it more often once a
-landing no longer deleted the clone.
+`rwv pull` fixed it, and nothing said so. After the project branch moves, `rwv pull` now
+also fetches each member whose clone is already here and lacks the commit the lock pins,
+and no other: that fetch stands among the others in `fetched` of `--json`, and
+`--merge-upstream`, `--reset-to-upstream` and `--continue` do the same. Where it cannot
+reach one, `rwv pull` exits 1 naming it and `rwv fetch`; the project branch has moved by
+then, and `rwv update` follows. 0.28.3 had this after a drop by `rwv pull`; since a
+landing leaves the clone too now, it would have come up more often.
 
 ### Fixed: landing, syncing or pulling no longer deletes your clone of a member that was removed
 
