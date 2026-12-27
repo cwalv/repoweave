@@ -131,8 +131,10 @@ moved the submodule and replaced your file with that one, exited 0 and said noth
 names the file, as rwv refuses in the same case for a member itself. Move or remove
 the file, then run the `git` line the warning prints, which refuses while the file
 is there. The refusal `edits` `submodule behind` names the file too, and prints no
-line that would overwrite it. An ignored file the new commit has nothing in place of
-is no obstacle.
+line that would overwrite it. Where the submodule does not hold the recorded commit
+yet, rwv cannot name the file: the refusal then says that moving the submodule
+overwrites an ignored file of the same name. An ignored file the new commit has nothing
+in place of is no obstacle.
 
 ### Fixed: a branch's `mergeOptions` in your git config no longer reaches rwv's merges
 
@@ -141,7 +143,8 @@ Where your git config sets `branch.<name>.mergeOptions`, rwv's own merges took i
 staged, exit 0; `rwv sync`, `rwv land` and `rwv update --remote` failed where they merge.
 With `--no-commit` they stopped on a merge conflict that was none, and with `-s ours` a
 landing left the feature's files out of the target. 0.28.3 did all this too. rwv's
-merges now set it aside. The merges you type yourself still take it.
+merges now set it aside. The merges you type yourself still take it, and so do rwv's
+where the setting comes from a `-c` of a git command that runs rwv, such as an alias.
 
 ### Fixed: with git's `submodule.recurse` on, a command no longer takes your work out of a submodule
 
@@ -155,14 +158,22 @@ file git ignores (`.env`) with the one of that name in the new commit, and `rwv 
 too. `rwv sync --reset-to-target` and `rwv abort` could also fail halfway there, where a
 submodule did not hold the commit yet.
 
-rwv now moves submodules the same way whatever that setting says: one that is clean goes
-along with its member, and one that holds edits, commits without a name or a file in the
-way stays, with a warning that says why. What a fetch or a push does with submodules is
-still as you set it. Hooks that git runs under an rwv command read the setting as off.
+rwv now moves submodules the same way whatever your git config says: one that is clean
+goes along with its member, and one that holds edits, commits without a name or a file in
+the way stays, with a warning that says why. The `git` lines rwv prints to move a
+submodule set the setting aside too; typed as printed, they threw away edits in a
+submodule of that submodule. A `-c submodule.recurse=true` of a git command that runs rwv,
+such as an alias, still counts. What a fetch or a push does with submodules is as you set
+it. Hooks that git runs under an rwv command read the setting as off, `pre-push` as you
+set it.
 
-Two commands bring submodules along that did not without the setting: `rwv abort`, whose
-last line names each one it left, and `rwv update --remote`, which stopped at the lock with
-`edits` `submodule behind` over a clean one.
+Two commands bring submodules along that did not without the setting. `rwv abort` does,
+and its last line names each one it left. It passes over the submodules, and does not name
+them, of a member with `recurse-submodules = false`, of a workweave a landing moved beside
+the two it is between, and where an abort that was cut short had put the member back
+already. `rwv update --remote` does for each member it advances, where it stopped at the
+lock with `edits` `submodule behind`. It still stops there where an earlier run advanced
+the member and failed on another one; `rwv update` then brings the submodule along.
 
 ## 0.28.3
 

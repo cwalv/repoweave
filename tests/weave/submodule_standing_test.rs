@@ -148,7 +148,7 @@ fn a_submodule_whose_commits_a_branch_holds_may_be_moved_or_recorded() {
     assert_eq!(
         ways(&said),
         [
-            format!("submodule update --checkout -- {ONE}"),
+            format!("-c submodule.recurse=false submodule update --checkout -- {ONE}"),
             format!("commit -m <message> -- {ONE}"),
         ],
         "{said}"
@@ -167,7 +167,9 @@ fn a_submodule_is_behind_where_the_recorded_commit_has_all_it_has() {
     assert!(said.contains(&line), "{said}");
     assert_eq!(
         ways(&said),
-        [format!("submodule update --checkout -- {TWO}")],
+        [format!(
+            "-c submodule.recurse=false submodule update --checkout -- {TWO}"
+        )],
         "{said}"
     );
 }
@@ -194,7 +196,7 @@ fn of_two_submodules_only_the_one_a_move_takes_nothing_from_is_named_to_move() {
         [
             format!("/{ONE} branch <branch> {at}"),
             format!("/{ONE} push -u origin <branch>"),
-            format!("submodule update --checkout -- {TWO}"),
+            format!("-c submodule.recurse=false submodule update --checkout -- {TWO}"),
             format!("commit -m <message> -- {ONE}"),
         ],
         "{said}"
@@ -506,7 +508,7 @@ fn moving_a_submodule_its_member_took_back_is_named_before_recording_it() {
     assert_eq!(
         ways(&said),
         [
-            format!("submodule update --checkout -- {ONE}"),
+            format!("-c submodule.recurse=false submodule update --checkout -- {ONE}"),
             format!("commit -m <message> -- {ONE}"),
         ],
         "{said}"
@@ -538,7 +540,7 @@ fn fetching_a_recorded_commit_the_submodule_lacks_is_named_before_recording_it()
     assert_eq!(
         ways(&said),
         [
-            format!("submodule update --checkout -- {ONE}"),
+            format!("-c submodule.recurse=false submodule update --checkout -- {ONE}"),
             format!("commit -m <message> -- {ONE}"),
         ],
         "{said}"
@@ -646,7 +648,9 @@ fn the_line_that_moves_submodules_names_none_whose_ignored_file_it_would_overwri
 
     assert_eq!(
         ways(&said),
-        [format!("submodule update --checkout -- {TWO}")],
+        [format!(
+            "-c submodule.recurse=false submodule update --checkout -- {TWO}"
+        )],
         "{said}"
     );
 }

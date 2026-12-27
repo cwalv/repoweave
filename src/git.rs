@@ -2951,7 +2951,10 @@ impl Vcs for GitVcs {
                     .to_owned(),
             )),
             Action::FollowNested(paths) => {
-                format!("submodule update --checkout -- {}", words(paths))
+                format!(
+                    "-c submodule.recurse=false submodule update --checkout -- {}",
+                    words(paths)
+                )
             }
             Action::RecordNested(paths) => format!("commit -m <message> -- {}", words(paths)),
             Action::Within { nested, action } => {
@@ -4951,7 +4954,8 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
                 standing: standing.clone(),
                 why,
                 by_hand: format!(
-                    "`{in_it} checkout --detach --no-overwrite-ignore {}` moves it",
+                    "`{in_it} checkout --detach --no-recurse-submodules --no-overwrite-ignore {}` \
+                     moves it",
                     submodule.commit
                 ),
             })

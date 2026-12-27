@@ -1520,7 +1520,7 @@ fn a_failed_command_reads_as_the_line_that_ran() {
     );
     assert_eq!(
         err.to_string(),
-        "VCS action (git: `git -C /w/lib rebase --onto 'a b'`) failed: error: cannot rebase"
+        "VCS action (git: `git -C /w/lib rebase --onto \"a b\"`) failed: error: cannot rebase"
     );
 }
 

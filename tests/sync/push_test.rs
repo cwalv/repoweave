@@ -2356,7 +2356,7 @@ fn the_republish_a_narrowed_push_of_another_branch_prints_repeats_its_flags() {
     let stderr = common::cli::refused(&out, State::PushBranchDiverged);
     assert_eq!(
         printed_republish(&stderr),
-        "rwv push --overwrite local/org/a --branch x --repo 'glob:*/org/a'"
+        "rwv push --overwrite local/org/a --branch x --repo \"glob:*/org/a\""
     );
 }
 
@@ -2380,7 +2380,7 @@ fn what_a_push_of_a_branch_checked_out_elsewhere_prints_acts_on_that_branch() {
     assert_eq!(
         printed_under(&foreign, "replace the push branch"),
         [format!(
-            "rwv push --overwrite local/org/a={} --branch x --repo 'glob:*/org/a'",
+            "rwv push --overwrite local/org/a={} --branch x --repo \"glob:*/org/a\"",
             &theirs[..12]
         )]
     );

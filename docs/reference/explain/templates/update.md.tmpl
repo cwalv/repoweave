@@ -175,9 +175,10 @@ repo's object store (the one `rwv fetch` runs, under the store's fetch claim; in
 repo configured to prune tags, git: `fetch.pruneTags`, it deletes the local tags
 the remote lacks), resolves the manifest's `branch` on the remote, advances the
 checkout onto it, moves the member's submodules to the commits it records, and then
-records the new tips in `rwv.lock`. A submodule holding edits, commits without a name
-or an ignored file in the way is left where it stands, with a warning, and the lock is
-not written over it.
+records the new tips in `rwv.lock`. A submodule with an ignored file in the way is left
+where it stands, with a warning, and the lock is not written over it. A member whose
+submodule holds edits, or commits of its own, does not advance where its new commit
+moves that submodule: the run fails and names it.
 
 ### What the lock records
 

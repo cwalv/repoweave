@@ -351,6 +351,48 @@ fn a_pull_overwrites_no_ignored_file_in_a_submodule_of_a_submodule() {
     deeper.assert_left(&canonical, &said);
 }
 
+/// Types a line rwv printed, where the operator's git config has the setting on.
+fn typed(line: &str, cwd: &Path) {
+    git(cwd, &["config", "--global", "submodule.recurse", "true"]);
+    let words: Vec<&str> = line.split_whitespace().collect();
+    assert_eq!(words[0], "git", "{line}");
+    git(cwd, &words[1..]);
+    git(cwd, &["config", "--global", "--unset", "submodule.recurse"]);
+}
+
+#[test]
+fn a_printed_line_that_moves_a_submodule_overwrites_nothing_in_a_submodule_of_it() {
+    for (verb, file) in [("update", "deep.txt"), ("lock", ".env")] {
+        let deeper = Deeper::new();
+        let canonical = deeper.weave.canonical(&deeper.member);
+        let (sub, deep) = (canonical.join(SUB), deep_of(&canonical));
+        let init = ["submodule", "update", "--init", "--recursive"];
+        git(&canonical, &init);
+        git(&sub, &["fetch", "origin"]);
+        git(&deep, &["fetch", "origin"]);
+        match file {
+            ".env" => ignored_file(&deep, file),
+            _ => std::fs::write(deep.join(file), "mine\n").unwrap(),
+        }
+        let gitlink = format!("160000,{},{SUB}", deeper.sub_records);
+        git(&canonical, &["update-index", "--cacheinfo", &gitlink]);
+        git(&canonical, &["commit", "-m", "move it"]);
+        let stood = head(&deep);
+
+        let (_, said) = rwv_where("true", &deeper.weave.primary, &[verb]);
+        let line = said
+            .split(['`', '\n'])
+            .map(str::trim)
+            .find(|line| line.starts_with("git -C ") && line.contains("submodule"))
+            .unwrap_or_else(|| panic!("{verb}: {said}"));
+        typed(line, &deeper.weave.primary);
+
+        assert_eq!(head(&sub), deeper.sub_records, "{line}: {said}");
+        assert_eq!(head(&deep), stood, "{line}: {said}");
+        assert!(is_mine(&deep, file), "{line}: {said}");
+    }
+}
+
 #[test]
 fn a_fetch_brings_the_commit_a_member_records_for_a_submodule() {
     for recurse in [Some("true"), None] {
