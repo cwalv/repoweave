@@ -1383,6 +1383,9 @@ fn a_create_over_a_moved_branch_refuses_and_succeeds_once_it_is_renamed() {
     let w = Weave::new();
     let unlanded = w.commit_unlanded();
     std::fs::remove_dir_all(&w.workweave).unwrap();
+    for clone in [w.canonical(), w.primary.join("projects/demo")] {
+        common::git_in(clone, &["worktree", "prune"]);
+    }
     doctor_fix(&w.primary);
 
     let out = common::rwv()

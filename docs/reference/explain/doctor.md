@@ -123,7 +123,9 @@ rwv doctor --migrate
   that holder, so `--release-unreachable-claims` (repeatable) takes the path
   its finding prints, the claim file of a `claim-holder-unreachable` or the
   checkout of a `checkout-busy` `other-host`, and has no form that names none;
-  a claim file that is none of them refuses.
+  a claim file that is none of them refuses. `--forget-gone-workspace` puts what
+  only the record of a deleted checkout holds in a restore point first, and
+  refuses over a record that is locked or does not read.
 - `--abandon-interrupted` (refused without `--fix`) ends each write of rwv's
   own that a kill or a failed step cut short in a checkout of this workspace
   and that can no longer be finished, because the checkout or its branch

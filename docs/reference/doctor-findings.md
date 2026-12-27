@@ -1565,7 +1565,8 @@ different object store than the canonical, and merged-checks across the two
 answer "no" silently. That clone is not the weave's, so rwv makes no branch in it and
 moves nothing there: `rwv update` and `rwv switch` leave the worktree, name that
 clone and exit 3, and `rwv sync`, `rwv land` and `rwv pull` refuse
-(`standalone-in-workweave`), as over a full clone in its place.
+(`standalone-in-workweave`) unless it is on the member's pin, as over a full clone in its
+place.
 
 **What to do:** move the worktree out of the workweave, and run `rwv doctor --fix`,
 which puts the member's own checkout there. To keep commits it holds, fetch them from

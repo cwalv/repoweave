@@ -1715,7 +1715,8 @@ impl Aligner {
     }
 
     /// The refusal for a member that is not where its plan puts it, `None`
-    /// where it is, or where the plan leaves it as found. A member stopped in
+    /// where it is, or where the plan leaves it as found. What stands in for its
+    /// checkout refuses unless it is on the pin there. A member stopped in
     /// a VCS operation is refused for that operation alone: where it stands
     /// mid-operation is the operation's, not its alignment.
     pub fn refusal(
@@ -1738,8 +1739,13 @@ impl Aligner {
         repo: &dyn std::fmt::Display,
         workspace: Option<&Path>,
     ) -> anyhow::Result<Option<Judged>> {
-        self.refuse_stand_in(views, m, repo)?;
-        if matches!(plan.target, Target::AsFound) || self.is_aligned(views, m, plan)? {
+        let is_aligned = self.is_aligned(views, m, plan)?;
+        let stays =
+            is_aligned && matches!(&plan.pin, Pin::At(pin) if *pin == views.head(m.vcs, m.dir)?);
+        if !stays {
+            self.refuse_stand_in(views, m, repo)?;
+        }
+        if matches!(plan.target, Target::AsFound) || is_aligned {
             return Ok(None);
         }
         let at = JudgedCheckout::here(repo, m.dir).elsewhere(workspace);
