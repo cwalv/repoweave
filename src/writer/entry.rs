@@ -4,9 +4,11 @@
 
 use super::disk::FileSeen;
 use super::{Became, Way};
-use crate::plan::{Between, Change, Content, OfFile};
+use crate::plan::{Between, Change, Content, FileAt, OfFile};
+use crate::state_file::OwnFile;
 use crate::vcs::{BackupName, CommitId, Process, RawRefName, RemoteHandle, RestorePointMark};
-use crate::whose::change::{BranchAt, RefAt, RemoteBranchAt, StoreAt};
+use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt};
+use crate::whose::change::{RemoteBranchAt, RootAt, StoreAt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -171,11 +173,48 @@ enum Spelled {
         to: Option<CommitId>,
     },
     File {
-        path: PathBuf,
+        at: SpelledAt,
         from: Option<Content>,
         to: Option<Content>,
         mode: Option<u32>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum SpelledAt {
+    Own(OwnFile),
+    AtRoot { root: PathBuf, name: String },
+    InCheckout { checkout: PathBuf, path: String },
+}
+
+impl From<FileAt> for SpelledAt {
+    fn from(at: FileAt) -> Self {
+        match at {
+            FileAt::Own(at) => Self::Own(at),
+            FileAt::AtRoot(EntryAt { root, name }) => Self::AtRoot { root: root.0, name },
+            FileAt::InCheckout(PathAt { checkout, path }) => Self::InCheckout {
+                checkout: checkout.0,
+                path,
+            },
+        }
+    }
+}
+
+impl From<SpelledAt> for FileAt {
+    fn from(at: SpelledAt) -> Self {
+        match at {
+            SpelledAt::Own(at) => Self::Own(at),
+            SpelledAt::AtRoot { root, name } => Self::AtRoot(EntryAt {
+                root: RootAt(root),
+                name,
+            }),
+            SpelledAt::InCheckout { checkout, path } => Self::InCheckout(PathAt {
+                checkout: CheckoutAt(checkout),
+                path,
+            }),
+        }
+    }
 }
 
 impl From<Change> for Spelled {
@@ -183,7 +222,7 @@ impl From<Change> for Spelled {
         let it = match change {
             Change::File(OfFile { sides, mode }) => {
                 return Self::File {
-                    path: sides.at,
+                    at: sides.at.into(),
                     from: sides.from,
                     to: sides.to,
                     mode,
@@ -232,13 +271,9 @@ impl From<Change> for Spelled {
 impl From<Spelled> for Change {
     fn from(spelled: Spelled) -> Self {
         let (at, from, to) = match spelled {
-            Spelled::File {
-                path,
-                from,
-                to,
-                mode,
-            } => {
-                let sides = Between { at: path, from, to };
+            Spelled::File { at, from, to, mode } => {
+                let at = at.into();
+                let sides = Between { at, from, to };
                 return Self::File(OfFile { sides, mode });
             }
             Spelled::Branch {
@@ -332,7 +367,15 @@ impl Entry {
     fn with_paths(self, spelled: &dyn Fn(PathBuf) -> PathBuf) -> Self {
         let change = |change: Change| match change {
             Change::File(mut it) => {
-                it.sides.at = spelled(it.sides.at);
+                match &mut it.sides.at {
+                    FileAt::Own(at) => {
+                        *at = at.clone().in_folder(|at| spelled(at.to_path_buf()));
+                    }
+                    FileAt::AtRoot(at) => at.root.0 = spelled(std::mem::take(&mut at.root.0)),
+                    FileAt::InCheckout(at) => {
+                        at.checkout.0 = spelled(std::mem::take(&mut at.checkout.0));
+                    }
+                }
                 Change::File(it)
             }
             Change::Ref(it) => {
@@ -551,6 +594,7 @@ pub(super) fn new_id(now_ms: u64) -> String {
 mod tests {
     use super::*;
     use crate::plan::{reversed, Bytes};
+    use crate::state_file::StateFile;
 
     fn id(of: char) -> Option<CommitId> {
         Some(CommitId::parse(&of.to_string().repeat(40)).unwrap())
@@ -590,11 +634,21 @@ mod tests {
             .collect();
         let text = |bytes: &[u8]| Some(Content::Text(Bytes(bytes.to_vec())));
         let link = Some(Content::Link(PathBuf::from("/weave/leads/here")));
-        for (from, to, mode) in [
-            (text(b"text\n"), text(&[0, 0xff, b'"']), Some(0o600)),
-            (link, None, None),
+        let own = StateFile::WorkspaceState.in_dir(Path::new("/weave"));
+        let own = FileAt::Own(own.only_rwv_writes().unwrap());
+        let at_root = FileAt::AtRoot(EntryAt {
+            root: RootAt(PathBuf::from("/weave")),
+            name: "note".to_owned(),
+        });
+        let in_checkout = FileAt::InCheckout(PathAt {
+            checkout: CheckoutAt(PathBuf::from("/weave/")),
+            path: "note".to_owned(),
+        });
+        for (at, from, to, mode) in [
+            (own, text(b"text\n"), text(&[0, 0xff, b'"']), Some(0o600)),
+            (at_root, link, None, None),
+            (in_checkout, None, text(b"made"), None),
         ] {
-            let at = PathBuf::from("/weave/note");
             let sides = Between { at, from, to };
             changes.push(Change::File(OfFile { sides, mode }));
         }
@@ -659,7 +713,7 @@ mod tests {
         );
         assert!(read.changes.iter().all(|change| match change {
             Change::Ref(it) => it.at.store().0 == there,
-            Change::File(it) => it.sides.at == moved.join("note"),
+            Change::File(it) => it.sides.at.path().parent() == Some(moved),
         }));
         assert!(read.head.is_elsewhere(&outside, moved));
         assert!(!read.head.is_elsewhere(&there, moved));

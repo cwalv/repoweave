@@ -210,6 +210,36 @@ pub(super) fn take(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()>
     sync_folder_of(at)
 }
 
+/// Give what stands at `at` a second name.
+pub(super) fn keep(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()> {
+    if exists(aside)? {
+        durable_file::remove_named(aside)?;
+    }
+    // Not every file system has links.
+    if std::fs::hard_link(at, aside).is_err() {
+        std::fs::copy(at, aside)?;
+        let copy = std::fs::OpenOptions::new().append(true).open(aside)?;
+        durable_file::sync_file(&copy)?;
+    }
+    sync_folder_of(aside)
+}
+
+pub(super) fn put_over(_: &Numbered, aside: &Path, at: &Path) -> std::io::Result<()> {
+    give_mode_of(at, aside)?;
+    durable_file::rename_over(aside, at)?;
+    sync_folder_of(at)?;
+    sync_folder_of(aside)
+}
+
+fn give_mode_of(went: &Path, comes: &Path) -> std::io::Result<()> {
+    let [went, stands] = [went.symlink_metadata()?, comes.symlink_metadata()?];
+    let are_files = went.is_file() && stands.is_file();
+    match !are_files || went.permissions() == stands.permissions() {
+        true => Ok(()),
+        false => std::fs::set_permissions(comes, went.permissions()),
+    }
+}
+
 /// Move `aside` to `at`, where nothing may stand. It gets the mode of `went`,
 /// the one it takes the place of.
 pub(super) fn put(
@@ -218,17 +248,8 @@ pub(super) fn put(
     at: &Path,
     went: Option<&Path>,
 ) -> Result<(), String> {
-    let modes = || {
-        let of = |at: &Path| at.symlink_metadata().map(|it| it.is_file().then_some(it));
-        let (Some(went), Some(comes)) = (went.map(of).transpose()?.flatten(), of(aside)?) else {
-            return Ok(());
-        };
-        match went.permissions() == comes.permissions() {
-            true => Ok(()),
-            false => std::fs::set_permissions(aside, went.permissions()),
-        }
-    };
-    modes().map_err(|e: std::io::Error| format!("{e:#}"))?;
+    went.map_or(Ok(()), |went| give_mode_of(went, aside))
+        .map_err(|e| format!("{e:#}"))?;
     durable_file::move_where_nothing_stands(aside, at).map_err(|e| said(&e))?;
     sync_folder_of(at)
         .and_then(|()| sync_folder_of(aside))

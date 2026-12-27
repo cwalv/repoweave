@@ -4,15 +4,17 @@
 #[cfg(test)]
 pub(crate) mod sample {
     use crate::git::{git_command_in_test, git_vcs, ref_writes};
+    use crate::naming::{ProjectName, WorkweaveName};
+    use crate::path_spelling::CanonicalPath;
     use crate::plan::snapshot::Snapshot;
-    use crate::plan::{planned, Bytes, Change, Content, Draft, LeadsTo, Plan, Planned};
+    use crate::plan::{planned, Bytes, Change, Content, Draft, FileAt, LeadsTo, Plan, Planned};
     #[cfg(unix)]
     use crate::vcs::RemoteHandle;
     use crate::vcs::{CommitId, RawRefName, Vcs};
     #[cfg(unix)]
     use crate::whose::change::RemoteBranchAt;
-    use crate::whose::change::{BranchAt, RefAt, StoreAt};
-    use crate::workspace::WorkspaceContext;
+    use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, StoreAt};
+    use crate::workspace::{WorkspaceContext, WorkweaveMarker};
     use crate::writer::effects::{Unwatched, Watch};
     use crate::writer::entry;
     #[cfg(unix)]
@@ -65,7 +67,7 @@ pub(crate) mod sample {
             let weave = Weave {
                 dir: dir.to_path_buf(),
             };
-            for folder in ["projects", "notes"] {
+            for folder in ["projects", "notes/in", "seat/in"] {
                 std::fs::create_dir_all(weave.dir.join(folder)).unwrap();
             }
             for clone in CLONES {
@@ -104,19 +106,54 @@ pub(crate) mod sample {
             std::fs::write(weave.note("goes"), "was here").unwrap();
             #[cfg(unix)]
             std::os::unix::fs::symlink("changes", weave.note("link")).unwrap();
+            weave.mark();
             weave
+        }
+
+        /// The workweave of the weave. Were its marker gone, the walk from it
+        /// would end at the weave's own root.
+        pub(crate) fn seat(&self) -> PathBuf {
+            self.dir.join("seat")
+        }
+
+        fn mark(&self) {
+            self.marker(&self.dir).write(&self.seat()).unwrap();
+        }
+
+        pub(crate) fn marker(&self, parent: &Path) -> WorkweaveMarker {
+            let project = ProjectName::new("p").unwrap();
+            WorkweaveMarker::new(
+                &self.dir,
+                project,
+                WorkweaveName::new("seat").unwrap(),
+                parent,
+            )
+        }
+
+        pub(crate) fn marker_file(&self) -> FileAt {
+            let marker = WorkweaveMarker::path_in(&self.seat());
+            FileAt::Own(marker.only_rwv_writes().unwrap())
         }
 
         /// The same at `dir`, where no file yet says where it stands.
         pub(crate) fn copied(&self, dir: &Path) -> Weave {
             copy(&self.dir, dir);
-            Weave {
+            let copied = Weave {
                 dir: dir.to_path_buf(),
-            }
+            };
+            copied.mark();
+            copied
         }
 
         pub(crate) fn note(&self, name: &str) -> PathBuf {
             self.dir.join("notes").join(name)
+        }
+
+        pub(crate) fn file(&self, name: &str) -> FileAt {
+            FileAt::InCheckout(PathAt {
+                checkout: CheckoutAt(self.dir.join("notes")),
+                path: name.to_owned(),
+            })
         }
 
         pub(crate) fn store(&self, clone: &str) -> StoreAt {
@@ -167,17 +204,21 @@ pub(crate) mod sample {
                         draft.moves(self.branch("b", "goes"), None);
                     }
                     Kind::File => {
-                        draft.writes(self.note("changes"), text("new"));
-                        draft.writes(self.note("made"), text("made"));
-                        draft.writes(self.note("goes"), None);
+                        draft.writes(self.file("changes"), text("new"));
+                        draft.writes(self.file("made"), text("made"));
+                        let marker = self.marker(&self.dir.join("elsewhere"));
+                        let marker = serde_json::to_string_pretty(&marker).unwrap();
+                        draft.writes(self.marker_file(), text(&format!("{marker}\n")));
+                        draft.writes(self.file("goes"), None);
                         #[cfg(unix)]
-                        draft.writes(self.note("link"), Some(Content::Link("goes".into())));
+                        draft.writes(self.file("link"), Some(Content::Link("goes".into())));
                     }
                 }
             }
         }
 
-        /// Have a person's work stand where `change` is of, if git lets them.
+        /// Have a person's work stand where `change` is of, if git lets them and
+        /// they'd write there at all.
         pub(crate) fn disturb(&self, change: &Change) -> bool {
             match change {
                 Change::Ref(it) => {
@@ -190,7 +231,10 @@ pub(crate) mod sample {
                     out.status.success()
                 }
                 Change::File(it) => {
-                    let at = &it.sides.at;
+                    if matches!(it.sides.at, FileAt::Own(_)) {
+                        return false;
+                    }
+                    let at = &it.sides.at.path();
                     if at.is_symlink() {
                         std::fs::remove_file(at).unwrap();
                     }
@@ -223,9 +267,10 @@ pub(crate) mod sample {
                     }
                     Change::File(it) => {
                         let said = |of: &Option<Content>| of.as_ref().map(|it| format!("{it:?}"));
-                        let now = match std::fs::read_link(&it.sides.at) {
+                        let at = it.sides.at.path();
+                        let now = match std::fs::read_link(&at) {
                             Ok(to) => Some(Content::Link(to)),
-                            Err(_) => std::fs::read(&it.sides.at)
+                            Err(_) => std::fs::read(&at)
                                 .ok()
                                 .map(|text| Content::Text(Bytes(text))),
                         };
@@ -255,6 +300,18 @@ pub(crate) mod sample {
                 refs: ref_writes(),
                 watch,
                 stopped: &|| false,
+            }
+        }
+
+        /// The writer of a command that is started somewhere in `workspace` and
+        /// has the disk alone to find its way by.
+        #[cfg(unix)]
+        pub(crate) fn started_in(&self, workspace: &Path) -> Writer<'static> {
+            let found = WorkspaceContext::resolve_unbound(&workspace.join("in")).unwrap();
+            assert_eq!(found.active_root(), &CanonicalPath::of(workspace));
+            Writer {
+                root: found.weave_root(),
+                ..self.writer()
             }
         }
 
@@ -290,7 +347,7 @@ pub(crate) mod sample {
                 }
                 let stands = std::fs::read(self.note("next")).unwrap_or_default();
                 let next = Bytes([&stands[..], b"+"].concat());
-                draft.writes(self.note("next"), Some(Content::Text(next)));
+                draft.writes(self.file("next"), Some(Content::Text(next)));
                 Ok(Planned::Plan(draft))
             };
             let went = writer.write_planned(&planner, &self.typed("next"));
@@ -345,13 +402,14 @@ pub(crate) mod sample {
             finished.into_iter().map(verb).collect()
         }
 
-        /// The folders aside, which are all beside the notes.
+        /// The folders aside, wherever a sample has a file.
         pub(crate) fn asides(&self) -> Vec<PathBuf> {
-            let all = std::fs::read_dir(self.dir.join("notes")).into_iter();
-            let mut all: Vec<_> = all.flatten().map(|entry| entry.unwrap().path()).collect();
+            let folders = [self.dir.join("notes"), self.seat()];
+            let all = folders.iter().flat_map(std::fs::read_dir).flatten();
+            let mut all: Vec<_> = all.map(|entry| entry.unwrap().path()).collect();
             all.retain(|at| {
                 let name = at.file_name().unwrap().to_string_lossy();
-                name.starts_with(".rwv-")
+                name.starts_with(".rwv-") && at.is_dir()
             });
             all
         }

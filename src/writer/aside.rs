@@ -4,6 +4,10 @@
 //! the same moves. How far a run came is told by what lies there: a text that
 //! equals the one a run leads to may be a person's all the same.
 //!
+//! A file that only rwv writes is replaced by one move over it. No person's text
+//! can be under that, and whoever reads such a file holds no claim and takes
+//! one that is missing for an answer.
+//!
 //! What lies in `old/` while no entry names the folder is somebody's.
 
 use super::disk;
@@ -82,14 +86,22 @@ impl Side for Content {
     }
 }
 
+/// Who may write under a name while a run is at it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Writes {
+    OnlyRwv,
+    APerson,
+}
+
 /// One name on its way from a side to the other.
 pub(super) struct Swap<'s, S> {
-    pub(super) at: &'s Path,
+    pub(super) at: PathBuf,
     pub(super) from: Option<&'s S>,
     pub(super) to: Option<&'s S>,
     pub(super) new: PathBuf,
     pub(super) old: PathBuf,
     whole: bool,
+    writes: Writes,
 }
 
 impl<'s, S: Side> Swap<'s, S> {
@@ -97,11 +109,12 @@ impl<'s, S: Side> Swap<'s, S> {
     pub(super) fn of(
         aside: &Aside,
         name: &Path,
-        at: &'s Path,
-        from: Option<&'s S>,
-        to: Option<&'s S>,
+        writes: Writes,
+        at: PathBuf,
+        [from, to]: [Option<&'s S>; 2],
     ) -> Self {
         Self {
+            writes,
             at,
             from,
             to,
@@ -111,15 +124,28 @@ impl<'s, S: Side> Swap<'s, S> {
         }
     }
 
+    /// Both sides, where one is moved over the other.
+    pub(super) fn over(&self) -> Option<(&'s S, &'s S)> {
+        let own = self.writes == Writes::OnlyRwv;
+        own.then(|| self.from.zip(self.to)).flatten()
+    }
+
     /// A second name of what stands in its place is left from a move there.
     fn lies(&self, aside: &Path) -> Result<bool, String> {
         let exists = disk::exists(aside).map_err(|e| format!("{e:#}"))?;
-        Ok(self.whole && exists && !disk::is_one_file(aside, self.at))
+        Ok(self.whole && exists && !disk::is_one_file(aside, &self.at))
     }
 
     pub(super) fn stands(&self) -> Result<Stands, String> {
+        if let Some((from, to)) = self.over() {
+            return Ok(match (from.stands_at(&self.at)?, to.stands_at(&self.at)?) {
+                (true, _) => Stands::From,
+                (_, true) => Stands::To { ours: true },
+                _ => Stands::Theirs("it was changed".to_owned()),
+            });
+        }
         let (went, waits) = (self.lies(&self.old)?, self.lies(&self.new)?);
-        let empty = !disk::exists(self.at).map_err(|e| format!("{e:#}"))?;
+        let empty = !disk::exists(&self.at).map_err(|e| format!("{e:#}"))?;
         let is = |side: Option<&S>, at: &Path| side.map_or(Ok(false), |side| side.stands_at(at));
         let half = match (went, waits) {
             (true, true) => true,
@@ -134,7 +160,7 @@ impl<'s, S: Side> Swap<'s, S> {
             });
         }
         let at_side = |side: Option<&S>| match side {
-            Some(side) => side.stands_at(self.at),
+            Some(side) => side.stands_at(&self.at),
             None => Ok(empty),
         };
         if went || (self.from.is_none() && self.whole && !waits) {
@@ -151,6 +177,15 @@ impl<'s, S: Side> Swap<'s, S> {
     }
 
     pub(super) fn on(&self, effects: &Effects<'_>) -> Result<(), String> {
+        if let Some((from, to)) = self.over() {
+            self.is_still(from)?;
+            effects
+                .make("keep what stands aside", |by| {
+                    disk::keep(by, &self.at, &self.old)
+                })
+                .map_err(|e| format!("{e:#}"))?;
+            return self.put_over(effects, to, &self.new);
+        }
         if let Some(from) = self.from {
             if !self.lies(&self.old)? {
                 self.take(effects, from, &self.old)?;
@@ -166,6 +201,10 @@ impl<'s, S: Side> Swap<'s, S> {
     }
 
     pub(super) fn back(&self, effects: &Effects<'_>) -> Result<(), String> {
+        if let Some((from, to)) = self.over() {
+            self.is_still(to)?;
+            return self.put_over(effects, from, &self.old);
+        }
         if let Some(to) = self.to {
             if !self.lies(&self.new)? {
                 self.take(effects, to, &self.new)?;
@@ -179,14 +218,30 @@ impl<'s, S: Side> Swap<'s, S> {
         Ok(())
     }
 
-    /// What can be told before is, so that no folder moves for a moment.
-    fn take(&self, effects: &Effects<'_>, side: &S, aside: &Path) -> Result<(), String> {
-        if !side.stands_at(self.at)? {
-            return Err("it was changed in between".to_owned());
+    fn is_still(&self, side: &S) -> Result<(), String> {
+        match side.stands_at(&self.at)? {
+            true => Ok(()),
+            false => Err("it was changed in between".to_owned()),
+        }
+    }
+
+    fn put_over(&self, effects: &Effects<'_>, side: &S, aside: &Path) -> Result<(), String> {
+        if !side.stands_at(aside)? {
+            return Err(format!("what is to stand isn't at {}", aside.display()));
         }
         effects
+            .make("put it over what stood", |by| {
+                disk::put_over(by, aside, &self.at)
+            })
+            .map_err(|e| format!("{e:#}"))
+    }
+
+    /// What can be told before is, so that no folder moves for a moment.
+    fn take(&self, effects: &Effects<'_>, side: &S, aside: &Path) -> Result<(), String> {
+        self.is_still(side)?;
+        effects
             .make("take what stands aside", |by| {
-                disk::take(by, self.at, aside)
+                disk::take(by, &self.at, aside)
             })
             .map_err(|e| format!("{e:#}"))
     }
@@ -205,7 +260,7 @@ impl<'s, S: Side> Swap<'s, S> {
 
     fn put(&self, effects: &Effects<'_>, aside: &Path, went: Option<&Path>) -> Result<(), String> {
         effects.make("put it in its place", |by| {
-            disk::put(by, aside, self.at, went)
+            disk::put(by, aside, &self.at, went)
         })
     }
 }
@@ -253,7 +308,7 @@ mod tests {
     }
 
     fn write_one(weave: &Weave, writer: &Writer<'_>, to: &str) -> Ended {
-        let plan = weave.plan(|draft| draft.writes(weave.note("changes"), text(to)));
+        let plan = weave.plan(|draft| draft.writes(weave.file("changes"), text(to)));
         let went = writer.write(&plan, &weave.typed("write")).this;
         went.unwrap().unwrap()
     }
@@ -336,7 +391,7 @@ mod tests {
                 assert_eq!(weave.asides().len(), 1);
             }
         });
-        let plan = weave.plan(|draft| draft.writes(weave.note("made"), text("made")));
+        let plan = weave.plan(|draft| draft.writes(weave.file("made"), text("made")));
         let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
         went.this.unwrap();
         assert!(laying.get());
@@ -359,7 +414,7 @@ mod tests {
                     git(&b, &["update-ref", "refs/heads/goes", "refs/x/one"]);
                 }
                 let to = if differs { plans.get() } else { 0 };
-                draft.writes(weave.note("changes"), text(&to.to_string()));
+                draft.writes(weave.file("changes"), text(&to.to_string()));
                 Ok(Planned::Plan(draft))
             };
             let writer = weave.watched(&watch);
@@ -371,6 +426,41 @@ mod tests {
             assert_eq!(stands, expected);
             assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
         }
+    }
+
+    /// Whoever looks for the weave's root reads it without a claim.
+    #[test]
+    fn a_file_of_rwvs_own_that_is_replaced_never_goes_for_a_moment() {
+        let (_dir, weave) = made();
+        let plan = weave.plan_of_all(&[Kind::File]);
+        let marker = weave.marker_file().path();
+        let texts = RefCell::new(Vec::new());
+        struct Looks<F: Fn()>(F);
+        impl<F: Fn()> Watch for Looks<F> {
+            fn before(&self, _: usize, _: &str, _: &[u32]) {
+                (self.0)();
+            }
+            fn after(&self, _: usize) {
+                (self.0)();
+            }
+        }
+        let watch = Looks(|| {
+            let mut texts = texts.borrow_mut();
+            let stands = std::fs::read_to_string(&marker).expect("it stands");
+            if texts.last() != Some(&stands) {
+                texts.push(stands);
+            }
+        });
+        let writer = weave.watched(&watch);
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        writer.write(&undo, &weave.typed("undo")).this.unwrap();
+        let texts = texts.into_inner();
+        assert_eq!(texts.len(), 3, "{texts:?}");
+        assert_ne!(texts[0], texts[1]);
+        assert_eq!(texts[0], texts[2]);
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
     }
 
     #[cfg(unix)]

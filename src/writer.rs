@@ -19,12 +19,12 @@ pub(crate) mod on_disk;
 use crate::durable_file::{ClaimError, ClaimFile};
 use crate::liveness;
 use crate::plan::snapshot::{Relied, Snapshot};
-use crate::plan::{self, Between, Change, Content, Left, OfFile, Plan, Planned, Planner};
+use crate::plan::{self, Between, Change, Content, FileAt, Left, OfFile, Plan, Planned, Planner};
 use crate::vcs::{CommitId, Logged, PreparedRefs, RefMove, RefWrites, Untouched, VcsError};
 use crate::whose::change::{RefAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use crate::workspace::WeaveRoot;
-use aside::{Aside, Swap};
+use aside::{Aside, Swap, Writes};
 use disk::FileSeen;
 use effects::{Effects, Numbered, Watch};
 use entry::{Entries, Entry, Head, HeldByGit, How, Needs, Open, Unreadable, Who, Why};
@@ -240,7 +240,7 @@ impl<'a> Writer<'a> {
 
     fn out_of_reach(&self, entry: &Entry, change: &Change) -> Result<Option<String>, String> {
         match change {
-            Change::File(it) => Ok(self.of_another_weave(entry, &it.sides.at)),
+            Change::File(it) => Ok(self.of_another_weave(entry, &it.sides.at.path())),
             Change::Ref(it) => self.store_out_of_reach(entry, &it.at.store().0),
         }
     }
@@ -444,9 +444,14 @@ fn file_of(change: &Change) -> Option<&OfFile> {
 
 /// How `it` stands, and what brings it on or back, for the run of entry `id`.
 fn swap<'s>(it: &'s OfFile, id: &str) -> Swap<'s, Content> {
-    let Between { at, from, to } = &it.sides;
+    let at = it.sides.at.path();
+    let writes = match it.sides.at {
+        FileAt::Own(_) => Writes::OnlyRwv,
+        FileAt::AtRoot(_) | FileAt::InCheckout(_) => Writes::APerson,
+    };
     let name = Path::new(at.file_name().unwrap_or_default());
-    Swap::of(&Aside::beside(at, id), name, at, from.as_ref(), to.as_ref())
+    let sides = [it.sides.from.as_ref(), it.sides.to.as_ref()];
+    Swap::of(&Aside::beside(&at, id), name, writes, at.clone(), sides)
 }
 
 impl Run<'_, '_> {
@@ -481,7 +486,7 @@ impl Run<'_, '_> {
     }
 
     fn lay_first(&self, laid: &Laid) -> Result<(), String> {
-        let beside = |it: &OfFile| Aside::beside(&it.sides.at, &laid.id);
+        let beside = |it: &OfFile| Aside::beside(&it.sides.at.path(), &laid.id);
         let asides: BTreeSet<Aside> = laid.files.iter().map(beside).collect();
         for aside in &asides {
             let said = |why: String| format!("{}: {why}", aside.dir.display());
@@ -516,9 +521,9 @@ impl Run<'_, '_> {
         let new = swap(it, id).new;
         self.effects
             .make("lay a text aside", |by| {
-                disk::lay(by, &new, &it.sides.at, content, it.mode)
+                disk::lay(by, &new, &it.sides.at.path(), content, it.mode)
             })
-            .map_err(|why| format!("{}: {why}", it.sides.at.display()))
+            .map_err(|why| format!("{}: {why}", it.sides.at.path().display()))
     }
 
     fn finish(&self, aside: &Aside) -> Result<(), String> {
@@ -618,7 +623,7 @@ impl Run<'_, '_> {
         let (mut asides, mut stay) = (BTreeSet::new(), Vec::new());
         for (change, became) in entry.changes.iter().zip(became) {
             let Some(it) = file_of(change) else { continue };
-            if entry.head.is_elsewhere(&it.sides.at, root) {
+            if entry.head.is_elsewhere(&it.sides.at.path(), root) {
                 continue;
             }
             let keeps_old = !keeps && matches!(became, Became::Left(_));
@@ -626,14 +631,16 @@ impl Run<'_, '_> {
             let is = |side: Option<&Content>, at: &Path| {
                 side.is_some_and(|side| aside::Side::stands_at(side, at) == Ok(true))
             };
+            // What a kill cut off while it was kept is no whole text.
+            let is_ours = is(swap.from, &swap.old) || swap.over().is_some();
             if !matches!(disk::exists(&swap.old), Ok(false)) {
-                match !keeps_old && is(swap.from, &swap.old) {
+                match !keeps_old && is_ours {
                     true => drop(self.clear_if_there(&swap.old)),
                     false => stay.push(swap.old.clone()),
                 }
             }
             if !matches!(disk::exists(&swap.new), Ok(false)) {
-                match is(swap.to, &swap.new) || disk::is_one_file(&swap.new, swap.at) {
+                match is(swap.to, &swap.new) || disk::is_one_file(&swap.new, &swap.at) {
                     true => drop(self.clear_if_there(&swap.new)),
                     false => {
                         let kept = self.effects.make("keep a text of somebody's", |by| {
@@ -643,7 +650,7 @@ impl Run<'_, '_> {
                     }
                 }
             }
-            asides.insert(Aside::beside(swap.at, entry.id()));
+            asides.insert(Aside::beside(&swap.at, entry.id()));
         }
         for aside in asides {
             let stands = !matches!(disk::exists(&aside.dir), Ok(false));
@@ -1201,7 +1208,7 @@ impl Run<'_, '_> {
         let mut put = Vec::new();
         for (n, it) in files {
             self.unless_stopped(doing, moved)?;
-            let named = |why| format!("{}: {why}", it.sides.at.display());
+            let named = |why| format!("{}: {why}", it.sides.at.path().display());
             let on = |()| swap(it, doing.entry.id()).on(&self.effects).map_err(named);
             match laid.clone().and_then(on) {
                 Ok(()) => put.push(*n),
@@ -1219,7 +1226,7 @@ impl Run<'_, '_> {
     /// Somebody may have cleaned away what a killed run had laid. The entry has
     /// every text.
     fn lay_what_is_gone(&self, id: &str, files: &[(usize, OfFile)]) -> Result<(), String> {
-        let beside = |it: &OfFile| Aside::beside(&it.sides.at, id);
+        let beside = |it: &OfFile| Aside::beside(&it.sides.at.path(), id);
         let asides: BTreeSet<Aside> = files.iter().map(|(_, it)| beside(it)).collect();
         for aside in asides.iter().filter(|aside| !aside.is_whole()) {
             self.fill(aside)
@@ -1227,7 +1234,7 @@ impl Run<'_, '_> {
             for (_, it) in files.iter().filter(|(_, it)| beside(it) == *aside) {
                 // One that a kill cut off is laid anew.
                 self.clear_if_there(&swap(it, id).new)
-                    .map_err(|e| format!("{}: {e:#}", it.sides.at.display()))?;
+                    .map_err(|e| format!("{}: {e:#}", it.sides.at.path().display()))?;
                 self.lay(it, id)?;
             }
             self.finish(aside)?;
@@ -1863,7 +1870,7 @@ mod tests {
         let (_dir, weave) = made(&[]);
         let plan = weave.plan(|draft| {
             weave.sample(Kind::ALL, draft);
-            draft.writes(weave.dir.join("no-folder/note"), text("x"));
+            draft.writes(weave.file("no-folder/note"), text("x"));
         });
         let effects = RefCell::new(Vec::new());
         let watch = Before(|_, what: &str| effects.borrow_mut().push(what.to_owned()));
@@ -2209,7 +2216,7 @@ mod tests {
         assert_eq!(ended.unwrap().way, Way::On);
         assert_eq!(mode(&at), 0o600);
         mode_of(&at, 0o640);
-        let next = weave.plan(|draft| draft.writes(at.clone(), text("next")));
+        let next = weave.plan(|draft| draft.writes(weave.file("changes"), text("next")));
         writer.write(&next, &weave.typed("next")).this.unwrap();
         assert_eq!(mode(&at), 0o640);
         mode_of(&at, 0o600);

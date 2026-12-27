@@ -64,7 +64,9 @@ other name of rwv's has. A run makes it before it takes any claim, holds
 `rwv-writing` in it, and removes it before its entry. The next run that writes
 in the same folder sweeps one whose maker is dead and that no entry names, as
 long as `old/` is empty. What lies in `old/` without an entry is somebody's: it
-is named and never removed.
+is named and never removed. A file that only rwv writes (`OwnFile` in
+`src/state_file.rs`) is replaced by one move over it, so it never goes for a
+moment; any other changes by two moves, and between them its name is empty.
 
 ## Refs
 

@@ -4,8 +4,10 @@
 
 pub mod snapshot;
 
+use crate::path_spelling::native_relative;
+use crate::state_file::OwnFile;
 use crate::vcs::CommitId;
-use crate::whose::change::{RecordAt, RefAt, RegionAt, StoreAt, Thing};
+use crate::whose::change::{EntryAt, PathAt, RecordAt, RefAt, RegionAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use serde::{Deserialize, Serialize};
 use snapshot::{After, Relied, Snapshot};
@@ -126,10 +128,42 @@ pub enum Change<C = CommitId> {
     File(OfFile),
 }
 
+/// Where a file or a link stands that no commit has, by who writes it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FileAt {
+    Own(OwnFile),
+    AtRoot(EntryAt),
+    InCheckout(PathAt),
+}
+
+impl FileAt {
+    pub(crate) fn path(&self) -> PathBuf {
+        match self {
+            Self::Own(at) => at.path(),
+            Self::AtRoot(at) => at.root.0.join(&at.name),
+            Self::InCheckout(at) => at.checkout.0.join(native_relative(&at.path)),
+        }
+    }
+
+    fn thing(&self) -> Thing {
+        match self.clone() {
+            Self::Own(at) => Thing::Record(RecordAt::Note(at.path())),
+            Self::AtRoot(at) => Thing::Entry(at),
+            Self::InCheckout(at) => Thing::Path(at),
+        }
+    }
+}
+
+impl fmt::Display for FileAt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.thing().fmt(f)
+    }
+}
+
 /// A file or a link outside every commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OfFile {
-    pub(crate) sides: Between<PathBuf, Option<Content>>,
+    pub(crate) sides: Between<FileAt, Option<Content>>,
     /// The mode of the one that stands, for a side put where none does. One
     /// that is replaced gives its own, as it is by then, to what comes.
     pub(crate) mode: Option<u32>,
@@ -157,7 +191,7 @@ impl<C> Change<C> {
     pub fn thing(&self) -> Thing {
         match self {
             Self::Ref(it) => Thing::Ref(it.at.clone()),
-            Self::File(it) => Thing::Record(RecordAt::Note(it.sides.at.clone())),
+            Self::File(it) => it.sides.at.thing(),
         }
     }
 }
@@ -278,7 +312,7 @@ pub struct Draft<C: LeadsTo> {
 #[derive(Debug, Clone)]
 enum Leads<C> {
     Ref(RefAt, Option<C>),
-    File(PathBuf, Option<Content>),
+    File(FileAt, Option<Content>),
 }
 
 impl<C: LeadsTo> Draft<C> {
@@ -286,7 +320,7 @@ impl<C: LeadsTo> Draft<C> {
         self.leads.push(Leads::Ref(at, to));
     }
 
-    pub fn writes(&mut self, file: PathBuf, to: Option<Content>) {
+    pub fn writes(&mut self, file: FileAt, to: Option<Content>) {
         self.leads.push(Leads::File(file, to));
     }
 }
@@ -371,7 +405,7 @@ fn following<C: LeadsTo>(
         Planned::Refused(why) => return Ok(Planned::Refused(why)),
     };
     let mut changes = Vec::new();
-    let mut led = BTreeSet::new();
+    let (mut refs, mut files) = (BTreeSet::new(), BTreeSet::new());
     for leads in draft.leads {
         let (change, stays) = match leads {
             Leads::Ref(at, to) => {
@@ -389,11 +423,14 @@ fn following<C: LeadsTo>(
                 (Change::File(OfFile { sides, mode }), stays)
             }
         };
-        let thing = change.thing();
-        if led.contains(&thing) {
+        let is_the_first = match &change {
+            Change::Ref(it) => refs.insert(it.at.clone()),
+            Change::File(it) => files.insert(snapshot::place_of(&it.sides.at.path())),
+        };
+        if !is_the_first {
+            let thing = change.thing();
             return Ok(Planned::Refused(format!("{thing} was given two ends")));
         }
-        led.insert(thing);
         changes.extend((!stays).then_some(change));
     }
     if let Some(why) = clash(asking, &changes)? {
@@ -698,6 +735,7 @@ impl<C: LeadsTo> fmt::Display for Plan<C> {
 mod tests {
     use super::*;
     use crate::manifest::RepoPath;
+    use crate::whose::change::RootAt;
     use crate::whose::change::{CheckoutAt, PathAt, Region};
     use crate::writer::on_disk::sample::{plan_of, text, Kind, Weave};
     use snapshot::Answer;
@@ -737,7 +775,7 @@ mod tests {
             let plan = planned::<CommitId>(&now, &|now, mut draft| {
                 now.tip(of)?;
                 now.in_use(of)?;
-                draft.writes(weave.note("made"), text("x"));
+                draft.writes(weave.file("made"), text("x"));
                 Ok(Planned::Plan(draft))
             });
             made(plan)
@@ -754,13 +792,44 @@ mod tests {
     }
 
     #[test]
+    fn one_place_is_given_one_end_whoever_it_is_said_to_be_written_by() {
+        let (_dir, weave) = weave();
+        let at_root = FileAt::AtRoot(EntryAt {
+            root: RootAt(weave.seat()),
+            name: ".rwv-workweave".to_owned(),
+        });
+        let twice = |leads: &dyn Fn(&mut Draft<CommitId>)| {
+            planned(&weave.writer().snapshot(), &|_, mut draft| {
+                leads(&mut draft);
+                Ok(Planned::Plan(draft))
+            })
+        };
+        let goes = weave.branch("a", "goes");
+        for plan in [
+            twice(&|draft| {
+                draft.writes(weave.marker_file(), text("one"));
+                draft.writes(at_root.clone(), text("two"));
+            }),
+            twice(&|draft| {
+                draft.moves(goes.clone(), None);
+                draft.moves(goes.clone(), Some(weave.commit("a", "one")));
+            }),
+        ] {
+            let Planned::Refused(why) = plan.unwrap() else {
+                panic!("it has two ends for one place");
+            };
+            assert!(why.contains("two ends"), "{why}");
+        }
+    }
+
+    #[test]
     fn what_cannot_be_read_stops_only_a_plan_that_asks_for_it() {
         let (_dir, weave) = weave();
         std::fs::create_dir(weave.note("folder")).unwrap();
         let writer = weave.writer();
         let now = writer.snapshot();
         let asks = |of: &str| {
-            let of = weave.note(of);
+            let of = weave.file(of);
             planned::<CommitId>(&now, &move |now, draft| {
                 now.content_of(&of)?;
                 Ok(Planned::Plan(draft))
@@ -769,7 +838,7 @@ mod tests {
         assert!(asks("folder").is_err());
         made(asks("changes"));
         let goes_on = planned::<CommitId>(&now, &|now, draft| {
-            assert!(now.content_of(&weave.note("folder")).is_err());
+            assert!(now.content_of(&weave.file("folder")).is_err());
             Ok(Planned::Plan(draft))
         });
         let relies_on = made(goes_on);
@@ -783,7 +852,7 @@ mod tests {
         let plan = || {
             weave.plan(|draft| {
                 draft.moves(weave.branch("a", "moves"), Some(weave.commit("a", "two")));
-                draft.writes(weave.note("goes"), None);
+                draft.writes(weave.file("goes"), None);
                 draft.left.push(Left {
                     thing: Thing::Ref(weave.branch("a", "goes")),
                     why: "it was asked for".to_owned(),
@@ -797,11 +866,10 @@ mod tests {
         assert_eq!(plan(), plan());
         assert_ne!(plan(), weave.plan_of_all(&[Kind::Ref]));
         let (one, two) = (weave.commit("a", "one"), weave.commit("a", "two"));
-        let (moves, goes) = (weave.branch("a", "moves"), weave.note("goes"));
-        let note = Thing::Record(RecordAt::Note(goes));
+        let (moves, goes) = (weave.branch("a", "moves"), weave.file("goes"));
         let expected = format!(
-            "{moves}: from {} to {}\n{note}: from \"was here\" to nothing\n\
-             relies on: {moves}: at {}\nrelies on: {note}: \"was here\"\n\
+            "{moves}: from {} to {}\n{goes}: from \"was here\" to nothing\n\
+             relies on: {moves}: at {}\nrelies on: {goes}: \"was here\"\n\
              left: {}: it was asked for\nafterwards: run a tool, only if it's there\n",
             one.short(),
             two.short(),
@@ -976,8 +1044,8 @@ mod tests {
         let leads = |to: [&'static str; 2]| {
             let weave = &weave;
             move |_: &Snapshot<'_>, mut draft: Draft<CommitId>| {
-                draft.writes(weave.note("changes"), text(to[0]));
-                draft.writes(weave.note("made"), text(to[1]));
+                draft.writes(weave.file("changes"), text(to[0]));
+                draft.writes(weave.file("made"), text(to[1]));
                 Ok(Planned::Plan(draft))
             }
         };
@@ -986,7 +1054,7 @@ mod tests {
         let both = first.and(second);
         let expected = Change::File(OfFile {
             sides: Between {
-                at: weave.note("made"),
+                at: weave.file("made"),
                 from: None,
                 to: text("b"),
             },

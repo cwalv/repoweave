@@ -1,10 +1,10 @@
 //! The weave as a planner sees it: it asks, and what it asked is noted with the
 //! answer, so that a plan says what it rests on.
 
-use super::{Bytes, Change, Commit, Content, LeadsTo, NewCommit, Plan};
+use super::{Bytes, Change, Commit, Content, FileAt, LeadsTo, NewCommit, Plan};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{CommitId, RawRefName, StandingRefs, Untouched};
-use crate::whose::change::{CheckoutAt, RecordAt, RefAt, StoreAt, Thing};
+use crate::whose::change::{CheckoutAt, RefAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,7 +35,7 @@ struct Found(Option<(Content, Option<u32>)>);
 
 impl Fact for Found {
     const ASKS: Question = Question::WhichTextsStand;
-    type Of = Thing;
+    type Of = FileAt;
 }
 
 /// An answer, or why there is none. Two that couldn't be read are the same
@@ -67,7 +67,7 @@ impl<T> Answer<T> {
 pub enum Relied {
     Tip(RefAt, Answer<Option<Commit>>),
     InUse(RefAt, Answer<Vec<CheckoutAt>>),
-    File(Thing, Answer<Option<Content>>),
+    File(FileAt, Answer<Option<Content>>),
 }
 
 #[derive(Clone)]
@@ -103,8 +103,20 @@ pub(super) fn named(at: &RefAt) -> RefAt {
     at.clone().in_store(StoreAt(store.into_path_buf()))
 }
 
-/// The file itself may be a link, which is then what stands there.
-pub(super) fn file_named(at: &Path) -> PathBuf {
+pub(super) fn file_named(at: &FileAt) -> FileAt {
+    let folder = |at: &Path| CanonicalPath::of(at).into_path_buf();
+    let mut at = at.clone();
+    match &mut at {
+        FileAt::Own(own) => *own = own.clone().in_folder(folder),
+        FileAt::AtRoot(it) => it.root = RootAt(folder(&it.root.0)),
+        FileAt::InCheckout(it) => it.checkout = CheckoutAt(folder(&it.checkout.0)),
+    }
+    at
+}
+
+/// The one spelling of `at`. The file itself may be a link, which is then what
+/// stands there.
+pub(super) fn place_of(at: &Path) -> PathBuf {
     match (at.parent(), at.file_name()) {
         (Some(folder), Some(name)) => CanonicalPath::of(folder).as_path().join(name),
         _ => at.to_path_buf(),
@@ -161,14 +173,14 @@ impl<'w> Snapshot<'w> {
     }
 
     /// What stands at `at`, which lies in no commit, `None` where nothing does.
-    pub fn content_of(&self, at: &Path) -> Result<Option<Content>, Unread> {
-        let at = &file_named(at);
-        let of = Thing::Record(RecordAt::Note(at.clone()));
+    pub fn content_of(&self, at: &FileAt) -> Result<Option<Content>, Unread> {
+        let of = file_named(at);
         let known = self.read.borrow().files.of(&of).cloned();
         let answer = known.or_else(|unread| {
             not_asked(unread)?;
             let mut kept = self.read.borrow_mut();
-            let read = content_at(at).map(|found| Found(found.map(|it| (it, mode_at(at)))));
+            let at = of.path();
+            let read = content_at(&at).map(|found| Found(found.map(|it| (it, mode_at(&at)))));
             kept.files.take(of.clone(), read);
             kept.files.of(&of).cloned()
         });
@@ -178,10 +190,9 @@ impl<'w> Snapshot<'w> {
     }
 
     /// The mode of what [`content_of`](Self::content_of) found at `at`.
-    pub(super) fn mode_of(&self, at: &Path) -> Option<u32> {
-        let of = Thing::Record(RecordAt::Note(at.to_path_buf()));
+    pub(super) fn mode_of(&self, at: &FileAt) -> Option<u32> {
         let read = self.read.borrow();
-        let Found(found) = read.files.of(&of).ok()?;
+        let Found(found) = read.files.of(at).ok()?;
         found.as_ref()?.1
     }
 
@@ -213,7 +224,7 @@ impl<'w> Snapshot<'w> {
                 }
                 Change::File(it) => {
                     let found = it.sides.to.clone().map(|content| (content, it.mode));
-                    read.files.read(change.thing(), Found(found));
+                    read.files.read(it.sides.at.clone(), Found(found));
                 }
             }
             after.by_plan.insert(change.thing());
@@ -242,7 +253,7 @@ impl<'w> Snapshot<'w> {
     pub(super) fn relied_on(&self) -> (Vec<Relied>, Vec<Relied>) {
         let of_the_weave = |relied: &Relied| match relied {
             Relied::Tip(at, _) => !self.by_plan.contains(&Thing::Ref(at.clone())),
-            Relied::File(of, _) => !self.by_plan.contains(of),
+            Relied::File(at, _) => !self.by_plan.contains(&at.thing()),
             Relied::InUse(..) => true,
         };
         self.asked.borrow().iter().cloned().partition(of_the_weave)
@@ -253,13 +264,7 @@ impl<'w> Snapshot<'w> {
         match relied {
             Relied::Tip(at, _) => Relied::Tip(at.clone(), noted(&self.tip(at))),
             Relied::InUse(at, _) => Relied::InUse(at.clone(), noted(&self.in_use(at))),
-            Relied::File(of, _) => {
-                let content = match of {
-                    Thing::Record(RecordAt::Note(at)) => noted(&self.content_of(at)),
-                    _ => Answer(Err("no file outside the commits".to_owned())),
-                };
-                Relied::File(of.clone(), content)
-            }
+            Relied::File(at, _) => Relied::File(at.clone(), noted(&self.content_of(at))),
         }
     }
 
@@ -351,7 +356,10 @@ impl Relied {
                 let tip = it.to.clone().map(Commit::There);
                 Self::Tip(it.at.clone(), Answer(Ok(tip)))
             }
-            Change::File(it) => Self::File(change.thing(), Answer(Ok(it.sides.to.clone()))),
+            Change::File(it) => {
+                let to = it.sides.to.clone();
+                Self::File(it.sides.at.clone(), Answer(Ok(to)))
+            }
         }
     }
 

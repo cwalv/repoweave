@@ -13,7 +13,7 @@
 #[cfg(test)]
 mod tests {
     use crate::plan::snapshot::Snapshot;
-    use crate::plan::{planned, Change, Draft, ForThePerson, Lack, Plan, Planned};
+    use crate::plan::{planned, Change, Draft, FileAt, ForThePerson, Lack, Plan, Planned};
     use crate::vcs::CommitId;
     use crate::whose::change::Thing;
     use crate::whose::facts::Unread;
@@ -294,8 +294,9 @@ mod tests {
         fn all_stand_at_a_side(&self, at: &str) {
             for (change, side) in self.changes.iter().zip(self.sides()) {
                 let is_between = match (change, &side) {
-                    (Change::File(it), Side::Neither(None)) => {
-                        let name = it.sides.at.file_name().unwrap();
+                    (Change::File(it), Side::Neither(None)) if is_a_persons(change) => {
+                        let at = it.sides.at.path();
+                        let name = at.file_name().unwrap();
                         let lies = |of: &str| {
                             let aside = self.aside().join(of).join(name);
                             aside.symlink_metadata().is_ok()
@@ -314,6 +315,7 @@ mod tests {
         /// The one folder that lies beside the notes.
         fn aside(&self) -> PathBuf {
             let mut asides = self.weave.asides();
+            asides.retain(|at| at.parent() != Some(&self.weave.seat()));
             assert_eq!(asides.len(), 1, "{asides:?}");
             asides.remove(0)
         }
@@ -370,8 +372,9 @@ mod tests {
                 let unknown: Vec<_> = left.iter().filter(|file| !noted.contains(file)).collect();
                 assert!(unknown.is_empty(), "{at}: no entry notes {unknown:?}");
             }
+            let writer = self.the_next_commands(at);
             let mut tries = 0;
-            while let Err(why) = self.weave.next(&self.weave.writer()).this {
+            while let Err(why) = self.weave.next(&writer).this {
                 let why = why.to_string();
                 tries += 1;
                 assert!(self.dies == Dies::GitToo && tries < 9, "{at}: {why}");
@@ -387,6 +390,15 @@ mod tests {
             let nobodys = |file: &PathBuf| self.dies == Dies::GitToo && !noted.contains(file);
             assert!(left.iter().all(nobodys), "{at}: {left:?}");
             assert_eq!(self.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
+        }
+
+        /// It may start in the weave or in the workweave, and is through with
+        /// where that was once it has the root.
+        fn the_next_commands(&self, at: &str) -> Writer<'static> {
+            let in_weave = self.weave.started_in(&self.weave.dir);
+            let in_seat = self.weave.started_in(&self.weave.seat());
+            assert_eq!(in_weave.root, in_seat.root, "{at}");
+            in_seat
         }
 
         /// Git goes by itself, but only after rwv has.
@@ -405,6 +417,10 @@ mod tests {
             let sides = self.sides();
             assert!(sides.iter().all(|now| now == side), "{at}: {sides:?}");
         }
+    }
+
+    fn is_a_persons(change: &Change) -> bool {
+        !matches!(change, Change::File(it) if matches!(it.sides.at, FileAt::Own(_)))
     }
 
     /// The first case of `plan` that a kill leaves as `is_it` wants it, with no
@@ -646,7 +662,9 @@ mod tests {
     fn what_a_person_did_since_the_kill_stands_whatever_it_was_and_whenever() {
         in_files(|template| {
             let plan = template.plan_of_all(Kind::ALL);
-            let each = (0..plan.changes().len()).collect();
+            let changes = plan.changes().iter().enumerate();
+            let each = changes.filter(|(_, change)| is_a_persons(change));
+            let each = each.map(|(n, _)| n).collect();
             let undone = one_of_each_kind(plan.changes());
             for (deed, of) in [(Deed::Write, each), (Deed::Undo, undone)] {
                 for theirs in of {
@@ -1219,6 +1237,25 @@ mod tests {
             assert!(why.contains(lock.to_str().unwrap()), "{why}");
             assert_eq!(std::fs::read(&lock).unwrap(), b"a person's");
             case.all_are(&Side::From, "somebody's lock");
+        });
+    }
+
+    /// As a newer rwv may, which knows nothing of this entry.
+    #[test]
+    fn what_another_rwv_wrote_in_a_file_of_rwvs_own_since_the_kill_stays() {
+        in_files(|template| {
+            for left in [halfway as fn(&Case) -> bool, entered_and_nothing_moved] {
+                let (_dir, case) = killed_where(template, &all(), Dies::Rwv, left);
+                let other = case.weave.marker(Path::new("/another"));
+                other.write(&case.weave.seat()).unwrap();
+                let ended = &case.weave.end_open().unwrap()[0];
+                let marker = case.weave.marker_file().path();
+                let why = format!("{ended:?}");
+                assert!(why.contains(marker.to_str().unwrap()), "{why}");
+                let stands = std::fs::read_to_string(marker).unwrap();
+                assert!(stands.contains("/another"), "{stands}");
+                assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new());
+            }
         });
     }
 

@@ -446,7 +446,7 @@ fn replace_with(
     sync_dir(parent).with_context(|| format!("failed to fsync directory {}", parent.display()))
 }
 
-fn rename_over(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_over(from: &Path, to: &Path) -> std::io::Result<()> {
     let deadline = std::time::Instant::now() + CLAIM_WAIT;
     loop {
         match std::fs::rename(from, to) {

@@ -13,6 +13,7 @@
 
 use crate::durable_file::{ClaimError, ClaimFile, CreateNewError};
 use crate::path_spelling::WirePath;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// A file rwv writes as its own record, and how it is written.
@@ -145,12 +146,75 @@ impl StateFile {
         }
     }
 
+    fn is_written_by_rwv_alone(self) -> bool {
+        match self {
+            StateFile::OwnedDigests
+            | StateFile::ActiveProject
+            | StateFile::WorkweaveMarker
+            | StateFile::DeleteJournal
+            | StateFile::WorkweaveIndex
+            | StateFile::OldPathWorkweaveIndex
+            | StateFile::WorkspaceState
+            | StateFile::OpRecord
+            | StateFile::OpLease
+            | StateFile::CheckoutMarker
+            | StateFile::CheckoutRecord
+            | StateFile::Integration
+            | StateFile::Settled
+            | StateFile::OneRunTakes => true,
+            // A person may type a pin into it.
+            StateFile::ProjectLock => false,
+            // Another file under the name would be held by nobody.
+            StateFile::OwnedDigestsClaim
+            | StateFile::IndexClaim
+            | StateFile::FetchClaim
+            | StateFile::LandingClaim
+            | StateFile::CheckoutHold
+            | StateFile::OneRunTakesClaim => false,
+        }
+    }
+
     /// This file as it sits directly inside `dir`.
     pub fn in_dir(self, dir: &Path) -> StatePath {
         StatePath {
             dir: dir.to_path_buf(),
             file: self,
         }
+    }
+}
+
+/// A state file that nobody but rwv writes, and nobody holds by a lock on the
+/// very file. Whoever has one may move another over it without asking what a
+/// person did there, so this is made of no other path.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "PathBuf", into = "PathBuf")]
+pub struct OwnFile(StatePath);
+
+impl OwnFile {
+    pub(crate) fn path(&self) -> PathBuf {
+        self.0.located()
+    }
+
+    pub(crate) fn in_folder(self, folder: impl FnOnce(&Path) -> PathBuf) -> Self {
+        Self(self.0.file.in_dir(&folder(&self.0.dir)))
+    }
+}
+
+impl From<OwnFile> for PathBuf {
+    fn from(own: OwnFile) -> Self {
+        own.path()
+    }
+}
+
+impl TryFrom<PathBuf> for OwnFile {
+    type Error = String;
+
+    fn try_from(path: PathBuf) -> Result<Self, String> {
+        let is_it = |file: &StateFile| path.file_name() == Some(file.file_name().as_ref());
+        let file = StateFile::ALL.into_iter().find(is_it);
+        let at = file.map(|file| file.in_dir(path.parent().unwrap_or(Path::new(""))));
+        at.and_then(|at| at.only_rwv_writes())
+            .ok_or_else(|| format!("{} is no file that only rwv writes", path.display()))
     }
 }
 
@@ -175,6 +239,10 @@ impl StatePath {
     /// The directory holding the file.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    pub(crate) fn only_rwv_writes(self) -> Option<OwnFile> {
+        self.file.is_written_by_rwv_alone().then_some(OwnFile(self))
     }
 
     fn located(&self) -> PathBuf {
@@ -283,6 +351,24 @@ mod tests {
         ] {
             assert!(!is_rwvs_own(other), "{other}");
         }
+    }
+
+    #[test]
+    fn what_a_person_writes_or_a_process_holds_is_no_file_of_rwvs_alone() {
+        let own = |path: &str| serde_json::from_value::<OwnFile>(path.into());
+        for other in ["rwv.lock", "rwv.toml", ".rwv-fetch.lock", ".rwv-notes", ""] {
+            let why = own(&format!("p/{other}")).unwrap_err().to_string();
+            assert!(why.contains("only rwv writes"), "{other}: {why}");
+        }
+        for file in StateFile::ALL {
+            let at = file.in_dir(Path::new("p"));
+            let is_own = at.clone().only_rwv_writes();
+            assert_eq!(own(&at.to_string()).ok(), is_own, "{file:?}");
+            let is_a_claim = format!("{file:?}").ends_with("Claim");
+            assert!(!is_a_claim || is_own.is_none(), "{file:?}");
+        }
+        let marker = StateFile::WorkweaveMarker.in_dir(Path::new("p"));
+        assert!(marker.only_rwv_writes().is_some());
     }
 
     #[test]
