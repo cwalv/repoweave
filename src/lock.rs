@@ -2,6 +2,7 @@
 
 use crate::alignment::{Accounting, Aligner, Member, Mode, Pin, ProjectStanding, Target};
 use crate::diagnosis::{Judged, Report, State};
+use crate::integrations::merge::holds_text;
 use crate::manifest::{
     LockEntry, LockFile, Manifest, Project, RepoPath, ResolvedLockEntry, ResolvedLockFile,
 };
@@ -10,6 +11,7 @@ use crate::repin::{pins_of, Naming};
 use crate::selector::RepoFilter;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{project_vcs, vcs_for, CommitId, On, Relation, ResolvedRevisionId, Spelled, Vcs};
+use crate::whose::facts::Digest;
 use crate::whose::parts::ProjectFiles;
 use crate::whose::pins::{doubts, Pins, Whose};
 use crate::whose::{Hold, Verdict};
@@ -193,15 +195,19 @@ pub(crate) fn render<L: serde::Serialize>(lock: &L) -> anyhow::Result<String> {
 
 /// Write `lock` as `project_dir`'s `rwv.lock`, to be committed with other
 /// files or left for the operator, and tell `views` the checkout's files
-/// changed. A lock committed alone goes through
+/// changed. Returns whether it was written: one that stands there already
+/// isn't. A lock committed alone goes through
 /// [`crate::views::Views::write_in_checkout`] instead.
 pub fn write_lock_in<L: serde::Serialize>(
     views: &crate::views::Views,
     lock: &L,
     project_dir: &Path,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let json = render(lock)?;
     let path = LockFile::path_in(project_dir);
+    if holds(views, project_dir, &json) {
+        return Ok(false);
+    }
     let read = |text: &str| LockFile::from_json_str(text).ok();
     let before = path.read_to_string().ok().and_then(|text| read(&text));
     let written = path
@@ -210,11 +216,26 @@ pub fn write_lock_in<L: serde::Serialize>(
     views.wrote_files(project_dir);
     written?;
     let Some(lock) = read(&json) else {
-        return Ok(());
+        return Ok(true);
     };
     let committed = committed_lock(project_vcs().as_ref(), views, project_dir);
     let (before, committed) = (before.as_ref(), committed.as_ref());
-    crate::owned_state::wrote_lock(project_dir, &json, &lock, before, committed)
+    crate::owned_state::wrote_lock(project_dir, &json, &lock, before, committed)?;
+    Ok(true)
+}
+
+/// Whether the lock of the project at `project_dir` is `text` already. A
+/// checkout that converts line endings holds it with its own, and has the file
+/// down as edited once another size stands there.
+fn holds(views: &crate::views::Views, project_dir: &Path, text: &str) -> bool {
+    let Ok(held) = LockFile::path_in(project_dir).read() else {
+        return false;
+    };
+    let is_edited = || {
+        let seen = views.checkout(project_vcs().as_ref(), project_dir);
+        seen.is_ok_and(|seen| seen.edits.iter().any(|e| e.path == LockFile::FILE_NAME))
+    };
+    held == text.as_bytes() || (holds_text(&held, text) && !is_edited())
 }
 
 /// Write `lock` as the project checkout's `rwv.lock` and commit it alone with
@@ -407,12 +428,13 @@ fn keep_marked_alone(
     taken: &[Taken],
 ) -> anyhow::Result<()> {
     let seen = views.checkout(vcs, &pending.project_dir)?;
+    let before = pending.before.as_deref().map(str::as_bytes).map(Digest::of);
     let alone: Vec<&str> = taken
         .iter()
         .filter(|taken| {
             let mut edits = seen.edits.iter();
             let was_the_files = taken.path == LockFile::FILE_NAME
-                && taken.marked.as_deref() == pending.before.as_deref().map(str::as_bytes);
+                && taken.marked.as_deref().map(Digest::of) == before;
             !was_the_files
                 && edits.any(|edit| edit.path == taken.path && edit.next_commit && edit.file)
         })
@@ -1313,16 +1335,13 @@ pub(crate) fn relock(
         old.as_ref(),
         recorded.iter().map(|one| (&one.path, &one.to)),
     );
-    let text = render(&new)?;
     if commit.is_some() && commit_pending(views, &project_dir, &new)? {
         let vcs = project_vcs();
         crate::commit_identity::require(relocking.verb, [(vcs.as_ref(), project_dir.as_path())])?;
     }
-    if before.as_deref() == Some(text.as_str()) {
-        eprintln!("{lock_path} is unchanged");
-    } else {
-        write_lock_in(views, &new, &project_dir)?;
-        eprintln!("Wrote {lock_path}");
+    match write_lock_in(views, &new, &project_dir)? {
+        true => eprintln!("Wrote {lock_path}"),
+        false => eprintln!("{lock_path} is unchanged"),
     }
     report_recorded(views, relocking, ctx, &project_name, &recorded);
     left.iter().for_each(|left| left.report(relocking.verb));

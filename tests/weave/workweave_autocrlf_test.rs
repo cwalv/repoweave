@@ -213,3 +213,72 @@ fn an_authoring_verb_leaves_a_smudged_unchanged_workspace_file_clean() {
     );
     rwv(&["lock", "--commit"], &ww);
 }
+
+/// A landing has git write the primary's `rwv.lock` with CRLF. Pinning the
+/// same commits again leaves that file alone: another size at the same content
+/// is an edit to git, and stops the next landing.
+#[test]
+fn locking_again_after_a_landing_leaves_a_smudged_lock_clean_and_the_next_landing_goes() {
+    let tmp = common::tempdir().unwrap();
+    let (home, ws) = smudging_weave(tmp.path());
+    let rwv = |args: &[&str], cwd: &Path| {
+        let done = common::rwv()
+            .env("HOME", &home)
+            .args(args)
+            .current_dir(cwd)
+            .assert()
+            .success();
+        String::from_utf8(done.get_output().stderr.clone()).unwrap()
+    };
+    rwv(&["workweave", "create", "--project", "app", "ww1"], &ws);
+    let ww = tmp.path().join(".workweaves/app--ww1");
+    let lib = ww.join("github/org/lib");
+    let app = ws.join("projects/app");
+    let land = |text: &str| {
+        std::fs::write(lib.join("new.txt"), text).unwrap();
+        git(&home, &lib, &["add", "-A"]);
+        git(&home, &lib, &["commit", "-qm", text.trim()]);
+        rwv(&["lock", "--commit"], &ww);
+        rwv(&["land"], &ww);
+    };
+    land("one\n");
+    let landed = std::fs::read(app.join("rwv.lock")).unwrap();
+    assert!(
+        landed.windows(2).any(|w| w == b"\r\n"),
+        "the landing should check the lock out with CRLF"
+    );
+
+    let said = rwv(&["lock"], &ws);
+
+    assert!(said.contains("rwv.lock is unchanged"), "{said}");
+    assert_eq!(std::fs::read(app.join("rwv.lock")).unwrap(), landed);
+    assert_eq!(git_out(&home, &app, &["status", "--porcelain"]), "");
+    land("two\n");
+}
+
+/// Where nothing converts line endings, a lock with CRLF is an edit, and
+/// locking writes it as rwv does.
+#[test]
+fn locking_mends_a_lock_whose_line_endings_alone_were_edited() {
+    let tmp = common::tempdir().unwrap();
+    let (home, ws) = smudging_weave(tmp.path());
+    let app = ws.join("projects/app");
+    git(&home, &app, &["config", "core.autocrlf", "false"]);
+    let committed = std::fs::read_to_string(app.join("rwv.lock")).unwrap();
+    // raw lock bytes: the committed text with other line endings, which the
+    // shared builder never writes.
+    std::fs::write(app.join("rwv.lock"), committed.replace('\n', "\r\n")).unwrap();
+
+    common::rwv()
+        .env("HOME", &home)
+        .arg("lock")
+        .current_dir(&ws)
+        .assert()
+        .success();
+
+    assert_eq!(
+        std::fs::read_to_string(app.join("rwv.lock")).unwrap(),
+        committed
+    );
+    assert_eq!(git_out(&home, &app, &["status", "--porcelain"]), "");
+}

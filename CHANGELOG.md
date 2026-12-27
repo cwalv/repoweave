@@ -52,6 +52,14 @@ A command run beside a hand edit of `rwv.toml` writes `Cargo.toml` and the like 
 edited `rwv.toml`. With the edit taken back, `rwv lock --commit` left them that way and
 called them your edits. It writes them for the `rwv.toml` it commits now.
 
+### Fixed: `rwv lock` after a landing no longer stops the next one on Windows
+
+Under `core.autocrlf=true`, which Git for Windows sets, git writes `rwv.lock` with CRLF
+when a landing moves it. The next `rwv lock` wrote the same pins with LF: `git status`
+showed the file as modified with an empty diff, and the next `rwv land` refused. A lock
+that differs in line endings alone is left as it is now, and `rwv lock` says that it is
+unchanged.
+
 ### Changed: `rwv member pin --commit` commits the pin alone
 
 It took every uncommitted edit of `rwv.toml` along, and did nothing of what that edit
