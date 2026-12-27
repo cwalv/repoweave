@@ -624,6 +624,9 @@ pub struct OnlyHere {
     /// Tags of a store that goes, each with what it names, that neither a store
     /// it was made from nor a remote that was asked has.
     pub own_tags: BTreeSet<(String, CommitId)>,
+    /// How many tags of a store that goes a remote may have that was not asked.
+    /// None of them is in `tips`, `objects` or `own_tags`.
+    pub unasked_tags: usize,
 }
 
 impl Fact for OnlyHere {

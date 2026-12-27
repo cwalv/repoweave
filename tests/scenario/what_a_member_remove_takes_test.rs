@@ -249,6 +249,25 @@ fn a_tag_with_a_message_holds_a_clone_until_a_remote_has_that_very_tag() {
     assert!(!told.said.contains("mine"), "{}", told.said);
 }
 
+/// Its remote is a server, which a landing does not ask.
+#[test]
+fn a_landing_names_no_tag_of_the_clone_it_leaves_which_its_server_may_have() {
+    let weave = Weave::new();
+    let clone = weave.clone_of(APP);
+    weave.commit_in(&clone, "file", "a release on no branch\n");
+    weave.git(&clone, &["tag", "-a", "v1.0", "-m", "its notes"]);
+    weave.git(&clone, &["tag", "v0.9"]);
+    weave.git(&clone, &["reset", "-q", "--hard", "HEAD~1"]);
+    let seat = weave.seat("feat");
+    goes(&weave, &seat.dir);
+    let url = "ssh://nowhere.invalid/app";
+    weave.git(&clone, &["config", "remote.origin.url", url]);
+    let land = ["land", "--allow-member-change", APP];
+    let told = weave.told(weave.command(&seat.dir, &land));
+    told.is(0, &["left at", "to delete it"]);
+    told.says_none_of(&["what keeps it", "v1.0", "v0.9"]);
+}
+
 #[test]
 fn a_tag_that_is_only_a_name_goes_with_its_clone_and_is_named() {
     let weave = Weave::new();

@@ -24,7 +24,7 @@ use crate::records::{self, BranchName, Lookup, Mode, View};
 use crate::state_file::{StateFile, StatePath};
 use crate::sync::CLONES_ANSWER_WITHIN;
 use crate::vcs::{
-    BackupSource, CommitId, FetchedFrom, MadeFrom, RawRefName, RemoteHandle, RestorePointMark,
+    BackupSource, CommitId, FetchedFrom, HeldAlone, HeldKind, MadeFrom, RawRefName, RemoteHandle, RestorePointMark,
     RunRemoves, Vcs, VcsError,
 };
 use crate::views::Views;
@@ -818,6 +818,12 @@ impl<'a> Reader<'a> {
                     let this = Thing::Store(store.clone());
                     if let Ok(mut only) = self.facts.only_here.of(&this).cloned() {
                         only.own_tags.retain(|tag| !told.tags.contains(tag));
+                        if told.is_one_unasked {
+                            only.unasked_tags = std::mem::take(&mut only.own_tags).len();
+                            let is_no_tag = |(held, _): &(HeldAlone, _)| held.kind != HeldKind::Tag;
+                            only.tips.retain(is_no_tag);
+                            only.objects.retain(is_no_tag);
+                        }
                         self.facts.only_here.read(this, only);
                     }
                 }

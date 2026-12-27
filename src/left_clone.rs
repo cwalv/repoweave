@@ -2,10 +2,9 @@
 
 use crate::add_remove::find_other_projects_referencing;
 use crate::manifest::{ProjectName, RepoPath};
-use crate::member_removal::judged;
+use crate::member_removal::holds_as_fetched;
 use crate::path_spelling::WirePath;
 use crate::vcs::Vcs;
-use crate::whose::change::Leaving;
 use crate::workspace::{Checkout, WorkspaceContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -22,9 +21,10 @@ pub struct LeftClone {
     /// none does.
     pub listed_by: Vec<String>,
     /// What keeps it: what is only in it, for a clone with its remotes as last
-    /// fetched, and what needs it. Each is display text, not a typed
-    /// discriminant. Empty, not absent, when nothing does; not read where
-    /// another project lists the member.
+    /// fetched, and what needs it. A remote as last fetched says nothing of its
+    /// tags, so none of the clone's is listed: the deleting command asks. Each
+    /// is display text, not a typed discriminant. Empty, not absent, when
+    /// nothing does; not read where another project lists the member.
     pub holds: Vec<String>,
     /// The command that deletes it once nothing holds it. Absent where another
     /// project lists the member.
@@ -72,11 +72,8 @@ impl LeftClone {
                 ..Self::holding(ctx, repo_path, &clone, Vec::new())
             });
         }
-        let leaving = Leaving::MemberDeleted;
-        let holds = match judged(vcs, views, ctx, project, repo_path, leaving, true) {
-            Ok(judged) => judged.map(|judged| judged.holds).unwrap_or_default(),
-            Err(e) => vec![format!("what could not be read ({e:#})")],
-        };
+        let holds = holds_as_fetched(vcs, views, ctx, project, repo_path)
+            .unwrap_or_else(|e| vec![format!("what could not be read ({e:#})")]);
         Some(Self::holding(ctx, repo_path, &clone, holds))
     }
 

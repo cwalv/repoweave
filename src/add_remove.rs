@@ -1549,7 +1549,6 @@ pub fn run_remove(
             &project,
             &repo_path,
             Leaving::MemberDeleted,
-            false,
         )?,
         false => None,
     };

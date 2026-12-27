@@ -724,6 +724,9 @@ impl List<'_> {
         if !own_tags.is_empty() {
             found.named.push(Noted::TagsGo(own_tags));
         }
+        if only.unasked_tags > 0 {
+            found.named.push(Noted::UnaskedTagsGo(only.unasked_tags));
+        }
         Ok(())
     }
 

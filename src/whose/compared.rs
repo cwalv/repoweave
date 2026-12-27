@@ -740,7 +740,7 @@ fn noted(noted: &Noted) -> Option<&'static str> {
         Noted::EntryGoes(_) => "a declared entry",
         Noted::OwnInStoreGoes(_) => "what is set up in a clone",
         Noted::LoggedGo(_) => "what a clone's log names",
-        Noted::TagsGo(_) => "a tag's name",
+        Noted::TagsGo(_) | Noted::UnaskedTagsGo(_) => "a tag's name",
         Noted::CloneElsewhere(_) => "the other clone",
         Noted::RecordGoes(_) => "the record of a missing folder",
         Noted::GoesForGood(_)

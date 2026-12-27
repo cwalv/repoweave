@@ -945,3 +945,23 @@ fn a_remote_in_a_folder_closed_to_the_person_holds_nothing() {
     weave.stays(&out, &nest, &["branch main", "cannot be read: "]);
     weave.goes(&weave.delete(&[]));
 }
+
+/// By that word no server is asked, so none of the tags is called the clone's
+/// own.
+#[test]
+fn a_consent_counts_the_tags_of_a_clone_whose_server_is_not_asked() {
+    let weave = Weave::with_a_seat();
+    let nest = weave.clone_at(IGNORED);
+    commit(&nest, "work.txt", TYPED);
+    common::git_in(&nest, &["tag", "-a", "v1.0", "-m", "its notes"]);
+    common::git_in(&nest, &["tag", "v0.9"]);
+    set_origin(&nest, "ssh://nowhere.invalid/dep");
+    let out = weave.delete(&["--discard-unpublished"]);
+    weave.goes(&out);
+    let said = describe(&out);
+    let counted = "2 tags; its remotes were not asked whether they have them";
+    for word in [counted, "branch main ("] {
+        assert!(said.contains(word), "no `{word}` in {said}");
+    }
+    assert!(!said.contains("v1.0") && !said.contains("v0.9"), "{said}");
+}

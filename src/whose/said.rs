@@ -326,6 +326,11 @@ pub(crate) fn goes(label: &str, base: &Path, named: &[Noted]) -> Vec<String> {
                 let count = counted(names.len(), "tag");
                 had.push(format!("{count} of its own: {}", first_few(names)));
             }
+            Noted::UnaskedTagsGo(count) => had.push(format!(
+                "{}; its remotes were not asked whether they have {}",
+                counted(*count, "tag"),
+                if *count == 1 { "it" } else { "them" }
+            )),
             Noted::CloneElsewhere(store) => said.push(format!(
                 "{label}: it was a checkout of the clone {store}, which still lists it"
             )),

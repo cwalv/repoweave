@@ -159,7 +159,7 @@ impl Holders {
     /// have there and it hasn't, which tell what they lead to; no ref moves.
     /// One with a cut history has a commit where it has every one before it too.
     /// `as_fetched`, each that isn't on this machine is told by its branches as
-    /// last fetched instead, which say nothing of what is no commit.
+    /// last fetched instead, which say nothing of its tags.
     pub fn at_remote(
         &self,
         vcs: &dyn Vcs,
@@ -173,10 +173,12 @@ impl Holders {
             asked.all().map(|id| (id.clone(), Vec::new())).collect();
         let mut found = BTreeMap::new();
         let mut tags = BTreeSet::new();
+        let mut is_one_unasked = false;
         for remote in left.view.remotes.iter().filter(|r| !r.urls.is_empty()) {
             let copies = remote.copies.values().cloned().collect();
             let remote = &remote.handle;
             if as_fetched && !left.here.contains(remote) {
+                is_one_unasked = true;
                 if !left.unsettled.contains(remote) {
                     let beyond = self.beyond(commits.clone(), copies)?;
                     let theirs = commits.difference(&beyond);
@@ -259,6 +261,7 @@ impl Holders {
         Ok(RemotesTell {
             answers: answers.collect(),
             tags,
+            is_one_unasked,
         })
     }
 }
@@ -285,6 +288,8 @@ pub struct RemotesTell {
     pub answers: Vec<(CommitAt, AtRemote)>,
     /// The tags of those that answered.
     pub tags: BTreeSet<(String, CommitId)>,
+    /// A remote was told as last fetched.
+    pub is_one_unasked: bool,
 }
 
 /// What the person set up in `store`. `per_weave` are the names the enabled
@@ -799,7 +804,9 @@ mod tests {
         let as_fetched = || -> Vec<AtRemote> {
             let holders = weave.holders();
             let told = holders.at_remote(git_vcs().as_ref(), &each, &stays, (soon(), true));
-            let told = told.unwrap().answers;
+            let told = told.unwrap();
+            assert!(told.is_one_unasked);
+            let told = told.answers;
             let of = |id: &CommitId| told.iter().find(|(at, _)| at.commit == *id);
             [&pushed, &tip, &mine]
                 .map(|id| of(id).unwrap().1.clone())

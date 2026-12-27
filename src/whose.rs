@@ -74,6 +74,9 @@ pub enum Noted {
     LoggedGo(Vec<CommitId>),
     /// Names of its own that a store that goes had for what another keeps.
     TagsGo(Vec<String>),
+    /// So many tags of a store that goes that a remote may have which was not
+    /// asked.
+    UnaskedTagsGo(usize),
     /// The clone whose checkout goes, and which keeps its record of it.
     CloneElsewhere(StoreAt),
     /// By the person's word, and no store stays that could keep it.

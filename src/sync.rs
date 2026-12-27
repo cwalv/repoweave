@@ -2120,7 +2120,7 @@ pub(crate) fn prune_dropped_repo(
     }
     let checkout = ctx.active_path().join(repo_path.as_path());
     let leaving = crate::whose::change::Leaving::MemberDropped;
-    let judged = crate::member_removal::judged(vcs, views, ctx, project, repo_path, leaving, false);
+    let judged = crate::member_removal::judged(vcs, views, ctx, project, repo_path, leaving);
     let left = |holds| LeftClone::holding(ctx, repo_path, &checkout, holds);
     let judged = match judged {
         Ok(None) => return None,
