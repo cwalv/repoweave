@@ -195,9 +195,8 @@ fn a_pin_no_commit_has_stays_and_the_commit_that_takes_it_in_says_whose_it_is() 
         // raw lock bytes: a pin typed in by hand is the subject.
         std::fs::write(&at, lock.replace(was, to)).unwrap();
     };
-    let with_another: &[&str] = &["member", "pin", APP, "HEAD", "--commit"];
     for set in [by_verb, by_hand] {
-        for (taken_in_by, exit) in [(&["lock", "--commit"][..], 3), (with_another, 0)] {
+        for beside_another in [false, true] {
             let weave = Weave::new();
             let to = weave.head_of(LIB);
             let was = commit_in(&weave.member(LIB), "one");
@@ -208,10 +207,16 @@ fn a_pin_no_commit_has_stays_and_the_commit_that_takes_it_in_says_whose_it_is() 
             assert!(said.contains(NAMED), "{said}");
             assert_eq!(weave.pin(LIB), to);
 
-            weave.ends(taken_in_by, exit);
-            assert_eq!(weave.committed_pin(LIB), to, "{taken_in_by:?}");
+            if beside_another {
+                let said = weave.done(&["member", "pin", APP, "HEAD", "--commit"]);
+                assert!(said.contains("rwv.lock (edited)"), "{said}");
+                assert_eq!(weave.committed_pin(LIB), was, "it is no pin of app's");
+                assert_eq!(weave.pin(LIB), to);
+            }
+            weave.ends(&["lock", "--commit"], 3);
+            assert_eq!(weave.committed_pin(LIB), to);
             let record = format!("\"{LIB}\" {was} {to} member pin");
-            assert_eq!(weave.recorded(LIB), [record], "{taken_in_by:?}");
+            assert_eq!(weave.recorded(LIB), [record]);
             weave.ends(&["lock", "--commit"], 3);
             assert_eq!(weave.committed_pin(LIB), to);
         }
@@ -232,7 +237,6 @@ fn a_pin_nobody_can_say_who_set_is_recorded_as_that_and_stays_until_it_is_said()
     for (made_anew, manifest_too, taken_in_by, exit) in [
         (false, false, lock, 3),
         (false, false, &["lock", "--repo", APP, "--commit"], 3),
-        (false, false, &["member", "pin", APP, "HEAD", "--commit"], 0),
         (true, false, lock, 3),
         (true, true, lock, 3),
     ] {

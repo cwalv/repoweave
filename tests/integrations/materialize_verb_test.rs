@@ -470,6 +470,9 @@ fn move_the_managed_members_list(f: &Fixture) -> (PathBuf, String) {
         "fixture: the edit must actually move the list: {authored}"
     );
     std::fs::write(&manifest, &broken).unwrap();
+    let project = f.ww.join("projects/app");
+    common::git_in(&project, &["add", "Cargo.toml"]);
+    common::commit_staged(&project, "another member list");
     (manifest, authored)
 }
 

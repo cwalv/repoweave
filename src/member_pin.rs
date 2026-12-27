@@ -5,6 +5,7 @@ use crate::alignment::{Accounting, Aligner, Applied, DetachedBecause, Member, Pi
 use crate::diagnosis::{Judged, Report, State};
 use crate::lock::{self, CommitMessage};
 use crate::manifest::{LockFile, Project, RepoPath};
+use crate::manifest_commit::MemberCommit;
 use crate::owned_state::{PinSetBy, PinWritten};
 use crate::refusal::RefusalKind;
 use crate::repin::Naming;
@@ -13,7 +14,6 @@ use crate::whose::parts::ProjectFiles;
 use crate::whose::pins::{Pins, Whose};
 use crate::workspace::{project_dir, WorkspaceContext};
 use anyhow::Context;
-use std::collections::BTreeSet;
 
 /// What refuses pinning `member` where `candidate` pins it: a commit its
 /// declared branch does not reach, and, where the pin moves the checkout
@@ -89,7 +89,6 @@ pub fn run_pin(
     };
 
     let lock_path = LockFile::path_in(&dir_of_project);
-    let before = lock_path.read_to_string().ok();
     let old = lock::read_old_lock(&dir_of_project)?;
     let aligner = Aligner::open(
         views,
@@ -162,16 +161,16 @@ pub fn run_pin(
         manifest,
     );
     let mut pins = Pins::of(projects.as_ref(), files, root, None, None);
-    let uncommitted = lock::uncommitted_pins(old.as_ref(), committed_lock.as_ref());
-    let mut whose = pins.each(&uncommitted)?;
-    let its_own = whose.remove(&path).unwrap_or(Whose::Rwvs);
+    let had_one = old.as_ref().is_some_and(|lock| lock.contains_repo(&path));
+    let whose = pins.each(had_one.then_some(&path))?;
+    let was_rwvs = whose.values().all(|whose| *whose == Whose::Rwvs);
     let committed = committed_lock
         .as_ref()
         .and_then(|lock| Some(lock.get_entry(&path)?.version.clone()));
     let is_first = committed.is_none() && was.as_ref().is_none_or(|was| was == to.id());
     let stands = views.head(vcs.as_ref(), dir).ok();
     let is_checked_out = stands.is_some_and(|stands| stands.id() == to.id());
-    let by_word = !is_checked_out && !(is_first && its_own == Whose::Rwvs);
+    let by_word = !is_checked_out && !(is_first && was_rwvs);
     lock::write_lock_in(views, &new, &dir_of_project)?;
     let noted = PinWritten {
         pin: to.id().clone(),
@@ -234,11 +233,34 @@ pub fn run_pin(
             true => crate::repin::MEMBER_PIN,
             false => crate::repin::MEMBER_PIN_HEAD,
         };
-        let left = Naming::of_those_left(&whose);
-        let pending =
-            lock::PendingLockCommit::new(project_name, dir_of_project, before, new, message, left)
-                .by_name(verb, (committed.is_some() || by_word).then_some(path));
-        lock::commit_project_lock(views, &pending, &BTreeSet::new())?;
+        let pinned = new.get_entry(&path).expect("it has just been pinned");
+        let edit_lock = |lock: &mut LockFile| {
+            lock.insert_entry(path.clone(), pinned.clone());
+        };
+        let mut its_own = committed_lock.clone().unwrap_or(LockFile {
+            repositories: Default::default(),
+        });
+        edit_lock(&mut its_own);
+        let message = match message {
+            CommitMessage::Generated => {
+                lock::build_commit_message(&its_own, committed_lock.as_ref(), false)
+            }
+            CommitMessage::Given(message) => message,
+        };
+        let named = (committed.is_some() || by_word).then(|| path.clone());
+        let change = MemberCommit {
+            project: &project_name,
+            root: ctx.active_path(),
+            project_dir: &dir_of_project,
+            edit_manifest: None,
+            edit_lock: Some(&edit_lock),
+            surfaced: &[],
+            message: &message,
+            naming: Naming::by_name(verb, named),
+        };
+        if !crate::manifest_commit::commit(views, &change)? {
+            eprintln!("Lock unchanged, nothing to commit.");
+        }
     }
     Ok(())
 }

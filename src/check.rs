@@ -12933,6 +12933,16 @@ fn collect_doctor_issues(
             );
             let (fixable_issues, user_held_issues): (Vec<_>, Vec<_>) =
                 verify_issues.into_iter().partition(Issue::fix_permitted);
+            let (fixable_issues, changed_by_a_person): (Vec<_>, Vec<_>) =
+                crate::activate::told_from_a_persons(
+                    fixable_issues,
+                    workspace_dir,
+                    &project.name,
+                    &project.manifest,
+                )
+                .into_iter()
+                .partition(Issue::fix_permitted);
+            issues.extend(changed_by_a_person);
             // Withholding is per project, because the repair is: activation runs
             // every managed file's hooks, and a hook re-attests what it produces —
             // so a user-held finding anywhere in the project is content this

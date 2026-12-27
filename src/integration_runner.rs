@@ -186,20 +186,24 @@ fn for_each_enabled(
     issues
 }
 
+/// What one integration's hook came to.
+pub type Acted = anyhow::Result<Vec<Issue>>;
+
 /// Run activation for each enabled integration, collecting issues.
 ///
 /// If an integration's `activate()` returns an error, the error is captured
 /// as an `Issue` with `Severity::Error` and execution continues with the
-/// remaining integrations.
+/// remaining integrations. One that `instead` answers for is not activated.
 pub fn run_activations(
     integrations: &[&dyn Integration],
     manifest: &Manifest,
     ctx_base: &IntegrationContextBase,
+    instead: &dyn Fn(&dyn Integration) -> Option<Acted>,
 ) -> Vec<Issue> {
     for_each_enabled(integrations, manifest, |integration, config| {
         let ctx = ctx_base.build_context(config, manifest);
-        integration
-            .activate(&ctx)
+        instead(integration)
+            .unwrap_or_else(|| integration.activate(&ctx))
             .map_err(|e| e.context("activation failed"))
     })
 }
@@ -421,11 +425,12 @@ pub fn run_host_fits(
     integrations: &[&dyn Integration],
     manifest: &Manifest,
     ctx_base: &IntegrationContextBase,
+    instead: &dyn Fn(&dyn Integration) -> Option<Acted>,
 ) -> Vec<Issue> {
     for_each_enabled(integrations, manifest, |integration, config| {
         let ctx = ctx_base.build_context(config, manifest);
-        integration
-            .fit_to_host(&ctx)
+        instead(integration)
+            .unwrap_or_else(|| integration.fit_to_host(&ctx).map(|()| Vec::new()))
             .map_err(|e| e.context("fitting to this host failed"))?;
         Ok(Vec::new())
     })
@@ -613,7 +618,7 @@ mod tests {
         let session = WorkspaceSession::new(Path::new("/workspace"));
         let ctx_base = IntegrationContextBase::new(&session, &project, &cache, None);
 
-        let issues = run_activations(&integrations, &manifest, &ctx_base);
+        let issues = run_activations(&integrations, &manifest, &ctx_base, &|_| None);
         assert!(issues.is_empty());
 
         assert_eq!(enabled.calls().len(), 1);
@@ -637,7 +642,7 @@ mod tests {
         let session = WorkspaceSession::new(Path::new("/workspace"));
         let ctx_base = IntegrationContextBase::new(&session, &project, &cache, None);
 
-        let issues = run_activations(&integrations, &manifest, &ctx_base);
+        let issues = run_activations(&integrations, &manifest, &ctx_base, &|_| None);
         assert!(issues.is_empty());
         assert_eq!(integration.calls().len(), 1);
     }
@@ -658,7 +663,7 @@ mod tests {
         let session = WorkspaceSession::new(Path::new("/workspace"));
         let ctx_base = IntegrationContextBase::new(&session, &project, &cache, None);
 
-        let issues = run_activations(&integrations, &manifest, &ctx_base);
+        let issues = run_activations(&integrations, &manifest, &ctx_base, &|_| None);
         assert!(issues.is_empty());
         assert!(integration.calls().is_empty());
     }
@@ -675,7 +680,7 @@ mod tests {
         let session = WorkspaceSession::new(Path::new("/workspace"));
         let ctx_base = IntegrationContextBase::new(&session, &project, &cache, None);
 
-        let issues = run_activations(&integrations, &manifest, &ctx_base);
+        let issues = run_activations(&integrations, &manifest, &ctx_base, &|_| None);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].source, IssueSource::integration("cargo"));
         assert_eq!(issues[0].severity, Severity::Error);
@@ -704,7 +709,7 @@ mod tests {
         let session = WorkspaceSession::new(Path::new("/workspace"));
         let ctx_base = IntegrationContextBase::new(&session, &project, &cache, None);
 
-        let issues = run_activations(&integrations, &manifest, &ctx_base);
+        let issues = run_activations(&integrations, &manifest, &ctx_base, &|_| None);
         assert!(issues.is_empty());
 
         // Both should have been called since both are default_enabled=true

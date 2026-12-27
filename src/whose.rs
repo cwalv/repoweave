@@ -18,6 +18,7 @@ mod on_disk;
 pub mod parts;
 pub(crate) mod pins;
 pub mod readers;
+pub(crate) mod regions;
 pub mod removal;
 mod repositories;
 pub(crate) mod said;

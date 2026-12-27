@@ -403,7 +403,7 @@ src/vcs.rs	missing-vcs-tool	tests/vcs/vcs_tool_floor_test.rs	1
 src/vcs.rs	unsupported-vcs-tool	tests/vcs/vcs_tool_floor_test.rs	2
 src/views.rs	(untokened:internal-invariant)	-	1
 src/whose/parts.rs	(untokened:environment-passthrough)	-	2
-src/whose/parts.rs	(untokened:integration-channel)	-	1
+src/whose/parts.rs	(untokened:integration-channel)	-	2
 src/whose/pins.rs	(untokened:owed)	-	1
 src/whose/weave.rs	(untokened:environment-passthrough)	-	4
 src/workspace.rs	cwd-in-inactive-project	tests/weave/project_and_source_spelling_test.rs	1

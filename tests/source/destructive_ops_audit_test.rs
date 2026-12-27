@@ -310,6 +310,17 @@ const ALLOWLIST: &[Allowed] = &[
             this entry covers the directory removal only.",
     },
     Allowed {
+        file: "whose/parts.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "ProjectFiles::write_beside: removes a file its \
+            integration removed from a copy of the same text, where it holds \
+            nothing besides rwv's own part, and that part was judged not to \
+            hold a change of the operator's: a file with one is left out \
+            before.",
+    },
+    Allowed {
         file: "workweave.rs",
         pattern: "remove_file",
         count: 1,

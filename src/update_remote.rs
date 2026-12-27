@@ -736,14 +736,12 @@ fn update_for_project(
     // bails above if any member is missing or failed to advance; a filtered one
     // proves nothing about the repos it skipped, so it leaves the managed files
     // alone and `rwv doctor --fix` remains the repair path.
-    let mut authored = BTreeSet::new();
     let skipped = if filter.is_empty() {
         let skipped = match workweave_dir {
             Some(dir) => crate::activate::activate_workweave_intent(project_name, dir),
             None => crate::activate::activate_intent_with_options(project_name, ctx, opts),
         }
         .context("failed to regenerate integration content after update")?;
-        authored = crate::activate::authored_paths(active_root, project_name, &project.manifest);
 
         // Report at the moment of causation. Advancing members can raise what
         // they require above a go.work go-line (or any other
@@ -774,10 +772,8 @@ fn update_for_project(
 
     // The regenerated content and the lock that records the tips it was
     // derived from are one change: commit them together, after authoring.
-    // When authoring was withheld, `authored` is empty and this is the
-    // lock-only commit `rwv lock --commit` makes.
     if let Some(pending) = &pending_commit {
-        lock::commit_project_lock(views, pending, &authored)
+        lock::commit_project_lock(views, pending, filter.is_empty())
             .context("failed to commit lock after update")?;
     }
 

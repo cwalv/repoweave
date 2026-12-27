@@ -2371,10 +2371,17 @@ for — is not, because the content on disk may be something you meant: rwv
 cannot tell an edit you made from an edit you want discarded, and the finding
 carries `safe_to_fix: false` rather than guess.
 
+A change you made inside `rwv`'s part of a file and did not commit, such as a
+path of your own in the marked `members` of `Cargo.toml`, is not repaired
+either (`safe_to_fix: false`). The message names the line, and every member
+that is missing from the file because of it.
+
 **What to do:** `rwv doctor --fix` for the first. It commits what it
 rewrote in the project repo, one commit naming the findings it repaired; a
 rewritten file that also held edits of yours keeps the rewrite uncommitted,
-and the fix names it for your commit. For the second the message
+and the fix names it for your commit. For a change of yours inside `rwv`'s part,
+move it out of that part, then run `rwv doctor --fix`. For a drifted generated
+file the message
 names the three exits and they are all `rwv materialize`'s:
 `--adopt-drifted` records the current content as the accepted generation,
 `--regenerate-drifted` discards it and regenerates from present inputs, or
@@ -2392,7 +2399,8 @@ content rwv never wrote and has no record of. `--fix` reports it and moves on.
 rather than acting. The exception is a finding whose message says the next
 authoring verb writes the keys: none of them is on disk for that verb to defer
 to, so it writes them. To hand the region over, do what the message says: cut
-it over by hand, or write the ownership marker it names. The spelling differs
+it over by hand, or write the ownership marker it names. What stood in a region
+marked by hand is kept as a restore point before `rwv` writes it. The spelling differs
 by file format, which is why the finding names it rather than this page.
 
 ### `surfacing`

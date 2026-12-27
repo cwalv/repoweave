@@ -38,13 +38,13 @@ use anyhow::Context;
 
 use crate::cli::consent::{DriftConsent, RemoveUndeclaredLinksConsent};
 use crate::integration::{
-    Integration, IntegrationContextBase, OwnedPath, Severity, SurfacedAuthor, SurfacedCopy,
-    SurfacedSource,
+    Integration, IntegrationContext, IntegrationContextBase, Issue, IssueKind, OwnedPath, Severity,
+    SurfacedAuthor, SurfacedCopy, SurfacedSource,
 };
 use crate::integration_runner::{
     build_detection_cache, disabled_integration_artifacts, enabled_integrations,
     malformed_settings, run_activate_hooks, run_activations, run_checks, run_host_fits,
-    run_verifications,
+    run_verifications, Acted,
 };
 use crate::integrations::builtin_integrations;
 use crate::manifest::{IntegrationConfig, Manifest, ProjectName};
@@ -57,8 +57,10 @@ use crate::skipped::{SkipReason, SkippedEffect};
 use crate::state_file::StatePath;
 use crate::symlink::LinkTarget;
 use crate::vcs::Vcs;
+use crate::whose::change::{Region, RegionAt};
 use crate::whose::notes;
 use crate::whose::parts::ProjectFiles;
+use crate::whose::regions::{self, PartLeft};
 use crate::workspace::{
     manifest_placements, observe_root, project_dir, project_rel_dir, strip_projects_prefix,
     Checkout, RootObservation, WorkspaceContext, WorkspaceSession, PROJECTS_DIR,
@@ -195,6 +197,34 @@ pub(crate) fn author_integration_files(root: &Path, project: &ProjectName) -> an
     author(&integrations, &manifest, &ctx_base)
 }
 
+/// Have the `integrations` named write their part of the files they share with
+/// a person, and no other integration anything.
+pub(crate) fn author_parts(
+    root: &Path,
+    project: &ProjectName,
+    manifest: &Manifest,
+    named: &BTreeSet<&str>,
+) -> anyhow::Result<()> {
+    let session = WorkspaceSession::new(root);
+    let builtin = builtin_integrations();
+    let integrations = builtin.iter().map(|b| b.as_ref());
+    let integrations: Vec<&dyn Integration> = integrations
+        .filter(|integration| named.contains(integration.name()))
+        .collect();
+    let detection_cache = build_detection_cache(&integrations, root, manifest.iter_entries());
+    let ctx_base = IntegrationContextBase::new(
+        &session,
+        project,
+        &detection_cache,
+        manifest.workweave.as_ref(),
+    );
+    let vcs = crate::vcs::project_vcs();
+    let files = || ProjectFiles::new(vcs.as_ref(), &session, project, manifest, manifest);
+    let window = notes::Window::open(files())?;
+    write_what_is_authored(&integrations, manifest, &ctx_base, &files())?;
+    window.close()
+}
+
 /// Have the integrations write what they write themselves, and write down what
 /// that is.
 fn author(
@@ -202,16 +232,116 @@ fn author(
     manifest: &Manifest,
     ctx_base: &IntegrationContextBase,
 ) -> anyhow::Result<()> {
-    report_and_check_activation_issues(&run_activations(integrations, manifest, ctx_base))?;
     let vcs = crate::vcs::project_vcs();
     let (session, project) = (ctx_base.session(), ctx_base.project());
-    notes::authored(&ProjectFiles::new(
-        vcs.as_ref(),
-        session,
-        project,
+    let files = ProjectFiles::new(vcs.as_ref(), session, project, manifest, manifest);
+    let left = write_what_is_authored(integrations, manifest, ctx_base, &files)?;
+    notes::authored(&files, &left)
+}
+
+/// Run the integrations' writes, but for the parts of rwv's a person changed,
+/// which are named and returned.
+fn write_what_is_authored(
+    integrations: &[&dyn Integration],
+    manifest: &Manifest,
+    ctx_base: &IntegrationContextBase,
+    files: &ProjectFiles,
+) -> anyhow::Result<Vec<PartLeft>> {
+    let vcs = crate::vcs::project_vcs();
+    let root = ctx_base.workspace_root();
+    let regions::Changed {
+        mut left,
+        mut handed_over,
+    } = regions::changed(vcs.as_ref(), files, root)?;
+    let is_written = |part: &RegionAt| {
+        let mut writing = integrations.iter();
+        writing.any(|writing| part.region == Region::Managed(writing.name().to_owned()))
+    };
+    left.retain(|left| is_written(&left.at));
+    handed_over.retain(is_written);
+    if let [first, more @ ..] = handed_over.as_slice() {
+        let kept = crate::views::Views::new().keep_edits(vcs.as_ref(), &files.at().0)?;
+        let more = more.iter().map(|part| format!(", {}", part.file.path));
+        let paths = first.file.path.clone() + &more.collect::<String>();
+        if let Some(kept) = kept {
+            eprintln!(
+                "{}: the part of {paths} that was marked by hand as rwv's is written over; what \
+                 stood there is kept as restore point {} (`rwv restore-point list`)",
+                crate::workspace::project_rel_path(ctx_base.project()),
+                kept.backup().name
+            );
+        }
+    }
+    let act = |integration: &dyn Integration, ctx: &IntegrationContext| integration.activate(ctx);
+    let issues = run_activations(
+        integrations,
         manifest,
-        manifest,
-    ))
+        ctx_base,
+        &beside(files, &left, &act),
+    );
+    report_and_check_activation_issues(&issues)?;
+    for left in &left {
+        eprintln!("[warning] {}: {}", left.integration(), left.says(root));
+    }
+    Ok(left)
+}
+
+/// How an integration writes that has a part among `left`: without that one.
+fn beside<'a>(
+    files: &'a ProjectFiles,
+    left: &'a [PartLeft],
+    act: &'a dyn Fn(&dyn Integration, &IntegrationContext) -> Acted,
+) -> impl Fn(&dyn Integration) -> Option<Acted> + 'a {
+    move |integration| {
+        let own = left
+            .iter()
+            .filter(|left| left.integration() == integration.name());
+        let own: Vec<&PartLeft> = own.collect();
+        (!own.is_empty())
+            .then(|| files.write_beside(&own, integration, &|ctx| act(integration, ctx)))
+    }
+}
+
+/// `findings` of `project`, each drift that is a person's change in rwv's part
+/// of a file told as that: no verb writes over it.
+pub(crate) fn told_from_a_persons(
+    findings: Vec<Issue>,
+    root: &Path,
+    project: &ProjectName,
+    manifest: &Manifest,
+) -> Vec<Issue> {
+    let is_drift = |issue: &Issue| issue.kind == IssueKind::ManagedFileDrift && issue.safe_to_fix;
+    if !findings.iter().any(is_drift) {
+        return findings;
+    }
+    let (session, vcs) = (WorkspaceSession::new(root), crate::vcs::project_vcs());
+    let files = ProjectFiles::new(vcs.as_ref(), &session, project, manifest, manifest);
+    // Where the notes don't read, the verb that would write says so and doesn't.
+    let Ok(regions::Changed { left, .. }) = regions::changed(vcs.as_ref(), &files, root) else {
+        return findings;
+    };
+    let told = findings.into_iter().map(|issue| {
+        let source = issue.source.to_string();
+        let of_it = left.iter().find(|left| {
+            let file = crate::path_spelling::native_relative(left.path());
+            let file = file.display().to_string();
+            is_drift(&issue)
+                && left.integration() == source
+                && issue
+                    .message
+                    .to_string()
+                    .contains(&format!("{}{file}", std::path::MAIN_SEPARATOR))
+        });
+        match of_it {
+            Some(left) => Issue {
+                message: left.says(root).into(),
+                safe_to_fix: false,
+                ..issue
+            },
+            None => issue,
+        }
+    });
+    told.collect()
 }
 
 /// Run **intent-mode** activation bound to an explicit weave directory.
@@ -1150,10 +1280,11 @@ fn warn_integration_findings(
     manifest: &Manifest,
     ctx_base: &IntegrationContextBase,
 ) {
-    for issue in run_checks(integrations, manifest, ctx_base)
+    let (root, project) = (ctx_base.workspace_root(), ctx_base.project());
+    let findings = run_checks(integrations, manifest, ctx_base)
         .into_iter()
-        .chain(run_verifications(integrations, manifest, ctx_base))
-    {
+        .chain(run_verifications(integrations, manifest, ctx_base));
+    for issue in told_from_a_persons(findings.collect(), root, project, manifest) {
         eprintln!("{}", issue.line());
     }
 }
@@ -1267,7 +1398,18 @@ fn fit_to_host(
     manifest: &Manifest,
     ctx_base: &IntegrationContextBase,
 ) -> anyhow::Result<()> {
-    let issues = run_host_fits(integrations, manifest, ctx_base);
+    let vcs = crate::vcs::project_vcs();
+    let (session, project) = (ctx_base.session(), ctx_base.project());
+    let files = || ProjectFiles::new(vcs.as_ref(), session, project, manifest, manifest);
+    let root = ctx_base.workspace_root();
+    let left = regions::changed(vcs.as_ref(), &files(), root)?.left;
+    let window = notes::Window::open(files())?;
+    let files = files();
+    let beside = beside(&files, &left, &|integration, ctx| {
+        integration.fit_to_host(ctx).map(|()| Vec::new())
+    });
+    let issues = run_host_fits(integrations, manifest, ctx_base, &beside);
+    window.close()?;
     for issue in &issues {
         eprintln!("[error] {}: {}", issue.source, issue.message);
     }

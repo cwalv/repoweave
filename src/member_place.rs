@@ -186,12 +186,6 @@ pub fn run_place(
     )?;
     views.wrote_files(&loaded.project_dir);
 
-    let authored = crate::manifest_commit::authored_across(
-        views,
-        ctx,
-        &loaded.project,
-        &[&loaded.manifest, &manifest],
-    );
     let (manifest_from, manifest_to) = (from.clone(), to.clone());
     let edit_manifest = move |m: &mut crate::manifest::Manifest| {
         m.rename_repo(&manifest_from, manifest_to.clone());
@@ -206,12 +200,13 @@ pub fn run_place(
         views,
         &crate::manifest_commit::MemberCommit {
             project: &loaded.project,
+            root: ctx.active_path(),
             project_dir: &loaded.project_dir,
-            edit_manifest: &edit_manifest,
+            edit_manifest: Some(&edit_manifest),
             edit_lock: pin
                 .is_some()
                 .then_some(&edit_lock as &dyn Fn(&mut crate::manifest::LockFile)),
-            authored: &authored,
+            surfaced: &[],
             message: &format!("member move {from}\n\n  - {from}: moved to {to}"),
             naming: crate::repin::Naming::Unnamed,
         },

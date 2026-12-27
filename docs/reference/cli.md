@@ -955,7 +955,7 @@ Every refusal is reported before the lock is written or the member moves. A deta
 
 | Flag | Effect |
 |---|---|
-| `--commit` | Commit `rwv.lock` after writing it, together with `rwv.toml` when it has uncommitted changes, recording the re-pin in an `Rwv-Repin` trailer ([formats](./formats.md#re-pins-by-name-in-lock-commits)). Other uncommitted changes in the project repo stay out of the commit and as they are. Without it the lock is left written and uncommitted; the `rwv lock --commit` that later commits it records the re-pin the same way |
+| `--commit` | Commit `rwv.lock` after writing it, with this member's pin alone, recording the re-pin in an `Rwv-Repin` trailer ([formats](./formats.md#re-pins-by-name-in-lock-commits)). Other uncommitted changes in the project repo stay out of the commit and as they are. Without it the lock is left written and uncommitted; the `rwv lock --commit` that later commits it records the re-pin the same way |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
 
 ### `rwv member set-branch <path> <branch> [--new] [--at <rev>] [--url <url>]`
@@ -1201,6 +1201,8 @@ Generate shell completions (bash, zsh, fish, etc.). Source the output in your sh
 ## Verbs that commit the project repo
 
 Each verb below commits to the project repo (`projects/<name>/`) as part of its work, and leaves every other uncommitted edit where it is. The verb's own section says what its commit holds.
+
+A setter (`rwv member`, `rwv integration`, `rwv branch set-history`, `rwv workweave set-link`, `set-copy` and `set-disposable`) commits HEAD's `rwv.toml` and `rwv.lock` with its own change in them. Of a file both `rwv` and you write (`Cargo.toml`, `package.json`, `pyproject.toml`, `<project>.code-workspace` and the like), `rwv`'s part goes in, as the committed `rwv.toml` asks for it, and your part stays uncommitted. A change of yours inside `rwv`'s part stays in the file too, named with its line and with every member that is missing from the file because of it. `rwv lock --commit` takes `rwv.toml` whole and does the same with the other files. What you had marked for commit in any of them stays marked, with the change in it, and every file that still holds an edit of yours is named. A marked `rwv.toml` or `rwv.lock` that does not parse is kept as a restore point first. Where a hook of yours refuses the commit, what was marked for commit is as it was, and the files the verb wrote stay as it wrote them.
 
 | Verb | Commit |
 |---|---|

@@ -123,19 +123,6 @@ pub(crate) fn run(
 ) -> anyhow::Result<Vec<crate::lock::PinLeft>> {
     let loaded = Loaded::open_over_the_committed(views, ctx)?;
     let working = loaded.manifest.clone();
-    let committed = crate::manifest_commit::committed_manifest(
-        project_vcs().as_ref(),
-        views,
-        &loaded.project_dir,
-    )?
-    .unwrap_or_else(|| working.clone());
-    let authored = crate::manifest_commit::authored_across(
-        views,
-        ctx,
-        &loaded.project,
-        &[&committed, &working],
-    );
-
     let mut refusals = Report::default();
     let mut moving: Vec<Moving> = Vec::new();
     let mut lock = loaded.old.clone().unwrap_or(LockFile {
@@ -363,11 +350,7 @@ pub(crate) fn run(
             .iter()
             .filter(|entry| entry.step.pin.is_some())
             .map(|entry| entry.member.clone());
-        crate::lock::commit_project_lock(
-            views,
-            &pending.by_name("lock --commit", named),
-            &authored,
-        )?;
+        crate::lock::commit_project_lock(views, &pending.by_name("lock --commit", named), true)?;
     }
     Ok(relocked.left)
 }

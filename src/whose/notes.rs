@@ -5,6 +5,7 @@ use super::change::{PathAt, Region, RegionAt};
 use super::facts::{AtPath, Digest, Parts, PathTexts, Versions, WouldWrite, Written};
 use super::parts::ProjectFiles;
 use super::readers::texts;
+use super::regions::PartLeft;
 use crate::integration::SurfacedSource;
 use crate::manifest::{LockFile, Manifest};
 use crate::owned_state::{edit_own_texts, owned_digest, OwnTexts, PinSetBy, PinWritten};
@@ -52,16 +53,24 @@ pub(crate) fn made_anew(dir: &Path) -> OwnTexts {
     }
 }
 
-/// The integrations have just written what they write themselves.
-pub(crate) fn authored(files: &ProjectFiles) -> anyhow::Result<()> {
+/// The integrations have just written what they write themselves, but for the
+/// parts that were `left`: what rwv last wrote there is what it was.
+pub(crate) fn authored(files: &ProjectFiles, left: &[PartLeft]) -> anyhow::Result<()> {
     let standing = files.standing()?;
     let generated = files.generated();
     let is_authored = |of: &Written| match of {
         Written::File(at) => generated.get(&at.path) == Some(&SurfacedSource::WrittenAtSource),
-        Written::Region(_) => true,
+        Written::Region(at) => left.iter().all(|left| left.at != *at),
     };
     edit_own_texts(&files.at().0, |own| {
-        own.regions.clear();
+        own.regions.retain(|path, of_file| {
+            let is_left = |integration: &str| {
+                let mut left = left.iter().filter(|left| left.path() == path);
+                left.any(|left| left.integration() == integration)
+            };
+            of_file.retain(|integration, _| is_left(integration));
+            !of_file.is_empty()
+        });
         own.files
             .retain(|name, _| name == LockFile::FILE_NAME || generated.contains_key(name));
         for (of, digest) in standing.iter().filter(|(of, _)| is_authored(of)) {

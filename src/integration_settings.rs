@@ -8,7 +8,6 @@ use crate::manifest::{Enablement, Manifest};
 use crate::refusal::RefusalKind;
 use crate::workspace::WorkspaceContext;
 use anyhow::Context;
-use std::collections::BTreeSet;
 
 /// Commit `apply` to the manifest as HEAD has it, with what the verb's
 /// regeneration wrote and the files the change newly surfaces, and nothing
@@ -23,22 +22,20 @@ fn commit_change(
     message: String,
 ) -> anyhow::Result<()> {
     let on_disk = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
-    let mut authored: BTreeSet<String> =
-        crate::manifest_commit::authored_across(views, ctx, project, &[before, &on_disk]);
-    let surfaced_before = crate::activate::owned_paths(ctx.active_path(), project, before);
-    authored.extend(
-        crate::activate::owned_paths(ctx.active_path(), project, &on_disk)
-            .into_iter()
-            .filter(|path| !surfaced_before.contains(path)),
-    );
+    let surfaced = |manifest| crate::activate::owned_paths(ctx.active_path(), project, manifest);
+    let before = surfaced(before);
+    let mut surfaced = surfaced(&on_disk);
+    surfaced.retain(|path| !before.contains(path));
+    let surfaced: Vec<String> = surfaced.into_iter().collect();
     crate::manifest_commit::commit(
         views,
         &crate::manifest_commit::MemberCommit {
             project,
+            root: ctx.active_path(),
             project_dir,
-            edit_manifest: &apply,
+            edit_manifest: Some(&apply),
             edit_lock: None,
-            authored: &authored,
+            surfaced: &surfaced,
             message: &message,
             naming: crate::repin::Naming::Unnamed,
         },

@@ -925,12 +925,6 @@ pub(crate) fn apply_entries(
             l.insert_entry(member.clone(), entry.clone());
         }
     };
-    let authored = crate::manifest_commit::authored_across(
-        views,
-        ctx,
-        &loaded.project,
-        &[&loaded.manifest, &manifest],
-    );
     let listing: String = steps
         .iter()
         .map(|step| {
@@ -946,10 +940,11 @@ pub(crate) fn apply_entries(
         views,
         &crate::manifest_commit::MemberCommit {
             project: &loaded.project,
+            root: ctx.active_path(),
             project_dir: &loaded.project_dir,
-            edit_manifest: &edit_manifest,
+            edit_manifest: Some(&edit_manifest),
             edit_lock: touches_lock.then_some(&edit_lock as &dyn Fn(&mut LockFile)),
-            authored: &authored,
+            surfaced: &[],
             message: &format!("{verb}: set member branches\n{listing}"),
             naming: crate::repin::Naming::by_name(
                 verb,
@@ -1221,21 +1216,16 @@ pub(crate) fn set_branch_as(
             );
         }
     };
-    let settled_authored = crate::manifest_commit::authored_across(
-        views,
-        ctx,
-        &loaded.project,
-        &[&loaded.manifest, &manifest],
-    );
     let touches_lock = step.pin.is_some() || new_url.is_some();
     crate::manifest_commit::commit(
         views,
         &crate::manifest_commit::MemberCommit {
             project: &loaded.project,
+            root: ctx.active_path(),
             project_dir: &loaded.project_dir,
-            edit_manifest: &edit_manifest,
+            edit_manifest: Some(&edit_manifest),
             edit_lock: touches_lock.then_some(&edit_lock as &dyn Fn(&mut LockFile)),
-            authored: &settled_authored,
+            surfaced: &[],
             message: &format!(
                 "{verb} {member} {branch_now}\n\n  - {member}: branch {branch_was} -> {branch_now}"
             ),

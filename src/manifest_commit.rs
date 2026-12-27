@@ -1,43 +1,31 @@
 //! The commit a member verb makes for its own change: the entry it edited,
-//! the pin it moved, and the files its regeneration rewrote, with every other
-//! uncommitted edit to the project repo left where it stands.
+//! the pin it moved, and rwv's part of the files its regeneration rewrote, with
+//! every other uncommitted edit to the project repo left where it stands.
 
+use crate::integration::SurfacedSource;
 use crate::manifest::{LockFile, Manifest, Project, ProjectName};
-use crate::vcs::{project_vcs, Vcs};
+use crate::path_spelling::native_relative;
+use crate::vcs::{project_vcs, EditKind, Recorded, Staging, Vcs};
+use crate::whose::change::CheckoutAt;
+use crate::whose::facts::Digest;
+use crate::whose::parts::ProjectFiles;
+use crate::workspace::WorkspaceSession;
 use anyhow::Context;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// One verb's change to the project repo.
 pub(crate) struct MemberCommit<'a> {
     pub(crate) project: &'a ProjectName,
+    pub(crate) root: &'a Path,
     pub(crate) project_dir: &'a Path,
-    pub(crate) edit_manifest: &'a dyn Fn(&mut Manifest),
+    /// `None` where it takes the pins alone.
+    pub(crate) edit_manifest: Option<&'a dyn Fn(&mut Manifest)>,
     pub(crate) edit_lock: Option<&'a dyn Fn(&mut LockFile)>,
-    pub(crate) authored: &'a BTreeSet<String>,
+    /// The files of the person's own that this change surfaces.
+    pub(crate) surfaced: &'a [String],
     pub(crate) message: &'a str,
     pub(crate) naming: crate::repin::Naming,
-}
-
-/// The files a regeneration across `manifests` may rewrite: the owned paths
-/// of each, since a regeneration rewrites what the new manifest declares and
-/// strips what only the old one did.
-pub(crate) fn authored_across(
-    views: &crate::views::Views,
-    ctx: &crate::workspace::WorkspaceContext,
-    project: &ProjectName,
-    manifests: &[&Manifest],
-) -> BTreeSet<String> {
-    let dir = crate::workspace::project_dir(ctx.active_path(), project);
-    let committed = committed_manifest(project_vcs().as_ref(), views, &dir)
-        .ok()
-        .flatten();
-    manifests
-        .iter()
-        .copied()
-        .chain(committed.as_ref())
-        .flat_map(|manifest| crate::activate::authored_paths(ctx.active_path(), project, manifest))
-        .collect()
 }
 
 /// What a commit would leave out, judged before the verb writes anything.
@@ -105,10 +93,197 @@ fn lock_bytes(lock: &LockFile) -> anyhow::Result<Vec<u8>> {
     Ok(json.into_bytes())
 }
 
+/// A file on its way into a commit of rwv's.
+pub(crate) struct Taken {
+    pub(crate) path: String,
+    /// As it was marked for the next commit before.
+    pub(crate) marked: Option<Vec<u8>>,
+    goes_in: GoesIn,
+    /// What a person had marked, for the commit after this one: a text, or that
+    /// the file goes.
+    stays_marked: Option<Option<Vec<u8>>>,
+}
+
+enum GoesIn {
+    /// The file as it stands.
+    TheFile,
+    Text(Vec<u8>),
+    ItsRemoval,
+}
+
+impl Taken {
+    pub(crate) fn the_file(vcs: &dyn Vcs, at: &CheckoutAt, path: &str) -> anyhow::Result<Self> {
+        Ok(Self {
+            path: path.to_owned(),
+            marked: vcs.untouched().recorded(at, path, None)?.next,
+            goes_in: GoesIn::TheFile,
+            stays_marked: None,
+        })
+    }
+
+    /// The file as it stands, where the VCS is told not to look at it and it
+    /// differs: taking it in as a file does nothing.
+    pub(crate) fn hidden(
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+        at: &CheckoutAt,
+        path: &str,
+    ) -> anyhow::Result<Option<Self>> {
+        let seen = views.checkout(vcs, &at.0)?;
+        let mut hidden = seen.edits.iter();
+        if !hidden.any(|edit| edit.path == path && matches!(edit.kind, EditKind::NotCompared(_))) {
+            return Ok(None);
+        }
+        let was = vcs.untouched().recorded(at, path, None)?;
+        let Ok(stands) = std::fs::read_to_string(at.0.join(native_relative(path))) else {
+            return Ok(None);
+        };
+        let is_as_committed =
+            was.committed.as_deref().map(Digest::of) == Some(Digest::of(stands.as_bytes()));
+        let has_crlf = |text: &Vec<u8>| text.contains(&b'\r');
+        let text = match was.committed.as_ref().is_some_and(has_crlf) {
+            true => stands,
+            false => stands.replace("\r\n", "\n"),
+        };
+        Ok((!is_as_committed).then(|| Self::text(path, was, Some(text.into_bytes()), None)))
+    }
+
+    /// `text` goes in, and where a person had marked another one than the
+    /// commit before has, that stays marked as `marked_then`.
+    fn text(
+        path: &str,
+        was: Recorded,
+        text: Option<Vec<u8>>,
+        marked_then: Option<Vec<u8>>,
+    ) -> Self {
+        let is_theirs = was.next != was.committed && marked_then != text;
+        Self {
+            path: path.to_owned(),
+            marked: was.next,
+            goes_in: text.map_or(GoesIn::ItsRemoval, GoesIn::Text),
+            stays_marked: is_theirs.then_some(marked_then),
+        }
+    }
+}
+
+/// The part of each file that is rwv's, as the manifest `files` comes to asks
+/// for it, for the commit; a person's stays where it was.
+pub(crate) fn own_parts(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    files: &ProjectFiles<'_>,
+) -> anyhow::Result<Vec<Taken>> {
+    let shown = shown(vcs, views, dir)?;
+    let authored = files.authored().into_iter();
+    let own = authored.filter(|(_, source)| *source == SurfacedSource::WrittenAtSource);
+    let mut recorded = BTreeMap::new();
+    for (path, _) in own {
+        let was = vcs.untouched().recorded(files.at(), &path, None)?;
+        if was.committed.is_some() || shown(&path) {
+            recorded.insert(path, was);
+        }
+    }
+    let texts = |of: fn(&Recorded) -> &Option<Vec<u8>>| {
+        let texts = recorded.iter();
+        texts
+            .map(|(path, was)| (path.clone(), of(was).clone()))
+            .collect()
+    };
+    let committed = files.written_into(&texts(|was| &was.committed))?;
+    let mut marked = files.written_into(&texts(|was| &was.next))?;
+    let mut taken = Vec::new();
+    for (path, was) in recorded {
+        let marked = marked.remove(&path).flatten();
+        let marked = marked.filter(|_| was.next.is_some());
+        let text = committed[&path].clone();
+        if !files.is_same_part(&path, was.committed.as_deref(), text.as_deref())? {
+            taken.push(Taken::text(&path, was, text, marked));
+        }
+    }
+    Ok(taken)
+}
+
+/// Whether the VCS says anything of a path: one it is told to ignore it
+/// doesn't.
+fn shown(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+) -> anyhow::Result<impl Fn(&str) -> bool> {
+    let paths = views
+        .checkout(vcs, dir)
+        .map(|view| view.reported_paths())
+        .context("failed to read project repo status")?;
+    Ok(move |path: &str| {
+        paths.iter().any(|shown| {
+            shown == path || (shown.ends_with('/') && path.starts_with(shown.as_str()))
+        })
+    })
+}
+
+/// Commit `taken` alone. Whatever else is marked for the next commit stays so,
+/// and where no commit is made all of it does.
+pub(crate) fn commit_taken(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    taken: &[Taken],
+    message: &str,
+    lock: Option<&LockFile>,
+    naming: &crate::repin::Naming,
+) -> anyhow::Result<bool> {
+    let mark = |path: &str, text: Option<&[u8]>| {
+        let staging = match text {
+            Some(bytes) => Staging::Content {
+                path: Path::new(path),
+                bytes,
+            },
+            None => Staging::Untrack(&[path]),
+        };
+        views
+            .stage(vcs, dir, staging)
+            .with_context(|| format!("failed to mark {path} for the commit"))
+    };
+    let paths: Vec<&str> = taken.iter().map(|taken| taken.path.as_str()).collect();
+    let commit = || {
+        for Taken { path, goes_in, .. } in taken {
+            match goes_in {
+                GoesIn::TheFile => views.stage(vcs, dir, Staging::Add(&[path]))?,
+                GoesIn::Text(text) => mark(path, Some(text))?,
+                GoesIn::ItsRemoval => mark(path, None)?,
+            }
+        }
+        crate::repin::commit(vcs, views, dir, &paths, message, lock, naming)
+    };
+    let refused = match commit() {
+        Ok(committed) => {
+            for taken in taken {
+                if let Some(text) = &taken.stays_marked {
+                    mark(&taken.path, text.as_deref())?;
+                }
+            }
+            if committed {
+                eprintln!("Committed {}", paths.join(", "));
+            }
+            return Ok(committed);
+        }
+        Err(refused) => refused.context("failed to commit the change"),
+    };
+    let mut back = taken.iter();
+    match back.try_for_each(|taken| mark(&taken.path, taken.marked.as_deref())) {
+        Ok(()) => Err(refused),
+        Err(e) => Err(refused.context(format!(
+            "{} left marked for commit: putting back what was marked before failed ({e:#})",
+            paths.join(", ")
+        ))),
+    }
+}
+
 /// Commit the change: HEAD's `rwv.toml` and `rwv.lock` with the edits applied,
-/// staged as content so that nothing else the working files carry is in the
-/// commit, and the regenerated files besides when the working manifest holds
-/// no other edit. Returns whether a commit was made.
+/// and rwv's part of each file the integrations write, as that `rwv.toml` asks
+/// for it. What a person changed in any of them stays, and is named. Returns
+/// whether a commit was made.
 pub(crate) fn commit(
     views: &crate::views::Views,
     change: &MemberCommit<'_>,
@@ -116,94 +291,141 @@ pub(crate) fn commit(
     let vcs = project_vcs();
     let vcs = vcs.as_ref();
     let dir = change.project_dir;
-    let manifest_file = Path::new(Manifest::FILE_NAME);
-    let working = Project::from_dir_skip_lock(dir, change.project.clone())
+    views.wrote_files(dir);
+    let at = CheckoutAt(dir.to_path_buf());
+    let on_disk = Project::from_dir_skip_lock(dir, change.project.clone())
         .with_context(|| format!("failed to load project '{}'", change.project))?
         .manifest;
-
-    let base_text = match committed_text(vcs, views, dir) {
-        Some(text) => text,
-        None => std::fs::read_to_string(dir.join(manifest_file))
-            .with_context(|| format!("failed to read {}", dir.join(manifest_file).display()))?,
-    };
-    let (edited_text, edited) = Manifest::edit_text(&base_text, |m| (change.edit_manifest)(m))
-        .with_context(|| format!("the committed {} does not parse", Manifest::FILE_NAME))?;
-    let carries_only_this_change = edited.declares_same(&working);
-
-    let mut paths: Vec<String> = Vec::new();
-    views
-        .stage(
-            vcs,
-            dir,
-            crate::vcs::Staging::Content {
-                path: manifest_file,
-                bytes: edited_text.as_bytes(),
-            },
-        )
-        .context("failed to record rwv.toml for the commit")?;
-    paths.push(Manifest::FILE_NAME.to_owned());
-
-    let mut staged_lock = None;
-    if let Some(edit_lock) = change.edit_lock {
-        let mut lock = committed_lock(vcs, views, dir)?.unwrap_or(LockFile {
-            repositories: Default::default(),
+    let mut taken = Vec::new();
+    let mut unread = Vec::new();
+    let mut whole = |path, was, text: Vec<u8>, marked: Option<anyhow::Result<Vec<u8>>>| {
+        let marked = marked.map(|read| {
+            read.unwrap_or_else(|_| {
+                unread.push(path);
+                text.clone()
+            })
         });
-        edit_lock(&mut lock);
-        views
-            .stage(
-                vcs,
-                dir,
-                crate::vcs::Staging::Content {
-                    path: Path::new(LockFile::FILE_NAME),
-                    bytes: &lock_bytes(&lock)?,
-                },
-            )
-            .context("failed to record rwv.lock for the commit")?;
-        paths.push(LockFile::FILE_NAME.to_owned());
-        staged_lock = Some(lock);
+        Taken::text(path, was, Some(text), marked)
+    };
+
+    let was = vcs.untouched().recorded(&at, Manifest::FILE_NAME, None)?;
+    let base = match &was.committed {
+        Some(text) => text.clone(),
+        None => std::fs::read(dir.join(Manifest::FILE_NAME)).with_context(|| {
+            format!("failed to read {}", dir.join(Manifest::FILE_NAME).display())
+        })?,
+    };
+    let edited = |text: &[u8]| {
+        let text = std::str::from_utf8(text).context("it is no text")?;
+        let edit = change.edit_manifest.unwrap_or(&|_| {});
+        Manifest::edit_text(text, edit).map(|(text, manifest)| (text.into_bytes(), manifest))
+    };
+    let (text, manifest) = edited(&base)
+        .with_context(|| format!("the committed {} does not parse", Manifest::FILE_NAME))?;
+    if change.edit_manifest.is_some() || was.committed.is_none() {
+        let marked = was.next.as_deref().map(|text| Ok(edited(text)?.0));
+        taken.push(whole(Manifest::FILE_NAME, was, text, marked));
     }
 
-    if carries_only_this_change {
-        let dirty = views
-            .checkout(vcs, dir)
-            .map(|view| view.reported_paths())
-            .context("failed to read project repo status")?;
-        let carried = crate::lock::authored_among(dir, &dirty, change.authored, false);
-        if !carried.is_empty() {
-            let refs: Vec<&str> = carried.iter().map(String::as_str).collect();
-            views
-                .stage(vcs, dir, crate::vcs::Staging::Add(&refs))
-                .context("failed to record the regenerated files for the commit")?;
-            paths.extend(carried);
+    let mut lock = None;
+    if let Some(edit_lock) = change.edit_lock {
+        let edited = |mut lock: LockFile| {
+            edit_lock(&mut lock);
+            Ok::<_, anyhow::Error>((lock_bytes(&lock)?, lock))
+        };
+        let was = vcs.untouched().recorded(&at, LockFile::FILE_NAME, None)?;
+        let base = match committed_lock(vcs, views, dir) {
+            // A pin set over a lock that doesn't read is how one comes back.
+            Err(_) if change.edit_manifest.is_none() => None,
+            read => read?,
+        };
+        let base = base.unwrap_or(LockFile {
+            repositories: Default::default(),
+        });
+        let (text, now) = edited(base)?;
+        let marked = was.next.as_deref().map(|text| {
+            let text = std::str::from_utf8(text).context("it is no text")?;
+            Ok(edited(LockFile::from_json_str(text)?)?.0)
+        });
+        taken.push(whole(LockFile::FILE_NAME, was, text, marked));
+        lock = Some(now);
+    }
+    crate::lock::keep_marked(vcs, views, change.project, dir, &unread)?;
+
+    if change.edit_manifest.is_some() {
+        let session = WorkspaceSession::new(change.root);
+        let before = committed_manifest(vcs, views, dir)?;
+        let before = before.as_ref().unwrap_or(&manifest);
+        let files = ProjectFiles::new(vcs, &session, change.project, before, &manifest);
+        let own = own_parts(vcs, views, dir, &files)?;
+        let beside = change.surfaced.iter();
+        let beside = beside.filter(|path| own.iter().all(|own| own.path != **path));
+        let beside: Vec<String> = beside.cloned().collect();
+        taken.extend(own);
+        if manifest.declares_same(&on_disk) {
+            taken.extend(as_they_stand(vcs, views, dir, &files, &beside)?);
         }
     }
 
-    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
-    let committed = match crate::repin::commit(
+    let committed = commit_taken(
         vcs,
         views,
         dir,
-        &refs,
+        &taken,
         change.message,
-        staged_lock.as_ref(),
+        lock.as_ref(),
         &change.naming,
-    ) {
-        Ok(committed) => committed,
-        Err(refused) => {
-            let refused = refused.context("failed to commit the change");
-            let unstaged = views.stage(vcs, dir, crate::vcs::Staging::Unstage(&refs));
-            return Err(match unstaged {
-                Ok(()) => refused,
-                Err(e) => refused.context(format!(
-                    "{} left marked for commit: taking them back out after the refused commit failed ({e:#})",
-                    paths.join(", ")
-                )),
-            });
-        }
-    };
-    if committed {
-        eprintln!("Committed {}", paths.join(", "));
-    }
-    crate::lock::report_left_edits(vcs, views, change.project, dir, change.authored)?;
+    )?;
+    report_left(vcs, views, change.root, change.project, &on_disk)?;
     Ok(committed)
+}
+
+/// The files a tool writes, and those of `beside`, whole as they stand.
+pub(crate) fn as_they_stand(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    files: &ProjectFiles<'_>,
+    beside: &[String],
+) -> anyhow::Result<Vec<Taken>> {
+    let shown = shown(vcs, views, dir)?;
+    let authored = files.authored().into_iter();
+    let of_tools = authored.filter(|(_, source)| *source == SurfacedSource::WrittenThroughLink);
+    let paths = of_tools.map(|(path, _)| path).chain(beside.iter().cloned());
+    let paths: BTreeSet<String> = paths.filter(|path| shown(path)).collect();
+    paths
+        .into_iter()
+        .map(|path| Taken::the_file(vcs, files.at(), &path))
+        .collect()
+}
+
+/// Name what stays uncommitted, but for rwv's own part of a file where nothing
+/// else in it differs: it goes by the `rwv.toml` on disk, and with that.
+pub(crate) fn report_left(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    root: &Path,
+    project: &ProjectName,
+    on_disk: &Manifest,
+) -> anyhow::Result<()> {
+    let dir = crate::workspace::project_dir(root, project);
+    let session = WorkspaceSession::new(root);
+    let files = ProjectFiles::new(vcs, &session, project, on_disk, on_disk);
+    let rwvs_alone = || -> anyhow::Result<BTreeSet<String>> {
+        let shown = shown(vcs, views, &dir)?;
+        let mut committed = BTreeMap::new();
+        for path in files.authored().into_keys().filter(|path| shown(path)) {
+            let was = vcs.untouched().recorded(files.at(), &path, None)?;
+            committed.insert(path, was.committed);
+        }
+        let mut written = files.written_into(&committed)?;
+        written.retain(|path, text| {
+            let stands = std::fs::read(dir.join(native_relative(path))).ok();
+            let digest = |text: &Option<Vec<u8>>| text.as_deref().map(Digest::of);
+            digest(text) == digest(&stands)
+        });
+        Ok(written.into_keys().collect())
+    };
+    let rwvs_alone = rwvs_alone().unwrap_or_default();
+    crate::lock::report_left_edits(vcs, views, project, &dir, &rwvs_alone)
 }

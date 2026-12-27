@@ -168,7 +168,8 @@ rwv lock --merge-driver <BASE> <OURS> <THEIRS>
   `rwv.toml` (`lock: refresh 2 repos, record rwv.toml`, `lock: drop <repo>` for a removal, or `lock: record
   rwv.toml` when no pin moved). Uncommitted changes to other files
   of the project repo, untracked ones included, stay out of the commit and as they are,
-  named in one line. What is marked for commit of `rwv.toml` or `rwv.lock`,
+  named in one line; of a file `rwv` writes a part of, such as `Cargo.toml`, that
+  part goes in and yours stays. What is marked for commit of `rwv.toml` or `rwv.lock`,
   and is neither in the last commit nor in the file, is kept as a restore point
   first. A lock commit an earlier `rwv lock --commit` left cut
   short by a kill is finished first; any other interrupted write in the

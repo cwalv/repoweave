@@ -389,12 +389,6 @@ fn enter_destination(
     );
     let on_disk = Manifest::from_path(&to_dir.join(Manifest::FILE_NAME)).ok();
     if on_disk.is_some_and(|m| pending.iter().all(|(repo, _)| m.get_entry(repo).is_some())) {
-        let authored = crate::manifest_commit::authored_across(
-            views,
-            &sides.ctx_to,
-            &sides.to,
-            &[&before, &manifest],
-        );
         let entries: Vec<(RepoPath, RepoEntry)> = pending
             .iter()
             .filter_map(|(repo, entry)| Some((repo.clone(), entry.clone()?)))
@@ -419,10 +413,11 @@ fn enter_destination(
             views,
             &crate::manifest_commit::MemberCommit {
                 project: &sides.to,
+                root: sides.ctx_to.active_path(),
                 project_dir: &to_dir,
-                edit_manifest: &edit_manifest,
+                edit_manifest: Some(&edit_manifest),
                 edit_lock: Some(&edit_lock),
-                authored: &authored,
+                surfaced: &[],
                 message: &message("from", repos, &sides.from, "added"),
                 naming: crate::repin::Naming::Unnamed,
             },
@@ -476,12 +471,6 @@ fn leave_source(
     );
     let on_disk = Manifest::from_path(&from_dir.join(Manifest::FILE_NAME)).ok();
     if on_disk.is_some_and(|m| pending.iter().all(|repo| m.get_entry(repo).is_none())) {
-        let authored = crate::manifest_commit::authored_across(
-            views,
-            &sides.ctx_from,
-            &sides.from,
-            &[&before, &manifest],
-        );
         let gone = pending.clone();
         let edit_manifest = move |m: &mut Manifest| {
             for repo in &gone {
@@ -498,10 +487,11 @@ fn leave_source(
             views,
             &crate::manifest_commit::MemberCommit {
                 project: &sides.from,
+                root: sides.ctx_to.active_path(),
                 project_dir: &from_dir,
-                edit_manifest: &edit_manifest,
+                edit_manifest: Some(&edit_manifest),
                 edit_lock: Some(&edit_lock),
-                authored: &authored,
+                surfaced: &[],
                 message: &message("to", &pending, &sides.to, "removed"),
                 naming: crate::repin::Naming::Unnamed,
             },

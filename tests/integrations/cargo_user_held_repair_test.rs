@@ -220,6 +220,9 @@ fn doctor_fix_takes_over_a_resolver_only_cargo_toml_and_defers_to_unmarked_membe
     assert_cleared(&ws, None, file, remedy);
 
     std::fs::write(&cargo_toml, UNMARKED_MEMBERS).unwrap();
+    let project = cargo_toml.parent().unwrap();
+    common::git_in(project, &["add", "Cargo.toml"]);
+    common::commit_staged(project, "members of my own");
     let held = user_held_message(&ws, None, file, "an unmarked `members`");
     assert!(
         held.contains("An authoring verb leaves an unmarked `members` as it is")

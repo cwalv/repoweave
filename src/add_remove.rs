@@ -811,7 +811,6 @@ fn commit_addition(
         ),
         None => format!("member add {repo_path}\n\n  - {repo_path}: no pin"),
     };
-    let authored = crate::manifest_commit::authored_across(views, ctx, project, &[manifest]);
     let member = repo_path.clone();
     let added = entry.clone();
     let edit_manifest = move |committed: &mut Manifest| {
@@ -843,10 +842,11 @@ fn commit_addition(
         views,
         &crate::manifest_commit::MemberCommit {
             project,
+            root: ctx.active_path(),
             project_dir,
-            edit_manifest: &edit_manifest,
+            edit_manifest: Some(&edit_manifest),
             edit_lock: Some(&edit_lock),
-            authored: &authored,
+            surfaced: &[],
             message: &message,
             naming: crate::repin::Naming::Unnamed,
         },
@@ -1536,7 +1536,6 @@ pub fn run_remove(
     let mut manifest = Manifest::from_path(&manifest_path)
         .with_context(|| format!("failed to load manifest at {}", manifest_path.display()))?;
 
-    let before = manifest.clone();
     let removed = manifest.remove_repo(&repo_path);
     let vcs_type = match &removed {
         Some(entry) => entry.vcs_type,
@@ -1589,7 +1588,7 @@ pub fn run_remove(
     );
     let on_disk = Manifest::from_path(&manifest_path).ok();
     if on_disk.is_some_and(|m| !m.contains_repo(&repo_path)) {
-        commit_removal(views, ctx, &project, &project_dir, &repo_path, &before)?;
+        commit_removal(views, ctx, &project, &project_dir, &repo_path)?;
     }
     settled?;
 
@@ -1641,11 +1640,7 @@ fn commit_removal(
     project: &ProjectName,
     project_dir: &Path,
     repo_path: &RepoPath,
-    before: &Manifest,
 ) -> anyhow::Result<()> {
-    let on_disk = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
-    let authored =
-        crate::manifest_commit::authored_across(views, ctx, project, &[before, &on_disk]);
     if let Some(mut lock) = crate::lock::read_old_lock(project_dir)? {
         if lock.repositories.remove(repo_path).is_some() {
             crate::lock::write_lock_in(views, &lock, project_dir)?;
@@ -1663,10 +1658,11 @@ fn commit_removal(
         views,
         &crate::manifest_commit::MemberCommit {
             project,
+            root: ctx.active_path(),
             project_dir,
-            edit_manifest: &edit_manifest,
+            edit_manifest: Some(&edit_manifest),
             edit_lock: Some(&edit_lock),
-            authored: &authored,
+            surfaced: &[],
             message: &format!("member remove {repo_path}\n\n  - {repo_path}: removed"),
             naming: crate::repin::Naming::Unnamed,
         },

@@ -400,12 +400,6 @@ impl SetUrl {
         views.wrote_files(&dir);
         self.relink.apply(vcs.as_ref(), views, &dir)?;
 
-        let authored = crate::manifest_commit::authored_across(
-            views,
-            ctx,
-            &loaded.project,
-            &[&loaded.manifest, &manifest],
-        );
         let url_for_manifest = new.clone();
         let url_for_lock = new.clone();
         let member_for_manifest = member.clone();
@@ -423,10 +417,11 @@ impl SetUrl {
             views,
             &crate::manifest_commit::MemberCommit {
                 project: &loaded.project,
+                root: ctx.active_path(),
                 project_dir: &loaded.project_dir,
-                edit_manifest: &edit_manifest,
+                edit_manifest: Some(&edit_manifest),
                 edit_lock: had_pin.then_some(&edit_lock as &dyn Fn(&mut crate::manifest::LockFile)),
-                authored: &authored,
+                surfaced: &[],
                 message: &format!("member set-url {member}\n\n  - {member}: {}", new),
                 naming: crate::repin::Naming::Unnamed,
             },

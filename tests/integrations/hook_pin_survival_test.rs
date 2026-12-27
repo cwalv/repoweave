@@ -690,6 +690,8 @@ fn doctor_fix_for_an_unrelated_finding_leaves_a_pin_byte_identical() {
         .unwrap()
         .replace("members = [", "members = [\n    \"github/acme/ghost\",");
     std::fs::write(&managed, drifted).unwrap();
+    common::git_in(&project_dir, &["add", "Cargo.toml"]);
+    common::commit_staged(&project_dir, "another member list");
 
     let output = common::rwv()
         .args(["doctor", "--fix"])

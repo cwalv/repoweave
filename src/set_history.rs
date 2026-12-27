@@ -117,8 +117,6 @@ pub fn run(
     let views = &crate::views::Views::new();
     let loaded = Loaded::open(views, ctx)?;
     let key = key_of(&loaded.project, &loaded.manifest, request.repo.as_ref())?;
-    let authored =
-        crate::manifest_commit::authored_across(views, ctx, &loaded.project, &[&loaded.manifest]);
     crate::manifest_commit::judge(views, &loaded.project_dir)?;
 
     let was = key.read(&loaded.manifest);
@@ -165,10 +163,11 @@ pub fn run(
         views,
         &crate::manifest_commit::MemberCommit {
             project: &loaded.project,
+            root: ctx.active_path(),
             project_dir: &loaded.project_dir,
-            edit_manifest: &edit,
+            edit_manifest: Some(&edit),
             edit_lock: None,
-            authored: &authored,
+            surfaced: &[],
             message: &format!(
                 "branch set-history {key} {}\n\n  - {key}: history {} -> {}",
                 spelled(now),

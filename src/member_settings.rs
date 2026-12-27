@@ -10,7 +10,6 @@ use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::vcs_for;
 use crate::workspace::WorkspaceContext;
 use anyhow::Context;
-use std::collections::BTreeSet;
 
 /// Commit `apply` to `repo_path`'s entry as HEAD has it, with what the
 /// verb's regeneration rewrote and nothing else the project repo holds
@@ -22,13 +21,9 @@ fn commit_entry(
     project: &crate::manifest::ProjectName,
     project_dir: &std::path::Path,
     repo_path: &RepoPath,
-    before: &Manifest,
     apply: impl Fn(&mut crate::manifest::RepoEntry),
     message: String,
 ) -> anyhow::Result<()> {
-    let on_disk = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
-    let authored: BTreeSet<String> =
-        crate::manifest_commit::authored_across(views, ctx, project, &[before, &on_disk]);
     let member = repo_path.clone();
     let edit = move |manifest: &mut Manifest| {
         if let Some(mut entry) = manifest.get_entry(&member).cloned() {
@@ -40,10 +35,11 @@ fn commit_entry(
         views,
         &crate::manifest_commit::MemberCommit {
             project,
+            root: ctx.active_path(),
             project_dir,
-            edit_manifest: &edit,
+            edit_manifest: Some(&edit),
             edit_lock: None,
-            authored: &authored,
+            surfaced: &[],
             message: &message,
             naming: crate::repin::Naming::Unnamed,
         },
@@ -87,7 +83,6 @@ pub fn run_set_role(
         );
     };
     let was = entry.role;
-    let before = manifest.clone();
     crate::manifest_commit::judge(views, &project_dir)?;
     let vcs = vcs_for(entry.vcs_type);
     let member = ctx.active_path().join(repo_path.as_path());
@@ -115,7 +110,6 @@ pub fn run_set_role(
             &project,
             &project_dir,
             &repo_path,
-            &before,
             |entry| entry.role = role,
             format!("member set-role {repo_path} {role}\n\n  - {repo_path}: role {role}"),
         )?;
@@ -157,7 +151,6 @@ pub fn run_set_role(
             &project,
             &project_dir,
             &repo_path,
-            &before,
             |entry| entry.role = role,
             format!("member set-role {repo_path} {role}\n\n  - {repo_path}: role {was} -> {role}"),
         )
@@ -203,7 +196,6 @@ pub fn run_set_recurse_submodules(
     };
     let was = entry.recurse_submodules;
     let recurse = bool::from(recursion);
-    let before = manifest.clone();
     crate::manifest_commit::judge(views, &project_dir)?;
     if was == recursion {
         settle_manifest(ctx, &project, None, opts)?;
@@ -213,7 +205,6 @@ pub fn run_set_recurse_submodules(
             &project,
             &project_dir,
             &repo_path,
-            &before,
             |entry| entry.recurse_submodules = recursion,
             format!(
                 "member set-recurse-submodules {repo_path} {recurse}\n\n  - {repo_path}: \
@@ -237,7 +228,6 @@ pub fn run_set_recurse_submodules(
             &project,
             &project_dir,
             &repo_path,
-            &before,
             |entry| entry.recurse_submodules = recursion,
             format!(
                 "member set-recurse-submodules {repo_path} {recurse}\n\n  - {repo_path}: \

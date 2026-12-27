@@ -5,6 +5,7 @@ use crate::diagnosis::{Judged, Report, State};
 use crate::manifest::{
     LockEntry, LockFile, Manifest, Project, RepoPath, ResolvedLockEntry, ResolvedLockFile,
 };
+use crate::manifest_commit::{as_they_stand, commit_taken, own_parts, report_left, Taken};
 use crate::repin::{pins_of, Naming};
 use crate::selector::RepoFilter;
 use crate::uncommitted::{Counting, JudgedCheckout};
@@ -22,7 +23,7 @@ use std::path::{Path, PathBuf};
 ///
 /// When `old_lock` is `None` (fresh lock), all repos appear in the list.
 /// Otherwise, only repos whose version changed are listed.
-fn build_commit_message(
+pub(crate) fn build_commit_message(
     new_lock: &LockFile,
     old_lock: Option<&LockFile>,
     records_manifest: bool,
@@ -248,48 +249,6 @@ pub(crate) fn relock_keyed(
     Ok(true)
 }
 
-/// Stage `paths` (relative to `project_dir`) and commit from `project_dir`.
-///
-/// Returns `Ok(false)` when nothing ended up staged, `Ok(true)` when a
-/// commit was made. Every path must exist and be committable — callers
-/// derive the list from `git status`, which reports neither absent nor
-/// ignored files. A refused commit leaves `paths` unstaged again.
-fn stage_and_commit(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    project_dir: &Path,
-    paths: &[&str],
-    message: &str,
-    naming: &Naming,
-) -> anyhow::Result<bool> {
-    views
-        .stage(vcs, project_dir, crate::vcs::Staging::Add(paths))
-        .context("failed to record the paths for the lock commit")?;
-    let staged = LockFile::from_state(&LockFile::path_in(project_dir)).ok();
-
-    match crate::repin::commit(
-        vcs,
-        views,
-        project_dir,
-        paths,
-        message,
-        staged.as_ref(),
-        naming,
-    ) {
-        Ok(committed) => Ok(committed),
-        Err(refused) => {
-            let refused = refused.context("failed to commit the lock");
-            Err(match views.stage(vcs, project_dir, crate::vcs::Staging::Unstage(paths)) {
-                Ok(()) => refused,
-                Err(e) => refused.context(format!(
-                    "{} left marked for commit: taking them back out after the refused commit failed ({e:#})",
-                    paths.join(", ")
-                )),
-            })
-        }
-    }
-}
-
 /// What a lock commit is recorded under.
 pub enum CommitMessage {
     /// A summary of which repos' lock entries changed.
@@ -303,66 +262,20 @@ impl CommitMessage {
     }
 }
 
-/// The paths of `dirty`, a status listing, that a commit carries: each one in
-/// `authored` (and, with `manifest`, `rwv.lock` and `rwv.toml`), and, for an
-/// untracked directory the listing collapses to `dir/`, the authored files
-/// under it.
-pub(crate) fn authored_among(
-    project_dir: &Path,
-    dirty: &[String],
-    authored: &BTreeSet<String>,
-    manifest: bool,
-) -> Vec<String> {
-    let mut found = Vec::new();
-    for path in dirty {
-        let own = authored.contains(path.as_str())
-            || (manifest && (path == LockFile::FILE_NAME || path == Manifest::FILE_NAME));
-        if own {
-            found.push(path.clone());
-        } else if path.ends_with('/') {
-            found.extend(
-                authored
-                    .iter()
-                    .filter(|file| {
-                        file.starts_with(path.as_str()) && project_dir.join(file).is_file()
-                    })
-                    .cloned(),
-            );
-        }
-    }
-    found
-}
-
-/// The files of the project repo with uncommitted changes, or in no commit,
-/// outside `rwv.lock`, `rwv.toml` and `authored`: edits no rwv commit carries.
-pub(crate) fn unrelated_edits(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    project_dir: &Path,
-    authored: &BTreeSet<String>,
-) -> anyhow::Result<Vec<String>> {
-    Ok(views
-        .checkout(vcs, project_dir)
-        .map(|view| view.reported_paths())
-        .context("failed to read project repo status")?
-        .into_iter()
-        .filter(|path| {
-            path.as_str() != LockFile::FILE_NAME
-                && path.as_str() != Manifest::FILE_NAME
-                && !authored.contains(path.as_str())
-        })
-        .collect())
-}
-
-/// Say which edits a commit of the project repo left as they are.
+/// Say which edits a commit of the project repo left as they are, but for
+/// those of `rwvs_alone`.
 pub(crate) fn report_left_edits(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     project: &crate::manifest::ProjectName,
     project_dir: &Path,
-    authored: &BTreeSet<String>,
+    rwvs_alone: &BTreeSet<String>,
 ) -> anyhow::Result<()> {
-    let left = unrelated_edits(vcs, views, project_dir, authored)?;
+    let left = views.checkout(vcs, project_dir);
+    let mut left = left
+        .map(|view| view.reported_paths())
+        .context("failed to read project repo status")?;
+    left.retain(|path| !rwvs_alone.contains(path));
     if left.is_empty() {
         return Ok(());
     }
@@ -394,80 +307,132 @@ pub(crate) fn report_left_edits(
     Ok(())
 }
 
-/// Commit `rwv.lock` from `project_dir`, together with a dirty `rwv.toml`
-/// and whatever of `authored` the run actually rewrote.
-///
-/// The lock is derived from the manifest and the member tips, so a manifest
-/// edit it reflects belongs in the same commit. `authored` is the owned path
-/// set of an intent verb that regenerated managed content against the same
-/// tips this lock records; the two changes are one change and belong in one
-/// commit. It is empty for a verb that authors nothing.
+/// Commit `rwv.lock`, together with a changed `rwv.toml`, for the lock is
+/// derived from it, and, where the run `regenerated` them, rwv's part of the
+/// files it asks for.
 ///
 /// Changes outside that set are left as they are, staged or not, and named.
 fn commit_lock_file(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     pending: &PendingLockCommit,
-    authored: &BTreeSet<String>,
+    regenerated: bool,
 ) -> anyhow::Result<()> {
-    let project_dir = pending.project_dir.as_path();
-    views.wrote_files(project_dir);
-    // Files omitted from the dirty set — absent, or ignored by operator
-    // policy — are omitted from the commit.
-    let dirty = views
-        .checkout(vcs, project_dir)
-        .map(|view| view.reported_paths())
+    let PendingLockCommit {
+        project_name: project,
+        project_dir: dir,
+        root,
+        ..
+    } = pending;
+    views.wrote_files(dir);
+    let on_disk = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
+    let session = crate::workspace::WorkspaceSession::new(root);
+    let before = crate::manifest_commit::committed_manifest(vcs, views, dir)?;
+    let before = before.as_ref().unwrap_or(&on_disk);
+    let files = ProjectFiles::new(vcs, &session, project, before, &on_disk);
+    let seen = views
+        .checkout(vcs, dir)
         .context("failed to read project repo status")?;
-    let carried: Vec<String> = authored_among(project_dir, &dirty, authored, true)
-        .into_iter()
-        .filter(|path| path != LockFile::FILE_NAME)
-        .collect();
-    let mut paths = vec![LockFile::FILE_NAME];
-    paths.extend(carried.iter().map(String::as_str));
-    keep_staged_alone(vcs, views, pending, &paths)?;
-    let committed = committed_lock(vcs, views, project_dir);
-
+    let changed = seen.reported_paths();
+    let mut taken = vec![Taken::the_file(vcs, files.at(), LockFile::FILE_NAME)?];
+    match changed.iter().any(|path| path == Manifest::FILE_NAME) {
+        true => taken.push(Taken::the_file(vcs, files.at(), Manifest::FILE_NAME)?),
+        false => taken.extend(Taken::hidden(vcs, views, files.at(), Manifest::FILE_NAME)?),
+    }
+    keep_marked_alone(vcs, views, pending, &taken)?;
+    let records_manifest = taken.len() > 1;
+    if regenerated {
+        taken.extend(own_parts(vcs, views, dir, &files)?);
+        taken.extend(as_they_stand(vcs, views, dir, &files, &[])?);
+    } else {
+        taken.extend(parts_brought_along(vcs, views, root, &files, &on_disk)?);
+    }
+    let committed = committed_lock(vcs, views, dir);
     let message = match &pending.message {
-        CommitMessage::Generated => build_commit_message(
-            &pending.new_lock,
-            committed.as_ref(),
-            paths.contains(&Manifest::FILE_NAME),
-        ),
+        CommitMessage::Generated => {
+            build_commit_message(&pending.new_lock, committed.as_ref(), records_manifest)
+        }
         CommitMessage::Given(message) => message.clone(),
     };
-    if stage_and_commit(vcs, views, project_dir, &paths, &message, &pending.naming)? {
-        eprintln!("Committed {}", paths.join(", "));
-    } else {
+    let (lock, naming) = (Some(&pending.new_lock), &pending.naming);
+    if !commit_taken(vcs, views, dir, &taken, &message, lock, naming)? {
         eprintln!("Lock unchanged, nothing to commit.");
     }
-    report_left_edits(vcs, views, &pending.project_name, project_dir, authored)
+    report_left(vcs, views, root, project, &on_disk)
 }
 
-/// Keep what is marked for the next commit of `paths` where neither the commit
-/// nor the file has it, before the files take its place.
-fn keep_staged_alone(
+/// rwv's part of each file where it isn't the committed one as it stands, made
+/// for `manifest` on disk and for the commit.
+fn parts_brought_along(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    root: &Path,
+    files: &ProjectFiles<'_>,
+    manifest: &Manifest,
+) -> anyhow::Result<Vec<Taken>> {
+    let dir = &files.at().0;
+    let differing = files.parts_not_as_committed()?;
+    let missing = crate::integration_runner::missing_active_members(root, manifest.iter_entries());
+    if differing.is_empty() || !missing.is_empty() {
+        return Ok(Vec::new());
+    }
+    let named = differing.values().copied().collect();
+    let written = crate::activate::author_parts(root, files.project(), manifest, &named);
+    views.wrote_files(dir);
+    match written.and_then(|()| own_parts(vcs, views, dir, files)) {
+        Ok(mut own) => {
+            own.retain(|own| differing.contains_key(&own.path));
+            Ok(own)
+        }
+        Err(e) => {
+            let paths: Vec<&str> = differing.keys().map(String::as_str).collect();
+            eprintln!(
+                "[warning] core: rwv's part of {} could not be written anew: {e:#}",
+                paths.join(", ")
+            );
+            Ok(Vec::new())
+        }
+    }
+}
+
+/// [`keep_marked`] of those of `taken` where neither the commit nor the file
+/// has what is marked.
+fn keep_marked_alone(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     pending: &PendingLockCommit,
-    paths: &[&str],
+    taken: &[Taken],
 ) -> anyhow::Result<()> {
-    let dir = pending.project_dir.as_path();
-    let seen = views.checkout(vcs, dir)?;
-    let mut alone = Vec::new();
-    for edit in seen
-        .edits
+    let seen = views.checkout(vcs, &pending.project_dir)?;
+    let alone: Vec<&str> = taken
         .iter()
-        .filter(|edit| edit.next_commit && edit.file)
-    {
-        if !paths.contains(&edit.path.as_str()) {
-            continue;
-        }
-        let was_the_files = edit.path == LockFile::FILE_NAME
-            && views.handle(vcs, dir)?.next_commit_version(&edit.path)? == pending.before;
-        if !was_the_files {
-            alone.push(edit.path.as_str());
-        }
-    }
+        .filter(|taken| {
+            let mut edits = seen.edits.iter();
+            let was_the_files = taken.path == LockFile::FILE_NAME
+                && taken.marked.as_deref() == pending.before.as_deref().map(str::as_bytes);
+            !was_the_files
+                && edits.any(|edit| edit.path == taken.path && edit.next_commit && edit.file)
+        })
+        .map(|taken| taken.path.as_str())
+        .collect();
+    keep_marked(
+        vcs,
+        views,
+        &pending.project_name,
+        &pending.project_dir,
+        &alone,
+    )
+}
+
+/// Keep what is marked for the next commit of `alone`, before another text
+/// takes its place.
+pub(crate) fn keep_marked(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project: &crate::manifest::ProjectName,
+    dir: &Path,
+    alone: &[&str],
+) -> anyhow::Result<()> {
     if alone.is_empty() {
         return Ok(());
     }
@@ -475,7 +440,7 @@ fn keep_staged_alone(
         eprintln!(
             "{}: what was marked for commit of {} is kept as restore point {} \
              (`rwv restore-point list`)",
-            crate::workspace::project_rel_path(&pending.project_name),
+            crate::workspace::project_rel_path(project),
             alone.join(", "),
             kept.backup().name
         );
@@ -593,7 +558,7 @@ pub fn lock(
     }
     let relocked = relock(views, ctx, &relocking, commit)?;
     if let Some(pending) = &relocked.pending {
-        commit_project_lock(views, pending, &BTreeSet::new())?;
+        commit_project_lock(views, pending, false)?;
     }
     remainder(&relocked.left)
 }
@@ -1376,6 +1341,7 @@ pub(crate) fn relock(
     }
 
     let pending = commit.map(|message| PendingLockCommit {
+        root: ctx.active_path().to_path_buf(),
         project_name,
         project_dir,
         before,
@@ -1545,6 +1511,7 @@ fn report_recorded(
 /// content splits it, because the authoring pass has to run between the
 /// write and the commit for both changes to land together.
 pub(crate) struct PendingLockCommit {
+    root: PathBuf,
     project_name: crate::manifest::ProjectName,
     project_dir: PathBuf,
     /// The lock as the file had it before the verb.
@@ -1555,24 +1522,6 @@ pub(crate) struct PendingLockCommit {
 }
 
 impl PendingLockCommit {
-    pub(crate) fn new(
-        project_name: crate::manifest::ProjectName,
-        project_dir: PathBuf,
-        before: Option<String>,
-        new_lock: LockFile,
-        message: CommitMessage,
-        naming: Naming,
-    ) -> Self {
-        Self {
-            project_name,
-            project_dir,
-            before,
-            new_lock,
-            message,
-            naming,
-        }
-    }
-
     /// The commit re-pins `members` by name, as `verb`.
     pub(crate) fn by_name(
         mut self,
@@ -1584,14 +1533,14 @@ impl PendingLockCommit {
     }
 }
 
-/// Commit a written `rwv.lock`, carrying whatever of `authored` the caller
-/// rewrote against the same tips.
+/// Commit a written `rwv.lock`, with rwv's part of the files the caller
+/// `regenerated` against the same tips.
 pub(crate) fn commit_project_lock(
     views: &crate::views::Views,
     pending: &PendingLockCommit,
-    authored: &BTreeSet<String>,
+    regenerated: bool,
 ) -> anyhow::Result<()> {
-    commit_lock_file(project_vcs().as_ref(), views, pending, authored)
+    commit_lock_file(project_vcs().as_ref(), views, pending, regenerated)
 }
 
 #[cfg(test)]

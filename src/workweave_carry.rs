@@ -70,8 +70,6 @@ pub fn run(ctx: &WorkspaceContext, carried: Carried, paths: Vec<String>) -> anyh
     let verb = carried.verb();
     let views = &crate::views::Views::new();
     let loaded = Loaded::open(views, ctx)?;
-    let authored =
-        crate::manifest_commit::authored_across(views, ctx, &loaded.project, &[&loaded.manifest]);
     crate::manifest_commit::judge(views, &loaded.project_dir)?;
 
     let was = carried.read(&loaded.manifest);
@@ -102,10 +100,11 @@ pub fn run(ctx: &WorkspaceContext, carried: Carried, paths: Vec<String>) -> anyh
         views,
         &crate::manifest_commit::MemberCommit {
             project: &loaded.project,
+            root: ctx.active_path(),
             project_dir: &loaded.project_dir,
-            edit_manifest: &edit,
+            edit_manifest: Some(&edit),
             edit_lock: None,
-            authored: &authored,
+            surfaced: &[],
             message: &format!(
                 "{verb} {}\n\n  - workweave: {key} {} -> {}",
                 paths.join(" "),

@@ -27,6 +27,47 @@ rwv's notes of its own writes do not read, that record says that nobody can say 
 the pin, and it stays with these words until you type that line. In the
 `--json` of `rwv update --remote`, `left_pins` lists the pins left.
 
+### Changed: a commit of rwv's holds its own part of a file, and never yours
+
+`rwv member set-role`, `rwv integration set` and every other command that changes
+`rwv.toml`, and `rwv lock --commit` beside an edited one, committed `Cargo.toml`,
+`package.json`, `pyproject.toml` or the `.code-workspace` whole: a `[profile.release]`
+you were trying out went in under "member set-role". Now rwv's part of the file goes in
+and yours stays uncommitted, or marked for commit where you had marked it, and is named.
+Beside another edit of yours in `rwv.toml`, rwv's part was rewritten on disk and left out
+of the commit without a word. It goes in now, made from the `rwv.toml` that is committed.
+
+### Fixed: a line of yours inside `rwv`'s part of a file stays
+
+A path you put into the marked `members` of `Cargo.toml`, or any other change inside the
+part `rwv` writes of a file, was written over by the next command that changes `rwv.toml`
+and by `rwv doctor --fix`, without a word. It stays now while it is uncommitted. The
+command goes on with everything else and names the line, and the members that are not in
+the file because of it; the committed file gets `rwv`'s part without your line. Where you
+mark a part as `rwv`'s yourself, what stood there is kept as a restore point first.
+
+### Fixed: `rwv lock --commit` puts right a file left behind by a hand edit
+
+A command run beside a hand edit of `rwv.toml` writes `Cargo.toml` and the like for the
+edited `rwv.toml`. With the edit taken back, `rwv lock --commit` left them that way and
+called them your edits. It writes them for the `rwv.toml` it commits now.
+
+### Changed: `rwv member pin --commit` commits the pin alone
+
+It took every uncommitted edit of `rwv.toml` along, and did nothing of what that edit
+asks for: a role set to `reference` by hand was committed and the files stayed writable.
+It also took along every other pin in `rwv.lock`. Now only the member's own pin goes in,
+and the rest stays and is named. `rwv lock --commit` commits all of it.
+
+### Fixed: a command that changes `rwv.toml` keeps what you had staged
+
+Where `rwv.toml` or `rwv.lock` was staged with one text and the file held another, the
+staged text was gone after the command. It stays staged now, with the command's change
+in it. And where a hook of yours refused the commit, everything you had staged in the
+files the command writes was unstaged; now it is as it was. An edit of `rwv.toml` that
+git is told not to look at (`--assume-unchanged`) goes into `rwv lock --commit` like any
+other, where it said "nothing to commit".
+
 ### Changed: `rwv lock` refuses a lock that does not parse
 
 Over an `rwv.lock` with conflict marks in it, or cut short, `rwv lock` wrote a new lock

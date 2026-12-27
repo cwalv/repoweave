@@ -5,9 +5,10 @@ use super::change::{CheckoutAt, PathAt, Region, RegionAt};
 use super::facts::{
     Digest, Integration, LastWrote, Parts, Staged, Text, TextKind, Versions, WouldWrite, Written,
 };
+use super::regions::PartLeft;
 use crate::integration::{
-    self, is_enabled, IntegrationContext, IntegrationContextBase, OwnedPath, SurfacedFile,
-    SurfacedSource,
+    self, is_enabled, IntegrationContext, IntegrationContextBase, Issue, OwnedPath, SurfacedAuthor,
+    SurfacedFile, SurfacedSource,
 };
 use crate::manifest::{IntegrationConfig, LockFile, Manifest, ProjectName, RepoPath};
 use crate::owned_state::{own_texts, PinSetBy};
@@ -229,6 +230,171 @@ impl<'a> ProjectFiles<'a> {
         read_in(folder.path(), path)
     }
 
+    /// `texts`, the project's files as some version has them, with what the
+    /// integrations write into them for the manifest the run comes to.
+    pub(crate) fn written_into(
+        &self,
+        texts: &BTreeMap<String, Option<Vec<u8>>>,
+    ) -> anyhow::Result<BTreeMap<String, Option<Vec<u8>>>> {
+        let standing = texts.iter().map(|(path, text)| (path, text.as_deref()));
+        let folder = folder_of(standing)?;
+        for (n, integration) in self.integrations.iter().enumerate() {
+            let issues = match self.integration_state(n) {
+                None => continue,
+                Some(Integration::GoesOffInThisRun) => {
+                    integration.deactivate(folder.path())?;
+                    continue;
+                }
+                Some(_) => self.in_context(n, self.will_be, Some(folder.path()), |ctx| {
+                    integration.activate(ctx)
+                })?,
+            };
+            if let Some(issue) = issues.first() {
+                return Err(crate::untokened!(IntegrationChannel, "{}", issue.message));
+            }
+        }
+        let written = texts.keys();
+        written
+            .map(|path| Ok((path.clone(), read_in(folder.path(), path)?)))
+            .collect()
+    }
+
+    /// The files the integrations write before the run or after it, whole or a
+    /// part of each, with where that write lands.
+    pub(crate) fn authored(&self) -> BTreeMap<String, SurfacedSource> {
+        let mut authored = BTreeMap::new();
+        for (n, integration) in self.integrations.iter().enumerate() {
+            let integration = integration.as_ref();
+            for manifest in [self.was, self.will_be] {
+                if is_enabled(integration, &config_of(manifest, integration)) {
+                    authored.extend(self.authored_by(n, manifest, None));
+                }
+            }
+        }
+        authored
+    }
+
+    fn authored_by(
+        &self,
+        integration: usize,
+        manifest: &Manifest,
+        instead: Option<&Path>,
+    ) -> BTreeMap<String, SurfacedSource> {
+        let files = self.in_context(integration, manifest, instead, |ctx| {
+            let integration = &self.integrations[integration];
+            let generated = integration.generated_files(ctx).into_iter();
+            let files = generated.chain(integration.managed_files(ctx));
+            files.collect::<Vec<_>>()
+        });
+        let files = files.into_iter();
+        let files = files.filter(|file| file.author() == SurfacedAuthor::Integration);
+        files.map(SurfacedFile::into_parts).collect()
+    }
+
+    /// Write what `act` has the integration write, but for the files of `left`,
+    /// which stay as they stand.
+    pub(crate) fn write_beside(
+        &self,
+        left: &[&PartLeft],
+        integration: &dyn integration::Integration,
+        act: &dyn Fn(&IntegrationContext) -> anyhow::Result<Vec<Issue>>,
+    ) -> anyhow::Result<Vec<Issue>> {
+        let mut own = self.integrations.iter();
+        let Some(n) = own.position(|own| own.name() == integration.name()) else {
+            return Ok(Vec::new());
+        };
+        let mut stands = BTreeMap::new();
+        for path in self.authored_by(n, self.will_be, None).into_keys() {
+            let text = self.on_disk(&path)?;
+            stands.insert(path, text);
+        }
+        let texts = stands.iter().map(|(path, text)| (path, text.as_deref()));
+        let folder = folder_of(texts)?;
+        let issues = self.in_context(n, self.will_be, Some(folder.path()), act)?;
+        if !issues.is_empty() {
+            return Ok(issues);
+        }
+        let then = self.authored_by(n, self.will_be, Some(folder.path()));
+        let mut paths: BTreeSet<String> = then.into_keys().chain(stands.keys().cloned()).collect();
+        paths.retain(|path| left.iter().all(|left| left.path() != path));
+        for path in paths {
+            let (was, now) = (
+                stands.remove(&path).flatten(),
+                read_in(folder.path(), &path)?,
+            );
+            let full = self.at.0.join(native_relative(&path));
+            let above = full.parent().unwrap_or(&self.at.0);
+            if now == was || [above, full.as_path()].iter().any(|at| at.is_symlink()) {
+                continue;
+            }
+            match now {
+                Some(text) => {
+                    std::fs::create_dir_all(above).and_then(|()| std::fs::write(&full, text))
+                }
+                None => std::fs::remove_file(&full),
+            }
+            .with_context(|| format!("failed to write {}", full.display()))?;
+        }
+        Ok(issues)
+    }
+
+    /// A file as it stands, as its integration would write it, and as it is
+    /// committed.
+    pub(super) fn texts_of(&self, path: &str) -> anyhow::Result<[Option<String>; 3]> {
+        let stands = self.on_disk(path)?;
+        let writer = self.shared_files().get(path).copied();
+        let would = match writer.filter(|n| self.integration_state(*n).is_some()) {
+            Some(n) => self.rehearsed(n, path, stands.as_deref())?,
+            None => None,
+        };
+        let committed = self.vcs.untouched().recorded(&self.at, path, None);
+        let committed = committed.ok().and_then(|recorded| recorded.committed);
+        Ok([stands, would, committed].map(|text| String::from_utf8(text?).ok()))
+    }
+
+    pub(super) fn members(&self) -> impl Iterator<Item = &RepoPath> {
+        self.will_be.iter_repo_paths()
+    }
+
+    /// Whether what rwv writes in `path` is the same in both texts: its part of
+    /// a file it shares, or the whole of another.
+    pub(crate) fn is_same_part(
+        &self,
+        path: &str,
+        one: Option<&[u8]>,
+        other: Option<&[u8]>,
+    ) -> anyhow::Result<bool> {
+        if one == other {
+            return Ok(true);
+        }
+        if !self.shared_files().contains_key(path) {
+            return Ok(false);
+        }
+        let parts = (self.pieces(path, one)?, self.pieces(path, other)?);
+        Ok(matches!(parts, (Some(one), Some(other)) if one.rwvs == other.rwvs))
+    }
+
+    /// Whether the committed text of a file has a part marked as rwv's.
+    pub(super) fn has_committed_part(&self, path: &str) -> anyhow::Result<bool> {
+        let recorded = self.vcs.untouched().recorded(&self.at, path, None)?;
+        let pieces = self.pieces(path, recorded.committed.as_deref())?;
+        Ok(pieces.is_none_or(|pieces| !pieces.rwvs.is_empty()))
+    }
+
+    /// The files rwv has a part of that isn't the committed one as it stands,
+    /// each with the integration.
+    pub(crate) fn parts_not_as_committed(&self) -> anyhow::Result<BTreeMap<String, &str>> {
+        let mut differing = BTreeMap::new();
+        for (path, &n) in self.shared_files() {
+            let committed = self.vcs.untouched().recorded(&self.at, path, None)?;
+            let (committed, stands) = (committed.committed, self.on_disk(path)?);
+            if !self.is_same_part(path, committed.as_deref(), stands.as_deref())? {
+                differing.insert(path.clone(), self.integrations[n].name());
+            }
+        }
+        Ok(differing)
+    }
+
     /// What is left of `content` once the integration takes its own marked part
     /// out of it, `None` where nothing in it is marked.
     fn stripped(
@@ -256,14 +422,24 @@ impl<'a> ProjectFiles<'a> {
         if let Some(known) = self.seeds.borrow().get(&key) {
             return known.clone();
         }
+        let beside = serde_json::Map::from_iter([("a-persons".to_owned(), true.into())]);
         let left = || -> anyhow::Result<Option<Vec<u8>>> {
-            match self.rehearsed(integration, path, None)? {
-                Some(written) => Ok(self.stripped(integration, path, &written)?.flatten()),
-                None => Ok(None),
-            }
+            let Some(written) = self.rehearsed(integration, path, None)? else {
+                return Ok(None);
+            };
+            // A file with nothing else in it is gone once the part is taken out.
+            let written = match serde_json::from_slice::<serde_json::Map<_, _>>(&written) {
+                Ok(mut written) => {
+                    written.extend(beside.clone());
+                    serde_json::to_vec(&written)?
+                }
+                Err(_) => written,
+            };
+            Ok(self.stripped(integration, path, &written)?.flatten())
         };
         let seeds = left().ok().flatten();
         let seeds = seeds.and_then(|seeds| Content::read(&seeds));
+        let seeds = seeds.map(|seeds| seeds.without(&Content::Values(beside.into())));
         self.seeds.borrow_mut().insert(key, seeds.clone());
         seeds
     }
@@ -306,15 +482,16 @@ impl<'a> ProjectFiles<'a> {
             },
             None => all.nothing(),
         };
-        let rest = match self.seeds(integration, path) {
-            Some(seeds) => rest.without(&seeds),
-            None => rest,
-        };
         if !all.contains(&rest) {
             return Ok(None);
         }
+        let own = all.without(&rest);
+        let (own, rest) = match self.seeds(integration, path) {
+            Some(seeds) => (own.without(&seeds), rest.without(&seeds)),
+            None => (own, rest),
+        };
         let name = self.integrations[integration].name().to_owned();
-        let own = all.without(&rest).in_any_order();
+        let own = own.in_any_order();
         Ok(Some(Pieces {
             rwvs: BTreeMap::from([(Region::Managed(name), own)]),
             rest: rest.text(),
@@ -486,8 +663,12 @@ impl<'a> ProjectFiles<'a> {
         read.map_err(|why| VcsError::unreadable(&self.at.0, why.clone()))
     }
 
-    pub(super) fn at(&self) -> &CheckoutAt {
+    pub(crate) fn at(&self) -> &CheckoutAt {
         &self.at
+    }
+
+    pub(crate) fn project(&self) -> &ProjectName {
+        self.project
     }
 
     /// The files an enabled integration or its tool writes whole, each with
@@ -601,11 +782,18 @@ fn read_in(folder: &Path, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
 }
 
 fn folder_with(path: &str, content: Option<&[u8]>) -> anyhow::Result<tempfile::TempDir> {
+    folder_of([(path, content)])
+}
+
+fn folder_of<'t>(
+    texts: impl IntoIterator<Item = (impl AsRef<str>, Option<&'t [u8]>)>,
+) -> anyhow::Result<tempfile::TempDir> {
     let folder = crate::path_spelling::resolve(&std::env::temp_dir())
         .and_then(tempfile::TempDir::new_in)
         .context("failed to make a temporary folder")?;
-    if let Some(content) = content {
-        let full = folder.path().join(native_relative(path));
+    for (path, content) in texts {
+        let Some(content) = content else { continue };
+        let full = folder.path().join(native_relative(path.as_ref()));
         let above = full.parent().unwrap_or(folder.path());
         std::fs::create_dir_all(above)
             .and_then(|()| std::fs::write(&full, content))
@@ -1457,7 +1645,7 @@ mod tests {
         let mut project = Project::new();
         project.authored();
         write(&project.dir(), "Cargo.lock", "by a tool\n");
-        project.with(notes::authored).unwrap();
+        project.with(|files| notes::authored(files, &[])).unwrap();
         for (path, integration) in SHARED {
             let region = project.region(path, managed(integration));
             let as_it_stands = |project: &Project| {
@@ -1484,7 +1672,7 @@ mod tests {
 
         let off = manifest("[integrations.cargo-workspace]\nenabled = false\n");
         (project.was, project.will_be) = (off.clone(), off);
-        project.with(notes::authored).unwrap();
+        project.with(|files| notes::authored(files, &[])).unwrap();
         let region = project.region("Cargo.toml", managed("cargo-workspace"));
         assert_eq!(project.last_wrote(&region).unwrap(), LastWrote::NoRecord);
     }

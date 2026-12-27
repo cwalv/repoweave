@@ -1,0 +1,563 @@
+//! What a commit of rwv's holds of a file it shares with a person: its own part,
+//! made from the `rwv.toml` committed beside it, and never the person's, which
+//! stays as it was, staged or not, and is named.
+
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+use crate::common;
+
+use common::{git_in, rwv, PushWorkspace};
+
+const PROJECT: &str = "p";
+const APP: &str = "github/acme/app";
+const LIB: &str = "github/acme/lib";
+
+/// Each file, and what a person adds to it: from, to.
+const SHARED: [(&str, &str, &str); 3] = [
+    ("Cargo.toml", "", "[profile.release]\nlto = true\n"),
+    (
+        "package.json",
+        "{",
+        "{\n  \"scripts\": {\"mine\": \"true\"},",
+    ),
+    (
+        "p.code-workspace",
+        "{",
+        "{\n  \"extensions\": {\"mine\": []},",
+    ),
+];
+
+/// Each file, and a change of a person's to what rwv wrote in it.
+const INSIDE: [(&str, &str, &str); 3] = [
+    (
+        "Cargo.toml",
+        APP_LISTED,
+        "\"github/acme/app\", \"tools/mine\"",
+    ),
+    (
+        "package.json",
+        APP_LISTED,
+        "\"github/acme/app\", \"tools/mine\"",
+    ),
+    ("p.code-workspace", "p (primary)", "p (mine)"),
+];
+const APP_LISTED: &str = "\"github/acme/app\"";
+
+fn lists_members(file: &str) -> bool {
+    !file.ends_with(".code-workspace")
+}
+
+struct Weave(PushWorkspace);
+
+impl Weave {
+    /// A project whose shared files are written and committed.
+    fn new() -> Self {
+        let w = common::build_workspace(PROJECT, &[(APP, "owned"), (LIB, "owned")]);
+        let weave = Self(w);
+        for member in [APP, LIB] {
+            let (dir, name) = (
+                weave.root().join(member),
+                member.rsplit('/').next().unwrap(),
+            );
+            let crate_ =
+                format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+            std::fs::create_dir_all(dir.join("src")).unwrap();
+            std::fs::write(dir.join("Cargo.toml"), crate_).unwrap();
+            std::fs::write(dir.join("src/lib.rs"), "").unwrap();
+            let package = format!("{{\"name\": \"{name}\", \"version\": \"0.1.0\"}}\n");
+            std::fs::write(dir.join("package.json"), package).unwrap();
+            git_in(&dir, &["add", "-A"]);
+            git_in(&dir, &["commit", "-qm", "a package"]);
+        }
+        let manifest = weave.project().join("rwv.toml");
+        let on = "\n[integrations.npm-workspaces]\nenabled = true\n";
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, text + on).unwrap();
+        weave.done(&["lock", "--commit"]);
+        weave.run(&["doctor", "--fix"]);
+        git_in(weave.project(), &["add", "-A"]);
+        common::commit_staged(weave.project(), "the shared files");
+        for (file, ..) in SHARED {
+            let committed = weave.committed(file);
+            assert_eq!(
+                lists_members(file),
+                committed.contains("acme/lib"),
+                "{file}"
+            );
+        }
+        weave
+    }
+
+    fn root(&self) -> &Path {
+        &self.0.workspace
+    }
+
+    fn project(&self) -> PathBuf {
+        self.root().join("projects").join(PROJECT)
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        rwv().args(args).current_dir(self.root()).output().unwrap()
+    }
+
+    #[track_caller]
+    fn done(&self, args: &[&str]) -> String {
+        let out = self.run(args);
+        let said = common::cli::describe(&out);
+        assert!(out.status.success(), "rwv {args:?}: {said}");
+        said
+    }
+
+    fn on_disk(&self, file: &str) -> String {
+        std::fs::read_to_string(self.project().join(file)).unwrap()
+    }
+
+    fn committed(&self, file: &str) -> String {
+        git_in(self.project(), &["show", &format!("HEAD:{file}")])
+    }
+
+    fn staged(&self, file: &str) -> String {
+        git_in(self.project(), &["show", &format!(":{file}")])
+    }
+
+    fn edit(&self, file: &str, from: &str, to: &str) {
+        let text = self.on_disk(file);
+        let text = match from {
+            "" => text + to,
+            _ => text.replacen(from, to, 1),
+        };
+        assert!(text.contains(to), "{file} takes the edit");
+        std::fs::write(self.project().join(file), text).unwrap();
+    }
+
+    fn change_inside(&self) -> [String; 3] {
+        INSIDE.map(|(file, from, to)| {
+            self.edit(file, from, to);
+            self.on_disk(file)
+        })
+    }
+
+    /// rwv's part of each file is as the person left it, and named with the
+    /// line the change is in.
+    #[track_caller]
+    fn stands_as_changed(&self, changed: &[String; 3], said: &str) {
+        for ((file, _, to), changed) in INSIDE.iter().zip(changed) {
+            assert_eq!(&self.on_disk(file), changed, "{file}: {said}");
+            let theirs = to.rsplit(", ").next().unwrap().trim_matches('"');
+            let at = changed.lines().position(|line| line.contains(theirs));
+            let line = format!("line {} (`{theirs}`", at.unwrap() + 1);
+            let named = |said: &str| said.contains(&format!("rwv's part of {file}"));
+            let mut said_of_it = said.lines().filter(|line| named(line));
+            assert!(
+                said_of_it.any(|said| said.contains(&line)),
+                "{file}, {line}: {said}"
+            );
+        }
+    }
+
+    fn edit_all(&self) {
+        for (file, from, to) in SHARED {
+            self.edit(file, from, to);
+        }
+    }
+
+    fn stage(&self, file: &str) {
+        git_in(self.project(), &["add", file]);
+    }
+
+    /// The parts of the persons are where they were and in no commit, and
+    /// `gone` is out of rwv's part, on disk and committed.
+    #[track_caller]
+    fn theirs_stayed(&self, said: &str, gone: &str) {
+        for (file, ..) in SHARED {
+            let (disk, committed) = (self.on_disk(file), self.committed(file));
+            let mine = |text: &str| text.contains("mine") || text.contains("profile.release");
+            assert!(mine(&disk), "{file} on disk: {disk}");
+            assert!(!mine(&committed), "{file} committed: {committed}");
+            assert!(!disk.contains(gone), "{file} on disk: {disk}");
+            assert!(!committed.contains(gone), "{file} committed: {committed}");
+            let app = committed.contains("acme/app");
+            assert_eq!(lists_members(file), app, "{file}: {committed}");
+            assert!(said.contains(file), "{file} is named: {said}");
+        }
+    }
+}
+
+const REMOVE: &[&str] = &["member", "remove", LIB, "--no-materialize"];
+
+#[test]
+fn a_setter_commits_its_part_of_each_shared_file_and_leaves_the_persons() {
+    let weave = Weave::new();
+    weave.edit_all();
+    let said = weave.done(REMOVE);
+    weave.theirs_stayed(&said, "acme/lib");
+    for (file, ..) in SHARED {
+        assert_eq!(weave.staged(file), weave.committed(file), "{file}");
+        assert!(said.contains(&format!("{file} (edited)")), "{said}");
+    }
+}
+
+#[test]
+fn what_a_person_staged_in_a_shared_file_stays_staged_beside_the_new_part() {
+    let weave = Weave::new();
+    weave.edit_all();
+    SHARED.iter().for_each(|(file, ..)| weave.stage(file));
+    let said = weave.done(REMOVE);
+    weave.theirs_stayed(&said, "acme/lib");
+    for (file, ..) in SHARED {
+        let bare = |text: String| text.split_whitespace().collect::<String>();
+        assert_eq!(
+            bare(weave.staged(file)),
+            bare(weave.on_disk(file)),
+            "{file}"
+        );
+        assert!(
+            said.contains(&format!("{file} (marked for commit")),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn a_setter_beside_another_edit_of_the_manifest_commits_the_part_the_committed_one_asks_for() {
+    let weave = Weave::new();
+    let edit = "\n[workweave]\ncopy = [\".env\"]\n";
+    weave.edit("rwv.toml", "", edit);
+    weave.edit_all();
+    let said = weave.done(REMOVE);
+    weave.theirs_stayed(&said, "acme/lib");
+    assert!(!weave.committed("rwv.toml").contains(".env"));
+    assert!(!weave.committed("rwv.toml").contains("acme/lib"));
+    assert!(weave.on_disk("rwv.toml").contains(".env"));
+    assert!(said.contains("rwv.toml (edited)"), "{said}");
+}
+
+/// The file on disk goes by the `rwv.toml` on disk, the committed one by the
+/// committed: a member taken out by hand is still in the commit's.
+#[test]
+fn each_version_of_a_shared_file_goes_by_the_manifest_beside_it() {
+    let weave = Weave::new();
+    let (before, manifest) = (weave.committed("Cargo.toml"), weave.on_disk("rwv.toml"));
+    let at = manifest.find(&format!("[repositories.\"{LIB}\"]")).unwrap();
+    let end = at + manifest[at..].find("\n[integrations").unwrap();
+    let without = format!("{}{}", &manifest[..at], &manifest[end..]);
+    std::fs::write(weave.project().join("rwv.toml"), &without).unwrap();
+    let said = weave.done(&["member", "set-role", APP, "fork", "--no-materialize"]);
+    assert!(!weave.on_disk("Cargo.toml").contains("acme/lib"));
+    assert_eq!(weave.committed("Cargo.toml"), before);
+    assert!(said.contains("rwv.toml (edited)"), "{said}");
+    assert!(
+        !said.contains("Cargo.toml (edited)"),
+        "it is rwv's own: {said}"
+    );
+}
+
+#[test]
+fn lock_commit_takes_the_manifest_whole_and_no_persons_part_of_another_file() {
+    let weave = Weave::new();
+    weave.edit("rwv.toml", "", "\n[workweave]\ncopy = [\".env\"]\n");
+    weave.edit_all();
+    let said = weave.done(&["lock", "--commit"]);
+    weave.theirs_stayed(&said, "no such thing");
+    assert!(weave.committed("rwv.toml").contains(".env"));
+}
+
+#[test]
+fn an_edit_hidden_from_git_stays_and_is_named_and_rwvs_part_beside_it_goes_in() {
+    let weave = Weave::new();
+    let hide = ["update-index", "--assume-unchanged", "Cargo.toml"];
+    git_in(weave.project(), &hide);
+    weave.edit("Cargo.toml", "", SHARED[0].2);
+    let said = weave.done(REMOVE);
+    assert!(!weave.committed("Cargo.toml").contains("profile.release"));
+    assert!(!weave.committed("Cargo.toml").contains("acme/lib"));
+    assert!(weave.on_disk("Cargo.toml").contains("profile.release"));
+    assert!(said.contains("Cargo.toml"), "{said}");
+
+    let hide = ["update-index", "--assume-unchanged", "rwv.toml"];
+    git_in(weave.project(), &hide);
+    weave.edit("rwv.toml", "", "\n[workweave]\ncopy = [\".env\"]\n");
+    weave.done(&["lock", "--commit"]);
+    assert!(weave.committed("rwv.toml").contains(".env"));
+}
+
+#[test]
+fn member_pin_commits_the_pin_alone() {
+    let weave = Weave::new();
+    weave.edit("rwv.toml", "", "\n[workweave]\ncopy = [\".env\"]\n");
+    weave.edit_all();
+    let app = weave.root().join(APP);
+    git_in(&app, &["commit", "-q", "--allow-empty", "-m", "work"]);
+    let tip = git_in(&app, &["rev-parse", "HEAD"]);
+    let said = weave.done(&["member", "pin", APP, "HEAD", "--commit"]);
+    assert!(weave.committed("rwv.lock").contains(&tip));
+    assert!(!weave.committed("rwv.toml").contains(".env"));
+    assert!(said.contains("rwv.toml (edited)"), "{said}");
+    let of = ["show", "--name-only", "--format=", "HEAD"];
+    assert_eq!(git_in(weave.project(), &of), "rwv.lock");
+}
+
+#[test]
+fn what_a_person_staged_in_the_manifest_or_the_lock_stays_staged_with_the_change_in_it() {
+    let weave = Weave::new();
+    let app = weave.root().join(APP);
+    let was = git_in(&app, &["rev-parse", "HEAD"]);
+    let to = git_in(&app, &["rev-parse", "HEAD~1"]);
+    let [manifest, lock] = ["rwv.toml", "rwv.lock"].map(|file| weave.on_disk(file));
+    weave.edit("rwv.toml", "", "# staged\n");
+    weave.edit("rwv.lock", &was, &to);
+    ["rwv.toml", "rwv.lock"]
+        .iter()
+        .for_each(|file| weave.stage(file));
+    std::fs::write(weave.project().join("rwv.toml"), manifest + "# after\n").unwrap();
+    // raw lock bytes: the lock as rwv wrote it, put back under what was staged.
+    std::fs::write(weave.project().join("rwv.lock"), lock).unwrap();
+    let said = weave.done(REMOVE);
+    for (file, theirs) in [("rwv.toml", "# staged"), ("rwv.lock", to.as_str())] {
+        let staged = weave.staged(file);
+        assert!(staged.contains(theirs), "{file}: {staged}");
+        assert!(!staged.contains("acme/lib"), "{file}: {staged}");
+        assert!(!weave.committed(file).contains(theirs), "{file}");
+        assert!(!weave.on_disk(file).contains(theirs), "{file}");
+        assert!(
+            said.contains(&format!("{file} (marked for commit and edited)")),
+            "{said}"
+        );
+    }
+    assert!(weave.on_disk("rwv.toml").contains("# after"));
+    assert!(!weave.committed("rwv.toml").contains("# after"));
+}
+
+#[test]
+fn a_staged_manifest_that_does_not_parse_is_kept_before_the_change_takes_its_place() {
+    let weave = Weave::new();
+    let manifest = weave.on_disk("rwv.toml");
+    weave.edit("rwv.toml", "", "<<<<<<< staged\n");
+    weave.stage("rwv.toml");
+    std::fs::write(weave.project().join("rwv.toml"), manifest).unwrap();
+    let said = weave.done(REMOVE);
+    let kept = said.split("is kept as restore point ").nth(1);
+    let kept = kept.and_then(|said| said.split_whitespace().next());
+    let kept = kept.unwrap_or_else(|| panic!("{said}"));
+    let of_kept = format!("refs/rwv/backup/{kept}");
+    let parents = ["rev-list", "--parents", "-n1", &of_kept];
+    let has_it = |commit: &str| {
+        let shown = common::git()
+            .args(["show", &format!("{commit}:rwv.toml")])
+            .current_dir(weave.project())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&shown.stdout).contains("<<<<<<< staged")
+    };
+    assert!(
+        git_in(weave.project(), &parents).split(' ').any(has_it),
+        "{said}"
+    );
+    assert_eq!(weave.staged("rwv.toml"), weave.committed("rwv.toml"));
+}
+
+/// Nothing of the index changes where the person's hook takes no commit.
+#[test]
+fn a_commit_a_hook_refuses_leaves_marked_what_was_marked() {
+    for args in [
+        REMOVE,
+        &["lock", "--commit"],
+        &["member", "pin", APP, "HEAD~1", "--commit"],
+    ] {
+        let weave = Weave::new();
+        weave.edit("rwv.toml", "", "\n[workweave]\ncopy = [\".env\"]\n");
+        weave.edit_all();
+        SHARED.iter().for_each(|(file, ..)| weave.stage(file));
+        weave.stage("rwv.toml");
+        git_in(weave.project(), &["rm", "-q", "--cached", "rwv.lock"]);
+        let before = git_in(weave.project(), &["ls-files", "--stage"]);
+        let head = git_in(weave.project(), &["rev-parse", "HEAD"]);
+        let hooks = weave.root().join("hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        common::write_program(
+            &hooks.join("pre-commit"),
+            b"#!/bin/sh\necho not today >&2\nexit 1\n",
+            0o755,
+        );
+        let hooks = hooks.to_str().unwrap();
+        git_in(weave.project(), &["config", "core.hooksPath", hooks]);
+        let out = weave.run(args);
+        assert!(!out.status.success());
+        let said = common::cli::describe(&out);
+        assert!(said.contains("not today"), "{said}");
+        assert_eq!(git_in(weave.project(), &["rev-parse", "HEAD"]), head);
+        let now = git_in(weave.project(), &["ls-files", "--stage"]);
+        assert_eq!(now, before, "{args:?}: {said}");
+    }
+}
+
+#[test]
+fn a_setter_leaves_and_names_a_pin_typed_into_the_lock() {
+    let weave = Weave::new();
+    let app = weave.root().join(APP);
+    let was = git_in(&app, &["rev-parse", "HEAD"]);
+    let to = git_in(&app, &["rev-parse", "HEAD~1"]);
+    weave.edit("rwv.lock", &was, &to);
+    let said = weave.done(REMOVE);
+    assert!(said.contains("rwv.lock (edited)"), "{said}");
+    assert!(weave.committed("rwv.lock").contains(&was));
+    assert!(!weave.committed("rwv.lock").contains("acme/lib"));
+    assert!(weave.on_disk("rwv.lock").contains(&to));
+}
+
+#[test]
+fn a_change_inside_rwvs_part_stays_on_disk_and_out_of_the_commit_the_part_goes_into() {
+    let weave = Weave::new();
+    let changed = weave.change_inside();
+    let said = weave.done(REMOVE);
+    weave.stands_as_changed(&changed, &said);
+    for (file, ..) in INSIDE {
+        let committed = weave.committed(file);
+        assert!(!committed.contains("mine"), "{file}: {committed}");
+        assert!(!committed.contains("acme/lib"), "{file}: {committed}");
+        assert_eq!(weave.staged(file), committed, "{file}");
+        assert!(said.contains(&format!("{file} (edited)")), "{said}");
+    }
+
+    let said = weave.done(&["member", "set-role", APP, "fork", "--no-materialize"]);
+    weave.stands_as_changed(&changed, &said);
+}
+
+#[test]
+fn a_member_a_changed_part_has_no_room_for_is_named_with_the_change() {
+    let weave = Weave::new();
+    let role = |role| ["member", "set-role", LIB, role, "--no-materialize"];
+    weave.done(&role("reference"));
+    let changed = weave.change_inside();
+    let said = weave.done(&role("owned"));
+    weave.stands_as_changed(&changed, &said);
+    let line = |file: &str| {
+        format!("`{LIB}` isn't in rwv's part of {file}, because of a change of yours there")
+    };
+    for (file, ..) in INSIDE.iter().filter(|(file, ..)| lists_members(file)) {
+        assert!(said.contains(&line(file)), "{file}: {said}");
+        assert!(weave.committed(file).contains("acme/lib"), "{file}");
+    }
+
+    for (file, from, to) in INSIDE {
+        weave.edit(file, to, from);
+    }
+    weave.done(&["doctor", "--fix"]);
+    for (file, ..) in INSIDE {
+        assert_eq!(weave.on_disk(file).trim(), weave.committed(file), "{file}");
+    }
+}
+
+#[test]
+fn doctor_and_activation_leave_a_change_inside_rwvs_part() {
+    let weave = Weave::new();
+    let changed = weave.change_inside();
+    let head = git_in(weave.project(), &["rev-parse", "HEAD"]);
+    for args in [&["activate", PROJECT][..], &["materialize"], &["doctor"]] {
+        weave.run(args);
+        for ((file, ..), changed) in INSIDE.iter().zip(&changed) {
+            assert_eq!(&weave.on_disk(file), changed, "{args:?} {file}");
+        }
+    }
+    let out = weave.run(&["doctor", "--fix"]);
+    let said = common::cli::describe(&out);
+    weave.stands_as_changed(&changed, &said);
+    assert!(!said.contains("[fixed] core: regenerated"), "{said}");
+    assert_eq!(git_in(weave.project(), &["rev-parse", "HEAD"]), head);
+}
+
+/// `rwv doctor` tells a person to write the marker where rwv is to take a file
+/// over.
+#[test]
+fn a_part_a_person_marks_as_rwvs_is_kept_and_then_written() {
+    let weave = Weave::new();
+    let mine = "[workspace]\nmembers = [\"tools/mine\"]\n";
+    std::fs::write(weave.project().join("Cargo.toml"), mine).unwrap();
+    git_in(weave.project(), &["add", "Cargo.toml"]);
+    common::commit_staged(weave.project(), "my workspace");
+    weave.done(REMOVE);
+    assert!(weave.on_disk("Cargo.toml").starts_with(mine));
+
+    let marked = mine.replace("members", "# managed by rwv\nmembers");
+    let marked = marked.replace("mine", "mine-too");
+    std::fs::write(weave.project().join("Cargo.toml"), marked).unwrap();
+    let said = weave.done(&["doctor", "--fix"]);
+    assert!(!weave.on_disk("Cargo.toml").contains("tools/mine"));
+    assert!(weave.on_disk("Cargo.toml").contains("acme/app"), "{said}");
+    let kept = said.split("is kept as restore point ").nth(1);
+    let kept = kept.and_then(|said| said.split_whitespace().next());
+    let kept = kept.unwrap_or_else(|| panic!("{said}"));
+    let of_kept = format!("refs/rwv/backup/{kept}:Cargo.toml");
+    assert!(git_in(weave.project(), &["show", &of_kept]).contains("mine-too"));
+}
+
+#[test]
+fn doctor_repairs_the_other_files_beside_a_change_inside_rwvs_part() {
+    let weave = Weave::new();
+    let (file, from, to) = INSIDE[0];
+    weave.edit(file, from, to);
+    let changed = weave.on_disk(file);
+    std::fs::remove_file(weave.project().join("package.json")).unwrap();
+    let said = common::cli::describe(&weave.run(&["doctor", "--fix"]));
+    assert_eq!(weave.on_disk(file), changed);
+    assert!(weave.on_disk("package.json").contains("acme/lib"), "{said}");
+}
+
+/// The manifest is the committed one again, and rwv's part of the file is still
+/// the one a setter made for what the manifest was in between.
+fn made_for_another_manifest() -> (Weave, String) {
+    let weave = Weave::new();
+    let (before, manifest) = (weave.committed("Cargo.toml"), weave.on_disk("rwv.toml"));
+    let at = manifest.find(&format!("[repositories.\"{LIB}\"]")).unwrap();
+    let end = at + manifest[at..].find("\n[integrations").unwrap();
+    let without = format!("{}{}", &manifest[..at], &manifest[end..]);
+    std::fs::write(weave.project().join("rwv.toml"), &without).unwrap();
+    weave.done(&["member", "set-role", APP, "fork", "--no-materialize"]);
+    assert!(!weave.on_disk("Cargo.toml").contains("acme/lib"));
+    assert_eq!(weave.committed("Cargo.toml"), before);
+    let committed = weave.committed("rwv.toml");
+    std::fs::write(weave.project().join("rwv.toml"), committed + "\n").unwrap();
+    (weave, before)
+}
+
+#[test]
+fn lock_commit_brings_rwvs_part_along_once_the_manifest_is_the_committed_one_again() {
+    let (weave, before) = made_for_another_manifest();
+    let said = weave.done(&["lock", "--commit"]);
+    assert!(
+        !said.contains("Cargo.toml (edited)"),
+        "it's rwv's own: {said}"
+    );
+    assert_eq!(weave.on_disk("Cargo.toml").trim(), before);
+    assert_eq!(git_in(weave.project(), &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn lock_commit_leaves_a_change_inside_a_part_it_would_bring_along() {
+    let (weave, before) = made_for_another_manifest();
+    let (file, from, to) = INSIDE[0];
+    weave.edit(file, from, to);
+    let changed = weave.on_disk(file);
+    let said = weave.done(&["lock", "--commit"]);
+    assert_eq!(weave.on_disk(file), changed, "{said}");
+    assert_eq!(weave.committed(file), before);
+    assert!(
+        said.contains(&format!("`{LIB}` isn't in rwv's part")),
+        "{said}"
+    );
+}
+
+#[test]
+fn lock_commit_commits_no_other_layout_of_a_file_it_has_nothing_to_write_in() {
+    let weave = Weave::new();
+    let spaced = weave.on_disk("package.json").replace("  ", "      ");
+    std::fs::write(weave.project().join("package.json"), &spaced).unwrap();
+    git_in(weave.project(), &["add", "package.json"]);
+    common::commit_staged(weave.project(), "my layout");
+    weave.edit("package.json", SHARED[1].1, SHARED[1].2);
+    let edited = weave.on_disk("package.json");
+    weave.done(&["lock", "--commit"]);
+    assert_eq!(weave.committed("package.json"), spaced.trim());
+    assert_eq!(weave.on_disk("package.json"), edited);
+}

@@ -114,7 +114,7 @@ fn hook_records(
     issue_records(match hook {
         Hook::Check => run_checks(&integrations, manifest, &ctx_base),
         Hook::Verify => run_verifications(&integrations, manifest, &ctx_base),
-        Hook::Activate => run_activations(&integrations, manifest, &ctx_base),
+        Hook::Activate => run_activations(&integrations, manifest, &ctx_base, &|_| None),
     })
 }
 
