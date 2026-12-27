@@ -692,23 +692,28 @@ mod tests {
     }
 
     /// The branch goes with the log of its copy, and nothing else had the commit.
+    /// It's held in the store it's lost from, whichever keeps the entry.
     #[test]
     fn a_commit_a_remote_lost_can_still_be_had_here() {
         for storage in crate::git::ref_storages() {
             let (_dir, weave) = made(storage);
-            let a = weave.dir.join("a");
-            let tree = git(&a, &["rev-parse", "refs/x/one^{tree}"]);
-            let only = git(&a, &["commit-tree", "-m", "only there", &tree]);
-            git(
-                &a,
-                &["push", "-q", "origin", &format!("{only}:refs/heads/lone")],
-            );
-            let ended = write(&weave.writer(), &weave, &sends(&weave, "lone", Sent::Gone));
-            assert_eq!(ended.owed().count(), 0);
-            assert_eq!(weave.origin_has("a", "lone"), None);
-            assert_eq!(weave.stands("a", "refs/remotes/origin/lone"), None);
-            git(&a, &["gc", "-q", "--prune=now"]);
-            git(&a, &["cat-file", "-e", &only]);
+            for clone in ["a", "b"] {
+                let at = weave.dir.join(clone);
+                let tree = git(&at, &["rev-parse", "refs/x/one^{tree}"]);
+                let only = git(&at, &["commit-tree", "-m", "only there", &tree]);
+                let push = format!("{only}:refs/heads/lone");
+                git(&at, &["push", "-q", "origin", &push]);
+                let plan = weave.plan(|draft| {
+                    let lone = weave.at_origin(clone, "lone");
+                    draft.sends(lone, Sent::Gone, "type it", Vec::new());
+                });
+                let ended = write(&weave.writer(), &weave, &plan);
+                assert_eq!(ended.owed().count(), 0);
+                assert_eq!(weave.origin_has(clone, "lone"), None);
+                assert_eq!(weave.stands(clone, "refs/remotes/origin/lone"), None);
+                git(&at, &["gc", "-q", "--prune=now"]);
+                git(&at, &["cat-file", "-e", &only]);
+            }
         }
     }
 }
