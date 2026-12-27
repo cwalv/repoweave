@@ -1000,16 +1000,8 @@ mod go_work {
     // -----------------------------------------------------------------------
     //
     // In the production weave layout `ws/go.work` is a symlink to
-    // `projects/<project>/go.work`. activate_via_go_tool used to do
-    // `fs::copy(work_tmp, go_work_path)` with `work_tmp != go_work_path` as
-    // its only guard — a path-string inequality that's true even when both
-    // sides resolve to the same inode through a symlink, truncating the file
-    // before its own contents were read.
-    //
-    // This test creates the symlink BEFORE running `rwv member add` and asserts the
-    // pre-existing content survives. The earlier go.work tests dodged the bug
-    // by not pre-creating the symlink; this one re-triggers the scenario to
-    // prove the canonicalize-and-skip fix in activate_via_go_tool holds.
+    // `projects/<project>/go.work`: it is there before `rwv member add`, and
+    // the content behind it survives.
 
     #[test]
     fn pre_existing_symlink_does_not_truncate() {

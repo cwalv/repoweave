@@ -419,12 +419,6 @@ fn max_member_go_requirement(
     max
 }
 
-// ---------------------------------------------------------------------------
-// max_go_version — read go <version> from each go.mod, return the maximum.
-// Used only when config.go_version is None and we need a version for the
-// `go work edit -go=<v>` primary path call.
-// ---------------------------------------------------------------------------
-
 fn max_go_version(paths: &[impl AsRef<str>], workspace_root: &Path) -> Option<String> {
     max_member_go_requirement(paths, workspace_root)
         .map(|((maj, min, _), _, _)| format!("{maj}.{min}"))

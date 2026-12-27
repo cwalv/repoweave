@@ -391,7 +391,7 @@ fn doctor_fix_from_workweave_leaves_primary_project_dir_byte_identical() {
     //    Delete the `./github/chatly/server` entry from the workweave's go.work
     //    while leaving the marker in place. verify() then reports safe_to_fix=true
     //    drift (marker present, but on-disk `use` set diverges from expected).
-    //    Under --fix, activate() should re-add the entry via `go work use` —
+    //    Under --fix, activate() should re-add the entry —
     //    an operation that only writes into the WORKWEAVE's own project dir
     //    once the isolation bug is fixed.
     // ------------------------------------------------------------------

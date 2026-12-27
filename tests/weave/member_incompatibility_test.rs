@@ -22,58 +22,6 @@ fn rwv() -> Command {
     common::rwv()
 }
 
-/// `rwv` with `go` removed from `PATH`.
-///
-/// The go-work integration has two activate paths, and this pins the `update`
-/// arm on the hand-edit fallback — the path the integration documents as
-/// mandatory ("`go` is not on PATH in CI / typical test environments"), and the
-/// one that runs on any machine. `update_reports_breach_on_the_go_tool_path`
-/// pins the same arm on the tool path.
-///
-/// Both are needed because the two paths reach a below-members pin by different
-/// code: the fallback defers to `merge_activate`'s DefaultOnly rule, while the
-/// tool path has to actively undo the raise `go work use` performs. Before
-/// that undo existed the tool path could not hold a pin at
-/// all, which is why this helper was the *only* way to exercise the arm.
-/// `doctor` authors nothing and needs no such pinning.
-fn rwv_without_go() -> Command {
-    let mut cmd = common::rwv();
-    cmd.env("PATH", go_free_path());
-    cmd
-}
-
-/// The go-free `PATH` value, built per platform.
-///
-/// Unix keeps the allow-list directory below. Windows cannot: an executable
-/// symlinked out of its install tree does not run there (its DLLs live
-/// beside the real binary), so the shim directory's `git` starts and then
-/// fails inside every subprocess. Go and git never share a bin directory on
-/// the Windows runner, which is the layout fact the allow-list exists to
-/// avoid depending on — so on Windows the subtractive spelling is taken,
-/// with the same loud-failure property if a co-locating layout (a shim
-/// directory holding both) ever drops git with go.
-fn go_free_path() -> std::ffi::OsString {
-    if cfg!(windows) {
-        let entries = std::env::var_os("PATH").unwrap_or_default();
-        let kept: Vec<_> = std::env::split_paths(&entries)
-            .filter(|dir| !dir.join("go.exe").exists())
-            .collect();
-        std::env::join_paths(kept).expect("filtered PATH entries rejoin")
-    } else {
-        common::tool_only_bin("git").into_os_string()
-    }
-}
-
-/// Whether the real `go` binary is on `PATH`.
-///
-/// A test gated on this pins the go-tool activate path, which *is* the `go`
-/// binary — there is nothing to exercise without it, and a stub would pin the
-/// stub. A machine without `go` runs the fallback path, which the
-/// `rwv_without_go()` tests cover on every machine including that one.
-fn go_is_installed() -> bool {
-    which::which("go").is_ok()
-}
-
 /// Surface `<ws>/<file>` the way rwv does: a symlink with a **relative**
 /// target. An absolute one is not recognized as owner-scoped by the surfacing
 /// layer, which then refuses to replace it and warns.
@@ -417,7 +365,7 @@ fn update_reports_breach_it_newly_created() {
     // Before the advance the workspace is compatible.
     advance_member_go_version(&fx.member_bare, "1.26");
 
-    let output = rwv_without_go()
+    let output = rwv()
         .args(["update", "--remote", "--dirty"])
         .current_dir(&fx.workspace)
         .output()
@@ -447,68 +395,13 @@ fn update_reports_breach_it_newly_created() {
     );
 }
 
-/// The same arm on the **go-tool** activate path, i.e. on most machines.
-///
-/// `update` regenerates `go.work` through `activate()`, and with `go` on PATH
-/// that runs `go work use`, which raises the go directive to the members'
-/// strongest requirement. rwv restores the operator's pin afterwards;
-/// if it stopped doing so, the breach would be silently *repaired*
-/// into a raise and there would be nothing left to report — so this test fails
-/// on the finding, not just on the pin.
-///
-/// Versions are one minor apart at 1.20/1.21 rather than the 1.21/1.26 used
-/// above: `go work` downloads a toolchain whenever a version above the
-/// installed one is demanded, and 1.21 is the oldest release that can do that,
-/// so `installed >= 1.21` holds for every `go` this test can run under. The
-/// PATH-filtered tests are free of that constraint because they never invoke
-/// the tool.
-#[test]
-fn update_reports_breach_on_the_go_tool_path() {
-    if !go_is_installed() {
-        common::report_skip("`go` is not on PATH, so the go-tool activate path is unreachable");
-        return;
-    }
-
-    let fx = build_update_fixture("go-update-tool-project", "1.20", "1.20");
-
-    advance_member_go_version(&fx.member_bare, "1.21");
-
-    let output = rwv()
-        .args(["update", "--remote", "--dirty"])
-        .current_dir(&fx.workspace)
-        .output()
-        .expect("rwv update should run");
-
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-
-    assert!(
-        output.status.success(),
-        "update must not refuse on a member incompatibility; got:\n{combined}"
-    );
-
-    let line = the_finding(&combined);
-    assert_finding_shape(&line, "1.20", "1.21");
-
-    // The report is only meaningful because the pin survived the regeneration
-    // that produced it. `go work use` would have raised it to 1.21.
-    let go_work = std::fs::read_to_string(fx.project_dir.join("go.work")).unwrap();
-    assert!(
-        go_work.contains("go 1.20"),
-        "the go-tool path must not rewrite the DefaultOnly go-line; got:\n{go_work}"
-    );
-}
-
 #[test]
 fn update_silent_when_advance_keeps_members_compatible() {
     let fx = build_update_fixture("go-update-ok-project", "1.26", "1.21");
 
     advance_member_go_version(&fx.member_bare, "1.24");
 
-    let output = rwv_without_go()
+    let output = rwv()
         .args(["update", "--remote", "--dirty"])
         .current_dir(&fx.workspace)
         .output()
@@ -554,7 +447,7 @@ fn add_reports_new_member_incompatible_with_existing_pin() {
     let remote = new_module_remote(tmp.path(), "module-b", "1.26");
     let remote_url = common::file_url(&remote);
 
-    let output = rwv_without_go()
+    let output = rwv()
         .args(["member", "add", &remote_url])
         .current_dir(&ws)
         .output()
@@ -590,7 +483,7 @@ fn add_silent_when_new_member_is_compatible() {
     let remote = new_module_remote(tmp.path(), "module-b", "1.26");
     let remote_url = common::file_url(&remote);
 
-    let output = rwv_without_go()
+    let output = rwv()
         .args(["member", "add", &remote_url])
         .current_dir(&ws)
         .output()

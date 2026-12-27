@@ -11,7 +11,6 @@ fn auto_detects_repos_with_go_mod() {
     let project_dir = root.join("projects/test-project");
     project_on_disk(root, "test-project");
 
-    // go work use requires valid go.mod files (not just empty touches).
     write_file(
         root,
         "github/acme/server/go.mod",
@@ -78,9 +77,6 @@ fn generates_go_work_with_use_directives() {
     integration.activate(&ctx).unwrap();
 
     let content = std::fs::read_to_string(project_dir.join("go.work")).unwrap();
-    // New behavior (merge port): the file includes the ownership marker
-    // and uses tab-indented `use` blocks (go tool format).
-    // Assert structural content rather than exact string (format varies).
     assert!(
         content.contains("./github/chatly/protocol"),
         "protocol path missing: {content}"
@@ -102,7 +98,6 @@ fn excludes_reference_repos() {
     let project_dir = root.join("projects/test-project");
     project_on_disk(root, "test-project");
 
-    // go work use requires valid go.mod files.
     write_file(
         root,
         "github/acme/server/go.mod",
@@ -177,18 +172,6 @@ fn deactivation_noop_when_no_marker() {
 // A real weave's go.work carries `go 1.26` and a `use(...)` block over
 // its members. The member names here are illustrative: `repoweave` and
 // `some-go-tool` stand in for whatever a given weave actually holds.
-//
-// The hand-parse fallback is mandatory: the merge-logic tests
-// must exercise the fallback deterministically. The current impl always
-// overwrites and does not use `go work edit`, so for now we exercise the
-// hand-parse fallback path implicitly (no `go work edit` exists).
-//
-// s6_go_1 and s6_go_2 pin their go.work/go.mod fixtures at 1.20, not this
-// file's 1.26: both go through activate() with `go` on PATH, and 1.21 is
-// the oldest go release with GOTOOLCHAIN switching, so a fixture at or
-// below that never makes `go work` reach the network for a toolchain
-// download. s6_go_3 and s6_go_4 go through deactivate(), which never
-// invokes `go`, so they keep 1.26.
 
 /// Adding a repo preserves a hand-authored `replace` directive.
 /// `go 1.20` must NOT be downgraded to `1.21` (the concrete bug).
@@ -300,8 +283,6 @@ fn s6_go_2_remove_keeps_toolchain_and_godebug() {
         "module github.com/cwalv/some-go-tool\n\ngo 1.20\n",
     );
     // another-module is in the go.work seed but being removed from the manifest.
-    // Its go.mod must exist on disk so the primary-path `go work use` for the
-    // kept repos succeeds (go validates all existing use entries on modification).
     write_file(
         root,
         "github/cwalv/another-module/go.mod",

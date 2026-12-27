@@ -5,15 +5,6 @@
 use super::*;
 use repoweave::integrations::GoWork;
 
-// Whether these fixtures exercise go-work's `go work` path or its
-// hand-parse fallback is decided by whether `go` is on PATH here, and this
-// file cannot decide it: the `FORCE_GOWORK_FALLBACK` override is
-// `#[cfg(test)]`-gated inside the library, so neither it nor the branch
-// reading it exists in the build an integration test links against.
-// Measured: forcing either answer leaves all seven green, so no assertion
-// below separates the two paths — treat a green here as saying nothing
-// about which one ran.
-
 fn write_go_mod(root: &Path, repo: &str) {
     write_file(
         root,

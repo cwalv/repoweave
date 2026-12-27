@@ -165,13 +165,9 @@ func Message() string {
     );
 }
 
-/// Regression: on the primary path (real `go` on PATH), activate() must not
-/// touch an existing go-line via `go work edit -go=<v>`. Before the fix,
-/// `go_version_override` (here: max_go_version across members) was passed to
-/// `go work edit -go=<v>` unconditionally, silently downgrading a go.work
-/// whose go-line is higher than every member's go.mod.
+/// activate() leaves a go-line that is higher than every member's go.mod.
 #[test]
-fn go_primary_path_preserves_existing_go_line_no_downgrade() {
+fn activate_preserves_existing_go_line_no_downgrade() {
     require_go!();
 
     let tmp = common::tempdir().unwrap();
@@ -204,11 +200,6 @@ fn go_primary_path_preserves_existing_go_line_no_downgrade() {
     // Pre-seed go.work with a go-line ABOVE the max across members
     // (1.21 > 1.20), already carrying the ownership marker so activate()
     // takes the normal (non-user-held) path.
-    //
-    // 1.21 is the ceiling, not a free choice: `go work use` runs against this
-    // file, and a go-line above the installed toolchain makes that command
-    // download a toolchain. 1.21 is the oldest go release with that machinery,
-    // so nothing able to switch can be asked to.
     std::fs::write(
         project_dir.join("go.work"),
         "go 1.21\n\n// managed by repoweave\nuse (\n\t./github/chatly/protocol\n)\n",

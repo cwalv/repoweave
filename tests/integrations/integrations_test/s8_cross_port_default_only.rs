@@ -313,31 +313,9 @@ fn s8_cargo_default_only_seeds_on_greenfield() {
 //
 //   (a) → go_work.rs::regression_no_downgrade_defaultonly_preserves_existing_go_line
 //   (b) → go_work.rs::greenfield_go_line_written_from_max_go_version
-//
-// Note: because FORCE_GOWORK_FALLBACK is a thread-local private to the
-// go_work module, these tests go through the public activate() entrypoint.
-// If `go` is on PATH the primary path is used; otherwise the hand-parse
-// fallback.  Both paths honor the DefaultOnly contract.
 // -----------------------------------------------------------------------
 
 /// (a) go.work — existing `go 1.20` line survives re-activate.
-///
-/// The member go.mod also declares `go 1.20`, so `max_go_version` computes
-/// 1.20 whether `go` is on PATH (primary path: `go work edit -go=1.20`) or
-/// not (fallback path: DefaultOnly preserves the existing 1.20).  In both
-/// cases the go-line in the output must still be `go 1.20`.
-///
-/// 1.20 (not this file's usual 1.26): this test goes through activate()
-/// with `go` on PATH, and 1.21 is the oldest go release with GOTOOLCHAIN
-/// switching, so a fixture at or below that never makes `go work` reach
-/// the network for a toolchain download.
-///
-/// Note: the deeper DefaultOnly contract (preserving user-set version even
-/// when it differs from max_go_version) is fully tested in the fallback-
-/// path unit tests inside go_work.rs
-/// (`regression_no_downgrade_defaultonly_preserves_existing_go_line`), which
-/// force the fallback via a thread-local.  The s8 test here validates the
-/// cross-port shape through the public Integration::activate() entrypoint.
 #[test]
 fn s8_go_work_default_only_preserves_user_value() {
     let tmp = common::tempdir().unwrap();
@@ -424,9 +402,7 @@ fn s8_go_work_default_only_seeds_on_greenfield() {
     let content = std::fs::read_to_string(project_dir.join("go.work")).unwrap();
 
     // DefaultOnly seeds go version from max_go_version (not a hardcoded
-    // literal): restore_go_directive puts the value rwv computed back after
-    // `go work use`, so the seed is exactly what the go.mod reported, on
-    // both the tool and hand-edit paths.
+    // literal), so the seed is exactly what the go.mod reported.
     assert!(
         content.contains("go 1.20"),
         "greenfield go.work must seed go 1.20 from max_go_version; got:\n{content}"

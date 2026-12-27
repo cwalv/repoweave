@@ -1827,17 +1827,8 @@ impl PatchSurface {
 /// with an absent config block (the common case).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GoWorkConfig {
-    /// Explicit go version to write into the `go` directive of `go.work`.
-    ///
-    /// When `Some`, the fallback hand-edit path writes `go <version>` into
-    /// the file (replacing any existing `go` line); the primary `go work edit`
-    /// path passes `-go=<version>` to the tool.
-    ///
-    /// When `None` (default), the go line in an existing `go.work` is
-    /// **never touched** by the fallback path — the operator's hand-authored
-    /// version is preserved.  This fixes the bug where the old code would
-    /// unconditionally downgrade a user's `go 1.26` to the computed maximum
-    /// across member go.mod files.
+    /// The version of the `go` line in `go.work`. Without it an existing line
+    /// stays, and a new file takes the highest of the members' `go.mod` files.
     ///
     /// Written `go-version`, hyphenated to match the manifest's key style.
     #[serde(
