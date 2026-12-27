@@ -2127,11 +2127,8 @@ fn an_overwrite_where_the_branch_has_no_log_asks_and_runs_by_name() {
     assert!(out.status.success(), "{}", common::cli::describe(&out));
 }
 
-/// A workweave whose feature `x` is published, then rebased by `rwv sync` onto
-/// a `main` that moved: its member and its project repo each diverge from
-/// their push branch, a `rebased` restore point holding each published tip.
-/// Returns the workweave.
-fn synced_after_publishing(ws: &common::PushWorkspace) -> std::path::PathBuf {
+/// A workweave whose feature `x` is published. Returns the workweave.
+fn published_from_a_workweave(ws: &common::PushWorkspace) -> std::path::PathBuf {
     let made = rwv()
         .args(["workweave", "create", "--project", &ws.project_name, "w1"])
         .current_dir(&ws.workspace)
@@ -2157,6 +2154,14 @@ fn synced_after_publishing(ws: &common::PushWorkspace) -> std::path::PathBuf {
     ] {
         rwv().args(args).current_dir(&seat).assert().success();
     }
+    seat
+}
+
+/// [`published_from_a_workweave`], then rebased by `rwv sync` onto a `main`
+/// that moved: its member and its project repo each diverge from their push
+/// branch, a `rebased` restore point holding each published tip.
+fn synced_after_publishing(ws: &common::PushWorkspace) -> std::path::PathBuf {
+    let seat = published_from_a_workweave(ws);
     advance(&ws.workspace.join("local/org/a"), "main-moves.txt");
     rwv()
         .args(["lock", "--commit"])
@@ -2283,21 +2288,35 @@ fn printed_under<'a>(stderr: &'a str, phrase: &str) -> Vec<&'a str> {
 }
 
 #[test]
-fn what_a_push_of_a_branch_checked_out_elsewhere_prints_acts_on_that_branch() {
+fn the_republish_a_narrowed_push_of_another_branch_prints_repeats_its_flags() {
     let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
-    let seat = synced_after_publishing(&ws);
-    let given = ["--branch", "x", "--repo", "glob:*/org/a"];
+    synced_after_publishing(&ws);
 
-    let diverged = push(&ws, &given);
-    let diverged = common::cli::refused(&diverged, State::PushBranchDiverged);
-    let republish = printed_republish(&diverged);
+    let out = push(&ws, &["--branch", "x", "--repo", "glob:*/org/a"]);
+
+    let stderr = common::cli::refused(&out, State::PushBranchDiverged);
     assert_eq!(
-        republish,
+        printed_republish(&stderr),
         "rwv push --overwrite local/org/a --branch x --repo 'glob:*/org/a'"
     );
+}
 
+#[test]
+fn what_a_push_of_a_branch_checked_out_elsewhere_prints_acts_on_that_branch() {
+    let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+    let seat = published_from_a_workweave(&ws);
+    let member = seat.join("local/org/a");
+    common::git_in(&member, &["commit", "-q", "--amend", "-m", "reworded"]);
+    rwv()
+        .args(["member", "pin", "local/org/a", "HEAD", "--commit"])
+        .current_dir(&seat)
+        .assert()
+        .success();
     let theirs = colleague_pushes(&ws, "theirs.txt");
+
+    let given = ["--branch", "x", "--repo", "glob:*/org/a"];
     let foreign = push(&ws, &[&given[..], &["--overwrite", "local/org/a"]].concat());
+
     let foreign = common::cli::refused(&foreign, State::PushBranchForeignTip);
     assert_eq!(
         printed_under(&foreign, "replace the push branch"),
@@ -2315,10 +2334,7 @@ fn what_a_push_of_a_branch_checked_out_elsewhere_prints_acts_on_that_branch() {
         "{merge}:\n{}",
         common::cli::describe(&ran)
     );
-    common::git_in(
-        seat.join("local/org/a"),
-        &["merge-base", "--is-ancestor", &theirs, "x"],
-    );
+    common::git_in(&member, &["merge-base", "--is-ancestor", &theirs, "x"]);
 }
 
 #[test]
