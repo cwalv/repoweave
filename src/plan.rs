@@ -183,7 +183,7 @@ impl<C> OfCheckout<C> {
         let stays = self.branch.from == self.branch.to && !self.paths.is_empty();
         stays.then(|| {
             format!(
-                "{} stays on its commit, and rwv can't change only what is staged there yet",
+                "{} stays on its commit, and rwv can't change only what is ready to commit there yet",
                 self.at
             )
         })
@@ -257,7 +257,9 @@ impl Otherwise {
     fn paths(&self) -> Result<BTreeSet<&str>, String> {
         for (path, stages) in &self.conflicts {
             if self.stays_staged.contains_key(path) {
-                return Err(format!("{path} can't be in conflict and staged at once"));
+                return Err(format!(
+                    "{path} can't be in conflict and ready to commit at once"
+                ));
             }
             if stages.iter().all(Option::is_none) {
                 return Err(format!(
@@ -1135,11 +1137,11 @@ impl<C: LeadsTo> Change<C> {
                         Place::Committed(_) => None,
                         Place::Named(is) => {
                             let is = match (&is.index, &is.file) {
-                                (Some(index), Some(file)) if index == file => "staged",
+                                (Some(index), Some(file)) if index == file => "ready to commit",
                                 (Some(_), Some(_)) => "edited",
                                 (Some(_), None) => "removed",
-                                (None, Some(_)) => "not staged",
-                                (None, None) => "staged to go",
+                                (None, Some(_)) => "not tracked",
+                                (None, None) => "goes with the next commit",
                             };
                             Some(format!(", {path} {is}"))
                         }

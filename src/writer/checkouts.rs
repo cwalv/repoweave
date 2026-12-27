@@ -731,10 +731,11 @@ mod tests {
             panic!("no plan");
         };
         let said = plan.to_string();
-        let named = "added staged, copied not staged, generated edited, staged staged to ";
+        let named = "added ready to commit, copied not tracked, generated edited, \
+                     staged ready to commit to ";
         assert!(said.contains(named), "{said}");
-        let named = "conflict in conflict, onesided in conflict, same in conflict, staged staged, \
-                     on main, with 7 paths";
+        let named = "conflict in conflict, onesided in conflict, same in conflict, \
+                     staged ready to commit, on main, with 7 paths";
         assert!(said.contains(named), "{said}");
         let since = |path: &str| at.0.join(path).metadata().unwrap().modified().unwrap();
         let untouched = ["answered", "copied", "same"];
@@ -883,7 +884,7 @@ mod tests {
             ("conflict: it was changed", &|b, _| {
                 write(b, &[("conflict", b"edited\n")]);
             }),
-            ("conflict can't be in conflict and staged", &|_, named| {
+            ("conflict can't be in conflict and ready", &|_, named| {
                 named.stays_staged.insert("conflict".to_owned(), None);
             }),
             ("conflict is in conflict, and no side", &|_, named| {
