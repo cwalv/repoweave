@@ -595,6 +595,37 @@ fn lock_commit_commits_no_part_that_is_not_in_the_commit_and_the_file() {
 }
 
 #[test]
+fn the_other_file_of_an_integration_is_written_beside_a_changed_part() {
+    let weave = Weave::new();
+    let app = weave.root().join(APP).join("Cargo.toml");
+    let package = std::fs::read_to_string(&app).unwrap();
+    std::fs::write(&app, package + "\n[dependencies]\nlib = \"0.1\"\n").unwrap();
+    let set = |key, value| {
+        let set = ["integration", "set", "cargo-workspace", key, value];
+        weave.done(&set)
+    };
+    set("patch-surface", "\"cargo-config\"");
+    let (file, from, to) = INSIDE[0];
+    weave.edit(file, from, to);
+    let changed = weave.on_disk(file);
+    let said = set("patch", "\"derived\"");
+    assert_eq!(weave.on_disk(file), changed, "{said}");
+    let patched = weave.on_disk(".cargo/config.toml");
+    assert!(patched.contains("acme/lib"), "{patched}");
+}
+
+#[test]
+fn a_setter_commits_no_other_layout_of_a_file_it_changes_nothing_in() {
+    let weave = Weave::new();
+    let spaced = weave.on_disk("package.json").replace("  ", "      ");
+    std::fs::write(weave.project().join("package.json"), &spaced).unwrap();
+    git_in(weave.project(), &["add", "package.json"]);
+    common::commit_staged(weave.project(), "my layout");
+    weave.done(&["member", "set-role", APP, "fork", "--no-materialize"]);
+    assert_eq!(weave.committed("package.json"), spaced.trim());
+}
+
+#[test]
 fn lock_commit_commits_no_other_layout_of_a_file_it_has_nothing_to_write_in() {
     let weave = Weave::new();
     let spaced = weave.on_disk("package.json").replace("  ", "      ");

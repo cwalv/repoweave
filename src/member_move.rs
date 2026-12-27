@@ -487,7 +487,7 @@ fn leave_source(
             views,
             &crate::manifest_commit::MemberCommit {
                 project: &sides.from,
-                root: sides.ctx_to.active_path(),
+                root: sides.ctx_from.active_path(),
                 project_dir: &from_dir,
                 edit_manifest: Some(&edit_manifest),
                 edit_lock: Some(&edit_lock),
