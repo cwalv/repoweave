@@ -24,8 +24,8 @@ use crate::records::{self, BranchName, Lookup, Mode, View};
 use crate::state_file::{StateFile, StatePath};
 use crate::sync::CLONES_ANSWER_WITHIN;
 use crate::vcs::{
-    BackupSource, CommitId, FetchedFrom, HeldAlone, HeldKind, MadeFrom, RawRefName, RemoteHandle, RestorePointMark,
-    RunRemoves, Vcs, VcsError,
+    BackupSource, CommitId, FetchedFrom, HeldAlone, HeldKind, MadeFrom, RawRefName, RemoteHandle,
+    RestorePointMark, RunRemoves, Vcs, VcsError,
 };
 use crate::views::Views;
 use crate::workspace::{project_dir, project_rel_dir, WorkspaceSession};

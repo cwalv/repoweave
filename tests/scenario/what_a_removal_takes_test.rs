@@ -1018,12 +1018,14 @@ fn a_clone_no_list_names_is_an_undeclared_entry_and_the_word_for_one_covers_what
 }
 
 #[cfg(unix)]
+pub(super) fn mode(at: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[cfg(unix)]
 #[test]
 fn a_folder_closed_to_its_owner_goes_and_one_of_another_user_or_a_root_is_refused_by_its_path() {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = |at: &Path, mode| {
-        std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
-    };
     let weave = Weave::new();
     append(&weave.clone_of(APP), ".git/info/exclude", "cache/\n");
     let closed = |name, to| {

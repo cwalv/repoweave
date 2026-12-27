@@ -83,9 +83,17 @@ const HIDDEN: &str = "edited file git is told not to look at";
 pub(crate) fn holds(base: &Path, by: &[Hold]) -> Vec<String> {
     let mut edits = Listed::default();
     let mut said = Vec::new();
-    let mut unconfirmed: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut unconfirmed: BTreeMap<String, (Vec<String>, Vec<String>)> = BTreeMap::new();
     for hold in by {
         said.push(match hold {
+            Hold::Edit { at, .. }
+                if crate::git::store_path_in(&at.checkout.0.join(&at.path)).exists() =>
+            {
+                format!(
+                    "the submodule {} stands on another commit than the recorded one",
+                    path(base, at)
+                )
+            }
             Hold::Edit { at, seen } => {
                 let kind = match seen {
                     Seen::Changed => EDITED,
@@ -112,10 +120,11 @@ pub(crate) fn holds(base: &Path, by: &[Hold]) -> Vec<String> {
                 let silent = no_answer.iter();
                 let silent = silent.map(|one| format!("{} ({})", one.remote, one.why));
                 let silent = silent.collect::<Vec<_>>().join(", ");
-                unconfirmed
-                    .entry(silent)
-                    .or_default()
-                    .push(commit(held, id));
+                let (tags, others) = unconfirmed.entry(silent).or_default();
+                match held.kind {
+                    HeldKind::Tag => tags.push(commit(held, id)),
+                    _ => others.push(commit(held, id)),
+                }
                 continue;
             }
             Hold::Inside(at, by) => inside(base, at, by),
@@ -144,11 +153,13 @@ pub(crate) fn holds(base: &Path, by: &[Hold]) -> Vec<String> {
     }
     let mut all = edits.said();
     all.extend(said);
-    all.extend(
-        unconfirmed.into_iter().map(|(silent, commits)| {
-            format!("{}, and no answer from {silent}", commits.join(", "))
-        }),
-    );
+    all.extend(unconfirmed.into_iter().map(|(silent, (tags, mut others))| {
+        match tags.len() {
+            0 | 1 => others.extend(tags),
+            many => others.push(counted(many, "tag")),
+        }
+        format!("{}, and no answer from {silent}", others.join(", "))
+    }));
     all
 }
 

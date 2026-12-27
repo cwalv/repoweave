@@ -340,6 +340,16 @@ fn a_server_that_does_not_answer_holds_a_clone_and_is_named() {
     weave.commit_in(&clone, "mine", "mine\n");
     let silent = "and no answer from origin (the network is down";
     stays(&weave, &weave.root, &["branch main", silent]);
+    for release in ["v1.0", "v1.1", "v1.2"] {
+        weave.git(&clone, &["tag", "-a", release, "-m", release]);
+    }
+    stays(
+        &weave,
+        &weave.root,
+        &["), 3 tags, and no answer from origin"],
+    );
+    let told = remove(&weave, &weave.root);
+    told.says_none_of(&["v1."]);
 }
 
 #[test]
@@ -419,8 +429,12 @@ fn a_submodule_holds_the_clone_over_what_is_only_in_it() {
     held("pre-commit");
     std::fs::remove_file(store.join("hooks/pre-commit")).unwrap();
 
+    weave.git(&sub, &["checkout", "-q", "HEAD~1"]);
+    held("stands on another commit than the recorded one");
+    weave.git(&sub, &["checkout", "-q", "-"]);
+
     append(&sub, "README", "aside\n");
-    held("README");
+    held("vendor/lib: 1 edited file (README)");
     weave.git(&sub, &["stash", "push", "-q"]);
     held("edits set aside");
     weave.git(&sub, &["stash", "drop", "-q"]);
@@ -491,16 +505,12 @@ fn what_came_into_the_clone_since_it_was_judged_keeps_it() {
 #[cfg(unix)]
 #[test]
 fn a_removal_that_began_and_failed_is_a_failure_in_each_verb() {
-    use std::os::unix::fs::PermissionsExt;
+    use super::what_a_removal_takes_test::mode;
     let fails = |weave: &Weave, root: &Path, args: &[&str]| {
         let around = common::under(root, APP).parent().unwrap().to_path_buf();
-        let let_write = |mode| {
-            let mode = std::fs::Permissions::from_mode(mode);
-            std::fs::set_permissions(&around, mode).unwrap();
-        };
-        let_write(0o555);
+        mode(&around, 0o555);
         let told = weave.told(weave.command(root, args));
-        let_write(0o755);
+        mode(&around, 0o755);
         told.is(1, &[&format!("removing {}", around.display()), "failed"]);
         told.says_none_of(&["pruned", "Deleted"]);
         is_off_the_list(weave, root);

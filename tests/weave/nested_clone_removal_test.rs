@@ -372,7 +372,7 @@ fn a_remote_that_does_not_answer_refuses_until_it_may_go() {
     let nest = weave.clone_into(&common::under(weave.app(), IGNORED));
     unreachable(&weave, &nest);
     std::fs::rename(weave.upstream(), weave.outside().join("gone")).unwrap();
-    let says = ["scratch/nest: ", "and no answer from origin", "tag rel"];
+    let says = ["scratch/nest: ", "2 tags, and no answer from origin"];
     weave.stays(&weave.delete(&[]), &nest, &says);
     weave.goes(&weave.delete(&["--discard-unpublished"]));
 }

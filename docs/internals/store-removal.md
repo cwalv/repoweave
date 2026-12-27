@@ -82,7 +82,7 @@ judged store with what its refs named, and when it was judged, so finishing a re
 kill cut short refuses only over what is newer. The verb that finishes it judges what
 stands first, and hands that to `recover_letting_go` the same way. The removal of a
 member's own clone (`member_removal::Judged::take`) calls `refuse_over_nested` itself, and
-`sync::refuse_changed_since_judged` over the clone's files and refs.
+reads the clone's files and refs again (`sync::JudgedTree`).
 
 The walk reads each directory of the checkout once, `target` and `node_modules`
 included, which the removal goes on to read again to delete it.
@@ -91,18 +91,23 @@ included, which the removal goes on to read again to delete it.
 
 `member_removal::judged` runs before the list is written, so that the clone is read as the
 person left it; `member remove` then writes and commits the list, and only then takes the
-clone, or names what holds it (`Judged::holds`) and ends with exit status 3. In the primary
+clone, or names what holds it (`Judged::holds`) and ends with exit status 3. What changed
+in between, or is refused by the engine before its first write, stays the same way
+(`Taken::Stays`); a removal that began and failed is an error. In the primary
 the plan is a store that goes (`StoreDeed::Goes`), in a workweave a checkout.
 
 A dropped member is judged after every member has merged, so an aborted operation takes
 nothing. Its checkout that stays is `MemberOutput::PruneRefused`, with the exit status 3 for
-the operation; a `--continue` that comes in past replay settles it again. With `land
---retire` only the delete speaks of it.
+the operation, or with 1 where its removal failed (`left_clone::end_over`); a `--continue`
+that comes in past replay settles it again. With `land --retire` only the delete speaks of
+it.
 
 A store goes only by a verb that names it, so `prune_dropped_repo` leaves the primary's
 clone and returns `MemberOutput::Left` with what `LeftClone::of` (`src/left_clone.rs`) read:
 the other projects that list the member, or else what holds the clone, by the same judge,
-against its remotes as last fetched.
+against its remotes as last fetched. Those say nothing of a remote's tags, so none of the
+clone's is told of, and what was judged so is no license to take it: `holds_as_fetched`
+returns the lines alone.
 
 ## A whole workweave
 

@@ -316,6 +316,10 @@ say what they found and the line that leads on. A refused delete leaves no trace
   the store it was made from nor a remote has that tag. The commit under it stayed; the
   message went. A tag that is only a name goes, named, also where another tag of that name
   is on another commit there.
+- Over a clone inside, made by hand from a server, that has tags with a message, as many
+  releases are, and nobody worked in it: its remote is asked, so with the network down the
+  delete refuses, where it went. A submodule rwv made goes offline, as the primary's has its
+  tags; it used to be asked about.
 - Over a commit that only `origin/<branch>` still names in a repository inside, where your
   push put it there. If the server has dropped that branch since, it was the last copy.
 

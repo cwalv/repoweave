@@ -603,13 +603,14 @@ impl List<'_> {
         work: WorkInside,
     ) {
         let folder = Folder(home.0.clone());
+        // What is told ahead of a `CloneGoes` is told of that one.
+        let inside = self.repositories_go(found, &folder, leaving, false);
+        found.note(inside);
         self.clone_goes_alone(found, &folder, home, store, leaving, false);
         if !work.is_none() {
             let commits = self.stores_commits_go(found, store, false);
             found.note(commits);
         }
-        let inside = self.repositories_go(found, &folder, leaving, false);
-        found.note(inside);
     }
 
     /// But for its commits.

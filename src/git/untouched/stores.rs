@@ -323,8 +323,7 @@ fn own_settings(store: &Path) -> Result<(Vec<String>, Vec<String>), VcsError> {
                         "rwv.",
                         &merge_driver,
                     ];
-                    GITS_OWN.contains(&key)
-                        || prefixes.iter().any(|prefix| key.starts_with(prefix))
+                    GITS_OWN.contains(&key) || prefixes.iter().any(|prefix| key.starts_with(prefix))
                 }
             };
             if !is_made {
